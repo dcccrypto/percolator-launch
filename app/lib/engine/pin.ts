@@ -4,16 +4,17 @@
  * self-declared network strings. The pin is the second, independent root: a value compiled into the build (NEXT_PUBLIC_LEAN_PIN, inlined by
  * Next at build time), so serving a different manifest cannot swap the programs the wallet signs against.
  *
- *   NEXT_PUBLIC_LEAN_PIN = JSON { "programs": { "percolator", "oracleAdapter", "rewardModule", "insuranceModule", "oracleAmmMatcher", "percolatorVault": "<base58>" },
+ *   NEXT_PUBLIC_LEAN_PIN = JSON { "programs": { "percolator", "oracleAdapter", "rewardModule", "insuranceModule", "propAmm": "<base58>" },
  *                                 "dex": "<base58>", "quoteMint": "<base58>" (optional; mainnet default is native USDC),
  *                                 "addons": { "<role>": "<base58>" },
- *                                 "accounts": { "<role>": "<base58>" } }   (programs keys must be one of the six names above)
+ *                                 "accounts": { "<role>": "<base58>" } }   (programs keys must be one of the five names above)
  *   accounts roles (Toly v2 manifests only): markets.<sym>.{market,adapterCfg,rewardCfg,insPool,bufPool}, pythOracle.markets.<sym>.priceFeedAccount,
  *                                 ammVault.ctx, ammVault.vault.{state,portfolio,authority}. On mainnet-beta every such id the manifest lists must be pinned.
- *   addons roles: launcher.program, launcher.cfg, launcher.feedRegistry, feedRelay, relayRoot,
- *                                 betaGate.program, betaGate.cfg, pyth.pushProgram, pyth.receiver, earn.program, custody.program, risk.program, risk.cfgs.<i>,
- *                                 bufferTranche.program, bufferTranche.pins, tranches.<i>.program, tranches.<i>.cfg, longTailVault.program,
+ *   addons roles: launcher.program, launcher.cfg, launcher.cfgBuffer, launcher.feedRegistry, feedRelay, relayRoot,
+ *                                 pyth.pushProgram, pyth.receiver, risk.program, risk.cfgs.<i>,
  *                                 pyth.feeds.<SYM>.pda (base58), pyth.feeds.<SYM>.feedId (64 hex chars)
+ *
+ * rewardModule and propAmm may be absent from a manifest; when it lists them they are pinned like the others.
  *
  * mainnet-beta: the pin is MANDATORY and must name the Dex and every Core-side program the manifest lists; every add-on id in the manifest
  * must be pinned and equal; the quote mint must be native USDC unless the pin names another one. devnet / local: the pin is optional; when it
@@ -31,7 +32,7 @@ const B58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const HEX64 = /^[0-9a-f]{64}$/i;
 /** the pyth feed id roles carry a 32-byte hex feed id, not a base58 key */
 const isFeedIdRole = (k: string) => /^pyth\.feeds\..+\.feedId$/.test(k);
-export const CORE_PROGRAM_NAMES = ["percolator", "oracleAdapter", "rewardModule", "insuranceModule", "oracleAmmMatcher", "percolatorVault"];
+export const CORE_PROGRAM_NAMES = ["percolator", "oracleAdapter", "rewardModule", "insuranceModule", "propAmm"];
 const strMap = (v: unknown, what: string, allowed?: string[]): Record<string, string> | undefined => {
   if (v === undefined) return undefined;
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new ClusterMismatchError(`NEXT_PUBLIC_LEAN_PIN: ${what} must be an object`);
@@ -71,7 +72,8 @@ export function assertDeploymentPin(d: { programs: object; dex: PublicKey; quote
   const mainnet = cluster === "mainnet-beta";
   if (mainnet && !pin) throw new ClusterMismatchError("a mainnet-beta build needs NEXT_PUBLIC_LEAN_PIN (the program ids, Dex and quote mint it trusts): refusing the manifest's own ids");
   if (!pin) return;
-  const progs = d.programs as Record<string, PublicKey>;
+  // a program this deployment does not have (null) needs no pin
+  const progs = Object.fromEntries(Object.entries(d.programs as Record<string, PublicKey | null>).filter(([, id]) => id)) as Record<string, PublicKey>;
   const names = Object.keys(progs);
   if (mainnet) {
     if (!pin.dex) throw new ClusterMismatchError("NEXT_PUBLIC_LEAN_PIN names no dex: refusing");
@@ -89,19 +91,15 @@ export function assertDeploymentPin(d: { programs: object; dex: PublicKey; quote
 export function addonRoles(d: Record<string, any>): Record<string, string> {
   const out: Record<string, string> = {};
   const put = (role: string, v: unknown) => { if (v && typeof (v as PublicKey).toBase58 === "function") out[role] = (v as PublicKey).toBase58(); };
-  put("launcher.program", d.launcher?.program); put("launcher.cfg", d.launcher?.cfg); put("launcher.feedRegistry", d.launcher?.feedRegistry);
+  put("launcher.program", d.launcher?.program); put("launcher.cfg", d.launcher?.cfg); put("launcher.cfgBuffer", d.launcher?.cfgBuffer); put("launcher.feedRegistry", d.launcher?.feedRegistry);
   put("feedRelay", d.feedRelay); put("relayRoot", d.relayRoot);
-  put("betaGate.program", d.betaGate?.program); put("betaGate.cfg", d.betaGate?.cfg);
   put("pyth.pushProgram", d.pyth?.pushProgram); put("pyth.receiver", d.pyth?.receiver);
-  put("earn.program", d.earn?.program); put("custody.program", d.custody?.program); put("risk.program", d.risk?.program);
+  put("risk.program", d.risk?.program);
   (d.risk?.cfgs ?? []).forEach((c: PublicKey, i: number) => put(`risk.cfgs.${i}`, c));
-  put("bufferTranche.program", d.bufferTranche?.program); put("bufferTranche.pins", d.bufferTranche?.pins);
   for (const [sym, f] of Object.entries(d.pyth?.feeds ?? {}) as [string, { pda?: PublicKey; feedId?: string }][]) {
     put(`pyth.feeds.${sym}.pda`, f.pda);
     if (typeof f.feedId === "string") out[`pyth.feeds.${sym}.feedId`] = f.feedId.toLowerCase();
   }
-  (d.tranches ?? []).forEach((t: { program: PublicKey; cfg: PublicKey }, i: number) => { put(`tranches.${i}.program`, t.program); put(`tranches.${i}.cfg`, t.cfg); });
-  put("longTailVault.program", d.longTailVault?.program);
   return out;
 }
 
@@ -111,7 +109,11 @@ export function manifestAccountRoles(m: unknown): Record<string, string> {
   const obj = (v: unknown): Record<string, any> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {});
   const put = (role: string, v: unknown) => { if (v !== undefined && v !== null && v !== "") out[role] = String(v); };
   const j = obj(m);
-  for (const [sym, mk] of Object.entries(obj(j.markets))) for (const f of ["market", "adapterCfg", "rewardCfg", "insPool", "bufPool"]) put(`markets.${sym}.${f}`, obj(mk)[f]);
+  for (const [sym, mk] of Object.entries(obj(j.markets))) for (const f of ["market", "feed", "adapterCfg", "relayCfg", "rewardCfg", "insPool", "bufPool", "riskCfg", "riskLp"]) put(`markets.${sym}.${f}`, obj(mk)[f]);
+  // every matcher trade goes against the maker's portfolio at the maker's settings: a swapped one is a swapped counterparty
+  const maker = (role: string, v: unknown) => { for (const f of ["portfolio", "ctx"]) put(`${role}.${f}`, obj(v)[f]); };
+  maker("maker", j.maker);
+  for (const [sym, mk] of Object.entries(obj(j.markets))) maker(`markets.${sym}.maker`, obj(mk).maker);
   for (const [sym, mk] of Object.entries(obj(obj(j.pythOracle).markets))) put(`pythOracle.markets.${sym}.priceFeedAccount`, obj(mk).priceFeedAccount);
   const amm = obj(j.ammVault);
   put("ammVault.ctx", amm.ctx);

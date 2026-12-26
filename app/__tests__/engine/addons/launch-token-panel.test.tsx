@@ -1,0 +1,212 @@
+// @vitest-environment happy-dom
+/** Launching a market on any token: the search, what the server offers for a token, and the page before and during the one press. The flow itself runs on real programs in token-launch-*.it.test.ts. */
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Keypair } from "@solana/web3.js";
+const h = vi.hoisted(() => ({ wallet: {} as object, flow: vi.fn(), unfinished: [] as unknown[], chain: null as object | null }));
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => h.wallet }));
+vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readEnableChain: async () => { if (!h.chain) throw new Error("not read"); return h.chain; } }));
+vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
+vi.mock("@/lib/engine/addons/token-launch", async (o) => ({ ...(await o<object>()), launchTokenFlow: (...a: unknown[]) => h.flow(...a), unfinishedHere: async () => h.unfinished }));
+import { SWRConfig } from "swr";
+import { LaunchTokenPanel, type LaunchTokenPanelProps } from "@/components/lean/addons/LaunchTokenPanel";
+import { SEARCH_AGAIN_MS, TokenPicker } from "@/components/lean/addons/TokenPicker";
+import { OFFER_AGAIN_MS } from "@/hooks/lean/addons/useTokenLaunch";
+import { LaunchPaused, offeredLiquidity, U } from "@/lib/engine/addons/token-launch";
+import { resetFeedCache } from "@/lib/feeds/client";
+
+const key = () => Keypair.generate().publicKey, me = key(), good = key().toBase58(), other = key().toBase58(), bad = key().toBase58(), feed = key().toBase58(), ctx = { conn: {}, dep: { launcher: {}, pushFeed: {} } } as never;
+let flags: string[] = [], funded = true;
+const token = (mint: string, symbol: string, status: "ok" | "refused", reasons: string[] = []) =>
+  ({ mint, symbol, name: `${symbol} coin`, icon: null, decimals: 5, priceUsd: 0.000023, liquidityUsd: 80_000, holders: 1_234, topHoldersPct: 31.4, pools: ["Raydium SOL"], ageHours: 100, check: { status, tier: "thin", flags, reasons } });
+const NO = "This token's pools hold $8,200. A market needs at least $50,000.";
+/** what the next searches / offers answer, instead of the usual */
+const searches: (() => Promise<Response>)[] = [], offers: (() => Promise<Response>)[] = [];
+const json = (x: object, status = 200) => new Response(JSON.stringify(x), { status });
+const api = vi.fn(async (url: string, init?: RequestInit) => {
+  if (url.startsWith("/api/lean/tokens")) { if (searches.length) return searches.shift()!(); const q = decodeURIComponent(url.split("q=")[1] ?? ""), all = [token(good, "BONK", "ok"), token(other, "BONK2", "ok"), token(bad, "RUG", "refused", [NO, "second"])]; return json({ results: all.filter((t) => q.length < 32 || t.mint === q) }); }
+  if (init?.method === "POST") { if (offers.length) return offers.shift()!(); return json({ status: funded ? "exists" : "unfunded", ...(funded ? {} : { lamports: 4_899_840 }), feed, mint: good, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags, oiCapUsd: 5_000, spreadBps: 200, priceUsd: 0.000023 }); }
+  return json({ program: "p", set: "s", feeds: [] });
+});
+const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+const search = async (q: string) => { fireEvent.change(screen.getByTestId("token-search"), { target: { value: q } }); await tick(400); };
+/** each page has its own SWR cache: what one test was answered is not the next one's */
+const open = async (p: Partial<LaunchTokenPanelProps> = {}) => { const r = render(<SWRConfig value={{ provider: () => new Map() }}><LaunchTokenPanel ctx={ctx} usdcBalance={5_000n * U} {...p} /></SWRConfig>); await tick(1); return r; };
+const picked = async (p: Partial<LaunchTokenPanelProps> = {}) => { const r = await open(p); await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${good}`)); await tick(50); return r; };
+const text = (id: string) => screen.queryByTestId(id)?.textContent ?? null, submit = () => screen.getByTestId("launch-submit") as HTMLButtonElement;
+beforeEach(() => { vi.useFakeTimers(); resetFeedCache(); flags = []; funded = true; searches.length = 0; offers.length = 0; h.flow.mockReset(); h.unfinished = []; h.chain = null; h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t, signAllTransactions: async (t: unknown) => t }; api.mockClear(); vi.stubGlobal("fetch", api); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+describe("choosing a token", () => {
+  it("each result shows its pool, age and holders; a refused one says why in one sentence and cannot be picked", async () => {
+    await open(); await search("bonk"); expect(text(`token-facts-${good}`)).toBe("Pool depth $80,000Age 4 daysHolders 1,234Top 10 hold 31%Price from Raydium SOL");
+    expect(text(`token-reasons-${bad}`)).toBe(NO); expect((screen.getByTestId(`token-pick-${bad}`) as HTMLButtonElement).disabled).toBe(true); expect(screen.queryByTestId(`token-reasons-${good}`)).toBeNull();
+  });
+  it("a whole address picks itself; a name, a part of an address or an unsafe token does not", async () => {
+    await open(); await search(good); await tick(10); expect(screen.getByTestId("launch-token").textContent).toContain("BONK"); cleanup();
+    await open({ mint: good }); await tick(400); expect(screen.getByTestId("launch-token")).toBeTruthy(); cleanup();
+    for (const q of ["bonk", good.slice(0, 20), bad]) { await open(); await search(q); await tick(10); expect(screen.queryByTestId("launch-token")).toBeNull(); expect(screen.getByTestId("token-results")).toBeTruthy(); cleanup(); }
+  });
+  it("a deployment without price feeds says so instead of a search; a list that cannot be read hides nothing", async () => {
+    api.mockImplementationOnce(async () => json({ off: true }, 503)); render(<TokenPicker onPick={() => {}} />); await tick(10); expect(screen.getByTestId("token-search-off")).toBeTruthy(); cleanup(); resetFeedCache();
+    api.mockImplementationOnce(async () => { throw new TypeError("network"); }); render(<TokenPicker onPick={() => {}} />); await tick(10); expect(screen.getByTestId("token-search")).toBeTruthy();
+  });
+  it("a search that answers off shows its text and a retry that asks again", async () => {
+    searches.push(async () => json({ error: "not available on this deployment", off: true }, 503)); await open(); await search("bonk"); expect(text("token-search-error")).toContain("not available on this deployment");
+    fireEvent.click(screen.getByTestId("token-search-error").querySelector("button")!); await tick(400); expect(screen.getByTestId("token-results")).toBeTruthy();
+  });
+  it("a busy search is asked again by itself and says so; after the last try there is a button; other words end the asking for the old ones", async () => {
+    const busy = async () => json({ error: "Token search is not answering right now. Try again shortly." }, 503); searches.push(busy); await open(); await search("bonk");
+    expect(text("token-search-busy")).toMatch(/Still searching/); expect(screen.queryByTestId("token-search-error")).toBeNull(); await tick(SEARCH_AGAIN_MS[0]! + 100); expect(screen.getByTestId("token-results")).toBeTruthy();
+    for (let i = 0; i <= SEARCH_AGAIN_MS.length; i++) searches.push(busy); await search("WIFFY"); const before = api.mock.calls.length;
+    for (const ms of SEARCH_AGAIN_MS) { expect(screen.getByTestId("token-search-busy")).toBeTruthy(); await tick(ms + 100); }
+    expect(api.mock.calls.length - before).toBe(SEARCH_AGAIN_MS.length); expect(screen.getByTestId("token-search-error").querySelector("button")).toBeTruthy(); await tick(60_000); expect(api.mock.calls.length - before).toBe(SEARCH_AGAIN_MS.length);
+    searches.push(busy); await search("OLD"); await search("NEW"); await tick(30_000); expect(api.mock.calls.filter(([u]) => u.endsWith("q=OLD"))).toHaveLength(1);
+  });
+});
+
+describe("what the server offers for it", () => {
+  it("terms and what every step costs; a feed that is not there yet costs its rent and one approval more", async () => {
+    await picked(); expect(text("launch-cap")).toContain("$136 a side"); // a fifth of the $680 that go in; with much more the depth of the token's own pools counts
+    fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "50000" } }); expect(text("launch-cap")).toContain("$4,500 a side"); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "1000" } }); expect(text("launch-ladder")).toContain("Opens at 2×. 3× needs $5,000."); expect(text("launch-step-feed") ?? screen.getByTestId("launch-panel").textContent).toContain("running already"); expect(text("launch-approvals")).toBe("1 wallet approval"); expect(submit().disabled).toBe(false); cleanup();
+    funded = false; await picked(); expect(screen.getByTestId("launch-panel").textContent).toContain("0.005 SOL"); expect(text("launch-approvals")).toBe("2 wallet approvals"); cleanup();
+    h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t }; await picked(); expect(text("launch-approvals")).toBe("5 wallet approvals");
+  });
+  it("asked with a quote only: looking at a token starts no feed", async () => { await picked(); const posts = api.mock.calls.filter(([, i]) => i?.method === "POST").map(([, i]) => JSON.parse(i!.body as string)); expect(posts).toEqual([{ mint: good, quote: true }]); });
+  it("refused: the reasons, and no form", async () => { offers.push(async () => json({ status: "refused", reasons: [NO] }, 422)); await picked(); expect(text("launch-refused")).toBe(NO); expect(screen.queryByTestId("launch-submit")).toBeNull(); });
+  it("busy: asked again by itself; after the last try its words and a retry; another answer: its words at once", async () => {
+    const busy = async () => json({ error: "This token cannot be checked right now. Try again shortly." }, 503), asked = () => api.mock.calls.filter(([, i]) => i?.method === "POST").length;
+    offers.push(busy); await picked(); expect(screen.queryByTestId("launch-offer-failed")).toBeNull(); expect(submit().disabled).toBe(true); await tick(OFFER_AGAIN_MS[0]! + 100); expect(asked()).toBe(2); expect(submit().disabled).toBe(false); cleanup(); api.mockClear();
+    for (let i = 0; i <= OFFER_AGAIN_MS.length; i++) offers.push(busy); await picked(); for (const ms of OFFER_AGAIN_MS) await tick(ms + 100); expect(asked()).toBe(1 + OFFER_AGAIN_MS.length); expect(text("launch-offer-failed")).toContain("cannot be checked right now");
+    fireEvent.click(screen.getByTestId("launch-offer-failed").querySelector("button")!); await tick(50); expect(submit().disabled).toBe(false); cleanup();
+    offers.push(async () => json({ error: "You can start 5 price feeds an hour. Try again later.", retryAfterSec: 90 }, 429)); await picked(); expect(text("launch-offer-failed")).toContain("Try again in 90 seconds");
+  });
+});
+
+describe("before the press", () => {
+  it("a flagged token that is not ticked says that this is why the button is off", async () => {
+    flags = ["copycat"]; await picked(); expect(submit().disabled).toBe(true); expect(text("launch-problems")).toBe("Tick the token address check above before launching.");
+    fireEvent.click(screen.getByTestId("launch-mint-tick")); expect(text("launch-problems")).toBeNull(); expect(submit().disabled).toBe(false);
+  });
+  it("a flagged token asks for the exact mint to be ticked, for each token anew", async () => {
+    flags = ["copycat"]; await picked(); expect(submit().disabled).toBe(true); expect(screen.getByTestId("launch-mint-tick").parentElement!.textContent).toContain(good); fireEvent.click(screen.getByTestId("launch-mint-tick")); expect(submit().disabled).toBe(false);
+    fireEvent.click(screen.getByTestId("launch-change")); await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${other}`)); await tick(50); expect((screen.getByTestId("launch-mint-tick") as HTMLInputElement).checked).toBe(false); expect(submit().disabled).toBe(true);
+  });
+  it("it says what the money does, that it can be lost, when it can come back; it never says that closing always works", async () => {
+    await picked(); expect(text("launch-risk")).toBe("You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position. One open position, however small, keeps it locked in."); expect(text("launch-earn")).toMatch(/per \$1,000 traders open, before price moves/); const t = text("launch-know")!; expect(t).toMatch(/loses when traders win/); expect(t).toMatch(/Put in only what you can lose/); expect(t).toMatch(/take your liquidity back whenever nobody has an open position/); expect(t).not.toMatch(/always/i);
+  });
+  it("the losses in the tests stand beside a token for which the server suggests the wider spread, whatever spread is chosen, and not beside an ordinary one", async () => {
+    await picked(); expect(text("launch-wild")).toBe("In 2 of 5 tests the creator lost money."); fireEvent.change(screen.getByTestId("launch-spread"), { target: { value: "1" } }); expect(text("launch-wild")).not.toBeNull(); cleanup();
+    offers.push(async () => json({ status: "exists", feed, mint: good, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags, oiCapUsd: 5_000, spreadBps: 100, priceUsd: 0.000023 })); await picked(); expect(submit().disabled).toBe(false); expect(text("launch-wild")).toBeNull();
+  });
+  it("too little USDC, or an empty buffer: named, and the button is off", async () => {
+    await picked({ usdcBalance: 100n * U }); expect(text("launch-problems")).toMatch(/You need 880 USDC; this wallet has 100/); expect(submit().disabled).toBe(true); cleanup();
+    await picked(); fireEvent.change(screen.getByTestId("launch-buffer"), { target: { value: "0" } }); expect(text("launch-problems")).toMatch(/loss buffer/); expect(submit().disabled).toBe(true);
+  });
+  it("no spread under 1 % can be chosen, and the server's own is the first choice", async () => { await picked(); const s = screen.getByTestId("launch-spread") as HTMLInputElement; expect(s.value).toBe("2%"); fireEvent.change(s, { target: { value: "0.2" } }); fireEvent.blur(s); expect(s.value).toBe("1%"); expect((screen.getByTestId("dial-spread-less") as HTMLButtonElement).disabled).toBe(true); });
+  it("on a phone nothing asks for more than two narrow columns", async () => { const { container } = await picked(); for (const g of container.querySelectorAll<HTMLElement>(".grid")) expect(g.className).not.toMatch(/(^|\s)grid-cols-([3-9]|\[)/); });
+});
+
+describe("the press", () => {
+  it("the highest leverage and the spread the creator picks are what the launch sends; the earnings example follows the spread", async () => {
+    h.flow.mockReturnValue(new Promise(() => {})); await picked({ usdcBalance: 10_000n * U });
+    expect(text("launch-stairs")).toContain("3×$5,0005×$20,000");
+    fireEvent.change(screen.getByTestId("launch-maxlev"), { target: { value: "3" } }); expect(text("launch-stairs")).toContain("3×$5,000"); expect(text("launch-stairs")).not.toContain("5×");
+    fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "5000" } }); expect(text("launch-ladder")).toBe("Opens at 2×, 3× after 1 trade.");
+    fireEvent.change(screen.getByTestId("launch-spread"), { target: { value: "1.5" } });
+    fireEvent.click(submit()); await tick(20);
+    expect((h.flow.mock.calls[0]![1] as { choices: object }).choices).toEqual({ spreadBps: 150n, lpAmount: 5_000n * U, bufAmount: 200n * U, maxLevX100: 300n });
+  });
+  it("the finished page names the market and what is in it, and gives its link", async () => {
+    const market = key().toBase58(); h.flow.mockResolvedValueOnce({ market, record: key().toBase58(), state: {}, signatures: [] });
+    await picked(); fireEvent.click(submit()); await tick(50);
+    expect(screen.getByTestId("launch-done").textContent).toContain("Your BONK market is open");
+    expect(text("done-mint")).toContain(good.slice(0, 4)); expect(text("done-market")).toContain(market.slice(0, 4));
+    expect(text("done-liquidity")).toContain("$680"); expect(text("done-buffer")).toContain("$200"); expect(text("done-size")).toContain("$136 a side");
+    expect(text("done-leverage")).toContain("2×"); expect(text("done-leverage")).toContain("3× possible from $5,000");
+    expect(text("done-spread")).toContain("2%"); expect(text("done-fee")).toContain("0.1%");
+    expect((screen.getByTestId("done-link") as HTMLInputElement).value.endsWith(`/trade/${market}`)).toBe(true);
+  });
+  it("before a token is picked the page says which tokens qualify, offers tokens that qualify, and Back returns to it", async () => {
+    window.history.replaceState(null, "", "/create");
+    const usual = api.getMockImplementation()!;
+    api.mockImplementation(async (url: string, init?: RequestInit) => (url === "/api/lean/qualifying" ? json({ results: [token(other, "BONK2", "ok"), token(good, "BONK", "ok")] }) : usual(url, init)));
+    try {
+      await open({ marketsOn: (m) => (m === good ? [{ address: feed, name: "BONK" }] : []), latest: [{ market: feed, mint: null, symbol: "WIF", liquidity: 5_000n * U, age: 100n }] }); await tick(50);
+      expect(text("start-rules")).toContain("At least $25,000"); expect(text("start-rules")).toContain("24 hours");
+      expect(text("start-latest")).toContain("WIF"); expect(screen.queryByTestId(`start-token-${good}`)).toBeNull(); // it has a market already
+      fireEvent.click(screen.getByTestId(`start-token-${other}`)); await tick(50);
+      expect(window.location.search).toBe(`?mint=${other}`); expect(screen.getByTestId("launch-token").textContent).toContain("BONK2"); expect(screen.queryByTestId("create-start")).toBeNull();
+      window.history.replaceState(null, "", "/create"); fireEvent(window, new PopStateEvent("popstate")); await tick(50);
+      expect(screen.queryByTestId("launch-token")).toBeNull(); expect(screen.getByTestId("create-start")).toBeTruthy();
+    } finally { api.mockImplementation(usual); window.history.replaceState(null, "", "/"); }
+  });
+  it("every wallet prompt is named with its reason before the press, and a running launch shows its clock", async () => {
+    funded = false; await picked(); expect(screen.getByTestId("launch-why").querySelectorAll("li")).toHaveLength(2); expect(text("launch-why")).toContain("Pay for BONK's price feed"); expect(text("launch-why")).toContain("four transactions"); cleanup();
+    funded = true; h.flow.mockReturnValue(new Promise(() => {})); await picked(); expect(screen.getByTestId("launch-why").querySelectorAll("li")).toHaveLength(1);
+    fireEvent.click(submit()); await tick(3_100); expect(text("launch-elapsed")).toContain("Working: 3 s");
+  });
+  it("sends what the page shows; the boxes keep it when the launch stops, and the next press sends the same", async () => {
+    h.flow.mockRejectedValueOnce(new LaunchPaused("Stopped. The price feed is paid for: press Launch to go on.")); await picked(); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "2500" } }); fireEvent.click(submit()); await tick(20);
+    const sent = h.flow.mock.calls[0]![1] as { mint: string; choices: object }; expect(sent).toMatchObject({ mint: good, choices: { spreadBps: 200n, lpAmount: 2_500n * U, bufAmount: 200n * U } }); expect(text("launch-error")).toMatch(/paid for/);
+    expect((screen.getByTestId("launch-lp") as HTMLInputElement).value).toBe("2500"); h.flow.mockResolvedValueOnce({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] }); fireEvent.click(submit()); await tick(20);
+    expect((h.flow.mock.calls[1]![1] as typeof sent).choices).toEqual(sent.choices); expect(screen.getByTestId("launch-done")).toBeTruthy(); expect(screen.getByTestId("launch-trade").closest("a")!.getAttribute("href")).toMatch(/^\/trade\//);
+  });
+  it("two presses at once are one launch; the boxes are locked while it runs", async () => {
+    h.flow.mockReturnValue(new Promise(() => {})); await picked(); const b = submit(); fireEvent.click(b); fireEvent.click(b); await tick(20); expect(h.flow).toHaveBeenCalledTimes(1); expect((screen.getByTestId("launch-lp") as HTMLInputElement).disabled).toBe(true); expect(screen.queryByTestId("launch-change")).toBeNull();
+  });
+  it("a stopped launch is offered once, whether this browser or the chain knows it, and finishing goes to that market", async () => {
+    const record = key().toBase58(), market = key().toBase58(); h.unfinished = [{ launch: { record, market, mint: good, symbol: "BONK" }, state: {}, unsure: false }]; h.flow.mockReturnValue(new Promise(() => {}));
+    await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); expect(screen.getAllByTestId("launch-finish")).toHaveLength(1); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect((h.flow.mock.calls[0]![1] as { resume: { toBase58(): string } }).resume.toBase58()).toBe(record);
+  });
+  it("while one is finished, no sentence sends its creator to Launch; a second market on the token goes out only as one its creator was told of", async () => {
+    h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: { buffered: true }, unsure: false }]; h.flow.mockReturnValue(new Promise(() => {}));
+    await picked(); expect(text("launch-second")).toMatch(/makes a second market and pays again/); fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[0]![1]).toMatchObject({ another: true }); expect(text("launch-elapsed")).toMatch(/press Launch again/); cleanup();
+    await picked(); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(h.flow.mock.calls[1]![1]).not.toHaveProperty("another"); expect(text("launch-elapsed")).toMatch(/press Finish launch\. Do not start a second one/); cleanup();
+    h.unfinished = []; await picked(); fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[2]![1]).not.toHaveProperty("another");
+  });
+  it("one whose first transaction may still land says that it is not known", async () => { h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: {}, unsure: true }]; await open(); await tick(20); expect(screen.getByTestId("launch-panel").textContent).toMatch(/not known yet whether it reached the network/); });
+  it("without a wallet there is a connect button and no launch", async () => { h.wallet = { publicKey: null }; await picked({ usdcBalance: undefined }); expect(screen.queryByTestId("launch-submit")).toBeNull(); expect(screen.getByText("Connect")).toBeTruthy(); });
+});
+
+describe("a launch finished without this browser's numbers", () => {
+  const unopened = () => [{ record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }];
+  it("sends the cautious spread and leverage cap, says so, and the finished page claims nothing it has not read", async () => {
+    const u = unopened(); h.flow.mockResolvedValueOnce({ market: u[0]!.market, record: u[0]!.record, state: {}, signatures: [] });
+    await open({ unopened: u }); await tick(20);
+    expect(screen.getByTestId(`launch-unfinished-${u[0]!.record}`).textContent).toContain("leverage never above 2×");
+    fireEvent.click(screen.getByTestId("launch-finish")); await tick(50);
+    expect((h.flow.mock.calls[0]![1] as { choices: object }).choices).toMatchObject({ spreadBps: 200n, maxLevX100: 200n });
+    expect(text("done-spread")).toContain("…"); expect(text("done-leverage")).toContain("…"); expect(text("done-liquidity")).toContain("…");
+  });
+  it("shows what the chain says the market got", async () => {
+    const u = unopened(); h.flow.mockResolvedValueOnce({ market: u[0]!.market, record: u[0]!.record, state: {}, signatures: [] });
+    h.chain = { stage: "ready", lpEquity: 6_000n * U, cfg: { spreadBps: 150n, ceilX100: 200n, lLaunch: 200n, thr: [5_000n * U, 20_000n * U, 100_000n * U], lev: [300n, 300n, 300n] } };
+    await open({ unopened: u }); await tick(20); fireEvent.click(screen.getByTestId("launch-finish")); await tick(50);
+    expect(text("done-spread")).toContain("1.5%"); expect(text("done-leverage")).toContain("2×"); expect(text("done-leverage")).toContain("rises to 3× as people trade"); expect(text("done-liquidity")).toContain("$6,000");
+  });
+});
+
+describe("the browser's Back button during a launch", () => {
+  it("is not pressed a second time by Launch another", async () => {
+    window.history.replaceState(null, "", "/create");
+    const market = key().toBase58(); let done: (x: object) => void = () => {};
+    h.flow.mockReturnValue(new Promise((r) => { done = r; }));
+    await picked(); fireEvent.click(submit()); await tick(20);
+    window.history.replaceState(null, "", "/create"); fireEvent(window, new PopStateEvent("popstate")); await tick(20);
+    await act(async () => { done({ market, record: key().toBase58(), state: {}, signatures: [] }); }); await tick(50);
+    const back = vi.spyOn(window.history, "back");
+    fireEvent.click(screen.getByTestId("launch-again")); await tick(20);
+    expect(back).not.toHaveBeenCalled(); back.mockRestore();
+  });
+  it("offers 1,000 dollars, less where that is much for the token's pools, never less than a launch needs", () => {
+    expect([null, NaN, 5e6, 116_280, 116_000, 50_000, 7_000, 100, 0].map((d) => Number(offeredLiquidity(d)) / 1e6)).toEqual([1000, 1000, 1000, 1000, 990, 430, 100, 100, 100]);
+  });
+  it("warns when the liquidity is large for the token's pools, where somebody can gain by pushing its price", async () => {
+    await picked(); const put = (v: string) => fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: v } });
+    expect((screen.getByTestId("launch-lp") as HTMLInputElement).value).toBe("680"); // the pools hold $80,000: up to $688
+    put("688"); expect(screen.queryByTestId("launch-thin")).toBeNull();
+    put("689"); expect(text("launch-thin")).toBe("Too much for this token: above $688 a stranger can push its price in the DEX and earn from your liquidity, the coin's own creator from $168.");
+    expect(text("launch-worst")).toContain("with nobody pushing the token");
+  });
+});

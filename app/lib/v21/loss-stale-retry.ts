@@ -17,6 +17,7 @@
  *
  * Reduces and closes never needed refreshes; they simply never see a 121.
  */
+import { isRefusedAfterSigning } from "@/lib/error-text";
 import { extractErrorCode } from "@/lib/errorMessages";
 import { isDevnetV21Enabled } from "./flag";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
@@ -89,7 +90,7 @@ export async function withLossStaleRetry<T>(send: () => Promise<T>, opts: LossSt
       done();
       return out;
     } catch (e) {
-      if (!isLossStaleError(e, opts.wrapperProgramId) || i >= delays.length || opts.abortSignal?.aborted) {
+      if (!isLossStaleError(e, opts.wrapperProgramId) || isRefusedAfterSigning(e) || i >= delays.length || opts.abortSignal?.aborted) {
         done();
         throw e;
       }

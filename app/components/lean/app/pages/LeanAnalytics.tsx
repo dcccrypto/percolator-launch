@@ -10,7 +10,11 @@ import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useLeanApp } from "../LeanAppProvider";
 import { HistoryTable, LiquidationsTable, StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useMarketNames, useOrderedMarkets } from "../shared";
-import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, mono, price, qty, shortKey, tdCls, thCls, usd } from "../ui";
+import { DeploymentGate, Empty, Retrying, Notice, PageShell, Panel, Stat, StatGrid, mono, shortKey, tdCls, thCls, usd } from "../ui";
+import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
+import { closeLine } from "@/lib/engine/addons/seat/read";
+import { MarketImg } from "../TokenImg";
+import { MarkPx } from "../displayMarks";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
 const DAY = 24 * 3600 * 1000;
@@ -20,7 +24,7 @@ const money = (v: number): string => `$${v.toLocaleString(undefined, { maximumFr
 const pct = (v: bigint): string => `${(Number(v) / 100).toFixed(2)}%`;
 
 /** price over time as a plain SVG line; needs two or more fills */
-function PriceLine({ rows }: { rows: IndexerTrade[] }) {
+function PriceLine({ rows, per }: { rows: IndexerTrade[]; /** tokens in one unit of the market */ per: bigint }) {
   const pts = useMemo(() => rows.filter((r) => r.price !== null && r.created_at).map((r) => ({ t: Date.parse(r.created_at!), p: r.price as number })).sort((a, b) => a.t - b.t), [rows]);
   if (pts.length < 2) return <p data-testid="lean-analytics-chart-empty" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">Not enough fills yet to draw a price line. It needs at least two.</p>;
   const W = 800, H = 220, PX = 8, PY = 14;
@@ -30,7 +34,7 @@ function PriceLine({ rows }: { rows: IndexerTrade[] }) {
   const y = (p: number) => H - PY - (hi === lo ? 0.5 : (p - lo) / (hi - lo)) * (H - 2 * PY);
   const d = pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.p).toFixed(1)}`).join(" ");
   const up = pts[pts.length - 1].p >= pts[0].p;
-  const fmt = (v: number) => `$${v.toLocaleString(undefined, { maximumFractionDigits: 4 })}`;
+  const fmt = (v: number) => tokenPxText(BigInt(Math.round(v * 1e6)), per);
   return (
     <div className="px-4 pb-4">
       <svg data-testid="lean-analytics-chart" viewBox={`0 0 ${W} ${H}`} className="h-[220px] w-full" role="img" aria-label="Fill price over time" preserveAspectRatio="none">
@@ -51,20 +55,21 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
   const t = useIndexerTrades({ market: addr, limit: 500 });
   const day = t.rows?.filter(within24h);
   const vol = day?.reduce((s, r) => s + notionalOf(r), 0);
+  const line = it.margins ? (it.bySeat ? closeLine(it.margins, !!it.limitsInput?.book) : it.margins.mmBps) : null;
   const li = it.limitsInput?.market, lim = it.limits;
   const oiNote = (v: bigint | undefined) => (v === undefined ? "–" : usd((v * it.markPrice) / 1_000_000n, 0));
   return (
     <>
       <Panel testid="lean-analytics-stats" title="Market" right={<StatusBadge it={it} />}>
         <StatGrid cols={4}>
-          <Stat label="Mark" testid="lean-analytics-mark" value={price(it.markPrice)} />
+          <Stat label="Mark" testid="lean-analytics-mark" value={<MarkPx it={it} />} />
           <Stat label="Funding 8h" testid="lean-analytics-funding" value={fundingText(it)} hint="Positive: longs pay shorts" />
-          <Stat label="Open interest long" testid="lean-analytics-oi-long" value={li ? `${qty(li.oiLong, 3)} (${oiNote(li.oiLong)})` : "–"} />
-          <Stat label="Open interest short" testid="lean-analytics-oi-short" value={li ? `${qty(li.oiShort, 3)} (${oiNote(li.oiShort)})` : "–"} />
+          <Stat label="Open interest long" testid="lean-analytics-oi-long" value={lim ? `${tokenQtyText(lim.usersLong, tokensPer(it), 3)} (${oiNote(lim.usersLong)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
+          <Stat label="Open interest short" testid="lean-analytics-oi-short" value={lim ? `${tokenQtyText(lim.usersShort, tokensPer(it), 3)} (${oiNote(lim.usersShort)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
           <Stat label="Max leverage" testid="lean-analytics-maxlev" value={maxLevText(it)} />
-          <Stat label="Margins IM / MM" testid="lean-analytics-margins" value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(it.margins.mmBps) / 100).toFixed(1)}%` : "–"} />
+          <Stat label="Margins IM / MM" testid="lean-analytics-margins" value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"} />
           <Stat label="Trade fee" testid="lean-analytics-fee" value={it.margins ? pct(it.margins.tradeFeeBps) : "–"} />
-          <Stat label="Room to buy / sell" testid="lean-analytics-room" value={lim ? `${qty(lim.roomBuy, 3)} / ${qty(lim.roomSell, 3)}` : "–"} hint="How much a taker can still buy or sell before this market's capacity refuses" />
+          <Stat label="Room to buy / sell" testid="lean-analytics-room" value={lim ? `${tokenQtyText(lim.roomBuy, tokensPer(it), 3)} / ${tokenQtyText(lim.roomSell, tokensPer(it), 3)}` : "–"} hint="How much a taker can still buy or sell before this market's capacity refuses" />
         </StatGrid>
       </Panel>
       <Panel testid="lean-analytics-activity" title="Activity (24 h)">
@@ -78,7 +83,7 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
         {t.error && <p className="mt-2 text-[12px] text-[var(--short)]">{t.error}</p>}
       </Panel>
       <Panel testid="lean-analytics-price" title="Price (fills)" pad={false}>
-        {!t.enabled ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">No indexer is configured for this build.</p> : !t.rows ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">{t.error ?? "Loading…"}</p> : <PriceLine rows={t.rows} />}
+        {!t.enabled ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">No indexer is configured for this build.</p> : !t.rows ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">{t.error ?? "Loading…"}</p> : <PriceLine rows={t.rows} per={tokensPer(it)} />}
       </Panel>
       <HistoryTable market={addr} title="Recent trades" testid="lean-analytics-history" limit={25} names={names} />
       <LiquidationsTable market={addr} names={names} testid="lean-analytics-liquidations" />
@@ -114,7 +119,7 @@ function Overview() {
       <Panel title="All markets" testid="lean-analytics-totals">
         <StatGrid cols={6}>
           <Stat label="Open interest" testid="lean-analytics-total-oi" value={m.items ? usd(oi, 0) : "…"} />
-          <Stat label="Volume 24h" testid="lean-analytics-total-volume" value={idx(money(totalVol))} hint="Over the latest 1,000 fills in the indexer" />
+          <Stat label="Volume 24h" testid="lean-analytics-total-volume" value={idx(money(totalVol))} hint="From the latest 1,000 trades" />
           <Stat label="Trades 24h" testid="lean-analytics-total-trades" value={idx(totalN)} />
           <Stat label="Trading" testid="lean-analytics-n-live" value={m.items ? count("live") : "…"} />
           <Stat label="Setting up" testid="lean-analytics-n-setup" value={m.items ? settingUp : "…"} />
@@ -123,7 +128,7 @@ function Overview() {
         <div className="mt-4"><StatGrid cols={6}><Stat label="Liquidations recorded" testid="lean-analytics-total-liquidations" value={liq.rows ? liq.rows.length : liq.error ? "–" : "…"} /></StatGrid></div>
         {t.error && <p className="mt-2 text-[12px] text-[var(--short)]">{t.error}</p>}
       </Panel>
-      {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-analytics-error">{m.error ?? m.addonsError} It retries on its own.</Notice>
+      {(m.error || m.addonsError) && !m.items ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-analytics-error" />
         : !m.items ? <div data-testid="lean-analytics-loading" className="h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />
         : m.ordered.length === 0 ? (listPartial(m.items) ? <Empty testid="lean-analytics-unread" title="Markets could not be loaded right now. The page keeps trying." /> : <Empty testid="lean-analytics-empty" title="No markets yet.">Nothing to analyse until a market is launched.</Empty>)
         : (
@@ -136,8 +141,8 @@ function Overview() {
                     const a = it.address.toBase58(), s = stats.get(a);
                     return (
                       <tr key={a} data-testid="lean-analytics-row" data-market={a} className="border-t border-[var(--border)]">
-                        <td className={tdCls}><Link className="hover:text-[var(--accent)]" href={`/analytics/${a}`}>{m.nameOf(it)}</Link><MarketNotes it={it} /></td>
-                        <td className={`${tdCls} text-right`} style={mono}>{price(it.markPrice)}</td>
+                        <td className={tdCls}><Link className="hover:text-[var(--accent-text)]" href={`/analytics/${a}`}><span className="inline-flex items-center gap-1.5 align-middle"><MarketImg it={it} size={18} />{m.nameOf(it)}</span></Link><MarketNotes it={it} /></td>
+                        <td className={`${tdCls} text-right`} style={mono}><MarkPx it={it} /></td>
                         <td className={`${tdCls} text-right`} style={mono}>{(() => { const o = openInterestNotional(it); return o === null ? "–" : usd(o, 0); })()}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{!t.rows ? "–" : money(s?.vol ?? 0)}</td>
                         <td className={`${tdCls} text-right`} style={mono}>{!t.rows ? "–" : s?.n ?? 0}</td>

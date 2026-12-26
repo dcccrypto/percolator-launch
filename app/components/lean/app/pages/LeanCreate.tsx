@@ -1,41 +1,42 @@
 "use client";
 
-/** /create on the Lean engine: the launch panel (2 approvals, resumable). */
-import { useState } from "react";
-import { reviewFor, STATE_TEXT } from "@/lib/engine/addons/review-status";
-import { CreateMarketPanel, type Opening } from "../../addons/CreateMarketPanel";
-import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
+/** /create on the Lean engine: launch a market on any token (LaunchTokenPanel), with the wallet's USDC, the faucet and the wallet's markets that are not open yet. `?mint=` looks a token up at once. */
+import { useSearchParams } from "next/navigation";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
-import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
+import { marketGroup } from "@/lib/engine/addons/views/market-order";
+import { LaunchTokenPanel } from "../../addons/LaunchTokenPanel";
+import { useLeanAccount, useLeanApp, useLeanAppFaucet } from "../LeanAppProvider";
+import { isCreator, useOrderedMarkets } from "../shared";
+import { BusyButton } from "../kit";
 import { DeploymentGate, Notice, PageShell } from "../ui";
 
 export default function LeanCreate() {
   const app = useLeanApp();
-  const review = reviewFor("launcher");
+  const wallet = useWalletCompat().publicKey ?? null;
+  const m = useOrderedMarkets();
+  const a = useLeanAccount();
+  const faucet = useLeanAppFaucet();
+  const mint = useSearchParams()?.get("mint") ?? null;
   const { ctx, caps } = app.addons;
-  const m = useLeanMarkets(), accountBusy = useLeanAccount().actions.busy !== null, w = useWalletCompat();
-  // whose press the shared status and error lines are about: an older action's error is not this market's
-  const [pressed, setPressed] = useState<string | null>(null);
-  // the opening step of the market just created, on the same screen: the same box and the same two approvals as on its market page
-  const opening = (market: string): Opening => {
-    const it = m.items?.find((x) => x.address.toBase58() === market), key = `${market}:${w.publicKey?.toBase58()}`, mine = pressed === key;
-    if (it?.trading?.stage === "ready") return { open: true, step: null };
-    return { open: false, step: (
-      <>
-        {it?.trading ? <EnableTradingBox item={it} id={market.slice(0, 6)} busy={m.busy !== null || accountBusy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...a) => { setPressed(key); void m.enableTrading(...a); }} /> : <p data-testid="launcher-open-wait" role="status" className="text-[12px] text-[var(--text-secondary)]">{m.error ? `Your new market could not be read just now: ${m.error} It retries on its own.` : "Reading your new market…"}</p>}
-        {mine && m.busy !== null && m.status && <p data-testid="launcher-open-status" role="status" aria-live="polite" className="mt-2 text-[12px] text-[var(--text-secondary)]">{m.status}</p>}
-        {mine && m.busy === null && m.actionError && <p data-testid="launcher-open-error" role="alert" className="mt-2 text-[12px] text-[var(--short)]">{m.actionError}</p>}
-      </>
-    ) };
-  };
+  // only a market that was never opened: one whose creator took the liquidity out is on My markets
+  const unopened = m.ordered.flatMap((it) => (it.record && it.mint && it.trading?.stage === "no-risk" && marketGroup(it) !== "ended" && isCreator(it, wallet)
+    ? [{ market: it.address.toBase58(), record: it.record.toBase58(), mint: it.mint, symbol: m.nameOf(it) }] : []));
+  // newest first, for the start page: only markets that are open and trade
+  const latest = m.ordered.filter((it) => !!it.mint && it.launchSlot != null && marketGroup(it) === "live")
+    .sort((a, b) => (a.launchSlot! > b.launchSlot! ? -1 : 1)).filter((it, i, all) => all.findIndex((x) => x.mint === it.mint) === i).slice(0, 5) // one line per token
+    .map((it) => ({ market: it.address.toBase58(), mint: it.mint ?? null, symbol: m.nameOf(it), liquidity: it.trading ? it.trading.lpEquity : null, age: it.nowSlot > it.launchSlot! ? it.nowSlot - it.launchSlot! : null }));
+  const marketsOn = (x: string) => m.ordered.filter((it) => it.mint === x && marketGroup(it) === "live").map((it) => ({ address: it.address.toBase58(), name: m.nameOf(it) }));
+  const testUsdc = faucet.enabled ? (
+    <span className="flex flex-col gap-2 text-[13px]">
+      <BusyButton variant="secondary" fullWidth data-testid="lean-faucet" busy={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</BusyButton>
+      {faucet.msg && <span data-testid="lean-faucet-msg">{faucet.msg}</span>}
+    </span>
+  ) : undefined;
   return (
-    <PageShell testid="lean-create-page" eyebrow="LAUNCH" title={<><span className="font-normal">Launch a </span>Market</>} subtitle="Pick a token, set the dials, launch.">
+    <PageShell testid="lean-create-page" eyebrow="LAUNCH" title={<span className="text-[32px] leading-10 sm:text-[40px] sm:leading-[48px]"><span className="font-normal">Launch a </span>Market</span>}>
       <DeploymentGate error={app.error} ready={!!app.adapter && app.addons.loaded}>
-        {!ctx || !caps?.createMarket ? <Notice tone="warn" testid="lean-create-unavailable">Market creation is not available right now.</Notice> : (
-          <div data-testid="lean-create-panel">
-            <CreateMarketPanel ctx={ctx} opening={opening} />
-            {review ? <details data-testid="lean-create-review" data-state={review.state} className="mt-4 text-[12px] text-[var(--text-secondary)]"><summary className="cursor-pointer">Launcher: {STATE_TEXT[review.state]}. Test network only.</summary><p className="mt-2 max-w-[75ch]">{review.note}</p></details> : null}
-          </div>
+        {!ctx || !caps?.tokenMarkets ? <Notice tone="warn" testid="lean-create-unavailable">Launching a market is not available right now.</Notice> : (
+          <LaunchTokenPanel ctx={ctx} mint={mint} marketsOn={marketsOn} unopened={unopened} latest={latest} usdcBalance={wallet ? a.tokenBalance : undefined} faucet={testUsdc} onOpened={() => { void m.refresh(); void a.refresh(); }} />
         )}
       </DeploymentGate>
     </PageShell>

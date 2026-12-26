@@ -1,47 +1,39 @@
 /**
- * "Enable trading" for a launcher-created market (the creator's setup of the RiskController, ~/leanmig/e2e/journey/journey.ts S3 step by step):
- *   1/2 InitRisk: create the RC cfg (552 B) + the LP portfolio (Core, owner = the RC PDA) + InitRisk with the dials
- *   2/2 InitReceiver x2 + LP provision in ONE transaction (ux-speed-1223): create two receiver portfolios + op 12 for each side (rxLong, rxShort), then Core deposits into
- *       the LP (the creator's amount) and into each receiver (RX_DEPOSIT: the receivers' gate needs IM(leg + 4 atoms) + fee). The two used to be separate prompts
- *       (840 B and 542 B); together 929 B as one transaction (measured; 1358 B as two), inside the 1232 B packet (a test holds that). InitRisk stays alone: with the receivers it would be over the limit.
- * A market that an older version of this app left half-way (receivers set up, no liquidity) still gets its own liquidity-only step.
- * Each step is its own transaction (one wallet prompt) and the flow is DRIVEN BY CHAIN STATE, not by a session: pressing the button again after a refusal,
- * a closed tab or a lost confirmation reads what already landed and continues from the first step still missing.
- * Dials: the journey's, scaled to the market (InitRisk's `dialsOk`, Companions/RiskController.lean ~1186: leverage tiers <= lTier = 1e6 / imBps, spread + util
- * below im - mm, the lambda tie, launch leverage >= 1x). The creator chooses the LP amount, the spread and the top leverage; the three authorities (risk, LP
- * withdrawal, report key) default to the creator's wallet. The program stays the authority; `validateEnable` mirrors it only to name a refusal before a prompt.
+ * Opening a launched market for trading: its risk controller and its first liquidity, in ONE transaction and one wallet prompt.
+ *   prepare the controller's address, create the LP portfolio (owned by the controller), InitRisk, Core Deposit.
+ * The network allows one controller per market and creator (its address is made from the two), so a second press, a second tab or a second device fails as a whole:
+ * the liquidity cannot go in twice. What is missing is always read from the chain, never from what the page remembers.
+ * A plain deposit has no such protection, so it is never what "open" falls back to: only a press on "Add liquidity" of a market shown as emptied (`refill`) sends one.
+ * The creator chooses the liquidity, the spread and the top leverage; the three authorities (risk, LP withdrawal, report key) are the creator's wallet.
+ * `validateEnable` mirrors InitRisk's checks only to name a refusal before a prompt; the program stays the authority.
  */
-import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { PORTFOLIO_SIZE, parseMarket, parsePortfolio, companions } from "@percolator/lean";
+import { PORTFOLIO_SIZE, STATUS, parseMarket, parsePortfolio, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
-import { runPlan, EngineRefusal } from "../context";
+import { readAgain, runPlan, EngineRefusal } from "../context";
 import { plainRcSetupRefusal } from "./rc";
 import type { EnginePlan } from "../../types";
 import { discoverRiskCfg, RC_CFG_SIZE } from "./rc";
 import { rentFor } from "../../rent";
+import { isRefusedAfterSigning } from "@/lib/error-text";
+import { atomicSendMayHaveBroadcast, isNotBroadcast } from "@/lib/tx";
 import { formatUnits } from "../../units";
+import { MIN_SPREAD_BPS } from "@/lib/feeds/rules";
+import { FUNDING_STAYS, POOL_COSTS, fundingStays, spreadProblem } from "../launcher/token-costs";
 
 const { riskController: RC } = companions;
 type RiskCfg = companions.riskController.RiskCfg;
 export type Dials = companions.riskController.Dials;
 
-/** 5 USDC in each receiver (journey S3: RX_DEP) */
-export const RX_DEPOSIT = 5_000_000n;
 /** the packet limit a wallet-signed transaction must fit (sendTx adds heap frame + CU limit + CU price in front) */
 export const MAX_TX_BYTES = 1232;
 /** the creator's LP deposit offered by default, in quote atoms (1,000 USDC) */
 export const DEFAULT_LP_DEPOSIT = 1_000_000_000n;
 
-/**
- * Adding liquidity (step 3 puts the creator's money into the RC LP portfolio and 5 USDC into each receiver) is paused while this app has no way to take it out
- * again: the app builds no RC LpWithdraw yet (ui-lp-withdraw-1222). The whole button is paused, not only step 3, so a market is not left half set up.
- * The PR that ships the withdraw flow sets this to false.
- */
-export const LP_DEPOSIT_PAUSED = false;
-export const LP_DEPOSIT_PAUSED_LINE = "Enabling trading is paused because it adds liquidity and this app cannot take liquidity back out yet; liquidity already added stays on chain under the market's LP authority (the creator's wallet unless set otherwise), which controls it, and this app cannot withdraw it for them yet.";
-
-export interface MarketMargins { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint; /** the market's minimum margin per leg (what a settlement account keeps back is computed from it) */ minMm?: bigint; markPrice?: bigint }
+export interface MarketMargins { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint; /** the market's minimum margin per position */ minMm?: bigint; markPrice?: bigint; /** the largest step of its price: that says whether it is a token's market */ maxMoveBps?: bigint }
+/** a market on a token's own price: its pool has limits of its own (token-costs.ts) */
+const ofToken = (m: MarketMargins): boolean => m.maxMoveBps !== undefined && RC.isUserMarket({ maxMoveBps: m.maxMoveBps });
 export interface EnableChoices { spreadBps?: bigint; maxLevX100?: bigint }
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
 const max = (a: bigint, b: bigint) => (a > b ? a : b);
@@ -59,7 +51,7 @@ export function defaultDials(m: MarketMargins, who: PublicKey, c: EnableChoices 
   const budget = m.imBps > m.mmBps ? m.imBps - m.mmBps - 1n : 0n; // spread + util must stay strictly below im - mm
   // RC option B: spread >= 2 * the market's trade fee (the fee is fixed at CreateMarket, so the spread is what moves). Raised to 2 * fee when the usual spread is below it, kept below the gap (budget);
   // a fee too high for the gap leaves spread = budget and `validateEnable` names it. A spread the creator typed is kept as typed so a too-low one is named, not silently changed.
-  const spread = c.spreadBps ?? min(budget, max(min(20n, budget / 11n), 2n * m.tradeFeeBps));
+  const spread = c.spreadBps ?? min(budget, max(ofToken(m) ? BigInt(MIN_SPREAD_BPS) : min(20n, budget / 11n), 2n * m.tradeFeeBps));
   const util = spread < budget ? min(200n, budget - spread) : 0n;
   const lam = m.imBps + m.tradeFeeBps > 0n ? min(10_000n, 100_000_000n / (m.imBps + m.tradeFeeBps)) : 10_000n;
   return {
@@ -74,7 +66,7 @@ export interface EnableRefusal { name: string; text: string }
 const usdc = (a: bigint) => `${formatUnits(a, 6, 2)} USDC`;
 
 /** InitRisk's own checks (dialsOk + epoch + pad + LP authority), named; plus the amounts the wallet must hold. Empty = nothing the program would refuse on these inputs. */
-export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmount: bigint; walletBalance: bigint; rxCount?: number }): EnableRefusal[] {
+export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmount: bigint; walletBalance: bigint }): EnableRefusal[] {
   const out: EnableRefusal[] = [], d = a.dials, m = a.market, r = (name: string, text: string) => out.push({ name, text });
   if (!(m.imBps > 0n && m.imBps <= 10_000n)) { r("marketMarginRange", "This market's initial margin is outside 0-100%, so a risk controller cannot be set up for it."); return out; }
   const lTier = lTierOf(m.imBps);
@@ -86,6 +78,8 @@ export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmoun
   else if (d.spreadBps + d.utilMaxBps >= m.imBps - m.mmBps) r("spreadTooWide", `The spread plus the utilisation fee (${Number(d.spreadBps + d.utilMaxBps) / 100}%) must stay below the gap between this market's initial and maintenance margin (${Number(m.imBps - m.mmBps) / 100}%).`);
   if (m.imBps > m.mmBps && 2n * m.tradeFeeBps > m.imBps - m.mmBps - 1n) r("feeTooHighForMargin", `This market's trading fee (${Number(m.tradeFeeBps) / 100}%) is too high for the gap between its initial and maintenance margin (${Number(m.imBps - m.mmBps) / 100}%): the spread must be at least twice the fee and stay below that gap, so trading cannot be enabled on this market. A new market needs a fee of at most ${Number(maxTradeFeeFor(m.imBps, m.mmBps)) / 100}%.`);
   else if (2n * m.tradeFeeBps > d.spreadBps) r("spreadBelowFee", `The spread must be at least twice the market's trading fee: at least ${Number(2n * m.tradeFeeBps) / 100}% (the fee is ${Number(m.tradeFeeBps) / 100}%).`);
+  const wide = ofToken(m) || d.spreadBps > POOL_COSTS.spreadBps ? spreadProblem(d.spreadBps) : null; if (wide) r("spreadOfToken", wide); // a pool that costs more is not shown to anybody, whatever its market follows
+  if (d.utilMaxBps > POOL_COSTS.utilMaxBps) r("utilOfToken", `What crowding adds can be at most ${Number(POOL_COSTS.utilMaxBps) / 100}%.`);
   if (d.lLaunch < 100n || d.lLaunch > lTier || d.lLaunch > d.lev[0]) r("launchLeverageRange", `The starting leverage must be at least 1x and no more than the first leverage tier and the market's own limit (${Number(lTier) / 100}x).`);
   if (!(d.thr[0] >= 1n && d.thr[0] < d.thr[1] && d.thr[1] < d.thr[2])) r("thresholdsOrder", "The size thresholds must rise: small below medium below large.");
   if (!(d.lev[0] <= d.lev[1] && d.lev[1] <= d.lev[2])) r("leverageTiersOrder", "The leverage tiers must not fall as the market grows.");
@@ -94,92 +88,65 @@ export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmoun
   if (d.padBps !== undefined && d.padBps !== 0n && (d.padBps < RC.PAD_MIN || d.padBps > RC.PAD_MAX)) r("padRange", `The stress pad must be between ${RC.PAD_MIN} and ${RC.PAD_MAX} bps.`);
   if (d.lpAuth.equals(PublicKey.default)) r("lpAuthZero", "The LP authority must be a real wallet: with none, the liquidity could never be withdrawn.");
   if (a.lpAmount <= 0n) r("lpAmountZero", "Choose how much liquidity to provide: it must be above zero.");
-  else {
-    const need = a.lpAmount + RX_DEPOSIT * BigInt(a.rxCount ?? 2);
-    if (a.walletBalance < need) r("walletBalanceLow", `Providing ${usdc(a.lpAmount)} plus ${usdc(RX_DEPOSIT)} for each of the two settlement accounts takes ${usdc(need)}; this wallet holds ${usdc(a.walletBalance)}.`);
-  }
+  else if (a.lpAmount < MIN_LIQUIDITY) r("lpAmountLow", `Add at least ${usdc(MIN_LIQUIDITY)} of liquidity.`);
+  else if (a.walletBalance < a.lpAmount) r("walletBalanceLow", `Providing ${usdc(a.lpAmount)} needs that much in this wallet; it holds ${usdc(a.walletBalance)}.`);
   return out;
 }
 
 // ------------------------------------------------------------------ state
-export type TradingStage = "no-risk" | "no-receivers" | "no-liquidity" | "ready";
+export type TradingStage = "no-risk" | "no-liquidity" | "ready";
 export interface TradingState {
   stage: TradingStage;
   /** LP portfolio equity (capital + locked margin), quote atoms */
   lpEquity: bigint;
-  /** capital in each receiver, quote atoms */
-  rx: { long: bigint; short: bigint };
+  /** the market owes the LP a gain on top of it: money of the LP also with an equity of 0 */
+  lpGain?: boolean;
   /** who may withdraw the LP's money (the cfg's lpAuth); null before InitRisk */
   lpAuth: PublicKey | null;
 }
-export function tradingStateOf(a: { cfg: Pick<RiskCfg, "rxLong" | "rxShort" | "lpAuth"> | null; lpEquity: bigint; rx: { long: bigint; short: bigint } | null }): TradingState {
-  const rx = a.rx ?? { long: 0n, short: 0n };
-  if (!a.cfg) return { stage: "no-risk", lpEquity: 0n, rx, lpAuth: null };
-  const set = !a.cfg.rxLong.equals(PublicKey.default) && !a.cfg.rxShort.equals(PublicKey.default);
-  const stage: TradingStage = !set ? "no-receivers" : a.lpEquity > 0n && rx.long > 0n && rx.short > 0n ? "ready" : "no-liquidity";
-  return { stage, lpEquity: a.lpEquity, rx, lpAuth: a.cfg.lpAuth };
-}
+/** less than this is no liquidity: anybody can send dust to a market's liquidity account, and dust must not make an emptied market read as open */
+export const MIN_LIQUIDITY = 1_000_000n; // 1 USDC
+export const tradingStateOf = (a: { cfg: Pick<RiskCfg, "lpAuth"> | null; lpEquity: bigint; lpGain?: boolean }): TradingState =>
+  !a.cfg ? { stage: "no-risk", lpEquity: 0n, lpAuth: null } : { stage: a.lpEquity >= MIN_LIQUIDITY ? "ready" : "no-liquidity", lpEquity: a.lpEquity, ...(a.lpGain ? { lpGain: true } : {}), lpAuth: a.cfg.lpAuth };
 /** why Buy / Sell are off (null = on). `undefined` = a market that has no setup of ours to wait for (base deployment markets). */
-export function tradeBlockReason(t: TradingState | null | undefined, paused: boolean = LP_DEPOSIT_PAUSED): string | null {
-  if (!t) return null;
-  if (t.stage === "ready") return null;
-  return paused ? "This market is not open yet, and opening new markets is paused for now." : "This market is not open for trading yet.";
-}
+export const tradeBlockReason = (t: TradingState | null | undefined): string | null => (!t || t.stage === "ready" ? null : t.stage === "no-risk" ? "This market is not open for trading yet." : "This market has no liquidity right now.");
 export const stageLine = (t: TradingState): string => {
   switch (t.stage) {
     case "no-risk": return "Not open yet";
-    case "no-receivers": return "Not open yet: liquidity still to add";
-    case "no-liquidity": return "Not open yet: liquidity still to add";
+    case "no-liquidity": return "No liquidity: add some to open it again";
     case "ready": return `Open. Liquidity ${usdc(t.lpEquity)}`;
   }
 };
 
-// ------------------------------------------------------------------ plans (fresh accounts are created by the plan; the creator pays)
-const create = (from: PublicKey, k: PublicKey, space: number, lamports: number, owner: PublicKey) => SystemProgram.createAccount({ fromPubkey: from, newAccountPubkey: k, lamports, space, programId: owner });
+// ------------------------------------------------------------------ plans
 const rcProgram = (ctx: AddonsContext) => { const p = ctx.dep.risk?.program; if (!p) throw new Error("no RiskController program in this deployment"); return p; };
+const depositIxs = (ctx: AddonsContext, creator: PublicKey, portfolio: PublicKey, amount: bigint) =>
+  ctx.lean.client.deposit({ portfolio, depositor: creator, sourceToken: getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, creator), amount });
 
-/** step 1: [create cfg, create LP portfolio, InitRisk], signers: the two fresh keys. The creator signs as payer (RC v8c: `payer` must control the market's rewardRecipient: with a launched market, via `record` as the 8th account) */
-export async function planInitRisk(ctx: AddonsContext, a: { creator: PublicKey; market: PublicKey; dials: Dials; record?: PublicKey | null }): Promise<EnginePlan> {
-  const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
-  const [cfg, lp] = [Keypair.generate(), Keypair.generate()];
-  const [rcPda, bump] = RC.deriveRcPda(prog, cfg.publicKey);
-  const [cfgRent, lpRent] = await Promise.all([rentFor(ctx.conn, RC_CFG_SIZE), rentFor(ctx.conn, PORTFOLIO_SIZE)]);
+/**
+ * Open the market: the controller and the first liquidity, all or nothing. It can land once per market (InitRisk refuses a second time and takes the whole transaction with it).
+ * `record`: the market's launch record, which proves the creator (1039 without it on a launched market). Signers: the creator and the fresh LP account.
+ */
+export async function planOpen(ctx: AddonsContext, a: { creator: PublicKey; market: PublicKey; dials: Dials; lpAmount: bigint; record?: PublicKey | null }): Promise<EnginePlan> {
+  const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex, lp = Keypair.generate();
+  const [cfg] = RC.deriveRiskCfg(prog, a.market, a.creator), [rcPda, bump] = RC.deriveRcPda(prog, cfg);
+  const [cfgRent, lpRent, deposit] = await Promise.all([rentFor(ctx.conn, RC_CFG_SIZE), rentFor(ctx.conn, PORTFOLIO_SIZE), depositIxs(ctx, a.creator, lp.publicKey, a.lpAmount)]);
   return {
-    label: "set up the risk controller", signers: [cfg, lp], created: cfg.publicKey,
+    label: "open the market", signers: [lp], created: cfg,
     instructions: [
-      create(a.creator, cfg.publicKey, RC_CFG_SIZE, cfgRent, prog), create(a.creator, lp.publicKey, PORTFOLIO_SIZE, lpRent, p),
-      RC.initRisk(prog, { cfg: cfg.publicKey, payer: a.creator, percolator: p, dex, market: a.market, lpPortfolio: lp.publicKey, rcPda, bump, dials: a.dials, ...(a.record ? { launcherRecord: a.record } : {}) }),
+      ...RC.prepareCfgIxs(prog, { market: a.market, creator: a.creator, payer: a.creator, lamports: cfgRent }),
+      SystemProgram.createAccount({ fromPubkey: a.creator, newAccountPubkey: lp.publicKey, lamports: lpRent, space: PORTFOLIO_SIZE, programId: p }),
+      RC.initRisk(prog, { cfg, payer: a.creator, percolator: p, dex, market: a.market, lpPortfolio: lp.publicKey, rcPda, bump, dials: a.dials, ...(a.record ? { launcherRecord: a.record } : {}) }),
+      ...deposit,
     ],
   };
 }
 
-/** step 2: [create rxLong, create rxShort, InitReceiver long, InitReceiver short], signers: the two fresh keys (anyone may send; the creator pays) */
-export async function planInitReceivers(ctx: AddonsContext, a: { creator: PublicKey; cfg: PublicKey }): Promise<EnginePlan> {
-  const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
-  const [xl, xs] = [Keypair.generate(), Keypair.generate()];
-  const [rcPda] = RC.deriveRcPda(prog, a.cfg);
-  const rent = await rentFor(ctx.conn, PORTFOLIO_SIZE);
-  return {
-    label: "set up receivers", signers: [xl, xs],
-    instructions: [
-      create(a.creator, xl.publicKey, PORTFOLIO_SIZE, rent, p), create(a.creator, xs.publicKey, PORTFOLIO_SIZE, rent, p),
-      RC.initRx(prog, { cfg: a.cfg, percolator: p, dex, rx: xl.publicKey, rcPda, long: true }), RC.initRx(prog, { cfg: a.cfg, percolator: p, dex, rx: xs.publicKey, rcPda, long: false }),
-    ],
-  };
-}
+/** more liquidity for a market whose controller exists */
+export const planProvide = async (ctx: AddonsContext, a: { creator: PublicKey; lpPortfolio: PublicKey; lpAmount: bigint }): Promise<EnginePlan> =>
+  ({ label: "add liquidity", signers: [], instructions: await depositIxs(ctx, a.creator, a.lpPortfolio, a.lpAmount) });
 
-/** step 3: Core deposits from the creator's token account into the LP and (when still empty) into each receiver. Only what is missing. */
-export async function planProvide(ctx: AddonsContext, a: { creator: PublicKey; rc: { lpPortfolio: PublicKey; rxLong: PublicKey; rxShort: PublicKey }; lpAmount: bigint; need: { lp: boolean; rxLong: boolean; rxShort: boolean } }): Promise<EnginePlan> {
-  const src = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.creator);
-  const dep = (portfolio: PublicKey, amount: bigint) => ctx.lean.client.deposit({ portfolio, depositor: a.creator, sourceToken: src, amount });
-  const ixs: TransactionInstruction[] = [];
-  if (a.need.lp) ixs.push(...(await dep(a.rc.lpPortfolio, a.lpAmount)));
-  if (a.need.rxLong) ixs.push(...(await dep(a.rc.rxLong, RX_DEPOSIT)));
-  if (a.need.rxShort) ixs.push(...(await dep(a.rc.rxShort, RX_DEPOSIT)));
-  return { label: "add liquidity", signers: [], instructions: ixs };
-}
-
-/** the wire size of a signed transaction carrying `plan` (Infinity when it cannot be encoded: far over the packet) (what sendTx builds: heap frame + CU limit + CU price in front, one signature per signer + the fee payer) */
+/** the wire size of a signed transaction carrying `plan` (what sendTx builds: heap frame + CU limit + CU price in front, one signature per signer + the fee payer); Infinity = far over the packet */
 export function planWireSize(plan: EnginePlan, feePayer: PublicKey): number {
   const tx = new Transaction().add(
     ComputeBudgetProgram.requestHeapFrame({ bytes: 131072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1_000_000 }), ...plan.instructions,
@@ -191,105 +158,162 @@ export function planWireSize(plan: EnginePlan, feePayer: PublicKey): number {
   } catch { return Number.POSITIVE_INFINITY; } // web3.js cannot even encode a message over the packet limit
 }
 
-/** the label of the one-transaction step: the flow recognises a send that carried the liquidity by it */
-export const MERGED_LABEL = "set up receivers and add liquidity";
-
-/**
- * step 2 of 2: the receivers AND the liquidity in one transaction. The deposits name the receivers' fresh keys (known before anything lands) and the cfg's LP portfolio,
- * and run after the two InitReceiver instructions in the same transaction. If the two do not fit one packet (never with the current accounts, a test holds that)
- * only the receivers go, and the liquidity follows in a second step of the same press, as before.
- */
-export async function planReceiversAndProvide(ctx: AddonsContext, a: { creator: PublicKey; cfg: PublicKey; lpPortfolio: PublicKey; lpAmount: bigint; needLp: boolean }): Promise<EnginePlan> {
-  const rx = await planInitReceivers(ctx, { creator: a.creator, cfg: a.cfg });
-  const prov = await planProvide(ctx, { creator: a.creator, rc: { lpPortfolio: a.lpPortfolio, rxLong: rx.signers[0].publicKey, rxShort: rx.signers[1].publicKey }, lpAmount: a.lpAmount, need: { lp: a.needLp, rxLong: true, rxShort: true } });
-  const merged: EnginePlan = { label: MERGED_LABEL, signers: rx.signers, instructions: [...rx.instructions, ...prov.instructions] };
-  return planWireSize(merged, a.creator) <= MAX_TX_BYTES ? merged : rx;
-}
-
 // ------------------------------------------------------------------ chain read + flow
 export interface EnableChain extends TradingState {
+  /** the market is winding down, resolved or closed: nobody can trade on it again */
+  closed?: boolean;
+  /** its funding never fades (token-costs.ts): no liquidity goes in from here */
+  stays?: boolean;
   cfg: RiskCfg | null; cfgAddress: PublicKey | null;
-  rc: { lpPortfolio: PublicKey; rxLong: PublicKey; rxShort: PublicKey } | null;
   market: MarketMargins;
   /** the wallet's quote tokens (its associated token account), atoms */
   walletBalance: bigint;
 }
+/** the wallet's quote tokens. Only a missing token account is zero: a read that failed is an error, not an empty wallet */
+export const readWalletQuote = (ctx: AddonsContext, wallet: PublicKey): Promise<bigint> =>
+  ctx.conn.getTokenAccountBalance(getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, wallet), "confirmed").then((b) => BigInt(b.value.amount), (e) => {
+    if (/could not find account|account \w+ not found/i.test(e instanceof Error ? e.message : String(e))) return 0n;
+    throw e;
+  });
+export const LP_NOT_SHOWN = "The network has not shown this market's liquidity yet, so nothing was sent. Try again in a moment.";
 export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<EnableChain> {
-  const ata = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, wallet);
   const [mi, found, bal] = await Promise.all([
-    ctx.conn.getAccountInfo(market, "confirmed"), discoverRiskCfg(ctx, market),
-    ctx.conn.getTokenAccountBalance(ata, "confirmed").then((b) => BigInt(b.value.amount)).catch(() => 0n),
+    ctx.conn.getAccountInfo(market, "confirmed"), discoverRiskCfg(ctx, market, wallet), // the opening wallet is the creator: its controller is at a known address
+    readWalletQuote(ctx, wallet),
   ]);
   if (!mi) throw new Error("market account not found");
-  const m = parseMarket(Buffer.from(mi.data)), margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps };
-  if (!found) return { ...tradingStateOf({ cfg: null, lpEquity: 0n, rx: null }), cfg: null, cfgAddress: null, rc: null, market: margins, walletBalance: bal };
-  const c = found.cfg, set = !c.rxLong.equals(PublicKey.default) && !c.rxShort.equals(PublicKey.default);
-  const infos = await ctx.conn.getMultipleAccountsInfo(set ? [c.lpPortfolio, c.rxLong, c.rxShort] : [c.lpPortfolio], "confirmed");
-  const cap = (i: { data: Uint8Array } | null | undefined) => (i ? parsePortfolio(Buffer.from(i.data)) : null);
-  const lp = cap(infos[0]), rl = cap(infos[1]), rs = cap(infos[2]);
-  const st = tradingStateOf({ cfg: c, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n, rx: { long: rl?.capital ?? 0n, short: rs?.capital ?? 0n } });
-  return { ...st, cfg: c, cfgAddress: found.address, rc: { lpPortfolio: c.lpPortfolio, rxLong: c.rxLong, rxShort: c.rxShort }, market: margins, walletBalance: bal };
+  const m = parseMarket(Buffer.from(mi.data)), margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, maxMoveBps: m.maxMoveBps };
+  const li = found ? await ctx.conn.getAccountInfo(found.cfg.lpPortfolio, "confirmed") : null, lp = li ? parsePortfolio(Buffer.from(li.data)) : null;
+  // the controller and its funded LP account appear in one transaction: one without the other is a late answer, not an empty market
+  if (found && !lp) throw new Error(LP_NOT_SHOWN);
+  return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), closed: m.status !== STATUS.ACTIVE, ...(fundingStays(m) ? { stays: true } : {}), cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
 }
 
-/** `record`: the market's Launcher MarketRecord (MarketItem.record); RC v8c refuses InitRisk of a launched market without it (notAuthority 1039) */
-export interface EnableArgs extends EnableChoices { market: PublicKey; creator: PublicKey; lpAmount: bigint; record?: PublicKey | null }
+/** `record`: the market's Launcher MarketRecord (MarketItem.record); InitRisk of a launched market is refused without it (notAuthority 1039) */
+export interface EnableArgs extends EnableChoices { market: PublicKey; creator: PublicKey; lpAmount: bigint; record?: PublicKey | null;
+  /** the user pressed "Add liquidity" on a market shown as emptied: only then may a plain deposit be sent */
+  refill?: boolean;
+}
 export interface EnableResult { signatures: string[]; state: TradingState }
 /** a refusal of a set-up step keeps its code and gets the plain wording (1023 here is InitRisk's badParams, not the trade's "does not reduce") */
-const plainSetupRefusal = (step: "init-risk" | "other") => (e: unknown): never => {
+export const plainSetupRefusal = (step: "init-risk" | "other") => (e: unknown): never => {
   const plain = e instanceof EngineRefusal ? plainRcSetupRefusal(e.code, step) : null;
   throw e instanceof EngineRefusal && plain ? new EngineRefusal(e.code, plain, e.flow, e) : e;
 };
-const refusalError = (r: EnableRefusal[]) => new Error(r.map((x) => x.text).join(" "));
+export const refusalError = (r: EnableRefusal[]) => new Error(r.map((x) => x.text).join(" "));
+
+type Read = (ctx: AddonsContext, market: PublicKey, wallet: PublicKey) => Promise<EnableChain>;
+/** reads of the chain after a send: 500 ms apart, about 30 s in all (the app's RPC proxy may serve an older answer for a few seconds) */
+export const ENABLE_WAIT_TRIES = 60;
+export const OPEN_NOT_SHOWN = "Sent, but the network has not shown it yet. The market opens by itself once it does.";
+/** wait until the market reads open; a failed read is a late answer. Throws OPEN_NOT_SHOWN, and nothing more is sent */
+export async function waitOpen(d: AddonFlowDeps, market: PublicKey, read: Read = readEnableChain): Promise<EnableChain> {
+  const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let i = 0; i < ENABLE_WAIT_TRIES; i++) {
+    try { const s = await read(d.ctx, market, d.wallet.publicKey); if (s.stage === "ready") return s; } catch { /* late */ }
+    await sleep(500);
+  }
+  throw new Error(OPEN_NOT_SHOWN);
+}
+
+/** a node's answer that says it did not take the transaction (all of 4xx but a time-out; a 429 is said in its own words) */
+const NODE_SAID_NO = /^\s*4(?!08|29)\d\d\b/;
+/** the same as lib/tx.ts reads it (its own test failed, no SOL for the fee): only where nothing says that the network was busy */
+const nodeSaidNo = (e: unknown): boolean => { const m = e instanceof Error ? e.message : ""; return NODE_SAID_NO.test(m) || (!isRefusedAfterSigning(e) && !/^\s*4(08|29)\d*\b/.test(m) && !atomicSendMayHaveBroadcast(e)); };
+/** longer than a signed transaction can live */
+export const REFILL_HOLD_MS = 150_000;
+export const REFILL_PENDING = "Your last deposit is not confirmed yet, so nothing more was sent. Wait a few minutes and look at the market again.";
+export const REFILL_BUSY = "The network is busy and did not take your deposit. Wait 3 minutes, then press again.";
+/**
+ * When the deposits of a market that may still land were signed: also for another tab, and after a reload. One entry for each signature, and a send takes back only its own:
+ * a window that is declined, or refused, says nothing about the deposit another window has signed.
+ */
+const refills = (() => {
+  const mem = new Map<string, number[]>(), at = (k: string) => `percolator:refill:${k}`, box = (): Storage | null => { try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; } };
+  const get = (k: string): number[] => { const kept = box()?.getItem(at(k)); return kept ? kept.split(",").map(Number).filter(Number.isFinite) : mem.get(k) ?? []; };
+  const put = (k: string, ts: number[]) => {
+    if (ts.length) mem.set(k, ts); else mem.delete(k);
+    try { if (ts.length) box()?.setItem(at(k), ts.join(",")); else box()?.removeItem(at(k)); } catch { /* private window */ }
+  };
+  return {
+    /** the newest signature that may still land */
+    last: (k: string): number => Math.max(-Infinity, ...get(k)),
+    add: (k: string, t: number) => put(k, [...get(k).filter((x) => t - x < REFILL_HOLD_MS), t]),
+    remove: (k: string, t: number) => { const ts = get(k), i = ts.indexOf(t); if (i >= 0) put(k, ts.filter((_, n) => n !== i)); },
+  };
+})();
+/** the holds of a confirmed send, by its signature: what `depositDone` takes back */
+const sent = new Map<string, number[]>();
+export const OPENED_BEFORE = "This market was opened before and has no liquidity now. Nothing was sent. You can add liquidity on My markets.";
+export const MARKET_CLOSED = "This market has closed, so nothing was sent. You can launch a new one.";
+export const NO_PRICE_YET = "This market has no price yet, so nothing was sent. Press Finish launch on the Create page first.";
+export const MARKET_NOT_SHOWN = "The network has not shown this market yet, so nothing was sent. Try again in a moment.";
+/** a launched market whose second step (price feed, first price, activation) has not landed */
+async function withoutPrice(ctx: AddonsContext, record: PublicKey): Promise<boolean> {
+  const info = await ctx.conn.getAccountInfo(record, "confirmed");
+  if (!info) throw new Error(MARKET_NOT_SHOWN);
+  let rec: ReturnType<typeof companions.launcher.parseMarketRecord>;
+  try { rec = companions.launcher.parseMarketRecord(Buffer.from(info.data)); } catch { return false; } // not a record this app can read: the program decides
+  if (rec.verified !== 0) return false;
+  // a token's market is never activated: it has its price as soon as its relay exists (both are made in one transaction)
+  const relay = rec.oracleClass === companions.launcher.ORACLE_CLASS.feedRelay && ctx.dep.feedRelay ? await ctx.conn.getAccountInfo(rec.adapterCfg, "confirmed") : null;
+  return !relay?.owner.equals(ctx.dep.feedRelay!);
+}
 
 /**
- * Run the missing steps (up to 2 wallet prompts, one each; 3 for a market an older version left half-way). Chain-driven: re-reading after each step, so the flow resumes wherever it stopped.
- * `deps.read` is injectable for tests.
+ * Sends a transaction with a plain deposit into the liquidity of `market`: one signature a press, and no other while the last one may still land. The hold is the caller's to end
+ * (`depositDone`) once the chain shows the money.
  */
-/** reads of the chain after a step: 500 ms apart, about 30 s in all */
-export const ENABLE_WAIT_TRIES = 60;
-export async function enableTradingFlow(
-  d: AddonFlowDeps, a: EnableArgs, deps: { read?: (ctx: AddonsContext, market: PublicKey, wallet: PublicKey) => Promise<EnableChain>; paused?: boolean } = {},
-): Promise<EnableResult> {
-  if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can enable trading on it: this wallet did not create the market.");
-  if (deps.paused ?? LP_DEPOSIT_PAUSED) throw new Error(LP_DEPOSIT_PAUSED_LINE);
-  const read = deps.read ?? readEnableChain, sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const signatures: string[] = [];
-  let st = await read(d.ctx, a.market, a.creator);
-  for (let step = 0; step < 4 && st.stage !== "ready"; step++) {
-    if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) {
-      throw new Error(`A risk controller already exists on this market with a different LP authority (${st.cfg.lpAuth.toBase58().slice(0, 6)}…). Liquidity put in would be controlled by that key, so this app will not add any.`);
-    }
-    const choices = { spreadBps: a.spreadBps, maxLevX100: a.maxLevX100 };
-    const dials = defaultDials(st.market, a.creator, choices);
-    const needRx = (st.rx.long === 0n ? 1 : 0) + (st.rx.short === 0n ? 1 : 0);
-    const refusals = validateEnable({ market: st.market, dials: st.stage === "no-risk" ? dials : { ...dials, lpAuth: st.cfg?.lpAuth ?? a.creator }, lpAmount: st.lpEquity > 0n ? 1n : a.lpAmount, walletBalance: st.walletBalance, rxCount: st.stage === "no-liquidity" ? needRx : 2 });
-    if (st.stage !== "no-receivers" && refusals.length) throw refusalError(refusals);
-    const before = st.stage;
-    let plan: () => Promise<EnginePlan>;
-    if (st.stage === "no-risk") plan = () => planInitRisk(d.ctx, { creator: a.creator, market: a.market, dials, record: a.record });
-    else if (st.stage === "no-receivers") {
-      // one transaction for the receivers and the liquidity: the wallet and balance must be able to pay the deposits now, so those refusals apply at this stage too
-      const bal = refusals.filter((r) => r.name === "walletBalanceLow" || r.name === "lpAmountZero");
-      if (bal.length) throw refusalError(bal);
-      plan = () => planReceiversAndProvide(d.ctx, { creator: a.creator, cfg: st.cfgAddress!, lpPortfolio: st.rc!.lpPortfolio, lpAmount: a.lpAmount, needLp: st.lpEquity === 0n });
-    }
-    else plan = () => planProvide(d.ctx, { creator: a.creator, rc: st.rc!, lpAmount: a.lpAmount, need: { lp: st.lpEquity === 0n, rxLong: st.rx.long === 0n, rxShort: st.rx.short === 0n } });
-    const n = signatures.length + 1;
-    const { signature, plan: sent } = await runPlan(d, `${n}: ${before === "no-risk" ? "setting up the risk controller" : before === "no-receivers" ? "setting up the settlement accounts and adding liquidity" : "adding liquidity"}…`, plan).catch(plainSetupRefusal(before === "no-risk" ? "init-risk" : "other"));
-    signatures.push(signature);
-    // the next step reads what this one wrote: wait (bounded) until the node serves it. 30 s: the app's /api/rpc proxy may serve a program scan (the risk cfg) from a 15 s cache
-    // and a rate-limited RPC answers late; 10 s was not enough (seen on devnet: the step landed, the flow gave up, the page showed the new stage a few seconds later).
-    // A transaction that carried the liquidity deposit (the merged step) is only seen as done when the market reads READY: the cfg and the portfolios may be served out of step by
-    // different nodes, and a read showing the receivers but not yet the deposit (stage no-liquidity) must not make this press deposit the liquidity a second time (council r1 F1).
-    // If it never reads ready, nothing more is sent in this press: a later press starts from a fresh read.
-    // The same holds for the liquidity-only step (before = no-liquidity): its only next stage is ready, so an empty scan or an old portfolio read in between must not count as done (council r2 G3).
-    const carriedLiquidity = sent.label === MERGED_LABEL || before === "no-liquidity";
-    const settled = (x: EnableChain) => (carriedLiquidity ? x.stage === "ready" : x.stage !== before);
-    let tries = 0;
-    // The step is ALREADY sent here: a read that fails (a rate-limited public RPC answers 429) is a late answer, not an error to show. It is tried again; only if no read ever shows the step
-    // does the press end with the message below (measured on the hosted devnet: both sends landed and the market was live, yet the page showed "network is busy").
-    do { try { st = await read(d.ctx, a.market, a.creator); if (settled(st)) break; } catch { /* try again */ } await sleep(500); } while (++tries < ENABLE_WAIT_TRIES);
-    if (!settled(st)) throw new Error("The step was sent but the network has not shown it yet. Press Finish opening again in a moment: it continues where it stopped.");
+export async function sendDeposit(d: AddonFlowDeps, market: PublicKey, label: string, plan: () => Promise<EnginePlan>): Promise<string> {
+  // a plain deposit can land again and again: until the chain shows the last one, or it can no longer land, this page sends no other
+  const key = market.toBase58(), now = Date.now();
+  if (now - refills.last(key) < REFILL_HOLD_MS) throw new Error(REFILL_PENDING);
+  // the hold starts when the wallet has signed: whatever fails before that (declined, its window closed) sent nothing. A wallet that sends by itself may have sent when it fails
+  const w = d.wallet, mine: number[] = [], hold = () => { const t = Date.now(); mine.push(t); refills.add(key, t); };
+  const held = <T,>(f: ((tx: Transaction) => Promise<T>) | undefined, sends: boolean) => f && (async (tx: Transaction) => {
+    try { const r = await f.call(w, tx); hold(); return r; } catch (e) { if (sends && !isNotBroadcast(e) && atomicSendMayHaveBroadcast(e)) hold(); throw e; }
+  });
+  const wallet = { ...w, publicKey: w.publicKey, signTransaction: held(w.signTransaction, false), signAndSendTransaction: held(w.signAndSendTransaction, true) };
+  const { signature } = await runPlan({ ...d, wallet }, label, plan, 1).catch((e) => { // one signature a press: a deposit that is signed twice can go in twice
+    if (e instanceof EngineRefusal || isNotBroadcast(e) || nodeSaidNo(e)) for (const t of mine) refills.remove(key, t); // refused: nothing of this send went in
+    // the hold stays (a deposit could land twice, a first opening cannot), so the text says how long
+    else if (isRefusedAfterSigning(e)) throw new Error(REFILL_BUSY, { cause: e });
+    return plainSetupRefusal("other")(e);
+  });
+  sent.set(signature, mine);
+  return signature;
+}
+/** the chain shows this send's money: its hold ends, and only its own */
+export const depositDone = (market: PublicKey, signature: string): void => {
+  for (const t of sent.get(signature) ?? []) refills.remove(market.toBase58(), t);
+  sent.delete(signature);
+};
+/** the last deposit was signed and its answer is not known: it may be in, or still land */
+export const depositUnclear = (market: PublicKey): boolean => Date.now() - refills.last(market.toBase58()) < REFILL_HOLD_MS;
+
+/**
+ * Open a market that exists, or (`refill`) put liquidity back into one that was emptied: one wallet prompt, decided by what the chain shows now. An open market is left alone.
+ * `priced`: the caller has just seen the price step confirmed.
+ */
+export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { read?: Read; priced?: boolean } = {}): Promise<EnableResult> {
+  if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can open it: this wallet did not create the market.");
+  const read = deps.read ?? readEnableChain, st = await readAgain(d, () => read(d.ctx, a.market, a.creator));
+  if (st.closed) throw new Error(MARKET_CLOSED);
+  if (st.stays && st.stage !== "ready") throw new Error(FUNDING_STAYS); // neither opened nor filled up again
+  if (st.stage === "ready") return { signatures: [], state: st };
+  if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) throw new Error(`This market's liquidity belongs to another wallet (${st.cfg.lpAuth.toBase58().slice(0, 6)}…), so this app will not add any.`);
+  if (st.cfg && !a.refill) throw new Error(OPENED_BEFORE);
+  if (!st.cfg && a.record && !deps.priced && await readAgain(d, () => withoutPrice(d.ctx, a.record!))) throw new Error(NO_PRICE_YET);
+  const dials = defaultDials(st.market, a.creator, a), bad = validateEnable({ market: st.market, dials, lpAmount: a.lpAmount, walletBalance: st.walletBalance });
+  const relevant = st.stage === "no-risk" ? bad : bad.filter((r) => r.name === "walletBalanceLow" || r.name === "lpAmountZero" || r.name === "lpAmountLow");
+  if (relevant.length) throw refusalError(relevant);
+  const plan = () => readAgain(d, () => st.cfg ? planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record }));
+  if (!st.cfg) {
+    const { signature } = await runPlan(d, "Opening the market…", plan).catch(plainSetupRefusal("init-risk"));
+    return { signatures: [signature], state: await waitOpen(d, a.market, read) };
   }
-  return { signatures, state: st };
+  const signature = await sendDeposit(d, a.market, "Adding your liquidity…", plan);
+  const state = await waitOpen(d, a.market, read);
+  depositDone(a.market, signature);
+  return { signatures: [signature], state };
 }

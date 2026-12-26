@@ -94,6 +94,7 @@ function raydium(mint1: PublicKey) {
     x = y;
     y = (x + target / x) / 2n;
   }
+  data.writeBigUInt64LE(1n, 237); // a pool with nothing at its price has none
   data.writeBigUInt64LE(x & ((1n << 64n) - 1n), 253);
   data.writeBigUInt64LE(x >> 64n, 261);
   return read("raydium-clmm", new Map([[pool, { owner: RAYDIUM_CLMM_PROGRAM_ID, data }]]), pool);

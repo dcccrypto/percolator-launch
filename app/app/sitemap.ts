@@ -1,4 +1,6 @@
 import type { MetadataRoute } from "next";
+import { isLeanEngine } from "@/lib/engine/config";
+import { leanMarketsResponse } from "@/lib/engine/lean-markets-api";
 
 const BASE_URL = "https://percolator.trade";
 
@@ -14,13 +16,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   // Per-market /trade/[slab] routes
   let marketRoutes: MetadataRoute.Sitemap = [];
   try {
-    const res = await fetch(`${BASE_URL}/api/markets`, {
+    // Lean build: this deployment's own indexer. BASE_URL's /api/markets lists the older engine's markets, which are not found here.
+    const res = isLeanEngine() ? null : await fetch(`${BASE_URL}/api/markets`, {
       next: { revalidate: 3600 },
     });
-    if (res.ok) {
-      const data = await res.json();
+    if (!res || res.ok) {
+      const data = res ? await res.json() : (await leanMarketsResponse()).body;
       const markets: Array<{ slab_address: string }> = data?.markets ?? data ?? [];
-      marketRoutes = markets.map((m) => ({
+      marketRoutes = markets.filter((m) => typeof m?.slab_address === "string").map((m) => ({
         url: `${BASE_URL}/trade/${m.slab_address}`,
         changeFrequency: "hourly" as const,
         priority: 0.7,

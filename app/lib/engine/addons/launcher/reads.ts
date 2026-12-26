@@ -3,18 +3,20 @@
  * `listable`: canonical cfg, verified, registry legs live, the Core market's identity (all of it read from ONE getAccountInfo(market)), mark live and on
  * the source. A market made straight through Core (no record), a record under a non-canonical cfg, or one whose mark left the feed is never listed.
  */
-import { PublicKey } from "@solana/web3.js";
+import { tickerOf } from "../../per-token";
+import { PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import bs58 from "bs58";
-import { parseMarket, parseAdapterConfig, deriveOracleAuth, FEED_TYPE, companions } from "@percolator/lean";
-import { listFeeds, userLabel, type FeedInfo, type FeedList } from "@/lib/feeds/client";
-import { USER_LIMITS } from "./plans";
-import { userPriceCheck, oiCapAbove, type PriceCheck } from "../views/user-price";
+import { parseMarket, companions } from "@percolator/lean";
+import { feedsFor, userLabel, type FeedInfo, type FeedList } from "@/lib/feeds/client";
 import type { AddonsContext } from "../context";
+import { ownCfgs } from "../deployment";
 import { companionClient } from "../client";
 import { cycleConnection } from "../views/batch";
-import { sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
+import { readsOf, sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
+import { scanAccounts } from "../../scan";
+import { marketCostsMore } from "./token-costs";
 
-const { launcher: L } = companions;
+const { launcher: L, feedRelay: F, riskController: RC } = companions;
 export const RECORD_MAGIC = bs58.encode(Buffer.from([0x50, 0x4c, 0x4d, 0x52])); // u32 LE 0x524d4c50 at offset 0
 
 export interface LauncherMarketView {
@@ -22,54 +24,49 @@ export interface LauncherMarketView {
   /** record.verified: 0 = created, not activated; 1 = verified (Toly OracleAdapter); 2 = verified (FeedRelay) */
   verifiedLevel: number; verified: boolean;
   status: string; markPrice: bigint; tradeFeeBps: bigint;
-  protocolBps: bigint; bufferBps: bigint; lpBps: bigint; creatorBps: bigint;
+  protocolBps: bigint; bufferBps: bigint; creatorBps: bigint;
   oracleClass: number; feedLabel: string; launchSlot: bigint;
   /** the oracle cfg the record pins: Toly OracleAdapter cfg (class 0) or the FeedRelay cfg (class 1) */
   oracleCfg: PublicKey;
   /** set while the market is launched and verified but its Pyth feed is older than the 60 s freshness clause (devnet's sponsored feeds go quiet): shown as waiting, never hidden */
   waiting?: string;
-  /** a user token's market (class 0 on a listed PushFeed feed): never "verified", labelled with these */
+  /** a user token's market (its relay reads a listed PushFeed feed): never "verified", labelled with these */
   user?: FeedInfo;
-  /** user markets: the mark is far from its feed, or the feed has no current price */
-  priceCheck?: PriceCheck;
-  /** user markets: the open interest cap is above what the create form allows for this token */
-  oiCapAbove?: boolean;
 }
 
 type Account = { owner: PublicKey; data: Uint8Array } | null | undefined;
 type Rec = ReturnType<typeof L.parseMarketRecord>;
-/** what a listed user market carries besides its feed: the feed program it must be on, and its OI cap (POS_SCALE units) */
-export interface UserMarket { feed: FeedInfo; program: string; maxOi: bigint }
+/** what a listed user market carries besides its feed: the feed program that must own it, and its relay */
+export interface UserMarket { feed: FeedInfo; program: string; relay: PublicKey }
+/** FeedRelay's source type for one of our own price feeds */
+const SOURCE_PUSH = 4;
 /**
- * Is this class-0 record a user-token market the keeper serves? The same rules as the keeper (USER_LIMITS): the adapter is bound to the market and reads ONE
- * listed PushFeed feed, no quote leg, no hybrid, no funding, inside the term limits, and the market's oracle authority is that adapter. Anything else is a
- * stranger's market: null. How far the mark is from the feed is not a listing rule: it is checked on every read (userPriceCheck).
+ * Is this record a market on one of our token feeds? The programs hold such a market to its terms (FeedRelay 982, 983), so only that the market is what those rules apply to is
+ * checked here, and what the programs leave open: the fees and the smallest margin (token-costs.ts). Its price comes from the relay the record names, that relay reads a feed of OUR pusher set, and the list knows which token the
+ * feed is for. Anything else is a stranger's market: null.
  */
-export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, adapter: Account, market: Account, onUnread?: () => void): UserMarket | null {
-  const prog = ctx.lean.deployment.programs.oracleAdapter, core = ctx.lean.deployment.programs.percolator, T = USER_LIMITS;
-  if (rec.oracleClass !== 0 || !adapter || !market || !adapter.owner.equals(prog) || !market.owner.equals(core)) return null;
+export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, relay: Account, market: Account, onUnread?: () => void): UserMarket | null {
+  const prog = ctx.dep.feedRelay, core = ctx.lean.deployment.programs.percolator;
+  if (!prog || rec.oracleClass !== L.ORACLE_CLASS.feedRelay || !relay || !market || !relay.owner.equals(prog) || !market.owner.equals(core)) return null;
   try {
-    const a = parseAdapterConfig(Buffer.from(adapter.data)), m = parseMarket(Buffer.from(market.data));
-    const [auth, bump] = deriveOracleAuth(prog, rec.adapterCfg);
-    if (!a.market.equals(rec.market) || !a.percolator.equals(core) || a.pdaBump !== bump || a.feedType !== FEED_TYPE.CUSTOM || a.hasQuote || a.hybridAfterHours) return null;
-    if (a.feedOwner.toBase58() !== list.program || a.fundingBpsPerStep !== 0n) return null;
-    if (a.maxFeedAge < T.minFeedAge || a.maxFeedAge > T.maxFeedAge || a.maxConfBps < T.minConfBps || a.maxConfBps > T.maxConfBps) return null;
-    if (a.ewmaAlphaBps < T.alphaMin || a.ewmaAlphaBps > T.alphaMax || a.ewmaMaxDevBps > T.maxDevBps || a.ewmaAlphaBps * a.ewmaMaxDevBps < m.maxMoveBps * 10_000n) return null;
-    if (m.maxMoveBps < T.minMoveBps || m.maxMoveBps > T.maxMoveBps || m.maxStaleness < T.staleMin || m.maxStaleness > T.staleMax) return null;
-    if (m.imBps < T.imMinBps || m.mmBps < T.mmMinBps || !m.dex.equals(ctx.lean.deployment.dex) || !m.oracleAuth.equals(auth)) return null;
-    const key = a.feed.toBase58(), feed = list.feeds.find((f) => f.feed === key);
+    const c = F.parseRelayCfg(Buffer.from(relay.data)), m = parseMarket(Buffer.from(market.data));
+    if (c.mode !== 1 || c.sourceType !== SOURCE_PUSH || !c.market.equals(rec.market) || !c.sourceFeedId.equals(new PublicKey(list.set).toBuffer()) || c.sourceOwner.toBase58() !== list.program) return null;
+    if (!RC.isUserMarket(m) || !m.dex.equals(ctx.lean.deployment.dex) || !m.oracleAuth.equals(F.deriveRelayPda(prog, rec.adapterCfg)[0]) || marketCostsMore(m, null)) return null;
+    const key = c.sourceAccount.toBase58(), feed = list.feeds.find((f) => f.feed === key);
     if (!feed && list.unread?.includes(key)) onUnread?.();
-    return feed ? { feed, program: list.program, maxOi: m.maxOi } : null;
+    return feed ? { feed, program: list.program, relay: rec.adapterCfg } : null;
   } catch { return null; }
 }
+/** records only the list of feeds can say something about: on a relay and not activated */
+export const mayBeUserMarket = (rec: Rec): boolean => rec.oracleClass === L.ORACLE_CLASS.feedRelay && rec.verified === 0;
 
 /** the user-token markets among `records` (market -> its feed). The feed list is asked only when there is a candidate, and a list that cannot be read hides them, never the rest.
  *  `onUnread` hears of a market that would be one of them, but whose feed the list cannot say anything about yet */
 export async function userMarketsOf<T extends { rec: Rec }>(ctx: AddonsContext, records: readonly T[], onUnread?: (record: T) => void): Promise<Map<string, T & UserMarket>> {
   const out = new Map<string, T & UserMarket>();
-  const cands = records.filter((c) => c.rec.oracleClass === 0 && c.rec.verified === 0);
+  const cands = records.filter((c) => mayBeUserMarket(c.rec));
   if (!cands.length) return out;
-  const list = await listFeeds();
+  const list = await feedsFor(ctx.conn);
   if (!list || !(list.feeds.length || list.unread?.length)) return out;
   const infos = await ctx.conn.getMultipleAccountsInfo(cands.flatMap((c) => [c.rec.adapterCfg, c.rec.market]), "confirmed");
   cands.forEach((c, i) => {
@@ -85,7 +82,7 @@ export const launcherUnchecked = (markets: LauncherMarketView[]): boolean => unc
 
 /** every MarketRecord of the launcher program: ONE scan a minute for the launcher list and the Market limits poll together (a send or a manual refresh forces a fresh one) */
 export function launcherRecordRows(conn: AddonsContext["conn"], program: PublicKey) {
-  return sharedRead(`gpa:launcher:${program.toBase58()}`, LEAN_SLOW_POLL_MS, () => conn.getProgramAccounts(program, { commitment: "confirmed", filters: [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }] }));
+  return sharedRead(`${readsOf(conn)}gpa:launcher:${program.toBase58()}`, LEAN_SLOW_POLL_MS, () => scanAccounts(conn, program, [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }]));
 }
 
 type Rows = Awaited<ReturnType<typeof launcherRecordRows>>;
@@ -113,16 +110,24 @@ export function answerRecordScansFrom<T extends object>(conn: T, program: Public
   });
 }
 
+/** the price account a FeedRelay or OracleAdapter cfg names (same place in both) */
+const feedOf = (cfg: Buffer): PublicKey[] => (cfg.length >= 104 ? [new PublicKey(cfg.subarray(72, 104))] : []);
+const registryOf = (cfg: Buffer): PublicKey[] => { try { return [L.parseLauncherCfg(cfg).feedRegistry]; } catch { return []; } };
 export async function listLauncherMarkets(ctx0: AddonsContext): Promise<LauncherMarketView[]> {
   const l = ctx0.dep.launcher;
   if (!l) return [];
-  const cyc = cycleConnection(ctx0.conn);
+  const own = ownCfgs(l);
+  const cyc = cycleConnection(ctx0.conn, { list: true });
   const rows = await launcherRecordRows(cyc, l.program);
   const ctx: AddonsContext = { ...ctx0, conn: answerRecordScansFrom(cyc, l.program, rows) }; // one batching connection for this read: shared cfg / registry / market reads are made once
   const cands = rows.flatMap((r) => { try { return [{ key: r.pubkey, rec: L.parseMarketRecord(r.account.data as Buffer) }]; } catch { return []; } })
-    .filter((c) => c.rec.cfg.equals(l.cfg)); // other cfgs are never ours: skip the 12-arg read for them
+    .filter((c) => own.some((k) => k.equals(c.rec.cfg))); // other cfgs are never ours: skip the 12-arg read for them
   if (!cands.length) return [];
-  await cyc.prefetch(cands.flatMap((c) => [c.rec.market, c.rec.adapterCfg])); // a failed batch fails the read (retried with backoff), never one request per market
+  // everything the SDK reads per market, in as few calls as fit. A failed batch fails the read (retried with backoff), never one request per market
+  await cyc.prefetch([SYSVAR_CLOCK_PUBKEY, ...own, ...cands.flatMap((c) => [c.key, c.rec.market, c.rec.adapterCfg])]);
+  const legs = await Promise.all(cands.map(async (c) => { const a = await cyc.getAccountInfo(c.rec.adapterCfg, "confirmed"); return a ? feedOf(a.data as Buffer) : []; }));
+  const lc = await Promise.all(own.map((k) => cyc.getAccountInfo(k, "confirmed")));
+  await cyc.prefetch([...lc.flatMap((a) => (a ? registryOf(a.data as Buffer) : [])), ...legs.flat()]);
   const client = companionClient(ctx);
   const known = new Map<string, string>(Object.entries(ctx.dep.pyth?.feeds ?? {}).map(([sym, f]) => [f.pda.toBase58(), sym]));
   const out: LauncherMarketView[] = [];
@@ -134,6 +139,7 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
     if (!hit || (!hit.verdict.listable && !stale)) continue;
     const mi = await ctx.conn.getAccountInfo(c.rec.market, "confirmed");
     let m; try { m = parseMarket(mi!.data as Buffer); } catch { continue; }
+    if (marketCostsMore(m, null)) continue; // the feed is a good one; the terms are not
     let feedLabel = "real funding (FeedRelay)";
     if (c.rec.oracleClass !== 1) {
       const a = await ctx.conn.getAccountInfo(c.rec.adapterCfg, "confirmed");
@@ -144,29 +150,25 @@ export async function listLauncherMarkets(ctx0: AddonsContext): Promise<Launcher
     out.push({
       market: r.market, record: c.key, creator: r.creator, marketId: r.marketId, verifiedLevel: r.verified, verified: stale ? false : hit.verdict.verified, ...(stale ? { waiting: "price feed older than 60 s" } : {}),
       status: m.statusName.toLowerCase(), markPrice: m.markPrice, tradeFeeBps: m.tradeFeeBps,
-      protocolBps: r.protocolBps, bufferBps: r.bufferBps, lpBps: r.lpBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps - r.lpBps,
+      protocolBps: r.protocolBps, bufferBps: r.bufferBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps,
       oracleClass: r.oracleClass, feedLabel, launchSlot: r.launchSlot, oracleCfg: r.adapterCfg,
     });
   }
   // user-token markets are never verified on chain, so `findMarketRecord` cannot list them: they are listed by their feed (userMarketFeed)
   let unread = false; // a market here is on a feed the list of feeds cannot say anything about yet
   const users = await userMarketsOf(ctx, cands, () => { unread = true; });
-  const nowSlot = users.size ? BigInt(await ctx.conn.getSlot("confirmed")) : 0n;
-  await cyc.prefetch([...users.values()].map((u) => new PublicKey(u.feed.feed)));
   for (const c of users.values()) {
     const r = c.rec, m = parseMarket((await ctx.conn.getAccountInfo(r.market, "confirmed"))!.data as Buffer);
-    const account = await ctx.conn.getAccountInfo(new PublicKey(c.feed.feed), "confirmed");
     out.push({
-      priceCheck: userPriceCheck(m.markPrice, account, c.program, nowSlot), oiCapAbove: oiCapAbove(c.maxOi, m.markPrice, c.feed.tier),
       market: r.market, record: c.key, creator: r.creator, marketId: r.marketId, verifiedLevel: 0, verified: false, user: c.feed,
       status: m.statusName.toLowerCase(), markPrice: m.markPrice, tradeFeeBps: m.tradeFeeBps,
-      protocolBps: r.protocolBps, bufferBps: r.bufferBps, lpBps: r.lpBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps - r.lpBps,
-      oracleClass: r.oracleClass, feedLabel: `${userLabel(c.feed.displaySymbol, c.feed.mint, c.feed.flags)} price feed`, launchSlot: r.launchSlot, oracleCfg: r.adapterCfg,
+      protocolBps: r.protocolBps, bufferBps: r.bufferBps, creatorBps: 10_000n - r.protocolBps - r.bufferBps,
+      oracleClass: r.oracleClass, feedLabel: `${userLabel(tickerOf(c.feed.displaySymbol, c.feed.unitExp), c.feed.mint, c.feed.flags)} price feed`, launchSlot: r.launchSlot, oracleCfg: r.adapterCfg,
     });
   }
   out.sort((a, b) => (a.marketId < b.marketId ? -1 : a.marketId > b.marketId ? 1 : 0));
-  if (cands.some((c) => c.rec.oracleClass === 0 && c.rec.verified === 0 && !users.has(c.rec.market.toBase58()))) {
-    const list = await listFeeds();
+  if (cands.some((c) => mayBeUserMarket(c.rec) && !users.has(c.rec.market.toBase58()))) {
+    const list = await feedsFor(ctx.conn);
     if (!list || list.stale || unread) uncheckedLists.add(out);
   }
   return out;

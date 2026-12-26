@@ -1,13 +1,14 @@
 /**
- * Launcher flow: ONE `launchMarketFlow` = 2 wallet prompts (create+launch / oracle + staker pool + crank + activate in ONE transaction).
- * The accounts are fixed in a LaunchSession so a failed step can be retried without losing the earlier ones; a refusal surfaces as EngineRefusal
- * (program error code + the decoded name). If a later step is refused the market already exists but stays unverified: the session keeps the keys so it can resume.
+ * Create a market: two transactions (create + launch / price feed + first price + activate).
+ * The accounts are fixed in a LaunchSession so a failed step can be retried without losing the earlier one; a refusal surfaces as EngineRefusal (program error code +
+ * the decoded name). If the second one is refused the market exists without a price: the session keeps the key so it can resume.
  */
-import { runPlan, type AddonFlowDeps } from "../context";
-import { reconcileLaunch, saveLaunch, clearLaunch, type LaunchStore } from "./store";
+import { readAgain, runPlan, type AddonFlowDeps } from "../context";
+import { launchClosed, reconcileLaunch, saveLaunch, clearLaunch, type LaunchStore } from "./store";
 import { buildLaunchPlans, launchEnv, newLaunchSession, LAUNCH_STEPS, type LaunchInputs, type LaunchSession } from "./plans";
 export { LAUNCH_STEPS };
 import { EngineRefusal } from "../../send";
+import { isRefusedAfterSigning } from "@/lib/error-text";
 
 /** Core / OracleAdapter 300 (feedStale): the Pyth feed is older than the 60 s freshness clause. Devnet's sponsored feeds go quiet for minutes; nothing is lost and the step can simply be repeated. */
 export const staleFeedLaunchLine = (e: unknown): string | null =>
@@ -29,7 +30,7 @@ const PLAIN_REFUSALS: Record<number, string> = {
   114: "This is above the market's open interest cap.",
   906: "The trading fee is below this launcher's minimum.",
   907: "The launcher rejected one of the settings. Check the numbers and try again.",
-  1134: "The starting price is too small for this price move. Use a smaller max price move.",
+  1134: "The price is too small for this price move. Use a larger max price move.",
 };
 export const launchRefusalLine = (e: unknown): string | null =>
   staleFeedLaunchLine(e) ?? (e instanceof EngineRefusal && e.code !== null && PLAIN_REFUSALS[e.code] ? `${PLAIN_REFUSALS[e.code]} (${e.code})` : null);
@@ -48,7 +49,7 @@ export async function retryOnStaleFeed<T>(run: (s: LaunchSession | undefined) =>
   let s = first, n = 0;
   for (;;) {
     try { const r = await run(s); o.onWait?.(null); return r; } catch (e) {
-      if (staleFeedLaunchLine(e) === null || o.cancelled() || now() - start + interval > max) { o.onWait?.(null); throw e; }
+      if (staleFeedLaunchLine(e) === null || isRefusedAfterSigning(e) || o.cancelled() || now() - start + interval > max) { o.onWait?.(null); throw e; }
       s = (e as { session?: LaunchSession }).session ?? s; n++;
       const t = now(); o.onWait?.({ attempt: n, nextAt: t + interval, giveUpAt: start + max });
       await o.sleep(interval);
@@ -72,13 +73,19 @@ export const ADDRESS_IN_USE_LINE = "One of the new market's addresses already ho
 const RECHECK_WAIT_MS = 1500;
 /** after such an error the transaction may still be on its way (lib/tx.ts says so in these words); any other error means step 1 was refused or never sent */
 export const mayStillLand = (e: unknown): boolean => /may still land|did not say whether|confirmation timeout/i.test(e instanceof Error ? e.message : String(e));
+export const LAUNCH_CLOSED = "This market was closed before it opened (anyone can do that when it has no price for some minutes). None of your USDC went in. You can launch a new one.";
 export interface LaunchResult { market: string; record: string; adapterCfg: string; signatures: string[]; session: LaunchSession }
 
-export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, resume?: LaunchSession, store?: LaunchStore): Promise<LaunchResult> {
+/** `second`: how step 2 is signed and sent (the one-press launch signs the opening together with it) */
+export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, resume?: LaunchSession, store?: LaunchStore, second?: (s: LaunchSession) => AddonFlowDeps["sender"]): Promise<LaunchResult> {
   const s = resume ?? newLaunchSession(inputs, d.wallet.publicKey);
   if (!s.creator.equals(d.wallet.publicKey)) throw new Error("this launch was started by another wallet");
-  const env = await launchEnv(d.ctx, d.wallet.publicKey), cfgKey = env.cfgKey;
-  if (resume) await reconcileLaunch(d.ctx.conn, s, env.launcher, "confirmed", env.oracleAdapter); // the chain decides what already landed
+  const env = await readAgain(d, () => launchEnv(d.ctx, d.wallet.publicKey)), cfgKey = env.cfgKey;
+  if (resume) await readAgain(d, () => reconcileLaunch(d.ctx.conn, s, env.launcher)); // the chain decides what already landed
+  if (resume && !s.done[1] && await readAgain(d, () => launchClosed(d.ctx.conn, s))) {
+    if (store) clearLaunch(store, cfgKey, s); // it can never be finished: stop offering it
+    throw new Error(LAUNCH_CLOSED);
+  }
   if (store) saveLaunch(store, cfgKey, s); // before step 1: the keys it needs survive a reload
   const runSteps = async () => {
     for (let k = 0; k < LAUNCH_STEPS; k++) {
@@ -88,7 +95,7 @@ export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, r
       const before = s.unsettled;
       if (k === 0) { s.unsettled = before ?? { until: null }; if (store) saveLaunch(store, cfgKey, s); }
       let signature: string;
-      try { ({ signature } = await runPlan(d, `${k + 1}/${LAUNCH_STEPS} ${plans[k].label}`, async () => plans[k])); } catch (e) {
+      try { ({ signature } = await runPlan(k === 1 && second ? { ...d, sender: second(s) } : d, `${k + 1}/${LAUNCH_STEPS} ${plans[k].label}`, async () => plans[k])); } catch (e) {
         // a refused retry says nothing about an earlier send: that one stays unsettled
         if (k === 0) { s.unsettled = mayStillLand(e) ? { until: null } : before; if (store) saveLaunch(store, cfgKey, s); }
         throw e;
@@ -102,7 +109,7 @@ export async function launchMarketFlow(d: AddonFlowDeps, inputs: LaunchInputs, r
       // "already in use" on step 1 can be our OWN record (step 1 landed but the earlier read lagged): look again, and carry on with step 2 if it is ours
       if (!(!s.done[0] && isAddressInUse(e))) throw e;
       // the read that said "in use" may have seen the record at a different commitment than ours: look at processed and confirmed, and once more after a short wait
-      const look = async () => { await reconcileLaunch(d.ctx.conn, s, env.launcher, "processed", env.oracleAdapter); if (!s.done[0]) await reconcileLaunch(d.ctx.conn, s, env.launcher, "confirmed", env.oracleAdapter); };
+      const look = async () => { await reconcileLaunch(d.ctx.conn, s, env.launcher, "processed"); if (!s.done[0]) await reconcileLaunch(d.ctx.conn, s, env.launcher); };
       await look();
       if (!s.done[0]) { await (d.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))(RECHECK_WAIT_MS); await look(); }
       if (!s.done[0]) throw e;

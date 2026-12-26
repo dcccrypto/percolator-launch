@@ -15,7 +15,7 @@ describe("a market launched on this page", () => {
     noteLaunched(a); off();
     const it = justLaunched().find((x) => x.address.equals(a.market))!;
     expect(seen).toHaveBeenCalledTimes(1);
-    expect(marketGroup(it)).toBe("pending"); expect(marketName(it, [it])).toBe("BTC-PERP"); expect(visibleItems([it], creator)).toHaveLength(1);
+    expect(marketGroup(it)).toBe("pending"); expect(marketName(it, [it])).toBe("BTC"); expect(visibleItems([it], creator)).toHaveLength(1);
   });
   it("is added for its creator only, and only while the read does not have it and does not call it closed", () => {
     const a = launched(); noteLaunched(a);

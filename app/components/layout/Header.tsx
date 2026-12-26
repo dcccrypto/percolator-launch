@@ -11,6 +11,7 @@ import { type Network, getConfig, setNetwork } from "@/lib/config";
 import { usePrefersReducedMotion } from "@/hooks/usePrefersReducedMotion";
 import { NavDropdown, type NavItem } from "./NavDropdown";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { isLeanEngine } from "@/lib/engine/config";
 
 
 /* ── Navigation groups ── */
@@ -46,7 +47,7 @@ function filterForWaitlistHost(items: NavItem[], group: "menu" | "community", is
    render as plain nav links. Markets is intentionally NOT a top-level item —
    it's reached via the market switcher on the trade page + the /markets route. */
 const primaryLinks: NavItem[] = [
-  { href: "/earn", label: "Earn" },
+  ...(isLeanEngine() ? [] : [{ href: "/earn", label: "Earn" }]),
   { href: "/create", label: "Create a Market" },
 ];
 
@@ -79,9 +80,9 @@ const navLinkCls = (active: boolean) =>
   }`;
 
 export const Header: FC = () => {
-  const [network, setNet] = useState<Network>("mainnet");
+  const [network, setNet] = useState<Network>(process.env.NEXT_PUBLIC_DEFAULT_NETWORK?.trim() === "devnet" ? "devnet" : "mainnet");
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [mobileExpanded, setMobileExpanded] = useState<string | null>(null);
+  const [mobileExpanded, setMobileExpanded] = useState<string | null>("Menu");
   const [scrolled, setScrolled] = useState(false);
   const [isWaitlistHost, setIsWaitlistHost] = useState(false);
   const pathname = usePathname();
@@ -156,8 +157,11 @@ export const Header: FC = () => {
   // Close mobile on route change
   useEffect(() => {
     setMobileOpen(false);
-    setMobileExpanded(null);
+    setMobileExpanded("Menu");
   }, [pathname]);
+
+  // "/trader/…" is not the trade flow: match the route itself or a child of it
+  const onTrade = ["/markets", "/trade"].some((r) => pathname === r || pathname.startsWith(r + "/"));
 
   const toggleMobileGroup = (label: string) => {
     setMobileExpanded(mobileExpanded === label ? null : label);
@@ -205,7 +209,7 @@ export const Header: FC = () => {
           <nav className="hidden items-center gap-0.5 lg:flex" aria-label="Main navigation">
             {!isWaitlistHost && (
               <>
-                {/* Trade — filled primary CTA into the markets browser (was
+                {/* Trade — bright label, filled only when you are there (a fill on every page read as "you are on Trade"). Leads into the markets browser (was
                     /trade, which auto-redirected into one default market;
                     users expect it to land on the full markets list). Stays
                     highlighted across the whole trade flow: the browser
@@ -213,11 +217,11 @@ export const Header: FC = () => {
                 <Link
                   href="/markets"
                   aria-label="Trade — browse all markets"
-                  aria-current={pathname.startsWith("/markets") || pathname.startsWith("/trade") ? "page" : undefined}
+                  aria-current={onTrade ? "page" : undefined}
                   className={`flex min-h-8 items-center rounded-sm px-3 text-[13px] font-semibold text-[var(--text)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] ${
-                    pathname.startsWith("/markets") || pathname.startsWith("/trade")
+                    onTrade
                       ? "bg-[var(--accent)]/25"
-                      : "bg-[var(--accent)]/15 hover:bg-[var(--accent)]/25"
+                      : "hover:bg-[var(--accent)]/15"
                   }`}
                 >
                   Trade
@@ -240,7 +244,7 @@ export const Header: FC = () => {
         </div>
 
         {/* Right */}
-        <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-2.5">
+        <div className="ml-auto flex shrink-0 items-center gap-2 max-[399px]:gap-1 sm:gap-2.5">
           {/* Portfolio — lives on the right, by the wallet (it IS your account hub). */}
           {!isWaitlistHost && (
             <Link
@@ -259,14 +263,14 @@ export const Header: FC = () => {
             <span
               ref={badgeRef}
               title="You are on devnet - no real funds"
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--warning)]/35 bg-[var(--warning)]/[0.12] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--warning)] cursor-default pointer-events-none select-none"
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--warning)]/35 bg-[var(--warning)]/[0.12] px-2.5 py-0.5 text-[11px] max-[399px]:px-1.5 max-[399px]:text-[10px] font-bold uppercase tracking-[0.06em] text-[var(--warning)] cursor-default pointer-events-none select-none"
             >
               devnet
             </span>
           )}
 
           <ThemeToggle />
-          <div className="h-4 w-px bg-[var(--border)]" />
+          <div className="h-4 w-px bg-[var(--border)] max-sm:hidden" />
           <ConnectButton />
 
           {/* Mobile menu toggle */}

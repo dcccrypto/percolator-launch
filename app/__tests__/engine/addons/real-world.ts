@@ -1,0 +1,49 @@
+/** What the rows on the REAL programs share (no chain runs; needs the SDK's checkout and the program files, see way-out-walk.it.test.ts). The app's own sender is used throughout: only the network below it is replaced */
+import { Keypair, Transaction, type Connection, type PublicKey, type TransactionInstruction, type VersionedTransaction } from "@solana/web3.js";
+import { getTransactionDecoder } from "@solana/kit";
+import { deploymentFromManifest, companions } from "@percolator/lean";
+import { LeanAdapter, memoryHints } from "@/lib/engine/lean";
+import type { AddonsContext } from "@/lib/engine/addons/context";
+/* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world is not in its package, so it has no types here */
+type Any = any;
+export const SDK = process.env.LEAN_SDK, U = 1_000_000n;
+const at = (f: string) => import(/* @vite-ignore */ `${SDK}/test/e2e/${f}.ts`) as Promise<Any>;
+
+/** a node's simulateTransaction: the world's own payer signs in the place of the wallet, which must not sign anything else in it */
+const simulate = (w: Any) => async (tx: VersionedTransaction, o?: { accounts?: { addresses: string[] } }) => {
+  const list = Transaction.populate(tx.message as never, []).instructions, t = new Transaction({ feePayer: w.payer.publicKey, recentBlockhash: w.svm.latestBlockhash() }).add(...list); t.sign(w.payer);
+  const r = w.svm.simulateTransaction(getTransactionDecoder().decode(t.serialize()) as never), ok = typeof r.postAccounts === "function", after = ok ? r.postAccounts() as { address: string; data: Uint8Array }[] : [];
+  return { value: { err: ok ? null : "failed", logs: [], accounts: o?.accounts?.addresses.map((k) => { const a = after.find((x) => x.address === k); return a ? { data: [Buffer.from(a.data).toString("base64"), "base64"] } : null; }) } };
+};
+/** one market with its pool, three price servers and a node */
+export async function realWorld(kind: "user" | "verified" = "user", price = 100n * U + 37n, /** what the pool of a user market starts with, quote atoms; not given = the world's own amount */ money?: bigint) {
+  const [{ LaunchWorld, ORDERS_DIR }, { OrderDesk }, { stackManifest }] = await Promise.all([at("launch-world"), at("order-desk"), at("manifest")]);
+  const w: Any = new LaunchWorld(undefined, ORDERS_DIR), x: Any = kind === "verified" ? w.verified() : w.userMarket(money === undefined ? {} : { money }), wallet = Keypair.generate(); w.fund(wallet.publicKey);
+  for (let i = 0; i < 5; i++) w.tick(x, price);
+  const desk: Any = new OrderDesk(w, x); desk.price = price;
+  const conn = desk.node(Object.assign(w.connection(), { getSignatureStatus: async () => ({ value: { slot: Number(w.slot) } }), simulateTransaction: simulate(w) })) as Connection;
+  const deployment = deploymentFromManifest(stackManifest(w, { COIN: x })), lean = new LeanAdapter(conn, deployment, memoryHints());
+  const ctx = { conn, lean, dep: { risk: { program: w.addons.riskController }, feedRelay: w.addons.feedRelay, launcher: { program: w.addons.launcher, cfg: w.lcfg.publicKey }, orderServers: desk.urls } } as unknown as AddonsContext;
+  return { w, x, wallet, desk, conn, ctx, kind };
+}
+export type RealWorld = Awaited<ReturnType<typeof realWorld>>;
+/** the page as it is after the markets have moved: another dex and another launcher config, the same programs and the same money */
+export const movedOn = (ctx: AddonsContext): AddonsContext => {
+  const d = ctx.lean.deployment; return { ...ctx, lean: new LeanAdapter(ctx.conn, { ...d, dex: Keypair.generate().publicKey, markets: {} }, memoryHints()), dep: { ...ctx.dep, launcher: { ...ctx.dep.launcher!, cfg: Keypair.generate().publicKey } } } as AddonsContext;
+};
+export const walletOf = (k: PublicKey) => ({ publicKey: k, signTransaction: async (t: Any) => t }) as Any;
+/** what lib/tx's sendTx stands for: the instructions go to the programs, signed by whoever they name of `keys` */
+export const deliver = (w: Any, keys: readonly Keypair[], refused?: (code: unknown) => void) => (ixs: unknown[], signers: unknown[]) => {
+  const list = ixs as TransactionInstruction[], named = (k: Keypair) => list.some((q) => q.keys.some((m) => m.isSigner && m.pubkey.equals(k.publicKey)));
+  const r = w.send(list, [...keys.filter(named), ...(signers as Keypair[])]) as { ok: boolean; code?: unknown }; if (!r.ok) refused?.(r.code); return r;
+};
+/** a seat with money, and a position when `qty` is not 0 */
+export async function sitDown(s: RealWorld, money: bigint, qty: bigint, buys = true) {
+  const { w, x, wallet, desk, conn } = s, po = companions.poolOrders, me = wallet.publicKey, account = Keypair.generate(), nacl = (await import("tweetnacl")).default;
+  w.send([...po.newSeatIxs(x.keys, { wallet: me, portfolio: account.publicKey }), ...(await w.client.deposit({ portfolio: account.publicKey, depositor: me, sourceToken: w.tokenAccount(me, money), amount: money }))], [wallet, account]).must();
+  if (qty) {
+    const v = (await po.readSeat(conn, x.keys, me))!, o = { seat: v.address, seq: v.seq, qty, worst: buys ? desk.price * 2n : desk.price / 2n, buys, reduceOnly: false, madeSlot: w.slot as bigint, lastSlot: (w.slot as bigint) + 40n }, bytes = po.orderMessage(o);
+    const r = desk.fill({ order: bytes.toString("base64"), sig: Buffer.from(nacl.sign.detached(bytes, wallet.secretKey)).toString("base64"), key: me.toBase58(), portfolio: account.publicKey.toBase58() }); if (!r.ok) throw new Error(`no fill: ${r.code}`);
+  }
+  return account.publicKey;
+}

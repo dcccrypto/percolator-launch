@@ -1,4 +1,4 @@
-import { errorText } from "@/lib/error-text";
+import { errorText, isRefusedAfterSigning } from "@/lib/error-text";
 import { resolveDevnetProgramIds } from "@/lib/program-ids";
 import { P2_ERROR_COPY, TRADE_PRICES_MOVED_MESSAGE, NETWORK_BUSY_MESSAGE } from "@/lib/limits/copy";
 import { PORTFOLIO_LOOKUP_COPY } from "@/lib/owner-portfolio";
@@ -672,7 +672,7 @@ export async function withTransientRetry<T>(
     } catch (e) {
       lastError = e;
       const msg = errorText(e);
-      if (attempt < effectiveMaxRetries && isTransientError(msg)) {
+      if (attempt < effectiveMaxRetries && !isRefusedAfterSigning(e) && isTransientError(msg)) {
         const code = extractErrorCode(msg);
         const longWindow = code !== null ? LONG_WINDOW_RETRY[code] : undefined;
         if (longWindow) {

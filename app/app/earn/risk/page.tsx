@@ -1,9 +1,16 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/lib/seo";
+import { isLeanEngine } from "@/lib/engine/config";
 import Link from "next/link";
 import { EARN_RISK_PAGE as P } from "@/lib/v22/earn-risk-page";
 import { RiskSwitch } from "./RiskSwitch";
 
-export const metadata: Metadata = { title: P.title };
+// its own tags: the /earn layout's are "My markets" on the Lean build
+export const metadata: Metadata = pageMetadata(
+  isLeanEngine()
+    ? { title: "Risk disclosures", description: "What can go wrong, in plain words.", path: "/earn/risk" }
+    : { title: P.title, description: "What can go wrong with an Earn deposit, and a backtest on past prices.", path: "/earn/risk" },
+);
 
 /** D3: the backtest lives here and only here. The deposit flow never quotes it. */
 export default function EarnRiskPage() {
