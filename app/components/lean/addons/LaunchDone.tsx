@@ -34,7 +34,7 @@ const Line: FC<{ k: string; testid: string; children: ReactNode; sub?: ReactNode
 
 const useCopy = (text: string): [boolean, () => void] => {
   const [done, setDone] = useState(false);
-  return [done, () => void navigator.clipboard?.writeText(text).then(() => setDone(true), () => {})];
+  return [done, () => void navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 2_000); }, () => {})];
 };
 
 export interface LaunchDoneProps { ctx: AddonsContext; market: string; creator: PublicKey | null; launched: Launched; split: FeeSplit | null; onAgain: () => void }
