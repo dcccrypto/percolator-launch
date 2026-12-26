@@ -10,7 +10,9 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { formatMarkPrice } from "@/lib/format";
 import { markUsd } from "@/hooks/lean/useIndexStats";
 import { formatLive, useLiveMark } from "@/hooks/useLiveMark";
-import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
+import { livePxText, tokenPxText, tokensPer } from "@/lib/engine/per-token";
+import { useLivePrice } from "@/hooks/lean/addons/useLivePrice";
+import { usePagePrice } from "@/lib/live/page-price";
 import { useDisplayMark } from "../displayMarks";
 
 /** the headline price of the trade bar: live while live, the chain's mark in grey when the stream is paused, the chain's mark as before when there is no stream */
@@ -43,3 +45,12 @@ export const LivePx: FC<{ it: MarketItem; active?: boolean }> = memo(function Li
   const mark = useDisplayMark(it), m = useLiveMark(it, markUsd({ markPrice: mark }), { tokens: false, active });
   return <span data-live={m.status} className={m.status === "stale" ? "text-[var(--text-dim)]" : undefined}>{m.status === "live" ? formatLive(m.shown) : tokenPxText(mark, tokensPer(it))}</span>;
 });
+
+const quiet = (it: MarketItem): MarketItem => (it.bySeat ? { ...it, bySeat: undefined } : it);
+const Served: FC<{ it: MarketItem; on: boolean }> = memo(function Served({ it, on }) {
+  const p = useLivePrice(on ? it : quiet(it));
+  return <span data-live={p.state}>{(p.state === "live" ? livePxText : tokenPxText)(p.px, tokensPer(it))}</span>;
+});
+const Same: FC<{ it: MarketItem }> = memo(function Same({ it }) { const p = usePagePrice(it); return <span data-live={p.state}>{livePxText(p.px, tokensPer(it))}</span>; });
+/** a price in the list of markets: what the price servers say while its row is in sight (`on`), the chain's mark otherwise. The market on screen (`here`) reads the same number as the header */
+export const RowPx: FC<{ it: MarketItem; on: boolean; here?: boolean }> = ({ it, on, here }) => (!it.bySeat ? <LivePx it={it} active={on} /> : here ? <Same it={it} /> : <Served it={it} on={on} />);

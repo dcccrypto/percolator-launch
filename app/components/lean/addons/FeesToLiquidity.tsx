@@ -40,7 +40,7 @@ export const FeesToLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; e: Ear
       {!open ? <Button kind="quiet" data-testid={`fees-in-open-${id}`} icon="plus" onClick={() => setOpen(true)}>Add your fees to the liquidity</Button> : (
         <div className="flex flex-col gap-2 border-t border-line pt-2">
           <p className="flex flex-wrap items-center gap-1 text-soft">Your fees into the liquidity: it earns the spread and loses when traders win. <Help label="adding your fees to the liquidity">The amount is what this market has paid to your wallet and what waits, less what you added from here before. {beforeDepositLine}</Help></p>
-          {st.error && !st.data ? <p className="text-warn">Your wallet could not be read. It retries on its own.</p> : none ? <p data-testid={`fees-in-none-${id}`} className="text-soft">{said && !said.bad ? "Nothing more to add now." : "Nothing to add yet."}</p> : (
+          {st.data?.stays ? <p data-testid={`fees-in-shut-${id}`} className="text-soft">This market takes no more liquidity. Your fees stay yours to claim.</p> : st.error && !st.data ? <p className="text-warn">Your wallet could not be read. It retries on its own.</p> : none ? <p data-testid={`fees-in-none-${id}`} className="text-soft">{said && !said.bad ? "Nothing more to add now." : "Nothing to add yet."}</p> : (
             <>
               <Field label="Add to the pool" unit="USDC" testid={`fees-in-amount-${id}`} disabled={!st.data} value={text} readOnly={box.locked} onChange={box.type} />
               <Button full data-testid={`fees-in-add-${id}`} busy={busy} busyText="Adding" disabled={disabled || !st.data || box.locked || box.resting || problem !== null} onClick={() => void add()}>Add to liquidity</Button>

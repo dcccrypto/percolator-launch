@@ -37,6 +37,7 @@ import { useLeanAccount, useLeanApp, useLeanAppFaucet, useLeanMarkets } from "./
 import { offeredInOrder, openInterestNotional } from "@/lib/engine/market-heads";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
+import { useMarketIntent } from "@/hooks/lean/useMarketIntent";
 import { LivePx } from "./trade/LiveMark";
 import { Change } from "./trade/Change";
 import { MarketImg, MarketName, marketFacts } from "./TokenImg";
@@ -111,10 +112,10 @@ export const walletUnread = (items: readonly MarketItem[] | undefined, wallet: s
 export const OfficialMark: FC = () => <span data-testid="market-official" title="Run by Percolator. Every other market was launched by a user" className="ml-2 inline-block rounded-sm border border-[var(--accent)]/40 px-1 align-middle text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--accent-text)]">Official</span>;
 
 export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> = ({ it, name, compact }) => {
-  const oi = openInterestNotional(it), { forMarket, volumeOf } = useIndexStats();
+  const oi = openInterestNotional(it), { forMarket, volumeOf } = useIndexStats(), intent = useMarketIntent();
   return (
-    <Link href={`/trade/${it.address.toBase58()}`} data-testid="lean-market-row" data-market={it.address.toBase58()} data-group={marketGroup(it)}
-      className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] ${compact ? "" : "md:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]"}`}>
+    <Link href={`/trade/${it.address.toBase58()}`} prefetch={false} {...intent(it)} data-testid="lean-market-row" data-market={it.address.toBase58()} data-group={marketGroup(it)}
+      className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] ${compact ? "" : "lg:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]"}`}>
       <div className="flex min-w-0 items-center gap-2.5">
         <MarketImg it={it} size={28} />
         <div className="min-w-0">
@@ -125,15 +126,15 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
         </div>
       </div>
       <div className="text-right text-[13px] tabular-nums text-[var(--text)]" style={mono}><LivePx it={it} /></div>
-      {!compact && <div className="hidden text-right md:block"><Change pct={forMarket(it)?.change24h} /></div>}
-      {!compact && <div data-testid="lean-row-volume" className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{volumeText(volumeOf(it))}</div>}
-      {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono} title="Funding per 8 hours; positive = longs pay shorts">{fundingText(it)}</div>}
-      {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{oi === null ? "–" : usd(oi, 0)}</div>}
-      {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] md:block" style={mono}>{maxLevText(it)}</div>}
+      {!compact && <div className="hidden text-right lg:block"><Change pct={forMarket(it)?.change24h} /></div>}
+      {!compact && <div data-testid="lean-row-volume" className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] lg:block" style={mono}>{volumeText(volumeOf(it))}</div>}
+      {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] lg:block" style={mono} title="Funding per 8 hours; positive = longs pay shorts">{fundingText(it)}</div>}
+      {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] lg:block" style={mono}>{oi === null ? "–" : usd(oi, 0)}</div>}
+      {!compact && <div className="hidden text-right text-[13px] tabular-nums text-[var(--text-secondary)] lg:block" style={mono}>{maxLevText(it)}</div>}
       <div className="text-right">
         {/* where there is no 24 h column of its own (phone, home page) a market that trades normally shows its day instead of the word "Trading" */}
         {marketGroup(it) === "live" && !it.halted && !openBlockLine(it)
-          ? <><span data-testid="lean-row-day" className={compact ? "" : "md:hidden"}><Change pct={forMarket(it)?.change24h} /><span className="block text-[11px] tabular-nums text-[var(--text-dim)]" style={mono}>{volumeText(volumeOf(it))}</span></span>{!compact && <span className="max-md:hidden"><StatusBadge it={it} /></span>}</>
+          ? <><span data-testid="lean-row-day" className={compact ? "" : "lg:hidden"}><Change pct={forMarket(it)?.change24h} /><span className="block text-[11px] tabular-nums text-[var(--text-dim)]" style={mono}>{volumeText(volumeOf(it))}</span></span>{!compact && <span className="max-lg:hidden"><StatusBadge it={it} /></span>}</>
           : <StatusBadge it={it} />}
       </div>
     </Link>
@@ -141,13 +142,13 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
 };
 
 export const MarketHeaderRow: FC<{ compact?: boolean }> = ({ compact }) => (
-  <div className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] gap-2 px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-dim)] ${compact ? "" : "md:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]"}`}>
+  <div className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] gap-2 px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-dim)] ${compact ? "" : "lg:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]"}`}>
     <div>Market</div><div className="text-right">Mark</div>
-    {!compact && <div className="hidden text-right md:block">24h</div>}
-    {!compact && <div className="hidden text-right md:block">Volume 24h</div>}
-    {!compact && <div className="hidden text-right md:block">Funding 8h</div>}
-    {!compact && <div className="hidden text-right md:block">Open interest</div>}
-    {!compact && <div className="hidden text-right md:block">Max lev</div>}
+    {!compact && <div className="hidden text-right lg:block">24h</div>}
+    {!compact && <div className="hidden text-right lg:block">Volume 24h</div>}
+    {!compact && <div className="hidden text-right lg:block">Funding 8h</div>}
+    {!compact && <div className="hidden text-right lg:block">Open interest</div>}
+    {!compact && <div className="hidden text-right lg:block">Max lev</div>}
     <div className="text-right">{compact ? "24h / volume" : "Status"}</div>
   </div>
 );
@@ -284,7 +285,7 @@ const PnlCell: FC<{ r: PositionRow }> = ({ r }) => {
 
 /** in a narrow place (under 768 px of its own width) each position row becomes a small card: label above value, health and liquidation price on their own lines (the table needs 760 px) */
 const mobCell = "@max-3xl:block @max-3xl:p-0! @max-3xl:text-left! @max-3xl:before:mb-0.5 @max-3xl:before:block @max-3xl:before:text-[10px] @max-3xl:before:uppercase @max-3xl:before:tracking-wide @max-3xl:before:text-[var(--text-dim)] @max-3xl:before:content-[attr(data-label)]";
-export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; /** closes the position in this market of signed orders, here on its own page */ closer?: { key: string; off: boolean; busy: boolean; run: () => void }; testid?: string; /** what an empty table says where it is not the whole answer */ none?: string }> = ({ only, quiet, closer, testid = "lean-positions", none }) => {
+export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; /** closes the position in this market of signed orders, here on its own page */ closer?: { key: string; off: boolean; busy: boolean; run: () => void }; testid?: string; /** what an empty table says where it is not the whole answer */ none?: string; /** the market whose page this is: its ticket is right here */ here?: string; /** how the page names a market that is off the list */ named?: (it: MarketItem) => { name: string; item: MarketItem } }> = ({ only, quiet, closer, testid = "lean-positions", none, here, named }) => {
   const { rows, markets, account } = usePositions();
   const shown = rows?.filter((r) => !only || r.key === only);
   // a read that failed is not "you have nothing"
@@ -303,7 +304,8 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
           <table role="table" className="w-full @3xl:min-w-[760px] @max-3xl:block">
             <thead className="@max-3xl:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`} title={PRICE_HINT}>Price</th><th className={`${thCls} text-right`} title={PNL_HEAD}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>
             <tbody role="rowgroup" className="@max-3xl:block">
-              {shown.map((r) => {
+              {shown.map((row) => {
+                const r = named && row.item ? { ...row, ...named(row.item) } : row;
                 const h = r.health, per = tokensPer(r.item), on = r.live?.state === "live";
                 const entryDisplay = describeEntryPrice({ entryE6: r.entry, source: r.entry === null ? "unknown" : "server", formatPrice: (v: bigint) => tokenPxText(v, per), unknownText: "–" });
                 return (
@@ -327,7 +329,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
                     {closer?.key === r.key ? (
                       <BusyButton size="sm" variant="secondary" data-testid="lean-position-close" disabled={closer.off} busy={closer.busy} onClick={closer.run}>Close</BusyButton>
                     ) : r.item?.bySeat ? (
-                      <Link data-testid="lean-position-manage" className="text-[12px] underline hover:text-[var(--accent)]" href={`/trade/${r.key}`}>Close or change</Link>
+                      <Link data-testid="lean-position-manage" className="text-[12px] underline hover:text-[var(--accent)]" href={`/trade/${r.key}`} onClick={(e) => { const t = here === r.key ? document.getElementById("order") : null; if (t) { e.preventDefault(); t.scrollIntoView({ behavior: "smooth", block: "start" }); } }}>Close or change</Link>
                     ) : r.item?.riskCfg ? (
                       <BusyButton size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} busy={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</BusyButton>
                     ) : r.core && !r.core.foreign && !r.core.noMatcher ? (

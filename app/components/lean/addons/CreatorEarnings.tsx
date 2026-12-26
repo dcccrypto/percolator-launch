@@ -12,6 +12,7 @@ import { usePress } from "@/hooks/lean/usePress";
 import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
 import { outcomeOf } from "@/hooks/lean/useTypedAmount";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
+import { NO_MONEY } from "@/lib/engine/program-errors";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import { EngineRefusal, errorCodeOf } from "@/lib/engine/send";
@@ -80,7 +81,7 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
     }
     const rest = due.length - tried;
     const answer = error
-      ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : "", friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
+      ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : "", /* the refused one moved none, the others did */ paid > 0n ? friendlyRpcError(error).replace(` ${NO_MONEY}`, "") : friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
       : { of, bad: false, text: paid > 0n ? `${money(paid)} is in your wallet.` : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." };
     if (answer.bad) t.fail(answer.text, paid > 0n ? true : outcomeOf(error) === "unknown" ? null : false); else t.done(answer.text);
     setSaid(answer);

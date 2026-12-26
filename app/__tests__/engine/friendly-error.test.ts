@@ -13,7 +13,7 @@ describe("friendlyRpcError", () => {
   });
   it("leaves every other message alone", () => {
     expect(friendlyRpcError(new Error("Only the market's creator can enable trading"))).toBe("Only the market's creator can enable trading");
-    expect(friendlyRpcError("custom program error: 0x12")).toBe("custom program error: 0x12");
+    expect(friendlyRpcError("custom program error: 0x12")).toBe("The network refused this. No money moved. Reload the page and try again.");
     // a bare 429 (an amount, a decimal, a code) or the words "rate limit" about a market parameter are not a network error
     for (const m of ["Insufficient funds: need 1.429 USDC", "Deposit of 429 USDC exceeds the cap", "custom program error: 429", "The funding rate limit for this market is 0.5%", "Order 4290 too large"]) expect(friendlyRpcError(new Error(m))).toBe(m);
   });
@@ -26,9 +26,9 @@ describe("friendlyRpcError", () => {
   });
   it("an order or a withdrawal the collateral does not cover: no codes, no internals", () => {
     const e = (c: number, w: string) => friendlyRpcError(new Error(`buy on a risk-controlled market: ${w} (${c})`));
-    expect(e(107, "not enough margin on one side of this trade: try a smaller size or add collateral")).toBe("There is not enough margin for this size. Try a smaller one, or add collateral.");
-    expect(e(108, "not enough free funds on one side of this trade: try a smaller size or add collateral")).toBe("There is not enough margin for this size. Try a smaller one, or add collateral.");
-    expect(friendlyRpcError(new Error("withdraw: core refused: insufficientFunds (108): not enough money"))).toBe("Not enough free collateral for this amount.");
+    expect(e(107, "not enough margin on one side of this trade: try a smaller size or add collateral")).toBe("There is not enough margin for this size. No money moved. Try a smaller one, or add collateral.");
+    expect(e(108, "not enough free funds on one side of this trade: try a smaller size or add collateral")).toBe("There is not enough margin for this size. No money moved. Try a smaller one, or add collateral.");
+    expect(friendlyRpcError(new Error("withdraw: core refused: insufficientFunds (108): not enough money"))).toBe("Not enough free collateral for this amount. No money moved. Try a smaller amount.");
   });
   it("a sent transaction that is not confirmed in time: plain words, no signature, and still recognised as one that may land", () => {
     const t = friendlyRpcError(new Error("Confirmation timeout (90s) \u2014 tx may still land. Check explorer: 5abc"));

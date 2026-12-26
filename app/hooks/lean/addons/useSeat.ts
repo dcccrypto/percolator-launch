@@ -59,6 +59,7 @@ export interface SeatDesk {
   /** somebody else closed the position, or a part of it, and nothing has happened here since */ under: Closed | null;
   leave: (amount?: bigint, done?: Settle) => Promise<boolean>;
   removeKey: (key: PublicKey) => Promise<boolean>;
+  moneyPress?: boolean;
   askClose: () => Promise<boolean>;
   settleClose: () => Promise<boolean>;
   dropClose: () => Promise<boolean>;
@@ -121,11 +122,15 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   // what may be signed and sent is the press's to say: bound to the wallet, the market and the position on the screen at the click (lib/engine/press.ts)
   const press = usePress(me58, cfg58), shown = () => (view ? heldOf(view) : view === null ? 0n : undefined);
   const refusal = useRef<{ stage?: string; code?: string; sig?: string }>({});
+  /** the last press was about the money or the devices: its answer is told beside those */
+  const [moneyPress, setMoneyPress] = useState(false);
+  /** this press's deposit landed: a refusal after it says so */
+  const paid = useRef(false);
   const say = (s: SeatStatus | null) => { if (here()) setStatus(s); };
 
   const act = useCallback(async (name: string, f: (p: Press) => Promise<SeatStatus>, done?: Settle, /** it only makes a position smaller */ follows?: boolean): Promise<boolean> => {
     const p = press(shown(), follows); // at the click, before anything is awaited
-    refusal.current = {};
+    refusal.current = {}; paid.current = false; setMoneyPress(name === "deposit" || name === "withdraw" || name === "remove");
     if (!me || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setStatus({ tone: "bad", text: "Connect a wallet first." }); done?.("failed"); return false; }
     if (!ctx || !at || !cfg) { setStatus({ tone: "bad", text: "This market is still loading. Press again in a moment." }); done?.("failed"); return false; }
     const g = gate();
@@ -139,7 +144,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       if (s.tone !== "good") notePress({ action: `seat:${name}`, msg: s.text, ...refusal.current, level: s.unsure ? "error" : "warn" });
       return s.tone === "good"; }
     // what stopped a press is said even on the page that was gone to
-    catch (e) { const s: SeatStatus = { tone: "bad", text: whyNot(e) }; if (e instanceof PressChanged) setStatus(s); else say(s); done?.(outcomeOf(e)); const x = txFailure(e); if (x) notePress({ ...x, action: `seat:${name}`, msg: s.text }); return false; }
+    catch (e) { const s: SeatStatus = { tone: "bad", text: paid.current && !(e instanceof PressChanged) ? `Your deposit is in. ${whyNot(e)}` : whyNot(e) }; if (e instanceof PressChanged) setStatus(s); else say(s); done?.(outcomeOf(e)); const x = txFailure(e); if (x) notePress({ ...x, action: `seat:${name}`, msg: s.text }); return false; }
     finally { g.inflight = false; if (!g.landed) setBusy(null); over(); invalidateReads(); await Promise.all([read.mutate(), after()]).catch(() => {}); }
   }, [ctx, cfg58, me58, at58, wallet, read, after, view]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -221,7 +226,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   };
 
   return {
-    view, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, knows: key !== undefined, myKey: key?.publicKey ?? null, busy, status: noted ? null : status,
+    view, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, knows: key !== undefined, myKey: key?.publicKey ?? null, busy, status: noted ? null : status, moneyPress,
     enter: (amount, allow, done) => act("deposit", async (p) => { await pay(p, amount, allow); return { tone: "good", text: amount > 0n ? "Your money is in." : "This browser may trade now." }; }, done),
     trade: (w, first, done) => { let told = false; const cash: Settle = (o) => { if (!told) { told = true; first?.done?.(o); } }; const clock = new OrderClock(); return act(w.reduceOnly ? "close" : w.buys ? "buy" : "sell", async (p) => {
       if (!lane || lane.state(cfg!).away) return { tone: "bad", text: awayText(lane?.state(cfg!).unknown, !!view?.account.positions.length) };
@@ -232,6 +237,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       if (!first) return quickFill(p, () => w, clock, done);
       const v = await pay(p, first.amount, true).then((x) => { cash("landed"); return x; }, (e) => { cash(outcomeOf(e)); throw e; });
       // the deposit is in: an order that is now stopped says so
+      paid.current = true;
       return fill(p, v, w, clock.again(), done).catch((e) => { if (e instanceof PressChanged) throw new PressChanged(`Your deposit is in; no order was sent. ${e.message.replace(" Nothing more was sent.", "")}`); throw e; });
     }, done, !!w.reduceOnly && !first).finally(() => cash("failed")); },
     far, dropFar: () => setFar(null), byWallet, stuck, under: under.data ?? null,

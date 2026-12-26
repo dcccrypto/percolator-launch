@@ -62,7 +62,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, intoPoo
           <ButtonLink href={`/analytics/${id}`} variant="secondary" size="sm"><span data-testid={`lean-my-market-analytics-${id}`}>Statistics</span></ButtonLink>
         </div>
       </div>
-      {it.trading && it.trading.stage !== "ready" ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-3 text-[13px] text-[var(--warning)]">{stageLine(it.trading)}</p> : null}
+      {it.trading && it.trading.stage !== "ready" && !needsEnable ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-3 text-[13px] text-[var(--warning)]">{stageLine(it.trading)}</p> : null}
       <div className={tiles}>
         {fees}
         <StatTile label={lp ? "Your liquidity" : "Liquidity"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : free ? "Free to withdraw" : null) : null} />
@@ -76,7 +76,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, intoPoo
           <WithdrawPanel w={w} cfg={it.riskCfg} wallet={wallet} />
         </details>
       ) : null}
-      {needsEnable ? <EnableTradingBox item={it} id={id} busy={busy} connected wallet={wallet} onEnable={onEnable} balance={balance} /> : null}
+      {needsEnable ? <EnableTradingBox item={it} id={id} busy={busy} connected wallet={wallet} onEnable={onEnable} walletBalance={balance} /> : null}
     </div>
   );
 }
@@ -116,7 +116,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const resultName = (cfg: string): string => { const it = (m.items ?? []).find((x) => x.riskCfg?.toBase58() === cfg); const gone = closedMine.find((c) => c.riskCfg?.toBase58() === cfg)?.market ?? it?.address; return gone ? called(gone.toBase58()).name : NAMELESS; };
   const onEnable = lm.enableTrading ? (...a: Parameters<NonNullable<typeof lm.enableTrading>>) => void lm.enableTrading!(...a) : undefined;
   const launch = (first?: boolean) => <ButtonLink href="/create" variant={first ? "primary" : "secondary"} size="sm" className="pointer-coarse:min-h-10" data-testid="lean-my-markets-launch">Launch a market</ButtonLink>;
-  const card = (it: MarketItem, enable = false) => <MyMarketCard key={it.address.toBase58()} it={it} name={called(it.address.toBase58()).name} mint={called(it.address.toBase58()).mint} busy={busy} wallet={wallet!} onEnable={enable ? onEnable : undefined} w={wd} fees={feesOf(it.address, isCreator(it, wallet) && !!it.record)} intoPool={intoPool(it)} balance={account.tokenBalance} />;
+  const card = (it: MarketItem, enable = false) => <MyMarketCard balance={account.tokenBalance} key={it.address.toBase58()} it={it} name={called(it.address.toBase58()).name} mint={called(it.address.toBase58()).mint} busy={busy} wallet={wallet!} onEnable={enable ? onEnable : undefined} w={wd} fees={feesOf(it.address, isCreator(it, wallet) && !!it.record)} intoPool={intoPool(it)} />;
   const none = mine.length === 0 && closedMine.length === 0, folded = ended.length + closedEmpty.length;
   if (!wallet) return null;
 

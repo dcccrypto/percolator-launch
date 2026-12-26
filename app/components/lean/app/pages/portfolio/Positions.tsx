@@ -60,6 +60,14 @@ const inUnit = (it: MarketItem, per: bigint | null): MarketItem => (it.unitExp !
 export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the page shows with the wallet's markets */ poolsShown: (market: string) => boolean }> = ({ p, named, poolsShown }) => {
   const { rows, markets, account } = p.positions, [open, setOpen] = useState<string | null>(null), [sending, setSending] = useState(false), w58 = account.wallet?.toBase58();
   useEffect(() => setOpen(null), [w58]);
+  // shutting the box takes its button away with it: the keyboard goes back to what opened it, or to the block when that is gone too
+  const opener = useRef<HTMLElement | null>(null), shut = useRef(false);
+  useEffect(() => {
+    if (open !== null || !shut.current) return;
+    shut.current = false;
+    if (opener.current?.isConnected) return opener.current.focus();
+    const block = document.getElementById("positions"); block?.setAttribute("tabindex", "-1"); block?.focus();
+  }, [open]);
   const busy = markets.busy !== null || account.actions.busy !== null, left = p.left.data?.left ?? [];
   // money in a market that no position uses; the one whose box is open stays, so that its answer can be read
   // a market off the list leaves it with the last money (views/read.ts visibleItems): the one whose box is open is kept until the box is shut
@@ -68,7 +76,7 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
   const idle: { it: MarketItem; worth: bigint | null }[] = [...(markets.items ?? []).flatMap((it) => { const worth = it.seat ? seatWorth(it.seat.account) : 0n; return !it.position && !rows?.some((r) => r.item === it) && (worth > 0n || open === it.address.toBase58()) ? [{ it, worth }] : []; }), ...off];
   const none = !!rows && p.leftKnown && !rows.length && !idle.length && !left.length;
   const unread = p.unread && <p data-testid="lean-positions-unread" className="border-t border-[var(--border)] px-4 py-3 text-[13px] text-[var(--warning)] sm:px-5">{rows?.length ? "Some of your positions" : "Your positions"} could not be read. Trying again.</p>;
-  const toggle = (k: string) => setOpen((x) => (x === k ? null : k));
+  const toggle = (k: string, from: HTMLElement) => { opener.current = from; setOpen((x) => (x === k ? null : k)); };
   // money can move into a running market that keeps its own money
   const [from, setFrom] = useState<{ it: MarketItem; name: string; free: bigint } | null>(null);
   useEffect(() => setFrom(null), [w58]);
@@ -77,9 +85,9 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
     ? <Button size="s" data-testid="portfolio-move" aria-label={`Move money from ${name}`} disabled={sending} onClick={() => setFrom({ it, name, free })}>Move</Button> : null;
   /** what the withdrawal would pay now (seat/free.ts) out of a market where a position stays; nothing when a close of one's own holds it, or it is not known */
   const beside = (markets.items ?? []).flatMap((it) => { if (!it.seat || !rows?.some((r) => r.item === it)) return []; const free = waysHere(it.seat, it, null).steps.some((x) => x === "take" || x === "part") ? freeOf(it.seat.account, it.limitsInput, it.seat.core) : null; return free !== null && free >= 10_000n ? [{ it, free }] : []; });
-  const desk = (it: MarketItem, live: PositionRow["live"], name: string) => (open === it.address.toBase58() ? <Desk key={`${w58}-${open}`} it={it} p={p} live={live} name={name} onShut={() => setOpen(null)} onBusy={setSending} /> : null);
+  const desk = (it: MarketItem, live: PositionRow["live"], name: string) => (open === it.address.toBase58() ? <Desk key={`${w58}-${open}`} it={it} p={p} live={live} name={name} onShut={() => { shut.current = true; setOpen(null); }} onBusy={setSending} /> : null);
   const closeOf = (r: PositionRow, name: string) => {
-    if (r.item?.bySeat) return <BusyButton size="sm" variant="secondary" data-testid="lean-position-close" aria-label={`Close ${name}`} aria-expanded={open === r.key} disabled={sending} onClick={() => toggle(r.key)}>Close</BusyButton>;
+    if (r.item?.bySeat) return <BusyButton size="sm" variant="secondary" data-testid="lean-position-close" aria-label={`Close ${name}`} aria-expanded={open === r.key} disabled={sending} onClick={(e) => toggle(r.key, e.currentTarget)}>Close</BusyButton>;
     if (r.item?.riskCfg) return <BusyButton size="sm" variant="secondary" data-testid="lean-position-close" aria-label={`Close ${name}`} disabled={busy} busy={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</BusyButton>;
     if (r.core && !r.core.foreign && !r.core.noMatcher) return <BusyButton size="sm" variant="secondary" data-testid="lean-position-close" aria-label={`Close ${name}`} disabled={busy} onClick={() => void account.actions.close(r.core!.marketId, r.core!.side === "long" ? r.core!.size : -r.core!.size)}>Close</BusyButton>;
     return <span className="text-[12px] text-[var(--text-secondary)]">No close here</span>;
@@ -127,7 +135,7 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
                 <div key={k} role="rowgroup" data-testid="portfolio-idle" data-market={k}>
                   <div role="row" className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3 sm:px-5">
                     <div role="cell" className="min-w-0"><MarketLabel it={{ ...it, mint: n.mint ?? it.mint }} name={name} href={`/trade/${k}`} sub={<>{worth === null ? null : "No position"}{name === UNNAMED ? <>{worth === null ? null : " · "}<AddressLine bare address={k} label="address" /></> : null}</>} /></div>
-                    {worth === null ? null : <div role="cell" className="flex items-center gap-2"><span className="fig text-lead font-medium">{usd(worth)}</span><Button size="s" aria-label={`Withdraw from ${name}`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={() => toggle(k)}>Withdraw</Button>{moveOf(it, name, it.seat ? freeOf(it.seat.account, it.limitsInput, it.seat.core) : null)}</div>}
+                    {worth === null ? null : <div role="cell" className="flex items-center gap-2"><span className="fig text-lead font-medium">{usd(worth)}</span><Button size="s" aria-label={`Withdraw from ${name}`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={(e) => toggle(k, e.currentTarget)}>Withdraw</Button>{moveOf(it, name, it.seat ? freeOf(it.seat.account, it.limitsInput, it.seat.core) : null)}</div>}
                   </div>
                   {desk(inUnit(it, n.per), null, name)}
                 </div>
@@ -140,7 +148,7 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
               {beside.map(({ it, free }) => { const k = it.address.toBase58(), name = named(k).name; return (
                 <li key={k} data-testid="portfolio-free-row" data-market={k} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
                   <span className="min-w-0 truncate font-medium">{name}</span>
-                  <span className="flex items-center gap-2"><span className="fig">{usd(free)}</span><Button size="s" aria-label={`Withdraw from ${name}`} disabled={sending} onClick={() => toggle(k)}>Withdraw</Button>{moveOf(it, name, free)}</span>
+                  <span className="flex items-center gap-2"><span className="fig">{usd(free)}</span><Button size="s" aria-label={`Withdraw from ${name}`} disabled={sending} onClick={(e) => toggle(k, e.currentTarget)}>Withdraw</Button>{moveOf(it, name, free)}</span>
                 </li>
               ); })}
             </ul>

@@ -2,28 +2,30 @@
 
 /** The fallback when TradingView cannot be shown: candles, the same lines and bar sizes, nothing else. Same data source, so it can never say something different. */
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
-import { CandlestickSeries, ColorType, createChart, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
+import { CandlestickSeries, ColorType, createChart, createSeriesMarkers, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { useChartTheme } from "@/hooks/useChartTheme";
 import { LiqEdgeChip } from "@/components/trade/LiqEdgeChip";
 import { liqEdgeFromCoordinate } from "@/lib/chart-liq-edge";
 import { openingRange } from "@/lib/chart-fit";
-import type { ChartDataProvider, ProviderBar, ProviderResolution } from "@/lib/tv/data/provider";
+import type { ChartDataProvider, ProviderBar } from "@/lib/tv/data/provider";
 import { axisDecimals } from "@/lib/tv/lean/provider";
 import type { DesiredLines } from "@/lib/tv/positionLines";
+import type { TvMark } from "@/lib/tv/types";
+import { Button } from "../../../kit";
+import { ChartBar } from "./ChartBar";
+import { ChartPicture } from "./ChartPicture";
+import { useSize } from "./sizes";
 
-const SIZES: ReadonlyArray<{ label: string; res: ProviderResolution }> = [
-  { label: "1m", res: "1" }, { label: "5m", res: "5" }, { label: "15m", res: "15" }, { label: "1h", res: "60" }, { label: "4h", res: "240" }, { label: "1d", res: "1D" },
-];
 const candle = (b: ProviderBar) => ({ time: b.timeSec as UTCTimestamp, open: b.open, high: b.high, low: b.low, close: b.close });
 
-export const LeanPlainChart: FC<{ slab: string; provider: ChartDataProvider; lines: DesiredLines; head: ReactNode; foot: ReactNode }> = ({ slab, provider, lines, head, foot }) => {
+export const LeanPlainChart: FC<{ slab: string; mint: string | null; provider: ChartDataProvider; lines: DesiredLines; marks: readonly TvMark[]; head: ReactNode; foot: ReactNode }> = ({ slab, mint, provider, lines, marks, head, foot }) => {
   const theme = useChartTheme();
   const box = useRef<HTMLDivElement>(null);
   const series = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const paneHeight = useRef<() => number>(() => 0);
   const [edge, setEdge] = useState<"above" | "below" | null>(null);
   const liq = lines.liq?.price ?? null;
-  const [res, setRes] = useState<ProviderResolution>("15");
+  const { size: res } = useSize();
   const [state, setState] = useState<"loading" | "bars" | "empty" | "error">("loading");
   const [round, setRound] = useState(0);
   const [made, setMade] = useState(0);
@@ -74,6 +76,14 @@ export const LeanPlainChart: FC<{ slab: string; provider: ChartDataProvider; lin
     return () => { if (series.current === s) for (const d of drawn) s.removePriceLine(d); };
   }, [lines, made]);
 
+  // the trader's fills, on the bar they fell in
+  useEffect(() => {
+    const s = series.current;
+    if (!s || state !== "bars" || !marks.length) return;
+    const secs = res === "1D" ? 86_400 : Number(res) * 60, made = createSeriesMarkers(s, marks.map((m) => ({ time: (m.time - (m.time % secs)) as UTCTimestamp, position: m.label === "B" ? "belowBar" as const : "aboveBar" as const, shape: m.label === "B" ? "arrowUp" as const : "arrowDown" as const, color: m.color.background, text: m.label })).sort((a, b) => a.time - b.time));
+    return () => { try { made.detach(); } catch { /* chart gone */ } };
+  }, [marks, made, state, res]);
+
   // price lines do not stretch the axis: a liquidation price off screen is named at the edge it is past
   useEffect(() => {
     const look = () => { const s = series.current; setEdge(liq === null || !s ? null : liqEdgeFromCoordinate(s.priceToCoordinate(liq), paneHeight.current())); };
@@ -83,22 +93,15 @@ export const LeanPlainChart: FC<{ slab: string; provider: ChartDataProvider; lin
   }, [liq, made]);
 
   return (
-    <div data-testid="lean-chart" data-engine="plain" className="flex h-full flex-col border border-[var(--border)] bg-[var(--panel-bg)] p-1.5 lg:p-2">
-      <div className="mb-1 flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1">
-        <div className="flex min-w-0 items-center gap-2">{head}<LiqEdgeChip edge={edge} price={liq} /></div>
-        <div className="flex items-center gap-1" role="group" aria-label="Bar size">
-          {SIZES.map((x) => (
-            <button key={x.res} type="button" data-testid={`chart-size-${x.label}`} aria-pressed={res === x.res} onClick={() => setRes(x.res)}
-              className={`h-7 min-w-8 px-1 text-xs pointer-coarse:h-9 ${res === x.res ? "bg-[var(--accent)]/10 text-[var(--accent)]" : "text-[var(--text-secondary)]"}`}>{x.label}</button>
-          ))}
-        </div>
-      </div>
+    <div data-testid="lean-chart" data-engine="plain" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel md:rounded-panel">
+      <ChartBar head={head} edge={<LiqEdgeChip edge={edge} price={liq} />} />
+      <div className="flex h-7 shrink-0 items-center justify-between gap-2 px-3 md:hidden">{head}<LiqEdgeChip edge={edge} price={liq} /></div>
       <div className="relative min-h-0 flex-1">
-        <div ref={box} className="h-[clamp(220px,28svh,380px)] w-full md:h-[clamp(380px,56svh,620px)] lg:h-full" />
-        {state !== "bars" && (
-          <div role="status" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
-            {state === "loading" ? "Loading price history" : state === "empty" ? "No price history yet" : "Price history could not be loaded"}
-            {state === "error" && <button type="button" onClick={() => setRound((r) => r + 1)} className="border border-[var(--border)] px-3 py-1">Retry</button>}
+        <div ref={box} className="absolute inset-0" />
+        {state === "loading" ? <ChartPicture mint={mint} /> : state !== "bars" && (
+          <div role="status" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 text-soft">
+            {state === "empty" ? "No price history yet" : "Price history could not be loaded"}
+            {state === "error" && <Button size="s" onClick={() => setRound((r) => r + 1)}>Retry</Button>}
           </div>
         )}
       </div>

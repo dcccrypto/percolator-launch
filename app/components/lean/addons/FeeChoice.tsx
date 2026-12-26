@@ -40,7 +40,7 @@ export const FeeChoice: FC<{ value: FeesTo; onChange: (v: FeesTo) => void; /** t
         ))}
       </span>
       {/* giving money away for good is said on the page, not behind a mark */}
-      {value !== "wallet" && <span data-testid="fee-choice-said" role="status" className={`text-[13px] leading-5 ${value === "buffer" ? "text-[var(--warning)]" : "text-[var(--text-secondary)]"}`}>{value === "buffer" ? "Nothing is paid to you. Cannot be changed later." : "Paid to your wallet. You add it on My markets."}</span>}
+      {value !== "wallet" && <span data-testid="fee-choice-said" role="status" className={`text-[13px] leading-5 ${value === "buffer" ? "text-[var(--warning)]" : "text-[var(--text-secondary)]"}`}>{value === "buffer" ? "No trading fees are paid to you. The spread still goes into your liquidity. Cannot be changed later." : "Paid to your wallet. You add it on My markets."}</span>}
     </div>
   </fieldset>
 );

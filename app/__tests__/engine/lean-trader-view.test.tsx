@@ -13,6 +13,7 @@ const item = (o: Partial<MarketItem> = {}): MarketItem => ({
 } as MarketItem);
 const st = vi.hoisted(() => ({ items: [] as unknown[], entry: null as bigint | null, leg: {} as Record<string, unknown>, me: { wallet: null as unknown }, stats: {} as Record<string, number>, volume: {} as Record<string, number | null> }));
 const legOf = (o = {}) => ({ marketId: "BTC", symbol: "BTC", side: "long", size: 2n * U, rawSize: 2n * U, notional: 220n * U, unsettledPnl: 1n * U, bookedPnl: 0n, pnl: 1n * U, maintenanceMargin: 11n * U, marketAddress: addr.toBase58(), ...o });
+vi.mock("next/navigation", () => ({ useRouter: () => ({ prefetch: () => {}, push: () => {} }), useParams: () => ({}), usePathname: () => "/markets" }));
 vi.mock("next/link", () => ({ default: ({ children, ...p }: { children: React.ReactNode; href: string }) => <a {...p}>{children}</a> }));
 vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => st.entry }));
 vi.mock("@/hooks/lean/useLeanIndexer", () => ({ useIndexerEvents: () => ({ rows: [], error: null, enabled: true }), useIndexerTrades: () => ({ rows: [], error: null, enabled: true }) }));
@@ -22,8 +23,8 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanMarkets: () => ({ items: st.items, busy: null, status: null, actionError: null, closePosition: vi.fn() }),
   useLeanAccount: () => ({ wallet: st.me.wallet, account: { equity: 500n * U, capital: 480n * U, positions: st.leg.size ? [st.leg] : [] }, actions: { busy: null }, quoteDecimals: 6 }),
 }));
-import { PositionsTable, MarketRow } from "@/components/lean/app/shared";
-import { PositionStrip } from "@/components/lean/app/trade/PositionStrip";
+import { PositionsTable, MarketRow, usePositions } from "@/components/lean/app/shared";
+import { Card } from "@/components/lean/app/terminal/Phone";
 import { AfterOrderLines } from "@/components/lean/app/trade/AfterOrderLines";
 import { AccountStats } from "@/components/lean/app/pages/LeanPortfolioParts";
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
@@ -50,14 +51,14 @@ describe("position row", () => {
   });
 });
 
-describe("phone position strip", () => {
-  it("side, size and profit; a press opens the Positions tab and goes to it", () => {
-    setup({ entry: 100 }); const go = vi.fn(), tab = vi.fn(); Element.prototype.scrollIntoView = go;
-    render(<><button id="lean-tab-positions" onClick={tab} /><div id="lean-dock" /><PositionStrip market={addr.toBase58()} /></>);
-    const s = screen.getByTestId("lean-position-strip"); expect(s.textContent).toBe("long2 BTC$20.00›"); expect(s.getAttribute("aria-label")).toBe("Your position: long 2 BTC, $20.00 since entry. Show it");
-    fireEvent.click(s); expect(tab).toHaveBeenCalledOnce(); expect(go).toHaveBeenCalledOnce();
+describe("phone position card", () => {
+  const Cards = ({ asked, onClose }: { asked: boolean; onClose: () => void }) => <>{usePositions().rows?.map((r) => <Card key={r.key} r={r} asked={asked} onClose={onClose} />)}</>;
+  it("side, size and profit; Close opens the close", () => {
+    setup({ entry: 100 }); const onClose = vi.fn(); render(<Cards asked={false} onClose={onClose} />);
+    const s = screen.getByTestId("lean-position-strip"); expect(s.getAttribute("data-side")).toBe("long"); expect(s.textContent).toContain("long"); expect(s.textContent).toMatch(/\$20\.00/);
+    expect(text("lean-phone-close")).toBe("Close"); fireEvent.click(screen.getByTestId("lean-phone-close")); expect(onClose).toHaveBeenCalledOnce();
   });
-  it("nothing for another market", () => { setup(); render(<PositionStrip market={PublicKey.default.toBase58()} />); expect(screen.queryByTestId("lean-position-strip")).toBeNull(); });
+  it("a close that is asked for and not filled yet is said on the card", () => { setup({ entry: 100 }); render(<Cards asked onClose={() => {}} />); expect(text("lean-phone-close")).toBe("Closing…"); });
 });
 
 describe("order lines", () => {

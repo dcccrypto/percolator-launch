@@ -344,7 +344,7 @@ async function oldPriceRefusal(ctx: AddonsContext, market: PublicKey, e: unknown
   if (!(e instanceof EngineRefusal) || e.code === null || e.code === 1023) return null;
   const old = await oldPrice(ctx, market).catch(() => null);
   if (!old) return null;
-  const why = e.code === 107 || e.code === 108 ? `${RC_REFUSAL_TEXT[e.code]} (${e.code}). The market's price is` : "the market's price is";
+  const why = e.code === 107 || e.code === 108 ? `${RC_REFUSAL_TEXT[e.code]}. The market's price is` : "the market's price is";
   return new EngineRefusal(e.code, `refused, ${why} ${slotsAge(old.slots)} old. Try a smaller size, or again when a new price arrives. ${partClosed ? PART_CLOSED_LINE : UNCHANGED_LINE}`, e.flow, e);
 }
 

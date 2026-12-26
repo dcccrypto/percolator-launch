@@ -17,7 +17,7 @@ import { maxOrderQty } from "@/lib/engine/addons/views/limits";
 import { equityForOpening } from "@/lib/engine/addons/views/quote";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { fixtureLimits } from "./addons/limits-fixture";
-import { qty } from "@/components/lean/app/ui";
+import { tokenQtyText } from "@/lib/engine/per-token";
 
 const U = 1_000_000n;
 const me = Keypair.generate().publicKey;
@@ -60,7 +60,7 @@ describe("/trade ticket size", () => {
     for (const eq of [smallEquity, 0n, -5n * U]) {
       state.item = base; state.equity = eq; const { unmount } = render(<LeanTrade market={addr.toBase58()} />);
       for (const side of ["lean-side-long", "lean-side-short"]) { fireEvent.click(screen.getByTestId(side)); expect(input().value).toBe(""); expect(screen.getByTestId("lean-open-submit")).toBeDisabled(); }
-      if (eq <= 0n) expect(screen.queryByText(/max ≈/)).toBeNull();
+      if (eq <= 0n) expect(screen.getByTestId("lean-ticket").textContent).not.toContain("up to ");
       unmount();
     }
   });
@@ -99,8 +99,8 @@ describe("margin already held in other markets", () => {
     const full = maxFor(equity), free = maxFor(equity - im);
     expect(free < full).toBe(true);
     state.item = base; state.equity = equity; state.im = im;
-    const { container } = render(<LeanTrade market={addr.toBase58()} />);
-    expect(container.textContent).toContain(`max ≈ ${qty(free)}`);
+    render(<LeanTrade market={addr.toBase58()} />);
+    expect(screen.getByTestId("lean-ticket").textContent).toContain(`up to ${tokenQtyText(free, 1n)} SOL`);
     fireEvent.click(screen.getByTestId("lean-size-pct-50"));
     expect(parseUnits(input().value, 6)! <= free).toBe(true);
     expect(parseUnits(input().value, 6)! > 0n).toBe(true);
@@ -108,24 +108,24 @@ describe("margin already held in other markets", () => {
   it("a wallet that already holds a position in THIS market keeps the max of its full equity (as before)", () => {
     const equity = 50n * U, im = 40n * U;
     state.item = { ...base, position: { side: "long", notional: 5n * U } }; state.equity = equity; state.im = im;
-    const { container } = render(<LeanTrade market={addr.toBase58()} />);
-    expect(container.textContent).toContain(`max ≈ ${qty(maxFor(equity))}`);
+    render(<LeanTrade market={addr.toBase58()} />);
+    expect(screen.getByTestId("lean-ticket").textContent).toContain(`up to ${tokenQtyText(maxFor(equity), 1n)} SOL`);
   });
   it("an unpaid gain on another position is not counted: the max follows the settled collateral", () => {
     const eq = 90n * U, settled = 50n * U, im = 40n * U;
     state.item = base; state.equity = eq; state.capital = 30n * U; state.locked = 20n * U; state.im = im; // settled = capital + locked margin = 50
-    const { container } = render(<LeanTrade market={addr.toBase58()} />);
-    expect(container.textContent).toContain(`max ≈ ${qty(maxFor(settled - im))}`);
+    render(<LeanTrade market={addr.toBase58()} />);
+    expect(screen.getByTestId("lean-ticket").textContent).toContain(`up to ${tokenQtyText(maxFor(settled - im), 1n)} SOL`);
     expect(maxFor(settled - im) < maxFor(eq - im)).toBe(true);
   });
   it("free collateral used up elsewhere: a line says so, no max is shown, and a typed size leaves the button on", () => {
-    state.item = base; state.equity = 50n * U; state.im = 50n * U; const { container } = render(<LeanTrade market={addr.toBase58()} />);
-    expect(screen.getByTestId("lean-ticket-no-free").textContent).toContain("in use by other positions"); expect(container.textContent).not.toContain("max ≈");
+    state.item = base; state.equity = 50n * U; state.im = 50n * U; render(<LeanTrade market={addr.toBase58()} />);
+    expect(screen.getByTestId("lean-ticket-no-free").textContent).toContain("in use by other positions"); expect(screen.getByTestId("lean-ticket").textContent).not.toContain("up to ");
     fireEvent.change(input(), { target: { value: "0.1" } }); expect(screen.getByTestId("lean-open-submit")).toBeEnabled();
   });
   it("capital alone is not the settled figure: locked margin counts (capital 10 + locked 40, margin elsewhere 40, equity 50)", () => {
     state.item = base; state.equity = 50n * U; state.capital = 10n * U; state.locked = 40n * U; state.im = 40n * U;
-    const { container } = render(<LeanTrade market={addr.toBase58()} />);
-    expect(container.textContent).toContain(`max ≈ ${qty(maxFor(10n * U))}`);
+    render(<LeanTrade market={addr.toBase58()} />);
+    expect(screen.getByTestId("lean-ticket").textContent).toContain(`up to ${tokenQtyText(maxFor(10n * U), 1n)} SOL`);
   });
 });

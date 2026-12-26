@@ -82,6 +82,14 @@ describe("creator fees on My markets", () => {
     await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toBe("$1.00 arrived. You declined in your wallet. Not sent: 1 other market."));
     expect(run).toHaveBeenCalledTimes(2);
   });
+  it("one market refused after another one paid: never 'no money moved' beside what arrived; alone it says so", async () => {
+    const list = [of(1_000_000n, 0n), of(1_000_000n, 0n)], after = at(list, (e) => (e.market === list[0]!.market ? paid(e) : {})); reads.push(at(list), after, after, after);
+    run.mockResolvedValueOnce({ signature: "s" }).mockRejectedValueOnce(new Error("claim refused (103)"));
+    render(<Page list={list} />); fireEvent.click(screen.getByTestId("earnings-claim-all"));
+    await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toMatch(/^\$1\.00 arrived\. The market did not accept one of the numbers\. Check/)); expect(screen.getByTestId("earnings-said-all").textContent).not.toContain("No money moved");
+    cleanup(); const one = [of(1_000_000n, 0n)]; reads.length = 0; reads.push(...Array.from({ length: 6 }, () => at(one))); run.mockReset(); run.mockRejectedValue(new Error("claim refused (103)"));
+    render(<Page list={one} />); fireEvent.click(screen.getByTestId(`earnings-claim-${id(one[0]!)}`)); await waitFor(() => expect(screen.getByTestId(`earnings-said-${id(one[0]!)}`).textContent).toContain("No money moved."), { timeout: 8_000 });
+  }, 15_000);
   it("what was paid out meanwhile is not sent again", async () => {
     const list = [of(108_723n, 0n)];
     reads.push(at(list, paid));
