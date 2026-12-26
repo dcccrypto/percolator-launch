@@ -11,7 +11,7 @@ export { Help } from "./help";
 export { Field, SearchField, TextArea, TextField, isTyping } from "./field";
 export { Quick, Segmented, Slider, Tabs, type Option } from "./choice";
 export { DataTable, TwoLines, nextSortState, sortRows, type Column, type SortState } from "./table";
-export { Dialog, Menu, Sheet, menuItemCls, type LayerProps } from "./layer";
+export { Dialog, Menu, MenuItem, Sheet, menuItemCls, type LayerProps } from "./layer";
 export { ToastCard, Toaster, dismissToast, orderToast, say, type OrderToast, type ToastStage, type ToastState } from "./toast";
 export { PoolBar, PoolFacts, PoolMeter, poolParts, type PoolFigures } from "./pool";
 export { AddressLine, MarketImg, MarketLabel, MarketName, TokenImg, marketFacts } from "./market";
