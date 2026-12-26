@@ -31,19 +31,19 @@ describe("real mainnet pools", () => {
     expect(Math.round(counted(facts.pools[0]!))).toBe(7_618);
     expect(v.reasons.join(" ")).toMatch(/No pool holds at least \$5,500 on each side/);
   });
-  it("nOPAL: a pool 1 % wide holds nothing 25 % away, so nothing counts", async () => {
+  it("nOPAL: a pool 1 % wide is nowhere harder to push than an ordinary pool of what is in it, so that counts; its 1 bp fee leaves next to no cap", async () => {
     const { w, mint } = realWorld("nOPAL"), { facts, v } = await run(w, mint);
-    expect(facts.pools[0]).toMatchObject({ quoteSideUsd: 0, tokenSideUsd: 0 });
-    expect(v).toMatchObject({ status: "refused", liquidityUsd: 0 });
-    expect(v.reasons.join(" ")).toMatch(/within 25% of it/);
+    expect(Math.round(counted(facts.pools[0]!))).toBe(47_579);
+    expect(v).toMatchObject({ status: "ok", tier: "thin", oiCapUsd: 200, testOnly: true });
+    expect(judge(facts, RULES.mainnet, NOW)).toMatchObject({ status: "refused", oiCapUsd: 2 });
   });
-  it("PENGU (Whirlpool, the token is the second mint) is still standard, counted by the least liquidity in the band", async () => {
+  it("PENGU (Whirlpool, the token is the second mint) is still standard, counted by what lies within a quarter of the price", async () => {
     const { w, mint } = realWorld("PENGU"), { facts, v } = await run(w, mint);
     expect(v).toMatchObject({ status: "ok", tier: "standard" });
     expect(Math.round(v.liquidityUsd)).toBe(994_317);
-    // the token side: the pool's own liquidity near the price (less than the $1.09M at the price), not all the token in the vault
-    expect(facts.pools[0]!.tokenSideUsd!).toBeGreaterThan(900_000);
-    expect(facts.pools[0]!.tokenSideUsd!).toBeLessThan(1_000_000);
+    // the token side: the ordinary pool it counts as near the price (less than the $1.09M at the price), not all the $1.33M of the token in the vault
+    expect(facts.pools[0]!.tokenSideUsd!).toBeGreaterThan(1_000_000);
+    expect(facts.pools[0]!.tokenSideUsd!).toBeLessThan(1_090_000);
   });
   it("buddy (PumpSwap, balanced) is accepted with the same number as before", async () => {
     const { w, mint } = realWorld("buddy"), { v } = await run(w, mint);
@@ -97,25 +97,30 @@ function holed(form: keyof typeof DISC, ticks: [number, bigint][], quoteFirst = 
 }
 /** all liquidity gone between two ticks */
 const hole = (from: number, to: number): [number, bigint][] => [[from, -L], [to, L]];
+/** and none beyond a tick, above the price (at > 0) or below it */
+const gone = (at: number): [number, bigint][] => [[at, at > 0 ? -L : L]];
 const counts = async (h: { w: World; mint: string }) => (await run(h.w, h.mint)).v.liquidityUsd;
 
 describe.each(["fixed", "dynamic", "rl"] as const)("%s tick arrays", (form) => {
-  it.each([false, true])("a hole inside the band counts 0, above the price and below it (quote first: %s)", async (quoteFirst) => {
-    expect(await counts(holed(form, hole(1_000, 1_100), quoteFirst))).toBe(0);
-    resetCollectCache();
-    expect(await counts(holed(form, hole(-1_100, -1_000), quoteFirst))).toBe(0);
+  it.each([false, true])("nothing from 1 %% away counts as a far smaller pool, above the price and below it (quote first: %s)", async (quoteFirst) => {
+    for (const at of [100, -100]) {
+      resetCollectCache();
+      const n = await counts(holed(form, gone(at), quoteFirst));
+      expect(n).toBeGreaterThan(0); expect(n).toBeLessThan(100_000);
+    }
     resetCollectCache();
     expect(await counts(holed(form, hole(4_000, 4_100), quoteFirst))).toBe(150_000); // beyond the band
   });
 });
-it.each(["fixed", "rl"] as const)("%s: the band is in the token's price, so it lies the other way round in a flipped pool", async (form) => {
-  // tick 2,500 = the pool price 28 % up: out of reach when that is the token's price, and only 22 % down for the token when the pool states SOL in tokens
-  expect(await counts(holed(form, hole(2_500, 2_600)))).toBe(150_000);
-  resetCollectCache();
-  expect(await counts(holed(form, hole(2_500, 2_600), true))).toBe(0);
+it.each(["fixed", "rl"] as const)("%s: the band is a factor of 1.25 each way, the same whichever mint is first", async (form) => {
+  for (const quoteFirst of [false, true]) for (const [at, within] of [[2_500, false], [-2_500, false], [2_000, true], [-2_000, true]] as const) {
+    resetCollectCache();
+    const n = await counts(holed(form, [[at, at > 0 ? -L : L]], quoteFirst));
+    if (within) expect(n).toBeLessThanOrEqual(150_000); else expect(n).toBe(150_000);
+  }
 });
 
-it("Meteora DAMM v2: one range in the pool account; 0 when the price can leave it within 25 %", async () => {
+it("Meteora DAMM v2: one range in the pool account; it counts for what lies within it", async () => {
   const one = async (min: number, max: number) => {
     resetCollectCache();
     const w = new World(), mint = key(), data = poolData("m2", mint, QUOTES.SOL.mint, [TOKEN << 64n, 1n << 64n]);
@@ -127,8 +132,8 @@ it("Meteora DAMM v2: one range in the pool account; 0 when the price can leave i
     return v;
   };
   expect(await one(0.7, 1.3)).toBe(150_000);
-  expect(await one(0.8, 1.3)).toBe(0);
-  expect(await one(0.7, 1.2)).toBe(0);
+  expect(await one(1 / 1.0025, 1.0025)).toBeLessThan(30_000);
+  expect(await one(1, 2)).toBe(0);
 });
 
 describe("the tick read", () => {

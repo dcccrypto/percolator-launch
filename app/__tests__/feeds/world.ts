@@ -20,17 +20,27 @@ export function mintData(decimals = 6, mintable = false, freezable = false): Buf
 /** where a pool states the liquidity at its price, and the root of that price */
 const LIQUIDITY: Record<string, [number, number]> = { wp: [49, 65], rl: [237, 253], m2: [360, 456] };
 export const put128 = (d: Buffer, o: number, v: bigint): void => { d.writeBigUInt64LE(v & (2n ** 64n - 1n), o); d.writeBigUInt64LE(v >> 64n, o + 8); };
+/** the settings accounts that CPMM and CLMM pools name for their fee, where their pool account names one */
+const SETTINGS = { rc: { at: 8, field: 12, key: key() }, rl: { at: 9, field: 47, key: key() } } as const;
+/** a 25 bp fee, where each kind states it */
+function putFee(d: Buffer, dex: string): void {
+  if (dex === "wp") d.writeUInt16LE(2_500, 45);
+  if (dex === "r4") { d.writeBigUInt64LE(25n, 176); d.writeBigUInt64LE(10_000n, 184); }
+  if (dex === "m2") d.writeBigUInt64LE(2_500_000n, 8);
+  if (dex === "rc" || dex === "rl") new PublicKey(SETTINGS[dex].key).toBuffer().copy(d, SETTINGS[dex].at);
+}
 /** `at`: liquidity and root of the price; without it more lies at the price than any vault holds */
 export function poolData(dex: string, a: string, b: string, at: [bigint, bigint] = [1n << 120n, 1n << 64n]): Buffer {
   const p = POOL_PROGRAMS[programOf(dex)]!;
   const d = Buffer.alloc(p.sizes.at(-1)!); d.set(p.kind ?? [6]);
   if (dex in LIQUIDITY) { put128(d, LIQUIDITY[dex]![0], at[0]); put128(d, LIQUIDITY[dex]![1], at[1]); }
   if (dex === "m2") { put128(d, 424, 4_295_048_016n); put128(d, 440, 79_226_673_521_066_979_257_578_248_091n); } // one range over all prices
+  putFee(d, dex);
   new PublicKey(a).toBuffer().copy(d, p.mints[0]); new PublicKey(b).toBuffer().copy(d, p.mints[1]);
   return d;
 }
 
-export interface PoolSpec { dex?: string; quote?: QuoteCode; liq?: number; quoteUsd?: number; /** dollars of the token in the pool; as much as the other side unless said */ tokenUsd?: number; /** dollars for one SOL */ solUsd?: number; price?: number; ageH?: number; address?: string; flipped?: boolean; /** what the chain really holds there */ account?: { owner: string; data: Buffer } | null }
+export interface PoolSpec { dex?: string; quote?: QuoteCode; liq?: number; quoteUsd?: number; /** dollars of the token in the pool; as much as the other side unless said */ tokenUsd?: number; /** dollars for one SOL */ solUsd?: number; price?: number; ageH?: number; address?: string; flipped?: boolean; /** DexScreener's 24 h volume of the pair, dollars */ vol24h?: number; /** what the chain really holds there */ account?: { owner: string; data: Buffer } | null }
 export interface TokenSpec { mint?: string; symbol?: string; verified?: boolean; price?: number | null; decimals?: number; mintable?: boolean; freezable?: boolean; pools?: PoolSpec[]; /** the mint account itself, when it is not a plain one */ account?: { owner: string; data: Buffer } }
 
 export class World {
@@ -41,6 +51,10 @@ export class World {
   requests: { url: string; body?: string; headers?: unknown }[] = [];
   /** hourly price bars [time, open, high, low, close, volume] by pool; "down" = the history service does not answer */
   bars = new Map<string, number[][] | "down">();
+
+  constructor() {
+    for (const [dex, s] of Object.entries(SETTINGS)) { const data = Buffer.alloc(236); data.writeUInt32LE(2_500, s.field); this.accounts.set(s.key, { owner: programOf(dex), data }); }
+  }
 
   add(t: TokenSpec = {}): { mint: string; pools: string[] } {
     const mint = t.mint ?? key(), symbol = t.symbol ?? "TKN", price = t.price === undefined ? 0.01 : t.price;
@@ -56,7 +70,7 @@ export class World {
       const list = this.pairs.get(mint) ?? [];
       // flipped: the pair lists SOL/USDC as base and the token as quote
       list.push({ pairAddress: address, pairCreatedAt: NOW - (p.ageH ?? 1000) * HOUR, baseToken: { address: p.flipped ? q : mint }, quoteToken: { address: p.flipped ? mint : q },
-        priceUsd: String(p.flipped ? quoteUsd : usd), priceNative: String(p.flipped ? quoteUsd / usd : usd / quoteUsd), liquidity: { usd: liq, base: p.flipped ? quoteAmount : tokens, quote: p.flipped ? tokens : quoteAmount } });
+        priceUsd: String(p.flipped ? quoteUsd : usd), priceNative: String(p.flipped ? quoteUsd / usd : usd / quoteUsd), liquidity: { usd: liq, base: p.flipped ? quoteAmount : tokens, quote: p.flipped ? tokens : quoteAmount }, ...(p.vol24h === undefined ? {} : { volume: { h24: p.vol24h } }) });
       this.pairs.set(mint, list);
       return address;
     });

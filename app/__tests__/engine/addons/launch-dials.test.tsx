@@ -12,7 +12,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const knob = (id: string) => screen.getByTestId(`${id}-knob`), inputOf = (id: string) => screen.getByTestId(id) as HTMLInputElement, off = (id: string) => (screen.getByTestId(id) as HTMLButtonElement).disabled;
 /** the number drawn over the box while nobody types in it */
 const shown = (id: string) => inputOf(id).nextElementSibling!.textContent;
-const split = { protocolBps: 2_000n, bufferBps: 1_200n, bufDelay: 100n, bufCooldown: 100n } as never;
+const split = { protocolBps: 2_000n, bufferBps: 1_200n, liquidityBps: 0n, bufDelay: 100n, bufCooldown: 100n } as never;
 const terms = { spreadBps: 100, oiCapUsd: 1_000_000 } as never;
 /** the settings as the page holds them; `now()` is what a press would send */
 function open({ busy = false, depth = 50_000_000 as number | null } = {}) {
@@ -108,5 +108,20 @@ describe("the picture follows the dials", () => {
   it("no place for a choice of where the fees go: there is one split (decided 26 Dec)", () => {
     render(<LaunchSettings terms={terms} depthUsd={null} lp="1000" setLp={vi.fn()} buf="200" setBuf={vi.fn()} spreadBps={100} setSpread={vi.fn()} maxLevX100={undefined} setMaxLev={vi.fn()} split={split} busy={false} />);
     expect(screen.queryByTestId("launch-rewards")).toBeNull(); expect(screen.getByTestId("launch-split")).toBeTruthy();
+  });
+});
+
+describe("how much traders can hold, in words", () => {
+  const text = (id: string) => screen.getByTestId(id).textContent!;
+  const help = () => { fireEvent.click(screen.getByRole("button", { name: /traders can hold/i })); return text("launch-cap"); };
+  it("follows what the token's pools hold and trade, starts small and grows", () => {
+    open(); const t = help();
+    expect(t).toContain("It follows what the token's own pools hold and trade."); expect(t).toContain("The room starts small and grows by a tenth of its target each hour."); expect(t).toContain("On devnet $200 is open at once, for test only.");
+    expect(t).not.toMatch(/[—–]|Jupiter/); expect(t).not.toContain("test only:");
+  });
+  it("says test only when the test floor is what decided", () => {
+    open(); expect(screen.queryByTestId("launch-test-only")).toBeNull(); cleanup();
+    render(<LaunchSettings terms={{ spreadBps: 100, oiCapUsd: 200, testOnly: true } as never} depthUsd={40_000} lp="1000" setLp={() => {}} buf="200" setBuf={() => {}} spreadBps={100} setSpread={() => {}} maxLevX100={undefined} setMaxLev={() => {}} split={split} busy={false} />);
+    expect(text("launch-test-only")).toBe("test only");
   });
 });

@@ -34,7 +34,7 @@ describe("routes", () => {
     const { mint } = w.add();
     const r = await post(mint);
     expect(r.status).toBe(200);
-    expect(Object.keys(await r.json()).sort()).toEqual(["displaySymbol", "feed", "flags", "mint", "oiCapUsd", "priceUsd", "signature", "spreadBps", "status", "symbol", "tier", "unitExp"]);
+    expect(Object.keys(await r.json()).sort()).toEqual(["displaySymbol", "feed", "flags", "mint", "oiCapUsd", "priceUsd", "signature", "spreadBps", "status", "symbol", "testOnly", "tier", "unitExp"]);
     const list = await (await get()).json();
     expect(list).toMatchObject({ program: h.chain.program.toBase58(), set: h.chain.set.toBase58() });
     expect(list.unread).toEqual([]);
@@ -45,7 +45,7 @@ describe("routes", () => {
     const { mint } = w.add(), r = await send({ mint }), q = await send({ mint, quote: true });
     expect([r.status, q.status]).toEqual([402, 200]);
     const body = await r.json();
-    expect(body).toMatchObject({ status: "unfunded", lamports: 4_899_840, oiCapUsd: 20_000, spreadBps: 100 });
+    expect(body).toMatchObject({ status: "unfunded", lamports: 4_899_840, oiCapUsd: 200, testOnly: true, spreadBps: 100 });
     expect(await q.json()).toEqual(body);
     expect(JSON.stringify(body)).not.toContain(JSON.stringify([...h.chain.admin.secretKey]).slice(1, 40));
     expect(h.chain.sent).toHaveLength(0);
