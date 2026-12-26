@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-/** /trade in the trading layout (ui-relaunch-1224): on a phone the chart, then the ticket, then the dock (positions, trades, info); from lg the ticket is the right-hand column. */
+/** /trade in the trading layout (ui-relaunch-1224): on a phone the chart and the two buttons, the ticket in a sheet; from 768 px chart, dock and the ticket in the right-hand column. */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
@@ -36,18 +36,43 @@ vi.mock("@/components/lean/app/shared", async (orig) => {
 vi.mock("@/components/lean/app/trade/LeanChart", () => ({ LeanChart: () => <div data-testid="stub-chart" /> }));
 
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+/** the window as it answers the page's media queries */
+const windowIs = (phone: boolean) => vi.stubGlobal("matchMedia", (q: string) => ({ matches: phone && q === "(max-width: 767px)", media: q, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
 
 describe("/trade layout order", () => {
-  it("a phone gets the chart, then the ticket, then the dock; from lg the ticket is the right-hand column", () => {
+  it("from 768 px the chart, the dock and the ticket are in the page, the ticket in the right-hand column", () => {
+    windowIs(false);
     render(<LeanTrade market={addr.toBase58()} />);
-    const side = screen.getByTestId("lean-trade-side");
-    const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(before(screen.getByTestId("stub-chart"), side)).toBe(true);
-    expect(before(side, screen.getByTestId("lean-dock"))).toBe(true); // never behind the market's history
+    const side = screen.getByTestId("lean-trade-side"), chart = screen.getByTestId("stub-chart"), dock = screen.getByTestId("lean-dock");
+    expect(before(chart, dock)).toBe(true);
+    expect(before(dock, side)).toBe(true); // never behind the market's history
+    const column = side.parentElement!, grid = column.parentElement!;
+    expect(grid.className).toContain("grid-cols-[minmax(0,1fr)_316px]");
+    expect(column.previousElementSibling!.contains(chart)).toBe(true);
+    expect(column.previousElementSibling!.contains(dock)).toBe(true);
     expect(side.className).not.toMatch(/(^|\s)order-/);
-    expect(side.className).toContain("lg:col-start-2");
     expect(side.querySelector('[data-testid="lean-ticket"]')).not.toBeNull();
+    expect(screen.queryByTestId("lean-order-bar")).toBeNull();
+    expect(screen.getByTestId("lean-market-info")).toBeTruthy();
+  });
+  it("a phone gets the chart, then Long and Short; the ticket is in a sheet that a press opens on that side", () => {
+    windowIs(true);
+    render(<LeanTrade market={addr.toBase58()} />);
+    const bar = screen.getByTestId("lean-order-bar"), sheet = screen.getByTestId("ticket-sheet"), side = screen.getByTestId("lean-trade-side");
+    expect(before(screen.getByTestId("stub-chart"), bar)).toBe(true);
+    expect(bar.contains(screen.getByTestId("phone-long")) && bar.contains(screen.getByTestId("phone-short"))).toBe(true);
+    expect(sheet.contains(side)).toBe(true);
+    expect(side.querySelector('[data-testid="lean-ticket"]')).not.toBeNull();
+    expect(sheet.hidden).toBe(true);
+    const chosen = () => ["lean-side-long", "lean-side-short"].map((id) => screen.getByTestId(id).getAttribute("aria-checked"));
+    fireEvent.click(screen.getByTestId("phone-short"));
+    expect(sheet.hidden).toBe(false); expect(chosen()).toEqual(["false", "true"]);
+    fireEvent.click(screen.getByTestId("phone-long"));
+    expect(sheet.hidden).toBe(false); expect(chosen()).toEqual(["true", "false"]);
+    fireEvent.click(screen.getByTestId("phone-tab-pool"));
     expect(screen.getByTestId("lean-market-info")).toBeTruthy();
   });
 });

@@ -31,7 +31,7 @@ export const DARK_THEME: ChartTheme = {
   volUpColor: "rgba(20,241,149,0.6)",
   volDownColor: "rgba(255,77,106,0.6)",
   neutralLine: "rgba(255,255,255,0.6)",
-  entryLine: "#22d3ee",
+  entryLine: "#E8E9F0",
   liveLine: "#c084fc",
 };
 
@@ -45,7 +45,7 @@ export const LIGHT_THEME: ChartTheme = {
   volUpColor: "rgba(4,106,76,0.5)",
   volDownColor: "rgba(185,28,28,0.5)",
   neutralLine: "rgba(13,14,21,0.55)",
-  entryLine: "#0F766E",
+  entryLine: "#0D0E15",
   liveLine: "#7430C4",
 };
 

@@ -56,7 +56,7 @@ describe("/trade market figures (fixture data)", () => {
     await show(item({ creator }));
     expect([screen.queryByTestId("lean-update-funding"), screen.queryByTestId("lean-update-limits")]).toEqual([null, null]);
     // what a trader wants to know is in the open
-    expect([byId("info-liquidity").textContent, byId("info-room").textContent, byId("info-leverage").textContent]).toEqual([expect.stringContaining("$10,000 takes the other side"), expect.stringContaining("Buy up to $10,000 more · sell up to $10,000 more"), expect.stringMatching(/Up to 2x.*rises 1x at a time, up to 5x/)]);
+    expect([byId("info-liquidity").textContent, byId("info-room").textContent, byId("info-leverage").textContent]).toEqual([expect.stringContaining("$10,000 takes the other side"), expect.stringContaining("Long up to $10,000 more, short up to $10,000 more"), expect.stringMatching(/rises 1x at a time, up to 5x.*Up to 2×/)]);
     done();
   });
   it("a market without a relay says flat, one without a cap says none; no leverage block without a risk cfg", async () => {

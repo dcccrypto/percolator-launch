@@ -10,7 +10,7 @@ const ROOT = join(__dirname, "..", "..");
 const walk = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? (f === "node_modules" || f === ".next" ? [] : walk(p)) : /\.(ts|tsx)$/.test(f) ? [p] : []; });
 const LIVE = /from\s+["'](@\/lib\/live(?:\/[^"']*)?|@\/hooks\/useLiveMark|(?:\.{1,2}\/)+lib\/live(?:\/[^"']*)?|(?:\.\/|\.\.\/trade\/|\.\/trade\/)LiveMark)["']/;
 /** the display leaves and the chart feed: the whole list of places allowed to import the live stream */
-const ALLOWED = new Set(["hooks/useLiveMark.ts", "lib/feed/connection.ts", "components/lean/app/trade/LiveMark.tsx", "components/lean/app/trade/LeanChart.tsx", "components/lean/app/trade/MarketBar.tsx", "components/lean/app/shared.tsx", /* the market list: draws each row's price with LiveMark's RowPx, display only */ "components/lean/app/markets/MarketTable.tsx", "scripts/live-price-server.ts"]);
+const ALLOWED = new Set(["hooks/useLiveMark.ts", "lib/feed/connection.ts", "components/lean/app/trade/LiveMark.tsx", "components/lean/app/trade/LeanChart.tsx", "components/lean/app/trade/MarketBar.tsx", "components/lean/app/shared.tsx", /* the lists of markets: they draw each row's price with LiveMark's RowPx, display only */ "components/lean/app/terminal/Rail.tsx", "components/lean/app/markets/MarketTable.tsx", "scripts/live-price-server.ts"]);
 
 describe("money never reads the live price", () => {
   const files = ["app", "components", "hooks", "lib", "scripts"].flatMap((d) => walk(join(ROOT, d)));

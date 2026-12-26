@@ -4,7 +4,7 @@
  * client over a fake socket. Everything that is typed, sent or said in the ticket must be what it is without a stream, whichever way the pages share their data.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 import { RX_DEPOSIT, tradingStateOf } from "@/lib/engine/addons/views/enable";
 import { limitsView } from "@/lib/engine/addons/views/limits";
@@ -64,7 +64,12 @@ async function walk(o: { live: boolean; held: boolean; prices: bigint[] }) {
     expect(id("seat-submit").disabled).toBe(false); fireEvent.click(id("seat-submit")); await push(); note();
     __forgetTypedForTest(); r.rerender(ui(String(buys))); await push();
   }
-  if (o.held) for (const c of ["seat-close-25", "seat-close-50", "seat-close", "lean-position-close"]) fireEvent.click(id(c));
+  // the close sheet, from the order box's line and then from the table
+  if (o.held) {
+    for (const c of ["seat-open-close", "seat-close-25", "seat-close-50", "seat-close"]) fireEvent.click(id(c));
+    fireEvent.click(within(screen.getByTestId("close-here")).getByRole("button", { name: "Close" }));
+    for (const c of ["lean-position-close", "seat-close"]) fireEvent.click(id(c));
+  }
   r.unmount();
   return { said, sent, seenLive, seenPnl, worth };
 }
