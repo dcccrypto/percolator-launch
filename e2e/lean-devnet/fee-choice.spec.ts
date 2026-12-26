@@ -39,7 +39,7 @@ test(`the creator's fees: ${TO}`, async ({ page, context }) => {
   if (TO === "none") return step(page, "no choice is offered", async () => { await page.waitForTimeout(3_000); await expect(page.getByTestId("fee-choice")).toHaveCount(0); await expect(page.getByTestId("launch-rewards")).toHaveCount(0); });
   await step(page, "the choice", async () => {
     await expect(id(page, "fee-choice")).toHaveAttribute("data-value", "wallet"); await page.getByTestId(`fee-choice-${TO}`).locator("..").click(); await expect(id(page, "fee-choice")).toHaveAttribute("data-value", TO); await fits(page);
-    const t = await said(page, "fee-choice-said"); expect(t).toContain(TO === "buffer" ? "Nothing is paid to you. Cannot be changed later." : "You add it on My markets."); return t;
+    const t = await said(page, "fee-choice-said"); expect(t).toContain(TO === "buffer" ? "No trading fees are paid to you. The spread still goes into your liquidity. Cannot be changed later." : "You add it on My markets."); return t;
   });
   await step(page, "launch", async () => {
     await id(page, "launch-submit").click(); await expect(page.locator('[data-testid="launch-done"], [data-testid="launch-error"]').first()).toBeVisible({ timeout: 150_000 }); expect(await said(page, "launch-error")).toBe("");
