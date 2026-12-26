@@ -6,7 +6,6 @@
  */
 import type { FC, ReactNode } from "react";
 import Link from "next/link";
-import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, limitsView, withCap, xs, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
@@ -20,16 +19,18 @@ import { BufferAdd } from "../../addons/BufferPanel";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import type { useOrderedMarkets } from "../shared";
-import { Stat, StatGrid, mono, shortKey, usd } from "../ui";
+import { shortKey, usd } from "../ui";
+import { Button, Fact, Facts, Help, ring } from "../../kit";
 
 const pct = (bps: bigint) => `${(Number(bps) / 100).toFixed(2)}%`;
-const Answer: FC<{ q: string; testid: string; children: ReactNode }> = ({ q, testid, children }) => (
+/** a question and its answer in one line; what stands behind it is one press away */
+const Answer: FC<{ q: string; testid: string; more?: ReactNode; children: ReactNode }> = ({ q, testid, more, children }) => (
   <div data-testid={testid}>
-    <dt className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-dim)]">{q}</dt>
-    <dd className="mt-1 text-[13px] leading-snug text-[var(--text)]">{children}</dd>
+    <dt className="flex items-center gap-1.5 text-soft">{q}{more ? <Help label={q.toLowerCase()}>{more}</Help> : null}</dt>
+    <dd className="mt-0.5 text-ink">{children}</dd>
   </div>
 );
-const Sub: FC<{ children: ReactNode }> = ({ children }) => <span className="mt-0.5 block text-[12px] text-[var(--text-secondary)]">{children}</span>;
+const Sub: FC<{ children: ReactNode }> = ({ children }) => <span className="mt-1 block first:mt-0">{children}</span>;
 
 export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMarkets> }> = ({ it, m }) => {
   const w = useWalletCompat(), acct = useLeanAccount(), ctx = useLeanApp().addons.ctx;
@@ -40,52 +41,51 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
   const line = it.margins ? (it.bySeat ? closeLine(it.margins, !!input?.book) : it.margins.mmBps) : null;
   const fee = it.margins?.tradeFeeBps, spread = limits?.spreadBps, forced = it.coreState?.liqFeeBps;
   return (
-    <div data-testid="lean-market-info" className="p-4">
+    <div data-testid="lean-market-info" className="p-4 text-body">
       {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox walletBalance={acct.tokenBalance} item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} /></div>}
-      <dl className="grid gap-4 sm:grid-cols-2">
-        <Answer q="Liquidity" testid="info-liquidity">
-          {input ? <>{usd(input.lpEquity, 0)} takes the other side of your trades<Sub>More liquidity means more room to trade and, up to a cap, more leverage.</Sub></> : "–"}
+      <dl className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))]">
+        <Answer q="Liquidity" testid="info-liquidity" more="More liquidity means more room to trade and, up to a cap, more leverage.">
+          {input ? <>{usd(input.lpEquity, 0)} takes the other side of your trades</> : "–"}
         </Answer>
-        <Answer q="How much can be traded now" testid="info-room">
-          {limits ? <>Buy up to <span style={mono}>{worth(limits.roomBuy)}</span> more · sell up to <span style={mono}>{worth(limits.roomSell)}</span> more<Sub>For all traders together. Your own largest order also depends on your money: the order box shows it.</Sub></> : "–"}
+        <Answer q="How much can be traded now" testid="info-room" more="For all traders together. Your own largest order also depends on your money: the order box shows it.">
+          {limits ? <>Long up to <span className="fig">{worth(limits.roomBuy)}</span> more, short up to <span className="fig">{worth(limits.roomSell)}</span> more</> : "–"}
         </Answer>
-        <Answer q="Leverage" testid="info-leverage">
-          {lever ? <>Up to {xs(lever.x100)}<Sub>{lever.why}</Sub></> : "–"}
+        <Answer q="Leverage" testid="info-leverage" more={lever?.why}>
+          {lever ? <>Up to {xs(lever.x100).replace("x", "×")}</> : "–"}
         </Answer>
-        <Answer q="What it costs" testid="info-cost">
-          {fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee. To close: no fee, no spread.<Sub>The spread grows when your side holds more than half of what the market can take. The order box shows the exact cost before you press.</Sub></> : "–"}
-          <span data-testid="lean-funding-line" className="mt-1 block text-[12px] text-[var(--text-secondary)]" title="Paid all the time between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</span>
+        <Answer q="What it costs" testid="info-cost" more="The spread grows when your side holds more than half of what the market can take. The order box shows the exact cost before you press.">
+          {fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee. To close: no fee, no spread.</> : "–"}
+          <span data-testid="lean-funding-line" className="block text-soft" title="Paid all the time between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</span>
         </Answer>
-        <Answer q="Protection" testid="info-protection">
-          {line !== null ? <>A position is closed while its money is still {pct(line)} of its size, before it can owe more than it has.{forced ? ` A position closed this way pays a ${pct(forced)} fee.` : ""}</> : "–"}
-          {it.record && <Sub>If one ever does owe more, the market&apos;s loss buffer pays first. If the buffer runs out, the market closes and everyone is settled.</Sub>}
+        <Answer q="Protection" testid="info-protection" more={<>
+          {it.record && <Sub>If a position ever owes more than it has, the market&apos;s loss buffer pays first. If the buffer runs out, the market closes and everyone is settled.</Sub>}
           {input?.book && <Sub><span data-testid="info-others-close">{OTHERS_CLOSE}</span></Sub>}
           {it.smoothed && <Sub>The price used for closing positions moves a limited step at a time, so a short spike cannot close yours.</Sub>}
+        </>}>
+          {line !== null ? <>A position is liquidated while its money is still {pct(line)} of its size, before it can owe more than it has.{forced ? ` That costs a ${pct(forced)} fee.` : ""}</> : "–"}
         </Answer>
       </dl>
       {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} /> : null}
-      <details data-testid="info-advanced" className="mt-4 border-t border-[var(--border)]/40 pt-3 text-[12px] text-[var(--text-secondary)]">
-        <summary className="cursor-pointer select-none text-[var(--text)]">Advanced: rules and price source</summary>
-        <div className="mt-3">
-          <StatGrid cols={2}>
-            <Stat label="Open interest L / S" value={limits ? `${tokenQtyText(limits.usersLong, per, 3)} / ${tokenQtyText(limits.usersShort, per, 3)}` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
-            <Stat label="Margin initial / maint." value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"} hint="What a position needs when it is opened, and what it needs to stay open" />
-          </StatGrid>
-        </div>
+      <details data-testid="info-advanced" className="mt-3 border-t border-line pt-2 text-[12px] leading-4 text-soft">
+        <summary className={`min-h-7 cursor-pointer select-none rounded-[3px] pt-1.5 hover:text-ink pointer-coarse:min-h-10 ${ring}`}>Rules and price source</summary>
+        <Facts className="py-1">
+          <Fact label="Open interest, long / short" help="What traders hold, in tokens. The pool takes the other side of the difference.">{limits ? `${tokenQtyText(limits.usersLong, per, 3)} / ${tokenQtyText(limits.usersShort, per, 3)}` : "–"}</Fact>
+          <Fact label="Margin to open / to keep" help="What a position needs when it is opened, and what it needs to stay open.">{it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"}</Fact>
+        </Facts>
         {limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(limits, it.markPrice, per, it.asset ?? "units").map((l) => (input?.book && l === EXIT_WINDOW_TEXT ? CLOSING : l)).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{it.bySeat ? CLOSING : EXIT_WINDOW_TEXT}</p>}
         {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3">{priceSourceLine(it)}</p>}
         {it.smoothed && <p data-testid="lean-smoothing" className="mt-1">{smoothingLine(it) ?? "Long-tail class: the mark follows a smoothed price (it moves at most a set step per update) so a short spike cannot liquidate you."}</p>}
         {it.funding.kind === "relay" && <p className="mt-1">{fundingLandedLine(it.funding)}</p>}
         {mine && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
-            {it.relayCfg && <Button size="sm" variant="secondary" data-testid="lean-update-funding" disabled={busy} onClick={() => void m.updateFunding(it.relayCfg!)}>Update funding</Button>}
-            {it.riskCfg && <Button size="sm" variant="secondary" data-testid="lean-update-limits" disabled={busy} onClick={() => void m.updateLimits(it.riskCfg!)}>Refresh limits</Button>}
+            {it.relayCfg && <Button size="s" data-testid="lean-update-funding" disabled={busy} onClick={() => void m.updateFunding(it.relayCfg!)}>Update funding</Button>}
+            {it.riskCfg && <Button size="s" data-testid="lean-update-limits" disabled={busy} onClick={() => void m.updateLimits(it.riskCfg!)}>Refresh limits</Button>}
             <span>Sent automatically; for you as creator, if they ever fall behind.</span>
           </div>
         )}
       </details>
-      <p className="mt-3 flex flex-wrap items-center gap-3 text-[12px] text-[var(--text-secondary)]">
-        <span style={mono}>{shortKey(it.address, 6)}</span>
+      <p className="mt-2 flex flex-wrap items-center gap-3 text-[12px] text-soft">
+        <span className="fig">{shortKey(it.address, 6)}</span>
         {it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}
         <Link className="underline" href={`/analytics/${it.address.toBase58()}`}>Analytics</Link>
       </p>

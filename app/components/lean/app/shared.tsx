@@ -37,6 +37,7 @@ import { useLeanAccount, useLeanApp, useLeanAppFaucet, useLeanMarkets } from "./
 import { offeredInOrder, openInterestNotional } from "@/lib/engine/market-heads";
 import { useIndexerEvents, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
+import { useMarketIntent } from "@/hooks/lean/useMarketIntent";
 import { LivePx } from "./trade/LiveMark";
 import { Change } from "./trade/Change";
 import { MarketImg, MarketName, marketFacts } from "./TokenImg";
@@ -111,9 +112,9 @@ export const walletUnread = (items: readonly MarketItem[] | undefined, wallet: s
 export const OfficialMark: FC = () => <span data-testid="market-official" title="Run by Percolator. Every other market was launched by a user" className="ml-2 inline-block rounded-sm border border-[var(--accent)]/40 px-1 align-middle text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--accent-text)]">Official</span>;
 
 export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> = ({ it, name, compact }) => {
-  const oi = openInterestNotional(it), { forMarket, volumeOf } = useIndexStats();
+  const oi = openInterestNotional(it), { forMarket, volumeOf } = useIndexStats(), intent = useMarketIntent();
   return (
-    <Link href={`/trade/${it.address.toBase58()}`} data-testid="lean-market-row" data-market={it.address.toBase58()} data-group={marketGroup(it)}
+    <Link href={`/trade/${it.address.toBase58()}`} prefetch={false} {...intent(it)} data-testid="lean-market-row" data-market={it.address.toBase58()} data-group={marketGroup(it)}
       className={`grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 border-t border-[var(--border)] px-4 py-3 transition-colors hover:bg-[var(--accent)]/[0.04] ${compact ? "" : "lg:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]"}`}>
       <div className="flex min-w-0 items-center gap-2.5">
         <MarketImg it={it} size={28} />

@@ -77,6 +77,8 @@ const EXEMPT: Record<string, string> = {
     "Lean engine order ticket: the same per-position rule as shared.tsx (each market holds its own money for a wallet; lib/engine/after-order.ts works the price out), so describeLiqPrice's cross-account tooltip would be false. A covered position reads 'none: your money covers it'; the dash is only shown while no order can be priced.",
   "components/lean/app/PositionCells.tsx":
     "The cell of the Lean rows described under shared.tsx: the text comes from lib/engine/leg-health-copy.ts liqPriceCell, and 'None' opens its reason.",
+  "components/lean/app/terminal/Positions.tsx":
+    "The terminal's positions table and phone card: the rows of shared.tsx, and the text comes from lib/engine/leg-health-copy.ts liqPriceCell (per position, not the cross-account price describeLiqPrice explains); 'None' opens its reason.",
   "components/lean/app/shared.tsx":
     "Lean engine rows: the liquidation price is the program's PER-POSITION rule (lib/engine/leg-health.ts, Core a653dcf TradeAndLiqOps.lean:251-254), not a cross-margin account price. describeLiqPrice's premise and tooltip ('all collateral backs every position, the price is only exact when this is your only position') is the false statement this surface exists to replace (Toly #265). Unknown / none states are explicit text from lib/engine/leg-health-copy.ts liqPriceCell ('–', 'none' + why), never a bare dash that reads as safe.",
 };
@@ -148,6 +150,13 @@ describe("exemptions are explicit and current", () => {
     expect(hit, `${file} no longer renders a liquidation price — remove the exemption`).toBeDefined();
     // If it starts using the shared display, the exemption is dead weight.
     expect(usesSharedLiqDisplay(hit!.src), `${file} now uses the shared display — remove the exemption`).toBe(false);
+  });
+
+  it("the terminal's positions really take the price text from liqPriceCell (the premise of their exemption)", () => {
+    const src = stripComments(sources.find((s) => s.file === "components/lean/app/terminal/Positions.tsx")!.src);
+    expect(src).toMatch(/import \{[^}]*\bliqPriceCell\b[^}]*\} from "@\/lib\/engine\/leg-health-copy"/);
+    expect(src).toContain("liqPriceCell(h,");
+    expect(src).not.toMatch(/tokenPxText\([^)]*liqPrice/);
   });
 
   it("the chart really does hide the line when there is no price (the premise of its exemption)", () => {

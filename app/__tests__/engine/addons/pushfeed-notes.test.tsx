@@ -129,6 +129,8 @@ describe("/trade", () => {
     state.items = [mk({ priceCheck: "no-price" }), mk({ address: K(2) })];
     render(<LeanTrade />);
     expect(screen.getByTestId("lean-market-select").getAttribute("data-value")).toBe(K(2).toBase58());
-    expect(screen.getByTestId("lean-market-select").textContent).toContain("(closes only)");
+    fireEvent.click(screen.getByTestId("lean-market-select-open"));
+    const row = (i: number) => screen.getAllByTestId("lean-market-option").find((o) => o.getAttribute("data-value") === K(i).toBase58())!;
+    expect(row(2).getAttribute("aria-current")).toBe("page"); expect(row(2).textContent).not.toContain("Closes only"); expect(row(1).textContent).toContain("Closes only");
   });
 });

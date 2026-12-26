@@ -17,7 +17,8 @@ vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => ({
 }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
-import { SeatMoney, SeatTicket, badNumber } from "@/components/lean/addons/SeatTicket";
+import { SeatMoney, SeatTicket } from "@/components/lean/addons/SeatTicket";
+import { typedFault } from "@/components/lean/addons/seat-ticket/typed";
 import { SplitLine } from "@/components/lean/app/SplitLine";
 import { DeploymentGate } from "@/components/lean/app/ui";
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
@@ -78,37 +79,40 @@ describe("6: what stops an order, and what a money press says", () => {
     expect(a.compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(why.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
-  it("the answer of a deposit or withdrawal is told beside the money, once", () => {
-    const d = desk({ view: seat(), moneyPress: true, status: { tone: "bad", text: "No." } });
-    render(<>{ticket(d)}<SeatMoney d={d} it={item()} statusHere /></>);
+  it("on the trade page the answer is the toast's: the ticket keeps it for the journeys only, out of sight", () => {
+    render(<SeatTicket it={item()} d={desk({ view: seat(), moneyPress: true, status: { tone: "bad", text: "No." } })} buys setBuys={() => {}} quiet />);
     expect(screen.getAllByTestId("seat-status")).toHaveLength(1);
-    expect(screen.getByTestId("seat-money-panel").contains(screen.getByTestId("seat-status"))).toBe(true);
+    expect(screen.getByTestId("seat-status").hidden).toBe(true);
   });
-  it("an order's answer stays in the ticket", () => {
-    const d = desk({ view: seat(), status: { tone: "bad", text: "No." } });
-    render(<>{ticket(d)}<SeatMoney d={d} it={item()} statusHere /></>);
-    expect(screen.getByTestId("seat-ticket").contains(screen.getByTestId("seat-status"))).toBe(true);
+  it("where there is no toast an order's answer stays in the ticket", () => {
+    render(ticket(desk({ view: seat(), status: { tone: "bad", text: "No." } })));
+    expect(screen.getByTestId("seat-status").hidden).toBe(false);
   });
-  it("a working Deposit says what it is doing", () => {
+  it("a working Deposit says what it waits for", () => {
     render(<SeatMoney d={desk({ view: seat(), busy: "deposit" })} it={item()} />);
-    expect(text("seat-deposit")).toContain("Depositing");
+    expect(text("seat-deposit")).toContain("Confirm in wallet");
+  });
+  it("what this browser is allowed to do stands in sight before the first press", () => {
+    render(ticket(desk()));
+    expect(text("seat-consent")).toContain("It can never withdraw");
+    expect(screen.getByTestId("seat-consent").closest('[role="tooltip"],[hidden]')).toBeNull();
   });
 });
 
 describe("8: a box that holds no amount says why", () => {
-  it.each([["-10", "digits"], ["1e9", "digits"], ["abc", "digits"], ["1,5", "dot"], ["0.0000001", "6 decimals"]])("%s", (typed, word) => {
-    expect(badNumber(typed)).toContain(word);
+  it.each([["-10", "above zero"], ["1e9", "digits"], ["abc", "digits"], ["1,5", "dot"], ["0.0000001", "6 digits"]])("%s", (typed, word) => {
+    expect(typedFault(typed)).toContain(word);
     render(ticket(desk()));
     type("seat-size-input", typed); type("seat-money", typed);
     expect(text("seat-size-other")).toContain(word);
-    expect(text("seat-money-bad")).toContain(word);
+    expect(text("seat-money-short")).toContain(word);
     expect((screen.getByTestId("seat-submit") as HTMLButtonElement).disabled).toBe(true);
     cleanup(); __forgetTypedForTest();
     render(<SeatMoney d={desk({ view: seat() })} it={item()} />);
     type("seat-amount", typed);
-    expect(text("seat-amount-bad")).toContain(word);
+    expect(text("seat-money-panel")).toContain(word);
   });
-  it("an amount, or nothing, says nothing", () => { for (const t of ["", "5", "0.5", ".5"]) expect(badNumber(t)).toBeNull(); });
+  it("an amount, or nothing, says nothing", () => { for (const t of ["", "5", "0.5", ".5"]) expect(typedFault(t)).toBeNull(); });
   it("$50 typed reads $50 on the button", () => {
     render(ticket(desk({ view: seat(), mayTrade: true })));
     type("seat-size-input", "50");
@@ -129,18 +133,11 @@ describe("10: a wallet that acts like it is on mainnet", () => {
 
 describe("3, 4, 9: the trade page of a market that is off the list, with the price servers away", () => {
   const off = () => item({ limits: null, mint: undefined, oiLong: 0n, label: `Market ${at.toBase58().slice(0, 4)}…${at.toBase58().slice(-4)}`, asset: undefined, unlisted: true, bySeat: true, position: { side: "long", notional: 100n * U }, funding: { kind: "none" }, creator: k(), nowSlot: 1000n, trading: tradingStateOf({ cfg: { rxLong: k(), rxShort: k(), lpAuth: me }, lpEquity: 1_000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } }) });
-  it("has a name instead of its address, the close link goes to the ticket, and the bar leaves the size box free", () => {
-    const seen: (string | undefined)[] = [];
-    vi.stubGlobal("IntersectionObserver", class { constructor(cb: (e: unknown[]) => void, o?: { rootMargin?: string }) { seen.push(o?.rootMargin); this.cb = cb; } cb: (e: unknown[]) => void; observe() { this.cb([{ isIntersecting: false }]); } disconnect() {} unobserve() {} });
-    const scrolled = vi.fn();
-    Element.prototype.scrollIntoView = scrolled;
+  it("has a name instead of its address, wherever the page names it", () => {
     list.items = [off()];
     render(<LeanTrade market={at.toBase58()} />);
+    expect(screen.getByTestId("lean-trade-page")).toBeTruthy();
+    expect(document.body.textContent).toContain("Unnamed");
     expect(document.body.textContent).not.toContain(`Market ${at.toBase58().slice(0, 4)}`);
-    expect(fireEvent.click(screen.getByTestId("lean-position-manage"))).toBe(false); // handled here: no link to the page it is on
-    expect(scrolled).toHaveBeenCalled();
-    expect(seen).toContain("0px 0px -170px 0px");
-    expect(screen.getByTestId("lean-order-bar").className).toContain("[@media(max-height:499px)]:hidden");
-    vi.unstubAllGlobals();
   });
 });

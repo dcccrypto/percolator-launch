@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 // @ts-expect-error a plain script without types
-import { above, count, find, sums } from "@/scripts/check-kit.mjs";
+import { above, count, find, kept, sums } from "@/scripts/check-kit.mjs";
 
 const rules = (src: string) => (find(src) as { rule: string }[]).map((f) => f.rule);
 
@@ -24,5 +24,9 @@ describe("the check of the design system", () => {
     expect(above(now, { control: 1 })).toEqual(["control"]);
     expect(above(now)).toEqual(["control"]);
     expect(sums({ a: { control: 1 }, b: { control: 2, size: 1 } })).toEqual({ control: 3, size: 1 });
+  });
+  it("--write follows code that moved, and never raises a sum", () => {
+    expect(kept({ b: { control: 2 } }, { a: { control: 3 } })).toEqual({ b: { control: 2 } });
+    expect(kept({ a: { control: 1 }, b: { control: 3 } }, { a: { control: 3 } })).toEqual({ a: { control: 1 } });
   });
 });

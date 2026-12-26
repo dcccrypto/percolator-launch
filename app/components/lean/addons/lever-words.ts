@@ -8,7 +8,7 @@ const SHORT: [RegExp, (m: RegExpExecArray) => string][] = [
   [/can only take about (\$[\d,]+) more/, (m) => `pool has room for ${m[1]}`],
   [/already uses all the leverage/, () => "add money for more"],
   [/too little money/, () => "add money for more"],
-  [/side is crowded/, () => "this side is crowded"],
+  [/large for the pool/, () => "large for this pool"],
   [/is the most this market allows|is this market's maximum/, () => "this market's limit"],
   [/recovers from losses/, () => "market recovering from losses"],
   [/rises 1x at a time/, () => "rising 1x at a time"],

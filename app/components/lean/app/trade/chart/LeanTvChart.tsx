@@ -15,12 +15,12 @@ import { loadTradingView, TvLoadError } from "@/lib/tv/loadLibrary";
 import { PositionLines, type DesiredLines } from "@/lib/tv/positionLines";
 import { LocalStorageSaveLoadAdapter, createSettingsAdapter, loadSlabLayout, safeStorage, saveSlabLayout, type KeyValueStorage } from "@/lib/tv/saveLoadAdapter";
 import { leanChartOverrides, type SiteThemeName } from "@/lib/tv/theme";
-import type { TvResolution, TvWidget } from "@/lib/tv/types";
+import type { TvMark, TvResolution, TvWidget } from "@/lib/tv/types";
+import { INTERVAL_KEY } from "./sizes";
+import { keep } from "../../terminal/kept";
 import { DEFAULT_INTERVAL, buildWidgetOptions, chartTimezone, type TvLayoutMode } from "@/lib/tv/widgetOptions";
 
-const INTERVAL_KEY = "perc:tv:interval";
-
-export interface LeanTvHandle { setResolution(resolution: TvResolution): void }
+export interface LeanTvHandle { setResolution(resolution: TvResolution): void; /** the library's own list of indicators */ indicators(): void }
 
 const siteTheme = (): SiteThemeName => (document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
 const browserStorage = (): KeyValueStorage => { try { return safeStorage(window.localStorage); } catch { return safeStorage(null); } };
@@ -30,6 +30,7 @@ export const LeanTvChart: FC<{
   slab: string;
   provider: ChartDataProvider;
   lines: DesiredLines;
+  marks?: readonly TvMark[];
   mode: TvLayoutMode;
   onFailure(reason: string): void;
   onReady?(): void;
@@ -65,6 +66,7 @@ export const LeanTvChart: FC<{
       const themeName = siteTheme();
       const datafeed = createTvDatafeed(provider, {
         onResetRequested: () => { try { widgetRef.current?.activeChart().resetData(); } catch { /* chart gone */ } },
+        marks: () => latest.current.props.marks ?? [],
         onBarsLoaded: () => latest.current.props.onDataError?.(null),
         onError: (_where, e) => latest.current.props.onDataError?.(e instanceof Error ? e.message : String(e)),
       });
@@ -85,16 +87,25 @@ export const LeanTvChart: FC<{
       if (!ok) { fail("ready-timeout"); return; }
       const chart = w.activeChart();
       try { w.applyOverrides(leanChartOverrides(latest.current.theme)); } catch { /* colours only */ }
+      // the volume of the newest bar has only just begun and reads like "no trade": the bars say it, a number does not stand in the legend. Full screen has it
+      const legend = () => { if (!dead) try { for (const s of chart.getAllStudies()) if (s.name === "Volume") chart.getStudyById?.(s.id).applyOverrides({ showLegendValues: mode === "fullscreen" }); } catch { /* a legend only */ } };
+      // the volume may be added only once the bars are there
+      legend(); void chart.dataReady?.(legend);
+      const loaded = chart.onDataLoaded?.(); loaded?.subscribe(null, legend);
+      undo.push(() => { try { loaded?.unsubscribe(null, legend); } catch { /* widget gone */ } });
       const save = () => { w.save().then((state) => saveSlabLayout(saveLoad, slab, chart.symbol(), chart.resolution(), state), () => { /* not saved this time */ }); };
       w.subscribe("onAutoSaveNeeded", save);
       undo.push(() => { try { w.unsubscribe("onAutoSaveNeeded", save); } catch { /* widget gone */ } });
-      const changed = (res: TvResolution) => { storage.setItem(INTERVAL_KEY, res); latest.current.props.onInterval?.(res); };
+      const changed = (res: TvResolution) => { keep(INTERVAL_KEY, res); latest.current.props.onInterval?.(res); };
       const sub = chart.onIntervalChanged();
       sub.subscribe(null, changed);
       undo.push(() => { try { sub.unsubscribe(null, changed); } catch { /* widget gone */ } });
-      latest.current.props.onInterval?.(chart.resolution());
+      // one bar size for all markets: a layout saved for this one may still hold an older choice
+      const chosen = storage.getItem(INTERVAL_KEY);
+      if (chosen && chart.resolution() !== chosen) chart.setResolution(chosen).catch(() => { /* not offered */ });
+      latest.current.props.onInterval?.(chosen ?? chart.resolution());
       if (handleRef) {
-        handleRef.current = { setResolution: (res) => { chart.setResolution(res).catch(() => { /* not offered */ }); } };
+        handleRef.current = { setResolution: (res) => { chart.setResolution(res).catch(() => { /* not offered */ }); }, indicators: () => { try { chart.executeActionById?.("insertIndicator"); } catch { /* not offered */ } } };
         undo.push(() => { handleRef.current = null; });
       }
       drawn.current = new PositionLines(() => { try { return widgetRef.current?.activeChart() ?? null; } catch { return null; } });
@@ -114,6 +125,9 @@ export const LeanTvChart: FC<{
   }, [slab, mode, provider, theme.bg]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { if (ready) drawn.current?.sync(lines); }, [ready, lines]);
+  // a new fill: the library asks for its signs only when it is told to
+  const signs = (props.marks ?? []).map((m) => m.id).join();
+  useEffect(() => { if (ready) try { const c = widgetRef.current?.activeChart(); c?.clearMarks?.(); c?.refreshMarks?.(); } catch { /* chart gone */ } }, [ready, signs]);
 
   // the price axis has no event for a pan or zoom: whether the liquidation line is still in view is read on a slow timer
   const edge = useRef<string>("");

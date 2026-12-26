@@ -28,10 +28,10 @@ describe("the leverage slider", () => {
   it("goes from 1x to what the market takes, sets the size, and says where the position would be closed", () => {
     show(); expect([el("seat-lever").min, el("seat-lever").max]).toEqual(["1", "5"]); expect(text("seat-liq")).toBe("–"); expect(el("seat-size-input").value).toBe("");
     slide(2);
-    expect(text("seat-lever-now")).toBe("2.0x"); expect(Number(el("seat-size-input").value)).toBeGreaterThan(198); expect(Number(el("seat-size-input").value)).toBeLessThan(200);
+    expect(text("seat-lever-now")).toBe("2×"); expect(Number(el("seat-size-input").value)).toBeGreaterThan(198); expect(Number(el("seat-size-input").value)).toBeLessThan(200);
     // $100 less $0.60 of spread and fee behind about $199 of position, closed at 10 %: (199 - 99.4) / (1.99 x 0.9) = about $55.6
     expect(num("seat-margin")).toBeCloseTo(99.4, 0); expect(num("seat-liq")).toBeGreaterThan(55); expect(num("seat-liq")).toBeLessThan(56.2);
-    slide(4); expect(text("seat-lever-now")).toBe("4.0x"); expect(num("seat-liq")).toBeGreaterThan(82); expect(num("seat-liq")).toBeLessThan(84);
+    slide(4); expect(text("seat-lever-now")).toBe("4×"); expect(num("seat-liq")).toBeGreaterThan(82); expect(num("seat-liq")).toBeLessThan(84);
     expect(screen.queryByTestId("seat-stop")).toBeNull();
   });
   it("on a token's market the close line is a quarter of the way up: the price is nearer", () => {
@@ -41,27 +41,32 @@ describe("the leverage slider", () => {
   });
   it("little room is said as room, not as a lower maximum", () => {
     show(desk(), item({ coreState: { maxOi: 800_000n, oiLong: 0n, oiShort: 0n } }));
-    expect(text("seat-lever-why-button")).toBe("pool has room for $80why?"); expect(text("seat-lever-why")).toMatch(/can only take about \$80 more/);
-    cleanup(); show(); expect([text("seat-lever-max"), text("seat-lever-why-button")]).toEqual(["max 5.0x", "this market's limitwhy?"]);
+    expect(text("seat-lever-why-button")).toBe("pool has room for $80 why?"); expect(text("seat-lever-why")).toMatch(/can only take about \$80 more/);
+    // with room, the reason comes when the slider is at its end, not before
+    cleanup(); __forgetTypedForTest(); show(); expect(screen.queryByTestId("seat-lever-why-button")).toBeNull(); slide(5); expect([text("seat-lever-max"), text("seat-lever-why-button")]).toEqual(["market 5×", "this market's limit why?"]);
   });
-  it("short: the price above", () => { show(desk(), item(), false); slide(3); expect(text("seat-lever-now")).toBe("3.0x"); expect(num("seat-liq")).toBeGreaterThan(120); expect(num("seat-liq")).toBeLessThan(122); });
+  it("with an empty box: the leverage of the position that is held, as the positions table says it, and a dash without one", () => {
+    show(); expect(text("seat-lever-now")).toBe("–"); cleanup(); __forgetTypedForTest();
+    show(desk({ view: view({ size: (60n * U * U) / P }) })); expect(text("seat-lever-now")).toBe("0.6×");
+  });
+  it("short: the price above", () => { show(desk(), item(), false); slide(3); expect(text("seat-lever-now")).toBe("3×"); expect(num("seat-liq")).toBeGreaterThan(120); expect(num("seat-liq")).toBeLessThan(122); });
   it("the largest order is one the program carries after its own costs, by the slider and by the max button, and the reason is shown there", () => {
-    show(); fireEvent.click(el("seat-size-max")); expect(text("seat-lever-now")).toBe("5.0x"); expect(text("seat-lever-why")).toBe("5x is the most this market allows.");
+    show(); fireEvent.click(el("seat-size-max")); expect(text("seat-lever-now")).toBe("5×"); expect(text("seat-lever-why")).toBe("5x is the most this market allows.");
     fireEvent.click(el("seat-submit")); const q = sent[0]!.qty, px = (P * 10_020n) / 10_000n;
     const left = 100n * U - (q * px * 10n) / (U * 10_000n) - (q * (px - P)) / U; expect(left).toBeGreaterThanOrEqual((q * P) / U / 5n);
     expect(q).toBeGreaterThan(4_890_000n);
   });
   it("a typed size moves the readout; above the most it says so", () => {
-    show(); fireEvent.change(el("seat-size-input"), { target: { value: "300" } }); expect(text("seat-lever-now")).toBe("3.0x"); expect(el("seat-lever").value).toBe("3");
+    show(); fireEvent.change(el("seat-size-input"), { target: { value: "300" } }); expect(text("seat-lever-now")).toBe("3×"); expect(el("seat-lever").value).toBe("3");
     fireEvent.change(el("seat-size-input"), { target: { value: "900" } }); expect(text("seat-lever-now")).toBe("too large"); expect(text("seat-stop")).toMatch(/most you can open/);
   });
   it("first trade: more money, same leverage, larger size; a typed size stays as typed", () => {
     show(desk({ view: null })); slide(2); const a = Number(el("seat-size-input").value);
-    fireEvent.change(el("seat-money"), { target: { value: "300" } }); expect(Number(el("seat-size-input").value)).toBeGreaterThan(a * 2.99); expect(Number(el("seat-size-input").value)).toBeLessThan(a * 3.01); expect(text("seat-lever-now")).toBe("2.0x");
+    fireEvent.change(el("seat-money"), { target: { value: "300" } }); expect(Number(el("seat-size-input").value)).toBeGreaterThan(a * 2.99); expect(Number(el("seat-size-input").value)).toBeLessThan(a * 3.01); expect(text("seat-lever-now")).toBe("2×");
     fireEvent.change(el("seat-size-input"), { target: { value: "150" } }); fireEvent.change(el("seat-money"), { target: { value: "500" } }); expect(el("seat-size-input").value).toBe("150");
   });
   it("closing has no leverage; without money or a wallet the market's limit is said", () => {
     show(desk({ view: view({ side: "long", size: U }) }), item(), false); expect(screen.queryByTestId("seat-lever")).toBeNull(); expect(screen.queryByTestId("seat-lever-none")).toBeNull(); cleanup(); __forgetTypedForTest();
-    acc.wallet = null; show(desk({ view: null })); expect(text("seat-lever-none")).toBe("Leverage up to 5x on this market. Connect a wallet to choose it.");
+    acc.wallet = null; show(desk({ view: null })); expect(text("seat-lever-none")).toBe("Leverage up to 5× on this market. Connect a wallet to choose it.");
   });
 });

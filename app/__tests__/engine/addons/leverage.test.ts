@@ -65,7 +65,7 @@ describe("why there is no more", () => {
     const young = { ...five, cfg: { ...five.cfg, lLaunch: 200n, lev: [300n, 500n, 1_000n] }, lpEquity: 1_000n * U };
     expect(why(young)).toBe("The limit is 2x. 3x needs about $5,000 of liquidity in this market; it has $1,000.");
     const oi = 60n * U, crowded = { ...five, lpSigned: -oi, market: { ...five.market, oiLong: oi, oiShort: oi }, cfg: { ...five.cfg, rcLong: oi } };
-    expect(why(crowded, { money: 500n * U })).toMatch(/crowded/);
+    expect(why(crowded, { money: 500n * U })).toMatch(/side is large for the pool, so a larger position needs more of your money/);
     expect(why(five, { money: U / 100n })).toBe("This is too little money for any position here. Add more.");
   });
 });
