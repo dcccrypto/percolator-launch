@@ -49,6 +49,7 @@ export function marketHeads(read: MarketItem[], tokenMarkets: boolean): { heads:
   const heads = byKey(items.filter((it) => marketGroup(it) === "live"));
   // not on offer, but a link leads there: the frame names it too
   const rest = read.filter((it) => !heads[it.address.toBase58()]), more = rest.length ? byKey(rest) : undefined;
+  for (const h of Object.values(more ?? {})) h.q ||= "Not listed";
   // the first rows of each list, as that list orders and folds them: the start page shows every market, the list page one row for each token
   const row = (it: MarketItem): EarlyRow => ({ k: it.address.toBase58(), n: heads[it.address.toBase58()]!.n, p: heads[it.address.toBase58()]!.p });
   const trading = ordered.filter(tradesNow), home = trading.slice(0, 8).map(row), rows = foldSameToken(trading, () => false, () => "live").slice(0, 8).map((x) => row(x.it));

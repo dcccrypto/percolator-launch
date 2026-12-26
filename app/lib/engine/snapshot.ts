@@ -285,7 +285,8 @@ const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;var r=b.list&&b.l
   + `h=H||s.heads[m[1]||s.first]||(s.more&&s.more[m[1]]);if(!h||typeof h.n!=="string"||typeof h.p!=="string"||(H&&m[1]&&H.k!==m[1]))return 1;e=document.querySelectorAll("[data-early]");`
   + `for(i=0;i<e.length;i++){a=e[i];f=a.getAttribute("data-early");if(f==="line"){if(h.pts){a.setAttribute("points",h.pts);a.parentNode.setAttribute("data-painted","")}continue}v=f==="p"?h.p||h.o||"":h[f]||"";if(v||f==="n"||f==="p")a.textContent=v;`
   + `if(f==="p"){if(!h.p&&h.o)a.setAttribute("data-old","")}if(f==="c"&&v)a.setAttribute("data-dir",v.charAt(0)==="-"?"down":"up")}`
-  + `b.mark&&b.mark();if(e.length&&!m[1])b.said=H?H.k:s.first;return e.length};`
+  // nothing to open there (closes only, setting up, ended, not on offer): the two buttons do not offer it
+  + `a=document.querySelectorAll("[data-early-side]");for(i=0;i<a.length;i++)a[i].disabled=!!h.q;b.mark&&b.mark();if(e.length&&!m[1])b.said=H?H.k:s.first;return e.length};`
   // Long and Short answer from the first picture: the choice is kept and the page takes it over (early-paint.ts)
   + `b.mark=function(){var e=document.querySelectorAll("[data-early-side]"),i;for(i=0;i<e.length;i++)e[i].setAttribute("aria-pressed",String(e[i].getAttribute("data-early-side")===b.side))};`
   + `document.addEventListener("click",function(ev){var t=ev.target&&ev.target.closest&&ev.target.closest("[data-early-side]");if(!t)return;b.side=t.getAttribute("data-early-side");b.open=1;b.mark()});`

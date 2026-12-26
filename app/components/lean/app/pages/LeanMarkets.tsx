@@ -76,7 +76,8 @@ export default function LeanMarkets() {
       return [line(it, more.length ? { more: more.length, open, onMore: toggle } : {}), ...(open ? more.map((x) => line(x, { under: true, twin: true })) : [])];
     });
   }, [shown, m, wallet, unfolded]);
-  const loading = !m.items && !m.error && !m.addonsError;
+  // an empty list from the page file says nothing about this wallet's own markets: until the live list is in, it is still loading and not "no markets yet"
+  const loading = (!m.items || (m.isEarly && !!wallet && lines.length === 0)) && !m.error && !m.addonsError;
   // an empty list from a read that failed says nothing about what there is
   const unread = !!m.failing || !!m.error || !!m.addonsError || (!!m.items && listPartial(m.items));
   // a market still being opened concerns its creator only; everybody else finds it under All. A state no market is in is not offered
@@ -105,7 +106,7 @@ export default function LeanMarkets() {
             </div>
           </div>
           {(m.error || m.addonsError) && !m.items ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-markets-error" /> : null}
-          {m.items && lines.length === 0 ? (
+          {m.items && !loading && lines.length === 0 ? (
             m.ordered.length > 0
               ? <Empty testid="lean-markets-empty" title={emptyWords ?? "Nothing here."} />
               : unread ? <Empty testid="lean-markets-empty" title="Markets could not be loaded right now. The page keeps trying." />

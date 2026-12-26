@@ -92,8 +92,12 @@ describe("the small file of one market (?head=)", () => {
     await serve(`/trade/${A}`, { v: 1, at: Date.now() - MAX_TOTAL_AGE_MS, head });
     expect(said()).toEqual(["", ""]);
   });
-  it("Long and Short answer at once, and the page takes the side over", async () => {
+  it("a market nothing can be opened on offers neither side", async () => {
     await serve(`/trade/${A}`, { v: 1, at: Date.now(), head });
+    expect([...document.querySelectorAll<HTMLButtonElement>("[data-early-side]")].every((e) => e.disabled)).toBe(true);
+  });
+  it("Long and Short answer at once, and the page takes the side over", async () => {
+    await serve(`/trade/${A}`, { v: 1, at: Date.now(), head: { ...head, q: undefined, p: "$0.11", o: undefined } });
     expect(earlySide()).toBeUndefined();
     const short = document.querySelector<HTMLButtonElement>('[data-early-side="short"]')!;
     short.click();
