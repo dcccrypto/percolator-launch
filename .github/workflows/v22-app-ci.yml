@@ -5,9 +5,9 @@ name: v2.2 App CI
 
 on:
   pull_request:
-    branches: [feat/v22-app]
+    branches: [feat/v22-app, longtail/ux-1226]
   push:
-    branches: [feat/v22-app]
+    branches: [feat/v22-app, longtail/ux-1226]
 
 permissions:
   contents: read

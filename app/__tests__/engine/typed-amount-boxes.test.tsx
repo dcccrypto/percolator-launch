@@ -120,6 +120,22 @@ describe.each(BOXES)("$name", (b) => {
 /** every input element, also one written over several lines; an amount is one with a number keyboard or of the type number */
 const INPUT = /<input\b(?:(?!<input\b)[\s\S])*?\/>/g, isAmount = (x: string) => /inputMode=\{?"(?:decimal|numeric)"|type=\{?"number"/.test(x);
 const follows = (x: string) => /readOnly=\{\w*[bB]ox\.locked\}\s+onChange=\{\(e\) => \w*[bB]ox\.type\(e\.target\.value\)\}/.test(x);
+/** the kit's box for an amount, and its box for words when it takes a number: each opening tag up to its own end, whatever stands inside the braces */
+const kitBoxes = (src: string) => [...src.matchAll(/<(?:Text)?Field\b/g)].map((m) => {
+  let deep = 0, i = m.index!;
+  for (; i < src.length; i++) { if (src[i] === "{") deep++; else if (src[i] === "}") deep--; else if (src[i] === ">" && deep === 0) break; }
+  return src.slice(m.index!, i + 1);
+}).filter((x) => /^<Field\b/.test(x) || isAmount(x));
+const kitFollows = (x: string) => /\breadOnly=\{\w*[bB]ox\.locked\}/.test(x) && /\bonChange=\{(?:\w*[bB]ox\.type|\((\w+)\) => \w*[bB]ox\.type\(\1\))\}/.test(x);
+it("the scan sees the kit's amount box too", () => {
+  const seen = (x: string) => kitBoxes(x).map(kitFollows);
+  expect(seen('<Field label={<b>Amount</b>} value={v} onChange={setV} />')).toEqual([false]);
+  expect(seen('<Field label={<b>Amount</b>} unit={<Icon name="x" />} value={box.text ?? ""} readOnly={box.locked} onChange={box.type} />')).toEqual([true]);
+  expect(seen('<Field label="a" readOnly={sizeBox.locked} onChange={(t) => sizeBox.type(t)} />')).toEqual([true]);
+  expect(seen('<Field label="a" onChange={box.type} />')).toEqual([false]);
+  expect(seen('<TextField label="Name" onChange={setName} />')).toEqual([]);
+  expect(seen('<TextField label="Spread" inputMode="decimal" onChange={setSpread} />')).toEqual([false]);
+});
 it("the scan sees an amount box in any spelling", () => {
   const seen = (x: string) => [...x.matchAll(INPUT)].filter((m) => isAmount(m[0])).map((m) => follows(m[0]));
   expect(seen('<input data-testid="a"\n  inputMode="decimal"\n  value={v} onChange={(e) => setV(e.target.value)} />')).toEqual([false]); expect(seen('<input type="number" value={v} onChange={(e) => setV(e.target.value)} />')).toEqual([false]);
@@ -128,7 +144,12 @@ it("the scan sees an amount box in any spelling", () => {
 it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx, addons/seat-ticket.test.tsx, addons/buffer.test.tsx) and follow the rule", () => {
   const root = path.join(process.cwd(), "components/lean"), found: string[] = [], outside: string[] = [];
   const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith(".tsx")) scan(p); } };
-  const scan = (p: string) => { for (const m of fs.readFileSync(p, "utf8").matchAll(INPUT)) {
+  const kit = path.join(root, "kit", "field.tsx"), label = (p: string, x: string) => { const id = /\btestid=(?:"([^"]+)"|\{`([^`$]+))/.exec(x); return `${path.basename(p, ".tsx")}:${(id?.[1] ?? id?.[2] ?? "?").replace(/-$/, "")}`; };
+  const scan = (p: string) => { const src = fs.readFileSync(p, "utf8");
+    // the one input inside the kit hands on what it is given (kit.test.tsx): the rule is kept, and looked for, where it is used
+    if (p === kit) { expect([...src.matchAll(INPUT)].filter((m) => isAmount(m[0]))).toHaveLength(1); return; }
+    for (const x of kitBoxes(src)) (kitFollows(x) ? found : outside).push(label(p, x));
+    for (const m of src.matchAll(INPUT)) {
     if (!isAmount(m[0])) continue;
     const id = /data-testid=(?:"([^"]+)"|\{`([^`$]+))/.exec(m[0]), name = `${path.basename(p, ".tsx")}:${(id?.[1] ?? id?.[2] ?? "?").replace(/-$/, "")}`;
     (follows(m[0]) ? found : outside).push(name);

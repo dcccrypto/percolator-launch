@@ -18,6 +18,7 @@ import { MusicPlayer } from "@/components/ui/MusicPlayer";
 import { MainnetBetaBanner } from "@/components/layout/MainnetBetaBanner";
 import { MaintenanceBanner } from "@/components/layout/MaintenanceBanner";
 import { BetaGateBanner } from "@/components/beta/BetaGateBanner";
+import dynamic from "next/dynamic";
 import { ChromeGate } from "@/components/layout/ChromeGate";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { organizationSchema, websiteSchema } from "@/lib/structured-data";
@@ -28,26 +29,16 @@ import { CloudflareAnalytics } from "@/components/analytics/CloudflareAnalytics"
 import { SignGuardLine } from "@/components/v22/SignGuardLineLazy";
 import { BuildTag } from "@/components/v22/BuildTag";
 
-// Geist (sans), Inter Tight, Geist Mono, and Space Grotesk removed — they were
-// never rendered (fallback-only entries in globals.css's font stacks, sitting
-// behind fonts that next/font self-hosts and therefore always loads). Down to
-// the 2 families actually painted on screen:
-//   JetBrains Mono  → --font-sans, --font-mono (the body/data font)
-//   Outfit          → --font-display (headings, OG image wordmark)
-// Self-hosted (next/font/local), full glyph sets, one variable WOFF2 per family
-// (OFL; see app/fonts/OFL-*.txt). No build-time or runtime fetch of Google Fonts.
+// The Lean app's own frame. Its code is not in the first load of a build of the older engine.
+const Shell = dynamic(() => import("@/components/lean/shell/Shell").then((m) => m.Shell));
+
+// Three families, self-hosted (next/font/local, OFL: app/fonts/OFL-*.txt), one variable WOFF2 each. No fetch of Google Fonts at build or run time.
+//   Geist           --font-sans     words
+//   JetBrains Mono  --font-mono     figures
+//   Outfit          --font-display  the name, market names, page titles
+const geist = localFont({ src: "./fonts/Geist-Variable.woff2", variable: "--font-geist", weight: "100 900", style: "normal", display: "swap" });
 const jetbrainsMono = localFont({ src: "./fonts/JetBrainsMono-VF.woff2", variable: "--font-jetbrains-mono", weight: "100 800", style: "normal", display: "swap" });
 const outfit = localFont({ src: "./fonts/Outfit-VF.woff2", variable: "--font-outfit", weight: "100 900", style: "normal", display: "swap" });
-
-// globals.css's font stacks still reference --font-geist-mono / --font-space-grotesk
-// as the (now-dropped) fallback link before the final generic keyword — alias them
-// to the fonts we kept instead of touching that file, so var() never resolves to
-// the guaranteed-invalid value (which would blank out the *entire* font-family
-// declaration at computed-value time, not just skip the missing link).
-const fontVarAliases = {
-  "--font-geist-mono": "var(--font-jetbrains-mono)",
-  "--font-space-grotesk": "var(--font-outfit)",
-} as React.CSSProperties;
 
 export const metadata: Metadata = {
   // Canonical host is percolator.trade — percolatorlaunch.com 301s to it.
@@ -97,7 +88,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning data-scroll-behavior="smooth" className={`${jetbrainsMono.variable} ${outfit.variable}`} style={fontVarAliases}>
+    <html lang="en" suppressHydrationWarning data-scroll-behavior="smooth" className={`${geist.variable} ${jetbrainsMono.variable} ${outfit.variable}`}>
       <head>
         {/* suppressHydrationWarning: browsers blank the nonce content attribute after
             parsing (nonce hiding), so React's hydration diff always sees nonce="" vs
@@ -137,34 +128,38 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="preconnect" href="https://coin-images.coingecko.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://cdn.dexscreener.com" />
       </head>
-        <body suppressHydrationWarning className="min-h-screen antialiased">
+        <body suppressHydrationWarning className="antialiased">
         <JsonLd data={[organizationSchema(), websiteSchema()]} />
         <Providers>
           <AutoSignIn />
-          <div className="relative z-[1] flex min-h-screen flex-col">
-            <MaintenanceBanner />
-            <BetaGateBanner />
-            <ChromeGate>
-              <TickerBanner />
-              <MainnetBetaBanner />
-            </ChromeGate>
-            <ChromeGate hideOn={["/locked"]}>
-              <Header />
-              <ConnectionBar />
-            </ChromeGate>
-            <ChromeGate>
-              {/* PositionsBar + LiquidationAlert + ClosedPositionNotice, loaded once a wallet connects. */}
-              <WalletChrome />
-            </ChromeGate>
-            <main className="flex-1 pb-[60px] md:pb-0">{children}</main>
-            <ChromeGate hideOn={["/locked"]}>
-              <Footer />
-              <MobileBottomNav />
-            </ChromeGate>
-          </div>
-          <ChromeGate>
-            <MusicPlayer />
-          </ChromeGate>
+          {isLeanEngine() ? <Shell>{children}</Shell> : (
+            <>
+              <div className="relative z-[1] flex min-h-screen flex-col">
+                <MaintenanceBanner />
+                <BetaGateBanner />
+                <ChromeGate>
+                  <TickerBanner />
+                  <MainnetBetaBanner />
+                </ChromeGate>
+                <ChromeGate hideOn={["/locked"]}>
+                  <Header />
+                  <ConnectionBar />
+                </ChromeGate>
+                <ChromeGate>
+                  {/* PositionsBar + LiquidationAlert + ClosedPositionNotice, loaded once a wallet connects. */}
+                  <WalletChrome />
+                </ChromeGate>
+                <main className="flex-1 pb-[60px] md:pb-0">{children}</main>
+                <ChromeGate hideOn={["/locked"]}>
+                  <Footer />
+                  <MobileBottomNav />
+                </ChromeGate>
+              </div>
+              <ChromeGate>
+                <MusicPlayer />
+              </ChromeGate>
+            </>
+          )}
         </Providers>
         <GoogleAnalytics />
         <CloudflareAnalytics />

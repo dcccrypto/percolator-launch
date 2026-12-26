@@ -117,7 +117,7 @@ describe("ConnectButtonPrivyInner — stale Privy session", () => {
     const { reconnect } = renderHeader();
     passGrace();
 
-    expect(screen.queryByText("PHAN...RESS")).toBeNull();
+    expect(screen.queryByText("PHAN…RESS")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Reconnect wallet" }));
     expect(reconnect).toHaveBeenCalledTimes(1);
   });
@@ -152,7 +152,7 @@ describe("ConnectButtonPrivyInner — stale Privy session", () => {
     );
 
     expect(screen.queryByRole("button", { name: "Reconnect wallet" })).toBeNull();
-    expect(screen.getByText("PHAN...RESS")).toBeTruthy();
+    expect(screen.getByText("PHAN…RESS")).toBeTruthy();
   });
 
   // ── negative controls: states that must NOT be called stale ──────────────
@@ -162,7 +162,7 @@ describe("ConnectButtonPrivyInner — stale Privy session", () => {
     renderHeader();
     passGrace();
     expect(screen.queryByRole("button", { name: "Reconnect wallet" })).toBeNull();
-    expect(screen.getByText("PHAN...RESS")).toBeTruthy();
+    expect(screen.getByText("PHAN…RESS")).toBeTruthy();
   });
 
   it("while Privy is still restoring connectors (wallets not ready) it is not stale", () => {
@@ -186,7 +186,7 @@ describe("ConnectButtonPrivyInner — stale Privy session", () => {
       vi.advanceTimersByTime(1);
     });
     expect(screen.getByRole("button", { name: "Reconnect wallet" })).toBeTruthy();
-    expect(screen.queryByText("PHAN...RESS")).toBeNull();
+    expect(screen.queryByText("PHAN…RESS")).toBeNull();
   });
 
   it("CONTROL: a wallet that turns up during the fallback wait never shows Reconnect", () => {
@@ -205,7 +205,7 @@ describe("ConnectButtonPrivyInner — stale Privy session", () => {
       vi.advanceTimersByTime(RECONNECT_FALLBACK_MS);
     });
     expect(screen.queryByRole("button", { name: "Reconnect wallet" })).toBeNull();
-    expect(screen.getByText("PHAN...RESS")).toBeTruthy();
+    expect(screen.getByText("PHAN…RESS")).toBeTruthy();
   });
 
   // Review correction: the fallback is for external-wallet sessions only.

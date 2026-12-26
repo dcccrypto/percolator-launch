@@ -7,6 +7,7 @@ import {
   parseRuntimeIncident,
   setRuntimeIncident,
   subscribeMaintenance,
+  type MaintenanceConfig,
 } from "@/lib/maintenance";
 
 export const INCIDENT_PATH = "/api/incident";
@@ -23,24 +24,33 @@ export async function pollIncidentOnce(fetchImpl: typeof fetch = fetch): Promise
   }
 }
 
+/** The state of maintenance, kept up to date: the build's own and the runtime incident. */
+export function useMaintenance(): MaintenanceConfig {
+  const [, setTick] = useState(0);
+  useEffect(() => subscribeMaintenance(() => setTick((t) => t + 1)), []);
+  useEffect(() => startIncidentPoll(), []);
+  return getMaintenanceConfig();
+}
+let polls = 0, timer: ReturnType<typeof setInterval> | undefined;
+/** one poll for the page, however many ask */
+function startIncidentPoll(): () => void {
+  if (typeof fetch !== "function") return () => {};
+  if (polls++ === 0) {
+    void pollIncidentOnce();
+    timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void pollIncidentOnce();
+    }, INCIDENT_POLL_MS);
+  }
+  return () => { if (--polls === 0) clearInterval(timer); };
+}
+
 /**
  * Site-wide maintenance / incident banner (lib/maintenance.ts). Not dismissible by design.
  * v22dev item 15: also reads the runtime incident (no redeploy), and says exits still work whenever opens are paused.
  */
 export function MaintenanceBanner() {
-  const [, setTick] = useState(0);
-  useEffect(() => subscribeMaintenance(() => setTick((t) => t + 1)), []);
-  useEffect(() => {
-    if (typeof fetch !== "function") return;
-    void pollIncidentOnce();
-    const id = setInterval(() => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      void pollIncidentOnce();
-    }, INCIDENT_POLL_MS);
-    return () => clearInterval(id);
-  }, []);
-
-  const cfg = getMaintenanceConfig();
+  const cfg = useMaintenance();
   if (!cfg.active) return null;
   return (
     <div
