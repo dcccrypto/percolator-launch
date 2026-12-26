@@ -187,7 +187,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
       <dl className="mt-3 space-y-1.5 border-t border-[var(--border)]/60 pt-3">
         {/* always there, so that the button stays where it is when the box empties */}
         <Row name={closing ? "You get out at" : "You get in at"} title="What this order is expected to fill at. The price can move until it fills" testid="seat-expected"
-          beside={cost ? <span className={quiet} title={offText(cost, buys)}><span data-testid="seat-off">{from && <span className="sr-only">{from}</span>}{cost.offBps === 0n ? "" : cost.offBps > 0n === buys ? "+" : "−"}{pct(cost.offBps < 0n ? -cost.offBps : cost.offBps)}</span> vs now · </span> : null}>{cost ? <>{from && <span className={quiet}>{from}</span>}{px(cost.px)}</> : "–"}</Row>
+          beside={cost ? <span className={quiet} title={offText(cost, buys)}><span data-testid="seat-off">{from && <span className="sr-only">{from}</span>}{cost.offBps === 0n ? "" : cost.offBps > 0n === buys ? "+" : "−"}{pct(cost.offBps < 0n ? -cost.offBps : cost.offBps)}</span><span className="max-[359px]:sr-only"> vs now</span> · </span> : null}>{cost ? <>{from && <span className={quiet}>{from}</span>}{px(cost.px)}</> : "–"}</Row>
         <Row name={closing ? "Cost to close" : "You pay to open"} title="How much worse than the price now this order fills, and the fee, together" testid="seat-cost">{cost ? <><span className={quiet}>{from}{pct(cost.totalBps)}</span>{q ? <><span className={quiet}> · </span>{usd(cost.usd)}</> : null}</> : "–"}</Row>
         {lost && <Row name={liq === "none" ? "Liquidation price" : "Liquidation at"} title={liq === "none" ? "None: your money covers the whole position" : "At this price the position is closed, and what is left behind it can be lost. Funding is not included"} testid="seat-liq">{adds && held !== 0n && liq !== null && pos?.health ? `${pos.health.liqPrice === null ? "none" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "none" : px(liq)}</Row>}
         <Row name={buys ? "You pay at most" : "You get at least"} title="A worse price than this is refused, and nothing happens" testid="seat-worst">{q && !gate.block ? tokenLimitText(worst, buys, per) : "–"}</Row>
@@ -230,7 +230,7 @@ const grows = "h-auto! min-h-[var(--btn-h-lg)] whitespace-normal py-2 leading-sn
 /** one figure of the order: the label quiet, the number white */
 const Row: FC<{ name: string; testid: string; title?: string; small?: boolean; /** said before the figure, and not a part of it */ beside?: ReactNode; children: ReactNode }> = ({ name, testid, title, small, beside, children }) => (
   <div className="flex items-baseline justify-between gap-3" title={title}>
-    <dt className="text-[12px] text-[var(--text-secondary)]">{name}</dt>
+    <dt className={`text-[12px] text-[var(--text-secondary)] ${beside === undefined ? "" : "shrink-0"}`}>{name}</dt>
     <dd data-testid={beside === undefined ? testid : undefined} className={`text-right tabular-nums text-[var(--text)] ${small ? "text-[12px]" : "text-[15px] font-medium"}`} style={mono}>{beside === undefined ? children : <>{beside}<span data-testid={testid} className="whitespace-nowrap">{children}</span></>}</dd>
   </div>
 );
