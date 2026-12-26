@@ -70,7 +70,7 @@ describe("what the server offers for it", () => {
     await picked(); expect(text("launch-cap")).toContain("$136 a side"); // a fifth of the $680 that go in; with much more the depth of the token's own pools counts
     fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "50000" } }); expect(text("launch-cap")).toContain("$4,500 a side"); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "1000" } }); expect(text("launch-ladder")).toContain("Opens at 2×. 3× needs $5,000."); expect(text("launch-step-feed") ?? screen.getByTestId("launch-panel").textContent).toContain("running already"); expect(text("launch-approvals")).toBe("1 wallet approval"); expect(submit().disabled).toBe(false); cleanup();
     funded = false; await picked(); expect(screen.getByTestId("launch-panel").textContent).toContain("0.005 SOL"); expect(text("launch-approvals")).toBe("2 wallet approvals"); cleanup();
-    h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t }; await picked(); expect(text("launch-approvals")).toBe("4 wallet approvals");
+    h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t }; await picked(); expect(text("launch-approvals")).toBe("5 wallet approvals");
   });
   it("asked with a quote only: looking at a token starts no feed", async () => { await picked(); const posts = api.mock.calls.filter(([, i]) => i?.method === "POST").map(([, i]) => JSON.parse(i!.body as string)); expect(posts).toEqual([{ mint: good, quote: true }]); });
   it("refused: the reasons, and no form", async () => { offers.push(async () => json({ status: "refused", reasons: [NO] }, 422)); await picked(); expect(text("launch-refused")).toBe(NO); expect(screen.queryByTestId("launch-submit")).toBeNull(); });
@@ -138,7 +138,7 @@ describe("the press", () => {
     } finally { api.mockImplementation(usual); window.history.replaceState(null, "", "/"); }
   });
   it("every wallet prompt is named with its reason before the press, and a running launch shows its clock", async () => {
-    funded = false; await picked(); expect(screen.getByTestId("launch-why").querySelectorAll("li")).toHaveLength(2); expect(text("launch-why")).toContain("Pay for BONK's price feed"); expect(text("launch-why")).toContain("three transactions"); cleanup();
+    funded = false; await picked(); expect(screen.getByTestId("launch-why").querySelectorAll("li")).toHaveLength(2); expect(text("launch-why")).toContain("Pay for BONK's price feed"); expect(text("launch-why")).toContain("four transactions"); cleanup();
     funded = true; h.flow.mockReturnValue(new Promise(() => {})); await picked(); expect(screen.getByTestId("launch-why").querySelectorAll("li")).toHaveLength(1);
     fireEvent.click(submit()); await tick(3_100); expect(text("launch-elapsed")).toContain("Working: 3 s");
   });
