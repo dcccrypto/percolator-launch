@@ -17,6 +17,8 @@ export type LauncherCfg = ReturnType<typeof parseCfg>;
 /** what is left for the creator's wallet, bps */
 export const creatorBps = (s: Split): bigint => BPS - s.protocolBps - s.bufferBps - s.liquidityBps;
 
+/** the shares a loss buffer needs before the program pays it a part of the fees */
+export const MIN_POOL_SHARES = 20_000n;
 /** who gets what of `fees`. `buffer`: the loss buffer can be paid; `pool`: the creator's liquidity is there. A part that cannot be paid goes to the liquidity, without a pool to the creator (in a record without a part for the liquidity: to the protocol) */
 export function feeParts(rec: Split, fees: bigint, x: { buffer: boolean; pool: boolean }): { protocol: bigint; buffer: bigint; liquidity: bigint; creator: bigint } {
   const part = (bps: bigint) => (fees * bps) / BPS, lb = rec.liquidityBps, buffer = x.buffer ? part(rec.bufferBps) : 0n;
