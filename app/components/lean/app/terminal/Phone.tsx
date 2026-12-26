@@ -47,7 +47,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
           </div>
         )}
       </div>
-      {row ? <Card r={row} asked={!!d.view?.seat.asked} onClose={() => (it.bySeat ? onClose() : setOpen(true))} /> : others > 0 ? (
+      {row ? <Card r={row} asked={!!d.view?.seat.asked} onClose={onClose} /> : others > 0 ? (
         <button type="button" data-toast-above data-k="others" onClick={() => setView("positions")} className="flex min-h-10 shrink-0 cursor-pointer items-center justify-between gap-3 bg-panel px-3.5 text-soft"><span>{others === 1 ? "1 position" : `${others} positions`} in other markets</span><span className="fig text-cell">{moneyText(openProfit(p.rows), { signed: true })}</span></button>
       ) : null}
       <div data-toast-above data-testid="lean-order-bar" className="grid shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2">

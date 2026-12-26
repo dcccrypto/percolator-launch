@@ -3,17 +3,16 @@
  * left out as if it were nothing. Anybody can make a dex with a token of their own on the same programs and name somebody else as the owner of what is in it: nothing outside of ours is looked at.
  */
 import type { PublicKey } from "@solana/web3.js";
-import { companions, discoverReceipts, parseInsPool, parsePortfolio, readStake, type StakeView } from "@percolator/lean";
+import { companions, discoverReceipts, parseInsPool, readStake, type StakeView } from "@percolator/lean";
 import type { EnginePosition } from "../types";
 import type { AddonsContext } from "./context";
-import { scanAccounts, scanning } from "../scan";
+import { scanning } from "../scan";
 import { freeOf } from "./seat/free";
-import { onPyth } from "./seat/plans";
 import { gainStuck } from "./held";
 import { standOf, waysOut } from "./seat/way-out";
 import { readLimitsInput } from "./views/rc";
 
-const { poolOrders: PO, riskController: RC } = companions;
+const { poolOrders: PO } = companions;
 type Unread = () => void;
 const many = async (ctx: AddonsContext, keys: readonly PublicKey[]) => {
   const out = []; for (let i = 0; i < keys.length; i += 100) out.push(...(await ctx.conn.getMultipleAccountsInfo(keys.slice(i, i + 100), "confirmed"))); return out;
@@ -30,10 +29,10 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
       // the scan that found it can be 15 s old (the app's RPC keeps the answer); what it says of a close must be from now
       const fresh = await PO.readSeat(ctx.conn, f.pool, wallet); if (!fresh) return [];
       const s = { ...f, ...fresh };
-      const { lean } = ctx, [r, pyth, now] = await Promise.all([lean.client.snapshot([s.portfolio]), s.asked && onPyth(ctx, s.pool.market), s.asked ? ctx.conn.getSlot("confirmed") : 0]);
+      const { lean } = ctx, [r, now] = await Promise.all([lean.client.snapshot([s.portfolio]), s.asked ? ctx.conn.getSlot("confirmed") : 0]);
       const portfolio = r.portfolio(s.portfolio); if (!portfolio.owner.equals(s.address)) return [];
       const a = lean.accountOf(s.portfolio, portfolio, r.markets, r.slot), position = a.positions[0], slot = BigInt(now) > r.slot ? BigInt(now) : r.slot;
-      const market = r.markets.get(s.pool.market.toBase58()), ways = waysOut(standOf({ seat: s, portfolio, markets: r.markets, market, slot, pyth, listed: short, position, stuck: !position && await gainStuck(ctx, s.pool, s.portfolio, portfolio, r.markets, slot) }));
+      const market = r.markets.get(s.pool.market.toBase58()), ways = waysOut(standOf({ seat: s, portfolio, markets: r.markets, market, slot, listed: short, position, stuck: !position && await gainStuck(ctx, s.pool, s.portfolio, portfolio, r.markets, slot) }));
       // as the withdrawal works it out (plans.ts planLeave): beside a position the pool's rules say how much has to stay
       const out = ways.steps.includes("take") || ways.steps.includes("part"), rules = out && position ? await readLimitsInput(ctx, s.rcfg, s.portfolio).then((x) => x.input, () => null) : null;
       const free = !out ? 0n : market ? freeOf(a, rules, { portfolio, key: s.pool.market, market, slot: r.slot }) : position ? null : a.capital;

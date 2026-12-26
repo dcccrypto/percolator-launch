@@ -22,15 +22,7 @@ export class RustLegacyAdapter implements EngineAdapter {
   readonly capabilities = RUST_CAPABILITIES;
   info = (): Promise<EngineInfo> => { throw new EngineUnsupportedError("rust", "info"); };
   getMarkets = no("getMarkets") as EngineAdapter["getMarkets"];
-  findAccount = no("findAccount") as EngineAdapter["findAccount"];
-  getAccount = no("getAccount") as EngineAdapter["getAccount"];
   quoteTokenAccount = no("quoteTokenAccount") as (owner: PublicKey) => Promise<PublicKey>;
-  planCreateAccount = no("planCreateAccount") as EngineAdapter["planCreateAccount"];
-  planDeposit = no("planDeposit") as EngineAdapter["planDeposit"];
-  planWithdraw = no("planWithdraw") as EngineAdapter["planWithdraw"];
-  planClose = no("planClose") as EngineAdapter["planClose"];
-  planRealizeFlat = no("planRealizeFlat") as EngineAdapter["planRealizeFlat"];
-  planCloseAccount = no("planCloseAccount") as EngineAdapter["planCloseAccount"];
   isTransientError(): boolean { return false; }
   describeError(code: number): string { return `custom:${code}`; }
   explainError(e: unknown): string { return e instanceof Error ? e.message : String(e); }

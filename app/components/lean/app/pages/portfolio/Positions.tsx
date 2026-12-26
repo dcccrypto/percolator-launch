@@ -8,7 +8,6 @@ import { useEffect, useRef, useState, type FC, type MouseEvent } from "react";
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import type { Portfolio } from "@/hooks/lean/addons/usePortfolio";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
-import { closeNote } from "@/lib/engine/addons/views/market-stale";
 import { marketWarnings } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { tokenPxText } from "@/lib/engine/per-token";
@@ -16,7 +15,7 @@ import { SeatClose, SeatMoney, SeatStatusLine } from "../../../addons/SeatTicket
 import { ClosedSeats } from "../../../addons/ClosedSeats";
 import { MarketWarnings } from "../../../addons/UserTokenNotes";
 import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, MarketLabel, NextStep, Rows } from "../../../kit";
-import { HiddenRiskNotice, type PositionRow } from "../../shared";
+import { type PositionRow } from "../../shared";
 import { positionCols } from "../../terminal/Positions";
 import { useOrderToast } from "../../terminal/order-toast";
 import { ActionStatus, usd } from "../../ui";
@@ -60,7 +59,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
     if (opener.current?.isConnected) return opener.current.focus();
     const block = document.getElementById("positions"); block?.setAttribute("tabindex", "-1"); block?.focus();
   }, [open]);
-  const busy = markets.busy !== null || account.actions.busy !== null, left = p.left.data?.left ?? [];
+  const left = p.left.data?.left ?? [];
   // money in a market that no position uses; the one whose box is open stays, so that its answer can be read
   // a market off the list leaves it with the last money (views/read.ts visibleItems): the one whose box is open is kept until the box is shut
   const kept = useRef<{ it: MarketItem; as: ReturnType<Named> } | null>(null), here = open === null ? null : (markets.items ?? []).find((it) => it.address.toBase58() === open); kept.current = open === null ? null : here ? { it: here, as: named(open) } : kept.current;
@@ -81,8 +80,6 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
   const closeOf = (r: PositionRow) => {
     const B = (o: { off: boolean; busy?: boolean; open?: boolean; words?: string; run: (e: MouseEvent<HTMLButtonElement>) => void }) => <Button size="s" data-testid="lean-position-close" aria-label={`Close ${nameOf(r)}`} aria-expanded={o.open} disabled={o.off} busy={o.busy} onClick={o.run}>{o.words ?? "Close"}</Button>;
     if (r.item?.bySeat) return B({ off: sending, open: open === r.key, words: r.item.seat?.seat.asked ? "Closing…" : undefined, run: (e) => toggle(r.key, e.currentTarget) });
-    if (r.item?.riskCfg) { const note = closeNote(r.item); return <>{B({ off: busy, busy: markets.busy === "close position", run: () => void markets.closePosition(r.item!.riskCfg!) })}{note ? <span data-testid="lean-close-old-price" className="block whitespace-normal text-label text-warn">{note}</span> : null}</>; }
-    if (r.core && !r.core.foreign && !r.core.noMatcher) return B({ off: busy, run: () => void account.actions.close(r.core!.marketId, r.core!.side === "long" ? r.core!.size : -r.core!.size) });
     return <span className="text-label text-soft">no close here</span>;
   };
   const cols = positionCols({ closeOf, nameOf, perOf, funding: true,
@@ -97,7 +94,6 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
     <Card id="positions" testid={quiet ? undefined : "lean-positions"} bare={quiet} title={quiet ? undefined : <>Positions</>} right={quiet ? undefined : <span data-testid="lean-summary-positions" className="sr-only">{rows ? String(rows.length) : "…"}</span>}>
       {quiet ? <NextStep testid="lean-no-positions" action={<ButtonLink href="/trade" kind="act">Trade</ButtonLink>}>No open positions.</NextStep> : !rows ? (p.unread ? unread : <Rows n={2} testid="portfolio-positions-loading" />) : (
         <>
-          <HiddenRiskNotice rows={rows} account={account.account} />
           {unread}
           {!rows.length && !idle.length && p.left.data === undefined && !p.left.error ? <Rows n={1} testid="portfolio-left-loading" /> : null}
           {rows.length ? <DataTable rows={rows} columns={cols} rowKey={(r) => r.key} label={`Open positions, ${count}`} rowTestid="lean-position-row" rowProps={(r) => ({ "data-market": r.key, "data-side": r.side, "data-health": r.health?.status ?? "none" })} /> : null}

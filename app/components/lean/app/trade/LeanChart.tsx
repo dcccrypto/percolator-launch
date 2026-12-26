@@ -119,8 +119,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   const provider = useMemo(() => createLeanProvider({ market, feed, fetchImpl: historyFetch, mark: () => markRef.current, markFresh: () => !staleRef.current, onPoolBars: () => setPoolBars(true), onHistory: setHistory }), [market, feed]);
 
   // the program's own price for this position (lib/engine/leg-health.ts); no line without one
-  const own = useLeanAccount().account?.positions.find((p) => p.marketAddress === slab);
-  const pos = it.bySeat ? (d?.view ? d.view.account.positions[0] : it.seat?.account.positions[0]) : own;
+  const pos = d?.view ? d.view.account.positions[0] : it.seat?.account.positions[0];
   const liq = pos?.health?.liqPrice ?? null;
   // what a close pays now, by the same sum the ticket's Close button uses (SeatClose)
   let close: bigint | null = null; const seat = (d?.view ?? it.seat)?.seat;

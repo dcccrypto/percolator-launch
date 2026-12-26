@@ -6,5 +6,5 @@ import type { MarketItem } from "./addons/views/read";
 
 /** a build for testers shows every market */
 export const SHOW_TEST_MARKETS = process.env.NEXT_PUBLIC_LEAN_TEST_MARKETS === "1";
-export const isOffered = (it: Pick<MarketItem, "mint" | "position" | "held" | "seat">, a: { /** the deployment has token markets */ tokenMarkets: boolean; /** the wallet created it or its liquidity is in it */ own: boolean }): boolean =>
-  SHOW_TEST_MARKETS || !a.tokenMarkets || !!it.mint || !!it.position || !!it.held || !!it.seat || a.own;
+export const isOffered = (it: Pick<MarketItem, "mint" | "position" | "seat">, a: { /** the deployment has token markets */ tokenMarkets: boolean; /** the wallet created it or its liquidity is in it */ own: boolean }): boolean =>
+  SHOW_TEST_MARKETS || !a.tokenMarkets || !!it.mint || !!it.position || !!it.seat || a.own;

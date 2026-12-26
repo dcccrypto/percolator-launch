@@ -27,8 +27,6 @@ export const FEED_MAX_WANTS = 8;
 export const WANT_SETTLE_MS = 2_000;
 /** after one of the user's own events the chain is read at once and again after these: the RPC can be a moment behind the indexer */
 export const OWN_EVENT_AGAIN_MS = [2_000, 6_000] as const;
-/** a pushed mark of a market the wallet holds reads the account again, no more often than this */
-export const HELD_MARK_GAP_MS = 5_000;
 /** after one of the user's own events arrives, the chain is read again at once, and no more often than this */
 export const OWN_EVENT_MIN_GAP_MS = 400;
 /** whatever the feed says and however often: at least this long between the end of one read it asked for and the start of the next (per read, lib/feed/reads.ts) */

@@ -63,8 +63,6 @@ export const ConnectPrompt: FC<{ what: string; testid?: string }> = ({ what, tes
   </div>
 );
 
-export const inputCls = "min-h-[40px] w-full rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-body tabular-nums text-[var(--text)] placeholder-[var(--text-dim)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]";
-
 /** USDC atoms (6 dp) as $1,234.56 */
 export function usd(v: bigint | null | undefined, dp = 2, dec = 6): string {
   if (v == null) return "–";

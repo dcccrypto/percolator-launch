@@ -11,7 +11,7 @@ import { usePortfolio, type Portfolio } from "@/hooks/lean/addons/usePortfolio";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { closedMarketsOf } from "@/lib/engine/addons/views/read";
 import { useLeanAccount, useLeanAppFaucet } from "../LeanAppProvider";
-import { AccountPanel, isCreator, isLpAuth } from "../shared";
+import { isCreator, isLpAuth } from "../shared";
 import { ConnectPrompt, DeploymentGate, Notice, PageShell } from "../ui";
 import LeanHomeMarkets from "./LeanHomeMarkets";
 import LeanMyMarkets from "./LeanMyMarkets";
@@ -49,8 +49,6 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   ]);
   const wide = useWide();
   useSection(!!items && !!p.positions.rows && (!!trades.rows || !trades.enabled || !!trades.error));
-  // an account of its own for all markets: only deployments from before each market held its own money
-  const older = !!items && (!(p.app.adapter?.seatsOnly || items.some((x) => x.bySeat)) || !!a.account);
   const history = trades.enabled && (!trades.rows || trades.rows.length > 0);
   const fresh = !!items && !p.unread && !!p.positions.rows && !p.positions.rows.length && p.leftKnown && !p.left.data?.left.length && !history && !items.some((it) => isCreator(it, w) || isLpAuth(it, w)) && !gone.length && p.positions.markets.ordered.some((it) => marketGroup(it) === "live");
   /** as many trades as are about as high as the positions beside them */
@@ -65,12 +63,11 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   );
   return (
     <>
-      {a.error && !a.account ? <Notice testid="lean-portfolio-error">Your balances could not be read. Trying again.</Notice> : null}
+      {a.error ? <Notice testid="lean-portfolio-error">Your balances could not be read. Trying again.</Notice> : null}
       <Summary p={p} faucet={faucet.enabled && p.inWallet != null && p.inWallet < LITTLE} />
       <div className={`grid items-start gap-1 ${history ? "xl:grid-cols-[minmax(0,1fr)_380px]" : ""}`}>
         <div className="flex min-w-0 flex-col gap-1 empty:hidden">
           <Positions p={p} named={named} />
-          {older ? <AccountPanel /> : null}
         </div>
         {wide ? [past, mine] : [mine, past]}
       </div>
