@@ -18,7 +18,7 @@ import { WALLET_BOX, WALLET_MENU } from "./wallet-look";
 import { ConnectButtonPlaceholder } from "./ConnectButtonPlaceholder";
 
 // Loaded only where Privy is configured: its account window brings the animation library with it.
-const ConnectButtonPrivyInner = dynamic(() => import("./ConnectButtonPrivyInner").then((m) => m.ConnectButtonPrivyInner));
+const ConnectButtonPrivyInner = dynamic(() => import("./ConnectButtonPrivyInner").then((m) => m.ConnectButtonPrivyInner).catch(() => ConnectButtonPlaceholder));
 
 /**
  * Wallet connect button — backs Privy (primary) or wallet-adapter (fallback).
