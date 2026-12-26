@@ -70,7 +70,7 @@ export interface SeatDesk {
 /** the press that a wallet has going in a market. `landed`: its order is filled on chain and only the reads after it are missing: the next press waits for those instead of being lost */
 interface Gate { inflight: boolean; landed: boolean; run: Promise<unknown> }
 
-export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & Partial<Pick<MarketItem, "limitsInput" | "coreState" | "mint" | "unlisted" | "official">> & { asset?: string | null; unitExp?: number } | null, after: () => Promise<unknown>): SeatDesk {
+export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & Partial<Pick<MarketItem, "limitsInput" | "coreState" | "mint" | "unlisted" | "official">> & { asset?: string | null; unitExp?: number | null } | null, after: () => Promise<unknown>): SeatDesk {
   const wallet = useWalletCompat(), me = wallet.publicKey ?? null, cfg = it?.bySeat ? it.riskCfg : null, urls = ctx?.dep.orderServers;
   const at = useMemo(() => (ctx && cfg && me ? deriveSeat(ctx.dep.risk!.program, cfg, me)[0] : null), [ctx, cfg?.toBase58(), me?.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
   const at58 = at?.toBase58() ?? null;

@@ -28,7 +28,7 @@ import { nearCent, stopSaid, typedFault } from "./seat-ticket/typed";
 import { LeverSlider } from "./LeverSlider";
 import { SplitLine, signedUsd } from "@/components/lean/app/SplitLine";
 import { pnlText, pnlTone } from "@/components/lean/app/PositionCells";
-import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText } from "@/lib/engine/per-token";
+import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText, type Per, tokenBoxText } from "@/lib/engine/per-token";
 import { explorerTx, shortKey, usd } from "@/components/lean/app/ui";
 import { Button, Fact, Facts, Field, Icon, Notice, Help, PoolFacts, PoolMeter, Quick, Segmented, leverText, ring } from "../kit";
 
@@ -68,7 +68,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
       <div className="flex flex-col gap-1">
         <Field id="seat-size" label="Position size" testid="seat-size-input" placeholder="0" value={size} readOnly={box.locked} onChange={box.type} room
           note={max !== null && max > 0n ? <>up to {inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}</> : undefined} onMax={max !== null && max > 0n ? () => setQty(max) : undefined} maxTestid="seat-size-max"
-          unit={inUsd ? "USD" : asset} unitTestid="seat-size-unit" unitLabel={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} onUnit={() => box.convert(q && q > 0n ? (inUsd ? formatUnits(tokenQty(q, per), 6, 6) : formatUnits((q * base) / 1_000_000n, 6, 2)) : "", !inUsd)}
+          unit={inUsd ? "USD" : asset} unitTestid="seat-size-unit" unitLabel={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} onUnit={() => box.convert(q && q > 0n ? (inUsd ? tokenBoxText(q, per) : formatUnits((q * base) / 1_000_000n, 6, 2)) : "", !inUsd)}
           errorTestid="seat-size-other" error={typedFault(size) ?? undefined} hint={notional === null ? undefined : `≈ ${inUsd ? `${tokenQtyText(q, per)} ${asset}` : usd(nearCent(notional))}${adds && held !== 0n && after ? ` · ${usd(after.value)} in all` : ""}`} />
         <Quick label="A share of the largest order" disabled={!max || box.locked} items={[10n, 25n, 50n, 90n].map((p) => ({ label: `${p}%`, testid: `seat-size-pct-${p}`, say: `${p}% of the largest order`, onPick: () => { if (max) setQty((max * p) / 100n); } }))} />
       </div>
@@ -128,7 +128,7 @@ export const SeatStatusLine: FC<{ d: Pick<SeatDesk, "status"> }> = ({ d }) => d.
 ) : null;
 
 /** the token's pool is far from the price on the page: what a close pays now, and a second press. The price in the button is the one that is agreed to */
-const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bigint; buys: boolean; per: bigint; d: SeatDesk }> = ({ share, base, mark, worth, buys, per, d }) => {
+const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bigint; buys: boolean; per: Per; d: SeatDesk }> = ({ share, base, mark, worth, buys, per, d }) => {
   const px = (v: bigint) => tokenPxText(v, per);
   const at = useRef<HTMLDivElement>(null), off = d.busy !== null;
   useEffect(() => { at.current?.scrollIntoView?.({ block: "nearest" }); }, []); // the row's Close can be a screen away

@@ -7,10 +7,9 @@
  */
 import { memo, type FC } from "react";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { formatMarkPrice } from "@/lib/format";
 import { markUsd } from "@/hooks/lean/useIndexStats";
 import { formatLive, useLiveMark } from "@/hooks/useLiveMark";
-import { livePxText, tokenPxText, tokensPer } from "@/lib/engine/per-token";
+import { livePxText, tokenPxText, tokensPer, usdPxText } from "@/lib/engine/per-token";
 import { useLivePrice } from "@/hooks/lean/addons/useLivePrice";
 import { usePagePrice } from "@/lib/live/page-price";
 import { useDisplayMark } from "../displayMarks";
@@ -18,7 +17,7 @@ import { useDisplayMark } from "../displayMarks";
 /** the headline price of the trade bar: live while live, the chain's mark in grey when the stream is paused, the chain's mark as before when there is no stream */
 export const LiveMarkText: FC<{ it: MarketItem }> = memo(function LiveMarkText({ it }) {
   const m = useLiveMark(it, markUsd({ markPrice: useDisplayMark(it) }));
-  const text = m.status === "live" ? formatLive(m.shown) : formatMarkPrice(m.chain);
+  const text = m.status === "live" ? formatLive(m.shown) : usdPxText(m.chain);
   return (
     <span data-testid="lean-mark" data-live={m.status} title={m.status === "live" ? "Live price from the exchange. Positions are valued at the mark (see Mark)" : m.status === "stale" ? "The live price is paused; this is the mark: what positions are valued at" : "Mark price: what positions are valued at"}
       className={`inline-flex items-center gap-1.5 ${m.status === "stale" ? "text-[var(--text-dim)]" : "text-[var(--text)]"}`}>

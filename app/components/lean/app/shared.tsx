@@ -10,7 +10,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { parseUnits } from "@/lib/engine/units";
 import { foreignMarketLabel } from "@/lib/engine/lean";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
-import { feedUnchecked, listIncomplete, marketName, type MarketItem, sameRead } from "@/lib/engine/addons/views/read";
+import { feedUnchecked, listIncomplete, marketName, type MarketItem, sameRead, asideOf } from "@/lib/engine/addons/views/read";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { pctOfE6 } from "@/lib/engine/addons/views/funding";
 import { stageLine } from "@/lib/engine/addons/views/enable";
@@ -31,7 +31,7 @@ import { offeredInOrder, openInterestNotional } from "@/lib/engine/market-heads"
 import { useIndexerEvents, useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, inputCls, shortKey, usd } from "./ui";
-import { tokensPer } from "@/lib/engine/per-token";
+import { tokensPer, type Per } from "@/lib/engine/per-token";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { BoxNote } from "@/components/lean/BoxNote";
 
@@ -90,7 +90,9 @@ export function useOrderedMarkets(early = false) {
   const merged = useMemo(() => (isEarly && read.items?.length ? sameRead(read.items, [...read.items, ...read.early!.filter((x) => !live.has(x.address.toBase58()))]) : read.early), [isEarly, read.items, read.early, live]);
   const m = isEarly ? { ...read, items: merged } : read, tokenMarkets = !!app.addons.caps?.tokenMarkets || (isEarly && !!read.earlyTokenMarkets);
   const ordered = useMemo(() => offeredInOrder(m.items ?? [], { tokenMarkets, wallet, volumeOf }), [m.items, tokenMarkets, wallet, volumeOf]);
-  return { ...m, isEarly, ordered, nameOf: (it: MarketItem) => marketName(it, m.items), fromLive: (it: MarketItem) => !isEarly || live.has(it.address.toBase58()) };
+  /** a market by its address: also one that is on no list, which only its address opens */
+  const at = (k: string | null | undefined): MarketItem | undefined => m.items?.find((x) => x.address.toBase58() === k) ?? asideOf(read.items, k) ?? asideOf(read.early, k);
+  return { ...m, isEarly, ordered, at, nameOf: (it: MarketItem) => marketName(it, m.items), fromLive: (it: MarketItem) => !isEarly || live.has(it.address.toBase58()) || !!asideOf(read.items, it.address.toBase58()) };
 }
 
 /** a part of the wallet's money could not be read: a market says so itself, or the list is short of markets it may be in. Nothing is then said to be zero or none */
@@ -160,6 +162,8 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
 export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null; /** average fill price, when the fills add up to the position */ entry: bigint | null; /** what it is valued at on the page: the live price, or the mark without one. To look at, never an order's input */ live: Live | null; /** profit since entry at that price */ since: { pnl: bigint; bps: bigint } | null; /** a seat's result in its parts: `since` is their net */ parts?: PnlParts | null; /** a seat's leverage, in tenths */ leverX10?: number }
 
 /** the wallet's open positions: each market item that has one (with PnL from the trading account's leg when it is found) */
+/** the unit of a position: its market's. A position whose market was not read has the unit of the deployment's own markets, or none that is known */
+export const perOfRow = (r: Pick<PositionRow, "item" | "core"> | undefined): Per => (r?.item ? tokensPer(r.item) : r?.core && !r.core.foreign ? 1n : null);
 export function usePositions(): { rows: PositionRow[] | undefined; markets: ReturnType<typeof useOrderedMarkets>; account: ReturnType<typeof useLeanAccount> } {
   const markets = useOrderedMarkets();
   const account = useLeanAccount();
@@ -186,7 +190,7 @@ export function usePositions(): { rows: PositionRow[] | undefined; markets: Retu
     }
     // the account shows a position the market list does not (its read of this wallet failed or is older): the market is still known, so it can be closed there
     for (const l of legs) if (!used.has(l)) {
-      const item = markets.items.find((x) => x.address.toBase58() === l.marketAddress) ?? null;
+      const item = markets.at(l.marketAddress) ?? null;
       out.push({ key: item ? l.marketAddress! : l.marketId, item, name: item ? markets.nameOf(item) : l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null, ...entryOf(l, item ? liveOf(item) : null) });
     }
     return out;
@@ -202,7 +206,7 @@ export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typ
   const hidden = account?.health?.hidden ?? [];
   if (!account?.health || hidden.length === 0) return null;
   const nameOf = (h: LegHealth) => rows.find((r) => r.health === h || r.core?.marketAddress === h.market)?.name ?? shortKey(h.market);
-  const perOf = (h: LegHealth) => tokensPer(rows.find((r) => r.health === h || r.core?.marketAddress === h.market)?.item);
+  const perOf = (h: LegHealth) => perOfRow(rows.find((r) => r.health === h || r.core?.marketAddress === h.market));
   const worst = hidden.some((h) => h.liquidatable);
   return (
     <div data-testid="lean-hidden-risk" data-level={worst ? "now" : "near"} className="px-4 pb-3">

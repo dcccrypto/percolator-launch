@@ -11,12 +11,12 @@ import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
 import { closeNote } from "@/lib/engine/addons/views/market-stale";
 import { marketWarnings } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { tokenPxText } from "@/lib/engine/per-token";
+import { tokenPxText, type Per } from "@/lib/engine/per-token";
 import { SeatClose, SeatMoney, SeatStatusLine } from "../../../addons/SeatTicket";
 import { ClosedSeats } from "../../../addons/ClosedSeats";
 import { MarketWarnings } from "../../../addons/UserTokenNotes";
 import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, MarketLabel, NextStep, Rows } from "../../../kit";
-import { HiddenRiskNotice, type PositionRow } from "../../shared";
+import { HiddenRiskNotice, perOfRow, type PositionRow } from "../../shared";
 import { positionCols } from "../../terminal/Positions";
 import { useOrderToast } from "../../terminal/order-toast";
 import { ActionStatus, usd } from "../../ui";
@@ -47,7 +47,7 @@ const Desk: FC<{ it: MarketItem; p: Portfolio; live: PositionRow["live"]; onShut
 };
 
 /** the market with the unit that its feed says, when the list could not: for the figures of the close box, which are per token */
-const inUnit = (it: MarketItem, per: bigint | null): MarketItem => (it.unitExp !== undefined || per === null || per === 1n ? it : { ...it, unitExp: per === 1_000n ? -9 : -12 });
+const inUnit = (it: MarketItem, per: Per): MarketItem => (it.unitExp != null || per === null ? it : { ...it, unitExp: per === 1n ? -6 : per === 1_000n ? -9 : -12 });
 
 export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the page shows with the wallet's markets */ poolsShown: (market: string) => boolean }> = ({ p, named, poolsShown }) => {
   const { rows, markets, account } = p.positions, [open, setOpen] = useState<string | null>(null), [sending, setSending] = useState(false), w58 = account.wallet?.toBase58();
@@ -77,7 +77,7 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
     ? <Button size="s" data-testid="portfolio-move" aria-label={`Move money from ${name}`} disabled={sending} onClick={() => setFrom({ it, name, free })}>Move</Button> : null;
   /** what the withdrawal would pay now (seat/free.ts) out of a market where a position stays; nothing when a close of one's own holds it, or it is not known */
   const beside = (markets.items ?? []).flatMap((it) => { if (!it.seat || !rows?.some((r) => r.item === it)) return []; const free = waysHere(it.seat, it, null).steps.some((x) => x === "take" || x === "part") ? freeOf(it.seat.account, it.limitsInput, it.seat.core) : null; return free !== null && free >= 10_000n ? [{ it, free }] : []; });
-  const nameOf = (r: PositionRow) => (r.item ? named(r.key).name : r.name), perOf = (r: PositionRow) => (r.item ? named(r.key).per : 1n);
+  const nameOf = (r: PositionRow) => (r.item ? named(r.key).name : r.name), perOf = (r: PositionRow) => (r.item ? named(r.key).per : perOfRow(r));
   const closeOf = (r: PositionRow) => {
     const B = (o: { off: boolean; busy?: boolean; open?: boolean; words?: string; run: (e: MouseEvent<HTMLButtonElement>) => void }) => <Button size="s" data-testid="lean-position-close" aria-label={`Close ${nameOf(r)}`} aria-expanded={o.open} disabled={o.off} busy={o.busy} onClick={o.run}>{o.words ?? "Close"}</Button>;
     if (r.item?.bySeat) return B({ off: sending, open: open === r.key, words: r.item.seat?.seat.asked ? "Closing…" : undefined, run: (e) => toggle(r.key, e.currentTarget) });

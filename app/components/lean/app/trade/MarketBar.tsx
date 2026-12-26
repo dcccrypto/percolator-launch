@@ -7,12 +7,11 @@ import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { flagWords } from "@/lib/feeds/client";
-import { formatMarkPrice } from "@/lib/format";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { useTokenDay } from "@/hooks/lean/useTokenDay";
 import { useLivePrice } from "@/hooks/lean/addons/useLivePrice";
 import { PagePrice } from "@/lib/live/PagePrice";
-import { tokenPxText, tokenUsd, tokensPer } from "@/lib/engine/per-token";
+import { tokenPxText, tokenUsd, tokensPer, usdPxText } from "@/lib/engine/per-token";
 import { Chip, Figure, Icon, IconButton, MarketImg, MarketName, Menu, Sheet, Stat, moneyText, ring } from "../../kit";
 import { StatusBadge, fundingText, maxLevText, openInterestSides, volumeText } from "../shared";
 import { Rail, StarButton } from "../terminal/Rail";
@@ -70,7 +69,7 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
         <S label="Pool" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
         {live.state === "none" ? null : <S label="Mark" testid="lean-chain-mark" title="The price on chain: positions are valued and liquidated at it. It follows the live price in steps">{tokenPxText(it.markPrice, tokensPer(it))}</S>}
         {/* a token's live price comes from these same pools: the figure would stand here twice */}
-        {it.mint && on ? null : <S label="Index" testid="lean-index" title={it.mint ? "Price in the token's own pools" : "The price on public exchanges"}>{index ? formatMarkPrice(index) : "–"}</S>}
+        {it.mint && on ? null : <S label="Index" testid="lean-index" title={it.mint ? "Price in the token's own pools" : "The price on public exchanges"}>{index ? usdPxText(index) : "–"}</S>}
         {it.mint && own === null ? null : <S label="Volume here" testid="lean-volume" title="Traded on this market in the last 24 hours">{volumeText(own)}</S>}
       </div>
       {onInfo ? <IconButton icon="list" label="Info: rules, limits and addresses of this market" data-testid="lean-market-more" onClick={onInfo} /> : null}

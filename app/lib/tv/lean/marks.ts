@@ -2,10 +2,10 @@
 import type { ChartTheme } from "@/hooks/useChartTheme";
 import type { IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import type { TvMark } from "../types";
-import { tokenPxText, tokenQtyText } from "@/lib/engine/per-token";
+import { tokenPxText, tokenQtyText, type Per } from "@/lib/engine/per-token";
 
 const ON_DARK = "#04130D", ON_LIGHT = "#FFFFFF";
-export function fillMarks(rows: readonly Pick<IndexerTrade, "tx_signature" | "leg_index" | "side" | "size" | "price" | "created_at" | "is_liquidation" | "kind">[] | undefined, per: bigint, theme: ChartTheme): TvMark[] {
+export function fillMarks(rows: readonly Pick<IndexerTrade, "tx_signature" | "leg_index" | "side" | "size" | "price" | "created_at" | "is_liquidation" | "kind">[] | undefined, per: Per, theme: ChartTheme): TvMark[] {
   const out: TvMark[] = [];
   for (const [i, t] of (rows ?? []).entries()) {
     const at = Date.parse(t.created_at ?? "");
