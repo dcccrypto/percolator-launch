@@ -19,7 +19,7 @@ vi.mock("@/hooks/lean/useLeanIndexer", () => ({ useIndexerTrades: () => ({ rows:
 
 import LeanAnalytics from "@/components/lean/app/pages/LeanAnalytics";
 import { MarketInfo } from "@/components/lean/app/trade/MarketInfo";
-import { poolSide, withinCore } from "@/components/lean/addons/seat-ticket/pool";
+import { poolSide, roomElsewhere, withinCore } from "@/components/lean/addons/seat-ticket/pool";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { limitsView } from "@/lib/engine/addons/views/limits";
 import { fixtureLimits } from "../engine/addons/limits-fixture";
@@ -52,4 +52,14 @@ describe("the room of a market whose own cap is smaller than its pool's", () => 
     const x = small(); (x as { coreState?: unknown }).coreState = undefined; expect(rooms(x)).toEqual([1_000n * U, 1_000n * U]);
     expect(poolSide(small(), { prices: [], capUsd: null }, true).room).toBe((60n * U * P) / U);
   });
+});
+
+describe("a side that is full", () => {
+  const lane = { prices: [], capUsd: null }, mint = "Ce2gx9KGXJ6C9Mp5b5x1sn9Mg87JwEbrQby4Zqo3pump", of = (core: object, o: object = {}): MarketItem => ({ ...small(core), mint, trading: { stage: "ready" }, ...o }) as unknown as MarketItem;
+  const full = () => of({ maxOi: 100n * U, oiLong: 100n * U, oiShort: 0n }), some = () => of({ maxOi: 100n * U, oiLong: 60n * U, oiShort: 0n }), empty = () => of({ maxOi: 100n * U, oiLong: 0n, oiShort: 0n });
+  it("names the market of the same token with the most room on that side; none for the side that has room", () => {
+    const it_ = full(), best = empty(), all = [it_, some(), best]; expect(roomElsewhere(it_, all, lane, true)?.address.toBase58()).toBe(best.address.toBase58()); expect(roomElsewhere(it_, all, lane, false)).toBeNull();
+  });
+  it("counts what the price servers let this market hold now", () => { const it_ = some(), other = empty(); expect(roomElsewhere(it_, [it_, other], lane, true)).toBeNull(); expect(roomElsewhere(it_, [it_, other], { prices: [], capUsd: 1n }, true)?.address.toBase58()).toBe(other.address.toBase58()); });
+  it("never another token, one that has ended or one that is full too", () => { const it_ = full(); expect(roomElsewhere(it_, [it_, { ...empty(), mint: key().toBase58() }, { ...empty(), status: 2 } as MarketItem, full()], lane, true)).toBeNull(); });
 });

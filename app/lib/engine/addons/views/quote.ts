@@ -90,7 +90,7 @@ export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, 
   if (max > 0n && qty > max) return { quote: null, block: `This order is too large${per === null ? "" : `: max about ${tokenBoxText(max, per)}${unit && ` ${unit}`} right now`}. Try a smaller size.` };
   if (max === 0n && input.book && poolRoom(input.lpEquity, input.book.loss) === 0n) return { quote: null, block: poolLostLine(input.lpEquity, input.book.loss) };
   // no room at all on this side: a smaller size cannot help, waiting (open interest can drop) can
-  if (max === 0n && v.code === 1024) return { quote: null, block: `No room on this side right now: ${v.reason}. A smaller size will not help; try again after the next update.` };
+  if (max === 0n && v.code === 1024) return { quote: null, block: "This side of the market is full right now, so a smaller size will not help. More room opens as others close." };
   return { quote: null, block: `This order would be refused right now: ${v.reason}. Try a smaller size or wait for the next update.` };
 }
 

@@ -36,7 +36,7 @@ describe("order size (F2)", () => {
   });
   it("no room at all on a side (capacity 0): says so and does not tell the user to try a smaller size", () => {
     const g = tradeGate({ ...input, lpEquity: 0n }, true, U);
-    expect(g.block).toMatch(/No room on this side right now/);
+    expect(g.block).toMatch(/This side of the market is full right now/);
     expect(g.block).not.toMatch(/Try a smaller size/);
   });
   it("when no size would fit (market not open yet), waiting is still the advice", () => {

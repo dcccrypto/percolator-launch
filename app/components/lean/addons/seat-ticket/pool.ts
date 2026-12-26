@@ -4,6 +4,7 @@
 import type { LaneState } from "@/lib/engine/addons/seat/servers";
 import { basePrice } from "@/lib/engine/addons/seat/servers";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { tradesNow } from "@/lib/engine/market-heads";
 
 type Core = Pick<MarketItem, "coreState">;
 /** contracts that Core still lets a side of this market grow by: its own cap, fixed at launch. Null = not read, or none */
@@ -25,4 +26,14 @@ export function poolSide(it: Pick<MarketItem, "limits" | "limitsInput" | "markPr
   // and Core's own count of contracts a side, fixed at launch
   const count = coreLeft(it, buys), left = count === null ? null : (count * base) / 1_000_000n;
   return { used, room: [under, left].reduce<bigint>((a, b) => (b !== null && b < a ? b : a), free) };
+}
+
+/** less than the smallest order: nobody can open here */
+const FULL = 5_000_000n;
+/** this side is full: the market of the same token that has the most room on it, or null. (The same mint, never the same name.) */
+export function roomElsewhere(it: MarketItem, all: readonly MarketItem[], lane: Pick<LaneState, "prices" | "capUsd">, buys: boolean): MarketItem | null {
+  const here = poolSide(it, lane, buys).room; if (!it.mint || here === null || here >= FULL) return null;
+  let best: MarketItem | null = null, most = 4n * FULL;
+  for (const x of all) { if (x.mint !== it.mint || x.address.equals(it.address) || !tradesNow(x)) continue; const r = poolSide(x, { prices: [], capUsd: null }, buys).room; if (r !== null && r >= most && (!best || r > most)) { best = x; most = r; } }
+  return best;
 }
