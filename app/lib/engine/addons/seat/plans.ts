@@ -1,7 +1,7 @@
 /** The transactions of a seat that the wallet signs: open and pay in, take out, and the close that works without price servers. Every plan reads the seat afresh, so a repeat never does a step twice. */
 import { rentFor } from "../../rent";
 import { ComputeBudgetProgram, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
-import { PORTFOLIO_SIZE, STATUS, claimResolved, claimable, createProgramAccount, marketsOf, parseMarket, parsePortfolio, resolveMarket, simulateRefresh, withdrawable, type Market, type Portfolio, companions } from "@percolator/lean";
+import { PORTFOLIO_SIZE, STATUS, claimResolved, claimable, createProgramAccount, marketsOf, parseMarket, parsePortfolio, resolveMarket, simulateRefresh, withdrawable, type Market, type Portfolio, companions, SIDE } from "@percolator/lean";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import type { AddonsContext } from "../context";
 import type { EnginePlan } from "../../types";
@@ -199,7 +199,12 @@ export async function planSettleClose(a: Base): Promise<EnginePlan> {
   const own = !old && infos[0] && infos[3] ? simulateRefresh(parsePortfolio(Buffer.from(infos[0].data)), new Map([[pool.market.toBase58(), parseMarket(Buffer.from(infos[3].data))]]), BigInt(context.slot)) : null;
   if (own && !own.ok && own.code === 107) throw new Error(OWES_MORE);
   const fresh = [seat.portfolio, pool.lpPortfolio].filter((_, i) => infos[i] && marketsOf(parsePortfolio(Buffer.from(infos[i]!.data))).length > 0), first = await losersFirst(ctx, pool, seat.portfolio).catch(() => null); // help only: without it the program decides
-  return { label: "finish the close", signers: [], instructions: [...(proof.crank && old ? [proof.crank] : []), ...(first ? [...first, ...fresh.reverse()] : fresh).map((k) => O.fresh(pool, k)), O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
+  // the program fills at the worse of the feed's price and the market's own, and nobody moves that one while no keeper runs: then it is moved a step first, but only where the step is to the
+  // trader's good (it goes towards `limPrice`, which follows the feed's price). What the relay would refuse is left out
+  const mark = infos[3] ? parseMarket(Buffer.from(infos[3].data)).markPrice : 0n, leg = infos[0] ? parsePortfolio(Buffer.from(infos[0].data)).legs.find((x) => x.market.equals(pool.market)) : undefined, long = leg?.side === SIDE.LONG;
+  const helps = !!feed && !!leg && [feed.price, feed.limPrice].every((x) => (long ? x > mark : x < mark));
+  const step = proof.crank && !old && helps && (first?.length ?? 0) < 2 && (await wouldLand(ctx, a.wallet, [proof.crank]).catch(() => false));
+  return { label: "finish the close", signers: [], instructions: [...(proof.crank && (old || step) ? [proof.crank] : []), ...(first ? [...first, ...fresh.reverse()] : fresh).map((k) => O.fresh(pool, k)), O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
 }
 /** A position that no order can end (way-out.ts "clear"): Core's own clearing does. It never ends a market */
 export async function planClear(a: Base): Promise<EnginePlan> {
