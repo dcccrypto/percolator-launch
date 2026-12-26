@@ -136,7 +136,7 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
   it.concurrent.each(TOKENS)("%s: launch in at most 2 approvals, trade, close, and nothing twice", async (mint) => {
     const u = await user(), sol0 = await u.lamports(), t0 = Date.now();
     const r = await launchTokenFlow(u.d, { mint, symbol: "T", choices });
-    say(`launched ${r.market} in ${Date.now() - t0} ms, approvals ${JSON.stringify(u.approvals)}, ${sol0 - await u.lamports()} lamports`);
+    say(`launched ${r.market} in ${Date.now() - t0} ms, approvals ${JSON.stringify(u.approvals)}, ${sol0 - await u.lamports()} lamports, token ${mint}`);
     for (const [i, s] of r.signatures.slice(-4).entries()) await cost(["accounts", "market", "price", "open"][i]!, s);
     expect(u.approvals.at(-1)).toBe(4); expect(u.approvals.length).toBeLessThanOrEqual(2); // the feed's rent when it has none yet, then everything else
     const n = u.approvals.length;

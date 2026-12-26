@@ -18,7 +18,7 @@ import { poolsElsewhere, readElsewhere, readLeft, type Left } from "@/lib/engine
 import { planOf } from "@/lib/engine/addons/seat/plans";
 import { heldOf } from "@/lib/engine/addons/seat/entry";
 import { readSeatView, seatAfter } from "@/lib/engine/addons/seat/read";
-import { waitsNear, type Step } from "@/lib/engine/addons/seat/way-out";
+import { ownWish, waitsNear, type Step } from "@/lib/engine/addons/seat/way-out";
 import { ASKED, askSaid, closeSaid, droppedText, NO_PRICE_ENDS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { slotsToText } from "@/lib/engine/slot-time";
 import Link from "next/link";
@@ -94,7 +94,7 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
       const ends = CLOSES.has(step), p = bind(ends ? s.held : undefined), here = () => inDexOf(ctx, s.pool.dex);
       const { plan, signature } = await runPlan({ ctx, ...p.deps(w, wallet) }, "Waiting for your wallet…", async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(here(), s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step]({ ctx, pool: s.pool, wallet }); });
       // the program may end an asked close without a fill, and that is no error
-      const now = step === "finish" || step === "cancel" ? await seatAfter(here(), s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, now) : step === "cancel" ? { bad: false, text: droppedText(now) } : null;
+      const now = step === "finish" || step === "cancel" ? await seatAfter(here(), s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, now, s.forced && !ownWish(s)) : step === "cancel" ? { bad: false, text: droppedText(now) } : null;
       setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : buttonOf(step, !!s.position).said, ...(BUTTON[step].said === ASKED && s.held !== undefined ? { ask: { of: s.address.toBase58(), was: s.held } } : {}) });
     }
     catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, waitsNear(s, s.slot)) : whyNot(e) }); }
