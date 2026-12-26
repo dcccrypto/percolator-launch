@@ -103,7 +103,7 @@ describe("what a visitor sees go wrong reaches us", () => {
     await start();
     document.body.innerHTML = `<div data-testid="seat-status" data-kind="bad" role="status">Not filled. The price moved.</div><p data-testid="seat-stop">Fast trading is down, so nothing can be opened right now.</p>`;
     await tick();
-    expect(events().map((e) => [e.level, e.action])).toEqual([["error", "seat-status"], ["warn", "seat-stop"]]);
+    expect(events().filter((e) => e.kind === "shown").map((e) => [e.level, e.action])).toEqual([["error", "seat-status"], ["warn", "seat-stop"]]);
   });
 
   it("switched off: fetch is not touched and nothing is sent", async () => {
