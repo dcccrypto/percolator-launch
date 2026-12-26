@@ -90,13 +90,13 @@ export const Help: FC<{ /** what it explains, for a screen reader */ label: stri
 };
 
 /** an address for the few who need it: one press copies it, the arrow opens the explorer. Never in place of a name */
-export const AddressLine: FC<{ address: string; label?: string; testid?: string }> = ({ address, label = "Market address", testid }) => {
+export const AddressLine: FC<{ address: string; label?: string; /** without its letters: under a name, where the word is enough */ bare?: boolean; testid?: string }> = ({ address, label = "Market address", bare, testid }) => {
   const [done, setDone] = useState(false);
   useEffect(() => { if (!done) return; const t = setTimeout(() => setDone(false), 1_500); return () => clearTimeout(t); }, [done]);
   return (
     <span className="inline-flex items-center gap-1 whitespace-nowrap text-[12px] text-[var(--text-secondary)]">
       <button type="button" data-testid={testid} title={address} aria-label={`Copy ${label.toLowerCase()} ${address}`} onClick={() => { void navigator.clipboard?.writeText(address).then(() => setDone(true), () => {}); }}
-        className={`relative !min-h-0 rounded-sm transition-colors before:absolute before:-inset-x-1 before:-inset-y-3 before:content-[''] hover:text-[var(--text)] ${ring}`}>{label} <span style={mono}>{done ? "copied" : shortKey(address)}</span></button>
+        className={`relative !min-h-0 rounded-sm transition-colors before:absolute before:-inset-x-1 before:-inset-y-3 before:content-[''] hover:text-[var(--text)] ${ring}`}>{label}{bare ? (done ? " copied" : " ⧉") : <> <span style={mono}>{done ? "copied" : shortKey(address)}</span></>}</button>
       <a href={explorerAddr(address)} target="_blank" rel="noreferrer" aria-label={`Open ${label.toLowerCase()} in the explorer`} className={`relative !min-h-0 rounded-sm px-1 before:absolute before:-inset-y-3 before:-left-1 before:-right-3 before:content-[''] hover:text-[var(--accent-text)] ${ring}`}>↗</a>
     </span>
   );

@@ -37,7 +37,7 @@ function ClosedMarketCard({ c, wallet, w, fees, named }: { c: ClosedMarket; wall
   const id = c.market.toBase58(), n = named(id);
   return (
     <div data-testid={`lean-my-closed-${id}`} className={block}>
-      <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} sub={<>{c.earlier ? "Not listed any more" : "Closed"} · <AddressLine address={id} label="address" /></>} />
+      <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} sub={<>{c.earlier ? "Not listed any more" : "Closed"} · <AddressLine bare address={id} label="address" /></>} />
       {c.earlier ? null : <p className="mt-3 text-[13px] text-[var(--text)]">It was not found on the network any more. Liquidity left in it may still be paid: press Withdraw to find out.</p>}
       <div className={tiles}>{fees}{w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={c.market} disabled={w.busy} /> : null}
         {c.lpAuth && c.lpAuth.equals(wallet) ? <div className="col-span-2 [&>div]:mt-0"><WithdrawPanel w={w} cfg={c.riskCfg} wallet={wallet} /></div> : null}</div>
@@ -132,7 +132,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
                   <button type="button" data-testid="lean-my-markets-ended-toggle" aria-expanded={showEnded} onClick={() => setShowEnded((v) => !v)}
                     className={`min-h-10 w-full border-t border-[var(--border)] px-4 text-left text-[12px] text-[var(--text-secondary)] hover:text-[var(--text)] sm:px-5 ${ring}`}>{showEnded ? "Hide" : "Show"} ended markets ({folded})</button>
                   {showEnded ? <>{ended.map((it) => card(it))}{closedEmpty.map((c) => { const k = c.market.toBase58(), n = called(k); return (
-                    <div key={k} data-testid={`lean-my-closed-empty-${k}`} className={block}><MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} size={24} sub={<>Closed; nothing is left in its accounts · <AddressLine address={k} label="address" /></>} /></div>
+                    <div key={k} data-testid={`lean-my-closed-empty-${k}`} className={block}><MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} size={24} sub={<>Closed; nothing is left in its accounts · <AddressLine bare address={k} label="address" /></>} /></div>
                   ); })}</> : null}
                 </div>
               ) : null}

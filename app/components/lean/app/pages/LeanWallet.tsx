@@ -2,14 +2,14 @@
 
 /** /wallet on the Lean engine: devnet SOL, test USDC, the money in markets, the faucet and the addresses, in one block */
 import useSWR from "swr";
-import { SeatsPanel } from "../../addons/SeatsPanel";
+import { usePortfolio } from "@/hooks/lean/addons/usePortfolio";
 import { AddressLine, BusyButton, Card, StatTile, ring } from "../kit";
 import { useLeanAccount, useLeanApp, useLeanAppFaucet } from "../LeanAppProvider";
 import Link from "next/link";
 import { ConnectPrompt, DeploymentGate, PageShell, usd } from "../ui";
 
 export default function LeanWallet() {
-  const app = useLeanApp(), a = useLeanAccount(), faucet = useLeanAppFaucet();
+  const app = useLeanApp(), a = useLeanAccount(), inTrades = usePortfolio().inTrades, faucet = useLeanAppFaucet();
   const w = a.wallet?.toBase58() ?? null;
   const sol = useSWR(w ? ["lean-wallet-sol", w] : null, () => app.connection.getBalance(a.wallet!, "confirmed"), { refreshInterval: 30_000, dedupingInterval: 10_000, revalidateOnFocus: false, keepPreviousData: true });
   const solText = sol.data === undefined ? (sol.error ? null : undefined) : `${(sol.data / 1e9).toLocaleString(undefined, { maximumFractionDigits: 4 })} SOL`;
@@ -21,9 +21,8 @@ export default function LeanWallet() {
           <Card testid="lean-wallet-balances">
             <div className="grid grid-cols-2 gap-x-6 gap-y-5 p-4 sm:grid-cols-3 sm:p-6">
               <StatTile className="max-sm:col-span-2" size="lg" label="Test USDC" testid="lean-wallet-usdc" value={a.tokenBalance == null ? (a.error ? null : undefined) : usd(a.tokenBalance)} help="What you trade with. It has no real value." />
-              <StatTile label="Devnet SOL" testid="lean-wallet-sol" value={solText} help="Pays the network fee of every transaction." sub={sol.error && sol.data === undefined ? <span data-testid="lean-wallet-sol-error" className="text-[var(--warning)]">Could not be read. Trying again.</span> : null} />
-              {app.adapter?.seatsOnly ? <SeatsPanel testid="lean-wallet-in-markets" />
-                : <StatTile label="In your trading account" testid="lean-wallet-collateral" value={a.account === undefined ? undefined : a.account ? usd(a.account.capital) : usd(0n)} />}
+              <StatTile size="sm" label="Devnet SOL" testid="lean-wallet-sol" value={solText} help="Pays the network fee of every transaction." sub={sol.error && sol.data === undefined ? <span data-testid="lean-wallet-sol-error" className="text-[var(--warning)]">Could not be read. Trying again.</span> : null} />
+              <StatTile size="sm" label="In trades" testid="lean-wallet-in-markets" value={inTrades == null ? inTrades : usd(inTrades)} />
             </div>
             {faucet.enabled ? (
               <div data-testid="lean-wallet-faucet" className="flex flex-wrap items-center gap-3 border-t border-[var(--border)] px-4 py-3 sm:px-6">

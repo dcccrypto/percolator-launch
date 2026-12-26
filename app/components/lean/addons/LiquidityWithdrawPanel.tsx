@@ -76,7 +76,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 <label className="text-[12px]">Amount (USDC)
                   <input data-testid={`lpw-amount-${id}`} className={field} inputMode="decimal" disabled={busy} value={text} placeholder="0.00" readOnly={amountBox.locked} onChange={(e) => amountBox.type(e.target.value)} />
                 </label>
-                <BusyButton size="sm" variant="secondary" className="min-h-10" data-testid={`lpw-full-${id}`} disabled={busy || amountBox.locked || b.capital === 0n} onClick={() => amountBox.type(exactUsdc(b.capital))}>Full balance</BusyButton>
+                <BusyButton size="sm" variant="secondary" className="min-h-10" data-testid={`lpw-full-${id}`} disabled={busy || amountBox.locked || b.capital === 0n} onClick={() => amountBox.type(exactUsdc(b.capital))}>Max</BusyButton>
                 <BusyButton size="sm" variant="primary" className="min-h-10" data-testid={`lpw-submit-${id}`} disabled={amountBox.resting || busy || !amount || amount <= 0n} onClick={() => void onWithdraw({ cfgAddress, amount: amount! }, amountBox.sending())}>Withdraw</BusyButton>
               </div>
               {text.trim() !== "" && amount === null ? <p className="text-[12px] text-[var(--short)]">Amount must be a number of USDC (up to 6 decimals).</p> : null}

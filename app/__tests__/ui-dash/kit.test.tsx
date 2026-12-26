@@ -42,5 +42,6 @@ describe("kit", () => {
     const writeText = vi.fn(async () => {}); Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const a = "HBCcoJrZ6fn5mx6WMF6vB9HNoqyPnjG1Jto9LYAtU8TE"; render(<AddressLine address={a} testid="a" />);
     expect(screen.getByTestId("a").textContent).toContain("HBCc…U8TE"); fireEvent.click(screen.getByTestId("a")); expect(writeText).toHaveBeenCalledWith(a);
+    cleanup(); render(<AddressLine bare address={a} label="address" testid="b" />); expect(screen.getByTestId("b").textContent).toBe("address ⧉"); expect(screen.getByTestId("b").getAttribute("aria-label")).toContain(a);
   });
 });

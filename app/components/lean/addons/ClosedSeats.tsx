@@ -90,7 +90,7 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
     finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate(); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
   };
   const line = "flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-[var(--border)] px-4 py-3 sm:px-5";
-  const label = (market: PublicKey, side?: ReactNode) => { const k = market.toBase58(), n = named(k); return <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} testid="closed-name" side={side} sub={<>Not listed any more · <AddressLine address={k} label="address" testid="closed-address" /></>} />; };
+  const label = (market: PublicKey, side?: ReactNode) => { const k = market.toBase58(), n = named(k); return <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} testid="closed-name" side={side} sub={<>Not listed any more · <AddressLine bare address={k} label="address" testid="closed-address" /></>} />; };
   const sum = (what: string, v: bigint, testid: string) => <span className="text-[12px] text-[var(--text-secondary)]">{what} <span data-testid={testid} className="text-[14px] tabular-nums text-[var(--text)]" style={mono}>{usd(v)}</span></span>;
   const row = (s: Left) => {
     const id = s.address.toBase58(), closes = (step: Step) => CLOSES.has(step);

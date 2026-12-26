@@ -6,13 +6,14 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
 import { justLaunched, onLaunched, withOwnNew } from "@/lib/engine/addons/launcher/just-launched";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
-import { listPartial } from "@/lib/engine/addons/views/read";
+import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { foldSameToken } from "@/lib/engine/addons/views/same-token";
 import { EarlierMoney } from "../../addons/ClosedSeats";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { MarketRow, isCreator, useOrderedMarkets } from "../shared";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { SortHeader, sortMarkets, type Sort } from "../markets/SortHeader";
+import { useNamed } from "./portfolio/names";
 import { DeploymentGate, Empty, LookNote, PageShell, Retrying, inputCls } from "../ui";
 
 /** the page's own grouping: "Trading" = open for new positions now; "Paused" = listed as trading but no live price, so opens are refused (closes work); one you hold a position in stays under Trading */
@@ -26,7 +27,9 @@ const NONE: ReturnType<typeof justLaunched> = [];
 
 export default function LeanMarkets() {
   const app = useLeanApp();
-  const m = useOrderedMarkets(true);
+  const read = useOrderedMarkets(true), named = useNamed(app.addons.ctx, read.items, []);
+  // a market off the list has its token's name and picture too, never its address
+  const plain = (it: MarketItem) => !!it.asset || !!it.official, m = { ...read, nameOf: (it: MarketItem) => (plain(it) ? read.nameOf(it) : named(it.address.toBase58()).name) }, drawn = (it: MarketItem) => (plain(it) ? it : { ...it, mint: it.mint ?? named(it.address.toBase58()).mint ?? undefined });
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<PageGroup | "all">("live");
   const counts = useMemo(() => {
@@ -80,10 +83,10 @@ export default function LeanMarkets() {
             {tokens.map(({ it, more }, i) => { const open = unfolded.has(it.address.toBase58()); return (
               <Fragment key={it.address.toBase58()}>
                 {!sort && !it.official && tokens[i - 1]?.it.official && <div data-testid="lean-markets-users" className="border-t border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">Launched by users</div>}
-                <MarketRow it={it} name={m.nameOf(it)} />
+                <MarketRow it={drawn(it)} name={m.nameOf(it)} />
                 {more.length > 0 && <button type="button" data-testid="lean-markets-more" aria-expanded={open} onClick={() => setUnfolded((s) => { const n = new Set(s), k = it.address.toBase58(); if (!n.delete(k)) n.add(k); return n; })}
                   className="block w-full border-t border-[var(--border)]/40 px-4 py-2 text-left text-[11px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text)] pointer-coarse:min-h-11">{open ? "Hide" : "Show"} {more.length} more {more.length === 1 ? "market" : "markets"} on this token, with less liquidity</button>}
-                {open && more.map((x) => <MarketRow key={x.address.toBase58()} it={x} name={m.nameOf(x)} />)}
+                {open && more.map((x) => <MarketRow key={x.address.toBase58()} it={drawn(x)} name={m.nameOf(x)} />)}
               </Fragment>
             ); })}
           </div>

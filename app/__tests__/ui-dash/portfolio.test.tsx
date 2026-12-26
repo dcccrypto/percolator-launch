@@ -22,13 +22,15 @@ vi.mock("@/hooks/lean/useIndexStats", async (o) => ({ ...(await o<object>()), us
 vi.mock("@/hooks/lean/addons/useLivePrice", async (o) => ({ ...(await o<object>()), useLivePrices: () => () => null, useLivePrice: () => null, sinceRead: () => 0n }));
 const ctx = { conn: {}, dep: { risk: { program: PublicKey.default }, feedRelay: PublicKey.default }, lean: { deployment: { dex: key(), programs: {} } } };
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
-  useLeanApp: () => ({ adapter: { seatsOnly: true }, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: { tokenMarkets: true }, ctx, error: null } }),
+  useLeanApp: () => ({ adapter: { seatsOnly: true }, info: { quoteDecimals: 6, quoteMint: PublicKey.default }, error: null, connection: { getBalance: async () => 0 }, addons: { loaded: true, caps: { tokenMarkets: true }, ctx, error: null } }),
   useLeanAccount: () => ({ wallet: me, account: null, tokenBalance: h.balance, error: h.balanceError, quoteDecimals: 6, actions: { busy: null, status: null, error: null }, refresh: async () => {} }),
   useLeanMarkets: () => ({ items: h.items, error: h.itemsError, addonsError: null, busy: null, status: null, actionError: null, refresh: async () => {}, lpResults: [], pressCount: 0 }),
   useLeanAppFaucet: () => ({ enabled: h.faucet, checked: true, busy: false, msg: null, claim: async () => {} }),
 }));
 
 import LeanPortfolio from "@/components/lean/app/pages/LeanPortfolio";
+import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
+import LeanWallet from "@/components/lean/app/pages/LeanWallet";
 import LeanToMyMarkets from "@/components/lean/app/pages/LeanToMyMarkets";
 import { addUp, atLeast } from "@/hooks/lean/addons/usePortfolio";
 import { nameOfRelay } from "@/lib/engine/addons/views/market-names";
@@ -104,6 +106,13 @@ describe("the portfolio", () => {
   it("a name that nobody knows is said in plain words, listed or not", async () => {
     h.noNames = true; const at = key(), it = market(null, { long: true, more: { unlisted: true } }); h.left = [old(at)]; h.items = [it]; show();
     await waitFor(() => expect(text("closed-name")).toBe("Older market")); expect(text("lean-position-name")).toBe("Unnamed market"); expect(said()).not.toContain(it.label);
+  });
+
+  it("the market list and the wallet page say the same name and the same sum as the portfolio", async () => {
+    const at = key(), it = market(null, { long: true, more: { unlisted: true } }); h.left = [old(at)]; h.items = [it]; h.names = new Map([[it.address.toBase58(), { name: "RAY", mint: null }]]);
+    const wrap = (x: React.ReactNode) => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{x}</SWRConfig>);
+    wrap(<LeanMarkets />); await waitFor(() => expect(screen.getByTestId("lean-market-row").textContent).toMatch(/RAY/)); expect(said()).not.toContain(it.label); cleanup();
+    wrap(<LeanWallet />); await waitFor(() => expect(text("lean-wallet-in-markets")).toBe("$190.00"));
   });
 
   it("twelve positions and a very long name: every row is there with its own close button, and the whole name can be read", async () => {
