@@ -51,7 +51,7 @@ test("a new wallet: from the start page to its first trade", async ({ page, cont
   await mark(page, r, "test money");
   if (side === "short" && (await id(page, "seat-side-short").getAttribute("aria-checked")) !== "true") await id(page, "seat-side-short").click();
   // the busiest market can be full on this side: the ticket names another market of the token that has room, and a person follows it
-  const room = page.getByRole("link", { name: /has room for a/ }).first(); if (await room.isVisible().catch(() => false)) { await press(r, room); await expect(id(page, "seat-size-input")).toBeVisible({ timeout: 60_000 }); }
+  const room = id(page, "seat-elsewhere"); if (await room.waitFor({ timeout: 5_000 }).then(() => true, () => false)) { await press(r, room); await expect(id(page, "seat-size-input")).toBeVisible({ timeout: 60_000 }); }
   // the smallest order: a busy market of a shared chain has little room
   await type(r, id(page, "seat-size-input"), process.env.LONGTAIL_SIZE || "5");
   await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 90_000 }); await mark(page, r, "ready to press");
