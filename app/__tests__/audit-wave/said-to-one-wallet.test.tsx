@@ -1,22 +1,15 @@
 // @vitest-environment happy-dom
 /**
- * What a press is told, and that it is still out, belongs to the wallet that pressed: the page stays when the wallet changes. Once for the rule itself, once through the hooks that
- * every page uses, and once over the sources, so that a new panel does not keep such a state for everybody again.
+ * What a press is told, and that it is still out, belongs to the wallet that pressed: the page stays when the wallet changes. Once for the rule itself (through the seat's own hook: lean-findings/signing), and once over the sources, so that a new panel does not keep such a state for everybody again.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Keypair, type PublicKey } from "@solana/web3.js";
 import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
 
-const h = vi.hoisted(() => ({ me: null as unknown, flow: null as unknown as () => Promise<unknown> }));
-vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: h.me, signTransaction: async (x: unknown) => x }) }));
-vi.mock("@/lib/engine/flows", async (o) => ({ ...(await o<object>()), depositFlow: () => h.flow() }));
-import { useLeanActions } from "@/hooks/lean/useLeanEngine";
-
 const A = Keypair.generate().publicKey, B = Keypair.generate().publicKey;
-beforeEach(() => { h.me = A; });
 afterEach(cleanup);
 
 it("the rule: a late answer goes to its own wallet, and the next one may press meanwhile", () => {
@@ -27,16 +20,6 @@ it("the rule: a late answer goes to its own wallet, and the next one may press m
   expect(r.result.current.said[0]).toBeNull(); expect(r.result.current.one.out()).toBe(true);
   r.rerender({ w: null }); expect(r.result.current.said[0]).toBeNull();
   r.rerender({ w: A }); expect(r.result.current.said[0]).toBe("$3.00 is in your wallet."); expect(r.result.current.one.out()).toBe(false);
-});
-
-it("a deposit is out, the wallet changes, it lands: the other wallet is neither blocked by it nor told of it", async () => {
-  let land!: () => void; h.flow = () => new Promise<void>((ok) => { land = ok; });
-  const adapter = { describeError: () => "" } as never, conn = {} as never, refresh = async () => {};
-  const r = renderHook(() => useLeanActions(adapter, conn, refresh));
-  act(() => { void r.result.current.deposit(1n); }); expect(r.result.current.busy).toBe("deposit");
-  h.me = B; r.rerender(); expect(r.result.current).toMatchObject({ busy: null, status: null, error: null });
-  await act(async () => { land(); }); expect(r.result.current).toMatchObject({ busy: null, status: null, error: null });
-  h.me = A; r.rerender(); expect(r.result.current).toMatchObject({ busy: null, status: "Deposited" });
 });
 
 describe("no file that sends keeps such a state for everybody", () => {

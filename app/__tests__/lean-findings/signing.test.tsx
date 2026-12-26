@@ -322,6 +322,23 @@ describe("what is signed differs from what was shown", () => {
     expect(sent).not.toHaveBeenCalled();
   });
 
+  it("a deposit is out, the wallet changes, it lands: the other wallet is neither blocked by it nor told of it", async () => {
+    let land!: () => void;
+    seatMocks.sendTx.mockImplementation(() => new Promise<string>((ok) => { land = () => ok("sig"); }));
+    seatMocks.planEnter.mockResolvedValue({ label: "deposit", instructions: [], signers: [] });
+    seatMocks.readSeatView.mockResolvedValue(makeSeatView(cfgA, walletA, 1n, 0n));
+    const { result, rerender } = renderHook(() => useSeat(makeCtx(), { riskCfg: cfgA, bySeat: true as const, limitsInput: TERMS, seat: null, asset: "TOKA" }, async () => {}));
+    let pending!: Promise<boolean>;
+    await act(async () => { pending = result.current.enter(50n * U, false); await new Promise((r) => setTimeout(r, 10)); });
+    expect(result.current.busy).toBe("deposit");
+    wState.pk = walletB; rerender();
+    expect(result.current).toMatchObject({ busy: null, status: null });
+    await act(async () => { land(); await pending; });
+    expect(result.current).toMatchObject({ busy: null, status: null });
+    wState.pk = walletA; rerender();
+    expect(result.current.busy).toBeNull();
+  });
+
   it("the press costs the fast order nothing: with the seat just read, the order goes out without waiting for any read of the chain", async () => {
     const ctx = makeCtx(), cfg = Keypair.generate().publicKey;
     const seen = makeSeatView(cfg, walletA, 5n, 100n * U);

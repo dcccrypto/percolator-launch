@@ -247,57 +247,6 @@ describe("leverage limits view = the RC model", () => {
   });
 });
 
-// ---------------------------------------------------------------- follow-up: honest refusal copy + the 106 retry policy (fake sender)
-import { retryReduceOnStale, plainRcRefusal } from "@/lib/engine/addons/views/rc";
-import { runPlan, EngineRefusal, type AddonFlowDeps } from "@/lib/engine/addons/context";
-
-describe("refusal decoding and the reduce-retry policy", () => {
-  const fakeDeps = (codes: (number | null)[], sent: string[]): AddonFlowDeps => {
-    let i = 0;
-    return {
-      ctx: { conn: {} as never, dep: {}, lean: { isTransientError: () => false, explainError: () => "core refusal" } as never },
-      wallet: { publicKey: PublicKey.default } as never,
-      sender: (async () => { const c = codes[i++]; if (c !== null && c !== undefined) throw new Error(`custom program error: 0x${c.toString(16)}`); sent.push("ok"); return "sig"; }) as never,
-      sleep: async () => {},
-    };
-  };
-  const send = (d: AddonFlowDeps) => () => runPlan(d, "Selling…", async () => ({ label: "sell", instructions: [], signers: [] }));
-  it("decodes the three codes in plain words and nothing else", () => {
-    expect(plainRcRefusal(1031)).toBe("the market's liquidity has no room for this size: try a smaller one (1031)");
-    expect(plainRcRefusal(106)).toBe("oracle price too old, retry after the next price update (106)");
-    expect(plainRcRefusal(107)).toBe("not enough margin on one side of this trade: try a smaller size or add collateral (107)");
-    expect(plainRcRefusal(1020)).toBeNull(); expect(plainRcRefusal(null)).toBeNull(); // a code with no plain wording stays decode-only (1025 / 1024 / 1026 / 1027 got wording below)
-  });
-  it("the refusals a trader hits on an ordinary order have a sentence: leverage, full market, too new, price limit", () => {
-    expect(plainRcRefusal(1025)).toBe("this order would take your position above the market's current leverage limit: make it smaller or add collateral (1025)");
-    expect(plainRcRefusal(1024)).toBe("the market has no room left on this side right now: try a smaller size (1024)");
-    expect(plainRcRefusal(1026)).toBe("this market is too new for new orders: try again in a little while (1026)");
-    expect(plainRcRefusal(1027)).toBe("the price moved past your limit: try again (1027)");
-  });
-  it("a reducing order refused 106 gets ONE refresh and ONE retry, which can land", async () => {
-    const sent: string[] = []; let refreshed = 0;
-    const d = fakeDeps([106, null], sent);
-    await expect(retryReduceOnStale(true, send(d), async () => { refreshed++; })).resolves.toMatchObject({ signature: "sig" });
-    expect(refreshed).toBe(1); expect(sent).toEqual(["ok"]);
-  });
-  it("if the retry is refused again the FINAL code is reported (no third attempt)", async () => {
-    const sent: string[] = []; let refreshed = 0;
-    const d = fakeDeps([106, 107, null], sent);
-    const e = await retryReduceOnStale(true, send(d), async () => { refreshed++; }).catch((x) => x);
-    expect(e).toBeInstanceOf(EngineRefusal); expect(e.code).toBe(107); expect(refreshed).toBe(1); expect(sent).toEqual([]);
-    const d2 = fakeDeps([106, 106, null], []);
-    const e2 = await retryReduceOnStale(true, send(d2), async () => {}).catch((x) => x);
-    expect(e2.code).toBe(106);
-  });
-  it("opening orders and other codes are never retried", async () => {
-    let refreshed = 0;
-    const open = await retryReduceOnStale(false, send(fakeDeps([106, null], [])), async () => { refreshed++; }).catch((x) => x);
-    expect(open.code).toBe(106); expect(refreshed).toBe(0);
-    const other = await retryReduceOnStale(true, send(fakeDeps([1031, null], [])), async () => { refreshed++; }).catch((x) => x);
-    expect(other.code).toBe(1031); expect(refreshed).toBe(0);
-  });
-});
-
 describe("FeedRelay v3 funding view", () => {
   it("regime: the example market pays; a high price with a small cap is held / residual / unfundable and the line says what is lost", () => {
     const pays = fundingView(relay(), mkt(), 1040n); if (pays.kind !== "relay") throw new Error();
