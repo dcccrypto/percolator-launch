@@ -35,7 +35,7 @@ it("a clock that stands still: a plain sentence and nothing to sign. One that ca
   at.gone = true; expect((await planDropClose(a)).instructions).toHaveLength(1);
 });
 it("asking again after one that ran out waits for the same", async () => {
-  Object.assign(at, { slot: 1_151n, time: 5_020n }); const r = await done(planAskClose(a)); expect(r.v?.instructions).toHaveLength(2); expect(r.v!.instructions[0]!.data[0]).toBe(17); expect(at.reads).toBe(2);
+  Object.assign(at, { slot: 1_151n, time: 5_020n }); const r = await done(planAskClose({ ...a, worst: 7n })); expect(r.v?.instructions).toHaveLength(2); expect(r.v!.instructions[0]!.data[0]).toBe(17); expect(at.reads).toBe(2);
 });
 it("the owner's own wish beside the pool's close goes by its own 20 seconds, however young that close is", async () => {
   h.forced = true; h.late = 3n; Object.assign(at, { slot: 1_050n, time: 5_018n }); const r = await done(planDropClose(a)); expect(r.v?.instructions).toHaveLength(1); expect(at.reads).toBe(4);

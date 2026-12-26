@@ -37,7 +37,7 @@ it("an approval that stays open keeps its note alive: it ends that long after th
   vi.useFakeTimers(); try { const b = browser(); void b.press(never); await vi.advanceTimersByTimeAsync(10); expect(b.notes()[0]!.until).toBe(1_300); b.s.height = 1_200; await vi.advanceTimersByTimeAsync(20_000); expect(b.notes()[0]!.until).toBe(1_500); } finally { vi.useRealTimers(); }
 });
 it("the rent of a price feed: a page closed while it is paid does not pay it again until that payment can no longer land", async () => {
-  const b = browser({ lamports: 9_000_000 }); void b.press(never, true); await vi.waitFor(() => expect(rentUntil(b.store, b.feedKey)).toBe(1_300)); expect(b.s.opened).toBe(1);
+  const b = browser({ lamports: 4_899_840 }); void b.press(never, true); await vi.waitFor(() => expect(rentUntil(b.store, b.feedKey)).toBe(1_300)); expect(b.s.opened).toBe(1);
   b.s.height = 1_200; expect(await b.press(declined)).toMatch(/rent has not arrived yet/); expect(b.s.opened).toBe(1);
   b.s.height = 1_301; expect(await b.press(declined)).toMatch(/reject/i); expect(b.s.opened).toBe(2); expect(rentUntil(b.store, b.feedKey)).toBeNull(); // declined: nothing is on its way
   void b.press(never, true); await vi.waitFor(() => expect(rentUntil(b.store, b.feedKey)).toBe(1_601)); b.s.funded = true; void b.press(never, true); await vi.waitFor(() => expect(rentUntil(b.store, b.feedKey)).toBeNull()); // it arrived

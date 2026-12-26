@@ -192,9 +192,9 @@ describe("the rent of a price feed, as the server names it", () => {
     const { runScenario } = await run(), r = await runScenario(5_000_000_000, Keypair.generate().publicKey);
     expect(r.sentTransfers).toEqual([]); expect(r.errMsg).toBe(RENT_TOO_MUCH);
   });
-  it("one lamport more than the network's rent is too much; the rent itself is paid, and so is a rest of it", async () => {
+  it("more than twice the network's rent is too much; the rent itself is paid, and so is a rest of it", async () => {
     const { runScenario, REAL_FEED_RENT } = await run(), feed = Keypair.generate().publicKey;
-    expect((await runScenario(REAL_FEED_RENT + 1, feed)).sentTransfers).toEqual([]);
+    expect((await runScenario(2 * REAL_FEED_RENT + 1, feed)).sentTransfers).toEqual([]);
     for (const x of [REAL_FEED_RENT, 1_000]) { const r = await runScenario(x, feed); expect(r.errMsg).toContain("stop-after-rent"); expect(r.sentTransfers).toMatchObject([{ to: feed.toBase58(), lamports: x }]); }
   });
 });

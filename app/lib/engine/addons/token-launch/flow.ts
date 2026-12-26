@@ -295,9 +295,9 @@ async function payRent(d: TokenLaunchDeps, mint: string, feed: PublicKey, lampor
   finally { over = true; clearInterval(beat); }
 }
 
-/** What the server asks for a feed account is what the network asks for one, or less when something is there already. The address and the amount are both the server's word, and the wallet signs a plain transfer: more than that rent is never signed */
+/** What the server asks for a feed account is what the network asks for one, or less when something is there already. The address and the amount are both the server's word, and the wallet signs a plain transfer: more than twice that rent is never signed. Twice, because this page may not have been able to read the network's rate and then counts with a lower one */
 async function notTooMuch(d: TokenLaunchDeps, lamports: number): Promise<void> {
-  if (!Number.isSafeInteger(lamports) || lamports > (await rentFor(d.ctx.conn, companions.pushFeed.FEED_SIZE))) throw new Error(RENT_TOO_MUCH);
+  if (!Number.isSafeInteger(lamports) || lamports > 2 * (await rentFor(d.ctx.conn, companions.pushFeed.FEED_SIZE))) throw new Error(RENT_TOO_MUCH);
 }
 export const RENT_TOO_MUCH = "The token service asks for more than a price feed costs. Nothing was sent. Reload the page and try again later.";
 /** a running feed for this token, with a price a market can start on. Pays the rent when `o` says it is missing */

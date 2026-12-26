@@ -117,7 +117,8 @@ export async function riskCfgs(ctx: AddonsContext): Promise<{ address: PublicKey
 type LaunchRecord = { creator: PublicKey; verified: boolean; record: PublicKey; rec: ReturnType<typeof L.parseMarketRecord> };
 /** the markets at these addresses now; one that is gone or no market is left out */
 async function marketsNow(ctx: AddonsContext, keys: readonly string[]): Promise<Map<string, Market>> {
-  const out = new Map<string, Market>(), core = ctx.lean.deployment.programs.percolator;
+  const out = new Map<string, Market>(); if (!keys.length) return out;
+  const core = ctx.lean.deployment.programs.percolator;
   for (let i = 0; i < keys.length; i += 100) {
     const part = keys.slice(i, i + 100), infos = await ctx.conn.getMultipleAccountsInfo(part.map((k) => new PublicKey(k)), "confirmed");
     part.forEach((k, j) => { try { if (infos[j]?.owner.equals(core)) out.set(k, parseMarket(Buffer.from(infos[j]!.data))); } catch { /* closed in place */ } });
