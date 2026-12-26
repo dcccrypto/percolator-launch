@@ -1,18 +1,18 @@
 /**
  * GET /api/live-price?m=<mainnet mint> -> { px, pool, dex, ageMs } | { px: null }: one token's price in dollars from the pool where it trades (lib/feeds/page-pool).
  * For the page to SHOW. No order, limit or amount is made from it. The same answer for everybody, kept one second at the edge; LIVE_PAGE_PRICE=off turns it off.
- * RPC: LIVE_POOL_RPC_URL, else LEAN_MAINNET_READ_RPC, else the free public one. One read a second for all tokens together on each instance.
+ * RPC: LIVE_POOL_RPC_URL, else LEAN_MAINNET_READ_RPC, and the free public ones behind it. One read a second for all tokens together on each instance.
  */
 import { isMint } from "@/lib/feeds/collect";
-import { PageReader } from "@/lib/feeds/page-read";
+import { FREE_RPCS, PageReader } from "@/lib/feeds/page-read";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 15;
 
 let reader: PageReader | null = null, readerUrl = "";
 function get(): PageReader {
-  const url = process.env.LIVE_POOL_RPC_URL?.trim() || process.env.LEAN_MAINNET_READ_RPC?.trim() || "https://api.mainnet-beta.solana.com";
-  if (!reader || url !== readerUrl) { reader = new PageReader({ rpcUrl: url }); readerUrl = url; }
+  const url = process.env.LIVE_POOL_RPC_URL?.trim() || process.env.LEAN_MAINNET_READ_RPC?.trim() || "";
+  if (!reader || url !== readerUrl) { reader = new PageReader({ rpcUrl: [...new Set([url, ...FREE_RPCS].filter(Boolean))] }); readerUrl = url; }
   return reader;
 }
 

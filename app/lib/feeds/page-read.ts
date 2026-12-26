@@ -13,7 +13,11 @@ const MORE_OF: Partial<Record<DexCode, MoreDex>> = { rc: "raydium-cpmm", r4: "ra
 const SDK_OF: Partial<Record<DexCode, "raydium-clmm" | "pumpswap">> = { rl: "raydium-clmm", ps: "pumpswap" };
 
 export interface PagePriceNow { px: number; pool: string; dex: DexCode; /** since the accounts were read */ ageMs: number }
-export interface PageReaderOptions { rpcUrl: string; fetch?: Fetch; now?: () => number; ttlMs?: number; chooseMs?: number; maxTokens?: number; newPerMin?: number; idleMs?: number }
+/** the free mainnet nodes, tried in this order after the configured one; either refuses an address that asks too much */
+export const FREE_RPCS = ["https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com"] as const;
+export const BACK_MS = 60_000;
+
+export interface PageReaderOptions { /** mainnet nodes, best first: the next is asked when one refuses, and the first again after a minute */ rpcUrl: string | readonly string[]; fetch?: Fetch; now?: () => number; ttlMs?: number; chooseMs?: number; maxTokens?: number; newPerMin?: number; idleMs?: number }
 interface Token { mint: string; pool: PageCandidate | null; chosenAt: number; usedAt: number; choosing: Promise<void> | null; /** accounts the pool's price needs besides the pool */ deps: string[] }
 
 export class PageReader {
@@ -105,18 +109,35 @@ export class PageReader {
     })());
   }
 
+  private node = 0;
+  private movedAt = 0;
+  private async ask(body: string): Promise<({ owner: string; data: [string] } | null)[]> {
+    const urls = typeof this.o.rpcUrl === "string" ? [this.o.rpcUrl] : this.o.rpcUrl;
+    if (this.node && this.o.now() - this.movedAt >= BACK_MS) this.node = 0;
+    for (let n = 0; ; n++) {
+      const at = (this.node + (n ? 1 : 0)) % urls.length;
+      if (n) { this.node = at; this.movedAt = this.o.now(); }
+      try {
+        this.stats.rpc++;
+        const res = await this.o.fetch(urls[at]!, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(3_000), cache: "no-store", body });
+        if (!res.ok) throw new Error(`rpc: status ${res.status}`);
+        const text = await res.text();
+        if (text.length > MAX_BYTES) throw new Error("rpc: answer too large");
+        const value = (JSON.parse(text) as { result?: { value?: ({ owner: string; data: [string] } | null)[] } }).result?.value;
+        if (!Array.isArray(value)) throw new Error("rpc: unexpected answer");
+        return value;
+      } catch (e) {
+        if (n >= urls.length - 1) throw e;
+      }
+    }
+  }
+
   private async accounts(keys: string[], length: number): Promise<Map<string, Account | null>> {
     const out = new Map<string, Account | null>();
     for (let i = 0; i < keys.length; i += 100) {
       const chunk = keys.slice(i, i + 100);
-      this.stats.rpc++;
-      const res = await this.o.fetch(this.o.rpcUrl, { method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(3_000), cache: "no-store",
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [chunk, { encoding: "base64", commitment: "processed", dataSlice: { offset: 0, length } }] }) });
-      if (!res.ok) throw new Error(`rpc: status ${res.status}`);
-      const text = await res.text();
-      if (text.length > MAX_BYTES) throw new Error("rpc: answer too large");
-      const value = (JSON.parse(text) as { result?: { value?: ({ owner: string; data: [string] } | null)[] } }).result?.value;
-      if (!Array.isArray(value) || value.length !== chunk.length) throw new Error("rpc: unexpected answer");
+      const value = await this.ask(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [chunk, { encoding: "base64", commitment: "processed", dataSlice: { offset: 0, length } }] }));
+      if (value.length !== chunk.length) throw new Error("rpc: unexpected answer");
       chunk.forEach((k, j) => { const a = value[j]; out.set(k, a ? { owner: a.owner, data: Buffer.from(a.data[0], "base64") } : null); });
     }
     return out;

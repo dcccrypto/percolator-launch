@@ -110,3 +110,19 @@ describe("the first look at a token", () => {
     expect(w.rpc).toHaveLength(2);
   });
 });
+
+describe("a node that refuses", () => {
+  it("the next one is asked at once, and the first again after a minute", async () => {
+    const { w } = world(), seen: string[] = []; let refuse = true;
+    const f = (async (url: string, init?: RequestInit) => {
+      if (url.startsWith("https://api.dexscreener.com/")) return new Response(JSON.stringify(w.pairs));
+      seen.push(url); if (url === "http://one.test" && refuse) return new Response("Connection rate limits exceeded", { status: 429 });
+      const keys = (JSON.parse(String(init!.body)) as { params: [string[]] }).params[0];
+      return new Response(JSON.stringify({ result: { value: keys.map((k) => { const a = w.accounts.get(k); return a ? { owner: a.owner, data: [a.data, "base64"] } : null; }) } }));
+    }) as unknown as typeof fetch;
+    const reader = new PageReader({ rpcUrl: ["http://one.test", "http://two.test"], fetch: f, now: () => w.t });
+    expect(await reader.price(RAY)).not.toBeNull(); expect(seen.slice(0, 2)).toEqual(["http://one.test", "http://two.test"]);
+    expect(seen.filter((u) => u === "http://one.test")).toHaveLength(1);
+    refuse = false; w.t += 61_000; seen.length = 0; expect(await reader.price(RAY)).not.toBeNull(); expect(seen[0]).toBe("http://one.test");
+  });
+});
