@@ -6,12 +6,12 @@ import type { IconName } from "../kit/base";
 export interface Place { href: string; label: string; icon: IconName; /** the paths that belong to it */ on: readonly string[] }
 export const MAIN: readonly Place[] = [
   { href: "/trade", label: "Trade", icon: "chart", on: ["/trade"] }, { href: "/markets", label: "Markets", icon: "list", on: ["/markets"] },
-  { href: "/create", label: "Launch", icon: "rocket", on: ["/create"] }, { href: "/portfolio", label: "Portfolio", icon: "person", on: ["/portfolio", "/wallet"] },
+  { href: "/create", label: "Launch", icon: "rocket", on: ["/create"] }, { href: "/portfolio", label: "Portfolio", icon: "person", on: ["/portfolio", "/wallet", "/my-markets"] },
 ];
 /** the order of the thumb: the list first */
 export const PHONE: readonly Place[] = [MAIN[1]!, MAIN[0]!, MAIN[2]!, MAIN[3]!];
 export const MORE: readonly { href: string; label: string }[] = [
-  { href: "/my-markets", label: "Your markets" }, { href: "/faucet", label: "Get test money" }, { href: "/leaderboard", label: "Leaderboard" }, { href: "/earn/risk", label: "Risks" }, { href: "/developers", label: "Developers" },
+  { href: "/faucet", label: "Get test money" }, { href: "/leaderboard", label: "Leaderboard" }, { href: "/earn/risk", label: "Risks" }, { href: "/developers", label: "Developers" },
 ];
 export const OUTSIDE: readonly { href: string; label: string }[] = [
   { href: "https://discord.gg/fJa4BDBxPN", label: "Discord" }, { href: "https://x.com/PercolatorTrade", label: "X" }, { href: "https://t.me/+fFHf5lGRAbk4OGEx", label: "Telegram" }, { href: "https://github.com/dcccrypto/percolator-launch", label: "GitHub" },

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, type FC } from "react";
+import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -12,6 +13,8 @@ import { useLeanAccount } from "../app/LeanAppProvider";
 import { buildLine } from "./Notices";
 import { MAIN, MORE, OUTSIDE, TOKEN, isAt, open } from "./places";
 
+/** what needs the owner (app/OwnerNotices.tsx): its own chunk, so the header does not wait for it */
+const OwnerNotices = dynamic(() => import("../app/OwnerNotices"), { ssr: false });
 /** percolator.trade is the site and not the app: no page of the app is offered there (middleware.ts refuses them too). Known only in the browser */
 export function useSiteOnly(): boolean {
   const [site, setSite] = useState(false);
@@ -70,6 +73,7 @@ export const TopBar: FC = () => {
       <div className="flex-1 max-md:order-2" />
       <div className="max-md:order-1"><NetworkChip /></div>
       <div className="flex items-center gap-1 max-md:order-3">
+        <OwnerNotices />
         <Free />
         <IconButton icon={theme === "dark" ? "sun" : "moon"} label={`Switch to ${other} mode`} onClick={toggle} className="max-md:hidden" />
         <div className="flex [&_[data-k=wallet]]:h-8 max-md:[&_[data-k=wallet]]:h-9"><ConnectButton /></div>

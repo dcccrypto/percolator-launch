@@ -22,10 +22,12 @@ export const LeanMarkets = page("markets", () => import("./pages/LeanMarkets"));
 export const LeanTrade = page<{ market?: string }>("trade", () => import("./pages/LeanTrade"), () => <TradeFramePage />);
 export const LeanPortfolio = page("portfolio", () => import("./pages/LeanPortfolio"));
 export const LeanDashboard = page("dashboard", () => import("./pages/LeanDashboard"));
-export const LeanWallet = page("wallet", () => import("./pages/LeanWallet"));
+export const LeanWallet = page("wallet", () => import("./pages/LeanToWallet")); // a part of the portfolio
 export const LeanTrader = page<{ wallet?: string }>("trader", () => import("./pages/LeanTrader"));
 export const LeanCreate = page("create", () => import("./pages/LeanCreate"));
 export const LeanMyMarkets = page("my-markets", () => import("./pages/LeanToMyMarkets")); // a part of the portfolio
+/** one market for the wallet whose money is its pool */
+export const LeanCreatorMarket = page("my-markets", () => import("./pages/LeanCreatorMarket"));
 /** /earn, /earn/<market> and /stake are not offered on the Lean engine */
 export const LeanEarn = page("earn", () => import("./pages/LeanToMyMarkets"));
 export const LeanEarnRisk = page("earn/risk", () => import("./pages/LeanEarnRisk"));

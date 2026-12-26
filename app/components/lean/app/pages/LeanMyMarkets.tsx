@@ -10,6 +10,7 @@ import { STATUS } from "@percolator/lean";
 import { lpLockedByRecords } from "@/lib/engine/addons/views/lp-withdraw";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
+import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { closedMarketsOf, feedUnchecked, listIncomplete, holdsLiquidity, type ClosedMarket, type MarketItem } from "@/lib/engine/addons/views/read";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { MarketNotes } from "../../addons/UserTokenNotes";
@@ -56,6 +57,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, intoPoo
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <MarketLabel it={{ ...it, mint: mint ?? it.mint }} name={name} href={`/trade/${id}`} testid={`lean-my-market-name-${id}`} size={36} side={<StatusBadge it={it} />} sub={<MarketNotes it={it} />} />
         <div className="flex gap-2 max-md:[&_a]:min-h-11">
+          <ButtonLink href={`/my-markets/${id}`} variant="secondary" size="sm"><span data-testid={`lean-my-market-open-${id}`}>Manage</span></ButtonLink>
           <ButtonLink href={`/trade/${id}`} variant="secondary" size="sm"><span data-testid={`lean-my-market-trade-${id}`}>Trade</span></ButtonLink>
           <ButtonLink href={`/analytics/${id}`} variant="secondary" size="sm"><span data-testid={`lean-my-market-analytics-${id}`}>Statistics</span></ButtonLink>
         </div>
@@ -100,7 +102,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const earned = [...(earnings.data?.values() ?? [])].filter((e) => !!wallet && e.creator.equals(wallet));
   const feesOf = (market: PublicKey, /** it has a launch record of this wallet, so it can earn */ earns: boolean) => { const e = earned.find((x) => x.market.equals(market)); return e ? <MarketEarnings e={e} c={claiming} disabled={busy} /> : earns && app.addons.ctx ? <StatTile label="Earned" value={earnings.data || earnings.error ? null : undefined} /> : null; };
   // a creator's fees into the liquidity: only where there is some that this wallet can take out again, and where the fees are paid to it
-  const intoPool = (it: MarketItem) => { const e = earned.find((x) => x.market.equals(it.address)); return e && e.shareBps > 0n && wallet && app.addons.ctx && marketGroup(it) !== "ended" && it.trading?.stage === "ready" && isLpAuth(it, wallet)
+  const intoPool = (it: MarketItem) => { const e = earned.find((x) => x.market.equals(it.address)); return e && e.shareBps > 0n && wallet && app.addons.ctx && marketGroup(it) !== "ended" && it.trading?.stage === "ready" && !it.halted && !openBlockLine(it) && isLpAuth(it, wallet)
     ? <FeesToLiquidity key={wallet.toBase58()} ctx={app.addons.ctx} wallet={wallet} e={e} disabled={busy || claiming.busy !== null} after={() => earnings.mutate()} /> : null; };
   // fees that wait are money too, and the answer of a claim is read on the card it was pressed on
   const holds = (it: MarketItem) => { const k = it.address.toBase58(); return holdsLiquidity(it) || earned.some((e) => e.market.equals(it.address) && e.claimable > 0n) || claiming.busy === k || claiming.said?.of === k; };
