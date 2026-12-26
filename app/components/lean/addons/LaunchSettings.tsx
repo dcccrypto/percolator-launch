@@ -133,9 +133,9 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
         <Tile label="You earn" testid="launch-earn" helpAlign="right" className="border-l border-[var(--border)]" help={money ? (
           <span className="block space-y-1.5">
             <span className="flex justify-between gap-3"><span>Spread {spreadBps / 100}%, into your liquidity</span><span className="whitespace-nowrap tabular-nums">+{cents(money.spread)}</span></span>
-            <span className="flex justify-between gap-3"><span>Your {yours} of the fees, paid to you</span><span className="whitespace-nowrap tabular-nums">+{cents(money.claim)}</span></span>
+            <span className="flex justify-between gap-3"><span>{split!.protocolBps + split!.bufferBps >= 10_000n ? "Your part of the fees: all of it goes to the loss buffer" : `Your ${yours} of the fees, paid to you`}</span><span className="whitespace-nowrap tabular-nums">+{cents(money.claim)}</span></span>
             <span className="flex justify-between gap-3"><span>Fee your liquidity pays as the other side</span><span className="whitespace-nowrap tabular-nums">−{cents(money.poolFee)}</span></span>
-            <span className="block border-t border-[var(--border-hover)] pt-1.5">Before the price moves. Then the price decides: winning traders are paid from your liquidity. The trading fee is {pct(TOKEN_TERMS.tradeFeeBps)}, only on opening, and the program fixes who gets it.</span>
+            <span className="block border-t border-[var(--border-hover)] pt-1.5">Before the price moves. Then the price decides: winning traders are paid from your liquidity. The trading fee is {pct(TOKEN_TERMS.tradeFeeBps)}, only on opening, and the program keeps to the split below for as long as the market lives.</span>
           </span>) : "Reading the fee split…"}>
           <dd className={`${big} !text-[var(--long)]`} style={mono}><span data-testid="launch-earn-net">{money ? `+${cents(money.net)}` : "…"}</span></dd>
           <dd className="text-[12px] leading-4 text-[var(--text)]">per {dollars(Number(EXAMPLE_OPEN / U))} traders open, before price moves</dd>
@@ -144,7 +144,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
               <span aria-hidden="true" className="flex h-2 gap-0.5 overflow-hidden rounded-full">
                 <span className="bg-[var(--long)]" style={{ width: yours }} /><span className="bg-[var(--accent)]" style={{ width: pct(split.bufferBps) }} /><span className="bg-[var(--text-dim)]" style={{ width: pct(split.protocolBps) }} />
               </span>
-              <span className="mt-1 block text-[11px] leading-4 text-[var(--text-secondary)]">Fees: you {yours}, buffer {pct(split.bufferBps)}, protocol {pct(split.protocolBps)}</span>
+              <span className="mt-1 block text-[11px] leading-4 text-[var(--text-secondary)]">Fees: {split.protocolBps + split.bufferBps >= 10_000n ? "" : `you ${yours}, `}buffer {pct(split.bufferBps)}, protocol {pct(split.protocolBps)}</span>
             </dd>
           )}
         </Tile>
@@ -175,7 +175,7 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
         <li>Small tokens are risky for liquidity. Somebody can push a thin token&apos;s price on its DEX, and then even $1,000 is not safe: in our tests someone who could do that emptied a pool in under an hour. Put in only what you can lose.</li>
         <li>To limit that, each side can hold positions worth a fifth of your liquidity, and less after a loss. When a fifth of it is lost in a short time, winning positions may be closed at the next price.</li>
         <li>The loss buffer pays when a trader owes more than they have. If it runs out, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
-        <li>The price moves at most 10% every {slotsToText(150n)}. When the token moves faster, new positions wait until it has caught up. After a very large move a big position may have to be closed in parts.</li>
+        <li>The price moves at most 10% a minute. When the token moves faster, new positions wait until it has caught up. After a very large move a big position may have to be closed in parts.</li>
       </ul>
     </details>
   </div>

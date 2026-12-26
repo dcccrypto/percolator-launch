@@ -17,6 +17,7 @@ import { formatUnits } from "@/lib/engine/units";
 import { shortMint, type TokenResult } from "@/lib/feeds/client";
 import { explorerAddr } from "@/components/lean/app/ui";
 import { MintChip, TokenIcon } from "./TokenPicker";
+import { feesToLine } from "./FeeChoice";
 import { box, cap, dollars } from "./LaunchSettings";
 
 const U = 1_000_000n;
@@ -60,7 +61,6 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
   const levSub = leverage === null || target === null ? undefined : leverage < target ? `rises to ${lev(target)} as people trade` : next ? `${lev(next.x100)} possible from ${dollars(Number(next.from / U))} of liquidity` : capped ? "capped by your choice" : "the most there is";
   const room = liquidity === null ? null : Number(poolRoom(liquidity)) / 1e6;
   const side = room === null || l.oiCapUsd === null ? room : Math.min((l.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000, room);
-  const share = split ? `${Number(10_000n - split.protocolBps - split.bufferBps) / 100}%` : null;
   const link = `${typeof window === "undefined" ? "" : window.location.origin}/trade/${market}`;
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
   return (
@@ -90,7 +90,7 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
           <Cell k="Traders can hold" testid="done-size">{side === null ? "…" : `${dollars(side)} a side`}</Cell>
           <Cell k="Leverage now" testid="done-leverage" sub={levSub}>{leverage === null ? "…" : lev(leverage)}</Cell>
           <Cell k="Spread" testid="done-spread" sub="paid on opening, into your liquidity">{spreadBps === null ? "…" : `${Number(spreadBps) / 100}%`}</Cell>
-          <Cell k="Trading fee" testid="done-fee" sub={share ? `${share} of it is yours, see My markets` : "your share: see My markets"}>{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Cell>
+          <Cell k="Trading fee" testid="done-fee" sub={split && sent ? feesToLine(sent.feesTo, split) : "your share: see My markets"}>{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Cell>
         </dl>
       </section>
 

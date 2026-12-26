@@ -57,6 +57,7 @@ describe("finishing a launch after a reload", () => {
 });
 
 import { readTokenLaunch } from "@/lib/engine/addons/token-launch/state";
+import { ENDED } from "@/lib/engine/addons/token-launch/flow";
 import { companions } from "@percolator/lean";
 vi.mock("@percolator/lean", async (o) => { const m = (await o()) as Record<string, any>; return { ...m, parseMarket: () => ({ status: 2, maxOi: 1n }), companions: { ...m.companions, launcher: { ...m.companions.launcher, parseMarketRecord: () => ({ creator: S.wallet, oracleClass: m.companions.launcher.ORACLE_CLASS.feedRelay, market: K.market, adapterCfg: K.at }) } } }; });
 describe("a market that ended after its price and loss buffer were set", () => {

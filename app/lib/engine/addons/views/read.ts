@@ -18,6 +18,7 @@ import { fundingView, type FundingView } from "./funding";
 import { limitsView, withCap, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
 import { poolsElsewhere } from "../my-money";
 import { readEarnings } from "../launcher/earnings";
+import { ownCfgs } from "../deployment";
 import { readFundingInput, MarketGone, readLimitsInput, relayCfgHalted, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
 
 const { feedRelay: F, riskController: RC, launcher: L } = companions;
@@ -127,15 +128,15 @@ export async function riskCfgs(ctx: AddonsContext): Promise<{ address: PublicKey
   return rows.map((r) => ({ address: r.pubkey, data: Buffer.from(r.account.data), owner: risk.program }));
 }
 
-/** market -> record of OUR launcher cfg (one program-account read); `verified` = activated (those are listed markets, as are user-token markets: userMarketsOf) */
+/** market -> record of OUR launcher cfgs (one program-account read); `verified` = activated (those are listed markets, as are user-token markets: userMarketsOf) */
 type LaunchRecord = { creator: PublicKey; verified: boolean; record: PublicKey; rec: ReturnType<typeof L.parseMarketRecord> };
 async function launcherCreators(ctx: AddonsContext): Promise<Map<string, LaunchRecord>> {
   const l = ctx.dep.launcher;
   const out = new Map<string, LaunchRecord>();
   if (!l) return out;
-  const rows = await launcherRecordRows(ctx.conn, l.program);
+  const own = ownCfgs(l), rows = await launcherRecordRows(ctx.conn, l.program);
   for (const r of rows) {
-    try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); if (rec.cfg.equals(l.cfg)) out.set(rec.market.toBase58(), { creator: rec.creator, verified: rec.verified > 0, record: r.pubkey, rec }); } catch { /* not a record */ }
+    try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); if (own.some((k) => k.equals(rec.cfg))) out.set(rec.market.toBase58(), { creator: rec.creator, verified: rec.verified > 0, record: r.pubkey, rec }); } catch { /* not a record */ }
   }
   return out;
 }
@@ -274,7 +275,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
 async function earlierOf(ctx: AddonsContext, owner: PublicKey, cfgs: Awaited<ReturnType<typeof riskCfgs>>, unread: () => void): Promise<ClosedMarket[]> {
   const l = ctx.dep.launcher, out = new Map<string, ClosedMarket>();
   for (const p of await poolsElsewhere(ctx, owner, unread, cfgs)) out.set(p.market.toBase58(), { market: p.market, creator: null, riskCfg: p.cfg, lpAuth: p.lpAuth, holds: !p.empty, earlier: true });
-  const records = !l ? [] : (await launcherRecordRows(ctx.conn, l.program)).flatMap((r) => { try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); return rec.creator.equals(owner) && !rec.cfg.equals(l.cfg) ? [r.pubkey] : []; } catch { return []; } });
+  const records = !l ? [] : (await launcherRecordRows(ctx.conn, l.program)).flatMap((r) => { try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); return rec.creator.equals(owner) && !ownCfgs(l).some((k) => k.equals(rec.cfg)) ? [r.pubkey] : []; } catch { return []; } });
   for (const [k, e] of records.length ? await readEarnings(ctx, records) : []) {
     const had = out.get(k); if (!had && e.claimable === 0n) continue;
     out.set(k, { market: e.market, riskCfg: null, lpAuth: null, earlier: true, ...had, holds: !!had?.holds || e.claimable > 0n, creator: e.creator, record: e.record });

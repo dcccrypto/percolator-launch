@@ -252,11 +252,10 @@ describe("what is signed differs from what was shown", () => {
   });
 
   it("a close of all of it does not go again by itself when the position is not what it was: it says so", async () => {
-    const cfg = Keypair.generate().publicKey; // a market of its own: whether the page reads before the press then does not hang on how long the row before took
-    const before = makeSeatView(cfg, walletA, 15n, 100n * U); tellSeat(seatKey(cfg, walletA), before);
-    seatMocks.readSeatView.mockResolvedValueOnce(before).mockResolvedValue(makeSeatView(cfg, walletA, 16n, 50n * U));
+    const before = makeSeatView(cfgA, walletA, 15n, 100n * U); tellSeat(seatKey(cfgA, walletA), before);
+    seatMocks.readSeatView.mockResolvedValue(makeSeatView(cfgA, walletA, 16n, 50n * U));
     seatMocks.seatOrder.mockResolvedValueOnce({ kind: "refused", why: "number", text: "Another device was faster." }).mockResolvedValueOnce({ kind: "filled", fill: { sig: "s", slot: 1005n, px: 100n * U, qty: 50n * U, exit: true } });
-    const ctx = makeCtx(), itemA = { riskCfg: cfg, bySeat: true as const, limitsInput: TERMS, seat: before, asset: "TOKA" };
+    const ctx = makeCtx(), itemA = { riskCfg: cfgA, bySeat: true as const, limitsInput: TERMS, seat: before, asset: "TOKA" };
     const { result } = renderHook(() => useSeat(ctx, itemA, async () => {})); await act(async () => { await Promise.resolve(); });
     await act(async () => { await result.current.close(100n * U, 100); });
     expect(seatMocks.seatOrder).toHaveBeenCalledTimes(1);

@@ -9,6 +9,7 @@ import bs58 from "bs58";
 import { parseMarket, companions } from "@percolator/lean";
 import { feedsFor, userLabel, type FeedInfo, type FeedList } from "@/lib/feeds/client";
 import type { AddonsContext } from "../context";
+import { ownCfgs } from "../deployment";
 import { companionClient } from "../client";
 import { cycleConnection } from "../views/batch";
 import { readsOf, sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
@@ -115,17 +116,18 @@ const registryOf = (cfg: Buffer): PublicKey[] => { try { return [L.parseLauncher
 export async function listLauncherMarkets(ctx0: AddonsContext): Promise<LauncherMarketView[]> {
   const l = ctx0.dep.launcher;
   if (!l) return [];
+  const own = ownCfgs(l);
   const cyc = cycleConnection(ctx0.conn, { list: true });
   const rows = await launcherRecordRows(cyc, l.program);
   const ctx: AddonsContext = { ...ctx0, conn: answerRecordScansFrom(cyc, l.program, rows) }; // one batching connection for this read: shared cfg / registry / market reads are made once
   const cands = rows.flatMap((r) => { try { return [{ key: r.pubkey, rec: L.parseMarketRecord(r.account.data as Buffer) }]; } catch { return []; } })
-    .filter((c) => c.rec.cfg.equals(l.cfg)); // other cfgs are never ours: skip the 12-arg read for them
+    .filter((c) => own.some((k) => k.equals(c.rec.cfg))); // other cfgs are never ours: skip the 12-arg read for them
   if (!cands.length) return [];
   // everything the SDK reads per market, in as few calls as fit. A failed batch fails the read (retried with backoff), never one request per market
-  await cyc.prefetch([SYSVAR_CLOCK_PUBKEY, l.cfg, ...cands.flatMap((c) => [c.key, c.rec.market, c.rec.adapterCfg])]);
+  await cyc.prefetch([SYSVAR_CLOCK_PUBKEY, ...own, ...cands.flatMap((c) => [c.key, c.rec.market, c.rec.adapterCfg])]);
   const legs = await Promise.all(cands.map(async (c) => { const a = await cyc.getAccountInfo(c.rec.adapterCfg, "confirmed"); return a ? feedOf(a.data as Buffer) : []; }));
-  const lc = await cyc.getAccountInfo(l.cfg, "confirmed");
-  await cyc.prefetch([...(lc ? registryOf(lc.data as Buffer) : []), ...legs.flat()]);
+  const lc = await Promise.all(own.map((k) => cyc.getAccountInfo(k, "confirmed")));
+  await cyc.prefetch([...lc.flatMap((a) => (a ? registryOf(a.data as Buffer) : [])), ...legs.flat()]);
   const client = companionClient(ctx);
   const known = new Map<string, string>(Object.entries(ctx.dep.pyth?.feeds ?? {}).map(([sym, f]) => [f.pda.toBase58(), sym]));
   const out: LauncherMarketView[] = [];

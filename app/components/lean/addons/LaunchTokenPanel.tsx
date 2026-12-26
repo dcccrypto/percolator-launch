@@ -17,7 +17,9 @@ import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { choiceProblems, DEFAULT_BUFFER, offeredLiquidity, SPREAD, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
-import { readSplit } from "@/lib/engine/addons/launcher/earnings";
+import { readSplits, type FeesTo } from "@/lib/engine/addons/launcher/earnings";
+import { FeeChoice } from "./FeeChoice";
+import { rememberFeesTo } from "@/lib/engine/addons/launcher/reinvest";
 import { box, LaunchRisk, LaunchSettings } from "./LaunchSettings";
 import { BusyButton } from "@/components/lean/app/kit";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
@@ -114,10 +116,13 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   };
   const [lpTyped, setLp] = useState<string | null>(null), lp = lpTyped ?? amount(offeredLiquidity(token?.liquidityUsd ?? null)), [buf, setBuf] = useState(amount(DEFAULT_BUFFER)), [spread, setSpread] = useState<number | null>(null), [ticked, setTicked] = useState(false);
   const [maxLev, setMaxLev] = useState<bigint | undefined>(undefined);
-  const split = useSWR(ctx.dep?.launcher ? ["fee-split", String(ctx.dep.launcher.cfg)] : null, () => readSplit(ctx), { revalidateOnFocus: false }).data ?? null;
-  useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); }, [token?.mint]);
+  // where the creator's share of the fees goes: a choice only where this deployment has a second launcher config for it
+  const [feesTo, setFeesTo] = useState<FeesTo>("wallet");
+  const splits = useSWR(ctx.dep?.launcher ? ["fee-split", String(ctx.dep.launcher.cfg), String(ctx.dep.launcher.cfgBuffer)] : null, () => readSplits(ctx), { revalidateOnFocus: false }).data ?? null;
+  const splitFor = (to?: FeesTo) => (to === "buffer" ? splits?.buffer : splits?.wallet) ?? null, split = splitFor(feesTo), canChoose = !!splits?.buffer;
+  useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); setFeesTo("wallet"); }, [token?.mint]);
   const spreadBps = spread ?? terms?.spreadBps ?? Number(SPREAD.min);
-  const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }) };
+  const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }), ...(canChoose ? { feesTo } : {}) };
   const problems = choiceProblems(choices, wallet.publicKey ? usdcBalance : undefined), short = wallet.publicKey && usdcBalance !== undefined && usdcBalance !== null && usdcBalance < choices.lpAmount + choices.bufAmount;
   const flags = terms?.flags ?? token?.check.flags ?? [], mustTick = needsMintCheck(flags);
   const [sent, setSent] = useState<Launched | null>(null);
@@ -127,6 +132,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     setSent({ mint: of.mint, symbol: of.symbol, token: picked, choices: c, exact, oiCapUsd: picked ? terms?.oiCapUsd ?? null : null });
     void T.launch(c, of);
   };
+  useEffect(() => { if (T.opened && sent?.exact && sent.choices.feesTo) rememberFeesTo(T.opened, sent.choices.feesTo); }, [T.opened, sent]);
   const symbol = token?.symbol || "this token", there = token && marketsOn ? marketsOn(token.mint) : [];
   // the ones this browser started, then those the chain shows; the same market once
   const half = [...T.unfinished, ...unopened.filter((u) => !T.unfinished.some((x) => x.record === u.record) && u.market !== T.opened).map((u) => ({ ...u, unsure: false, chose: null, buffered: true }))];
@@ -150,13 +156,13 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     { key: "open", text: "Add your liquidity and open", cost: `${usdc(choices.lpAmount)} USDC` },
   ];
 
-  if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={split} onAgain={leave} />;
+  if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={splitFor(sent.choices.feesTo)} onAgain={leave} />;
 
   return (
     <div data-testid="launch-panel" className="flex flex-col gap-4">
       {!T.busy && half.map((u) => (
         <section key={u.record} data-testid={`launch-unfinished-${u.record}`} className="flex flex-wrap items-center justify-between gap-3 border border-[var(--warning)]/40 bg-[var(--warning)]/[0.05] px-4 py-3">
-          <p className="text-[13px] text-[var(--text)]">Your {u.symbol} market is not open yet. <span className="text-[var(--text-secondary)]">{u.unsure ? "It is not known yet whether it reached the network. That is settled within five minutes, and then you can go on here. You can also forget it: if it did arrive, its market ends by itself, and only the rent of its accounts is spent, none of your USDC." : `Finishing puts in ${usdc(toFinish(u).lpAmount)} USDC of liquidity${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC as the loss buffer`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}% and ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " This browser does not have your choices, so these are the cautious ones." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)} USDC, but your wallet has less now.` : ""}`}</span></p>
+          <p className="text-[13px] text-[var(--text)]">Your {u.symbol} market is not open yet. <span className="text-[var(--text-secondary)]">{u.unsure ? "It is not known yet whether it reached the network. That is settled within five minutes, and then you can go on here. You can also forget it: if it did arrive, its market ends by itself, and only the rent of its accounts is spent, none of your USDC." : `Finishing puts in ${usdc(toFinish(u).lpAmount)} USDC of liquidity${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC as the loss buffer`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}% and ${leverageWords(toFinish(u).maxLevX100)}.${u.chose?.feesTo === "buffer" ? " Your share of the fees goes to its loss buffer." : ""}${!u.chose ? " This browser does not have your choices, so these are the cautious ones." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)} USDC, but your wallet has less now.` : ""}`}</span></p>
           <Button size="sm" variant="primary" data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => press(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record }, !!u.chose)}>Finish launch</Button>
           {u.unsure && <Button size="sm" variant="secondary" data-testid="launch-forget" onClick={() => T.forget(u.record)}>Forget it</Button>}
         </section>
@@ -186,7 +192,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
 
       {token && T.offer?.phase !== "refused" && (
         <>
-          <LaunchSettings terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy} />
+          <LaunchSettings terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
+            rewards={canChoose ? <FeeChoice value={feesTo} onChange={setFeesTo} wallet={splits!.wallet} buffer={splits!.buffer!} disabled={T.busy} /> : undefined} />
 
           <section className={`${box} grid gap-x-8 gap-y-4 lg:grid-cols-[1fr_360px]`}>
             {T.busy ? <Steps steps={steps} at={T.stage} note={note} /> : <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} />}

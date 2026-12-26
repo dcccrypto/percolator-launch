@@ -19,6 +19,7 @@ import { canSignTogether, sendStep, signTogether } from "@/lib/engine/addons/lau
 import { NOTHING_TO_CLAIM, planClaim, readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
 import { BusyButton, StatTile } from "@/components/lean/app/kit";
 import { usd } from "@/components/lean/app/ui";
+import { BUFFER_SHARED } from "./FeeChoice";
 
 /** dollars with cents, and a small amount is never shown as nothing */
 export const money = (v: bigint): string => (v > 0n && v < 10_000n ? "under $0.01" : usd(v));
@@ -88,17 +89,19 @@ type Claim = ReturnType<typeof useClaim>;
 
 export const Said: FC<{ c: Claim; of: string }> = ({ c, of }) => (c.said?.of === of ? <p data-testid={`earnings-said-${of}`} role="status" className={`mt-2 text-[12px] ${c.said.bad ? "text-[var(--short)]" : "text-[var(--long)]"}`}>{c.said.text}</p> : null);
 
-const share = (e: Earnings) => `${Number(e.shareBps) / 100}% of the trading fees is yours. It comes to your wallet by itself once a market has collected $1; Claim pays what waits now. A market's first claim can cost about 0.002 SOL (a token account). Spread is not here: it goes straight into your liquidity.`;
+const share = (l: readonly Earnings[]) => `${l.every((e) => e.shareBps === l[0]!.shareBps) ? `${Number(l[0]!.shareBps) / 100}%` : "A part"} of the trading fees is yours. It comes to your wallet by itself once a market has collected $1; Claim pays what waits now. A market's first claim can cost about 0.002 SOL (a token account). Spread is not here: it goes straight into your liquidity.`;
 
 /** above several markets: everything that waits in them */
 export const EarningsTotal: FC<{ list: readonly Earnings[]; c: Claim; disabled?: boolean }> = ({ list, c, disabled }) => {
   if (!list.length) return null;
-  const claimable = list.reduce((s, e) => s + e.claimable, 0n), claimed = list.reduce((s, e) => s + e.claimed, 0n), due = list.filter((e) => e.claimable >= CLAIM_ALL_FLOOR);
+  // a market whose creator's part goes into its loss buffer never pays the creator: its own block says so
+  const paid = list.filter((e) => e.shareBps > 0n), claimable = paid.reduce((s, e) => s + e.claimable, 0n), claimed = paid.reduce((s, e) => s + e.claimed, 0n), due = paid.filter((e) => e.claimable >= CLAIM_ALL_FLOOR);
+  if (!paid.length) return null;
   return (
     <div data-testid="earnings-total" className="border-t border-[var(--border)] px-4 py-3 sm:px-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap gap-x-10 gap-y-2">
-          <StatTile label="Fees to claim" testid="earnings-total-claimable" value={money(claimable)} help={share(list[0]!)} />
+          <StatTile label="Fees to claim" testid="earnings-total-claimable" value={money(claimable)} help={share(paid)} />
           <StatTile label="Paid to you so far" testid="earnings-total-claimed" value={money(claimed)} />
         </div>
         {due.length > 1 ? <BusyButton size="sm" variant="primary" data-testid="earnings-claim-all" disabled={disabled || c.busy !== null} busy={c.busy === "all"} onClick={() => void c.claim("all", due)}>Claim all ({due.length})</BusyButton> : null}
@@ -112,9 +115,14 @@ export const EarningsTotal: FC<{ list: readonly Earnings[]; c: Claim; disabled?:
 export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: boolean }> = ({ e, c, disabled }) => {
   if (!e) return null;
   const id = e.market.toBase58();
+  if (e.shareBps === 0n) return (
+    <div data-testid={`earnings-${id}`} data-to="buffer" className="min-w-0">
+      <StatTile label="Fees to the loss buffer" testid={`earnings-buffered-${id}`} value={money(e.buffered)} help={<>You chose at launch that your part of the fees goes to this market&apos;s loss buffer, and it stays so. Nothing is paid to you. {BUFFER_SHARED}</>} sub={<><span className="tabular-nums text-[var(--text)]">{money(e.bufferWaits)}</span> on its way</>} />
+    </div>
+  );
   return (
     <div data-testid={`earnings-${id}`} className="flex min-w-0 flex-col items-start gap-2">
-      <StatTile label="Earned" value={money(e.claimable + e.claimed)} help={<><span data-testid={`earnings-claimed-${id}`}>{money(e.claimed)}</span> was paid to you so far. {share(e)}</>} sub={<><span data-testid={`earnings-claimable-${id}`} className="tabular-nums text-[var(--text)]">{money(e.claimable)}</span> to claim</>} />
+      <StatTile label="Earned" value={money(e.claimable + e.claimed)} help={<><span data-testid={`earnings-claimed-${id}`}>{money(e.claimed)}</span> was paid to you so far. {share([e])}</>} sub={<><span data-testid={`earnings-claimable-${id}`} className="tabular-nums text-[var(--text)]">{money(e.claimable)}</span> to claim</>} />
       <BusyButton size="sm" variant={e.claimable > 0n ? "primary" : "secondary"} data-testid={`earnings-claim-${id}`} disabled={disabled || c.busy !== null || e.claimable === 0n} busy={c.busy === id} onClick={() => void c.claim(id, [e])}>Claim</BusyButton>
       <Said c={c} of={id} />
     </div>

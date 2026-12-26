@@ -8,6 +8,7 @@ import { PublicKey, type Connection, type TransactionInstruction } from "@solana
 import { LeanClient, SIDE, STATUS, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan, EngineRefusal } from "../context";
+import { ownCfgs } from "../deployment";
 import { PressChanged, positionChanged, sameSize } from "../../press";
 import type { EnginePlan } from "../../types";
 import { scanAccounts } from "../../scan";
@@ -123,7 +124,7 @@ export async function discoverRiskCfg(ctx: AddonsContext, market: PublicKey, cre
   const risk = ctx.dep.risk, l = ctx.dep.launcher;
   if (!risk) return null;
   const core = { core: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex };
-  const who = creator ?? (l ? (await readMarketCreator(ctx.conn, { ...core, launcherProgram: l.program, launcherCfgs: [l.cfg], market }))?.creator : null);
+  const who = creator ?? (l ? (await readMarketCreator(ctx.conn, { ...core, launcherProgram: l.program, launcherCfgs: ownCfgs(l), market }))?.creator : null);
   return who ? readRiskCfg(ctx.conn, { ...core, riskProgram: risk.program, market, creator: who }) : null;
 }
 
