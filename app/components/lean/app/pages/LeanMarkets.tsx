@@ -12,6 +12,7 @@ import { useStars } from "@/hooks/lean/useStars";
 import { EarlierMoney } from "../../addons/ClosedSeats";
 import { ButtonLink, Empty, Page, SearchField, Segmented, Tabs, type Option, type SortState } from "../../kit";
 import { MarketTable, type MarketLine } from "../markets/MarketTable";
+import { Onboard } from "../start/Onboard";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { isCreator, isLpAuth, useOrderedMarkets } from "../shared";
 import { useNamed } from "./portfolio/names";
@@ -85,18 +86,19 @@ export default function LeanMarkets() {
       <DeploymentGate error={m.isEarly ? null : app.error} ready={!!app.adapter || m.isEarly}>
         <LookNote m={m} />
         <EarlierMoney ctx={app.addons.ctx} wallet={wallet ?? null} items={m.items ?? null} />
+        <Onboard />
         <div className="rounded-panel bg-panel">
           <div className="md:flex md:items-stretch">
             <Tabs tabs={TABS} value={tab} onChange={setTab} label="Which markets" className="min-w-0 flex-1" />
-            {/* one box: beside the tabs, on a phone under them */}
-            <div className="flex items-center p-2 md:border-b md:border-line md:py-0"><SearchField hotkey testid="lean-markets-search" label="Search a name or address" placeholder="Search" value={q} onChange={setQ} className="w-full md:w-60" /></div>
-          </div>
-          {own ? null : (
-            <div className="flex items-center justify-end px-2 py-1">
-              <Segmented size="s" label="Market state" value={filter} onChange={setFilter} className="max-md:w-full"
-                options={filters.map((f) => ({ id: f.key, testid: `lean-markets-filter-${f.key}`, label: f.key === "all" ? f.label : `${f.label} ${counts[f.key]}` }))} />
+            {/* beside the tabs, on a phone under them: the state that is shown, and the search */}
+            <div className="flex gap-2 p-2 max-md:flex-col-reverse md:items-center md:border-b md:border-line md:py-0">
+              {own ? null : (
+                <Segmented size="s" label="Market state" value={filter} onChange={setFilter}
+                  options={filters.map((f) => ({ id: f.key, testid: `lean-markets-filter-${f.key}`, label: f.key === "all" ? f.label : `${f.label} ${counts[f.key]}` }))} />
+              )}
+              <SearchField hotkey testid="lean-markets-search" label="Search a name or address" placeholder="Search" value={q} onChange={setQ} className="w-full md:w-60" />
             </div>
-          )}
+          </div>
           {(m.error || m.addonsError) && !m.items ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-markets-error" /> : null}
           {m.items && lines.length === 0 ? (
             m.ordered.length > 0

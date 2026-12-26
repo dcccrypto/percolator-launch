@@ -11,8 +11,8 @@ export const markUsd = (it: Pick<MarketItem, "markPrice">): number => Number(it.
 
 /** the last 24 h as points `[seconds before now, price against now]` */
 export type SparkLine = [number, number][];
-export function useIndexStats(): { sparkOf: (it: Pick<MarketItem, "asset" | "markPrice" | "mint">) => SparkLine | null; forMarket: (it: Pick<MarketItem, "asset" | "markPrice" | "mint">) => DayStats | null; volumeOf: (it: Pick<MarketItem, "address">) => number | null } {
-  const { data } = useSWR("/api/lean/index-stats", async (u: string) => {
+export function useIndexStats(): { /** the first answer is still on its way: a bar, not a dash */ pending: boolean; sparkOf: (it: Pick<MarketItem, "asset" | "markPrice" | "mint">) => SparkLine | null; forMarket: (it: Pick<MarketItem, "asset" | "markPrice" | "mint">) => DayStats | null; volumeOf: (it: Pick<MarketItem, "address">) => number | null } {
+  const { data, error } = useSWR("/api/lean/index-stats", async (u: string) => {
     const r = await fetch(u);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     return (await r.json()) as { stats?: Record<string, IndexStats | null>; tokens?: Record<string, number>; lines?: Record<string, SparkLine>; volume?: Record<string, number> | null };
@@ -25,5 +25,5 @@ export function useIndexStats(): { sparkOf: (it: Pick<MarketItem, "asset" | "mar
   const volumeOf = useCallback((it: Pick<MarketItem, "address">) => (data?.volume ? data.volume[it.address.toBase58()] ?? 0 : null), [data]);
   // by mint for a token, by symbol for a major, and for a major only when its figures are this market's (as forMarket)
   const sparkOf = useCallback((it: Pick<MarketItem, "asset" | "markPrice" | "mint">): SparkLine | null => (it.mint ? data?.lines?.[it.mint] ?? null : it.asset && forMarket(it) ? data?.lines?.[it.asset] ?? null : null), [data, forMarket]);
-  return { forMarket, volumeOf, sparkOf };
+  return { pending: !data && !error, forMarket, volumeOf, sparkOf };
 }

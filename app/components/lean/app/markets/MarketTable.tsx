@@ -53,9 +53,11 @@ function stateOf(it: MarketItem): { group: ReturnType<typeof marketGroup>; word:
   return { group: s.group, word: s.text, tone: stopped ? "warn" : s.group === "live" ? "long" : "dim", why: openBlockLine(it) ?? undefined };
 }
 
-const NameCell: FC<{ line: MarketLine; intent: ReturnType<typeof useMarketIntent> }> = ({ line: { it, name, more, open, onMore, under, twin }, intent }) => {
+const NameCell: FC<{ line: MarketLine; brief?: boolean; intent: ReturnType<typeof useMarketIntent> }> = ({ line: { it, name, more, open, onMore, under, twin }, brief, intent }) => {
   const s = stateOf(it), { volumeOf } = useIndexStats(), v = volumeOf(it);
-  const facts = [it.mint ? `mint ${shortMint(it.mint)}` : null, it.flags?.length ? flagWords(it.flags).join(", ") : null, twin && it.creator ? `by ${it.creator.toBase58().slice(0, 4)}` : null].filter(Boolean).join(" · ");
+  // the start page says what stands behind a market; the full list also says which token it is (anyone can launch under any name)
+  const pool = it.limitsInput?.lpEquity ?? it.trading?.lpEquity ?? null;
+  const facts = [brief && pool !== null ? `pool ${moneyText(pool, { whole: true, short: true })}` : null, !brief && it.mint ? `mint ${shortMint(it.mint)}` : null, it.flags?.length ? flagWords(it.flags).join(", ") : null, twin && it.creator ? `by ${it.creator.toBase58().slice(0, 4)}` : null].filter(Boolean).join(" · ");
   return (
     <span className={`flex min-w-0 items-center gap-2 ${under ? "md:pl-6" : ""}`} {...intent(it)}>
       <MarketImg it={it} size={24} />
@@ -67,7 +69,7 @@ const NameCell: FC<{ line: MarketLine; intent: ReturnType<typeof useMarketIntent
         </span>
         <span data-testid="lean-row-facts" className="truncate text-label text-soft">
           {s.word !== "Trading" ? <span className={`md:hidden ${s.tone === "warn" ? "text-warn" : ""}`}>{s.word} · </span> : null}
-          {v === null ? null : <span className="md:hidden"><span className="fig">{moneyText(v, { short: true, whole: true })}</span> traded · </span>}
+          {v === null ? null : <span className="md:hidden"><span className="fig">{moneyText(v, { short: true, whole: true })}</span> vol · </span>}
           {facts}
         </span>
         <span className="sr-only"><MarketWarnings it={it} /></span>
@@ -98,15 +100,15 @@ export const MarketTable: FC<{
   lines: readonly MarketLine[] | undefined; brief?: boolean; sort?: SortState | null; onSort?: (s: SortState | null) => void; label: string; testid?: string; empty?: ReactNode; loading?: number;
   /** the line that stands across the table before this row */ before?: (line: MarketLine) => ReactNode;
 }> = ({ lines, brief, sort, onSort, label, testid, empty, loading, before }) => {
-  const { forMarket, volumeOf, sparkOf } = useIndexStats(), intent = useMarketIntent(), stars = useStars();
+  const { pending, forMarket, volumeOf, sparkOf } = useIndexStats(), intent = useMarketIntent(), stars = useStars();
   const columns = useMemo(() => {
-    const change = (it: MarketItem) => forMarket(it)?.change24h ?? null;
+    const change = (it: MarketItem) => forMarket(it)?.change24h ?? null, day = (it: MarketItem) => (pending ? undefined : change(it)), traded = (it: MarketItem) => (pending ? undefined : volumeOf(it));
     const all: (Column<MarketLine> & { brief?: boolean })[] = [
-      { id: "market", label: "Market", align: "left", phone: "lead", brief: true, sort: (r) => r.name, cell: (r) => <NameCell line={r} intent={intent} /> },
-      { id: "price", label: "Price", phone: "side", brief: true, sort: (r) => tokenUsd(r.it.markPrice, tokensPer(r.it)), cell: (r) => <span className="inline-grid justify-items-end leading-4"><Price it={r.it} /><Figure kind="change" v={change(r.it)} className="text-label md:hidden" /></span> },
-      { id: "change", label: "24h", testid: "lean-sort-change", phone: "hide", brief: true, sort: (r) => change(r.it), cell: (r) => <Figure testid="lean-row-day" kind="change" v={change(r.it)} /> },
+      { id: "market", label: "Market", align: "left", phone: "lead", brief: true, sort: (r) => r.name, cell: (r) => <NameCell line={r} brief={brief} intent={intent} /> },
+      { id: "price", label: "Price", phone: "side", brief: true, sort: (r) => tokenUsd(r.it.markPrice, tokensPer(r.it)), cell: (r) => <span className="inline-grid justify-items-end leading-4"><Price it={r.it} /><Figure kind="change" v={day(r.it)} className="text-label md:hidden" /></span> },
+      { id: "change", label: "24h", testid: "lean-sort-change", phone: "hide", brief: true, sort: (r) => change(r.it), cell: (r) => <Figure testid="lean-row-day" kind="change" v={day(r.it)} /> },
       { id: "line", label: "Last 24h", phone: "hide", brief: true, from: "lg", cell: (r) => <Spark points={sparkOf(r.it)} /> },
-      { id: "volume", label: "Volume 24h", phone: "hide", brief: true, from: brief ? "lg" : undefined, sort: (r) => volumeOf(r.it), cell: (r) => <Figure testid="lean-row-volume" kind="money" short whole v={volumeOf(r.it)} /> },
+      { id: "volume", label: "Volume 24h", phone: "hide", brief: true, from: brief ? "lg" : undefined, sort: (r) => volumeOf(r.it), cell: (r) => <Figure testid="lean-row-volume" kind="money" short whole v={traded(r.it)} /> },
       { id: "oi", label: "Open interest", phone: "hide", from: "lg", sort: (r) => openInterestNotional(r.it), cell: (r) => <Figure kind="money" short whole v={openInterestNotional(r.it)} /> },
       { id: "funding", label: "Funding 1h", title: "Positive: longs pay shorts", phone: "hide", from: "xl", sort: (r) => (r.it.funding.kind === "relay" ? r.it.funding.rateE6 : null), cell: (r) => <span className="fig">{fundingText(r.it, 1)}</span> },
       { id: "pool", label: "Pool", title: "Room long and short, and the money in the pool", phone: "hide", from: "xl", sort: (r) => r.it.limitsInput?.lpEquity ?? r.it.trading?.lpEquity ?? null, cell: (r) => <Pool it={r.it} /> },
@@ -116,7 +118,7 @@ export const MarketTable: FC<{
     if (brief) return all.filter((c) => c.brief);
     const star: Column<MarketLine> = { id: "star", label: <span className="sr-only">Starred</span>, phone: "hide", width: "32px", align: "center", cell: (r) => <IconButton icon="star" size="s" data-testid="lean-row-star" on={stars.has(key(r.it))} aria-pressed={stars.has(key(r.it))} label={`${stars.has(key(r.it)) ? "Take the star off" : "Star"} ${r.name}`} onClick={() => stars.turn(key(r.it))} /> };
     return [star, ...all];
-  }, [brief, forMarket, volumeOf, sparkOf, intent, stars]);
+  }, [brief, pending, forMarket, volumeOf, sparkOf, intent, stars]);
   return (
     <DataTable testid={testid} label={label} rows={lines} columns={columns} rowKey={(r) => key(r.it)} sort={sort} onSort={onSort} before={before} loading={loading} empty={empty}
       href={(r) => `/trade/${key(r.it)}`} rowTestid="lean-market-row" rowProps={(r) => ({ "data-market": key(r.it), "data-group": marketGroup(r.it) })} />
