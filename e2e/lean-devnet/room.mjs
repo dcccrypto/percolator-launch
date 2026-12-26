@@ -4,7 +4,8 @@ const base = process.env.LEAN_E2E_BASE_URL, host = process.env.LEAN_E2E_HOSTMAP 
 const b = await chromium.launch({ executablePath: process.env.LEAN_E2E_CHROMIUM, args: host }), p = await b.newPage({ viewport: { width: 1440, height: 1000 }, ignoreHTTPSErrors: true });
 try {
   await p.goto(`${base}/markets`); await p.getByTestId("lean-market-row").first().waitFor({ timeout: 90_000 });
-  for (const x of await p.getByRole("button", { name: /Show \d+ more market/ }).all()) await x.click();
+  // each goes away with its press, so the next one is always the first
+  for (const more = p.getByRole("button", { name: /Show \d+ more market/ }); await more.count(); ) await more.first().click();
   await p.waitForTimeout(1_000);
   const rows = await p.locator("[data-market]").evaluateAll((l) => l.map((r) => ({ at: r.getAttribute("data-market"), live: (r.getAttribute("data-group") ?? "live") === "live", cells: [...r.children].map((c) => c.innerText.replace(/\s+/g, " ").trim()) })));
   const head = await p.locator("[role=columnheader], th").allInnerTexts(), i = head.findIndex((h) => /open interest/i.test(h)), state = head.findIndex((h) => /^state/i.test(h));

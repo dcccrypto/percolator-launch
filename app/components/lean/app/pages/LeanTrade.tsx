@@ -13,6 +13,7 @@ import { flagWords } from "@/lib/feeds/client";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { SeatClose, SeatMoney, SeatTicket } from "../../addons/SeatTicket";
+import { roomElsewhere } from "../../addons/seat-ticket/pool";
 import { ButtonLink, Dialog, Empty, Notice, isTyping } from "../../kit";
 import { usePositions } from "../shared";
 import { Dock, useDockHeight } from "../terminal/Dock";
@@ -20,6 +21,7 @@ import { InfoSheet } from "../terminal/InfoSheet";
 import { PHONE, RAIL, useMedia } from "../terminal/kept";
 import { useOrderToast } from "../terminal/order-toast";
 import { useLostOrder } from "../terminal/lost-order";
+import { openMarket } from "../terminal/open-market";
 import { Phone } from "../terminal/Phone";
 import { Rail } from "../terminal/Rail";
 import { LeanChart } from "../trade/LeanChart";
@@ -93,11 +95,12 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   // one position has one number on this page: the list, the table and the order box show the row's
   const mineHere = held.rows?.find((r) => r.key === key), worthKey = held.rows?.map((r) => `${r.key}:${r.notional}`).join() ?? "", worth = useMemo(() => new Map((held.rows ?? []).map((r) => [r.key, r.notional])), [worthKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
+  const other = it.bySeat ? roomElsewhere(it, m.ordered, seat.lane, buys) : null;
   const ticket = (
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">
       {/* the one step between this wallet and an order, with its button: nothing when nothing is missing */}
       {w.publicKey ? <Onboard /> : null}
-      {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} onClose={close} row={mineHere} />
+      {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} onClose={close} row={mineHere} elsewhere={other ? <button type="button" data-testid="seat-elsewhere" className="cursor-pointer underline" onClick={() => openMarket(other.address.toBase58())}>{nameOf(other)} has room for a {buys ? "long" : "short"}</button> : null} />
         : <section data-testid="lean-ticket" aria-label="Order" className="bg-panel p-3 md:rounded-panel"><p data-testid="lean-ticket-blocked" className="text-label text-warn">{tradeBlockReason(it.trading) ?? "This market takes no orders."}</p></section>}
     </div>
   );

@@ -147,7 +147,7 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   1047: say("The price in this order was not accepted.", "Try again."),
   1048: say("The price is moving fast, so openings wait a moment.", "Try again shortly. Closing still works."),
   1049: say("The price passed your limit.", "Try again at the new price."),
-  1050: say("The token's last trade and its pool are too far apart right now.", "Try again once they meet. Closing still works."),
+  1050: say("This market's price is still catching up with the token's pools.", "Try again in a minute. Closing still works."),
   1051: say("This market is full.", SMALLER),
   1052: say("It is too early for this.", "Wait a few seconds and try again."),
   1053: say("This market does not take this kind of order.", RELOAD),

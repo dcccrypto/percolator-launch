@@ -20,8 +20,11 @@ export const AWAY_MS = 3_000, HELLO_MS = 1_000, PRICE_LIVES_MS = 10_000, NEED = 
 const UNKNOWN_MS = 6_000;
 /** pools greeted at most per HELLO_MS. A server takes 10 messages a second from one page, orders included: greetings must never be why an order is told "busy" */
 export const GREET_MAX = 4;
-/** a price on show is called stopped when two servers have not spoken of it for this long, or say themselves that it is this old */
-export const QUIET_MS = 4_000, PRICE_OLD_MS = 8_000;
+/**
+ * A price on show is called stopped when two servers have not spoken of it for this long, or say themselves that it is this old. The servers look at a token's pools each 3 s and date a look 3.6 s back
+ * (whoever came before that is served by it), so a good price is 3.6 to 7.5 s old; at 12 s, where they stop using it themselves, one look has failed and the next too
+ */
+export const QUIET_MS = 4_000, PRICE_OLD_MS = 12_000;
 /** an order lives this many slots (about 16 s; the program takes at most 50). The servers wait up to 6 s of it for a price */
 export const LIFE = 40n;
 /** an order without any answer is given up after this long when no server tells the slot either */
@@ -219,7 +222,7 @@ export function closeFrom(prices: readonly bigint[], mark: bigint, buys: boolean
 export const GAP_MAX_BPS = ORDER_GAP;
 /** the servers' own prices are here: they, not the feed account, say whether the mark is near enough for an opening */
 export const pricesKnown = (prices: readonly bigint[]): boolean => prices.length >= NEED;
-/** true = no two servers could sign an opening the program takes now. Not a fast market: the chain's price also follows the token's last trade, which carries the pool's fee */
+/** true = no two servers could sign an opening the program takes now. The chain's price is a mean of 20 s and has a speed limit, so after a jump it is behind the pools for a while */
 export function tooFarApart(prices: readonly bigint[], mark: bigint, spreadBps: bigint): boolean {
   if (prices.length < NEED || mark <= 0n) return false;
   const d = (mark * (spreadBps < GAP_MAX_BPS ? spreadBps : GAP_MAX_BPS)) / 10_000n;

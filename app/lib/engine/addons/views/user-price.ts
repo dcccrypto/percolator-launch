@@ -57,8 +57,8 @@ export function capLine(p: Pick<TokenPrice, "capUsd"> | undefined, mark: bigint,
   if (!p) return null;
   const room = capRoom(p, mark, sideOi);
   if ((qty * mark) / 1_000_000n <= room) return null;
-  return room === 0n ? `This side of the market is full: ${usd0(p.capUsd)} of positions, set by how deep the token's own pools are. You can close, or take the other side.`
-    : `Only ${usd0(room)} of the ${usd0(p.capUsd)} limit on this side is free. The limit follows how deep the token's own pools are. Try a smaller size.`;
+  return room === 0n ? `This side of the market is full: ${usd0(p.capUsd)} of positions. The limit follows the token's own pools and starts small on a new market. You can close, or take the other side.`
+    : `Only ${usd0(room)} of the ${usd0(p.capUsd)} limit on this side is free. The limit follows the token's own pools and starts small on a new market. Try a smaller size.`;
 }
 
 /** the feed and the settings were read, and they cost traders more than the markets of this app may */

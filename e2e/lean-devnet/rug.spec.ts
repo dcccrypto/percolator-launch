@@ -1,6 +1,6 @@
 /**
  * A trader holds a position while the token's own pool changes under it, then while the price pushers go away. Needs a rig that can change what the price servers see:
- * LONGTAIL_RUG_FILE (read by it), LONGTAIL_MARKET, LONGTAIL_POOL, LONGTAIL_MINT, LONGTAIL_PUSHERS_CMD ("stop|start NAMES"). Every state is pictured. Closing has to work in each that has a price; with less than $5,000 on the money's side the pool sets none (the price servers' rule), and then the page has to say so and to offer the ask that fills when a price is back.
+ * LONGTAIL_RUG_FILE (read by it), LONGTAIL_MARKET, LONGTAIL_POOL, LONGTAIL_MINT, LONGTAIL_PUSHERS_CMD ("stop|start NAMES"). Every state is pictured. Closing has to work in each that has a price, also when nearly all of the pool's money is gone. When nobody can read the pool there is none ({"off":true}: two of the three providers would do), and then the page has to say so and to offer the ask that fills when a price is back.
  */
 import { test, expect, type Page } from "@playwright/test";
 import { Keypair } from "@solana/web3.js";
@@ -15,6 +15,7 @@ test.use({ viewport: { width: 1440, height: 1000 } }); test.skip(!E.LONGTAIL_RUG
 const id = (page: Page, x: string) => page.getByTestId(x).first();
 const said = async (page: Page, x: string) => ((await id(page, x).innerText({ timeout: 1_500 }).catch(() => "")) || "").replace(/\s+/g, " ").trim();
 const pool = (token: number, other: number) => fs.writeFileSync(E.LONGTAIL_RUG_FILE!, token === 1 && other === 1 ? "{}" : JSON.stringify({ pool: E.LONGTAIL_POOL, mint: E.LONGTAIL_MINT, token, other }));
+/** the price servers cannot read the pool */ const unread = () => fs.writeFileSync(E.LONGTAIL_RUG_FILE!, JSON.stringify({ off: true }));
 const pushers = (what: string, ...names: string[]) => { execFileSync(E.LONGTAIL_PUSHERS_CMD!, [what, ...names], { stdio: "ignore" }); };
 
 test("the pool is pulled, the price crashes, the pushers go away: openings wait with a reason, closing works", async ({ page, context }) => {
@@ -31,10 +32,12 @@ test("the pool is pulled, the price crashes, the pushers go away: openings wait 
     await page.getByRole("button", { name: /connect/i }).first().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
     await ticket(page); await id(page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(page, "seat-money")).not.toHaveValue("0", { timeout: 60_000 });
     await id(page, "seat-money").fill("300"); await able(true, 60_000); await order(page, "long", "100"); await expect(held(page)).toHaveCount(1); await state("1-before");
-    // somebody takes the liquidity out, a hundredth stays: no price is made of that, so nothing fills. The servers say no, the wallet may ask the network
-    pool(0.01, 0.01); await able(false, 150_000); await state("2-liquidity-pulled"); await quiet(page); await openClose(page); await box.getByTestId("seat-close-25").click(); await expect(box.getByTestId("seat-stuck")).toBeVisible({ timeout: 30_000 }); await state("3-no-price-no-close");
+    // somebody takes the liquidity out, a hundredth stays: the price stands, there is no more room than for a test, and closing works
+    const all = await tokens(); pool(0.01, 0.01); await page.waitForTimeout(20_000); await state("2-liquidity-pulled"); await quiet(page); await openClose(page); await box.getByTestId("seat-close-25").click(); await told(page, "done", /[Cc]losed/); await expect.poll(async () => (await tokens()) / all, { timeout: 15_000 }).toBeLessThan(0.77); await state("2b-a-quarter-closed"); await shut();
+    // nobody can read the pool: no price is made, so nothing fills. The servers say no, the wallet may ask the network
+    unread(); await able(false, 150_000); await quiet(page); await openClose(page); await box.getByTestId("seat-close-50").click(); await expect(box.getByTestId("seat-stuck")).toBeVisible({ timeout: 40_000 }); await state("3-no-price-no-close");
     await box.getByTestId("seat-ask-close").click(); await expect(here("seat-asked")).toBeVisible({ timeout: 45_000 }); await state("3b-asked-by-wallet"); await expect(here("seat-ask-over")).toBeVisible({ timeout: 120_000 }); await state("3c-not-filled-in-time"); expect(await tokens()).toBeGreaterThan(0);
-    // the liquidity is back, and with it a price: asked again, the keepers fill it
+    // the pool can be read again: asked again, the keepers fill it
     pool(1, 1); await page.waitForTimeout(60_000);
     for (let i = 0; i < 4 && (await held(page).count()); i++) { const again = here("seat-ask-again"); if (await again.isVisible().catch(() => false)) { await quiet(page); await again.click(); await expect(again).toHaveCount(0, { timeout: 45_000 }); } await expect.poll(async () => !(await held(page).count()) || (await again.isVisible().catch(() => false)), { timeout: 150_000, intervals: [1_000] }).toBe(true); }
     await expect(held(page)).toHaveCount(0); await state("4-back-and-closed"); await shut();
