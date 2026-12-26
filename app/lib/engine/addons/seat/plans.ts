@@ -13,9 +13,9 @@ import * as O from "./orders";
 import { keyWorks, readSeat, readSeatView } from "./read";
 import { askOver, mayAll, owesGain, ownWish, paysOut, priceFrom, type Step } from "./way-out";
 import { AT_ONCE, bookLoss, othersIn, takeOut, unpaid, whoOwes } from "./losers";
-import { FORCED, GAIN_WAITS, LATER_EMPTY, NO_NEW_PRICE, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
+import { FORCED, GAIN_WAITS, laterEmpty, NO_NEW_PRICE, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
 
-/** 7 days of 0.4 s */
+/** how long a trading key works, in slots: 7 days at 0.4 s a slot, about 4 where slots are shorter (the words say which) */
 export const KEY_SLOTS = 1_512_000n;
 type Base = { ctx: AddonsContext; pool: O.Pool; wallet: PublicKey };
 
@@ -149,7 +149,7 @@ async function leave(a: Base & { amount?: bigint }, helps: boolean): Promise<Lea
   // the pool's close is on it and still young: the money goes, the account can only be closed later (1042)
   const held = seat.forced && paysOut(seat, s.slot) && !askOver(seat, s.slot);
   const amount = a.amount ?? top, closes = a.amount === undefined && !open && empty && !held;
-  if (held && amount <= 0n && !help.claims && !help.more && !open) throw new Error(LATER_EMPTY);
+  if (held && amount <= 0n && !help.claims && !help.more && !open) throw new Error(laterEmpty());
   if (amount <= 0n && !closes && !help.claims && !help.more) throw new Error(!open ? GAIN_WAITS : [...s.markets.values()].some((m) => m.status === STATUS.ACTIVE && s.slot > m.lastOracleSlot + m.maxStaleness) ? "Nothing can be withdrawn while this market's price is too old: with a position open, the program first needs a fresh price." : "Nothing can be withdrawn right now: your money here is the margin of your position.");
   if (amount > top) throw new Error("That is more than you can take out right now.");
   const dest = getAssociatedTokenAddressSync(dex.quoteMint, wallet), taken = seat.asked && !open && !held ? await dropWhenDue(a, address, seat) : null;

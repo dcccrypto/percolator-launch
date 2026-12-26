@@ -4,6 +4,7 @@
  */
 import { readU64LE } from "@/lib/u64le";
 import { ownFeeds } from "@/lib/engine/poll";
+import { slotSeconds } from "@/lib/engine/slot-time";
 import { displaySymbol, FLAGS, MAX_MOVE_PER_MIN_BPS, type Flag, type Tier } from "./user-policy";
 
 export { displaySymbol, type Flag, type Tier };
@@ -146,14 +147,15 @@ export const feedIsLive = (r: FeedRead | null, nowSlot: bigint): boolean =>
 /** a feed further than this from the token's market price is still on its way to it */
 export const CATCH_UP_BPS = 500;
 /**
- * A feed moves at most 10% a minute from its last price, so one that slept while its token moved needs time to get there. A market started meanwhile would start on
+ * A feed moves at most 10% in 150 slots from its last price (a minute at 0.4 s a slot, 36 s on devnet), so one that slept while its token moved needs time to get there. A market started meanwhile would start on
  * a wrong price that everyone knows. null = the feed is there (or there is no market price to compare with). `market` = quote atoms per market unit, like the feed.
  */
 export function feedCatchUp(price: bigint, priceUsd: number | null, unitExp: number): { market: bigint; minutes: number } | null {
   const market = priceUsd && priceUsd > 0 ? priceUsd * 10 ** -unitExp : 0, now = Number(price);
   if (!(market >= 1) || !(now > 0) || Math.abs(market - now) * 10_000 <= market * CATCH_UP_BPS) return null;
   const step = MAX_MOVE_PER_MIN_BPS / 10_000;
-  return { market: BigInt(Math.round(market)), minutes: Math.max(1, Math.ceil(Math.log(market / now) / Math.log(market > now ? 1 + step : 1 - step))) };
+  const steps = Math.ceil(Math.log(market / now) / Math.log(market > now ? 1 + step : 1 - step));
+  return { market: BigInt(Math.round(market)), minutes: Math.max(1, Math.ceil((steps * 150 * Math.round(slotSeconds() * 1000)) / 60_000)) };
 }
 
 /** why there is still no usable price, for the person waiting */
