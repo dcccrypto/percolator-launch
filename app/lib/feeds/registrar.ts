@@ -45,6 +45,10 @@ export const REFUSED_PAUSE_MS = 30_000;
 /** nothing left the server for a feed: its count is given back, so this is what holds somebody who presses again and again */
 export const FEED_REST_MS = 5_000;
 const HOUR = 3_600_000;
+/** with the rent paid, the depth a new feed needs is this part of what a quote needs */
+export const PAID_SLACK = 0.9;
+/** the feed's address is the same at every try (deriveFeedKey), so what is there counts the next time */
+const paidLine = (lamports: number): string => `The price feed's rent (${(lamports / 1e9).toFixed(4)} SOL) is paid and stays at its address: it is used when the token passes and you press again.`;
 const NOT_WORKING = "Starting price feeds is not working right now. Try again in 10 minutes.";
 const BUSY = "Many price feeds are being started right now. Try again in half a minute.";
 const MANY = "Many price feeds are being created right now, and this hour's are used up.";
@@ -359,15 +363,21 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
   if (!feedLogComplete(ids)) return unavailable(LOADING);
 
   const [facts] = await collectFacts([mint], d.fetch);
-  const v = judge(facts!, cfg, now);
+  // the caller pays for the account: nothing is sent, or charged to anybody's limit, before the rent is there
+  const missing = (await rentFor(conn, FEED_SIZE)) - (account?.lamports ?? 0);
+  // somebody paid on a quote: a small slip since then does not turn the token away. The servers' own least depth stays
+  let v = judge(facts!, cfg, now);
+  if (v.status !== "ok" && missing <= 0) {
+    const slack = judge(facts!, { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd * PAID_SLACK, minQuoteSideUsd: Math.max(SERVERS_SIDE_USD, cfg.minQuoteSideUsd * PAID_SLACK) }, now);
+    if (slack.status !== "ok") return { status: "refused", reasons: [...v.reasons, paidLine(account!.lamports)] }; // said with the floor that a quote has
+    v = slack;
+  }
   if (v.status !== "ok") return { status: "refused", reasons: v.reasons };
   const terms: Terms = { oiCapUsd: v.oiCapUsd, spreadBps: await spreadFor(d, mint, v), priceUsd: facts!.jupPriceUsd ?? v.pools[0]?.priceUsd ?? null };
   const event: FeedEvent = {
     pf: 1, op: "feed", f: key.publicKey.toBase58(), m: mint, s: feedSymbol(facts!.symbol, mint), d: facts!.spl!.decimals, u: v.unitExp!,
     p: v.pools.map((p) => [p.dex, p.pool, p.quote]), t: v.tier!, g: v.flags,
   };
-  // the caller pays for the account: nothing is sent, or charged to anybody's limit, before the rent is there
-  const missing = (await rentFor(conn, FEED_SIZE)) - (account?.lamports ?? 0);
   if (quote) {
     const no = await refusalNow(d, cfg, ip, now, false);
     if (no) return no;

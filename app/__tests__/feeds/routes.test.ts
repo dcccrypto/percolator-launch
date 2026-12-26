@@ -54,7 +54,7 @@ describe("routes", () => {
     const thin = w.add({ pools: [{ liq: 100 }] });
     const r = await post(thin.mint);
     expect(r.status).toBe(422);
-    expect(await r.json()).toMatchObject({ status: "refused", reasons: [expect.stringContaining("$100")] });
+    expect(await r.json()).toMatchObject({ status: "refused", reasons: [expect.stringContaining("$100"), expect.stringContaining("is paid and stays")] }); // the helper pays the rent: the answer says so
     expect((await post(thin.mint, "http://evil.test")).status).toBe(403);
     expect((await post("nope")).status).toBe(400);
     vi.stubGlobal("fetch", async () => new Response("", { status: 500 }));

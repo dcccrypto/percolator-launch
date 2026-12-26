@@ -68,3 +68,25 @@ describe("F1: DexScreener's allowance", () => {
   });
 });
 
+describe("F5: a small slip after the rent is paid", () => {
+  const spec: [string, PoolSpec[]][] = [["a side just over the least", [{ dex: "ps", liq: 60_000, quoteUsd: 5_510, tokenUsd: 5_510 }, { dex: "rc", liq: 60_000, quoteUsd: 5_510, tokenUsd: 5_510 }, { dex: "r4", liq: 60_000, quoteUsd: 5_510, tokenUsd: 5_510 }]], ["the pools just over the floor", [{ dex: "ps", liq: 25_100 }]]];
+  it.each(spec)("%s: 1 %% less after paying still gets its feed, and another quote says so too", async (_n, pools) => {
+    const { mint, pools: at } = w.add({ pools });
+    expect((await ask(mint, true)).status).toBe("unfunded"); c.fund(mint);
+    at.forEach((p) => shrink(mint, p, 0.99));
+    expect((await ask(mint, true)).status).toBe("unfunded");
+    expect((await ask(mint)).status).toBe("created");
+  });
+  it("without the rent the floor is what it was", async () => {
+    const { mint, pools } = w.add({ pools: [{ dex: "ps", liq: 25_100 }] }); shrink(mint, pools[0]!, 0.99);
+    expect((await ask(mint, true)).status).toBe("refused");
+  });
+  it("a fall beyond the slack is refused, and the answer says that the rent is paid and is used again", async () => {
+    const { mint, pools } = w.add({ pools: [{ dex: "ps", liq: 25_100 }] }); c.fund(mint); shrink(mint, pools[0]!, 0.8);
+    const r = await ask(mint);
+    expect(r.status === "refused" && r.reasons.at(-1)).toBe("The price feed's rent (0.0049 SOL) is paid and stays at its address: it is used when the token passes and you press again.");
+    shrink(mint, pools[0]!, 1.25);
+    expect((await ask(mint)).status).toBe("created"); expect(c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.lamports).toBe(FEED_RENT);
+  });
+});
+
