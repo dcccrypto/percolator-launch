@@ -40,7 +40,6 @@ import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { LivePx } from "./trade/LiveMark";
 import { Change } from "./trade/Change";
 import { MarketImg, MarketName, marketFacts } from "./TokenImg";
-import { BusyButton } from "./kit";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, shortKey, tdCls, thCls, usd } from "./ui";
 import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
