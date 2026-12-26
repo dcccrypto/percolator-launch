@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** fa-6 (final review A, 26 Dec): one press at a time for each wallet and market. The guard in hooks/lean/addons/useSeat.ts `act` (`while (g.inflight)`) had no row that noticed when it was gone. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { SWRConfig } from "swr";
 import type { ReactNode } from "react";
@@ -21,6 +21,8 @@ vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o<Record<s
 
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
+import { moneyMoved, useOrderToast } from "@/components/lean/app/terminal/order-toast";
+import { Toaster, __clearToastsForTest } from "@/components/lean/kit/toast";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey;
 const wrap = ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig>;
@@ -64,4 +66,37 @@ describe("a second press on the same wallet and market while the first one is ou
     let two = true; await act(async () => { two = await result.current.leave(U1); }); expect(two).toBe(false); expect(mockState.runPlan).toHaveBeenCalledTimes(1);
     await act(async () => { finish(false); await one; }); await waitFor(() => expect(result.current.busy).toBeNull()); await act(async () => { await result.current.enter(U1, false); }); expect(mockState.runPlan).toHaveBeenCalledTimes(2);
   });
+});
+
+/** ux-eyes2-1226, 26 Dec: a wallet with 0.00002 SOL was told "It may still go through" about an order that was never built. Whether a press left the browser is known from what it did, not from its words */
+describe("a press that ended before the wallet was asked says that no money moved", () => {
+  beforeEach(() => vi.clearAllMocks()); afterEach(() => cleanup());
+  const end = async (run: (d: { wallet: { signTransaction(t: unknown): Promise<unknown> } }) => Promise<never>) => {
+    const t = setup(); const { result } = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap }); await waitFor(() => expect(result.current.view).toBeTruthy());
+    mockState.runPlan.mockImplementationOnce((d) => run(d as never)); await act(async () => { await result.current.enter(U1, false); }); const s = result.current.status!; expect(s.tone).toBe("bad"); return moneyMoved(s);
+  };
+  const NO_SOL = "Insufficient SOL for transaction fees and account rent. Balance: 0.000020 SOL, Required: ~0.012800 SOL (base fee: 5000 lamports). Please add at least 0.012780 SOL to your wallet.";
+  it.each([NO_SOL, "token refused: custom 1 (1)", "You have no account in this market.", "Words nobody has thought of."])("%s", async (text) => { expect(await end(async () => { throw new Error(text); })).toBe(false); });
+  it("control: once the wallet was asked, words that say nothing stay not known", async () => { expect(await end(async (d) => { await d.wallet.signTransaction({}); throw new Error("Words nobody has thought of."); })).toBeNull(); });
+});
+
+/** ux-eyes2-1226, 26 Dec: PENGU pressed, Bonk opened while the wallet was still open: "Waiting for your wallet…" stood for ever under PENGU and under an order for Bonk that nobody made */
+describe("a press whose market has left the screen ends in its own toast", () => {
+  beforeEach(() => vi.clearAllMocks()); afterEach(() => { cleanup(); act(() => __clearToastsForTest()); });
+  const toasts = () => screen.queryAllByTestId("order-toast").map((x) => [x.getAttribute("data-stage"), x.textContent]);
+  const go = async () => {
+    const t = setup(); let desk!: ReturnType<typeof useSeat>, finish!: (e?: Error) => void;
+    const Page = ({ it: x }: { it: typeof t.itemA }) => { desk = useSeat(t.ctx, x, async () => {}); useOrderToast(desk, x.asset, () => `Long ${x.asset} · $30.00`, x.asset); return null; };
+    const ui = (x: typeof t.itemA | null) => <SWRConfig value={{ provider: () => new Map() }}>{x && <Page it={x} />}<Toaster /></SWRConfig>;
+    const r = render(ui(t.itemA)); await waitFor(() => expect(desk.view).toBeTruthy());
+    mockState.runPlan.mockImplementationOnce(({ press, onStatus }: { press: { check(): void }; onStatus(s: string): void }) => new Promise((res, rej) => { onStatus("Waiting for your wallet…"); finish = (e) => { try { if (e) throw e; press.check(); res({ signature: "sigA", plan: { label: "deposit", closes: false } }); } catch (x) { rej(x); } }; }));
+    let one!: Promise<boolean>; act(() => { one = desk.enter(U1, false); }); await waitFor(() => expect(toasts()).toEqual([["sign", expect.stringMatching(/^Deposit · AAA.*Waiting for your wallet/)]]));
+    return { show: async (x: "A" | "B" | null) => { r.rerender(ui(x === "A" ? t.itemA : x === "B" ? t.itemB : null)); await act(async () => { await new Promise((y) => setTimeout(y, 20)); }); }, finish: async (e?: Error) => { await act(async () => { finish(e); await one; await new Promise((y) => setTimeout(y, 20)); }); }, desk: () => desk };
+  };
+  it("another market: one toast, still under its own name, and it says that nothing was sent", async () => {
+    const p = await go(); await p.show("B"); expect(toasts()).toEqual([["sign", expect.stringContaining("Deposit · AAA")]]); expect(p.desk().status).toBeNull();
+    await p.finish(); expect(toasts()).toEqual([["failed", expect.stringMatching(/^Deposit · AAA.*after you pressed.*No money moved\./)]]);
+  });
+  it("and back again before the wallet answers: the same toast", async () => { const p = await go(); await p.show("B"); await p.show("A"); expect(toasts()).toHaveLength(1); await p.finish(new Error("User rejected the request.")); expect(toasts()).toEqual([["failed", expect.stringMatching(/^Deposit · AAA.*declined/)]]); });
+  it("the whole page gone: the same", async () => { const p = await go(); await p.show(null); expect(toasts()).toHaveLength(1); await p.finish(new Error("User rejected the request.")); expect(toasts()).toEqual([["failed", expect.stringMatching(/^Deposit · AAA.*declined.*No money moved/)]]); });
 });

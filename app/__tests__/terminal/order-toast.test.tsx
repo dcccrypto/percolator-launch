@@ -12,7 +12,7 @@ afterEach(() => { cleanup(); act(() => __clearToastsForTest()); });
 describe("moneyMoved", () => {
   const of = (text: string, unsure?: true) => moneyMoved({ text, unsure });
   it("no, where the desk says nothing happened", () => {
-    for (const t of ["Nothing was sent. Try again.", "Your position is unchanged.", "You rejected the request.", "The order was refused."]) expect(of(t)).toBe(false);
+    for (const t of ["Nothing was sent. Try again.", "Your position is unchanged.", "You rejected the request.", "The order was refused.", "Not enough SOL for the network fee: you have 0.0000, this needs about 0.0128. Get free test SOL on the Faucet page.", "Not enough USDC for this amount."]) expect(of(t)).toBe(false);
   });
   it("yes, where the desk says money is in or a part is closed", () => {
     expect(of("Your deposit is in, the order was refused.")).toBe(true);
@@ -84,5 +84,10 @@ describe("useOrderToast", () => {
   it("a wallet window that was shut without a word takes its toast with it", () => {
     const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("deposit")} />); expect(one().textContent).toContain("Deposit · RAY");
     r.rerender(<Page d={desk(null)} />); expect(toasts()).toHaveLength(0);
+  });
+  it.each([["You declined in your wallet.", 1], ["The answer got lost. Look before you press again.", 2]])("the next press: %s", (text, left) => {
+    // ux-eyes2-1226, 26 Dec: declined once, pressed again and approved; "No money moved." then stood over the open position for minutes
+    const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("buy")} />); r.rerender(<Page d={desk(null, { tone: "bad", text })} />); expect(toasts()).toHaveLength(1);
+    r.rerender(<Page d={desk("buy")} />); expect(toasts()).toHaveLength(left); expect(screen.queryByText(/No money moved/)).toBeNull(); expect(toasts().at(-1)!.getAttribute("data-stage")).toBe("sign");
   });
 });

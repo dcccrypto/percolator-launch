@@ -31,6 +31,8 @@ export interface OrderToast { id: string; sign(text?: string): void; /** `text`:
 export function orderToast(title: string): OrderToast {
   const id = `order-${++n}`; let s: ToastState = { id, title, stage: "sign" };
   const go = (p: Partial<ToastState>) => put((s = { ...s, ...p }));
+  // a refusal in which nothing moved is over with the next press: left there it would stand over the order that did go through. One that may still have moved something stays until it is read
+  const old = list.filter((x) => x.stage === "failed" && x.moved === false); old.forEach((x) => dismissToast(x.id));
   go({});
   return { id, sign: (text) => go({ stage: "sign", text }), sent: (tx, text) => go({ stage: "sent", text, tx: tx ?? s.tx }), done: (text, o) => go({ stage: "done", text, tx: o?.tx ?? s.tx }), fail: (text, o) => go({ stage: "failed", text, moved: o.moved, next: o.next, tx: o.tx ?? s.tx }), dismiss: () => dismissToast(id) };
 }

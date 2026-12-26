@@ -116,15 +116,19 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   } };
   const liq = after && cost?.opens && it.margins && it.limitsInput ? afterOrder({ held, buys, qty: q!, px: cost.px, mark: it.markPrice, feeBps: cost.feeBps, mmBps: closeLine(it.margins, !!it.limitsInput.book), minMm: it.limitsInput.market.minMm, imBps: it.margins.imBps, equity: noSeat ? behind : view!.account.equity, others: false }).liq : null;
   const verb = buys ? "Long" : "Short", amount = notional ? usd(nearCent(notional)) : "", what = `${asset}${amount ? ` · ${amount}` : ""}`;
+  // an order larger than what is held on the other side ends in a smaller position than its size, and the spread is paid on all of it: both are said before the press, and the button names the position that is left
+  const flips = opens && turns > 0n, worth = (v: bigint) => usd(nearCent((v * base) / 1_000_000n)), was = held > 0n ? "long" : "short", will = verb.toLowerCase();
+  const flip = flips && q ? `This closes your ${worth(turns)} ${was} and opens a ${worth(added)} ${will}. The spread is paid on all ${amount}. Close the ${was} first and you pay it only on the ${will}.` : null;
+  const press = flips ? `Flip to ${will} ${asset} · ${worth(added)}` : `${verb} ${what}`;
 
   // the words on the button, held while it is working: the panel can learn of the new seat half way, and the button must not change its size under a finger
-  const go = noSeat ? `Deposit ${paying ? `${usd(paying)} ` : ""}and ${verb.toLowerCase()} ${what}` : d.mayTrade || !view || !d.knows ? `${verb} ${what}` : `Allow and ${verb.toLowerCase()} ${what}`;
+  const go = noSeat ? `Deposit ${paying ? `${usd(paying)} ` : ""}and ${verb.toLowerCase()} ${what}` : d.mayTrade || !view || !d.knows ? press : `Allow and ${press[0]!.toLowerCase()}${press.slice(1)}`;
   // why it cannot be pressed, short enough to stand in it; the whole sentence (`stop`) stands under it
   const why = sending_(d) || !connected ? null : !q ? (typedFault(size) ? "Not a number" : "Enter an amount") : short ? "Not enough in your wallet" : !stop ? null : stop === ended ? "This market has ended" : stop === down ? "Fast trading is down" : stop === small ? (opens ? `Smallest order ${usd(d.lane.minUsd!)}` : "That part is too small")
     : stop === cap ? (room !== null && room > 0n ? `No room: ${usd(room, 0)} left` : "No room on this side") : stop === tooBig ? "More than your money can carry" : stop === nothing ? "No room right now" : stop === noFee ? "Loading the fee" : stop === empty ? (walletMoney === 0n ? "No test USDC in your wallet" : "Enter how much to put in") : stop === waits ? "Waiting for the price" : TOO_LARGE.test(stop) ? "Too large right now" : "Not possible right now";
   const sending = sending_(d), said = useRef(go);
   if (!sending) said.current = go;
   const closing = !!cost && !cost.opens, lost = !!lever && (adds || added > 0n);
-  return { a, faucet, connected, late, box, cashBox, inUsd, money, per, px, asset, view, noSeat, pos, held, base, capUsd, input, walletMoney, start, paying, short, settled, equity, adds, behind, holds, turns, core, room_, bet, lever, range, max, size, entered, q, notional, opens, gate, sideOi, free, usedUsd, under, room, users, dear, added, cap, small, after, over, tooBig, ended, waits, away, down, nothing, noFee, empty, stop, worst, least, cost, from, busy, asked, canSend, send, asText, setQty, here, pick, atLever, choose, moneyBox, liq, verb, amount, go, why, sending, said, closing, lost };
+  return { a, faucet, connected, late, box, cashBox, inUsd, money, per, px, asset, view, noSeat, pos, held, base, capUsd, input, walletMoney, start, paying, short, settled, equity, adds, behind, holds, turns, core, room_, bet, lever, range, max, size, entered, q, notional, opens, gate, sideOi, free, usedUsd, under, room, users, dear, added, cap, small, after, over, tooBig, ended, waits, away, down, nothing, noFee, empty, stop, worst, least, cost, from, busy, asked, canSend, send, asText, setQty, here, pick, atLever, choose, moneyBox, liq, verb, amount, flip, press, go, why, sending, said, closing, lost };
 }
 export type SeatOrder = ReturnType<typeof useSeatOrder>;
