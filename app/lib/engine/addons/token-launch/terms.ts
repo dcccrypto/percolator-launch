@@ -23,8 +23,6 @@ export function maxOiFor(capUsd: bigint, price: bigint): bigint {
 }
 /** what the FeedRelay asks at the price step (983): is the whole cap, at this price, within the feed's? */
 export const capFits = (maxOi: bigint, price: bigint, capUsd: bigint): boolean => (maxOi * price + U - 1n) / U <= capUsd;
-/** the cap a trader sees, quote atoms */
-export const capUsdOf = (maxOi: bigint, price: bigint): bigint => (maxOi * price) / U;
 
 export const SPREAD = { min: BigInt(MIN_SPREAD_BPS), max: BigInt(MAX_SPREAD_BPS) } as const;
 export const DEFAULT_LIQUIDITY = 1_000n * U, DEFAULT_BUFFER = 200n * U, MIN_BUFFER = 50n * U;

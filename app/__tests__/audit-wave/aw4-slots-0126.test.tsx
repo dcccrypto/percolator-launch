@@ -15,7 +15,6 @@ import { LaunchRisk } from "@/components/lean/addons/LaunchSettings";
 import { useSlotSeconds } from "@/hooks/lean/useSlotSeconds";
 import { __slotSecondsForTest, learnSlotSeconds, perEightHours, slotSeconds } from "@/lib/engine/slot-time";
 import { poolLostLine } from "@/lib/engine/addons/views/quote";
-import { feedCatchUp } from "@/lib/feeds/client";
 import * as flow from "@/lib/engine/addons/token-launch/flow";
 import * as words from "@/lib/engine/addons/seat/words";
 import { waysOut, type Stand } from "@/lib/engine/addons/seat/way-out";
@@ -30,9 +29,9 @@ beforeEach(() => { acc.wallet = Keypair.generate().publicKey; });
 afterEach(() => { cleanup(); __slotSecondsForTest(); vi.useRealTimers(); });
 
 const TRUTH = [
-  { ms: 216, days: "4", pool: "13 hours", catchUp: 5, feed: "32 s", ended: "16 min", empty: "32 s" },
-  { ms: 239, days: "4", pool: "15 hours", catchUp: 5, feed: "36 s", ended: "18 min", empty: "36 s" },
-  { ms: 400, days: "7", pool: "25 hours", catchUp: 8, feed: "60 s", ended: "30 min", empty: "60 s" },
+  { ms: 216, days: "4", pool: "13 hours", feed: "32 s", ended: "16 min", empty: "32 s" },
+  { ms: 239, days: "4", pool: "15 hours", feed: "36 s", ended: "18 min", empty: "36 s" },
+  { ms: 400, days: "7", pool: "25 hours", feed: "60 s", ended: "30 min", empty: "60 s" },
 ];
 
 describe.each(TRUTH)("-02 at $ms ms a slot, the waits are said as they are", (t) => {
@@ -47,7 +46,6 @@ describe.each(TRUTH)("-02 at $ms ms a slot, the waits are said as they are", (t)
   });
   it("a pool that lost a fifth opens again after 216,000 slots", () => expect(poolLostLine(1_000n * U, 200n * U)).toContain(`in about ${t.pool}.`));
   it("a feed goes 10% of its price in 150 slots", () => {
-    expect(feedCatchUp(100_000_000n, 200, -6)!.minutes).toBe(t.catchUp);
     render(<LaunchRisk />);
     expect(document.body.textContent).toContain(`at most 10% every ${t.feed}.`);
   });

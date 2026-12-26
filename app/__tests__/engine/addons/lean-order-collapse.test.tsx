@@ -1,14 +1,13 @@
 // @vitest-environment happy-dom
-/** Order of markets and order size: own markets first, a default size that fits, "too large: max about X". */
+/** Order size: a default size that fits, "too large: max about X". */
 import { describe, it, expect } from "vitest";
-import { PublicKey, Keypair } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { limitsView, maxOrderQty, type LimitsInput, type RiskCfg } from "@/lib/engine/addons/views/limits";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import { tradeGate } from "@/lib/engine/addons/views/quote";
-import { orderMarkets, startsOpen } from "@/lib/engine/addons/views/market-order";
 import { formatUnits } from "@/lib/engine/units";
 const U = 1_000_000n;
 const k = PublicKey.default;
@@ -23,24 +22,6 @@ const relay = { mode: 1, version: 3, fundCarry: 0n, carrySign: 0, halt: 0, multB
 const baseItem = (o: Partial<MarketItem>): MarketItem => ({
   address: new PublicKey("11111111111111111111111111111112"), label: "Test market", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: k,
   limits: limitsView(baseInput), limitsInput: baseInput, riskCfg: k, position: { side: "long", notional: 1_000n * U }, nowSlot: 300n, ...o,
-});
-
-const input = baseInput, item = baseItem;
-const key = () => Keypair.generate().publicKey;
-const M = (label: string, o: Partial<MarketItem> = {}) => item({ label, address: key(), position: null, ...o });
-
-describe("market order and collapse (F6, F7)", () => {
-  const me = key(), other = key();
-  const a = M("a"), b = M("b", { position: { side: "long", notional: 5n } }), c = M("c", { creator: me }), d = M("d", { creator: other }), e = M("e", { creator: me, position: { side: "short", notional: 1n } });
-  it("created markets first, then positions, then the rest, chain order kept inside each group", () => {
-    expect(orderMarkets([a, b, c, d, e], me).map((x) => x.label)).toEqual(["c", "e", "b", "a", "d"]);
-    expect(orderMarkets([a, b, c], null).map((x) => x.label)).toEqual(["b", "a", "c"]);
-  });
-  it("the first market and own / position markets start open, the rest collapsed", () => {
-    expect([a, b, c, e].map((m) => startsOpen(m, 1, me))).toEqual([false, true, true, true]);
-    expect(startsOpen(a, 0, me)).toBe(true);
-    expect(startsOpen(a, 1, me)).toBe(false);
-  });
 });
 
 describe("order size (F2)", () => {

@@ -4,8 +4,7 @@
  */
 import { readU64LE } from "@/lib/u64le";
 import { ownFeeds } from "@/lib/engine/poll";
-import { slotSeconds } from "@/lib/engine/slot-time";
-import { displaySymbol, FLAGS, MAX_MOVE_PER_MIN_BPS, type Flag, type Tier } from "./user-policy";
+import { displaySymbol, FLAGS, type Flag, type Tier } from "./user-policy";
 
 export { displaySymbol, type Flag, type Tier };
 
@@ -115,8 +114,6 @@ export const shortMint = (mint: string): string => `${mint.slice(0, 4)}…${mint
 /** token mints are MAINNET mints even in the devnet app (the price is the real token's), so the explorer link carries no cluster */
 export const mintExplorerUrl = (mint: string): string => `https://explorer.solana.com/address/${mint}`;
 const unitCount = (unitExp: number): string => (unitExp === -12 ? "1M " : unitExp === -9 ? "1,000 " : "");
-/** null when a unit of the market is one token */
-export const unitText = (symbol: string, unitExp: number): string | null => (unitExp === -6 ? null : `1 unit of this market = ${unitExp === -12 ? "1,000,000" : "1,000"} ${symbol}`);
 /** "$23.41 per 1M BONK": `priceE6` is quote atoms per market unit */
 export function priceText(priceE6: bigint, symbol: string, unitExp: number): string {
   const v = Number(priceE6) / 1e6;
@@ -152,20 +149,6 @@ export function readFeedAccount(data: Uint8Array, nowSlot: bigint): FeedRead | n
 /** a price a market could be launched on right now */
 export const feedIsLive = (r: FeedRead | null, nowSlot: bigint): boolean =>
   !!r && !r.paused && r.price > 0n && r.limPrice > 0n && nowSlot - r.publishSlot <= FEED_MAX_AGE_SLOTS && r.conf * 10_000n <= r.price * FEED_MAX_CONF_BPS;
-
-/** a feed further than this from the token's market price is still on its way to it */
-export const CATCH_UP_BPS = 500;
-/**
- * A feed moves at most 10% in 150 slots from its last price (a minute at 0.4 s a slot, 36 s on devnet), so one that slept while its token moved needs time to get there. A market started meanwhile would start on
- * a wrong price that everyone knows. null = the feed is there (or there is no market price to compare with). `market` = quote atoms per market unit, like the feed.
- */
-export function feedCatchUp(price: bigint, priceUsd: number | null, unitExp: number): { market: bigint; minutes: number } | null {
-  const market = priceUsd && priceUsd > 0 ? priceUsd * 10 ** -unitExp : 0, now = Number(price);
-  if (!(market >= 1) || !(now > 0) || Math.abs(market - now) * 10_000 <= market * CATCH_UP_BPS) return null;
-  const step = MAX_MOVE_PER_MIN_BPS / 10_000;
-  const steps = Math.ceil(Math.log(market / now) / Math.log(market > now ? 1 + step : 1 - step));
-  return { market: BigInt(Math.round(market)), minutes: Math.max(1, Math.ceil((steps * 150 * Math.round(slotSeconds() * 1000)) / 60_000)) };
-}
 
 /** why there is still no usable price, for the person waiting */
 export function feedProblem(r: FeedRead | null, nowSlot: bigint): string {

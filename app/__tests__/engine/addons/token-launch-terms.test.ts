@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** The numbers of a launch: what the program checks again at the price step (FeedRelay 983), and what the creator may choose. */
 import { describe, it, expect } from "vitest";
-import { capFits, capUsdOf, choiceProblems, CAP_SHARE_BPS, maxOiFor, MIN_BUFFER, offeredLiquidity, SPREAD, U } from "@/lib/engine/addons/token-launch/terms";
+import { capFits, choiceProblems, CAP_SHARE_BPS, maxOiFor, MIN_BUFFER, offeredLiquidity, SPREAD, U } from "@/lib/engine/addons/token-launch/terms";
 import { CORE_MAX_OI } from "@/lib/engine/addons/launcher/plans";
 
 let seed = 7; const rnd = (n: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return seed % n; };
@@ -9,7 +9,7 @@ describe("the cap", () => {
   it("fits the feed's at its price and still after the price rose by 10 %, for any price and cap", () => {
     for (let i = 0; i < 2_000; i++) {
       const capUsd = BigInt(1 + rnd(1_000_000)) * U, price = 1n + BigInt(rnd(2_000_000_000)) * BigInt(1 + rnd(50)), oi = maxOiFor(capUsd, price); if (oi === 0n) continue;
-      expect(capFits(oi, price, capUsd)).toBe(true); expect(oi <= CORE_MAX_OI).toBe(true); expect(capFits(oi, (price * 110n) / 100n, capUsd)).toBe(true); expect(capUsdOf(oi, price) <= (capUsd * CAP_SHARE_BPS) / 10_000n).toBe(true);
+      expect(capFits(oi, price, capUsd)).toBe(true); expect(oi <= CORE_MAX_OI).toBe(true); expect(capFits(oi, (price * 110n) / 100n, capUsd)).toBe(true); expect((oi * price) / U <= (capUsd * CAP_SHARE_BPS) / 10_000n).toBe(true);
     }
   });
   it("no price or no cap: no market; one contract over the cap does not fit", () => { expect(maxOiFor(0n, U)).toBe(0n); expect(maxOiFor(U, 0n)).toBe(0n); expect(capFits(10n * U, 100n * U, 1_000n * U)).toBe(true); expect(capFits(10n * U + 1n, 100n * U, 1_000n * U)).toBe(false); });

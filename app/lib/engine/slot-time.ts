@@ -35,6 +35,5 @@ export function slotsToText(slots: bigint): string {
   return s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : s < 172_800 ? `${(s / 3600).toFixed(1)} h` : `${Math.round(s / 86_400)} days`;
 }
 export const slotsToSecs = (slots: bigint): number => Math.round(Number(slots) * seconds);
-export const secsToSlots = (secs: bigint): bigint => BigInt(Math.round(Number(secs) / seconds));
 /** The program counts 8 hours of funding as 72,000 slots. What that is in 8 hours of clock time on this network. */
 export const perEightHours = (e6: bigint): bigint => (BigInt(Math.round((NOMINAL_SLOT_SECONDS / seconds) * 1_000_000)) * e6) / 1_000_000n;

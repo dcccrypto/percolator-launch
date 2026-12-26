@@ -8,7 +8,7 @@ import { noteCore } from "./send";
 import { PublicKey, type Connection } from "@solana/web3.js";
 import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import {
-  LeanClient, deploymentFromManifest, legCloseCapU64, signersOf, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
+  LeanClient, deploymentFromManifest, legCloseCapU64, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
   type LeanProgramKind, type LeanDeployment, type Market, type Portfolio,
 } from "@percolator/lean";
 import { portfolioHealth, type HealthInput } from "./leg-health";
@@ -117,6 +117,4 @@ export class LeanAdapter implements EngineAdapter {
   }
 }
 
-/** the signing keys a plan needs beyond the wallet (fresh accounts): sanity check used by the sender */
-export const planSignerKeys = (p: EnginePlan): PublicKey[] => signersOf(p.instructions);
 export { EngineUnsupportedError };

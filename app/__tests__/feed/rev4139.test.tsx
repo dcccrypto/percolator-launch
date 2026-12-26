@@ -10,8 +10,10 @@ import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { _resetStore, applyFeedEvent, isLive, setConnected, setTransport, rowsCover } from "@/lib/feed/store";
+import { _resetStore, applyFeedEvent, isLive, setConnected, setTransport, rowsQuietSince, _setStoreClock } from "@/lib/feed/store";
 import { overlayMarks } from "@/lib/feed/overlay";
+import { SLOW_AFTER_MS } from "@/lib/feed/limits";
+import { want } from "@/lib/feed/wants";
 import { parseFeedSub } from "@/lib/live/protocol";
 import { _resetFeeds, _setFeedEnv, type FeedSource } from "@/lib/engine/indexer-feed";
 
@@ -164,8 +166,11 @@ describe("R6 lists", () => {
     expect(result.current.rows?.length).toBe(2);
   });
   it("a ninth wanted trader, which the hub cuts, is not reported as covered", () => {
-    act(() => setTransport("hub")); const all = Array.from({ length: 9 }, (_, i) => `t${i}`);
-    expect(parseFeedSub(JSON.stringify({ t: "feed", on: true, tr: all, mk: [] }))!.tr.includes("t8")).toBe(rowsCover({ trader: "t8" }));
+    let t = Date.now(); const beat = () => applyFeedEvent({ kind: "beat", asOf: t, slot: 5, passAgeMs: 1000, ws: "up" });
+    act(() => { _setStoreClock(() => t); setTransport("hub"); setConnected(true); beat(); t += SLOW_AFTER_MS; beat(); }); const all = Array.from({ length: 9 }, (_, i) => `t${i}`), held = all.map((x) => want("trader", x));
+    expect(parseFeedSub(JSON.stringify({ t: "feed", on: true, tr: all, mk: [] }))!.tr.includes("t8")).toBe(rowsQuietSince({ trader: "t8" }) !== null);
+    expect(rowsQuietSince({ trader: "t0" })).not.toBeNull(); // the feed is live: the null above is the cut, not silence
+    held.forEach((release) => release());
   });
 });
 

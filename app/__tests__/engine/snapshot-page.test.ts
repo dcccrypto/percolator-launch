@@ -1,6 +1,6 @@
 /** The page side of the cold-start snapshot (jsdom): the <head> script's promise is picked up, a first gesture / a send / the clock end the replay, a late file is waited for. */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { armSnapshot, bootScript, pageSnapshotFetch, ROLL_MS, setVisitorReads, snapshotUrl, __resetSnapshotForTest, takeBootManifest, snapshotHits, setReplayEndHandler, WAIT_MS, MAX_AGE_MS, MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
+import { armSnapshot, bootScript, pageSnapshotFetch, ROLL_MS, setVisitorReads, snapshotUrl, __resetSnapshotForTest, takeBootManifest, setReplayEndHandler, WAIT_MS, MAX_AGE_MS, MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { invalidateReads, readEpoch } from "@/lib/engine/poll";
 
 const call = (f: typeof fetch) => f("/api/rpc", { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getSlot", params: [] }) });
@@ -17,7 +17,7 @@ describe("pageSnapshotFetch", () => {
   it("answers the first read from the file the head script fetched, with no network call", async () => {
     await arm(Promise.resolve(snapJson));
     expect(await (await call(page)).json()).toEqual({ jsonrpc: "2.0", id: 1, result: 42 });
-    expect(net).not.toHaveBeenCalled(); expect(snapshotHits()).toBe(1);
+    expect(net).not.toHaveBeenCalled();
   });
   it("a first click (or key, touch) ends it: the next read is a real one", async () => {
     await arm(Promise.resolve(snapJson));

@@ -274,24 +274,10 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
   return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions, steps: r.steps, rest: r.rest };
 }
 
-/** Plain names for the refusals a risk-controlled order can hit besides the RC's own table (decode only). */
-export const RC_REFUSAL_TEXT: Record<number, string> = {
-  1031: "the market's liquidity has no room for this size: try a smaller one",
-  122: "one of your positions on another market could not be brought up to date (for example its market has closed): close or settle that position first",
-  106: "oracle price too old, retry after the next price update",
-  107: "not enough margin on one side of this trade: try a smaller size or add collateral",
-  108: "not enough free funds on one side of this trade: try a smaller size or add collateral",
-  1023: "this order does not reduce your position",
-  1024: "the market has no room left on this side right now: try a smaller size",
-  1025: "this order would take your position above the market's current leverage limit: make it smaller or add collateral",
-  1026: "this market is too new for new orders: try again in a little while",
-  1027: "the price moved past your limit: try again",
-  1036: "the liquidity cannot be withdrawn, and the risk settings cannot be lowered, while traders still have open positions on this active market: try again once they have closed, or when the market winds down",
-};
 /** the same code means something else when the call is a set-up / settings change (InitRisk, SetDials): 1023 is badParams there */
 export const RC_SETUP_REFUSAL_TEXT: Record<number, string> = {
   1023: "the risk controller's settings were refused: the spread must be at least twice the market's trading fee, and the spread plus the size cost must stay below the gap between the market's initial and maintenance margin",
-  1036: RC_REFUSAL_TEXT[1036],
+  1036: "the liquidity cannot be withdrawn, and the risk settings cannot be lowered, while traders still have open positions on this active market: try again once they have closed, or when the market winds down",
 };
 /** 1023 is badParams on many paths; the spread wording is right only for InitRisk / SetDials, so other set-up steps get the generic one */
 export const RC_SETUP_OTHER_1023_TEXT = "the step was refused because a setting was not accepted";
