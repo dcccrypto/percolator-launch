@@ -104,9 +104,6 @@
   "colour": 2,
   "size": 21
  },
- "components/lean/app/pages/LeanTrader.tsx": {
-  "size": 9
- },
  "components/lean/app/pages/LeanWallet.tsx": {
   "size": 2
  },
