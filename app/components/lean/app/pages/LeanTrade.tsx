@@ -33,12 +33,14 @@ import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, usePosit
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
 import { TradeFrame } from "../trade/TradeFrame";
+import { LookMarket } from "../trade/LookMarket";
+import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { opensOn, tradesNow } from "@/lib/engine/market-heads";
 import { saidEarly } from "@/lib/engine/early-paint";
 import { AfterOrderLines } from "../trade/AfterOrderLines";
 import { PositionStrip } from "../trade/PositionStrip";
 import { MarketInfo } from "../trade/MarketInfo";
-import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, inputCls, mono, shortKey, usd } from "../ui";
+import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Retrying, inputCls, mono, shortKey, usd } from "../ui";
 import { useChoice, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
@@ -270,10 +272,12 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
     const said = saidEarly();
     return m.ordered.find((x) => x.address.toBase58() === said && tradesNow(x)) ?? opensOn(m.ordered) ?? (m.isEarly ? undefined : null);
   }, [m.items, m.ordered, m.isEarly, want]);
+  // the last known list in place of the live one, because a read was refused or it is old: the market is shown, with no ticket (nothing is sized or signed from it)
+  const lookOnly = !!m.isEarly && (!!app.error || !!m.failing || (m.earlyAt !== undefined && Date.now() - m.earlyAt >= MAX_TOTAL_AGE_MS));
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
   const [side, setSide] = useChoice<"long" | "short">("order", seen ?? "", "long"), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
-  const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
+  const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, lookOnly ? null : it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
   const row = usePositions().rows?.find((r) => r.key === it?.address.toBase58()), entry = row?.entry ?? null;
   // a market made a moment ago is in the list before its pool is (just-launched.ts): it is looked for until the pool is there too
   const looking = useLookFor(want && (it === null || it?.trading?.stage === "no-risk") ? want : null, m.refresh);
@@ -288,9 +292,10 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
     <div data-testid="lean-trade-page" data-engine="lean" className="mx-auto min-h-[calc(100dvh-48px)] max-w-[1920px] pb-24 md:pb-6">
       {/* the market's name and price sit in the bar; the page still needs one heading for screen readers */}
       <h1 className="sr-only">{`${name} perpetual`}</h1>
-      <DeploymentGate error={app.error} ready={!!app.adapter} loading={<TradeFrame />}>
+      <DeploymentGate error={lookOnly && it ? null : app.error} ready={!!app.adapter || (lookOnly && !!it)} loading={<TradeFrame />}>
         {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address."><Link className="underline" href="/markets">Browse markets</Link></Empty></Pad>
-          : it === undefined ? <TradeFrame />
+          : lookOnly && it ? <LookMarket it={it} name={m.nameOf(it)} m={m} />
+          : it === undefined ? <>{m.error ? <Pad><Retrying error={m.error} testid="lean-trade-retrying" /></Pad> : null}<TradeFrame /></>
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
           : it && looking && it.trading?.stage === "no-risk" && it.markPrice === 0n && !it.riskCfg ? <Pad><Empty testid="lean-trade-opening" title="Your market is open. It shows up here within a few seconds." /></Pad>
           : it === null && looking ? <Pad><Empty testid="lean-trade-looking" title="Looking for this market. A new one shows up within a few seconds." /></Pad>

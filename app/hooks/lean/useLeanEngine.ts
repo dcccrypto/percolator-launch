@@ -38,8 +38,8 @@ export function useLeanConnection(): Connection {
 
 const isEngineAccount = (x: unknown): x is EngineAccount => !!x && typeof x === "object" && "address" in x && Array.isArray((x as { positions?: unknown }).positions);
 
-/** retry delay after the n-th failed adapter load (n from 1): 3 s, 6 s, 12 s, then every 30 s */
-export const adapterRetryMs = (n: number): number => Math.min(3000 * 2 ** (n - 1), 30_000);
+/** retry delay after the n-th failed adapter load (n from 1): 2 s twice, 3 s, 5 s, then every 10 s */
+export const adapterRetryMs = (n: number): number => [2_000, 2_000, 3_000, 5_000][n - 1] ?? 10_000;
 
 export function useLeanAdapter(manifest?: unknown): { adapter: EngineAdapter | null; info: EngineInfo | null; error: string | null; connection: Connection } {
   const connection = useLeanConnection();

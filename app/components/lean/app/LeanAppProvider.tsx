@@ -21,8 +21,9 @@ import type { AddonCapabilities } from "@/lib/engine/addons/deployment";
 import { setVisitorReads } from "@/lib/engine/snapshot";
 import { invalidateReads } from "@/lib/engine/poll";
 import { lookOnly, startLook } from "@/lib/engine/first-look";
+import { useLook } from "@/hooks/lean/useLook";
 import { justLaunched, missingLaunched, notReady, onLaunched } from "@/lib/engine/addons/launcher/just-launched";
-import { closedMarketsOf, sameRead, type MarketItem } from "@/lib/engine/addons/views/read";
+import { closedMarketsOf, listIncomplete, sameRead, type MarketItem } from "@/lib/engine/addons/views/read";
 import { liveSeats, onLive, withLiveSeats } from "@/lib/engine/addons/seat/live";
 import { LiveServers } from "@/hooks/lean/addons/useLivePrice";
 import { useSeatEntries } from "@/hooks/lean/addons/useSeatEntries";
@@ -43,7 +44,16 @@ export interface LeanApp {
 }
 
 type LeanAccount = LeanData & { actions: LeanActions; wallet: PublicKey | null; quoteDecimals: number };
-type LeanMarkets = MarketLimitsData & { /** what the page file says, until `items` are there: to look at, and without the wallet's own part (first-look.ts) */ early?: MarketItem[] | undefined; loaded: boolean; addonsError: string | null };
+type LeanMarkets = MarketLimitsData & {
+  /** the last known list, until `items` are there and whole: to look at, and without the wallet's own part (first-look.ts, look.ts) */
+  early?: MarketItem[] | undefined;
+  /** this device's time of the reads behind `early` */
+  earlyAt?: number;
+  earlyTokenMarkets?: boolean;
+  /** a read this page needs has failed; it is being tried again */
+  failing?: boolean;
+  loaded: boolean; addonsError: string | null;
+};
 
 const Ctx = createContext<LeanApp | null>(null);
 const AccountCtx = createContext<LeanAccount | null>(null);
@@ -92,16 +102,29 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const live = useSyncExternalStore(onLive, liveSeats, liveSeats), items = useMemo(() => withLiveSeats(listed, wallet, live), [listed, wallet, live]);
   useSeatEntries(addons.ctx?.conn, addons.ctx?.dep.risk?.program, items);
   useSlotSeconds(addons.ctx?.conn);
-  // with a wallet the live list takes a few round trips; the markets themselves are in the page's file already
-  const [look, setLook] = useState<MarketItem[] | null>(null), done = !!m.items;
-  useEffect(() => { let on = true; void startLook().then((l) => { if (on) setLook(l); }); return () => { on = false; }; }, []);
-  useEffect(() => { if (done) setLook(null); }, [done]);
+  // with a wallet the live list takes a few round trips; the markets themselves are in the page's file already. And where reads are refused, the last known list stays (useLook)
+  const whole = !!m.items && !listIncomplete(m.items) && m.items.length > 0, failing = !!error || !!addons.error || !!m.error || listIncomplete(m.items);
+  const look = useLook(whole, failing);
   // a list that was read slowly is held back when an order page opens (usePolled): until the new one is in, the last one is looked at, so the page a click leads to does not start empty
-  const me58 = wallet?.toBase58() ?? null, seen = useRef<{ me: string | null; items: MarketItem[] } | null>(null); if (listed) seen.current = { me: me58, items: listed };
-  const before = !done && seen.current?.me === me58 ? seen.current.items : null;
-  const early = useMemo(() => { const l = done ? null : before ? lookOnly(before) : look; return l ? withLiveSeats(withStaleMarkets(l), wallet, live) : undefined; }, [done, before, look, wallet, live]);
+  const me58 = wallet?.toBase58() ?? null, seen = useRef<{ me: string | null; items: MarketItem[]; at: number } | null>(null); if (whole && listed) seen.current = { me: me58, items: listed, at: m.readAt?.() ?? Date.now() };
+  const before = !whole && seen.current?.me === me58 ? seen.current : null;
+  const lastKnown = useMemo(() => {
+    if (whole) return null;
+    const mem = before && { items: lookOnly(before.items), at: before.at, tokenMarkets: !!addons.caps?.tokenMarkets };
+    return mem && (!look || mem.at >= look.at) ? mem : look;
+  }, [whole, before, look, addons.caps]);
+  const early = useMemo(() => (lastKnown ? withLiveSeats(withStaleMarkets(lastKnown.items), wallet, live) : undefined), [lastKnown, wallet, live]);
   // `items` is the chain's list and nothing else: orders are sized and priced from it. A pushed mark is only ever drawn as text (displayMarks.tsx), which needs to know how old the list is
-  const markets: LeanMarkets = { ...m, items, early, loaded: addons.loaded, addonsError: addons.error };
+  const markets: LeanMarkets = { ...m, items, early, earlyAt: lastKnown?.at, earlyTokenMarkets: lastKnown?.tokenMarkets, failing, loaded: addons.loaded, addonsError: addons.error };
+  // nothing at all to show: the page's own reads are tried again soon (2 s, 2 s, 3 s, then every 10 s) and not only at their usual interval
+  const blank = !m.items && !early && !!(m.error);
+  useEffect(() => {
+    if (!blank) return;
+    let n = 0, t: ReturnType<typeof setTimeout>;
+    const next = () => { t = setTimeout(() => { if (!document.hidden) void again.current(); n++; next(); }, [2_000, 2_000, 3_000][n] ?? 10_000); };
+    next();
+    return () => clearTimeout(t);
+  }, [blank]);
   const dex = info?.dex?.toBase58() ?? null;
   useEffect(() => setPageDex(dex), [dex]);
   const reads = useRef({ data, m }); reads.current = { data, m };

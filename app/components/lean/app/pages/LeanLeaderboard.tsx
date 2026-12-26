@@ -44,7 +44,7 @@ export default function LeanLeaderboard() {
       <>
         <Notice testid="lean-leaderboard-note">Ranked by trading volume, not profit. Devnet test funds only.</Notice>
         {!t.enabled ? <Notice tone="warn" testid="lean-leaderboard-off">No indexer is configured for this build, so there is nothing to rank.</Notice>
-          : t.error && !rows ? <Notice tone="error" testid="lean-leaderboard-error">{t.error}</Notice>
+          : t.error && !rows ? <Notice testid="lean-leaderboard-error">{t.error}</Notice>
           : !rows ? <div data-testid="lean-leaderboard-loading" className="space-y-2">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-[44px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
           : rows.length === 0 ? <Empty testid="lean-leaderboard-empty" title="No trades yet.">The first trader to fill an order will show up here within about a minute. <Link className="underline" href="/trade">Trade now</Link></Empty>
           : (

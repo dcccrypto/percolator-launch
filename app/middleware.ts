@@ -118,11 +118,19 @@ const rpcRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 /** token pictures: a market list asks for one per row, so they have their own count and do not use up the page's other calls */
 const iconRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const ICON_RATE_LIMIT_MAX = 600;
+/**
+ * The market list's file (/api/lean/snapshot) is the same for everybody and comes from the CDN, so it does not use up a visitor's other calls. Many people share one internet address
+ * (an office, a home, a phone network): a page asks for it at load, a visitor's every 15 s, and every 2 to 5 s while reads fail. 30 such pages at their worst make 900 a minute.
+ */
+const listRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+const LIST_RATE_LIMIT_MAX = 1_800;
+type OwnCount = "icon" | "list";
+const OWN_COUNTS = { icon: { map: iconRateLimitMap, max: ICON_RATE_LIMIT_MAX }, list: { map: listRateLimitMap, max: LIST_RATE_LIMIT_MAX } } as const;
 
-function _getInMemoryRateLimit(ip: string, isRpc: boolean, isIcon = false): { allowed: boolean; remaining: number; reset: number } {
+function _getInMemoryRateLimit(ip: string, isRpc: boolean, own?: OwnCount): { allowed: boolean; remaining: number; reset: number } {
   const now = Date.now();
-  const map = isIcon ? iconRateLimitMap : isRpc ? rpcRateLimitMap : rateLimitMap;
-  const max = isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+  const map = own ? OWN_COUNTS[own].map : isRpc ? rpcRateLimitMap : rateLimitMap;
+  const max = own ? OWN_COUNTS[own].max : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
   let entry = map.get(ip);
   if (!entry || now > entry.resetAt) {
@@ -554,9 +562,9 @@ export async function middleware(request: NextRequest) {
 
   if (isApi) {
     const isRpc = request.nextUrl.pathname === "/api/rpc";
-    const isIcon = request.nextUrl.pathname.startsWith("/api/lean/token-icon/");
-    const { allowed, remaining, reset } = isIcon ? _getInMemoryRateLimit(ip, false, true) : await getRateLimit(ip, isRpc);
-    const limit = isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+    const own: OwnCount | undefined = request.nextUrl.pathname.startsWith("/api/lean/token-icon/") ? "icon" : request.nextUrl.pathname === "/api/lean/snapshot" ? "list" : undefined;
+    const { allowed, remaining, reset } = own ? _getInMemoryRateLimit(ip, false, own) : await getRateLimit(ip, isRpc);
+    const limit = own ? OWN_COUNTS[own].max : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
     // FIX(GH#1245): gate on `allowed` (the authoritative boolean) rather than
     // `remaining <= 0`.  The old guard blocked the last *allowed* request

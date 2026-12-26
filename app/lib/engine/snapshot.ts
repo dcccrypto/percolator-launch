@@ -16,6 +16,8 @@
  * it has is older than ROLL_MS. An idle visitor costs one cached file per poll instead of 15 to 40 RPC calls a minute. It ends the moment a wallet is connected.
  */
 
+import { keepFile } from "./kept";
+
 /** the file the page asks for */
 export const SNAPSHOT_PATH = "/api/lean/snapshot";
 /** pages that read more than the market list have a file of their own, which also holds the market list */
@@ -40,6 +42,8 @@ export interface Snapshot {
   partial?: true;
   /** the list of price feeds (GET /api/lean/feeds) of the same moment: which of the markets are token markets, and their names */
   feeds?: Record<string, unknown>;
+  /** this device's time at which the reads were made, set on a file as it arrives (by the <head> script, or `requestFile`). The server never sends it */
+  seenAt?: number;
   /** name and price on chain of the markets that trade, for the trade page's frame while the app starts (market-heads.ts), and the market /trade opens on. To look at only */
   heads?: Record<string, MarketHead>;
   first?: string;
@@ -115,6 +119,21 @@ interface BootGlobal { snap?: Promise<unknown>; manifest?: Promise<unknown> }
 const BOOT = "__LEAN_BOOT__";
 const boot = (): BootGlobal | undefined => (typeof window === "undefined" ? undefined : (window as unknown as Record<string, BootGlobal | undefined>)[BOOT]);
 
+/** this device's time at which a file's reads were made */
+export const readsAt = (snap: Snapshot, now: number = Date.now()): number => Math.min(now, typeof snap.seenAt === "number" ? snap.seenAt : snap.at);
+/** the <head> script's file, however old; for the last list a page shows when nothing newer comes (look.ts) */
+export async function bootFileAnyAge(): Promise<Snapshot | null> { return parseSnapshot(await Promise.resolve(boot()?.snap).catch(() => null)); }
+/** the server's file, asked for to be LOOKED at, however old it is. null = no file */
+export async function requestFile(url: string): Promise<Snapshot | null> {
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    const snap = r.ok ? parseSnapshot(await r.json()) : null;
+    if (!snap) return null;
+    snap.seenAt = Date.now() - Math.max(0, fileAge(r, snap));
+    keepFile(snap, snap.seenAt);
+    return snap;
+  } catch { return null; }
+}
 /** the page file the <head> script asked for, for looking at only (first-look.ts); null = none, or its reads are too old */
 export async function bootFile(): Promise<Snapshot | null> { const s = parseSnapshot(await Promise.resolve(boot()?.snap).catch(() => null)); return s && Date.now() - s.at < MAX_TOTAL_AGE_MS ? s : null; }
 
@@ -181,6 +200,7 @@ async function visitorSnapshot(): Promise<Snapshot | null> {
         const r = await fetch(url, { signal: AbortSignal.timeout(8_000) });
         const snap = r.ok ? parseSnapshot(await r.json()) : null;
         if (!snap || fileAge(r, snap) >= MAX_TOTAL_AGE_MS) { rollFailedAt = Date.now(); return null; }
+        keepFile(snap, now - Math.max(0, fileAge(r, snap)));
         if (visitor) roll = { snap, got: now, url, epoch }; // from when it was ASKED for: a file that arrives slowly has aged meanwhile
         return snap;
       } catch { rollFailedAt = Date.now(); return null; } finally { rollBusy = null; }
@@ -209,7 +229,7 @@ export function armSnapshot(epoch: () => number): void {
   // the epoch is checked on every use as well (usable below), so a send that began with no gesture still ends it
   checkers.push(check);
   const p = boot()?.snap;
-  if (p) pending = p.then((j) => { const s = parseSnapshot(j); if (s && !disarmed) { current = s; receivedAt = Date.now(); setTimeout(() => { if (current === s) disarmSnapshot(true); }, MAX_AGE_MS + 50); } }).catch(() => {}).finally(() => { pending = null; });
+  if (p) pending = p.then((j) => { const s = parseSnapshot(j); if (s) setTimeout(() => keepFile(s, readsAt(s)), 0); if (s && !disarmed) { current = s; receivedAt = Date.now(); setTimeout(() => { if (current === s) disarmSnapshot(true); }, MAX_AGE_MS + 50); } }).catch(() => {}).finally(() => { pending = null; });
 }
 const checkers: (() => void)[] = [];
 
@@ -250,5 +270,5 @@ const PAINT = `b.paint=function(){var s=b.file,m=/^\\/trade(?:\\/([^\\/]+))?\\/?
 /** the inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. */
 export function bootScript(manifestUrl: string | undefined): string {
   const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
-  return `try{var b=window.${BOOT}={snap:fetch(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:"")).then(function(r){return r.ok?r.json():null}).catch(function(){return null})${m}};${PAINT}}catch(e){}`;
+  return `try{var b=window.${BOOT}={snap:fetch(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:"")).then(function(r){if(!r.ok)return null;var h=r.headers,d=h?Date.parse(h.get("date")):0,a=h?Number(h.get("age")||0):0;return r.json().then(function(j){if(j&&typeof j.at==="number")j.seenAt=Date.now()-Math.max(0,d?d+a*1000-j.at:Date.now()-j.at);return j})}).catch(function(){return null})${m}};${PAINT}}catch(e){}`;
 }

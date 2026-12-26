@@ -89,8 +89,13 @@ const toldOf = (items: readonly MarketItem[] | undefined, cfg: PublicKey) => { c
  * differs in either replaces the data (the closed-market list and the incomplete flag are carried on the `items` array itself, see read.ts).
  */
 interface MarketRead { items: MarketItem[]; incomplete: boolean; unchecked: boolean; uncheckedKey: string; closedKey: string }
-const readAll = async (ctx: AddonsContext, owner: PublicKey | null): Promise<MarketRead> => {
+/** `had`: the markets of the last read that was kept. A read that lost markets to a refused call, or came back with none at all, is a failed read: the list on screen stays and it is tried again */
+const readAll = async (ctx: AddonsContext, owner: PublicKey | null, had: readonly MarketItem[] = []): Promise<MarketRead> => {
   const items = visibleItems(await readMarketItems(ctx, owner), owner);
+  if (had.length && (!items.length || listIncomplete(items))) {
+    const now = new Set(items.map((x) => x.address.toBase58())), gone = new Set(closedMarketsOf(items).map((c) => c.market.toBase58()));
+    if (had.some((x) => !now.has(x.address.toBase58()) && !gone.has(x.address.toBase58()))) throw new Error("Upstream RPC request failed: the market list came back short");
+  }
   return { items, incomplete: listIncomplete(items), unchecked: !!owner && feedUnchecked(items, owner.toBase58()), uncheckedKey: uncheckedKey(items), closedKey: closedMarketsOf(items).map((c) => `${c.market.toBase58()}:${c.holds ? 1 : 0}`).join(",") };
 };
 
@@ -103,7 +108,9 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   // an order is sized and its limit is priced from this list: it keeps `refreshMs` unless the caller says that no order can be placed on this page and the wallet holds nothing (LeanAppProvider)
   // A wallet's money on a user's market is in a seat, which its trading account says nothing about and the feed has no event for (the seat's program account trades, not the wallet): with a seat the list keeps its interval
   const [seated, setSeated] = useState(!!owner);
-  const swr = usePolled<MarketRead>(["market-limits", me], ctx ? `market-limits:${me}` : null, () => readAll(ctx!, owner), LEAN_POLL_OPTS, { oldMs: refreshMs, ticket: poll.ticket, maySlow: poll.maySlow && !seated, partial: partialRead, dataAgeMs: owner ? 0 : VISITOR_FILE_AGE_MS });
+  const kept = useRef<{ me: string | null; list: MarketItem[] }>({ me, list: [] });
+  const swr = usePolled<MarketRead>(["market-limits", me], ctx ? `market-limits:${me}` : null, () => readAll(ctx!, owner, kept.current.me === me ? kept.current.list : []), LEAN_POLL_OPTS, { oldMs: refreshMs, ticket: poll.ticket, maySlow: poll.maySlow && !seated, partial: partialRead, dataAgeMs: owner ? 0 : VISITOR_FILE_AGE_MS });
+  if (swr.data) kept.current = { me, list: swr.data.items };
   const hasSeat = !!owner && (!swr.data || swr.data.items.some((x) => !!x.seat || !!x.position));
   if (hasSeat !== seated) setSeated(hasSeat); // known one render later, like the account's own rule (useLeanData)
   // what a press is told, and that it is still out, is its own wallet's

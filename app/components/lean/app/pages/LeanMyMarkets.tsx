@@ -18,7 +18,7 @@ import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { StatusBadge, isCreator, isLpAuth, openInterestNotional, useOrderedMarkets } from "../shared";
-import { ActionStatus, ConnectPrompt, DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, shortKey, usd } from "../ui";
+import { ActionStatus, ConnectPrompt, DeploymentGate, Empty, Notice, PageShell, Panel, Retrying, Stat, StatGrid, shortKey, usd } from "../ui";
 import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
 import { MarketImg } from "../TokenImg";
 
@@ -118,18 +118,18 @@ export default function LeanMyMarkets() {
           <>
             <ActionStatus status={lm.status} error={lm.actionError} testid="lean-my-markets-status" />
             {orphans.length > 0 ? <div data-testid="lean-my-markets-results">{orphans.map((r) => <LpResultLine key={r.id} r={r} label={resultName(r.cfg)} onDismiss={lm.dismissLpResult} />)}</div> : null}
-            {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-my-markets-error">{m.error ?? m.addonsError} It retries on its own.</Notice> : null}
+            {(m.error || m.addonsError) && !m.items ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-my-markets-error" /> : null}
             {loading ? (
               <div data-testid="lean-my-markets-loading" className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-[120px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
             ) : m.items && mine.length === 0 && closedMine.length === 0 && partial ? (
-              <Notice tone="error" testid="lean-my-markets-incomplete">Could not load your markets. This is a problem reading the network, not a sign that you have none. It retries on its own.</Notice>
+              <Notice tone="warn" testid="lean-my-markets-incomplete">Could not load your markets. This is a problem reading the network, not a sign that you have none. It retries on its own.</Notice>
             ) : m.items && mine.length === 0 && closedMine.length === 0 ? (
               <Empty testid="lean-my-markets-empty" title="You have not launched a market yet">
                 <Link className="underline" href="/create">Launch a market</Link>
               </Empty>
             ) : m.items ? (
               <div data-testid="lean-my-markets-list" className="flex flex-col gap-3">
-                {partial ? <Notice tone="error" testid="lean-my-markets-incomplete">Part of your list could not be loaded, so it may be incomplete. It retries on its own.</Notice> : null}
+                {partial ? <Notice tone="warn" testid="lean-my-markets-incomplete">Part of your list could not be loaded, so it may be incomplete. It retries on its own.</Notice> : null}
                 <EarningsTotal list={earned} c={claiming} disabled={busy} />
                 {earnings.error && !earnings.data ? <Notice tone="warn" testid="earnings-error">Your fees could not be read. It retries on its own.</Notice> : null}
                 {active.length === 0 ? <Notice testid="lean-my-markets-none-active">None of your markets is active.</Notice> : null}
