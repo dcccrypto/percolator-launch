@@ -74,3 +74,5 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Type check
         run: pnpm --filter app exec tsc --noEmit
+      - name: One design system (no second button, no raw colours)
+        run: node app/scripts/check-kit.mjs
