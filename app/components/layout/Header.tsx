@@ -11,6 +11,7 @@ import { type Network, getConfig, setNetwork } from "@/lib/config";
 import { usePrefersReducedMotion } from "@/hooks/usePrefersReducedMotion";
 import { NavDropdown, type NavItem } from "./NavDropdown";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
+import { isLeanEngine } from "@/lib/engine/config";
 
 
 /* ── Navigation groups ── */
@@ -46,7 +47,7 @@ function filterForWaitlistHost(items: NavItem[], group: "menu" | "community", is
    render as plain nav links. Markets is intentionally NOT a top-level item —
    it's reached via the market switcher on the trade page + the /markets route. */
 const primaryLinks: NavItem[] = [
-  { href: "/earn", label: "Earn" },
+  ...(isLeanEngine() ? [] : [{ href: "/earn", label: "Earn" }]),
   { href: "/create", label: "Create a Market" },
 ];
 

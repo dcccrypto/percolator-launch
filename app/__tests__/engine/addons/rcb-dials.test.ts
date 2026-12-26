@@ -56,7 +56,7 @@ describe("defaults satisfy RC B dialsOk whenever the market can be enabled at al
 
 describe("the create form refuses what RC B or Core would refuse, up front", () => {
   const cfg = { minTradeFeeBps: 0n };
-  const base = { ...DEFAULT_LAUNCH, initPrice: 100n * U };
+  const base = { ...DEFAULT_LAUNCH, feedPrice: 100n * U };
   const errs = (o: object) => validateLaunch({ ...base, feed: {} as never, ...o } as never, cfg);
   it("fee too high for the margin gap (im 3% / mm 2.5% / fee 0.25%): says the largest fee", () => {
     const e = errs({ imBps: 300n, mmBps: 250n, liqFeeBps: 20n, maxMoveBps: 20n, tradeFeeBps: 25n });

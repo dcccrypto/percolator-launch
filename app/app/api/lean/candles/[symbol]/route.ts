@@ -7,13 +7,14 @@ import { type NextRequest, NextResponse } from "next/server";
 import { isLeanEngine } from "@/lib/engine/config";
 import { BAR_SECS, indexCandles, isIndexSymbol } from "@/lib/engine/index/candles";
 import { boundedSet } from "@/lib/bounded-map";
+import { observed } from "@/lib/obs/report/server";
 
 export const dynamic = "force-dynamic";
 const MEMO_MS = 20_000, MAX_ENTRIES = 200;
 const memo = new Map<string, { at: number; p: ReturnType<typeof indexCandles> }>();
 const NO_STORE = { "Cache-Control": "no-store" };
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ symbol: string }> }): Promise<NextResponse> {
+async function handleGet(req: NextRequest, { params }: { params: Promise<{ symbol: string }> }): Promise<NextResponse> {
   const { symbol } = await params, q = req.nextUrl.searchParams;
   const secs = BAR_SECS[`${q.get("timeframe") ?? "hour"}:${q.get("aggregate") ?? "1"}`];
   if (!isLeanEngine() || !isIndexSymbol(symbol)) return NextResponse.json({ error: "no index for this market" }, { status: 404, headers: NO_STORE });
@@ -32,3 +33,6 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ symb
     return NextResponse.json({ error: "price history unavailable" }, { status: 502, headers: NO_STORE });
   }
 }
+
+// every refusal and failure of this route is recorded (lib/obs/report/server.ts)
+export const GET = observed("/api/lean/candles/[symbol]", handleGet);

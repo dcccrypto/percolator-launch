@@ -4,19 +4,19 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { act, render, screen, cleanup } from "@testing-library/react";
 import { PublicKey } from "@solana/web3.js";
 
-const s = vi.hoisted(() => ({ incomplete: false, unchecked: null as string | null, reads: 0 }));
+const s = vi.hoisted(() => ({ incomplete: false, unchecked: null as string | null, reads: 0, items: [] as unknown[] }));
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null, connected: false }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/lib/engine/addons/views/read", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/read")>()), listIncomplete: () => s.incomplete, feedUnchecked: (_: unknown, m: string) => s.unchecked === m }));
 vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => ({
   ...(await orig<typeof import("@/components/lean/app/LeanAppProvider")>()),
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
-  useLeanMarkets: () => ({ refresh: async () => { s.reads++; }, items: [], busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
+  useLeanMarkets: () => ({ refresh: async () => { s.reads++; }, items: s.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
   useLeanAccount: () => ({ actions: { busy: null }, wallet: null, quoteDecimals: 6, vault: null, account: null }),
 }));
 import LeanTrade, { LOOK_EVERY_MS, LOOK_TRIES } from "@/components/lean/app/pages/LeanTrade";
 const market = new PublicKey(new Uint8Array(32).fill(7)).toBase58();
-afterEach(() => { cleanup(); vi.useRealTimers(); s.incomplete = false; s.unchecked = null; s.reads = 0; });
+afterEach(() => { cleanup(); vi.useRealTimers(); s.incomplete = false; s.unchecked = null; s.reads = 0; s.items = []; });
 
 describe("a market that is not in the list", () => {
   it("part of the list could not be read: says so and does not claim the market is missing", () => {
@@ -43,6 +43,11 @@ describe("a market that is not in the list", () => {
     expect(screen.queryByTestId("lean-trade-unread")).toBeNull();
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
     expect(s.reads).toBe(LOOK_TRIES);
+  });
+  it("a market launched a moment ago is in the list before its pool is: it is looked for until the pool is there", async () => {
+    vi.useFakeTimers(); const key = new PublicKey(market), at = (stage: string) => [{ address: key, label: "NEW", asset: null, markPrice: 1n, funding: { kind: "none", rule: "" }, relayCfg: null, limits: null, limitsInput: null, riskCfg: null, position: null, nowSlot: 0n, trading: { stage, lpEquity: 0n, lpAuth: null } }];
+    s.items = at("no-risk"); const r = render(<LeanTrade market={market} />); await act(async () => { await vi.advanceTimersByTimeAsync(LOOK_EVERY_MS); }); expect(s.reads).toBe(1);
+    s.items = at("ready"); r.rerender(<LeanTrade market={market} key="x" />); await act(async () => { await vi.advanceTimersByTimeAsync(LOOK_EVERY_MS * 4); }); expect(s.reads).toBe(1);
   });
   it("leaving the page ends the search", async () => {
     vi.useFakeTimers();
