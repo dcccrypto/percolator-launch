@@ -10,8 +10,10 @@ const { launcher: L } = companions;
 const pk = (b: Buffer, at: number) => new PublicKey(b.subarray(at, at + 32)), BPS = 10_000n;
 
 export interface Split { protocolBps: bigint; bufferBps: bigint; liquidityBps: bigint }
-export const parseRecord = (b: Buffer) => ({ ...L.parseMarketRecord(b), liquidityBps: b.readBigUInt64LE(208), cumLiquidity: b.readBigUInt64LE(216) });
-export const parseCfg = (b: Buffer) => ({ ...L.parseLauncherCfg(b), riskController: pk(b, 408), liquidityBps: b.readBigUInt64LE(440) });
+/** a DataView: a browser's Buffer has no BigInt reads */
+const u64 = (b: Uint8Array, o: number): bigint => new DataView(b.buffer, b.byteOffset, b.byteLength).getBigUint64(o, true);
+export const parseRecord = (b: Buffer) => ({ ...L.parseMarketRecord(b), liquidityBps: u64(b, 208), cumLiquidity: u64(b, 216) });
+export const parseCfg = (b: Buffer) => ({ ...L.parseLauncherCfg(b), riskController: pk(b, 408), liquidityBps: u64(b, 440) });
 export type LauncherCfg = ReturnType<typeof parseCfg>;
 
 /** what is left for the creator's wallet, bps */
@@ -34,6 +36,6 @@ type Account = { owner: PublicKey; data: Uint8Array } | null | undefined;
 export function isOurBufferPool(cfg: Pick<LauncherCfg, "insuranceModule" | "percolator" | "dex" | "quoteMint">, market: { key: PublicKey; data: Uint8Array }, pool: Account): boolean {
   if (!pool || !pool.owner.equals(cfg.insuranceModule) || pool.data.length !== IM_POOL.size) return false;
   const p = Buffer.from(pool.data);
-  return p.readUInt32LE(0) === IM_POOL.magic && p[IM_POOL.kind] === 1 && pk(p, IM_POOL.market).equals(market.key) && p.readBigUInt64LE(IM_POOL.marketId) === Buffer.from(market.data).readBigUInt64LE(8)
+  return p.readUInt32LE(0) === IM_POOL.magic && p[IM_POOL.kind] === 1 && pk(p, IM_POOL.market).equals(market.key) && u64(p, IM_POOL.marketId) === u64(market.data, 8)
     && pk(p, IM_POOL.percolator).equals(cfg.percolator) && pk(p, IM_POOL.dex).equals(cfg.dex) && pk(p, IM_POOL.mint).equals(cfg.quoteMint);
 }
