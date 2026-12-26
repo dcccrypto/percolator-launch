@@ -20,7 +20,8 @@ export const RISK_SECTIONS: { title: string; items: string[] }[] = [
     "Anyone can create a market. A market is only as good as the money behind it, and a bad one can take all the free money of the people who trade in it.",
     "The creator's liquidity is on the other side of every trade. It earns the spread and loses when traders win.",
     "The creator cannot take the liquidity back while anyone has an open position there. There is no time limit.",
-    "A market's margins, trading fee and spread are set at launch and this site offers no way to change them. Its leverage limit and size move by themselves with its liquidity. On chain its creator can still change the leverage limit, the size and the extra fee charged when the market is busy, within program limits.",
+    "A market's margins, trading fee and spread are set at launch and this site offers no way to change them. Its leverage limit and size move by themselves with its liquidity. On chain its creator can still change the leverage limit, the size and the size cost, within program limits.",
+    "Size cost: when a side is more full after your order, the whole order costs more. The first trader of a market can pay it too, with a big order. The order box shows it before you press.",
   ] },
   { title: "Who can change things", items: [
     "The programs can still be upgraded. The project holds the upgrade keys, so it could change the rules or move the money inside them.",

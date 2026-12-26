@@ -2,7 +2,7 @@
 
 /**
  * Entry against price, said where the result is: what the price has done since the fill, and what getting in cost. The parts are the ones of seat/pnl.ts and add up to the result shown;
- * nothing is worked out here but their sum (cost to open = spread and crowding paid at the fill, and the fee).
+ * nothing is worked out here but their sum (cost to open = spread and size cost paid at the fill, and the fee).
  */
 import type { FC } from "react";
 import type { PnlParts } from "@/lib/engine/addons/seat/pnl";

@@ -16,6 +16,7 @@ import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
 import { closedMarketsOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { readBuffer } from "@/lib/engine/addons/buffer";
+import { sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { stageLine } from "@/lib/engine/addons/views/enable";
 import { behind, EVENTS_ASKED, holdersOf, moneyInOut, poolResult, poolWorth } from "@/lib/engine/addons/views/pool-book";
 import { FILLS_LIMIT } from "@/lib/engine/entry";
@@ -107,7 +108,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
         {it.trading && it.trading.stage !== "ready" ? <div data-testid="creator-stage" className="max-lg:order-1">{needsEnable && lm.enableTrading ? <EnableTradingBox item={it} id={id} busy={busy} connected wallet={wallet!} onEnable={(...a) => void lm.enableTrading!(...a)} walletBalance={account.tokenBalance} /> : <Notice tone="warn">{stageLine(it.trading)}</Notice>}</div> : null}
         <Card testid="creator-pool" pad className="max-lg:order-1">
           <PoolMeter size="l" title="Pool" pool={input ? input.lpEquity : null} longUsed={held ? worthOf(held.long, mark) : null} longRoom={room(view?.roomBuy)} shortUsed={held ? worthOf(held.short, mark) : null} shortRoom={room(view?.roomSell)}>
-            <PoolFacts spread={view ? percentText(Number(view.spreadBps) / 100) : null} crowding={crowd ? percentText(Number(crowd.bps) / 100) : null} crowdingSide={crowd && crowd.bps > 0n ? crowd.side : null} costs={!!crowd && crowd.bps > 0n} buffer={buffer.data ? buffer.data.money : null} />
+            <PoolFacts spread={view ? percentText(Number(view.spreadBps) / 100) : null} sizeCost={crowd ? percentText(Number(crowd.bps) / 100) : null} sizeSide={crowd && crowd.bps > 0n ? crowd.side : null} sizeHelp={sizeCostHelp({ terms: input?.cfg })} costs={!!crowd && crowd.bps > 0n} buffer={buffer.data ? buffer.data.money : null} />
           </PoolMeter>
           {closesOnly && !ended ? <p className="mt-2 text-warn">No new positions now: traders can only close.</p> : null}
           {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={input ? input.lpEquity : null} /></div> : null}

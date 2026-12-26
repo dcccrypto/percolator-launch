@@ -72,14 +72,14 @@ export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmoun
   const lTier = lTierOf(m.imBps);
   if (!RC.tieOk(d.lambdaBps, m.imBps, m.tradeFeeBps)) r("lambdaTie", "The liquidity scale is too large for this market's margin and fee (it must stay within the market's margin plus fee).");
   if (d.lambdaBps < 1n) r("lambdaRange", "The liquidity scale must be at least 1.");
-  if (d.kinkBps >= 10_000n) r("kinkRange", "The utilisation kink must be below 100%.");
-  if (d.utilMaxBps > 2000n) r("utilRange", "The most the utilisation fee can add is 20%.");
+  if (d.kinkBps >= 10_000n) r("kinkRange", "The size cost must start below 100% of a side's room.");
+  if (d.utilMaxBps > 2000n) r("utilRange", "The size cost can be at most 20%.");
   if (m.imBps <= m.mmBps) r("marginOrder", "This market's initial margin must be above its maintenance margin.");
-  else if (d.spreadBps + d.utilMaxBps >= m.imBps - m.mmBps) r("spreadTooWide", `The spread plus the utilisation fee (${Number(d.spreadBps + d.utilMaxBps) / 100}%) must stay below the gap between this market's initial and maintenance margin (${Number(m.imBps - m.mmBps) / 100}%).`);
+  else if (d.spreadBps + d.utilMaxBps >= m.imBps - m.mmBps) r("spreadTooWide", `The spread plus the size cost (${Number(d.spreadBps + d.utilMaxBps) / 100}%) must stay below the gap between this market's initial and maintenance margin (${Number(m.imBps - m.mmBps) / 100}%).`);
   if (m.imBps > m.mmBps && 2n * m.tradeFeeBps > m.imBps - m.mmBps - 1n) r("feeTooHighForMargin", `This market's trading fee (${Number(m.tradeFeeBps) / 100}%) is too high for the gap between its initial and maintenance margin (${Number(m.imBps - m.mmBps) / 100}%): the spread must be at least twice the fee and stay below that gap, so trading cannot be enabled on this market. A new market needs a fee of at most ${Number(maxTradeFeeFor(m.imBps, m.mmBps)) / 100}%.`);
   else if (2n * m.tradeFeeBps > d.spreadBps) r("spreadBelowFee", `The spread must be at least twice the market's trading fee: at least ${Number(2n * m.tradeFeeBps) / 100}% (the fee is ${Number(m.tradeFeeBps) / 100}%).`);
   const wide = ofToken(m) || d.spreadBps > POOL_COSTS.spreadBps ? spreadProblem(d.spreadBps) : null; if (wide) r("spreadOfToken", wide); // a pool that costs more is not shown to anybody, whatever its market follows
-  if (d.utilMaxBps > POOL_COSTS.utilMaxBps) r("utilOfToken", `What crowding adds can be at most ${Number(POOL_COSTS.utilMaxBps) / 100}%.`);
+  if (d.utilMaxBps > POOL_COSTS.utilMaxBps) r("utilOfToken", `The size cost can be at most ${Number(POOL_COSTS.utilMaxBps) / 100}%.`);
   if (d.lLaunch < 100n || d.lLaunch > lTier || d.lLaunch > d.lev[0]) r("launchLeverageRange", `The starting leverage must be at least 1x and no more than the first leverage tier and the market's own limit (${Number(lTier) / 100}x).`);
   if (!(d.thr[0] >= 1n && d.thr[0] < d.thr[1] && d.thr[1] < d.thr[2])) r("thresholdsOrder", "The size thresholds must rise: small below medium below large.");
   if (!(d.lev[0] <= d.lev[1] && d.lev[1] <= d.lev[2])) r("leverageTiersOrder", "The leverage tiers must not fall as the market grows.");

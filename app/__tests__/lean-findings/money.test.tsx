@@ -109,7 +109,11 @@ describe("money shown wrong", () => {
     // Expected: MarketInfo shows <= $50 remaining room (matching the $250 cap), NOT $1,800!
     expect(roomText).toContain("$50");
     expect(roomText).not.toContain("$1,800");
-    expect(limitsText).toContain("Busy-market fee");
+    expect(limitsText).toMatch(/Size cost now: from [\d.]+% on buys, from 0% on sells/);
+    // one name, and behind the "?" the rule with this market's own figures
+    expect(screen.getByTestId("info-cost").textContent).toMatch(/size cost of up to [\d.]+%\. To close: no fee, no spread, no size cost/);
+    expect(screen.getByTestId("info-cost").textContent).toMatch(/Size cost: Above .+ of a side's room, bigger orders cost more, up to [\d.]+%\. A smaller order costs less\./);
+    expect(screen.getByTestId("lean-market-info").textContent).not.toMatch(/crowding|busy-market/i);
 
     // a market whose fills the pool answers for: said beforehand that others can close a position, and nothing about finding another trader
     expect(screen.getByTestId("info-others-close").textContent).toContain("closed without its owner");

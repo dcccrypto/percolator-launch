@@ -5,6 +5,7 @@
  */
 import type { FC, ReactNode } from "react";
 import { moneyText } from "./figures";
+import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { Fact, Facts } from "./figure";
 
 export interface PoolFigures { /** all in atoms of USDC; null = not known, undefined = on its way */ longUsed: bigint | null | undefined; longRoom: bigint | null | undefined; shortUsed: bigint | null | undefined; shortRoom: bigint | null | undefined }
@@ -29,7 +30,7 @@ export const PoolBar: FC<PoolFigures & { h?: number; className?: string }> = ({ 
   );
 };
 /** the whole meter. `size` s: bar and room, for a row or a card; m: on the ticket; l: the creator's page, with what is taken */
-export const PoolMeter: FC<PoolFigures & { pool: bigint | null | undefined; size?: "s" | "m" | "l"; /** what else stands under it: spread, crowding, loss buffer, as Fact rows */ children?: ReactNode; testid?: string; title?: ReactNode }> = ({ pool, size = "m", children, testid, title = "Pool", ...p }) => {
+export const PoolMeter: FC<PoolFigures & { pool: bigint | null | undefined; size?: "s" | "m" | "l"; /** what else stands under it: spread, size cost, loss buffer, as Fact rows */ children?: ReactNode; testid?: string; title?: ReactNode }> = ({ pool, size = "m", children, testid, title = "Pool", ...p }) => {
   const room = (v: bigint | null | undefined) => (v !== null && v !== undefined && v <= 0n ? "full" : <span className="fig">{moneyText(v, { whole: true })}</span>);
   return (
     <div data-testid={testid}>
@@ -42,10 +43,10 @@ export const PoolMeter: FC<PoolFigures & { pool: bigint | null | undefined; size
   );
 };
 /** the three that go under it, always in these words */
-export const PoolFacts: FC<{ spread?: ReactNode; crowding?: ReactNode; crowdingSide?: "long" | "short" | null; /** crowding costs something now */ costs?: boolean; buffer?: bigint | null }> = ({ spread, crowding, crowdingSide, costs, buffer }) => (
+export const PoolFacts: FC<{ spread?: ReactNode; sizeCost?: ReactNode; sizeSide?: "long" | "short" | null; /** what its "?" says (seat/size-cost.ts) */ sizeHelp?: ReactNode; /** size costs something now */ costs?: boolean; buffer?: bigint | null }> = ({ spread, sizeCost, sizeSide, sizeHelp, costs, buffer }) => (
   <>
-    <Fact label="Spread" help="The difference between the price of the market and the price you get, before crowding. It pays the pool.">{spread ?? "–"}</Fact>
-    <Fact label={crowdingSide ? `Crowding, ${crowdingSide} side` : "Crowding"} tone={costs ? "warn" : null} help="The fuller a side is, the more it costs to join it. The other side costs less.">{crowding ?? "–"}</Fact>
+    <Fact label="Spread" help="The difference between the price of the market and the price you get, before the size cost. It pays the pool.">{spread ?? "–"}</Fact>
+    <Fact label={sizeSide ? `${SIZE_COST}, ${sizeSide} side` : SIZE_COST} testid="pool-size-cost" tone={costs ? "warn" : null} help={sizeHelp ?? sizeCostHelp()}>{sizeCost ?? "–"}</Fact>
     <Fact label="Loss buffer" help="Money that pays first when a trader loses more than they put in.">{moneyText(buffer, { whole: true })}</Fact>
   </>
 );
