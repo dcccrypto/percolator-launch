@@ -17,7 +17,7 @@ const RENT = 4_899_840;
 /** one token, one feed address that collects what is sent there, one clock. Each person has a browser of their own unless they share one */
 function town() {
   const e = env as unknown as { cfgKey: PublicKey; pushFeed: PublicKey }, feedKey = k(), mint = k().toBase58(), paid: string[] = [], at = { clock: 0, lamports: 0, made: false, says: null as null | (() => never) };
-  const conn = { getBlockHeight: async () => 1_000 + Math.floor(at.clock / 240), getSlot: async () => 1_000, getBalance: async () => 5e9, getAccountInfo: async (a: PublicKey) => (a.equals(feedKey) && at.made ? { owner: e.pushFeed, data: Buffer.alloc(8), lamports: 1 } : null), getMultipleAccountsInfo: async (a: PublicKey[]) => a.map(() => null) };
+  const conn = { getBlockHeight: async () => 1_000 + Math.floor(at.clock / 240), getSlot: async () => 1_000, getBalance: async () => 5e9, getAccountInfo: async (a: PublicKey) => (a.equals(feedKey) && at.made ? { owner: e.pushFeed, data: Buffer.alloc(8), lamports: 1 } : null), getMultipleAccountsInfo: async (a: PublicKey[]) => a.map(() => null), getProgramAccounts: async () => [] };
   const ctx = { conn, lean: { isTransientError: () => false, explainError: String }, dep: { launcher: { cfg: e.cfgKey, program: k() }, feedRelay: k() } } as never;
   const terms = { feed: feedKey.toBase58(), oiCapUsd: 5_000, spreadBps: 100, flags: [] };
   /** as registrar.ts: a feed is made by the first request that finds the rent there */

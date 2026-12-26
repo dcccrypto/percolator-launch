@@ -3,6 +3,9 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { STATUS, companions, discoverReceipts, parseInsPool, parseMarket } from "@percolator/lean";
 import nacl from "tweetnacl";
 import type { AddonsContext } from "../context";
+import { scanAccounts } from "../../scan";
+import { ownCfgs } from "../deployment";
+import { RECORD_MAGIC } from "../launcher/reads";
 import { LAUNCH_SOL_LAMPORTS } from "../launcher/open";
 import { marketCostsMore } from "../launcher/token-costs";
 import type { FeesTo } from "../launcher/earnings";
@@ -29,6 +32,21 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
   if (!m || ended) return { stage: "closed", market: rec.market, buffered };
   const base = { market: rec.market, maxOi: m.maxOi, relay, buffered, ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
   return ci && priced ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
+}
+/**
+ * The token launches of this wallet that the chain shows with its money in them and no price, or a price and no market opened (the caller looks at the risk controller). Read from the launcher's
+ * records, so another browser and another tab count. Before the price nothing on chain says which token a market is for: `feed` is missing then. A read that fails throws: it is not "none"
+ */
+export async function stoppedOnChain(ctx: AddonsContext, creator: PublicKey, skip: ReadonlySet<string>): Promise<TokenLaunchState[]> {
+  const l = ctx.dep.launcher!, own = ownCfgs(l), out: TokenLaunchState[] = [];
+  for (const row of await scanAccounts(ctx.conn, l.program, [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }])) {
+    let rec: ReturnType<typeof L.parseMarketRecord>;
+    try { rec = L.parseMarketRecord(row.account.data as Buffer); } catch { continue; }
+    if (!rec.creator.equals(creator) || rec.oracleClass !== L.ORACLE_CLASS.feedRelay || !own.some((k) => k.equals(rec.cfg)) || skip.has(row.pubkey.toBase58())) continue;
+    const st = await readTokenLaunch(ctx, creator, row.pubkey);
+    if ((st.stage === "market" || st.stage === "priced") && st.buffered && !st.oldTerms) out.push(st);
+  }
+  return out;
 }
 /** has this wallet a part of the market's loss buffer? */
 async function hasBuffer(ctx: AddonsContext, owner: PublicKey, market: PublicKey): Promise<boolean> {

@@ -12,7 +12,7 @@ import { SWRConfig } from "swr";
 import { LaunchTokenPanel, type LaunchTokenPanelProps } from "@/components/lean/addons/LaunchTokenPanel";
 import { SEARCH_AGAIN_MS, TokenPicker } from "@/components/lean/addons/TokenPicker";
 import { OFFER_AGAIN_MS } from "@/hooks/lean/addons/useTokenLaunch";
-import { LaunchPaused, offeredLiquidity, U } from "@/lib/engine/addons/token-launch";
+import { LaunchPaused, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
 import { resetFeedCache } from "@/lib/feeds/client";
 
 const key = () => Keypair.generate().publicKey, me = key(), good = key().toBase58(), other = key().toBase58(), bad = key().toBase58(), feed = key().toBase58(), ctx = { conn: {}, dep: { launcher: {}, pushFeed: {} } } as never;
@@ -164,6 +164,15 @@ describe("the press", () => {
     await picked(); expect(text("launch-second")).toMatch(/makes a second market and pays again/); fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[0]![1]).toMatchObject({ another: true }); expect(text("launch-elapsed")).toMatch(/press Launch again/); cleanup();
     await picked(); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(h.flow.mock.calls[1]![1]).not.toHaveProperty("another"); expect(text("launch-elapsed")).toMatch(/press Finish launch\. Do not start a second one/); cleanup();
     h.unfinished = []; await picked(); fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[2]![1]).not.toHaveProperty("another");
+  });
+  it("told by the chain of one that this browser does not know: the next press is the yes", async () => {
+    h.flow.mockRejectedValueOnce(new LaunchPaused(OPEN_UNTOLD)).mockReturnValue(new Promise(() => {})); await picked(); fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[0]![1]).not.toHaveProperty("another"); expect(text("launch-error")).toBe(OPEN_UNTOLD);
+    fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[1]![1]).toMatchObject({ another: true });
+  });
+  it("a token not judged yet is not called impossible, and is asked about again", async () => {
+    searches.push(async () => json({ results: [{ ...token(good, "BONK", "refused", ["Checked again in a moment."]), check: { status: "refused", tier: null, flags: [], reasons: ["Checked again in a moment."], later: true } }] }));
+    await open(); await search("bonk"); expect(screen.getByTestId(`token-pick-${good}`).textContent).toBe("Checking");
+    await tick(SEARCH_AGAIN_MS[0]! + 100); expect(screen.getByTestId(`token-pick-${good}`).textContent).toBe("Pick");
   });
   it("one whose first transaction may still land says that it is not known", async () => { h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: {}, unsure: true }]; await open(); await tick(20); expect(screen.getByTestId("launch-panel").textContent).toMatch(/not known yet whether it reached the network/); });
   it("without a wallet there is a connect button and no launch", async () => { h.wallet = { publicKey: null }; await picked({ usdcBalance: undefined }); expect(screen.queryByTestId("launch-submit")).toBeNull(); expect(screen.getByText("Connect")).toBeTruthy(); });

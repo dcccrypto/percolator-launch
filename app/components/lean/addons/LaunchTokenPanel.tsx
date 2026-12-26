@@ -16,6 +16,7 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { choiceProblems, DEFAULT_BUFFER, offeredLiquidity, SPREAD, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { OPEN_ELSEWHERE, OPEN_UNTOLD } from "@/lib/engine/addons/token-launch/flow";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
 import { readSplits, type FeesTo } from "@/lib/engine/addons/launcher/earnings";
 import { rememberFeesTo } from "@/lib/engine/addons/launcher/reinvest";
@@ -129,7 +130,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     setSent({ mint: of.mint, symbol: of.symbol, token: picked, choices: c, exact, oiCapUsd: picked ? terms?.oiCapUsd ?? null : null });
     setFinishing(!!of.resume);
     // "another": the page says beside the button that there is one that is not open, and what a second one costs
-    void T.launch(c, { ...of, another: !of.resume && openAlready });
+    void T.launch(c, { ...of, another: !of.resume && (openAlready || told) });
   };
   useEffect(() => { if (T.opened && sent?.exact && sent.choices.feesTo) rememberFeesTo(T.opened, sent.choices.feesTo); }, [T.opened, sent]);
   const symbol = token?.symbol || "this token", there = token && marketsOn ? marketsOn(token.mint) : [];
@@ -141,6 +142,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const toFinish = (u: { chose?: TokenChoices | null; buffered?: boolean }): TokenChoices => u.chose ? { ...u.chose, lpAmount: atMost(u.chose.lpAmount, u.buffered ? 0n : u.chose.bufAmount) } : { ...choices, lpAmount: atMost(choices.lpAmount, u.buffered ? 0n : choices.bufAmount), spreadBps: BigInt(WILD_SPREAD_BPS), maxLevX100: choices.maxLevX100 ?? LEVERAGE_CHOICES[0]! };
   const leverageWords = (x?: bigint) => x === undefined ? "leverage automatic" : `leverage never above ${Number(x) / 100}×`;
   const openAlready = !!token && half.some((u) => u.mint === token.mint);
+  /** the last press said what the chain shows and that pressing again is the yes */
+  const told = !!T.error && [OPEN_ELSEWHERE, OPEN_UNTOLD].some((x) => T.error!.startsWith(x));
   const newFeed = terms?.status === "unfunded", together = !!wallet.signAllTransactions, approvals = (newFeed ? 1 : 0) + (together ? 1 : 4);
   const canLaunch = !!wallet.publicKey && !!token && T.offer?.phase === "ready" && problems.length === 0 && (!mustTick || ticked) && !T.busy;
 
