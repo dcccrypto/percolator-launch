@@ -19,6 +19,7 @@ import { Dock, useDockHeight } from "../terminal/Dock";
 import { InfoSheet } from "../terminal/InfoSheet";
 import { PHONE, RAIL, useMedia } from "../terminal/kept";
 import { useOrderToast } from "../terminal/order-toast";
+import { useLostOrder } from "../terminal/lost-order";
 import { Phone } from "../terminal/Phone";
 import { Rail } from "../terminal/Rail";
 import { LeanChart } from "../trade/LeanChart";
@@ -84,7 +85,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   const { m, w, buys, setBuys, seat, entry, live, name, nameOf, drawn, now } = page, key = it.address.toBase58(), wallet = w.publicKey?.toBase58() ?? null;
   const phone = useMedia(PHONE), wide = useMedia(RAIL), held = usePositions(), positions = { ...held, rows: held.rows?.map((r) => (r.item ? { ...r, name: nameOf(r.item) } : r)) }, [info, setInfo] = useState(false), said = useRef(""), middle = useRef<HTMLDivElement>(null), dock = useDockHeight(middle);
   useSideKeys(); useFootLine(it, seat);
-  useOrderToast(seat, name, () => said.current, key);
+  useOrderToast(seat, name, () => said.current, key); useLostOrder(seat);
   const settingUp = !!it.trading && it.trading.stage !== "ready", rules = <MarketInfo it={it} m={m} />;
   // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled. One that is only asked for: beside the chart the order box says how long it takes, on a phone, where that box is folded away, the sheet stays and says it
   const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good" && (!phone || seat.status.was === undefined);

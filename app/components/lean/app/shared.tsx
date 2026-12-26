@@ -48,11 +48,12 @@ export const StatusBadge: FC<{ it: MarketItem }> = ({ it }) => {
   );
 };
 
-/** funding per 8 h as a signed percent (positive: longs pay shorts); "–" when the market has no live funding */
+export const FUNDING_SAYS = "Who pays whom, as a share of the position's size";
+/** funding per 8 h (or per hour), in the one way it is worded: who pays, then how much. A sign alone does not say it. "–" when the market has no live funding */
 export function fundingText(it: MarketItem, hours: 1 | 8 = 8): string {
   if (it.funding.kind !== "relay") return "–";
   const r = perEightHours(it.funding.rateE6), a = (r < 0n ? -r : r) / (hours === 1 ? 8n : 1n);
-  return `${a === 0n ? "" : r > 0n ? "+" : "-"}${pctOfE6(a, hours === 1 ? 4 : 3)}`;
+  return `${a === 0n ? "" : r > 0n ? "longs pay " : "shorts pay "}${pctOfE6(a, hours === 1 ? 4 : 3)}`;
 }
 
 export const maxLevText = (it: MarketItem): string => {
@@ -133,7 +134,7 @@ export interface LiquidationRow { signature: string; market: string | null; at?:
 /** indexer event kinds a liquidation shows up as: a Core fill the indexer could not pair (detail.op "Liquidate"), and a future dedicated kind */
 export const LIQUIDATION_EVENT_KINDS = ["unresolved_fill", "liquidation"] as const;
 
-export function useLiquidations(f: { market?: string | null; portfolio?: string | null; limit?: number }): { rows: LiquidationRow[] | undefined; error: string | null } {
+export function useLiquidations(f: { market?: string | null; portfolio?: string | null; limit?: number }): { rows: LiquidationRow[] | undefined; error: string | null; /** no history indexer on this build: nothing is on its way */ off: boolean } {
   // ask only for the kinds that carry liquidations: the latest N events of every kind push an older liquidation out of the window
   const fills = useIndexerEvents({ market: f.market ?? undefined, kind: LIQUIDATION_EVENT_KINDS[0], limit: f.limit ?? 500 });
   const liqs = useIndexerEvents({ market: f.market ?? undefined, kind: LIQUIDATION_EVENT_KINDS[1], limit: f.limit ?? 500 });
@@ -153,7 +154,7 @@ export function useLiquidations(f: { market?: string | null; portfolio?: string 
     for (const t of trades.rows ?? []) if (t.is_liquidation && t.tx_signature && !out.some((o) => o.signature === t.tx_signature)) out.push({ signature: t.tx_signature, market: t.slab_address, at: t.created_at, portfolios: [] });
     return out;
   }, [fills.rows, liqs.rows, trades.rows, f.portfolio]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { rows, error: ev.error };
+  return { rows, error: ev.error, off: fills.enabled === false };
 }
 
 export const isCreator = (it: MarketItem, w: PublicKey | null): boolean => !!w && !!it.creator && it.creator.equals(w);

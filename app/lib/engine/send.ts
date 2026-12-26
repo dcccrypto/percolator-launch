@@ -7,7 +7,7 @@ import type { Connection, PublicKey } from "@solana/web3.js";
 import { sendTx, type WalletLike } from "@/lib/tx";
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import type { EngineAdapter, EnginePlan } from "./types";
-import { invalidateReads } from "./poll";
+import { invalidateReads, noteSent } from "./poll";
 
 /** The limit when the simulation gives no number (RPC busy): never the reason a transaction fails. The priority fee is charged on the limit, so it is not the normal case. */
 export const ENGINE_TX_COMPUTE_UNITS = 1_000_000;
@@ -40,7 +40,7 @@ export async function sendPlan(a: { connection: Connection; wallet: WalletLike; 
   refuseEnd(a.plan);
   invalidateReads(); // a read shared with the polls must never be older than the user's own send
   try {
-    return await sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnitsFromSim: { cap: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS }, ...(a.maxRetries !== undefined ? { maxRetries: a.maxRetries } : {}) });
+    const signature = await sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnitsFromSim: { cap: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS }, ...(a.maxRetries !== undefined ? { maxRetries: a.maxRetries } : {}) }); noteSent(); return signature;
   } finally { invalidateReads(); }
 }
 

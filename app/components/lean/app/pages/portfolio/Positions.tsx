@@ -5,6 +5,8 @@
  * trade page's own (terminal/Positions positionCols, useSeat, SeatClose): the same order, the same checks and the same words, only without leaving the page.
  */
 import { useEffect, useRef, useState, type FC, type MouseEvent } from "react";
+import Link from "next/link";
+import { underLine, useClosedUnder } from "@/hooks/lean/addons/useClosedUnder";
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import type { Portfolio } from "@/hooks/lean/addons/usePortfolio";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
@@ -18,7 +20,7 @@ import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, MarketLabel, 
 import { perOfRow, type PositionRow } from "../../shared";
 import { positionCols } from "../../terminal/Positions";
 import { useOrderToast } from "../../terminal/order-toast";
-import { ActionStatus, usd } from "../../ui";
+import { ActionStatus, explorerTx, usd } from "../../ui";
 import type { Named } from "./names";
 import { flagWords } from "@/lib/feeds/client";
 import { freeOf } from "@/lib/engine/addons/seat/free";
@@ -59,7 +61,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
     if (opener.current?.isConnected) return opener.current.focus();
     const block = document.getElementById("positions"); block?.setAttribute("tabindex", "-1"); block?.focus();
   }, [open]);
-  const left = p.left.data?.left ?? [];
+  const left = p.left.data?.left ?? [], closed = useClosedUnder(p.app.addons.ctx, markets.items);
   // money in a market that no position uses; the one whose box is open stays, so that its answer can be read
   // a market off the list leaves it with the last money (views/read.ts visibleItems): the one whose box is open is kept until the box is shut
   const kept = useRef<{ it: MarketItem; as: ReturnType<Named> } | null>(null), here = open === null ? null : (markets.items ?? []).find((it) => it.address.toBase58() === open); kept.current = open === null ? null : here ? { it: here, as: named(open) } : kept.current;
@@ -87,7 +89,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
     more: [{ id: "money", label: "Your money", from: "lg", cell: (r) => <span data-testid="lean-position-money" className="fig text-cell">{r.item?.seat ? usd(seatWorth(r.item.seat.account, r.live)) : "–"}</span> }] });
   // the one box over the page: the same one while its position closes and its money leaves
   const at = open === null ? null : here ?? kept.current?.it ?? null, atRow = rows?.find((r) => r.key === open), atName = open === null ? "" : (here ? named(open) : kept.current?.as ?? named(open)).name;
-  const quiet = none && !p.unread && !markets.actionError && !markets.status;
+  const quiet = none && !closed.length && !p.unread && !markets.actionError && !markets.status;
   const count = (rows?.length ?? 0) + left.filter((x) => x.position).length;
   return (
     // one frame for both: what a press on a row below has answered stays when the last row goes
@@ -121,6 +123,15 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
           ) : null}
         </>
       )}
+      {closed.length ? (
+        <ul data-testid="portfolio-closed" aria-label="Closed for you" className="border-t border-line">
+          {closed.map(({ it, under }) => { const k = it.address.toBase58(), n = named(k); return (
+            <li key={k} data-testid="portfolio-closed-row" data-market={k} className="px-3 py-1.5 text-label text-warn">
+              <Link href={`/trade/${k}`} className="font-semibold underline">{n.name}</Link>: {underLine(it, under, n.per)} <a className="underline" href={explorerTx(under.sig)} target="_blank" rel="noreferrer">View</a>
+            </li>
+          ); })}
+        </ul>
+      ) : null}
       <div key="old" className={quiet ? "mt-1 rounded-panel bg-panel empty:hidden" : "contents"}>
         <ClosedSeats ctx={p.app.addons.ctx} wallet={account.wallet ?? null} items={markets.items ?? null} named={named} />
       </div>

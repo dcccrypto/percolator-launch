@@ -26,8 +26,8 @@ export function useMarketDay(it: MarketItem) {
   // the same change as the list shows: a token's bars and Jupiter count its day differently, and one market had two
   return { s, change: forMarket(it)?.change24h ?? s?.change24h ?? null, note: forMarket(it)?.note, index, own: volumeOf(it), dex: it.mint ? day?.volume24h ?? null : undefined };
 }
-/** who pays, in words: a sign alone does not say it, and a colour would call it a gain or a loss */
-export const Funding: FC<{ it: MarketItem; hours?: 1 | 8 }> = ({ it, hours = 1 }) => { const t = fundingText(it, hours); return <>{/^[+-]/.test(t) ? <><span className="font-sans">{t[0] === "+" ? "longs" : "shorts"} pay</span> {t.slice(1)}</> : t}</>; };
+/** fundingText with its words in the words' own face. No colour: it would call it a gain or a loss */
+export const Funding: FC<{ it: MarketItem; hours?: 1 | 8 }> = ({ it, hours = 1 }) => { const t = fundingText(it, hours), at = t.lastIndexOf(" "); return <>{at < 0 ? t : <><span className="font-sans">{t.slice(0, at)}</span> {t.slice(at + 1)}</>}</>; };
 const side = (v: bigint): string => (v === 0n ? "$0" : moneyText(v, { whole: true }));
 export const OpenInterest: FC<{ it: MarketItem }> = ({ it }) => { const oi = openInterestSides(it); return oi === null ? <>–</> : <><span className="text-long">L {side(oi.long)}</span> / <span className="text-short">S {side(oi.short)}</span></>; };
 const S: FC<{ label: string; title?: string; testid?: string; className?: string; children: ReactNode }> = ({ label, title, testid, className, children }) => <div title={title} className={className}><Stat label={label} testid={testid}>{children}</Stat></div>;
@@ -69,9 +69,9 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
         <S label="24h" title={note ?? "The market's own price over the last 24 h"}><Figure kind="change" v={change} /></S>
         {dex !== undefined ? <S label="Volume, all DEXs" className="max-xl:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
         <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The pool takes the other side of the difference"><OpenInterest it={it} /></S>
-        <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds. With a plus longs pay shorts, with a minus shorts pay longs">{fundingText(it, 1)}</S>
+        <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds"><Funding it={it} /></S>
         <S label="Pool" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
-        {live.state === "none" ? null : <S label="Mark" testid="lean-chain-mark" title="The price on chain: positions are valued and liquidated at it. It follows the live price in steps">{tokenPxText(it.markPrice, tokensPer(it))}</S>}
+        {live.state === "none" ? null : <S label="Mark" testid="lean-chain-mark" title="The price on chain: liquidations are decided at it, profit is shown at the live price. It follows the live price in steps">{tokenPxText(it.markPrice, tokensPer(it))}</S>}
         {/* a token's live price comes from these same pools: the figure would stand here twice */}
         {it.mint && on ? null : <S label="Index" testid="lean-index" title={it.mint ? "Price in the token's own pools" : "The price on public exchanges"}>{index ? usdPxText(index) : "–"}</S>}
         {it.mint && own === null ? null : <S label="Volume here" testid="lean-volume" title="Traded on this market in the last 24 hours">{volumeText(own)}</S>}
@@ -88,7 +88,7 @@ export const PhoneBar: FC<BarProps> = ({ it, list, all, wallet, nameOf, worth })
     <div data-testid="lean-market-header" className="flex h-[62px] shrink-0 items-center gap-2.5 bg-panel px-3.5">
       <div className="min-w-0 flex-1">
         <MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} worth={worth} phone />
-        <div className="-mt-1.5 truncate pl-[39px] text-label text-soft">{closed(it) ? <StatusBadge it={it} /> : <>Pool <span data-testid="lean-pool" className="fig">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</span> · {/^[+-]/.test(fundingText(it, 1)) ? <><span data-testid="lean-funding" className="fig"><Funding it={it} /></span>/h</> : <>Funding <span data-testid="lean-funding" className="fig">{fundingText(it, 1)}</span></>}</>}</div>
+        <div className="-mt-1.5 truncate pl-[39px] text-label text-soft">{closed(it) ? <StatusBadge it={it} /> : <>Pool <span data-testid="lean-pool" className="fig">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</span> · {fundingText(it, 1).includes(" pay ") ? <><span data-testid="lean-funding" className="fig"><Funding it={it} /></span>/h</> : <>Funding <span data-testid="lean-funding" className="fig">{fundingText(it, 1)}</span></>}</>}</div>
       </div>
       <div className="shrink-0 text-right"><PagePrice it={it} className="text-price tracking-[-0.04em]" align="right" /><Figure kind="change" v={change} className="text-label" /></div>
     </div>

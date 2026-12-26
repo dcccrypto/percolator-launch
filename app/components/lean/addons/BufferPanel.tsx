@@ -22,7 +22,14 @@ import { moneyToast } from "./money-toast";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 
 /** one read for all markets on the page (SWR shares it by its key), more often while a waiting time runs */
-export const useBuffers = (ctx: AddonsContext | null, wallet: PublicKey | null) => useSWR(ctx && wallet ? ["loss-buffers", wallet.toBase58()] : null, async () => { let unread = 0; const rows = await readBuffers(ctx!, wallet!, () => { unread++; }); return { rows, unread }; }, { refreshInterval: (d) => (d?.rows.some((s) => s.request) ? LEAN_MARK_POLL_MS : LEAN_SLOW_POLL_MS), revalidateOnFocus: false });
+/** The header asks this for every wallet on every page, and it is a scan of the whole program. Who has no buffer gets one only by a press of their own, and that reads it again (LeanAppProvider MONEY_READS) */
+export const bufferPoll = (d?: { rows: readonly { request?: unknown }[]; unread: number }): number => (d?.rows.some((s) => s.request) ? LEAN_MARK_POLL_MS : d && !d.rows.length && !d.unread ? 10 * LEAN_SLOW_POLL_MS : LEAN_SLOW_POLL_MS);
+export function useBuffers(ctx: AddonsContext | null, wallet: PublicKey | null) {
+  // a number and not a function of the answer: SWR sets its first timer before there is an answer, and would keep to it
+  const [every, setEvery] = useState(LEAN_SLOW_POLL_MS), r = useSWR(ctx && wallet ? ["loss-buffers", wallet.toBase58()] : null, async () => { let unread = 0; const rows = await readBuffers(ctx!, wallet!, () => { unread++; }); return { rows, unread }; }, { refreshInterval: every, revalidateOnFocus: false });
+  const next = bufferPoll(r.data); if (next !== every) setEvery(next);
+  return r;
+}
 
 export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: PublicKey; disabled?: boolean; /** outside the card of the wallet's own market: what stands over it */ title?: ReactNode; /** a row of a block, without a frame of its own */ row?: boolean }> = ({ ctx, wallet, market, disabled, title, row }) => {
   const w = useWalletCompat(), r = useBuffers(ctx, wallet), id = market.toBase58(), mine = (r.data?.rows ?? []).filter((s) => s.pool.market.equals(market));
@@ -113,7 +120,7 @@ export const BufferBlock: FC<{ ctx: AddonsContext; wallet: PublicKey | null; mar
           <p data-testid="buffer-risk" className="text-warn">A crash can take all of it. Put in only what you can lose.</p>
           <Field label="Add to the loss buffer" unit="USDC" testid="buffer-amount" value={text} readOnly={amountBox.locked} onChange={amountBox.type}
             note={typeof balance === "bigint" ? `${usd(balance)} in wallet` : undefined} onMax={balance ? () => amountBox.type(formatUnits(balance, 6, 6)) : undefined} />
-          <p className="text-label text-soft">One approval. You can ask for it back at any time. The earliest it can leave is {slotsToText(p.data.withdrawDelaySlots > p.data.cooldownSlots ? p.data.withdrawDelaySlots : p.data.cooldownSlots)} after you put it in{into ? "; adding more starts that time again for all of it" : ""}.</p>
+          <p className="text-label text-soft">One approval. You can ask for it back at any time. It can leave {slotsToText(p.data.withdrawDelaySlots)} after you ask{p.data.cooldownSlots > p.data.withdrawDelaySlots ? `, and not before ${slotsToText(p.data.cooldownSlots)} after you put it in${into ? "; adding more starts that time again for all of it" : ""}` : ""}. Until then it still pays losses.</p>
           <Button kind="act" full data-testid="buffer-add-submit" disabled={busy || amountBox.resting || !!problem} busy={busy} onClick={() => void add()}>Add to the buffer</Button>
           {text && problem && <span data-testid="buffer-problem" className="text-label text-warn">{problem}</span>}
           <BoxNote boxes={[amountBox]} busy={busy} testid="buffer-wait" />

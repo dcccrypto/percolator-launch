@@ -9,7 +9,7 @@ import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useLeanApp } from "../LeanAppProvider";
-import { StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useOrderedMarkets } from "../shared";
+import { FUNDING_SAYS, StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useOrderedMarkets } from "../shared";
 import { Liquidations, Trades } from "../terminal/Trades";
 import { DeploymentGate, Empty, Retrying, PageShell, Panel, Stat, StatGrid, shortKey, usd } from "../ui";
 import { tokenPxText, tokenQtyText, tokensPer, type Per } from "@/lib/engine/per-token";
@@ -59,20 +59,20 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
   const day = t.rows?.filter(within24h);
   const vol = day?.reduce((s, r) => s + notionalOf(r), 0);
   const line = it.margins ? (it.bySeat ? closeLine(it.margins, !!it.limitsInput?.book) : it.margins.mmBps) : null;
-  const lim = it.limits;
+  const lim = it.limits, unit = it.asset ?? "tokens";
   const oiNote = (v: bigint | undefined) => (v === undefined ? "–" : usd((v * it.markPrice) / 1_000_000n, 0));
   return (
     <>
       <Panel testid="lean-analytics-stats" title="Market" right={<StatusBadge it={it} />}>
         <StatGrid cols={4}>
           <Stat label="Mark" testid="lean-analytics-mark" value={<MarkPx it={it} />} />
-          <Stat label="Funding 8h" testid="lean-analytics-funding" value={fundingText(it)} hint="Positive: longs pay shorts" />
-          <Stat label="Open interest long" testid="lean-analytics-oi-long" value={lim ? `${tokenQtyText(lim.usersLong, tokensPer(it), 3)} (${oiNote(lim.usersLong)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
-          <Stat label="Open interest short" testid="lean-analytics-oi-short" value={lim ? `${tokenQtyText(lim.usersShort, tokensPer(it), 3)} (${oiNote(lim.usersShort)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
+          <Stat label="Funding 8h" testid="lean-analytics-funding" value={fundingText(it)} hint={FUNDING_SAYS} />
+          <Stat label="Open interest long" testid="lean-analytics-oi-long" value={lim ? `${tokenQtyText(lim.usersLong, tokensPer(it), 3)} ${unit} (${oiNote(lim.usersLong)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
+          <Stat label="Open interest short" testid="lean-analytics-oi-short" value={lim ? `${tokenQtyText(lim.usersShort, tokensPer(it), 3)} ${unit} (${oiNote(lim.usersShort)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
           <Stat label="Max leverage" testid="lean-analytics-maxlev" value={maxLevText(it)} />
           <Stat label="Your money: to open / to keep" testid="lean-analytics-margins" value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"} />
           <Stat label="Trade fee" testid="lean-analytics-fee" value={it.margins ? pct(it.margins.tradeFeeBps) : "–"} />
-          <Stat label="Room to buy / sell" testid="lean-analytics-room" value={lim ? `${tokenQtyText(lim.roomBuy, tokensPer(it), 3)} / ${tokenQtyText(lim.roomSell, tokensPer(it), 3)}` : "–"} hint="How much a taker can still buy or sell before this market's capacity refuses" />
+          <Stat label="Room to buy / sell" testid="lean-analytics-room" value={lim ? `${tokenQtyText(lim.roomBuy, tokensPer(it), 3)} / ${tokenQtyText(lim.roomSell, tokensPer(it), 3)} ${unit}` : "–"} hint="How much a taker can still buy or sell before this market's capacity refuses" />
         </StatGrid>
       </Panel>
       <Panel testid="lean-analytics-activity" title="Activity (24 h)">
@@ -134,7 +134,7 @@ function Overview() {
           <Stat label="Trading" testid="lean-analytics-n-live" value={m.items ? count("live") : "…"} />
           <Stat label="Setting up" testid="lean-analytics-n-setup" value={m.items ? settingUp : "…"} />
           <Stat label="Ended" testid="lean-analytics-n-ended" value={m.items ? count("ended") : "…"} />
-          <Stat label="Liquidations" testid="lean-analytics-total-liquidations" value={liq.rows ? liq.rows.length : liq.error ? "–" : "…"} hint="All that are recorded" />
+          <Stat label="Liquidations" testid="lean-analytics-total-liquidations" value={liq.rows ? liq.rows.length : liq.error || liq.off ? "–" : "…"} hint="All that are recorded" />
         </StatGrid>
         {t.error && <p className="mt-2 text-body text-short">{t.error}</p>}
       </Panel>

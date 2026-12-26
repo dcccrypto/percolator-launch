@@ -54,5 +54,5 @@ describe("truth-06: an order that turns the position round, in the order box", (
     expect(said("seat-submit")).toBe("Flip to short BONK · $400.00"); expect(said("seat-more")).not.toContain("closing pays neither"); expect(said("seat-more")).toContain("this one pays them on all of it");
     cleanup(); flip("12", { mayTrade: false }); expect(said("seat-submit")).toBe("Allow and flip to short BONK · $400.00");
   });
-  it.each(["8", "3"])("control: %s sold with 8 held only closes, and says nothing of a flip", (n) => { flip(n); expect(said("seat-flip")).toBeNull(); expect(said("seat-submit")).toMatch(/^Short BONK · \$/); expect(said("seat-more")).toContain("closing pays neither"); });
+  it.each(["8", "3"])("control: %s sold with 8 held only closes, and says nothing of a flip", (n) => { flip(n); expect(said("seat-flip")).toBeNull(); expect(said("seat-submit")).toMatch(/^Close \$[\d,.]+ of your long$/); expect(said("seat-more")).toContain("closing pays neither"); });
 });

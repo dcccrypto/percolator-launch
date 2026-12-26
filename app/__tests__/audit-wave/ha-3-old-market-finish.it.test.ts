@@ -28,4 +28,14 @@ describe.skipIf(!SDK)("finish the pool's close where the market's own price is t
     const p = await plan, r = deliver(w, [s.wallet])(p.instructions, p.signers) as Any;
     expect(r.ok, String(r.code)).toBe(true); expect(held()).toBeLessThan(was);
   }, 90_000);
+  /** without the price update in front, a fill away from the old price is refused (106), and at one that rose the trader would get the old price */
+  it.each([["risen", 104n], ["fallen", 96n]] as const)("the token has %s since the market's price stood still", async (what, pct) => {
+    const s = await realWorld("user", PRICE), w: Any = s.w; vi.spyOn(Date, "now").mockImplementation(() => Number(w.time) * 1000);
+    const pool = s.x.keys, acc = await sitDown(s, 500n * U, U / 10n), seat = po.deriveSeat(pool.program, pool.cfg, s.wallet.publicKey)[0], now = (PRICE * pct) / 100n;
+    const b = w.data(pool.cfg); b.writeBigUInt64LE(20_000n * U, 392); w.setData(pool.cfg, pool.program, b);
+    w.warp(w.market(s.x.market).maxStaleness + 200n); w.post(s.x, now); expect(w.send([po.closeWinner(pool, { seat, portfolio: acc })]).ok).toBe(true); w.warp(10n); invalidateReads();
+    const market = () => w.market(s.x.market).markPrice as bigint, mark = market(), p = await planSettleClose({ ctx: s.ctx, pool, wallet: s.wallet.publicKey }), r = deliver(w, [s.wallet])(p.instructions, p.signers) as Any;
+    expect(r.ok, String(r.code)).toBe(true); expect(parsePortfolio(w.data(acc)).legs.find((x: Any) => x.market.equals(s.x.market))?.rawBasis ?? 0n).toBeLessThan(U / 10n);
+    if (what === "risen") expect(market()).toBeGreaterThan(mark); else expect(market()).toBeLessThan(mark);
+  }, 90_000);
 });

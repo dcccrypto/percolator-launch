@@ -1,0 +1,119 @@
+// @vitest-environment happy-dom
+/** ux-eyes2-1226, 26 Dec, M1 and M2: a page that says something wrong about money, or nothing, right after the user's own transaction. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import { SWRConfig } from "swr";
+import type { ReactNode } from "react";
+
+const mockState = vi.hoisted(() => ({
+  wallet: null as null | { publicKey: PublicKey | null; signTransaction: (tx: any) => Promise<any> },
+  lane: null as any,
+  runPlan: vi.fn(),
+  readSeatView: vi.fn(),
+  readPool: vi.fn(),
+}));
+
+const mockBuffers = vi.hoisted(() => vi.fn(async () => []));
+vi.mock("@/lib/engine/addons/buffer", async (o) => ({ ...(await o<object>()), readBuffers: mockBuffers }));
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => mockState.wallet ?? { publicKey: null } }));
+vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o<object>()), runPlan: (...a: unknown[]) => mockState.runPlan(...a) }));
+vi.mock("@/lib/engine/addons/seat/read", async (o) => ({ ...(await o<object>()), readPool: (...a: unknown[]) => mockState.readPool(...a), readSeatView: (...a: unknown[]) => mockState.readSeatView(...a) }));
+vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o<Record<string, unknown>>()), laneFor: () => mockState.lane }));
+
+import { useSeat } from "@/hooks/lean/addons/useSeat";
+import { deriveSeat } from "@/lib/engine/addons/seat/orders";
+import { Toaster, __clearToastsForTest } from "@/components/lean/kit/toast";
+
+const U = 1_000_000n, k = () => Keypair.generate().publicKey;
+const wrap = ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig>;
+
+function setup() {
+  const riskProg = k(), coreProg = k(), dex = k(), walletA = k(), cfgA = k(), cfgB = k(), mktA = k(), mktB = k();
+  const poolA = { program: riskProg, cfg: cfgA, percolator: coreProg, dex, market: mktA, lpPortfolio: k(), rcPda: k() };
+  const poolB = { program: riskProg, cfg: cfgB, percolator: coreProg, dex, market: mktB, lpPortfolio: k(), rcPda: k() };
+  mockState.readPool.mockImplementation(async (_c: any, cfg: PublicKey) => ({ pool: cfg.equals(cfgA) ? poolA : poolB, cfg: {} }));
+  const mkView = (pool: typeof poolA, owner: PublicKey) => ({
+    address: deriveSeat(riskProg, pool.cfg, owner)[0],
+    seat: { wallet: owner, owner, asked: false, forced: false, askSlot: 0n, askTime: 0n, askQty: 0n, seq: 1n, keys: [], portfolio: k() },
+    account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: [] },
+    slot: 100n, at: Date.now(),
+  });
+  mockState.readSeatView.mockImplementation(async (_c: any, pool: typeof poolA, owner: PublicKey) => mkView(pool, owner));
+  mockState.lane = { state: () => ({ alive: 3, away: false, slot: 100n, prices: [100n * U, 100n * U], capUsd: 10_000n * U, minUsd: 5n * U }), subscribe: () => () => {}, open: () => () => {}, slot: () => 100n };
+  mockState.wallet = { publicKey: walletA, signTransaction: async (t) => t };
+  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }) }, dep: { risk: { program: riskProg }, orderServers: ["ws://f02"] } } as any;
+  const itemA = { riskCfg: cfgA, bySeat: true, seat: mkView(poolA, walletA), official: true, asset: "AAA" } as any;
+  const itemB = { riskCfg: cfgB, bySeat: true, seat: mkView(poolB, walletA), asset: "BBB" } as any;
+  return { riskProg, walletA, cfgB, ctx, itemA, itemB };
+}
+
+import * as poll from "@/lib/engine/poll";
+import * as lost from "@/components/lean/app/terminal/lost-order";
+import { LeanAppProvider } from "@/components/lean/app/LeanAppProvider";
+import useSWR from "swr";
+
+vi.mock("@/hooks/lean/useLeanEngine", () => ({ useLeanAdapter: () => ({ adapter: null, info: null, error: null, connection: {} }), useLeanData: () => ({ refresh: async () => {} }) }));
+vi.mock("@/hooks/lean/addons/useAddons", () => ({ useAddons: () => ({ ctx: null, caps: null, error: null, loaded: true }) }));
+vi.mock("@/hooks/lean/addons/useMarketLimits", () => ({ useMarketLimits: () => ({ busy: null, items: [], refresh: async () => {} }) }));
+vi.mock("@/hooks/lean/useLeanFaucet", () => ({ useLeanFaucet: () => ({}) }));
+vi.mock("@/lib/engine/addons/seat/keys", async (o) => { const m = new Map<string, unknown>(); return { ...(await o<object>()), browserKeys: () => ({ get: async (k: string) => m.get(k) ?? null, put: async (k: string, v: unknown) => { m.set(k, v); }, make: async () => ({ publicKey: k(), sign: async () => new Uint8Array(64) }), drop: async (k: string) => { m.delete(k); } }) }; });
+vi.mock("@/lib/tx", async (o) => ({ ...(await o<object>()), sendTx: async () => "sig" }));
+
+describe("the page is loaded again between the deposit and its order", () => {
+  beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); __clearToastsForTest(); }); afterEach(() => cleanup());
+  const later = (n: number) => { const real = Date.now(); vi.spyOn(Date, "now").mockReturnValue(real + n); };
+  afterEach(() => vi.restoreAllMocks());
+  /** Long, with $100 from the wallet, and the page goes while the wallet is open; the next load finds `capital` and `seq` in the seat */
+  const again = async (now: { capital: bigint; seq?: bigint; none?: true; /** the first trade here: there is no seat before the deposit */ first?: true }, wait = 0, amount = 100n) => {
+    const t = setup(), seats = mockState.readSeatView.getMockImplementation()!; if (now.first) { t.itemA.seat = null; mockState.readSeatView.mockImplementation(async () => null); }
+    const first = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap }); await waitFor(() => now.first ? expect(first.result.current.view).toBeNull() : expect(first.result.current.view).toBeTruthy());
+    mockState.runPlan.mockImplementation(() => new Promise(() => {})); act(() => { void first.result.current.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, { amount: amount * U }); });
+    await waitFor(() => expect(mockState.runPlan).toHaveBeenCalled()); first.unmount();
+    for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i)!, n = JSON.parse(sessionStorage.getItem(k)!); sessionStorage.setItem(k, JSON.stringify({ ...n, by: "the load before" })); }
+    if (wait) later(wait);
+    const was = seats; mockState.readSeatView.mockImplementation(async (...a: unknown[]) => { if (now.none) return null; const v = await (was as (...a: unknown[]) => Promise<{ seat: object; account: object }>)(...a); return { ...v, seat: { ...v.seat, seq: now.seq ?? 1n }, account: { ...v.account, capital: now.capital * U } }; });
+    const Desk = () => { const d = useSeat(t.ctx, { ...t.itemA, seat: undefined }, async () => {}); (lost as { useLostOrder?: (d: unknown) => void }).useLostOrder?.(d); return <><p>{d.view === undefined ? "reading" : "read"}</p><Toaster /></>; };
+    render(<Desk />, { wrapper: wrap }); await screen.findByText("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); }); return document.body.textContent!;
+  };
+  it("the deposit is in: said, with what to do", async () => {
+    const text = await again({ capital: 600n }); expect(text).toContain("Your deposit is in. The order was not sent."); expect(text).toContain("Your $100.00 are in this market: press Long to send the order, or withdraw."); expect(sessionStorage.length).toBe(0);
+  });
+  // the program numbers a new seat from its opening slot times 2^16, never from 0 (read on the chain: 150,076 -> 9,835,380,736)
+  it("the first trade here: the deposit opened the seat, and that is said too", async () => { expect(await again({ capital: 100n, seq: 9_835_380_736n, first: true })).toContain("Your deposit is in. The order was not sent."); expect(sessionStorage.length).toBe(0); });
+  it("the first trade here, and its order went out: nothing is said", async () => { expect(await again({ capital: 100n, seq: 9_835_380_737n, first: true })).toBe("read"); expect(sessionStorage.length).toBe(0); });
+  it("the order did go out: nothing is said", async () => { expect(await again({ capital: 590n, seq: 2n })).toBe("read"); expect(sessionStorage.length).toBe(0); });
+  it("the deposit is not there yet: nothing is said, and the note waits", async () => { expect(await again({ capital: 500n })).toBe("read"); expect(sessionStorage.length).toBe(1); });
+  it("it never came: the note goes without a word", async () => { expect(await again({ capital: 500n }, 100_000)).toBe("read"); expect(sessionStorage.length).toBe(0); });
+  it("a press that fails while the page is there leaves no note", async () => {
+    const t = setup(), { result } = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap }); await waitFor(() => expect(result.current.view).toBeTruthy());
+    mockState.runPlan.mockRejectedValue(new Error("User rejected the request.")); await act(async () => { await result.current.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, { amount: 100n * U }); }); expect(mockState.runPlan).toHaveBeenCalledTimes(1); expect(sessionStorage.length).toBe(0);
+  });
+});
+
+describe("what the header asks for on every page", () => {
+  it("the scan for loss buffers is rare for a wallet that has none, and as before for one that has, or whose answer is not whole", async () => {
+    const { bufferPoll } = await import("@/components/lean/addons/BufferPanel");
+    expect([bufferPoll({ rows: [], unread: 0 }), bufferPoll({ rows: [{}], unread: 0 }), bufferPoll({ rows: [{ request: {} }], unread: 0 }), bufferPoll({ rows: [], unread: 1 }), bufferPoll()]).toEqual([600_000, 60_000, 10_000, 60_000, 60_000]);
+  });
+  it("and it is rare from the first answer on, not only after another minute", async () => {
+    vi.useFakeTimers(); try {
+      const { useBuffers } = await import("@/components/lean/addons/BufferPanel"); const me = k(), ctx = {} as never, cache = new Map(), Own = ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => cache }}>{children}</SWRConfig>;
+      mockBuffers.mockClear(); renderHook(() => useBuffers(ctx, me), { wrapper: Own });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); }); expect(mockBuffers).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(590_000); }); expect(mockBuffers).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); }); expect(mockBuffers).toHaveBeenCalledTimes(2);
+    } finally { cleanup(); vi.useRealTimers(); }
+  });
+});
+
+describe("after a transaction of one's own the page's figures are read again", () => {
+  afterEach(() => { cleanup(); vi.useRealTimers(); });
+  it("a balance that the proxy answered from the second before is right within seconds, not after a minute", async () => {
+    mockState.wallet = null; vi.useFakeTimers(); let reads = 0; const Balance = () => <p>{useSWR(["lp-liquidity", "x"], async () => (++reads <= 2 ? "$1,018.89" : "$968.89"), { refreshInterval: poll.LEAN_SLOW_POLL_MS, revalidateOnFocus: false, dedupingInterval: 0 }).data ?? "…"}</p>;
+    const { sendPlan } = await import("@/lib/engine/send"); render(<SWRConfig value={{ provider: () => new Map() }}><LeanAppProvider><Balance /></LeanAppProvider></SWRConfig>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); }); expect(screen.getByText("$1,018.89")).toBeTruthy();
+    await act(async () => { await sendPlan({ connection: {} as never, wallet: {} as never, plan: { label: "take out", instructions: [], signers: [] } as never }); await vi.advanceTimersByTimeAsync(5_000); });
+    expect(screen.getByText("$968.89")).toBeTruthy(); expect(reads).toBe(3);
+  });
+});

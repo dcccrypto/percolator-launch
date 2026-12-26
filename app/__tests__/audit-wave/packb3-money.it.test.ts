@@ -66,6 +66,12 @@ describe.skipIf(!SDK)("one market with the creator's money on a token", () => {
     const r = await launch(p, mint, { store: theirs, feed: async (m: string, quote: boolean) => { if (!quote && !once) { once = true; stopAt(p, 2); await launch(p, mint); } return usual(m, quote); } });
     expect(r).toBe(same ? flow.NOT_FINISHED : flow.OPEN_UNTOLD); expect(HAS - p.usdc()).toBe(DEFAULT_BUFFER); expect(p.sent.filter((x) => x === STEPS[1])).toHaveLength(1);
   }, 90_000);
+  it.each([["the same browser", true], ["another browser", false]])("a tab of %s that waited for the price while the other one launched AND opened", async (_n, same) => {
+    const p = await people(), mint = MINT(), usual = p.deps().feed, theirs = same ? p.store : memoryLaunchStore(); let once = false, other = "";
+    const r = await launch(p, mint, { store: theirs, feed: async (m: string, quote: boolean) => { if (!quote && !once) { once = true; other = await launch(p, mint); for (let i = 0; i < 6; i++) p.w.tick(p.x, 100n * U + 37n); } return usual(m, quote); } });
+expect(other).toBe("ready"); expect(r).toBe(flow.JUST_OPENED); expect(HAS - p.usdc()).toBe(LP + DEFAULT_BUFFER); expect(p.sent).toHaveLength(4);
+    expect(await launch(p, mint, { store: theirs })).toBe("ready"); expect(HAS - p.usdc()).toBe(2n * (LP + DEFAULT_BUFFER)); // told, and pressed again: that is a wish of its own
+  }, 90_000);
   it("a list that cannot be read is not taken for none: nothing is paid", async () => {
     const p = await people(), broken = Object.assign(Object.create(p.c.conn), { getProgramAccounts: async () => { throw new Error("429"); } });
     expect(await launch(p, MINT(), { ctx: { ...p.c, conn: broken } })).toBe(flow.UNCHECKED); expect(p.sent).toEqual([]); expect(p.usdc()).toBe(HAS);

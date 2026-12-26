@@ -286,7 +286,9 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
         {!paysOut(v.seat, slotHere(v, d.lane.slot)) && <p data-testid="seat-money-closing" className="mt-1.5 text-label text-soft">{pos ? "You can withdraw once the close is done." : ASKED_FLAT}</p>}
         {wait === "gain" && <p data-testid="seat-money-owed" className="mt-1.5 text-label text-soft">{ends ? OWED_ENDS : endIn !== undefined ? `${OWED_NO_PRICE} ${endsIn(slotsToText(endIn))}` : OWED}</p>}
         {ends && <Button size="s" className="mt-2" data-testid="seat-end" disabled={off} busy={d.busy === "end"} onClick={() => void d.end()}>End the market</Button>}
-        {pos && tooMuch && <p data-testid="seat-money-free" className="mt-1.5 text-label text-warn">At most {usd(free!)} can be taken out while your position is open.</p>}
+        {/* why Withdraw is off: an amount above what may leave, or nothing may leave at all */}
+        {tooMuch && <p data-testid="seat-money-free" className="mt-1.5 text-label text-warn">At most {usd(free!)} can be taken out{pos ? " while your position is open" : ""}.</p>}
+        {pos && free === 0n && !tooMuch && out && <p data-testid="seat-money-behind" className="mt-1.5 text-label text-soft">All of your money here is behind your position, so nothing can be taken out now.</p>}
         <details className="mt-1.5 text-label text-soft" data-testid="seat-devices">
           <summary className={`min-h-6 cursor-pointer select-none rounded-[3px] hover:text-ink pointer-coarse:min-h-10 ${ring}`}>Devices that may trade ({v.seat.keys.length})</summary>
           <ul className="mt-1 space-y-1">

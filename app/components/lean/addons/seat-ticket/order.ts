@@ -119,7 +119,8 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   // an order larger than what is held on the other side ends in a smaller position than its size, and the spread is paid on all of it: both are said before the press, and the button names the position that is left
   const flips = opens && turns > 0n, worth = (v: bigint) => usd(nearCent((v * base) / 1_000_000n)), was = held > 0n ? "long" : "short", will = verb.toLowerCase();
   const flip = flips && q ? `This closes your ${worth(turns)} ${was} and opens a ${worth(added)} ${will}. The spread is paid on all ${amount}. Close the ${was} first and you pay it only on the ${will}.` : null;
-  const press = flips ? `Flip to ${will} ${asset} · ${worth(added)}` : `${verb} ${what}`;
+  // no larger than what is held on the other side: it is a close, and is called one
+  const press = flips ? `Flip to ${will} ${asset} · ${worth(added)}` : !opens && amount ? `Close ${amount} of your ${was}` : `${verb} ${what}`;
 
   // the words on the button, held while it is working: the panel can learn of the new seat half way, and the button must not change its size under a finger
   const go = noSeat ? `Deposit ${paying ? `${usd(paying)} ` : ""}and ${verb.toLowerCase()} ${what}` : d.mayTrade || !view || !d.knows ? press : `Allow and ${press[0]!.toLowerCase()}${press.slice(1)}`;

@@ -24,8 +24,8 @@ export const tokenUsd = (px: bigint, per: Per): number => (per === null ? NaN : 
 const SUB = "₀₁₂₃₄₅₆₇₈₉";
 /** from four zeros after the point they are counted, as on every token chart: 0.00001951 is 0.0₄1951 */
 export const countZeros = (text: string): string => text.replace(/(^|[^\d.,])0\.(0{4,})(?=[1-9])/, (_, front: string, zeros: string) => `${front}0.0${String(zeros.length).split("").map((d) => SUB[Number(d)]).join("")}`);
-/** a token's price in dollars, as text */
-export const usdPxText = (v: number | null | undefined, fallback = "–"): string => countZeros(formatMarkPrice(v, fallback));
+/** a token's price in dollars, as text. Under a dollar with the five digits of the moving price (livePxText), so that one price does not read differently beside it */
+export const usdPxText = (v: number | null | undefined, fallback = "–"): string => countZeros(v != null && v > 0 && v < 1 ? `$${v.toLocaleString(undefined, { maximumSignificantDigits: 5 })}` : formatMarkPrice(v, fallback));
 /** the same for a price that is a number already: an indexed fill, quote per market unit */
 export const unitUsdText = (px: number | null | undefined, per: Per): string => (px == null || per === null ? "–" : usdPxText(px / Number(per)));
 /** the price that moves on the page: one digit more than elsewhere under a dollar, or a quiet token looks frozen, and always as many, or the figure jumps about */
@@ -38,13 +38,13 @@ export function livePxText(px: bigint, per: Per): string {
 export const tokenPxText = (px: bigint | null | undefined, per: Per, fallback = "–"): string => usdPxText(px == null ? null : tokenUsd(px, per), fallback);
 
 /**
- * A price limit as one token's price, never stricter than what is signed: a buy's "at most" is rounded up and a sell's "at least" down, at the digits formatMarkPrice shows
- * (4 significant ones under $1, 4 decimals under $1,000, else 2).
+ * A price limit as one token's price, never stricter than what is signed: a buy's "at most" is rounded up and a sell's "at least" down, at the digits tokenPxText shows
+ * (5 significant ones under $1, 4 decimals under $1,000, else 2).
  */
 export function tokenLimitText(px: bigint, buys: boolean, per: Per): string {
   if (px <= 0n || per === null) return tokenPxText(px, per);
   const dollar = 1_000_000n * per;
-  const step = px < dollar ? 10n ** BigInt(Math.max(0, String(px).length - 4)) : px < 1_000n * dollar ? per * 100n : per * 10_000n;
+  const step = px < dollar ? 10n ** BigInt(Math.max(0, String(px).length - 5)) : px < 1_000n * dollar ? per * 100n : per * 10_000n;
   return tokenPxText(buys ? ((px + step - 1n) / step) * step : (px / step) * step, per);
 }
 

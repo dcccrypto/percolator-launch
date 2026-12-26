@@ -343,7 +343,7 @@ export async function claim(
   }
   const minting = !!m.mintAuthority && m.mintAuthority.equals(key.publicKey);
   const w = wallet.toBase58();
-  if (!reserve(w, now)) return { ok: false, status: 429, error: "already claimed in the last 24 hours" };
+  if (!reserve(w, now)) return { ok: false, status: 429, error: "Already claimed in the last 24 hours" };
   const amount = faucetUnits() * 10n ** BigInt(m.decimals);
   let crowded = false, built = false, giveBack = () => {}, freeSol = () => {}, signature = "", solLamports = 0n; let solNote: string | undefined;
   try {

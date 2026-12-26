@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { PublicKey } from "@solana/web3.js";
 import { collectFacts, POOL_PROGRAMS, resetCollectCache } from "@/lib/feeds/collect";
 import { poolFee } from "@/lib/feeds/depth";
-import { judge, LEAST_MARKET_CAP_USD, RULES, SMALLEST_ORDER_USD, type PoolFact, type TokenFacts } from "@/lib/feeds/rules";
+import { capFor, judge, LEAST_MARKET_CAP_USD, RULES, SMALLEST_ORDER_USD, type PoolFact, type TokenFacts } from "@/lib/feeds/rules";
 import { maxOiFor, U } from "@/lib/engine/addons/token-launch/terms";
 import type { DexCode } from "@/lib/feeds/user-policy";
 import { HOUR, key, NOW, programOf, World } from "./world";
@@ -63,6 +63,8 @@ describe("cap a side", () => {
     const a = pool({ liquidityUsd: 90_000, feeBp: null }), b = pool({ liquidityUsd: 40_000, dex: "m2" });
     expect(run([a, b])).toMatchObject({ status: "ok", pools: [b], oiCapUsd: 44, liquidityUsd: 130_000 });
     expect(run([a])).toMatchObject({ status: "refused", pools: [], reasons: [expect.stringMatching(/trading fee of this token's pools could not be read/)] });
+    // a feed that runs may have listed it while its fee could be read (registrar.ts works a sleeping feed's own cap out from its pools)
+    expect(capFor([a, b], RULES.mainnet)).toEqual(capFor([b], RULES.mainnet)); expect(capFor([a], RULES.mainnet)).toEqual({ oiCapUsd: 0 });
   });
 });
 
@@ -72,6 +74,10 @@ describe("which pools are listed: two must agree all the time, of three the midd
   it("two when the first is not deep enough to stand alone; one that is too young is not listed at all", () => {
     const a = usd(90_000, "wp"), b = usd(50_000, "m2"); expect(run([a, b]).pools).toEqual([a, b]);
     const young = usd(150_000, "wp", { createdAtMs: NOW - HOUR }); expect(run([young, b]).pools).toEqual([b]);
+  });
+  it("a deep pool stands alone only where its own age is known: the token's first pool says nothing of it", () => {
+    const undated = (l: number, dex: DexCode) => usd(l, dex, { createdAtMs: null }), a = undated(150_000, "wp"), b = undated(50_000, "m2");
+    expect(judge({ ...facts([a, b]), firstPoolMs: NOW - 900 * HOUR }, RULES.mainnet, NOW).pools).toEqual([a, b]);
   });
   it("three when there are three, another dex before the same one", () => {
     const [a, b, c, d] = [usd(400_000, "wp"), usd(300_000, "wp"), usd(200_000, "m2"), usd(100_000, "rc")];

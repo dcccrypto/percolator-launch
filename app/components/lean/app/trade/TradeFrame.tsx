@@ -23,8 +23,9 @@ const Line: FC = () => (
   </svg>
 );
 
-/** the page fills what the shell gives it (components/lean/shell/Shell: `main` is `relative` and as high as the window leaves). 4 px between everything */
-export const TERMINAL = "absolute inset-0 flex min-h-[560px] flex-col p-1 max-md:min-h-[440px] max-md:gap-0.5 max-md:p-0";
+/** the page fills what the shell gives it (components/lean/shell/Shell: `main` is `relative` and as high as the window leaves). 4 px between everything.
+ *  On a short stacked window (200 % zoom) the chart gives way, down to 340 px in all, so that Long and Short stay above the fold */
+export const TERMINAL = "absolute inset-0 flex min-h-[560px] flex-col p-1 max-md:min-h-[min(440px,max(340px,100%))] max-md:gap-0.5 max-md:p-0";
 const box = "bg-panel md:rounded-panel", bar = "animate-pulse rounded-[3px] bg-line motion-reduce:animate-none";
 /** every box where it will be, at its size: nothing moves when the page comes */
 export const TradeFrame: FC = () => (

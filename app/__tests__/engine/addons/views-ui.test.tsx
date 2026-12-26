@@ -42,7 +42,7 @@ describe("/trade market figures (fixture data)", () => {
   it("shows the funding sentence with the user's payment, the leverage and capacity lines, the age gate, and to the creator the two update buttons", async () => {
     const creator = someone();
     await show(item({ creator }), {}, creator);
-    expect(byId("lean-funding-line").textContent).toBe("Longs pay shorts 0.030% per 8h; you would pay ~$0.30 per 8h on this position");
+    expect(byId("lean-funding-line").textContent).toBe("Longs pay 0.030% per 8h; you would pay ~$0.30 per 8h on this position");
     const lev = byId("lean-limits").textContent!;
     expect(lev).toContain("Up to 2x on this market right now (market maximum 20x).");
     expect(lev).toContain("The limit rises by 1x each epoch towards 5x");

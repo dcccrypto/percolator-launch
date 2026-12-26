@@ -232,6 +232,6 @@ describe("the browser's Back button during a launch", () => {
     expect((screen.getByTestId("launch-lp") as HTMLInputElement).value).toBe("680"); // the pools hold $80,000: up to $688
     put("688"); expect(screen.queryByTestId("launch-thin")).toBeNull();
     put("689"); expect(text("launch-thin")).toBe("Too much for this token: above $688 a stranger can push its price in the DEX and earn from your liquidity, the coin's own creator from $168.");
-    expect(text("launch-worst")).toContain("with nobody pushing the token");
+    expect(text("launch-worst")).toContain("with nobody pushing the token"); expect(text("launch-know")).not.toMatch(/under an hour|earned|income/); // no figure that the reference page does not have
   });
 });
