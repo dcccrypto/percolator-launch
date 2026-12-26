@@ -8,7 +8,7 @@ import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { parseUnits } from "@/lib/engine/units";
 import { expectedFill } from "@/lib/engine/addons/seat/cost";
 import { seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
-import { exitWorst } from "@/lib/engine/addons/seat/flow";
+import { askWorst, exitWorst } from "@/lib/engine/addons/seat/flow";
 import { freeOf } from "@/lib/engine/addons/seat/free";
 import { pnlParts } from "@/lib/engine/addons/seat/pnl";
 import { CLOSE_ASK_BPS, basePrice, closeGapBps } from "@/lib/engine/addons/seat/servers";
@@ -16,7 +16,7 @@ import { nothingLeft, waysHere } from "@/lib/engine/addons/seat/way-out";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
 
-export type CloseItem = Pick<MarketItem, "markPrice"> & Partial<Pick<MarketItem, "limitsInput" | "margins" | "unitExp" | "coreState" | "official">>;
+export type CloseItem = Pick<MarketItem, "markPrice"> & Partial<Pick<MarketItem, "limitsInput" | "margins" | "unitExp" | "coreState" | "official" | "tokenPrice">>;
 /** null = no position here */
 export function closeFacts(it: CloseItem, d: SeatDesk) {
   const per = tokensPer(it), px = (v: bigint) => tokenPxText(v, per);
@@ -24,7 +24,7 @@ export function closeFacts(it: CloseItem, d: SeatDesk) {
   if (!pos || !s) return null;
   // what can be done here is way-out.ts's to say. "clear": no order ends this position, Core's own clearing does
   const { steps, endIn } = waysHere(d.view!, it, d.lane.slot), ended = !nothingLeft(pos);
-  const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), off = d.busy !== null;
+  const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), /** the limit of a close that the wallet asks the network for */ askLimit = askWorst([base, it.markPrice, it.tokenPrice?.price], buys) ?? undefined, off = d.busy !== null;
   const gap = closeGapBps(d.lane.prices, it.markPrice, buys), far = gap >= CLOSE_ASK_BPS, way = buys ? "above" : "below", worth = (share: number) => (pos.size * BigInt(share) * base) / 100_000_000n;
   const winners = !!it.limitsInput?.book?.closeWinners;
   const held = buys ? -pos.size : pos.size, cost = expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd: null, held, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n });
@@ -36,7 +36,7 @@ export function closeFacts(it: CloseItem, d: SeatDesk) {
   // the same result in its parts, at the price a close would fill at: entry against price, in words
   const at = book && it.margins && cost ? pnlParts(book, market, it.markPrice, it.margins.tradeFeeBps, cost.px) : so;
   const entry = d.view ? seatEntry(d.view) : null;
-  return { per, px, pos, s, steps, endIn, ended, buys, base, worst, off, gap, far, way, worth, winners, held, cost, byWallet, book, market, so, comes, at, entry };
+  return { per, px, pos, s, steps, endIn, ended, buys, base, worst, askLimit, off, gap, far, way, worth, winners, held, cost, byWallet, book, market, so, comes, at, entry };
 }
 export type CloseFacts = NonNullable<ReturnType<typeof closeFacts>>;
 

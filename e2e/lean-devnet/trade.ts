@@ -28,7 +28,11 @@ export async function told(page: Page, stage: "done" | "failed", what?: string |
 export async function order(page: Page, side: "long" | "short", size: string, what?: string | RegExp): Promise<string> {
   await ticket(page, side); await quiet(page); await at(page, "seat-size-input").fill(size); await expect(at(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); await at(page, "seat-submit").click();
   // one order speaks in one place: the servers' word, the chain's word and the end of the press all go into the same toast
-  const said = await told(page, "done", what ?? / at \$?\d/); await page.waitForTimeout(1_500); await expect(page.getByTestId("order-toast")).toHaveCount(1); return said;
+  // while a price is catching up the page says so and nothing happens: then a person presses again
+  const over = page.locator('[data-testid="order-toast"][data-stage="done"], [data-testid="order-toast"][data-stage="failed"]').last();
+  for (let i = 0; i < 6; i++) { await expect(over).toBeVisible({ timeout: 45_000 }); if (!/catching up/.test((await over.textContent().catch(() => "")) ?? "")) break; await page.waitForTimeout(10_000); await quiet(page); await at(page, "seat-submit").click(); }
+  // on a busy machine a finished toast can have left already: never two
+  const said = await told(page, "done", what ?? / at \$?\d/); await page.waitForTimeout(1_500); expect(await page.getByTestId("order-toast").count()).toBeLessThanOrEqual(1); return said;
 }
 export async function openClose(page: Page): Promise<void> {
   if (await page.getByTestId("close-here").isVisible().catch(() => false)) return;

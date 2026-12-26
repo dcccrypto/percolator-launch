@@ -6,6 +6,7 @@
  * chain and goes on from there (state.ts); money already in is never sent again, because each transaction can land only once.
  */
 import { Keypair, PublicKey } from "@solana/web3.js";
+import { companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { FeedOffer, FeedRead, FeedReply } from "@/lib/feeds/client";
 import { BusyError, feedIsLive, feedProblem, readFeedAccount } from "@/lib/feeds/client";
@@ -13,6 +14,7 @@ import { EngineRefusal, lookTwice, readAgain, runPlan, type AddonFlowDeps } from
 import { canSignTogether, sendStep, signAndSendFirst, testPlan, type OpenDeps, type SignedBatch } from "../launcher/open";
 import { mayStillLand } from "../launcher/flows";
 import { invalidateDeduped } from "../../poll";
+import { rentFor } from "../../rent";
 import { slotsToText } from "../../slot-time";
 import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
 import { BufferSpoilt, planAccounts, planFeedRent, planMarket, planPrice, planRehearsal, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
@@ -293,9 +295,14 @@ async function payRent(d: TokenLaunchDeps, mint: string, feed: PublicKey, lampor
   finally { over = true; clearInterval(beat); }
 }
 
+/** What the server asks for a feed account is what the network asks for one, or less when something is there already. The address and the amount are both the server's word, and the wallet signs a plain transfer: more than twice that rent is never signed. Twice, because this page may not have been able to read the network's rate and then counts with a lower one */
+async function notTooMuch(d: TokenLaunchDeps, lamports: number): Promise<void> {
+  if (!Number.isSafeInteger(lamports) || lamports > 2 * (await rentFor(d.ctx.conn, companions.pushFeed.FEED_SIZE))) throw new Error(RENT_TOO_MUCH);
+}
+export const RENT_TOO_MUCH = "The token service asks for more than a price feed costs. Nothing was sent. Reload the page and try again later.";
 /** a running feed for this token, with a price a market can start on. Pays the rent when `o` says it is missing */
 async function readyFeed(d: TokenLaunchDeps, env: TokenLaunchEnv, mint: string, o: FeedOffer, signatures: string[]): Promise<{ offer: FeedOffer; read: FeedRead }> {
-  if (o.status === "unfunded" && o.lamports > 0) await payRent(d, mint, new PublicKey(o.feed), o.lamports, signatures);
+  if (o.status === "unfunded" && o.lamports > 0) { await notTooMuch(d, o.lamports); await payRent(d, mint, new PublicKey(o.feed), o.lamports, signatures); }
   const got = await startFeed(d, mint, o.status === "unfunded"); dropRent(d.store, new PublicKey(got.feed));
   rentsAhead(d.ctx); // while the price is on its way
   return { offer: got, read: await waitForPrice(d, new PublicKey(got.feed), env.pushFeed) };

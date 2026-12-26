@@ -21,7 +21,7 @@ export interface PythFeed { feedId: string; pda: PublicKey; bump: number; shard:
 
 export interface AddonDeployment {
   /** Launcher program + its canonical LauncherCfg and its FeedRegistry (v7+ cfg). Only markets of this cfg are "Percolator launcher" */
-  launcher?: { program: PublicKey; cfg: PublicKey; feedRegistry?: PublicKey };
+  launcher?: { program: PublicKey; cfg: PublicKey; /** configs that markets were launched under before (reads.ts ourCfgs says which of them are of this dex) */ older?: PublicKey[]; feedRegistry?: PublicKey };
   /** FeedRelay program (oracle class 1: price + premium funding) */
   feedRelay?: PublicKey;
   /** the FeedRelay root PDA ["frrt"] (v2+ relays register their sources in it; InitRelay / Crank take it) */
@@ -74,10 +74,10 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
     }
     pyth = { pushProgram: pk(j.pythPushProgram, "pythPushProgram"), receiver: j.pythReceiver == null ? undefined : pk(j.pythReceiver, "pythReceiver"), feeds };
   }
-  const lcfg = launcher && single(singletons, "launcherCfg");
+  const lcfg = launcher && single(singletons, "launcherCfg"), older = Object.keys(singletons).filter((k) => /^launcherCfg./.test(k)).sort().flatMap((k) => { const x = single(singletons, k); return x && lcfg && !x.equals(lcfg) ? [x] : []; });
   return {
     // a launcher program whose canonical cfg is not listed yet is off (never a flow on an unknown cfg); a malformed one is refused
-    launcher: launcher && lcfg ? { program: launcher, cfg: lcfg, feedRegistry: single(singletons, "launcherFeedRegistry") } : undefined,
+    launcher: launcher && lcfg ? { program: launcher, cfg: lcfg, ...(older.length ? { older } : {}), feedRegistry: single(singletons, "launcherFeedRegistry") } : undefined,
     feedRelay: relay, relayRoot: single(singletons, "relayRoot"),
     pyth,
     risk: risk ? { program: risk } : undefined,
@@ -114,7 +114,7 @@ export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
   if (isStackManifest(json)) return addonDeploymentFromStack(json);
   const j = json as Record<string, unknown>;
   return {
-    launcher: opt(j.launcher, (x) => ({ program: pk(x.program, "launcher.program"), cfg: pk(x.cfg, "launcher.cfg"), feedRegistry: x.feedRegistry == null ? undefined : pk(x.feedRegistry, "launcher.feedRegistry") })),
+    launcher: opt(j.launcher, (x) => ({ program: pk(x.program, "launcher.program"), cfg: pk(x.cfg, "launcher.cfg"), ...(Array.isArray(x.older) && x.older.length ? { older: x.older.map((c, i) => pk(c, `launcher.older[${i}]`)) } : {}), feedRegistry: x.feedRegistry == null ? undefined : pk(x.feedRegistry, "launcher.feedRegistry") })),
     feedRelay: j.feedRelay == null ? undefined : pk(j.feedRelay, "feedRelay"),
     relayRoot: j.relayRoot == null ? undefined : pk(j.relayRoot, "relayRoot"),
     risk: opt(j.risk, (x) => ({ program: pk(x.program, "risk.program"), cfgs: Array.isArray(x.cfgs) ? x.cfgs.map((c, i) => pk(c, `risk.cfgs[${i}]`)) : undefined })),

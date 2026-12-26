@@ -72,6 +72,14 @@ it("a close that was asked and then filled by others is said to be closed: the l
     patch(s, { positions: [] }); s.asked = false; s.askSlot = 0n; await vi.advanceTimersByTimeAsync(4_000); await waitFor(() => expect(said()).toBe("Closed.")); expect(screen.getByTestId("closed-seat-take")).toBeTruthy();
   } finally { vi.useRealTimers(); }
 });
+it("a close whose price was past the limit is said, and the limit stands beside the button (aw9-app-money-1226)", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const s = add(7n, 1), said = () => screen.getByTestId("closed-seats-said").textContent; show([]);
+    const close = await screen.findByTestId("closed-seat-close"); expect(screen.getByTestId("closed-seat-limit").textContent).toMatch(/at most 10% worse than the price now/); fireEvent.click(close); await waitFor(() => expect(said()).toMatch(/^Your close is asked/)); s.asked = true; s.askSlot = 7n;
+    await vi.advanceTimersByTimeAsync(4_000); s.asked = false; s.askSlot = 0n; await vi.advanceTimersByTimeAsync(4_000); await waitFor(() => expect(said()).toMatch(/past your limit/));
+  } finally { vi.useRealTimers(); }
+});
 it("a position that was cut down to nothing is cleared, not closed", async () => {
   const s = add(7n, 1); patch(s, { positions: [{ side: "long", notional: 0n, closeSize: 0n }] });
   show([]); fireEvent.click(await screen.findByTestId("closed-seat-clear")); await waitFor(() => expect(h.sent).toEqual(["clear"])); expect(screen.queryByTestId("closed-seat-close")).toBeNull();

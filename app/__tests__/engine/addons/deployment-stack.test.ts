@@ -66,10 +66,10 @@ describe("stack manifest (percolator-lean-stack/1)", () => {
     expect(addonCapabilities(withCfg)).toMatchObject({ leverageLimits: true, createMarket: true });
     expect([withCfg.risk?.program.toBase58(), withCfg.launcher?.program.toBase58()]).toEqual([id(1), id(3)]);
   });
-  it("only the launcher cfg of the exact name is ours: any other cfg the manifest keeps is not taken", () => {
+  it("new markets are made under the launcher cfg of the exact name; any other the manifest keeps is an earlier one, and one in the plain shape that nobody listed as such is not taken", () => {
     const id = (n: number) => new PublicKey(new Uint8Array(32).fill(n)).toBase58(), of = (more: object) => addonDeploymentFromManifest({ ...journey, singletons: { ...journey.singletons, ...more } }).launcher!;
     expect(of({}).cfg.toBase58()).toBe(journey.singletons.launcherCfg);
-    for (const more of [{ launcherCfgFirst: id(7), launcherCfgDelay300: id(8) }, { launcherCfgBuffer: id(9), launcherCfgFirst: id(7) }]) expect(of(more)).toEqual(of({}));
+    for (const more of [{ launcherCfgFirst: id(7), launcherCfgDelay300: id(8) }, { launcherCfgBuffer: id(9), launcherCfgFirst: id(7) }]) { const { older, ...rest } = of(more); expect(rest).toEqual(of({})); expect(older!.map(String).sort()).toEqual(Object.values(more).sort()); }
     const plain = (cfgBuffer?: string) => addonDeploymentFromManifest({ launcher: { program: id(1), cfg: id(2), cfgBuffer } }).launcher!;
     expect(plain(id(3))).toEqual(plain()); expect(plain(id(3)).cfg.toBase58()).toBe(id(2));
   });

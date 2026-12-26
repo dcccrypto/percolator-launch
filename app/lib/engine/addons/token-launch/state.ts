@@ -4,7 +4,7 @@ import { STATUS, companions, discoverReceipts, parseInsPool, parseMarket } from 
 import nacl from "tweetnacl";
 import type { AddonsContext } from "../context";
 import { scanAccounts } from "../../scan";
-import { RECORD_MAGIC } from "../launcher/reads";
+import { RECORD_MAGIC, isOurs, ourCfgs } from "../launcher/reads";
 import { LAUNCH_SOL_LAMPORTS } from "../launcher/open";
 import { marketCostsMore } from "../launcher/token-costs";
 import type { TokenChoices } from "./terms";
@@ -36,11 +36,11 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
  * records, so another browser and another tab count. Before the price nothing on chain says which token a market is for: `feed` is missing then. A read that fails throws: it is not "none"
  */
 export async function stoppedOnChain(ctx: AddonsContext, creator: PublicKey): Promise<(TokenLaunchState & { record: PublicKey })[]> {
-  const l = ctx.dep.launcher!, out: (TokenLaunchState & { record: PublicKey })[] = [];
+  const l = ctx.dep.launcher!, out: (TokenLaunchState & { record: PublicKey })[] = [], cfgs = await ourCfgs(ctx);
   for (const row of await scanAccounts(ctx.conn, l.program, [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }])) {
     let rec: ReturnType<typeof L.parseMarketRecord>;
     try { rec = L.parseMarketRecord(row.account.data as Buffer); } catch { continue; }
-    if (!rec.creator.equals(creator) || rec.oracleClass !== L.ORACLE_CLASS.feedRelay || !rec.cfg.equals(l.cfg)) continue;
+    if (!rec.creator.equals(creator) || rec.oracleClass !== L.ORACLE_CLASS.feedRelay || !isOurs(cfgs, rec)) continue;
     const st = await readTokenLaunch(ctx, creator, row.pubkey);
     if ((st.stage === "market" || st.stage === "priced") && st.buffered && !st.oldTerms) out.push({ ...st, record: row.pubkey });
   }

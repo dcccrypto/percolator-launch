@@ -182,21 +182,23 @@ const SeatCloseLine: FC<{ it: CloseItem; d: SeatDesk; onClose: () => void; row?:
 export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
   const f = closeFacts(it, d);
   if (!f) return null;
-  const { per, px, pos, s, steps, endIn, ended, buys, base, worst, off, gap, far, way, worth, winners, cost, byWallet, so, comes, at, entry } = f;
+  const { per, px, pos, s, steps, endIn, ended, buys, base, worst, askLimit, off, gap, far, way, worth, winners, cost, byWallet, so, comes, at, entry } = f;
   if (steps.includes("clear")) return (
     <div data-testid={ended ? "seat-ended" : "seat-nothing-left"}>
       <Notice tone="warn">{ended ? ENDED : NOTHING_LEFT}<Button size="s" className="mt-2" data-testid="seat-clear" disabled={d.busy !== null} busy={d.busy === "clear"} onClick={() => void d.clear()}>{ended ? "Take it out" : "Clear it away"}</Button></Notice>
     </div>
   );
   const noPrice = endIn !== undefined && <p data-testid="seat-end-in" className="mt-2 text-label text-warn">{noPriceYet(slotsToText(endIn))}</p>;
+  /** always beside a button that asks: the very limit that it signs */
+  const limit = askLimit !== undefined && <p data-testid="seat-ask-worst" className="mt-1">{buys ? "Never above" : "Never below"} {tokenLimitText(askLimit, buys, per)}. If the next price is past that, nothing is closed.</p>;
   let asked: ReactNode = null;
   if (s.asked) {
     if (steps.includes("again")) return (
       <div data-testid="seat-ask-over">
         <Notice tone="warn">
-          {steps.includes("end") ? NO_PRICE_ENDS : `${ownWish(s) ? NOT_IN_TIME : POOL_NOT_IN_TIME}${paysOut(s, slotHere(d.view!, d.lane.slot)) ? "" : ` ${ASK_STAYS}`}`}
+          {steps.includes("end") ? NO_PRICE_ENDS : `${ownWish(s) ? NOT_IN_TIME : POOL_NOT_IN_TIME}${paysOut(s, slotHere(d.view!, d.lane.slot)) ? "" : ` ${ASK_STAYS}`}`}{limit}
           <span className="mt-2 flex flex-wrap gap-2">
-            <Button size="s" data-testid="seat-ask-again" disabled={off} busy={d.busy === "ask"} onClick={() => void d.askClose()}>Ask again</Button>
+            <Button size="s" data-testid="seat-ask-again" disabled={off} busy={d.busy === "ask"} onClick={() => void d.askClose(askLimit)}>Ask again</Button>
             {steps.includes("end") && <Button size="s" data-testid="seat-end" disabled={off} busy={d.busy === "end"} onClick={() => void d.end()}>End the market and leave</Button>}
             {steps.includes("cancel") && <Button size="s" data-testid="seat-drop" disabled={off} busy={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>}
           </span>
@@ -207,9 +209,9 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
     asked = (
       <div data-testid="seat-asked">
         <Notice tone="warn">
-          {poolAlive(s, slotHere(d.view!, d.lane.slot)) ? FORCED : steps.includes("finish") ? ASKED_YOURS : ASKED}{steps.includes("all") ? ` ${FORCED_ALL}` : ""}
+          {poolAlive(s, slotHere(d.view!, d.lane.slot)) ? FORCED : steps.includes("finish") ? ASKED_YOURS : ASKED}{steps.includes("all") ? <> {FORCED_ALL}{limit}</> : ""}
           <span className="mt-2 flex flex-wrap gap-2">
-            {steps.includes("all") && <Button size="s" data-testid="seat-ask-all" disabled={off} busy={d.busy === "ask"} onClick={() => void d.askClose()}>Close all of it</Button>}
+            {steps.includes("all") && <Button size="s" data-testid="seat-ask-all" disabled={off} busy={d.busy === "ask"} onClick={() => void d.askClose(askLimit)}>Close all of it</Button>}
             {steps.includes("finish") && <Button size="s" data-testid="seat-settle" disabled={off} busy={d.busy === "settle"} onClick={() => void d.settleClose()}>Finish it myself</Button>}
             {steps.includes("cancel") && <Button size="s" data-testid="seat-drop" disabled={off} busy={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>}
           </span>
@@ -237,7 +239,7 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
       )}
       <div className="flex gap-1">
         {!byWallet && ([25, 50] as const).filter((s) => !partTooSmall(worth(s), d.lane.minUsd)).map((s) => <Button key={s} data-testid={`seat-close-${s}`} aria-label={`Close ${s}% of the position`} disabled={off} onClick={() => void d.close(it.markPrice, s)}>{s}%</Button>)}
-        <Button full className="min-w-0 flex-1 px-2!" data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off} busy={d.busy === "close" || d.busy === "ask"} busyText={d.busy === "ask" ? "Confirm in wallet" : "Closing"} onClick={() => void (byWallet ? d.askClose() : d.close(it.markPrice))}>
+        <Button full className="min-w-0 flex-1 px-2!" data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off} busy={d.busy === "close" || d.busy === "ask"} busyText={d.busy === "ask" ? "Confirm in wallet" : "Closing"} onClick={() => void (byWallet ? d.askClose(askLimit) : d.close(it.markPrice))}>
           {byWallet ? "Close with your wallet" : `Close all ${usd(worth(100), worth(100) < 1_000_000_000n ? 2 : 0)}`}
         </Button>
       </div>
@@ -245,11 +247,12 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
         {!byWallet && cost && <p data-testid="seat-close-about">Closes at about {px(cost.px)}, {offText(cost, buys)}. No spread or fee to close.</p>}
         {!byWallet && <p data-testid="seat-close-worst" className={far ? "text-warn" : undefined}>{buys ? "Never above" : "Never below"} {tokenLimitText(worst, buys, per)}{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
       </div>
+      {byWallet && !s.asked && <div className="text-right text-label text-soft">{limit}</div>}
       {!s.asked && noPrice}
       {d.stuck && !byWallet && !s.asked && (
         <div data-testid="seat-stuck" className="text-label text-soft">
-          The price servers did not close it. Your wallet can ask the network instead: it closes all of it at the next agreed price, usually in 10 to 20 seconds.
-          <div><Button size="s" className="mt-2" data-testid="seat-ask-close" disabled={off} busy={d.busy === "ask"} onClick={() => void d.askClose()}>Close with your wallet</Button></div>
+          The price servers did not close it. Your wallet can ask the network instead: it closes all of it at the next agreed price, usually in 10 to 20 seconds.{limit}
+          <div><Button size="s" className="mt-2" data-testid="seat-ask-close" disabled={off} busy={d.busy === "ask"} onClick={() => void d.askClose(askLimit)}>Close with your wallet</Button></div>
         </div>
       )}
     </div>
