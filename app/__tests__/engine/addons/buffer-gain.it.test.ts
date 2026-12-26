@@ -3,7 +3,7 @@
 import { expect, it, describe, vi } from "vitest";
 import { Keypair, type Connection } from "@solana/web3.js";
 import { MktOff, deploymentFromManifest } from "@percolator/lean";
-import { LeanAdapter, memoryHints } from "@/lib/engine/lean";
+import { LeanAdapter } from "@/lib/engine/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { bufferState, planBufferAdd, planBufferAsk, planBufferKeep, planBufferTake, readBuffers } from "@/lib/engine/addons/buffer";
 import { invalidateReads } from "@/lib/engine/poll";
@@ -17,7 +17,7 @@ describe.skipIf(!SDK)("a buffer that earned while its owner waited", () => {
     const [{ LaunchWorld, ORDERS_DIR }, { stackManifest }] = await Promise.all([at("launch-world"), at("manifest")]);
     const w: Any = new LaunchWorld(undefined, ORDERS_DIR), x: Any = w.userMarket(), me = Keypair.generate(), owner = me.publicKey; w.fund(owner);
     vi.spyOn(Date, "now").mockImplementation(() => Number(w.time) * 1000); for (let i = 0; i < 5; i++) w.tick(x, 100n * U);
-    const conn = w.connection() as Connection, lean = new LeanAdapter(conn, deploymentFromManifest(stackManifest(w, { COIN: x })), memoryHints()), ctx = { conn, lean, dep: { risk: { program: w.addons.riskController }, feedRelay: w.addons.feedRelay } } as unknown as AddonsContext;
+    const conn = w.connection() as Connection, lean = new LeanAdapter(conn, deploymentFromManifest(stackManifest(w, { COIN: x }))), ctx = { conn, lean, dep: { risk: { program: w.addons.riskController }, feedRelay: w.addons.feedRelay } } as unknown as AddonsContext;
     // the wallet's own USDC account, as in the app
     const { getAssociatedTokenAddressSync, createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction } = await import("@solana/spl-token");
     const { mint } = await lean.client.vaultAccounts(), ata = getAssociatedTokenAddressSync(mint, owner), src = w.tokenAccount(owner, 200n * U);

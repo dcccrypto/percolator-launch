@@ -3,13 +3,13 @@
 import { describe, it, expect } from "vitest";
 import { companions, parseMarket, parsePortfolio, type Market } from "@percolator/lean";
 import { closeLine, seatAccount } from "@/lib/engine/addons/seat/read";
-import { LeanAdapter, memoryHints } from "@/lib/engine/lean";
+import { LeanAdapter } from "@/lib/engine/lean";
 import { portfolioHealth } from "@/lib/engine/leg-health";
 import { FixtureConnection, type Fixture } from "./helpers/fixture-connection";
 import { BTC_MARK, ETH_ENTRY_K, key, marketBytes, portfolioBytes, rewriteDeployment, rewriteFixture } from "./helpers/rewrite-chain";
 
 const deployment = rewriteDeployment();
-const adapterOn = (fx: Fixture) => new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment, memoryHints());
+const adapterOn = (fx: Fixture) => new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment);
 
 describe("EngineAccount.health", () => {
   it("every open position has its own health and a liquidation price; the account figure is the old equity", async () => {

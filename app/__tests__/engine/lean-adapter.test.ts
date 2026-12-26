@@ -82,10 +82,10 @@ describe("LeanAdapter (fixture-backed)", () => {
     await expect(adapter.getAccount(deployment.dex)).rejects.toThrow(/Portfolio: account has 80 bytes, expected 904/);
   });
   it("findAccount: a wallet with no account is asked for twice at first, then once in 30 s, and again after invalidateReads (a send)", async () => {
-    const { LeanAdapter, memoryHints } = await import("@/lib/engine/lean");
+    const { LeanAdapter } = await import("@/lib/engine/lean");
     const { invalidateReads } = await import("@/lib/engine/poll");
     const { Keypair } = await import("@solana/web3.js");
-    const a = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment, memoryHints());
+    const a = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment);
     let scans = 0; const real = a.client.findPortfolios.bind(a.client);
     a.client.findPortfolios = (async (o: Parameters<typeof real>[0]) => { scans++; return real(o); }) as typeof real;
     const stranger = Keypair.generate().publicKey;
@@ -96,10 +96,10 @@ describe("LeanAdapter (fixture-backed)", () => {
     expect(scans).toBe(3);
   });
   it("findAccount: a list that left the wallet's account out, or showed only its old empty one, does not decide", async () => {
-    const { memoryHints, LeanAdapter } = await import("@/lib/engine/lean");
+    const { LeanAdapter } = await import("@/lib/engine/lean");
     const rows = await adapter.client.findPortfolios(), holder = rows.find((r) => r.data.legs.length > 0)!, { Keypair } = await import("@solana/web3.js");
     for (const short of [[], [{ ...holder, address: Keypair.generate().publicKey, data: { ...holder.data, capital: 0n, legs: [] } }]]) {
-      const a = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment, memoryHints());
+      const a = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment);
       const real = a.client.findPortfolios.bind(a.client); let n = 0;
       a.client.findPortfolios = (async (o: Parameters<typeof real>[0]) => (n++ === 0 ? short : real(o))) as typeof real;
       (await import("@/lib/engine/poll")).invalidateReads();
@@ -107,11 +107,11 @@ describe("LeanAdapter (fixture-backed)", () => {
     }
   });
   it("findAccount: a remembered address is read directly (no owner scan); a wrong or stale hint falls back to the scan and re-learns", async () => {
-    const { memoryHints, LeanAdapter } = await import("@/lib/engine/lean");
+    const { LeanAdapter } = await import("@/lib/engine/lean");
     const { Keypair } = await import("@solana/web3.js");
     const rows = await adapter.client.findPortfolios();
     const holder = rows.find((r) => r.data.legs.length > 0)!;
-    const a = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment, memoryHints());
+    const a = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment);
     let scans = 0; const real = a.client.findPortfolios.bind(a.client);
     a.client.findPortfolios = (async (o: Parameters<typeof real>[0]) => { scans++; return real(o); }) as typeof real;
     a.rememberAccount(holder.data.owner, holder.address);

@@ -2,7 +2,7 @@
 import { Keypair, Transaction, type Connection, type PublicKey, type TransactionInstruction, type VersionedTransaction } from "@solana/web3.js";
 import { getTransactionDecoder } from "@solana/kit";
 import { deploymentFromManifest, companions } from "@percolator/lean";
-import { LeanAdapter, memoryHints } from "@/lib/engine/lean";
+import { LeanAdapter } from "@/lib/engine/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 /* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world is not in its package, so it has no types here */
 type Any = any;
@@ -22,7 +22,7 @@ export async function realWorld(kind: "user" | "verified" = "user", price = 100n
   for (let i = 0; i < 5; i++) w.tick(x, price);
   const desk: Any = new OrderDesk(w, x); desk.price = price;
   const conn = desk.node(Object.assign(w.connection(), { getSignatureStatus: async () => ({ value: { slot: Number(w.slot) } }), simulateTransaction: simulate(w) })) as Connection;
-  const deployment = deploymentFromManifest(stackManifest(w, { COIN: x })), lean = new LeanAdapter(conn, deployment, memoryHints());
+  const deployment = deploymentFromManifest(stackManifest(w, { COIN: x })), lean = new LeanAdapter(conn, deployment);
   const ctx = { conn, lean, dep: { risk: { program: w.addons.riskController }, feedRelay: w.addons.feedRelay, launcher: { program: w.addons.launcher, cfg: w.lcfg.publicKey }, orderServers: desk.urls } } as unknown as AddonsContext;
   return { w, x, wallet, desk, conn, ctx, kind };
 }
