@@ -151,10 +151,10 @@ export async function planDropClose(a: Base): Promise<EnginePlan> {
   if (!seat.asked) throw new Error("There is no close to cancel: it has been filled or cancelled.");
   return { label: "cancel the close", signers: [], instructions: [await dropWhenDue(a, address, seat)] };
 }
-/** Core closes nobody while the market owes them a gain (108). Then those who owe it are refreshed first. null: nothing is owed */
-async function losersFirst(from: AddonsContext, pool: O.Pool, account: PublicKey): Promise<PublicKey[] | null> {
+/** Core closes nobody while the market owes them a gain (108). Then those who owe it are refreshed first, each with all the markets they are in. null: nothing is owed */
+async function losersFirst(from: AddonsContext, pool: O.Pool, account: PublicKey): Promise<TransactionInstruction[] | null> {
   const ctx = inDexOf(from, pool.dex), s = await ctx.lean.client.snapshot([account]); if (!unpaid(s.portfolio(account), s.markets, s.slot)) return null;
-  return ((await releaseGain(ctx, pool, account, s.portfolio(account), s.markets, s.slot, 4))?.who ?? []).filter((k) => !k.equals(pool.lpPortfolio)).slice(0, 3); // the close brings the pool up to date in any case
+  return ((await releaseGain(ctx, pool, account, s.portfolio(account), s.markets, s.slot, 4))?.others ?? []).filter((ix) => !ix.keys.some((k) => k.pubkey.equals(pool.lpPortfolio))).slice(0, 3); // the close brings the pool up to date in any case
 }
 /** Fills the asked close at the price the market's own feed agreed on after it. Anybody may send it; the keeper does. Where no keeper looks after the market any more, its own price is too old for Core (106): then the price update goes first. Only then, since the relay refuses it (300) on a feed that is old for it and still young enough for the close. */
 export async function planSettleClose(a: Base): Promise<EnginePlan> {
@@ -178,7 +178,7 @@ export async function planSettleClose(a: Base): Promise<EnginePlan> {
   const mark = infos[3] ? parseMarket(Buffer.from(infos[3].data)).markPrice : 0n, leg = infos[0] ? parsePortfolio(Buffer.from(infos[0].data)).legs.find((x) => x.market.equals(pool.market)) : undefined, long = leg?.side === SIDE.LONG;
   const helps = !!feed && !!leg && [feed.price, feed.limPrice].every((x) => (long ? x > mark : x < mark));
   const step = proof.crank && !old && helps && (first?.length ?? 0) < 2 && (await wouldLand(ctx, a.wallet, [proof.crank]).catch(() => false));
-  return { label: "finish the close", signers: [], instructions: [...(proof.crank && (old || step) ? [proof.crank] : []), ...(first ? [...first, ...fresh.reverse()] : fresh).map((k) => O.fresh(pool, k)), O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
+  return { label: "finish the close", signers: [], instructions: [...(proof.crank && (old || step) ? [proof.crank] : []), ...(first ?? []), ...(first ? fresh.reverse() : fresh).map((k) => O.fresh(pool, k)), O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
 }
 /** A position that no order can end (way-out.ts "clear"): Core's own clearing does. It never ends a market */
 export async function planClear(a: Base): Promise<EnginePlan> {

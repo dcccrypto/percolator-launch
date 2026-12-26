@@ -11,7 +11,7 @@
  */
 import type { AccountInfo, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { TransactionInstruction as Ix } from "@solana/web3.js";
-import { LegOff, PORTFOLIO_HEADER_SIZE, PORTFOLIO_SIZE, STATUS, claimResolved, claimable, clearDeadLeg, companions, parseMarket, parsePortfolio, resolveMarket, simulateRefresh, type Leg, type Market, type Portfolio } from "@percolator/lean";
+import { LEG_SIZE, LegOff, MAX_LEGS, PORTFOLIO_HEADER_SIZE, PORTFOLIO_SIZE, STATUS, claimResolved, claimable, clearDeadLeg, companions, marketsOf, parseMarket, parsePortfolio, refreshPortfolio, resolveMarket, simulateRefresh, type Leg, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext } from "./context";
 import { scanning } from "../scan";
 import { writeOff } from "./views/broke";
@@ -28,7 +28,7 @@ export const FRONT = 5, ALONE = 10;
 
 /** everybody in a market, all read by their addresses */
 export interface Crowd {
-  pool: Pool; slot: bigint; market: Market; cfg: Pick<RiskCfg, "rcLong" | "rcShort">;
+  pool: Pool; slot: bigint; market: Market; cfg: Pick<RiskCfg, "rcLong" | "rcShort">; /** this market, and every other one that somebody here has a place in */ markets: Markets;
   /** every account with a place in the market, the pool's too; the largest position first */ books: Other[];
   /** the pool's records that still count; `raw` = how much */ records: { address: PublicKey; of: PublicKey; raw: bigint }[];
   /** the places found are all that the market itself counts */ whole: boolean;
@@ -39,7 +39,8 @@ const rowsOf = (list: Promise<readonly { pubkey: PublicKey; account: AccountInfo
 
 /**
  * Who has a place in the market. The list of seats is never asked: an empty one costs only its rent, and enough of them would hide everybody else. Core's own accounts are, by the market they
- * have a place in (a seat has one market for life), with whoever the pool's records name. A node's list can be short, or some seconds old: everything it names is read again by its address, and
+ * have a place in, with whoever the pool's records name. A seat has one market for life, but in an open dex an ordinary account has up to eight, and this one may be in any place of it: when the
+ * first places do not add up to the market's own counts, all eight are asked. A node's list can be short, or some seconds old: everything it names is read again by its address, and
  * the market's counts of its positions and the pool's of its records say whether that was all.
  */
 export async function readCrowd(ctx: AddonsContext, pool: Pool, me?: PublicKey): Promise<Crowd> {
@@ -47,7 +48,7 @@ export async function readCrowd(ctx: AddonsContext, pool: Pool, me?: PublicKey):
   let c: Crowd | null = null;
   for (let i = 0; i < 2 && !(c?.whole && c.allRecords); i++) {
     const [books, records] = await Promise.all([
-      rowsOf(conn.getProgramAccounts(pool.percolator, { commitment: "confirmed", filters: [{ dataSize: PORTFOLIO_SIZE }, { memcmp: { offset: PORTFOLIO_HEADER_SIZE + LegOff.market, bytes: pool.market.toBase58() } }] })),
+      Promise.all(Array.from({ length: i ? MAX_LEGS : 1 }, (_, place) => rowsOf(conn.getProgramAccounts(pool.percolator, { commitment: "confirmed", filters: [{ dataSize: PORTFOLIO_SIZE }, { memcmp: { offset: PORTFOLIO_HEADER_SIZE + place * LEG_SIZE + LegOff.market, bytes: pool.market.toBase58() } }] })))).then((l) => l.flat()),
       rowsOf(conn.getProgramAccounts(pool.program, { commitment: "confirmed", filters: [{ dataSize: RC.REC_SIZE }, { memcmp: { offset: 16, bytes: pool.cfg.toBase58() } }] })),
     ]);
     for (const r of books) put(found, r.pubkey);
@@ -57,19 +58,25 @@ export async function readCrowd(ctx: AddonsContext, pool: Pool, me?: PublicKey):
   }
   return c!;
 }
+/** what fails here is null, and so missing in the counts */
+async function inParts(ctx: AddonsContext, keys: readonly PublicKey[]): Promise<(AccountInfo<Buffer> | null)[]> {
+  const parts = Array.from({ length: Math.ceil(keys.length / READ) }, (_, i) => keys.slice(i * READ, (i + 1) * READ)), got: (AccountInfo<Buffer> | null)[] = [];
+  for (let i = 0; i < parts.length; i += WIDE) got.push(...(await Promise.all(parts.slice(i, i + WIDE).map((p) => ctx.conn.getMultipleAccountsInfo(p, "confirmed").catch(() => p.map(() => null))))).flat());
+  return got;
+}
 async function readAll(ctx: AddonsContext, pool: Pool, accounts: readonly PublicKey[], records: readonly PublicKey[]): Promise<Crowd> {
-  const keys = [pool.market, pool.cfg, ...accounts, ...records], parts = Array.from({ length: Math.ceil(keys.length / READ) }, (_, i) => keys.slice(i * READ, (i + 1) * READ)), got: (AccountInfo<Buffer> | null)[] = [];
-  const first = await ctx.conn.getMultipleAccountsInfoAndContext(parts[0]!, "confirmed"); got.push(...first.value);
-  // what fails here is missing in the counts
-  for (let i = 1; i < parts.length; i += WIDE) got.push(...(await Promise.all(parts.slice(i, i + WIDE).map((p) => ctx.conn.getMultipleAccountsInfo(p, "confirmed").catch(() => p.map(() => null))))).flat());
+  const keys = [pool.market, pool.cfg, ...accounts, ...records], first = await ctx.conn.getMultipleAccountsInfoAndContext(keys.slice(0, READ), "confirmed"), got = [...first.value, ...(await inParts(ctx, keys.slice(READ)))];
   const [mi, ci] = got; if (!mi?.owner.equals(pool.percolator) || !ci?.owner.equals(pool.program)) throw new Error("This market could not be read. Try again in a moment.");
   const market = parseMarket(Buffer.from(mi.data)), cfg = RC.parseRiskCfg(Buffer.from(ci.data)), at = { pool, market };
   const books = accounts.flatMap((address, i) => { const a = got[2 + i]; try { const book = a?.owner.equals(pool.percolator) ? parsePortfolio(Buffer.from(a.data)) : null; return book && (address.equals(pool.lpPortfolio) || legIn(at, book)) ? [{ address, book }] : []; } catch { return []; /* closed, and something else was made at its address */ } });
   const list = records.flatMap((address, i) => { const a = got[2 + accounts.length + i]; try { const x = a?.owner.equals(pool.program) ? RC.parseTakerRec(Buffer.from(a.data)) : null; return x && x.mag > 0n && x.cfg.equals(pool.cfg) ? [{ address, of: x.portfolio, raw: x.mag, long: x.isLong }] : []; } catch { return []; } });
+  // an account is brought up to date with all its markets or not at all, so the others are read too. One that is missing makes its account one that nobody can say anything about
+  const other = [...new Map(books.flatMap((b) => b.book.legs.map((l) => [l.market.toBase58(), l.market] as const))).values()].filter((k) => !k.equals(pool.market));
+  const more = (await inParts(ctx, other)).flatMap((a, i) => { try { return a?.owner.equals(pool.percolator) ? [[other[i]!.toBase58(), parseMarket(Buffer.from(a.data))] as const] : []; } catch { return []; } }), markets: Markets = new Map([[pool.market.toBase58(), market] as const, ...more]);
   const legs = books.map((b) => legIn(at, b.book)).filter((l): l is Leg => !!l && l.rawBasis > 0n), sum = (l: readonly { rawBasis: bigint }[]) => l.reduce((s, x) => s + x.rawBasis, 0n), side = (long: boolean) => list.filter((x) => x.long === long).reduce((s, x) => s + x.raw, 0n), size = (b: Portfolio) => legIn(at, b)?.rawBasis ?? 0n;
   return {
-    pool, slot: BigInt(first.context.slot), market, cfg, books: books.sort((a, b) => (size(a.book) < size(b.book) ? 1 : size(a.book) > size(b.book) ? -1 : 0)), records: list,
-    whole: BigInt(legs.length) === market.activeLegs && sum(legs.filter((l) => l.sideName === "long")) === market.rawBasisLong && sum(legs.filter((l) => l.sideName === "short")) === market.rawBasisShort,
+    pool, slot: BigInt(first.context.slot), market, cfg, markets, books: books.sort((a, b) => (size(a.book) < size(b.book) ? 1 : size(a.book) > size(b.book) ? -1 : 0)), records: list,
+    whole: books.every((b) => known(b.book, markets)) && BigInt(legs.length) === market.activeLegs && sum(legs.filter((l) => l.sideName === "long")) === market.rawBasisLong && sum(legs.filter((l) => l.sideName === "short")) === market.rawBasisShort,
     allRecords: side(true) === cfg.rcLong && side(false) === cfg.rcShort,
   };
 }
@@ -85,16 +92,22 @@ export interface Way {
 }
 /** does the market still owe this account a gain, once it is refreshed? */
 export const unpaid = (book: Portfolio, markets: Markets, slot: bigint): boolean => { const r = simulateRefresh(book, markets, slot); return !r.ok || r.portfolio.legs.some((l) => l.posPnl > 0n); };
-const money = (p: Portfolio): bigint => p.capital + p.totalLockedMm;
 /** RiskController op 6: the record follows what its portfolio holds. Anybody may send it. The SDK keeps its builder to itself; a row holds this one to it */
 export const syncRec = (pool: Pick<Pool, "program" | "cfg" | "market">, portfolio: PublicKey, record = RC.deriveTakerRec(pool.program, pool.cfg, portfolio)[0]): TransactionInstruction =>
   new Ix({ programId: pool.program, data: Buffer.from([6]), keys: [[pool.cfg, true], [record, true], [portfolio, false], [pool.market, false]].map(([pubkey, isWritable]) => ({ pubkey: pubkey as PublicKey, isSigner: false, isWritable: isWritable as boolean })) });
 
+/** Core brings an account up to date with ALL its markets, in their order, or not at all */
+const freshen = (pool: Pool, o: Other): TransactionInstruction => refreshPortfolio(pool.percolator, { dex: pool.dex, portfolio: o.address, markets: marketsOf(o.book).map((m) => m.market) });
+function known(book: Portfolio, markets: Markets): boolean { return book.legs.every((l) => markets.has(l.market.toBase58())); }
+/** null: one of its markets could not be read, or Core would refuse it now */
+const refreshed = (book: Portfolio, markets: Markets, slot: bigint) => { const r = known(book, markets) ? simulateRefresh(book, markets, slot) : null; return r?.ok ? r : null; };
+
 /** One account brought up to date, and its position taken away where Core lets anybody do that: in a market that is ending, or when nothing is left of it. null: Core would refuse it now */
 export function takeOut(pool: Pool, o: Other, markets: Markets, slot: bigint): { ixs: TransactionInstruction[]; markets: Markets; book: Portfolio } | null {
+  if (!known(o.book, markets)) return null;
   const off = writeOff(pool.percolator, { dex: pool.dex, address: o.address, market: pool.market, book: o.book, markets, slot }); if (off) return { ixs: [off.ix], markets: off.markets, book: off.book };
   const r = simulateRefresh(o.book, markets, slot), id = pool.market.toBase58(); if (!r.ok) return null;
-  const m = r.markets.get(id)!, leg = r.portfolio.legs.find((l) => l.market.equals(pool.market)), fresh = PO.fresh(pool, o.address);
+  const m = r.markets.get(id)!, leg = r.portfolio.legs.find((l) => l.market.equals(pool.market)), fresh = freshen(pool, o);
   if (!leg || leg.rawBasis === 0n || (m.status === STATUS.ACTIVE && companions.riskExit.worthOf(m, leg) > 0n)) return { ixs: [fresh], markets: r.markets, book: r.portfolio };
   const legs = r.portfolio.legs.flatMap((l) => (l !== leg ? [l] : l.posPnl > 0n ? [{ ...l, side: 2, sideName: "flat" as const, rawBasis: 0n, lockedMm: 0n, cachedMm: 0n, cachedIm: 0n }] : []));
   return { ixs: [fresh, clearDeadLeg(pool.percolator, { market: pool.market, portfolio: o.address })], markets: new Map([...r.markets, [id, { ...m, activeLegs: m.activeLegs - 1n }]]), book: { ...r.portfolio, capital: r.portfolio.capital + leg.lockedMm, totalLockedMm: r.portfolio.totalLockedMm - leg.lockedMm, legs } };
@@ -103,20 +116,26 @@ export function takeOut(pool: Pool, o: Other, markets: Markets, slot: bigint): {
 /** `me`: the pool's own account (its liquidity) or a seat's. `most`: so many of the others at a time. null: the account was not found */
 export function wayOf(c: Crowd, me: PublicKey, most: number = FRONT): Way | null {
   const { pool, slot } = c, id = pool.market.toBase58(), status = c.market.status, mine = c.books.find((b) => b.address.equals(me)); if (!mine) return null;
-  const liquidity = me.equals(pool.lpPortfolio), rest = c.books.filter((b) => b !== mine), start: Markets = new Map([[id, c.market]]);
+  const liquidity = me.equals(pool.lpPortfolio), rest = c.books.filter((b) => b !== mine), start = c.markets;
   const held = c.cfg.rcLong + c.cfg.rcShort > 0n && status === STATUS.ACTIVE && liquidity, old = status === STATUS.ACTIVE && slot > c.market.lastOracleSlot + c.market.maxStaleness, last: By = !c.whole ? "unread" : old ? "end" : "keeper";
   const others: TransactionInstruction[] = [], who: PublicKey[] = []; let left = 0, by: By | null = null, now = start;
   const holds = (b: Portfolio) => (legIn(c, b)?.rawBasis ?? 0n) > 0n, worth = (b: Portfolio) => { const l = legIn(c, b); return l && l.rawBasis > 0n ? companions.riskExit.worthOf(c.market, l) : 0n; };
   // the account itself: brought up to date, and the pool's own dead position goes (a trader's goes by a step of its own, way-out.ts "clear")
   const own = (m: Markets): { ixs: TransactionInstruction[]; markets: Markets; book: Portfolio } => {
     if (liquidity) return mine.book.legs.length ? takeOut(pool, mine, m, slot) ?? { ixs: [PO.fresh(pool, me)], markets: m, book: mine.book } : { ixs: [], markets: m, book: mine.book };
-    const r = simulateRefresh(mine.book, m, slot); return { ixs: [], markets: r.ok ? r.markets : m, book: r.ok ? r.portfolio : mine.book };
+    const r = refreshed(mine.book, m, slot); return { ixs: [], markets: r?.markets ?? m, book: r?.portfolio ?? mine.book };
   };
-  const gain = (m: Markets) => legIn(c, own(m).book)?.posPnl ?? 0n, take = (o: Other, x: { ixs: TransactionInstruction[]; markets: Markets }) => { if (who.length < most) { who.push(o.address); others.push(...x.ixs); now = x.markets; } else left++; };
+  // a transaction has room for `most` others with one market each: their account and their record. Somebody with eight markets takes the room of several, and always fits alone. After the first who does not fit, nobody
+  const gain = (m: Markets) => legIn(c, own(m).book)?.posPnl ?? 0n, shared = [id, pool.dex.toBase58(), pool.cfg.toBase58()]; let room = new Set<string>();
+  const take = (o: Other, x: { ixs: TransactionInstruction[]; markets: Markets }) => {
+    const keys = new Set([...room, ...x.ixs.flatMap((ix) => ix.keys.map((k) => k.pubkey.toBase58())).filter((k) => !shared.includes(k))]);
+    if (left || who.length >= most || (who.length && keys.size > 2 * most)) { left++; return; }
+    room = keys; who.push(o.address); others.push(...x.ixs); now = x.markets;
+  };
 
   if (status === STATUS.WINDDOWN) {
     // no gain is paid before all positions are gone and the market is settled, and the liquidity is cover for them until then (1029)
-    if (liquidity || gain(start) > 0n) for (const o of rest) { if (!holds(o.book)) continue; const x = takeOut(pool, o, now, slot); if (x) take(o, x); else by = "unread"; }
+    if (liquidity || gain(start) > 0n) for (const o of rest) { if (!holds(o.book)) continue; const x = takeOut(pool, o, now, slot); if (x) take(o, x); else by = known(o.book, now) ? "keeper" : "unread"; }
     if (!left && !by && own(now).markets.get(id)!.activeLegs > (liquidity || !holds(mine.book) ? 0n : 1n) && (liquidity || gain(now) > 0n)) by = "unread";
   } else if (status === STATUS.ACTIVE) {
     if (held || (liquidity && worth(mine.book) > 0n)) {
@@ -126,7 +145,7 @@ export function wayOf(c: Crowd, me: PublicKey, most: number = FRONT): Way | null
         const o = c.books.find((b) => b.address.equals(r.of)); if (o && worth(o.book) > 0n) { by = "holder"; break; }
         const x = o && holds(o.book) ? takeOut(pool, o, now, slot) : { ixs: [], markets: now };
         // nothing is left of the position, but its owner owes more than they have: Core brings no such account up to date (107)
-        if (!x) { by = "keeper"; continue; }
+        if (!x) { by = known(o!.book, now) ? "keeper" : "unread"; continue; }
         steps.push({ of: r.of, ixs: [...x.ixs, syncRec(pool, r.of, r.address)], markets: x.markets }); now = x.markets;
       }
       if (by) by = !old ? by : c.whole && c.allRecords ? "end" : "unread"; else if (!c.whole || !c.allRecords) by = "unread";
@@ -134,9 +153,9 @@ export function wayOf(c: Crowd, me: PublicKey, most: number = FRONT): Way | null
     }
     // Core pays the gains of a market all or not at all, out of losses that are booked, and a loss is booked only when somebody refreshes the account that has it, the pool's too: the largest first
     if (!by && !left && gain(now) > 0n) {
-      const was = now, loss = (o: Other) => { const r = simulateRefresh(o.book, was, slot); return r.ok ? money(o.book) - money(r.portfolio) : 0n; };
+      const was = now, paid = (m: Markets) => m.get(id)!.realizedPool, loss = (o: Other) => { const r = refreshed(o.book, was, slot); return r ? paid(r.markets) - paid(was) : 0n; }; // what it books in THIS market
       const list = rest.filter((o) => !who.some((k) => k.equals(o.address))).map((o) => ({ o, l: loss(o) })).filter((x) => x.l > 0n).sort((a, b) => (a.l < b.l ? 1 : -1)).map((x) => x.o), pay: { o: Other; ixs: TransactionInstruction[]; markets: Markets }[] = []; let m = was;
-      for (const o of list) { if (!gain(m)) break; const r = simulateRefresh(o.book, m, slot); if (r.ok) { m = r.markets; pay.push({ o, ixs: [PO.fresh(pool, o.address)], markets: m }); } }
+      for (const o of list) { if (!gain(m)) break; const r = refreshed(o.book, m, slot); if (r) { m = r.markets; pay.push({ o, ixs: [freshen(pool, o)], markets: m }); } }
       // somebody who owes a part of it owes more than they have: settling the rest brings nothing
       if (gain(m) > 0n) by = last; else for (const x of pay) take(x.o, x);
     }
@@ -154,7 +173,7 @@ export function wayOf(c: Crowd, me: PublicKey, most: number = FRONT): Way | null
  * it says "unread" as long as somebody else is in there).
  */
 export async function freeing(ctx: AddonsContext, pool: Pool, me: { address: PublicKey; book: Portfolio }, now: { market: Market; slot: bigint; cfg: Pick<RiskCfg, "rcLong" | "rcShort"> }, most: number = FRONT): Promise<Way | null> {
-  const alone: Crowd = { pool, slot: now.slot, market: now.market, cfg: now.cfg, books: [me], records: [], whole: false, allRecords: false };
+  const alone: Crowd = { pool, slot: now.slot, market: now.market, cfg: now.cfg, markets: new Map([[pool.market.toBase58(), now.market]]), books: [me], records: [], whole: false, allRecords: false };
   return (now.market.status === STATUS.RESOLVED ? null : await readCrowd(ctx, pool, me.address).then((c) => wayOf(c, me.address, most), () => null)) ?? wayOf(alone, me.address, most);
 }
 
