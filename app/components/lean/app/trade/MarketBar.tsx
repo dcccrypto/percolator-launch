@@ -123,7 +123,8 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 md:gap-x-5 xl:shrink-0 xl:flex-nowrap">
         <MarketSelect it={it} list={list} nameOf={nameOf} />
         <PagePrice it={it} />
-        <span title={index}><Change pill pct={s?.change24h} /></span>
+        {/* the same figure as the list and the picker show: a token's bars and Jupiter count its day differently, and one market had two changes */}
+        <span title={index}><Change pill pct={forMarket(it)?.change24h ?? s?.change24h} /></span>
         {marketGroup(it) !== "live" || it.halted || openBlockLine(it) ? <span className="ml-auto shrink-0 xl:hidden"><StatusBadge it={it} /></span> : null}
         <span className={marketGroup(it) !== "live" || it.halted || openBlockLine(it) ? "xl:ml-auto" : "ml-auto"}>
           <MoreFacts>

@@ -1,6 +1,7 @@
 /**
  * What a chart will ask for, asked before the chart is there: the first page of history of a market. The library is a megabyte and asks for its bars only once it has
- * started, so the two used to run one after the other. The provider takes the answer from here (once); anything older than a few seconds is read again.
+ * started, so the two used to run one after the other. The chart and the bar above it (24 h high and low) asked for the same bars each: now they share the answer
+ * while it is young; an older one is read again.
  * Candles only: nothing an order is sized or priced from passes through here.
  */
 import { isIndexSymbol } from "@/lib/engine/index/candles";
@@ -10,9 +11,19 @@ import { historyUrl, type ChartMarket } from "./provider";
 import { DEFAULT_INTERVAL } from "../widgetOptions";
 import type { ProviderResolution } from "../data/provider";
 
-/** an answer asked for longer ago than this is not used */
+/** an answer asked for longer ago than this is not shared */
 export const EARLY_MS = 15_000;
 const early = new Map<string, { at: number; p: Promise<Response> }>();
+/** only a good answer that may be kept is shared: a refused one, or an empty one the server says not to keep, is asked for again */
+const worthSharing = (r: Response): boolean => r.ok && !r.headers.get("cache-control")?.includes("no-store");
+
+function ask(url: string, now: number): Promise<Response> {
+  for (const [k, v] of early) if (now - v.at >= EARLY_MS) early.delete(k);
+  const p = fetch(url), entry = { at: now, p }, drop = () => { if (early.get(url) === entry) early.delete(url); };
+  early.set(url, entry);
+  p.then((r) => { if (!worthSharing(r)) drop(); }, drop);
+  return p;
+}
 
 /** the chart's name of a market and where its history comes from (LeanChart, and whoever reads ahead for it) */
 export function chartMarketOf(it: MarketItem): ChartMarket {
@@ -35,18 +46,16 @@ export function prefetchHistory(m: ChartMarket, res: ProviderResolution = openin
   if (!url || typeof window === "undefined") return;
   const had = early.get(url);
   if (had && now - had.at < EARLY_MS) return;
-  const p = fetch(url);
-  p.catch(() => { if (early.get(url)?.p === p) early.delete(url); });
-  early.set(url, { at: now, p });
+  ask(url, now).catch(() => {});
 }
 
-/** the provider's fetch: the answer asked for a moment ago, else (or when that one failed) a request of its own */
+/** the fetch of the chart and of the bar above it: one request between them for the same bars, also the one asked for before either was there */
 export async function historyFetch(url: string, now = Date.now()): Promise<Response> {
   const had = early.get(url);
-  early.delete(url);
   if (had && now - had.at < EARLY_MS) {
     const r = await had.p.catch(() => null);
-    if (r?.ok) return r;
+    if (r?.ok) return r.clone();
   }
-  return fetch(url);
+  // the kept answer is never read itself: every caller reads its own copy
+  return (await ask(url, now)).clone();
 }
