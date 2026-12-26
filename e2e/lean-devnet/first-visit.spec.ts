@@ -58,10 +58,9 @@ test("a new wallet: from the start page to its own market", async ({ page, conte
   await page.goto("/"); const r = run("market");
   await expect(page.getByRole("link", { name: /launch (a )?market/i }).first()).toBeVisible({ timeout: 60_000 }); await mark(page, r, "start page");
   await press(r, page.getByRole("link", { name: /launch (a )?market/i }).first());
-  const box = page.getByTestId("token-picker-input").or(page.getByTestId("token-search")).or(page.getByRole("textbox", { name: /token|address|mint/i })).first();
+  const box = page.getByTestId("token-search").first();
   await type(r, box, TOKEN);
-  const pick = id(page, `token-row-${TOKEN}`).or(id(page, `token-${TOKEN}`)).first();
-  if (await pick.isVisible({ timeout: 8_000 }).catch(() => false)) await press(r, pick);
+  await press(r, id(page, `token-pick-${TOKEN}`));
   await expect(id(page, "launch-terms")).toBeVisible({ timeout: 120_000 }); await mark(page, r, "token chosen");
   await connect(page, r); await expect(id(page, "launch-submit")).toBeVisible({ timeout: 60_000 }); await mark(page, r, "connected");
   const faucet = id(page, "lean-faucet").or(id(page, "lean-onboard-claim")).first();

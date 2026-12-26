@@ -84,7 +84,7 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
               <li key={t.mint} data-testid={`token-result-${t.mint}`} data-status={t.check.status} className="flex flex-wrap items-start gap-3 border-b border-line p-3 last:border-b-0 sm:flex-nowrap">
                 <TokenIcon token={t} size={32} />
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-lead font-semibold text-ink">{t.symbol || "No name"}</span><span className="truncate text-soft">{t.name}</span><MintChip mint={t.mint} /></div>
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="max-w-full truncate text-lead font-semibold text-ink" title={t.symbol}>{t.symbol || "No name"}</span><span className="truncate text-soft">{t.name}</span><MintChip mint={t.mint} /></div>
                   <TokenFactsLine token={t} className="mt-1" />
                   {/* one sentence: the reason that matters most comes first (rules.ts) */}
                   {!ok && <p data-testid={`token-reasons-${t.mint}`} className="mt-1 text-warn" title={t.check.reasons.join(" ")}>{t.check.reasons[0]}</p>}
