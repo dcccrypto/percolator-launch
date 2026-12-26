@@ -62,7 +62,7 @@ export function proposedSpreadBps(ageHours: number | null, daySwing: number | nu
 export const usd = (n: number): string => `$${Math.floor(n).toLocaleString("en-US")}`;
 const hours = (h: number): string => (h < 1 ? "less than an hour" : h < 2 ? "1 hour" : `${Math.floor(h)} hours`);
 
-/** what a pool's depth counts for: at most twice its SOL, USDC or USDT side, so more of the token itself adds nothing */
+/** what a pool's depth counts for: at most twice its SOL, USDC or USDT side (in a concentrated pool what of it lies at the price: collect.ts quoteAtPrice), so more of the token itself adds nothing */
 export const counted = (p: Pick<PoolFact, "liquidityUsd" | "quoteSideUsd">): number => Math.max(0, Math.min(p.liquidityUsd, 2 * p.quoteSideUsd));
 const total = (pools: PoolFact[]): number => pools.reduce((s, p) => s + counted(p), 0);
 
@@ -111,10 +111,10 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   if (!f.pools.length) { no("This token has no pool against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora, so there is no price to read."); return out; }
   if (!pools.length) { no("This token's only pools are Meteora DLMM pools. Their price can be moved for almost nothing, so a market cannot start from them yet."); return out; }
   const raw = pools.reduce((s, p) => s + p.liquidityUsd, 0), deepest = backed[0];
-  const thin = (n: number) => no(`This token's pools hold ${usd(n)}${n < raw ? " that counts (at most twice their SOL, USDC or USDT side)" : ""}. A market needs at least ${usd(cfg.minLiquidityUsd)}, because a thin pool lets one person move the price.${pools.length < f.pools.length ? " Meteora DLMM pools do not count yet." : ""}`);
+  const thin = (n: number) => no(`This token's pools hold ${usd(n)}${n < raw ? " that counts (what lies at the price, at most twice their SOL, USDC or USDT side)" : ""}. A market needs at least ${usd(cfg.minLiquidityUsd)}, because a thin pool lets one person move the price.${pools.length < f.pools.length ? " Meteora DLMM pools do not count yet." : ""}`);
   if (!deepest) {
     if (raw < cfg.minLiquidityUsd) thin(total(pools));
-    else no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} of SOL or USDC on its other side, so one person could set the price.`);
+    else no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} of SOL, USDC or USDT at its price, so one person could set the price.`);
   } else if (!close(deepest)) no(`The deepest pool and Jupiter disagree on the price by ${(gap(deepest) * 100).toFixed(1)}%. A market needs them within ${cfg.maxDisagreement * 100}%.`);
   else if (liquidityUsd < cfg.minLiquidityUsd) thin(liquidityUsd);
   if (ageHours === null) no(`The age of this token's pools could not be read. A market needs a pool at least ${cfg.minAgeHours} hours old.`);

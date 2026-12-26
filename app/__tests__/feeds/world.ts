@@ -17,12 +17,14 @@ export const programOf = (dex: string): string => Object.entries(POOL_PROGRAMS).
 export function mintData(decimals = 6, mintable = false, freezable = false): Buffer {
   const d = Buffer.alloc(82); d[44] = decimals; d[45] = 1; d.writeUInt32LE(mintable ? 1 : 0, 0); d.writeUInt32LE(freezable ? 1 : 0, 46); return d;
 }
-/** where a pool states the liquidity at its price */
-const LIQUIDITY: Record<string, number> = { wp: 49, rl: 237, m2: 360 };
-export function poolData(dex: string, a: string, b: string): Buffer {
+/** where a pool states the liquidity at its price, and the root of that price */
+const LIQUIDITY: Record<string, [number, number]> = { wp: [49, 65], rl: [237, 253], m2: [360, 456] };
+export const put128 = (d: Buffer, o: number, v: bigint): void => { d.writeBigUInt64LE(v & (2n ** 64n - 1n), o); d.writeBigUInt64LE(v >> 64n, o + 8); };
+/** `at`: liquidity and root of the price; without it more lies at the price than any vault holds */
+export function poolData(dex: string, a: string, b: string, at: [bigint, bigint] = [1n << 120n, 1n << 64n]): Buffer {
   const p = POOL_PROGRAMS[programOf(dex)]!;
   const d = Buffer.alloc(p.sizes.at(-1)!); d.set(p.kind ?? [6]);
-  if (dex in LIQUIDITY) d[LIQUIDITY[dex]!] = 1;
+  if (dex in LIQUIDITY) { put128(d, LIQUIDITY[dex]![0], at[0]); put128(d, LIQUIDITY[dex]![1], at[1]); }
   new PublicKey(a).toBuffer().copy(d, p.mints[0]); new PublicKey(b).toBuffer().copy(d, p.mints[1]);
   return d;
 }

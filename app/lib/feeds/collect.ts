@@ -50,17 +50,17 @@ const over0 = (d: Buffer, o: number, n = 16): boolean => d.subarray(o, o + n).so
  * The pools a price server can read (keeper pushfeed/sources/pool.ts, which decides it): kind of account, exact sizes, and `open` = swaps are on and there is liquidity at the
  * price. A pool that fails here would give a paid-for feed that never gets a price, or a price that moves for nothing.
  */
-export const POOL_PROGRAMS: Record<string, { dex: DexCode; mints: [number, number]; sizes: number[]; kind?: number[]; open?: (d: Buffer) => boolean }> = {
-  whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { dex: "wp", mints: [101, 181], sizes: [653], kind: WHIRLPOOL, open: (d) => over0(d, 49) },
+export const POOL_PROGRAMS: Record<string, { dex: DexCode; mints: [number, number]; sizes: number[]; kind?: number[]; open?: (d: Buffer) => boolean; /** a concentrated pool: where it states its liquidity and the root of its price, and how many bits of the first are a fraction */ near?: [number, number, bigint] }> = {
+  whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { dex: "wp", mints: [101, 181], sizes: [653], kind: WHIRLPOOL, open: (d) => over0(d, 49), near: [49, 65, 0n] },
   CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C: { dex: "rc", mints: [168, 200], sizes: [637], kind: POOL_STATE, open: (d) => !(d[329]! & 4) },
   // no account name: owner and size. Status 6 = swaps only; the order-book ones keep part of the money elsewhere
   "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": { dex: "r4", mints: [400, 432], sizes: [752], open: (d) => d[0] === 6 && !over0(d, 1, 7) },
-  CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: { dex: "rl", mints: [73, 105], sizes: [1544], kind: POOL_STATE, open: (d) => !(d[389]! & 16) && over0(d, 237) },
+  CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: { dex: "rl", mints: [73, 105], sizes: [1544], kind: POOL_STATE, open: (d) => !(d[389]! & 16) && over0(d, 237), near: [237, 253, 0n] },
   // four sizes: pools made before the program grew keep theirs
   pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA: { dex: "ps", mints: [43, 75], sizes: [211, 243, 300, 301], kind: POOL },
   LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: { dex: "md", mints: [88, 120], sizes: [904], kind: LB_PAIR, open: (d) => d[82] === 0 },
   // byte 484, how fees are taken: from 2 on the pool is priced by another rule
-  cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG: { dex: "m2", mints: [168, 200], sizes: [1112], kind: POOL, open: (d) => d[481] === 0 && d[484]! <= 1 && over0(d, 360) },
+  cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG: { dex: "m2", mints: [168, 200], sizes: [1112], kind: POOL, open: (d) => d[481] === 0 && d[484]! <= 1 && over0(d, 360), near: [360, 456, 64n] },
 };
 /** all of any pool above, and enough of a mint to read all its Token-2022 extensions (the longest is its name and links) */
 export const SLICE = 2_048;
@@ -204,7 +204,7 @@ function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
   }, VERIFIED_MS, VERIFIED_STALE_MS);
 }
 
-interface Candidate { pool: string; quote: QuoteCode; liquidityUsd: number; priceUsd: number; quoteSideUsd: number; createdAtMs: number | null }
+interface Candidate { pool: string; quote: QuoteCode; /** dollars for one SOL, USDC or USDT */ quoteUsd: number; liquidityUsd: number; priceUsd: number; quoteSideUsd: number; createdAtMs: number | null }
 const quoteOf = (mint: string): QuoteCode | undefined => (Object.keys(QUOTES) as QuoteCode[]).find((q) => QUOTES[q].mint === mint);
 
 function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
@@ -222,7 +222,7 @@ function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
       const quoteUsd = flipped ? priceBase : priceBase && native ? priceBase / native : null;
       const priceUsd = flipped ? (priceBase && native ? priceBase / native : null) : priceBase;
       if (!liquidityUsd || liquidityUsd <= 0 || !priceUsd || !quoteUsd) return [];
-      return [{ pool: p.pairAddress as string, quote, liquidityUsd, priceUsd, quoteSideUsd: (finite(flipped ? liq.base : liq.quote) ?? 0) * quoteUsd, createdAtMs: finite(p.pairCreatedAt) }];
+      return [{ pool: p.pairAddress as string, quote, quoteUsd, liquidityUsd, priceUsd, quoteSideUsd: (finite(flipped ? liq.base : liq.quote) ?? 0) * quoteUsd, createdAtMs: finite(p.pairCreatedAt) }];
     }).sort((a, b) => counted(b) - counted(a)).slice(0, POOLS_CHECKED);
   }, CACHE_MS, STALE_MS);
 }
@@ -292,6 +292,17 @@ export function poolDex(a: Account | null, mint: string, quoteMint: string): Dex
   return (x === mint && y === quoteMint) || (y === mint && x === quoteMint) ? p.dex : null;
 }
 
+const u128 = (d: Buffer, o: number): bigint => d.readBigUInt64LE(o) + (d.readBigUInt64LE(o + 8) << 64n);
+/**
+ * How much of `quoteMint` lies at a concentrated pool's price (its liquidity as if it reached over all prices). Its vaults also hold what is offered far away from there, and that keeps nobody from
+ * moving the price. The price servers count the same (keeper pushfeed/sources/pool.ts `depth`): a market let in for its vaults would have every order refused. null = the vaults say it (other kinds)
+ */
+export function quoteAtPrice(a: Account, quote: QuoteCode): number | null {
+  const p = POOL_PROGRAMS[a.owner]; if (!p?.near) return null;
+  const [l, r, bits] = p.near, liquidity = u128(a.data, l) >> bits, root = u128(a.data, r), first = new PublicKey(a.data.subarray(p.mints[0], p.mints[0] + 32)).toBase58() === QUOTES[quote].mint;
+  return root === 0n ? 0 : Number(first ? (liquidity << 64n) / root : (liquidity * root) >> 64n) / 10 ** QUOTES[quote].decimals;
+}
+
 /** a name without what cannot be seen: signs that turn the reading direction round ("LOS" that shows as "SOL"), control and zero-width ones */
 const plain = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Variation_Selector}]/gu, "").trim();
 /** the symbol as a feed event may carry it */
@@ -352,8 +363,10 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
   const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f);
   return Promise.all(rows.map(async ({ mint, jup, pairs }): Promise<TokenFacts> => {
     const pools = pairs.flatMap((c): PoolFact[] => {
-      const dex = poolDex(accounts.get(c.pool) ?? null, mint, QUOTES[c.quote].mint);
-      return dex ? [{ dex, pool: c.pool, quote: c.quote, liquidityUsd: c.liquidityUsd, quoteSideUsd: c.quoteSideUsd, priceUsd: c.priceUsd, createdAtMs: c.createdAtMs }] : [];
+      const account = accounts.get(c.pool) ?? null, dex = poolDex(account, mint, QUOTES[c.quote].mint);
+      if (!dex) return [];
+      const near = quoteAtPrice(account!, c.quote);
+      return [{ dex, pool: c.pool, quote: c.quote, liquidityUsd: c.liquidityUsd, quoteSideUsd: near === null ? c.quoteSideUsd : Math.min(c.quoteSideUsd, near * c.quoteUsd), priceUsd: c.priceUsd, createdAtMs: c.createdAtMs }];
     });
     return {
       mint, symbol: plain(jup?.symbol ?? ""), name: plain(jup?.name ?? ""), icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
