@@ -119,13 +119,26 @@ const rpcRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const iconRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const ICON_RATE_LIMIT_MAX = 600;
 /**
- * The market list's file (/api/lean/snapshot) is the same for everybody and comes from the CDN, so it does not use up a visitor's other calls. Many people share one internet address
- * (an office, a home, a phone network): a page asks for it at load, a visitor's every 15 s, and every 2 to 5 s while reads fail. 30 such pages at their worst make 900 a minute.
+ * Reads that are the same for everybody (the market list's file and the public figures beside it, all cached) do not use up a visitor's other calls. Many people share one internet
+ * address (an office, a home, a phone network): a page asks for them at load and then every 15 to 60 s, and for the list file every 2 to 5 s while reads fail. 30 such pages at their
+ * worst make about 1,500 a minute. Price charts have a count of their own: they cost an outside service more.
  */
-const listRateLimitMap = new Map<string, { count: number; resetAt: number }>();
-const LIST_RATE_LIMIT_MAX = 1_800;
-type OwnCount = "icon" | "list";
-const OWN_COUNTS = { icon: { map: iconRateLimitMap, max: ICON_RATE_LIMIT_MAX }, list: { map: listRateLimitMap, max: LIST_RATE_LIMIT_MAX } } as const;
+const sharedRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+const SHARED_RATE_LIMIT_MAX = 3_000;
+const chartRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+const CHART_RATE_LIMIT_MAX = 600;
+const SHARED_READS = new Set(["/api/lean/snapshot", "/api/lean/index-stats", "/api/lean/qualifying", "/api/lean/feeds", "/api/incident", "/api/live-config"]);
+type OwnCount = "icon" | "shared" | "chart";
+const OWN_COUNTS = { icon: { map: iconRateLimitMap, max: ICON_RATE_LIMIT_MAX }, shared: { map: sharedRateLimitMap, max: SHARED_RATE_LIMIT_MAX }, chart: { map: chartRateLimitMap, max: CHART_RATE_LIMIT_MAX } } as const;
+
+/** which count of its own a call has; none = the general one (or the RPC's) */
+function ownCount(method: string, url: URL): OwnCount | undefined {
+  const path = url.pathname, reads = method === "GET" || method === "HEAD";
+  if (path.startsWith("/api/lean/token-icon/")) return "icon";
+  if (path.startsWith("/api/chart/") || path.startsWith("/api/lean/candles/")) return "chart";
+  // /api/lean/feeds?mint= asks about one token: the caller's own question
+  return reads && SHARED_READS.has(path) && !url.searchParams.has("mint") ? "shared" : undefined;
+}
 
 function _getInMemoryRateLimit(ip: string, isRpc: boolean, own?: OwnCount): { allowed: boolean; remaining: number; reset: number } {
   const now = Date.now();
@@ -562,7 +575,7 @@ export async function middleware(request: NextRequest) {
 
   if (isApi) {
     const isRpc = request.nextUrl.pathname === "/api/rpc";
-    const own: OwnCount | undefined = request.nextUrl.pathname.startsWith("/api/lean/token-icon/") ? "icon" : request.nextUrl.pathname === "/api/lean/snapshot" ? "list" : undefined;
+    const own = ownCount(request.method, request.nextUrl);
     const { allowed, remaining, reset } = own ? _getInMemoryRateLimit(ip, false, own) : await getRateLimit(ip, isRpc);
     const limit = own ? OWN_COUNTS[own].max : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 

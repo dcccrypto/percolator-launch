@@ -75,16 +75,24 @@ describe("the list file when no new one can be built", () => {
 });
 
 describe("one address with many visitors behind it", () => {
-  it("30 visitors loading the list file again and again are not refused, and their other calls are still counted apart", async () => {
+  it("30 visitors loading the pages' public reads again and again are not refused, and their other calls are still counted apart", async () => {
     vi.useRealTimers();
     vi.stubEnv("TRUSTED_PROXY_DEPTH", "1");
     vi.resetModules();
     const { middleware } = await import("@/middleware");
-    const call = (path: string) => middleware(new NextRequest(`http://localhost:3000${path}`, { headers: { host: "localhost:3000", "x-forwarded-for": "203.0.113.9" } }));
+    const call = (path: string, method = "GET") => middleware(new NextRequest(`http://localhost:3000${path}`, { method, headers: { host: "localhost:3000", "x-forwarded-for": "203.0.113.9" } }));
     const statuses: number[] = [];
-    for (let visit = 0; visit < 30 * 10; visit++) statuses.push((await call("/api/lean/snapshot")).status);
+    for (let visit = 0; visit < 30; visit++) {
+      for (let again = 0; again < 10; again++) statuses.push((await call("/api/lean/snapshot")).status);
+      for (const path of ["/api/incident", "/api/live-config", "/api/lean/index-stats", "/api/lean/feeds", "/api/lean/qualifying", "/api/chart/So11111111111111111111111111111111111111112"]) for (let again = 0; again < 4; again++) statuses.push((await call(path)).status);
+    }
     expect(statuses.filter((x) => x === 429)).toEqual([]);
-    expect((await call("/api/lean/feeds")).status).not.toBe(429);
+    // a caller's own calls keep their own count: none of the above used it up, and it still ends
+    const own: number[] = [];
+    for (let i = 0; i < 121; i++) own.push((await call("/api/lean/feeds", "POST")).status);
+    expect(own.slice(0, 120).filter((x) => x === 429)).toEqual([]);
+    expect(own[120]).toBe(429);
+    expect((await call(`/api/lean/feeds?mint=So11111111111111111111111111111111111111112`)).status).toBe(429);
     vi.unstubAllEnvs();
   });
 });
