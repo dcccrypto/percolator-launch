@@ -16,6 +16,8 @@ export interface Wish { buys: boolean; /** contracts; ALL only with reduceOnly *
 export type Stage = { at: "sent" } | /** refused by two servers, and it may still fill for a few seconds */ { at: "held"; text: string } | { at: "filling"; sig?: string; /** the server's own clock, see timing.ts */ steps?: unknown } | { at: "filled"; fill: Fill } | { at: "confirmed"; fill: Fill };
 export type End = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "unsure"; text: string };
 
+/** reads of the seat, 400 ms apart, while an order may still fill: longer than it lives (LIFE), also where slots are slow */
+const LOOKS = 50;
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -53,7 +55,7 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   if (out.kind === "filled") {
     stage?.({ at: "filled", fill: out.fill });
     // one server said it, and one may lie: the seat says whether, and the transaction with this very order in it says at which price
-    const s = await seatFrom(d, seat.address, o.lastSlot + 1n, out.fill.slot > slot && out.fill.slot <= o.lastSlot ? out.fill.slot : slot, used, 40);
+    const s = await seatFrom(d, seat.address, o.lastSlot + 1n, out.fill.slot > slot && out.fill.slot <= o.lastSlot ? out.fill.slot : slot, used, LOOKS);
     if (!s) return { kind: "unsure", text: UNSURE };
     if (!used(s)) return { kind: "refused", why: "late", text: LATE };
     let found: Awaited<ReturnType<typeof fillOf>> = null;
@@ -70,7 +72,7 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   }
   // "nothing happened" is said only when it is so: all three servers say never, or the chain is past its last slot. "The number is used" says neither: the chain has to show it
   const open = out.kind === "late" || out.why === "number";
-  const s = await seatFrom(d, seat.address, open ? o.lastSlot + 1n : 0n, slot, used, open ? 40 : 5);
+  const s = await seatFrom(d, seat.address, open ? o.lastSlot + 1n : 0n, slot, used, open ? LOOKS : 5);
   if (!s) return { kind: "unsure", text: UNSURE };
   if (used(s)) {
     // the answer was lost, not the order: the chain knows at which price it filled. That something else used the number is said only when the chain shows what

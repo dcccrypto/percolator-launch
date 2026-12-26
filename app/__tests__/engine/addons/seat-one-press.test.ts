@@ -64,7 +64,7 @@ describe("one server's `failed`", () => {
     const one = press(seat(7n)); await settle(); for (const i of [0, 2]) w.last(i).say({ t: "failed", id: idOf(7n), sig: "S", error: 122 }); await settle();
     expect(said).toEqual([]); // two of three said it failed: the page still waits
     seq = 8n; filled.push(7n); // server 1's second try of the same order lands, and its answer gets lost
-    for (const i of [0, 2]) w.last(i).say({ t: "slot", slot: "127" }); await one; await settle(); expect(said).toEqual([UNSURE]);
+    for (const i of [0, 2]) w.last(i).say({ t: "slot", slot: "142" }); await one; await settle(); expect(said).toEqual([UNSURE]);
     const two = press(seat(7n)); await settle(); for (const i of [0, 1]) w.last(i).say({ t: "no", id: idOf(7n), code: "number", why: "used" }); for (let i = 0; i < 5; i++) await settle();
     if (w.last(0).orders().length > 2) { seq = 9n; filled.push(8n); w.last(0).say({ t: "done", id: idOf(8n), sig: "T", slot: "101", px: "9", qty: "5", exit: false }); }
     await two; expect(filled).toEqual([7n]);
