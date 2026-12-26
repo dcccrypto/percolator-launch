@@ -38,7 +38,7 @@ test("the creator's fees", async ({ page, context }) => {
   await step(page, "no choice is offered", async () => { await page.waitForTimeout(3_000); await expect(page.locator('[data-testid^="fee-choice"], [data-testid="launch-rewards"]')).toHaveCount(0); });
   await step(page, "launch", async () => {
     await id(page, "launch-submit").click(); await expect(page.locator('[data-testid="launch-done"], [data-testid="launch-error"]').first()).toBeVisible({ timeout: 150_000 }); expect(await said(page, "launch-error")).toBe("");
-    const t = (await page.getByTestId("launch-done").innerText()).replace(/\s+/g, " "); expect(t).toContain("of it is yours, see My markets"); return t.match(/Trading fee.{0,120}/i)?.[0];
+    const t = (await page.getByTestId("launch-done").innerText()).replace(/\s+/g, " "); expect(t).toMatch(/\d+% of it is yours( and \d+% goes into your liquidity)?, see My markets/); return t.match(/Trading fee.{0,120}/i)?.[0];
   });
   const market = (await id(page, "launch-done").getAttribute("data-market"))!;
   await step(page, "first trade", async () => { await id(page, "launch-trade").click(); await expect(id(page, "seat-money")).toBeVisible({ timeout: 150_000 }); await id(page, "seat-money").fill("200"); await round(page, "100"); return page.url(); });
