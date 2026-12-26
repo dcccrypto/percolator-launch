@@ -36,6 +36,8 @@ export interface LiquidityPanelProps {
   onEnd?: (a: { market: PublicKey; dex: PublicKey }) => Promise<void>;
   /** finished positions that still hold the liquidity: some of them are taken off the books */
   onClear?: (cfgAddress: PublicKey) => Promise<void>;
+  /** positions that others left open in a market that has ended: some of them are settled */
+  onSettle?: (cfgAddress: PublicKey) => Promise<void>;
   /** finished presses so far: a new one makes the panel read its balances again */
   pressCount: number;
   results: readonly LpResult[];
@@ -56,7 +58,7 @@ export const LpResultLine: FC<{ r: LpResult; onDismiss: (id: number) => void; la
   );
 };
 
-export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddress, wallet, busy, status, onWithdraw, onEnd, onClear, pressCount, results, onDismiss }) => {
+export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddress, wallet, busy, status, onWithdraw, onEnd, onClear, onSettle, pressCount, results, onDismiss }) => {
   const id = cfgAddress.toBase58().slice(0, 6);
   const amountBox = useTypedAmount(`lpw:${cfgAddress.toBase58()}`), text = amountBox.text ?? "";
   const amount = parseUnits(text, 6);
@@ -86,6 +88,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 </div>
               ) : null}
               {st.locked && st.ends?.recordsLeft && onClear ? <BusyButton size="sm" variant="secondary" className="min-h-10 self-start" data-testid={`lpw-clear-${id}`} disabled={busy} onClick={() => void onClear(cfgAddress)}>Clear finished positions</BusyButton> : null}
+              {st.ends?.left && st.ends.settles && onSettle ? <BusyButton size="sm" variant="secondary" className="min-h-10 self-start" data-testid={`lpw-settle-${id}`} disabled={busy} onClick={() => void onSettle(cfgAddress)}>Settle open positions</BusyButton> : null}
               <div className="flex flex-wrap items-end gap-2">
                 <label className="text-[12px]">Amount (USDC)
                   <input data-testid={`lpw-amount-${id}`} className={field} inputMode="decimal" disabled={busy} value={text} placeholder="0.00" readOnly={amountBox.locked} onChange={(e) => amountBox.type(e.target.value)} />

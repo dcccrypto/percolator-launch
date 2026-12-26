@@ -30,7 +30,7 @@ type Wallet = NonNullable<ReturnType<typeof useWalletCompat>["publicKey"]>;
 /** what the withdraw panel needs from the page (null ctx = nothing to withdraw with yet) */
 type Withdraw = { ctx: AddonsContext | null; lm: MarketLimitsData; busy: boolean };
 const WithdrawPanel = ({ w, cfg, wallet }: { w: Withdraw; cfg: ClosedMarket["riskCfg"]; wallet: Wallet }) =>
-  w.ctx && cfg ? <LiquidityWithdrawPanel ctx={w.ctx} cfgAddress={cfg} wallet={wallet} busy={w.busy} status={w.lm.status} onWithdraw={w.lm.lpWithdraw} onEnd={w.lm.endMarket} onClear={w.lm.clearRecords} pressCount={w.lm.pressCount} results={w.lm.lpResults} onDismiss={w.lm.dismissLpResult} /> : null;
+  w.ctx && cfg ? <LiquidityWithdrawPanel ctx={w.ctx} cfgAddress={cfg} wallet={wallet} busy={w.busy} status={w.lm.status} onWithdraw={w.lm.lpWithdraw} onEnd={w.lm.endMarket} onClear={w.lm.clearRecords} onSettle={w.lm.settleOthers} pressCount={w.lm.pressCount} results={w.lm.lpResults} onDismiss={w.lm.dismissLpResult} /> : null;
 
 const block = "border-t border-[var(--border)] px-4 py-4 sm:px-5", tiles = "mt-4 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4";
 

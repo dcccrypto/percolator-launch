@@ -238,7 +238,7 @@ export async function planEnd(a: Base): Promise<EnginePlan> {
   return ending(ctx, a.pool.market, a.wallet, async () => {
     const s = await ctx.lean.client.snapshot([seat.portfolio]), book = s.portfolio(seat.portfolio);
     if (book.legs.some((l) => l.market.equals(a.pool.market) && l.rawBasis > 0n)) return { ...(await planRcExit(ctx, { owner: a.wallet, account: seat.portfolio, cfgAddress: a.pool.cfg, mayEnd: true })), label: "end the market and leave" };
-    if (!(await gainStuck(ctx, a.pool, seat.portfolio, book, s.markets, s.slot))) throw new Error(GAIN_COMES);
+    if (!(await gainStuck(ctx, a.pool, seat.portfolio, book, s.markets, s.slot, true))) throw new Error(GAIN_COMES);
     return null;
   });
 }
