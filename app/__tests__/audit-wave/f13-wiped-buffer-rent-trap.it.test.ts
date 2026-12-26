@@ -24,7 +24,7 @@ async function wipedBufferFixture() {
   const receiptAddr = (await readBuffers(s.ctx, saver.publicKey))[0]!.address;
   const askPlan = await planBufferAsk(s.ctx, { receipt: receiptAddr, owner: saver.publicKey });
   w.send(askPlan.instructions, [saver]).must();
-  w.warp(5_000n);
+  w.warp(9_500n);
   w.tick(x, desk.price);
   return { s, w, x, saver, receiptAddr };
 }

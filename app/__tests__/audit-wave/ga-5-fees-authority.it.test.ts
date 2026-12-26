@@ -74,7 +74,7 @@ describe.skipIf(!SDK)("two absent traders, equal and opposite, so that the pool 
 describe.skipIf(!SDK)("a gain that is paid in part", () => {
   it("the amount in the sentence is what is missing", async () => {
     const t = await world(), me = { ctx: t.ctx, pool: t.x.keys, wallet: t.wallet.publicKey }; await sitDown(t, 2_000n * U, 12n * U, false);
-    for (let i = 0; i < 6; i++) await t.other(i % 2 ? 80n * U : 400n * U, 2n * U); t.to(55n * U); t.w.warp(4_600n); t.w.send([startWindDown(t.core, { market: t.x.market })]).must(); invalidateReads();
+    for (let i = 0; i < 6; i++) await t.other(i % 2 ? 80n * U : 400n * U, 2n * U); t.to(55n * U); t.w.warp(9_100n); t.w.send([startWindDown(t.core, { market: t.x.market })]).must(); invalidateReads();
     const start = 2_000n * U + 12n * 45n * U; say("clear", await t.go(planClear(me), t.wallet)); let cut = 0n;
     for (let i = 0; i < 8; i++) { const p = await planLeave(me).catch((e: Error) => e); if (p instanceof Error) { say(p.message); break; } const r = await t.go(p, t.wallet); say(`amount ${p.amount} cut ${p.cut} more ${p.more} claims ${p.claims} closes ${p.closes}: ${r} "${leftText(p)}"`); if (p.cut) cut = p.cut; if (r !== "sent" || p.closes) break; t.w.warp(200n); }
     const got = t.usdc(t.wallet.publicKey); say(`won and put in ${start} (before the fee and the spread), got ${got}, missing ${start - got}, said ${cut}, status ${t.market().status} (${STATUS.RESOLVED})`); expect(start - got - cut).toBeLessThan(20n * U); expect(cut).toBeGreaterThan(0n);

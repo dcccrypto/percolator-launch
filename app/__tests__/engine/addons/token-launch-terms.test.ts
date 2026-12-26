@@ -1,10 +1,16 @@
 // @vitest-environment node
 /** The numbers of a launch: what the program checks again at the price step (FeedRelay 983), and what the creator may choose. */
 import { describe, it, expect } from "vitest";
-import { capFits, choiceProblems, CAP_SHARE_BPS, maxOiFor, MIN_BUFFER, offeredLiquidity, SPREAD, U } from "@/lib/engine/addons/token-launch/terms";
+import { companions } from "@percolator/lean";
+import { capFits, choiceProblems, CAP_SHARE_BPS, maxOiFor, MIN_BUFFER, offeredLiquidity, SPREAD, TOKEN_TERMS, U } from "@/lib/engine/addons/token-launch/terms";
 import { CORE_MAX_OI } from "@/lib/engine/addons/launcher/plans";
 
 let seed = 7; const rnd = (n: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return seed % n; };
+describe("the terms", () => {
+  it("are taken by the relay, with the longest price age it takes: an outage of our price servers must not let anybody end the markets early", () => {
+    expect(companions.feedRelay.userTermsOk(TOKEN_TERMS)).toBe(true); expect(TOKEN_TERMS.maxStaleness).toBe(9_000n); expect(companions.feedRelay.userTermsOk({ ...TOKEN_TERMS, maxStaleness: 9_001n })).toBe(false);
+  });
+});
 describe("the cap", () => {
   it("fits the feed's at its price and still after the price rose by 10 %, for any price and cap", () => {
     for (let i = 0; i < 2_000; i++) {

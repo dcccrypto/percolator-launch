@@ -63,7 +63,7 @@ describe("afterOrder", () => {
   });
   it("says nothing it cannot know: no account, or a position elsewhere", () => {
     const o = { held: 0n, buys: true, qty: U, px: 101n * U, mark: 100n * U, feeBps: 10n, mmBps: 500n, minMm: 0n, imBps: 1000n };
-    expect(afterOrder({ ...o, equity: null, others: false })).toEqual({ cost: 1_101_000n, liq: null });
+    expect(afterOrder({ ...o, equity: null, others: false })).toEqual({ cost: 1_100_000n, liq: null });
     expect(afterOrder({ ...o, equity: 50n * U, others: true }).liq).toBeNull();
     expect(afterOrder({ ...o, equity: 500n * U, others: false }).liq).toBe("none");
   });

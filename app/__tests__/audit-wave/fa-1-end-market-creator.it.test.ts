@@ -60,7 +60,7 @@ describe.skipIf(!SDK)("creator's liquidity: the price stops for good, one small 
     const t = await world(), acc = await sitDown(t, 5n * U, U / 20n);
     say(`position $${Number((t.w.portfolio(acc).legs[0].rawBasis * PRICE) / U) / 1e6}`);
     const young = await t.lp((v) => v); expect([young.kind, young.end]).toEqual(["refused", undefined]); expect(await t.endIt()).toMatch(/can get a price again/);
-    t.w.warp(6_000n); const dead = await t.lp((v) => v); expect(dead.kind).toBe("refused"); expect(dead.end).toBeGreaterThan(200_000n); expect(await t.endIt()).toMatch(/you can end the market in about/); expect(t.market().status).toBe(STATUS.ACTIVE); expect(net.sent).toEqual([]);
+    t.w.warp(10_500n); const dead = await t.lp((v) => v); expect(dead.kind).toBe("refused"); expect(dead.end).toBeGreaterThan(200_000n); expect(await t.endIt()).toMatch(/you can end the market in about/); expect(t.market().status).toBe(STATUS.ACTIVE); expect(net.sent).toEqual([]);
     t.w.warp(dead.end! - 1n); expect((await t.lp((v) => v)).end).toBe(1n); expect(await t.endIt()).toMatch(/you can end the market in about/); t.w.warp(1n);
     const now = await t.lp((v) => v); expect([now.kind, now.end]).toEqual(["refused", 0n]); expect(await t.endIt()).toBe("sent"); expect(net.sent).toEqual([[14]]); expect(t.market().status).toBe(STATUS.WINDDOWN);
     const all = await t.lp((v) => v); say(`paid ${all.all}`); expect(all.kind).toBe("sent"); expect(all.all).toBeGreaterThan(49_000n * U);

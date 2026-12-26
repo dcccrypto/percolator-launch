@@ -7,14 +7,14 @@ export interface AfterOrderInput {
   /** signed contracts held now, 6 decimals */ held: bigint; buys: boolean; qty: bigint; /** expected fill */ px: bigint; mark: bigint; feeBps: bigint; mmBps: bigint; minMm: bigint; imBps: bigint;
   /** account equity now; null without an account */ equity: bigint | null; /** positions in other markets */ others: boolean;
 }
-export interface AfterOrder { /** spread against the mark plus the trading fee */ cost: bigint; /** null: cannot be told; "none": no price does it */ liq: bigint | "none" | null }
+export interface AfterOrder { /** spread against the mark plus the trading fee, which the program counts on the mark */ cost: bigint; /** null: cannot be told; "none": no price does it */ liq: bigint | "none" | null }
 
 const E6 = 1_000_000n, BPS = 10_000n;
 const abs = (x: bigint) => (x < 0n ? -x : x);
 
 export function afterOrder(i: AfterOrderInput): AfterOrder {
   const gap = i.buys ? i.px - i.mark : i.mark - i.px;
-  const cost = (i.qty * gap) / E6 + (i.qty * i.px * i.feeBps) / (E6 * BPS);
+  const cost = (i.qty * gap) / E6 + (i.qty * i.mark * i.feeBps) / (E6 * BPS);
   const pos = i.held + (i.buys ? i.qty : -i.qty), size = abs(pos);
   if (i.equity === null || i.others || size === 0n) return { cost, liq: null };
   const equity = i.equity - cost, long = pos > 0n;

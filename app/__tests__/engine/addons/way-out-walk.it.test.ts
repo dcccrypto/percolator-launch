@@ -82,7 +82,7 @@ async function walk(seed: number) {
     },
     // the closing of a broke account has taken all contracts of both sides
     cut: () => { if (!size() || status() !== 0) return "-"; const d = w.data(x.market); for (const at of [MktOff.oiLong, MktOff.oiShort]) d.writeBigUInt64LE(0n, at); w.setData(x.market, core, d); tick(); return true; },
-    dead: () => { feed = false; w.warp(BigInt(R.pick([50, 5_000, 220_000]))); },
+    dead: () => { feed = false; w.warp(BigInt(R.pick([50, 9_500, 220_000]))); },
     wind: () => { if (status() !== 0) return "-"; feed = false; w.warp(market().maxStaleness + 10n); return w.send([startWindDown(core, { market: x.market })]).ok; },
     // everybody is out and the market's account is closed: only the seat is left
     gone: () => {

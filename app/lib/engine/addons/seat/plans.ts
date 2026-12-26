@@ -178,10 +178,10 @@ export async function planSettleClose(a: Base): Promise<EnginePlan> {
   if (own && !own.ok && own.code === 107) throw new Error(OWES_MORE);
   const fresh = [seat.portfolio, pool.lpPortfolio].filter((_, i) => infos[i] && marketsOf(parsePortfolio(Buffer.from(infos[i]!.data))).length > 0), first = await losersFirst(ctx, pool, seat.portfolio).catch(() => null); // help only: without it the program decides
   // the program fills at the worse of the feed's price and the market's own, and nobody moves that one while no keeper runs: then it is moved a step first, but only where the step is to the
-  // trader's good (it goes towards `limPrice`, which follows the feed's price). What the relay would refuse is left out
+  // trader's good (it goes towards `limPrice`, which follows the feed's price). What the relay would refuse is left out, and so is the step while the pool's own close stands: that one is the pool's, and its price is not moved to the trader's side
   const mark = infos[3] ? parseMarket(Buffer.from(infos[3].data)).markPrice : 0n, leg = infos[0] ? parsePortfolio(Buffer.from(infos[0].data)).legs.find((x) => x.market.equals(pool.market)) : undefined, long = leg?.side === SIDE.LONG;
   const helps = !!feed && !!leg && [feed.price, feed.limPrice].every((x) => (long ? x > mark : x < mark));
-  const step = !old && helps && (first?.length ?? 0) < 2 && (await wouldLand(ctx, a.wallet, [proof.crank]).catch(() => false));
+  const step = !old && helps && !forPool && (first?.length ?? 0) < 2 && (await wouldLand(ctx, a.wallet, [proof.crank]).catch(() => false));
   return { label: "finish the close", signers: [], instructions: [...(old || step ? [proof.crank] : []), ...(first ? [...first, ...fresh.reverse()] : fresh).map((k) => O.fresh(pool, k)), O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
 }
 /** A position that no order can end (way-out.ts "clear"): Core's own clearing does. It never ends a market */

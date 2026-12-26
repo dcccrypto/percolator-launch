@@ -24,7 +24,7 @@ import { ActionStatus, explorerTx, usd } from "../../ui";
 import type { Named } from "./names";
 import { flagWords } from "@/lib/feeds/client";
 import { freeOf } from "@/lib/engine/addons/seat/free";
-import { waysHere } from "@/lib/engine/addons/seat/way-out";
+import { stillClosing, waysHere } from "@/lib/engine/addons/seat/way-out";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { MoveMoney } from "./MoveMoney";
 import { NAMELESS, UNNAMED } from "@/lib/engine/addons/views/market-names";
@@ -81,7 +81,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
   const nameOf = (r: PositionRow) => (r.item ? named(r.key).name : r.name), perOf = (r: PositionRow) => (r.item ? named(r.key).per : perOfRow(r));
   const closeOf = (r: PositionRow) => {
     const B = (o: { off: boolean; busy?: boolean; open?: boolean; words?: string; run: (e: MouseEvent<HTMLButtonElement>) => void }) => <Button size="s" data-testid="lean-position-close" aria-label={`Close ${nameOf(r)}`} aria-expanded={o.open} disabled={o.off} busy={o.busy} onClick={o.run}>{o.words ?? "Close"}</Button>;
-    if (r.item?.bySeat) return B({ off: sending, open: open === r.key, words: r.item.seat?.seat.asked ? "Closing…" : undefined, run: (e) => toggle(r.key, e.currentTarget) });
+    if (r.item?.bySeat) return B({ off: sending, open: open === r.key, words: stillClosing(r.item.seat) ? "Closing…" : undefined, run: (e) => toggle(r.key, e.currentTarget) });
     return <span className="text-label text-soft">no close here</span>;
   };
   const cols = positionCols({ closeOf, nameOf, perOf, funding: true,
@@ -136,7 +136,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
         <ClosedSeats ctx={p.app.addons.ctx} wallet={account.wallet ?? null} items={markets.items ?? null} named={named} />
       </div>
       {at && open !== null ? <Desk key={`${w58}-${open}`} it={inUnit(at, atRow ? perOf(atRow) : named(open).per)} p={p} live={atRow?.live ?? null} name={atName} onShut={() => { shut.current = true; setOpen(null); }} onBusy={setSending} /> : null}
-      {from && p.app.addons.ctx ? <MoveMoney key={from.it.address.toBase58()} ctx={p.app.addons.ctx} from={from.it} fromName={from.name} free={from.free} targets={targets.filter((t) => t.it !== from.it)} onClose={() => setFrom(null)} refresh={() => Promise.all([markets.refresh(), account.refresh()])} /> : null}
+      {from && p.app.addons.ctx ? <MoveMoney key={from.it.address.toBase58()} ctx={p.app.addons.ctx} from={from.it} fromName={from.name} free={from.free} targets={targets.filter((t) => !t.it.address.equals(from.it.address))} onClose={() => setFrom(null)} refresh={() => Promise.all([markets.refresh(), account.refresh()])} /> : null}
       <div className="px-3 pb-3 empty:hidden"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /></div>
     </Card>
   );

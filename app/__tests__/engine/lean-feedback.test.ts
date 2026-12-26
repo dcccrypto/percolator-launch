@@ -19,6 +19,10 @@ describe("feedback text", () => {
     expect(cleanFeedback({ message: "x".repeat(5000) })!.message.length).toBe(1500);
     expect(cleanFeedback({ message: "a real message here", wallet: "2m4oenaj1LGcVt8EbL3TgvpEZAdr9m9YeDxfnm35GHWR", kind: "bug" })).toMatchObject({ kind: "bug", wallet: "2m4oenaj1LGcVt8EbL3TgvpEZAdr9m9YeDxfnm35GHWR" });
   });
+  it("a link cannot show another address than its own: [text](url) reaches the team as typed text (aw9-web-1226 L3)", () => {
+    for (const m of ["see [vercel.com](https://evil.example/x) now", "see [vercel.com] (https://evil.example/x) now"]) expect(cleanFeedback({ message: m, page: "/a[b](https://evil.example)" })).toMatchObject({ message: expect.not.stringMatching(/\]\s*\(/), page: expect.not.stringMatching(/\]\s*\(/) });
+    expect(cleanFeedback({ message: "a list [1] and (2) stay" })!.message).toBe("a list [1] and (2) stay");
+  });
   it("the webhook message allows no mentions and is under the Discord limit", () => {
     const b = webhookBody(cleanFeedback({ message: "y".repeat(1500), wallet: "2m4oenaj1LGcVt8EbL3TgvpEZAdr9m9YeDxfnm35GHWR" })!, "abcdef1234567");
     expect(b.allowed_mentions).toEqual({ parse: [] }); expect(b.content.length).toBeLessThanOrEqual(1900);

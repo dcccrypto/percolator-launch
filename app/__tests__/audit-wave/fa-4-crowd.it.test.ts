@@ -47,7 +47,7 @@ describe.skipIf(!SDK)("a winner beside a crowd of losers, nobody else looks afte
     for (let i = 0; i < n; i++) { const k = Keypair.generate(); t.w.fund(k.publicKey); await sitDown({ ...t, wallet: k }, how.includes("half") && i % 2 ? 40n * U : 200n * U, U); crowd.push(k); }
     const eq = () => t.view().then((v) => v!.account.equity); t.to(how.includes("half") ? 55n * U : 70n * U); const e0 = await eq();
     if (how === "alive" || how.startsWith("dead")) { const r = await t.order(t.wallet, mine, true, PO.ALL, true); if (!r.ok) say("close refused", r.code); }
-    if (how !== "alive") t.w.warp(4_600n + (how.includes("holder") ? 0n : 0n)); if (how.startsWith("ending")) t.w.send([startWindDown(t.core, { market: t.x.market })]).must(); invalidateReads();
+    if (how !== "alive") t.w.warp(9_100n + (how.includes("holder") ? 0n : 0n)); if (how.startsWith("ending")) t.w.send([startWindDown(t.core, { market: t.x.market })]).must(); invalidateReads();
     t.size.length = 0; t.units.length = 0; const r = await t.leave({ useList: true, warp: 200n, n: 20 });
     say(n, how, "\n  ", r.log.join("\n   "), "\n  equity then", e0, "got", r.got, "seated", t.seated(), "status", t.market().status, "bytes", Math.max(...t.size), "units", Math.max(...t.units));
     expect(t.seated()).toBe(false); if (!how.includes("half")) expect(e0 - r.got).toBeLessThan(U / 100n); expect(Math.max(...t.size)).toBeLessThanOrEqual(1232 - 120);

@@ -26,11 +26,11 @@ export function feedbackLimitOk(caller: string | null, now = Date.now(), perCall
   all.push(now); return true;
 }
 
-/** plain text: no control characters, no mention syntax, bounded; null when it is not usable */
+/** plain text: no control characters, no mention syntax, no link that shows another address than its own ([text](url)), bounded; null when it is not usable */
 export function cleanFeedback(raw: unknown): Feedback | null {
   if (typeof raw !== "object" || raw === null) return null;
   const r = raw as Record<string, unknown>;
-  const text = (v: unknown, max: number): string => (typeof v === "string" ? v : "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").replace(/@/g, "@\u200b").replace(/\s+$/g, "").slice(0, max);
+  const text = (v: unknown, max: number): string => (typeof v === "string" ? v : "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").replace(/@/g, "@\u200b").replace(/\](?=\s*\()/g, "]\u200b").replace(/\s+$/g, "").slice(0, max);
   const message = text(r.message, MAX_MESSAGE).trim();
   if (message.length < MIN_MESSAGE) return null;
   const page = text(r.page, 200).replace(/\s+/g, " ");

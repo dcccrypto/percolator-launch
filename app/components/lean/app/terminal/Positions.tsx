@@ -6,6 +6,7 @@ import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { POSITION_HEALTH_HINT, healthFigures, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { livePxText, tokenPxText, tokenQtyText, type Per } from "@/lib/engine/per-token";
+import { stillClosing } from "@/lib/engine/addons/seat/way-out";
 import { liqAway } from "@/hooks/lean/addons/useLivePrice";
 import { Button, DataTable, Dialog, Figure, Help, MarketImg, MarketName, Notice, Rows, Side, StatusWord, TwoLines, moneyText, leverText, ring, type Column, type Tone } from "../../kit";
 import { SeatClose, SeatMoney } from "../../addons/SeatTicket";
@@ -85,8 +86,8 @@ export const Positions: FC<{ p: OpenPositions; market?: string; d?: SeatDesk; on
   if (!account.wallet) return <p className="px-3 py-3 text-soft">Connect a wallet to see your positions.</p>;
   const closeOf = (r: PositionRow): ReactNode => {
     const B = (o: { off?: boolean; busy?: boolean; /** a close is asked for and not filled yet */ asked?: boolean; run: () => void }) => <Button size="s" data-testid="lean-position-close" disabled={o.off} busy={o.busy} onClick={o.run}>{o.asked ? "Closing…" : "Close"}</Button>;
-    if (d && onClose && r.key === market && r.item?.bySeat) return B({ off: d.busy !== null, busy: d.busy === "close", asked: d.view?.seat.asked, run: onClose });
-    if (r.item?.bySeat) return <Button size="s" data-testid="lean-position-manage" aria-label={`Close ${r.name}`} onClick={() => setAt(r.key)}>{r.item.seat?.seat.asked ? "Closing…" : "Close"}</Button>;
+    if (d && onClose && r.key === market && r.item?.bySeat) return B({ off: d.busy !== null, busy: d.busy === "close", asked: stillClosing(d.view), run: onClose });
+    if (r.item?.bySeat) return <Button size="s" data-testid="lean-position-manage" aria-label={`Close ${r.name}`} onClick={() => setAt(r.key)}>{stillClosing(r.item.seat) ? "Closing…" : "Close"}</Button>;
     return <span className="text-label text-soft">no close here</span>;
   };
   const cols = positionCols({ here: market, closeOf });

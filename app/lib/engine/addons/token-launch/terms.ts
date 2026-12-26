@@ -6,7 +6,8 @@ import { MIN_LIQUIDITY } from "../views/enable";
 import { MAX_SPREAD_BPS, MIN_SPREAD_BPS } from "@/lib/feeds/rules";
 
 const { feedRelay: F } = companions;
-export const TOKEN_TERMS = { ...TOKEN_COSTS, imBps: 2_000n, maxMoveBps: F.USER_MARKET.maxMoveBps, maxStaleness: 4_500n, fundingCfg: FUNDING_CFG } as const;
+/** `maxStaleness`: the longest the relay takes (9,000 slots, over half an hour). Once a price is that old anybody may end the market, so a shorter one lets an outage of our price servers end them all */
+export const TOKEN_TERMS = { ...TOKEN_COSTS, imBps: 2_000n, maxMoveBps: F.USER_MARKET.maxMoveBps, maxStaleness: F.USER_MARKET.maxStaleness, fundingCfg: FUNDING_CFG } as const;
 /** relay terms besides the feed: the funding price moves at most every 25 slots (10 s) */
 export const TOKEN_RELAY = { ...F.USER_MARKET.relay, rootIdx: 0, multBps: 10_000n, minFundDt: 25n } as const;
 /**

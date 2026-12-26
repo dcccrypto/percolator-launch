@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** The table of way-out.ts: for every state of a seat, what gets the money out next. The walk on the real programs (way-out-walk.it.test.ts) shows that it is enough. */
 import { describe, expect, it } from "vitest";
-import { DROP_SLOTS, END_SLOTS, FINISH_SLOTS, askOver, waysOut, type Stand } from "@/lib/engine/addons/seat/way-out";
+import { DROP_SLOTS, END_SLOTS, FINISH_SLOTS, askOver, stillClosing, waysOut, type Stand } from "@/lib/engine/addons/seat/way-out";
 import { ALL, PUSH_LIFE } from "@/lib/engine/addons/seat/orders";
 
 const at = (o: Partial<Omit<Stand, "seat">> & { age?: bigint; forced?: boolean; own?: bigint; late?: bigint } = {}): Stand => ({ seat: { asked: o.age !== undefined, forced: !!o.forced, askSlot: 1_000n, ownSlot: 1_000n + (o.late ?? 0n), askQty: o.own ?? (o.forced ? 0n : ALL) }, slot: 1_000n + (o.age ?? 0n), status: 0, dead: null, listed: false, position: { closeSize: 5n }, owed: false, ...o });
@@ -25,6 +25,10 @@ describe("a position", () => {
   it("no price any more: ended only after a close was asked in vain; where others trade, only after a day", () => {
     expect(steps({ dead: 5_000n })).toEqual(["close"]); /* and nothing beside it: Core pays nothing out beside a position at an old price (106) */ expect(steps({ dead: 5_000n, age: L })).not.toContain("end"); expect(steps({ dead: 5_000n, age: L + 1n })).toEqual(["again", "end", "cancel"]);
     expect(steps({ dead: 5_000n, age: L + 1n, listed: true })).toEqual(["again", "cancel"]); expect(steps({ dead: END_SLOTS + 1n, age: L + 1n, listed: true })).toEqual(["again", "end", "cancel"]);
+  });
+  it("a row says \"Closing…\" while the wish can still fill, and \"Close\" again once it ran out", () => {
+    const v = (slot: bigint, asked = true) => ({ slot, account: {}, seat: { asked, forced: false, askSlot: 1_000n, ownSlot: 1_000n, askQty: ALL } }) as unknown as Parameters<typeof stillClosing>[0];
+    expect([stillClosing(v(1_010n)), stillClosing(v(1_150n)), stillClosing(v(1_151n)), stillClosing(v(1_010n, false)), stillClosing(null), stillClosing(undefined)]).toEqual([true, true, false, false, false, false]);
   });
   it("the chain's slot is not known: nothing is called over or ready", () => { expect(waysOut({ ...at({ age: 9n }), slot: null })).toEqual({ steps: [], wait: "fill" }); expect(askOver({ asked: true, forced: false, askSlot: 5n, ownSlot: 5n, askQty: ALL }, null)).toBe(false); });
 });

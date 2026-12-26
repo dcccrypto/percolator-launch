@@ -43,7 +43,7 @@ export const FINISH_SLOTS = 62n;
 export const DROP_SLOTS = 75n;
 /** The program lets a wish go by its clock in seconds. `DROP_SLOTS` is that time counted at 0.4 s a slot; where a slot is shorter, the same time is more slots */
 const byClock = (at400: bigint): bigint => { const ms = BigInt(Math.round(slotSeconds() * 1000)); return (at400 * 400n + ms - 1n) / ms; };
-/** a market that others trade in is only ended here after a whole day without a price; the program lets anybody do it after half an hour */
+/** a market that others trade in is only ended here after a whole day without a price; the program lets anybody do it once the price is older than the market's own limit, over half an hour */
 export const END_SLOTS = 216_000n;
 /** ... which is more slots where a slot is shorter */
 export const endSlots = (): bigint => byClock(END_SLOTS);
@@ -116,6 +116,8 @@ export function standOf(a: Known, known = true): Stand {
 }
 /** the newest slot that a market's own page knows. `slot`: the price servers' */
 export const slotHere = (v: Pick<SeatView, "slot" | "account">, slot: bigint | null): bigint | null => [v.slot, slot, v.account.healthState?.slot].reduce<bigint | null>((a, b) => (b && (a === null || b > a) ? b : a), null);
+/** a close is asked for and can still fill. One that ran out has to be asked again, so nothing is "closing" any more */
+export const stillClosing = (v: Pick<SeatView, "slot" | "account" | "seat"> | null | undefined): boolean => !!v && v.seat.asked && !askOver(v.seat, slotHere(v, null));
 /** the seat on a market's own page. `slot`: the price servers' */
 export function waysHere(v: Pick<SeatView, "seat" | "account" | "slot" | "core" | "stuck">, it: { address?: PublicKey; coreState?: Market }, slot: bigint | null): ReturnType<typeof waysOut> {
   const h = v.account.healthState, market = v.core?.market ?? it.coreState, at = slotHere(v, slot);
