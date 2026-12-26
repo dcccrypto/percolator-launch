@@ -1,6 +1,18 @@
+import { isLeanEngine } from "@/lib/engine/config";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
 
+/** any page of the Lean app whose code is on its way: a title and a block, at the height of the window, so that nothing under it moves */
+function PageLoading() {
+  return (
+    <div aria-busy="true" className="mx-auto min-h-[calc(100dvh-var(--shell-top)-var(--shell-line))] w-full max-w-[1200px] px-3 pt-4">
+      <div className="mb-4 h-[30px] w-40 animate-pulse rounded-[3px] bg-line motion-reduce:animate-none" />
+      <div className="h-64 animate-pulse rounded-panel bg-panel motion-reduce:animate-none" />
+    </div>
+  );
+}
+
 export default function HomeLoading() {
+  if (isLeanEngine()) return <PageLoading />;
   return (
     <div className="relative">
       {/* Hero section skeleton */}

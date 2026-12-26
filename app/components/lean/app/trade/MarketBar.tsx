@@ -119,7 +119,7 @@ export const MarketBar: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: Ma
   const index = it.mint ? "Price in the token's own pools" : "Index price on public exchanges";
   // on a phone it scrolls away: held there it took a third of the screen, and the buy button went under the bottom bar
   return (
-    <div data-testid="lean-market-header" className="md:sticky top-14 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 lg:px-6 xl:flex-row xl:items-center xl:gap-5 xl:py-3">
+    <div data-testid="lean-market-header" className="md:sticky top-0 z-30 flex flex-col gap-2 border-b border-[var(--border)] bg-[var(--bg)] px-4 py-2 lg:px-6 xl:flex-row xl:items-center xl:gap-5 xl:py-3">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 md:gap-x-5 xl:shrink-0 xl:flex-nowrap">
         <MarketSelect it={it} list={list} nameOf={nameOf} />
         <PagePrice it={it} />
