@@ -7,7 +7,6 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { countZeros, livePxText, tokenFillText, tokenLimitText, tokenPxText, tokenQtyText, tokenUsd, tokensPer, unitUsdText, type Per } from "@/lib/engine/per-token";
-import { oldPriceLine } from "@/lib/engine/addons/views/market-stale";
 import { filledText, underText } from "@/lib/engine/addons/seat/words";
 import { limitsLines } from "@/lib/engine/addons/views/limits";
 import { leanLines } from "@/lib/tv/lean/lines";

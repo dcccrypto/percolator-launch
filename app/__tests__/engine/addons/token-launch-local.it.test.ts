@@ -8,9 +8,8 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { DEFAULT_BUFFER, launchTokenFlow, readTokenLaunch, U, unfinishedHere, type TokenLaunchDeps } from "@/lib/engine/addons/token-launch";
-import { depositFlow } from "@/lib/engine/flows";
 import { limitsView } from "@/lib/engine/addons/views/limits";
-import { closeRcPositionFlow, rcTradeFlow, readLimitsInput } from "@/lib/engine/addons/views/rc";
+import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { runPlan } from "@/lib/engine/addons/context";
 import type { EnginePlan } from "@/lib/engine/types";
 import { bySeat, readPool, readSeatView, type SeatView } from "@/lib/engine/addons/seat/read";
@@ -40,11 +39,6 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
   beforeAll(async () => { ({ conn, ctx, user } = await localChain()); }, 60_000);
 
   const choices = { spreadBps: 150n, lpAmount: 1_000n * U, bufAmount: DEFAULT_BUFFER };
-  /** an order as the page sends it; a price that is moving is waited for, like the page tells the user to */
-  const order = async (d: TokenLaunchDeps, cfgAddress: PublicKey, buys: boolean, qty: bigint) => {
-    for (let i = 1; ; i++) try { return await rcTradeFlow(d, { cfgAddress, buys, qty }); } catch (e) { if (i >= 8) throw e; say(`  not yet: ${(e as Error).message.slice(0, 160)}`); await later(3_000); }
-  };
-
   const cost = async (what: string, sig: string) => { const t = await conn.getTransaction(sig, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }); say(`    ${what}: ${t!.meta!.computeUnitsConsumed} units, ${t!.transaction.message.serialize().length + 1 + 64 * t!.transaction.signatures.length} bytes`); };
 
   /** a trader in a pool with price servers: one approval, then orders without a wallet, the close without servers, and out with everything */
@@ -151,11 +145,7 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
     invalidateReads();
     const market = new PublicKey(r.market), D = ctx.lean.deployment, rc = (await readRiskCfg(conn, { riskProgram: ctx.dep.risk!.program, core: D.programs.percolator, dex: D.dex, market, creator: u.kp.publicKey }))!;
     const price = parseMarket((await conn.getAccountInfo(market, "confirmed"))!.data).markPrice, qty = (100n * U * U) / price;
-    if (bySeat(rc.cfg)) return seatJourney(rc.address, price, qty);
-    const t = await user(), fd = { adapter: ctx.lean, connection: conn, wallet: t.wallet } as unknown as Parameters<typeof depositFlow>[0];
-    await depositFlow(fd, 500n * U);
-    const s1 = await order(t.d, rc.address, true, qty); say(`  bought for $100: ${s1.signature.slice(0, 12)}`);
-    const s2 = await closeRcPositionFlow(t.d, { cfgAddress: rc.address }); say(`  closed: ${s2.signature.slice(0, 12)}`);
-    expect((await ctx.lean.findAccount(t.kp.publicKey))!.positions).toEqual([]);
+    expect(bySeat(rc.cfg)).toBe(true); // a wallet has no account of its own: every new pool takes orders on seats
+    return seatJourney(rc.address, price, qty);
   }, 300_000);
 });

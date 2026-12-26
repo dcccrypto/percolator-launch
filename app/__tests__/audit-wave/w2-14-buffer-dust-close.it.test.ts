@@ -58,7 +58,7 @@ describe.skipIf(!SDK)("aw2-14: BufferPanel s.worth === 0n calls planBufferClose 
   it("control: when buffer is truly wiped (totalAssets === 0), planBufferClose succeeds on real insurance_module.so", async () => {
     const { s, w, x, saver, receiptAddr, stake } = await dustBufferFixture(true);
     expect(stake.worth).toBe(0n);
-    const closePlan = await planBufferClose(s.ctx, { receipt: receiptAddr, owner: saver.publicKey, dex: x.keys.dex });
+    const closePlan = await planBufferClose(s.ctx, { receipt: receiptAddr, owner: saver.publicKey });
     const res = w.send(closePlan.instructions, [saver]);
     console.log("CONTROL-14 (wiped buffer close):", { ok: res.ok, code: res.code, worth: stake.worth.toString() });
     expect(res.ok).toBe(true);
@@ -68,7 +68,7 @@ describe.skipIf(!SDK)("aw2-14: BufferPanel s.worth === 0n calls planBufferClose 
     const { s, w, x, saver, receiptAddr, stake } = await dustBufferFixture(false);
     expect(stake.receipt.shares).toBeGreaterThan(0n);
     expect(stake.worth).toBe(0n); // triggers BufferPanel.tsx:41 `if (s.worth === 0n)`!
-    const closePlan = await planBufferClose(s.ctx, { receipt: receiptAddr, owner: saver.publicKey, dex: x.keys.dex });
+    const closePlan = await planBufferClose(s.ctx, { receipt: receiptAddr, owner: saver.publicKey });
     const res = w.send(closePlan.instructions, [saver]);
     console.log("REPRO-14 (dust worth=0 with totalAssets=100):", { ok: res.ok, code: res.code, worth: stake.worth.toString(), shares: stake.receipt.shares.toString() });
     expect(res.ok).toBe(true);
