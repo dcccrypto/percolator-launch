@@ -10,6 +10,7 @@ import { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { usePress } from "@/hooks/lean/usePress";
 import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
+import { outcomeOf } from "@/hooks/lean/useTypedAmount";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
@@ -17,7 +18,8 @@ import { EngineRefusal, errorCodeOf } from "@/lib/engine/send";
 import type { EnginePlan } from "@/lib/engine/types";
 import { canSignTogether, sendStep, signTogether } from "@/lib/engine/addons/launcher/open";
 import { NOTHING_TO_CLAIM, planClaim, readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
-import { BusyButton, StatTile } from "@/components/lean/app/kit";
+import { Button, StatTile } from "@/components/lean/kit";
+import { moneyToast } from "./money-toast";
 import { usd } from "@/components/lean/app/ui";
 import { BUFFER_SHARED } from "./FeeChoice";
 
@@ -42,7 +44,8 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
   const claim = async (of: string, list: readonly Earnings[]) => {
     if (!ctx || !wallet || !list.length || !pressed.take()) return;
     setBusy(of); setSaid(null);
-    const deps = { ctx, ...bind().deps(w, wallet) }, records = list.map((e) => e.record);
+    const t = moneyToast(list.length > 1 ? "Claim all fees" : "Claim fees");
+    const deps = { ctx, ...bind().deps(w, wallet), onStatus: t.step }, records = list.map((e) => e.record);
     // what was paid is what the records say was paid, not what the screen showed before the press
     const paidBy = async () => { invalidateReads(); return readEarnings(ctx, records); };
     let before: Map<string, Earnings> | null = null, due = [...list], done = 0, error: unknown = null, /** markets that had their answer, a refusal or an error too */ tried = 0;
@@ -76,9 +79,11 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
       await new Promise((r) => setTimeout(r, 1_200)); // the app's RPC repeats an answer for a second
     }
     const rest = due.length - tried;
-    setSaid(error
+    const answer = error
       ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : "", friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
-      : { of, bad: false, text: paid > 0n ? `${money(paid)} is in your wallet.` : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." });
+      : { of, bad: false, text: paid > 0n ? `${money(paid)} is in your wallet.` : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." };
+    if (answer.bad) t.fail(answer.text, paid > 0n ? true : outcomeOf(error) === "unknown" ? null : false); else t.done(answer.text);
+    setSaid(answer);
     // the screen takes the very read the message is about: a claim is never said to have arrived over totals that still show it waiting
     pressed.free(); setBusy(null); invalidateReads(); await after(fresh).catch(() => {});
     setTimeout(() => { invalidateReads(); void after().catch(() => {}); }, 1_500);
@@ -87,7 +92,7 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
 }
 type Claim = ReturnType<typeof useClaim>;
 
-export const Said: FC<{ c: Claim; of: string }> = ({ c, of }) => (c.said?.of === of ? <p data-testid={`earnings-said-${of}`} role="status" className={`mt-2 text-[12px] ${c.said.bad ? "text-[var(--short)]" : "text-[var(--long)]"}`}>{c.said.text}</p> : null);
+export const Said: FC<{ c: Claim; of: string }> = ({ c, of }) => (c.said?.of === of ? <p data-testid={`earnings-said-${of}`} className={c.said.bad ? "mt-2 text-label text-short" : "sr-only"}>{c.said.text}</p> : null);
 
 const share = (l: readonly Earnings[]) => `${l.every((e) => e.shareBps === l[0]!.shareBps) ? `${Number(l[0]!.shareBps) / 100}%` : "A part"} of the trading fees is yours. It comes to your wallet by itself once a market has collected $1; Claim pays what waits now. A market's first claim can cost about 0.002 SOL (a token account). Spread is not here: it goes straight into your liquidity.`;
 
@@ -98,13 +103,13 @@ export const EarningsTotal: FC<{ list: readonly Earnings[]; c: Claim; disabled?:
   const paid = list.filter((e) => e.shareBps > 0n), claimable = paid.reduce((s, e) => s + e.claimable, 0n), claimed = paid.reduce((s, e) => s + e.claimed, 0n), due = paid.filter((e) => e.claimable >= CLAIM_ALL_FLOOR);
   if (!paid.length) return null;
   return (
-    <div data-testid="earnings-total" className="border-t border-[var(--border)] px-4 py-3 sm:px-5">
+    <div data-testid="earnings-total" className="border-t border-line px-3 py-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap gap-x-10 gap-y-2">
           <StatTile label="Fees to claim" testid="earnings-total-claimable" value={money(claimable)} help={share(paid)} />
           <StatTile label="Paid to you so far" testid="earnings-total-claimed" value={money(claimed)} />
         </div>
-        {due.length > 1 ? <BusyButton size="sm" variant="primary" data-testid="earnings-claim-all" disabled={disabled || c.busy !== null} busy={c.busy === "all"} onClick={() => void c.claim("all", due)}>Claim all ({due.length})</BusyButton> : null}
+        {due.length > 1 ? <Button kind="act" data-testid="earnings-claim-all" disabled={disabled || c.busy !== null} busy={c.busy === "all"} onClick={() => void c.claim("all", due)}>Claim all ({due.length})</Button> : null}
       </div>
       <Said c={c} of="all" />
     </div>
@@ -117,13 +122,13 @@ export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: 
   const id = e.market.toBase58();
   if (e.shareBps === 0n) return (
     <div data-testid={`earnings-${id}`} data-to="buffer" className="min-w-0">
-      <StatTile label="Fees to the loss buffer" testid={`earnings-buffered-${id}`} value={money(e.buffered)} help={<>You chose at launch that your part of the fees goes to this market&apos;s loss buffer, and it stays so. Nothing is paid to you. {BUFFER_SHARED}</>} sub={<><span className="tabular-nums text-[var(--text)]">{money(e.bufferWaits)}</span> on its way</>} />
+      <StatTile label="Fees to the loss buffer" testid={`earnings-buffered-${id}`} value={money(e.buffered)} help={<>You chose at launch that your part of the fees goes to this market&apos;s loss buffer, and it stays so. Nothing is paid to you. {BUFFER_SHARED}</>} sub={<><span className="fig text-ink">{money(e.bufferWaits)}</span> on its way</>} />
     </div>
   );
   return (
     <div data-testid={`earnings-${id}`} className="flex min-w-0 flex-col items-start gap-2">
-      <StatTile label="Earned" value={money(e.claimable + e.claimed)} help={<><span data-testid={`earnings-claimed-${id}`}>{money(e.claimed)}</span> was paid to you so far. {share([e])}</>} sub={<><span data-testid={`earnings-claimable-${id}`} className="tabular-nums text-[var(--text)]">{money(e.claimable)}</span> to claim</>} />
-      <BusyButton size="sm" variant={e.claimable > 0n ? "primary" : "secondary"} data-testid={`earnings-claim-${id}`} disabled={disabled || c.busy !== null || e.claimable === 0n} busy={c.busy === id} onClick={() => void c.claim(id, [e])}>Claim</BusyButton>
+      <StatTile label="Earned" value={money(e.claimable + e.claimed)} help={<><span data-testid={`earnings-claimed-${id}`}>{money(e.claimed)}</span> was paid to you so far. {share([e])}</>} sub={<><span data-testid={`earnings-claimable-${id}`} className="fig text-ink">{money(e.claimable)}</span> to claim</>} />
+      <Button kind={e.claimable > 0n ? "act" : "plain"} data-testid={`earnings-claim-${id}`} disabled={disabled || c.busy !== null || e.claimable === 0n} busy={c.busy === id} onClick={() => void c.claim(id, [e])}>Claim</Button>
       <Said c={c} of={id} />
     </div>
   );

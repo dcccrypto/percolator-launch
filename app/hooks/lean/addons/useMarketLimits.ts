@@ -22,6 +22,7 @@ import { closeNote } from "@/lib/engine/addons/views/market-stale";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { openTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
+import { moneyToast } from "@/components/lean/addons/money-toast";
 import { planClearRecords, withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { planEndMarket } from "@/lib/engine/addons/seat/plans";
 import { outcomeOf, UNCLEAR_MS, type Settle } from "@/hooks/lean/useTypedAmount";
@@ -96,6 +97,12 @@ const toldOf = (items: readonly MarketItem[] | undefined, cfg: PublicKey) => { c
  * differs in either replaces the data (the closed-market list and the incomplete flag are carried on the `items` array itself, see read.ts).
  */
 interface MarketRead { items: MarketItem[]; incomplete: boolean; unchecked: boolean; uncheckedKey: string; closedKey: string }
+/** one toast for one press: what it is, what the wallet is asked, how it ended. The error still goes to the caller */
+async function told<D extends { onStatus?: (s: string) => void }>(title: string, done: string, d: D, fn: (d: D) => Promise<{ signature?: string }>) {
+  const t = moneyToast(title);
+  try { const r = await fn({ ...d, onStatus: (s: string) => { d.onStatus?.(s); t.step(s); } }); t.done(done, r.signature); return r; } catch (e) { t.error(e); throw e; }
+}
+
 /** `had`: the markets of the last read that was kept. A read that lost markets to a refused call, or came back with none at all, is a failed read: the list on screen stays and it is tried again */
 const readAll = async (ctx: AddonsContext, owner: PublicKey | null, had: readonly MarketItem[] = []): Promise<MarketRead> => {
   const items = visibleItems(await readMarketItems(ctx, owner), owner);
@@ -181,8 +188,8 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       }, `Closed ${percent} % of the position`, ...onPosition(cfgAddress, true, shown));
     },
     enableTrading: (a, settle) => run("enable trading", (d) => openTradingFlow(d, a), settle, "Trading is open"),
-    endMarket: (a) => run("end the market", (d) => runPlan(d, "Approve it in your wallet: the market ends for everybody.", () => planEndMarket(d.ctx, { ...a, wallet: d.wallet.publicKey })), undefined, "The market has ended. Now withdraw.").finally(() => setPressCount((n) => n + 1)),
-    clearRecords: (cfgAddress) => run("clear finished positions", (d) => runPlan(d, "Clearing finished positions…", () => planClearRecords(d.ctx, { cfgAddress, wallet: d.wallet.publicKey })), undefined, "Cleared. Now withdraw.").finally(() => setPressCount((n) => n + 1)),
+    endMarket: (a) => run("end the market", (d) => told("End the market", "The market has ended. Now withdraw.", d, (s) => runPlan(s, "Approve it in your wallet: the market ends for everybody.", () => planEndMarket(s.ctx, { ...a, wallet: s.wallet.publicKey }))), undefined, "The market has ended. Now withdraw.").finally(() => setPressCount((n) => n + 1)),
+    clearRecords: (cfgAddress) => run("clear finished positions", (d) => told("Clear finished positions", "Cleared. Now withdraw.", d, (s) => runPlan(s, "Clearing finished positions…", () => planClearRecords(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "Cleared. Now withdraw.").finally(() => setPressCount((n) => n + 1)),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a, settle) => {
       if (inflight.out()) { settle?.("failed"); return; }
@@ -190,8 +197,9 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { push({ kind: "refused", code: null, text: "Connect a wallet first." }); settle?.("failed"); return; }
       inflight.take(); setBusy("withdraw liquidity"); setActionError(null);
       const p = press();
-      try { const out = await withdrawPress({ ctx, ...p.deps(wallet, wallet.publicKey), onStatus: setStatus }, a); push(out, out.kind === "sent" ? out.market.toBase58() : ""); settle?.(out.kind === "sent" ? "landed" : out.kind === "failed" && out.maybeSent ? "unknown" : "failed"); }
-      catch (e) { push({ kind: "failed", text: `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true }); settle?.("unknown"); }
+      const what = `${formatUnits(a.amount, 6, 6)} USDC`, t = moneyToast(`Take out ${what}`);
+      try { const out = await withdrawPress({ ctx, ...p.deps(wallet, wallet.publicKey), onStatus: (s) => { setStatus(s); if (s) t.step(s); } }, a); push(out, out.kind === "sent" ? out.market.toBase58() : ""); if (out.kind === "sent") t.done(`${what} is in your wallet.`, out.signature); else t.fail(out.text, out.kind === "failed" && out.maybeSent ? null : false); settle?.(out.kind === "sent" ? "landed" : out.kind === "failed" && out.maybeSent ? "unknown" : "failed"); }
+      catch (e) { const text = `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`; push({ kind: "failed", text, maybeSent: true }); t.fail(text, null); settle?.("unknown"); }
       finally { inflight.free(); setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
     },
     closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress, ...toldOf(swr.data?.items, cfgAddress) }), undefined, "Position closed", ...onPosition(cfgAddress, true)),

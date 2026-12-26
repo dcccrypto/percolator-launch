@@ -64,7 +64,7 @@ export const PriceRisk: FC<{ name: string; lpSigned: bigint; mark: bigint; worth
 export const Holders: FC<{ rows: Holder[]; tokens: (units: bigint) => string; price: (p: bigint | null) => string; value: (units: bigint) => bigint; you: string | null }> = ({ rows, tokens, price, value, you }) => {
   const columns: Column<Holder & { n: number }>[] = [
     { id: "who", label: "Trader", phone: "lead", cell: (h) => <Link href={`/trader/${h.trader}`} className="text-ink underline decoration-line-strong underline-offset-2">{h.trader === you ? "You" : `Trader ${h.n}`}</Link> },
-    { id: "size", label: "Holds", align: "right", phone: "side", cell: (h) => <TwoLines top={<span className={h.held > 0n ? "text-long" : "text-short"}>{h.held > 0n ? "Long" : "Short"} <Figure kind="money" value={value(h.held)} /></span>} under={tokens(h.held)} /> },
+    { id: "size", label: "Holds", align: "right", phone: "side", cell: (h) => <TwoLines top={<span className={h.held > 0n ? "text-long" : "text-short"}>{h.held > 0n ? "Long" : "Short"} <Figure kind="money" v={value(h.held)} /></span>} under={tokens(h.held)} /> },
     { id: "entry", label: "Entry", align: "right", phone: "fact", cell: (h) => <span className="fig">{price(h.entry)}</span> },
     { id: "pnl", label: "Their profit", align: "right", phone: "fact", cell: (h): ReactNode => <span className={`fig ${h.pnl === null ? "" : sideOf(h.pnl)}`}>{signed(h.pnl)}</span> },
   ];
