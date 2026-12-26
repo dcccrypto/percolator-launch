@@ -51,10 +51,11 @@ const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they sta
         {/* where orders go to the price servers the ticket says when an old price stops an opening: this line goes when the keeper moves the price, often in the middle of a press */}
         {it.funding.kind === "relay" && it.funding.dtSlots > 750n && !(it.bySeat && !away) && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
       </>}
-    {openBlockLine(noted(it)) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
+    {/* one reason is said once: "no live price" above says what an old price means, and the ticket says it at the button */}
+    {openBlockLine(noted(it)) && !(isMarketStale(it) && noted(it).priceCheck === "old") && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
     {flags && it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="px-1.5 text-label text-warn">This token: {flagWords(it.flags).join(", ")}</p> : null}
-    {/* "not listed" is said by the line above; the short word under it would say it again */}
-    {noted(it).unlisted && !noted(it).priceCheck ? null : <MarketWarnings it={noted(it)} />}
+    {/* the lines above name the first reason only: a second one, "not listed", gets its short word */}
+    {noted(it).unlisted && noted(it).priceCheck ? <MarketWarnings it={{ unlisted: true }} /> : null}
   </div>
 );
 
