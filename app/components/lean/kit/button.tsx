@@ -2,6 +2,7 @@
 /**
  * The one button. `kind` says what it does: act (purple) the step of this page that is neither long nor short, long and short an order, plain everything else, quiet a word that can be pressed,
  * danger what gives something up. One act, long or short in view at a time.
+ * Only a button as wide as its place (`full`) may cut its words, a token's name can have any length; any other never gets narrower than they are.
  * It never changes its size: while it works its label keeps the place, and what stops it is said in it (`why`), not beside it.
  */
 import { forwardRef, type ButtonHTMLAttributes, type FC, type ReactNode } from "react";
@@ -24,14 +25,14 @@ export const buttonCls = (kind: ButtonKind = "plain", size: ButtonSize = "m", fu
 
 export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children"> {
   kind?: ButtonKind; size?: ButtonSize; full?: boolean; icon?: IconName; children: ReactNode;
-  /** it works: it cannot be pressed, and keeps its size */ busy?: boolean; /** what it is doing, short: "Approve in wallet" */ busyText?: string;
+  /** it works: it cannot be pressed, and keeps its size */ busy?: boolean; /** what it is doing, short: "Approve in wallet" */ busyText?: string; /** the same for a screen reader only, where the button is too narrow for it: "Withdrawing" */ busyLabel?: string;
   /** why it cannot be pressed, in the button instead of its label: "Enter an amount". Given = off */ why?: string | null;
 }
-export const Button = forwardRef<HTMLButtonElement, ButtonProps>(({ kind, size, full, icon, busy = false, busyText, why, disabled, children, className = "", type = "button", ...rest }, ref) => (
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(({ kind, size, full, icon, busy = false, busyText, busyLabel = "Working", why, disabled, children, className = "", type = "button", ...rest }, ref) => (
   <button data-k="button" {...rest} ref={ref} type={type} disabled={disabled || busy || !!why} aria-busy={busy || undefined} className={`${buttonCls(kind, size, full)} ${busy ? "cursor-progress" : OFF} ${className}`}>
     <span className="grid min-w-0 place-items-center [&>*]:col-start-1 [&>*]:row-start-1">
-      <span className={`inline-flex min-w-0 max-w-full items-center gap-1.5 ${busy ? "invisible" : ""}`}>{icon ? <Icon name={icon} size={size === "s" ? 14 : 16} /> : null}<span className="truncate">{why || children}</span></span>
-      {busy ? <span className="flex min-w-0 max-w-full items-center justify-center gap-2"><Spinner />{busyText ? <span className="truncate">{busyText}</span> : <span className="sr-only">Working</span>}</span> : null}
+      <span className={`inline-flex min-w-0 max-w-full items-center gap-1.5 ${busy ? "invisible" : ""}`}>{icon ? <Icon name={icon} size={size === "s" ? 14 : 16} /> : null}<span className={full ? "truncate" : undefined}>{why || children}</span></span>
+      {busy ? <span className="flex min-w-0 max-w-full items-center justify-center gap-2"><Spinner />{busyText ? <span className="truncate">{busyText}</span> : <span className="sr-only">{busyLabel}</span>}</span> : null}
     </span>
   </button>
 ));

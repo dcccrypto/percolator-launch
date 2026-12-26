@@ -36,7 +36,9 @@ async function step(page: Page, name: string, f: () => Promise<string | void>) {
 const id = (page: Page, x: string) => page.getByTestId(x).first();
 const said = async (page: Page, x: string) => ((await id(page, x).innerText({ timeout: 3_000 }).catch(() => "")) || "").replace(/\s+/g, " ").trim();
 /** the page is no wider than the screen */
-const fits = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), "wider than the screen").toBeLessThanOrEqual(1);
+const fits = async (page: Page) => { expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), "wider than the screen").toBeLessThanOrEqual(1); await whole(page); };
+/** a button whose words are cut ("With…"); Launch may, and the picker with the token's picture: they carry a token's name */
+const whole = async (page: Page) => expect(await page.evaluate(() => [...document.querySelectorAll<HTMLElement>("main button")].filter((b) => b.offsetParent && b.dataset.testid !== "launch-submit" && !b.querySelector("img") && [b, ...b.querySelectorAll<HTMLElement>("*")].some((x) => getComputedStyle(x).textOverflow === "ellipsis" && x.scrollWidth > x.clientWidth + 1)).map((b) => b.textContent)), "buttons with cut words").toEqual([]);
 
 test("a token, a market, a trade, and out again", async ({ page, context }) => {
   test.setTimeout((process.env.LONGTAIL_WAIT === "1" ? 25 : 10) * 60_000);
@@ -62,7 +64,7 @@ test("a token, a market, a trade, and out again", async ({ page, context }) => {
   await step(page, "second trade without the wallet", async () => { const had = await words(held(page)); await ticket(page); await id(page, "seat-size-input").fill("40"); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 30_000 }); await shown(page, "crowded-market"); const t0 = Date.now(), t = await order(page, "long", "40"); await expect(held(page)).toContainText(/\$1(1|2)\d/, { timeout: 30_000 }); expect(signer.approvals - before).toBe(1); return `${had} -> ${await words(held(page))} seen after ${Date.now() - t0} ms; ${t}`; });
   await step(page, "a reload keeps the key", async () => { await page.reload(); await expect(held(page)).toBeVisible({ timeout: 90_000 }); await ticket(page); await id(page, "seat-size-input").fill("40"); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 90_000 }); await expect(id(page, "seat-submit")).toHaveText(/^Long /); await expect(page.getByTestId("seat-consent")).toHaveCount(0); return words(held(page)); });
   await step(page, "too large is said before the press", async () => { await id(page, "seat-size-input").fill("50000"); await expect(id(page, "seat-stop")).toBeVisible({ timeout: 10_000 }); await expect(id(page, "seat-submit")).toBeDisabled(); return said(page, "seat-stop"); });
-  await step(page, "close", async () => { await ticket(page); await id(page, "seat-size-input").fill(""); await shown(page, "close"); await quiet(page); await openClose(page); console.log(`SHOWN close: ${await said(page, "seat-close-about")}`); await id(page, "seat-close").click(); const t = await told(page, "done", "Closed"); await expect(held(page)).toHaveCount(0, { timeout: 20_000 }); expect(signer.approvals - before).toBe(1); return t; });
+  await step(page, "close", async () => { await ticket(page); await id(page, "seat-size-input").fill(""); await shown(page, "close"); await whole(page); await quiet(page); await openClose(page); console.log(`SHOWN close: ${await said(page, "seat-close-about")}`); await id(page, "seat-close").click(); const t = await told(page, "done", "Closed"); await expect(held(page)).toHaveCount(0, { timeout: 20_000 }); expect(signer.approvals - before).toBe(1); return t; });
   if (SERVERS) {
     const { execSync } = await import("node:child_process");
     try {
