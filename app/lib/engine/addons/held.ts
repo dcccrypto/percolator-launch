@@ -1,5 +1,5 @@
 /**
- * Who holds a person's money back, and which open instruction frees it: the ONE rule behind every withdrawal (a creator's liquidity, a trader's gain, a closed seat, the earlier dex), worked out
+ * Who holds a person's money back, and which open instruction frees it: the ONE rule behind every withdrawal (a creator's liquidity, a trader's gain, a closed seat), worked out
  * from what is on the chain about everybody in the market. Nothing here knows of cases: the steps that anybody may send are applied, one after the other, to the accounts as they are, by the
  * SDK's own model of Core, and what comes out is one of these answers:
  *   by null     nothing does, once `steps` are sent; `left` says how many accounts are still to be settled after them, and then the next press goes on

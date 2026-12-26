@@ -9,7 +9,6 @@ import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { foldSameToken } from "@/lib/engine/addons/views/same-token";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { useStars } from "@/hooks/lean/useStars";
-import { EarlierMoney } from "../../addons/ClosedSeats";
 import { ButtonLink, Empty, Page, SearchField, Segmented, Tabs, type Option, type SortState } from "../../kit";
 import { MarketTable, type MarketLine } from "../markets/MarketTable";
 import { Onboard } from "../start/Onboard";
@@ -90,7 +89,6 @@ export default function LeanMarkets() {
       {/* the last known list stays on screen while the page's own reads are refused (useLook): only with no list at all is there nothing but the line and the skeleton */}
       <DeploymentGate error={m.isEarly ? null : app.error} ready={!!app.adapter || m.isEarly} loading={<EarlyListPanel />}>
         <LookNote m={m} />
-        <EarlierMoney ctx={app.addons.ctx} wallet={wallet ?? null} items={m.items ?? null} />
         {wallet ? <Onboard /> : null}
         <div className="rounded-panel bg-panel">
           <div className="md:flex md:items-stretch">

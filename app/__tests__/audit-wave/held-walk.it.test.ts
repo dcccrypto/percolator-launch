@@ -2,7 +2,7 @@
 /**
  * The promise of held.ts on the REAL programs: whoever is there gets everything out that the chain owes them, however many others stay away for good, by pressing only what the app offers.
  * A crowd of 1 to 40 traders (one side, both, the same size, broke, cut to nothing, empty seats between them), a price that went anywhere and then stops, a market that trades, ends or has
- * ended, this dex or the earlier one. The creator, the owner of a loss buffer and up to three traders press what is offered, as often as it is offered. At the end an outsider who may send
+ * ended, one that is on the list or off it. The creator, the owner of a loss buffer and up to three traders press what is offered, as often as it is offered. At the end an outsider who may send
  * every open instruction finds not one atom more for them, no program has refused anything that was offered, and where nothing is short everybody has exactly what was worked out before.
  * Beside it, with a node that fails or answers in part, the end of the market is never offered where the whole answer would not offer it.
  *   LEAN_SDK=<percolator-sdk/lean> LEAN_ELF_DIR=<dir> LEAN_ADDON_ELF_DIR=<dir> LEAN_ORDERS_ELF_DIR=<dir> [WALKS=24] [SEED=1] npx vitest run __tests__/audit-wave/held-walk.it.test.ts
@@ -26,7 +26,7 @@ import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { __forgetEntriesForTest } from "@/lib/engine/addons/seat/entry";
 import { invalidateReads } from "@/lib/engine/poll";
 import { forgetScans } from "@/lib/engine/scan";
-import { SDK, U, deliver, movedOn, realWorld, sitDown, walletOf, type RealWorld } from "../engine/addons/real-world";
+import { SDK, U, deliver, realWorld, sitDown, walletOf, type RealWorld } from "../engine/addons/real-world";
 
 const { riskController: RC, poolOrders: PO } = companions, PRICE = 100n * U, DAY = 216_000n, WALKS = Number(process.env.WALKS ?? 24), SEED = Number(process.env.SEED ?? 1), ONLY = process.env.SCENE;
 const say = (t: string) => { process.stderr.write(`${t}\n`); };
@@ -40,7 +40,7 @@ type Rng = ReturnType<typeof rng>;
 interface Seat { money: number; qty: number; long: boolean; here?: boolean; out?: boolean; /** they came when the price had turned (`via`) */ later?: boolean }
 interface Scene {
   pool: number; seats: Seat[]; /** seats without anything, in front of the others in the node's answer */ empty: number; /** the price goes there, in % of what it was */ to: number; /** ... by way of this */ via?: number;
-  /** somebody closes the broke ones while the price is young: the other side is cut */ cut: boolean | "first"; state: "alive" | "dead" | "ending" | "ended"; buffer: number; moved: boolean; /** the price stopped more than a day ago */ late?: boolean;
+  /** somebody closes the broke ones while the price is young: the other side is cut */ cut: boolean | "first"; state: "alive" | "dead" | "ending" | "ended"; buffer: number; /** it is on no list any more */ hidden: boolean; /** the price stopped more than a day ago */ late?: boolean;
 }
 const crowd = (R: Rng, n: number): Seat[] => {
   const sides = R.pick(["long", "short", "equal", "mixed", "mixed"] as const), same = R.chance(0.3) ? R.pick([5, 10]) : 0; let last: Seat | null = null;
@@ -53,14 +53,14 @@ const sceneOf = (seed: number): Scene => {
   const R = rng(seed), n = R.pick([1, 2, 2, 3, 4, 6, 9, 12, 20, 40]), seats = crowd(R, n), here = R.pick([0, 1, 1, 2, 3]);
   for (let i = 0; i < here; i++) { const s = R.pick(seats); s.here = true; s.out = R.chance(0.5); }
   const via = R.chance(0.35) ? R.pick([20, 50, 150, 250]) : undefined; if (via) for (const s of seats) if (R.chance(0.45)) { s.later = true; s.qty = (s.qty * 100) / via; }
-  return { pool: R.pick([3_000, 5_000, 50_000, 50_000]), seats, empty: R.chance(0.3) ? 5 + R.int(20) : 0, to: R.pick([35, 60, 85, 100, 101, 110, 130, 200, 330]), cut: R.chance(0.35), state: R.pick(["alive", "dead", "dead", "ending", "ended"] as const), buffer: R.chance(0.4) ? R.pick([50, 2_000]) : 0, moved: R.chance(0.25), late: R.chance(0.35), via };
+  return { pool: R.pick([3_000, 5_000, 50_000, 50_000]), seats, empty: R.chance(0.3) ? 5 + R.int(20) : 0, to: R.pick([35, 60, 85, 100, 101, 110, 130, 200, 330]), cut: R.chance(0.35), state: R.pick(["alive", "dead", "dead", "ending", "ended"] as const), buffer: R.chance(0.4) ? R.pick([50, 2_000]) : 0, hidden: R.chance(0.25), late: R.chance(0.35), via };
 };
-const of = (n: number, s: Seat): Seat[] => Array.from({ length: n }, () => ({ ...s })), L10: Seat = { money: 2_000, qty: 10, long: true }, S10: Seat = { ...L10, long: false }, plain = { pool: 50_000, empty: 0, to: 100, cut: false, state: "dead", buffer: 0, moved: false } as const;
+const of = (n: number, s: Seat): Seat[] => Array.from({ length: n }, () => ({ ...s })), L10: Seat = { money: 2_000, qty: 10, long: true }, S10: Seat = { ...L10, long: false }, plain = { pool: 50_000, empty: 0, to: 100, cut: false, state: "dead", buffer: 0, hidden: false } as const;
 /** what the reviewers of 26 Dec found, and what they used to show it */
 const SCENES: Record<string, Scene> = {
   "a long and a short of the same size, the pool holds nothing": { ...plain, seats: [{ ...L10, money: 500 }, { ...S10, money: 500 }] },
   "nine longs, +10 %": { ...plain, seats: of(9, L10), to: 110 }, "nine longs, x2": { ...plain, seats: of(9, L10), to: 200 }, "nine longs, x3": { ...plain, seats: of(9, L10), to: 300 },
-  "nine longs in the earlier dex": { ...plain, seats: of(9, L10), to: 110, moved: true },
+  "nine longs in a market off the list": { ...plain, seats: of(9, L10), to: 110, hidden: true },
   "a small pool, nine winners, x3.3": { ...plain, pool: 5_000, seats: of(9, { money: 1_000, qty: 1.1, long: true }), to: 330 },
   "the other side cut to nothing, its owner broke too": { ...plain, seats: [{ money: 550, qty: 10, long: true }, { money: 125, qty: 10, long: false, later: true }], via: 20, to: 36, cut: "first", buffer: 2_000 },
   "the other side cut in half, its owner broke too": { ...plain, seats: [{ money: 550, qty: 10, long: true }, { money: 62, qty: 5, long: false, later: true }], via: 20, to: 36, cut: "first", buffer: 2_000 },
@@ -123,7 +123,7 @@ async function build(sc: Scene, R: Rng, fixed: boolean) {
   };
   if (sc.state !== "alive") w.warp(sc.late ? DAY + 9_000n : 5_000n);
   if (sc.state === "ending" || sc.state === "ended") { w.send([startWindDown(core, { market: x.market })]); if (sc.state === "ended") sweep(!fixed && R.chance(0.3)); }
-  const ctx: AddonsContext = sc.moved ? movedOn(s.ctx) : s.ctx;
+  const ctx: AddonsContext = s.ctx;
   return { ...s, ctx, core, pool, market, people, accounts, log, tick, sweep, book, broke, id };
 }
 type T = Awaited<ReturnType<typeof build>>;
@@ -163,7 +163,7 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
     invalidateReads();
     if (p.name === "creator") { const st = await readLiquidity(ctx, { cfgAddress: pool.cfg, wallet: p.key.publicKey }); if (whole && st.by === "unread") bad.push("creator: not everybody read, by a node that answers in full"); return { steps: lpWays(st), wait: st.end, how: "panel" }; }
     if (p.name === "buffer") { const s = (await readBuffers(ctx, p.key.publicKey))[0]; if (!s) return { steps: [], how: "buffer" }; const b = bufferState(s); pot = `${b.at}, pays ${"pays" in b ? b.pays : "-"}, worth ${s.worth}, market's buffer ${w.exists(x.market) ? market().buffer : "-"}`; if (s.worth === 0n && w.exists(x.market) && market().buffer === 0n) gone.add("buffer"); /* used up by losses: nothing is owed */ return { steps: b.at === "in" ? ["ask"] : b.at === "ready" && b.pays > 0n ? ["pay"] : [], how: "buffer" }; }
-    if (list || sc.moved || !w.exists(x.market)) { const r = await readLeft(ctx, p.key.publicKey, new Set(), short); if (r.unread) throw new Error("unread"); const q = r.left[0]; return { steps: q?.steps ?? [], wait: q?.endIn, how: "list" }; }
+    if (list || sc.hidden || !w.exists(x.market)) { const r = await readLeft(ctx, p.key.publicKey, new Set(), short); if (r.unread) throw new Error("unread"); const q = r.left[0]; return { steps: q?.steps ?? [], wait: q?.endIn, how: "list" }; }
     const v = await readSeatView(ctx, pool, p.key.publicKey), q = v ? waysHere(v, { address: x.market, coreState: market() }, w.slot) : null; return { steps: q?.steps ?? [], wait: q?.endIn, how: "page" };
   };
   /** in a settled market nothing changes any more: what comes out and what is said to be missing are together all that the account has there */
@@ -225,7 +225,7 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
   // ---- exactly what was worked out: where all can pay, or where the market had ended already (then nothing depends on who comes first), and nobody took the buffer out from under it
   const exact = sc.state !== "alive" && (!owed.short || (started !== 0 && !sc.buffer)); add(exact ? "amounts compared" : "amounts depend on who comes first");
   if (exact) for (const p of people) { if (p.name === "buffer") continue; const want = owed.of(p.name === "creator" ? pool.lpPortfolio : p.seat!.account), got = has(p) - had.get(p.name)!; if (got !== want) bad.push(`${p.name}: got ${got}, owed ${want}`); }
-  const bads = [...new Set(bad)]; say(`${bad.length ? "BAD " : "ok  "}${name}: ${sc.seats.length} seats, ${sc.empty} empty, pool ${sc.pool}, to ${sc.via ? `${sc.via} and then ` : ""}${sc.to}, ${sc.state}${sc.cut ? ", cut" : ""}${sc.moved ? ", earlier dex" : ""}${sc.buffer ? `, buffer ${sc.buffer}` : ""}; ${size.most} bytes, ${size.units} units | ${log.join(" | ").slice(0, bad.length ? 6_000 : 700)}${bad.length ? `\n     -> ${bads.join("\n     -> ")}` : ""}`);
+  const bads = [...new Set(bad)]; say(`${bad.length ? "BAD " : "ok  "}${name}: ${sc.seats.length} seats, ${sc.empty} empty, pool ${sc.pool}, to ${sc.via ? `${sc.via} and then ` : ""}${sc.to}, ${sc.state}${sc.cut ? ", cut" : ""}${sc.hidden ? ", off the list" : ""}${sc.buffer ? `, buffer ${sc.buffer}` : ""}; ${size.most} bytes, ${size.units} units | ${log.join(" | ").slice(0, bad.length ? 6_000 : 700)}${bad.length ? `\n     -> ${bads.join("\n     -> ")}` : ""}`);
   return { bad, count };
 }
 afterEach(() => { vi.restoreAllMocks(); invalidateReads(); forgetScans(); });

@@ -11,7 +11,6 @@ import { SWRConfig } from "swr";
 const mocks = vi.hoisted(() => ({
   wallet: null as PublicKey | null,
   readLeft: vi.fn(),
-  poolsElsewhere: vi.fn(),
   runPlan: vi.fn(),
   leanEngine: true,
 }));
@@ -27,8 +26,6 @@ vi.mock("@/hooks/useWalletCompat", () => ({
 }));
 vi.mock("@/lib/engine/addons/my-money", () => ({
   readLeft: (...a: any[]) => mocks.readLeft(...a),
-  poolsElsewhere: (...a: any[]) => mocks.poolsElsewhere(...a),
-  readElsewhere: vi.fn(),
 }));
 vi.mock("@/lib/engine/addons/context", () => ({
   runPlan: (...a: any[]) => mocks.runPlan(...a),
@@ -37,7 +34,6 @@ vi.mock("@/lib/engine/addons/seat/plans", () => ({
   planOf: { take: vi.fn(async () => ({ label: "withdraw", instructions: [], signers: [] })) },
 }));
 vi.mock("@/lib/engine/addons/seat/read", () => ({ seatAfter: vi.fn(async () => ({ held: 0n, asked: false })) }));
-vi.mock("@/lib/engine/addons/in-dex", () => ({ inDexOf: (c: any) => c }));
 vi.mock("@/lib/engine/config", () => ({ isLeanEngine: () => mocks.leanEngine }));
 vi.mock("@/lib/config", () => ({ getNetwork: () => "devnet" }));
 vi.mock("@/components/landing/LiveMarketRail", () => ({ LiveMarketRail: () => <div data-testid="live-rail" /> }));
@@ -62,7 +58,6 @@ describe("Finding #12: ClosedSeats wallet switch leaks Wallet A status onto Wall
     const ctx = { dep: { risk: { program: Keypair.generate().publicKey } } } as any;
 
     mocks.wallet = walletA;
-    mocks.poolsElsewhere.mockResolvedValue([]);
     mocks.readLeft.mockImplementation(async (_c: any, w: PublicKey) => {
       if (w.equals(walletA)) {
         return {

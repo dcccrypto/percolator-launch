@@ -17,7 +17,6 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => mocks.wallet 
 vi.mock("@/lib/engine/addons/my-money", async (o) => ({
   ...(await o<object>()),
   readLeft: async (_ctx: any, w: PublicKey) => ({ left: mocks.leftByWallet.get(w.toBase58()) ?? [], unread: 0 }),
-  poolsElsewhere: async () => [],
 }));
 vi.mock("@/lib/engine/addons/seat/plans", async (o) => {
   const orig = await o<any>();
@@ -28,7 +27,6 @@ vi.mock("@/lib/engine/addons/seat/plans", async (o) => {
     }),
   };
 });
-vi.mock("@/lib/engine/addons/in-dex", () => ({ inDexOf: (c: unknown) => c }));
 vi.mock("@/lib/engine/addons/seat/read", async (o) => ({ ...(await o<object>()), readSeatView: async () => ({ account: { positions: [{ side: "long", size: mocks.held }] } }) }));
 vi.mock("@/lib/engine/addons/context", async (o) => ({
   ...(await o<object>()),

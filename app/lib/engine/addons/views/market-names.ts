@@ -1,6 +1,6 @@
 /**
  * The names of markets that are on no list any more. What a market follows is written in its price relay, and the list of feeds (or the deployment's own majors) says which token that is; it
- * stays true after the market was taken off, ended, or left behind in an earlier dex. For showing only.
+ * stays true after the market was taken off or ended. For showing only.
  */
 import { companions } from "@percolator/lean";
 import { PublicKey } from "@solana/web3.js";

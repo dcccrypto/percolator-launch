@@ -16,7 +16,6 @@ import { scanAccounts } from "../../scan";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
 import { limitsView, withCap, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
-import { poolsElsewhere } from "../my-money";
 import { readEarnings } from "../launcher/earnings";
 import { ownCfgs } from "../deployment";
 import { readFundingInput, MarketGone, readLimitsInput, relayCfgHalted, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
@@ -265,25 +264,13 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   // a user token whose label equals another market's asset (a bridged "SOL", "BTC"...) carries its mint too
   const taken = new Set(out.filter((x) => !x.mint).map((x) => x.asset?.toUpperCase()));
   for (const x of out) if (x.mint && x.asset && taken.has(x.asset.toUpperCase())) x.asset = x.label = `${x.asset} (${x.mint.slice(0, 4)})`;
-  if (owner) closed.push(...(await earlierOf(ctx, owner, rcs, () => { incomplete = true; }).catch(() => { incomplete = true; return []; })));
   closedBy.set(out, closed);
   if (incomplete) incompleteBy.add(out);
   if (unchecked) uncheckedBy.set(out, unchecked);
   return out;
 }
-/** the owner's markets from before the markets moved to another dex that still hold money of theirs: a pool's liquidity, or fees that wait */
-async function earlierOf(ctx: AddonsContext, owner: PublicKey, cfgs: Awaited<ReturnType<typeof riskCfgs>>, unread: () => void): Promise<ClosedMarket[]> {
-  const l = ctx.dep.launcher, out = new Map<string, ClosedMarket>();
-  for (const p of await poolsElsewhere(ctx, owner, unread, cfgs)) out.set(p.market.toBase58(), { market: p.market, creator: null, riskCfg: p.cfg, lpAuth: p.lpAuth, holds: !p.empty, earlier: true });
-  const records = !l ? [] : (await launcherRecordRows(ctx.conn, l.program)).flatMap((r) => { try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); return rec.creator.equals(owner) && !ownCfgs(l).some((k) => k.equals(rec.cfg)) ? [r.pubkey] : []; } catch { return []; } });
-  for (const [k, e] of records.length ? await readEarnings(ctx, records) : []) {
-    const had = out.get(k); if (!had && e.claimable === 0n) continue;
-    out.set(k, { market: e.market, riskCfg: null, lpAuth: null, earlier: true, ...had, holds: !!had?.holds || e.claimable > 0n, creator: e.creator, record: e.record });
-  }
-  return [...out.values()];
-}
 /** a market that was listed (launcher record / cfg) whose account is gone or no longer a market, with the cfg that may still hold the wallet's liquidity */
-export interface ClosedMarket { market: PublicKey; creator: PublicKey | null; riskCfg: PublicKey | null; lpAuth: PublicKey | null; /** it still holds money (true when that could not be read) */ holds: boolean; /** it is there, in a dex that the markets have moved away from */ earlier?: true; /** its launch record, for the fees */ record?: PublicKey }
+export interface ClosedMarket { market: PublicKey; creator: PublicKey | null; riskCfg: PublicKey | null; lpAuth: PublicKey | null; /** it still holds money (true when that could not be read) */ holds: boolean; }
 const closedBy = new WeakMap<MarketItem[], ClosedMarket[]>();
 /** lists whose read of the market list or the launcher records FAILED (swallowed so the page still shows what it could read): an empty or short list of such a read proves nothing */
 const incompleteBy = new WeakSet<MarketItem[]>();

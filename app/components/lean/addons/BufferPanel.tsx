@@ -42,7 +42,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
         {typeof title === "string" ? <p className="font-medium">{title}</p> : title}
         <div className={title && !row ? "mt-2 flex flex-col gap-3" : "flex flex-col gap-3"}>
           {mine.map((s) => {
-            const at = { receipt: s.address, owner: wallet, dex: s.pool.pool.dex }, st = bufferState(s), off = disabled || busy !== null, k = s.address.toBase58();
+            const at = { receipt: s.address, owner: wallet }, st = bufferState(s), off = disabled || busy !== null, k = s.address.toBase58();
             const button = (name: string, text: string, plan: () => Promise<EnginePlan>, done: string, barred?: boolean) => <Button kind={name === "take" ? "act" : "plain"} data-testid={`buffer-${name}`} disabled={off || barred} busy={busy === `${name}${k}`} onClick={() => void press(name, `Loss buffer: ${text.charAt(0).toLowerCase()}${text.slice(1)}`, s, plan, done)}>{text}</Button>;
             const wrap = `flex ${title ? "flex-row flex-wrap items-center gap-x-6" : "flex-col items-start"} gap-y-2`;
             if (s.worth === 0n) return (
@@ -72,7 +72,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
   );
 };
 
-/** every loss buffer the wallet has money in, in whatever dex; `except`: the markets whose card on this page shows it already */
+/** every loss buffer the wallet has money in; `except`: the markets whose card on this page shows it already */
 export const BufferStakes: FC<{ ctx: AddonsContext | null; wallet: PublicKey | null; named?: (market: string) => { name: string; mint: string | null }; except?: ReadonlySet<string> }> = ({ ctx, wallet, named = () => ({ name: NAMELESS, mint: null }), except }) => {
   const r = useBuffers(ctx, wallet), at = [...new Set((r.data?.rows ?? []).map((s) => s.pool.market.toBase58()))].filter((k) => !except?.has(k));
   // a market that was just left stays, so that the answer of the press can be read

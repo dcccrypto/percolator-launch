@@ -49,7 +49,7 @@ const Desk: FC<{ it: MarketItem; p: Portfolio; live: PositionRow["live"]; onShut
 /** the market with the unit that its feed says, when the list could not: for the figures of the close box, which are per token */
 const inUnit = (it: MarketItem, per: bigint | null): MarketItem => (it.unitExp !== undefined || per === null || per === 1n ? it : { ...it, unitExp: per === 1_000n ? -9 : -12 });
 
-export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the page shows with the wallet's markets */ poolsShown: (market: string) => boolean }> = ({ p, named, poolsShown }) => {
+export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
   const { rows, markets, account } = p.positions, [open, setOpen] = useState<string | null>(null), [sending, setSending] = useState(false), w58 = account.wallet?.toBase58();
   useEffect(() => setOpen(null), [w58]);
   // the keyboard goes back to what opened the box, or to the block when that is gone too
@@ -126,7 +126,7 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
         </>
       )}
       <div key="old" className={quiet ? "mt-1 rounded-panel bg-panel empty:hidden" : "contents"}>
-        <ClosedSeats ctx={p.app.addons.ctx} wallet={account.wallet ?? null} items={markets.items ?? null} named={named} poolsShown={poolsShown} />
+        <ClosedSeats ctx={p.app.addons.ctx} wallet={account.wallet ?? null} items={markets.items ?? null} named={named} />
       </div>
       {at && open !== null ? <Desk key={`${w58}-${open}`} it={inUnit(at, atRow ? perOf(atRow) : named(open).per)} p={p} live={atRow?.live ?? null} name={atName} onShut={() => { shut.current = true; setOpen(null); }} onBusy={setSending} /> : null}
       {from && p.app.addons.ctx ? <MoveMoney key={from.it.address.toBase58()} ctx={p.app.addons.ctx} from={from.it} fromName={from.name} free={from.free} targets={targets.filter((t) => t.it !== from.it)} onClose={() => setFrom(null)} refresh={() => Promise.all([markets.refresh(), account.refresh()])} /> : null}

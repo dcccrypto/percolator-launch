@@ -27,10 +27,6 @@ export async function realWorld(kind: "user" | "verified" = "user", price = 100n
   return { w, x, wallet, desk, conn, ctx, kind };
 }
 export type RealWorld = Awaited<ReturnType<typeof realWorld>>;
-/** the page as it is after the markets have moved: another dex and another launcher config, the same programs and the same money */
-export const movedOn = (ctx: AddonsContext): AddonsContext => {
-  const d = ctx.lean.deployment; return { ...ctx, lean: new LeanAdapter(ctx.conn, { ...d, dex: Keypair.generate().publicKey, markets: {} }, memoryHints()), dep: { ...ctx.dep, launcher: { ...ctx.dep.launcher!, cfg: Keypair.generate().publicKey } } } as AddonsContext;
-};
 export const walletOf = (k: PublicKey) => ({ publicKey: k, signTransaction: async (t: Any) => t }) as Any;
 /** what lib/tx's sendTx stands for: the instructions go to the programs, signed by whoever they name of `keys` */
 export const deliver = (w: Any, keys: readonly Keypair[], refused?: (code: unknown) => void) => (ixs: unknown[], signers: unknown[]) => {

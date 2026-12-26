@@ -44,7 +44,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   const a = p.account, items = p.positions.markets.items, w = a.wallet!, faucet = useLeanAppFaucet();
   const trades = useIndexerTrades({ trader: wallet, limit: 50 }), gone = closedMarketsOf(items).filter((c) => c.creator?.equals(w) || c.lpAuth?.equals(w));
   const named = useNamed(p.app.addons.ctx, items, [
-    ...(p.left.data?.left ?? []).map((x) => x.pool.market.toBase58()), ...(p.pools.data?.rows ?? []).map((x) => x.market.toBase58()), ...(p.buffers.data?.rows ?? []).map((x) => x.pool.market.toBase58()),
+    ...(p.left.data?.left ?? []).map((x) => x.pool.market.toBase58()), ...(p.buffers.data?.rows ?? []).map((x) => x.pool.market.toBase58()),
     ...gone.map((c) => c.market.toBase58()), ...(trades.rows ?? []).map((t) => t.slab_address),
   ]);
   const wide = useWide();
@@ -69,7 +69,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
       <Summary p={p} faucet={faucet.enabled && p.inWallet != null && p.inWallet < LITTLE} />
       <div className={`grid items-start gap-1 ${history ? "xl:grid-cols-[minmax(0,1fr)_380px]" : ""}`}>
         <div className="flex min-w-0 flex-col gap-1 empty:hidden">
-          <Positions p={p} named={named} poolsShown={(k) => gone.some((c) => c.holds && c.market.toBase58() === k)} />
+          <Positions p={p} named={named} />
           {older ? <AccountPanel /> : null}
         </div>
         {wide ? [past, mine] : [mine, past]}
