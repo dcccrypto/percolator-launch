@@ -20,8 +20,11 @@ export const AWAY_MS = 3_000, HELLO_MS = 1_000, PRICE_LIVES_MS = 10_000, NEED = 
 const UNKNOWN_MS = 6_000;
 /** pools greeted at most per HELLO_MS. A server takes 10 messages a second from one page, orders included: greetings must never be why an order is told "busy" */
 export const GREET_MAX = 4;
-/** a price on show is called stopped when two servers have not spoken of it for this long, or say themselves that it is this old */
-export const QUIET_MS = 4_000, PRICE_OLD_MS = 8_000;
+/**
+ * A price on show is called stopped when two servers have not spoken of it for this long, or say themselves that it is this old. The servers look at a token's pools each 3 s and date a look 3.6 s back
+ * (whoever came before that is served by it), so a good price is 3.6 to 7.5 s old; at 12 s, where they stop using it themselves, one look has failed and the next too
+ */
+export const QUIET_MS = 4_000, PRICE_OLD_MS = 12_000;
 /** an order lives this many slots (about 16 s; the program takes at most 50). The servers wait up to 6 s of it for a price */
 export const LIFE = 40n;
 /** an order without any answer is given up after this long when no server tells the slot either */

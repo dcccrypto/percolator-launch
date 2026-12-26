@@ -93,9 +93,12 @@ export function whyNoMore(l: Lever, most: bigint): string {
   const input = priced(l), v = limitsView(input), c = input.cfg, m = input.market;
   // what refuses a step beyond what is held back (HEADROOM_BPS), money aside
   const turns = l.turns ?? 0n, next = most + max(most / 100n, 1n), side = previewOrder(input, { buys: l.buys, qty: turns + next, equity: HUGE });
-  const room = roomLeft(l, most);
+  const room = roomLeft(l, most), pool = l.buys ? v.roomBuy : v.roomSell, qty = l.room !== undefined && l.room < pool ? l.room : pool;
   if (!side.ok && v.ageGateSlotsLeft > 0n) return `New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`;
   if (room !== null) {
+    // the price servers' limit follows the token's own pools and starts small on a new market (a tenth of its target an hour): more liquidity here would not raise it
+    const free = l.capUsd == null ? null : limitsView(priced({ ...l, capUsd: undefined })), young = free !== null && (l.buys ? free.roomBuy : free.roomSell) > pool && qty === pool;
+    if (young) return room < U ? "This side of the market is full right now. More room opens as others close, and each hour while the market is new." : `This market can only take about ${dollars(room)} more on this side right now. A new market takes more each hour.`;
     return room < U ? "This side of the market is full right now. More room opens as others close or as liquidity grows." : `This market can only take about ${dollars(room)} more on this side right now. It takes more as liquidity grows.`;
   }
   if (most === 0n) return l.held > 0n ? "Your position already uses all the leverage your money allows. Add money to make it larger." : turns > 0n ? "After closing, there is too little money to open the other side. Add more." : "This is too little money for any position here. Add more.";
