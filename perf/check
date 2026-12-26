@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Measures the speed budget in a real browser. Read only: the wallet used here cannot sign.
-//   perf/check [URL]                 quick: list and trade, desktop and 4G phone, first and return visit (under 2 min). Exit 1 = over budget.
+//   perf/check [URL]                 quick: start, list and trade, desktop and 4G phone, first and return visit (under 2 min). Exit 1 = over budget.
 //   perf/check URL --full [--runs 3] every page, with and without a wallet, medians
 //   --json FILE  keeps the raw loads        --pages /a,/b   --no-wallet   --market ADDRESS
 // Needs playwright (PERF_PLAYWRIGHT=path of the package, PERF_CHROMIUM=browser binary when the default is not installed).
@@ -208,7 +208,7 @@ async function main() {
     if (!market) throw new Error("no live market on /markets: give --market");
   }
   const trade = `/trade/${market}`;
-  const pages = opt("--pages") ? opt("--pages").split(",").map((p) => (p === "/trade" ? trade : p)) : FULL ? ["/", "/markets", trade, "/portfolio", "/create"] : ["/markets", trade];
+  const pages = opt("--pages") ? opt("--pages").split(",").map((p) => (p === "/trade" ? trade : p)) : FULL ? ["/", "/markets", trade, "/portfolio", "/create"] : ["/", "/markets", trade];
   const wallets = FULL && !flag("--no-wallet") ? [false, true] : [false];
   for (let run = 1; run <= RUNS; run++) for (const [dn, device] of Object.entries(DEVICES)) for (const wallet of wallets) {
     for (const p of pages) {
