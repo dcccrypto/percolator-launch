@@ -87,6 +87,17 @@ describe("the price in the header", () => {
     expect(asked).toBeGreaterThan(0);
     expect(Number(mark().textContent!.slice(1))).toBeCloseTo(TOKEN, 8); expect(mark().getAttribute("data-from")).toBe("servers");
   });
+  // one answer in and the second not yet: the words came and went within 200 ms, and on a phone the page moved down and up with them
+  it("while the servers are still answering, nothing says that the price stopped", async () => {
+    const urls = [0, 1, 2].map((i) => `wss://head${++runs}-${i}.test`), it0 = market();
+    h.desk = desk(); page.wallet = me; page.data = { items: [it0] };
+    render(<LiveServers.Provider value={urls}><LeanTrade market={at.toBase58()} /></LiveServers.Provider>);
+    const first = () => act(async () => { WS.all.filter((s) => s.url === urls[0]).forEach((s) => s.onmessage?.({ data: JSON.stringify({ t: "ready", pool: it0.riskCfg!.toBase58(), slot: "1000", price: `${P}`, capUsd: "1", minUsd: "1", ageMs: 10 }) })); });
+    await tick(700); await act(async () => { WS.all.forEach((s) => s.onopen!()); }); await first();
+    expect(screen.queryByTestId("lean-live-stopped")).toBeNull();
+    for (let i = 0; i < 3; i++) { await tick(500); await first(); }
+    expect(screen.getByTestId("lean-live-stopped")).toBeTruthy();
+  });
   it("servers that stop: no pool price either, and the page says so", async () => {
     pool = TOKEN * 1.001; await open();
     await tick(12_000);
