@@ -32,6 +32,7 @@ const mouse = { pointerId: 1, pointerType: "mouse", button: 0 }, touch = { point
 describe("the stops", () => {
   const s = [10, 20, 40];
   it("a value has its place, also between two stops and outside them", () => { expect([5, 10, 15, 20, 30, 40, 99, NaN].map((v) => placeOf(s, v))).toEqual([0, 0, 0.5, 1, 1.5, 2, 2, 0]); });
+  it("a typed value beyond an end is not pulled the wrong way by a key", () => { const s = [100, 500, 1_000]; expect([stepFrom(s, 50, -1), stepFrom(s, 200_000, 1), stepFrom(s, 50, -3), stepFrom(s, 200_000, 3)]).toEqual([50, 200_000, 50, 200_000]); expect([stepFrom(s, 50, 1), stepFrom(s, 200_000, -1)]).toEqual([500, 500]); });
   it("a step from between two stops goes to the next one in that direction, and stops at the ends", () => { expect([stepFrom(s, 15, 1), stepFrom(s, 15, -1), stepFrom(s, 20, 1), stepFrom(s, 20, -1), stepFrom(s, 40, 1), stepFrom(s, 10, -1), stepFrom(s, 10, 9), stepFrom(s, 500, -1)]).toEqual([20, 10, 40, 10, 40, 10, 40, 20]); });
   it("a typed value counts as the nearest", () => { expect([0, 14, 29, 31, 500].map((v) => nearestStop(s, v))).toEqual([10, 10, 20, 40, 40]); });
   it("every value a dial stops at is one the launch takes", () => {

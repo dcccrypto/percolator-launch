@@ -137,7 +137,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
             <span className="block border-t border-[var(--border-hover)] pt-1.5">Before the price moves. Then the price decides: winning traders are paid from your liquidity. The trading fee is {pct(TOKEN_TERMS.tradeFeeBps)}, only on opening, and the program fixes who gets it.</span>
           </span>) : "Reading the fee split…"}>
           <dd className={`${big} !text-[var(--long)]`} style={mono}><span data-testid="launch-earn-net">{money ? `+${cents(money.net)}` : "…"}</span></dd>
-          <dd className="text-[12px] leading-4 text-[var(--text)]">per {dollars(Number(EXAMPLE_OPEN / U))}, before price moves</dd>
+          <dd className="text-[12px] leading-4 text-[var(--text)]">per {dollars(Number(EXAMPLE_OPEN / U))} traders open, before price moves</dd>
           {split && (
             <dd data-testid="launch-split" className="mt-3">
               <span aria-hidden="true" className="flex h-2 gap-0.5 overflow-hidden rounded-full">
@@ -163,7 +163,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
 /** the risk in one sentence, always on the page, and all that is known about it one press away */
 export const LaunchRisk: FC = () => (
   <div className="text-[13px] leading-5">
-    <p data-testid="launch-risk" className="text-[var(--warning)]">You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position.</p>
+    <p data-testid="launch-risk" className="text-[var(--warning)]">You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position: one open position, even $5, keeps it in.</p>
     <details data-testid="launch-know" className="mt-1 text-[13px] text-[var(--text-secondary)]">
       <summary className="inline-flex min-h-10 cursor-pointer select-none items-center text-[var(--text)] underline decoration-[var(--border-hover)] underline-offset-4">Risks</summary>
       <ul className="max-w-[70ch] list-disc space-y-1.5 pb-2 pl-4">

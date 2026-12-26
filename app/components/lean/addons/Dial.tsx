@@ -18,6 +18,8 @@ export function placeOf(stops: readonly number[], v: number): number {
 }
 /** the stop `by` steps away; from between two stops the first step goes to the nearer end of the gap in that direction */
 export function stepFrom(stops: readonly number[], v: number, by: number): number {
+  // a typed value beyond an end stays when the key points further out: "down" from $50 is not $100
+  if (by > 0 ? v >= stops[stops.length - 1]! : v <= stops[0]!) return v;
   const at = placeOf(stops, v), to = by > 0 ? Math.floor(at + 1e-9) + by : Math.ceil(at - 1e-9) + by;
   return stops[Math.min(stops.length - 1, Math.max(0, to))]!;
 }

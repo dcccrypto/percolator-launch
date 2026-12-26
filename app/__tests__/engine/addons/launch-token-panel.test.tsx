@@ -89,7 +89,7 @@ describe("before the press", () => {
     fireEvent.click(screen.getByTestId("launch-change")); await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${other}`)); await tick(50); expect((screen.getByTestId("launch-mint-tick") as HTMLInputElement).checked).toBe(false); expect(submit().disabled).toBe(true);
   });
   it("it says what the money does, that it can be lost, when it can come back; it never says that closing always works", async () => {
-    await picked(); expect(text("launch-risk")).toBe("You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position."); const t = text("launch-know")!; expect(t).toMatch(/loses when traders win/); expect(t).toMatch(/Put in only what you can lose/); expect(t).toMatch(/take your liquidity back whenever nobody has an open position/); expect(t).not.toMatch(/always/i);
+    await picked(); expect(text("launch-risk")).toBe("You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position: one open position, even $5, keeps it in."); expect(text("launch-earn")).toMatch(/per \$1,000 traders open, before price moves/); const t = text("launch-know")!; expect(t).toMatch(/loses when traders win/); expect(t).toMatch(/Put in only what you can lose/); expect(t).toMatch(/take your liquidity back whenever nobody has an open position/); expect(t).not.toMatch(/always/i);
   });
   it("too little USDC, or an empty buffer: named, and the button is off", async () => {
     await picked({ usdcBalance: 100n * U }); expect(text("launch-problems")).toMatch(/You need 880 USDC; this wallet has 100/); expect(submit().disabled).toBe(true); cleanup();
