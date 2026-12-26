@@ -81,7 +81,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   const { m, names, w, buys, setBuys, seat, entry, live, name, now } = page, key = it.address.toBase58(), wallet = w.publicKey?.toBase58() ?? null;
   const phone = useMedia(PHONE), wide = useMedia(RAIL), positions = usePositions(), [info, setInfo] = useState(false), said = useRef(""), middle = useRef<HTMLDivElement>(null), dock = useDockHeight(middle);
   useSideKeys(); useFootLine(it, seat);
-  useOrderToast(seat, name, () => said.current);
+  useOrderToast(seat, name, () => said.current, key);
   const settingUp = !!it.trading && it.trading.stage !== "ready", rules = <MarketInfo it={it} m={m} />;
   // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled; a close that is only asked for stays in it, with how long it takes
   const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good" && seat.status.was === undefined;

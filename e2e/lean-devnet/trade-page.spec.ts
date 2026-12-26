@@ -55,7 +55,7 @@ test("the trade page from the first look to the money out", async ({ page, conte
         await openClose(page);
         await expect(page.locator('[data-testid="seat-away"]:visible').first()).toBeVisible({ timeout: 25_000 }); await quiet(page); const a = signer.approvals; await id(page, "close-here").getByTestId("seat-ask-close").click(); await expect(page.locator('[data-testid="seat-asked"]:visible').first()).toBeVisible({ timeout: 45_000 }); expect(signer.approvals - a).toBe(1); return words(page.locator('[data-testid="seat-asked"]:visible').first());
       });
-      await step(page, "the network closes it", async () => { await expect(held(page)).toHaveCount(0, { timeout: 90_000 }); return words(page.getByTestId("order-toast").last()); });
+      await step(page, "the network closes it", async () => { await expect(held(page)).toHaveCount(0, { timeout: 90_000 }); const t = await told(page, "done", /Closed/); expect(t).toContain("Close with your wallet"); return t; });
     } finally { execSync(`${SERVERS} start 1 2`); }
   } else await step(page, "the short closed", () => close(page));
   await step(page, "the money out", async () => { await page.waitForTimeout(4_000); if (PHONE) await page.keyboard.press("Escape"); await money(page); await quiet(page); await expect(id(page, "seat-withdraw")).toBeEnabled({ timeout: 60_000 }); await id(page, "seat-withdraw").click(); return told(page, "done", /Withdrawn/, 60_000); });

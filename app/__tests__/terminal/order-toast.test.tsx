@@ -52,9 +52,11 @@ describe("useOrderToast", () => {
   });
   it("a close that is asked for ends in the toast of its press", () => {
     const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("ask")} />);
-    r.rerender(<Page d={desk(null, { tone: "good", text: "Your close is asked." })} />);
+    r.rerender(<Page d={desk(null, { tone: "good", text: "Your close is asked.", was: 5n })} />);
+    expect(now()[0]).toBe("sent"); expect(now()[1]).toContain("Your close is asked."); // asked is not filled
+    r.rerender(<Page d={desk(null)} />); expect(now()[0]).toBe("sent"); // the chain shows the ask: the desk is quiet until it ends
     r.rerender(<Page d={desk(null, { tone: "good", text: "Closed." })} />);
-    expect(now()[1]).toContain("Close with your wallet · RAY"); expect(now()[1]).toContain("Closed.");
+    expect(now()[1]).toContain("Close with your wallet · RAY"); expect(now()[1]).toContain("Closed."); expect(now()[0]).toBe("done");
   });
   it("a browser that may trade signs nothing: its order starts as sent", () => {
     const r = render(<Page d={desk(null, null, true)} />); r.rerender(<Page d={desk("buy", null, true)} />);
