@@ -33,14 +33,16 @@ export async function namesOf(ctx: AddonsContext, markets: readonly string[]): P
   const out = new Map<string, KnownName>(), want = new Set(markets), prog = ctx.dep.feedRelay;
   if (!want.size || !prog) return out;
   const list = await feedsFor(ctx.conn).catch(() => null), majors = ctx.dep.pyth?.feeds;
-  const take = (data: Uint8Array) => { try { const c = F.parseRelayCfg(Buffer.from(data)), k = c.market.toBase58(), n = want.has(k) && !out.has(k) ? nameOfRelay(c, list, majors) : null; if (n) out.set(k, n); } catch { /* not a relay */ } };
+  // two relays that name one market differently: neither is believed here, the launch record below says which is the market's own
+  const split = new Set<string>();
+  const take = (data: Uint8Array, own = false) => { try { const c = F.parseRelayCfg(Buffer.from(data)), k = c.market.toBase58(), n = want.has(k) ? nameOfRelay(c, list, majors) : null, was = out.get(k); if (!n) return; if (own || (!was && !split.has(k))) out.set(k, n); else if (was && (was.name !== n.name || was.mint !== n.mint)) { out.delete(k); split.add(k); } } catch { /* not a relay */ } };
   // the same list that the market list reads (views/read.ts), shared for a minute
   for (const r of await sharedRead(`${readsOf(ctx.conn)}gpa:relay:${prog.toBase58()}`, LEAN_SLOW_POLL_MS, () => scanAccounts(ctx.conn, prog, [{ dataSize: RELAY_CFG_SIZE }]))) take(r.account.data);
   // a list can come back short (scan.ts): what a market's launch record names is read by its address
   const left = [...want].filter((k) => !out.has(k)), l = ctx.dep.launcher;
   if (left.length && l) {
     const cfgs = (await launcherRecordRows(ctx.conn, l.program)).flatMap((r) => { try { const x = L.parseMarketRecord(Buffer.from(r.account.data)); return left.includes(x.market.toBase58()) ? [x.adapterCfg] : []; } catch { return []; } });
-    if (cfgs.length) for (const a of await ctx.conn.getMultipleAccountsInfo(cfgs.slice(0, 100) as PublicKey[], "confirmed")) if (a?.owner.equals(prog)) take(a.data);
+    if (cfgs.length) for (const a of await ctx.conn.getMultipleAccountsInfo(cfgs.slice(0, 100) as PublicKey[], "confirmed")) if (a?.owner.equals(prog)) take(a.data, true);
   }
   return out;
 }

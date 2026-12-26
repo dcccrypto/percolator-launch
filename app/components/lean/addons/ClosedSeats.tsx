@@ -119,7 +119,7 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
       {mine.map((p) => (
         <div key={p.cfg.toBase58()} data-testid="closed-pool" data-market={p.market.toBase58()} className={line}>
           {label(p.market)}
-          <span className="flex flex-wrap items-center gap-4">{sum("Your liquidity", p.capital, "closed-pool-worth")}<Link className="text-[13px] underline underline-offset-2" href="/portfolio#markets">Withdraw</Link></span>
+          <span className="flex flex-wrap items-center gap-4">{sum("Your liquidity", p.capital + (p.locked ?? 0n), "closed-pool-worth")}<Link className="text-[13px] underline underline-offset-2" href="/portfolio#markets">Withdraw</Link></span>
         </div>
       ))}
       {unread > 0 && <p data-testid="closed-seats-unread" className="border-t border-[var(--border)] px-4 py-3 text-[12px] text-[var(--warning)] sm:px-5">{unread === 1 ? "One account" : `${unread} accounts`} of yours could not be read. Trying again.</p>}
