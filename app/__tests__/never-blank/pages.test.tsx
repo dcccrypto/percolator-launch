@@ -117,4 +117,11 @@ describe("the trade page", () => {
     expect(screen.queryByTestId("lean-trade-side")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   }, 20_000);
+  it("/trade while the RPC does not answer (no error yet) shows the recent list's market within a few seconds, without a ticket", async () => {
+    keep(10_000); env.path = "/trade"; net.rpc = "slow";
+    await page("trade");
+    expect(await until(() => !!screen.queryByTestId("lean-look-market"), 5_000)).toBe(true);
+    expect(screen.queryByTestId("lean-trade-side")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  }, 20_000);
 });

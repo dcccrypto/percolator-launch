@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The last known market list (lib/engine/look.ts), kept on screen while the live one is missing, and the retries for it: every 2 s at first, then slower. The retry asks only for the server's
+ * The last known market list (lib/engine/look.ts), kept on screen while the live one is missing, and the retries for it: every 2 s while there is nothing to show at all, and slower once there is. The retry asks only for the server's
  * public file, which everybody shares and which does not count against a visitor's RPC calls.
  */
 import { useEffect, useRef, useState } from "react";
@@ -40,7 +40,7 @@ export function useLook(live: boolean, failing: boolean): Look | null {
         try { put(await (await lib()).lookAgain(snapshotUrl(window.location.pathname), had?.at ?? 0)); } catch { /* the next try */ }
       }
       if (on) { tries++; next(); }
-    }, LOOK_RETRY_MS[tries] ?? LOOK_RETRY_SLOW_MS); };
+    }, now.current.look ? LOOK_RETRY_MS[tries] ?? LOOK_RETRY_SLOW_MS : LOOK_RETRY_MS[0]); };
     next();
     return () => { on = false; if (timer) clearTimeout(timer); };
   }, [live]);
