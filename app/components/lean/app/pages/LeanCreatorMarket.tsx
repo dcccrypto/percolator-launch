@@ -24,6 +24,7 @@ import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { BufferBlock, BufferPanel } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel } from "../../addons/LiquidityWithdrawPanel";
+import { withinCore } from "../../addons/seat-ticket/pool";
 import { MarketEarnings, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { ButtonLink, Card, Fact, Facts, Help, MarketLabel, Notice, Page, PoolFacts, PoolMeter, Rows, Segmented, Stat, moneyText, percentText } from "../../kit";
@@ -75,7 +76,7 @@ const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly
 const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = ({ it, name, wallet }) => {
   const app = useLeanApp(), lm = useLeanMarkets(), account = useLeanAccount(), ctx = app.addons.ctx;
   const id = it.address.toBase58(), per = tokensPer(it), mark = it.markPrice, lp = !!wallet && isLpAuth(it, wallet), busy = lm.busy !== null;
-  const input = it.limitsInput ? withCap(it.limitsInput, it.tokenPrice) : null, view = input ? limitsView(input) : it.limits;
+  const input = it.limitsInput ? withCap(it.limitsInput, it.tokenPrice) : null, raw = input ? limitsView(input) : it.limits, view = raw && withinCore(raw, it);
   const ended = it.status !== undefined && it.status !== STATUS.ACTIVE, closesOnly = ended || !!it.halted || !!openBlockLine(it);
   const cfg = it.riskCfg, lpPortfolio = it.limitsInput?.cfg.lpPortfolio.toBase58() ?? null;
 

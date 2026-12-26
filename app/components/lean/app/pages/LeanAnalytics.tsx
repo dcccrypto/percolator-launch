@@ -8,6 +8,7 @@ import { PublicKey } from "@solana/web3.js";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
+import { withinCore } from "../../addons/seat-ticket/pool";
 import { useLeanApp } from "../LeanAppProvider";
 import { FUNDING_SAYS, StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useOrderedMarkets } from "../shared";
 import { Liquidations, Trades } from "../terminal/Trades";
@@ -59,7 +60,7 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
   const day = t.rows?.filter(within24h);
   const vol = day?.reduce((s, r) => s + notionalOf(r), 0);
   const line = it.margins ? (it.bySeat ? closeLine(it.margins, !!it.limitsInput?.book) : it.margins.mmBps) : null;
-  const lim = it.limits, unit = it.asset ?? "tokens";
+  const lim = it.limits && withinCore(it.limits, it), unit = it.asset ?? "tokens";
   const oiNote = (v: bigint | undefined) => (v === undefined ? "–" : usd((v * it.markPrice) / 1_000_000n, 0));
   return (
     <>

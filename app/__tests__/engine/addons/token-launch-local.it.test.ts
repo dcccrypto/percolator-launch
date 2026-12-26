@@ -8,6 +8,7 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { DEFAULT_BUFFER, launchTokenFlow, readTokenLaunch, U, unfinishedHere, type TokenLaunchDeps } from "@/lib/engine/addons/token-launch";
+import { withinCore } from "@/components/lean/addons/seat-ticket/pool";
 import { limitsView } from "@/lib/engine/addons/views/limits";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { runPlan } from "@/lib/engine/addons/context";
@@ -83,7 +84,7 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
       await trade({ buys: false, qty: qty / 4n, worst: down, reduceOnly: true }); expect(await held()).toBe(qty - qty / 4n);
       const out = await trade(closeAll(true, down)); expect(out.exit).toBe(true); expect(await held()).toBe(0n);
       // the size that the page allows is the size that the program takes: a fifth of the pool a side, whatever the wallet could carry
-      const room = async () => { invalidateReads(); return limitsView((await readLimitsInput(ctx, cfg, null)).input).roomBuy; }, r0 = await room(); expect((r0 * price) / U).toBeGreaterThan(150n * U); expect((r0 * price) / U).toBeLessThan(250n * U);
+      const room = async () => { invalidateReads(); const { input } = await readLimitsInput(ctx, cfg, null); return withinCore(limitsView(input), { coreState: input.market }).roomBuy; }, r0 = await room(); expect((r0 * price) / U).toBeGreaterThan(150n * U); expect((r0 * price) / U).toBeLessThan(250n * U);
       const over = await view(); await expect(seatOrder(td, { address: over.address, seat: over.seat }, { buys: true, qty: (r0 * 105n) / 100n, worst: up })).resolves.toMatchObject({ kind: "refused" });
       await trade({ buys: true, qty: (r0 * 97n) / 100n, worst: up }); say(`  room ${r0} contracts: 105 % refused, 97 % filled, left ${await room()}`); await trade(closeAll(true, down));
       await trade({ buys: false, qty, worst: down }); expect((await view()).account.positions[0].side).toBe("short");
