@@ -17,7 +17,7 @@ export function moneyMoved(s: Pick<SeatStatus, "text" | "unsure">): boolean | nu
 const WHAT: Record<string, string> = { deposit: "Deposit", withdraw: "Withdraw", close: "Close", ask: "Close with your wallet", settle: "Finish the close", drop: "Cancel the close", clear: "Clear the position", end: "End the market", remove: "Remove a device" };
 /** the wallet has a window for these; an order of a browser that may trade, and a close through the servers, have none */
 const signed = (d: Pick<SeatDesk, "busy" | "mayTrade">): boolean => d.busy !== "close" && !((d.busy === "buy" || d.busy === "sell") && d.mayTrade);
-const took = (s: SeatStatus): string => (s.ms === undefined || / in \d/.test(s.text) ? "" : ` In ${(s.ms / 1000).toFixed(1)} s.`);
+const took = (s: SeatStatus): string => (s.ms === undefined || / in \d/.test(s.text) ? "" : `${/[.!…]$/.test(s.text) ? "" : "."} In ${(s.ms / 1000).toFixed(1)} s.`);
 
 /** `order`: what the order's button said, "Long RAY · $139" */
 export function useOrderToast(d: SeatDesk, name: string, order: () => string): void {
@@ -36,6 +36,8 @@ export function useOrderToast(d: SeatDesk, name: string, order: () => string): v
       else o.t.sign(status.text);
     }
     // it ended without a word: the wallet's window was closed
-    if (!busy && was.busy) { if (!status) open.current?.t.dismiss(); open.current = null; }
+    if (!busy && was.busy && !status) open.current?.t.dismiss();
+    // the button is free with the servers' "filled"; the chain's word comes after it and belongs to the same toast. Only a last word, or none, ends it
+    if (!busy && (!status || status.tone !== "busy")) open.current = null;
   }, [busy, status]); // eslint-disable-line react-hooks/exhaustive-deps
 }

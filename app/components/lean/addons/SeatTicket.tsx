@@ -60,7 +60,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
         <Field id="seat-size" label="Position size" testid="seat-size-input" placeholder="0" value={size} readOnly={box.locked} onChange={box.type} room
           note={max !== null && max > 0n ? <>up to {inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}</> : undefined} onMax={max !== null && max > 0n ? () => setQty(max) : undefined} maxTestid="seat-size-max"
           unit={inUsd ? "USD" : asset} unitTestid="seat-size-unit" unitLabel={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} onUnit={() => box.convert(q && q > 0n ? (inUsd ? formatUnits(tokenQty(q, per), 6, 6) : formatUnits((q * base) / 1_000_000n, 6, 2)) : "", !inUsd)}
-          errorTestid="seat-size-other" error={typedFault(size) ?? undefined} hint={notional === null ? "Enter a size" : inUsd ? `≈ ${tokenQtyText(q, per)} ${asset}` : `≈ ${usd(nearCent(notional))}`} />
+          errorTestid="seat-size-other" error={typedFault(size) ?? undefined} hint={notional === null ? undefined : inUsd ? `≈ ${tokenQtyText(q, per)} ${asset}` : `≈ ${usd(nearCent(notional))}`} />
         <Quick label="A share of the largest order" disabled={!max || box.locked} items={[10n, 25n, 50n, 90n].map((p) => ({ label: `${p}%`, testid: `seat-size-pct-${p}`, say: `${p}% of the largest order`, onPick: () => { if (max) setQty((max * p) / 100n); } }))} />
       </div>
 
