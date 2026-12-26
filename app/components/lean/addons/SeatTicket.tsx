@@ -17,7 +17,7 @@ import { closeLine } from "@/lib/engine/addons/seat/read";
 import { offText, partTooSmall, pct, priceNow } from "@/lib/engine/addons/seat/cost";
 import { KEY_SLOTS, loses } from "@/lib/engine/addons/seat/plans";
 import { mayFast, paysOut, poolAlive, slotHere } from "@/lib/engine/addons/seat/way-out";
-import { ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, ASK_STAYS, noPriceYet, OWED, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
+import { ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, ASK_STAYS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { marketLeverage, roomLeft, whyNoMore } from "@/lib/engine/addons/seat/leverage";
 import { closeFacts, useSeatMoney, type CloseItem, type MoneyItem } from "./seat-ticket/close";
 import { useSeatOrder } from "./seat-ticket/order";
@@ -233,9 +233,9 @@ const Loses: FC<{ d: SeatDesk }> = ({ d }) => { const k = d.view ? loses(d.view.
 export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what the money is worth is counted at it */ live?: Live; folded?: boolean }> = ({ d, it, live, folded }) => {
   const m = useSeatMoney(d, it, live), [open, setOpen] = useState<boolean | null>(null);
   if (!m) return null;
-  const { v, a, box, text, amount, over, off, pos, still, wait, out, free, tooMuch, worth, posNow } = m;
+  const { v, a, box, text, amount, over, off, pos, still, wait, endIn, ends, out, free, tooMuch, worth, posNow } = m;
   // nothing here to trade with: what to do next is open from the start. A press that is out, or an amount that is typed, keeps it open
-  const shown = !folded || open === true || off && (d.busy === "deposit" || d.busy === "withdraw") || (open === null && ((!pos && worth === 0n) || text !== ""));
+  const shown = !folded || ends || open === true || off && (d.busy === "deposit" || d.busy === "withdraw") || (open === null && ((!pos && worth === 0n) || text !== ""));
   const figures = (
     <>
       <span className="flex items-baseline gap-1.5 whitespace-nowrap"><span className="text-soft">{folded ? "Money here" : "Worth now"}</span><span data-testid="seat-equity" className="fig font-medium">{usd(worth)}</span></span>
@@ -256,7 +256,8 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
         {d.knows && !d.mayTrade && !!amount && !over && <p data-testid="seat-deposit-allows" className="mt-1.5 text-[12px] leading-4 text-soft">A deposit also allows this browser to trade here for about {slotsToText(KEY_SLOTS)}.<Loses d={d} /></p>}
         <BoxNote boxes={[box]} busy={off} testid="seat-money-wait" />
         {!paysOut(v.seat, slotHere(v, d.lane.slot)) && <p data-testid="seat-money-closing" className="mt-1.5 text-[12px] leading-4 text-soft">{pos ? "You can withdraw once the close is done." : ASKED_FLAT}</p>}
-        {wait === "gain" && <p data-testid="seat-money-owed" className="mt-1.5 text-[12px] leading-4 text-soft">{OWED}</p>}
+        {wait === "gain" && <p data-testid="seat-money-owed" className="mt-1.5 text-[12px] leading-4 text-soft">{ends ? OWED_ENDS : endIn !== undefined ? `${OWED_NO_PRICE} ${endsIn(slotsToText(endIn))}` : OWED}</p>}
+        {ends && <Button size="s" className="mt-2" data-testid="seat-end" disabled={off} busy={d.busy === "end"} onClick={() => void d.end()}>End the market</Button>}
         {pos && tooMuch && <p data-testid="seat-money-free" className="mt-1.5 text-[12px] leading-4 text-warn">At most {usd(free!)} can be taken out while your position is open.</p>}
         <details className="mt-1.5 text-[12px] text-soft" data-testid="seat-devices">
           <summary className={`min-h-6 cursor-pointer select-none rounded-[3px] hover:text-ink pointer-coarse:min-h-10 ${ring}`}>Devices that may trade ({v.seat.keys.length})</summary>

@@ -4,7 +4,7 @@
  */
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { writeOff } from "../views/broke";
-import { clearDeadLeg, companions, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
+import { STATUS, clearDeadLeg, companions, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext } from "../context";
 import { scanning } from "../../scan";
 import type { Pool } from "./orders";
@@ -40,6 +40,21 @@ export function whoOwes(others: readonly Other[], book: Portfolio, markets: Mark
     const r = simulateRefresh(o.book, now, slot); if (!r.ok) continue; who.push(o); now = new Map([...now, ...r.markets]);
   }
   return { who, markets: now };
+}
+/**
+ * A gain that only the end of the market can pay: no settling of the others brings it, because somebody who owes a part of it owes more than they have, and Core refreshes no such account (107)
+ * and writes it off only at a young price (106). `markets`: as they are now. Asked only of a market whose price is too old.
+ */
+export async function onlyEndPays(ctx: AddonsContext, pool: Pool, account: PublicKey, book: Portfolio, markets: Markets, slot: bigint): Promise<boolean> {
+  if (!unpaid(book, markets, slot)) return false;
+  const s = await ctx.lean.client.snapshot([pool.lpPortfolio]), lp = simulateRefresh(s.portfolio(pool.lpPortfolio), s.markets, slot), pooled: Markets = lp.ok ? new Map([...markets, ...lp.markets]) : markets;
+  return unpaid(book, pooled, slot) && unpaid(book, whoOwes(await othersIn(ctx, pool, account), book, pooled, slot, MOST).markets, slot);
+}
+/** `onlyEndPays` for an account in `pool`'s market, looked at only where it can be so: no position, a gain that is not paid, a price that is too old. What cannot be read now says no: the next look reads again */
+export async function gainStuck(ctx: AddonsContext, pool: Pool, account: PublicKey, book: Portfolio, markets: Markets, slot: bigint): Promise<boolean> {
+  const m = markets.get(pool.market.toBase58()), leg = book.legs.find((l) => l.market.equals(pool.market));
+  if (!m || !leg || leg.rawBasis > 0n || leg.posPnl <= 0n || m.status !== STATUS.ACTIVE || slot <= m.lastOracleSlot + m.maxStaleness) return false;
+  return onlyEndPays(ctx, pool, account, book, markets, slot).catch(() => false);
 }
 /** books the loss of an account */
 export const bookLoss = (pool: Pool, address: PublicKey) => [PO.fresh(pool, address)];

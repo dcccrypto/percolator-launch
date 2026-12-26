@@ -6,6 +6,8 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { act, render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
+const way = vi.hoisted(() => ({ is: null as unknown }));
+vi.mock("@/lib/engine/addons/seat/way-out", async (o) => { const x = await o<{ waysHere: (...a: unknown[]) => unknown }>(); return { ...x, waysHere: (...a: unknown[]) => way.is ?? x.waysHere(...a) }; });
 const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000_000n as bigint | null }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({ ...acc, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
@@ -59,6 +61,14 @@ describe("the size box keeps what was typed", () => {
     render(<SeatMoney it={item()} d={desk()} />); expect(btn("seat-withdraw").textContent).toBe("Withdraw all"); type("seat-amount", "25"); fireEvent.click(btn("seat-withdraw")); expect(money[0]).toMatchObject({ what: "out", amount: 25n * U });
     await end(money[0]!.done, "failed"); expect(box("seat-amount").value).toBe("25"); expect(btn("seat-withdraw").textContent).toBe("Withdraw"); fireEvent.click(btn("seat-withdraw")); await end(money[1]!.done, "unknown");
     expect([box("seat-amount").value, box("seat-amount").readOnly, btn("seat-withdraw").disabled, btn("seat-deposit").disabled]).toEqual(["25", true, true, true]); expect(screen.getByTestId("seat-money-wait")).toBeTruthy();
+  });
+  it("a gain that only the end of the market can pay (fa-2, review of 26 Dec): what is free, the End button with its warning, and before the day is over how long it takes", async () => {
+    try {
+      way.is = { steps: ["take", "end"], wait: "gain" }; const ends = vi.fn(async () => true); render(<SeatMoney it={item()} d={desk({ end: ends })} />);
+      expect(btn("seat-end").textContent).toBe("End the market"); expect(screen.getByTestId("seat-money-owed").textContent).toMatch(/still owes you a gain.*everybody in it then leaves at its last price/); expect(btn("seat-withdraw").disabled).toBe(false); expect(ends).not.toHaveBeenCalled(); fireEvent.click(btn("seat-end")); expect(ends).toHaveBeenCalledTimes(1); expect(money).toEqual([]); cleanup();
+      way.is = { steps: ["take"], wait: "gain", endIn: 90_000n }; render(<SeatMoney it={item()} d={desk()} />); expect(screen.queryByTestId("seat-end")).toBeNull(); expect(screen.getByTestId("seat-money-owed").textContent).toMatch(/has no price.*in about [\d.]+ h/); cleanup();
+      way.is = { steps: ["take"], wait: "gain" }; render(<SeatMoney it={item()} d={desk()} />); expect(screen.queryByTestId("seat-end")).toBeNull(); expect(screen.getByTestId("seat-money-owed").textContent).not.toMatch(/end the market|no price/);
+    } finally { way.is = null; }
   });
   it("while a close is open nothing is paid out, and the page says so", () => {
     render(<SeatMoney it={item()} d={desk({ view: seat({ side: "long", size: U, asked: true }) })} />); expect(btn("seat-withdraw").disabled).toBe(true); expect(screen.getByTestId("seat-money-closing")).toBeTruthy(); cleanup();

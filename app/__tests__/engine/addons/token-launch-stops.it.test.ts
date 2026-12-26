@@ -5,11 +5,11 @@
  */
 import { describe, it, expect, beforeAll } from "vitest";
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, sendAndConfirmTransaction } from "@solana/web3.js";
-import { MODULE_INS_RECEIPT_SIZE, depositBuffer, insDeposit, insInitPool, companions } from "@percolator/lean";
+import { MODULE_INS_RECEIPT_SIZE, depositBuffer, insDeposit, companions } from "@percolator/lean";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { BUFFER_MADE, BUFFER_SPOILT } from "@/lib/engine/addons/token-launch/flow";
+import { ELSEWHERE_BUFFERED } from "@/lib/engine/addons/token-launch/flow";
 import { tokenLaunchEnv } from "@/lib/engine/addons/token-launch/plans";
-import { DEFAULT_BUFFER, launchTokenFlow, readTokenLaunch, U, unfinishedHere, ELSEWHERE, UNKNOWN_FIRST, pendingLaunches, type TokenLaunchDeps, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { DEFAULT_BUFFER, launchTokenFlow, readTokenLaunch, U, unfinishedHere, UNKNOWN_FIRST, pendingLaunches, type TokenLaunchDeps, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { memoryLaunchStore } from "@/lib/engine/addons/launcher";
 import { HERE, later, localChain, say, type LocalChain, type LocalUser } from "./local-chain";
 
@@ -37,9 +37,9 @@ describe.skipIf(!HERE)("a launch that stops on the way", () => {
     for (const d of [(u: LocalUser) => u.d, single]) {
       const u = await c.user(), base = d(u);
       await expect(launchTokenFlow({ ...base, onStage: (s) => { if (s === "price") throw new Closed(s); } }, args())).rejects.toThrow(Closed);
-      const [p] = await left(u); expect(p!.state.stage).toBe("market"); expect(await u.bal()).toBe(HAS);
+      const [p] = await left(u); expect(p!.state.stage).toBe("market"); expect(await u.bal()).toBe(HAS - DEFAULT_BUFFER); // the buffer goes in with the market
       const record = new PublicKey(p!.launch.record), n = u.approvals.length;
-      await expect(launchTokenFlow({ ...base, store: memoryLaunchStore() }, args(record))).rejects.toThrow(ELSEWHERE); expect(u.approvals).toHaveLength(n);
+      await expect(launchTokenFlow({ ...base, store: memoryLaunchStore() }, args(record))).rejects.toThrow(ELSEWHERE_BUFFERED); expect(u.approvals).toHaveLength(n);
       const r = await launchTokenFlow(base, args(record)); expect(r.record).toBe(p!.launch.record); say(`finished from "market", approvals ${JSON.stringify(u.approvals)}`);
       await finished(u, r.record);
     }
@@ -60,35 +60,23 @@ describe.skipIf(!HERE)("a launch that stops on the way", () => {
     await expect(launchTokenFlow(x.d, args(record))).rejects.toThrow("not started here by this wallet"); expect(x.approvals).toEqual([]);
   }, 60_000);
 
-  it.concurrent("a stranger is quicker with the accounts anybody may make: some lamports at the relay's address, the market's buffer pool", async () => {
-    const strike = async (u: LocalUser, gift = 0n) => {
-      const st = (await left(u))[0]!.state, env = await tokenLaunchEnv(c.ctx);
-      await sendAndConfirmTransaction(c.conn, new Transaction().add(SystemProgram.transfer({ fromPubkey: c.funder.publicKey, toPubkey: st.relay!, lamports: await c.conn.getMinimumBalanceForRentExemption(0) }),
-        insInitPool(env.insuranceModule, { payer: c.funder.publicKey, market: st.market!, dex: env.dex, quoteMint: env.quoteMint, percolatorProgram: env.percolator, cooldownSlots: env.cfg.bufCooldown, withdrawDelaySlots: env.cfg.bufDelay, poolKind: 1 })), [c.funder], { commitment: "confirmed" });
-      if (!gift) return;
-      const x = await c.user(), receipt = Keypair.generate(), sourceToken = getAssociatedTokenAddressSync(env.quoteMint, x.kp.publicKey), on = { dex: env.dex, mint: env.quoteMint, vault: env.vault, market: st.market! };
-      await sendAndConfirmTransaction(c.conn, new Transaction().add(
+  it.concurrent("a stranger is quicker with the accounts anybody may make: lamports at the relay's address, a deposit and a present in the market's buffer (every other attempt: audit-wave/fb-1-launch-race.it.test.ts)", async () => {
+    const strike = async (u: LocalUser) => {
+      const st = (await left(u))[0]!.state, env = await tokenLaunchEnv(c.ctx), x = await c.user(), receipt = Keypair.generate(), sourceToken = getAssociatedTokenAddressSync(env.quoteMint, x.kp.publicKey), on = { dex: env.dex, mint: env.quoteMint, vault: env.vault, market: st.market! };
+      await sendAndConfirmTransaction(c.conn, new Transaction().add(SystemProgram.transfer({ fromPubkey: x.kp.publicKey, toPubkey: st.relay!, lamports: await c.conn.getMinimumBalanceForRentExemption(0) }),
         SystemProgram.createAccount({ fromPubkey: x.kp.publicKey, newAccountPubkey: receipt.publicKey, lamports: await c.conn.getMinimumBalanceForRentExemption(MODULE_INS_RECEIPT_SIZE), space: MODULE_INS_RECEIPT_SIZE, programId: env.insuranceModule }),
         insDeposit(env.insuranceModule, { ...on, pool: companions.launcher.deriveBufferPool(env.insuranceModule, st.market!, env.cfg.bufCooldown, env.cfg.bufDelay)[0], receipt: receipt.publicKey, owner: x.kp.publicKey, percolatorProgram: env.percolator, sourceToken, amount: 1_001n, minShares: 0n, freshReceipt: true }),
-        depositBuffer(env.percolator, { ...on, depositor: x.kp.publicKey, sourceToken, amount: gift })), [x.kp, receipt], { commitment: "confirmed" });
+        depositBuffer(env.percolator, { ...on, depositor: x.kp.publicKey, sourceToken, amount: 2n * U })), [x.kp, receipt], { commitment: "confirmed" });
     };
     // between two visits
     const u = await c.user(); await expect(launchTokenFlow(closedAt(u, "price"), args())).rejects.toThrow(Closed); await strike(u);
     await finished(u, (await launchTokenFlow(u.d, args(new PublicKey((await left(u))[0]!.launch.record)))).record);
-    // with a deposit and a small present: harmless while the creator's shares are enough to earn fees, and refused before the wallet opens when they are not
-    const w = await c.user(); await expect(launchTokenFlow(closedAt(w, "price"), args())).rejects.toThrow(Closed); await strike(w, 10_000n);
-    await finished(w, (await launchTokenFlow(w.d, args(new PublicKey((await left(w))[0]!.launch.record)))).record);
-    const y = await c.user(); await expect(launchTokenFlow(closedAt(y, "price"), args())).rejects.toThrow(Closed); await strike(y, 2n * U); const n = y.approvals.length;
-    await expect(launchTokenFlow(y.d, args(new PublicKey((await left(y))[0]!.launch.record)))).rejects.toThrow(BUFFER_SPOILT); expect(y.approvals).toHaveLength(n); expect(await y.bal()).toBe(HAS);
-    await launchTokenFlow(y.d, args()); expect(await y.bal()).toBe(HAS - IN); // a new one
     // within one press: the market is in, the signed price step is about to go out
     const v = await c.user(), conn = c.ctx.conn; let sent = 0;
     const slow = new Proxy(conn, { get: (o, k) => { const f = Reflect.get(o, k, o) as unknown; if (typeof f !== "function") return f;
-      if (k === "sendRawTransaction") return async (...a: Parameters<Connection["sendRawTransaction"]>) => { if (++sent === 2) await strike(v); return conn.sendRawTransaction(...a); };
+      if (k === "sendRawTransaction") return async (...a: Parameters<Connection["sendRawTransaction"]>) => { if (++sent === 3) await strike(v); return conn.sendRawTransaction(...a); };
       return (f as (...a: unknown[]) => unknown).bind(o); } });
-    const e = await launchTokenFlow({ ...v.d, ctx: { ...c.ctx, conn: slow } }, args()).then(() => null, (x: Error) => x); say(`stranger within the press: ${e?.message}`);
-    expect(e?.message).toBe(BUFFER_MADE); expect(await v.bal()).toBe(HAS);
-    await finished(v, (await launchTokenFlow(v.d, args(new PublicKey((await left(v))[0]!.launch.record)))).record);
+    await finished(v, (await launchTokenFlow({ ...v.d, ctx: { ...c.ctx, conn: slow } }, args())).record);
   }, 150_000);
 
   it.concurrent("the wallet says no: at the first window nothing is left behind; at a later one the launch waits to be finished", async () => {
@@ -97,7 +85,7 @@ describe.skipIf(!HERE)("a launch that stops on the way", () => {
     expect(await left(u)).toEqual([]); expect(await u.bal()).toBe(HAS);
     let k = 0; const second = { ...u.wallet, signAllTransactions: undefined, signTransaction: async (t: Transaction) => (++k === 2 ? no() : u.wallet.signTransaction(t)) };
     await expect(launchTokenFlow({ ...u.d, wallet: second }, args())).rejects.toThrow(/reject/i);
-    const [p] = await left(u); expect(p!.state.stage).toBe("market"); expect(await u.bal()).toBe(HAS);
+    const [p] = await left(u); expect(p!.state.stage).toBe("made"); expect(await u.bal()).toBe(HAS);
     await finished(u, (await launchTokenFlow(u.d, args(new PublicKey(p!.launch.record)))).record);
   }, 90_000);
 
@@ -112,7 +100,7 @@ describe.skipIf(!HERE)("a launch that stops on the way", () => {
     await later(3_000);
     const open = await left(u), store = pendingLaunches(u.store, c.ctx.dep.launcher!.cfg, u.kp.publicKey);
     if ("r" in first) return finished(u, first.r.record);
-    expect(open).toHaveLength(1); expect(store).toHaveLength(1); expect(["market", "priced"]).toContain(open[0]!.state.stage);
+    expect(open).toHaveLength(1); expect(store).toHaveLength(1); expect(["made", "market", "priced"]).toContain(open[0]!.state.stage);
     await finished(u, (await launchTokenFlow(u.d, args(new PublicKey(open[0]!.launch.record)))).record);
   }, 120_000);
 

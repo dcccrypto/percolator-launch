@@ -38,16 +38,19 @@ function sameInstructions(ours: Transaction, signed: Transaction): boolean {
   return a.length === b.length && a.every((x, i) => x.programId.equals(b[i].programId) && Buffer.from(x.data).equals(Buffer.from(b[i].data)) && x.keys.length === b[i].keys.length && x.keys.every((k, j) => k.pubkey.equals(b[i].keys[j].pubkey)));
 }
 
+/** the network's own word on `plan`, before anybody is asked to sign. A network that does not answer holds nothing up */
+export const testPlan = (d: OpenDeps, plan: EnginePlan): Promise<void> => presimulateOrThrow(d.ctx.conn, buildBatchTx({ instructions: plan.instructions, computeUnits: BATCH_TX_COMPUTE_UNITS, priorityFeeMicroLamports: 0, blockhash: "11111111111111111111111111111111", feePayer: d.wallet.publicKey }));
+
 export interface SignedBatch { send(i: number): Promise<string>; plans: EnginePlan[]; /** sent without the node's own test (a wallet's guard is in it): then "block hash not found" does not say that it never went out */ blind?(i: number): boolean }
-/** one approval for all of `plans`. The first is simulated before the wallet opens (the others need it on chain first); each is preflighted again when it is sent. */
-export async function signTogether(d: OpenDeps, plans: EnginePlan[]): Promise<SignedBatch> {
+/** one approval for all of `plans`. The first (or `test` in its place) is simulated before the wallet opens (the others need it on chain first); each is preflighted again when it is sent. */
+export async function signTogether(d: OpenDeps, plans: EnginePlan[], test: EnginePlan = plans[0]!): Promise<SignedBatch> {
   plans.forEach(refuseEnd);
   const conn = d.ctx.conn, feePayer = d.wallet.publicKey;
-  const build = (blockhash: string, fee: number) => plans.map((p) => buildBatchTx({ instructions: p.instructions, computeUnits: BATCH_TX_COMPUTE_UNITS, priorityFeeMicroLamports: fee, blockhash, feePayer }));
+  const one = (p: EnginePlan, blockhash: string, fee: number) => buildBatchTx({ instructions: p.instructions, computeUnits: BATCH_TX_COMPUTE_UNITS, priorityFeeMicroLamports: fee, blockhash, feePayer }), build = (blockhash: string, fee: number) => plans.map((p) => one(p, blockhash, fee));
   const [txs, ours] = await readAgain(d, async () => {
     const fee = await getPriorityFee(conn);
     // the block hash is read beside the simulation (0.3 s): the whole batch has to land within its life (about a minute)
-    const [blockhash] = await Promise.all([getFreshBlockhash(conn, true), presimulateOrThrow(conn, build("11111111111111111111111111111111", fee)[0])]);
+    const [blockhash] = await Promise.all([getFreshBlockhash(conn, true), presimulateOrThrow(conn, one(test, "11111111111111111111111111111111", fee))]);
     return [build(blockhash, fee), build(blockhash, fee)];
   });
   if (d.stopped?.()) throw new Error("Stopped. Nothing was sent.");
@@ -94,9 +97,9 @@ export type OpenStage = "create" | "price" | "liquidity" | "ready";
 type OnStage = (s: OpenStage) => void;
 
 /** a sender for runPlan that signs `plan` together with `rest` and sends only `plan`; `keep` receives the signed batch. An approval that took longer than the blockhash lives is asked for once more (nothing was sent). */
-export const signAndSendFirst = (d: OpenDeps, rest: EnginePlan[], keep: (b: SignedBatch) => void): NonNullable<AddonFlowDeps["sender"]> => async ({ plan }) => {
+export const signAndSendFirst = (d: OpenDeps, rest: EnginePlan[], keep: (b: SignedBatch) => void, /** signTogether */ test?: EnginePlan): NonNullable<AddonFlowDeps["sender"]> => async ({ plan }) => {
   for (let n = 1; ; n++) {
-    const b = await signTogether(d, [plan, ...rest]);
+    const b = await signTogether(d, [plan, ...rest], test);
     try { const sig = await b.send(0); keep(b); return sig; } catch (e) {
       if (isBlockhashExpiredError(e) && b.blind?.(0)) throw markRefusedAfterSigning(e as Error);
       if (n >= 2 || (e as { signature?: string }).signature || !isBlockhashExpiredError(e)) throw e;

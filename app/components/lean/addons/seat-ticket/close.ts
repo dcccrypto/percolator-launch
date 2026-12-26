@@ -47,8 +47,8 @@ export function useSeatMoney(d: SeatDesk, it: MoneyItem, live?: Live) {
   if (!a.wallet || !v) return null;
   const amount = parseUnits(text, 6), over = amount !== null && a.tokenBalance != null && amount > a.tokenBalance, off = d.busy !== null, pos = v.account.positions[0];
   const still = off || box.resting;
-  const { steps, wait } = waysHere(v, it, d.lane.slot), out = steps.includes("take") || steps.includes("part");
+  const { steps, wait, endIn } = waysHere(v, it, d.lane.slot), /** nobody can settle what is owed here any more: the market can be ended by hand */ ends = !pos && steps.includes("end"), out = steps.includes("take") || steps.includes("part");
   const free = freeOf(v.account, it.limitsInput, v.core), tooMuch = amount !== null && free !== null && amount > free;
   const gain = pos && live ? sinceRead(pos, live) : 0n, worth = seatWorth(v.account, live), posNow = pos ? pos.notional + (pos.side === "long" ? gain : -gain) : 0n;
-  return { v, a, box, text, amount, over, off, pos, still, steps, wait, out, free, tooMuch, gain, worth, posNow };
+  return { v, a, box, text, amount, over, off, pos, still, wait, endIn, ends, out, free, tooMuch, gain, worth, posNow };
 }

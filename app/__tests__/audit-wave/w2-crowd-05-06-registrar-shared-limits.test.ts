@@ -50,6 +50,7 @@ describe("aw2-crowd-05 & 06: Feed registrar 10-min global circuit breaker on 3 l
     const allocatedTickets = new Set<string>();
 
     const conn = {
+      getBalance: async () => 1_000_000_000, // the admin key has SOL
       getSignaturesForAddress: async () => [],
       getProgramAccounts: async () => [],
       getMultipleAccountsInfo: async (keys: PublicKey[]) =>
@@ -89,7 +90,7 @@ describe("aw2-crowd-05 & 06: Feed registrar 10-min global circuit breaker on 3 l
               pairAddress: pool,
               baseToken: { address: m },
               quoteToken: { address: USDC_MINT },
-              liquidity: { usd: 200_000, quote: 100_000 },
+              liquidity: { usd: 200_000, base: 100_000, quote: 100_000 },
               priceUsd: "1.0",
               priceNative: "1.0",
               pairCreatedAt: baseNow - 48 * 3_600_000,
