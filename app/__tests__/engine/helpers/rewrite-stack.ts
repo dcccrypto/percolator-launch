@@ -4,7 +4,9 @@ import { PublicKey } from "@solana/web3.js";
 import { closedDexOf } from "@/lib/engine/closed-dex";
 import { LEAN_GENESIS } from "@/lib/engine/cluster";
 
+/** the captured stack is from before the RiskController had its own dex */
+const RISK = "4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM";
 export const devnetStackManifest = (): Record<string, any> => {
-  const m = structuredClone(local) as Record<string, any>, at = (x: string) => new PublicKey(x);
-  return { ...m, network: "devnet", genesisHash: LEAN_GENESIS.devnet, dex: closedDexOf(at(m.programs.risk_controller.id), at(m.programs.percolator.id ?? m.programs.percolator), at(m.quoteMint)).toBase58() };
+  const m = structuredClone(local) as Record<string, any>, dex = closedDexOf(new PublicKey(RISK), new PublicKey(m.programs.percolator.id), new PublicKey(m.mint)).toBase58();
+  return { ...m, network: "devnet", genesisHash: LEAN_GENESIS.devnet, programs: { ...m.programs, risk_controller: { id: RISK } }, dex, singletons: { ...m.singletons, dex }, legacy: { ...m.legacy, dex } };
 };
