@@ -1,8 +1,4 @@
-/**
- * Launcher discovery: every MarketRecord of OUR launcher program, kept only when the SDK's `findMarketRecord` verdict (`isOurMarket`, v10 r13) says
- * `listable`: canonical cfg, verified, registry legs live, the Core market's identity (all of it read from ONE getAccountInfo(market)), mark live and on
- * the source. A market made straight through Core (no record), a record under a non-canonical cfg, or one whose mark left the feed is never listed.
- */
+/** Which markets are ours: the launch records of our launcher program, and of those the markets on a token's own price feed. A market made straight through Core has no record. */
 import { PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 import { parseMarket, companions } from "@percolator/lean";
