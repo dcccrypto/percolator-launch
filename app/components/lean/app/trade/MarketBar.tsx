@@ -9,6 +9,7 @@ import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { formatMarkPrice } from "@/lib/format";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
+import { useMarketIntent } from "@/hooks/lean/useMarketIntent";
 import { useTokenDay } from "@/hooks/lean/useTokenDay";
 import { LivePx } from "./LiveMark";
 import { PagePrice } from "@/lib/live/PagePrice";
@@ -30,7 +31,7 @@ const Fact: FC<{ label: string; hint?: string; testid?: string; color?: string; 
 
 export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it: MarketItem) => string }> = ({ it, list, nameOf }) => {
   const router = useRouter();
-  const { forMarket } = useIndexStats();
+  const { forMarket } = useIndexStats(), intent = useMarketIntent();
   const [open, setOpen] = useState(false);
   const [find, setFind] = useState("");
   const box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null), search = useRef<HTMLInputElement>(null);
@@ -64,7 +65,7 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
             const note = marketGroup(x) !== "live" ? "(not trading)" : openBlockLine(x) ? "(closes only)" : "";
             return (
               <li key={k}>
-                <button type="button" data-testid="lean-market-option" data-value={k} aria-current={cur || undefined} onClick={() => { setOpen(false); if (!cur) router.push(`/trade/${k}`); }}
+                <button type="button" {...(cur ? {} : intent(x))} data-testid="lean-market-option" data-value={k} aria-current={cur || undefined} onClick={() => { setOpen(false); if (!cur) router.push(`/trade/${k}`); }}
                   className={`grid w-full grid-cols-[minmax(0,1.6fr)_1fr_0.8fr_0.9fr] items-center gap-2 px-3 py-2 text-left text-[12px] transition-colors hover:bg-[var(--bg-surface)] ${cur ? "bg-[var(--accent)]/[0.06]" : ""}`} style={mono}>
                   <span className="flex min-w-0 items-center gap-2">
                     <MarketImg it={x} size={20} />
