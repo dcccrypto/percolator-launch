@@ -40,8 +40,18 @@ export const OWED = "The market still owes you a gain. It is paid as others sett
 /** a close that ran out stays on the seat until its owner takes it back or asks again, and the program pays nothing out before that (1042) */
 export const NOT_IN_TIME = "No price was agreed in time, so this close did not fill. Your position is unchanged.", ASK_STAYS = "Ask again, or cancel it: until then nothing can be withdrawn here.";
 export const NO_PRICE_ENDS = "This market has had no price for a long time, so no close can fill. You can end the market: everybody in it then leaves at its last price, and you can withdraw.";
+/** ... to somebody without a position, whose gain nothing else can bring */
+export const OWED_ENDS = "The market still owes you a gain, and without a price nobody can settle what others owe. You can end the market: everybody in it then leaves at its last price, and your gain is paid as far as the losses of the others cover it.";
+/** the same, while it cannot be ended yet */
+export const OWED_NO_PRICE = "The market still owes you a gain, and it has no price: until one comes nobody can settle what others owe.";
+/** "End the market" was pressed and the gain can still be paid without that */
+export const GAIN_COMES = "What the market owes you can still be paid while it goes on, so it was not ended and nothing was sent. Withdraw instead.";
+/** to the owner of its liquidity */
+export const POOL_ENDS = "This market has had no price for more than a day, so nobody can close and your liquidity stays in. You can end the market: everybody in it then leaves at its last price, and you can withdraw.";
+export const poolEndsIn = (left: string): string => `This market has no price, so nobody can close. If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price, and you can withdraw.`;
 /** the same, on a market that others trade in, before the day is over */
-export const noPriceYet = (left: string): string => `No close can fill while the market has no price. If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price.`;
+export const endsIn = (left: string): string => `If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price.`;
+export const noPriceYet = (left: string): string => `No close can fill while the market has no price. ${endsIn(left)}`;
 /** "End the market" was pressed and the market can have a price again */
 export const PRICE_IS_BACK = "This market can get a price again, so it was not ended and nothing was sent. Close your position instead: ask for the close again.";
 /** a price that is young enough to fill the asked close is not there */
@@ -68,7 +78,10 @@ export const droppedText = (now: { held: bigint; asked: boolean } | null): strin
 /** the pool's close is still on the seat: the money is out, the empty account goes later */
 export const laterEmpty = (): string => `Your money is out. The empty account can be closed in about ${slotsToText(PUSH_LIFE)}, and its deposit comes back then.`;
 /** what a withdrawal came to. `claims`: a gain came into the account with it; `more`: others' losses were booked for it, and there are more */
-export const leftText = (p: { claims?: boolean; more?: boolean; amount?: bigint }): string => p.claims ? "Your gain is in your account here now. Withdraw once more." : p.more ? `${p.amount ? "Withdrawn to your wallet. " : ""}The market still owes you a gain, and part of what others owe is settled now. Withdraw once more.` : "Withdrawn to your wallet.";
+/** a market that ended shares out what the losers left: with somebody broke in it that is less than the gains */
+export const cutText = (cut: bigint | undefined): string => (cut && cut >= 10_000n ? ` It is ${usdText(cut)} less than you had won: others lost more than they had.` : "");
+const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const leftText = (p: { claims?: boolean; more?: boolean; amount?: bigint; cut?: bigint }): string => p.claims ? `Your gain is in your account here now.${cutText(p.cut)} Withdraw once more.` : p.cut && !p.more ? `Withdrawn to your wallet, with your gain.${cutText(p.cut)}` : p.more ? `${p.amount ? "Withdrawn to your wallet. " : ""}The market still owes you a gain, and part of what others owe is settled now. Withdraw once more.` : "Withdrawn to your wallet.";
 /** "finish the close" was refused by Core for want of margin (107, 108): a close pays no fee and needs none of the trader's, so it is the pool's */
 export const NO_ROOM = "This market's liquidity cannot take your position right now, so nothing was sent. Your close is still asked for: try again in a moment.";
 /** nobody but the keepers can close it then */

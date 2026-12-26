@@ -4,6 +4,7 @@ import { companions, parseMarket, parsePortfolio, type Market, type Portfolio } 
 import type { AddonsContext } from "../context";
 import type { EngineAccount } from "../../types";
 import { heldOf } from "./entry";
+import { gainStuck } from "./losers";
 import { SEAT_SIZE, deriveSeat, mayTrade, parseSeat, type Pool, type Seat } from "./orders";
 
 const RC = companions.riskController;
@@ -12,6 +13,7 @@ export interface SeatView {
   address: PublicKey; seat: Seat; account: EngineAccount;
   /** ms, when this read was started; `slot`: what the chain's answer is of. Of two reads with one order number the later one counts (live.ts) */ at?: number; slot?: bigint;
   /** what `account` was worked out from */ core?: { portfolio: Portfolio; /** the market's address and state */ key: PublicKey; market: Market; slot: bigint };
+  /** a gain that only the end of the market can pay (losers.ts gainStuck) */ stuck?: true;
   /** worked out from a fill (after-fill.ts); the chain's own state has not been read yet */ ahead?: true;
 }
 
@@ -69,7 +71,15 @@ export async function readSeatView(ctx: AddonsContext, p: Pool, wallet: PublicKe
   portfolios.set(id, known);
   const account = seatAccount(ctx, known, portfolio, new Map([[p.market.toBase58(), market]]), slot), pos = account.positions[0];
   tell(market, !pos ? 0n : pos.side === "long" ? pos.size : -pos.size);
-  return { address, seat, at, slot, core: { portfolio, key: p.market, market, slot }, account };
+  return { address, seat, at, slot, core: { portfolio, key: p.market, market, slot }, account, ...((await stuckNow(ctx, p, known, portfolio, market, slot)) ? { stuck: true as const } : {}) };
+}
+/** that look goes through every account at the pool, and a page reads its seat every few seconds: an answer is kept for about a minute, while the gain is the same */
+const looked = new Map<string, { is: string; slot: bigint; stuck: boolean }>(), LOOK_AGAIN = 150n;
+async function stuckNow(ctx: AddonsContext, p: Pool, account: PublicKey, book: Portfolio, market: Market, slot: bigint): Promise<boolean> {
+  if (book.legs.every((l) => l.rawBasis > 0n || l.posPnl <= 0n)) return false;
+  const k = account.toBase58(), is = `${market.status}:${market.lastOracleSlot}:${market.realizedPool}:${book.legs.map((l) => l.posPnl).join()}:${slot > market.lastOracleSlot + market.maxStaleness}`, was = looked.get(k);
+  if (was && was.is === is && slot >= was.slot && slot < was.slot + LOOK_AGAIN) return was.stuck;
+  const stuck = await gainStuck(ctx, p, account, book, new Map([[p.market.toBase58(), market]]), slot); looked.set(k, { is, slot, stuck }); return stuck;
 }
 export interface PoolRead { cfg: { owner: PublicKey; data: Uint8Array } | null; lp: { owner: PublicKey; data: Uint8Array } | null; market: Market; slot: bigint; held: bigint }
 const UNREAD = "Your account in this market could not be read. Try again in a moment.";

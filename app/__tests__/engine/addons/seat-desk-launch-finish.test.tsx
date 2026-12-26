@@ -61,7 +61,7 @@ import { companions } from "@percolator/lean";
 vi.mock("@percolator/lean", async (o) => { const m = (await o()) as Record<string, any>; return { ...m, parseMarket: () => ({ status: 2, maxOi: 1n }), companions: { ...m.companions, launcher: { ...m.companions.launcher, parseMarketRecord: () => ({ creator: S.wallet, oracleClass: m.companions.launcher.ORACLE_CLASS.feedRelay, market: K.market, adapterCfg: K.at }) } } }; });
 describe("a market that ended after its price and loss buffer were set", () => {
   it("is not said to hold none of the creator's money", async () => {
-    S.wallet = k(); const relay = k(), launcher = k(), acc = (owner: unknown) => ({ owner, data: Buffer.alloc(400) });
+    S.wallet = k(); const relay = k(), launcher = k(), acc = (owner: unknown) => ({ owner, data: Buffer.alloc(400, 1) });
     const ctx = { dep: { launcher: { program: launcher, cfg: k() }, feedRelay: relay }, conn: { getAccountInfo: async () => acc(launcher), getMultipleAccountsInfo: async () => [acc(K.program), acc(relay)] } } as never;
     const st = await readTokenLaunch(ctx, S.wallet as never, k());
     expect(companions).toBeTruthy(); expect(st).toMatchObject({ stage: "closed", buffered: true });

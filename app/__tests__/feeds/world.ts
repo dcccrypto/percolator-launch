@@ -25,11 +25,12 @@ export function poolData(dex: string, a: string, b: string, at: [bigint, bigint]
   const p = POOL_PROGRAMS[programOf(dex)]!;
   const d = Buffer.alloc(p.sizes.at(-1)!); d.set(p.kind ?? [6]);
   if (dex in LIQUIDITY) { put128(d, LIQUIDITY[dex]![0], at[0]); put128(d, LIQUIDITY[dex]![1], at[1]); }
+  if (dex === "m2") { put128(d, 424, 4_295_048_016n); put128(d, 440, 79_226_673_521_066_979_257_578_248_091n); } // one range over all prices
   new PublicKey(a).toBuffer().copy(d, p.mints[0]); new PublicKey(b).toBuffer().copy(d, p.mints[1]);
   return d;
 }
 
-export interface PoolSpec { dex?: string; quote?: QuoteCode; liq?: number; quoteUsd?: number; price?: number; ageH?: number; address?: string; flipped?: boolean; /** what the chain really holds there */ account?: { owner: string; data: Buffer } | null }
+export interface PoolSpec { dex?: string; quote?: QuoteCode; liq?: number; quoteUsd?: number; /** dollars of the token in the pool; as much as the other side unless said */ tokenUsd?: number; /** dollars for one SOL */ solUsd?: number; price?: number; ageH?: number; address?: string; flipped?: boolean; /** what the chain really holds there */ account?: { owner: string; data: Buffer } | null }
 export interface TokenSpec { mint?: string; symbol?: string; verified?: boolean; price?: number | null; decimals?: number; mintable?: boolean; freezable?: boolean; pools?: PoolSpec[]; /** the mint account itself, when it is not a plain one */ account?: { owner: string; data: Buffer } }
 
 export class World {
@@ -48,14 +49,14 @@ export class World {
     this.accounts.set(mint, t.account ?? { owner: TOKEN_PROGRAM, data: mintData(t.decimals ?? 6, t.mintable, t.freezable) });
     const pools = (t.pools ?? [{ liq: 150_000 }, { dex: "m2", quote: "USDC" as const, liq: 50_000 }]).map((p) => {
       const address = p.address ?? key(), dex = p.dex ?? "wp", quote = p.quote ?? "SOL", q = QUOTES[quote].mint;
-      const quoteUsd = quote === "SOL" ? 100 : 1; // a USDC or USDT pair is quoted in dollars
-      const liq = p.liq ?? 150_000, quoteAmount = (p.quoteUsd ?? liq / 2) / quoteUsd, usd = p.price ?? price ?? 0.01;
+      const quoteUsd = quote === "SOL" ? p.solUsd ?? 100 : 1; // a USDC or USDT pair is quoted in dollars
+      const liq = p.liq ?? 150_000, quoteAmount = (p.quoteUsd ?? liq / 2) / quoteUsd, usd = p.price ?? price ?? 0.01, tokens = (p.tokenUsd ?? liq / 2) / usd;
       const account = p.account === undefined ? { owner: programOf(dex), data: poolData(dex, mint, q) } : p.account;
       if (account) this.accounts.set(address, account);
       const list = this.pairs.get(mint) ?? [];
       // flipped: the pair lists SOL/USDC as base and the token as quote
       list.push({ pairAddress: address, pairCreatedAt: NOW - (p.ageH ?? 1000) * HOUR, baseToken: { address: p.flipped ? q : mint }, quoteToken: { address: p.flipped ? mint : q },
-        priceUsd: String(p.flipped ? quoteUsd : usd), priceNative: String(p.flipped ? quoteUsd / usd : usd / quoteUsd), liquidity: { usd: liq, base: p.flipped ? quoteAmount : 1, quote: p.flipped ? 1 : quoteAmount } });
+        priceUsd: String(p.flipped ? quoteUsd : usd), priceNative: String(p.flipped ? quoteUsd / usd : usd / quoteUsd), liquidity: { usd: liq, base: p.flipped ? quoteAmount : tokens, quote: p.flipped ? tokens : quoteAmount } });
       this.pairs.set(mint, list);
       return address;
     });
