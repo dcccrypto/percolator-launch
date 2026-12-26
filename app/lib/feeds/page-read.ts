@@ -26,6 +26,7 @@ export class PageReader {
   /** decimals, which never change: the three quote mints are known, a token's come with the check of its pools */
   private mints = new Map<string, number>(Object.values(QUOTES).map((q) => [q.mint, q.decimals]));
   private readAt = -Infinity;
+  private failedAt = -Infinity;
   private reading: Promise<void> | null = null;
   private opened: number[] = [];
   private o: Required<PageReaderOptions>;
@@ -100,11 +101,12 @@ export class PageReader {
   private refresh(again: boolean): Promise<void> {
     if (this.reading) return this.reading;
     if (!again && this.o.now() - this.readAt < this.o.ttlMs) return Promise.resolve();
+    if (this.o.now() - this.failedAt < this.o.ttlMs) return Promise.resolve(); // a node that refuses is not asked again by every visitor at once
     return (this.reading = (async () => {
       try {
         const at = this.o.now(), read = await this.accounts(this.wanted(), SLICE);
         this.seen = read; this.readAt = at;
-      } catch { this.seen = new Map(); } // no old bytes pass for new ones
+      } catch { this.seen = new Map(); this.failedAt = this.o.now(); } // no old bytes pass for new ones
       finally { this.reading = null; }
     })());
   }

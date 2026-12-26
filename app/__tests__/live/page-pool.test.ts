@@ -85,6 +85,12 @@ describe("reading the chosen pool", () => {
     w.down = true; w.t += 1_000; expect(await reader.price(RAY)).toBeNull();
     w.down = false; w.t += 1_000; expect(await reader.price(RAY)).not.toBeNull();
   });
+  it("after a read that failed the next visitors wait a second for the next one, they do not each start another", async () => {
+    const { w, reader } = world(); expect(await reader.price(RAY)).not.toBeNull();
+    w.down = true; w.t += 1_000; await reader.price(RAY); const n = reader.stats.rpc;
+    for (let i = 0; i < 20; i++) expect(await reader.price(RAY)).toBeNull(); expect(reader.stats.rpc).toBe(n);
+    w.down = false; w.t += 1_000; expect(await reader.price(RAY)).not.toBeNull();
+  });
   it("a visitor who names any mint cannot make it read without end", async () => {
     const { w, reader } = world(); w.pairs = [];
     for (let i = 0; i < 200; i++) await reader.price(new PublicKey(Buffer.alloc(32, i % 250 + 1)).toBase58());
