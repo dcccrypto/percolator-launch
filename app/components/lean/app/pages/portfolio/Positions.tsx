@@ -14,13 +14,17 @@ import { tokenPxText, tokenQtyText } from "@/lib/engine/per-token";
 import { SeatClose, SeatMoney, SeatStatusLine } from "../../../addons/SeatTicket";
 import { ClosedSeats } from "../../../addons/ClosedSeats";
 import { MarketWarnings } from "../../../addons/UserTokenNotes";
-import { AddressLine, BusyButton, Card, Help, MarketLabel, NextStep, Rows, Side, labelCls, ring } from "../../kit";
+import { AddressLine, BusyButton, Button, Card, Help, MarketLabel, NextStep, Rows, Side, labelCls, ring } from "../../../kit";
 import { ButtonLink } from "@/components/ui/Button";
 import { HiddenRiskNotice, type PositionRow } from "../../shared";
 import { HealthLine, pnlText, pnlTone, signedPct } from "../../PositionCells";
 import { ActionStatus, mono, usd } from "../../ui";
 import type { Named } from "./names";
 import { flagWords } from "@/lib/feeds/client";
+import { freeOf } from "@/lib/engine/addons/seat/free";
+import { waysHere } from "@/lib/engine/addons/seat/way-out";
+import { marketGroup } from "@/lib/engine/addons/views/market-order";
+import { MoveMoney } from "./MoveMoney";
 import { NAMELESS, UNNAMED } from "@/lib/engine/addons/views/market-names";
 
 const COLS = "lg:grid-cols-[minmax(130px,1.5fr)_minmax(80px,0.9fr)_minmax(72px,0.7fr)_minmax(84px,0.9fr)_minmax(84px,0.9fr)_minmax(186px,1.3fr)_76px]";
@@ -65,6 +69,14 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
   const none = !!rows && p.leftKnown && !rows.length && !idle.length && !left.length;
   const unread = p.unread && <p data-testid="lean-positions-unread" className="border-t border-[var(--border)] px-4 py-3 text-[13px] text-[var(--warning)] sm:px-5">{rows?.length ? "Some of your positions" : "Your positions"} could not be read. Trying again.</p>;
   const toggle = (k: string) => setOpen((x) => (x === k ? null : k));
+  // money can move into a running market that keeps its own money
+  const [from, setFrom] = useState<{ it: MarketItem; name: string; free: bigint } | null>(null);
+  useEffect(() => setFrom(null), [w58]);
+  const targets = (markets.items ?? []).filter((it) => it.bySeat && marketGroup(it) === "live" && !it.halted).map((it) => ({ it, name: named(it.address.toBase58()).name }));
+  const moveOf = (it: MarketItem, name: string, free: bigint | null) => it.bySeat && p.app.addons.ctx && free !== null && free > 0n && targets.some((t) => t.it !== it)
+    ? <Button size="s" data-testid="portfolio-move" aria-label={`Move money from ${name}`} disabled={sending} onClick={() => setFrom({ it, name, free })}>Move</Button> : null;
+  /** what the withdrawal would pay now (seat/free.ts) out of a market where a position stays; nothing when a close of one's own holds it, or it is not known */
+  const beside = (markets.items ?? []).flatMap((it) => { if (!it.seat || !rows?.some((r) => r.item === it)) return []; const free = waysHere(it.seat, it, null).steps.some((x) => x === "take" || x === "part") ? freeOf(it.seat.account, it.limitsInput, it.seat.core) : null; return free !== null && free >= 10_000n ? [{ it, free }] : []; });
   const desk = (it: MarketItem, live: PositionRow["live"], name: string) => (open === it.address.toBase58() ? <Desk key={`${w58}-${open}`} it={it} p={p} live={live} name={name} onShut={() => setOpen(null)} onBusy={setSending} /> : null);
   const closeOf = (r: PositionRow, name: string) => {
     if (r.item?.bySeat) return <BusyButton size="sm" variant="secondary" data-testid="lean-position-close" aria-label={`Close ${name}`} aria-expanded={open === r.key} disabled={sending} onClick={() => toggle(r.key)}>Close</BusyButton>;
@@ -115,18 +127,30 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
                 <div key={k} role="rowgroup" data-testid="portfolio-idle" data-market={k}>
                   <div role="row" className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3 sm:px-5">
                     <div role="cell" className="min-w-0"><MarketLabel it={{ ...it, mint: n.mint ?? it.mint }} name={name} href={`/trade/${k}`} sub={<>{worth === null ? null : "No position"}{name === UNNAMED ? <>{worth === null ? null : " · "}<AddressLine bare address={k} label="address" /></> : null}</>} /></div>
-                    {worth === null ? null : <div role="cell" className="flex items-center gap-3"><span className="text-[14px] tabular-nums" style={mono}>{usd(worth)}</span><BusyButton size="sm" variant="secondary" aria-label={`Withdraw from ${name}`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={() => toggle(k)}>Withdraw</BusyButton></div>}
+                    {worth === null ? null : <div role="cell" className="flex items-center gap-2"><span className="fig text-lead font-medium">{usd(worth)}</span><Button size="s" aria-label={`Withdraw from ${name}`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={() => toggle(k)}>Withdraw</Button>{moveOf(it, name, it.seat ? freeOf(it.seat.account, it.limitsInput, it.seat.core) : null)}</div>}
                   </div>
                   {desk(inUnit(it, n.per), null, name)}
                 </div>
               ); })]}
             </div>
           ) : null}
+          {beside.length ? (
+            <ul data-testid="portfolio-free" aria-label="Free beside your positions" className="border-t border-line">
+              <li className="px-3 pt-2 text-label text-soft">Free beside your positions</li>
+              {beside.map(({ it, free }) => { const k = it.address.toBase58(), name = named(k).name; return (
+                <li key={k} data-testid="portfolio-free-row" data-market={k} className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+                  <span className="min-w-0 truncate font-medium">{name}</span>
+                  <span className="flex items-center gap-2"><span className="fig">{usd(free)}</span><Button size="s" aria-label={`Withdraw from ${name}`} disabled={sending} onClick={() => toggle(k)}>Withdraw</Button>{moveOf(it, name, free)}</span>
+                </li>
+              ); })}
+            </ul>
+          ) : null}
         </>
       )}
       <div key="old" className={quiet ? "mt-4 rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] empty:hidden" : "contents"}>
         <ClosedSeats ctx={p.app.addons.ctx} wallet={account.wallet ?? null} items={markets.items ?? null} named={named} poolsShown={poolsShown} />
       </div>
+      {from && p.app.addons.ctx ? <MoveMoney key={from.it.address.toBase58()} ctx={p.app.addons.ctx} from={from.it} fromName={from.name} free={from.free} targets={targets.filter((t) => t.it !== from.it)} onClose={() => setFrom(null)} refresh={() => Promise.all([markets.refresh(), account.refresh()])} /> : null}
       <div className="px-4 pb-3 empty:hidden sm:px-5"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /></div>
     </Card>
   );

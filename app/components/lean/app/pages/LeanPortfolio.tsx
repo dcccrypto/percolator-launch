@@ -19,6 +19,7 @@ import { History } from "./portfolio/History";
 import { useNamed } from "./portfolio/names";
 import { Positions } from "./portfolio/Positions";
 import { Summary } from "./portfolio/Summary";
+import { WalletBlock } from "./LeanWallet";
 
 /** below this the faucet is offered next to the wallet's money */
 const LITTLE = 10_000_000n;
@@ -30,7 +31,7 @@ function useSection(ready: boolean) {
   useEffect(() => {
     if (moved.current) return;
     const at = new URLSearchParams(window.location.search).get("tab") ?? window.location.hash.slice(1);
-    if (at === "positions" || at === "history" || at === "markets") document.getElementById(at)?.scrollIntoView?.({ block: "start" });
+    if (at === "positions" || at === "history" || at === "markets" || at === "wallet") document.getElementById(at)?.scrollIntoView?.({ block: "start" });
   }, [ready]);
 }
 
@@ -63,6 +64,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
         </div>
         {history ? <History trader={wallet} named={named} first={beside} className="xl:col-start-2 xl:row-start-1" /> : null}
       </div>
+      <WalletBlock beside />
     </>
   );
 };
@@ -75,7 +77,8 @@ function Page() {
   return (
     <PageShell testid="lean-portfolio-page" title="Portfolio" wide="full">
       <DeploymentGate error={p.app.error} ready={!!p.app.adapter}>
-        {!wallet ? <ConnectPrompt what="see your portfolio" testid="lean-portfolio-connect" /> : <Body p={p} wallet={wallet} />}
+        {/* as tall as the screen from the start: what arrives later then pushes nothing that is in sight */}
+        {!wallet ? <ConnectPrompt what="see your portfolio" testid="lean-portfolio-connect" /> : <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-4"><Body p={p} wallet={wallet} /></div>}
       </DeploymentGate>
     </PageShell>
   );
