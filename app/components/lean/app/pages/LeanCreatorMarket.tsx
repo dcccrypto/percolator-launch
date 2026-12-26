@@ -43,22 +43,24 @@ const toneOf = (v: bigint | null | undefined) => (typeof v !== "bigint" || v ===
 const col = "flex min-w-0 flex-col gap-1 max-lg:contents";
 
 /** what the liquidity made: from the chain's own record of what went in and came out, and the fees beside it */
-const Result: FC<{ worth: bigint | null | undefined; lpPortfolio: string | null; fees: bigint | null | undefined; chart: ReactNode }> = ({ worth, lpPortfolio, fees, chart }) => {
+const Result: FC<{ /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; fees: bigint | null | undefined; chart: ReactNode }> = ({ pool, worth, lpPortfolio, fees, chart }) => {
   const events = useIndexerEvents({ actor: lpPortfolio, limit: EVENTS_ASKED });
   const io = !lpPortfolio || !events.enabled ? null : events.rows ? moneyInOut(events.rows, lpPortfolio) : events.error ? null : undefined;
   const result = worth === undefined || io === undefined ? undefined : worth === null || io === null ? null : poolResult(worth, io);
   const net = result === undefined || fees === undefined ? undefined : result === null || fees === null ? null : result + fees;
   const money = (v: bigint | null | undefined) => (v === undefined ? "…" : moneyText(v));
+  const due = typeof worth === "bigint" && pool !== null ? worth - pool : null;
   return (
     <Card title="Your liquidity" testid="creator-result" pad className="max-lg:order-3">
       <div className="flex flex-wrap gap-x-10 gap-y-3">
         <Stat label="Net, with your fees"><span data-testid="creator-result-net" className={`fig text-price font-semibold ${toneOf(net) === "long" ? "text-long" : toneOf(net) === "short" ? "text-short" : ""}`}>{signed(net)}</span></Stat>
-        <Stat label={<span className="flex items-center gap-1">Worth now <Help label="what it is worth now">The pool, and also what open positions owe it at this price and is not paid in yet.</Help></span>}><span data-testid="creator-result-worth" className="fig text-xl font-medium">{money(worth)}</span></Stat>
+        <Stat label="In the pool"><span data-testid="creator-result-worth" className="fig text-xl font-medium">{money(pool ?? worth)}</span></Stat>
       </div>
       <Facts className="mt-3">
         <Fact label="You put in" testid="creator-result-put">{money(io === undefined ? undefined : io?.put ?? null)}</Fact>
         <Fact label="Taken out" testid="creator-result-taken">{money(io === undefined ? undefined : io?.taken ?? null)}</Fact>
-        <Fact label="Pool result" tone={toneOf(result)} testid="creator-result-pool" help="Worth now, plus what you took out, less what you put in: what traders' wins and losses and the spread did to it.">{signed(result)}</Fact>
+        {due !== null && (due >= 10_000n || due <= -10_000n) ? <Fact label="Not paid in yet" testid="creator-result-due" help="What open positions owe the pool at this price. It is yours in the result and is paid in as they close or settle.">{signed(due)}</Fact> : null}
+        <Fact label="Pool result" tone={toneOf(result)} testid="creator-result-pool" help="What is in the pool and what is not paid in yet, plus what you took out, less what you put in: what traders' wins and losses and the spread did to it.">{signed(result)}</Fact>
         <Fact label="Fees to you" testid="creator-result-fees" help="Your part of the trading fees: paid and waiting.">{money(fees)}</Fact>
       </Facts>
       {chart}
@@ -87,7 +89,8 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   const lpSigned = input?.lpSigned ?? null, held = view ? { long: view.usersLong, short: view.usersShort } : null;
   const line = lpPortfolio ? poolLine(trades.rows, id, marks.data, { at: Date.now(), px: mark }) : null;
   const holders = held ? holdersOf(trades.rows, id, mark, held) : null;
-  const room = (units: bigint | undefined) => (view === null || view === undefined ? null : closesOnly ? 0n : worthOf(units!, mark));
+  // the bar shows what is taken of the pool; that nothing new opens is said once, under it
+  const room = (units: bigint | undefined) => (view === null || view === undefined ? null : worthOf(units!, mark));
   const crowd = view ? (view.utilBuyBps >= view.utilSellBps ? { side: "long" as const, bps: view.utilBuyBps } : { side: "short" as const, bps: view.utilSellBps }) : null;
   const [move, setMove] = useState<"out" | "add">("out");
   const needsEnable = !!it.trading && it.trading.stage !== "ready" && !ended && !!wallet && isCreator(it, wallet);
@@ -103,7 +106,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
           {closesOnly && !ended ? <p className="mt-2 text-warn">No new positions now: traders can only close.</p> : null}
           {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={input ? input.lpEquity : null} /></div> : null}
         </Card>
-        {lp ? <Result worth={worth} lpPortfolio={lpPortfolio} fees={fees} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
+        {lp ? <Result pool={input ? input.lpEquity : null} worth={worth} lpPortfolio={lpPortfolio} fees={fees} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
         <Card title="Against the pool" testid="creator-against" className="max-lg:order-4">
           <div className="px-3 pb-2">
             <Facts>

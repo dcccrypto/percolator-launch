@@ -57,7 +57,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, intoPoo
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <MarketLabel it={{ ...it, mint: mint ?? it.mint }} name={name} href={`/trade/${id}`} testid={`lean-my-market-name-${id}`} size={36} side={<StatusBadge it={it} />} sub={<MarketNotes it={it} />} />
         <div className="flex gap-2 max-md:[&_a]:min-h-11">
-          <ButtonLink href={`/my-markets/${id}`} variant="primary" size="sm"><span data-testid={`lean-my-market-open-${id}`}>Manage</span></ButtonLink>
+          <ButtonLink href={`/my-markets/${id}`} variant="secondary" size="sm"><span data-testid={`lean-my-market-open-${id}`}>Manage</span></ButtonLink>
           <ButtonLink href={`/trade/${id}`} variant="secondary" size="sm"><span data-testid={`lean-my-market-trade-${id}`}>Trade</span></ButtonLink>
           <ButtonLink href={`/analytics/${id}`} variant="secondary" size="sm"><span data-testid={`lean-my-market-analytics-${id}`}>Statistics</span></ButtonLink>
         </div>

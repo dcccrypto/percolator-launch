@@ -17,7 +17,7 @@ import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { slotsToText } from "@/lib/engine/slot-time";
 import { POOL_ENDS, cutText, poolEndsIn } from "@/lib/engine/addons/seat/words";
 import { BoxNote } from "@/components/lean/BoxNote";
-import { Button, Field, Help } from "@/components/lean/kit";
+import { Button, Field, Help, moneyText } from "@/components/lean/kit";
 import { explorerTx } from "@/components/lean/app/ui";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
@@ -72,9 +72,9 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
         <div className="mt-2 flex flex-col gap-3">
           {b ? (
             <div data-testid={`lpw-row-${id}`} data-capital={b.capital.toString()} className="flex flex-col gap-2">
-              <p>Balance: <span className="fig text-lead font-medium">{usdc(b.capital)}</span>
-                {b.lockedMm > 0n ? <span className="text-soft"> (margin held for open positions: {usdc(b.lockedMm)})</span> : null}
-                {b.pendingPnl > 0n ? <span data-testid={`lpw-pending-${id}`} className="text-soft"> (booked profit not yet paid into this account: {usdc(b.pendingPnl)}; it is not part of the balance)</span> : null}
+              <p>Balance: <span className="fig text-lead font-medium">{moneyText(b.capital)}</span>
+                {b.lockedMm > 0n ? <span className="text-soft"> (margin held for open positions: {moneyText(b.lockedMm)})</span> : null}
+                {b.pendingPnl > 0n ? <span data-testid={`lpw-pending-${id}`} className="text-soft"> (booked profit not yet paid into this account: {moneyText(b.pendingPnl)}; it is not part of the balance)</span> : null}
               </p>
               <div data-testid={`lpw-lock-${id}`} data-locked={st.locked ? "1" : "0"} className={`flex items-center gap-1 ${st.locked ? "text-warn" : "text-soft"}`}>{said}{more ? <> <Help label="when it can be taken out">{more}</Help></> : null}</div>
               {st.ends?.cut ? <p data-testid={`lpw-cut-${id}`} className="text-soft">The gain of this liquidity is in the balance.{cutText(st.ends?.cut)}</p> : null}
