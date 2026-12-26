@@ -175,7 +175,7 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
         <li>Small tokens are risky for liquidity. Somebody can push a thin token&apos;s price on its DEX, and then even $1,000 is not safe: in our tests someone who could do that emptied a pool in under an hour. Put in only what you can lose.</li>
         <li>To limit that, each side can hold positions worth a fifth of your liquidity, and less after a loss. When a fifth of it is lost in a short time, winning positions may be closed at the next price.</li>
         <li>The loss buffer pays when a trader owes more than they have. If it runs out, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
-        <li>The price moves at most 10% a minute. When the token moves faster, new positions wait until it has caught up. After a very large move a big position may have to be closed in parts.</li>
+        <li>The price moves at most 10% every {slotsToText(150n)}. When the token moves faster, new positions wait until it has caught up. After a very large move a big position may have to be closed in parts.</li>
       </ul>
     </details>
   </div>

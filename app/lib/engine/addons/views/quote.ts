@@ -8,6 +8,7 @@
  */
 import { previewOrder, maxOrderQty, poolRoom, type LimitsInput } from "./limits";
 import { formatUnits, parseUnits } from "../../units";
+import { slotSeconds } from "../../slot-time";
 
 export const LIMIT_TOLERANCE_BPS = 100n;
 /**
@@ -17,9 +18,10 @@ export const LIMIT_TOLERANCE_BPS = 100n;
 export const STRESS_EQUITY_PCT = 90n;
 const BPS = 10_000n;
 
-/** a token's pool after a loss of a tenth: it forgets a tenth of its size a day */
+/** a token's pool after a loss of a tenth: it forgets a tenth of its size in 216,000 slots, a day at 0.4 s a slot and about half a day where slots are shorter */
 export function poolLostLine(equity: bigint, loss: bigint): string {
-  const h = equity > 0n ? Number((loss * 240n) / equity) - 24 : null; // hours until what is not forgotten is under a tenth
+  // hours until what is not forgotten is under a tenth
+  const h = equity > 0n ? Math.floor((Number((loss * 2_160_000n) / equity - 216_000n) * Math.round(slotSeconds() * 1000)) / 3_600_000) : null;
   const when = h === null ? "" : h < 1 ? " It opens again by itself in about an hour." : h < 48 ? ` It opens again by itself in about ${h + 1} hours.` : ` It opens again by itself in about ${Math.ceil(h / 24)} days.`;
   return `The liquidity here lost a lot in a short time, so this market takes no new positions for now.${when} You can always close.`;
 }

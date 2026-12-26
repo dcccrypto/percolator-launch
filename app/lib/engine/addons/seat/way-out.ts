@@ -9,6 +9,7 @@ import { STATUS, companions, simulateRefresh, type Market, type Portfolio } from
 import { PUSH_LIFE, type Seat } from "./orders";
 import type { HealthInput } from "../../leg-health";
 import type { SeatView } from "./read";
+import { slotSeconds } from "../../slot-time";
 
 export type Step =
   /** ask the chain for a close */ "close"
@@ -39,6 +40,11 @@ export interface Stand {
 export const FINISH_SLOTS = 62n, FINISH_PYTH_SLOTS = 32n, PYTH_LIFE_SLOTS = 55n;
 /** the program lets an ask go 20 s after it by its own clock, which can be some seconds late */
 export const DROP_SLOTS = 75n;
+/**
+ * The program takes a Pyth close, and lets any wish go, by its clock in seconds (12 and 20 s). `FINISH_PYTH_SLOTS`, `PYTH_LIFE_SLOTS` and `DROP_SLOTS` are those times counted at
+ * 0.4 s a slot; where a slot is shorter, the same time is more slots.
+ */
+const byClock = (at400: bigint): bigint => { const ms = BigInt(Math.round(slotSeconds() * 1000)); return (at400 * 400n + ms - 1n) / ms; };
 /** a market that others trade in is only ended here after a whole day without a price; the program lets anybody do it after half an hour */
 export const END_SLOTS = 216_000n;
 
@@ -61,7 +67,7 @@ export const waitsNear = (s: Asked & Partial<Pick<Seat, "near">>, slot: bigint |
 /** May a signed order still make the position smaller, at once and at the servers' price? While the pool closes the seat, yes; while the owner's own wish stands alone, not (1042). It does that too when the pool's time is over and the wish came later */
 export const mayFast = (s: Asked, slot?: bigint | null): boolean => !s.asked || (s.forced && (poolAlive(s, slot) || !ownAlive(s, slot)));
 /** nothing on the seat can be filled any more: it has to be asked again */
-export const askOver = (s: Asked, slot: bigint | null | undefined, pyth = false): boolean => s.asked && !!slot && !poolAlive(s, slot) && (!ownWish(s) || slot > s.ownSlot + (pyth ? PYTH_LIFE_SLOTS : PUSH_LIFE));
+export const askOver = (s: Asked, slot: bigint | null | undefined, pyth = false): boolean => s.asked && !!slot && !poolAlive(s, slot) && (!ownWish(s) || slot > s.ownSlot + (pyth ? byClock(PYTH_LIFE_SLOTS) : PUSH_LIFE));
 /** a close by the pool ends only what the pool holds of the other side: its owner may ask for all of it beside that, one wish at a time. Else somebody on the other side could keep them in */
 export const mayAll = (s: Asked, slot?: bigint | null): boolean => poolAlive(s, slot) && !ownWish(s) && !oldForced(s);
 /**
@@ -77,7 +83,7 @@ export function waysOut(x: Stand): Ways {
   return gone && x.listed && x.dead! <= END_SLOTS ? { ...w, endIn: END_SLOTS + 1n - x.dead! } : w;
 }
 function ways(x: Stand): Omit<Ways, "endIn"> {
-  const { seat, slot } = x, own = ownWish(seat), age = seat.asked ? (slot === null ? -1n : slot - (own ? seat.ownSlot : seat.askSlot)) : null, droppable = age !== null && age > (own ? DROP_SLOTS : PUSH_LIFE);
+  const { seat, slot } = x, own = ownWish(seat), age = seat.asked ? (slot === null ? -1n : slot - (own ? seat.ownSlot : seat.askSlot)) : null, droppable = age !== null && age > (own ? byClock(DROP_SLOTS) : PUSH_LIFE);
   // an ask that has nothing to close is taken back in the same transaction as the money
   if (!x.position) return age !== null && !droppable && !paysOut(seat, slot) ? { steps: [], wait: "ask" } : { steps: ["take"], wait: x.owed ? "gain" : null };
   const part: Step[] = paysOut(seat, slot) ? ["part"] : [];
@@ -86,7 +92,7 @@ function ways(x: Stand): Omit<Ways, "endIn"> {
   if (age === null) return { steps: ["close", ...part], wait: null };
   const cancel: Step[] = droppable ? ["cancel"] : [];
   if (askOver(seat, slot, x.pyth)) return { steps: ["again", ...(x.dead !== null && (!x.listed || x.dead > END_SLOTS) ? ["end" as const] : []), ...cancel, ...part], wait: null };
-  return { steps: [...(mayAll(seat, slot) ? ["all" as const] : []), ...(slot !== null && slot - priceFrom(seat, slot) >= (x.pyth ? FINISH_PYTH_SLOTS : FINISH_SLOTS) ? ["finish" as const] : []), ...cancel, ...part], wait: "fill" };
+  return { steps: [...(mayAll(seat, slot) ? ["all" as const] : []), ...(slot !== null && slot - priceFrom(seat, slot) >= (x.pyth ? byClock(FINISH_PYTH_SLOTS) : FINISH_SLOTS) ? ["finish" as const] : []), ...cancel, ...part], wait: "fill" };
 }
 
 /** a gain that stays unpaid: Core pays the gains of a market all or not at all, out of the losses that others have settled */
