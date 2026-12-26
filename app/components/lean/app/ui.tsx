@@ -20,7 +20,7 @@ export const mono = { fontFamily: "var(--font-mono)" } as const;
 export const display = { fontFamily: "var(--font-display)" } as const;
 
 export const PageShell: FC<{ /** no longer shown */ eyebrow?: string; title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; testid?: string; /** true: 1280 px; "full": a page of figures, as wide as the trade page */ wide?: boolean | "full" }> = ({ title, subtitle, actions, children, testid, wide }) => (
-  <div data-testid={testid} data-engine="lean" className={`mx-auto w-full px-3 pb-12 pt-4 sm:px-4 ${wide === "full" ? "max-w-[1600px]" : wide ? "max-w-[1280px]" : "max-w-[1100px]"}`}>
+  <div data-testid={testid} data-engine="lean" className={`mx-auto w-full px-3 pb-6 pt-4 sm:px-4 ${wide === "full" ? "max-w-[1600px]" : wide ? "max-w-[1280px]" : "max-w-[1100px]"}`}>
     <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
       <div>
         <h1 className="font-display text-title font-medium text-ink">{title}</h1>
@@ -29,17 +29,11 @@ export const PageShell: FC<{ /** no longer shown */ eyebrow?: string; title: Rea
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
     <div className="flex flex-col gap-3">{children}</div>
-    <BetaFootnote />
   </div>
 );
 
-/** G2 of docs/lean-beta/in-app-copy.md, on every Lean page */
-export const BetaFootnote: FC = () => (
-  <p data-testid="lean-beta-footnote" className="mt-8 text-label text-soft">
-    Test network, no real money. Beta, not audited: you can lose everything you put in.{" "}
-    <Link href="/earn/risk" className="underline hover:text-[var(--text-secondary)]">Risks</Link>
-  </p>
-);
+/** the sentence about risk stands in the frame of the app now (components/lean/shell), on every page */
+export const BetaFootnote: FC = () => null;
 
 export const Panel: FC<{ title?: ReactNode; right?: ReactNode; children: ReactNode; testid?: string; className?: string; pad?: boolean }> = ({ title, right, children, testid, className = "", pad = true }) => (
   <section data-testid={testid} className={`rounded-panel bg-panel ${pad ? "p-3" : ""} ${className}`}>

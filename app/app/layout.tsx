@@ -18,6 +18,7 @@ import { MusicPlayer } from "@/components/ui/MusicPlayer";
 import { MainnetBetaBanner } from "@/components/layout/MainnetBetaBanner";
 import { MaintenanceBanner } from "@/components/layout/MaintenanceBanner";
 import { BetaGateBanner } from "@/components/beta/BetaGateBanner";
+import dynamic from "next/dynamic";
 import { ChromeGate } from "@/components/layout/ChromeGate";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { organizationSchema, websiteSchema } from "@/lib/structured-data";
@@ -27,6 +28,9 @@ import { GoogleAnalytics } from "@/components/analytics/GoogleAnalytics";
 import { CloudflareAnalytics } from "@/components/analytics/CloudflareAnalytics";
 import { SignGuardLine } from "@/components/v22/SignGuardLineLazy";
 import { BuildTag } from "@/components/v22/BuildTag";
+
+// The Lean app's own frame. Its code is not in the first load of a build of the older engine.
+const Shell = dynamic(() => import("@/components/lean/shell/Shell").then((m) => m.Shell));
 
 // Three families, self-hosted (next/font/local, OFL: app/fonts/OFL-*.txt), one variable WOFF2 each. No fetch of Google Fonts at build or run time.
 //   Geist           --font-sans     words
@@ -124,34 +128,38 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="preconnect" href="https://coin-images.coingecko.com" crossOrigin="anonymous" />
         <link rel="dns-prefetch" href="https://cdn.dexscreener.com" />
       </head>
-        <body suppressHydrationWarning className="min-h-screen antialiased">
+        <body suppressHydrationWarning className="antialiased">
         <JsonLd data={[organizationSchema(), websiteSchema()]} />
         <Providers>
           <AutoSignIn />
-          <div className="relative z-[1] flex min-h-screen flex-col">
-            <MaintenanceBanner />
-            <BetaGateBanner />
-            <ChromeGate>
-              <TickerBanner />
-              <MainnetBetaBanner />
-            </ChromeGate>
-            <ChromeGate hideOn={["/locked"]}>
-              <Header />
-              <ConnectionBar />
-            </ChromeGate>
-            <ChromeGate>
-              {/* PositionsBar + LiquidationAlert + ClosedPositionNotice, loaded once a wallet connects. */}
-              <WalletChrome />
-            </ChromeGate>
-            <main className="flex-1 pb-[60px] md:pb-0">{children}</main>
-            <ChromeGate hideOn={["/locked"]}>
-              <Footer />
-              <MobileBottomNav />
-            </ChromeGate>
-          </div>
-          <ChromeGate>
-            <MusicPlayer />
-          </ChromeGate>
+          {isLeanEngine() ? <Shell>{children}</Shell> : (
+            <>
+              <div className="relative z-[1] flex min-h-screen flex-col">
+                <MaintenanceBanner />
+                <BetaGateBanner />
+                <ChromeGate>
+                  <TickerBanner />
+                  <MainnetBetaBanner />
+                </ChromeGate>
+                <ChromeGate hideOn={["/locked"]}>
+                  <Header />
+                  <ConnectionBar />
+                </ChromeGate>
+                <ChromeGate>
+                  {/* PositionsBar + LiquidationAlert + ClosedPositionNotice, loaded once a wallet connects. */}
+                  <WalletChrome />
+                </ChromeGate>
+                <main className="flex-1 pb-[60px] md:pb-0">{children}</main>
+                <ChromeGate hideOn={["/locked"]}>
+                  <Footer />
+                  <MobileBottomNav />
+                </ChromeGate>
+              </div>
+              <ChromeGate>
+                <MusicPlayer />
+              </ChromeGate>
+            </>
+          )}
         </Providers>
         <GoogleAnalytics />
         <CloudflareAnalytics />

@@ -11,15 +11,15 @@ const quiet = (e: { key: string; preventDefault(): void }) => { if (e.key === "E
  * `error` is one line under the figure, in the box's own place, so nothing below moves (`room` keeps the line free from the start). Enter presses nothing.
  */
 export const Field = forwardRef<HTMLInputElement, Rest & {
-  label: ReactNode; value: string; onChange: (text: string) => void; unit?: ReactNode; onUnit?: () => void; unitLabel?: string; note?: ReactNode; /** the word after the note that fills the box with all of it */ onMax?: () => void; maxLabel?: string;
+  label: ReactNode; value: string; onChange: (text: string) => void; unit?: ReactNode; onUnit?: () => void; unitLabel?: string; note?: ReactNode; /** the word after the note that fills the box with all of it */ onMax?: () => void; maxLabel?: string; maxTestid?: string;
   error?: ReactNode; /** the other side of it, or a hint: "≈ 100.1 RAY". An error takes its place */ hint?: ReactNode; room?: boolean; testid?: string; unitTestid?: string; errorTestid?: string; className?: string;
-}>(({ label, value, onChange, unit, onUnit, unitLabel, note, onMax, maxLabel = "Max", error, hint, room, testid, unitTestid, errorTestid, className = "", id, readOnly, disabled, ...rest }, ref) => {
+}>(({ label, value, onChange, unit, onUnit, unitLabel, note, onMax, maxLabel = "Max", maxTestid, error, hint, room, testid, unitTestid, errorTestid, className = "", id, readOnly, disabled, ...rest }, ref) => {
   const own = useId(), at = id ?? own, line = error || hint || room;
   return (
     <div className={`rounded-btn border bg-raised px-[11px] py-2 transition-colors duration-[120ms] ${error ? "border-short" : "border-line focus-within:border-act hover:border-line-strong focus-within:hover:border-act"} ${disabled ? "opacity-60" : ""} ${className}`}>
       <div className="flex items-baseline justify-between gap-3 text-soft">
         <label htmlFor={at} className="shrink-0">{label}</label>
-        {note || onMax ? <span className="flex min-w-0 items-baseline gap-2">{note ? <span className="fig truncate text-[0.96em]">{note}</span> : null}{onMax ? <button data-k="max" type="button" disabled={disabled || readOnly} onClick={onMax} className={`relative cursor-pointer rounded-[3px] font-medium text-act before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:text-act-hover disabled:text-soft ${ringIn}`}>{maxLabel}</button> : null}</span> : null}
+        {note || onMax ? <span className="flex min-w-0 items-baseline gap-2">{note ? <span className="fig truncate text-[0.96em]">{note}</span> : null}{onMax ? <button data-k="max" type="button" data-testid={maxTestid} disabled={disabled || readOnly} onClick={onMax} className={`relative cursor-pointer rounded-[3px] font-medium text-act before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:text-act-hover disabled:text-soft ${ringIn}`}>{maxLabel}</button> : null}</span> : null}
       </div>
       <div className="flex items-baseline gap-2">
         {/* no type: the older pages' glow is on type="text" */}

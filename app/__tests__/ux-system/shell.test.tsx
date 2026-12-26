@@ -1,0 +1,57 @@
+// @vitest-environment happy-dom
+/** The frame of the Lean app: the trade page is the window, the network and the risk are always said, an incident is a line over the page, a test build's own line stands behind the chip. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+
+const h = vi.hoisted(() => ({ path: "/markets", network: "devnet", account: { wallet: null as unknown, tokenBalance: undefined as bigint | null | undefined } }));
+vi.mock("next/navigation", () => ({ usePathname: () => h.path }));
+vi.mock("next/dynamic", () => ({ default: () => () => <div data-testid="later" /> }));
+vi.mock("@/lib/config", async (o) => ({ ...(await o<object>()), getNetwork: () => h.network }));
+vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => h.account }));
+
+import { Shell } from "@/components/lean/shell/Shell";
+import { PageFault } from "@/components/lean/shell/Fault";
+import { setShellStatus, statusWords } from "@/components/lean/shell/status";
+import { setRuntimeIncident } from "@/lib/maintenance";
+
+beforeEach(() => { vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("no network"); })); });
+afterEach(() => { cleanup(); act(() => { setRuntimeIncident(null); setShellStatus({ price: null, fillSecs: null }); }); h.path = "/markets"; h.network = "devnet"; h.account = { wallet: null, tokenBalance: undefined }; vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+const page = () => render(<Shell><p data-testid="in">page</p></Shell>);
+
+describe("the frame", () => {
+  it("the trade page is the window: nothing scrolls outside it and nothing stands under it but the status line", () => {
+    h.path = "/trade/abc"; page(); expect(screen.getByTestId("shell").dataset.frame).toBe("terminal"); expect(screen.getByTestId("shell").className).toContain("h-dvh"); expect(screen.queryByTestId("lean-beta-footnote")).toBeNull(); expect(screen.getByTestId("shell-risk").textContent).toMatch(/lose everything/);
+  });
+  it("another page scrolls, and says the risk at its end on a phone", () => { page(); expect(screen.getByTestId("shell").dataset.frame).toBe("page"); expect(screen.getByTestId("lean-beta-footnote").textContent).toMatch(/not audited/); });
+  it("a page with its own screen has no frame", () => { h.path = "/locked"; page(); expect(screen.queryByTestId("shell")).toBeNull(); expect(screen.getByTestId("in")).toBeTruthy(); });
+  it("where one is, is marked in both bars; their names differ", () => {
+    h.path = "/portfolio"; page();
+    for (const n of ["Main navigation", "Bottom tab bar"]) expect(within(screen.getByRole("navigation", { name: n })).getByRole("link", { name: "Portfolio" }).getAttribute("aria-current")).toBe("page");
+    expect(within(screen.getByRole("navigation", { name: "Main navigation" })).getByRole("link", { name: "Trade" }).getAttribute("aria-current")).toBeNull();
+  });
+  it("the money that is free is there only with a wallet, a dash when it is not known", () => {
+    page(); expect(screen.queryByTestId("shell-free")).toBeNull(); cleanup(); h.account = { wallet: {}, tokenBalance: 2_397_080_000n }; page(); expect(screen.getByTestId("shell-free").textContent).toBe("$2,397.08"); cleanup(); h.account = { wallet: {}, tokenBalance: null }; page(); expect(screen.getByTestId("shell-free").textContent).toBe("–");
+  });
+});
+
+describe("what has to be read", () => {
+  it("devnet is said by the chip, on mainnet there is none and no test money is offered", () => {
+    page(); fireEvent.click(screen.getByTestId("devnet-chip")); expect(screen.getByTestId("devnet-note").textContent).toMatch(/test money only.*lose everything/); cleanup();
+    h.network = "mainnet"; page(); expect(screen.queryByTestId("devnet-chip")).toBeNull(); expect(screen.getByTestId("shell-risk").textContent).not.toMatch(/test network/i); fireEvent.click(screen.getByRole("button", { name: "More" })); expect(screen.queryByText("Get test money")).toBeNull();
+  });
+  it("the line of a test build is behind the chip and no bar; one that stops opening is a bar", () => {
+    vi.stubEnv("NEXT_PUBLIC_MAINTENANCE", "1"); vi.stubEnv("NEXT_PUBLIC_MAINTENANCE_MESSAGE", "TEST BUILD, it can stop at any time.");
+    page(); expect(screen.queryByTestId("maintenance-banner")).toBeNull(); fireEvent.click(screen.getByTestId("devnet-chip")); expect(screen.getByTestId("devnet-note").textContent).toContain("it can stop at any time"); cleanup();
+    vi.stubEnv("NEXT_PUBLIC_MAINTENANCE_BLOCK_WRITES", "1"); page(); expect(screen.getByTestId("maintenance-banner").textContent).toMatch(/stop at any time.*still close/); cleanup();
+    vi.stubEnv("NEXT_PUBLIC_MAINTENANCE_BLOCK_WRITES", "0"); h.network = "mainnet"; page(); expect(screen.getByTestId("maintenance-banner")).toBeTruthy();
+  });
+  it("an incident is a bar at once", () => { page(); act(() => setRuntimeIncident({ active: true, message: "Prices are late.", pauseOpens: true })); expect(screen.getByRole("alert").textContent).toMatch(/Prices are late\..*still close/); });
+  it("the status line does not call prices live before the terminal has said so, and a failing network wins", () => {
+    expect(statusWords({ price: null, fillSecs: null }, false).text).toBe("Connected"); expect(statusWords({ price: "live", fillSecs: 1.34 }, false).text).toBe("Live · fills in about 1.3 s"); expect(statusWords({ price: "stopped", fillSecs: 1 }, false).tone).toBe("warn"); expect(statusWords({ price: "live", fillSecs: 1 }, true)).toEqual({ text: "Reconnecting to Solana", tone: "warn" });
+    page(); act(() => setShellStatus({ price: "live" })); expect(screen.getByTestId("shell-status").textContent).toBe("Live");
+  });
+});
+it("a page that stopped says that money is not touched, gives the next step and keeps the reason for a report", () => {
+  const again = vi.fn(); vi.spyOn(console, "error").mockImplementation(() => {}); render(<PageFault error={new Error("x is undefined")} reset={again} where="trade" />);
+  expect(screen.getByRole("heading").textContent).toBe("This page stopped"); expect(screen.getByText(/not touched/)).toBeTruthy(); fireEvent.click(screen.getByRole("button", { name: "Try again" })); expect(again).toHaveBeenCalled(); expect(screen.getByText("x is undefined")).toBeTruthy();
+});

@@ -1,5 +1,6 @@
 "use client";
 
+import "./globals.css";
 import * as Sentry from "@sentry/nextjs";
 import { reportClientError } from "@/lib/obs/client-error-browser";
 import { useEffect } from "react";
@@ -26,36 +27,14 @@ export default function GlobalError({
     });
   }, [error]);
 
+  // the last boundary: the layout itself failed, so nothing of the app's code is used here but its colours
   return (
-    <html>
+    <html lang="en" data-theme="dark">
       <body>
-        <div style={{ 
-          display: "flex", 
-          flexDirection: "column", 
-          alignItems: "center", 
-          justifyContent: "center", 
-          minHeight: "100vh",
-          padding: "2rem",
-          fontFamily: "system-ui, sans-serif"
-        }}>
-          <h1 style={{ fontSize: "2rem", fontWeight: "bold", marginBottom: "1rem" }}>
-            Something went wrong
-          </h1>
-          <p style={{ color: "#666", marginBottom: "2rem" }}>
-            {error.message || "An unexpected error occurred"}
-          </p>
-          <button
-            onClick={reset}
-            style={{
-              padding: "0.75rem 1.5rem",
-              border: "1px solid #ddd",
-              borderRadius: "0.25rem",
-              background: "white",
-              cursor: "pointer"
-            }}
-          >
-            Try again
-          </button>
+        <div className="mx-auto flex min-h-dvh max-w-[460px] flex-col items-start justify-center gap-2 px-4">
+          <h1 className="text-title font-medium">Percolator stopped</h1>
+          <p className="text-soft">Your money and your positions are on the chain and are not touched by this.</p>
+          <button data-k="button" type="button" onClick={reset} className="mt-3 h-10 cursor-pointer rounded-btn bg-act px-4 font-medium text-on-act">Try again</button>
         </div>
       </body>
     </html>

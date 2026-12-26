@@ -32,7 +32,7 @@ import { oldest } from "@/lib/feed/limits";
 import { setPageDex } from "@/lib/feed/store";
 import { surfaceOf } from "@/lib/feed/surfaces";
 import { ListReadAt } from "./displayMarks";
-import { DataAgeStrip } from "./DataAgeStrip";
+import { DataAge } from "./DataAgeStrip";
 
 export interface LeanApp {
   adapter: EngineAdapter | null;
@@ -131,10 +131,11 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const [listReadAt] = useState(() => () => reads.current.m.readAt?.() ?? null);
   const [overdue] = useState(() => (t: number) => oldest(reads.current.data.overdue?.(t), reads.current.m.overdue?.(t)));
   const [waiting] = useState(() => (t: number) => oldest(reads.current.data.waiting?.(t), reads.current.m.waiting?.(t)));
+  const age = useMemo(() => ({ overdue, waiting }), [overdue, waiting]);
   return (
     <Ctx.Provider value={value}>
       <AccountCtx.Provider value={account}>
-        <LiveServers.Provider value={addons.ctx?.dep.orderServers ?? null}><MarketsCtx.Provider value={markets}><ListReadAt.Provider value={listReadAt}><DataAgeStrip overdue={overdue} waiting={waiting} />{children}</ListReadAt.Provider></MarketsCtx.Provider></LiveServers.Provider>
+        <LiveServers.Provider value={addons.ctx?.dep.orderServers ?? null}><MarketsCtx.Provider value={markets}><ListReadAt.Provider value={listReadAt}><DataAge.Provider value={age}>{children}</DataAge.Provider></ListReadAt.Provider></MarketsCtx.Provider></LiveServers.Provider>
       </AccountCtx.Provider>
     </Ctx.Provider>
   );

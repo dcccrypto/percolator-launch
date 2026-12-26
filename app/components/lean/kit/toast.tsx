@@ -27,12 +27,12 @@ const put = (t: ToastState) => {
 };
 const shut = new Set<string>();
 
-export interface OrderToast { id: string; sign(text?: string): void; sent(tx?: string | null): void; done(text: string, o?: { tx?: string | null }): void; fail(text: string, o: { moved: boolean | null; next?: string; tx?: string | null }): void; dismiss(): void }
+export interface OrderToast { id: string; sign(text?: string): void; /** `text`: what is happening meanwhile */ sent(tx?: string | null, text?: string): void; done(text: string, o?: { tx?: string | null }): void; fail(text: string, o: { moved: boolean | null; next?: string; tx?: string | null }): void; dismiss(): void }
 export function orderToast(title: string): OrderToast {
   const id = `order-${++n}`; let s: ToastState = { id, title, stage: "sign" };
   const go = (p: Partial<ToastState>) => put((s = { ...s, ...p }));
   go({});
-  return { id, sign: (text) => go({ stage: "sign", text }), sent: (tx) => go({ stage: "sent", text: undefined, tx: tx ?? s.tx }), done: (text, o) => go({ stage: "done", text, tx: o?.tx ?? s.tx }), fail: (text, o) => go({ stage: "failed", text, moved: o.moved, next: o.next, tx: o.tx ?? s.tx }), dismiss: () => dismissToast(id) };
+  return { id, sign: (text) => go({ stage: "sign", text }), sent: (tx, text) => go({ stage: "sent", text, tx: tx ?? s.tx }), done: (text, o) => go({ stage: "done", text, tx: o?.tx ?? s.tx }), fail: (text, o) => go({ stage: "failed", text, moved: o.moved, next: o.next, tx: o.tx ?? s.tx }), dismiss: () => dismissToast(id) };
 }
 /** one line that something happened, or did not */
 export const say = (title: string, tone: "done" | "failed" = "done", text?: string): void => put({ id: `say-${++n}`, title, text, stage: tone, plain: true });
