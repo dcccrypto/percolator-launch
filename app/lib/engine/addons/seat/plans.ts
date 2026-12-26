@@ -199,7 +199,10 @@ export async function planSettleClose(a: Base): Promise<EnginePlan> {
   const own = !old && infos[0] && infos[3] ? simulateRefresh(parsePortfolio(Buffer.from(infos[0].data)), new Map([[pool.market.toBase58(), parseMarket(Buffer.from(infos[3].data))]]), BigInt(context.slot)) : null;
   if (own && !own.ok && own.code === 107) throw new Error(OWES_MORE);
   const fresh = [seat.portfolio, pool.lpPortfolio].filter((_, i) => infos[i] && marketsOf(parsePortfolio(Buffer.from(infos[i]!.data))).length > 0), first = await losersFirst(ctx, pool, seat.portfolio).catch(() => null); // help only: without it the program decides
-  return { label: "finish the close", signers: [], instructions: [...(proof.crank && old ? [proof.crank] : []), ...(first ? [...first, ...fresh.reverse()] : fresh).map((k) => O.fresh(pool, k)), O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
+  // the program fills at the worse of the feed's price and the market's own, and nobody moves that one while no keeper runs: then it is moved a step first. It can only help, so what the relay would refuse is left out
+  const mark = infos[3] ? parseMarket(Buffer.from(infos[3].data)).markPrice : 0n, apart = feed ? (feed.price > mark ? feed.price - mark : mark - feed.price) : 0n;
+  const step = proof.crank && !old && (first?.length ?? 0) < 2 && apart * 1_000n > mark && (await wouldLand(ctx, a.wallet, [proof.crank]).catch(() => false));
+  return { label: "finish the close", signers: [], instructions: [...(proof.crank && (old || step) ? [proof.crank] : []), ...(first ? [...first, ...fresh.reverse()] : fresh).map((k) => O.fresh(pool, k)), O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
 }
 /** A position that no order can end (way-out.ts "clear"): Core's own clearing does. It never ends a market */
 export async function planClear(a: Base): Promise<EnginePlan> {
