@@ -29,6 +29,8 @@ import { UNLISTED_BLOCK_LINE } from "@/lib/engine/addons/views/user-price";
 import { costBlock } from "@/lib/engine/addons/launcher/token-costs";
 import { usePress } from "@/hooks/lean/usePress";
 import { PressChanged, positionChanged, sameSize, type Press } from "@/lib/engine/press";
+import { notePress } from "@/lib/obs/report/client";
+import { txFailure } from "@/lib/obs/report/press";
 
 let store: KeyStore | null = null;
 const keysOf = () => (store ??= browserKeys());
@@ -115,10 +117,12 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   useEffect(() => { presser.current = mine; setStatus(null); setFar(null); setByWallet(false); setStuck(false); return () => { presser.current = null; }; }, [mine]);
   // what may be signed and sent is the press's to say: bound to the wallet, the market and the position on the screen at the click (lib/engine/press.ts)
   const press = usePress(me58, cfg58), shown = () => (view ? heldOf(view) : view === null ? 0n : undefined);
+  const refusal = useRef<{ stage?: string; code?: string; sig?: string }>({});
   const say = (s: SeatStatus | null) => { if (here()) setStatus(s); };
 
   const act = useCallback(async (name: string, f: (p: Press) => Promise<SeatStatus>, done?: Settle, /** it only makes a position smaller */ follows?: boolean): Promise<boolean> => {
     const p = press(shown(), follows); // at the click, before anything is awaited
+    refusal.current = {};
     if (!me || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setStatus({ tone: "bad", text: "Connect a wallet first." }); done?.("failed"); return false; }
     if (!ctx || !at || !cfg) { setStatus({ tone: "bad", text: "This market is still loading. Press again in a moment." }); done?.("failed"); return false; }
     const g = gate();
@@ -128,9 +132,11 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     try {
       if (!pools.current.has(cfg58!)) { const { pool: p } = await readPool(ctx, cfg); pools.current.set(cfg58!, p); }
       p.check(); // an earlier press may have been waited for
-      const s = await f(p); say(s); done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed"); return s.tone === "good"; }
+      const s = await f(p); say(s); done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed");
+      if (s.tone !== "good") notePress({ action: `seat:${name}`, msg: s.text, ...refusal.current, level: s.unsure ? "error" : "warn" });
+      return s.tone === "good"; }
     // what stopped a press is said even on the page that was gone to
-    catch (e) { const s: SeatStatus = { tone: "bad", text: whyNot(e) }; if (e instanceof PressChanged) setStatus(s); else say(s); done?.(outcomeOf(e)); return false; }
+    catch (e) { const s: SeatStatus = { tone: "bad", text: whyNot(e) }; if (e instanceof PressChanged) setStatus(s); else say(s); done?.(outcomeOf(e)); const x = txFailure(e); if (x) notePress({ ...x, action: `seat:${name}`, msg: s.text }); return false; }
     finally { g.inflight = false; if (!g.landed) setBusy(null); over(); invalidateReads(); await Promise.all([read.mutate(), after()]).catch(() => {}); }
   }, [ctx, cfg58, me58, at58, wallet, read, after, view]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -166,6 +172,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     const t = clock.from(), t0 = Date.now(), asset = it?.asset ?? "", per = tokensPer(it); let ms: number | undefined, told = false; const before = bookOf(at58!);
     const good = (f: Fill): SeatStatus => ({ tone: "good", stage: "confirmed", text: filledText(f, w.buys, asset, per), tx: f.sig, ...(ms !== undefined ? { ms } : {}) });
     const end = await seatOrder({ ...base(), lane: lane!, keys: keysOf(), check: p.check }, v, w, (s) => {
+      if (s.at === "filling" && s.sig) refusal.current.sig = s.sig;
       if (s.at === "held") return say({ tone: "busy", stage: "held", text: s.text });
       if (s.at !== "confirmed") clock.mark(s.at, s.at === "filling" ? s.steps : undefined);
       if (s.at === "sent" || s.at === "filling") return say({ tone: "busy", stage: s.at, text: s.at === "sent" ? "Sent to the price servers" : "Filling…" });
@@ -190,6 +197,8 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       const now = await onceMore(end, v, freshSeat, (was, x) => heldOf(was) === heldOf(x));
       if (now && p.changed() === null) { say({ tone: "busy", stage: "held", text: AGAIN }); return fill(p, now, w, clock, done, undefined, true); }
     }
+    // what the record of a refused order says besides the words shown
+    if (end.kind !== "filled") refusal.current = { ...refusal.current, stage: end.kind === "unsure" ? "unsure" : "order", ...(end.kind === "refused" ? { code: end.why } : {}) };
     if (w.reduceOnly && here()) setStuck(chainMayClose(end));
     if (end.kind === "refused" && end.why === "spoil" && w.reduceOnly) { if (here()) setByWallet(true); return { tone: "bad", text: SPOILT }; }
     if (end.kind !== "filled" && told && place) dropAhead(place);

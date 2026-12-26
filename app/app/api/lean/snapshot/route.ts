@@ -14,6 +14,7 @@ import { worthKeeping } from "@/lib/engine/kept";
 import { getServerConnection } from "@/lib/server-rpc";
 import { clusterAllowsFaucet } from "@/app/api/lean/faucet/core";
 import { feedListJson } from "@/lib/feeds/list-json";
+import { observed } from "@/lib/obs/report/server";
 import { readIds } from "@/lib/feeds/registrar";
 
 export const dynamic = "force-dynamic";
@@ -58,7 +59,8 @@ async function manifestOf(origin: string): Promise<unknown> {
   return r.json();
 }
 
-export async function GET(req: NextRequest): Promise<NextResponse> {
+export const GET = observed("/api/lean/snapshot", handleGet);
+async function handleGet(req: NextRequest): Promise<NextResponse> {
   if (!isLeanEngine()) return NextResponse.json({ error: "not a Lean build" }, { status: 404 });
   const took: Record<string, number> = {}, now = Date.now(), page = snapshotPage(`/${req.nextUrl.searchParams.get("page") ?? ""}`), key = page ?? "", had = last.get(key);
   try {

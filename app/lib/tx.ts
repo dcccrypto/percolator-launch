@@ -29,6 +29,7 @@ import { withMarketTailsV22 } from "@/lib/v22/market-tails";
 import type { SelfHealResult } from "@/lib/self-heal";
 import { readU64LE } from "@/lib/u64le";
 import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-raw-signer";
+import { noteTxFailure } from "@/lib/obs/report/press";
 
 /**
  * PERC-8388: Lighthouse v2 program ID — Blowfish/Phantom wallet middleware injects
@@ -914,7 +915,12 @@ export function isTxCancelledError(err: unknown): boolean {
   return err instanceof TxCancelledError;
 }
 
-export async function sendTx({
+/** every failure of a send is recorded with its stage, program error and signature (lib/obs/report/press.ts), and thrown on unchanged */
+export async function sendTx(params: SendTxParams): Promise<string> {
+  try { return await sendTxRun(params); } catch (e) { noteTxFailure(e); throw e; }
+}
+
+async function sendTxRun({
   connection,
   wallet,
   instructions: instructionsIn,

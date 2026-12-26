@@ -12,6 +12,7 @@ import { createAccountInfoCoalescer, parseAccountInfoParams, thrownBy, type Send
 import { appUpstreams, redactJson, safeErrorText, sharedUpstreamPool, UpstreamRateLimitedError, type UpstreamSpec } from "@/lib/rpc-upstreams";
 import { RATE_LIMITED_RPC_ERROR } from "@/lib/server-rpc";
 import { appRpcOverride } from "@/lib/app-rpc-url";
+import { noteServer, visitOf } from "@/lib/obs/report/server";
 
 /**
  * AUD-RAPP #3563: results that mean "every upstream refused for rate". A single request answers HTTP 429 with one; a batch answers 429
@@ -158,9 +159,21 @@ function upstreamsFor(networkOverride?: "mainnet" | "devnet"): UpstreamSpec[] {
  */
 async function callUpstream(body: unknown, networkOverride?: "mainnet" | "devnet"): Promise<JsonRpcResponse> {
   const ups = upstreamsFor(networkOverride);
-  const data = await sharedUpstreamPool().post(ups, body, networkOverride ?? getDeploymentNetwork());
-  return redactJson(data, ups) as JsonRpcResponse;
+  const t0 = Date.now(), m = (body as { method?: unknown } | null)?.method, rpc = typeof m === "string" ? m : undefined;
+  try {
+    const data = await sharedUpstreamPool().post(ups, body, networkOverride ?? getDeploymentNetwork());
+    const ms = Date.now() - t0;
+    if (ms > SLOW_UPSTREAM_MS) noteServer({ route: "/api/rpc", level: "warn", msg: "slow upstream RPC call", rpc, ms });
+    return redactJson(data, ups) as JsonRpcResponse;
+  } catch (err) {
+    const limited = err instanceof UpstreamRateLimitedError;
+    noteServer({ route: "/api/rpc", status: limited ? 429 : 502, level: "error", msg: limited ? "every upstream RPC refused for rate" : `upstream RPC failed: ${safeErrorText(err, ups)}`, rpc, ms: Date.now() - t0, ...(limited ? { limit: "upstream-rpc" } : {}) });
+    throw err;
+  }
 }
+
+/** an upstream call slower than this is recorded */
+const SLOW_UPSTREAM_MS = 5_000;
 
 /**
  * Allowlist of JSON-RPC methods that may be proxied to Helius.
@@ -741,6 +754,7 @@ export async function POST(req: NextRequest) {
   // #2210: per-IP rate limit — Origin is spoofable, so cap drain rate regardless.
   // S3-C4: a batch is charged one unit per entry.
   if (await isRateLimited(req, rpcCallCost(body))) {
+    noteServer({ route: "/api/rpc", status: 429, msg: "refused: too many RPC calls from one address", limit: `rpc-proxy-${RATE_LIMIT_MAX}-calls-a-window`, visit: visitOf(req.headers) });
     return NextResponse.json(
       { jsonrpc: "2.0", error: { code: -32005, message: "Rate limit exceeded" }, id: null },
       { status: 429, headers: { "Retry-After": "2" } }
@@ -822,6 +836,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(result, { status: isRateLimitedResult(result) ? 429 : 200, ...(isRateLimitedResult(result) ? { headers: { "Retry-After": "5" } } : {}) });
   } catch (error) {
     console.error("[/api/rpc] Error:", safeErrorText(error));
+    noteServer({ route: "/api/rpc", status: 500, msg: `proxy failed: ${safeErrorText(error)}`, visit: visitOf(req.headers) });
     return NextResponse.json(
       { jsonrpc: "2.0", error: { code: -32603, message: "Internal RPC proxy error" }, id: null },
       { status: 500 }

@@ -13,13 +13,14 @@ import { clusterAllowsFaucet, clusterSeen, clusterSeenOnce, NO_NETWORK, sameOrig
 import { isMint } from "@/lib/feeds/collect";
 import { feedListJson } from "@/lib/feeds/list-json";
 import { NOT_HERE, readAdmin, readIds, registerFeed, WARM_ENV, warmFeed, type Deps } from "@/lib/feeds/registrar";
+import { observed } from "@/lib/obs/report/server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const fail = (status: number, body: Record<string, unknown>) => NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
-export async function GET(req: NextRequest): Promise<NextResponse> {
+async function handleGet(req: NextRequest): Promise<NextResponse> {
   const ids = readIds();
   // switched off here is an answer, not a failure: a 5xx is a console error on every page that asks
   if (!ids || !clusterAllowsFaucet()) return NextResponse.json({ program: "", set: "", feeds: [], off: true }, { headers: { "Cache-Control": "public, max-age=60" } });
@@ -36,7 +37,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   }
 }
 
-export async function POST(req: NextRequest): Promise<NextResponse> {
+async function handlePost(req: NextRequest): Promise<NextResponse> {
   const ids = readIds(), admin = readAdmin();
   if (!ids || !admin || !clusterAllowsFaucet()) return fail(503, { error: NOT_HERE });
   if (!sameOrigin(req.headers.get("origin"), req.headers.get("referer"), req.headers.get("host"))) return fail(403, { error: "forbidden" });
@@ -61,3 +62,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return fail(503, { error: "The token could not be checked right now. Try again shortly." });
   }
 }
+
+// every refusal and failure of this route is recorded (lib/obs/report/server.ts)
+export const GET = observed("/api/lean/feeds", handleGet);
+export const POST = observed("/api/lean/feeds", handlePost);

@@ -6,6 +6,7 @@ import { NOT_HERE, readAdmin, readIds } from "@/lib/feeds/registrar";
 import { RULES } from "@/lib/feeds/rules";
 import { qualifyingTokens } from "@/lib/feeds/tokens";
 import { failedName } from "@/lib/feeds/collect";
+import { observed } from "@/lib/obs/report/server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -15,7 +16,7 @@ const KEEP_MS = 10 * 60_000, RETRY_MS = 60_000;
 let kept: { at: number; results: Awaited<ReturnType<typeof qualifyingTokens>> | null; whole: boolean } | null = null;
 let looking: Promise<void> | null = null;
 
-export async function GET(): Promise<NextResponse> {
+async function handleGet(): Promise<NextResponse> {
   if (!readIds() || !readAdmin() || !clusterAllowsFaucet()) return NextResponse.json({ error: NOT_HERE, off: true }, { status: 503 });
   if (!kept || Date.now() - kept.at > (kept.whole && kept.results?.length ? KEEP_MS : RETRY_MS)) {
     looking ??= (async () => {
@@ -35,3 +36,6 @@ export async function GET(): Promise<NextResponse> {
   // an empty list, or one that a failed look left short, is asked for again soon
   return NextResponse.json({ results: kept.results }, { headers: { "Cache-Control": kept.whole && kept.results.length ? "public, s-maxage=600, stale-while-revalidate=600" : "public, s-maxage=30" } });
 }
+
+// every refusal and failure of this route is recorded (lib/obs/report/server.ts)
+export const GET = observed("/api/lean/qualifying", handleGet);
