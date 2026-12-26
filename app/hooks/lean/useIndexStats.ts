@@ -28,19 +28,22 @@ export function useIndexStats(): { /** the first answer is still on its way: a b
     const s = it.asset && !it.mint ? data?.stats?.[it.asset] ?? null : null; // a user token never borrows a major's figures, whatever it calls itself
     return s && indexMatchesMark(s.last, markUsd(it)) ? s : null;
   }, [data]);
+  // why an outside figure stands for a market we have nothing of (null while our answer is on its way: nothing is claimed yet)
+  const ours = day ? (day.markets ? "we have no record of this market yet" : "our own record cannot be read right now") : null;
   const forMarket = useCallback((it: Of): DayStats | null => {
     const own = ownOf(it), outside = outsideOf(it);
-    if (!own) return outside;
+    // no record of ours for it: the outside figure is said to be one
+    if (!own) return ours && outside && outside.change24h !== null ? { ...outside, note: `From an outside price source: ${ours}` } : outside;
     if (own.change24h !== null) return { ...outside, change24h: own.change24h };
     if (outside && outside.change24h !== null) return { ...outside, note: `From an outside price source: our own record of this market is ${own.hours} h old` };
     return own.since === null || own.hours < 1 ? outside : { ...outside, change24h: own.since, note: `Since our first price of it, ${own.hours} h ago` };
-  }, [ownOf, outsideOf]);
+  }, [ownOf, outsideOf, ours]);
   const volumeOf = useCallback((it: Pick<MarketItem, "address">) => (data?.volume ? data.volume[it.address.toBase58()] ?? 0 : null), [data]);
   // outside: by mint for a token, by symbol for a major, and for a major only when its figures are this market's
   const sparkOf = useCallback((it: Of): SparkLine | null => {
     const own = ownOf(it), outside = it.mint ? data?.lines?.[it.mint] ?? null : it.asset && outsideOf(it) ? data?.lines?.[it.asset] ?? null : null;
-    if (!own) return outside;
+    if (!own) return ours && outside ? outside.map(([x, y]): SparkLine[number] => [x, y, 1]) : outside;
     return own.change24h !== null ? own.line : joinLines(outside, own.line);
-  }, [data, ownOf, outsideOf]);
+  }, [data, ownOf, outsideOf, ours]);
   return { pending: !data && !error && !day?.markets, forMarket, volumeOf, sparkOf };
 }

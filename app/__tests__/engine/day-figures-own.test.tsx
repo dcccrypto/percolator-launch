@@ -14,7 +14,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 const open = () => {
   vi.stubGlobal("fetch", vi.fn(async (u: string) => new Response(JSON.stringify(u === "/api/lean/day"
     ? { markets: { [old.toBase58()]: own(7, null, 24), [young.toBase58()]: own(null, 2, 5), [quiet.toBase58()]: own(null, 3, 5) } }
-    : { tokens: { OLD: -1, YOUNG: 4 }, lines: { YOUNG: [[86_400, 0.95], [0, 1]] }, volume: {} }))));
+    : { tokens: { OLD: -1, YOUNG: 4, NONE: 6 }, lines: { NONE: [[86_400, 0.95], [0, 1]], YOUNG: [[86_400, 0.95], [0, 1]] }, volume: {} }))));
   return renderHook(() => useIndexStats(), { wrapper: ({ children }: { children: ReactNode }) => createElement(SWRConfig, { value: { provider: () => new Map() } }, children) });
 };
 
@@ -35,5 +35,11 @@ describe("24 h figures of a market", () => {
     await waitFor(() => expect(result.current.forMarket(of(quiet, "QUIET"))?.change24h).toBe(3));
     expect(result.current.forMarket(of(quiet, "QUIET"))?.note).toBe("Since our first price of it, 5 h ago");
     expect(result.current.sparkOf(of(quiet, "QUIET"))).toHaveLength(2);
+  });
+  it("a market we have nothing of: the outside figure and line, both marked", async () => {
+    const { result } = open(), none = of(Keypair.generate().publicKey, "NONE");
+    await waitFor(() => expect(result.current.forMarket(none)?.note).toBe("From an outside price source: we have no record of this market yet"));
+    expect(result.current.forMarket(none)?.change24h).toBe(6);
+    await waitFor(() => expect(result.current.sparkOf(none)!.map((p) => p[2])).toEqual([1, 1]));
   });
 });
