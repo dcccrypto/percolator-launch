@@ -180,6 +180,15 @@ export function formatMarkPrice(priceUsd: number | null | undefined, fallback = 
 }
 
 /**
+ * The price limit of an order (6 decimals), in the digits of formatMarkPrice but never stricter than what was signed: a buy's limit is rounded up, a sell's down.
+ */
+export function limitPriceText(atoms: bigint, buys: boolean): string {
+  const v = Number(atoms) / 1e6, text = formatMarkPrice(v), shown = Number(text.replace(/[^0-9.]/g, "")), step = 10 ** -(text.split(".")[1]?.length ?? 0);
+  if (!(buys ? shown < v : shown > v)) return text;
+  return formatMarkPrice(buys ? shown + step : shown - step, text);
+}
+
+/**
  * Derive a lightweight-charts `priceFormat: { type: 'price', precision, minMove }`
  * pair from a reference price, mirroring formatMarkPrice's magnitude bands.
  *

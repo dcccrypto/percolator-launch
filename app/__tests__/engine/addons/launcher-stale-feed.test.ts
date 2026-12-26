@@ -11,7 +11,7 @@ const recBuf = (market: PublicKey) => { const b = Buffer.alloc(L.MARKET_RECORD_S
 const STALE = "oracle price not obtained (leg X fails the freshness clause (publishTime 1, now 99, max age 60 s, postedSlot 1, slot 9)): distance to the source not checked";
 const find = vi.fn(async (m: PublicKey) => [{ address: m.equals(S) ? recS : recM, record: L.parseMarketRecord(recBuf(m)),
   verdict: m.equals(S) ? { ours: false, launchedByUs: true, verified: true, listable: false, why: STALE } : { ours: false, launchedByUs: true, verified: true, listable: false, why: "mark 1 and source price 9 fail markBandOk" } }]);
-vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<typeof import("@percolator/lean")>()), parseMarket: () => ({ statusName: "Active", markPrice: 45_000_000_000n, tradeFeeBps: 10n }) }));
+vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<typeof import("@percolator/lean")>()), parseMarket: () => ({ statusName: "Active", markPrice: 45_000_000_000n, tradeFeeBps: 10n, liqFeeBps: 50n, imBps: 1_000n, mmBps: 500n, minMm: 1_000n, fundingCfg: 0n }) }));
 vi.mock("@/lib/engine/addons/client", () => ({ companionClient: () => ({ findMarketRecord: find }) }));
 import { listLauncherMarkets } from "@/lib/engine/addons/launcher/reads";
 

@@ -6,8 +6,8 @@ import useSWR from "swr";
 import { leanDeploymentUrl } from "@/lib/engine/config";
 import { useLeanApp } from "../LeanAppProvider";
 
-/** the v2.2 release set: 6 core programs + 6 companions; retired / superseded ids in the manifest (risk_controller_legacy, _v8c) are not listed */
-const RELEASE_SET = ["percolator", "oracle_adapter", "reward_module", "insurance_module", "oracle_amm_matcher", "percolator_vault", "launcher", "feed_relay", "risk_controller", "position_custody", "earn_tranche", "buffer_tranche"];
+/** the programs this launch uses; other ids in the manifest (risk_controller_legacy, _v8c) are not listed */
+const RELEASE_SET = ["percolator", "oracle_adapter", "insurance_module", "percolator_vault", "launcher", "feed_relay", "risk_controller"];
 import { DeploymentGate, PageShell, Panel, explorerAddr, mono, tdCls, thCls } from "../ui";
 
 const ENDPOINTS: { path: string; what: string }[] = [
@@ -19,7 +19,7 @@ const ENDPOINTS: { path: string; what: string }[] = [
 export default function LeanDevelopers() {
   const app = useLeanApp();
   const base = indexerUrl();
-  // the full program list lives in the public deployment manifest; the adapter's info only carries the core six
+  // the full program list lives in the public deployment manifest; the adapter's info only carries the core ones
   const man = useSWR(leanDeploymentUrl() ?? null, async (u: string) => ((await (await fetch(u)).json()) as { programs?: Record<string, { id?: string }> }).programs ?? {}, { revalidateOnFocus: false });
   const fromManifest = Object.entries(man.data ?? {}).filter(([n, p]) => RELEASE_SET.includes(n) && typeof p.id === "string").map(([n, p]) => [n, p.id!] as const);
   const programs = (fromManifest.length ? fromManifest : Object.entries(app.info?.programs ?? {}).map(([n, k]) => [n, k.toBase58()] as const)).sort(([a], [b]) => RELEASE_SET.indexOf(a) - RELEASE_SET.indexOf(b));
@@ -35,7 +35,7 @@ export default function LeanDevelopers() {
                 {programs.map(([name, id]) => (
                   <tr key={name} data-testid="lean-dev-program" data-name={name} className="border-t border-[var(--border)]">
                     <td className={tdCls}>{name}</td>
-                    <td className={tdCls} style={mono}><a className="break-all hover:text-[var(--accent)]" href={explorerAddr(id)} target="_blank" rel="noreferrer">{id}</a></td>
+                    <td className={tdCls} style={mono}><a className="break-all hover:text-[var(--accent-text)]" href={explorerAddr(id)} target="_blank" rel="noreferrer">{id}</a></td>
                   </tr>
                 ))}
                 {programs.length === 0 && <tr><td className={tdCls} colSpan={2}>No program ids in this deployment.</td></tr>}
@@ -45,7 +45,7 @@ export default function LeanDevelopers() {
         </Panel>
         <Panel title="Quote token" testid="lean-dev-mint">
           <p className="text-[13px] text-[var(--text-secondary)]">Test USDC ({app.info?.quoteDecimals ?? 6} decimals), the collateral for every market.</p>
-          {mint ? <a data-testid="lean-dev-mint-link" className="mt-1 block break-all text-[13px] hover:text-[var(--accent)]" style={mono} href={explorerAddr(mint)} target="_blank" rel="noreferrer">{mint}</a> : null}
+          {mint ? <a data-testid="lean-dev-mint-link" className="mt-1 block break-all text-[13px] hover:text-[var(--accent-text)]" style={mono} href={explorerAddr(mint)} target="_blank" rel="noreferrer">{mint}</a> : null}
         </Panel>
         <Panel title="Public indexer" testid="lean-dev-indexer">
           {base ? <p className="text-[13px] text-[var(--text-secondary)]">Read-only JSON over HTTP at <span data-testid="lean-dev-indexer-url" style={mono}>{base}</span>.</p> : <p className="text-[13px] text-[var(--text-secondary)]">No indexer is configured for this build.</p>}

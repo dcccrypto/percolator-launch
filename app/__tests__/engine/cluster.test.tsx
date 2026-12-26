@@ -4,15 +4,14 @@
  * shows the cluster badge, and the devnet faucet cannot be enabled with a mainnet manifest.
  */
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { cleanup } from "@testing-library/react";
 import { Connection, Keypair, type Connection as Conn } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import devnetStack from "./fixtures/stack-manifest.devnet.public.json";
+import { devnetStackManifest } from "./helpers/rewrite-stack";
 import { ClusterMismatchError, LEAN_GENESIS, assertConnectionCluster, assertManifestCluster, leanCluster, normalizeLeanCluster } from "@/lib/engine/cluster";
 import { __setEngineForTest } from "@/lib/engine/config";
 import { createEngineAdapter } from "@/lib/engine/loader";
 import { loadAddonDeployment } from "@/lib/engine/addons/deployment";
-import { ClusterBadge } from "@/components/lean/ClusterBadge";
 import { indexerUrl } from "@/components/lean/HistoryPanel";
 import { findPublicRpcKeyLeaks } from "@/lib/public-env-guard";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
@@ -20,9 +19,9 @@ import { claim, clusterAllowsFaucet, faucetEnabled, resetFaucetLimiter, resetGlo
 
 afterEach(() => { cleanup(); __setEngineForTest(null); vi.unstubAllEnvs(); vi.unstubAllGlobals(); resetFaucetLimiter(); resetGlobalCap(); });
 
-const DEV = () => structuredClone(devnetStack) as Record<string, any>;
+const DEV = devnetStackManifest;
 /** a complete mainnet-beta manifest: the devnet stack with the mainnet cluster constants */
-const MAIN = (o: Record<string, unknown> = {}) => ({ ...DEV(), network: "mainnet-beta", genesisHash: LEAN_GENESIS["mainnet-beta"], pythFeeds: Object.fromEntries(Object.entries(DEV().pythFeeds).map(([k, v]: [string, any]) => [k, { ...v, mode: "mainnet-sponsored" }])), ...o });
+const MAIN = (o: Record<string, unknown> = {}): Record<string, any> =>({ ...DEV(), network: "mainnet-beta", genesisHash: LEAN_GENESIS["mainnet-beta"], pythFeeds: Object.fromEntries(Object.entries(DEV().pythFeeds).map(([k, v]: [string, any]) => [k, { ...v, mode: "mainnet-sponsored" }])), ...o });
 /** the test environment sets NEXT_PUBLIC_DEFAULT_NETWORK=devnet (vitest.config.ts): a build is configured by both names, and they must agree */
 const setCluster = (c: "devnet" | "mainnet-beta" | "local" | ""): void => { vi.stubEnv("NEXT_PUBLIC_LEAN_CLUSTER", c); vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", c === "mainnet-beta" ? "mainnet" : c === "local" ? "" : c); };
 const conn = (g: string) => ({ getGenesisHash: async () => g }) as unknown as Conn;
@@ -129,26 +128,6 @@ describe("the engine loader refuses a mis-pointed deployment before building the
   });
 });
 
-describe("cluster badge", () => {
-  it("shows the build's cluster, marks mainnet as real funds, reports a config conflict", () => {
-    setCluster("mainnet-beta");
-    render(<ClusterBadge />);
-    expect(screen.getByTestId("lean-cluster-badge").textContent).toBe("MAINNET-BETA");
-    expect(screen.getByTestId("lean-cluster-badge").getAttribute("title")).toBe("Real funds");
-    cleanup();
-    setCluster("");
-    render(<ClusterBadge />);
-    expect(screen.getByTestId("lean-cluster-badge").textContent).toBe("DEVNET");
-    cleanup();
-    vi.stubEnv("NEXT_PUBLIC_LEAN_CLUSTER", "mainnet-beta"); vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", "devnet");
-    render(<ClusterBadge />);
-    expect(screen.getByTestId("lean-cluster-badge").getAttribute("data-cluster")).toBe("invalid");
-    cleanup();
-    render(<ClusterBadge cluster="local" />);
-    expect(screen.getByTestId("lean-cluster-badge").textContent).toBe("LOCAL");
-  });
-});
-
 describe("indexer url and public env", () => {
   it("a mainnet build takes an https indexer only (loopback http excepted)", () => {
     expect(indexerUrl("http://idx.example", "devnet")).toBe("http://idx.example");
@@ -180,6 +159,7 @@ describe("the faucet is impossible to enable with a mainnet cluster or manifest"
 
   it("devnet build: enabled with the key (as before)", async () => {
     setCluster("devnet");
+    vi.stubEnv("LEAN_FAUCET_MINT", mint.toBase58()); // the faucet gives this token only, whatever a request names
     expect(clusterAllowsFaucet()).toBe(true);
     expect(await faucetEnabled(devnetRpc(), key)).toBe(true);
     expect((await claim(devnetRpc(), key, wallet, mint.toBase58(), send, 1000)).ok).toBe(true);

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { type Network, getConfig } from "@/lib/config";
 import { MAX_LEVERAGE_X } from "@/lib/market-params";
+import { isLeanEngine } from "@/lib/engine/config";
 
 // Routes where the marketing marquee is suppressed: the trading "workstation"
 // pages, where a scrolling slogan strip reads as unserious and eats vertical
@@ -68,10 +69,12 @@ export function TickerBanner() {
   }
 
   const isMainnet = network === "mainnet";
-  const items = isMainnet ? MAINNET_ITEMS : DEVNET_ITEMS;
+  const all = isMainnet ? MAINNET_ITEMS : DEVNET_ITEMS;
+  // Lean markets: most start without an insurance fund, and each has its own leverage limit
+  const items = isLeanEngine() ? all.filter((t) => !/insurance fund|x leverage/.test(t)) : all;
   const borderClass = isMainnet ? "border-[var(--accent)]/15" : "border-[var(--warning)]/15";
   const bgClass = isMainnet ? "bg-[var(--accent)]/[0.03]" : "bg-[var(--warning)]/[0.03]";
-  const colorClass = isMainnet ? "text-[var(--accent)]/70" : "text-[var(--warning)]/70";
+  const colorClass = isMainnet ? "text-[var(--accent)]/70" : "text-[var(--warning)]";
   const dotClass = isMainnet ? "text-[var(--accent)]/20" : "text-[var(--warning)]/20";
 
   return (

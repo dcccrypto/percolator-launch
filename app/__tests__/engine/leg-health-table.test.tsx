@@ -2,22 +2,12 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { PublicKey } from "@solana/web3.js";
-import { SIDE, STATUS, K_SCALE, type MktState, type PflState } from "@percolator/lean";
-import { moveMarketTo, portfolioHealth, type HealthInput } from "@/lib/engine/leg-health";
+import { portfolioHealth } from "@/lib/engine/leg-health";
 import type { EngineAccount, EnginePosition } from "@/lib/engine/types";
+import { E6, market, state as hedged } from "./helpers/hedged";
 
-const E6 = 1_000_000n;
-const mkt = (key: string, id: bigint): MktState => ({
-  key, marketId: id, status: STATUS.ACTIVE, markPrice: 100n * E6, lastOracleSlot: 1000n, maxStaleness: 100n, imBps: 500n, mmBps: 250n, liqFeeBps: 50n, maxMoveBps: 100n, minMm: 0n, maxFrontBps: 0n,
-  realizedPool: 0n, insurance: 0n, insFronted: 0n, totalPosPnl: 0n, oiLong: 1000n * E6, oiShort: 1000n * E6, rawBasisLong: 1000n * E6, rawBasisShort: 1000n * E6, adlLong: 1_000_000n, adlShort: 1_000_000n,
-  kLong: 5n * K_SCALE, kShort: 5n * K_SCALE, activeLegs: 2n, buffer: 0n, cumFronted: 0n, cumRepaid: 0n, cumBadDebtPaid: 0n,
-} as MktState);
-const leg = (index: number, side: number, market: string, id: bigint) => ({ index, side, market, marketId: id, rawBasis: 2n * E6, entryK: 5n * K_SCALE, posPnl: 0n, cachedMm: 5n * E6, cachedIm: 10n * E6, lastRefreshSlot: 1000n, lockedMm: 5n * E6, bankruptMark: 0 });
-const pf: PflState = { key: "P", owner: "O", dex: "D", capital: 15n * E6, totalLockedMm: 10n * E6, totalMm: 10n * E6, totalIm: 20n * E6, legs: [leg(0, SIDE.LONG, "MB", 1n), leg(1, SIDE.SHORT, "ME", 2n)] };
-const state: HealthInput = {
-  portfolio: pf, curSlot: 1001n,
-  markets: new Map(["MB", "ME"].map((k, i) => [k, moveMarketTo({ ...mkt(k, BigInt(i + 1)), totalPosPnl: 100n * E6 }, 91n * E6, 1001n)])),
-};
+/** both markets fell from $100 to $91: the long is past its own floor while the account still shows $25 */
+const state = hedged({ mb: market(1n, 91n * E6), me: market(2n, 91n * E6) });
 const h = portfolioHealth(state);
 const pos = (sym: string, hl: (typeof h.legs)[number]): EnginePosition => ({ marketId: sym, symbol: sym, side: hl.side, size: 2n * E6, rawSize: 2n * E6, notional: 182n * E6, unsettledPnl: 0n, bookedPnl: 0n, pnl: hl.side === "long" ? -18n * E6 : 18n * E6, maintenanceMargin: hl.maintenance, health: hl, marketAddress: hl.market });
 const account = {
@@ -27,6 +17,7 @@ const account = {
 
 vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
+  useLeanApp: () => ({ addons: {} }),
   useLeanAccount: () => ({ wallet: PublicKey.default, account, actions: { busy: null, status: null, error: null, close: async () => {}, deposit: async () => {}, withdraw: async () => {} }, quoteDecimals: 6, tokenBalance: 0n, refresh: async () => {} }),
   useLeanMarkets: () => ({ items: [], busy: null, status: null, actionError: null, closePosition: async () => {} }),
   useLeanAppFaucet: () => ({ enabled: false }),
@@ -41,17 +32,18 @@ describe("positions table (the #265 hedged case)", () => {
     const warn = screen.getByTestId("lean-hidden-risk");
     expect(warn.textContent).toContain("A position can be liquidated even though your account looks fine");
     const line = within(warn).getAllByTestId("lean-hidden-risk-line");
+    expect(line[0].textContent).toContain("BTC long can be liquidated now");
+    expect(line[0].textContent).toContain("This position has $2.45, below its minimum of $2.73.");
+    // last: the short is not a hidden risk, its account figure falls with the move that would liquidate it
     expect(line).toHaveLength(1);
-    expect(line[0].textContent).toContain("BTC long can be liquidated right now");
-    expect(line[0].textContent).toContain("$25.00");
   });
   it("each row carries its own health and liquidation price", () => {
     render(<PositionsTable />);
     const rows = screen.getAllByTestId("lean-position-row");
-    expect(rows.map((r) => r.getAttribute("data-health"))).toEqual(["liquidatable", "ok"].map((x, i) => h.legs[i].status === "unknown" ? "unknown" : h.legs[i].status));
+    expect(rows.map((r) => r.getAttribute("data-health"))).toEqual(["liquidatable", "near"]);
     const btc = rows[0];
     expect(within(btc).getByTestId("lean-position-health").textContent).toContain("Can be liquidated now");
-    expect(within(btc).getByTestId("lean-position-health").textContent).toContain("$2.45 of $4.55 needed");
+    expect(within(btc).getByTestId("lean-position-health").textContent).toContain("Position: $2.45, minimum $2.73");
     expect(within(btc).getByTestId("lean-position-liq").textContent).toMatch(/\$\d+\.\d\d/);
   });
   it("the account figure is labelled for what it is", () => {

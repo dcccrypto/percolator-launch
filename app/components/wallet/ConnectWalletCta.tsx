@@ -27,7 +27,7 @@ export const ConnectWalletCta: FC<{ label: string; testId?: string }> = ({ label
         type="button"
         data-testid={testId}
         onClick={() => openWalletModal()}
-        className={`${base} border-[var(--accent)]/50 bg-[var(--accent)]/[0.08] text-[var(--accent)] hover:border-[var(--accent)] hover:bg-[var(--accent)]/[0.15]`}
+        className={`${base} border-[var(--accent)]/50 bg-[var(--accent)]/[0.08] text-[var(--accent-text)] hover:border-[var(--accent)] hover:bg-[var(--accent)]/[0.15]`}
       >
         {label}
       </button>
