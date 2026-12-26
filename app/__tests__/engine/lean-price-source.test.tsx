@@ -53,7 +53,7 @@ describe("price source and smoothing lines", () => {
   });
   it("priceSourceLine says what the list read found, and nothing where it found nothing", () => {
     expect(priceSourceLine({ priceSource: "the token's own pool, read by the price servers" })).toBe("Price source: the token's own pool, read by the price servers.");
-    expect(priceSourceLine(mk(relay(), false, "BTC"))).toBeNull();
+    expect(priceSourceLine(mk(relay(), false, null))).toBeNull();
   });
 });
 
