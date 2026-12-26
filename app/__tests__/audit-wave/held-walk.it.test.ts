@@ -37,10 +37,10 @@ const rng = (seed: number) => {
 };
 type Rng = ReturnType<typeof rng>;
 /** one trader: money and size in whole units; `here`: they come back and want their money; `out`: they close at the price it went to, before it stopped */
-interface Seat { money: number; qty: number; long: boolean; here?: boolean; out?: boolean }
+interface Seat { money: number; qty: number; long: boolean; here?: boolean; out?: boolean; /** they came when the price had turned (`via`) */ later?: boolean }
 interface Scene {
-  pool: number; seats: Seat[]; /** seats without anything, in front of the others in the node's answer */ empty: number; /** the price goes there, in % of what it was */ to: number;
-  /** somebody closes the broke ones while the price is young: the other side is cut */ cut: boolean; state: "alive" | "dead" | "ending" | "ended"; buffer: number; moved: boolean; /** the price stopped more than a day ago */ late?: boolean;
+  pool: number; seats: Seat[]; /** seats without anything, in front of the others in the node's answer */ empty: number; /** the price goes there, in % of what it was */ to: number; /** ... by way of this */ via?: number;
+  /** somebody closes the broke ones while the price is young: the other side is cut */ cut: boolean | "first"; state: "alive" | "dead" | "ending" | "ended"; buffer: number; moved: boolean; /** the price stopped more than a day ago */ late?: boolean;
 }
 const crowd = (R: Rng, n: number): Seat[] => {
   const sides = R.pick(["long", "short", "equal", "mixed", "mixed"] as const), same = R.chance(0.3) ? R.pick([5, 10]) : 0; let last: Seat | null = null;
@@ -52,7 +52,8 @@ const crowd = (R: Rng, n: number): Seat[] => {
 const sceneOf = (seed: number): Scene => {
   const R = rng(seed), n = R.pick([1, 2, 2, 3, 4, 6, 9, 12, 20, 40]), seats = crowd(R, n), here = R.pick([0, 1, 1, 2, 3]);
   for (let i = 0; i < here; i++) { const s = R.pick(seats); s.here = true; s.out = R.chance(0.5); }
-  return { pool: R.pick([3_000, 5_000, 50_000, 50_000]), seats, empty: R.chance(0.3) ? 5 + R.int(20) : 0, to: R.pick([35, 60, 85, 100, 101, 110, 130, 200, 330]), cut: R.chance(0.35), state: R.pick(["alive", "dead", "dead", "ending", "ended"] as const), buffer: R.chance(0.4) ? R.pick([50, 2_000]) : 0, moved: R.chance(0.25), late: R.chance(0.35) };
+  const via = R.chance(0.35) ? R.pick([20, 50, 150, 250]) : undefined; if (via) for (const s of seats) if (R.chance(0.45)) { s.later = true; s.qty = (s.qty * 100) / via; }
+  return { pool: R.pick([3_000, 5_000, 50_000, 50_000]), seats, empty: R.chance(0.3) ? 5 + R.int(20) : 0, to: R.pick([35, 60, 85, 100, 101, 110, 130, 200, 330]), cut: R.chance(0.35), state: R.pick(["alive", "dead", "dead", "ending", "ended"] as const), buffer: R.chance(0.4) ? R.pick([50, 2_000]) : 0, moved: R.chance(0.25), late: R.chance(0.35), via };
 };
 const of = (n: number, s: Seat): Seat[] => Array.from({ length: n }, () => ({ ...s })), L10: Seat = { money: 2_000, qty: 10, long: true }, S10: Seat = { ...L10, long: false }, plain = { pool: 50_000, empty: 0, to: 100, cut: false, state: "dead", buffer: 0, moved: false } as const;
 /** what the reviewers of 26 Dec found, and what they used to show it */
@@ -61,13 +62,15 @@ const SCENES: Record<string, Scene> = {
   "nine longs, +10 %": { ...plain, seats: of(9, L10), to: 110 }, "nine longs, x2": { ...plain, seats: of(9, L10), to: 200 }, "nine longs, x3": { ...plain, seats: of(9, L10), to: 300 },
   "nine longs in the earlier dex": { ...plain, seats: of(9, L10), to: 110, moved: true },
   "a small pool, nine winners, x3.3": { ...plain, pool: 5_000, seats: of(9, { money: 1_000, qty: 1.1, long: true }), to: 330 },
-  "the other side cut to nothing, its owner broke too": { ...plain, seats: [{ money: 400, qty: 7, long: true }, { money: 410, qty: 7, long: false, here: true }], to: 35, cut: true },
+  "the other side cut to nothing, its owner broke too": { ...plain, seats: [{ money: 550, qty: 10, long: true }, { money: 125, qty: 10, long: false, later: true }], via: 20, to: 36, cut: "first", buffer: 2_000 },
+  "the other side cut in half, its owner broke too": { ...plain, seats: [{ money: 550, qty: 10, long: true }, { money: 62, qty: 5, long: false, later: true }], via: 20, to: 36, cut: "first", buffer: 2_000 },
+  "the other side cut to nothing, and its owner comes": { ...plain, seats: [{ money: 400, qty: 7, long: true }, { money: 410, qty: 7, long: false, here: true }], to: 35, cut: true, buffer: 2_000 },
   "450 empty seats in front of the one who stays away": { ...plain, seats: [{ ...L10 }, { ...L10, here: true, out: true }], to: 118, empty: 450, state: "ending" },
   "a flat winner beside one who can pay": { ...plain, seats: [{ ...L10, here: true, out: true }, { ...S10 }], to: 110 },
   "a flat winner beside a broke one": { ...plain, pool: 5_000, seats: [{ money: 1_000, qty: 5, long: false, here: true, out: true }, { money: 150, qty: 2.5, long: true }], to: 35 },
   "a flat winner whom thirteen absent pay, five at a time": { ...plain, pool: 4_000, seats: [{ ...S10, qty: 13, money: 4_000, here: true, out: true }, ...of(13, { money: 500, qty: 1.5, long: true })], to: 80 },
   "a flat winner where the market was settled short": { ...plain, pool: 3_000, seats: [{ money: 1_000, qty: 5, long: false, here: true, out: true }, { money: 150, qty: 2.5, long: true }], to: 35, state: "ended" },
-  "the other side cut to nothing, its owner can pay": { ...plain, seats: [{ money: 400, qty: 7, long: true }, { money: 4_000, qty: 7, long: false }], to: 35, cut: true, late: true },
+  "the other side cut to nothing, its owner can pay": { ...plain, seats: [{ money: 400, qty: 7, long: true }, { money: 4_000, qty: 7, long: false }], to: 35, cut: true, late: true, buffer: 2_000 },
   "a flat winner whom the absent can pay, a day later": { ...plain, pool: 3_000, seats: [{ ...S10, qty: 4, here: true, out: true }, { ...L10, qty: 4 }, { ...L10, qty: 4 }], to: 80, late: true },
   "forty on both sides, three come back": { ...plain, seats: [...of(20, { money: 100, qty: 1.5, long: true }), ...of(17, { money: 200, qty: 1.7, long: false }), { ...L10, here: true }, { ...S10, here: true }, { ...L10, here: true, out: true }], to: 130, buffer: 200 },
 };
@@ -93,21 +96,24 @@ async function build(sc: Scene, R: Rng, fixed: boolean) {
   const people: Person[] = [{ name: "creator", key: x.creator as Keypair }], accounts: PublicKey[] = [], book = (k: PublicKey): Portfolio => w.portfolio(k);
   for (let i = 0; i < sc.empty; i++) { const k = Keypair.generate(), a = Keypair.generate(); w.fund(k.publicKey); w.send(PO.newSeatIxs(pool, { wallet: k.publicKey, portfolio: a.publicKey }), [k, a]).must(); }
   if (sc.buffer) { const k = Keypair.generate(); w.fund(k.publicKey); keys.set(k.publicKey.toBase58(), k); const ata = getAssociatedTokenAddressSync(w.mint.publicKey, k.publicKey), { createAssociatedTokenAccountIdempotentInstruction: make, createTransferInstruction: pay } = await import("@solana/spl-token"), n = BigInt(sc.buffer) * U; w.send([make(k.publicKey, ata, k.publicKey, w.mint.publicKey), pay(w.tokenAccount(k.publicKey, n), ata, k.publicKey, n)], [k]).must(); const p = await planBufferAdd(s.ctx, { market: x.market, owner: k.publicKey, amount: n }); w.send(p.instructions, [k, ...(p.signers as Keypair[])]).must(); people.push({ name: "buffer", key: k }); }
-  for (const [i, q] of sc.seats.entries()) {
-    const k = Keypair.generate(); w.fund(k.publicKey); keys.set(k.publicKey.toBase58(), k); let account: PublicKey | null = null; if (i % 3 === 0) tick(PRICE);
+  const sit = async (i: number, q: Seat) => {
+    const k = Keypair.generate(); w.fund(k.publicKey); keys.set(k.publicKey.toBase58(), k); let account: PublicKey | null = null; if (i % 3 === 0) tick(market().markPrice);
     try { account = await sitDown({ ...s, wallet: k }, BigInt(q.money) * U, 0n); } catch (e) { throw new Error(`seat: ${(e as Error).message}`); }
     let done = false; for (let part = BigInt(Math.round(q.qty * 1e6)); part > 10_000n && !done; part = (part * 6n) / 10n) done = await order(k, account, q.long, part, false); if (!done) log.push(`no room for ${i}`);
     accounts.push(account); if (q.here) people.push({ name: `trader ${i}${q.out ? " (flat)" : ""}`, key: k, seat: { address: PO.deriveSeat(pool.program, pool.cfg, k.publicKey)[0], account } });
-  }
+  };
   async function order(k: Keypair, account: PublicKey, buys: boolean, qty: bigint, reduceOnly: boolean): Promise<boolean> {
     const nacl = (await import("tweetnacl")).default, v = (await PO.readSeat(conn, pool, k.publicKey))!, o = { seat: v.address, seq: v.seq, qty, worst: buys ? desk.price * 2n : desk.price / 2n, buys, reduceOnly, madeSlot: w.slot as bigint, lastSlot: (w.slot as bigint) + 40n }, b = PO.orderMessage(o);
     return !!desk.fill({ order: b.toString("base64"), sig: Buffer.from(nacl.sign.detached(b, k.secretKey)).toString("base64"), key: k.publicKey.toBase58(), portfolio: account.toBase58() }).ok;
   }
-  const target = (PRICE * BigInt(sc.to)) / 100n;
-  for (let i = 0; i < 400 && market().markPrice !== target && market().status === 0; i++) { const cur = market().markPrice, step = (cur * 80n) / 10_000n || 1n; tick(target > cur ? (cur + step > target ? target : cur + step) : cur - step < target ? target : cur - step); }
+  const move = (target: bigint) => { for (let i = 0; i < 400 && market().markPrice !== target && market().status === 0; i++) { const cur = market().markPrice, step = (cur * 80n) / 10_000n || 1n; tick(target > cur ? (cur + step > target ? target : cur + step) : cur - step < target ? target : cur - step); } };
+  for (const [i, q] of sc.seats.entries()) if (!q.later) await sit(i, q);
+  if (sc.via) { move((PRICE * BigInt(sc.via)) / 100n); for (let i = 0; i < 6; i++) { w.warp(120n); w.post(x, market().markPrice); w.crank(x); look(); } }
+  for (const [i, q] of sc.seats.entries()) if (q.later) await sit(i, q);
+  move((PRICE * BigInt(sc.to)) / 100n);
   for (const p of people) if (p.name.endsWith("(flat)") && market().status === 0) { const l = legOf(book(p.seat!.account), x.market); if (l?.rawBasis) { w.send([PO.fresh(pool, pool.lpPortfolio)]); const ok = await order(p.key, p.seat!.account, l.sideName === "short", PO.ALL, true); if (!ok) log.push(`${p.name} could not close`); } }
   const broke = (k: PublicKey) => { const r = simulateRefresh(book(k), new Map([[id, market()]]), w.slot); return !r.ok && r.code === 107; };
-  if (sc.cut) for (const a of accounts) if (market().status === 0 && legOf(book(a), x.market)?.rawBasis && broke(a) && (fixed || R.chance(0.7))) log.push(`cut by ${w.send([liquidatePortfolio(core, { dex: pool.dex, portfolio: a, markets: [x.market] })]).ok}`);
+  if (sc.cut) for (const a of accounts) if (market().status === 0 && legOf(book(a), x.market)?.rawBasis && broke(a) && (sc.cut === "first" ? !log.some((l) => l.startsWith("cut by")) : fixed || R.chance(0.7))) log.push(`cut by ${w.send([liquidatePortfolio(core, { dex: pool.dex, portfolio: a, markets: [x.market] })]).ok}`);
   /** somebody from outside does everything that anybody may do */
   const sweep = (claims = true) => {
     if (!w.exists(x.market) || market().status === 0) return;
@@ -219,7 +225,7 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
   // ---- exactly what was worked out: where all can pay, or where the market had ended already (then nothing depends on who comes first), and nobody took the buffer out from under it
   const exact = sc.state !== "alive" && (!owed.short || (started !== 0 && !sc.buffer)); add(exact ? "amounts compared" : "amounts depend on who comes first");
   if (exact) for (const p of people) { if (p.name === "buffer") continue; const want = owed.of(p.name === "creator" ? pool.lpPortfolio : p.seat!.account), got = has(p) - had.get(p.name)!; if (got !== want) bad.push(`${p.name}: got ${got}, owed ${want}`); }
-  const bads = [...new Set(bad)]; say(`${bad.length ? "BAD " : "ok  "}${name}: ${sc.seats.length} seats, ${sc.empty} empty, pool ${sc.pool}, to ${sc.to}, ${sc.state}${sc.cut ? ", cut" : ""}${sc.moved ? ", earlier dex" : ""}${sc.buffer ? `, buffer ${sc.buffer}` : ""}; ${size.most} bytes, ${size.units} units | ${log.join(" | ").slice(0, bad.length ? 6_000 : 700)}${bad.length ? `\n     -> ${bads.join("\n     -> ")}` : ""}`);
+  const bads = [...new Set(bad)]; say(`${bad.length ? "BAD " : "ok  "}${name}: ${sc.seats.length} seats, ${sc.empty} empty, pool ${sc.pool}, to ${sc.via ? `${sc.via} and then ` : ""}${sc.to}, ${sc.state}${sc.cut ? ", cut" : ""}${sc.moved ? ", earlier dex" : ""}${sc.buffer ? `, buffer ${sc.buffer}` : ""}; ${size.most} bytes, ${size.units} units | ${log.join(" | ").slice(0, bad.length ? 6_000 : 700)}${bad.length ? `\n     -> ${bads.join("\n     -> ")}` : ""}`);
   return { bad, count };
 }
 afterEach(() => { vi.restoreAllMocks(); invalidateReads(); forgetScans(); });
