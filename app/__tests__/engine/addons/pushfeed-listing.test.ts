@@ -98,6 +98,13 @@ beforeEach(() => { rows = []; cut = []; forgetScans(); resetFeedCache(); api.moc
 afterEach(() => vi.unstubAllGlobals());
 
 describe("market list", () => {
+  it("a record under somebody else's launcher config is no market of ours, activated or on a token's feed", async () => {
+    for (const o of [{ verified: 1 }, {}]) {
+      rows = []; const w = world(o); expect(await items()).toHaveLength(1);
+      k().toBuffer().copy(rows.find((x) => x.key.equals(w.record))!.data, 8); // the config a record names
+      forgetScans(); expect(await items()).toEqual([]); // not even its creator is shown it
+    }
+  });
   it.each<[string, Terms]>([["a 0.11% trading fee", { fee: 11n }], ["a 10% trading fee", { fee: 1_000n }], ["a liquidation that takes 99%", { liqFee: 9_900n }], ["a huge smallest margin", { minMm: 1_000_000_000n }], ["an early liquidation", { mm: 1_001n }]])(
     "a market made without this app that costs its traders more than ours is not listed: %s", async (_what, o) => { world(o); expect(await items()).toEqual([]); rows = []; world(); expect(await items()).toHaveLength(1); });
   it("a user market is listed with its token, flags, mint in the name, creator and record, though never verified", async () => {
