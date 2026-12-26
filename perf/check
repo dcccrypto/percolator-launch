@@ -69,7 +69,7 @@ const PROBE = () => {
     set("list", [...document.querySelectorAll('[data-testid="lean-market-row"]')].some((e) => e.getBoundingClientRect().height > 0));
     set("price", first('[data-testid="lean-mark"]', priced) || first('[data-testid="lean-market-row"]', priced));
     set("header", first('[data-testid="lean-market-header"]', priced));
-    set("ticket", first('[data-testid="lean-ticket"], [data-testid="lean-order-bar"]'));
+    set("ticket", first('[data-testid="lean-trade-side"], [data-testid="lean-order-bar"]'));
     set("chart", chart());
     set("main", first("main h1, main h2, h1"));
   };
@@ -172,7 +172,7 @@ async function presses(page) {
         const t0 = performance.now();
         const look = () => {
           const h = document.querySelector('[data-testid="lean-market-header"]');
-          if (h && h.textContent.slice(0, 40) !== w && /\$\s?\d/.test(h.textContent) && document.querySelector('[data-testid="lean-ticket"], [data-testid="lean-order-bar"]')) window.__sw = Math.round(performance.now() - t0);
+          if (h && h.textContent.slice(0, 40) !== w && /\$\s?\d/.test(h.textContent) && document.querySelector('[data-testid="lean-trade-side"], [data-testid="lean-order-bar"]')) window.__sw = Math.round(performance.now() - t0);
           else if (performance.now() - t0 < 10_000) requestAnimationFrame(look);
         };
         look();
