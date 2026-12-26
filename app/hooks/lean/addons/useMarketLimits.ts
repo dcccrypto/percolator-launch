@@ -24,6 +24,8 @@ import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { openTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
 import { withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { outcomeOf, UNCLEAR_MS, type Settle } from "@/hooks/lean/useTypedAmount";
+import { notePress } from "@/lib/obs/report/client";
+import { txFailure } from "@/lib/obs/report/press";
 
 /** the answer of one press of Withdraw, kept until the person dismisses it (it must outlive the market's card: taking out the last atoms of an ended market removes the card) */
 export interface LpResult { id: number; cfg: string; market: string; amount: bigint; outcome: PressOutcome; at: number }
@@ -137,6 +139,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     } catch (e) {
       if (e instanceof PressChanged && e.now !== undefined) onMoved?.(e.now);
       setActionError(friendlyRpcError(e));
+      const x = txFailure(e); if (x) notePress({ ...x, action: name, msg: friendlyRpcError(e) }); // which button, besides the transaction's own record (lib/tx.ts)
       settle?.(outcomeOf(e));
     } finally { inflight.free(); setBusy(null); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
   }, [ctx, wallet, swr, after, press, inflight, setBusy, setStatus, setStatusTx, setActionError]);

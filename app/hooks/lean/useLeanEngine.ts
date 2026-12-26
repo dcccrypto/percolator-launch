@@ -26,6 +26,8 @@ import { rateLimitRetryFetch } from "@/lib/engine/rpc";
 import { usePress } from "./usePress";
 import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
 import { outcomeOf, type Settle } from "./useTypedAmount";
+import { notePress } from "@/lib/obs/report/client";
+import { txFailure } from "@/lib/obs/report/press";
 
 export function useLeanConnection(): Connection {
   const { connection: shared } = useConnectionCompat();
@@ -158,6 +160,7 @@ export function useLeanActions(adapter: EngineAdapter | null, connection: Connec
       const code = errorCodeOf(e);
       setError(friendlyRpcError(e));
       if (code !== null) setStatus(`${name}: refused (${adapter.describeError(code)})`);
+      const x = txFailure(e); if (x) notePress({ ...x, action: name, msg: friendlyRpcError(e) });
       settle?.(outcomeOf(e));
     } finally { inflight.free(); setBusy(null); await refresh().catch(() => {}); }
   }, [adapter, connection, wallet, refresh, seedAccount, press, inflight, setBusy, setStatus, setError]);
