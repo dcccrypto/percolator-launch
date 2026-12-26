@@ -7,7 +7,7 @@
  *   (2) Line 287 (`SeatClose`): "Close all $X" displays `pos.notional` (chain mark, $100) instead of live
  *       `worth(100)` ($98) whenever `0 < gap < 3%` (`CLOSE_ASK_BPS`), contradicting "Closes at about $98" right below it.
  *   (3) Line 157 (`SeatTicket`): "Away from price now" renders "−0.00%" (buy) / "+0.00%" (sell) when `offBps === 0n`,
- *       and lines 160-161 show "Cost to close: 5.00%" above "Spread + crowding + fee: 0.00 + 0.00 + 0.00%".
+ *       and lines 160-161 show "Cost to close: 5.00%" above "Spread + size cost + fee: 0.00 + 0.00 + 0.00%".
  */
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";

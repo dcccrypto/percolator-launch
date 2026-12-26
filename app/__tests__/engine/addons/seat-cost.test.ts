@@ -1,6 +1,8 @@
 /** What the ticket says an order will fill at and cost. The first person on the test address read "Spread 1%" and paid 3% there and back: the side was crowded and nothing said so. */
 import { describe, expect, it } from "vitest";
 import { expectedFill, offText, priceNow, type Ask } from "@/lib/engine/addons/seat/cost";
+import { sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
+import { companions } from "@percolator/lean";
 import { quoteFor } from "@/lib/engine/addons/views/quote";
 import type { LimitsInput } from "@/lib/engine/addons/views/limits";
 import { fixtureLimits } from "./limits-fixture";
@@ -49,5 +51,28 @@ describe("the fee is the opening's alone: the chain charges nothing for a close"
   });
   it("an order that turns a position round pays on the part that opens", () => {
     const e = expectedFill(ask({ held: -U, buys: true, qty: 4n * U }))!; expect(e.opens).toBe(true); expect(e.feeBps).toBe(7n); // 10 bps on 3 of 4
+  });
+});
+
+describe("size cost: the share it names is the one the price is made of", () => {
+  const { utilFee } = companions.riskController, cap = 20n * U, cfg = fixtureLimits.cfg;
+  it("for any order that opens, the program's own rate at that share is the cost shown", () => {
+    for (const oi of [0n, 4n, 9n, 14n]) for (const qty of [1n, 3n, 6n]) for (const buys of [true, false]) {
+      const e = expectedFill(ask({ limits: market(oi * U), buys, qty: qty * U }))!, users = buys ? oi : 0n;
+      expect(e.use).toEqual({ bps: ((users + qty) * 10_000n) / 20n, alone: users === 0n }); expect(e.crowdBps).toBe(utilFee((users + qty) * U, cap, cfg.kinkBps, cfg.utilMaxBps));
+    }
+  });
+  it("of an order that turns a position round, the part that opens; a close has none", () => {
+    expect(expectedFill(ask({ held: -U, buys: true, qty: 4n * U }))!.use!.bps).toBe(1_500n); expect(expectedFill(ask({ held: U, buys: false }))!.use).toBeNull();
+  });
+  it("the words", () => {
+    const terms = { kinkBps: 5_000n, utilMaxBps: 200n }, say = (bps: bigint, alone = true, side: "long" | "short" = "long") => sizeCostHelp({ terms, side, use: { bps, alone } });
+    expect(say(7_000n)).toBe("Your order takes 70% of the room for longs. Above half, bigger orders cost more, up to 2%. A smaller order costs less.");
+    expect(say(7_000n, false, "short")).toBe("Your order and the shorts open now take 70% of the room for shorts. Above half, bigger orders cost more, up to 2%. A smaller order costs less.");
+    // at half and below nothing is charged: a smaller order would not cost less
+    expect(say(5_000n)).toBe("Your order takes 50% of the room for longs. Above half, bigger orders cost more, up to 2%."); expect(say(5_001n)).toMatch(/takes 51%.*A smaller order costs less\.$/); expect(say(40n)).toMatch(/takes less than 1% of/);
+    expect(sizeCostHelp({ terms: { kinkBps: 6_000n, utilMaxBps: 150n }, side: "short" })).toBe("Above 60% of the room for shorts, bigger orders cost more, up to 1.5%. A smaller order costs less.");
+    // not known: no number is made up; a market without it says so
+    expect(sizeCostHelp()).not.toMatch(/\d/); expect(sizeCostHelp({ terms: { kinkBps: 5_000n, utilMaxBps: 0n } })).toBe("This market charges nothing extra for a big order.");
   });
 });

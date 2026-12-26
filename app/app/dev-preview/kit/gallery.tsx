@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FC, type ReactNode } from "react";
+import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import {
   AddressLine, Button, ButtonLink, Card, Chip, DataTable, Dialog, Empty, Fact, Facts, Field, Figure, Help, Icon, IconButton, MarketLabel, Menu, NextStep, Notice, Page, PoolBar, PoolFacts, PoolMeter, Quick, Rows, SearchField, Segmented, Sheet, Side, Skeleton, Slider,
   Stat, StatTile, StatusWord, Tabs, TextArea, TextField, ToastCard, TwoLines, MenuItem, orderToast, say, type Column,
@@ -44,7 +45,7 @@ const All: FC = () => {
           <Field label="You put in" note="Free $2,397.08" value={amount} onChange={setAmount} unit="USDC" />
           <Quick label="Share of what is free" items={["10%", "25%", "50%", "Max"].map((label) => ({ label, onPick: () => setAmount("250.00") }))} />
           <Slider label="Leverage" min={1} max={2} room={1.6} value={lever} onChange={setLever} shown={`${lever.toFixed(1)}×`} text={`${lever} times`} from="1×" to="room for 1.6× now · market 2×" />
-          <Facts boxed><Fact label="Position" sub="100.1 RAY">$139.18</Fact><Fact label="Get in at" sub={<span className="text-warn">+1.80%</span>}>1.4156</Fact><Fact label="Cost to open" help="Spread and crowding together.">$2.64</Fact><Fact label="Liquidation" sub="-65.7%">0.4776</Fact></Facts>
+          <Facts boxed><Fact label="Position" sub="100.1 RAY">$139.18</Fact><Fact label="Get in at" sub={<span className="text-warn">+1.80%</span>}>1.4156</Fact><Fact label="Cost to open" help="Spread, size cost and fee together.">$2.64</Fact><Fact label="Liquidation" sub="-65.7%">0.4776</Fact></Facts>
           <Button kind={side} size="l" full>{side === "long" ? "Long" : "Short"} RAY · $139</Button>
         </div>
       </Set>
@@ -59,7 +60,7 @@ const All: FC = () => {
         <Segmented label="Size" size="s" value="b" onChange={() => {}} options={[{ id: "a", label: "Hour" }, { id: "b", label: "Day" }, { id: "c", label: "Week" }, { id: "d", label: "Off", disabled: true }]} className="w-full" />
       </Set>
       <Set name="Pool meter">
-        <div className="w-full max-w-[292px]"><PoolMeter pool={usd(1002)} {...pool}><PoolFacts spread="1.00%" crowding="+0.79%" crowdingSide="long" costs buffer={usd(200)} /></PoolMeter></div>
+        <div className="w-full max-w-[292px]"><PoolMeter pool={usd(1002)} {...pool}><PoolFacts spread="1.00%" sizeCost="+0.79%" sizeSide="long" costs buffer={usd(200)} /></PoolMeter></div>
         <div className="w-full"><PoolMeter size="l" pool={usd(12400)} longUsed={usd(3100)} longRoom={usd(1800)} shortUsed={usd(900)} shortRoom={usd(4000)} /></div>
         <div className="grid w-full max-w-[292px] gap-3"><PoolMeter size="s" pool={usd(10)} longUsed={usd(200)} longRoom={0n} shortUsed={0n} shortRoom={usd(400)} /><PoolMeter pool={null} longUsed={null} longRoom={null} shortUsed={null} shortRoom={null} /><PoolMeter pool={undefined} longUsed={undefined} longRoom={undefined} shortUsed={undefined} shortRoom={undefined} /></div>
       </Set>
@@ -75,7 +76,7 @@ const All: FC = () => {
         <div className="flex w-full flex-wrap gap-6"><StatTile label="Total" size="lg" value="$2,397.08" sub="in your wallet and markets" /><StatTile label="Free" value={undefined} /><StatTile label="Profit" size="sm" tone="short" value="-$4.21" help="Open positions only." /><Stat label="Funding 1h"><Figure kind="change" v={0.0104} dp={4} /></Stat></div>
       </Set>
       <Set name="Words and states">
-        <Row><Chip tone="warn"><b className="font-semibold">Devnet</b> test money</Chip><Chip>Free <span className="fig">$2,397.08</span></Chip><Chip soft>2×</Chip><Side side="long" lever="1.4×" /><Side side="short" /><StatusWord>Healthy</StatusWord><StatusWord tone="warn">Close to liquidation</StatusWord><StatusWord tone="short">Being liquidated</StatusWord><StatusWord tone="dim">Ended</StatusWord><span className="flex items-center gap-1">Crowding <Help label="crowding">The fuller a side is, the more it costs to join it.</Help></span></Row>
+        <Row><Chip tone="warn"><b className="font-semibold">Devnet</b> test money</Chip><Chip>Free <span className="fig">$2,397.08</span></Chip><Chip soft>2×</Chip><Side side="long" lever="1.4×" /><Side side="short" /><StatusWord>Healthy</StatusWord><StatusWord tone="warn">Close to liquidation</StatusWord><StatusWord tone="short">Being liquidated</StatusWord><StatusWord tone="dim">Ended</StatusWord><span className="flex items-center gap-1">{SIZE_COST} <Help label={SIZE_COST}>{sizeCostHelp()}</Help></span></Row>
         <Row><MarketLabel it={{ label: "RAY" }} name="RAY" text="l" size={30} side={<Chip soft>2×</Chip>} sub="Pool $1,002" /><MarketLabel it={{ label: "AVERY" }} name="AVERYLONGTOKENNAME · 28Eu" href="/markets" /></Row>
         <AddressLine address="HBCcoJrZ6fn5mx6WMF6vB9HNoqyPnjG1Jto9LYAtU8TE" />
         <div className="grid w-full gap-1.5"><Notice>Prices from 40 s ago. Updating.</Notice><Notice tone="warn" action={<Button size="s">Add money</Button>}>4% from liquidation.</Notice><Notice tone="error">The network did not answer. Trying again every few seconds.</Notice><NextStep action={<ButtonLink href="/faucet" size="s" kind="act">Get test USDC</ButtonLink>}>You need test money to trade.</NextStep></div>

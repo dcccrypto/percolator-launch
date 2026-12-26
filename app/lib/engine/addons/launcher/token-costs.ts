@@ -7,7 +7,7 @@ import { MAX_SPREAD_BPS, MIN_SPREAD_BPS } from "@/lib/feeds/rules";
  * The one that asks is `marketCostsMore`: nobody compares these numbers on their own.
  */
 export const TOKEN_COSTS = { tradeFeeBps: 10n, liqFeeBps: 50n, mmBps: 1_000n, minMm: 1_000n, imBps: 2_000n } as const;
-/** the same for its pool: the widest spread that can be chosen here, and the most that crowding adds (views/enable.ts) */
+/** the same for its pool: the widest spread that can be chosen here, and the most the size cost adds (views/enable.ts) */
 export const POOL_COSTS = { spreadBps: BigInt(MAX_SPREAD_BPS), utilMaxBps: 200n } as const;
 const poolCostsNoMore = (c: { spreadBps: bigint; utilMaxBps: bigint }): boolean => c.spreadBps <= POOL_COSTS.spreadBps && c.utilMaxBps <= POOL_COSTS.utilMaxBps;
 /** the most that funding moves in 8 hours, from one side to the other */

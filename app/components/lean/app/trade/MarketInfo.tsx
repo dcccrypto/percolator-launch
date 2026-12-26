@@ -11,6 +11,7 @@ import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/fundin
 import { limitsLines, limitsView, withCap, xs, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { marketLeverage } from "@/lib/engine/addons/seat/leverage";
+import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { closeLine } from "@/lib/engine/addons/seat/read";
 import { CLOSING, OTHERS_CLOSE } from "@/lib/engine/addons/seat/words";
 import { tokenQtyText, tokensPer } from "@/lib/engine/per-token";
@@ -53,8 +54,8 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
         <Answer q="Leverage" testid="info-leverage" more={lever?.why}>
           {lever ? <>Up to {xs(lever.x100).replace("x", "×")}</> : "–"}
         </Answer>
-        <Answer q="What it costs" testid="info-cost" more="The spread grows when your side holds more than half of what the market can take. The order box shows the exact cost before you press.">
-          {fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee. To close: no fee, no spread.</> : "–"}
+        <Answer q="What it costs" testid="info-cost" more={`${SIZE_COST}: ${sizeCostHelp({ terms: input?.cfg })} The order box shows the exact cost before you press.`}>
+          {fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee{input && input.cfg.utilMaxBps > 0n ? `, and a size cost of up to ${pct(input.cfg.utilMaxBps)}` : ""}. To close: no fee, no spread, no size cost.</> : "–"}
           <span data-testid="lean-funding-line" className="block text-soft" title="Paid all the time between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</span>
         </Answer>
         <Answer q="Protection" testid="info-protection" more={<>

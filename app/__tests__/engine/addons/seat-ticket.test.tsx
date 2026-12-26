@@ -85,10 +85,18 @@ describe("the size box keeps what was typed", () => {
 
 describe("what it costs is said before the press", () => {
   const crowd = (oi: bigint) => { const L = fixtureLimits; return item({ limitsInput: { ...L, cfg: { ...L.cfg, spreadBps: 100n, rcLong: oi }, lpSigned: -oi, market: { ...L.market, imBps: 2_000n, mmBps: 1_000n, oiLong: oi, oiShort: oi }, book: { loss: 0n, closeWinners: false } } }); };
-  const text = (id: string) => screen.getByTestId(id).textContent;
+  const text = (id: string) => screen.getByTestId(id).textContent, seatRich = (() => { const v = seat(); return { ...v, account: { ...v.account, equity: 5_000n * U, capital: 5_000n * U } }; })();
   it("an empty market: the spread and the fee; with an empty box already, as the least it can be", () => {
-    show(desk(), crowd(0n)); expect([text("seat-price"), text("seat-expected"), text("seat-cost"), text("seat-cost-parts")]).toEqual(["$100.00", "from $101.00", "from 1.10%", "spread 1.00% + crowding 0.00% + fee 0.10%"]);
-    type("seat-size-input", "100"); expect([text("seat-expected"), text("seat-cost"), text("seat-cost-parts")]).toEqual(["$101.00", "1.10% · $1.10", "spread 1.00% + crowding 0.00% + fee 0.10%"]); expect(text("seat-off")).toBe("+1.00%");
+    show(desk(), crowd(0n)); expect([text("seat-price"), text("seat-expected"), text("seat-cost"), text("seat-cost-parts")]).toEqual(["$100.00", "from $101.00", "from 1.10%", "spread 1.00% + size cost 0.00% + fee 0.10%"]);
+    type("seat-size-input", "100"); expect([text("seat-expected"), text("seat-cost"), text("seat-cost-parts")]).toEqual(["$101.00", "1.10% · $1.10", "spread 1.00% + size cost 0.00% + fee 0.10%"]); expect(text("seat-off")).toBe("+1.00%");
+  });
+  it("the first trader with a big order: size cost, by that one name, and why, at both places; a smaller order, and the empty box", () => {
+    // 14 of the 20 contracts a side may hold: 70%, two fifths of the way from half to full, of 2% at most
+    const why = "Your order takes 70% of the room for longs. Above half, bigger orders cost more, up to 2%. A smaller order costs less.", { container } = show(desk({ view: seatRich }), crowd(0n)), notes = () => [...container.querySelectorAll('[role="note"]')].map((n) => n.textContent);
+    expect(notes().filter((t) => t === "Above half of the room for longs, bigger orders cost more, up to 2%. A smaller order costs less.")).toHaveLength(2);
+    type("seat-size-input", "1400"); expect(text("seat-cost-parts")).toBe("spread 1.00% + size cost 0.80% + fee 0.10%"); expect(text("pool-size-cost")).toBe("+0.80%"); expect(screen.getByText("Size cost, long side")).toBeTruthy(); expect(notes().filter((t) => t === why)).toHaveLength(2);
+    type("seat-size-input", "500"); expect(text("seat-cost-parts")).toBe("spread 1.00% + size cost 0.00% + fee 0.10%"); expect(notes()).toContain("Your order takes 25% of the room for longs. Above half, bigger orders cost more, up to 2%.");
+    expect(container.textContent).not.toMatch(/crowd/i);
   });
   it("a crowded side: the dearer price before anybody types, and the order is sent with a limit beyond it", () => {
     show(desk(), crowd(17n * U)); expect(Number(text("seat-cost")!.replace(/[^0-9.]/g, ""))).toBeGreaterThan(1.5); type("seat-size-input", "100"); const about = Number(text("seat-expected")!.slice(1)); expect(about).toBeGreaterThan(101.5);

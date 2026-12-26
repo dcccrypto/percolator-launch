@@ -239,6 +239,6 @@ export function limitsLines(v: LimitsView, mark: bigint, /** tokens in one unit 
   if (v.lpLock === false) out.push("The liquidity provider's cover is thin right now: new orders may be refused until it recovers.");
   if (v.alwaysExitUnits > 0n) out.push(`Your position here: up to ${unitsText(v.alwaysExitUnits * per)} ${asset} close at the market's price, without a spread.`);
   if (v.handoffUnits > 0n) out.push(`${unitsText(v.handoffUnits * per)} ${asset} of your position were opened elsewhere: closing them here may be refused while the market is full.`);
-  if (v.utilBuyBps > 0n || v.utilSellBps > 0n) out.push(`Busy-market fee: ${v.utilBuyBps} bps on buys, ${v.utilSellBps} bps on sells.`);
+  if (v.utilBuyBps > 0n || v.utilSellBps > 0n) out.push(`Size cost now: from ${Number(v.utilBuyBps) / 100}% on buys, from ${Number(v.utilSellBps) / 100}% on sells.`);
   return out;
 }

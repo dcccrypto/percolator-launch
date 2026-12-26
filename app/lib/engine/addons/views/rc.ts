@@ -420,7 +420,7 @@ export const RC_REFUSAL_TEXT: Record<number, string> = {
 };
 /** the same code means something else when the call is a set-up / settings change (InitRisk, SetDials): 1023 is badParams there */
 export const RC_SETUP_REFUSAL_TEXT: Record<number, string> = {
-  1023: "the risk controller's settings were refused: the spread must be at least twice the market's trading fee, and the spread plus the utilisation fee must stay below the gap between the market's initial and maintenance margin",
+  1023: "the risk controller's settings were refused: the spread must be at least twice the market's trading fee, and the spread plus the size cost must stay below the gap between the market's initial and maintenance margin",
   1036: RC_REFUSAL_TEXT[1036],
 };
 /** 1023 is badParams on many paths; the spread wording is right only for InitRisk / SetDials, so other set-up steps get the generic one */

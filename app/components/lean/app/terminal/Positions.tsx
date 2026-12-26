@@ -36,9 +36,9 @@ const Part: FC<{ name: string; v: bigint | null; testid: string; strong?: boolea
 export const ProfitParts: FC<{ p: NonNullable<PositionRow["parts"]> }> = ({ p }) => (
   <Help label="this profit" testid="lean-pnl-parts" align="right">
       <Part testid="pnl-move" name={p.entryCost === null ? "Price since your fill" : "The price moved"} v={p.priceMove} />
-      {p.entryCost !== null ? <Part testid="pnl-entry" name="Spread and crowding, paid at the start" v={-p.entryCost} /> : null}
+      {p.entryCost !== null ? <Part testid="pnl-entry" name="Spread and size cost, paid at the start" v={-p.entryCost} /> : null}
       <Part testid="pnl-fee" name="Fee to open" v={-p.fee} /><Part testid="pnl-funding" name="Funding" v={p.funding} /><Part testid="pnl-net" name={p.funding === null ? "Before funding" : "Net"} v={p.net} strong />
-      <span className="mt-1 block text-soft">The part still open. Closing has no fee and no spread.{p.funding === null ? " Funding is in your money here; it cannot be split out in this browser." : ""}</span>
+      <span className="mt-1 block text-soft">The part still open. {p.entryCost !== null ? "Size cost: the more of a side's room an order took, the more it paid. " : ""}Closing has no fee, no spread and no size cost.{p.funding === null ? " Funding is in your money here; it cannot be split out in this browser." : ""}</span>
   </Help>
 );
 /** the figure, its per cent, and its parts: under it the two that matter, all of them behind the mark */
@@ -53,7 +53,7 @@ export const Profit: FC<{ r: PositionRow; under?: boolean; /** say in sight, not
 };
 export const EntryNow: FC<{ r: PositionRow; /** under each other, in a row of the table */ stack?: boolean; per?: bigint | null }> = ({ r, stack, per = tokensPer(r.item) }) => {
   if (per === null) return <>–</>; // the unit is not known: no price rather than one in the wrong unit
-  return <span className={`fig text-cell ${stack ? "grid text-right" : ""}`}><span data-testid="lean-position-entry" title={r.entry === null ? "Not known here: a fill is missing in the trade history" : "What you got in at, spread and crowding in it"}>{r.entry === null ? "–" : tokenPxText(r.entry, per)}</span> <span className={stack ? "text-soft" : undefined}><span aria-hidden="true" className="text-mark">→</span><span className="sr-only"> now </span> <span data-testid="lean-position-mark" data-live={r.live?.state} title={r.item ? `On chain ${tokenPxText(r.item.markPrice, per)}: liquidations are decided on that one` : undefined} className={r.live?.state === "stopped" ? "text-warn" : undefined}>{!r.item ? "–" : r.live?.state === "live" ? livePxText(r.live.px, per) : tokenPxText(r.live?.px ?? r.item.markPrice, per)}</span></span></span>;
+  return <span className={`fig text-cell ${stack ? "grid text-right" : ""}`}><span data-testid="lean-position-entry" title={r.entry === null ? "Not known here: a fill is missing in the trade history" : "What you got in at, spread and size cost in it"}>{r.entry === null ? "–" : tokenPxText(r.entry, per)}</span> <span className={stack ? "text-soft" : undefined}><span aria-hidden="true" className="text-mark">→</span><span className="sr-only"> now </span> <span data-testid="lean-position-mark" data-live={r.live?.state} title={r.item ? `On chain ${tokenPxText(r.item.markPrice, per)}: liquidations are decided on that one` : undefined} className={r.live?.state === "stopped" ? "text-warn" : undefined}>{!r.item ? "–" : r.live?.state === "live" ? livePxText(r.live.px, per) : tokenPxText(r.live?.px ?? r.item.markPrice, per)}</span></span></span>;
 };
 
 /** the close of a position in another market, over this page: its own desk, the same order and the same checks as on its own page */

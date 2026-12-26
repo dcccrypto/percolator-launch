@@ -5,8 +5,9 @@
  * opening only: a close charges the one who leaves nothing (Core `tradeClose` has no fee step; measured on devnet).
  */
 import { opensPosition, quoteFor } from "../views/quote";
-import type { LimitsInput } from "../views/limits";
+import { limitsView, type LimitsInput } from "../views/limits";
 import { basePrice, middle, pricesKnown } from "./servers";
+import type { SideUse } from "./size-cost";
 
 const BPS = 10_000n, U = 1_000_000n;
 const abs = (x: bigint) => (x < 0n ? -x : x);
@@ -24,8 +25,15 @@ export function pricedInput(i: LimitsInput | null | undefined, base: bigint, cap
 }
 
 /** bps of `now`, against the trader: `offBps` is how much worse the fill is than the price now (below 0 = better), `totalBps` that and the fee. `usd`: the same in money, for the size */
-export interface Expected { px: bigint; now: bigint; offBps: bigint; spreadBps: bigint; crowdBps: bigint; feeBps: bigint; totalBps: bigint; usd: bigint; opens: boolean }
+export interface Expected { px: bigint; now: bigint; offBps: bigint; spreadBps: bigint; crowdBps: bigint; feeBps: bigint; totalBps: bigint; usd: bigint; opens: boolean; /** how full its side is after it, which is what `crowdBps` is charged by; null = it opens nothing */ use: SideUse | null }
 export interface Ask { limits: LimitsInput | null | undefined; prices: readonly bigint[]; mark: bigint; capUsd: bigint | null | undefined; held: bigint; buys: boolean; qty: bigint; feeBps: bigint }
+
+/** the side once `opening` more contracts are held there, against the most it may hold: the two figures `previewOrder` reads the size cost from */
+export function sideUse(input: LimitsInput | null | undefined, buys: boolean, opening: bigint): SideUse | null {
+  if (!input || opening <= 0n) return null;
+  const v = limitsView(input), users = buys ? v.usersLong : v.usersShort;
+  return v.capacityUnits > 0n ? { bps: ((users + opening) * BPS) / v.capacityUnits, alone: users === 0n } : null;
+}
 
 /** null = not known, or the order would be refused: then there is no price to name */
 export function expectedFill(a: Ask): Expected | null {
@@ -38,7 +46,7 @@ export function expectedFill(a: Ask): Expected | null {
   const closing = (a.held > 0n && !a.buys) || (a.held < 0n && a.buys) ? (abs(a.held) < a.qty ? abs(a.held) : a.qty) : 0n;
   const feeBps = (a.feeBps * (a.qty - closing)) / a.qty;
   const worse = a.buys ? px - now : now - px, fee = (px * feeBps) / BPS, over = opens ? (abs(px - base) * BPS + base / 2n) / base : 0n, spread = opens ? (over < input!.cfg.spreadBps ? over : input!.cfg.spreadBps) : 0n;
-  return { px, now, offBps: (worse * BPS) / now, spreadBps: spread, crowdBps: over - spread, feeBps, totalBps: ((worse + fee) * BPS) / now, usd: ((worse + fee) * a.qty) / U, opens };
+  return { px, now, offBps: (worse * BPS) / now, spreadBps: spread, crowdBps: over - spread, feeBps, totalBps: ((worse + fee) * BPS) / now, usd: ((worse + fee) * a.qty) / U, opens, use: opens ? sideUse(input, a.buys, a.qty - closing) : null };
 }
 
 export const pct = (bps: bigint): string => `${(Number(bps) / 100).toFixed(2)}%`;
