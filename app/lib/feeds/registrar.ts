@@ -426,10 +426,10 @@ async function spreadFor(d: Deps, mint: string, v: Pick<Verdict, "ageHours" | "p
   return proposedSpreadBps(age, swing, newAge);
 }
 
-const DRY = `This token's price feed was made from pools that hold less than ${usd(SERVERS_SIDE_USD)} on a side now, and a feed keeps its pools for good. The token trades in other pools, but no price can come from them, so it cannot get a new market for now.`;
-/** none of the pools that the feed was made from can give it a price: the servers drop one that has too little on a side. One that is not among the token's 30 deepest has next to nothing */
+const DRY = `This token's price feed was made from pools that hold less than ${usd(SERVERS_SIDE_USD)} on a side now, and a feed keeps its pools for good. So thin a pool is pushed for next to nothing, so it cannot get a new market for now.`;
+/** none of the pools that the feed was made from can give it a price: one with too little on a side is pushed for next to nothing. One that is not among the token's 30 deepest has next to nothing */
 const isDry = (e: FeedEvent, pools: TokenFacts["pools"]): boolean => !kept(e, pools).length;
-/** the feed's pools that the servers still read */
+/** the feed's pools that hold enough on both sides */
 const kept = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] =>
   pools.filter((p) => e.p.some(([, at]) => p.pool === at) && Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= SERVERS_SIDE_USD);
 /** a sleeping feed is not woken while its pools and Jupiter's price are further apart than this from each other: the token may trade elsewhere by now */
@@ -441,7 +441,7 @@ function isApart(e: FeedEvent, f: TokenFacts, most: number): boolean {
 }
 /** the pools the feed keeps for good, as far as they can be listed: what its cap is counted over */
 const listedOf = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] => pools.filter((p) => p.dex !== "md" && e.p.some(([, at]) => p.pool === at));
-const APART = "The pools that this token's price feed reads are more than 2% from the token's price right now, so no price can come from them. Try again later.";
+const APART = "The pools that this token's price feed reads are more than 2% from the token's price elsewhere right now, so a market would start at the wrong one. Try again later.";
 /**
  * An existing feed: checked again before another market is built on it, with half the liquidity floor (a token near the floor must not flip between yes and no). A token
  * that collapsed since is refused; markets already on the feed keep it. A lookup that fails says nothing about the token: a feed that is running is answered. Woken if

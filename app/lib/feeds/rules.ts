@@ -6,7 +6,7 @@ import { pickUnitExp, type DexCode, type Flag, type QuoteCode, type Tier, FLAGS,
 
 export interface RuleConfig {
   minLiquidityUsd: number; standardLiquidityUsd: number; minAgeHours: number; newAgeHours: number; maxDisagreement: number;
-  /** a feed is made only from pools with this much on either side: a little above SERVERS_SIDE_USD, so that a small slip after somebody has paid does not leave the feed without a price */
+  /** a feed is made only from pools with this much on either side: a little above SERVERS_SIDE_USD, so that a small slip after somebody has paid does not spoil the feed */
   minQuoteSideUsd: number; /** a side of a market may always hold this much (test money only); 0 = no floor */ leastCapUsd: number; perIpPerHour: number;
   /**
    * From this many starts in a clock hour on, an address that has started one gets no other: a few addresses alone never use up the hour. With 25 an hour, 5 for each address
@@ -27,7 +27,7 @@ export interface RuleConfig {
   /** what the pushers can take (USER_FEEDS_MAX; they push feeds with a market first and stop there). Here it only gives an early answer when they are full: it is counted from reads that can be seconds old */
   maxFeeds: number;
 }
-/** the price servers drop a pool with less than this on either side (percolator-oracle-keeper, user pools) */
+/** a pool with less than this on either side is pushed for next to nothing: no feed is made from it, and none is woken on it. (The price servers have no such floor any more: such a pool still prices the markets that are there, with next to no room) */
 export const SERVERS_SIDE_USD = 5_000;
 /** a second pool is a source only with at least this share of the first one's depth: a small pool that drifts would stop the feed */
 export const SECOND_POOL_SHARE = 0.25;
@@ -105,7 +105,7 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   const jup = f.jupPriceUsd, priced = jup !== null && jup > 0;
   const gap = (p: PoolFact) => Math.abs(p.priceUsd - jup!) / jup!;
   const close = (p: PoolFact) => !priced || gap(p) <= cfg.maxDisagreement + 1e-9;
-  // pools with real money on both sides (the price servers drop any other), deepest first; only those on the price and old enough count for the floor, the tier, the cap and the sources
+  // pools with real money on both sides (any other is pushed for next to nothing), deepest first; only those on the price and old enough count for the floor, the tier, the cap and the sources
   const backed = pools.filter((p) => Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= cfg.minQuoteSideUsd).sort((a, b) => counted(b) - counted(a));
   // each of them old enough itself, as soon as one is: a pool made a minute ago would stay a source of this price for good, and its maker could take it off the price
   const old = (p: PoolFact) => p.createdAtMs !== null && nowMs - p.createdAtMs >= cfg.minAgeHours * 3_600_000;
