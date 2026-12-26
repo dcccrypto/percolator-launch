@@ -269,7 +269,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   if ((st.stage === "market" && !relay?.publicKey.equals(st.relay!)) || (st.stage === "made" && !(note && keysOf(note)))) throw new Error(st.buffered ? ELSEWHERE_BUFFERED : ELSEWHERE);
 
   // the money check comes before the first approval: a market nobody can open is worse than none
-  const problems = (usdc: bigint) => choiceProblems(a.choices, usdc, !!st.buffered), first = st.stage === "none";
+  const first = st.stage === "none", problems = (usdc: bigint) => choiceProblems(a.choices, usdc, !!st.buffered, !first);
   const [usdc, sol] = await lookTwice(d, once(early?.money, money), ([u, s]) => !problems(u).length && !(first && s < TOKEN_LAUNCH_SOL));
   const bad = problems(usdc);
   if (bad.length) throw new Error(bad.join(" "));
