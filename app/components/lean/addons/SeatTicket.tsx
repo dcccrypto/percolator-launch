@@ -37,6 +37,7 @@ import { BusyButton, ring } from "@/components/lean/app/kit";
 import { SplitLine } from "@/components/lean/app/SplitLine";
 import { pnlText, pnlTone } from "@/components/lean/app/PositionCells";
 import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText, tokensPer, toUnits } from "@/lib/engine/per-token";
+import { useWalletNetworkGuard } from "@/hooks/useWalletNetworkGuard";
 import { useLeanAccount, useLeanAppFaucet } from "@/components/lean/app/LeanAppProvider";
 import { Notice, explorerTx, inputCls, mono, shortKey, usd } from "@/components/lean/app/ui";
 
@@ -44,9 +45,13 @@ const BPS = 10_000n;
 
 const label = "text-[12px] text-[var(--text-secondary)]";
 const FIRST_DEPOSIT = 100_000_000n;
+/** why a box that is not empty says nothing: what was typed is not an amount */
+export const badNumber = (t: string): string | null => (t.trim() === "" || parseUnits(t, 6) !== null ? null : t.includes(",") ? "Use a dot for decimals, like 1.5" : /^\s*\d*\.\d{7,}\s*$/.test(t) ? "Use up to 6 decimals" : "Use digits only, like 1.5");
 
 export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void }> = ({ it, d, buys, setBuys }) => {
   const a = useLeanAccount(), faucet = useLeanAppFaucet(), connected = !!a.wallet;
+  const guard = useWalletNetworkGuard(), { reportTxError, clearNetworkWarning } = guard;
+  useEffect(() => { if (d.status?.tone === "bad") reportTxError(d.status.text); else if (d.status?.tone === "good") clearNetworkWarning(); }, [d.status?.tone, d.status?.text, reportTxError, clearNetworkWarning]);
   // the wallet's part of a page that just opened is on its way: that is worth a line only when it takes long
   const [late, setLate] = useState(false); useEffect(() => { const t = setTimeout(() => setLate(true), 3_000); return () => clearTimeout(t); }, []);
   const box = useTypedAmount("order", it.address.toBase58()), /* a first deposit that may still land keeps its amount and stays locked: the box is not empty when it is empty, it then offers the usual amount again */ cashBox = useTypedAmount("seat-first", it.address.toBase58(), true), inUsd = box.usd, money = cashBox.text;
@@ -127,7 +132,8 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
     const text = atLever(l, r, pick.x); setPick({ ...pick, text }); box.type(text);
   } };
   const liq = after && cost?.opens && it.margins && it.limitsInput ? afterOrder({ held, buys, qty: q!, px: cost.px, mark: it.markPrice, feeBps: cost.feeBps, mmBps: closeLine(it.margins, !!it.limitsInput.book), minMm: it.limitsInput.market.minMm, imBps: it.margins.imBps, equity: noSeat ? behind : view!.account.equity, others: false }).liq : null;
-  const verb = buys ? "Buy" : "Sell", amount = notional ? usd(notional) : "";
+  // dollars typed to the cent come back as typed: the size in units is rounded down, and $50 would read $49.99
+  const verb = buys ? "Buy" : "Sell", amount = notional ? usd(inUsd && entered !== null && entered % 10_000n === 0n && entered - notional >= 0n && entered - notional < 10_000n ? entered : notional) : "";
 
   // the words on the button, held while it is working: the panel can learn of the new seat half way, and the button must not change its size under a finger
   const go = noSeat ? `Deposit ${paying ? `${usd(paying)} ` : ""}and ${verb.toLowerCase()} ${amount}` : d.mayTrade || !view || !d.knows ? `${verb} ${amount}` : `Allow and ${verb.toLowerCase()} ${amount}`;
@@ -155,6 +161,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
             <span className="text-[12px] tabular-nums text-[var(--text-secondary)]">wallet {a.tokenBalance == null ? "…" : usd(a.tokenBalance)}</span>
           </div>
           <input id="seat-money" data-testid="seat-money" className={`${inputCls} text-right text-[16px]`} style={mono} inputMode="decimal" autoComplete="off" value={money ?? formatUnits(start, 6, 2)} readOnly={moneyBox.locked} onChange={(e) => moneyBox.type(e.target.value)} />
+          {money !== null && badNumber(money) && <p data-testid="seat-money-bad" className="mt-1 text-[12px] text-[var(--warning)]">{badNumber(money)}</p>}
           {short && <p data-testid="seat-money-short" className="mt-1 text-[12px] text-[var(--warning)]">You only have {usd(walletMoney)} in your wallet.</p>}
           {faucet.enabled && (walletMoney === 0n || !!faucet.msg) && a.tokenBalance != null && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">
@@ -174,7 +181,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
           onClick={() => box.convert(q && q > 0n ? (inUsd ? formatUnits(tokenQty(q, per), 6, 6) : formatUnits((q * base) / 1_000_000n, 6, 2)) : "", !inUsd)}
           className={`w-20 shrink-0 truncate rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] px-1 text-[12px] font-medium text-[var(--text)] transition-colors hover:border-[var(--accent)] ${ring}`}>{inUsd ? "USD" : asset} <span aria-hidden="true" className="text-[var(--accent-text)]">⇄</span></button>
       </div>
-      <div className="mt-1 text-right text-[12px] tabular-nums text-[var(--text-secondary)]" style={mono} data-testid="seat-size-other">{notional === null ? (size.includes(",") ? "Use a dot for decimals, like 1.5" : "Enter a size") : inUsd ? `≈ ${tokenQtyText(q, per)} ${asset}` : `≈ ${usd(notional)}`}</div>
+      <div className="mt-1 text-right text-[12px] tabular-nums text-[var(--text-secondary)]" style={mono} data-testid="seat-size-other">{notional === null ? (badNumber(size) ?? "Enter a size") : inUsd ? `≈ ${tokenQtyText(q, per)} ${asset}` : `≈ ${usd(notional)}`}</div>
       <div className="mt-1.5 flex gap-1.5">
         {[10n, 25n, 50n, 90n].map((p) => (
           <button key={String(p)} type="button" data-testid={`seat-size-pct-${p}`} disabled={!max || box.locked} className={`min-h-8 flex-1 rounded-sm border border-[var(--border)] text-[12px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)] hover:text-[var(--text)] disabled:opacity-40 pointer-coarse:min-h-10 ${ring}`} onClick={() => max && setQty((max * p) / 100n)}>{String(p)}%</button>
@@ -213,12 +220,13 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
           </BusyButton>
         </>
       )}
+      {/* right under the button it greys. With a position the close buttons follow: the room is kept, so that they do not move under a finger when the reason comes and goes with the price */}
+      <div className={pos ? "min-h-11" : ""}>{stop && !(it.walletUnknown && view === undefined && !late) && <p data-testid="seat-stop" className="mt-2 text-[12px] leading-[18px] text-[var(--warning)]">{stop}</p>}</div>
+      {guard.networkWarning && <p data-testid="seat-wrong-network" role="alert" className="mt-2 text-[12px] text-[var(--warning)]">{guard.networkWarning}</p>}
       <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
       <SeatClose it={it} d={d} />
       {d.under && (!pos || d.under.two || d.under.forced) && <div className="mt-3"><Notice tone="warn" testid="seat-under">{underText(d.under, it.margins ? closeLine(it.margins, !!it.limitsInput?.book) : null, per, asset)} <a className="underline" href={explorerTx(d.under.sig)} target="_blank" rel="noreferrer">View</a></Notice></div>}
-      {/* below the buttons: it comes and goes with the price, and must not move them under a finger */}
-      {stop && !(it.walletUnknown && view === undefined && !late) && <p data-testid="seat-stop" className="mt-2 text-[12px] text-[var(--warning)]">{stop}</p>}
-      {d.status && <SeatStatusLine d={d} />}
+      {d.status && !(d.moneyPress && a.wallet && view) && <SeatStatusLine d={d} />}
     </section>
   );
 };
@@ -355,7 +363,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
 const Loses: FC<{ d: SeatDesk }> = ({ d }) => { const k = d.view ? loses(d.view.seat, d.myKey) : null; return k ? <span data-testid="seat-loses"> Four devices may trade already, so {shortKey(k)} loses its place.</span> : null; };
 
 /** the money in this market: in, out, and which devices may trade with it */
-export const SeatMoney: FC<{ d: SeatDesk; it: Pick<MarketItem, "limitsInput"> & Partial<Pick<MarketItem, "coreState" | "official" | "mint">>; /** the price now: what the money is worth is counted at it */ live?: Live }> = ({ d, it, live }) => {
+export const SeatMoney: FC<{ /** its own presses answer here (the portfolio says them itself) */ statusHere?: boolean; d: SeatDesk; it: Pick<MarketItem, "limitsInput"> & Partial<Pick<MarketItem, "coreState" | "official" | "mint">>; /** the price now: what the money is worth is counted at it */ live?: Live }> = ({ d, it, live, statusHere }) => {
   const v = d.view, a = useLeanAccount(), box = useTypedAmount("seat-money", v?.address.toBase58() ?? "", true), text = box.text ?? "";
   if (!a.wallet || !v) return null;
   const amount = parseUnits(text, 6), over = amount !== null && a.tokenBalance != null && amount > a.tokenBalance, off = d.busy !== null, pos = v.account.positions[0];
@@ -373,10 +381,12 @@ export const SeatMoney: FC<{ d: SeatDesk; it: Pick<MarketItem, "limitsInput"> & 
       </dl>
       <div className="mt-3 flex gap-2">
         <input data-testid="seat-amount" className={inputCls} inputMode="decimal" aria-label="Amount in USDC" placeholder="USDC" value={text} readOnly={box.locked} onChange={(e) => box.type(e.target.value)} />
-        <BusyButton variant="secondary" data-testid="seat-deposit" disabled={still || !amount || over} busy={d.busy === "deposit"} onClick={() => amount && void d.enter(amount, d.knows && !d.mayTrade, box.sending())}>Deposit</BusyButton>
-        <BusyButton variant="secondary" data-testid="seat-withdraw" disabled={still || /* the program pays nothing out while a close is open (1042) */ !out || /* all of the money is behind the position */ (!!pos && free === 0n) || (text.trim() !== "" && (!amount || tooMuch))} busy={d.busy === "withdraw"} onClick={() => void d.leave(text.trim() ? amount ?? undefined : undefined, box.sending())}>{text.trim() ? "Withdraw" : pos ? "Withdraw free" : "Withdraw all"}</BusyButton>
+        <BusyButton variant="secondary" data-testid="seat-deposit" disabled={still || !amount || over} busy={d.busy === "deposit"} busyText="Depositing" onClick={() => amount && void d.enter(amount, d.knows && !d.mayTrade, box.sending())}>Deposit</BusyButton>
+        <BusyButton variant="secondary" data-testid="seat-withdraw" disabled={still || /* the program pays nothing out while a close is open (1042) */ !out || /* all of the money is behind the position */ (!!pos && free === 0n) || (text.trim() !== "" && (!amount || tooMuch))} busy={d.busy === "withdraw"} busyText="Withdrawing" onClick={() => void d.leave(text.trim() ? amount ?? undefined : undefined, box.sending())}>{text.trim() ? "Withdraw" : pos ? "Withdraw free" : "Withdraw all"}</BusyButton>
       </div>
       {d.knows && !d.mayTrade && !!amount && !over && <p data-testid="seat-deposit-allows" className="mt-1 text-[12px] text-[var(--text-secondary)]">A deposit also allows this browser to trade here for about {slotsToText(KEY_SLOTS)}.<Loses d={d} /></p>}
+      {badNumber(text) && <p data-testid="seat-amount-bad" className="mt-1 text-[12px] text-[var(--warning)]">{badNumber(text)}</p>}
+      {statusHere && d.moneyPress && <SeatStatusLine d={d} />}
       <BoxNote boxes={[box]} busy={off} testid="seat-money-wait" />
       {!paysOut(v.seat, slotHere(v, d.lane.slot)) && <p data-testid="seat-money-closing" className="mt-1 text-[12px] text-[var(--text-secondary)]">{pos ? "You can withdraw once the close is done." : ASKED_FLAT}</p>}
       {wait === "gain" && <p data-testid="seat-money-owed" className="mt-1 text-[12px] text-[var(--text-secondary)]">{OWED}</p>}

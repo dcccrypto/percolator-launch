@@ -1,32 +1,33 @@
 import { friendlyRpcError } from "../../friendly-error";
+import { programCodeOf, programSentence } from "../../program-errors";
 import { tokenPxText, tokenQty } from "../../per-token";
 import { slotsToText } from "../../slot-time";
 import { PUSH_LIFE } from "./orders";
 /** What a trader is told when an order against a pool does not fill: the program's codes 1040 to 1054 and the price servers' own (pool-order IFACE v1). */
-export const WRONG = "Something is wrong with this order. Nothing happened.";
+export const WRONG = "Something is wrong with this order. Nothing happened. Reload the page and try again.";
 const BY_CODE: Record<number, string> = {
   1040: WRONG, 1041: WRONG, 1043: WRONG, 1047: WRONG, 1053: WRONG,
-  1042: "You asked for a close. Wait for it, or cancel it after 20 seconds.",
-  1044: "This device may no longer trade. Sign once with your wallet.",
-  1045: "Another device was faster. Look at your position and try again.",
+  1042: "You asked for a close. Wait for it, or cancel it after 20 seconds. Nothing happened.",
+  1044: "This device may no longer trade. Nothing happened. Sign once with your wallet.",
+  1045: "Another device was faster. Nothing happened. Look at your position and try again.",
   1046: "Too slow. Nothing happened, try again.",
-  1048: "The price is moving fast. Openings wait a moment.",
+  1048: "The price is moving fast. Openings wait a moment. Nothing happened.",
   1050: "The token's last trade and its pool are too far apart right now. Openings wait until they meet again. Nothing happened.",
-  1049: "The price passed your limit. Nothing happened.",
-  1051: "This market is full. Try a smaller order.",
-  1052: "Not yet. Wait a few seconds and try again.",
-  1022: "The market could not take this order right now. Nothing happened.",
-  1023: "This order would not make your position smaller. Nothing happened.",
-  1024: "This market is full. Try a smaller order.",
-  1025: "Too much leverage for this market. Try a smaller order or deposit more.",
-  1026: "New positions are not open yet on this market.",
+  1049: "The price passed your limit. Nothing happened. Try again at the new price.",
+  1051: "This market is full. Nothing happened. Try a smaller order.",
+  1052: "Not yet. Wait a few seconds and try again. Nothing happened.",
+  1022: "The market could not take this order right now. Nothing happened. Try again in a moment.",
+  1023: "This order would not make your position smaller. Nothing happened. Check the side and size.",
+  1024: "This market is full. Nothing happened. Try a smaller order.",
+  1025: "Too much leverage for this market. Nothing happened. Try a smaller order or deposit more.",
+  1026: "New positions are not open yet on this market. Nothing happened. Try again later.",
   106: "This market has had no fresh price for a while, and until it has one nothing can fill at a worse price than the one shown. Nothing happened, try again in a moment.",
   // Core's own margin checks: the trader's or, also for a close after a large move, the pool's (docs/risk-known-limits.md, 9)
-  107: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through, or closing all of it.",
-  108: "There is not enough margin for this order, on your side or the pool's. A smaller one can go through.",
+  107: "There is not enough margin for this order, on your side or the pool's. Nothing happened. A smaller one can go through, or closing all of it.",
+  108: "There is not enough margin for this order, on your side or the pool's. Nothing happened. A smaller one can go through.",
   // Core takes no fill further than its price band from the mark (docs/pool-orders.md): the mark follows a jump in small steps
   130: "The price has just jumped, and the market's own price is still catching up. That takes a few minutes at most. Nothing happened, try again then.",
-  1031: "The market's liquidity cannot take this order right now. A smaller one can go through.",
+  1031: "The market's liquidity cannot take this order right now. Nothing happened. A smaller one can go through.",
 };
 /** a position that was cut down to nothing (plans.ts, nothingLeft) */
 export const NOTHING_LEFT = "Nothing is left of this position. An account on the other side lost more than it had, and that cut yours down to zero. The rest of your money here is yours.";
@@ -84,16 +85,16 @@ export const REFUSED = "The price servers did not take this order. Nothing happe
 const BY_WORD: Record<string, string> = {
   form: WRONG, seat: WRONG,
   pool: "The price servers do not know this market yet. After a launch that takes a moment. Nothing happened, try again.",
-  old: "The price servers have just started. Press again.",
+  old: "The price servers have just started. Nothing happened. Press again.",
   over: BY_CODE[1046], long: WRONG, number: BY_CODE[1045], key: BY_CODE[1044], asked: BY_CODE[1042],
   far: BY_CODE[1050], worst: BY_CODE[1049],
-  busy: "The price servers are busy. Press again in a moment.",
-  small: "This order is too small for the price servers. Try a larger size. A full close can be any size.",
-  price: "There is no live price right now. Try again in a moment.",
-  twice: "Two orders went out at once, from another tab or device. Look at your position and try again.",
+  busy: "The price servers are busy. Nothing happened. Press again in a moment.",
+  small: "This order is too small for the price servers. Nothing happened. Try a larger size. A full close can be any size.",
+  price: "There is no live price right now. Nothing happened. Try again in a moment.",
+  twice: "Two orders went out at once, from another tab or device, and this one did nothing. Look at your position and try again.",
   flat: "You have no position that this order would close. Nothing happened.",
-  paused: "Trading is paused for safety: closing works.",
-  spoil: "Several of your orders failed on their own terms. You can open new positions again tomorrow, and close what you have now.",
+  paused: "Trading is paused for safety: closing works. Nothing happened.",
+  spoil: "Several of your orders failed on their own terms. Nothing happened. You can open new positions again tomorrow, and close what you have now.",
 };
 /** the servers take no more orders of this seat for an hour, a close neither (IFACE "spoil"); the wallet's way on the chain is open */
 export const SPOILT = "Too many of your orders failed on their own terms, so the price servers take no more of them for an hour. You can close with your wallet.";
@@ -112,9 +113,14 @@ export const underText = (u: { broke: boolean; two?: boolean; forced?: boolean; 
   u.forced ? `This market lost too much, so ${n6(tokenQty(u.qty ?? 0n, per), 6)}${asset ? ` ${asset}` : ""} of your position was closed at ${tokenPxText(u.px, per)}, without a fee. What is left is yours.`
   : u.two ? `One side of this market grew to more than half of its liquidity. So ${n6(tokenQty(u.qty ?? 0n, per), 6)}${asset ? ` ${asset}` : ""} of your position was closed against a trader of the other side, at ${tokenPxText(u.px, per)} and without a fee.`
   : u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${tokenPxText(u.px, per)}. What is left is yours.`;
-export const codeText = (code: number): string => BY_CODE[code] ?? `The market refused this order (${code}). Nothing happened.`;
+export const codeText = (code: number): string => BY_CODE[code] ?? programSentence(code);
 /** a refusal of the pool's own program in plain words: "finish the close: risk.notYet (1052)" */
-export const whyNot = (e: unknown): string => { const code = /\((10[45]\d)\)/.exec(e instanceof Error ? e.message : String(e)); return code ? codeText(Number(code[1])) : friendlyRpcError(e); };
+export const whyNot = (e: unknown): string => {
+  const m = e instanceof Error ? e.message : String(e);
+  // a withdrawal short of money has its own sentence (friendly-error.ts), and a send that may still land is never told it did nothing
+  const code = /^withdraw: .*\(108\)|may still land|did not say whether|confirmation timeout/i.test(m) ? null : programCodeOf(m);
+  return code !== null && BY_CODE[code] ? BY_CODE[code] : friendlyRpcError(e);
+};
 export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
 
 /** the reason alone, while it is not yet sure that nothing happened */

@@ -1,4 +1,5 @@
 import { isDevnetCluster } from "./cluster";
+import { NO_MONEY, programRefusal } from "./program-errors";
 /**
  * What a user sees for a failed read or send. A rate-limited public RPC answers with JSON-RPC text ("429 : {\"jsonrpc\":...,\"message\":\"Too many requests: the RPC is rate limited...\"}"
  * or "Rate limited after retries"): that is the network being busy, not something the user did, and nothing was changed.
@@ -30,7 +31,10 @@ export function friendlyRpcError(e: unknown): string {
   const s = SHORT_SOL.exec(m);
   if (s) return `Not enough SOL for the network fee: you have ${sol(s[1])}, this needs about ${sol(s[2], true)}.${isDevnetCluster() ? " Get free test SOL on the Faucet page." : ""}`;
   if (SHORT_TOKEN.test(m)) return "Not enough USDC for this amount.";
-  if (NO_MARGIN.test(m)) return "There is not enough margin for this size. Try a smaller one, or add collateral.";
-  if (NO_FREE.test(m)) return "Not enough free collateral for this amount.";
-  return UNCONFIRMED.test(m) ? UNCONFIRMED_TEXT : RATE.test(m) ? RATE_LIMITED_TEXT : m;
+  if (NO_MARGIN.test(m)) return `There is not enough margin for this size. ${NO_MONEY} Try a smaller one, or add collateral.`;
+  if (NO_FREE.test(m)) return `Not enough free collateral for this amount. ${NO_MONEY} Try a smaller amount.`;
+  if (UNCONFIRMED.test(m)) return UNCONFIRMED_TEXT;
+  // a send that may still land is never told "no money moved"
+  const refusal = /may still land|did not say whether/i.test(m) ? null : programRefusal(m);
+  return refusal ?? (RATE.test(m) ? RATE_LIMITED_TEXT : m);
 }

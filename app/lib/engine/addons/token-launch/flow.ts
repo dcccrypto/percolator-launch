@@ -56,8 +56,8 @@ export const ELSEWHERE = "This launch was started in another browser and stopped
 const STOPPED = "Stopped. The price feed is paid for: press Launch to go on.";
 /** the refusals a creator can meet in the price step, in plain words */
 const PLAIN: Record<number, string> = {
-  983: ROSE, 300: PRICE_GONE, 965: PRICE_GONE, 301: "The price servers disagree by too much right now. Press Finish launch again in a minute.",
-  108: "Not enough USDC or SOL in this wallet.",
+  983: ROSE, 300: PRICE_GONE, 965: PRICE_GONE, 301: "The price servers disagree by too much right now. Nothing more was sent. Press Finish launch again in a minute.",
+  108: "Not enough USDC or SOL in this wallet. Nothing more was sent. Add some, then press again.",
 };
 
 const sleepOf = (d: TokenLaunchDeps) => d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));

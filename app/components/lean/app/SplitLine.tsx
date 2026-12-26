@@ -25,7 +25,7 @@ export const signedUsd = (v: bigint): string => `${cents(v) > 0n ? "+" : ""}${pn
 export const SplitLine: FC<{ p: PnlParts; testid: string; className?: string }> = ({ p, testid, className = "" }) => (
   <div data-testid={testid} className={`flex flex-wrap gap-x-3 text-[12px] leading-[18px] text-[var(--text-secondary)] ${className}`}>
     {splitParts(p).map((x) => (
-      <span key={x.id} className="whitespace-nowrap">{x.label} <span data-testid={`${testid}-${x.id}`} className="tabular-nums" style={{ ...mono, color: pnlTone(x.v) ?? "var(--text)" }}>{signedUsd(x.v)}</span></span>
+      <span key={x.id} className="min-w-0">{x.label} <span data-testid={`${testid}-${x.id}`} className="whitespace-nowrap tabular-nums" style={{ ...mono, color: pnlTone(x.v) ?? "var(--text)" }}>{signedUsd(x.v)}</span></span>
     ))}
   </div>
 );
