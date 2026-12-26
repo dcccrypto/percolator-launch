@@ -83,6 +83,17 @@ test("an owner's money, on the creator's page and the portfolio", async ({ page,
     await page.goto("/portfolio"); await expect(id(page, "portfolio-idle-withdraw")).toBeVisible({ timeout: 90_000 }); await id(page, "portfolio-idle-withdraw").click(); await expect(id(page, "seat-withdraw")).toBeEnabled({ timeout: 90_000 }); await quiet(page); await id(page, "seat-withdraw").click();
     return told(page, "done", "Withdrawn", 60_000);
   });
+  await step(page, "a part of the liquidity, first with the network off", async () => {
+    await page.goto(own); const row = page.locator('[data-testid^="lpw-row-"]').first(), press = page.locator('[data-testid^="lpw-submit-"]').first(), worth = id(page, "creator-result-worth"), num = (s: string) => Number(s.replace(/[^\d.]/g, ""));
+    await expect(row).toBeVisible({ timeout: 90_000 }); await expect(worth).toContainText("$", { timeout: 60_000 }); const was = num(await worth.innerText()), a = signer.approvals;
+    await page.locator('[data-testid^="lpw-amount-"]').first().fill("50"); await expect(press).toBeEnabled();
+    await page.context().setOffline(true); await press.click(); const no = page.getByText(/Check your internet connection/).first(); let word = "";
+    try { await expect(no).toBeVisible({ timeout: 45_000 }); word = (await no.innerText()).replace(/\s+/g, " "); await expect(page.locator("body")).not.toContainText("Failed to fetch"); await shot(page, "network-off", false); } finally { await page.context().setOffline(false); }
+    await expect(press).toBeEnabled({ timeout: 60_000 }); const sent = signer.approvals; await press.click(); await expect(page.locator('[data-testid^="lpw-result-"]').first()).toHaveAttribute("data-kind", "sent", { timeout: 90_000 }); const t = Date.now();
+    // the balance, the pool and what is not paid in yet are of one moment within seconds, not after the next minute's look
+    await expect.poll(async () => [Math.round(was - num(await worth.innerText())), Math.round(was - Number(await row.getAttribute("data-capital")) / 1e6), await id(page, "creator-result-due").count()], { timeout: 8_000, intervals: [250] }).toEqual([50, 50, 0]);
+    expect(signer.approvals - sent).toBe(1); return `${word} | then $50 out, every figure right ${((Date.now() - t) / 1000).toFixed(1)} s after "sent" (${sent - a} approvals while off)`;
+  });
   await step(page, "take the liquidity out", async () => {
     await page.goto(own); await expect(page.locator('[data-testid^="lpw-full-"]').first()).toBeVisible({ timeout: 90_000 }); await page.locator('[data-testid^="lpw-full-"]').first().click(); await page.locator('[data-testid^="lpw-submit-"]').first().click();
     const r = page.locator('[data-testid^="lpw-result-"]').first(); await expect(r).toHaveAttribute("data-kind", "sent", { timeout: 90_000 });

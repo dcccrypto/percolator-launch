@@ -151,7 +151,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
         {ctx ? <Card title="Loss buffer" testid="creator-buffer" pad className="max-lg:order-6"><BufferBlock ctx={ctx} wallet={creator ? wallet : null} market={it.address} balance={account.tokenBalance} />{!creator && wallet ? <BufferPanel ctx={ctx} wallet={wallet} market={it.address} disabled={busy} title="Your part" /> : null}</Card> : null}
         <Card title="When it ends" testid="creator-ends" pad className="max-lg:order-7">
           {ended ? <p className="text-soft">It has ended or is ending: positions settle at its last price, and what is left in the pool is yours to take out.</p>
-            : <p className="flex items-center gap-1 text-soft">You cannot end it while it has a price. <Help label="when a market ends" align="right">It ends when a trader owes more than the loss buffer can pay, or, after a day without a price, when somebody ends it. Then everybody leaves at its last price.</Help></p>}
+            : <p className="flex items-center gap-1 text-soft">You can end it only after a day without a price. <Help label="when a market ends" align="right">It ends when a trader owes more than the loss buffer can pay, or, after a day without a price, when somebody ends it. Then everybody leaves at its last price.</Help></p>}
         </Card>
       </div>
     </div>

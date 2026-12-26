@@ -69,6 +69,11 @@ test("the trade page from the first look to the money out", async ({ page, conte
     } finally { execSync(`${SERVERS} start 1 2`); }
   } else await step(page, "the short closed", () => close(page));
   await step(page, "the money out", async () => { await page.waitForTimeout(4_000); if (PHONE) await page.keyboard.press("Escape"); await money(page); await quiet(page); await expect(id(page, "seat-withdraw")).toBeEnabled({ timeout: 60_000 }); await id(page, "seat-withdraw").click(); return told(page, "done", /Withdrawn/, 60_000); });
+  await step(page, "a reload between the deposit and its order", async () => {
+    if (PHONE) await page.keyboard.press("Escape"); await ticket(page, "long"); await quiet(page); await id(page, "seat-money").fill("50"); await id(page, "seat-size-input").fill("20"); await expect(id(page, "seat-submit")).toHaveText(/^Deposit \$50\.00 and long /, { timeout: 45_000 }); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 45_000 });
+    const sent = page.waitForResponse((r) => !!r.request().postData()?.includes('"sendTransaction"'), { timeout: 60_000 }); await id(page, "seat-submit").click(); await sent; await page.reload();
+    const t = await told(page, "failed", "Your deposit is in. The order was not sent.", 60_000); await expect(held(page)).toHaveCount(0); return t;
+  });
   await step(page, "another market keeps no amount of this one", async () => {
     if (await isPhone(page) && (await id(page, "ticket-sheet").isVisible())) await page.keyboard.press("Escape");
     await ticket(page); await id(page, "seat-size-input").fill("77"); if (PHONE) await page.keyboard.press("Escape");

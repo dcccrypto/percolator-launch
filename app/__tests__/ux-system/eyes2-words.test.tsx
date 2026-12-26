@@ -76,6 +76,11 @@ describe("eyes2", () => {
     fireEvent.click(screen.getByTestId("owner-notices-button"));
     expect(screen.getAllByTestId("owner-notice").map((x) => x.textContent)).toContain(`PENGU: ${words}`);
     expect(closed).toHaveBeenCalledTimes(1);
+    // followed once it leaves the header, also after a reload (the money that lies there is a notice of its own); the portfolio keeps its line
+    const calls = () => { fireEvent.click(screen.getByTestId("owner-notices-button")); return screen.getAllByTestId("owner-notice").map((x) => x.textContent!); };
+    fireEvent.click(screen.getAllByTestId("owner-notice").find((x) => x.textContent!.includes(words))!);
+    expect(calls().join()).not.toContain(words); expect(screen.getByTestId("portfolio-closed-row")).toBeTruthy();
+    cleanup(); render(<OwnerNotices />); await new Promise((r) => setTimeout(r, 50)); expect(calls().join()).not.toContain(words);
   });
 
   it("L2: more than is free: the reason under Withdraw is the withdrawal's", () => {
