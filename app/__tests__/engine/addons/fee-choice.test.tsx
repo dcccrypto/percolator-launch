@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** The choice of where the creator's share of the fees goes: on the launch page, on the finished page, in what is sent. What the programs do with it: second-cfg.it.test.ts */
+/** One fee split and no choice (decided 26 Dec): on the launch page, on the finished page, in what is sent; and the fees into the liquidity. What the programs do with it: second-cfg.it.test.ts */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
@@ -30,28 +30,19 @@ const text = (id: string) => screen.queryByTestId(id)?.textContent ?? null, sent
 beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal("fetch", vi.fn(api)); resetFeedCache(); __forgetTypedForTest(); window.localStorage.clear(); window.history.replaceState(null, "", "/create"); h.flow.mockReset(); h.add.mockReset(); h.unfinished = []; h.chain = null; h.splits = { wallet, buffer }; h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t, signAllTransactions: async (t: unknown) => t }; });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-describe("the launch page", () => {
-  it("no second config here: no choice is shown and none is sent", async () => {
-    h.splits = { wallet, buffer: null }; await open(); expect(screen.queryByTestId("fee-choice")).toBeNull(); expect(text("launch-split")).toBe("Fees: you 68%, buffer 12%, protocol 20%");
-    h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(screen.getByTestId("launch-submit")); await tick(10); expect("feesTo" in sent()).toBe(false);
-  });
-  it("the wallet until something else is pressed; the bar, the earnings and the words follow the choice", async () => {
-    await open(); expect(screen.getByTestId("fee-choice").dataset.value).toBe("wallet"); expect(text("fee-choice-said")).toBeNull(); const paid = text("launch-earn-net");
-    fireEvent.click(screen.getByTestId("fee-choice-buffer")); expect(text("fee-choice-said")).toBe("No trading fees are paid to you. The spread still goes into your liquidity. Cannot be changed later."); expect(text("launch-split")).toBe("Fees: buffer 80%, protocol 20%");
-    expect(text("launch-earn-net")).not.toBe(paid); expect(text("launch-buffer-effect")).toContain("It gets 80% of the fees"); expect(text("launch-earn")).toContain("all of it goes to the loss buffer"); expect(text("launch-earn")).not.toContain("paid to you");
-    fireEvent.click(screen.getByTestId("fee-choice-liquidity")); expect(text("fee-choice-said")).toBe("Paid to your wallet. You add it on My markets."); expect(text("launch-earn-net")).toBe(paid); expect(text("launch-split")).toContain("you 68%");
-    const help = text("launch-rewards")!; for (const said of ["68% of every trading fee is yours", "80% of the fees instead of 12%", "Everyone with money in the loss buffer shares it", "goes to the protocol instead", "Nothing adds it by itself"]) expect(help).toContain(said);
-  });
-  for (const [to, said] of [["buffer", "80% of it goes to the loss buffer, none to you"], ["liquidity", "68% of it is paid to your wallet: add it to your liquidity on My markets"], ["wallet", "68% of it is yours, see My markets"]] as const) it(`'${to}' is what is sent, cannot be changed while the launch runs, and is said again on the finished page`, async () => {
-    const market = key().toBase58(); let done!: (x: object) => void; h.flow.mockReturnValue(new Promise((r) => { done = r; })); await open(); fireEvent.click(screen.getByTestId(`fee-choice-${to}`)); fireEvent.click(screen.getByTestId("launch-submit")); await tick(10);
-    expect(sent().feesTo).toBe(to); expect((screen.getByTestId("fee-choice") as HTMLFieldSetElement).disabled).toBe(true);
+describe("the launch page: one fee split", () => {
+  for (const second of [false, true]) it(`no choice is shown and none is sent, ${second ? "also where a second config exists" : "without a second config"}; the finished page says the creator's part`, async () => {
+    h.splits = { wallet, buffer: second ? buffer : null }; const market = key().toBase58(); let done!: (x: object) => void; h.flow.mockReturnValue(new Promise((r) => { done = r; })); await open();
+    expect(document.querySelector('[data-testid^="fee-choice"], [data-testid="launch-rewards"]')).toBeNull(); expect(document.body.textContent).not.toMatch(/fees go to/i); expect(text("launch-split")).toBe("Fees: you 68%, buffer 12%, protocol 20%");
+    fireEvent.click(screen.getByTestId("launch-submit")); await tick(10); expect("feesTo" in sent()).toBe(false);
     await act(async () => { done({ market, record: key().toBase58(), state: { stage: "ready" }, signatures: [] }); await vi.advanceTimersByTimeAsync(50); });
-    expect(text("done-fee")).toContain(said); expect(wantsLiquidity(market)).toBe(to === "liquidity");
+    expect(text("done-fee")).toContain("68% of it is yours, see My markets"); expect(wantsLiquidity(market)).toBe(false);
   });
-  it("a launch that goes on names the buffer choice it began with", async () => {
-    const choices = { spreadBps: "150", lpAmount: `${500n * U}`, bufAmount: `${200n * U}`, feesTo: "buffer" }, record = key().toBase58();
+  it("a launch that was begun under the second config is finished under it, and its pages say so", async () => {
+    let done!: (x: object) => void; const choices = { spreadBps: "150", lpAmount: `${500n * U}`, bufAmount: `${200n * U}`, feesTo: "buffer" }, record = key().toBase58();
     h.unfinished = [{ launch: { record, market: key().toBase58(), mint, symbol: "BONK", relay: "x", at: 0, until: null, chose: choices }, state: { stage: "market" }, unsure: false }]; await open();
-    expect(text(`launch-unfinished-${record}`)).toContain("Your share of the fees goes to its loss buffer."); h.flow.mockReturnValue(new Promise(() => {})); fireEvent.click(screen.getByTestId("launch-finish")); await tick(10); expect(sent().feesTo).toBe("buffer");
+    expect(text(`launch-unfinished-${record}`)).toContain("Your share of the fees goes to its loss buffer."); h.flow.mockReturnValue(new Promise((r) => { done = r; })); fireEvent.click(screen.getByTestId("launch-finish")); await tick(10); expect(sent().feesTo).toBe("buffer");
+    await act(async () => { done({ market: key().toBase58(), record, state: { stage: "ready" }, signatures: [] }); await vi.advanceTimersByTimeAsync(50); }); expect(text("done-fee")).toContain("80% of it goes to the loss buffer, none to you");
   });
 });
 
@@ -59,7 +50,7 @@ describe("fees into the liquidity, on My markets", () => {
   const e = (claimable: bigint, claimed: bigint): Earnings => ({ market: key(), record: key(), creator: me, claimable, claimed, shareBps: 6_800n, bufferBps: 1_200n, buffered: 0n, bufferWaits: 0n });
   const state = (o: object = {}) => ({ stage: "ready", lpEquity: 1_000n * U, lpAuth: me, cfg: { lpAuth: me, lpPortfolio: key() }, walletBalance: 100n * U, ...o });
   const show = async (x: Earnings) => { render(<SWRConfig value={{ provider: () => new Map() }}><FeesToLiquidity ctx={ctx} wallet={me} e={x} after={async () => {}} /></SWRConfig>); await tick(10); };
-  it("open at once where that was the choice, else one press away; the amount filled in is what waits, and what was paid is said", async () => {
+  it("open at once where that was the choice at launch once, else one press away; the amount filled in is what waits, and what was paid is said", async () => {
     const x = e(500_000n, 3_250_000n), id = x.market.toBase58(); h.chain = state(); await show(x); expect(screen.queryByTestId(`fees-in-add-${id}`)).toBeNull(); fireEvent.click(screen.getByTestId(`fees-in-open-${id}`)); await tick(10);
     expect((screen.getByTestId(`fees-in-amount-${id}`) as HTMLInputElement).value).toBe("0.5"); expect(text(`fees-in-paid-${id}`)).toBe("Paid to your wallet so far: $3.25"); expect(text(`fees-in-${id}`)).toContain("all of it stays in"); cleanup(); rememberFeesTo(id, "liquidity"); await show(x); expect(screen.getByTestId(`fees-in-add-${id}`)).toBeTruthy();
   });

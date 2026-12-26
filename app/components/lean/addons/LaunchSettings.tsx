@@ -66,7 +66,6 @@ export interface LaunchSettingsProps {
   /** undefined = automatic */ maxLevX100: bigint | undefined; setMaxLev: (v: bigint | undefined) => void;
   /** from the launcher's config on chain; null while it is not read */ split: FeeSplit | null;
   busy: boolean;
-  /** the place for one more decision under the figures, over the whole width: where the creator's part of the fees goes (lane reward-choice-0126). Nothing given: nothing shown */ rewards?: ReactNode;
 }
 
 /** the steps of the leverage as a staircase: lit up to where this liquidity can take it, the first one is where the market opens */
@@ -88,7 +87,7 @@ const Tile: FC<{ label: string; help?: ReactNode; helpAlign?: "left" | "right"; 
 );
 const big = "fig mt-1 text-price font-semibold text-ink";
 
-export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, rewards }) => {
+export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy }) => {
   const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), next = steps.find((s) => s.from > lpAtoms), trades = stepsUp(lpAtoms, dials);
   const most = terms ? (terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000 : null, side = most === null ? null : Math.min(most, Number(poolRoom(lpAtoms)) / 1e6);
   const money = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split) : null;
@@ -152,7 +151,6 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
           </dd>
         </Tile>
       </dl>
-      {rewards ? <div data-testid="launch-rewards" className="border-t border-line px-4 py-4 sm:px-5">{rewards}</div> : null}
       {thin && <p data-testid="launch-thin" role="note" className="border-t border-line px-4 py-3 text-warn sm:px-5">Too much for this token: above {dollars(pays)} a stranger can push its price in the DEX and earn from your liquidity, the coin&apos;s own creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}.</p>}
     </section>
   );

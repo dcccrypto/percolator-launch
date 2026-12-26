@@ -22,7 +22,7 @@ import { NOTHING_TO_CLAIM, planClaim, readEarnings, type Earnings } from "@/lib/
 import { Button, StatTile } from "@/components/lean/kit";
 import { moneyToast } from "./money-toast";
 import { usd } from "@/components/lean/app/ui";
-import { BUFFER_SHARED } from "./FeeChoice";
+import { BUFFER_SHARED } from "./fee-words";
 
 /** dollars with cents, and a small amount is never shown as nothing */
 export const money = (v: bigint): string => (v > 0n && v < 10_000n ? "under $0.01" : usd(v));

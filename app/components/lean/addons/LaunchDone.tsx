@@ -17,7 +17,7 @@ import { formatUnits } from "@/lib/engine/units";
 import { shortMint, type TokenResult } from "@/lib/feeds/client";
 import { explorerAddr } from "@/components/lean/app/ui";
 import { MintChip, TokenIcon } from "./TokenPicker";
-import { feesToLine } from "./FeeChoice";
+import { feesToLine } from "./fee-words";
 import { dollars } from "./LaunchSettings";
 
 const U = 1_000_000n;

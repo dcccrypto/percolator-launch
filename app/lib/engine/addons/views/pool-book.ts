@@ -3,15 +3,16 @@
  * Every figure is a sum of functions that are used and tested elsewhere (seat/../entry.ts sinceEntry and averageEntry) or of amounts that the chain recorded. Where a record may be incomplete
  * the answer is null (a dash), never a smaller number.
  */
+import { companions } from "@percolator/lean";
 import { averageEntry, sinceEntry, FILLS_LIMIT, type Fill } from "@/lib/engine/entry";
 
-const E6 = 1_000_000n;
+const { utilFee } = companions.riskController, E6 = 1_000_000n, BPS = 10_000n;
 const abs = (x: bigint) => (x < 0n ? -x : x);
 
 /** what the pool wins (+) or loses (-) if the price moves by `pct` per cent from `mark`, with the position it holds now (`lpSigned`: units, + long). Zero when longs and shorts are even */
 export const onMove = (lpSigned: bigint, mark: bigint, pct: bigint): bigint => sinceEntry(lpSigned, mark, (mark * (100n + pct)) / 100n).pnl;
 
-export interface MoneyEvent { kind: string; subject: string | null; amount: string | null; signature?: string; created_at?: string; block_time?: string }
+export interface MoneyEvent { kind: string; subject: string | null; amount: string | null; signature?: string; created_at?: string; block_time?: string; detail?: Record<string, unknown> }
 /** the answer of the events list may be cut at this length (useIndexerEvents asks for so many) */
 export const EVENTS_ASKED = 1000;
 export interface InOut { put: bigint; taken: bigint }
@@ -36,6 +37,37 @@ export function moneyInOut(events: readonly MoneyEvent[] | undefined, lpPortfoli
 export const poolWorth = (book: { capital: bigint; lockedMm: bigint; pendingPnl: bigint }): bigint => book.capital + book.lockedMm + book.pendingPnl;
 /** what the liquidity made or lost since it was put in: what is there now, plus what was taken out, less what was put in */
 export const poolResult = (worth: bigint, io: InOut): bigint => worth + io.taken - io.put;
+
+/** what a market takes from an order that opens (its RiskController settings) */
+export interface OpenTerms { spreadBps: bigint; kinkBps: bigint; utilMaxBps: bigint }
+/** kinds that change nobody's position */
+const STILL = new Set(["rc_drain", "relay_crank", "reward_claim", "buffer_deposit", "buffer_withdraw", "market_created", "portfolio_open", "collateral_deposit", "collateral_withdraw"]);
+const units = (x: unknown): bigint | null => (typeof x === "string" && /^\d{1,30}$/.test(x) ? BigInt(x) : null);
+/**
+ * What traders paid into the pool so far: the spread and the size cost of every order that opened. The program writes down with each fill what both sides hold after it and how much a side may hold
+ * (`evt_gate`; its first figure is 0 for an order that only made a position smaller), and the rate follows from that by its own rule (`utilFee`). `events`: one market's, newest first.
+ * null = the record is cut, does not begin with the market, or one fill in it cannot be told: never a smaller sum.
+ */
+export function paidIn(events: readonly MoneyEvent[] | undefined, t: OpenTerms): bigint | null {
+  if (!events || events.length >= EVENTS_ASKED || !events.some((e) => e.kind === "market_created")) return null;
+  let sum = 0n, long = 0n, short = 0n, /** something changed a position that the record does not say in full */ gap = false;
+  for (const e of [...events].reverse()) {
+    if (e.kind !== "fill") { if (!STILL.has(e.kind)) gap = true; continue; }
+    const d = e.detail ?? {}, g = (d.evt_gate ?? {}) as Record<string, unknown>, qty = units(d.fill_qty), px = units(d.exec_price_e6), w = units(g.w_after), cap = units(g.n_cap), l = units(g.rc_long), s = units(g.rc_short), buys = d.taker_buys;
+    if (qty === null || px === null || w === null || cap === null || l === null || s === null || typeof buys !== "boolean") return null;
+    const was = buys ? short : long, other = buys ? s : l, own = buys ? l : s;
+    if (w !== 0n) {
+      // of an order that turned a position round only the part that opened pays: the other side holds less by the rest
+      if (gap && other !== was) return null;
+      const opened = qty - (was > other ? was - other : 0n);
+      if (opened < 0n) return null;
+      const rate = t.spreadBps + utilFee(own, cap, t.kinkBps, t.utilMaxBps);
+      sum += (opened * px * rate) / ((buys ? BPS + rate : BPS - rate) * E6);
+    }
+    long = l; short = s; gap = false;
+  }
+  return sum;
+}
 
 export interface PoolFill extends Fill { trader?: string }
 const signed = (f: PoolFill): bigint | null => (f.side === null || f.size === null || f.price === null || !(f.price > 0) || !f.created_at ? null : f.side === "long" ? abs(BigInt(f.size)) : -abs(BigInt(f.size)));
