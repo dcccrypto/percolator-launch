@@ -21,9 +21,10 @@ export const POOL_SRC = "pool";
 export type PoolDex = DexType | MoreDex;
 export const DEX_OF_CODE: Record<string, PoolDex> = { rl: "raydium-clmm", ps: "pumpswap", md: "meteora-dlmm", rc: "raydium-cpmm", r4: "raydium-amm-v4", wp: "orca-whirlpool", m2: "meteora-damm-v2" };
 
-/** the best pool of a token that the price reader can price: the deepest counted pool among the supported ones */
+/** The best pool of a token that the price reader can price: the deepest counted pool among the supported ones. A Meteora DLMM pool only when there is no other: its bins are not read, the price servers take
+ *  nothing from it, and next to an empty bin anybody moves its price for nothing */
 export function pickPool(pools: readonly PoolFact[]): { pool: string; dex: PoolDex; quote: string } | null {
-  const ok = pools.filter((p) => DEX_OF_CODE[p.dex]).sort((a, b) => counted(b) - counted(a));
+  const ok = pools.filter((p) => DEX_OF_CODE[p.dex]).sort((a, b) => Number(a.dex === "md") - Number(b.dex === "md") || counted(b) - counted(a));
   return ok[0] ? { pool: ok[0].pool, dex: DEX_OF_CODE[ok[0].dex]!, quote: ok[0].quote } : null;
 }
 
@@ -40,9 +41,11 @@ export interface PoolSourceOptions {
   retryMs?: number;
   log?: (s: string) => void;
 }
+/** one part in this many: 0.01 % */
+const SOL_STEP = 10_000n;
 type Scale = 0 | 3 | 6;
 /** one token: one place, one set of account subscriptions, whichever of its units are asked for (`scales`; it is priced in the largest, where it has the most digits) */
-interface Watch { mint: string; scales: Set<Scale>; pool: string; dex: PoolDex; more: MoreParsed | null; decs: { a: number; b: number } | null; cache: Map<string, AccountInfo<Buffer>>; subs: Map<string, number>; timer: ReturnType<typeof setTimeout> | null; touched: number; busy: boolean; again: boolean; dead: boolean; /** per unit: see scaleDecimals */ decimals: Map<Scale, DecimalsCache> }
+interface Watch { mint: string; scales: Set<Scale>; pool: string; dex: PoolDex; more: MoreParsed | null; decs: { a: number; b: number } | null; cache: Map<string, AccountInfo<Buffer>>; subs: Map<string, number>; timer: ReturnType<typeof setTimeout> | null; touched: number; busy: boolean; again: boolean; dead: boolean; /** SOL/USD (e6) that the last price was made with */ sol?: bigint; /** per unit: see scaleDecimals */ decimals: Map<Scale, DecimalsCache> }
 const largest = (s: ReadonlySet<Scale>): Scale => (s.has(6) ? 6 : s.has(3) ? 3 : 0);
 
 export class PoolSource {
@@ -62,7 +65,7 @@ export class PoolSource {
       const now = Date.now(), gap = this.lastSlot ? now - this.lastSlot : 0;
       this.lastSlot = now;
       if (gap > STALE_MS) { this.o.hub.reset(POOL_SRC); this.stats.resyncs++; for (const w of this.watches.values()) void this.resync(w); }
-      this.o.hub.aliveSource(POOL_SRC);
+      this.o.hub.aliveSource(POOL_SRC); this.followSol();
     });
   }
   async stop(): Promise<void> {
@@ -111,6 +114,11 @@ export class PoolSource {
     this.watches.set(mint, w); this.pending.delete(mint);
     await this.reprice(w);
   }
+  /** Most tokens trade against SOL, and nothing in a quiet pool changes when SOL moves: it is priced again from the bytes that are here already, as soon as SOL is SOL_STEP away from what its last price was made with */
+  private followSol(): void {
+    const sol = this.o.solUsdE6(); if (sol === undefined) return;
+    for (const w of this.watches.values()) { const was = w.sol; if (was !== undefined && (sol > was ? sol - was : was - sol) * SOL_STEP >= was) this.schedule(w); }
+  }
   private async drop(w: Watch): Promise<void> {
     w.dead = true; this.watches.delete(w.mint); this.forget(w.mint, w.scales); if (w.timer) { clearTimeout(w.timer); w.timer = null; }
     for (const id of w.subs.values()) await this.o.conn.removeAccountChangeListener(id).catch(() => {});
@@ -138,7 +146,7 @@ export class PoolSource {
     try {
       do {
         w.again = false;
-        const sol = this.o.solUsdE6();
+        const sol = (w.sol = this.o.solUsdE6());
         if (isMoreDex(w.dex)) { await this.repriceMore(w, sol); continue; }
         const scale = largest(w.scales), decimals = await this.scaleDecimals(w, scale);
         const r = await priceFromAccounts(this.o.conn, { poolAddress: w.pool, dexType: w.dex, label: w.mint }, decimals, sol, (pk) => this.account(w, pk));

@@ -23,6 +23,9 @@ import { inDexOf } from "../in-dex";
 import type { EnginePlan } from "../../types";
 import { formatUnits } from "../../units";
 import { parseOwnedRiskCfg } from "./rc";
+import { AT_ONCE, othersIn, takeOut, type Other } from "../seat/losers";
+import { poolOf } from "../seat/read";
+import type { Pool } from "../seat/orders";
 
 const { riskController: RC } = companions;
 type RiskCfg = companions.riskController.RiskCfg;
@@ -54,20 +57,28 @@ export interface LiquidityState {
   /** what else the withdrawal does in a market that has ended */ ends: Ends;
 }
 /** `clear`: the pool's own last position goes, and the margin behind it is free; `resolve`: nobody else has one, so the market can be settled; `claim`: the place of a gain that is then paid */
-interface Ends { clear: boolean; resolve: boolean; claim: number | null }
+interface Ends { clear: boolean; resolve: boolean; claim: number | null; /** the dead positions of others that go in front of it, and how many of them stay for the next time */ others?: TransactionInstruction[]; left?: number }
 /**
  * The liquidity as the withdrawal finds it. Its own first step brings the account up to date, so a loss that is not settled yet is off the balance here already; and in a market that winds
- * down it takes the pool's dead position away, which nobody else has a reason to do.
+ * down it takes the pool's dead position away, which nobody else has a reason to do. The same goes for traders who lost and never came back: as long as one of them is in there the market cannot be
+ * settled, the gain is not paid, and the program keeps liquidity back as cover for them (1029). Anybody may take such a position away; its owner keeps what is left in their account.
  */
-function settledBook(address: PublicKey, was: Portfolio, market: Market | null): { book: LiquidityBook; ends: Ends } {
+function settledBook(address: PublicKey, was: Portfolio, market: Market | null, pool: Pool | null = null, them: readonly Other[] = []): { book: LiquidityBook; ends: Ends } {
   const r = market && was.legs.length && was.legs.every((l) => l.marketId === market.marketId) ? simulateRefresh(was, new Map([[was.legs[0]!.market.toBase58(), market]]), market.lastOracleSlot) : null, now = r?.ok ? r.portfolio : was;
-  const own = market ? now.legs.find((l) => l.marketId === market.marketId) : undefined, clear = !!r?.ok && market!.status === STATUS.WINDDOWN && !!own && own.rawBasis > 0n, after = r?.ok ? [...r.markets.values()][0]! : market;
-  const resolve = !!r?.ok && after!.status === STATUS.WINDDOWN && !!own && own.posPnl > 0n && after!.activeLegs === (clear ? 1n : 0n);
+  const own = market ? now.legs.find((l) => l.marketId === market.marketId) : undefined, clear = !!r?.ok && market!.status === STATUS.WINDDOWN && !!own && own.rawBasis > 0n, ending = !!r?.ok && market!.status === STATUS.WINDDOWN;
+  let after = r?.ok ? [...r.markets.values()][0]! : market, left = 0; const others: TransactionInstruction[] = [];
+  if (clear) after = { ...after!, activeLegs: after!.activeLegs - 1n };
+  if (ending && pool) {
+    const id = pool.market.toBase58(), held = them.filter((o) => o.book.legs.some((l) => l.market.equals(pool.market) && l.rawBasis > 0n)); let n = 0;
+    for (const o of held) { const x = n < AT_ONCE ? takeOut(pool, o, new Map([[id, after!]]), market!.lastOracleSlot) : null; if (x) { n++; others.push(...x.ixs); after = x.markets.get(id)!; } }
+    left = held.length - n;
+  }
+  const resolve = ending && !!own && own.posPnl > 0n && after!.activeLegs === 0n;
   // the settling is a step of the withdrawal, so what it pays is part of the balance already: Core shares out what the losers left, to everybody by their gain (op 16)
   const paid = !!own && own.rawBasis === 0n && own.posPnl > 0n && market!.status === STATUS.RESOLVED, freed = clear ? own!.lockedMm : 0n;
   const gain = paid ? claimable(market!, own!.posPnl) : resolve ? claimable({ resolvedNum: after!.realizedPool < after!.totalPosPnl ? after!.realizedPool : after!.totalPosPnl, resolvedDen: after!.totalPosPnl }, own!.posPnl) : 0n;
   return {
-    ends: { clear, resolve, claim: resolve || paid ? own!.index : null },
+    ends: { clear, resolve, claim: resolve || paid ? own!.index : null, others, left },
     book: {
       address, capital: now.capital + freed + gain, lockedMm: now.totalLockedMm - freed, positions: now.legs.filter((l) => l.sideName !== "flat").length - (clear ? 1 : 0),
       pendingPnl: paid || resolve ? 0n : now.legs.reduce((s, l) => s + l.posPnl, 0n), markets: was.legs.map((l) => l.market),
@@ -85,7 +96,9 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
   let market: ReturnType<typeof parseMarket> | null = null;
   if (mktInfo && mktInfo.owner.equals(p)) { try { market = parseMarket(Buffer.from(mktInfo.data)); } catch { market = null; } if (market && market.marketId !== cfg.marketId) market = null; } // only lamports at the address, or closed in place (magic gone), or another market opened there later: not this pool's market
   const pf = lpInfo ? parsePortfolio(Buffer.from(lpInfo.data)) : null;
-  const { book, ends } = pf ? settledBook(cfg.lpPortfolio, pf, market) : { book: null, ends: { clear: false, resolve: false, claim: null } };
+  // a list that cannot be read holds nothing up: what is free goes out without it
+  const here = market?.status === STATUS.WINDDOWN && pf && market.activeLegs > (pf.legs.some((l) => l.marketId === market.marketId && l.rawBasis > 0n) ? 1n : 0n) ? inDexOf(ctx, cfg.dex) : null, pool = here ? poolOf(here, a.cfgAddress, cfg, cfg.marketId) : null;
+  const { book, ends } = pf ? settledBook(cfg.lpPortfolio, pf, market, pool, pool ? await othersIn(here!, pool, cfg.lpPortfolio).catch(() => []) : []) : { book: null, ends: { clear: false, resolve: false, claim: null } };
   const status = market ? market.status : null;
   return {
     market: cfg.market, cfgAddress: a.cfgAddress, lpAuth: cfg.lpAuth, status, statusName: market ? market.statusName : "not found",
@@ -116,6 +129,7 @@ export async function planLpWithdraw(from: AddonsContext, a: { owner: PublicKey;
       createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint),
       ...(book.markets.length ? [refreshPortfolio(p, { dex, portfolio: book.address, markets: book.markets })] : []),
       ...(st.ends.clear ? [clearDeadLeg(p, { market: cfg.market, portfolio: book.address })] : []),
+      ...(st.ends.others ?? []),
       ...(st.ends.resolve ? [resolveMarket(p, { market: cfg.market })] : []),
       ...(st.ends.claim !== null ? [claimResolved(p, { market: cfg.market, portfolio: book.address, place: st.ends.claim })] : []),
       RC.lpWithdraw(prog, {
@@ -319,9 +333,10 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
 
 // ------------------------------------------------------------------ what the page says about the lock
 /** one plain line on whether the liquidity is held back right now, and when that ends */
-export function lockLine(st: Pick<LiquidityState, "locked" | "status">): string {
+export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & { ends?: Pick<Ends, "left"> }): string {
   if (st.status === null) return "This market is closed. A press tests the withdrawal first and says what the network answers.";
   if (st.locked) return "Held back while anyone has an open position here, however small. There is no time limit: it frees within minutes of the last one closing.";
+  if (st.ends?.left) return `This market is ending. Each withdrawal also settles up to ${AT_ONCE} positions that others left open, and ${st.ends.left} more are left after this one. Withdraw a small amount first: the rest comes free with the next ones.`;
   if (st.status !== STATUS.ACTIVE) return "This market is ending. Part of the liquidity can stay as cover until its positions are settled.";
   return "Free to withdraw now. As soon as someone opens a position here, it is held back until they close.";
 }

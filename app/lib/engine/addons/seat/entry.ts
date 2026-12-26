@@ -41,10 +41,10 @@ export function put(seat: string, b: Book | null) { books.set(seat, b); try { if
 export const __forgetEntriesForTest = (seat?: string) => { if (seat) { books.delete(seat); unpriced.delete(seat); } else { books.clear(); unpriced.clear(); } };
 
 export const heldOf = (v: Pick<SeatView, "account">): bigint => { const p = v.account.positions[0]; return !p ? 0n : p.side === "long" ? p.size : -p.size; };
-const cuts = new Set<string>();
+const cuts = new Set<string>(), cutKey = (v: Pick<SeatView, "address" | "seat" | "account">): string => `${v.address.toBase58()}:${v.seat.seq}:${heldOf(v)}`;
 /** Did somebody else close a part of this position (op 23)? It is smaller than the book says, at the same number: every order of one's own moves the number on. Stays said until the seat changes again */
 export function wasCut(v: Pick<SeatView, "address" | "seat" | "account">): boolean {
-  const held = heldOf(v), at = v.address.toBase58(), key = `${at}:${v.seat.seq}:${held}`, b = bookOf(at);
+  const held = heldOf(v), key = cutKey(v), b = bookOf(v.address.toBase58());
   if (held !== 0n && b && b.seq === v.seat.seq && b.held > 0n === held > 0n && abs(b.held) > abs(held)) cuts.add(key);
   return cuts.has(key);
 }
@@ -110,10 +110,12 @@ export function linesOf(program: PublicKey, logs: readonly string[], nth?: numbe
 type Tx = Awaited<ReturnType<Connection["getTransaction"]>>;
 /** every account of a transaction in its order, those of its lookup tables behind the others */
 const keysOf = (t: Tx): PublicKey[] => { const l = t?.meta?.loadedAddresses; return [...(t?.transaction?.message.staticAccountKeys ?? []), ...(l ? [...l.writable, ...l.readonly] : [])]; };
-/** the program's own instructions of kind `op` in a transaction that name `seat`, each with the lines it wrote */
-const opsOn = (t: Tx, program: PublicKey, seat: PublicKey, op: number): string[][] => {
+/** where the program looks for the seat in the instructions that `opsOn` is asked about: an order, a wish to close, its settling, the pool's close */
+const OP_SEAT = { 14: 7, 15: 0, 16: 7, 21: 3 } as const;
+/** The program's own instructions of kind `op` on `seat`, each with the lines it wrote. Only where the program itself looks for the seat: a stranger may add any account behind the others, and what they do to their own seat is no news of this one */
+const opsOn = (t: Tx, program: PublicKey, seat: PublicKey, op: keyof typeof OP_SEAT): string[][] => {
   const keys = keysOf(t), ours = (t?.transaction?.message?.compiledInstructions ?? []).filter((i) => keys[i.programIdIndex]?.equals(program));
-  return ours.flatMap((i, n) => (i.data[0] === op && i.accountKeyIndexes.some((x) => keys[x]?.equals(seat)) ? [linesOf(program, t?.meta?.logMessages ?? [], n)] : []));
+  return ours.flatMap((i, n) => (i.data[0] === op && keys[i.accountKeyIndexes[OP_SEAT[op]]!]?.equals(seat) ? [linesOf(program, t?.meta?.logMessages ?? [], n)] : []));
 };
 /** a close that op 16 filled, all of it or a part: it writes `[171, 2, price, contracts, ..]` and no line of a fill, and takes no number */
 const settledIn = (t: Tx, program: PublicKey, seat: PublicKey): { px: bigint; qty: bigint } | null => {
@@ -212,6 +214,8 @@ export async function whoUsed(conn: Pick<Connection, "getTransaction" | "getSign
 export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat" | "account" | "slot">): Promise<boolean> {
   const now = heldOf(v); let held = now, left = v.seat.seq; const fills: SideFill[] = [];
   if (now === 0n || fits(bookOf(v.address.toBase58()), v)) return true;
+  /** the newest change of the position was a close against another seat or one that was settled on chain. Whose it was says `closedUnder`; without this mark nobody would ask it, for the book is right again after this */
+  let cut = wasCut(v);
   const list = (await conn.getSignaturesForAddress(v.address, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err);
   for (let i = 0; i < list.length && held !== 0n; i += 5) {
     const part = await Promise.all(list.slice(i, i + 5).map((s) => fillIn(conn, s.signature, v.address, program, v.seat.portfolio)));
@@ -219,7 +223,7 @@ export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSig
       if (held === 0n) continue;
       if ("others" in f) {
         if (v.slot !== undefined && BigInt(list[i + j].slot) > v.slot) continue; // after this read: not in its number, nor in its position
-        if (f.two) { fills.push({ buys: held < 0n, ...f.two }); held -= held < 0n ? f.two.qty : -f.two.qty; }
+        if (f.two) { cut ||= !fills.length; fills.push({ buys: held < 0n, ...f.two }); held -= held < 0n ? f.two.qty : -f.two.qty; }
         left -= BigInt(f.others); continue;
       }
       if (f.seq + 1n !== left) return false;
@@ -231,6 +235,6 @@ export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSig
   if (held !== 0n) return false;
   const b = fills.reverse().reduce(addFill, { held: 0n, cost: 0n });
   if (b.held !== now) return false;
-  put(v.address.toBase58(), { seq: v.seat.seq, ...b });
+  put(v.address.toBase58(), { seq: v.seat.seq, ...b }); if (cut) cuts.add(cutKey(v));
   return true;
 }

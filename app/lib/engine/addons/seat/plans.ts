@@ -12,7 +12,7 @@ import { freeOf } from "./free";
 import * as O from "./orders";
 import { keyWorks, readSeat, readSeatView } from "./read";
 import { askOver, mayAll, owesGain, ownWish, paysOut, priceFrom, type Step } from "./way-out";
-import { bookLoss, othersIn, takeOut, unpaid, whoOwes } from "./losers";
+import { AT_ONCE, bookLoss, othersIn, takeOut, unpaid, whoOwes } from "./losers";
 import { FORCED, GAIN_WAITS, LATER_EMPTY, NO_NEW_PRICE, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
 
 /** 7 days of 0.4 s */
@@ -102,8 +102,6 @@ async function releaseGain(ctx: AddonsContext, pool: O.Pool, account: PublicKey,
   }
   return ixs.length ? { ixs, markets: pooled, claims: false, pays: 0n } : nothing;
 }
-/** accounts of others in one transaction: each takes an address and two instructions, and the withdrawal has to fit beside them */
-const AT_ONCE = 5;
 /** seconds by the program's clock until the owner's ask may be taken back; the pool's own close: PUSH_LIFE slots */
 export const DROP_AFTER = 20n;
 /** may it be taken back now? null: the chain's clock cannot be read */

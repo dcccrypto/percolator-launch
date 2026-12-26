@@ -79,7 +79,7 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
       const end = step === "finish" ? closeSaid(s.held, await seatAfter(here(), s.pool, wallet, signature).catch(() => null)) : null;
       setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : BUTTON[step].said });
     }
-    catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, waitsNear(s)) : whyNot(e) }); }
+    catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, waitsNear(s, s.slot)) : whyNot(e) }); }
     finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate(); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
   };
   const row = (s: Left) => {

@@ -49,13 +49,17 @@ const oldForced = (s: Asked): boolean => s.forced && s.askQty === (1n << 63n) - 
 /** the owner has a wish of their own on the seat, alone or beside the pool's close */
 export const ownWish = (s: Asked): boolean => s.asked && !(s.forced && (s.askQty === 0n || oldForced(s)));
 /** the pool's close can still be filled. A slot that is not known counts as young */
-const poolAlive = (s: Asked, slot: bigint | null | undefined): boolean => s.asked && s.forced && (!slot || slot <= s.askSlot + PUSH_LIFE);
-/** the owner asked before the pool did: their wish stands first, and a price that is late enough for it fills it alone (c34) */
-const ownFirst = (s: Asked): boolean => s.forced && ownWish(s) && s.ownSlot < s.askSlot;
+export const poolAlive = (s: Asked, slot: bigint | null | undefined): boolean => s.asked && s.forced && (!slot || slot <= s.askSlot + PUSH_LIFE);
+/** the owner's wish can still be filled */
+const ownAlive = (s: Asked, slot: bigint | null | undefined): boolean => ownWish(s) && (!slot || slot <= s.ownSlot + PUSH_LIFE);
+/** the owner asked before the pool did: as long as their wish lives it stands first, and a price that is late enough for it fills it alone (c34) */
+const ownFirst = (s: Asked, slot: bigint | null | undefined): boolean => s.forced && ownAlive(s, slot) && s.ownSlot < s.askSlot;
 /** the slot that a price has to be later than, to fill what is asked. While the pool's close is young, a price for that is enough: what the owner asked for later goes with the next one */
-export const priceFrom = (s: Asked, slot: bigint): bigint => (poolAlive(s, slot) && !ownFirst(s) ? s.askSlot : s.ownSlot);
-/** the wish fills only near the market's price, and waits while the token's is far from it */
-export const waitsNear = (s: Asked & Partial<Pick<Seat, "near">>): boolean => !!s.near || ownFirst(s);
+export const priceFrom = (s: Asked, slot: bigint): bigint => (poolAlive(s, slot) && !ownFirst(s, slot) ? s.askSlot : s.ownSlot);
+/** The owner's wish is what a price would fill now, and it fills only near the market's price: first beside a close by the pool, or alone after one (`near`). The pool's own close goes at any price */
+export const waitsNear = (s: Asked & Partial<Pick<Seat, "near">>, slot: bigint | null | undefined): boolean => ownAlive(s, slot) && (poolAlive(s, slot) ? ownFirst(s, slot) : !!s.near || s.forced);
+/** May a signed order still make the position smaller, at once and at the servers' price? While the pool closes the seat, yes; while the owner's own wish stands alone, not (1042). It does that too when the pool's time is over and the wish came later */
+export const mayFast = (s: Asked, slot?: bigint | null): boolean => !s.asked || (s.forced && (poolAlive(s, slot) || !ownAlive(s, slot)));
 /** nothing on the seat can be filled any more: it has to be asked again */
 export const askOver = (s: Asked, slot: bigint | null | undefined, pyth = false): boolean => s.asked && !!slot && !poolAlive(s, slot) && (!ownWish(s) || slot > s.ownSlot + (pyth ? PYTH_LIFE_SLOTS : PUSH_LIFE));
 /** a close by the pool ends only what the pool holds of the other side: its owner may ask for all of it beside that, one wish at a time. Else somebody on the other side could keep them in */
@@ -82,7 +86,7 @@ function ways(x: Stand): Omit<Ways, "endIn"> {
   if (age === null) return { steps: ["close", ...part], wait: null };
   const cancel: Step[] = droppable ? ["cancel"] : [];
   if (askOver(seat, slot, x.pyth)) return { steps: ["again", ...(x.dead !== null && (!x.listed || x.dead > END_SLOTS) ? ["end" as const] : []), ...cancel, ...part], wait: null };
-  return { steps: [...(mayAll(seat, slot) ? ["all" as const] : []), ...(age >= (x.pyth ? FINISH_PYTH_SLOTS : FINISH_SLOTS) ? ["finish" as const] : []), ...cancel, ...part], wait: "fill" };
+  return { steps: [...(mayAll(seat, slot) ? ["all" as const] : []), ...(slot !== null && slot - priceFrom(seat, slot) >= (x.pyth ? FINISH_PYTH_SLOTS : FINISH_SLOTS) ? ["finish" as const] : []), ...cancel, ...part], wait: "fill" };
 }
 
 /** a gain that stays unpaid: Core pays the gains of a market all or not at all, out of the losses that others have settled */

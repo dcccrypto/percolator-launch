@@ -15,6 +15,8 @@ export function faucetOkMessage(j: { solLamports?: string; solNote?: string }): 
 const defaultFetch: typeof fetch = (...a) => fetch(...a);
 export function useLeanFaucet(wallet: string | null, mint: string | null, fetcher: typeof fetch = defaultFetch) {
   const [enabled, setEnabled] = useState(false);
+  /** the server has said yes or no: until then nobody is told that the faucet is off */
+  const [checked, setChecked] = useState(!devnetBuild());
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   // until the button is there: no answer is asked for again (later each time), and a wallet that connects asks once more. A "no" is an answer and is not asked on a timer
@@ -25,7 +27,7 @@ export function useLeanFaucet(wallet: string | null, mint: string | null, fetche
     if (on.current) return;
     const ask = (wait: number) => {
       fetcher("/api/lean/faucet").then((r) => { if (r.ok === false) throw new Error("no answer"); return r.json(); })
-        .then((j: { enabled?: boolean }) => { if (live) { on.current = j.enabled === true; setEnabled(on.current); } })
+        .then((j: { enabled?: boolean }) => { if (live) { on.current = j.enabled === true; setEnabled(on.current); setChecked(true); } })
         .catch(() => { if (live) again = setTimeout(() => ask(Math.min(wait * 2, 30_000)), wait); });
     };
     ask(2_000);
@@ -44,5 +46,5 @@ export function useLeanFaucet(wallet: string | null, mint: string | null, fetche
       say(r.ok ? faucetOkMessage(j) : j.error ?? "The faucet refused.");
     } catch { say("The faucet could not be reached."); } finally { asking.current.delete(wallet); if (who.current === wallet) setBusy(false); }
   }, [wallet, mint, fetcher]);
-  return { enabled, busy, msg, claim };
+  return { enabled, checked, busy, msg, claim };
 }

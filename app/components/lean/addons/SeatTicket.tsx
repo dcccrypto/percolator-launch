@@ -20,12 +20,11 @@ import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { CLOSE_ASK_BPS, basePrice, closeGapBps, pricesKnown, tooFarApart } from "@/lib/engine/addons/seat/servers";
-import { forced } from "@/lib/engine/addons/seat/orders";
 import { closeLine } from "@/lib/engine/addons/seat/read";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { PART, expectedFill, offText, partTooSmall, pct, priceNow, pricedInput } from "@/lib/engine/addons/seat/cost";
 import { loses } from "@/lib/engine/addons/seat/plans";
-import { nothingLeft, paysOut, slotHere, waysHere } from "@/lib/engine/addons/seat/way-out";
+import { mayFast, nothingLeft, paysOut, poolAlive, slotHere, waysHere } from "@/lib/engine/addons/seat/way-out";
 import { APART, ASKED, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, MARK_OLD_SLOTS, markOld, markStopped, NO_CAP, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, ASK_STAYS, noPriceYet, OWED, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { leverRange, marketLeverage, opening, qtyForLever, roomLeft, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
@@ -275,7 +274,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
     asked = (
       <div className="mt-2" data-testid="seat-asked">
         <Notice tone="warn">
-          {forced(s) ? FORCED : ASKED}{steps.includes("all") ? ` ${FORCED_ALL}` : ""}
+          {poolAlive(s, slotHere(d.view!, d.lane.slot)) ? FORCED : ASKED}{steps.includes("all") ? ` ${FORCED_ALL}` : ""}
           <span className="mt-2 flex flex-wrap gap-2">
             {steps.includes("all") && <Button size="sm" variant="secondary" data-testid="seat-ask-all" disabled={off} loading={d.busy === "ask"} onClick={() => void d.askClose()}>Close all of it</Button>}
             {steps.includes("finish") && <Button size="sm" variant="secondary" data-testid="seat-settle" disabled={off} loading={d.busy === "settle"} onClick={() => void d.settleClose()}>Finish it myself</Button>}
@@ -285,7 +284,7 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
       </div>
     );
     // the pool closes this one: the owner may be quicker, through the servers
-    if (!forced(s) || byWallet) return asked;
+    if (!mayFast(s, slotHere(d.view!, d.lane.slot)) || byWallet) return asked;
   }
   return (
     <div className="mt-2">

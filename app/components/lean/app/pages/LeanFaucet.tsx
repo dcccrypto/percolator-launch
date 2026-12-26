@@ -32,6 +32,8 @@ export default function LeanFaucet() {
             </div>
             {done && <p className="mt-3 text-[13px]" data-testid="lean-faucet-next">Funds are on the way. <Link className="underline" href="/trade" data-testid="lean-faucet-trade-link">Go to trade</Link></p>}
           </Panel>
+        ) : !f.checked ? (
+          <p role="status" data-testid="lean-faucet-checking" className="text-[13px] text-[var(--text-secondary)]">Checking the faucet…</p>
         ) : (
           <Notice tone="warn" testid="lean-faucet-off">
             The test-funds faucet is off on this deployment right now. You can get devnet SOL for fees from{" "}

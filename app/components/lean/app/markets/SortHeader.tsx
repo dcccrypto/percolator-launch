@@ -3,6 +3,7 @@
 /** The header of the market list with sorting: a press sorts high to low, the next low to high, the third gives the list's own order back. Unknown figures stay last. */
 import type { FC } from "react";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { tokensPer, tokenUsd } from "@/lib/engine/per-token";
 import { openInterestNotional } from "../shared";
 
 export type SortKey = "price" | "change" | "volume" | "funding" | "oi" | "lev";
@@ -12,7 +13,7 @@ export const nextSort = (cur: Sort | null, key: SortKey): Sort | null => (cur?.k
 export interface Figures { change: (it: MarketItem) => number | null; volume: (it: MarketItem) => number | null }
 const figure = (it: MarketItem, k: SortKey, f: Figures): number | null => {
   switch (k) {
-    case "price": return Number(it.markPrice);
+    case "price": return tokenUsd(it.markPrice, tokensPer(it)); // as the row shows it: for one token, not for the market's own unit
     case "change": return f.change(it);
     case "volume": return f.volume(it);
     case "funding": return it.funding.kind === "relay" ? Number(it.funding.rateE6) : null;
