@@ -28,7 +28,7 @@ export const FRONT = 5, ALONE = 10;
 
 /** everybody in a market, all read by their addresses */
 export interface Crowd {
-  pool: Pool; slot: bigint; market: Market; cfg: RiskCfg;
+  pool: Pool; slot: bigint; market: Market; cfg: Pick<RiskCfg, "rcLong" | "rcShort">;
   /** every account with a place in the market, the pool's too; the largest position first */ books: Other[];
   /** the pool's records that still count; `raw` = how much */ records: { address: PublicKey; of: PublicKey; raw: bigint }[];
   /** the places found are all that the market itself counts */ whole: boolean;
@@ -80,7 +80,7 @@ export interface Way {
   steps: TransactionInstruction[]; /** the part of it that others need */ others: TransactionInstruction[]; /** these are settled by it */ who: PublicKey[]; /** and so many are still to be settled after it */ left: number;
   /** nobody can send anything that frees all of it now */ by: By | null;
   /** the pool's records keep every atom of the liquidity in (1036), whatever `steps` do */ locked: boolean;
-  /** the account and the market after `steps` */ book: Portfolio; markets: Markets;
+  /** the account after `steps`, and the market as it finds it: after `others`, before its own */ book: Portfolio; markets: Markets;
   /** the gain is claimed with it: so much of it comes, and so much never does (the losers left less than the winners won) */ claims: boolean; pays: bigint; cut: bigint;
 }
 /** does the market still owe this account a gain, once it is refreshed? */
@@ -103,7 +103,7 @@ export function takeOut(pool: Pool, o: Other, markets: Markets, slot: bigint): {
 /** `me`: the pool's own account (its liquidity) or a seat's. `most`: so many of the others at a time. null: the account was not found */
 export function wayOf(c: Crowd, me: PublicKey, most: number = FRONT): Way | null {
   const { pool, slot } = c, id = pool.market.toBase58(), status = c.market.status, mine = c.books.find((b) => b.address.equals(me)); if (!mine) return null;
-  const liquidity = me.equals(pool.lpPortfolio), rest = c.books.filter((b) => b !== mine).sort((a, b) => Number(b.address.equals(pool.lpPortfolio)) - Number(a.address.equals(pool.lpPortfolio))), start: Markets = new Map([[id, c.market]]);
+  const liquidity = me.equals(pool.lpPortfolio), rest = c.books.filter((b) => b !== mine), start: Markets = new Map([[id, c.market]]);
   const held = c.cfg.rcLong + c.cfg.rcShort > 0n && status === STATUS.ACTIVE && liquidity, old = status === STATUS.ACTIVE && slot > c.market.lastOracleSlot + c.market.maxStaleness, last: By = !c.whole ? "unread" : old ? "end" : "keeper";
   const others: TransactionInstruction[] = [], who: PublicKey[] = []; let left = 0, by: By | null = null, now = start;
   const holds = (b: Portfolio) => (legIn(c, b)?.rawBasis ?? 0n) > 0n, worth = (b: Portfolio) => { const l = legIn(c, b); return l && l.rawBasis > 0n ? companions.riskExit.worthOf(c.market, l) : 0n; };
@@ -132,11 +132,11 @@ export function wayOf(c: Crowd, me: PublicKey, most: number = FRONT): Way | null
       if (by) by = !old ? by : c.whole && c.allRecords ? "end" : "unread"; else if (!c.whole || !c.allRecords) by = "unread";
       now = start; if (!by) for (const s of steps) take({ address: s.of, book: mine.book }, s);
     }
-    // Core pays the gains of a market all or not at all, out of losses that are booked, and a loss is booked only when somebody refreshes the account that has it: the pool's first, then the largest
+    // Core pays the gains of a market all or not at all, out of losses that are booked, and a loss is booked only when somebody refreshes the account that has it, the pool's too: the largest first
     if (!by && !left && gain(now) > 0n) {
-      const was = now, loss = (o: Other) => { const r = simulateRefresh(o.book, was, slot); return r.ok ? money(o.book) - money(r.portfolio) : 0n; }, lp = rest.find((o) => o.address.equals(pool.lpPortfolio));
-      const list = rest.filter((o) => o !== lp && !who.some((k) => k.equals(o.address))).map((o) => ({ o, l: loss(o) })).filter((x) => x.l > 0n).sort((a, b) => (a.l < b.l ? 1 : -1)).map((x) => x.o), pay: { o: Other; ixs: TransactionInstruction[]; markets: Markets }[] = []; let m = was;
-      for (const o of [...(lp && legIn(c, lp.book) ? [lp] : []), ...list]) { if (!gain(m)) break; const r = simulateRefresh(o.book, m, slot); if (r.ok) { m = r.markets; pay.push({ o, ixs: [PO.fresh(pool, o.address)], markets: m }); } }
+      const was = now, loss = (o: Other) => { const r = simulateRefresh(o.book, was, slot); return r.ok ? money(o.book) - money(r.portfolio) : 0n; };
+      const list = rest.filter((o) => !who.some((k) => k.equals(o.address))).map((o) => ({ o, l: loss(o) })).filter((x) => x.l > 0n).sort((a, b) => (a.l < b.l ? 1 : -1)).map((x) => x.o), pay: { o: Other; ixs: TransactionInstruction[]; markets: Markets }[] = []; let m = was;
+      for (const o of list) { if (!gain(m)) break; const r = simulateRefresh(o.book, m, slot); if (r.ok) { m = r.markets; pay.push({ o, ixs: [PO.fresh(pool, o.address)], markets: m }); } }
       // somebody who owes a part of it owes more than they have: settling the rest brings nothing
       if (gain(m) > 0n) by = last; else for (const x of pay) take(x.o, x);
     }
@@ -145,8 +145,17 @@ export function wayOf(c: Crowd, me: PublicKey, most: number = FRONT): Way | null
   const there = m.realizedPool < m.totalPosPnl ? m.realizedPool : m.totalPosPnl, pays = !claims ? 0n : claimable(resolve ? { resolvedNum: there, resolvedDen: m.totalPosPnl } : m, leg!.posPnl);
   return {
     steps: [...others, ...end.ixs, ...(resolve ? [resolveMarket(pool.percolator, { market: pool.market })] : []), ...(claims ? [claimResolved(pool.percolator, { market: pool.market, portfolio: me, place: leg!.index })] : [])],
-    others, who, left, by, locked: held && (by !== null || left > 0), book: end.book, markets: end.markets, claims, pays, cut: claims ? leg!.posPnl - pays : 0n,
+    others, who, left, by, locked: held && (by !== null || left > 0), book: end.book, markets: now, claims, pays, cut: claims ? leg!.posPnl - pays : 0n,
   };
+}
+
+/**
+ * The same for a withdrawal, which goes on whatever can be read: a settled market needs nobody, and where the others cannot be read the answer comes from the account and the market alone (then
+ * it says "unread" as long as somebody else is in there).
+ */
+export async function freeing(ctx: AddonsContext, pool: Pool, me: { address: PublicKey; book: Portfolio }, now: { market: Market; slot: bigint; cfg: Pick<RiskCfg, "rcLong" | "rcShort"> }, most: number = FRONT): Promise<Way | null> {
+  const alone: Crowd = { pool, slot: now.slot, market: now.market, cfg: now.cfg, books: [me], records: [], whole: false, allRecords: false };
+  return (now.market.status === STATUS.RESOLVED ? null : await readCrowd(ctx, pool, me.address).then((c) => wayOf(c, me.address, most), () => null)) ?? wayOf(alone, me.address, most);
 }
 
 /**

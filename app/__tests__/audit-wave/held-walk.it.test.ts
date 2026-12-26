@@ -17,7 +17,7 @@ import { STATUS, claimResolved, claimable, clearDeadLeg, companions, liquidatePo
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import { readBuffers, readLeft } from "@/lib/engine/addons/my-money";
 import { bufferState, planBufferAdd, planBufferAsk, planBufferTake } from "@/lib/engine/addons/buffer";
-import { planEndMarket, planOf } from "@/lib/engine/addons/seat/plans";
+import { planEndMarket, planOf, type planLeave } from "@/lib/engine/addons/seat/plans";
 import { readSeatView } from "@/lib/engine/addons/seat/read";
 import { waysHere, type Step } from "@/lib/engine/addons/seat/way-out";
 import { whyNot } from "@/lib/engine/addons/seat/words";
@@ -65,6 +65,8 @@ const SCENES: Record<string, Scene> = {
   "450 empty seats in front of the one who stays away": { ...plain, seats: [{ ...L10 }, { ...L10, here: true, out: true }], to: 118, empty: 450, state: "ending" },
   "a flat winner beside one who can pay": { ...plain, seats: [{ ...L10, here: true, out: true }, { ...S10 }], to: 110 },
   "a flat winner beside a broke one": { ...plain, pool: 5_000, seats: [{ money: 1_000, qty: 5, long: false, here: true, out: true }, { money: 150, qty: 2.5, long: true }], to: 35 },
+  "a flat winner whom thirteen absent pay, five at a time": { ...plain, pool: 4_000, seats: [{ ...S10, qty: 13, money: 4_000, here: true, out: true }, ...of(13, { money: 500, qty: 1.5, long: true })], to: 80 },
+  "a flat winner where the market was settled short": { ...plain, pool: 3_000, seats: [{ money: 1_000, qty: 5, long: false, here: true, out: true }, { money: 150, qty: 2.5, long: true }], to: 35, state: "ended" },
   "the other side cut to nothing, its owner can pay": { ...plain, seats: [{ money: 400, qty: 7, long: true }, { money: 4_000, qty: 7, long: false }], to: 35, cut: true, late: true },
   "a flat winner whom the absent can pay, a day later": { ...plain, pool: 3_000, seats: [{ ...S10, qty: 4, here: true, out: true }, { ...L10, qty: 4 }, { ...L10, qty: 4 }], to: 80, late: true },
   "forty on both sides, three come back": { ...plain, seats: [...of(20, { money: 100, qty: 1.5, long: true }), ...of(17, { money: 200, qty: 1.7, long: false }), { ...L10, here: true }, { ...S10, here: true }, { ...L10, here: true, out: true }], to: 130, buffer: 200 },
@@ -107,14 +109,14 @@ async function build(sc: Scene, R: Rng, fixed: boolean) {
   const broke = (k: PublicKey) => { const r = simulateRefresh(book(k), new Map([[id, market()]]), w.slot); return !r.ok && r.code === 107; };
   if (sc.cut) for (const a of accounts) if (market().status === 0 && legOf(book(a), x.market)?.rawBasis && broke(a) && (fixed || R.chance(0.7))) log.push(`cut by ${w.send([liquidatePortfolio(core, { dex: pool.dex, portfolio: a, markets: [x.market] })]).ok}`);
   /** somebody from outside does everything that anybody may do */
-  const sweep = () => {
+  const sweep = (claims = true) => {
     if (!w.exists(x.market) || market().status === 0) return;
     for (const a of [pool.lpPortfolio as PublicKey, ...accounts]) { if (!w.exists(a)) continue; const l = legOf(book(a), x.market); if (!l?.rawBasis) continue; if (broke(a)) w.send([liquidatePortfolio(core, { dex: pool.dex, portfolio: a, markets: [x.market] })]); else w.send([PO.fresh(pool, a), clearDeadLeg(core, { market: x.market, portfolio: a })]); }
     w.send([resolveMarket(core, { market: x.market })]);
-    for (const a of [pool.lpPortfolio as PublicKey, ...accounts]) { if (!w.exists(a)) continue; const l = legOf(book(a), x.market); if (l && !l.rawBasis) w.send([claimResolved(core, { market: x.market, portfolio: a, place: l.index })]); }
+    if (claims) for (const a of [pool.lpPortfolio as PublicKey, ...accounts]) { if (!w.exists(a)) continue; const l = legOf(book(a), x.market); if (l && !l.rawBasis) w.send([claimResolved(core, { market: x.market, portfolio: a, place: l.index })]); }
   };
   if (sc.state !== "alive") w.warp(sc.late ? DAY + 9_000n : 5_000n);
-  if (sc.state === "ending" || sc.state === "ended") { w.send([startWindDown(core, { market: x.market })]); if (sc.state === "ended") sweep(); }
+  if (sc.state === "ending" || sc.state === "ended") { w.send([startWindDown(core, { market: x.market })]); if (sc.state === "ended") sweep(!fixed && R.chance(0.3)); }
   const ctx: AddonsContext = sc.moved ? movedOn(s.ctx) : s.ctx;
   return { ...s, ctx, core, pool, market, people, accounts, log, tick, sweep, book, broke, id };
 }
@@ -149,15 +151,17 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
   add(`market ${market().status === 0 ? sc.state : market().statusName}`); if (t.accounts.some(t.broke)) add("somebody broke"); if (legOf(t.book(pool.lpPortfolio), x.market)?.rawBasis) add("the pool holds a side"); else add("the pool holds nothing");
   const open = t.accounts.filter((a) => legOf(t.book(a), x.market)?.rawBasis).length; add(`others with a position: ${open === 0 ? 0 : open < 6 ? "1-5" : open < 13 ? "6-12" : "13-40"}`);
   let owed = owedTo(t), alive = sc.state === "alive"; const started = market().status;
-  const list = R.chance(0.5), short = R.chance(0.5);
+  let pot = ""; const list = R.chance(0.5), short = R.chance(0.5);
   /** the page of each person: what it offers now */
   const offers = async (p: Person, whole = true): Promise<{ steps: string[]; wait?: bigint; how: string }> => {
     invalidateReads();
     if (p.name === "creator") { const st = await readLiquidity(ctx, { cfgAddress: pool.cfg, wallet: p.key.publicKey }); if (whole && st.by === "unread") bad.push("creator: not everybody read, by a node that answers in full"); return { steps: lpWays(st), wait: st.end, how: "panel" }; }
-    if (p.name === "buffer") { const s = (await readBuffers(ctx, p.key.publicKey))[0]; if (!s) return { steps: [], how: "buffer" }; const b = bufferState(s); return { steps: b.at === "in" ? ["ask"] : b.at === "ready" && b.pays > 0n ? ["pay"] : [], how: "buffer" }; }
+    if (p.name === "buffer") { const s = (await readBuffers(ctx, p.key.publicKey))[0]; if (!s) return { steps: [], how: "buffer" }; const b = bufferState(s); pot = `${b.at}, pays ${"pays" in b ? b.pays : "-"}, worth ${s.worth}, market's buffer ${w.exists(x.market) ? market().buffer : "-"}`; if (s.worth === 0n && w.exists(x.market) && market().buffer === 0n) gone.add("buffer"); /* used up by losses: nothing is owed */ return { steps: b.at === "in" ? ["ask"] : b.at === "ready" && b.pays > 0n ? ["pay"] : [], how: "buffer" }; }
     if (list || sc.moved || !w.exists(x.market)) { const r = await readLeft(ctx, p.key.publicKey, new Set(), short); if (r.unread) throw new Error("unread"); const q = r.left[0]; return { steps: q?.steps ?? [], wait: q?.endIn, how: "list" }; }
     const v = await readSeatView(ctx, pool, p.key.publicKey), q = v ? waysHere(v, { address: x.market, coreState: market() }, w.slot) : null; return { steps: q?.steps ?? [], wait: q?.endIn, how: "page" };
   };
+  /** in a settled market nothing changes any more: what comes out and what is said to be missing are together all that the account has there */
+  const settled = (a: PublicKey) => { if (market().status !== STATUS.RESOLVED) return null; const b = t.book(a); return b.capital + b.totalLockedMm + (legOf(b, x.market)?.posPnl ?? 0n); };
   const press = async (p: Person, step: string): Promise<string> => {
     const me = p.key.publicKey, d = { ctx, wallet: walletOf(me), sleep: async () => {} }, refused: unknown[] = [], send = deliver(w, [p.key], (code) => refused.push(code)); invalidateReads();
     net.send = (ixs, signers) => {
@@ -167,12 +171,21 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
     };
     try {
       if (p.name === "creator") {
-        if (step === "withdraw") { const st = await readLiquidity(ctx, { cfgAddress: pool.cfg, wallet: me }), was = has(p), r = await withdrawPress(d, { cfgAddress: pool.cfg, amount: st.book!.capital }); if (r.kind === "sent") { if (has(p) - was !== st.book!.capital) return `paid ${has(p) - was}, shown ${st.book!.capital}`; return ""; } return `REFUSED ${"text" in r ? r.text : r.kind}`; }
+        if (step === "withdraw") { const st = await readLiquidity(ctx, { cfgAddress: pool.cfg, wallet: me }), was = has(p), all = settled(pool.lpPortfolio), r = await withdrawPress(d, { cfgAddress: pool.cfg, amount: st.book!.capital }); if (r.kind === "sent") { if (all !== null && has(p) - was + (st.cut ?? 0n) !== all) bad.push(`creator: ${has(p) - was} came, ${st.cut} said to be missing, of ${all}`); if (has(p) - was !== st.book!.capital) return `paid ${has(p) - was}, shown ${st.book!.capital}`; return ""; } return `REFUSED ${"text" in r ? r.text : r.kind}`; }
         await runPlan(d, step, () => (step === "end" ? planEndMarket(ctx, { cfgAddress: pool.cfg, wallet: me }) : planSettleOthers(ctx, { cfgAddress: pool.cfg, wallet: me })));
       } else if (p.name === "buffer") { const s = (await readBuffers(ctx, me))[0]!, b = bufferState(s); await runPlan(d, step, () => (step === "ask" ? planBufferAsk(ctx, { receipt: s.address, owner: me, dex: s.pool.pool.dex }) : planBufferTake(ctx, { receipt: s.address, owner: me, dex: s.pool.pool.dex, ...(b.at === "ready" ? { shown: b.pays } : {}) }))); }
-      else await runPlan(d, step, () => planOf[step as Step]({ ctx, pool, wallet: me }));
+      else {
+        const all = step === "take" ? settled(p.seat!.account) : null, was = has(p), flat = !legOf(t.book(p.seat!.account), x.market)?.rawBasis, can = step === "take" && flat && market().status === STATUS.ACTIVE && payable(p.seat!.account); let cut = 0n, more = 0; await runPlan(d, step, async () => { const q = await planOf[step as Step]({ ctx, pool, wallet: me }) as Awaited<ReturnType<typeof planLeave>>; cut = q.cut ?? 0n; more = q.left ?? 0; return q; });
+        if (can && !more && w.exists(p.seat!.address)) bad.push(`${p.name}: everybody can pay, and the withdrawal left something in`);
+        if (all !== null && !w.exists(p.seat!.address)) { add("a settled market, all of it told"); if (has(p) - was + cut !== all) bad.push(`${p.name}: ${has(p) - was} came, ${cut} said to be missing, of ${all}`); }
+      }
       return "";
     } catch (e) { return refused.length ? `REFUSED ${refused.join()}` : whyNot(e); }
+  };
+  /** would the gain of this account be paid if everybody who can settle did? Then the end of the market is neither needed nor to be announced */
+  const payable = (a: PublicKey): boolean => {
+    let m = new Map([[t.id, market()]]); for (const k of [pool.lpPortfolio as PublicKey, ...t.accounts]) if (!k.equals(a) && w.exists(k)) { const r = simulateRefresh(t.book(k), m, w.slot); if (r.ok) m = r.markets; }
+    const r = simulateRefresh(t.book(a), m, w.slot); return r.ok && !r.portfolio.legs.some((l) => l.posPnl > 0n);
   };
   const isOut = (p: Person): boolean => (p.name === "creator" ? (() => { const b = t.book(pool.lpPortfolio); return b.capital === 0n && !b.legs.length; })() : p.name === "buffer" ? gone.has("buffer") : !w.exists(p.seat!.address));
   let still = 0;
@@ -184,6 +197,7 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
     }
     for (const p of [...people].sort(() => (R.chance(0.5) ? 1 : -1))) {
       if (isOut(p)) continue; const o = await offers(p);
+      if (p.seat && (o.steps.includes("end") || o.wait !== undefined) && !legOf(t.book(p.seat.account), x.market)?.rawBasis && payable(p.seat.account)) bad.push(`${p.name}: the end offered or announced, though the others can pay`);
       // the same page while the node fails: the end of the market is not offered, and not sent, unless it is with the whole answer
       for (const how of p.name === "buffer" ? [] : fixed ? NODES : R.chance(0.5) ? [R.pick(NODES)] : []) {
         forgetScans(); const n = badNode(t, R, how), was = market().status, x_ = await offers(p, false).catch(() => null); if (x_?.steps.includes("end") && !o.steps.includes("end")) bad.push(`${p.name}: the end offered with ${n.how}`);
@@ -193,12 +207,12 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
       const step = o.steps.includes("end") && R.chance(0.8) ? "end" : R.chance(0.85) ? o.steps[0] : R.pick(o.steps); if (o.wait && o.wait > 0n && (soon === null || o.wait < soon)) soon = o.wait;
       if (!step) { log.push(`${p.name}: nothing${o.wait !== undefined ? `, end in ${o.wait}` : ""}`); continue; }
       const was = has(p), why = await press(p, step), got = has(p) - was; add(`${p.name.split(" ")[0]} ${step}${why ? `: ${why.slice(0, 90)}` : ""}`); log.push(`${p.name} ${o.how} ${step}${got ? ` +${got}` : ""}${why ? `: ${why}` : ""}`);
-      if (/^REFUSED|^paid/.test(why)) bad.push(`${p.name} ${step}: ${why}`); if (!why) did = true; if (p.name === "buffer" && step === "pay" && !why) gone.add("buffer"); if (sc.buffer && step === "pay" && owed.short) owed = { ...owed, short: true };
+      if (/^REFUSED|^paid/.test(why) || (!alive && /^Nothing can be withdrawn/.test(why))) bad.push(`${p.name} ${step}: ${why}`); if (!why) did = true; if (p.name === "buffer" && step === "pay" && !why) gone.add("buffer"); if (sc.buffer && step === "pay" && owed.short) owed = { ...owed, short: true };
     }
     still = did || soon !== null ? 0 : still + 1; w.warp(!did && soon !== null ? soon : R.pick([5n, 80n, 2_000n, DAY / 4n])); // the page said how long: they come back then
   }
   // ---- the end: nobody has anything left in there
-  const left = people.filter((p) => !isOut(p)).map((p) => p.name); if (left.length) bad.push(`STUCK: ${left.join(", ")}; market ${market().status}, positions ${market().activeLegs}, pool ${t.book(pool.lpPortfolio).capital}`);
+  const left = people.filter((p) => !isOut(p)).map((p) => p.name); if (left.length) bad.push(`STUCK: ${left.join(", ")}; market ${market().status}, positions ${market().activeLegs}, pool ${t.book(pool.lpPortfolio).capital}${left.includes("buffer") ? `; buffer ${pot}` : ""}`);
   if (market().status === 0) { w.warp(5_000n); w.send([startWindDown(t.core, { market: x.market })]); }
   if (market().status === 1) t.sweep();
   for (const p of people) { const a = p.name === "creator" ? pool.lpPortfolio as PublicKey : p.seat && w.exists(p.seat.address) ? p.seat.account : null; if (!a) continue; const b = t.book(a), more = b.capital + b.totalLockedMm; if (more > 0n) bad.push(`${p.name}: an outsider finds ${more} more`); }

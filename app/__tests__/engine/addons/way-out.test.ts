@@ -24,7 +24,7 @@ describe("a position", () => {
   it("on a Pyth price it is finished sooner, and it runs out sooner", () => { expect(steps({ age: FINISH_PYTH_SLOTS, pyth: true })).toEqual(["finish"]); expect(steps({ age: PYTH_LIFE_SLOTS, pyth: true })).toEqual(["finish"]); expect(steps({ age: PYTH_LIFE_SLOTS + 1n, pyth: true })).toEqual(["again"]); });
   it("a market that ended, was closed, or left nothing of it: cleared, never an order", () => { for (const o of [{ status: 1 }, { status: 2 }, { status: null }, { position: { closeSize: 0n } }]) expect(steps(o)).toEqual(["clear", "part"]); expect(steps({ status: 1, age: 5n })).toEqual(["clear"]); });
   it("no price any more: ended only after a close was asked in vain; where others trade, only after a day", () => {
-    expect(steps({ dead: 5_000n })).toEqual(["close", "part"]); expect(steps({ dead: 5_000n, age: L })).not.toContain("end"); expect(steps({ dead: 5_000n, age: L + 1n })).toEqual(["again", "end", "cancel"]);
+    expect(steps({ dead: 5_000n })).toEqual(["close"]); /* and nothing beside it: Core pays nothing out beside a position at an old price (106) */ expect(steps({ dead: 5_000n, age: L })).not.toContain("end"); expect(steps({ dead: 5_000n, age: L + 1n })).toEqual(["again", "end", "cancel"]);
     expect(steps({ dead: 5_000n, age: L + 1n, listed: true })).toEqual(["again", "cancel"]); expect(steps({ dead: END_SLOTS + 1n, age: L + 1n, listed: true })).toEqual(["again", "end", "cancel"]);
   });
   it("the chain's slot is not known: nothing is called over or ready", () => { expect(waysOut({ ...at({ age: 9n }), slot: null })).toEqual({ steps: [], wait: "fill" }); expect(askOver({ asked: true, forced: false, askSlot: 5n, ownSlot: 5n, askQty: ALL }, null)).toBe(false); });

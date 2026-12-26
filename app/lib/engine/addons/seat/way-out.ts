@@ -95,9 +95,10 @@ function ways(x: Stand): Omit<Ways, "endIn"> {
     if (age !== null && !droppable && !paysOut(seat, slot)) return { steps: [], wait: "ask" };
     const ends = !!x.stuck && x.status === STATUS.ACTIVE && mayEnd(x.dead, x.listed);
     // what is free goes first; with nothing else in the account there is only the gain to wait for
-    return { steps: [...(ends && x.bare ? [] : ["take" as const]), ...(ends ? ["end" as const] : [])], wait: x.owed ? "gain" : null };
+    return { steps: [...(x.stuck && x.bare && x.status === STATUS.ACTIVE ? [] : ["take" as const]), ...(ends ? ["end" as const] : [])], wait: x.owed ? "gain" : null };
   }
-  const part: Step[] = paysOut(seat, slot) ? ["part"] : [];
+  // beside a position Core pays nothing out at a price that is too old (106)
+  const part: Step[] = paysOut(seat, slot) && !(x.status === STATUS.ACTIVE && x.dead !== null) ? ["part"] : [];
   if (x.status !== STATUS.ACTIVE || nothingLeft(x.position)) return { steps: ["clear", ...part], wait: null };
   // asked once in vain: only then is the price known to be dead and not just late
   if (age === null) return { steps: ["close", ...part], wait: null };

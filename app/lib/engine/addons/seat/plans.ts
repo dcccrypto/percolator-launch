@@ -12,7 +12,7 @@ import { freeOf } from "./free";
 import * as O from "./orders";
 import { keyWorks, poolOf, readSeat, readSeatView } from "./read";
 import { askOver, endSlots, mayAll, owesGain, ownWish, paysOut, poolAlive, type Step } from "./way-out";
-import { FRONT, UNREAD, gainStuck, readCrowd, unpaid, wayOf, type Way } from "../held";
+import { FRONT, UNREAD, freeing, gainStuck, readCrowd, unpaid, wayOf, type Way } from "../held";
 import { FORCED, GAIN_COMES, NOT_NEEDED, GAIN_WAITS, laterEmpty, noPriceYet, NO_NEW_PRICE, NOT_IN_TIME, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
 import { slotsToText } from "../../slot-time";
 
@@ -70,7 +70,9 @@ export async function planRemoveKey(a: Base & { key: PublicKey }): Promise<Engin
 export { inDexOf };
 
 /** what goes in front of a withdrawal of a gain that is still owed (held.ts). What cannot be read holds nothing up: what is free goes out without it */
-const releaseGain = (ctx: AddonsContext, pool: O.Pool, account: PublicKey, most = FRONT): Promise<Way | null> => readCrowd(ctx, pool, account).then((c) => wayOf(c, account, most), () => null);
+const releaseGain = async (ctx: AddonsContext, pool: O.Pool, address: PublicKey, book: Portfolio, markets: ReadonlyMap<string, Market>, slot: bigint, most = FRONT): Promise<Way | null> => {
+  const market = markets.get(pool.market.toBase58()); return market ? freeing(ctx, pool, { address, book }, { market, slot, cfg: { rcLong: 0n, rcShort: 0n } }, most) : null;
+};
 /** seconds by the program's clock until the owner's ask may be taken back; the pool's own close: PUSH_LIFE slots */
 export const DROP_AFTER = 20n;
 /** may it be taken back now? null: the chain's clock cannot be read */
@@ -107,7 +109,7 @@ async function leave(a: Base & { amount?: bigint }, helps: boolean): Promise<Lea
   const [s, dex] = await Promise.all([c.snapshot([seat.portfolio]), c.getDex()]);
   const book = s.portfolio(seat.portfolio), open = book.legs.some((l) => l.rawBasis > 0n), owed = !open && owesGain(book, s.markets, s.slot);
   // an amount that is there already needs none of it
-  const way = owed && helps && (a.amount === undefined || a.amount > withdrawable(book, s.markets, s.slot).amount) ? await releaseGain(ctx, pool, seat.portfolio) : null;
+  const way = owed && helps && (a.amount === undefined || a.amount > withdrawable(book, s.markets, s.slot).amount) ? await releaseGain(ctx, pool, seat.portfolio, book, s.markets, s.slot) : null;
   // others are settled in it as well: what the claim brings goes out with the next press, when the chain has said how much it is
   const claims = !!way?.claims, sure = claims && !way!.who.length, help = { ixs: way?.steps ?? [], markets: way && !claims ? new Map([...s.markets, ...way.markets]) : s.markets, claims, pays: sure ? way!.pays : 0n, more: !claims && !!way?.who.length && (way.left > 0 || way.book.legs.some((l) => l.posPnl > 0n)), left: way?.left ?? 0, cut: way?.cut ?? 0n };
   // a claim empties the account's place in the market: then there is nothing left to refresh before the money goes out
@@ -152,7 +154,7 @@ export async function planDropClose(a: Base): Promise<EnginePlan> {
 /** Core closes nobody while the market owes them a gain (108). Then those who owe it are refreshed first. null: nothing is owed */
 async function losersFirst(from: AddonsContext, pool: O.Pool, account: PublicKey): Promise<PublicKey[] | null> {
   const ctx = inDexOf(from, pool.dex), s = await ctx.lean.client.snapshot([account]); if (!unpaid(s.portfolio(account), s.markets, s.slot)) return null;
-  return ((await releaseGain(ctx, pool, account, 4))?.who ?? []).filter((k) => !k.equals(pool.lpPortfolio)).slice(0, 3); // the close brings the pool up to date in any case
+  return ((await releaseGain(ctx, pool, account, s.portfolio(account), s.markets, s.slot, 4))?.who ?? []).filter((k) => !k.equals(pool.lpPortfolio)).slice(0, 3); // the close brings the pool up to date in any case
 }
 /** Fills the asked close at the price the market's own feed agreed on after it. Anybody may send it; the keeper does. Where no keeper looks after the market any more, its own price is too old for Core (106): then the price update goes first. Only then, since the relay refuses it (300) on a feed that is old for it and still young enough for the close. */
 export async function planSettleClose(a: Base): Promise<EnginePlan> {

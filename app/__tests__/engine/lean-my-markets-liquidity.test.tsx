@@ -113,6 +113,20 @@ describe("the panel: one row, real balance, Full balance only types, one Withdra
     const it0 = item(tr(1000n * U)); state.items = [it0]; Object.assign(stState, { locked: true }); more.of = { by: null, settles: 5, left: 3 }; render(<LeanMyMarkets />);
     const b = await screen.findByTestId(/^lpw-settle-/); expect(screen.getByTestId(/^lpw-lock-/).textContent).toMatch(/Nobody has a position here any more, but 8 finished ones are still on the books/); fireEvent.click(b); expect(settleOthers.mock.calls[0]![0]).toEqual(it0.riskCfg);
   });
+  it("while others must be settled first there is no withdrawal beside it, whatever is typed", async () => {
+    state.items = [item(tr(1000n * U))]; book.capital = 50n * U; Object.assign(stState, { status: 1, statusName: "WindDown" }); more.of = { by: null, settles: 5, left: 7 }; render(<LeanMyMarkets />);
+    await screen.findByTestId(/^lpw-settle-/); expect(screen.getByTestId(/^lpw-lock-/).textContent).toMatch(/cover for 12 positions that others left open\. Settle them first, up to 10 at a time/);
+    fireEvent.change(screen.getByTestId(/^lpw-amount-/), { target: { value: "10" } }); expect((screen.getByTestId(/^lpw-submit-/) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("not everybody could be read: that is said, the end is not offered, and what is free can still be asked for", async () => {
+    state.items = [item(tr(1000n * U))]; book.capital = 50n * U; Object.assign(stState, { locked: true }); more.of = { by: "unread", settles: 0, left: 0 }; render(<LeanMyMarkets />);
+    expect((await screen.findByTestId(/^lpw-lock-/)).textContent).toMatch(/could be read, so it is not known yet what is free/); expect(screen.queryByTestId(/^lpw-end-/)).toBeNull(); expect(screen.queryByTestId(/^lpw-settle-/)).toBeNull();
+    fireEvent.change(screen.getByTestId(/^lpw-amount-/), { target: { value: "10" } }); expect((screen.getByTestId(/^lpw-submit-/) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("nothing is locked, but the market owes the liquidity a gain that only its end pays: said as that", async () => {
+    state.items = [item(tr(1000n * U))]; book.capital = 50n * U; more.of = { by: "end", settles: 0, left: 0, end: 0n }; render(<LeanMyMarkets />);
+    expect((await screen.findByTestId(/^lpw-no-price-/)).textContent).toMatch(/still owes your liquidity a gain/); expect(screen.getByTestId(/^lpw-end-/)).toBeTruthy();
+  });
   it("a gain that the losers could not cover (fa-4): how much of it is missing", async () => {
     state.items = [item(tr(1000n * U))]; more.of = { cut: 36_600_000n, left: 0 }; render(<LeanMyMarkets />); expect((await screen.findByTestId(/^lpw-cut-/)).textContent).toMatch(/\$36\.60 less than you had won: others lost more than they had/);
   });
