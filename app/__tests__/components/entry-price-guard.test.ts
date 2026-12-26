@@ -88,7 +88,8 @@ describe("the entry-price surface list is discovered, not hand-maintained", () =
     );
     // Pinned exactly: adding a surface must fail here and get a reviewed edit.
     // 10: + components/trade/perp/PerpChart.tsx (exempt above), + the public trader profile (#3479).
-    expect(names.length).toBe(9); // OrderTicket no longer shows an "Entry" label: its quote is "Est. fill" (Council r4 N7)
+    // 10: + components/lean/app/shared.tsx, the Lean positions table: through describeEntryPrice, its entry proven from the indexer's fills (hooks/lean/useEntryPrices.ts).
+    expect(names.length).toBe(10); // OrderTicket no longer shows an "Entry" label: its quote is "Est. fill" (Council r4 N7)
   });
 
   it("every exemption still names a discovered surface, with a real reason", () => {

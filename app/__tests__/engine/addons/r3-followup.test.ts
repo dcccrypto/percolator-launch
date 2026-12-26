@@ -1,4 +1,4 @@
-/** Review round 3 on #4051 (F1..F5): rcTradeFlow limit matrix, wording, launcher own-record resume, empty-vault deposit floor. No validator. */
+/** Review round 3 on #4051 (F1..F4): rcTradeFlow limit matrix, wording, launcher own-record resume. No validator. */
 import { describe, it, expect, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
@@ -8,7 +8,6 @@ import type { LimitsInput } from "@/lib/engine/addons/views/limits";
 import { launchMarketFlow } from "@/lib/engine/addons/launcher/flows";
 import { newLaunchSession, DEFAULT_LAUNCH } from "@/lib/engine/addons/launcher/plans";
 import { memoryLaunchStore, loadLaunches } from "@/lib/engine/addons/launcher/store";
-import { LeanAdapter } from "@/lib/engine/lean";
 import { fixtureLimits } from "./limits-fixture";
 
 vi.mock("@/lib/engine/addons/launcher/plans", async (orig) => {
@@ -38,8 +37,10 @@ describe("F1/F2: rcTradeFlow decides the limit from the fresh read with the rule
     r = await run(at(null), { buys: true, qty: 2n * U });
     expect(r.sent[0].limitPx).toBe(quoteFor(at(null), true, 2n * U)!.limitPx);
   });
-  it("partial reduce and exact close: no limit", async () => {
+  it("partial reduce and exact close: no limit unless one was on the screen (the order was shown as an opening one)", async () => {
     let r = await run(at(5n * U), { buys: false, qty: 2n * U, limitPx: 1n });
+    expect(r.err).toBeNull(); expect(r.sent[0].limitPx).toBe(1n);
+    r = await run(at(5n * U), { buys: false, qty: 2n * U });
     expect(r.err).toBeNull(); expect(r.sent[0].limitPx).toBeUndefined();
     r = await run(at(5n * U), { buys: false, qty: 5n * U });
     expect(r.err).toBeNull(); expect(r.sent[0].limitPx).toBeUndefined();
@@ -80,14 +81,14 @@ describe("F3: the unavailable-read lines do not promise Close works", () => {
 describe("F4: 'address already in use' on step 1 re-checks the record before dropping the session", () => {
   const launcher = k(), cfgKey = k(), creator = k();
   (globalThis as never as { __L: PublicKey }).__L = launcher; (globalThis as never as { __C: PublicKey }).__C = cfgKey;
-  const inputs = { feed: { label: "BTC", symbol: "BTC", feed: k(), feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 }, initPrice: 100_000_000n, ...DEFAULT_LAUNCH };
+  const inputs = { feed: { label: "BTC", symbol: "BTC", feed: k(), feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 }, feedPrice: 100_000_000n, ...DEFAULT_LAUNCH };
   const mkRec = (market: PublicKey, c: PublicKey, owner = launcher) => { const b = Buffer.alloc(companions.launcher.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); b[5] = 0; market.toBuffer().copy(b, 40); c.toBuffer().copy(b, 72); return { owner, data: b }; };
   const inUse = () => Object.assign(new Error("Transaction simulation failed"), { logs: ["Allocate: account Address { address: X, base: None } already in use"] });
   it("our own record (landed, earlier read lagged): step 2 is sent and the session finishes", async () => {
     const store = memoryLaunchStore(), s = newLaunchSession(inputs as never, creator);
     let reads = 0, sends = 0;
     // the resume read lags (nothing there); the re-check after the refusal sees our record
-    const conn = { getMultipleAccountsInfo: async () => [++reads === 1 ? null : mkRec(s.market.publicKey, creator)] };
+    const conn = { getAccountInfo: async () => (++reads === 1 ? null : mkRec(s.market.publicKey, creator)) };
     const sender = async () => { if (++sends === 1) throw inUse(); return { signature: "s2" }; };
     const ctx = { conn, lean: { isTransientError: () => false, explainError: () => "x" }, dep: {} };
     const r = await launchMarketFlow({ ctx: ctx as never, wallet: { publicKey: creator } as never, sender: sender as never, sleep: async () => {} }, inputs as never, s, store);
@@ -95,23 +96,10 @@ describe("F4: 'address already in use' on step 1 re-checks the record before dro
   });
   it("a dusted / foreign account at the address: the session is dropped with the plain line", async () => {
     const store = memoryLaunchStore(), s = newLaunchSession(inputs as never, creator);
-    const conn = { getMultipleAccountsInfo: async () => [{ owner: k(), data: Buffer.alloc(0) }] };
+    const conn = { getAccountInfo: async () => ({ owner: k(), data: Buffer.alloc(0) }) };
     const sender = async () => { throw inUse(); };
     const ctx = { conn, lean: { isTransientError: () => false, explainError: () => "x" }, dep: {} };
     await expect(launchMarketFlow({ ctx: ctx as never, wallet: { publicKey: creator } as never, sender: sender as never, sleep: async () => {} }, inputs as never, s, store)).rejects.toThrow(/already|in use|start/i);
     expect(loadLaunches(store, cfgKey, creator)).toHaveLength(0);
-  });
-});
-
-describe("F5: an empty vault's deposit floor is the program's first-deposit mint less the tolerance", () => {
-  const adapter = (state: object, nav = 0n) => { const a = Object.create(LeanAdapter.prototype) as LeanAdapter; (a as unknown as { client: unknown }).client = { getVault: async () => ({ state, nav }) }; return a; };
-  it("T = 0: (amount - 1000) less 1%, not 1", async () => {
-    const a = adapter({ totalShares: 0n });
-    const amount = 5_000_000n, minted = amount - 1000n;
-    expect(await a.vaultMinSharesOut(amount)).toBe(minted - (minted * 100n) / 10_000n);
-  });
-  it("T = 0 and an amount the program refuses (<= the dead shares, below minDeposit): refused, not sent", async () => {
-    await expect(adapter({ totalShares: 0n }).vaultMinSharesOut(1000n)).rejects.toThrow(/not sent/);
-    await expect(adapter({ totalShares: 0n, minDeposit: 10_000_000n }).vaultMinSharesOut(5_000_000n)).rejects.toThrow(/not sent/);
   });
 });

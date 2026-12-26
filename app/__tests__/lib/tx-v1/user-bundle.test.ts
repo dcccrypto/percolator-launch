@@ -24,6 +24,7 @@ import {
   type TxV1Mode,
 } from "@/lib/tx-v1/user-bundle";
 import { V1TransportError } from "@/lib/tx-v1/rpc";
+import { isRefusedAfterSigning } from "@/lib/error-text";
 import type { RawTxSigner } from "@/lib/tx-v1/wallet-raw-signer";
 import { SimulationRefusal, buildBatchTx } from "@/lib/tx";
 import { TX_LEGACY_MAX_BYTES, TX_V1_MAX_BYTES, V1RpcError, compileV1Message } from "@/lib/v21/sdk";
@@ -371,7 +372,11 @@ describe("sendUserBundle", () => {
       });
       const confirm = vi.fn(async () => {});
       const r = recorder(v1Signer(), { sendV1, confirm });
-      await expect(sendUserBundle({ connection: conn, wallet, groups: BYTE_BOUND, mode: "auto", deps: r.deps })).rejects.toBe(refusal);
+      const e = await sendUserBundle({ connection: conn, wallet, groups: BYTE_BOUND, mode: "auto", deps: r.deps }).catch((x: unknown) => x);
+      // a rate limit after the approval is lib/tx.ts notTaken: no loop opens the wallet again for it
+      if (/rate/i.test(String((refusal as Error).message))) { expect((e as { refusal?: unknown }).refusal).toBe(refusal); expect(isRefusedAfterSigning(e)).toBe(true); }
+      else expect(e).toBe(refusal);
+      expect(sendV1).toHaveBeenCalledTimes(1);
       expect(confirm).not.toHaveBeenCalled();
     });
     it("v1SendMayHaveBroadcast table", () => {

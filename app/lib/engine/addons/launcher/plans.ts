@@ -1,24 +1,22 @@
 /**
- * Launcher add-on (Launcher v10): plans = unsigned instruction bundles for "create a market through our launcher".
- * Sequence = companions e2e/launcher-e2e.ts + launcher-relay-e2e.ts at the v10 head, creator-paid, TWO wallet prompts:
- *   1/2 create record + market (+ the oracle cfg is only NAMED here, it is pinned at birth), LaunchMarket      (signers: record, market)
- *   2/2 ONE atomic transaction: create the oracle cfg, Toly OracleAdapter InitAdapter (class 0) or FeedRelay InitRelay (class 1, root + rootIdx),
- *       Toly InsuranceModule InitPool (buffer pool), the oracle's Crank (the mark must be on the feed when Activate runs: 1130 markOffFeed
- *       otherwise), Activate(registry, legs)                                                                      (signer: oracle cfg)
- * Canonical terms (CANON_MARK / CANON of the client) are the defaults and are checked in the form; the program stays the authority.
- * A launcher cfg that pins a BetaGate needs the creator's permit (launchMarket gets the 3 gate accounts).
+ * Launcher add-on: plans = unsigned instruction bundles for "create a market through our launcher". Creator-paid, two transactions:
+ *   1  create record + market, LaunchMarket (the price feed's account is only NAMED here, it is pinned at birth)        (signers: record, market)
+ *   2  create the feed account, FeedRelay InitRelay, the stakers' buffer pool, the first price (Crank), Activate, all or nothing (signer: feed account)
+ * A market has no price until its feed gives one, in a later slot than its creation: that is why the two cannot be one transaction.
+ * Nothing else is needed for the keeper: it finds the market by its launch record. The program is the authority; the form only names a refusal before a prompt.
  */
-import { writeU64LE } from "@/lib/u64le";
-import { Keypair, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
-import { MARKET_SIZE, ADAPTER_CFG_SIZE, FEED_TYPE, adapterInit, adapterCrank, deriveOracleAuth, deriveInsPool, insInitPool, companions } from "@percolator/lean";
+import { slotsToSecs } from "@/lib/engine/slot-time";
+import { Keypair, PublicKey, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
+import { MARKET_SIZE, FEED_TYPE, fundingCfg, insInitPool, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { PythFeed } from "../deployment";
 import type { AddonsContext } from "../context";
 import { rentFor } from "../../rent";
+import { FUNDING_FADE_SLOTS, MAX_FUNDING_BPS } from "./token-costs";
 import { maxTradeFeeFor } from "../views/enable";
-import { FEED_MAX_AGE_SLOTS, FEED_MAX_CONF_BPS, type Flag, type Tier } from "@/lib/feeds/client";
+import type { Flag, Tier } from "@/lib/feeds/client";
 
-const { launcher: L, feedRelay: F, betaGate: G } = companions;
+const { launcher: L, feedRelay: F } = companions;
 export type LauncherCfg = ReturnType<typeof L.parseLauncherCfg>;
 
 /** A feed a creator can pick: one of the deployment's Pyth sponsored push feeds (shard 0), or (kind "pushfeed") a user token's PushFeed feed. */
@@ -37,15 +35,13 @@ export const userLaunchFeed = (a: UserToken & { feed: string }): LaunchFeed => (
 /** what the creator chooses (quote atoms per whole base unit for prices; bps for rates; maxStaleness in slots) */
 export interface LaunchInputs {
   feed: LaunchFeed;
-  initPrice: bigint; imBps: bigint; mmBps: bigint; liqFeeBps: bigint; tradeFeeBps: bigint; maxMoveBps: bigint;
+  /** the feed's price when the form was filled in: turns the USDC cap into units. The market itself starts on the feed's own price */
+  feedPrice: bigint; imBps: bigint; mmBps: bigint; liqFeeBps: bigint; tradeFeeBps: bigint; maxMoveBps: bigint;
   maxOi: bigint; maxStaleness: bigint; minMm: bigint;
-  /** 0 (default) = price only through Toly's OracleAdapter (verified 1); 1 = "real funding" through our FeedRelay in mode 1 (verified 2) */
-  oracleClass?: 0 | 1;
 }
-/** launcher-e2e.ts `params` with a staleness inside CANON_MARK (300..1500 slots) */
 /** Core Layout MAX_OI (POS_SCALE units). */
 export const CORE_MAX_OI = 10_000_000_000_000n;
-export const DEFAULT_LAUNCH = { imBps: 1000n, mmBps: 500n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 50n, maxOi: 10_000_000_000n, maxStaleness: 1500n, minMm: 1000n } as const; // 1500 slots (about 10 min, the top of the canon range 300-1500): the keeper gets time before anyone can start a wind-down
+export const DEFAULT_LAUNCH = { imBps: 1000n, mmBps: 500n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 6n, maxOi: 10_000_000_000n, maxStaleness: 1500n, minMm: 1000n } as const; // move 6 bps per update (even: the first update after another one gets half); 1500 slots (about 10 min): the keeper gets time before anyone can start a wind-down
 /** DESIGN "Market terms" for user tokens: the form's defaults (the keeper serves a user market only with maxMoveBps 50..100 and staleness 316..1500) */
 export const USER_LAUNCH = { imBps: 2000n, mmBps: 1000n, liqFeeBps: 50n, tradeFeeBps: 10n, maxMoveBps: 100n, maxStaleness: 1500n, minMm: 1000n } as const;
 /**
@@ -56,79 +52,41 @@ export const USER_LIMITS = {
   minFeedAge: 50n, maxFeedAge: 150n, minConfBps: 50n, maxConfBps: 200n, minMoveBps: 50n, maxMoveBps: 100n, imMinBps: 1_000n, mmMinBps: 500n,
   staleMin: 316n, staleMax: 1_500n, alphaMin: 5_000n, alphaMax: 7_500n, maxDevBps: 1_000n, markGapBps: 1_000n,
 } as const;
-/** the adapter's own smoothing for a user token: it has no verification behind it, so the mark moves half way per update and a spike is held within 5% */
-export const USER_ADAPTER = { maxFeedAge: FEED_MAX_AGE_SLOTS, maxConfBps: FEED_MAX_CONF_BPS, fundingBpsPerStep: 0n, ewmaAlphaBps: 5000n, ewmaMaxDevBps: 500n } as const;
-
-/**
- * OracleAdapter InitAdapter with the EWMA block (ix.len >= 117), which the vendored SDK's adapterInit cannot encode: its 28 base bytes and accounts, then
- * bytes 28..92 zero (no feed id, no quote leg), hybrid u8 @92 = 0, alpha u64 @93, maxDev u64 @101, initEwma u64 @109 = 0 (seeded by the first crank).
- */
-export function adapterInitSmoothed(prog: PublicKey, a: { cfg: PublicKey; payer: PublicKey; percolator: PublicKey; market: PublicKey; feed: PublicKey }): TransactionInstruction {
-  const base = adapterInit(prog, { ...a, feedType: FEED_TYPE.CUSTOM, maxFeedAge: USER_ADAPTER.maxFeedAge, maxConfBps: USER_ADAPTER.maxConfBps, fundingBpsPerStep: USER_ADAPTER.fundingBpsPerStep });
-  const data = Buffer.alloc(117);
-  base.data.copy(data, 0, 0, 28);
-  writeU64LE(data, USER_ADAPTER.ewmaAlphaBps, 93);
-  writeU64LE(data, USER_ADAPTER.ewmaMaxDevBps, 101);
-  return new TransactionInstruction({ programId: base.programId, keys: base.keys, data });
-}
-
-/** canonical adapter terms (CANON): source age <= 60 s, confidence in [50, 200] bps */
 /**
  * The launcher's `maxOi` is a BASE-asset quantity in POS_SCALE (1e6) units: Core checks `oi <= maxOi` and derives the market's notional
- * as maxOi * price / POS_SCALE. A cap typed as USDC must be converted at the starting price, rounded DOWN so the notional never
+ * as maxOi * price / POS_SCALE. A cap typed as USDC must be converted at the current price, rounded DOWN so the notional never
  * exceeds what the creator typed. undefined when either input is missing or the price is 0.
  */
-export function maxOiFromNotional(notionalAtoms: bigint | null | undefined, initPrice: bigint | null | undefined): bigint | undefined {
-  if (notionalAtoms == null || initPrice == null || initPrice <= 0n || notionalAtoms < 0n) return undefined;
-  return (notionalAtoms * 1_000_000n) / initPrice;
+export function maxOiFromNotional(notionalAtoms: bigint | null | undefined, price: bigint | null | undefined): bigint | undefined {
+  if (notionalAtoms == null || price == null || price <= 0n || notionalAtoms < 0n) return undefined;
+  return (notionalAtoms * 1_000_000n) / price;
 }
 
-export const ADAPTER_DEFAULTS = { maxFeedAge: L.CANON.maxAgeSecs, maxConfBps: L.CANON.minConfBps, fundingBpsPerStep: 0n } as const;
-/** launcher-relay-e2e.ts: deadband 1 bps, base 0, cap 1% per 8 h; packed as base | dead<<16 | cap<<32 */
-export const RELAY_FUNDING_CFG = 0n | (100n << 16n) | (100n << 32n);
-/** canonical InitRelay terms (CANON_RELAY of launcher-relay-e2e.ts) */
+/**
+ * Funding moves at most 5 bps per 8 h from one side to the other, and fades after the last trade: every price update takes (slots since the one before) / FUNDING_FADE_SLOTS off what is
+ * left. Without that (0) one small trade sets who pays until somebody else trades (percolator-lean#20). FUNDING_FADE_SLOTS says why it is that many.
+ */
+export const FUNDING_CFG = fundingCfg(MAX_FUNDING_BPS, FUNDING_FADE_SLOTS);
+/** the feed's terms: a price up to 60 s old, a confidence up to 0.5% */
 export const RELAY_DEFAULTS = { maxSourceAge: L.CANON.maxAgeSecs, maxConfBps: L.CANON.minConfBps, ewmaAlphaBps: 0n, ewmaMaxDevBps: 500n, multBps: 10_000n } as const;
 /** InitRelay refuses minFundDt > maxStaleness / 2; the spec default is 10 slots */
 export const relayMinFundDt = (maxStaleness: bigint): bigint => { const cap = F.maxMinFundDt(maxStaleness); return cap < F.DEFAULT_MIN_FUND_DT ? cap : F.DEFAULT_MIN_FUND_DT; };
 
 /** The fee split the launcher applies to every trade fee of a launched market (cfg snapshot -> record). Remainder goes to the creator. */
-export function feeSplit(cfg: Pick<LauncherCfg, "protocolBps" | "bufferBps" | "lpBps">) {
-  const creatorBps = 10_000n - cfg.protocolBps - cfg.bufferBps - cfg.lpBps;
-  return { protocolBps: cfg.protocolBps, bufferBps: cfg.bufferBps, lpBps: cfg.lpBps, creatorBps };
-}
+export const feeSplit = (cfg: Pick<LauncherCfg, "protocolBps" | "bufferBps">) => ({ protocolBps: cfg.protocolBps, bufferBps: cfg.bufferBps, creatorBps: 10_000n - cfg.protocolBps - cfg.bufferBps });
 
-/** the BetaGate side of a launch: present when the launcher cfg pins a gate */
-export interface GateEnv {
-  prog: PublicKey | null; cfg: PublicKey; permit: PublicKey | null;
-  gateCfg: ReturnType<typeof G.parseGateCfg> | null; permitData: ReturnType<typeof G.parsePermit> | null;
-}
-/** why this creator cannot launch under the gate (null = may try; the program stays the authority) */
-export function gateRefusal(g: GateEnv | null, i?: Partial<LaunchInputs>): string | null {
-  if (!g) return null;
-  if (!g.prog) return "This launcher is gated by BetaGate, but the deployment manifest does not name the BetaGate program.";
-  if (!g.gateCfg) return "This launcher is gated by BetaGate and its gate config could not be read.";
-  if (!g.permitData) return "Market creation is limited to permitted creators (BetaGate beta). This wallet has no permit; ask the gate authority for one.";
-  if (g.permitData.revoked) return "This wallet's BetaGate permit was revoked.";
-  const c = g.gateCfg.caps, p = g.permitData;
-  if (c.maxMarketsPerCreator > 0n && p.marketsLaunched >= c.maxMarketsPerCreator) return `BetaGate allows ${c.maxMarketsPerCreator} market(s) per creator and this wallet has launched ${p.marketsLaunched}.`;
-  if (i) {
-    if (i.maxOi !== undefined && c.maxOiCap > 0n && i.maxOi > c.maxOiCap) return `The open interest cap is above what BetaGate allows in this beta (${Number(c.maxOiCap) / 1e6} units of the asset at most; yours is ${Number(i.maxOi) / 1e6}).`;
-    if (i.imBps !== undefined && i.imBps < c.minImBps) return "The initial margin is below what BetaGate requires in this beta.";
-    if (i.maxMoveBps !== undefined && c.maxMoveBpsCap > 0n && i.maxMoveBps > c.maxMoveBpsCap) return "The max price move is above what BetaGate allows in this beta.";
-    if (i.maxStaleness !== undefined && c.maxStalenessCap > 0n && i.maxStaleness > c.maxStalenessCap) return "The price max age is above what BetaGate allows in this beta.";
-    if (i.tradeFeeBps !== undefined && c.maxTradeFeeBps > 0n && i.tradeFeeBps > c.maxTradeFeeBps) return "The trading fee is above what BetaGate allows in this beta.";
-  }
-  return null;
-}
+/** this app cannot launch under a launcher cfg that asks for an invitation */
+export const INVITE_REFUSAL = "This network needs an invitation we do not support.";
 
 /** Client-side checks for the form. The PROGRAM is the authority (flows send even when these would fail, so refusals surface decoded). */
-export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, "minTradeFeeBps">, gate: GateEnv | null = null): string[] {
+export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, "minTradeFeeBps">): string[] {
   const e: string[] = [];
   const pos = (v: bigint | undefined, n: string) => { if (v === undefined || v <= 0n) e.push(`${n} must be above zero`); };
   if (!i.feed) e.push("Pick a price feed");
-  pos(i.initPrice, "Starting price"); pos(i.maxOi, "Open interest cap");
+  if (i.feed?.kind === "pushfeed") e.push("Markets run on BTC, SOL and ETH for now. Other tokens are not open yet.");
+  if (i.feed && !i.feedPrice) e.push("Waiting for the price"); pos(i.maxOi, "Open interest cap");
   // Core refuses a cap above MAX_OI (1e13 = 10M units) after the wallet prompt; with the cap now derived from the price a very cheap feed can reach it
-  if (i.maxOi !== undefined && i.maxOi > CORE_MAX_OI) e.push("Open interest cap is above what the market can hold (10,000,000 units of the asset); lower the cap or raise the starting price"); pos(i.maxStaleness, "Price max age");
+  if (i.maxOi !== undefined && i.maxOi > CORE_MAX_OI) e.push("Open interest cap is above what the market can hold (10,000,000 units of the asset); lower the cap"); pos(i.maxStaleness, "Price max age");
   for (const [k, n] of [["imBps", "Initial margin"], ["mmBps", "Maintenance margin"], ["maxMoveBps", "Max price move"]] as const) pos(i[k], n);
   for (const [k, n] of [["imBps", "Initial margin"], ["mmBps", "Maintenance margin"], ["liqFeeBps", "Liquidation fee"], ["tradeFeeBps", "Trading fee"], ["maxMoveBps", "Max price move"]] as const) {
     const v = i[k]; if (v !== undefined && v > 10_000n) e.push(`${n} cannot exceed 100%`);
@@ -136,10 +94,10 @@ export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, 
   if (i.imBps !== undefined && i.mmBps !== undefined && i.mmBps >= i.imBps) e.push("Maintenance margin must be below initial margin");
   if (i.tradeFeeBps !== undefined && i.tradeFeeBps < cfg.minTradeFeeBps) e.push(`Trading fee must be at least ${Number(cfg.minTradeFeeBps) / 100}%`);
   const M = L.CANON_MARK;
-  if (i.maxStaleness !== undefined && i.maxStaleness > 0n && (i.maxStaleness < M.minStaleness || i.maxStaleness > M.maxStaleness)) e.push(`Price max age must be ${M.minStaleness}-${M.maxStaleness} slots (about ${Number(M.minStaleness) * 0.4}-${Number(M.maxStaleness) * 0.4} seconds)`);
+  if (i.maxStaleness !== undefined && i.maxStaleness > 0n && (i.maxStaleness < M.minStaleness || i.maxStaleness > M.maxStaleness)) e.push(`Price max age must be ${M.minStaleness}-${M.maxStaleness} slots (about ${slotsToSecs(M.minStaleness)}-${slotsToSecs(M.maxStaleness)} seconds)`);
   if (i.maxMoveBps !== undefined && i.maxMoveBps > 0n && (i.maxMoveBps < M.minMoveBps || i.maxMoveBps > M.maxMoveBps)) e.push(`Max price move must be ${Number(M.minMoveBps) / 100}%-${Number(M.maxMoveBps) / 100}% per update`);
-  if (i.initPrice !== undefined && i.initPrice > L.MAX_PRICE) e.push("Starting price is above the maximum price");
-  if (i.initPrice !== undefined && i.maxMoveBps !== undefined && i.initPrice > 0n && i.maxMoveBps > 0n && !L.markHeadroomOk(i.initPrice, i.maxMoveBps)) e.push("The starting price is too small for this max price move (the mark needs room to move)");
+  if (i.maxMoveBps !== undefined && i.maxMoveBps % 2n !== 0n) e.push("Max price move must be an even number of hundredths of a percent, such as 0.06%");
+  if (i.feedPrice && i.maxMoveBps !== undefined && i.maxMoveBps > 0n && !L.markHeadroomOk(i.feedPrice, i.maxMoveBps)) e.push("This price is too small for this max price move: use a larger one");
   // Core CreateMarket's margin rules (a bare 103 invalidParams after the wallet prompt otherwise; marketParamsProblem of the client): liqFee <= mm, 5-slot move + liquidation fee <= mm, mm + maxMove <= im, trade fee <= 10%
   if (i.liqFeeBps !== undefined && i.mmBps !== undefined && i.liqFeeBps > i.mmBps) e.push("Liquidation fee cannot be above the maintenance margin");
   if (i.maxMoveBps !== undefined && i.liqFeeBps !== undefined && i.mmBps !== undefined && i.maxMoveBps > 0n && i.mmBps > 0n) {
@@ -153,18 +111,6 @@ export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, 
     const mx = maxTradeFeeFor(i.imBps, i.mmBps);
     e.push(`Trading fee is too high for this margin gap: trading could never be enabled on the market, because the spread must be at least twice the fee and stay below the gap between initial and maintenance margin. Use a fee of at most ${Number(mx) / 100}% or widen the gap`);
   }
-  if (i.feed?.kind === "pushfeed") {
-    // outside these the keeper does not serve the market: nobody would update its price
-    if (i.oracleClass === 1) e.push("A user token's market uses the price-only oracle");
-    if (i.maxMoveBps !== undefined && i.maxMoveBps > USER_LIMITS.maxMoveBps) e.push(`Max price move must be at most ${Number(USER_LIMITS.maxMoveBps) / 100}% per update for this token`);
-    if (i.maxMoveBps !== undefined && i.maxMoveBps > 0n && i.maxMoveBps < USER_LIMITS.minMoveBps) e.push(`Max price move must be at least ${Number(USER_LIMITS.minMoveBps) / 100}% per update for this token`);
-    if (i.maxStaleness !== undefined && i.maxStaleness < USER_LIMITS.staleMin) e.push("Price max age must be at least 127 seconds for this token");
-    if (i.imBps !== undefined && i.imBps < USER_LIMITS.imMinBps) e.push(`Initial margin must be at least ${Number(USER_LIMITS.imMinBps) / 100}% for this token`);
-    if (i.mmBps !== undefined && i.mmBps < USER_LIMITS.mmMinBps) e.push(`Maintenance margin must be at least ${Number(USER_LIMITS.mmMinBps) / 100}% for this token`);
-    const cap = i.feed.token?.oiCapUsd;
-    if (cap !== undefined && i.maxOi !== undefined && i.initPrice !== undefined && i.maxOi * i.initPrice > BigInt(Math.floor(cap * 1e6)) * 1_000_000n) e.push(`Open interest cap cannot be above $${cap.toLocaleString("en-US")} for this token (its pools are too thin for more)`);
-  }
-  const g = gateRefusal(gate, i); if (g) e.push(g);
   return e;
 }
 
@@ -172,7 +118,7 @@ export function validateLaunch(i: Partial<LaunchInputs>, cfg: Pick<LauncherCfg, 
 export interface LaunchSession {
   inputs: LaunchInputs; creator: PublicKey;
   record: Keypair; market: Keypair;
-  /** the oracle cfg account: Toly OracleAdapter cfg (class 0) or the FeedRelay cfg (class 1) */
+  /** the price feed account of the market (FeedRelay cfg) */
   adapter: Keypair;
   /** steps already landed (0-based): the flow skips them on resume */
   done: boolean[];
@@ -187,77 +133,55 @@ export function newLaunchSession(inputs: LaunchInputs, creator: PublicKey): Laun
 
 export interface LaunchEnv {
   launcher: PublicKey; cfgKey: PublicKey; cfg: LauncherCfg;
-  percolator: PublicKey; dex: PublicKey; quoteMint: PublicKey; oracleAdapter: PublicKey; insuranceModule: PublicKey;
-  /** the FeedRelay program the deployment lists (class 1); the launcher cfg must pin the same one or the program refuses 913 */
-  feedRelay?: PublicKey;
+  percolator: PublicKey; dex: PublicKey; quoteMint: PublicKey; insuranceModule: PublicKey;
+  /** the launcher cfg must pin the same program (913 otherwise) */
+  feedRelay: PublicKey;
   /** the cfg's FeedRegistry account and its data (leg index for Activate) */
   registry: PublicKey; registryData: Buffer;
-  /** FeedRelay root PDA + data (class 1: the source's rootIdx) */
-  relayRoot?: PublicKey; relayRootData?: Buffer;
-  gate: GateEnv | null;
-  rent: { record: number; market: number; adapter: number; relay: number };
+  /** FeedRelay root PDA + data (the source's rootIdx) */
+  relayRoot: PublicKey; relayRootData?: Buffer;
+  rent: { record: number; market: number; relay: number };
 }
 
-/** the registry index of the source feed (Activate legs) and, for class 1, its relay-root index (InitRelay rootIdx); throws with the reason when not registered */
-export function feedIndexes(env: Pick<LaunchEnv, "registryData" | "relayRootData">, feed: PublicKey, relay: boolean): { regIdx: number; rootIdx: number } {
+/** where the source feed stands in the launcher's registry (Activate) and in the relay's root (InitRelay); throws when it is in neither */
+export function feedIndexes(env: Pick<LaunchEnv, "registryData" | "relayRootData">, feed: PublicKey): { regIdx: number; rootIdx: number } {
   const regIdx = L.registryIndex(env.registryData, feed);
   if (regIdx < 0) throw new Error("this price feed is not registered with the launcher");
-  let rootIdx = 0;
-  if (relay) {
-    if (!env.relayRootData) throw new Error("the FeedRelay root is not available for this deployment");
-    const e = F.parseRelayRoot(env.relayRootData).entries.findIndex((x) => x.feedAccount.equals(feed));
-    if (e < 0) throw new Error("this price feed is not registered with the FeedRelay root");
-    rootIdx = e;
-  }
+  if (!env.relayRootData) throw new Error("the FeedRelay root is not available for this deployment");
+  const rootIdx = F.parseRelayRoot(env.relayRootData).entries.findIndex((x) => x.feedAccount.equals(feed));
+  if (rootIdx < 0) throw new Error("this price feed is not registered with the FeedRelay root");
   return { regIdx, rootIdx };
 }
 
 /** the two step plans (pure: no RPC) */
 export function buildLaunchPlans(s: LaunchSession, env: LaunchEnv): [EnginePlan, EnginePlan] {
-  const i = s.inputs, rec = s.record.publicKey, mkt = s.market.publicKey, adp = s.adapter.publicKey;
-  const relay = i.oracleClass === 1, push = i.feed.kind === "pushfeed";
-  if (relay && !env.feedRelay) throw new Error("this deployment has no FeedRelay program");
-  if (relay && push) throw new Error("a user token's market uses the price-only oracle");
-  // a PushFeed feed is in no registry: its market is never Activated (the program refuses it there)
-  const { regIdx, rootIdx } = push ? { regIdx: -1, rootIdx: 0 } : feedIndexes(env, i.feed.feed, relay);
+  const i = s.inputs, rec = s.record.publicKey, mkt = s.market.publicKey, relay = s.adapter.publicKey;
+  if (i.feed.kind === "pushfeed") throw new Error("a market on this token's own price feed is not available yet"); // no keeper would serve it
+  const { regIdx, rootIdx } = feedIndexes(env, i.feed.feed);
   const [split, bump] = L.deriveSplitPda(env.launcher, rec);
-  const [bufPool, bufBump] = deriveInsPool(env.insuranceModule, mkt, env.cfg.bufCooldown, env.cfg.bufDelay, 1);
-  const [oracleAuth, oracleBump] = relay ? F.deriveRelayPda(env.feedRelay!, adp) : deriveOracleAuth(env.oracleAdapter, adp);
+  const [bufPool, bufBump] = L.deriveBufferPool(env.insuranceModule, mkt, env.cfg.bufCooldown, env.cfg.bufDelay);
+  const [oracleAuth, oracleBump] = F.deriveRelayPda(env.feedRelay, relay);
   const params: companions.launcher.LaunchParams = {
-    initPrice: i.initPrice, imBps: i.imBps, mmBps: i.mmBps, liqFeeBps: i.liqFeeBps, tradeFeeBps: i.tradeFeeBps, maxMoveBps: i.maxMoveBps,
-    maxOi: i.maxOi, maxStaleness: i.maxStaleness, minMm: i.minMm, bufferAuth: bufPool, // insuranceAuth stays zero (fronting off)
-    fundingCfg: relay ? RELAY_FUNDING_CFG : undefined,
+    imBps: i.imBps, mmBps: i.mmBps, liqFeeBps: i.liqFeeBps, tradeFeeBps: i.tradeFeeBps, maxMoveBps: i.maxMoveBps,
+    maxOi: i.maxOi, maxStaleness: i.maxStaleness, minMm: i.minMm, bufferAuth: bufPool, fundingCfg: FUNDING_CFG, // insuranceAuth stays zero (fronting off)
   };
   const create = (k: PublicKey, space: number, lamports: number, owner: PublicKey) =>
     SystemProgram.createAccount({ fromPubkey: s.creator, newAccountPubkey: k, lamports, space, programId: owner });
-  let launchIx = L.launchMarket(env.launcher, { cfg: env.cfgKey, record: rec, creator: s.creator, percolator: env.percolator, dex: env.dex, market: mkt, mint: env.quoteMint,
-    oracleAuth, splitPda: split, bump, bufBump, params, oracleCfg: adp, oracleBump, oracleClass: relay ? L.ORACLE_CLASS.feedRelay : L.ORACLE_CLASS.oracleAdapter });
-  if (env.gate) {
-    const why = gateRefusal(env.gate, i); if (why) throw new Error(why);
-    launchIx = G.withGate(launchIx, { gateProg: env.gate.prog!, gateCfg: env.gate.cfg, permit: env.gate.permit! });
-  }
+  const launchIx = L.launchMarket(env.launcher, { cfg: env.cfgKey, record: rec, creator: s.creator, percolator: env.percolator, dex: env.dex, market: mkt, mint: env.quoteMint,
+    oracleAuth, splitPda: split, bump, bufBump, params, oracleCfg: relay, oracleBump, oracleClass: L.ORACLE_CLASS.feedRelay });
   const launch: TransactionInstruction[] = [create(rec, L.MARKET_RECORD_SIZE, env.rent.record, env.launcher), create(mkt, MARKET_SIZE, env.rent.market, env.percolator), launchIx];
-  const pool = insInitPool(env.insuranceModule, { payer: s.creator, market: mkt, dex: env.dex, quoteMint: env.quoteMint, percolatorProgram: env.percolator, cooldownSlots: env.cfg.bufCooldown, withdrawDelaySlots: env.cfg.bufDelay, poolKind: 1 });
-  const act = push ? null : L.activate(env.launcher, { cfg: env.cfgKey, record: rec, market: mkt, adapterCfg: adp, bufPool, registry: env.registry, legs: [{ feed: i.feed.feed, idx: regIdx }] });
-  const atomic: TransactionInstruction[] = relay ? [
-    create(adp, F.RELAY_CFG_SIZE, env.rent.relay, env.feedRelay!),
-    // guardian = the launcher's protocolOwner (Activate refuses another one); source = the registered push feed; root + rootIdx pin it in the relay root
-    F.initRelay(env.feedRelay!, { cfg: adp, percolator: env.percolator, source: i.feed.feed, guardian: env.cfg.protocolOwner, feedOrMarket: mkt, root: env.relayRoot,
+  const price: TransactionInstruction[] = [
+    create(relay, F.RELAY_CFG_SIZE, env.rent.relay, env.feedRelay),
+    // guardian = the launcher's protocolOwner: the keeper serves no other one, and Activate asks for it
+    F.initRelay(env.feedRelay, { cfg: relay, percolator: env.percolator, source: i.feed.feed, guardian: env.cfg.protocolOwner, feedOrMarket: mkt, root: env.relayRoot,
       params: { sourceType: F.SOURCE_PYTH_V2, mode: 1, feedId: i.feed.feedId, pdaBump: oracleBump, ...RELAY_DEFAULTS, minFundDt: relayMinFundDt(i.maxStaleness), rootIdx } }),
-    pool,
-    F.crank(env.feedRelay!, { cfg: adp, market: mkt, source: i.feed.feed, relayPda: oracleAuth, percolator: env.percolator, root: env.relayRoot }),
-    act!,
-  ] : [
-    create(adp, ADAPTER_CFG_SIZE, env.rent.adapter, env.oracleAdapter),
-    push ? adapterInitSmoothed(env.oracleAdapter, { cfg: adp, payer: s.creator, percolator: env.percolator, market: mkt, feed: i.feed.feed })
-      : adapterInit(env.oracleAdapter, { cfg: adp, payer: s.creator, percolator: env.percolator, market: mkt, feed: i.feed.feed, feedType: i.feed.feedType, feedId: i.feed.feedId, ...ADAPTER_DEFAULTS }),
-    pool,
-    adapterCrank(env.oracleAdapter, { cfg: adp, market: mkt, feed: i.feed.feed, percolator: env.percolator }),
-    ...(act ? [act] : []),
+    insInitPool(env.insuranceModule, { payer: s.creator, market: mkt, dex: env.dex, quoteMint: env.quoteMint, percolatorProgram: env.percolator, cooldownSlots: env.cfg.bufCooldown, withdrawDelaySlots: env.cfg.bufDelay, poolKind: 1 }),
+    F.crank(env.feedRelay, { cfg: relay, market: mkt, source: i.feed.feed, relayPda: oracleAuth, percolator: env.percolator, root: env.relayRoot }),
+    L.activate(env.launcher, { cfg: env.cfgKey, record: rec, market: mkt, adapterCfg: relay, bufPool, registry: env.registry, legs: [{ feed: i.feed.feed, idx: regIdx }] }),
   ];
   return [
     { label: "create market", instructions: launch, signers: [s.record, s.market], created: mkt },
-    { label: relay ? "set up funding feed, price and activate" : push ? "set up price feed and price" : "set up price feed, price and activate", instructions: atomic, signers: [s.adapter], created: adp },
+    { label: "set up its price", instructions: price, signers: [s.adapter], created: relay },
   ];
 }
 
@@ -269,23 +193,17 @@ export async function launchEnv(ctx: AddonsContext, creator?: PublicKey | null):
   const info = await ctx.conn.getAccountInfo(l.cfg, "confirmed");
   if (!info || !info.owner.equals(l.program)) throw new Error("the launcher config account is missing or not owned by the launcher program");
   const cfg = L.parseLauncherCfg(info.data as Buffer);
+  // refused here, before anything is built or signed (the field is the invitation gate's cfg)
+  if (!cfg.betaGate.equals(PublicKey.default)) throw new Error(INVITE_REFUSAL);
   if (cfg.feedRegistry.equals(PublicKey.default)) throw new Error("this launcher config has no feed registry (it predates Launcher v7)");
-  const p = ctx.lean.deployment.programs;
-  const rootKey = ctx.dep.relayRoot ?? (ctx.dep.feedRelay ? F.deriveRelayRoot(ctx.dep.feedRelay)[0] : undefined);
-  const [record, market, adapter, relay] = await Promise.all([L.MARKET_RECORD_SIZE, MARKET_SIZE, ADAPTER_CFG_SIZE, F.RELAY_CFG_SIZE].map((n) => rentFor(ctx.conn, n)));
-  const [reg, root] = await ctx.conn.getMultipleAccountsInfo([cfg.feedRegistry, ...(rootKey ? [rootKey] : [])], "confirmed");
-  let gate: GateEnv | null = null;
-  if (!cfg.betaGate.equals(PublicKey.default)) {
-    const prog = ctx.dep.betaGate?.program ?? null;
-    const permit = prog && creator ? G.derivePermit(prog, cfg.betaGate, creator)[0] : null;
-    const [gi, pi] = await ctx.conn.getMultipleAccountsInfo([cfg.betaGate, ...(permit ? [permit] : [])], "confirmed");
-    const tryParse = <T,>(f: () => T): T | null => { try { return f(); } catch { return null; } };
-    gate = { prog, cfg: cfg.betaGate, permit, gateCfg: gi ? tryParse(() => G.parseGateCfg(gi.data as Buffer)) : null, permitData: pi ? tryParse(() => G.parsePermit(pi.data as Buffer)) : null };
-  }
+  const p = ctx.lean.deployment.programs, feedRelay = need(ctx.dep.feedRelay, "this deployment has no FeedRelay program");
+  const rootKey = ctx.dep.relayRoot ?? F.deriveRelayRoot(feedRelay)[0];
+  const [record, market, relay] = await Promise.all([L.MARKET_RECORD_SIZE, MARKET_SIZE, F.RELAY_CFG_SIZE].map((n) => rentFor(ctx.conn, n)));
+  const [reg, root] = await ctx.conn.getMultipleAccountsInfo([cfg.feedRegistry, rootKey], "confirmed");
   return {
-    launcher: l.program, cfgKey: l.cfg, cfg, percolator: p.percolator, dex: ctx.lean.deployment.dex, quoteMint: ctx.lean.deployment.quoteMint, oracleAdapter: p.oracleAdapter, insuranceModule: p.insuranceModule,
-    feedRelay: ctx.dep.feedRelay, registry: cfg.feedRegistry, registryData: Buffer.from(need(reg, "the launcher's feed registry account is missing").data),
-    relayRoot: rootKey, relayRootData: root ? Buffer.from(root.data) : undefined, gate, rent: { record, market, adapter, relay },
+    launcher: l.program, cfgKey: l.cfg, cfg, percolator: p.percolator, dex: ctx.lean.deployment.dex, quoteMint: ctx.lean.deployment.quoteMint, insuranceModule: p.insuranceModule,
+    feedRelay, registry: cfg.feedRegistry, registryData: Buffer.from(need(reg, "the launcher's feed registry account is missing").data),
+    relayRoot: rootKey, relayRootData: root ? Buffer.from(root.data) : undefined, rent: { record, market, relay },
   };
 }
 

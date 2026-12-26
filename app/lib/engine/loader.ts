@@ -11,6 +11,7 @@ import { isStackManifest, leanManifestFromStack } from "./addons/deployment";
 import { assertConnectionCluster, assertManifestCluster, leanCluster } from "./cluster";
 import { assertCoreRules } from "./core-rules";
 import { assertAccountPin, assertDeploymentPin } from "./pin";
+import { isClosedDex } from "./closed-dex";
 
 export async function loadLeanDeploymentJson(): Promise<unknown> {
   const inline = leanDeploymentInline();
@@ -33,18 +34,18 @@ export async function createEngineAdapter(connection: Connection, manifest?: unk
   connectionChecked.catch(() => {}); // a rejection is raised below, where it is awaited; this only stops an unhandled-rejection report meanwhile
   const rawLoading = manifest ?? loadLeanDeploymentJson();
   Promise.resolve(rawLoading).catch(() => {});
-  const [{ LeanAdapter }, { deploymentFromManifest }] = await Promise.all([import("./lean"), import("@percolator/lean")]);
+  const { LeanAdapter, leanDeploymentOf } = await import("./lean");
   const raw = await rawLoading;
   assertManifestCluster(raw, cluster);
   assertCoreRules(raw);
   await connectionChecked;
   const lean = leanManifestOf(raw);
-  const deployment = deploymentFromManifest(lean);
+  const deployment = leanDeploymentOf(lean);
   // the ids the manifest names must be the ones this build pins (mandatory on mainnet-beta): a served manifest cannot swap the programs (audit M-1)
   assertDeploymentPin(deployment, cluster);
   // and so must its account-level ids (markets, price feed accounts, AMM vault): pin.accounts, mandatory on mainnet-beta when listed
   assertAccountPin(lean, cluster);
-  return new LeanAdapter(connection, deployment);
+  return new LeanAdapter(connection, deployment, undefined, isClosedDex(raw, deployment));
 }
 
 /** a stack manifest (e2e/stack, schema percolator-lean-stack/1) carries the base deployment in its `legacy` block; any other manifest is the Toly v2 shape already */

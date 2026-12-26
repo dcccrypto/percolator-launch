@@ -1,0 +1,33 @@
+"use client";
+
+/**
+ * The headline price of a market: it ticks (green up, red down), its digits keep their places, and the line under it has one height whatever it says.
+ * A small leaf, so a tick redraws this and nothing else. It draws text and takes no part in an order.
+ */
+import { memo, useEffect, useState, type FC } from "react";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { livePxText, tokensPer } from "@/lib/engine/per-token";
+import { useStoppedFor } from "@/hooks/lean/addons/useStoppedFor";
+import { useDirection, usePagePrice } from "./page-price";
+
+export const FLASH_MS = 700;
+
+export const PagePrice: FC<{ it: MarketItem; className?: string }> = memo(function PagePrice({ it, className = "text-base md:text-2xl" }) {
+  const p = usePagePrice(it), per = tokensPer(it), text = livePxText(p.px, per);
+  const { dir, turn } = useDirection(p.px, text), since = useStoppedFor(p.state === "stopped"), on = p.state === "live";
+  const [faded, setFaded] = useState(0);
+  useEffect(() => { if (!turn) return; const h = setTimeout(() => setFaded(turn), FLASH_MS); return () => clearTimeout(h); }, [turn]);
+  const fresh = on && turn > faded ? dir : null;
+  return (
+    <span className="flex flex-col leading-tight">
+      <span data-testid="lean-mark" data-live={p.state} data-from={p.from} data-tick={fresh ?? "none"}
+        title={p.from === "pool" ? "The price in the pool where this token trades. An order starts from the price servers' price" : on ? "The price now, from the price servers: orders fill from it" : "Mark price: what positions are valued at"}
+        className={`font-bold tabular-nums transition-colors duration-300 ${className}`} style={{ fontFamily: "var(--font-mono)", color: fresh === "up" ? "var(--long)" : fresh === "down" ? "var(--short)" : "var(--text)" }}>{text}</span>
+      {on ? (
+        <span data-testid="lean-live" className="flex items-center gap-1 whitespace-nowrap text-[10px] text-[var(--text-dim)]"><i aria-hidden="true" className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--long)]" />live
+          {p.fills !== null ? <span data-testid="lean-fills-near" title="The price servers' price: an order starts from it, not from the number above" className="text-[var(--warning)]">· orders near {livePxText(p.fills, per)}</span> : null}
+        </span>
+      ) : p.state === "stopped" ? <span data-testid="lean-live-stopped" role="status" className="text-[10px] text-[var(--warning)]">Live price stopped{since >= 5 ? ` ${since}s ago` : ""}. This is the price on chain.</span> : null}
+    </span>
+  );
+});
