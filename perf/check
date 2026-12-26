@@ -132,8 +132,9 @@ async function load(page, net, p, idleMs) {
   const inPage = await page.evaluate(() => ({ ...window.__perf, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1) }));
   const reqs = net.list();
   const count = new Map(); for (const r of reqs) if (!r.cache && r.bytes > 0) count.set(r.key, [...(count.get(r.key) ?? []), r.at]);
-  // twice = the same question again within 5 s; a poll later on is not counted
-  const dup = [...count].flatMap(([k, at]) => { const near = at.filter((t, i) => i && t - at[i - 1] < 5000).length; return near ? [{ what: short(k.replace(/^\S+ /, "")).slice(0, 110), extra: near }] : []; });
+  // twice = the same question again within 5 s. Not counted: a poll (three or more, each a timer's interval apart)
+  const polled = (at) => at.length >= 3 && at.every((t, i) => !i || t - at[i - 1] >= 900);
+  const dup = [...count].flatMap(([k, at]) => { if (polled(at)) return []; const near = at.filter((t, i) => i && t - at[i - 1] < 5000).length; return near ? [{ what: short(k.replace(/^\S+ /, "")).slice(0, 110), extra: near }] : []; });
   const js = reqs.filter((r) => r.type === "Script");
   return {
     fcp: inPage.fcp, ...inPage.marks, cls: +inPage.cls.toFixed(3), shifts: inPage.shifts,
