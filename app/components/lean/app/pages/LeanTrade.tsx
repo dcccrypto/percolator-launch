@@ -274,16 +274,17 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const typedFor = useTypedOwner("order");
   const [opened, setOpened] = useState<string | null>(null);
   const want = valid ?? opened ?? typedFor; // typedFor: a size was typed, the page was left and opened again
-  // the last known list in place of the live one, because a read was refused or not answered or the list is old: the market is shown, with no ticket (nothing is sized or signed from it).
-  // "not answered": the RPC client tries a refused read again for half a minute before there is an error
   const unanswered = useAfter(!app.adapter, UNANSWERED_MS);
-  const lookOnly = !!m.isEarly && (!!app.error || !!m.failing || unanswered || (m.earlyAt !== undefined && Date.now() - m.earlyAt >= MAX_TOTAL_AGE_MS));
   const it = useMemo(() => {
     if (!m.items) return undefined;
     if (want) return m.items.find((x) => x.address.toBase58() === want) ?? (m.isEarly ? undefined : null); // a market of one's own that is not open yet is not in the page's file
-    const said = saidEarly();
-    return m.ordered.find((x) => x.address.toBase58() === said && tradesNow(x)) ?? opensOn(m.ordered) ?? (lookOnly ? m.ordered[0] : m.isEarly ? undefined : null);
-  }, [m.items, m.ordered, m.isEarly, want, lookOnly]);
+    // without an address: a market that was really read before one that is only saved
+    const said = saidEarly(), read = m.ordered.filter(m.fromLive), pool = read.length ? read : m.ordered;
+    return pool.find((x) => x.address.toBase58() === said && tradesNow(x)) ?? opensOn(pool) ?? (m.isEarly ? undefined : null);
+  }, [m.items, m.ordered, m.isEarly, want]);
+  // a saved copy in place of the live market, because a read was refused or not answered or the list is old: the market is shown, with no ticket (nothing is sized or signed from
+  // it). A market the live list has keeps its ticket whatever else was refused. "not answered": the RPC client tries a refused read again for half a minute before there is an error
+  const lookOnly = !!m.isEarly && !(!!it && m.fromLive(it)) && (!!app.error || !!m.failing || unanswered || (m.earlyAt !== undefined && Date.now() - m.earlyAt >= MAX_TOTAL_AGE_MS));
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
   const [side, setSide] = useChoice<"long" | "short">("order", seen ?? "", "long"), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen

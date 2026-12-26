@@ -13,7 +13,7 @@ import { formatMarkPrice } from "@/lib/format";
 import { parseUnits } from "@/lib/engine/units";
 import { foreignMarketLabel } from "@/lib/engine/lean";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
-import { feedUnchecked, listIncomplete, marketName, type MarketItem } from "@/lib/engine/addons/views/read";
+import { feedUnchecked, listIncomplete, marketName, type MarketItem, sameRead } from "@/lib/engine/addons/views/read";
 import { flagWords, shortMint } from "@/lib/feeds/client";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { MarketWarnings, MarketNotes, nameWithNotes } from "../addons/UserTokenNotes";
@@ -93,9 +93,12 @@ export function useOrderedMarkets(early = false) {
   const read = useLeanMarkets(), app = useLeanApp(), { wallet } = useLeanAccount(), { volumeOf } = useIndexStats();
   // a live list that lost markets to a refused read is not shown in place of a fuller one
   const isEarly = early && !!read.early && (!read.items || (listIncomplete(read.items) && read.early.length > read.items.length));
-  const m = isEarly ? { ...read, items: read.early } : read, tokenMarkets = !!app.addons.caps?.tokenMarkets || (isEarly && !!read.earlyTokenMarkets);
+  // what the live list does have wins over the saved one, entry by entry: a market that was read, with what the wallet holds there, is never swapped for its saved copy
+  const live = useMemo(() => new Set((read.items ?? []).map((x) => x.address.toBase58())), [read.items]);
+  const merged = useMemo(() => (isEarly && read.items?.length ? sameRead(read.items, [...read.items, ...read.early!.filter((x) => !live.has(x.address.toBase58()))]) : read.early), [isEarly, read.items, read.early, live]);
+  const m = isEarly ? { ...read, items: merged } : read, tokenMarkets = !!app.addons.caps?.tokenMarkets || (isEarly && !!read.earlyTokenMarkets);
   const ordered = useMemo(() => offeredInOrder(m.items ?? [], { tokenMarkets, wallet, volumeOf }), [m.items, tokenMarkets, wallet, volumeOf]);
-  return { ...m, isEarly, ordered, nameOf: (it: MarketItem) => marketName(it, m.items) };
+  return { ...m, isEarly, ordered, nameOf: (it: MarketItem) => marketName(it, m.items), fromLive: (it: MarketItem) => !isEarly || live.has(it.address.toBase58()) };
 }
 
 /** a part of the wallet's money could not be read: a market says so itself, or the list is short of markets it may be in. Nothing is then said to be zero or none */

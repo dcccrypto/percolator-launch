@@ -5,6 +5,6 @@ export function paintEarly(el: Element | null): void {
 }
 /** the market the frame of /trade (no address) named: the page opens on the same one, although its own list may be in another order by then (24 h volume comes from elsewhere) */
 export function saidEarly(): string | undefined {
-  const b = typeof window === "undefined" ? undefined : (window as unknown as { __LEAN_BOOT__?: { said?: string; file?: { at?: number } } }).__LEAN_BOOT__;
-  return b?.said && Date.now() - (b.file?.at ?? 0) < 60_000 ? b.said : undefined;
+  const b = typeof window === "undefined" ? undefined : (window as unknown as { __LEAN_BOOT__?: { said?: string; file?: { at?: number; seenAt?: number } } }).__LEAN_BOOT__;
+  return b?.said && Date.now() - (b.file?.seenAt ?? b.file?.at ?? 0) < 60_000 ? b.said : undefined;
 }

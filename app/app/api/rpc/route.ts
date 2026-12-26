@@ -677,7 +677,7 @@ function isAllowedOrigin(req: NextRequest): boolean {
  * Tunable via RPC_RATE_LIMIT_PER_WINDOW (positive integer, or "off" to disable).
  */
 const RATE_LIMIT_WINDOW_MS = 10_000;
-const RATE_LIMIT_DEFAULT = 200; // per IP / 10s
+const RATE_LIMIT_DEFAULT = 600; // per IP / 10s. A wallet's page makes about 18 calls as it loads, and 30 people may share one address
 
 /**
  * Fail closed (#3935): only the explicit value "off" disables the limiter. Unset uses the default silently; blank,

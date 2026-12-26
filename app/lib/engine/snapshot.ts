@@ -135,7 +135,7 @@ export async function requestFile(url: string): Promise<Snapshot | null> {
   } catch { return null; }
 }
 /** the page file the <head> script asked for, for looking at only (first-look.ts); null = none, or its reads are too old */
-export async function bootFile(): Promise<Snapshot | null> { const s = parseSnapshot(await Promise.resolve(boot()?.snap).catch(() => null)); return s && Date.now() - s.at < MAX_TOTAL_AGE_MS ? s : null; }
+export async function bootFile(): Promise<Snapshot | null> { const s = parseSnapshot(await Promise.resolve(boot()?.snap).catch(() => null)); return s && Date.now() - readsAt(s) < MAX_TOTAL_AGE_MS ? s : null; }
 
 let current: Snapshot | null = null;
 let receivedAt = 0;
@@ -160,7 +160,7 @@ export function setReplayEndHandler(fn: (() => void) | null): void { onEnd = fn;
 export const snapshotHits = (): number => hits;
 /** also capped by the server time of the reads: a late-loading page does not extend the file's life past MAX_TOTAL_AGE_MS */
 export const MAX_TOTAL_AGE_MS = 40_000;
-export const snapshotUsable = (now: number = Date.now()): boolean => !disarmed && !!current && now - receivedAt < MAX_AGE_MS && now - current.at < MAX_TOTAL_AGE_MS;
+export const snapshotUsable = (now: number = Date.now()): boolean => !disarmed && !!current && now - receivedAt < MAX_AGE_MS && now - readsAt(current, now) < MAX_TOTAL_AGE_MS;
 
 // ------------------------------------------------------------------------------------------------ visitors (no wallet)
 /** reads made within this time of the last file use that file */
@@ -263,7 +263,7 @@ const js = (v: string): string => JSON.stringify(v).replace(/</g, "\\u003c").rep
  * Part of the <head> script: writes the market's name and price into the trade page's frame (components/lean/app/trade/TradeFrame.tsx: [data-early]) when the page file arrives; the frame may
  * come later (the HTML is streamed), so it looks again for a few seconds. Text only (textContent). A file older than a page accepts writes nothing.
  */
-const PAINT = `b.paint=function(){var s=b.file,m=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname),h,e,i;if(!s||!s.heads||!m||!(Date.now()-s.at<${MAX_TOTAL_AGE_MS}))return 1;`
+const PAINT = `b.paint=function(){var s=b.file,m=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname),h,e,i;if(!s||!s.heads||!m||!(Date.now()-(s.seenAt||s.at)<${MAX_TOTAL_AGE_MS}))return 1;`
   + `h=s.heads[m[1]||s.first];if(!h||typeof h.n!=="string"||typeof h.p!=="string")return 1;e=document.querySelectorAll("[data-early]");for(i=0;i<e.length;i++)e[i].textContent=e[i].getAttribute("data-early")==="p"?h.p:h.n;if(e.length&&!m[1])b.said=s.first;return e.length};`
   + `b.snap.then(function(j){var n=0;b.file=j;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()});`;
 
