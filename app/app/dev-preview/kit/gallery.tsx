@@ -3,7 +3,7 @@
 import { useEffect, useState, type FC, type ReactNode } from "react";
 import {
   AddressLine, Button, ButtonLink, Card, Chip, DataTable, Dialog, Empty, Fact, Facts, Field, Figure, Help, Icon, IconButton, MarketLabel, Menu, NextStep, Notice, Page, PoolBar, PoolFacts, PoolMeter, Quick, Rows, SearchField, Segmented, Sheet, Side, Skeleton, Slider,
-  Stat, StatTile, StatusWord, Tabs, TextField, ToastCard, TwoLines, menuItemCls, orderToast, say, type Column,
+  Stat, StatTile, StatusWord, Tabs, TextArea, TextField, ToastCard, TwoLines, menuItemCls, orderToast, say, type Column,
 } from "@/components/lean/kit";
 
 const Set: FC<{ name: string; children: ReactNode }> = ({ name, children }) => <Card title={name} pad><div className="flex flex-col items-start gap-3">{children}</div></Card>;
@@ -52,7 +52,7 @@ const All: FC = () => {
         <div className="grid w-full gap-2.5 sm:grid-cols-2">
           <Field label="Size" value="100.1" onChange={() => {}} unit="RAY" onUnit={() => {}} unitLabel="Size in RAY. Switch to USDC" hint="≈ $139.18" /><Field label="Deposit" note="$12.00" onMax={() => {}} value="50" onChange={() => {}} unit="USDC" error="You have $12.00 in your wallet" />
           <Field label="Empty" value="" onChange={() => {}} unit="USDC" room /><Field label="Locked" value="100" onChange={() => {}} unit="USDC" disabled hint="Your last request is not finished" />
-          <TextField label="Fee for the creator" value={name} onChange={setName} placeholder="0.10" unit="%" figure hint="Paid by every trade" /><TextField label="Token" value="abc" onChange={() => {}} error="This is not a token address" />
+          <TextField label="Fee for the creator" value={name} onChange={setName} placeholder="0.10" unit="%" figure hint="Paid by every trade" /><TextField label="Token" value="abc" onChange={() => {}} error="This is not a token address" /><TextArea label="Your message" value="" onChange={() => {}} rows={2} placeholder="What did you do, and what happened?" />
         </div>
         <SearchField label="Search markets" hotkey value={find} onChange={setFind} className="w-full" />
         <Slider className="w-full" label="Nothing to choose" min={1} max={2} room={1} value={1} onChange={() => {}} shown="1×" to="no room for more" />

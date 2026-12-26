@@ -1,0 +1,178 @@
+{
+ "components/lean/addons/BufferPanel.tsx": {
+  "control": 1,
+  "size": 8
+ },
+ "components/lean/addons/ClosedSeats.tsx": {
+  "size": 8
+ },
+ "components/lean/addons/CreateStart.tsx": {
+  "control": 1,
+  "size": 8
+ },
+ "components/lean/addons/CreatorEarnings.tsx": {
+  "size": 1
+ },
+ "components/lean/addons/Dial.tsx": {
+  "control": 2,
+  "size": 2
+ },
+ "components/lean/addons/FeeChoice.tsx": {
+  "control": 1,
+  "size": 2
+ },
+ "components/lean/addons/FeesToLiquidity.tsx": {
+  "control": 2,
+  "size": 2
+ },
+ "components/lean/addons/LaunchDone.tsx": {
+  "control": 3,
+  "code": 1,
+  "size": 12
+ },
+ "components/lean/addons/LaunchSettings.tsx": {
+  "control": 4,
+  "size": 14
+ },
+ "components/lean/addons/LaunchTokenPanel.tsx": {
+  "control": 2,
+  "size": 25
+ },
+ "components/lean/addons/LeverSlider.tsx": {
+  "control": 2,
+  "size": 5
+ },
+ "components/lean/addons/LiquidityWithdrawPanel.tsx": {
+  "control": 3,
+  "size": 12
+ },
+ "components/lean/addons/MarketLimitsPanel.tsx": {
+  "control": 4,
+  "colour": 1,
+  "size": 13
+ },
+ "components/lean/addons/SeatTicket.tsx": {
+  "control": 7,
+  "colour": 1,
+  "size": 45
+ },
+ "components/lean/addons/TokenPicker.tsx": {
+  "control": 4,
+  "code": 1,
+  "size": 12
+ },
+ "components/lean/addons/UserTokenNotes.tsx": {
+  "size": 2
+ },
+ "components/lean/app/DataAgeStrip.tsx": {
+  "size": 1
+ },
+ "components/lean/app/markets/SortHeader.tsx": {
+  "control": 1,
+  "size": 1
+ },
+ "components/lean/app/pages/LeanCreate.tsx": {
+  "size": 3
+ },
+ "components/lean/app/pages/LeanDevelopers.tsx": {
+  "control": 1,
+  "size": 7
+ },
+ "components/lean/app/pages/LeanFaucet.tsx": {
+  "size": 3
+ },
+ "components/lean/app/pages/LeanHomeMarkets.tsx": {
+  "size": 3
+ },
+ "components/lean/app/pages/LeanLeaderboard.tsx": {
+  "control": 2,
+  "size": 3
+ },
+ "components/lean/app/pages/LeanMarkets.tsx": {
+  "control": 3,
+  "size": 5
+ },
+ "components/lean/app/pages/LeanMyMarkets.tsx": {
+  "control": 1,
+  "size": 6
+ },
+ "components/lean/app/pages/LeanPortfolio.tsx": {
+  "size": 2
+ },
+ "components/lean/app/pages/LeanTrade.tsx": {
+  "control": 9,
+  "colour": 2,
+  "size": 21
+ },
+ "components/lean/app/pages/LeanWallet.tsx": {
+  "size": 2
+ },
+ "components/lean/app/pages/portfolio/History.tsx": {
+  "control": 1,
+  "size": 4
+ },
+ "components/lean/app/pages/portfolio/Positions.tsx": {
+  "control": 1,
+  "size": 11
+ },
+ "components/lean/app/PositionCells.tsx": {
+  "size": 9
+ },
+ "components/lean/app/shared.tsx": {
+  "control": 5,
+  "size": 36
+ },
+ "components/lean/app/SplitLine.tsx": {
+  "size": 1
+ },
+ "components/lean/app/TokenImg.tsx": {
+  "size": 1
+ },
+ "components/lean/app/trade/Change.tsx": {
+  "size": 2
+ },
+ "components/lean/app/trade/chart/ChartKey.tsx": {
+  "control": 1,
+  "size": 3
+ },
+ "components/lean/app/trade/chart/LeanPlainChart.tsx": {
+  "control": 2
+ },
+ "components/lean/app/trade/chart/LeanTvPanel.tsx": {
+  "control": 4
+ },
+ "components/lean/app/trade/LeanChart.tsx": {
+  "size": 1
+ },
+ "components/lean/app/trade/LookMarket.tsx": {
+  "size": 3
+ },
+ "components/lean/app/trade/MarketBar.tsx": {
+  "control": 4,
+  "size": 13
+ },
+ "components/lean/app/trade/MarketInfo.tsx": {
+  "size": 6
+ },
+ "components/lean/app/trade/PositionStrip.tsx": {
+  "control": 1,
+  "size": 2
+ },
+ "components/lean/app/trade/TradeFrame.tsx": {
+  "code": 1,
+  "size": 2
+ },
+ "components/lean/app/ui.tsx": {
+  "code": 1,
+  "size": 5
+ },
+ "components/lean/BoxNote.tsx": {
+  "size": 1
+ },
+ "components/lean/shell/Fault.tsx": {
+  "size": 1
+ },
+ "components/lean/shell/TopBar.tsx": {
+  "control": 4
+ }
+}

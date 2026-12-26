@@ -38,7 +38,7 @@ export function moneyText(v: Num, o: MoneyStyle = {}): string {
   const d = typeof v === "bigint" ? Number(v) / 1e6 : v;
   if (!ok(d)) return NONE;
   const a = Math.abs(d), cent = typeof v === "bigint" ? 0.01 : 0.005;
-  if (a < cent) return a === 0 || o.signed ? "$0.00" : o.whole ? "$0" : "<$0.01";
+  if (a < cent) return o.whole ? "$0" : a === 0 || o.signed ? "$0.00" : "<$0.01";
   const body = o.short && a >= 999.995 ? compact(a) : typeof v === "bigint" ? atomsText(v < 0n ? -v : v, o.whole ? 0 : 2) : group(a, o.whole ? 0 : 2);
   return `${/[1-9]/.test(body) ? sign(d < 0, !!o.signed) : ""}$${body}`;
 }
