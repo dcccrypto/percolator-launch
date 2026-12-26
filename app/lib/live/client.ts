@@ -29,7 +29,7 @@ export interface ClientDeps {
 }
 
 /** a reader of the indexer feed relayed over this socket (protocol.ts "feed" frames): `ev` gets rows, marks, beats, resets; `st` whether the feed runs on an open socket; after every new start but the first a reset comes first: rows sent meanwhile are not repeated here */
-export interface FeedReader { ev: (e: IndexerFeedEvent) => void; st?: (open: boolean) => void }
+export interface FeedReader { ev: (e: IndexerFeedEvent) => void; st?: (open: boolean) => void; /** the server said it relays no indexer */ none?: () => void }
 
 /** a socket that was open for less than this did not work: the wait before the next try keeps growing (every new start of the feed makes the page read its lists again) */
 export const STABLE_MS = 10_000;
@@ -49,6 +49,10 @@ export class LiveClient {
   private changed = new Set<string>();
   private d: Required<ClientDeps>;
   stats = { frames: 0, px: 0, reconnects: 0 };
+  /** what the server said it offers (hello): the pool rule of its token prices (0 = none said), and whether it relays the indexer (null = not said) */
+  poolRule = 0; serverFeed: boolean | null = null;
+  private serverReaders = new Set<() => void>();
+  onServer(f: () => void): () => void { this.serverReaders.add(f); return () => { this.serverReaders.delete(f); }; }
 
   constructor(d: ClientDeps) {
     this.d = {
@@ -158,7 +162,13 @@ export class LiveClient {
   private onFrame(raw: string): void {
     const m = parseServerMsg(raw); if (!m) return;
     const now = this.d.now(); this.stats.frames++;
-    if (m.t === "hello") { if (m.v !== PROTOCOL_VERSION) this.close(); return; }
+    if (m.t === "hello") {
+      if (m.v !== PROTOCOL_VERSION) { this.close(); return; }
+      this.poolRule = m.rule ?? 0; this.serverFeed = m.feed ?? null;
+      for (const f of [...this.serverReaders]) { try { f(); } catch { /* a reader's bug must not stop the socket */ } }
+      if (m.feed === false) for (const r of [...this.feedReaders]) r.none?.();
+      return;
+    }
     if (m.t === "bt") { this.feedEmit({ kind: "beat", asOf: m.asOf, slot: m.slot, passAgeMs: m.passAgeMs, ws: m.ws, ...(m.dex ? { dex: m.dex } : {}) }); return; }
     if (m.t === "mk") { this.feedEmit({ kind: "marks", asOf: now, marks: m.d.map(([market, markE6, ageMs]) => ({ market, markE6, ageMs })) }); return; }
     if (m.t === "tr") { this.feedEmit({ kind: m.k, row: m.d }); return; }
