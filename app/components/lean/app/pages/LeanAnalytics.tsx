@@ -74,7 +74,7 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
         </StatGrid>
       </Panel>
       <Panel testid="lean-analytics-activity" title="Activity (24 h)">
-        {!t.enabled ? <p className="text-body text-soft">No indexer is configured for this build.</p> : (
+        {!t.enabled ? <p className="text-body text-soft">There is no trade history on this network.</p> : (
           <StatGrid cols={3}>
             <Stat label="Volume 24h" testid="lean-analytics-volume" value={vol === undefined ? (t.error ? "–" : "…") : money(vol)} hint="Sum of size times fill price over the latest 500 fills" />
             <Stat label="Trades 24h" testid="lean-analytics-trades" value={day === undefined ? (t.error ? "–" : "…") : day.length} />
@@ -84,7 +84,7 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
         {t.error && <p className="mt-2 text-body text-short">{t.error}</p>}
       </Panel>
       <Panel testid="lean-analytics-price" title="Price (fills)" pad={false}>
-        {!t.enabled ? <p className="px-4 pb-4 text-body text-soft">No indexer is configured for this build.</p> : !t.rows ? <p className="px-4 pb-4 text-body text-soft">{t.error ?? "Loading…"}</p> : <PriceLine rows={t.rows} per={tokensPer(it)} />}
+        {!t.enabled ? <p className="px-4 pb-4 text-body text-soft">There is no trade history on this network.</p> : !t.rows ? <p className="px-4 pb-4 text-body text-soft">{t.error ?? "Loading…"}</p> : <PriceLine rows={t.rows} per={tokensPer(it)} />}
       </Panel>
       <Panel title="Recent trades" pad={false}><Trades market={addr} limit={25} testid="lean-analytics-history" /></Panel>
       <Panel title="Liquidations" pad={false}><Liquidations market={addr} testid="lean-analytics-liquidations" /></Panel>
@@ -126,15 +126,15 @@ function Overview() {
   return (
     <>
       <Panel title="All markets" testid="lean-analytics-totals">
-        <StatGrid cols={6}>
+        <StatGrid cols={4}>
           <Stat label="Open interest" testid="lean-analytics-total-oi" value={m.items ? usd(oi, 0) : "…"} />
           <Stat label="Volume 24h" testid="lean-analytics-total-volume" value={idx(money(totalVol))} hint="From the latest 1,000 trades" />
           <Stat label="Trades 24h" testid="lean-analytics-total-trades" value={idx(totalN)} />
           <Stat label="Trading" testid="lean-analytics-n-live" value={m.items ? count("live") : "…"} />
           <Stat label="Setting up" testid="lean-analytics-n-setup" value={m.items ? settingUp : "…"} />
           <Stat label="Ended" testid="lean-analytics-n-ended" value={m.items ? count("ended") : "…"} />
+          <Stat label="Liquidations" testid="lean-analytics-total-liquidations" value={liq.rows ? liq.rows.length : liq.error ? "–" : "…"} hint="All that are recorded" />
         </StatGrid>
-        <div className="mt-4"><StatGrid cols={6}><Stat label="Liquidations recorded" testid="lean-analytics-total-liquidations" value={liq.rows ? liq.rows.length : liq.error ? "–" : "…"} /></StatGrid></div>
         {t.error && <p className="mt-2 text-body text-short">{t.error}</p>}
       </Panel>
       {(m.error || m.addonsError) && !m.items ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-analytics-error" />
@@ -162,12 +162,12 @@ export default function LeanAnalytics({ market: marketProp }: { market?: string 
   const name = it ? m.nameOf(it) : valid ? shortKey(valid) : "All markets";
   return (
     <PageShell wide testid="lean-analytics-page" eyebrow="ANALYTICS" title={valid ? <>{name}<span className="font-normal"> analytics</span></> : "Analytics"}
-      subtitle={valid ? <Link className="underline" href="/analytics">All markets</Link> : "Open interest, volume and activity across this deployment's markets. Volume and trade counts come from the indexer's latest fills."}>
+      subtitle={valid ? <Link className="underline" href="/analytics">All markets</Link> : "What is held and traded in all markets now, and in the last 24 hours."}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {valid === undefined ? <Empty testid="lean-analytics-bad-address" title="That is not a market address."><Link className="underline" href="/analytics">All markets</Link></Empty>
           : valid === null ? <Overview />
           : it === undefined ? <div data-testid="lean-analytics-loading"><Skeleton className="h-64 w-full" /></div>
-          : it === null ? <Empty testid="lean-analytics-not-found" title="Market not found on this deployment."><Link className="underline" href="/analytics">All markets</Link></Empty>
+          : it === null ? <Empty testid="lean-analytics-not-found" title="There is no market at this address."><Link className="underline" href="/analytics">All markets</Link></Empty>
           : <><MarketNotes it={it} /><MarketAnalytics it={it} name={name} /></>}
       </DeploymentGate>
     </PageShell>

@@ -37,7 +37,7 @@ function Profile({ wallet }: { wallet: string }) {
   return (
     <>
       <Panel title="Activity" testid="lean-trader-stats">
-        {!t.enabled ? <p className="text-soft">The trade indexer is not available on this build.</p> : t.error && !s ? <p className="text-soft">{t.error}</p> : (
+        {!t.enabled ? <p className="text-soft">There is no trade history on this network.</p> : t.error && !s ? <p className="text-soft">{t.error}</p> : (
           <StatGrid cols={5}>
             <Stat label="Trades" testid="lean-trader-trades" value={s ? `${s.count}${capped ? "+" : ""}` : "…"} />
             <Stat label="Volume" testid="lean-trader-volume" value={s ? `$${s.vol.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : "…"} />
@@ -72,7 +72,7 @@ export default function LeanTrader() {
   const key = parseKey(p?.wallet);
   return (
     <PageShell testid="lean-trader-page" title={key ? <span style={mono} data-testid="lean-trader-address">{shortKey(key.toBase58(), 6)}</span> : "Trader"}
-      subtitle={key ? "Public trading record of this wallet, from the indexer." : undefined}>
+      subtitle={key ? "What this wallet has traded. Everybody can see it." : undefined}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {key ? <Profile wallet={key.toBase58()} /> : (
           <Empty testid="lean-trader-invalid" title="That is not a wallet address"><Link className="underline" href="/leaderboard">See the leaderboard</Link></Empty>
