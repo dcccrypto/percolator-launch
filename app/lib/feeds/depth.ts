@@ -1,19 +1,21 @@
 /**
- * The depth of a concentrated pool near its price, not only AT it: the LOWEST liquidity active anywhere between 0.75 x and 1.25 x the price. A pool can show plenty at
- * the price and hold nothing a little further on. Orca Whirlpool and Raydium CLMM keep where liquidity changes in tick arrays of their own; a Meteora DAMM v2 pool has
- * one range, stated in the pool account. Layouts checked against mainnet accounts (__tests__/feeds/depth-real.json).
+ * What a pool holds and takes, counted as the price servers count it (percolator-oracle-keeper src/lean/price/pools.ts; price-golden.json holds the two to the same numbers).
+ * DEPTH: a concentrated pool states the liquidity of the one step it stands in, and $20 there state as much as $20,000 over all prices. So its steps are read, and it counts
+ * as the largest ordinary pool (x * y = k) that is nowhere harder to push, up or down, within a quarter of the price. FEE: from the pool's account, or the settings it names.
+ * Layouts checked against mainnet accounts (__tests__/feeds/depth-real.json, fees-real.json).
  */
 import { PublicKey } from "@solana/web3.js";
-import { QUOTES, type DexCode, type QuoteCode } from "./user-policy";
+import type { DexCode } from "./user-policy";
 import { readU64LE } from "@/lib/u64le";
 
-/** the token's price may go this far down and up (times the price now) */
-export const BAND: [number, number] = [0.75, 1.25];
+/** the price may go this factor down and up */
+export const BAND = 1.25;
+const STEP = 1.0001, BAND_STEPS = Math.ceil(Math.log(BAND) / Math.log(STEP));
 /** all of any tick array: Whirlpool 9,988 (growing ones at most 10,004), Raydium 10,240 */
 export const TICK_SLICE = 10_240;
 const MAX_TICK = 443_636;
-/** where the pool states its tick spacing and current tick, where the first mint is, and how many ticks one array holds */
-const LAYOUT = { wp: { spacing: 41, tick: 81, mint: 101, perArray: 88 }, rl: { spacing: 235, tick: 269, mint: 73, perArray: 60 } } as const;
+/** where the pool states its tick spacing and current tick, and how many ticks one array holds */
+const LAYOUT = { wp: { spacing: 41, tick: 81, perArray: 88 }, rl: { spacing: 235, tick: 269, perArray: 60 } } as const;
 const FIXED = Buffer.from([69, 97, 189, 190, 110, 7, 66, 187]), DYNAMIC = Buffer.from([17, 216, 246, 142, 225, 199, 218, 56]), RAYDIUM = Buffer.from([192, 155, 85, 205, 49, 249, 129, 42]);
 
 /** a tick where liquidity changes, and by how much when the price goes UP across it */
@@ -23,25 +25,13 @@ interface Pool { owner: string; data: Buffer }
 const u128 = (d: Uint8Array, o: number): bigint => readU64LE(d, o) + (readU64LE(d, o + 8) << 64n);
 const i128 = (d: Uint8Array, o: number): bigint => BigInt.asIntN(128, u128(d, o));
 
-/** the band in the pool's own price (second token per first): upside down when the quote is the first mint */
-function band(d: Buffer, mintAt: number, quote: QuoteCode): [number, number] {
-  const quoteFirst = new PublicKey(d.subarray(mintAt, mintAt + 32)).toBase58() === QUOTES[quote].mint;
-  return quoteFirst ? [1 / BAND[1], 1 / BAND[0]] : BAND;
-}
-/** the band's two ends as ticks, from the pool's exact price */
-function ends(dex: "wp" | "rl", d: Buffer, quote: QuoteCode, root: bigint): [number, number] {
-  const perTick = Math.log(1.0001), now = (2 * Math.log(Number(root) / 2 ** 64)) / perTick;
-  const [lo, hi] = band(d, LAYOUT[dex].mint, quote);
-  return [now + Math.log(lo) / perTick, now + Math.log(hi) / perTick];
-}
-
 /** the addresses of the tick arrays that cover the band; [] for a pool without ticks (or without a price) */
-export function tickArrayKeys(dex: DexCode, pool: string, a: Pool, quote: QuoteCode, root: bigint): string[] {
+export function tickArrayKeys(dex: DexCode, pool: string, a: Pool, root: bigint): string[] {
   if ((dex !== "wp" && dex !== "rl") || root === 0n) return [];
-  const l = LAYOUT[dex], spacing = a.data.readUInt16LE(l.spacing), span = spacing * l.perArray;
+  const l = LAYOUT[dex], span = a.data.readUInt16LE(l.spacing) * l.perArray;
   if (!span) return [];
-  const [lo, hi] = ends(dex, a.data, quote, root);
-  const first = Math.max(Math.floor(lo / span), Math.floor(-MAX_TICK / span)), last = Math.min(Math.floor(hi / span), Math.floor(MAX_TICK / span));
+  const now = Math.round((2 * Math.log(Number(root) / 2 ** 64)) / Math.log(STEP));
+  const first = Math.max(Math.floor((now - BAND_STEPS) / span), Math.floor(-MAX_TICK / span)), last = Math.min(Math.floor((now + BAND_STEPS) / span), Math.floor(MAX_TICK / span));
   const program = new PublicKey(a.owner), seed = new PublicKey(pool).toBuffer(), keys: string[] = [];
   for (let i = first; i <= last; i++) {
     // Orca writes the first tick of an array as text, Raydium as 4 bytes, biggest first
@@ -76,19 +66,46 @@ export function readTicks(a: Pool | null, program: string, spacing: number): Tic
   return out;
 }
 
-/** the least liquidity anywhere in the band of a Whirlpool or Raydium CLMM pool: from the liquidity at the price, tick by tick outwards both ways */
-export function lowestLiquidity(dex: "wp" | "rl", a: Pool, quote: QuoteCode, root: bigint, liquidity: bigint, ticks: readonly Tick[]): bigint {
-  if (root === 0n) return 0n;
-  const [lo, hi] = ends(dex, a.data, quote, root), now = a.data.readInt32LE(LAYOUT[dex].tick);
-  let least = liquidity, l = liquidity;
-  for (const [, net] of ticks.filter(([t]) => t > now && t < hi).sort((x, y) => x[0] - y[0])) { l += net; if (l < least) least = l; }
-  l = liquidity;
-  for (const [, net] of ticks.filter(([t]) => t <= now && t > lo).sort((x, y) => y[0] - x[0])) { l -= net; if (l < least) least = l; }
-  return least > 0n ? least : 0n;
+/** `root` = root of B atoms per A atom; `now` = the tick the pool stands at; `from`, `to`: all of the liquidity is between these two roots (DAMM v2) */
+export interface Curve { liquidity: number; root: number; now: number; every?: number; from?: number; to?: number }
+/** as evenLiquidity takes them: the tick, and by how much the liquidity changes when the price goes up across it */
+export type Step = readonly [at: number, net: number];
+export function evenLiquidity(c: Curve, ticks: readonly Step[]): number {
+  const rootAt = (t: number) => STEP ** (t / 2), far = Math.sqrt(BAND);
+  let least = c.liquidity;
+  const walk = (steps: Step[], end: number, way: 1 | -1, width: (a: number, b: number) => number, stop?: number) => {
+    let l = c.liquidity, at = c.root, sum = 0;
+    const mean = (to: number) => { sum += l * width(at, to); at = to; const w = width(c.root, to); if (w > 0) least = Math.min(least, sum / w); };
+    for (const [t, net] of steps) { const r = rootAt(t); if (way * (end - r) <= 0) break; if (way * (r - at) > 0) mean(r); l = Math.max(0, l + way * net); }
+    if (stop !== undefined && way * (end - stop) > 0) { if (way * (stop - at) > 0) mean(stop); l = 0; }
+    mean(end);
+  };
+  // down, the quote of a step is paid out; up, its token is: each is even in its own measure
+  walk(ticks.filter(([t]) => t <= c.now).sort((a, b) => b[0] - a[0]), c.root / far, -1, (a, b) => a - b, c.from);
+  walk(ticks.filter(([t]) => t > c.now).sort((a, b) => a[0] - b[0]), c.root * far, 1, (a, b) => 1 / a - 1 / b, c.to);
+  return least;
+}
+const q64 = (d: Buffer, o: number): number => Number(u128(d, o)) / 2 ** 64;
+/** evenLiquidity of a pool account, in the units in which the account states liquidity. `root` and `liquidity` as its program keeps them (0 = nothing at the price) */
+export function depthLiquidity(dex: "wp" | "rl" | "m2", a: Pool, root: bigint, liquidity: bigint, ticks: readonly Tick[]): bigint {
+  if (root === 0n || liquidity === 0n) return 0n;
+  const curve: Curve = { liquidity: Number(liquidity), root: Number(root) / 2 ** 64, now: dex === "m2" ? 0 : a.data.readInt32LE(LAYOUT[dex].tick),
+    // Meteora DAMM v2: all its liquidity lies in one range (lowest and highest root of the price, at 424 and 440)
+    ...(dex === "m2" ? { from: q64(a.data, 424), to: q64(a.data, 440) || Infinity } : {}) };
+  return BigInt(Math.floor(evenLiquidity(curve, ticks.map(([t, net]): Step => [t, Number(net)]))));
 }
 
-/** Meteora DAMM v2: all its liquidity lies in one range (lowest and highest root of the price, at 424 and 440). 0 when the band leaves it */
-export function rangeLiquidity(a: Pool, quote: QuoteCode, root: bigint, liquidity: bigint): bigint {
-  const [lo, hi] = band(a.data, 168, quote), at = Number(root);
-  return at * Math.sqrt(lo) >= Number(u128(a.data, 424)) && at * Math.sqrt(hi) <= Number(u128(a.data, 440)) ? liquidity : 0n;
+/** a pool's fee in basis points, or the settings account that states it. null = it cannot be read */
+export type Fee = number | null | { config: string; read: (d: Buffer) => number | null };
+export function poolFee(dex: DexCode, d: Buffer): Fee {
+  // hundredths of a basis point, but for AMM v4 which states a fraction
+  const named = (at: number, field: number, size: 4 | 8): Fee => ({ config: new PublicKey(d.subarray(at, at + 32)).toBase58(), read: (c) => (c.length < field + size ? null : (size === 4 ? c.readUInt32LE(field) : Number(readU64LE(c, field))) / 100) });
+  if (dex === "r4") { const over = Number(readU64LE(d, 184)); return over ? (Number(readU64LE(d, 176)) * 10_000) / over : null; }
+  if (dex === "rc") return named(8, 12, 8);
+  if (dex === "rl") return named(9, 47, 4);
+  if (dex === "wp") return d.readUInt16LE(45) / 100;
+  if (dex === "ps") return 25;
+  // a fee that falls with time (bytes 16 to 40) counts as none
+  if (dex === "m2") return d.subarray(16, 40).every((x) => x === 0) ? Number(readU64LE(d, 8)) / 100_000 : 0;
+  return null;
 }

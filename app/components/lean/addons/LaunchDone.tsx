@@ -25,7 +25,7 @@ const money = (a: bigint) => `$${Number(formatUnits(a, 6, 2)).toLocaleString("en
 const lev = (x100: bigint) => `${Number(x100) / 100}×`;
 
 /** what was sent: the token as picked (or only its name, for a launch finished later) and the creator's choices */
-export interface Launched { mint: string; symbol: string; token: TokenResult | null; choices: TokenChoices; /** false = a launch finished without the creator's own numbers at hand: only the chain says what the market got */ exact: boolean; /** most per side the token's own pools allow, dollars; null = not known */ oiCapUsd: number | null }
+export interface Launched { mint: string; symbol: string; token: TokenResult | null; choices: TokenChoices; /** false = a launch finished without the creator's own numbers at hand: only the chain says what the market got */ exact: boolean; /** most per side the token's own pools allow, dollars; null = not known */ oiCapUsd: number | null; /** ... and the test floor decided it */ testOnly?: boolean }
 
 /** one fact, with the testid on the whole line: the figure and what is said under it */
 const Line: FC<{ k: string; testid: string; children: ReactNode; sub?: ReactNode }> = ({ k, testid, children, sub }) => (
@@ -86,7 +86,7 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
         <Facts>
           <Line k="Your liquidity" testid="done-liquidity">{liquidity === null ? "…" : money(liquidity)}</Line>
           <Line k="Loss buffer" testid="done-buffer" sub={held === undefined || held === null ? "your deposit" : "in the market now"}>{buffer === null ? "…" : money(buffer)}</Line>
-          <Line k="Traders can hold" testid="done-size">{side === null ? "…" : `${dollars(side)} a side`}</Line>
+          <Line k="Traders can hold" testid="done-size" sub={l.testOnly && side !== room ? "test only" : undefined}>{side === null ? "…" : `${dollars(side)} a side`}</Line>
           <Line k="Leverage now" testid="done-leverage" sub={levSub}>{leverage === null ? "…" : lev(leverage)}</Line>
           <Line k="Spread" testid="done-spread" sub="paid on opening, into your liquidity">{spreadBps === null ? "…" : `${Number(spreadBps) / 100}%`}</Line>
           <Line k="Trading fee" testid="done-fee" sub={split ? `${yourPart(split)}, see My markets` : "your share: see My markets"}>{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Line>

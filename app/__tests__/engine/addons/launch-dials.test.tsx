@@ -115,3 +115,18 @@ describe("the picture follows the dials", () => {
     expect(screen.queryByTestId("launch-rewards")).toBeNull(); expect(screen.getByTestId("launch-split")).toBeTruthy();
   });
 });
+
+describe("how much traders can hold, in words", () => {
+  const text = (id: string) => screen.getByTestId(id).textContent!;
+  const help = () => { fireEvent.click(screen.getByRole("button", { name: /traders can hold/i })); return text("launch-cap"); };
+  it("follows what the token's pools hold and trade, starts small and grows", () => {
+    open(); const t = help();
+    expect(t).toContain("It follows what the token's own pools hold and trade."); expect(t).toContain("The room starts small and grows by a tenth of its target each hour."); expect(t).toContain("On devnet $200 is open at once, for test only.");
+    expect(t).not.toMatch(/[—–]|Jupiter/); expect(t).not.toContain("test only:");
+  });
+  it("says test only when the test floor is what decided", () => {
+    open(); expect(screen.queryByTestId("launch-test-only")).toBeNull(); cleanup();
+    render(<LaunchSettings terms={{ spreadBps: 100, oiCapUsd: 200, testOnly: true } as never} depthUsd={40_000} lp="1000" setLp={() => {}} buf="200" setBuf={() => {}} spreadBps={100} setSpread={() => {}} maxLevX100={undefined} setMaxLev={() => {}} split={split} busy={false} />);
+    expect(text("launch-test-only")).toBe("test only");
+  });
+});

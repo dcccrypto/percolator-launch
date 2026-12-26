@@ -6,7 +6,7 @@ import { SOL_MINT } from "@/lib/feeds/user-policy";
 import { HOUR, NOW, key } from "./world";
 
 // a balanced pool unless a row says otherwise: half of its depth is the quote side
-const pool = (o: Partial<PoolFact> = {}): PoolFact => ({ dex: "wp", pool: key(), quote: "SOL", liquidityUsd: 150_000, quoteSideUsd: (o.liquidityUsd ?? 150_000) / 2, priceUsd: 0.01, createdAtMs: NOW - 1000 * HOUR, ...o });
+const pool = (o: Partial<PoolFact> = {}): PoolFact => ({ dex: "wp", pool: key(), quote: "SOL", liquidityUsd: 150_000, quoteSideUsd: (o.liquidityUsd ?? 150_000) / 2, priceUsd: 0.01, createdAtMs: NOW - 1000 * HOUR, feeBp: 25, ...o });
 const facts = (o: Partial<TokenFacts> = {}): TokenFacts => ({
   mint: key(), symbol: "TKN", name: "Token", icon: null, holders: 1, spl: { decimals: 6, mintable: false, freezable: false },
   pools: [pool()], jupPriceUsd: 0.01, firstPoolMs: null, verified: true, copycat: false, ...o,
@@ -16,7 +16,7 @@ const run = (o: Partial<TokenFacts> = {}, cluster: "devnet" | "mainnet" = "devne
 describe("token rules", () => {
   it("accepts a deep old token with no flags", () => {
     const v = run();
-    expect(v).toMatchObject({ status: "ok", tier: "standard", flags: [], reasons: [], unitExp: -9, oiCapUsd: 15_000 });
+    expect(v).toMatchObject({ status: "ok", tier: "standard", flags: [], reasons: [], unitExp: -9, oiCapUsd: 200, testOnly: true });
     expect(v.pools).toHaveLength(1);
   });
   it("refuses what is not an SPL token, and the quote tokens", () => {
@@ -76,9 +76,9 @@ describe("token rules", () => {
     expect(run({ pools: [pool({ quoteSideUsd: 5_499 })] }).reasons[0]).toMatch(/at least \$5,500/);
     expect(run({ pools: [1, 2, 3].map(() => pool({ quoteSideUsd: 5_500 })) }).status).toBe("ok"); // $11,000 counts from each
   });
-  it("picks two pools, deepest first, preferring another dex", () => {
+  it("lists pools deepest first, preferring another dex", () => {
     const [a, b, c] = [pool({ liquidityUsd: 90_000 }), pool({ liquidityUsd: 80_000 }), pool({ liquidityUsd: 40_000, dex: "m2" })];
-    expect(run({ pools: [c, b, a] }).pools).toEqual([a, c]);
+    expect(run({ pools: [c, b, a] }).pools).toEqual([a, c, b]);
     expect(run({ pools: [b, a] }).pools).toEqual([a, b]);
   });
   it("flags, sorted", () => {
@@ -97,19 +97,14 @@ describe("token rules", () => {
     expect([at(167, 0.05), at(1000, 0.61), at(null, 0.05), at(1000, null), at(2, 5)]).toEqual([200, 200, 200, 200, 200]);
     for (const age of [null, 0, 48, 1000]) for (const swing of [null, 0, 0.6, 3]) { expect(at(age, swing)).toBeGreaterThanOrEqual(MIN_SPREAD_BPS); expect(at(age, swing)).toBeLessThanOrEqual(MAX_SPREAD_BPS); }
   });
-  it("open-interest cap: 10% of liquidity up to $100k on devnet, 5% on mainnet", () => {
-    const deep = { pools: [pool({ liquidityUsd: 2_000_000 })] };
-    expect(run(deep).oiCapUsd).toBe(100_000);
-    expect(run({ pools: [pool({ liquidityUsd: 200_000 })] }, "mainnet").oiCapUsd).toBe(10_000);
-  });
 });
 
 describe("only money on the other side of a pool counts", () => {
   it("a pool filled with the token itself passes no floor and raises no tier or cap", () => {
     const own = run({ pools: [pool({ liquidityUsd: 400_000, quoteSideUsd: 5_500 })] });
-    expect(own).toMatchObject({ status: "refused", tier: null, oiCapUsd: 1_100 });
+    expect(own).toMatchObject({ status: "refused", tier: null, liquidityUsd: 11_000 });
     expect(own.reasons[0]).toMatch(/hold \$11,000 that counts \(what is there on both sides near the price, at most twice the smaller side\)/);
-    expect(run({ pools: [pool({ liquidityUsd: 1_000_000, quoteSideUsd: 30_000 })] })).toMatchObject({ status: "ok", tier: "thin", liquidityUsd: 60_000, oiCapUsd: 6_000 });
+    expect(run({ pools: [pool({ liquidityUsd: 1_000_000, quoteSideUsd: 30_000 })] })).toMatchObject({ status: "ok", tier: "thin", liquidityUsd: 60_000, oiCapUsd: 200 });
   });
   it("a stranger's one-sided pool at an absurd price does not refuse a good token", () => {
     const good = pool();
@@ -128,6 +123,16 @@ describe("only money on the other side of a pool counts", () => {
     expect(run({ pools: [md, pool({ liquidityUsd: 8_200 })] }).reasons[0]).toMatch(/hold \$8,200\. .*DLMM pools do not count yet\.$/);
     expect(run({ pools: [md, pool({ createdAtMs: NOW - HOUR })] })).toMatchObject({ status: "refused", ageHours: 1 });
   });
+  it("a pool younger than a day is no source beside older ones, however deep, and counts for nothing (pack B 4)", () => {
+    const main = pool({ liquidityUsd: 60_000, dex: "rc" }), also = pool({ liquidityUsd: 50_000, dex: "rc" });
+    for (const [mine, depth] of [[[main], 60_000], [[main, also], 110_000]] as const) for (const liquidityUsd of [15_500, 900_000]) {
+      const strange = pool({ liquidityUsd, dex: "ps", createdAtMs: NOW - HOUR / 60 }), v = run({ pools: [...mine, strange] });
+      expect(v.status).toBe("ok"); expect(v.pools.map((p) => p.pool)).toEqual(mine.map((p) => p.pool)); expect(v.liquidityUsd).toBe(depth);
+      expect(run({ pools: [...mine, { ...strange, createdAtMs: NOW - 25 * HOUR }] }).pools.map((p) => p.pool)).toContain(strange.pool);
+    }
+    // it does not lift a token over the floor either
+    expect(run({ pools: [pool({ liquidityUsd: 15_000 }), pool({ liquidityUsd: 900_000, createdAtMs: NOW - HOUR })] }).status).toBe("refused");
+  });
   it("a pool under $5,500 on its quote side is not picked, whatever its share", () => {
     const main = pool({ liquidityUsd: 35_000 });
     expect(run({ pools: [main, pool({ dex: "m2", liquidityUsd: 100_000, quoteSideUsd: 5_499 })] })).toMatchObject({ pools: [main], liquidityUsd: 35_000 });
@@ -140,24 +145,24 @@ describe("only money on the other side of a pool counts", () => {
 
 describe("the second pool", () => {
   it("is taken only with at least a quarter of the first one's depth; another dex is still preferred", () => {
-    const first = pool({ liquidityUsd: 400_000 }), same = pool({ liquidityUsd: 300_000 });
+    const first = pool({ liquidityUsd: 90_000 }), same = pool({ liquidityUsd: 70_000 });
     const other = (l: number) => pool({ liquidityUsd: l, dex: "m2" });
-    expect(run({ pools: [first, other(99_999)] }).pools).toEqual([first]);
+    expect(run({ pools: [first, other(22_499)] }).pools).toEqual([first]);
     expect(run({ pools: [first, same, other(10_000)] }).pools).toEqual([first, same]);
-    const m2 = other(100_000);
-    expect(run({ pools: [first, same, m2] }).pools).toEqual([first, m2]);
+    const m2 = other(30_000);
+    expect(run({ pools: [first, same, m2] }).pools).toEqual([first, m2, same]);
   });
 });
 
 describe("two pools must agree with each other, not only with Jupiter", () => {
   const at = (off: number, o: Partial<PoolFact> = {}) => pool({ priceUsd: 0.01 * (1 + off), ...o });
   it.each([[0.015, -0.015, 1], [0.0101, -0.0101, 1], [0.009, -0.009, 2], [0.02, 0.001, 2]])("%f and %f off: %i used", (a, b, n) => {
-    const v = run({ pools: [at(a, { liquidityUsd: 200_000, quoteSideUsd: 100_000 }), at(b, { dex: "m2" })] });
+    const v = run({ pools: [at(a, { liquidityUsd: 90_000 }), at(b, { dex: "m2", liquidityUsd: 80_000 })] });
     expect(v.status).toBe("ok");
     expect(v.pools).toHaveLength(n);
   });
   it("another pool that agrees is taken instead", () => {
-    const v = run({ pools: [at(0.015, { liquidityUsd: 200_000, quoteSideUsd: 100_000 }), at(-0.015, { dex: "m2", pool: "far" }), at(0.01, { dex: "rl", pool: "near" })] });
+    const v = run({ pools: [at(0.015, { liquidityUsd: 90_000 }), at(-0.015, { dex: "m2", pool: "far", liquidityUsd: 80_000 }), at(0.01, { dex: "rl", pool: "near", liquidityUsd: 70_000 })] });
     expect(v.pools.map((p) => p.pool)).toContain("near");
     expect(v.pools.map((p) => p.pool)).not.toContain("far");
   });

@@ -125,7 +125,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   /** a press: what goes out is kept for the page that follows it */
   const press = (c: TokenChoices, of: { mint: string; symbol: string; resume?: string }, exact = true) => {
     const picked = token?.mint === of.mint ? token : null;
-    setSent({ mint: of.mint, symbol: of.symbol, token: picked, choices: c, exact, oiCapUsd: picked ? terms?.oiCapUsd ?? null : null });
+    setSent({ mint: of.mint, symbol: of.symbol, token: picked, choices: c, exact, oiCapUsd: picked ? terms?.oiCapUsd ?? null : null, testOnly: !!picked && !!terms?.testOnly });
     setFinishing(!!of.resume);
     // "another": the page says beside the button that there is one that is not open, and what a second one costs
     void T.launch(c, { ...of, another: !of.resume && (openAlready || told) });

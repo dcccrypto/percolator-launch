@@ -121,8 +121,9 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
       </div>
 
       <dl data-testid="launch-terms" className="grid grid-cols-2 border-t border-line sm:grid-cols-3">
-        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green): a fifth of the liquidity you put in, less after a loss, and never more than the token's own pools can carry.">
+        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green). It is a fifth of the liquidity you put in, and less after a loss. It follows what the token's own pools hold and trade. The room starts small and grows by a tenth of its target each hour. On devnet $200 is open at once, for test only.">
           <dd className={big}>{side === null ? "…" : side > 0 && side < 1 ? "under $1" : dollars(side)} <span className="text-body font-normal text-soft">a side</span></dd>
+          {terms?.testOnly && side === most ? <dd data-testid="launch-test-only" className="text-label text-soft">test only</dd> : null}
           <dd aria-hidden="true" className="mt-3 grid grid-cols-2 gap-0.5">
             <span className="flex h-3 justify-end rounded-l-full bg-raised"><span className="rounded-l-full bg-short transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${width}%` }} /></span>
             <span className="flex h-3 rounded-r-full bg-raised"><span className="rounded-r-full bg-long transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${width}%` }} /></span>
