@@ -13,6 +13,7 @@ describe("figures", () => {
     expect([null, undefined, 0, -1, NaN, Infinity].map((v) => priceText(v))).toEqual(["–", "–", "–", "–", "–", "–"]);
     expect(priceText(1.5, { unit: true })).toBe("$1.5000"); expect(pricePlain(0.00005835)).toBe("0.00005835");
   });
+  it("whole dollars stay whole at nothing", () => { expect([0, 0n, 39_400_000n, 1234.5].map((v) => moneyText(v, { whole: true }))).toEqual(["$0", "$0", "$39", "$1,235"]); });
   it("a price at the edge of two sizes does not grow a digit", () => { expect([0.99999, 9.99999, 99.99999, 0.099999].map((v) => priceText(v))).toEqual(["1.0000", "10.000", "100.00", "0.1000"]); });
   it("money has cents, a sign only when it moved, and is never cut in a way that adds a cent", () => {
     expect([2_397_080_000n, 1_999_999n, -2_660_000n, 0n].map((v) => moneyText(v))).toEqual(["$2,397.08", "$1.99", "-$2.66", "$0.00"]);
@@ -73,6 +74,11 @@ describe("pieces", () => {
     expect(names()).toBe("abc"); fireEvent.click(screen.getByTestId("sort")); expect(names()).toBe("cab"); expect(screen.getAllByRole("columnheader")[1].getAttribute("aria-sort")).toBe("descending");
     fireEvent.click(screen.getByTestId("sort")); expect(names()).toBe("acb"); fireEvent.click(screen.getByTestId("sort")); expect(names()).toBe("abc"); expect(screen.getAllByRole("link")).toHaveLength(3);
     expect(sortRows(rows, cols, { id: "v", down: true }).map((r) => r.n)).toEqual(["c", "a", "b"]); expect(rows.map((r) => r.n)).toEqual(["a", "b", "c"]);
+  });
+  it("a line above a row crosses the whole table, and hears when the reader has sorted", () => {
+    render(<DataTable label="T" rows={rows} columns={cols} rowKey={(r) => r.n} before={(r, _i, sorted) => (r.n === "c" && !sorted ? "Launched by users" : null)} />);
+    const all = () => screen.getAllByRole("row").slice(1).map((r) => r.textContent![0]).join("");
+    expect(all()).toBe("abLc"); expect(screen.getByText("Launched by users").getAttribute("colspan")).toBe("2"); fireEvent.click(screen.getByTestId("sort")); expect(all()).toBe("cab"); expect(screen.queryByText("Launched by users")).toBeNull();
   });
   it("the pool meter: parts add up, a tiny one can be seen, unknown is a dash and no bar", () => {
     const p = poolParts({ longUsed: 1n, longRoom: 1_000_000_000n, shortRoom: 1_000_000_000n, shortUsed: 0n })!; expect(p.reduce((a, b) => a + b, 0)).toBeCloseTo(100); expect(p[0]).toBeGreaterThan(1.5); expect(p[3]).toBe(0);

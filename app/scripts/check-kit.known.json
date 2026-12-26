@@ -71,19 +71,12 @@
   "control": 1,
   "size": 1
  },
- "components/lean/app/pages/LeanAnalytics.tsx": {
-  "control": 1,
-  "size": 9
- },
  "components/lean/app/pages/LeanCreate.tsx": {
   "size": 3
  },
  "components/lean/app/pages/LeanDevelopers.tsx": {
   "control": 1,
   "size": 7
- },
- "components/lean/app/pages/LeanEarnRisk.tsx": {
-  "size": 3
  },
  "components/lean/app/pages/LeanFaucet.tsx": {
   "size": 3
@@ -110,13 +103,6 @@
   "control": 9,
   "colour": 2,
   "size": 21
- },
- "components/lean/app/pages/LeanTrader.tsx": {
-  "size": 9
- },
- "components/lean/app/pages/LeanTry.tsx": {
-  "control": 2,
-  "size": 8
  },
  "components/lean/app/pages/LeanWallet.tsx": {
   "size": 2
@@ -184,9 +170,6 @@
   "size": 1
  },
  "components/lean/shell/Fault.tsx": {
-  "size": 1
- },
- "components/lean/shell/Notices.tsx": {
   "size": 1
  },
  "components/lean/shell/TopBar.tsx": {

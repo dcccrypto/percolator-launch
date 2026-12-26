@@ -10,6 +10,7 @@ vi.mock("@/lib/config", async (o) => ({ ...(await o<object>()), getNetwork: () =
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => h.account }));
 
 import { Shell } from "@/components/lean/shell/Shell";
+import { chainsOf } from "@/components/lean/shell/WrongNetwork";
 import { PageFault } from "@/components/lean/shell/Fault";
 import { setShellStatus, statusWords } from "@/components/lean/shell/status";
 import { setRuntimeIncident } from "@/lib/maintenance";
@@ -31,6 +32,14 @@ describe("the frame", () => {
   });
   it("the money that is free is there only with a wallet, a dash when it is not known", () => {
     page(); expect(screen.queryByTestId("shell-free")).toBeNull(); cleanup(); h.account = { wallet: {}, tokenBalance: 2_397_080_000n }; page(); expect(screen.getByTestId("shell-free").textContent).toBe("$2,397.08"); cleanup(); h.account = { wallet: {}, tokenBalance: null }; page(); expect(screen.getByTestId("shell-free").textContent).toBe("–");
+  });
+});
+
+describe("a wallet for another network", () => {
+  const std = (chains?: string[]) => ({ wallet: { accounts: [{ address: "me", chains }] } });
+  it("is known only when the wallet itself lists the networks of this account", () => {
+    expect(chainsOf(std(["solana:mainnet"]), "me")).toEqual(["solana:mainnet"]);
+    for (const [a, who] of [[std(), "me"], [std([]), "me"], [std(["solana:mainnet"]), "other"], [{}, "me"], [null, "me"]] as const) expect(chainsOf(a, who)).toBeNull();
   });
 });
 

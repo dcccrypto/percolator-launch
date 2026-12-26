@@ -1,9 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { EARN_RISK_PAGE as P } from "@/lib/v22/earn-risk-page";
+import { isLeanEngine } from "@/lib/engine/config";
+import { pageMetadata } from "@/lib/seo";
 import { RiskSwitch } from "./RiskSwitch";
 
-export const metadata: Metadata = { title: P.title };
+export const metadata: Metadata = isLeanEngine()
+  ? pageMetadata({ title: "Risks", description: "What can go wrong when you trade on Percolator or provide liquidity, in plain words.", path: "/earn/risk" })
+  : { title: P.title };
 
 /** D3: the backtest lives here and only here. The deposit flow never quotes it. */
 export default function EarnRiskPage() {

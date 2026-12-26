@@ -98,73 +98,64 @@
   /* ─── Button Tokens ─── */
 
   /* Base */
-  --btn-radius: 8px;
+  --btn-radius: 5px;
   --btn-font-family: var(--font-sans);
-  --btn-font-weight: 600;
-  --btn-letter-spacing: 0.01em;
-  --btn-transition: all 0.18s ease;
+  --btn-font-weight: 500;
+  --btn-letter-spacing: 0;
+  --btn-transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   --btn-focus-ring-width: 2px;
   --btn-focus-ring-offset: 2px;
 
   /* Sizing: height / horizontal-padding / font-size / icon-size */
   --btn-h-sm:    32px;
   --btn-px-sm:   12px;
-  --btn-fs-sm:   12px;
+  --btn-fs-sm:   13px;
   --btn-icon-sm: 14px;
 
   --btn-h-md:    40px;
   --btn-px-md:   16px;
-  --btn-fs-md:   14px;
+  --btn-fs-md:   13px;
   --btn-icon-md: 16px;
 
   --btn-h-lg:    48px;
   --btn-px-lg:   24px;
-  --btn-fs-lg:   16px;
+  --btn-fs-lg:   15px;
   --btn-icon-lg: 18px;
 
-  /* ─── PRIMARY ─── (brand purple — main CTA)
-     Retoned off var(--accent) (#9945FF, 4.46:1 vs --btn-primary-text) and
-     var(--accent-muted) (#7B38CC, 3.15:1) — both fell below WCAG AA's 4.5:1
-     floor for text-on-fill. All three interaction states below are literal,
-     button-scoped tones (not var(--accent)/var(--accent-muted)) chosen so
-     DEFAULT/HOVER/ACTIVE each independently clear 4.5:1 against
-     --btn-primary-text, with the pressed state never dropping to the floor. */
-  --btn-primary-bg:           #AD62FF; /* 5.73:1 */
-  --btn-primary-bg-hover:     #C280FF; /* 7.51:1 */
-  --btn-primary-bg-active:    #A052FF; /* 4.94:1 — pressed, still clears AA */
-  --btn-primary-text:         #06070a;
+  /* The older pages' buttons in the look of the kit's (components/lean/kit/button.tsx): the same roles, so both themes follow by themselves */
+  --btn-primary-bg:           var(--act);
+  --btn-primary-bg-hover:     var(--act-hover);
+  --btn-primary-bg-active:    var(--act);
+  --btn-primary-text:         var(--on-act);
   --btn-primary-border:       transparent;
-  --btn-primary-shadow:       var(--shadow-none);
-  --btn-primary-shadow-hover: var(--shadow-xs);
-  --btn-primary-focus-ring:   rgba(173, 98, 255, 0.55);
+  --btn-primary-shadow:       none;
+  --btn-primary-shadow-hover: none;
+  --btn-primary-focus-ring:   var(--act);
 
-  /* ─── SECONDARY ─── (ghost / outlined) */
-  --btn-secondary-bg:           rgba(255, 255, 255, 0.04);
-  --btn-secondary-bg-hover:     rgba(255, 255, 255, 0.08);
-  --btn-secondary-bg-active:    rgba(255, 255, 255, 0.03);
+  --btn-secondary-bg:           transparent;
+  --btn-secondary-bg-hover:     var(--bg-surface);
+  --btn-secondary-bg-active:    var(--bg-surface);
   --btn-secondary-text:         var(--text);
-  --btn-secondary-border:       rgba(255, 255, 255, 0.14);
-  --btn-secondary-border-hover: rgba(255, 255, 255, 0.26);
+  --btn-secondary-border:       var(--border-hover);
+  --btn-secondary-border-hover: var(--text-dim);
   --btn-secondary-shadow:       none;
-  --btn-secondary-shadow-hover: 0 0 12px rgba(255, 255, 255, 0.06);
-  --btn-secondary-focus-ring:   rgba(246, 247, 251, 0.40);
+  --btn-secondary-shadow-hover: none;
+  --btn-secondary-focus-ring:   var(--act);
 
-  /* ─── DESTRUCTIVE ─── (danger / delete) */
-  --btn-destructive-bg:           rgba(239, 68, 68, 0.12);
-  --btn-destructive-bg-hover:     rgba(239, 68, 68, 0.22);
-  --btn-destructive-bg-active:    rgba(239, 68, 68, 0.08);
-  --btn-destructive-text:         #fca5a5;
-  --btn-destructive-text-hover:   #fecaca;
-  --btn-destructive-border:       rgba(239, 68, 68, 0.30);
-  --btn-destructive-border-hover: rgba(239, 68, 68, 0.55);
+  --btn-destructive-bg:           transparent;
+  --btn-destructive-bg-hover:     color-mix(in srgb, var(--short) 12%, transparent);
+  --btn-destructive-bg-active:    color-mix(in srgb, var(--short) 12%, transparent);
+  --btn-destructive-text:         var(--short);
+  --btn-destructive-text-hover:   var(--short);
+  --btn-destructive-border:       color-mix(in srgb, var(--short) 45%, transparent);
+  --btn-destructive-border-hover: var(--short);
   --btn-destructive-shadow:       none;
-  --btn-destructive-shadow-hover: 0 0 16px rgba(239, 68, 68, 0.25);
-  --btn-destructive-focus-ring:   rgba(239, 68, 68, 0.50);
+  --btn-destructive-shadow-hover: none;
+  --btn-destructive-focus-ring:   var(--short);
 
-  /* ─── DISABLED (universal) ─── */
-  --btn-disabled-bg:     rgba(255, 255, 255, 0.04);
-  --btn-disabled-text:   rgba(246, 247, 251, 0.24);
-  --btn-disabled-border: rgba(255, 255, 255, 0.06);
+  --btn-disabled-bg:     var(--bg-surface);
+  --btn-disabled-text:   var(--text-dim);
+  --btn-disabled-border: transparent;
   --btn-disabled-cursor: not-allowed;
   --btn-disabled-shadow: none;
 }
@@ -225,18 +216,6 @@
   --shadow-lg: 0 16px 48px rgba(13, 14, 21, 0.14);
   --shadow-xl: 0 32px 80px rgba(13, 14, 21, 0.18);
 
-  /* Buttons: secondary needs higher contrast on light */
-  --btn-secondary-bg:           rgba(0, 0, 0, 0.04);
-  --btn-secondary-bg-hover:     rgba(0, 0, 0, 0.07);
-  --btn-secondary-bg-active:    rgba(0, 0, 0, 0.02);
-  --btn-secondary-text:         var(--text);
-  --btn-secondary-border:       rgba(0, 0, 0, 0.14);
-  --btn-secondary-border-hover: rgba(0, 0, 0, 0.24);
-
-  /* Disabled state */
-  --btn-disabled-bg:     rgba(0, 0, 0, 0.04);
-  --btn-disabled-text:   rgba(13, 14, 21, 0.28);
-  --btn-disabled-border: rgba(0, 0, 0, 0.08);
 }
 
 html {

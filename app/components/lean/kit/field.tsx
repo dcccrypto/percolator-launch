@@ -1,6 +1,6 @@
 "use client";
 /** Boxes that are typed in. They show what they are given and hand on what is typed, letter by letter: which text is an amount is decided by the page (hooks/lean/useTypedAmount), never here. */
-import { forwardRef, useEffect, useId, useRef, type InputHTMLAttributes, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useRef, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { Icon, IconName, ringIn } from "./base";
 
 type Rest = Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "value" | "size" | "children">;
@@ -49,6 +49,12 @@ export const TextField = forwardRef<HTMLInputElement, Rest & { label?: ReactNode
   );
 });
 TextField.displayName = "TextField";
+
+/** a box for several lines of words */
+export const TextArea = forwardRef<HTMLTextAreaElement, Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange" | "value"> & { label: string; value: string; onChange: (text: string) => void; testid?: string }>(({ label, value, onChange, testid, className = "", ...rest }, ref) => (
+  <textarea {...rest} ref={ref} data-testid={testid} aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className={`block w-full rounded-btn border border-line bg-raised px-[11px] py-2 text-body text-ink outline-none transition-colors duration-[120ms] placeholder:text-soft hover:border-line-strong focus:border-act ${className}`} />
+));
+TextArea.displayName = "TextArea";
 
 /** true while the person is typing somewhere: a letter is then a letter and no shortcut */
 export const isTyping = (t: EventTarget | null): boolean => t instanceof HTMLElement && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) && !/^(range|checkbox|radio|button)$/.test((t as HTMLInputElement).type));
