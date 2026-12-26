@@ -4,6 +4,7 @@
 import { type FC, type ReactNode } from "react";
 import useSWR from "swr";
 import Link from "next/link";
+import { describeEntryPrice } from "@/lib/entry-price-display";
 import { indexerUrl } from "@/lib/engine/indexer-url";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { againstTraders, onMove, type Holder, type MarkAt, type Point } from "@/lib/engine/addons/views/pool-book";
@@ -61,11 +62,14 @@ export const PriceRisk: FC<{ name: string; lpSigned: bigint; mark: bigint; worth
 };
 
 /** one holder against the pool, by what they hold; no names and no addresses, the wallet's page opens from the row */
-export const Holders: FC<{ rows: Holder[]; tokens: (units: bigint) => string; price: (p: bigint | null) => string; value: (units: bigint) => bigint; you: string | null }> = ({ rows, tokens, price, value, you }) => {
+export const Holders: FC<{ rows: Holder[]; tokens: (units: bigint) => string; price: (p: bigint) => string; value: (units: bigint) => bigint; you: string | null }> = ({ rows, tokens, price, value, you }) => {
   const columns: Column<Holder & { n: number }>[] = [
     { id: "who", label: "Trader", phone: "lead", cell: (h) => <Link href={`/trader/${h.trader}`} className="text-ink underline decoration-line-strong underline-offset-2">{h.trader === you ? "You" : `Trader ${h.n}`}</Link> },
     { id: "size", label: "Holds", align: "right", phone: "side", cell: (h) => <TwoLines top={<span className={h.held > 0n ? "text-long" : "text-short"}>{h.held > 0n ? "Long" : "Short"} <Figure kind="money" v={value(h.held)} /></span>} under={tokens(h.held)} /> },
-    { id: "entry", label: "Entry", align: "right", phone: "fact", cell: (h) => <span className="fig">{price(h.entry)}</span> },
+    { id: "entry", label: "Entry", align: "right", phone: "fact", cell: (h) => {
+      const entryDisplay = describeEntryPrice({ entryE6: h.entry, source: h.entry === null ? "unknown" : "server", formatPrice: price });
+      return <span className="fig">{entryDisplay.text}</span>;
+    } },
     { id: "pnl", label: "Their profit", align: "right", phone: "fact", cell: (h): ReactNode => <span className={`fig ${h.pnl === null ? "" : sideOf(h.pnl)}`}>{signed(h.pnl)}</span> },
   ];
   return <DataTable label="Who holds a position against the pool" rowTestid="pool-holder" rows={rows.map((h, i) => ({ ...h, n: i + 1 }))} rowKey={(h) => h.trader} columns={columns} />;

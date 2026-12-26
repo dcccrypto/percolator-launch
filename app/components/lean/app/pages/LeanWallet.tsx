@@ -13,7 +13,7 @@ export const WalletBlock: FC<{ beside?: boolean; inTrades?: bigint | null }> = (
   const w = a.wallet?.toBase58() ?? null;
   const sol = useSWR(w ? ["lean-wallet-sol", w] : null, () => app.connection.getBalance(a.wallet!, "confirmed"), { refreshInterval: 30_000, dedupingInterval: 10_000, revalidateOnFocus: false });
   const solText = sol.data === undefined ? (sol.error ? null : undefined) : `${(sol.data / 1e9).toLocaleString(undefined, { maximumFractionDigits: 4 })} SOL`;
-  const mint = app.info?.quoteMint.toBase58() ?? null;
+  const mint = app.info?.quoteMint?.toBase58() ?? null;
   if (!w) return null;
   return (
     <Card testid="lean-wallet-balances" id="wallet" title="Wallet">
