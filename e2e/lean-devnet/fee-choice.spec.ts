@@ -1,6 +1,6 @@
 /**
  * Where the creator's part of the fees goes, pressed through. FEES_TO=buffer: the market pays the loss buffer and the creator nothing. FEES_TO=liquidity: the fees go into the market's liquidity from
- * My markets, once together with the claim and once from the wallet after a claim. FEES_TO=none: a build whose manifest has no second launcher config shows no choice. LAUNCH_TOKEN = a mint whose price feed runs.
+ * My markets, once together with the claim and once from the wallet after a claim. FEES_TO=plain: the same on a build without a second launcher config, where nothing is chosen. FEES_TO=none: a build whose manifest has no second launcher config shows no choice. LAUNCH_TOKEN = a mint whose price feed runs.
  */
 import { test, expect, type Page } from "@playwright/test";
 import { Keypair } from "@solana/web3.js";
@@ -37,13 +37,13 @@ test(`the creator's fees: ${TO}`, async ({ page, context }) => {
   await context.addInitScript(() => { try { localStorage.setItem("walletName", localStorage.getItem("walletName") ?? JSON.stringify("Journey Wallet")); } catch { /* no storage on this page */ } });
   await step(page, "launch page", async () => { await page.goto(`/create?mint=${TOKEN}`); await expect(id(page, "launch-submit")).toBeVisible({ timeout: 90_000 }); await id(page, "lean-faucet").click(); await expect(id(page, "launch-submit")).toBeEnabled({ timeout: 60_000 }); await fits(page); });
   if (TO === "none") return step(page, "no choice is offered", async () => { await page.waitForTimeout(3_000); await expect(page.getByTestId("fee-choice")).toHaveCount(0); await expect(page.getByTestId("launch-rewards")).toHaveCount(0); });
-  await step(page, "the choice", async () => {
+  if (TO !== "plain") await step(page, "the choice", async () => {
     await expect(id(page, "fee-choice")).toHaveAttribute("data-value", "wallet"); await page.getByTestId(`fee-choice-${TO}`).locator("..").click(); await expect(id(page, "fee-choice")).toHaveAttribute("data-value", TO); await fits(page);
     const t = await said(page, "fee-choice-said"); expect(t).toContain(TO === "buffer" ? "No trading fees are paid to you. The spread still goes into your liquidity. Cannot be changed later." : "You add it on My markets."); return t;
   });
   await step(page, "launch", async () => {
     await id(page, "launch-submit").click(); await expect(page.locator('[data-testid="launch-done"], [data-testid="launch-error"]').first()).toBeVisible({ timeout: 150_000 }); expect(await said(page, "launch-error")).toBe("");
-    const t = (await page.getByTestId("launch-done").innerText()).replace(/\s+/g, " "); expect(t).toContain(TO === "buffer" ? "goes to the loss buffer, none to you" : "add it to your liquidity on My markets"); return t.match(/Trading fee.{0,120}/i)?.[0];
+    const t = (await page.getByTestId("launch-done").innerText()).replace(/\s+/g, " "); if (TO === "plain") expect(t).not.toMatch(/none to you/); else expect(t).toContain(TO === "buffer" ? "goes to the loss buffer, none to you" : "add it to your liquidity on My markets"); return t.match(/Trading fee.{0,120}/i)?.[0];
   });
   const market = (await id(page, "launch-done").getAttribute("data-market"))!;
   await step(page, "first trade", async () => { await id(page, "launch-trade").click(); await expect(id(page, "seat-money")).toBeVisible({ timeout: 150_000 }); await id(page, "seat-money").fill("200"); await round(page, "100"); return page.url(); });
