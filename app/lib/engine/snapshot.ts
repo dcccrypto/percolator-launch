@@ -133,8 +133,14 @@ const boot = (): BootGlobal | undefined => (typeof window === "undefined" ? unde
 export const readsAt = (snap: Snapshot, now: number = Date.now()): number => Math.min(now, typeof snap.seenAt === "number" ? snap.seenAt : snap.at);
 /** the <head> script's file, however old; for the last list a page shows when nothing newer comes (look.ts) */
 export async function bootFileAnyAge(): Promise<Snapshot | null> { return parseSnapshot(await Promise.resolve(boot()?.snap).catch(() => null)); }
-/** the server's file, asked for to be LOOKED at, however old it is. null = no file */
-export async function requestFile(url: string): Promise<Snapshot | null> {
+/** the server's file, asked for to be LOOKED at, however old it is. null = no file. Whoever asks while it is on its way gets that one */
+const asking = new Map<string, Promise<Snapshot | null>>();
+export function requestFile(url: string): Promise<Snapshot | null> {
+  let p = asking.get(url);
+  if (!p) { asking.set(url, (p = readFile(url))); void p.finally(() => asking.delete(url)); }
+  return p;
+}
+async function readFile(url: string): Promise<Snapshot | null> {
   try {
     const r = await fetch(url, { signal: AbortSignal.timeout(8_000) });
     const snap = r.ok ? parseSnapshot(await r.json()) : null;
