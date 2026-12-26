@@ -46,7 +46,7 @@ let W = world();
 const addCfg = (lpAuth: PublicKey, t0Slot: bigint, o: { market?: PublicKey; pf?: typeof W.pf } = {}) => {
   const pf = o.pf ?? W.pf;
   const lp = tagged(`lp${n++}`, 904, P.percolator, pf);
-  const b = Buffer.alloc(RC.RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = RC.RC_CFG_VERSION;
+  const b = Buffer.alloc(RC.RC_CFG_SIZE); b.writeUInt32LE(0x43524c50, 0); b[7] = 8; // ORDERS_VERSION
   P.percolator.toBuffer().copy(b, 8); P.dex.toBuffer().copy(b, 40); (o.market ?? W.market).toBuffer().copy(b, 72); lp.toBuffer().copy(b, 104);
   lpAuth.toBuffer().copy(b, 136); lpAuth.toBuffer().copy(b, 168); lpAuth.toBuffer().copy(b, 200); b.writeBigUInt64LE(t0Slot, 352);
   // dials as in views-ui.test (a cfg with zero dials divides by zero in the limits view)
