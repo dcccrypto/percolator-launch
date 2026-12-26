@@ -38,7 +38,7 @@ export const LEVERAGE_STOPS = Array.from({ length: Number((LEVERAGE_CHOICES[LEVE
 export const grouped = (t: string): string => (/^\d+(\.\d*)?$/.test(t) ? t.replace(/^\d+/, (i) => i.replace(/\B(?=(\d{3})+$)/g, ",")) : t);
 /** "20,000" as somebody pastes it: a comma counts as a separator only where one belongs */
 export const ungrouped = (t: string): string => { const x = t.trim().replace(/^\$/, ""); return /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(x) ? x.replace(/,/g, "") : x; };
-const long = (t: string) => (grouped(t).length > 7 ? "!text-body" : "");
+const long = (t: string) => (grouped(t).length >= 7 ? "!text-body" : "");
 /** the box always holds the plain number, so that selecting and typing over it works; at rest "1,000" is drawn over it */
 const amountField = (t: string) => `peer ${field} text-transparent focus:text-ink ${long(t)}`;
 const Grouped: FC<{ text: string; children: ReactNode }> = ({ text, children }) => (
@@ -121,7 +121,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
 
       <dl data-testid="launch-terms" className="grid grid-cols-2 border-t border-line sm:grid-cols-3">
         <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green): a fifth of the liquidity you put in, less after a loss, and never more than the token's own pools can carry.">
-          <dd className={big}>{side === null ? "…" : dollars(side)} <span className="text-body font-normal text-soft">a side</span></dd>
+          <dd className={big}>{side === null ? "…" : side > 0 && side < 1 ? "under $1" : dollars(side)} <span className="text-body font-normal text-soft">a side</span></dd>
           <dd aria-hidden="true" className="mt-3 grid grid-cols-2 gap-0.5">
             <span className="flex h-3 justify-end rounded-l-full bg-raised"><span className="rounded-l-full bg-short transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${width}%` }} /></span>
             <span className="flex h-3 rounded-r-full bg-raised"><span className="rounded-r-full bg-long transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${width}%` }} /></span>
