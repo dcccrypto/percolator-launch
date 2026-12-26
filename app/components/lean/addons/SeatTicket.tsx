@@ -169,7 +169,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
         {max !== null && max > 0n && <button type="button" data-testid="seat-size-max" disabled={box.locked} className={`rounded-sm text-[12px] tabular-nums text-[var(--text-secondary)] hover:text-[var(--text)] pointer-coarse:-my-2 pointer-coarse:min-h-10 ${ring}`} onClick={() => setQty(max)}>max ≈ {inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}</button>}
       </div>
       <div className="flex gap-1.5">
-        <input id="seat-size" data-testid="seat-size-input" className={`${inputCls} flex-1 text-right text-[18px] font-medium`} style={mono} inputMode="decimal" autoComplete="off" placeholder="0" value={size} readOnly={box.locked} onChange={(e) => box.type(e.target.value)} />
+        <input id="seat-size" data-testid="seat-size-input" className={`${inputCls} flex-1 text-right text-[16px] font-semibold`} style={mono} inputMode="decimal" autoComplete="off" placeholder="0" value={size} readOnly={box.locked} onChange={(e) => box.type(e.target.value)} />
         <button type="button" data-testid="seat-size-unit" aria-label={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} disabled={box.locked}
           onClick={() => box.convert(q && q > 0n ? (inUsd ? formatUnits(tokenQty(q, per), 6, 6) : formatUnits((q * base) / 1_000_000n, 6, 2)) : "", !inUsd)}
           className={`w-20 shrink-0 truncate rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] px-1 text-[12px] font-medium text-[var(--text)] transition-colors hover:border-[var(--accent)] ${ring}`}>{inUsd ? "USD" : asset} <span aria-hidden="true" className="text-[var(--accent-text)]">⇄</span></button>
