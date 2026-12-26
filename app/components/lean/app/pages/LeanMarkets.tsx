@@ -94,7 +94,7 @@ export default function LeanMarkets() {
           </div>
         ) : null}
         {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These have no live price right now. Trading resumes when one lands.</p> : null}
-        {m.ordered.some((it) => it.mint) ? <p className="text-[12px] text-[var(--text-secondary)]">Anyone can launch a market. Check the mint, not the name.</p> : null}
+        {m.ordered.some((it) => it.mint) ? <p className="text-label text-[var(--text-secondary)]">Anyone can launch a market. Check the mint, not the name.</p> : null}
       </DeploymentGate>
     </PageShell>
   );

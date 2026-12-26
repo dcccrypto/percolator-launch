@@ -134,7 +134,7 @@ export const LookNote: FC<{ m: { isEarly?: boolean; earlyAt?: number | undefined
   const age = now - m.earlyAt;
   if (!m.failing && age < MAX_TOTAL_AGE_MS) return null;
   // no role="status": the age changes every second and a screen reader would read it out every second
-  return <div data-testid="lean-updating" className="rounded-sm border border-[var(--border)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)]">Updating. Prices from {spanWords(age)} ago.</div>;
+  return <div data-testid="lean-updating" className="rounded-sm border border-[var(--border)] px-3 py-1.5 text-label text-[var(--text-secondary)]">Updating. Prices from {spanWords(age)} ago.</div>;
 };
 
 /** shown by every Lean page while the deployment manifest loads or when it fails */
