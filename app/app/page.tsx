@@ -86,7 +86,7 @@ export default function Home() {
 
         <div className="reveal-up" style={{ animationDelay: "0.06s" }}>
           <h1
-            className="max-w-[16ch] text-balance text-[var(--text)] sm:max-w-none xl:whitespace-nowrap xl:!text-[3.25rem]"
+            className="max-w-[16ch] text-balance text-[var(--text)] sm:max-w-none"
             style={{
               fontFamily: "var(--font-display)",
               fontSize: "var(--fs-display)",
@@ -96,7 +96,7 @@ export default function Home() {
             }}
           >
             Trade Solana tokens with leverage;{" "}
-            <br className="hidden sm:inline xl:hidden" />
+            <br className="hidden sm:inline" />
             <GradientText variant="headline">before anyone else</GradientText>
             .
           </h1>
