@@ -1,5 +1,5 @@
 {
- "rule": "cap a side, USD = min(20000, 0.0011 * min(1, feeBp / 25) * depthUsd + 0.0005 * dexVol24hUsd); depthUsd = sum over the listed pools of 2 * min(base side, quote side) within a quarter of the price; feeBp = the lowest fee of them; Meteora DLMM pools are not listed",
+ "rule": "cap a side, USD = min(20000, 0.0011 * min(1, feeBp / 25) * depthUsd + 0.0005 * dexVol24hUsd); the depth of a pool = 2 * min(base side, quote side) within a quarter of the price; depthUsd = that of the pools that have to be moved to move the price: of one the one, of two both, of three the two with the least; dexVol24hUsd = the 24 h volume of the listed pools * depthUsd / the depth of all of them; feeBp = the lowest fee of them; Meteora DLMM pools are not listed",
  "caps": [
   {
    "depthUsd": 0,

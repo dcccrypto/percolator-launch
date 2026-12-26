@@ -106,7 +106,7 @@ describe("several servers at the same moment", () => {
   });
   it("the launch numbers: at most 50 feeds without a market awake, and never more than the pushers take", () => {
     expect(2 * RULES.devnet.globalPerHour).toBeLessThanOrEqual(50);
-    expect(2 * RULES.devnet.globalPerHour).toBeLessThanOrEqual(RULES.devnet.maxFeeds); expect([RULES.devnet.maxFeeds, RULES.devnet.maxAccounts]).toEqual([60, 98]);
+    expect(2 * RULES.devnet.globalPerHour).toBeLessThanOrEqual(RULES.devnet.maxFeeds); expect([RULES.devnet.maxFeeds, RULES.devnet.maxAccounts]).toEqual([100, 300]);
   });
   it("losing a ticket to another server is not a failure of the chain: the next one is tried", async () => {
     const two = await instance(), cfg = rules({ globalPerHour: 2 });
