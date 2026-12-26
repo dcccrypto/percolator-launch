@@ -42,7 +42,7 @@ export const LeanTvChart: FC<{
 }> = (props) => {
   const { slab, provider, lines, mode, className, handleRef } = props;
   const theme = useChartTheme();
-  const box = useRef<HTMLDivElement>(null), widgetRef = useRef<TvWidget | null>(null), drawn = useRef<PositionLines | null>(null);
+  const box = useRef<HTMLDivElement>(null), widgetRef = useRef<TvWidget | null>(null), drawn = useRef<PositionLines | null>(null), volume = useRef<(() => void) | null>(null);
   const [ready, setReady] = useState(false);
   const latest = useRef({ props, lines, theme });
   latest.current = { props, lines, theme };
@@ -89,7 +89,9 @@ export const LeanTvChart: FC<{
       try { w.applyOverrides(leanChartOverrides(latest.current.theme)); } catch { /* colours only */ }
       // the volume of the newest bar has only just begun and reads like "no trade": the bars say it, a number does not stand in the legend. Full screen has it
       const legend = () => { if (!dead) try { for (const s of chart.getAllStudies()) if (s.name === "Volume") chart.getStudyById?.(s.id).applyOverrides({ showLegendValues: mode === "fullscreen" }); } catch { /* a legend only */ } };
-      // the volume may be added only once the bars are there
+      // the volume may be added only once the bars are there, and on a first load after the last of these events: the slow timer below looks a few times more
+      const told = new Map<string, number>();
+      volume.current = () => { try { for (const s of chart.getAllStudies()) { const n = told.get(String(s.id)) ?? 0; if (s.name === "Volume" && n < 6) { told.set(String(s.id), n + 1); legend(); } } } catch { /* a legend only */ } };
       legend(); void chart.dataReady?.(legend);
       const loaded = chart.onDataLoaded?.(); loaded?.subscribe(null, legend);
       undo.push(() => { try { loaded?.unsubscribe(null, legend); } catch { /* widget gone */ } });
@@ -115,7 +117,7 @@ export const LeanTvChart: FC<{
     return () => {
       dead = true;
       for (const u of undo) u();
-      drawn.current?.dispose(); drawn.current = null;
+      drawn.current?.dispose(); drawn.current = null; volume.current = null;
       try { widget?.remove(); } catch { /* already gone */ }
       widgetRef.current = null;
       setReady(false);
@@ -143,7 +145,7 @@ export const LeanTvChart: FC<{
     edge.current = "";
     lookLiq();
     // the same slow timer puts back a line that could not be drawn (no bars yet) or that a loaded layout or "remove drawings" took away
-    const id = setInterval(() => { drawn.current?.sync(latest.current.lines); lookLiq(); }, 500);
+    const id = setInterval(() => { drawn.current?.sync(latest.current.lines); volume.current?.(); lookLiq(); }, 500);
     return () => clearInterval(id);
   }, [ready, lookLiq]);
 
