@@ -8,6 +8,7 @@ import { PublicKey } from "@solana/web3.js";
 import { displaySymbol, pickUnitExp, QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
 import { counted, type PoolFact, type TokenFacts } from "./rules";
 import { getGeckoConfig } from "@/lib/gecko-fetch";
+import { readU64LE } from "@/lib/u64le";
 
 export const FETCH_TIMEOUT_MS = 5_000;
 export const MAX_BYTES = 3_000_000;
@@ -292,7 +293,7 @@ export function poolDex(a: Account | null, mint: string, quoteMint: string): Dex
   return (x === mint && y === quoteMint) || (y === mint && x === quoteMint) ? p.dex : null;
 }
 
-const u128 = (d: Buffer, o: number): bigint => d.readBigUInt64LE(o) + (d.readBigUInt64LE(o + 8) << 64n);
+const u128 = (d: Uint8Array, o: number): bigint => readU64LE(d, o) + (readU64LE(d, o + 8) << 64n);
 /**
  * How much of `quoteMint` lies at a concentrated pool's price (its liquidity as if it reached over all prices). Its vaults also hold what is offered far away from there, and that keeps nobody from
  * moving the price. The price servers count the same (keeper pushfeed/sources/pool.ts `depth`): a market let in for its vaults would have every order refused. null = the vaults say it (other kinds)
