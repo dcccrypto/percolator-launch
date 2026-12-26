@@ -38,6 +38,7 @@ import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { LivePx } from "./trade/LiveMark";
 import { Change } from "./trade/Change";
 import { MarketImg, MarketName, marketFacts } from "./TokenImg";
+import { BusyButton } from "./kit";
 import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, ago, explorerTx, inputCls, mono, shortKey, tdCls, thCls, usd } from "./ui";
 import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
@@ -184,20 +185,20 @@ export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
       {faucet.enabled && (!!faucet.msg || a.tokenBalance == null || a.tokenBalance < FAUCET_OFFER_BELOW) && (
         <div className="mt-4 flex flex-wrap items-center gap-2 rounded-sm border border-dashed border-[var(--border)] px-3 py-2">
           <span className="text-[12px] text-[var(--text-secondary)]">Devnet test funds:</span>
-          <Button size="sm" variant="glow" data-testid="lean-faucet" loading={faucet.busy} disabled={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>
+          <BusyButton size="sm" variant="glow" data-testid="lean-faucet" busy={faucet.busy} disabled={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</BusyButton>
           {faucet.msg && <span data-testid="lean-faucet-msg" className="text-[12px] text-[var(--text-secondary)]">{faucet.msg}</span>}
         </div>
       )}
       <div className={`mt-4 grid gap-3 ${compact ? "" : "md:grid-cols-2"}`}>
         <div className="flex gap-2">
           <input data-testid="lean-deposit-input" className={inputCls} inputMode="decimal" aria-label="Deposit (USDC)" placeholder="USDC" value={dep} readOnly={depBox.locked} onChange={(e) => depBox.type(e.target.value)} />
-          <Button size="md" variant="primary" data-testid="lean-deposit-submit" disabled={depBox.resting || busy || acct === undefined || !deposit || deposit <= 0n || short} loading={a.actions.busy === "deposit"}
-            onClick={() => deposit && void a.actions.deposit(deposit, depBox.sending())}>Deposit</Button>
+          <BusyButton size="md" variant="primary" data-testid="lean-deposit-submit" disabled={depBox.resting || busy || acct === undefined || !deposit || deposit <= 0n || short} busy={a.actions.busy === "deposit"}
+            onClick={() => deposit && void a.actions.deposit(deposit, depBox.sending())}>Deposit</BusyButton>
         </div>
         <div className="flex gap-2">
           <input data-testid="lean-withdraw-input" className={inputCls} inputMode="decimal" aria-label="Withdraw (USDC)" title="Any amount that leaves your account above initial margin. Leave empty to withdraw everything free." placeholder={free != null && free > 0n ? `max ${usd(free)}` : "USDC"} value={wd} readOnly={wdBox.locked} onChange={(e) => wdBox.type(e.target.value)} />
-          <Button size="md" variant="secondary" data-testid="lean-withdraw-submit" disabled={busy || wdBox.resting || !acct || over || (wd.trim() === "" ? acct.capital <= 0n && acct.equity <= 0n : !withdraw)} loading={a.actions.busy === "withdraw"}
-            onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined, wdBox.sending())}>{wd.trim() ? "Withdraw" : "Withdraw all"}</Button>
+          <BusyButton size="md" variant="secondary" data-testid="lean-withdraw-submit" disabled={busy || wdBox.resting || !acct || over || (wd.trim() === "" ? acct.capital <= 0n && acct.equity <= 0n : !withdraw)} busy={a.actions.busy === "withdraw"}
+            onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined, wdBox.sending())}>{wd.trim() ? "Withdraw" : "Withdraw all"}</BusyButton>
         </div>
       </div>
       {(over || tooMuch) && <p data-testid="lean-withdraw-over" role="status" className="mt-2 text-[12px] text-[var(--warning)]">{acct && acct.positions.length > 0 ? `About ${usd(nowFree)} can leave now. Your open positions keep the rest.` : `You can withdraw up to ${usd(nowFree)}.`}</p>}

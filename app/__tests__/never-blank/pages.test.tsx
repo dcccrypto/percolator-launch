@@ -40,9 +40,9 @@ const until = async (what: () => boolean, ms: number) => { for (let t = 0; t < m
 const rows = () => screen.queryAllByTestId("lean-market-row");
 const said = () => document.body.textContent ?? "";
 
-async function page(which: "markets" | "trade" = "markets") {
+async function page(which: "markets" | "trade" | "home" = "markets") {
   const { LeanAppProvider } = await import("@/components/lean/app/LeanAppProvider");
-  const P = which === "markets" ? (await import("@/components/lean/app/pages/LeanMarkets")).default : (await import("@/components/lean/app/pages/LeanTrade")).default;
+  const P = which === "markets" ? (await import("@/components/lean/app/pages/LeanMarkets")).default : which === "home" ? (await import("@/components/lean/app/pages/LeanHomeMarkets")).default : (await import("@/components/lean/app/pages/LeanTrade")).default;
   return render(<LeanAppProvider><P /></LeanAppProvider>);
 }
 
@@ -135,6 +135,15 @@ describe("the trade page", () => {
   it("/trade first visit while nothing answers: one plain sentence within a few seconds, not a blank frame", async () => {
     env.path = "/trade"; net.rpc = "slow"; net.snapshot = "slow";
     await page("trade");
+    expect(await until(() => said().includes("Still loading. Trying again every few seconds."), 4_000)).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+  }, 20_000);
+});
+
+describe("the home page", () => {
+  it("first visit while nothing answers: a sentence within a few seconds, not bars alone", async () => {
+    net.rpc = "slow"; net.snapshot = "slow"; env.path = "/";
+    await page("home");
     expect(await until(() => said().includes("Still loading. Trying again every few seconds."), 4_000)).toBe(true);
     expect(screen.queryByRole("alert")).toBeNull();
   }, 20_000);

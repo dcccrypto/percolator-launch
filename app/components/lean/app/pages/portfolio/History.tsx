@@ -30,7 +30,7 @@ export const History: FC<{ trader: string; named: Named; /** how many are shown 
                 <div className="shrink-0 text-right" style={mono}>
                   <div className="text-[13px] tabular-nums text-[var(--text)]">{worth(t)}</div>
                   {/* the token count and price need the market's unit: without it no number rather than one in the wrong unit */}
-                  <div className="text-[12px] tabular-nums text-[var(--text-secondary)]">{n.per === null || t.size === null || t.price === null ? "–" : `${tokenQtyText(BigInt(t.size), n.per)} at ${formatMarkPrice(t.price / Number(n.per))}`}</div>
+                  <div className="text-[12px] tabular-nums text-[var(--text-secondary)]">{n.per === null || t.size === null || t.price === null ? "–" : `${tokenQtyText(BigInt(t.size), n.per)}`}{n.per === null || t.size === null || t.price === null ? null : <span className="max-[359px]:hidden"> at {formatMarkPrice(t.price / Number(n.per))}</span>}</div>
                 </div>
               </li>
             );

@@ -58,6 +58,8 @@ export function closeSaid(was: bigint | undefined, now: { held: bigint; asked: b
   const size = (v: bigint) => (v < 0n ? -v : v), part = was !== undefined && size(now.held) < size(was);
   return part ? { bad: !now.asked, text: now.asked ? PART_CLOSED : PART_ONLY } : { bad: true, text: now.asked ? STILL_ASKED : NOT_FILLED };
 }
+/** what became of a close that was asked, as the chain moves on; null: nothing yet. `was`: the size it was asked for. The chain may show the seat from before the ask first: the same size, nothing asked */
+export const askSaid = (was: bigint, now: { held: bigint; asked: boolean }): { bad: boolean; text: string } | null => now.held !== 0n && (now.asked || now.held === was) ? null : closeSaid(was, now);
 /** what taking a close back came to. `now`: what the chain shows after it, null: it has not shown it. Only the owner's own wish goes: the pool's close, if there is one, stays */
 export const droppedText = (now: { held: bigint; asked: boolean } | null): string => !now ? "The close you asked for is cancelled." : now.held === 0n ? "Your position is closed already." : now.asked ? "What you asked for is cancelled. The market's own close still stands and can close your position, or a part of it, at the next price." : "The close is cancelled. Your position is unchanged.";
 /** the pool's close is still on the seat: the money is out, the empty account goes later */

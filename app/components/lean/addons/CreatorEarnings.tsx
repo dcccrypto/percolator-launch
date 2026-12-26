@@ -112,7 +112,7 @@ export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: 
   const id = e.market.toBase58();
   return (
     <div data-testid={`earnings-${id}`} className="flex min-w-0 flex-col items-start gap-2">
-      <StatTile label="Earned" value={money(e.claimable + e.claimed)} help={share(e)} sub={<><span data-testid={`earnings-claimable-${id}`} className="tabular-nums text-[var(--text)]">{money(e.claimable)}</span> to claim<span className="sr-only">, <span data-testid={`earnings-claimed-${id}`}>{money(e.claimed)}</span> paid so far</span></>} />
+      <StatTile label="Earned" value={money(e.claimable + e.claimed)} help={<><span data-testid={`earnings-claimed-${id}`}>{money(e.claimed)}</span> was paid to you so far. {share(e)}</>} sub={<><span data-testid={`earnings-claimable-${id}`} className="tabular-nums text-[var(--text)]">{money(e.claimable)}</span> to claim</>} />
       <BusyButton size="sm" variant={e.claimable > 0n ? "primary" : "secondary"} data-testid={`earnings-claim-${id}`} disabled={disabled || c.busy !== null || e.claimable === 0n} busy={c.busy === id} onClick={() => void c.claim(id, [e])}>Claim</BusyButton>
       <Said c={c} of={id} />
     </div>

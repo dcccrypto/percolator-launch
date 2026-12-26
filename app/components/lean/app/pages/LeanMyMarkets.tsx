@@ -61,13 +61,13 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees }: { /**
       {it.trading && it.trading.stage !== "ready" ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-3 text-[13px] text-[var(--warning)]">{stageLine(it.trading)}</p> : null}
       <div className={tiles}>
         {fees}
-        <StatTile label={lp ? "Your liquidity" : "Liquidity"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while anyone has a position here" : "Free to withdraw") : null} />
+        <StatTile label={lp ? "Your liquidity" : "Liquidity"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : "Free to withdraw") : null} />
         {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} disabled={w.busy} /> : null}
         <StatTile label="Open interest" testid={`lean-my-market-oi-${id}`} value={oi == null ? null : usd(oi)} sub={<>Price <span data-testid={`lean-my-market-mark-${id}`} className="tabular-nums text-[var(--text)]">{tokenPxText(it.markPrice, tokensPer(it))}</span></>} />
       </div>
       {out ? (
         <details className="group mt-2">
-          <summary className={`inline-flex min-h-10 cursor-pointer select-none items-center gap-1.5 rounded-sm text-[13px] font-medium text-[var(--accent-text)] ${ring}`}><span aria-hidden="true" className="transition-transform group-open:rotate-90 motion-reduce:transition-none">›</span>Take out liquidity</summary>
+          <summary className={`inline-flex min-h-10 cursor-pointer select-none items-center gap-1.5 rounded-sm text-[13px] font-medium text-[var(--accent-text)] ${ring}`}><span aria-hidden="true" className="transition-transform group-open:rotate-90 motion-reduce:transition-none">›</span>Withdraw liquidity</summary>
           <WithdrawPanel w={w} cfg={it.riskCfg} wallet={wallet} />
         </details>
       ) : null}
@@ -125,7 +125,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
               <div className={active.length + holding.length + closedHolding.length > 1 ? "grid gap-px xl:grid-cols-2 xl:[&>*:nth-child(even)]:border-l" : ""}>
               {active.map((it) => card(it, true))}
               {holding.map((it) => card(it))}
-              {closedHolding.map((c) => <ClosedMarketCard key={c.market.toBase58()} c={c} wallet={wallet} w={wd} fees={feesOf(c.market, !!c.record && !!c.creator?.equals(wallet))} named={called} />)}
+              {closedHolding.map((c) => <ClosedMarketCard key={c.market.toBase58()} c={c} wallet={wallet} w={wd} fees={earned.some((e) => e.market.equals(c.market) && e.claimable + e.claimed > 0n) ? feesOf(c.market, true) : null} named={called} />)}
               </div>
               {folded > 0 ? (
                 <div data-testid="lean-my-markets-ended">

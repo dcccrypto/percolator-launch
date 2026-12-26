@@ -241,7 +241,7 @@ export const Header: FC = () => {
         </div>
 
         {/* Right */}
-        <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-2.5">
+        <div className="ml-auto flex shrink-0 items-center gap-2 max-[399px]:gap-1 sm:gap-2.5">
           {/* Portfolio — lives on the right, by the wallet (it IS your account hub). */}
           {!isWaitlistHost && (
             <Link
@@ -260,14 +260,14 @@ export const Header: FC = () => {
             <span
               ref={badgeRef}
               title="You are on devnet - no real funds"
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--warning)]/35 bg-[var(--warning)]/[0.12] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-[0.06em] text-[var(--warning)] cursor-default pointer-events-none select-none"
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--warning)]/35 bg-[var(--warning)]/[0.12] px-2.5 py-0.5 text-[11px] max-[399px]:px-1.5 max-[399px]:text-[10px] font-bold uppercase tracking-[0.06em] text-[var(--warning)] cursor-default pointer-events-none select-none"
             >
               devnet
             </span>
           )}
 
           <ThemeToggle />
-          <div className="h-4 w-px bg-[var(--border)]" />
+          <div className="h-4 w-px bg-[var(--border)] max-sm:hidden" />
           <ConnectButton />
 
           {/* Mobile menu toggle */}

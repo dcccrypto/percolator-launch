@@ -10,17 +10,14 @@ import type { Portfolio } from "@/hooks/lean/addons/usePortfolio";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
 import { closeNote } from "@/lib/engine/addons/views/market-stale";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import type { LegHealth } from "@/lib/engine/leg-health-types";
-import { liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
 import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
-import { liqAway } from "@/hooks/lean/addons/useLivePrice";
 import { SeatClose, SeatMoney, SeatStatusLine } from "../../../addons/SeatTicket";
 import { ClosedSeats } from "../../../addons/ClosedSeats";
 import { MarketWarnings } from "../../../addons/UserTokenNotes";
 import { BusyButton, Card, Help, MarketLabel, NextStep, Rows, Side, labelCls, ring } from "../../kit";
 import { ButtonLink } from "@/components/ui/Button";
 import { HiddenRiskNotice, type PositionRow } from "../../shared";
-import { pnlText, pnlTone, signedPct, usedPct } from "../../PositionCells";
+import { HealthLine, pnlText, pnlTone, signedPct } from "../../PositionCells";
 import { ActionStatus, mono, usd } from "../../ui";
 import type { Named } from "./names";
 
@@ -32,19 +29,6 @@ const Cell: FC<{ label: string; children: ReactNode; sub?: ReactNode; testid?: s
     {sub ? <div className="text-[12px] tabular-nums text-[var(--text-secondary)]" style={mono}>{sub}</div> : null}
   </div>
 );
-
-const LEVEL: Record<LegHealth["status"], string> = { liquidatable: "var(--short)", near: "var(--warning)", ok: "var(--long)", unknown: "var(--text-dim)" };
-const Health: FC<{ h: LegHealth | null; per: bigint; live: bigint | null }> = ({ h, per, live }) => {
-  if (!h || h.status === "unknown") return <Cell label="Health" testid="portfolio-health">–</Cell>;
-  const c = liqPriceCell(h, per, live === null ? undefined : { px: live, away: h.liqPrice === null ? null : liqAway(h.side, h.liqPrice, live) }), used = usedPct(h);
-  return (
-    <div role="cell" data-testid="portfolio-health" data-health={h.status} className="min-w-0 max-lg:col-span-3">
-      <div className="flex items-center justify-between gap-2 text-[12px]"><span className="font-semibold" style={{ color: LEVEL[h.status] }}>{h.status === "ok" ? "Healthy" : statusLabel(h)}</span><span className="tabular-nums text-[var(--text-secondary)]" style={mono}>{used}%</span></div>
-      <div role="meter" aria-label="Share of your money that this position must keep; at 100% it can be liquidated" aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} className="my-1 h-1 overflow-hidden rounded-[2px] bg-[var(--border)]"><span className="block h-full" style={{ width: `${used}%`, background: LEVEL[h.status] }} /></div>
-      <div className="text-[12px] tabular-nums text-[var(--text-secondary)]" style={mono} title={h.liqPrice === null ? c.sub ?? undefined : undefined}>{h.liqPrice === null && !h.liquidatable ? "No liquidation price" : <>Liq. <span className="text-[var(--text)]">{c.main}</span>{c.sub ? <span> {c.sub.replace(" from the price", " away")}</span> : null}</>}</div>
-    </div>
-  );
-};
 
 /** the close box of one market, under its row. Its answer stays after the position is gone, and the money can then be taken out in the same place */
 const Desk: FC<{ it: MarketItem; p: Portfolio; live: PositionRow["live"]; onShut: () => void; name: string }> = ({ it, p, live, onShut, name }) => {
@@ -114,7 +98,7 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
                       <Cell label="Your money" testid="lean-position-money">{money === null ? "–" : usd(money)}</Cell>
                       <Cell label="Profit" testid="lean-position-pnl" className="lg:order-1" sub={v === null ? null : r.since ? <span style={{ color: pnlTone(v) }}>{signedPct(r.since.bps)}</span> : "unsettled"} title={r.parts?.funding === null ? "Before funding" : undefined}><span className="font-medium" style={{ color: v === null ? undefined : pnlTone(v) }}>{v === null ? "–" : `${pnlTone(v) && v > 0n ? "+" : ""}${pnlText(v)}`}</span></Cell>
                       <Cell label="Entry, now" testid="lean-position-entry" className="max-lg:col-span-3 max-lg:hidden" sub={now === null ? null : <span data-testid="lean-position-mark" className={r.live?.state === "stopped" ? "text-[var(--warning)]" : ""} title={on ? undefined : r.live?.state === "stopped" ? "The live price has stopped: this is the price on chain" : "The price on chain"}>{tokenPxText(now, per)}</span>}>{r.entry === null ? "–" : tokenPxText(r.entry, per)}</Cell>
-                      <div className="contents lg:[&>*]:order-2"><Health h={r.health} per={per} live={on ? r.live!.px : null} /></div>
+                      <div className="contents lg:[&>*]:order-2"><HealthLine h={r.health} per={per} live={on ? r.live!.px : null} /></div>
                     </div>
                     {it?.bySeat ? desk(it, r.live, name) : null}
                   </div>

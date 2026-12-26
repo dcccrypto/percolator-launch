@@ -107,7 +107,7 @@ export const AddressLine: FC<{ address: string; label?: string; /** without its 
  * Use it wherever a press waits for the wallet or the chain.
  */
 export const BusyButton: FC<Omit<ButtonProps, "loading" | "iconLeft" | "iconRight"> & { busy?: boolean; /** what it is doing, short: "Approve in wallet" */ busyText?: string }> = ({ busy = false, busyText, disabled, children, className = "", ...rest }) => (
-  <Button {...rest} disabled={disabled || busy} aria-busy={busy || undefined} className={`pointer-coarse:min-h-10 ${className}`}>
+  <Button {...rest} disabled={disabled || busy} aria-busy={busy || undefined} className={`pointer-coarse:min-h-10 aria-busy:*:text-[var(--text)] ${className}`}>
     <span className="grid min-w-0 place-items-center [&>*]:col-start-1 [&>*]:row-start-1">
       <span className={busy ? "invisible" : undefined}>{children}</span>
       {busy ? (

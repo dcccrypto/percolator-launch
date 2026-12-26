@@ -4,7 +4,6 @@
 import { useRef, useState, type FC, type ReactNode } from "react";
 import useSWR from "swr";
 import { PublicKey } from "@solana/web3.js";
-import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { outcomeOf, useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { usePress } from "@/hooks/lean/usePress";
@@ -56,7 +55,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
                   help={st.at === "in" ? `Pays when a trader owes more than they have. Without it the market closes at its first such loss. It can leave ${bufferWait(s)} after you ask.` : "Pays when a trader owes more than they have."}
                   sub={st.at === "in" ? null : <span className="text-[var(--text)]">{st.at === "waiting" ? `Yours to take out in about ${st.left}. Until then it still pays losses.` : "Ready. Until you take it out it still pays losses."}{title ? null : " Without it the market closes at its first loss."}</span>} />
                 <div className="flex flex-wrap gap-2">
-                  {st.at === "in" && button("ask", "Ask for it back", () => planBufferAsk(ctx, at), "Asked. Come back when the waiting time is over.")}
+                  {st.at === "in" && button("ask", "Ask back", () => planBufferAsk(ctx, at), "Asked. Come back when the waiting time is over.")}
                   {st.at === "ready" && button("take", `Take out ${usd(st.pays)}`, () => planBufferTake(ctx, { ...at, shown: st.pays }), "It is in your wallet.", st.pays === 0n)}
                   {st.at !== "in" && button("keep", "Keep it in", () => planBufferKeep(ctx, at), "It stays in.")}
                 </div>
@@ -114,7 +113,7 @@ export const BufferAdd: FC<{ ctx: AddonsContext; wallet: PublicKey | null; marke
               <p className="mt-1">You can ask for it back at any time. The earliest it can leave is {slotsToText(p.data.withdrawDelaySlots > p.data.cooldownSlots ? p.data.withdrawDelaySlots : p.data.cooldownSlots)} after you put it in{into ? "; adding more starts that time again for all of it" : ""}.</p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <input data-testid="buffer-amount" aria-label="Amount in USDC" className="w-32 border border-[var(--border)] bg-[var(--bg)] px-2 py-1.5 text-right text-[13px] tabular-nums text-[var(--text)]" inputMode="decimal" autoComplete="off" placeholder="0.00" value={text} readOnly={amountBox.locked} onChange={(e) => amountBox.type(e.target.value)} />
-                <Button size="sm" variant="secondary" data-testid="buffer-add-submit" disabled={busy || amountBox.resting || !!problem} loading={busy} onClick={() => void add()}>Add to the buffer</Button>
+                <BusyButton size="sm" variant="secondary" data-testid="buffer-add-submit" disabled={busy || amountBox.resting || !!problem} busy={busy} onClick={() => void add()}>Add to the buffer</BusyButton>
                 {text && problem && <span data-testid="buffer-problem">{problem}</span>}
               </div>
               <BoxNote boxes={[amountBox]} busy={busy} testid="buffer-wait" />
