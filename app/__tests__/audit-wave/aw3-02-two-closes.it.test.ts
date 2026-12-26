@@ -4,7 +4,7 @@ import { companions } from "@percolator/lean";
 import { planAskClose, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { readSeatView } from "@/lib/engine/addons/seat/read";
 import { priceFrom, waitsNear, waysHere } from "@/lib/engine/addons/seat/way-out";
-import { NO_NEW_PRICE, TOO_FAR, whyNotFilled } from "@/lib/engine/addons/seat/words";
+import { TOO_FAR, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { invalidateReads } from "@/lib/engine/poll";
 import { SDK, U, deliver, realWorld, sitDown } from "../engine/addons/real-world";
@@ -14,7 +14,7 @@ const PRICE = 100n * U + 37n, po = companions.poolOrders;
 afterEach(() => { __clearProofsForTest(); invalidateReads(); vi.restoreAllMocks(); });
 
 describe.skipIf(!SDK)("aw3-02: c34d priceFrom / waitsNear / ways disagree with controller when ownWish & forced coexist", () => {
-  it("repro A: ownFirst expired ownSlot + alive pool forced close -> planSettleClose must reject with NO_NEW_PRICE (not build a 1052 tx misreported as TOO_FAR)", async () => {
+  it("repro A: ownFirst expired ownSlot + alive pool forced close -> what planSettleClose builds is what the chain fills (c38: the pool's close, at the price that stands), and no refusal is told as TOO_FAR", async () => {
     const s = await realWorld("user", PRICE);
     vi.spyOn(Date, "now").mockImplementation(() => Number(s.w.time) * 1000);
     const pool = s.x.keys, me = s.wallet.publicKey, base = { ctx: s.ctx, pool, wallet: me };
@@ -37,11 +37,11 @@ describe.skipIf(!SDK)("aw3-02: c34d priceFrom / waitsNear / ways disagree with c
     expect(slot).toBeGreaterThan(seat.ownSlot + po.PUSH_LIFE);
     expect(slot).toBeLessThanOrEqual(seat.askSlot + po.PUSH_LIFE);
 
-    // priceFrom must use askSlot (pool's alive close), not expired ownSlot; planSettleClose must throw NO_NEW_PRICE instead of sending a doomed tx
+    // priceFrom must use askSlot (pool's alive close), not expired ownSlot
     expect(priceFrom(seat, slot)).toBe(seat.askSlot);
-    await expect(planSettleClose(base)).rejects.toThrow(NO_NEW_PRICE);
     // the pool's own close goes at any price: a refusal now is not said to be a price that is too far away
-    expect(waitsNear(seat, slot)).toBe(false); expect(waitsNear(seat, seat.ownSlot + po.PUSH_LIFE)).toBe(true); expect(whyNotFilled(new Error("custom program error (1052)"), waitsNear(seat, slot))).not.toBe(TOO_FAR);
+    expect(waitsNear(seat, slot)).toBe(false); expect(waitsNear(seat, seat.ownSlot + po.PUSH_LIFE)).toBe(false); expect(whyNotFilled(new Error("custom program error (1052)"), waitsNear(seat, slot))).not.toBe(TOO_FAR);
+    const p = await planSettleClose(base); expect((deliver(s.w, [s.wallet])(p.instructions, p.signers) as { ok: boolean }).ok).toBe(true); expect((await po.readSeat(s.conn, pool, me))!.asked).toBe(false);
   }, 60_000);
 
   it("repro B: poolFirst + late ownWish -> ways() must offer 'finish' once askSlot + FINISH_SLOTS is reached (since planSettleClose already fills)", async () => {

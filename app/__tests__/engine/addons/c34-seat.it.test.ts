@@ -53,9 +53,11 @@ describe.skipIf(!SDK)("a seat on controller c34", () => {
     const s = await t.seat(); expect(s).toMatchObject({ forced: true, asked: true, ownSlot: own }); expect(s.askSlot).toBeGreaterThan(own); t.w.tick(t.x, PRICE, own + po.PUSH_DELAY - (t.w.slot as bigint)); invalidateReads();
     expect(t.w.slot >= own + po.PUSH_DELAY && t.w.slot < s.askSlot + po.PUSH_DELAY, `${t.w.slot} ${own} ${s.askSlot}`).toBe(true); await t.go(planSettleClose(t.base)); expect(heldOf(await t.view())).toBe(0n);
   });
-  it("and while the token's price is far from the market's, that wish waits and the page says why", async () => {
+  it("and while the token's price is far from the market's, the pool's close beside the wish goes all the same, at most a tenth from the market's price (c38)", async () => {
     const t = await world(), account = await sitDown(t, 500n * U, U / 10n); await t.go(planAskClose(t.base)); const own = (await t.seat()).askSlot; t.later(5n); t.mark(account); const s = await t.seat();
     t.w.warp(own + po.PUSH_DELAY - (t.w.slot as bigint)); t.w.post(t.x, (PRICE * 85n) / 100n); invalidateReads(); expect(t.w.slot).toBeLessThan(s.askSlot + po.PUSH_DELAY);
-    expect(await t.go(planSettleClose(t.base)).then(() => "filled", (e: unknown) => whyNotFilled(e, waitsNear(s, t.w.slot as bigint)))).toBe(TOO_FAR); expect((await t.seat()).asked).toBe(true);
+    expect(waitsNear(s, t.w.slot as bigint)).toBe(false); await t.go(planSettleClose(t.base)); expect(heldOf(await t.view())).toBe(0n); expect((await t.seat()).asked).toBe(false);
+    // the wish alone, when the time of the pool's close is over, waits near the mark again
+    expect(waitsNear({ asked: true, forced: true, askSlot: 1_000n, ownSlot: 1_100n, askQty: 5n }, 1_151n)).toBe(true); expect(waitsNear({ asked: true, forced: true, askSlot: 1_000n, ownSlot: 1_100n, askQty: 5n }, 1_150n)).toBe(false);
   });
 });

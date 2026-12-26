@@ -64,12 +64,12 @@ export const ownWish = (s: Asked): boolean => s.asked && !(s.forced && (s.askQty
 export const poolAlive = (s: Asked, slot: bigint | null | undefined): boolean => s.asked && s.forced && (!slot || slot <= s.askSlot + PUSH_LIFE);
 /** the owner's wish can still be filled */
 const ownAlive = (s: Asked, slot: bigint | null | undefined): boolean => ownWish(s) && (!slot || slot <= s.ownSlot + PUSH_LIFE);
-/** the owner asked before the pool did: as long as their wish lives it stands first, and a price that is late enough for it fills it alone (c34) */
+/** the owner asked before the pool did, and their wish still lives */
 const ownFirst = (s: Asked, slot: bigint | null | undefined): boolean => s.forced && ownAlive(s, slot) && s.ownSlot < s.askSlot;
-/** the slot that a price has to be later than, to fill what is asked. While the pool's close is young, a price for that is enough: what the owner asked for later goes with the next one */
+/** since when the owner waits for what is asked now: "finish" is offered some time after it. The keeper comes first */
 export const priceFrom = (s: Asked, slot: bigint): bigint => (poolAlive(s, slot) && !ownFirst(s, slot) ? s.askSlot : s.ownSlot);
-/** The owner's wish is what a price would fill now, and it fills only near the market's price: first beside a close by the pool, or alone after one (`near`). The pool's own close goes at any price */
-export const waitsNear = (s: Asked & Partial<Pick<Seat, "near">>, slot: bigint | null | undefined): boolean => ownAlive(s, slot) && (poolAlive(s, slot) ? ownFirst(s, slot) : !!s.near || s.forced);
+/** The owner's wish stands alone after a close by the pool, or was there when a key changed (`near`): then it fills only near the market's price. While the pool's close lives, that goes at any price (c38) */
+export const waitsNear = (s: Asked & Partial<Pick<Seat, "near">>, slot: bigint | null | undefined): boolean => ownAlive(s, slot) && !poolAlive(s, slot) && (!!s.near || s.forced);
 /** May a signed order still make the position smaller, at once and at the servers' price? While the pool closes the seat, yes; while the owner's own wish stands alone, not (1042). It does that too when the pool's time is over and the wish came later */
 export const mayFast = (s: Asked, slot?: bigint | null): boolean => !s.asked || (s.forced && (poolAlive(s, slot) || !ownAlive(s, slot)));
 /** nothing on the seat can be filled any more: it has to be asked again */
