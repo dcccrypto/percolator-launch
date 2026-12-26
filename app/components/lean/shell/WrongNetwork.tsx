@@ -1,6 +1,6 @@
 "use client";
 /** A wallet that says itself that its account is not for this network. Most wallets offer every network, or say nothing: then nothing is said here either. */
-import type { FC } from "react";
+import { useEffect, useState, type FC } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { useWalletAdapterAvailable } from "@/hooks/useWalletAdapterAvailable";
 import { getNetwork } from "@/lib/config";
@@ -17,4 +17,9 @@ const Said: FC = () => {
   if (!chains || chains.includes(`solana:${net}`)) return null;
   return <Strip testid="wrong-network">Your wallet is set to another network. Switch it to {net === "devnet" ? "Devnet" : "Mainnet"} in the wallet&apos;s settings, then connect again.</Strip>;
 };
-export const WrongNetwork: FC = () => (useWalletAdapterAvailable() ? <Said /> : null);
+/** in the browser only: the server has no wallet to ask */
+export const WrongNetwork: FC = () => {
+  const [here, setHere] = useState(false), can = useWalletAdapterAvailable();
+  useEffect(() => setHere(true), []);
+  return here && can ? <Said /> : null;
+};
