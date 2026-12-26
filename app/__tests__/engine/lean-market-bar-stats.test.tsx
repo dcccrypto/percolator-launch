@@ -36,6 +36,14 @@ describe("a token's day, from its chart's bars", () => {
 });
 
 describe("market figures", () => {
+  it("a token's 24 h change in the bar is the figure its list row shows, also when its bars count the day differently", () => {
+    const now = Date.now(), b = (h: number, close: number) => ({ timestamp: now - h * 3_600_000, open: close, high: close, low: close, close, volume: 1 }); bars.rows = [b(25, 0.002), b(2, 0.003)]; // +50 % by the bars
+    day.stats = { change24h: -2 } as never;
+    render(<MarketBar it={item({ mint: "Mint", unitExp: -9, asset: "1000X", tokenPrice: { price: 3_100_000n, ageSlots: 1n, capUsd: 1n } } as never)} list={[]} nameOf={() => "X"} />);
+    const head = screen.getByTestId("lean-market-header").textContent!;
+    expect(head).toContain("-2.00%"); expect(head).not.toContain("+50.00%");
+    bars.rows = [];
+  });
   it("index, volume, both sides of the open interest, funding per hour and per 8 hours", () => {
     day.stats = { last: 50_010, change24h: 1.5, high24h: 51_000, low24h: 49_000 }; day.volume = 1234.4;
     render(<MarketBar it={item()} list={[]} nameOf={() => "BTC"} />);

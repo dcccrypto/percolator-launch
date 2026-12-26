@@ -231,7 +231,7 @@ export function MusicPlayer() {
       <audio
         ref={audioRef}
         src="/audio/percolator.mp3"
-        preload="metadata"
+        preload="none"
         loop
         onTimeUpdate={handleTimeUpdate}
       />
