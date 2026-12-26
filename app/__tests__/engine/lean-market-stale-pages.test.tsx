@@ -28,7 +28,7 @@ const mk = (n: number, nowSlot: bigint, trading = ready, oi = 0n): MarketItem =>
   riskCfg: PublicKey.default, position: null, nowSlot, creator: other, trading, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n },
 });
 const FRESH = 1040n, STALE = 1000n + 600n + 1n;
-const state: { items: MarketItem[]; wallet: PublicKey | null } = { items: [], wallet: null };
+const state: { items: MarketItem[]; wallet: PublicKey | null; servers: boolean } = { items: [], wallet: null, servers: false };
 
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/markets" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: state.wallet, connected: !!state.wallet }), useConnectionCompat: () => ({ connection: null }) }));
@@ -48,13 +48,24 @@ vi.mock("@/components/lean/app/shared", async (orig) => {
   return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions"), AccountPanel: Stub("stub-account") };
 });
 
+vi.mock("@/components/lean/addons/SeatTicket", async (orig) => ({ ...(await orig<typeof import("@/components/lean/addons/SeatTicket")>()), SeatTicket: () => null, SeatMoney: () => null }));
+vi.mock("@/hooks/lean/addons/useSeat", async (orig) => {
+  const real = await orig<typeof import("@/hooks/lean/addons/useSeat")>();
+  return { ...real, useSeat: (...a: Parameters<typeof real.useSeat>) => { const d = real.useSeat(...a); return state.servers ? { ...d, lane: { ...d.lane, away: false } } : d; } };
+});
+
+import { statusOf } from "@/components/lean/app/shared";
 import { withStaleMarkets } from "@/components/lean/app/LeanAppProvider";
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
 import LeanHomeMarkets from "@/components/lean/app/pages/LeanHomeMarkets";
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-afterEach(() => { cleanup(); state.wallet = null; });
+afterEach(() => { cleanup(); state.wallet = null; state.servers = false; });
 
 describe("isMarketStale", () => {
+  it("a market whose orders go to the price servers is paused at the same age: an order does not move the price on chain, and the program refuses it (106, seen on the local chain)", () => {
+    expect(isMarketStale({ ...mk(1, STALE), bySeat: true })).toBe(true);
+    expect(withStaleMarkets([{ ...mk(1, STALE), bySeat: true }])![0].halted).toBe(true);
+  });
   it("is true only past maxStaleness on a relay-funded active market", () => {
     expect(isMarketStale(mk(1, FRESH))).toBe(false);
     expect(isMarketStale(mk(1, 1600n))).toBe(false); // exactly at the limit still trades
@@ -67,7 +78,7 @@ describe("isMarketStale", () => {
     expect(slotsAge(1500n)).toBe("10 min");
     expect(slotsAge(245_000n)).toBe("27 h");
     expect(staleLine(mk(1, 245_000n + 1000n))).toContain("27 h ago");
-    expect(staleLine(mk(1, STALE))).toContain("You can still close");
+    expect(staleLine(mk(1, STALE))).toContain("a close may be refused too");
   });
 });
 
@@ -112,6 +123,15 @@ describe("pages", () => {
     const opts = Array.from(screen.getByTestId("lean-market-select").querySelectorAll("[data-testid=lean-market-option]")).map((o) => o.getAttribute("data-value"));
     expect(new Set(opts)).toEqual(new Set([K(1).toBase58(), K(2).toBase58()]));
   });
+  it("/trade: a price that is minutes old is said above the page, but not where orders go to the price servers: the ticket says when it stops an opening, and a line up here would go in the middle of a press and move the buttons", () => {
+    const quiet = mk(1, FRESH), aged = { ...quiet, funding: { ...quiet.funding, dtSlots: 900n, maxStalenessSlots: 4_500n } as MarketItem["funding"] };
+    const said = (x: MarketItem) => { state.items = [x]; const r = render(<LeanTrade market={K(1).toBase58()} />), n = screen.queryByTestId("lean-stale"); r.unmount(); return !!n; };
+    expect(said(aged)).toBe(true);
+    expect(said({ ...aged, bySeat: true })).toBe(true); // no server answers
+    state.servers = true;
+    expect(said({ ...aged, bySeat: true })).toBe(false);
+    expect(said(aged)).toBe(true);
+  });
   it("/trade picker also keeps a paused market the wallet holds a position in and a setting-up market the wallet created", () => {
     state.wallet = me;
     const held = { ...mk(4, STALE), position: { side: "long" as const, notional: 5n * U }, creator: Keypair.generate().publicKey };
@@ -121,6 +141,21 @@ describe("pages", () => {
     render(<LeanTrade market={K(2).toBase58()} />);
     const opts = Array.from(screen.getByTestId("lean-market-select").querySelectorAll("[data-testid=lean-market-option]")).map((o) => o.getAttribute("data-value"));
     expect(new Set(opts)).toEqual(new Set([K(2).toBase58(), K(3).toBase58(), K(4).toBase58()]));
+  });
+  it("official markets come first in the deployment's order, then the line Launched by users, whatever is traded on those", () => {
+    state.items = [mk(1, FRESH), { ...mk(2, FRESH), official: true }, { ...mk(3, FRESH), official: true }, mk(4, FRESH)];
+    render(<LeanMarkets />);
+    const rows = Array.from(screen.getByTestId("lean-markets-table").querySelectorAll("[data-testid=lean-market-row],[data-testid=lean-markets-users]")).map((e) => e.getAttribute("data-market") ?? "users");
+    expect(rows.slice(0, 3)).toEqual([K(2).toBase58(), K(3).toBase58(), "users"]);
+    expect(new Set(rows.slice(3))).toEqual(new Set([K(1).toBase58(), K(4).toBase58()]));
+  });
+  it("an official market that does not trade right now still stands above the line Launched by users", () => {
+    state.items = [mk(1, FRESH), { ...mk(2, FRESH, unset), official: true }, { ...mk(3, FRESH), official: true }];
+    render(<LeanMarkets />);
+    fireEvent.click(screen.getByTestId("lean-markets-filter-all"));
+    const rows = Array.from(screen.getByTestId("lean-markets-table").querySelectorAll("[data-testid=lean-market-row],[data-testid=lean-markets-users]")).map((e) => e.getAttribute("data-market") ?? "users");
+    expect(new Set(rows.slice(0, 2))).toEqual(new Set([K(2).toBase58(), K(3).toBase58()]));
+    expect(rows.slice(2)).toEqual(["users", K(1).toBase58()]);
   });
   it("a paused market the wallet holds a position in stays under Trading on /markets and on home", () => {
     const held = { ...mk(4, STALE), position: { side: "short" as const, notional: 5n * U } };
@@ -146,5 +181,10 @@ describe("status badge words", () => {
     state.items[0] = { ...state.items[0], halted: true };
     render(<LeanHomeMarkets />);
     expect(screen.getByTestId("market-status").textContent).toBe("Closes only");
+  });
+  it("a market whose liquidity was all taken out reads No liquidity, not Setting up", () => {
+    const base = mk(1, FRESH);
+    const words = (stage: "no-risk" | "no-liquidity") => statusOf({ ...base, trading: { stage, lpEquity: 0n, lpAuth: null } }).text;
+    expect([words("no-liquidity"), words("no-risk")]).toEqual(["No liquidity", "Setting up"]);
   });
 });

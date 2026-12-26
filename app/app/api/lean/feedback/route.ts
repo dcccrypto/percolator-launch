@@ -3,10 +3,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { getClientIp } from "@/lib/get-client-ip";
 import { sameOrigin } from "../faucet/core";
 import { MAX_BODY, cleanFeedback, feedbackLimitOk, readCapped, webhookBody, webhookUrl } from "./core";
+import { observed } from "@/lib/obs/report/server";
 
 export const dynamic = "force-dynamic";
 
-export async function POST(req: NextRequest): Promise<NextResponse> {
+async function handlePost(req: NextRequest): Promise<NextResponse> {
   const hook = webhookUrl();
   if (!hook) return NextResponse.json({ error: "Feedback is off right now." }, { status: 503 });
   if (!sameOrigin(req.headers.get("origin"), req.headers.get("referer"), req.headers.get("host"))) return NextResponse.json({ error: "forbidden" }, { status: 403 });
@@ -25,3 +26,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   } catch { console.error("[lean-feedback] webhook unreachable"); return NextResponse.json({ error: "Could not send it. Please try again." }, { status: 502 }); }
   return NextResponse.json({ ok: true });
 }
+
+// every refusal and failure of this route is recorded (lib/obs/report/server.ts)
+export const POST = observed("/api/lean/feedback", handlePost);

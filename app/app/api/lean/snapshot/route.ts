@@ -1,14 +1,21 @@
 /**
  * GET /api/lean/snapshot -> the Lean app's first reads, recorded (lib/engine/snapshot.ts). Lean builds only.
- * Public. `?page=create|earn` adds what those pages read; anything else is the market list. The CDN keeps an answer for 10 s and serves a stale one for 20 s more while a
+ * Public. `?page=create` adds what that page reads; anything else is the market list. The CDN keeps an answer for 10 s and serves a stale one for 20 s more while a
  * new one is built, so any number of visitors cost about one set of RPC calls per 10 s and page. One build at a time per instance. A read the RPC refuses is asked again for a while; when
- * the build fails or is late, the last good file is served while a page still accepts it, then 503 (never cached; the page falls back to its own reads).
+ * the build fails or is late, the last good file is served: this instance's, or the one kept where every instance finds it (lib/engine/kept-server.ts), for up to 6 h. A page does not
+ * take a number from an old file (it is only looked at, with its age said: lib/engine/look.ts), but it is never left without a list. 503 (never cached) only when there is none at all.
  */
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/engine/config";
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
 import { MAX_TOTAL_AGE_MS, snapshotPage, type Snapshot } from "@/lib/engine/snapshot";
+import { KEPT_MS, keptStore, readKept, writeKept } from "@/lib/engine/kept-server";
+import { worthKeeping } from "@/lib/engine/kept";
 import { getServerConnection } from "@/lib/server-rpc";
+import { clusterAllowsFaucet } from "@/app/api/lean/faucet/core";
+import { feedListJson } from "@/lib/feeds/list-json";
+import { observed } from "@/lib/obs/report/server";
+import { readIds } from "@/lib/feeds/registrar";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 20;
@@ -52,37 +59,54 @@ async function manifestOf(origin: string): Promise<unknown> {
   return r.json();
 }
 
-export async function GET(req: NextRequest): Promise<NextResponse> {
+export const GET = observed("/api/lean/snapshot", handleGet);
+async function handleGet(req: NextRequest): Promise<NextResponse> {
   if (!isLeanEngine()) return NextResponse.json({ error: "not a Lean build" }, { status: 404 });
-  const now = Date.now(), page = snapshotPage(`/${req.nextUrl.searchParams.get("page") ?? ""}`), key = page ?? "", had = last.get(key);
+  const took: Record<string, number> = {}, now = Date.now(), page = snapshotPage(`/${req.nextUrl.searchParams.get("page") ?? ""}`), key = page ?? "", had = last.get(key);
   try {
     if (had && now - had.at < MEMO_MS) return had.snap.partial ? reply(had.snap, SHORT) : reply(had.snap);
     let p = inflight.get(key);
     if (!p) {
-      p = queue.then(async () => buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest: await manifestOf(req.nextUrl.origin), page, deadline: now + WAIT_RPC_MS, base: youngest() }));
+      p = queue.then(async () => { took.wait = Date.now() - now; const manifest = await manifestOf(req.nextUrl.origin); took.manifest = Date.now() - now; took.known = last.has(key) ? 1 : 0; return buildSnapshot({ connect: (wrapFetch) => getServerConnection("confirmed", { disableRetryOnRateLimit: true, wrapFetch }), manifest, page, deadline: now + WAIT_RPC_MS, feeds: feedsNow, base: youngest(), ahead: Object.keys(last.get(key)?.snap.entries ?? {}), took: (part, ms) => { took[part] = ms; } }); });
       const done = p.catch(() => {}); // never an unhandled rejection
       queue = queue.then(() => Promise.race([done, new Promise((r) => setTimeout(r, QUEUE_MS))]));
       inflight.set(key, p);
-      p.then((snap) => { if (!snap.partial || !fresh(last.get(key)?.snap)) last.set(key, { at: Date.now(), snap }); }).catch(() => {}).finally(() => inflight.delete(key)); // also when its request was answered before it was done
+      p.then((snap) => {
+        // a partial file does not push out a complete one, and a file without one market that trades does not push out a list
+        const had = last.get(key)?.snap;
+        if ((!snap.partial || !fresh(had)) && (worthKeeping(snap) || !had || !worthKeeping(had))) last.set(key, { at: Date.now(), snap });
+      }).catch(() => {}).finally(() => inflight.delete(key)); // also when its request was answered before it was done
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("late")), ANSWER_MS); });
     const snap = await Promise.race([p, late]).finally(() => clearTimeout(timer));
-    if (!snap.partial) return reply(snap);
+    if (worthKeeping(snap)) later(() => writeKept(keptKey(key), snap));
+    if (!snap.partial) { const r = reply(snap); took.all = Date.now() - now; r.headers.set("Server-Timing", Object.entries(took).map(([k, v]) => `${k};dur=${v}`).join(", ")); return r; } // where the time of a new file went
     const whole = last.get(key)?.snap; // a file with holes makes every visitor ask for the rest: the last complete one instead, or this one for a short time only
     return reply(fresh(whole) && !whole!.partial ? whole! : snap, SHORT);
   } catch {
     const old = last.get(key)?.snap;
     if (fresh(old)) return reply(old!, SHORT);
+    // no new file: the newest list anyone kept. The very last resort is no list at all
+    const own = old && worthKeeping(old) && Date.now() - old.at < KEPT_MS ? old : null, shared = await readKept(keptKey(key));
+    const best = shared && (!own || shared.at > own.at) ? shared : own;
+    if (best) { const r = reply(best, SHORT); r.headers.set("X-Lean-Kept", shared === best ? keptStore() : "memory"); return r; }
     return NextResponse.json({ error: "snapshot unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }
 
+/** one kept copy per page and per deployment of the programs: a list of another deployment is never served */
+const keptKey = (page: string): string => `v1|${leanDeploymentInline() ?? leanDeploymentUrl() ?? ""}|${process.env.LEAN_PUSHFEED_SET ?? ""}|${page}`;
+/** after the answer has gone out, where the platform allows it; else beside it */
+const later = (work: () => Promise<void>): void => { try { after(work); } catch { void work(); } };
+
+/** which markets are token markets; a deployment without them has no list */
+const feedsNow = async () => { const ids = readIds(); return ids && clusterAllowsFaucet() ? feedListJson(getServerConnection(), ids) : null; };
 /** the newest complete file of any page, if it is young enough to lend its answers */
 const youngest = (): Snapshot | null => [...last.values()].map((l) => l.snap).filter((s) => !s.partial && Date.now() - s.at < BASE_MS).sort((a, b) => b.at - a.at)[0] ?? null;
 /** a page still accepts it */
 const fresh = (s: Snapshot | undefined): boolean => !!s && Date.now() - s.at < MAX_TOTAL_AGE_MS;
 /** for an answer that is not the newest complete file: ask again soon */
 const SHORT = "public, s-maxage=5";
-// stale-if-error: when a new file cannot be built the CDN keeps serving the last one; a page refuses it once its reads are MAX_TOTAL_AGE_MS old
-const reply = (snap: Snapshot, cache = "public, s-maxage=10, stale-while-revalidate=20, stale-if-error=30") => NextResponse.json(snap, { headers: { "Cache-Control": cache } });
+// stale-if-error: when the function fails altogether the CDN keeps serving its last answer; a page reads from it only while its reads are younger than MAX_TOTAL_AGE_MS, and after that only looks
+const reply = (snap: Snapshot, cache = "public, s-maxage=10, stale-while-revalidate=20, stale-if-error=21600") => NextResponse.json(snap, { headers: { "Cache-Control": cache } });

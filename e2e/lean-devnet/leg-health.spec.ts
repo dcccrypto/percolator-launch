@@ -98,7 +98,7 @@ test("per-position health: a hedge on two live markets", async ({ browser, baseU
   // leg 1: a long on A at 90% of the maximum (a leveraged position near the edge)
   await page.getByTestId("lean-side-long").click();
   await page.getByTestId("lean-size-pct-90").click({ timeout: 90_000 });
-  await press(page, "lean-open-submit", "lean-trade-status", /buy: done/);
+  await press(page, "lean-open-submit", "lean-trade-status", /^Bought /);
   await expect(page.getByTestId("lean-my-position")).toHaveText(/long/, { timeout: 120_000 });
   log(`long on A open: ${await text(page, "lean-my-position")}`);
 
@@ -114,7 +114,7 @@ test("per-position health: a hedge on two live markets", async ({ browser, baseU
   await shot(page, "ticket-hedge-warning-1440");
   expect(hasWarn, "the second order is opposite to the first position in another market and cannot be paid out until it settles: the ticket must say so").toBe(true);
   // SECOND-MARKET STEP: with a position open in A, an order in B must go through on the first press (no 122 retry, see REFUSED_STALE above)
-  await press(page, "lean-open-submit", "lean-trade-status", /sell: done/);
+  await press(page, "lean-open-submit", "lean-trade-status", /^Sold /);
   await expect(page.getByTestId("lean-my-position")).toHaveText(/short/, { timeout: 120_000 });
   const hedgeOpened = true;
   log(`second market: short on B open: ${await text(page, "lean-my-position")}`);
@@ -148,7 +148,7 @@ test("per-position health: a hedge on two live markets", async ({ browser, baseU
   for (const m of hedgeOpened ? [B, A] : [A]) {
     await go(`/trade/${m}`);
     await page.getByTestId("lean-close-position").click({ timeout: 90_000 });
-    await waitStatus(page, "lean-trade-status", /close position: done/);
+    await waitStatus(page, "lean-trade-status", /^Position closed/);
     await expect(page.getByTestId("lean-my-position")).toHaveText("–", { timeout: 120_000 });
   }
   log(`console errors: ${errors.length ? errors.join(" | ") : "none"}`);

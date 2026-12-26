@@ -8,63 +8,32 @@ import path from "node:path";
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { act, render, screen, fireEvent, cleanup, renderHook } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { TOKEN_PROGRAM_ID } from "@solana/spl-token";
-const w0 = vi.hoisted(() => ({ me: null as unknown, stake: null as unknown }));
+const w0 = vi.hoisted(() => ({ me: null as unknown }));
+const h0 = vi.hoisted(() => ({ send: false }));
+vi.mock("@/lib/engine/send", async (orig) => { const real = await orig<typeof import("@/lib/engine/send")>(); return { ...real, sendWithRetry: async (x: Parameters<typeof real.sendWithRetry>[0]) => (h0.send ? { signature: "s", attempts: 1, plan: await x.plan() } : real.sendWithRetry(x)) }; });
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: w0.me, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
-vi.mock("@/hooks/lean/addons/useStake", () => ({ useStake: () => w0.stake }));
-vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), LP_DEPOSIT_PAUSED: false }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: async () => LIQ }));
 import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedOwner, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
 import { STILL_OUT_TEXT } from "@/components/lean/BoxNote";
-import { useEarnRunner } from "@/hooks/lean/addons/useEarnRunner";
 import { useLeanActions } from "@/hooks/lean/useLeanEngine";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
 import { rateLimitRetryFetch } from "@/lib/engine/rpc";
-import { readTranches } from "@/lib/engine/addons/earn/tranche";
-import { EarnTrancheList } from "@/components/lean/addons/EarnTranchePanel";
-import { StakePanel } from "@/components/lean/addons/StakePanel";
-import { BufferTrancheList } from "@/components/lean/addons/BufferTranchePanel";
-import { PositionNftList } from "@/components/lean/addons/PositionNftPanel";
 import { LiquidityWithdrawPanel } from "@/components/lean/addons/LiquidityWithdrawPanel";
-import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";
+import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
-import { tradingStateOf } from "@/lib/engine/addons/views/enable";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { fixtureLimits } from "./addons/limits-fixture";
-import { ata, earnWorld, k, tokenAcct } from "./addons/m5c-chain";
+const k = () => Keypair.generate().publicKey;
 
-const LIQ = { status: 2, statusName: "Resolved", recordsOpen: 0n, locked: false, stays: null, destExists: true, cfg: { rxHeldL: 0n, rxHeldS: 0n }, books: [0, 1, 2].map((src) => ({ src, capital: 100_000_000n, lockedMm: 0n, pendingPnl: 0n, positions: 0 })) };
+const LIQ = { status: 2, statusName: "Resolved", recordsOpen: 0n, locked: false, destExists: true, book: { capital: 100_000_000n, lockedMm: 0n, pendingPnl: 0n, positions: 0 } };
 const me = Keypair.generate().publicKey, U = 1_000_000n, noop = async () => {};
 beforeEach(() => { w0.me = me; });
 afterEach(() => { cleanup(); __forgetTypedForTest(); vi.useRealTimers(); });
 
-type Press = { amount: bigint | undefined; settle: Settle; /** the argument before the amount: the share class of an earn vault */ before?: unknown };
-type Box = { name: string; input: string; submit: string; typed: string; sends: bigint; /** what the box shows when nothing is typed */ start?: string; /** an empty box does something: withdraw all, mint without funds */ emptyActs?: boolean; ui: () => Promise<{ node: React.ReactElement; presses: Press[] }> };
-const spy = () => { const presses: Press[] = []; return { presses, act: (at: number) => async (...a: unknown[]) => { presses.push({ amount: a[at] as bigint | undefined, settle: a[at + 1] as Settle, before: a[at - 1] }); } }; };
+type Press = { amount: bigint | undefined; settle: Settle };
+type Box = { name: string; input: string; submit: string; typed: string; sends: bigint; /** what the box shows when nothing is typed */ start?: string; /** an empty box does something: withdraw all, mint without funds */ emptyActs?: boolean; /** its action runs in the app's shared provider, which shows it on every page */ shared?: boolean; ui: () => Promise<{ node: React.ReactElement; presses: Press[] }> };
+const spy = () => { const presses: Press[] = []; return { presses, act: (at: number) => async (...a: unknown[]) => { presses.push({ amount: a[at] as bigint | undefined, settle: a[at + 1] as Settle }); } }; };
 
-const E = earnWorld({}), earn = E.cfg.toBase58();
-const earnUi = (which: "deposit" | "requestExit") => async () => {
-  for (const [m, n] of [[E.quote, 100n * U], [E.sMint, U], [E.jMint, U]] as [PublicKey, bigint][]) E.chain.put(ata(m, me), TOKEN_PROGRAM_ID, tokenAcct(m, me, n));
-  const ctx = { conn: E.chain, dep: { earn: { program: E.program } }, lean: { deployment: { programs: { percolator: E.core, percolatorVault: E.pv }, dex: E.dex, quoteMint: E.quote }, isTransientError: () => false, explainError: () => "x", info: async () => ({ quoteDecimals: 6 }), quoteTokenAccount: async (o: PublicKey) => ata(E.quote, o) } };
-  const s = spy(), cards = await readTranches(ctx as never, me);
-  return { presses: s.presses, node: <EarnTrancheList connected data={{ cards, error: null, status: null, actionError: null, busy: null, refresh: noop, deposit: noop, requestExit: noop, [which]: s.act(2) } as never} /> };
-};
-const stakeUi = async () => {
-  const s = spy();
-  w0.stake = { views: [{ market: { symbol: "SOL", delaySlots: 300n }, buffer: 0n, user: null }], error: null, status: null, actionError: null, busy: null, stake: s.act(1) };
-  return { presses: s.presses, node: <StakePanel ctx={{} as never} /> };
-};
-const BT = k(), REC = k(), bt = BT.toBase58();
-const bufferUi = (which: "deposit" | "requestExit") => async () => {
-  const s = spy(), books = { L: { sv: U, claim: U, jv: U, jclaim: U }, seniorShares: U, decimals: 6 };
-  const card = { address: BT, problems: [], view: { cfg: { minDeposit: 1n, exitWindow: 1000n }, decimals: 6, imReceipt: {}, now: 100n }, quote: { disclosure: ["terms"], books, depositsBlocked: false, problems: [] }, receipts: [{ address: REC, receipt: { cfg: BT, owner: me, shares: 500_000n, pending: 0n, unlock: 0n, capVal: 0n } }] };
-  return { presses: s.presses, node: <BufferTrancheList connected wallet="me" data={{ cards: [card], error: null, status: null, actionError: null, busy: null, refresh: noop, deposit: noop, requestExit: noop, [which]: s.act(which === "deposit" ? 1 : 2) } as never} /> };
-};
-const NFT = k(), nft = NFT.toBase58();
-const nftUi = (which: "mint" | "deposit" | "withdraw") => async () => {
-  const s = spy(), held = [{ pos: { rec: NFT }, capital: 400n * U, lockedMargin: 0n, openTrades: 0, markets: [] }];
-  return { presses: s.presses, node: <PositionNftList connected data={{ held, error: null, status: null, actionError: null, busy: null, offer: null, inspected: null, refresh: noop, mint: noop, deposit: noop, withdraw: noop, [which]: s.act(which === "mint" ? 0 : 1) } as never} /> };
-};
 const CFG = k(), lpw = CFG.toBase58().slice(0, 6);
 const lpwUi = async () => {
   const presses: Press[] = [];
@@ -72,28 +41,17 @@ const lpwUi = async () => {
 };
 const M = new PublicKey("11111111111111111111111111111112"), mk = "111111";
 const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: PREM_ZERO };
-const cardUi = (stage: "ready" | "new") => async () => {
-  const s = spy(), presses: Press[] = [];
-  const trading = stage === "new" ? tradingStateOf({ cfg: null, lpEquity: 0n, rx: null }) : { stage: "ready", lpEquity: 5_000n * U, rx: { long: U, short: U }, lpAuth: k() };
+const boxUi = (stage: "new" | "emptied") => async () => {
+  const presses: Press[] = [];
+  const trading = stage === "new" ? { stage: "no-risk", lpEquity: 0n, lpAuth: null } : { stage: "no-liquidity", lpEquity: 0n, lpAuth: me };
   const item = { address: M, label: "M", markPrice: 100n * U, funding: fundingView(null as never, fm as never, 1040n), relayCfg: null, limits: null, limitsInput: fixtureLimits, riskCfg: stage === "new" ? null : k(), position: null, nowSlot: 300n, creator: me, trading, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: 1000n, markPrice: 100n * U } } as unknown as MarketItem;
-  const trade = async (_c: PublicKey, _b: boolean, q: bigint, _l?: bigint, settle?: Settle) => { s.presses.push({ amount: q, settle: settle! }); };
-  const enableTrading = async (a: { lpAmount: bigint }, settle?: Settle) => { presses.push({ amount: a.lpAmount, settle: settle! }); };
-  return { presses: stage === "new" ? presses : s.presses, node: <MarketLimitsList connected wallet={me} data={{ items: [item], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, closePosition: noop, trade, enableTrading } as never} /> };
+  return { presses, node: <EnableTradingBox item={item} id={mk} busy={false} connected wallet={me} onEnable={(a, settle) => { presses.push({ amount: a.lpAmount, settle: settle! }); }} /> };
 };
 
 const BOXES: Box[] = [
-  { name: "earn deposit", input: `earn-deposit-amount-${earn}`, submit: `earn-deposit-${earn}`, typed: "1", sends: U, ui: earnUi("deposit") },
-  { name: "earn withdrawal (shares)", input: `earn-exit-shares-${earn}`, submit: `earn-exit-${earn}`, typed: "0.25", sends: 250_000n, ui: earnUi("requestExit") },
-  { name: "stake", input: "stake-input-SOL", submit: "stake-submit-SOL", typed: "10", sends: 10n * U, ui: stakeUi },
-  { name: "buffer deposit", input: `bt-deposit-amount-${bt}`, submit: `bt-deposit-${bt}`, typed: "10", sends: 10n * U, ui: bufferUi("deposit") },
-  { name: "buffer withdrawal (shares)", input: `bt-exit-shares-${bt}`, submit: `bt-exit-${REC.toBase58()}`, typed: "200000", sends: 200_000n, ui: bufferUi("requestExit") },
-  { name: "position NFT: add funds", input: `nft-add-amount-${nft}`, submit: `nft-add-${nft}`, typed: "3", sends: 3n * U, ui: nftUi("deposit") },
-  { name: "position NFT: withdraw (blank = all)", input: `nft-withdraw-amount-${nft}`, submit: `nft-withdraw-${nft}`, typed: "3", sends: 3n * U, emptyActs: true, ui: nftUi("withdraw") },
-  { name: "position NFT: mint (blank = no funds)", input: "nft-mint-amount", submit: "nft-mint", typed: "3", sends: 3n * U, emptyActs: true, ui: nftUi("mint") },
-  ...[0, 1, 2].map((src): Box => ({ name: `creator's liquidity out, account ${src}`, input: `lpw-amount-${src}-${lpw}`, submit: `lpw-submit-${src}-${lpw}`, typed: "10", sends: 10n * U, ui: lpwUi })),
-  { name: "order box of the /lean card (buy)", input: `trade-size-${mk}`, submit: `trade-buy-${mk}`, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
-  { name: "order box of the /lean card (sell)", input: `trade-size-${mk}`, submit: `trade-sell-${mk}`, typed: "0.001", sends: 1_000n, start: "default", ui: cardUi("ready") },
-  { name: "liquidity that opens a market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, start: "1000", emptyActs: true, ui: cardUi("new") },
+  { name: "creator's liquidity out", input: `lpw-amount-${lpw}`, submit: `lpw-submit-${lpw}`, typed: "10", sends: 10n * U, ui: lpwUi },
+  { name: "liquidity that opens a market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, start: "1000", emptyActs: true, ui: boxUi("new") },
+  { name: "more liquidity for an emptied market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, ui: boxUi("emptied") },
 ];
 const inp = (id: string) => screen.getByTestId(id) as HTMLInputElement, btn = (id: string) => screen.getByTestId(id) as HTMLButtonElement;
 const flush = (ms = 5) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
@@ -154,7 +112,7 @@ it("the scan sees an amount box in any spelling", () => {
   expect(seen('<input data-testid="a"\n  inputMode="decimal"\n  value={v} onChange={(e) => setV(e.target.value)} />')).toEqual([false]); expect(seen('<input type="number" value={v} onChange={(e) => setV(e.target.value)} />')).toEqual([false]);
   expect(seen('<input type="checkbox" /><input\n inputMode="numeric" value={v} readOnly={aBox.locked}\n onChange={(e) => aBox.type(e.target.value)} />')).toEqual([true]);
 });
-it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx) and follow the rule", () => {
+it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx, addons/seat-ticket.test.tsx, addons/buffer.test.tsx) and follow the rule", () => {
   const root = path.join(process.cwd(), "components/lean"), found: string[] = [], outside: string[] = [];
   const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith(".tsx")) scan(p); } };
   const scan = (p: string) => { for (const m of fs.readFileSync(p, "utf8").matchAll(INPUT)) {
@@ -166,18 +124,10 @@ it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx
   expect(found.sort()).toEqual(FOLLOW.sort());
   expect(outside.sort()).toEqual(OTHER.sort());
 });
-const FOLLOW = ["LeanJourney:lean-deposit-input", "LeanJourney:lean-lp-input", "LeanJourney:lean-size-input", "LeanJourney:lean-withdraw-input", "shared:lean-deposit-input", "shared:lean-withdraw-input", "LeanTrade:lean-size-input", "LeanEarn:lean-lp-input",
-  "BufferTranchePanel:bt-deposit-amount", "BufferTranchePanel:bt-exit-shares", "EarnTranchePanel:earn-deposit-amount", "EarnTranchePanel:earn-exit-shares", "StakePanel:stake-input", "LiquidityWithdrawPanel:lpw-amount",
-  "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev", "MarketLimitsPanel:trade-size", "PositionNftPanel:nft-add-amount", "PositionNftPanel:nft-mint-amount", "PositionNftPanel:nft-withdraw-amount"];
-/** no amount that a press sends twice: the price of an offer (nothing leaves the wallet by making it), and the settings of a market that does not exist yet (each launch is a new market) */
-const OTHER = ["PositionNftPanel:nft-sell-price", ...["price", "oi", "im", "mm", "liq", "fee", "move", "age"].map((x) => `CreateMarketPanel:launcher-${x}`)];
-
-it.each([["deposit", "earn-deposit-amount", "earn-deposit", "1"], ["requestExit", "earn-exit-shares", "earn-exit", "0.25"]] as const)("earn %s: the share class stays with the amount when the page is left, and cannot change while the press is out", async (which, input, submit, typed) => {
-  const x = await earnUi(which)(), r = render(x.node); await flush(); const cls = () => screen.getByTestId(`earn-class-${earn}`) as HTMLSelectElement;
-  fireEvent.change(cls(), { target: { value: "1" } }); fireEvent.change(inp(`${input}-${earn}`), { target: { value: typed } }); fireEvent.click(btn(`${submit}-${earn}`)); expect(cls().disabled).toBe(true);
-  r.unmount(); render(x.node); await flush(); await end(x.presses[0], "failed"); expect([cls().value, cls().disabled]).toEqual(["1", false]);
-  fireEvent.click(btn(`${submit}-${earn}`)); expect(x.presses.map((p) => p.before)).toEqual([1, 1]);
-});
+const FOLLOW = ["shared:lean-deposit-input", "shared:lean-withdraw-input", "LeanTrade:lean-size-input", "LiquidityWithdrawPanel:lpw-amount", "BufferPanel:buffer-amount",
+  "SeatTicket:seat-money", "SeatTicket:seat-size-input", "SeatTicket:seat-amount", "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev"];
+/** the settings of a market that does not exist yet: each launch is a new market, its money goes in once, and the boxes keep what was typed when it stops (launch-token-panel.test.tsx) */
+const OTHER = ["LaunchSettings:launch-lp", "LaunchSettings:launch-buffer"];
 
 describe("the choice that goes with an amount (Long or Short, the share class)", () => {
   const both = (of: string) => ({ box: useTypedAmount("x", of), side: useChoice<"long" | "short">("x", of, "long") });
@@ -212,24 +162,29 @@ describe("the choice that goes with an amount (Long or Short, the share class)",
   it("no page keeps such a choice in a component", () => {
     const root = path.join(process.cwd(), "components/lean"), bad: string[] = [];
     const walk = (d: string) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith(".tsx") && /\[(?:side|buys|cls|klass|isLong), \w+\] = useState/.test(fs.readFileSync(p, "utf8"))) bad.push(path.basename(p)); } };
-    walk(root); expect(bad.filter((x) => x !== "CreateMarketPanel.tsx")).toEqual([]);
+    walk(root); expect(bad).toEqual([]);
   });
 });
 
-describe("the runner of the add-on pages tells the box how its press ended, before the page is read again", () => {
+describe("an action tells the box how its press ended, before the page is read again", () => {
+  /** a deposit that fails with `message`, or goes through; `ms` = how long the first read takes */
+  const chain = (message: string | null, ms = 0) => ({ describeError: () => "", findAccount: vi.fn(async () => { await new Promise((r) => setTimeout(r, ms)); if (message) throw new Error(message); return { address: k(), positions: [] }; }),
+    getAccount: async () => ({ address: k(), positions: [] }), quoteTokenAccount: async () => k(), planDeposit: async () => ({ label: "d", instructions: [], signers: [] }) });
   it.each([["landed", null], ["failed", "User rejected the request."], ["failed", "429 Too Many Requests"], ["unknown", "Confirmation timeout (90s) — tx may still land. Check explorer: abc"], ["unknown", "The step was sent but the network has not shown it yet. Press Finish opening again in a moment: it continues where it stopped."]] as [Outcome, string | null][])("%s (%s)", async (want, message) => {
-    const heard: string[] = [], refresh = vi.fn(async () => { heard.push("refresh"); });
-    const { result } = renderHook(() => useEarnRunner({} as never, refresh));
-    await act(async () => { await result.current.run("x", async () => { if (message) throw new Error(message); }, (o) => heard.push(o)); });
+    h0.send = true;
+    const heard: string[] = [], refresh = vi.fn(async () => { heard.push("refresh"); }), adapter = chain(message);
+    const { result } = renderHook(() => useLeanActions(adapter as never, {} as never, refresh));
+    await act(async () => { await result.current.deposit(1n, (o) => heard.push(o)); });
     expect(heard).toEqual([want, "refresh"]);
   });
   it.each(["a second action while one is running", "no wallet"])("%s: not started, and the box hears 'failed' (else its lock would stay shut)", async (why) => {
-    const heard: string[] = [], fn = vi.fn(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    h0.send = true;
+    const heard: string[] = [], adapter = chain(null, 20);
     if (why === "no wallet") w0.me = null;
-    const { result } = renderHook(() => ({ a: useEarnRunner({} as never, noop), b: useLeanActions({} as never, {} as never, noop), c: useMarketLimits(null, me) }));
-    await act(async () => { const { a, b, c } = result.current; if (why !== "no wallet") void a.run("x", fn); await a.run("y", fn, (o) => heard.push(o));
-      if (why === "no wallet") { await b.deposit(1n, (o) => heard.push(o)); await c.trade(k(), true, 1n, undefined, (o) => heard.push(o)); await c.lpWithdraw({ cfgAddress: k(), amount: 1n } as never, (o) => heard.push(o)); } await flush(30); });
-    expect(heard).toEqual(why === "no wallet" ? ["failed", "failed", "failed", "failed"] : ["failed"]); expect(fn).toHaveBeenCalledTimes(why === "no wallet" ? 0 : 1);
+    const { result } = renderHook(() => ({ b: useLeanActions(adapter as never, {} as never, noop), c: useMarketLimits(null, me) }));
+    await act(async () => { const { b, c } = result.current; if (why !== "no wallet") void b.deposit(1n); await b.deposit(1n, (o) => heard.push(o));
+      if (why === "no wallet") { await c.trade(k(), true, 1n, undefined, (o) => heard.push(o)); await c.lpWithdraw({ cfgAddress: k(), amount: 1n } as never, (o) => heard.push(o)); } await flush(30); });
+    expect(heard).toEqual(why === "no wallet" ? ["failed", "failed", "failed"] : ["failed"]); expect(adapter.findAccount).toHaveBeenCalledTimes(why === "no wallet" ? 0 : 1);
   });
 });
 
