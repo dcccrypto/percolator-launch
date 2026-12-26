@@ -36,8 +36,12 @@ const tokens = async (): Promise<Pick<Day, "tokens" | "lines">> => {
     })),
   };
 };
+/** a read that fails (a busy node or token service) is answered with the last good one, not older than this: the lists keep their 24 h column */
+const TOKENS_KEPT_MS = 10 * 60_000;
+let good: { at: number; v: Pick<Day, "tokens" | "lines"> } | null = null;
+const tokensOrLast = () => tokens().then((v) => { good = { at: Date.now(), v }; return v; }, () => (good && Date.now() - good.at <= TOKENS_KEPT_MS ? good.v : { tokens: {}, lines: {} }));
 const read = async (): Promise<Day> => {
-  const [m, volume, t] = await Promise.all([majors(), readDayVolume(indexerUrl()), tokens().catch(() => ({ tokens: {}, lines: {} }))]);
+  const [m, volume, t] = await Promise.all([majors(), readDayVolume(indexerUrl()), tokensOrLast()]);
   return { stats: Object.fromEntries(m.map(({ s, rows }) => [s, rows ? statsOf(rows) : null])), volume, tokens: t.tokens, lines: { ...Object.fromEntries(m.flatMap(({ s, rows }) => (rows ? [[s, lineOf(rows)]] : []))), ...t.lines } };
 };
 

@@ -31,6 +31,8 @@ const TABS: readonly Option<Tab>[] = [
   { id: "stars", label: "★ Starred", testid: "lean-markets-tab-stars" },
 ];
 const NONE: ReturnType<typeof justLaunched> = [];
+/** enough waiting rows to fill a screen: what stands under the list does not jump when the list arrives */
+const SKELETON_ROWS = 14;
 
 export default function LeanMarkets() {
   const app = useLeanApp();
@@ -107,7 +109,7 @@ export default function LeanMarkets() {
                 : <Empty testid="lean-markets-empty" mascot title="No markets yet. Launch the first one." action={<ButtonLink href="/create" kind="act">Launch a market</ButtonLink>}>It takes about a minute, and you earn from every trade.</Empty>
           ) : (
             <div data-testid={loading ? "lean-markets-loading" : undefined}>
-              <MarketTable testid={loading ? undefined : "lean-markets-table"} label="Markets" lines={loading ? undefined : lines} loading={8} sort={sort} onSort={setSort} before={before} />
+              <MarketTable testid={loading ? undefined : "lean-markets-table"} label="Markets" lines={loading ? undefined : lines} loading={SKELETON_ROWS} sort={sort} onSort={setSort} before={before} />
             </div>
           )}
         </div>
