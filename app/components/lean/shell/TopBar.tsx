@@ -48,7 +48,7 @@ const NetworkChip: FC = () => {
       </div>}
     </Menu>
     {/* on a phone the way to test money is in sight, not in a menu */}
-    <Link href="/faucet" data-testid="phone-faucet" className={`relative flex h-7 items-center rounded-panel px-1.5 text-label font-medium text-act before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] md:hidden ${ring}`}>Test money</Link></span>
+    <Link href="/faucet" data-testid="phone-faucet" className={`relative flex h-7 items-center rounded-panel px-1.5 text-label font-medium text-act before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] whitespace-nowrap md:hidden ${ring}`}>Faucet</Link></span>
   );
 };
 

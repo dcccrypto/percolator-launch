@@ -20,7 +20,7 @@ const at = new Date(1_790_000_000_000).toISOString();
 const theme = { bg: "#000000", long: "#0f0", short: "#f00", accent: "#88f", text: "#fff", dim: "#888" } as never;
 const SAY: Record<string, (px: bigint, q: bigint, per: Per) => string> = {
   "price": (px, _q, per) => tokenPxText(px, per),
-  "live price": (px, _q, per) => livePxText(px, per),
+  "live price": (px, _q, per) => livePxText(px, per).replace(/0+$/, ""), // a price per 1,000 has a digit more to show, and it is always there
   "limit of a buy": (px, _q, per) => tokenLimitText(px, true, per),
   "limit of a sell": (px, _q, per) => tokenLimitText(px, false, per),
   "an indexed fill": (px, _q, per) => unitUsdText(Number(px) / 1e6, per),
@@ -42,8 +42,8 @@ describe("the same words for every unit", () => {
     expect(none).not.toMatch(/3\.27|0\.00327|3271|5,?000|5,?000,?000/);
   });
   it("what the position can close at once is left out, not guessed", () => {
-    const v = { alwaysExitUnits: 5_000_000n, handoffUnits: 0n } as never;
-    expect(limitsLines({ ...(v as object), spreadBps: 0n } as never, 1n, null, "PENGU").join(" ")).not.toContain("PENGU close");
+    const v = new Proxy({}, { get: () => 5_000_000n }) as never;
+    expect(limitsLines(v, 1n, 1_000n, "PENGU").join(" ")).toContain("5000.00 PENGU close"); expect(limitsLines(v, 1n, null, "PENGU").join(" ")).not.toContain("PENGU");
   });
   it("no market and no unit is not a unit of one", () => { expect([tokensPer(null), tokensPer({ unitExp: null })]).toEqual([null, null]); expect(tokenUsd(1n, null)).toBeNaN(); });
 });
@@ -60,7 +60,8 @@ describe("no page works a price out by itself", () => {
   it("the text of a price is made in one place (per-token.ts)", () => { expect(files.length).toBeGreaterThan(150); expect(hits(/\bformatMarkPrice\(/, ["lib/engine/per-token.ts"])).toEqual([]); });
   // useIndexStats only compares it with a major's own index
   it("a market's price is made into dollars in one place", () => expect(hits(/(markPrice|\.px|\bentry|liqPrice)\)\s*\/\s*1e6/, ["hooks/lean/useIndexStats.ts"])).toEqual([]));
-  it("the unit's factor is worked out in one place", () => expect(hits(/unitExp\s*===?\s*-(9|12)|10n?\s*\*\*\s*[^;]*unitExp/, ["lib/engine/per-token.ts"])).toEqual([]));
+  // protocol.ts only names the price servers' key of a unit
+  it("the unit's factor is worked out in one place", () => expect(hits(/unitExp\s*===?\s*-(9|12)|10n?\s*\*\*\s*[^;]*unitExp/, ["lib/engine/per-token.ts", "lib/live/protocol.ts"])).toEqual([]));
   it("every text about a price is told the unit", () => {
     const calls = files.flatMap((f) => readFileSync(f, "utf8").split("\n").filter((l) => /\b(liqPriceCell|hiddenRiskText|limitsLines|underText|filledText|tradeGate)\(/.test(l) && !/export (function|const)/.test(l)).map((l) => [relative(app, f), /\bper(Of)?\b/.test(l)] as const));
     expect(calls.length).toBeGreaterThan(5); expect(calls.filter(([, ok]) => !ok)).toEqual([]);

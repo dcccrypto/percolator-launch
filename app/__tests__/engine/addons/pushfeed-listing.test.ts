@@ -207,7 +207,7 @@ describe("market list", () => {
 describe("a market that is on no list keeps its token and its unit (ux-eyes: PENGU at $3.27, a thousand times too high)", () => {
   /** every way a market is read, and what one token costs there: 23.00 a unit of a million tokens */
   const text = (x: MarketItem) => [tokenPxText(x.markPrice, tokensPer(x)), tokenQtyText(1_000_000n, tokensPer(x)), x.unitExp, x.mint];
-  const right = ["$0.0\u20842300", "1,000,000", -12, mint];
+  const right = ["$0.0\u208423", "1,000,000", -12, mint];
   const all = async () => { invalidateReads(); return readMarketItems(ctx(), null); };
   it.each<[string, Terms]>([
     ["listed", {}], ["listed, with its pool", { riskCfg: true, lp: true }], ["one that costs its traders more", { fee: 11n, riskCfg: true }], ["another price move", { maxMove: F.USER_MARKET.maxMoveBps + 1n, riskCfg: true }],

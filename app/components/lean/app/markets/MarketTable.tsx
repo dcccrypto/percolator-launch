@@ -64,7 +64,7 @@ const NameCell: FC<{ line: MarketLine; brief?: boolean; intent: ReturnType<typeo
         </span>
         <span data-testid="lean-row-facts" className="truncate text-label text-soft">
           {s.word !== "Trading" ? <span className={`md:hidden ${s.tone === "warn" ? "text-warn" : ""}`}>{s.word} · </span> : null}
-          {v === null ? null : <span className="md:hidden"><span className="fig">{moneyText(v, { short: true, whole: true })}</span> vol · </span>}
+          {v === null ? null : <span className="md:hidden"><span className="fig">{moneyText(v, { short: true, whole: true })}</span> vol{facts ? " · " : ""}</span>}
           {/* a phone has no room for it: cut in the middle of a word it says nothing */}
           {!brief && it.mint ? <span className="max-md:hidden">mint {shortMint(it.mint)}{facts ? " · " : ""}</span> : null}{facts}
         </span>

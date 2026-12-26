@@ -5,7 +5,7 @@
  * their places, and what is long scrolls inside them. On a phone the same parts stand as tabs, a card, two buttons and a sheet (terminal/Phone). Which market it is and what is known of it is
  * trade/page.ts; what an order is and may do is seat-ticket/order.ts and trade/core-order.ts.
  */
-import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FC, type ReactNode } from "react";
 import { feedUnchecked, listIncomplete, listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { flagWords } from "@/lib/feeds/client";
@@ -88,12 +88,14 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled. One that is only asked for: beside the chart the order box says how long it takes, on a phone, where that box is folded away, the sheet stays and says it
   const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good" && (!phone || seat.status.was === undefined);
   useEffect(() => { if (good) setClosing(false); }, [good]);
-  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
+  // one position has one number on this page: the list, the table and the order box show the row's
+  const mineHere = held.rows?.find((r) => r.key === key), worthKey = held.rows?.map((r) => `${r.key}:${r.notional}`).join() ?? "", worth = useMemo(() => new Map((held.rows ?? []).map((r) => [r.key, r.notional])), [worthKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
   const ticket = (
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">
       {/* the one step between this wallet and an order, with its button: nothing when nothing is missing */}
       {w.publicKey ? <Onboard /> : null}
-      {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} onClose={close} />
+      {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} onClose={close} row={mineHere} />
         : <><CoreTicket it={it} m={m} buys={buys} setBuys={setBuys} />{w.publicKey && <AccountPanel compact />}</>}
     </div>
   );
@@ -102,7 +104,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   if (phone) return <><Phone key={key} bar={bar} it={it} d={seat} p={positions} wallet={wallet} notices={notices} chart={chart} ticket={ticket} info={rules} buys={buys} setBuys={setBuys} closing={closing} onClose={close} />{sheet}</>;
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_316px] gap-1 min-[90rem]:grid-cols-[232px_minmax(0,1fr)_316px]">
-      {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden rounded-panel bg-panel"><Rail it={shown.it} live={shown.live} all={shown.all} wallet={w.publicKey ?? null} nameOf={nameOf} /></aside> : null}
+      {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden rounded-panel bg-panel"><Rail it={shown.it} live={shown.live} all={shown.all} wallet={w.publicKey ?? null} nameOf={nameOf} worth={worth} /></aside> : null}
       <div ref={middle} className="flex min-h-0 min-w-0 flex-col">
         <MarketBar {...bar} beside={wide} onInfo={() => setInfo(true)} />
         <div className="h-1 shrink-0" />
