@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { shouldFitViewport } from "../../lib/chart-fit";
+import { openingRange, shouldFitViewport } from "../../lib/chart-fit";
 
 /**
  * Models the trading chart's auto-fit decision (shouldFitViewport). The bug
@@ -137,5 +137,15 @@ describe("shouldFitViewport", () => {
         nextFitData: DATA_4H, // percolator data landed (new reference)
       }),
     ).toBe(true);
+  });
+});
+
+describe("openingRange", () => {
+  it("opens on the newest candles at a readable width, not on the whole history", () => {
+    expect(openingRange(1000, 960)).toEqual({ from: 884, to: 1004 });
+    expect(openingRange(1000, 280)).toEqual({ from: 969, to: 1004 });
+  });
+  it("shows everything when it fits or the width is not known yet", () => {
+    expect(openingRange(50, 960)).toBeNull(); expect(openingRange(1000, 0)).toBeNull();
   });
 });

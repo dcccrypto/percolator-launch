@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { friendlyRpcError, RATE_LIMITED_TEXT } from "@/lib/engine/friendly-error";
+import { mayStillLand } from "@/lib/engine/addons/launcher/flows";
+import { friendlyRpcError, RATE_LIMITED_TEXT, UNCONFIRMED_TEXT } from "@/lib/engine/friendly-error";
 describe("friendlyRpcError", () => {
   it("turns every rate-limit text the public RPC / proxy produces into one plain sentence", () => {
     for (const m of [
@@ -15,5 +16,24 @@ describe("friendlyRpcError", () => {
     expect(friendlyRpcError("custom program error: 0x12")).toBe("custom program error: 0x12");
     // a bare 429 (an amount, a decimal, a code) or the words "rate limit" about a market parameter are not a network error
     for (const m of ["Insufficient funds: need 1.429 USDC", "Deposit of 429 USDC exceeds the cap", "custom program error: 429", "The funding rate limit for this market is 0.5%", "Order 4290 too large"]) expect(friendlyRpcError(new Error(m))).toBe(m);
+  });
+  it("no answer to the first read, too little SOL, too little USDC: said in plain words, without the internals", () => {
+    expect(friendlyRpcError(new Error("the RPC did not answer the cluster check (getGenesisHash): refusing to continue"))).toBe("The network is busy.");
+    const sol = friendlyRpcError(new Error("Insufficient SOL for transaction fees and account rent. Balance: 0.000400 SOL, Required: ~0.012778 SOL (base fee: 10000 lamports + priority fee: 100000 lamports + ~0.002657 SOL account rent). Please add at least 0.012378 SOL to your wallet."));
+    expect(sol).toBe("Not enough SOL for the network fee: you have 0.0004, this needs about 0.0128. Get free test SOL on the Faucet page.");
+    expect(friendlyRpcError(new Error("create account + deposit: token refused: custom 1 (1)"))).toBe("Not enough USDC for this amount.");
+    expect(friendlyRpcError(new Error("the RPC is not devnet (genesis 5eykt4Us...): refusing"))).toMatch(/not devnet/); // a wrong network is never called busy
+  });
+  it("an order or a withdrawal the collateral does not cover: no codes, no internals", () => {
+    const e = (c: number, w: string) => friendlyRpcError(new Error(`buy on a risk-controlled market: ${w} (${c})`));
+    expect(e(107, "not enough margin on one side of this trade: try a smaller size or add collateral")).toBe("There is not enough margin for this size. Try a smaller one, or add collateral.");
+    expect(e(108, "not enough free funds on one side of this trade: try a smaller size or add collateral")).toBe("There is not enough margin for this size. Try a smaller one, or add collateral.");
+    expect(friendlyRpcError(new Error("withdraw: core refused: insufficientFunds (108): not enough money"))).toBe("Not enough free collateral for this amount.");
+  });
+  it("a sent transaction that is not confirmed in time: plain words, no signature, and still recognised as one that may land", () => {
+    const t = friendlyRpcError(new Error("Confirmation timeout (90s) \u2014 tx may still land. Check explorer: 5abc"));
+    expect(t).toBe(UNCONFIRMED_TEXT);
+    expect(t).not.toMatch(/5abc|explorer/);
+    expect(mayStillLand(t)).toBe(true);
   });
 });

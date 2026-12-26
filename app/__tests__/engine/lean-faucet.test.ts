@@ -22,6 +22,7 @@ function tokenData(m: Keypair["publicKey"], owner: Keypair["publicKey"], amount:
   m.toBuffer().copy(b, 0); owner.toBuffer().copy(b, 32); b.writeBigUInt64LE(amount, 64); b.writeUInt8(1, 108);
   return b;
 }
+process.env.LEAN_FAUCET_MINT = mint.toBase58(); // the one token this faucet gives (audit wave: exp10-faucet-evil-mint.test.ts)
 const faucetAta = getAssociatedTokenAddressSync(mint, key.publicKey);
 interface Opts { genesis?: string; authority?: Keypair["publicKey"]; faucetTokens?: bigint | null; recipientSol?: number; faucetSol?: number }
 const conn = (genesis: string | Opts = DEVNET_GENESIS_HASH, authority = key.publicKey) => {
@@ -70,7 +71,8 @@ describe("lean faucet", () => {
   });
   it("refuses a mint the key neither controls nor holds (empty faucet) and non-devnet", async () => {
     const send = vi.fn(async () => "sig");
-    expect(await claim(conn(DEVNET_GENESIS_HASH, Keypair.generate().publicKey), key, wallet, mint.toBase58(), send)).toMatchObject({ ok: false, status: 400 });
+    expect(await claim(conn(DEVNET_GENESIS_HASH, Keypair.generate().publicKey), key, wallet, mint.toBase58(), send)).toMatchObject({ ok: false, status: 503 });
+    expect(await claim(conn(), key, wallet, other.publicKey.toBase58(), send)).toMatchObject({ ok: false, status: 400 }); // its minter, but not the faucet's token
     expect(await claim(conn("other"), key, wallet, mint.toBase58(), send)).toMatchObject({ ok: false, status: 503 });
     expect(send).not.toHaveBeenCalled();
   });
@@ -238,7 +240,7 @@ describe("faucet amount (LEAN_FAUCET_USDC_UNITS)", () => {
     for (const v of ["0", "-5", "12abc", "1e9", " "]) expect(faucetUnits({ LEAN_FAUCET_USDC_UNITS: v } as unknown as NodeJS.ProcessEnv)).toBe(1000n);
   });
   it("a grant sends the configured amount (2500 covers a creator's 1010 to enable trading)", async () => {
-    resetFaucetLimiter(); resetGlobalCap(); process.env.LEAN_FAUCET_USDC_UNITS = "2500";
+    resetFaucetLimiter(); resetGlobalCap(); process.env.LEAN_FAUCET_USDC_UNITS = "2500"; process.env.LEAN_FAUCET_MINT = mint.toBase58();
     const r = await claim(conn(), key, Keypair.generate().publicKey.toBase58(), mint.toBase58(), async () => "sig");
     expect(r).toMatchObject({ ok: true, usdc: "2500000000" });
   });

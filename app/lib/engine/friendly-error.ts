@@ -1,11 +1,36 @@
+import { isDevnetCluster } from "./cluster";
 /**
  * What a user sees for a failed read or send. A rate-limited public RPC answers with JSON-RPC text ("429 : {\"jsonrpc\":...,\"message\":\"Too many requests: the RPC is rate limited...\"}"
  * or "Rate limited after retries"): that is the network being busy, not something the user did, and nothing was changed.
  */
-export const RATE_LIMITED_TEXT = "The network is busy right now (the public RPC is rate limited). This is not caused by anything you did. Wait a moment and try again; if you had just sent a step, check the page before sending it twice.";
+export const RATE_LIMITED_TEXT = "The network is busy. Wait a moment and try again. If you had just sent something, check the page first.";
 // "429" only as an HTTP/JSON-RPC status ("429 :", "responded with 429", "status 429", -32429), never as a bare number: an amount or a program code can contain 429
 const RATE = /(?:^|status(?: code)?:? |responded with |http )429\b(?! ?(?:\.|,)?\d)|-32429|too many requests|rate[ -]limited|rate[ -]limit(?:s|ing)? (?:exceeded|reached|hit)|rate limited after retries|upstream rpc request failed|rpc upstream unavailable/i;
+/** the RPC is rate limited or not reachable for a moment (never a program's refusal) */
+export const isBusyError = (e: unknown): boolean => { const m = e instanceof Error ? e.message : String(e); return !UNCONFIRMED.test(m) && RATE.test(m); };
+/** a sent transaction whose confirmation did not come in time. "may still land" stays in the text: callers match on it before they offer another try */
+export const UNCONFIRMED_TEXT = "Not confirmed yet: it may still land. Check the page before you try again.";
+const UNCONFIRMED = /^confirmation timeout \(\d+s\)/i;
+/** the first read of a session (which network is this?) got no answer: the free RPC is busy or down */
+const NO_CLUSTER_ANSWER = /did not answer the cluster check/i;
+/** lib/tx.ts's own check before the wallet opens. The full arithmetic stays in the error; a user needs the two numbers and where to get SOL */
+const SHORT_SOL = /Insufficient SOL for transaction fees.*?Balance: ([\d.]+) SOL, Required: ~([\d.]+) SOL/;
+/** the token program's own "insufficient funds" */
+const SHORT_TOKEN = /token refused: custom 1 \(1\)/;
+/** Core's margin and free-funds refusals (107 / 108), as the trade and withdraw flows word them */
+const NO_MARGIN = /not enough (?:margin|free funds) on one side of this trade/, NO_FREE = /^withdraw: .*\(108\)/;
+const sol = (s: string, up = false): string => { const n = Number(s) * 1e4; return ((up ? Math.ceil(n) : Math.floor(n)) / 1e4).toFixed(4); };
+/** what wallets say when the person closes or refuses their window */
+const DECLINED = /^\s*(?:user rejected the request|user denied|user exited the modal before submitting|transaction (?:cancell?ed|was rejected)|rejected by user)/i;
+
 export function friendlyRpcError(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
-  return RATE.test(m) ? RATE_LIMITED_TEXT : m;
+  if (DECLINED.test(m)) return "You declined in your wallet.";
+  if (NO_CLUSTER_ANSWER.test(m)) return "The network is busy.";
+  const s = SHORT_SOL.exec(m);
+  if (s) return `Not enough SOL for the network fee: you have ${sol(s[1])}, this needs about ${sol(s[2], true)}.${isDevnetCluster() ? " Get free test SOL on the Faucet page." : ""}`;
+  if (SHORT_TOKEN.test(m)) return "Not enough USDC for this amount.";
+  if (NO_MARGIN.test(m)) return "There is not enough margin for this size. Try a smaller one, or add collateral.";
+  if (NO_FREE.test(m)) return "Not enough free collateral for this amount.";
+  return UNCONFIRMED.test(m) ? UNCONFIRMED_TEXT : RATE.test(m) ? RATE_LIMITED_TEXT : m;
 }

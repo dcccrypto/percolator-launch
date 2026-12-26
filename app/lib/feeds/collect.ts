@@ -7,15 +7,19 @@
 import { PublicKey } from "@solana/web3.js";
 import { displaySymbol, pickUnitExp, QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
 import { counted, type PoolFact, type TokenFacts } from "./rules";
+import { getGeckoConfig } from "@/lib/gecko-fetch";
+import { readU64LE } from "@/lib/u64le";
 
 export const FETCH_TIMEOUT_MS = 5_000;
 export const MAX_BYTES = 3_000_000;
-const RETRY_429_MS = [1_200, 2_500];
+/** each wait is drawn a little shorter or longer: servers that were refused in the same moment (the pictures of a whole list) must not all come back in the same moment */
+const RETRY_429_MS = [1_200, 2_500], spread = (ms: number): number => ms * (0.7 + 0.6 * Math.random());
 export const CACHE_MS = 30_000;
 /** a failed refresh answers with the last good value up to this age */
 export const STALE_MS = 120_000;
 /** the verified list: about 5 MB for 4,000 tokens, of which only mint and the names it shows are kept */
 export const VERIFIED_MS = 3_600_000;
+const SWING_TIMEOUT_MS = 2_000;
 const VERIFIED_STALE_MS = 24 * 3_600_000, VERIFIED_BYTES = 20_000_000, VERIFIED_TIMEOUT_MS = 10_000;
 const CACHE_MAX = 500;
 let jupKeyRead: { raw: string | undefined; key?: string } | undefined;
@@ -39,27 +43,41 @@ const POOLS_CHECKED = 30;
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 /** pool program -> offsets of its two mints in the pool account (and the exact account size where the program has one pool size) */
-export const POOL_PROGRAMS: Record<string, { dex: DexCode; mints: [number, number]; size?: number }> = {
-  whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { dex: "wp", mints: [101, 181], size: 653 },
-  CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C: { dex: "rc", mints: [168, 200], size: 637 },
-  "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": { dex: "r4", mints: [400, 432], size: 752 },
-  CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: { dex: "rl", mints: [73, 105], size: 1544 },
-  pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA: { dex: "ps", mints: [43, 75] },
-  LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: { dex: "md", mints: [88, 120], size: 904 },
-  cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG: { dex: "m2", mints: [168, 200], size: 1112 },
+/** Anchor account names: the owner program tells the two that share one apart */
+const POOL_STATE = [247, 237, 227, 245, 215, 195, 222, 70], POOL = [241, 154, 109, 4, 17, 177, 109, 188], WHIRLPOOL = [63, 149, 209, 12, 225, 128, 99, 9], LB_PAIR = [33, 11, 49, 98, 181, 101, 177, 13];
+/** some byte of the number at `o` is set */
+const over0 = (d: Buffer, o: number, n = 16): boolean => d.subarray(o, o + n).some((x) => x !== 0);
+/**
+ * The pools a price server can read (keeper pushfeed/sources/pool.ts, which decides it): kind of account, exact sizes, and `open` = swaps are on and there is liquidity at the
+ * price. A pool that fails here would give a paid-for feed that never gets a price, or a price that moves for nothing.
+ */
+export const POOL_PROGRAMS: Record<string, { dex: DexCode; mints: [number, number]; sizes: number[]; kind?: number[]; open?: (d: Buffer) => boolean; /** a concentrated pool: where it states its liquidity and the root of its price, and how many bits of the first are a fraction */ near?: [number, number, bigint] }> = {
+  whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc: { dex: "wp", mints: [101, 181], sizes: [653], kind: WHIRLPOOL, open: (d) => over0(d, 49), near: [49, 65, 0n] },
+  CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C: { dex: "rc", mints: [168, 200], sizes: [637], kind: POOL_STATE, open: (d) => !(d[329]! & 4) },
+  // no account name: owner and size. Status 6 = swaps only; the order-book ones keep part of the money elsewhere
+  "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8": { dex: "r4", mints: [400, 432], sizes: [752], open: (d) => d[0] === 6 && !over0(d, 1, 7) },
+  CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: { dex: "rl", mints: [73, 105], sizes: [1544], kind: POOL_STATE, open: (d) => !(d[389]! & 16) && over0(d, 237), near: [237, 253, 0n] },
+  // four sizes: pools made before the program grew keep theirs
+  pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA: { dex: "ps", mints: [43, 75], sizes: [211, 243, 300, 301], kind: POOL },
+  LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo: { dex: "md", mints: [88, 120], sizes: [904], kind: LB_PAIR, open: (d) => d[82] === 0 },
+  // byte 484, how fees are taken: from 2 on the pool is priced by another rule
+  cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG: { dex: "m2", mints: [168, 200], sizes: [1112], kind: POOL, open: (d) => d[481] === 0 && d[484]! <= 1 && over0(d, 360), near: [360, 456, 64n] },
 };
-/** enough of any pool or mint account to reach the last offset read above */
-const SLICE = 464;
+/** all of any pool above, and enough of a mint to read all its Token-2022 extensions (the longest is its name and links) */
+export const SLICE = 2_048;
 
 export type Fetch = typeof fetch;
 /** an outside service did not answer usefully: "cannot check now", never a refusal */
 export class UpstreamError extends Error { override name = "UpstreamError"; }
+/** for a log: which service answered with which status. Any other error only by its name: its message can quote a request header */
+export const failedName = (e: unknown): string => (e instanceof UpstreamError && /^[a-z0-9.-]+: status \d{3}$/.test(e.message) ? e.message : e instanceof Error ? e.name : "error");
 
 interface Entry { at: number; value: Promise<unknown>; good?: { at: number; value: unknown } }
-const cache = new Map<string, Entry>();
-export function resetCollectCache(): void { cache.clear(); }
+/** what anybody can fill with words of their own, the few lists that everybody needs, and the pictures (a mint each, asked without limit by lists): no one of them pushes out another */
+const searches = new Map<string, Entry>(), lists = new Map<string, Entry>(), pictures = new Map<string, Entry>(), LISTS = new Set(["verified", "jup:trending"]);
+export function resetCollectCache(): void { searches.clear(); lists.clear(); pictures.clear(); pictureSentAt = 0; }
 function cached<T>(key: string, load: () => Promise<T>, ttl = CACHE_MS, stale = 0): Promise<T> {
-  const hit = cache.get(key), now = Date.now();
+  const cache = LISTS.has(key) ? lists : key.startsWith("pic:") ? pictures : searches, hit = cache.get(key), now = Date.now();
   if (hit && now - hit.at < ttl) return hit.value as Promise<T>;
   const good = hit?.good, entry: Entry = { at: now, value: Promise.resolve(), good };
   const value = load().then(
@@ -83,7 +101,7 @@ async function getJson(url: string, f: Fetch, init?: RequestInit, maxBytes = MAX
   try {
     const once = () => f(url, { ...init, signal: AbortSignal.timeout(timeoutMs), cache: "no-store" });
     let res = await once();
-    for (const ms of RETRY_429_MS) { if (res.status !== 429) break; await new Promise((r) => setTimeout(r, ms)); res = await once(); } // the keyless services allow about a request a second
+    for (const ms of RETRY_429_MS) { if (res.status !== 429) break; await new Promise((r) => setTimeout(r, spread(ms))); res = await once(); } // the keyless services allow about a request a second
     if (!res.ok) throw new Error(`status ${res.status}`);
     const reader = res.body?.getReader();
     if (!reader) throw new Error("no body");
@@ -102,27 +120,79 @@ async function getJson(url: string, f: Fetch, init?: RequestInit, maxBytes = MAX
   }
 }
 
-export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null; usdPrice: number | null }
+export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null; usdPrice: number | null; topHoldersPct: number | null; /** percent */ change24h?: number | null; /** the big coin (or the dollar) that this token follows, as far as Jupiter's tags and its ticker tell */ follows?: Follows | null }
+/**
+ * Wrapped and staked big coins, and dollars. Jupiter tags staked SOL, dollars and some of the majors; the rest (cbBTC, tBTC) is known by its ticker, on a verified token that costs what
+ * such a coin costs: a joke token with BTC in its name costs cents.
+ */
+export type Follows = "SOL" | "Bitcoin" | "Ether" | "a dollar" | "a big coin";
+export function followsOf(t: { symbol: string; tags: readonly string[]; verified: boolean; priceUsd: number | null }): Follows | null {
+  const has = (x: string) => t.tags.includes(x), dear = (t.priceUsd ?? 0) >= 100;
+  if (has("lst")) return "SOL";
+  if (has("stable")) return "a dollar";
+  if (dear && (has("major") || t.verified)) { if (/BTC$/i.test(t.symbol)) return "Bitcoin"; if (/ETH$/i.test(t.symbol)) return "Ether"; }
+  return has("major") ? "a big coin" : null;
+}
 const isKey = (s: unknown): s is string => { try { return typeof s === "string" && new PublicKey(s).toBase58() === s; } catch { return false; } };
 export const isMint = isKey;
 const finite = (v: unknown): number | null => { const n = typeof v === "string" ? Number(v) : v; return typeof n === "number" && Number.isFinite(n) ? n : null; };
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
 
-export function jupSearch(query: string, f: Fetch = fetch): Promise<JupToken[]> {
-  return cached(`jup:${query}`, async () => {
-    const raw = await getJson(`${jup().base}/tokens/v2/search?query=${encodeURIComponent(query)}`, f, jup().init);
-    if (!Array.isArray(raw)) throw new UpstreamError("jupiter: unexpected answer");
-    return raw.map(obj).filter((t) => isKey(t.id)).map((t) => {
-      const born = Date.parse(String(obj(t.firstPool).createdAt ?? ""));
-      const price = finite(t.usdPrice);
-      const icon = typeof t.icon === "string" && t.icon.startsWith("https://") && t.icon.length <= 512 ? t.icon : null;
-      return {
-        id: t.id as string, symbol: String(t.symbol ?? "").slice(0, 32), name: String(t.name ?? "").slice(0, 80), icon,
-        decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null,
-      };
-    });
-  }, CACHE_MS, STALE_MS);
+export const jupSearch = (query: string, f: Fetch = fetch): Promise<JupToken[]> => cached(`jup:q:${query}`, async () => {
+  const rows = await jupAsk(query, f);
+  if (rows.length <= 20) for (const t of rows) void cached(`jup:m:${t.id}`, async () => [t], CACHE_MS, STALE_MS); // the pictures of what was found are asked for next, each by its mint
+  return rows;
+}, CACHE_MS, STALE_MS);
+/** the tokens traded most today (Jupiter), the same rows as a search */
+export const jupTrending = (f: Fetch = fetch): Promise<JupToken[]> => cached("jup:trending", () => jupRows("toptrending/24h?limit=50", f), CACHE_MS, STALE_MS);
+const jupAsk = (query: string, f: Fetch): Promise<JupToken[]> => jupRows(`search?query=${encodeURIComponent(query)}`, f);
+async function jupRows(path: string, f: Fetch): Promise<JupToken[]> {
+  const raw = await getJson(`${jup().base}/tokens/v2/${path}`, f, jup().init);
+  if (!Array.isArray(raw)) throw new UpstreamError("jupiter: unexpected answer");
+  return raw.map(obj).filter((t) => isKey(t.id)).map((t) => {
+    const born = Date.parse(String(obj(t.firstPool).createdAt ?? ""));
+    const price = finite(t.usdPrice);
+    const icon = typeof t.icon === "string" && t.icon.startsWith("https://") && t.icon.length <= 512 ? t.icon : null;
+    return {
+      id: t.id as string, symbol: plain(String(t.symbol ?? "")).slice(0, 32), name: plain(String(t.name ?? "")).slice(0, 80), icon,
+      decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null, topHoldersPct: finite(obj(t.audit).topHoldersPercentage), change24h: finite(obj(t.stats24h).priceChange),
+      follows: followsOf({ symbol: String(t.symbol ?? ""), tags: Array.isArray(t.tags) ? t.tags.map(String) : [], verified: t.isVerified === true, priceUsd: price }),
+    };
+  });
 }
+/**
+ * One token by its mint. Keyless Jupiter answers about a request a second for the whole server, and takes up to 100 mints in one: while a lookup is on its way, those that
+ * arrive wait and go together in the next one.
+ */
+interface Line { waiting: Map<Fetch, { mints: Set<string>; rows: Promise<JupToken[]> }>; flying: Map<Fetch, Promise<unknown>>; /** run before a lookup is sent */ turn?: () => Promise<void>; /** lookups that may wait for one that is on its way; more are refused */ most?: number }
+const line = (o: Pick<Line, "turn" | "most"> = {}): Line => ({ waiting: new Map(), flying: new Map(), ...o });
+/**
+ * Two lines. What a launch or a search needs has its own, which pictures never stand in. Pictures are asked for by anybody and for any address, so theirs is slow enough to leave
+ * the keyless quota to the other, gathers the pictures of one page into one lookup, and holds one lookup that waits.
+ */
+export const PICTURE_PACE_MS = 2_000, PICTURE_GATHER_MS = 50;
+let pictureSentAt = 0;
+const forFacts = line(), forPictures = line({ most: 100, turn: async () => { await new Promise((r) => setTimeout(r, Math.max(PICTURE_GATHER_MS, pictureSentAt + PICTURE_PACE_MS - Date.now()))); pictureSentAt = Date.now(); } });
+function inLine(l: Line, mint: string, f: Fetch): Promise<JupToken[]> {
+  let w = l.waiting.get(f);
+  if (!w || w.mints.size >= 100) {
+    if (w && l.most !== undefined && w.mints.size >= l.most) return Promise.reject(new UpstreamError("jupiter: busy"));
+    const mints = new Set<string>(), before = l.flying.get(f);
+    const rows = (async () => { await before?.catch(() => {}); await l.turn?.(); if (l.waiting.get(f)?.mints === mints) l.waiting.delete(f); return jupAsk([...mints].join(","), f); })();
+    w = { mints, rows }; l.waiting.set(f, w); l.flying.set(f, rows);
+    rows.catch(() => {}).finally(() => { if (l.flying.get(f) === rows) l.flying.delete(f); });
+  }
+  w.mints.add(mint);
+  return w.rows.then((rows) => rows.filter((t) => t.id === mint));
+}
+const jupByMint = (mint: string, f: Fetch): Promise<JupToken[]> => cached(`jup:m:${mint}`, () => inLine(forFacts, mint, f), CACHE_MS, STALE_MS);
+
+/** the picture the token search shows for this mint (the create page's source), or null. Throws UpstreamError when it could not be asked */
+export const tokenIconUrl = async (mint: string, f: Fetch = fetch): Promise<string | null> => {
+  const known = searches.get(`jup:m:${mint}`); // a search or a launch has just read it
+  const rows = known && Date.now() - known.at < CACHE_MS ? (known.value as Promise<JupToken[]>) : cached(`pic:${mint}`, () => inLine(forPictures, mint, f), CACHE_MS, STALE_MS);
+  return (await rows)[0]?.icon ?? null;
+};
 
 /** a name a token shows (see `names`) -> the verified mints that show it */
 function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
@@ -135,7 +205,7 @@ function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
   }, VERIFIED_MS, VERIFIED_STALE_MS);
 }
 
-interface Candidate { pool: string; quote: QuoteCode; liquidityUsd: number; priceUsd: number; quoteSideUsd: number; createdAtMs: number | null }
+interface Candidate { pool: string; quote: QuoteCode; /** dollars for one SOL, USDC or USDT */ quoteUsd: number; liquidityUsd: number; priceUsd: number; quoteSideUsd: number; createdAtMs: number | null }
 const quoteOf = (mint: string): QuoteCode | undefined => (Object.keys(QUOTES) as QuoteCode[]).find((q) => QUOTES[q].mint === mint);
 
 function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
@@ -153,7 +223,7 @@ function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
       const quoteUsd = flipped ? priceBase : priceBase && native ? priceBase / native : null;
       const priceUsd = flipped ? (priceBase && native ? priceBase / native : null) : priceBase;
       if (!liquidityUsd || liquidityUsd <= 0 || !priceUsd || !quoteUsd) return [];
-      return [{ pool: p.pairAddress as string, quote, liquidityUsd, priceUsd, quoteSideUsd: (finite(flipped ? liq.base : liq.quote) ?? 0) * quoteUsd, createdAtMs: finite(p.pairCreatedAt) }];
+      return [{ pool: p.pairAddress as string, quote, quoteUsd, liquidityUsd, priceUsd, quoteSideUsd: (finite(flipped ? liq.base : liq.quote) ?? 0) * quoteUsd, createdAtMs: finite(p.pairCreatedAt) }];
     }).sort((a, b) => counted(b) - counted(a)).slice(0, POOLS_CHECKED);
   }, CACHE_MS, STALE_MS);
 }
@@ -182,26 +252,67 @@ export function decodeMint(a: Account | null): TokenFacts["spl"] {
   // a classic mint is exactly 82 bytes; a Token-2022 mint with extensions says "mint" (1) at byte 165
   const isMintAccount = a.owner === TOKEN_PROGRAM ? d.length === 82 : a.owner === TOKEN_2022 && (d.length === 82 || (d.length > 165 && d[165] === 1));
   if (!isMintAccount || d[45] !== 1) return null;
-  return { decimals: d[44]!, mintable: d.readUInt32LE(0) !== 0, freezable: d.readUInt32LE(46) !== 0 };
+  return { decimals: d[44]!, mintable: d.readUInt32LE(0) !== 0, freezable: d.readUInt32LE(46) !== 0, traps: a.owner === TOKEN_2022 ? mintTraps(d) : [] };
 }
 
-/** the dex of a pool account that really is a pool of `mint` against `quoteMint`; null otherwise */
+/** Token-2022 extensions that do nothing to a holder: closing an empty mint, confidential transfers, and names, links and groups */
+const HARMLESS = new Set([3, 4, 16, 18, 19, 20, 21, 22, 23]);
+const ODD = "uses a token feature this app does not know";
+/**
+ * What the extensions of a Token-2022 mint let its issuer do to the people who hold or trade it. One that is there but switched off for good (no key, no rate) is no
+ * trap. Anything not understood is one: the list of extensions grows, and a new one must not pass unseen.
+ */
+export function mintTraps(d: Buffer): string[] {
+  const out = new Set<string>();
+  if (d.length <= 166) return [];
+  const some = (o: number, n = 32) => d.subarray(o, o + n).some((x) => x !== 0);
+  for (let o = 166; ;) {
+    if (o + 4 > d.length) { if (d.length >= SLICE || d.subarray(o).some((x) => x !== 0)) out.add(ODD); break; } // cut off, or not a list of extensions
+    const type = d.readUInt16LE(o), len = d.readUInt16LE(o + 2), at = o + 4;
+    if (type === 0) break; // the rest is empty room
+    if (at + len > d.length) { out.add(ODD); break; }
+    if (type === 1) { if (len !== 108 || some(at) || d.readUInt16LE(at + 88) > 0 || d.readUInt16LE(at + 106) > 0) out.add("takes a fee on every transfer, or its maker can turn one on"); }
+    else if (type === 6) { if (d[at] !== 1) out.add("starts every new holder frozen"); }
+    else if (type === 9) out.add("cannot be transferred");
+    else if (type === 10 || type === 25) out.add("changes how many units a holder is shown, so its price cannot be compared");
+    else if (type === 12) { if (some(at, len)) out.add("lets one key take tokens out of anybody's wallet"); }
+    else if (type === 14) { if (some(at, len)) out.add("can run its maker's own program on every transfer, which can block selling"); }
+    else if (type === 26) { if (some(at, len)) out.add("can be paused by its maker, so nobody could sell"); }
+    else if (!HARMLESS.has(type)) out.add(ODD);
+    o = at + len;
+  }
+  return [...out];
+}
+
+/** the dex of a pool account that really is a working pool of `mint` against `quoteMint`; null otherwise */
 export function poolDex(a: Account | null, mint: string, quoteMint: string): DexCode | null {
   const p = a ? POOL_PROGRAMS[a.owner] : undefined;
   if (!a || !p) return null;
-  // `data` is a slice: an exact size can be checked only when the pool is smaller than the slice
-  if (a.data.length < p.mints[1] + 32 || (p.size && a.data.length !== Math.min(p.size, SLICE))) return null;
+  if (!p.sizes.includes(a.data.length) || p.kind?.some((x, i) => a.data[i] !== x) || (p.open && !p.open(a.data))) return null;
   const [x, y] = p.mints.map((o) => new PublicKey(a.data.subarray(o, o + 32)).toBase58());
   return (x === mint && y === quoteMint) || (y === mint && x === quoteMint) ? p.dex : null;
 }
 
+const u128 = (d: Uint8Array, o: number): bigint => readU64LE(d, o) + (readU64LE(d, o + 8) << 64n);
+/**
+ * How much of `quoteMint` lies at a concentrated pool's price (its liquidity as if it reached over all prices). Its vaults also hold what is offered far away from there, and that keeps nobody from
+ * moving the price. The price servers count the same (keeper pushfeed/sources/pool.ts `depth`): a market let in for its vaults would have every order refused. null = the vaults say it (other kinds)
+ */
+export function quoteAtPrice(a: Account, quote: QuoteCode): number | null {
+  const p = POOL_PROGRAMS[a.owner]; if (!p?.near) return null;
+  const [l, r, bits] = p.near, liquidity = u128(a.data, l) >> bits, root = u128(a.data, r), first = new PublicKey(a.data.subarray(p.mints[0], p.mints[0] + 32)).toBase58() === QUOTES[quote].mint;
+  return root === 0n ? 0 : Number(first ? (liquidity << 64n) / root : (liquidity * root) >> 64n) / 10 ** QUOTES[quote].decimals;
+}
+
+/** a name without what cannot be seen: signs that turn the reading direction round ("LOS" that shows as "SOL"), control and zero-width ones */
+const plain = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Variation_Selector}]/gu, "").trim();
 /** the symbol as a feed event may carry it */
 export const feedSymbol = (symbol: string, mint: string): string => symbol.normalize("NFKC").replace(/[^A-Za-z0-9]/g, "").slice(0, 12) || mint.slice(0, 4);
 /** letters that read like Latin ones: Cyrillic, Greek, small capitals and strokes (NFKC leaves those), Cherokee, Lisu. Capitals only where the script has both cases */
 const LOOKALIKE = new Map<string, string>(Object.entries({
-  A: "\u0410\u0391\u1d00\u13aa\ua4ee", B: "\u0412\u0392\u0299\u13f4\ua4d0", C: "\u0421\u03f9\u1d04\u13df\ua4da", D: "\u0500\u1d05\u0110\u13a0\ua4d3", E: "\u0415\u0395\u1d07\u13ac\ua4f0", F: "\ua730\ua4dd", G: "\u0262\u13c0\ua4d6",
-  H: "\u041d\u0397\u029c\u0126\u13bb\ua4e7", I: "\u0406\u04c0\u0399\u026a\u0131\ua4f2", J: "\u0408\u1d0a\u13ab\ua4d9", K: "\u041a\u039a\u1d0b\u13e6\ua4d7", L: "\u029f\u0141\u13de\ua4e1", M: "\u041c\u039c\u1d0d\u13b7\ua4df",
-  N: "\u039d\u0274\ua4e0", O: "\u041e\u039f\u1d0f\u00d8\ua4f3", P: "\u0420\u03a1\u1d18\u13e2\ua4d1", Q: "\u051a", R: "\u0280\u13a1\ua4e3", S: "\u0405\ua731\u13da\ua4e2", T: "\u0422\u03a4\u1d1b\u0166\u13a2\ua4d4", U: "\u03c5\u1d1c\ua4f4",
+  A: "\u0410\u0391\u1d00\u13aa\ua4ee", B: "\u0412\u0392\u0299\u13f4\ua4d0\u2c82", C: "\u0421\u03f9\u1d04\u13df\ua4da\u2ca4", D: "\u0500\u1d05\u0110\u13a0\ua4d3", E: "\u0415\u0395\u1d07\u13ac\ua4f0\u2c88", F: "\ua730\ua4dd", G: "\u0262\u13c0\ua4d6",
+  H: "\u041d\u0397\u029c\u0126\u13bb\ua4e7\u2c8e", I: "\u0406\u04c0\u0399\u026a\u0131\ua4f2", J: "\u0408\u1d0a\u13ab\ua4d9", K: "\u041a\u039a\u1d0b\u13e6\ua4d7\u2c94", L: "\u029f\u0141\u13de\ua4e1\u053c", M: "\u041c\u039c\u1d0d\u13b7\ua4df\u2c98",
+  N: "\u039d\u0274\ua4e0\u2c9a", O: "\u041e\u039f\u1d0f\u00d8\ua4f3\u0555\u2c9e", P: "\u0420\u03a1\u1d18\u13e2\ua4d1\u2ca2", Q: "\u051a", R: "\u0280\u13a1\ua4e3", S: "\u0405\ua731\u13da\ua4e2\u054f", T: "\u0422\u03a4\u1d1b\u0166\u13a2\ua4d4\u2ca6", U: "\u03c5\u1d1c\ua4f4\u054d",
   V: "\u03bd\u0474\u1d20\u13d9\ua4e6", W: "\u051c\u1d21\u13b3\ua4ea", X: "\u0425\u03a7\ua4eb", Y: "\u0423\u03a5\u04ae\u028f\u13a9\ua4ec", Z: "\u0396\u1d22\u13c3\ua4dc",
 }).flatMap(([latin, like]) => [...like].map((c): [string, string] => [c, latin])));
 /** by the letter itself first: the capital of a small Greek nu or upsilon reads like another letter than the small one */
@@ -224,6 +335,20 @@ async function isCopycat(t: JupToken, f: Fetch): Promise<boolean> {
 }
 
 /**
+ * How far a token's high of the last 24 hours is above its low, in its pool's trades (0.6 = 60 %); null = no trades to tell it from. One request, asked only for the token
+ * being launched (never for a list of search rows).
+ */
+export const daySwing = (pool: string, mint: string, f: Fetch = fetch, now = Date.now()): Promise<number | null> => cached(`swing:${pool}:${mint}`, async () => {
+  const g = getGeckoConfig();
+  const answer = await getJson(`${g.base}/pools/${pool}/ohlcv/hour?aggregate=1&limit=25&currency=usd&token=${mint}`, f, { headers: { accept: "application/json", ...g.authHeaders } }, MAX_BYTES, SWING_TIMEOUT_MS);
+  const rows = obj(obj(obj(answer).data).attributes).ohlcv_list;
+  if (!Array.isArray(rows)) throw new UpstreamError("price history: unexpected answer");
+  // [time, open, high, low, close, volume], an hour each; an hour without a trade has no row
+  const day = rows.filter((r): r is number[] => Array.isArray(r) && Number(r[0]) * 1000 > now - 25 * 3_600_000 && Number(r[2]) > 0 && Number(r[3]) > 0);
+  return day.length ? Math.max(...day.map((r) => Number(r[2]))) / Math.min(...day.map((r) => Number(r[3]))) - 1 : null;
+}, CACHE_MS, STALE_MS);
+
+/**
  * Facts for several mints at once (one RPC batch). `known` = the Jupiter rows already searched for; a mint missing from them is looked
  * up by itself. Throws UpstreamError when a service fails: a token is never judged on half the facts.
  */
@@ -233,19 +358,21 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
   const soft = <T>(mint: string, p: Promise<T>, fallback: T): Promise<T> => (partial ? p.catch((e) => { if (!(e instanceof UpstreamError)) throw e; unchecked.add(mint); return fallback; }) : p);
   const rows = await Promise.all(mints.map(async (mint) => ({
     mint,
-    jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupSearch(mint, f), [])).find((t) => t.id === mint),
+    jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupByMint(mint, f), [])).find((t) => t.id === mint),
     pairs: await soft(mint, dexPairs(mint, f), []),
   })));
   const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f);
   return Promise.all(rows.map(async ({ mint, jup, pairs }): Promise<TokenFacts> => {
     const pools = pairs.flatMap((c): PoolFact[] => {
-      const dex = poolDex(accounts.get(c.pool) ?? null, mint, QUOTES[c.quote].mint);
-      return dex ? [{ dex, pool: c.pool, quote: c.quote, liquidityUsd: c.liquidityUsd, quoteSideUsd: c.quoteSideUsd, priceUsd: c.priceUsd, createdAtMs: c.createdAtMs }] : [];
+      const account = accounts.get(c.pool) ?? null, dex = poolDex(account, mint, QUOTES[c.quote].mint);
+      if (!dex) return [];
+      const near = quoteAtPrice(account!, c.quote);
+      return [{ dex, pool: c.pool, quote: c.quote, liquidityUsd: c.liquidityUsd, quoteSideUsd: near === null ? c.quoteSideUsd : Math.min(c.quoteSideUsd, near * c.quoteUsd), priceUsd: c.priceUsd, createdAtMs: c.createdAtMs }];
     });
     return {
-      mint, symbol: jup?.symbol ?? "", name: jup?.name ?? "", icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
+      mint, symbol: plain(jup?.symbol ?? ""), name: plain(jup?.name ?? ""), icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
       spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,
-      verified: jup?.isVerified ?? false, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
+      verified: jup?.isVerified ?? false, topHoldersPct: jup?.topHoldersPct ?? null, follows: jup?.follows ?? null, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
       unchecked: unchecked.has(mint), // after the lookups above: properties are evaluated in order
     };
   }));
