@@ -1,4 +1,5 @@
 import { friendlyRpcError } from "../../friendly-error";
+import { refusalCode } from "../../refusal-words";
 import { tokenPxText, tokenQty } from "../../per-token";
 import { slotsToText } from "../../slot-time";
 import { PUSH_LIFE } from "./orders";
@@ -15,6 +16,8 @@ const BY_CODE: Record<number, string> = {
   1049: "The price passed your limit. Nothing happened.",
   1051: "This market is full. Try a smaller order.",
   1052: "Not yet. Wait a few seconds and try again.",
+  1054: "The price for this has not been reached. Nothing happened.",
+  1055: "The market is healthy, so this kind of close does not apply. Close normally. Nothing happened.",
   1022: "The market could not take this order right now. Nothing happened.",
   1023: "This order would not make your position smaller. Nothing happened.",
   1024: "This market is full. Try a smaller order.",
@@ -114,7 +117,10 @@ export const underText = (u: { broke: boolean; two?: boolean; forced?: boolean; 
   : u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${tokenPxText(u.px, per)}. What is left is yours.`;
 export const codeText = (code: number): string => BY_CODE[code] ?? `The market refused this order (${code}). Nothing happened.`;
 /** a refusal of the pool's own program in plain words: "finish the close: risk.notYet (1052)" */
-export const whyNot = (e: unknown): string => { const code = /\((10[45]\d)\)/.exec(e instanceof Error ? e.message : String(e)); return code ? codeText(Number(code[1])) : friendlyRpcError(e); };
+export const whyNot = (e: unknown): string => {
+  const m = e instanceof Error ? e.message : String(e), own = /\((10[45]\d)\)/.exec(m), code = own ? Number(own[1]) : refusalCode(m) ?? (/\bCore refused: price band \(130\)/i.test(m) ? 130 : null);
+  return code !== null && (own || BY_CODE[code]) ? codeText(code) : friendlyRpcError(e);
+};
 export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
 
 /** the reason alone, while it is not yet sure that nothing happened */
