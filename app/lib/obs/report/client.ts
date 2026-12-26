@@ -274,7 +274,8 @@ function watchPage(): void {
         const warn = el.getAttribute("data-obs") === "warn" || (el.getAttribute("data-obs") !== "error" && el.matches(CALM));
         obsReport({ kind: "shown", level: warn ? "warn" : "error", msg: text, action: el.getAttribute("data-testid") ?? el.closest("[data-testid]")?.getAttribute("data-testid") ?? undefined });
       }
-      const loading = !!document.querySelector('[data-testid="lean-loading"],[data-obs-loading]');
+      // every Lean page's own skeleton: lean-loading, lean-trade-loading, lean-markets-loading, ...
+      const loading = !!document.querySelector('[data-testid^="lean-"][data-testid$="-loading"],[data-obs-loading]');
       if (loading && loadingSince === null) {
         loadingSince = Date.now(); loadingSaid = false;
         slowTimer = setTimeout(() => { loadingSaid = true; obsReport({ kind: "slow", level: "warn", msg: `page still loading after ${SLOW_PAGE_MS / 1000} s`, ms: SLOW_PAGE_MS }); }, SLOW_PAGE_MS);

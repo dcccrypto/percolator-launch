@@ -92,6 +92,13 @@ describe("what a visitor sees go wrong reaches us", () => {
     expect(events()[1]).toMatchObject({ kind: "slow", msg: "page loaded late" });
   });
 
+  it("the trade page's and the lists' own skeletons count as loading too", async () => {
+    await start();
+    document.body.innerHTML = `<div data-testid="lean-trade-loading"></div>`;
+    await tick(8_000);
+    expect(events()[0]).toMatchObject({ kind: "slow", msg: "page still loading after 5 s" });
+  });
+
   it("switched off: fetch is not touched and nothing is sent", async () => {
     vi.stubEnv("NEXT_PUBLIC_LEAN_ERROR_FALLBACK", "");
     const before = window.fetch;
