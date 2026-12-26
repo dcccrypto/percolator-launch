@@ -21,3 +21,10 @@ it("traded volume counts for the order", () => {
   const a = mk("A"), b = mk("B");
   expect(offeredInOrder([a, b], { tokenMarkets: true, volumeOf: (x) => (x === b ? 50 : null) })).toEqual([b, a]);
 });
+it("the first rows: the list page has one market for each token (the deepest), the start page every market, both in the list's order", () => {
+  const quiet = mk("QUIET", { mint: "q" }), busy = mk("BUSY", { mint: "b", limitsInput: { market: { oiLong: 9_000_000n, oiShort: 0n } } }), second = mk("DEEP", { mint: "b", limitsInput: { lpEquity: 5n, market: { oiLong: 1n, oiShort: 0n } } }), soon = mk("SOON", { mint: "s", trading: { stage: "no-risk" } });
+  const r = marketHeads([quiet, second, busy, soon], true);
+  expect(r.home!.map((x) => x.k)).toEqual([busy, quiet, second].map(at));
+  expect(r.rows!.map((x) => x.k)).toEqual([second, quiet].map(at));
+  expect(r.rows![0]).toEqual({ k: at(second), n: r.heads[at(second)]!.n, p: "$1.2346" });
+});

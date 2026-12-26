@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Measures the speed budget in a real browser. Read only: the wallet used here cannot sign.
-//   perf/check [URL]                 quick: list and trade, desktop and 4G phone, first and return visit (under 2 min). Exit 1 = over budget.
+//   perf/check [URL]                 quick: start, list and trade, desktop and 4G phone, first and return visit (under 2 min). Exit 1 = over budget.
 //   perf/check URL --full [--runs 3] every page, with and without a wallet, medians
 //   --json FILE  keeps the raw loads        --pages /a,/b   --no-wallet   --market ADDRESS
 // Needs playwright (PERF_PLAYWRIGHT=path of the package, PERF_CHROMIUM=browser binary when the default is not installed).
@@ -66,8 +66,9 @@ const PROBE = () => {
   };
   const seen = () => {
     const t = Math.round(performance.now()), set = (k, v) => { if (v && P.marks[k] === undefined) P.marks[k] = t; };
-    set("list", [...document.querySelectorAll('[data-testid="lean-market-row"]')].some((e) => e.getBoundingClientRect().height > 0));
-    set("price", first('[data-testid="lean-mark"]', priced) || first('[data-testid="lean-market-row"]', priced));
+    // a row the server drew counts once the page file's words are in it
+    set("list", [...document.querySelectorAll('[data-testid="lean-market-row"], [data-early-row][data-painted]')].some((e) => e.getBoundingClientRect().height > 0));
+    set("price", first('[data-testid="lean-mark"]', priced) || first('[data-testid="lean-market-row"], [data-early-row][data-painted]', priced));
     set("header", first('[data-testid="lean-market-header"]', priced));
     set("ticket", first('[data-testid="lean-trade-side"], [data-testid="lean-order-bar"]'));
     set("chart", chart());
@@ -151,18 +152,23 @@ const paint = (page) => page.evaluate(() => new Promise((r) => requestAnimationF
 async function presses(page) {
   const out = {};
   const before = await page.evaluate(() => (window.__perf.events.length = 0));
-  const side = page.locator('[data-testid="lean-trade-side"] button, button[data-testid="lean-trade-side"]').nth(1);
+  // the second button of the side switch in the ticket, or of the phone's order bar (which opens the ticket as a sheet)
+  let side = page.locator('[data-testid="lean-trade-side"] button:visible, button[data-testid="lean-trade-side"]:visible').nth(1), sheet = false;
+  if (!(await side.isVisible().catch(() => false))) { side = page.locator('[data-testid="lean-order-bar"] button:visible').nth(1); sheet = true; }
   if (await side.isVisible().catch(() => false)) {
     await side.click({ timeout: 12000 }).catch(() => {});
     await paint(page); await page.waitForTimeout(200);
     // the browser reports only events of 16 ms and more: none reported = one frame
     out.press = await page.evaluate((b) => Math.max(16, ...window.__perf.events.slice(b)), before);
+    if (sheet) { await page.keyboard.press("Escape"); await page.waitForTimeout(400); }
   }
-  const open = page.locator('[data-testid="lean-market-select-open"], [data-testid="lean-market-select"]').first();
-  if (await open.isVisible().catch(() => false)) {
-    await open.click({ timeout: 12000 }).catch(() => {});
-    const here = page.url().split("/").pop();
-    const opt = page.locator(`[data-testid="lean-market-option"]:not([data-value="${here}"])`).first();
+  // another market: a row of the rail that is on screen, else the picker is opened first
+  const here = page.url().split("/").pop().split("?")[0];
+  const opt = page.locator(`[data-testid="lean-market-option"][data-value]:not([data-value="${here}"]):visible`).first();
+  const open = page.locator('[data-testid="lean-market-select-open"]:visible, [data-testid="lean-market-select"]:visible').first();
+  const listed = await opt.isVisible().catch(() => false);
+  if (listed || (await open.isVisible().catch(() => false))) {
+    if (!listed) await open.click({ timeout: 12000 }).catch(() => {});
     await opt.waitFor({ timeout: 12000 }).catch(() => {});
     if (await opt.isVisible().catch(() => false)) {
       await opt.hover().catch(() => {});
@@ -202,7 +208,7 @@ async function main() {
     if (!market) throw new Error("no live market on /markets: give --market");
   }
   const trade = `/trade/${market}`;
-  const pages = opt("--pages") ? opt("--pages").split(",").map((p) => (p === "/trade" ? trade : p)) : FULL ? ["/", "/markets", trade, "/portfolio", "/create"] : ["/markets", trade];
+  const pages = opt("--pages") ? opt("--pages").split(",").map((p) => (p === "/trade" ? trade : p)) : FULL ? ["/", "/markets", trade, "/portfolio", "/create"] : ["/", "/markets", trade];
   const wallets = FULL && !flag("--no-wallet") ? [false, true] : [false];
   for (let run = 1; run <= RUNS; run++) for (const [dn, device] of Object.entries(DEVICES)) for (const wallet of wallets) {
     for (const p of pages) {

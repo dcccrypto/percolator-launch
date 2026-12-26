@@ -24,7 +24,7 @@ export function useMarketDay(it: MarketItem) {
   // the price its feed agrees on now, not the end of a bar that is up to 15 minutes old
   const index = it.mint ? (it.tokenPrice?.price ? tokenUsd(it.tokenPrice.price, tokensPer(it)) : undefined) : s?.last;
   // the same change as the list shows: a token's bars and Jupiter count its day differently, and one market had two
-  return { s, change: forMarket(it)?.change24h ?? s?.change24h ?? null, index, own: volumeOf(it), dex: it.mint ? day?.volume24h ?? null : undefined };
+  return { s, change: forMarket(it)?.change24h ?? s?.change24h ?? null, note: forMarket(it)?.note, index, own: volumeOf(it), dex: it.mint ? day?.volume24h ?? null : undefined };
 }
 /** who pays, in words: a sign alone does not say it, and a colour would call it a gain or a loss */
 export const Funding: FC<{ it: MarketItem; hours?: 1 | 8 }> = ({ it, hours = 1 }) => { const t = fundingText(it, hours); return <>{/^[+-]/.test(t) ? <><span className="font-sans">{t[0] === "+" ? "longs" : "shorts"} pay</span> {t.slice(1)}</> : t}</>; };
@@ -55,7 +55,7 @@ export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | 
 
 const closed = (it: MarketItem) => marketGroup(it) !== "live" || it.halted || !!openBlockLine(it);
 export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ beside?: boolean }> = ({ it, list, all, wallet, nameOf, onInfo, beside }) => {
-  const { change, index, own, dex } = useMarketDay(it), live = useLivePrice(it), on = live.state === "live", name = nameOf(it);
+  const { change, note, index, own, dex } = useMarketDay(it), live = useLivePrice(it), on = live.state === "live", name = nameOf(it);
   return (
     <div data-testid="lean-market-header" className="relative z-20 flex h-[52px] shrink-0 items-center gap-[22px] rounded-panel bg-panel px-3">
       <div className="flex min-w-0 shrink-0 items-center gap-1"><MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} beside={beside} /><StarButton market={it.address.toBase58()} name={name} />{it.mint && it.flags?.length ? <span data-testid="lean-token-flags" className="ml-1 max-w-[180px] truncate" title="Read from the token itself"><Chip soft tone="warn">{flagWords(it.flags).join(", ")}</Chip></span> : null}</div>
@@ -63,7 +63,7 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
       {closed(it) ? <StatusBadge it={it} /> : null}
       {/* one line: what does not fit is cut as a whole, and stands behind Info */}
       <div role="group" aria-label="Market figures" className="flex h-9 min-w-0 flex-1 flex-wrap items-center gap-x-[22px] gap-y-3 overflow-hidden">
-        <S label="24h" title={it.mint ? "The token's price in its own pools" : "The price on public exchanges"}><Figure kind="change" v={change} /></S>
+        <S label="24h" title={note ?? "The market's own price over the last 24 h"}><Figure kind="change" v={change} /></S>
         {dex !== undefined ? <S label="Volume, all DEXs" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
         <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The pool takes the other side of the difference"><OpenInterest it={it} /></S>
         <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds. With a plus longs pay shorts, with a minus shorts pay longs">{fundingText(it, 1)}</S>

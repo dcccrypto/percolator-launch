@@ -16,7 +16,8 @@ import { Onboard } from "../start/Onboard";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { isCreator, isLpAuth, useOrderedMarkets } from "../shared";
 import { useNamed } from "./portfolio/names";
-import { DeploymentGate, LoadingBox, LookNote, Retrying } from "../ui";
+import { DeploymentGate, LookNote, Retrying } from "../ui";
+import { EarlyListPanel } from "../markets/EarlyRows";
 
 /** the page's own grouping: "Trading" = open for new positions now; "Paused" = listed as trading but no live price, so opens are refused (closes work); one you hold a position in stays under Trading */
 type PageGroup = MarketGroup | "paused";
@@ -87,7 +88,7 @@ export default function LeanMarkets() {
   return (
     <Page testid="lean-markets-page" title="Markets" width="full" actions={<ButtonLink href="/create" kind="act" data-testid="lean-markets-launch">Launch a market</ButtonLink>}>
       {/* the last known list stays on screen while the page's own reads are refused (useLook): only with no list at all is there nothing but the line and the skeleton */}
-      <DeploymentGate error={m.isEarly ? null : app.error} ready={!!app.adapter || m.isEarly} loading={<LoadingBox what="Loading markets…" />}>
+      <DeploymentGate error={m.isEarly ? null : app.error} ready={!!app.adapter || m.isEarly} loading={<EarlyListPanel />}>
         <LookNote m={m} />
         <EarlierMoney ctx={app.addons.ctx} wallet={wallet ?? null} items={m.items ?? null} />
         {wallet ? <Onboard /> : null}
