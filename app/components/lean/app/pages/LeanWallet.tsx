@@ -1,64 +1,41 @@
 "use client";
 
-/** /wallet on the Lean engine: devnet SOL, test USDC, trading-account collateral, faucet, addresses */
-import { useState, type FC } from "react";
+/** The wallet, as a part of the portfolio (/wallet leads there): devnet SOL, test USDC, the faucet and the addresses, in one block */
 import useSWR from "swr";
-import { Button } from "@/components/ui/Button";
+import type { FC } from "react";
+import { usePortfolio } from "@/hooks/lean/addons/usePortfolio";
+import { AddressLine, Button, Card, StatTile, moneyText } from "../../kit";
 import { useLeanAccount, useLeanApp, useLeanAppFaucet } from "../LeanAppProvider";
-import { ConnectPrompt, DeploymentGate, Notice, PageShell, Panel, Stat, StatGrid, explorerAddr, mono, usd } from "../ui";
 
-const CopyRow: FC<{ label: string; value: string; testid: string }> = ({ label, value, testid }) => {
-  const [done, setDone] = useState(false);
+/** `beside`: the sum over it says the wallet's USDC and the money in trades already */
+export const WalletBlock: FC<{ beside?: boolean; inTrades?: bigint | null }> = ({ beside, inTrades }) => {
+  const app = useLeanApp(), a = useLeanAccount(), faucet = useLeanAppFaucet();
+  const w = a.wallet?.toBase58() ?? null;
+  const sol = useSWR(w ? ["lean-wallet-sol", w] : null, () => app.connection.getBalance(a.wallet!, "confirmed"), { refreshInterval: 30_000, dedupingInterval: 10_000, revalidateOnFocus: false });
+  const solText = sol.data === undefined ? (sol.error ? null : undefined) : `${(sol.data / 1e9).toLocaleString(undefined, { maximumFractionDigits: 4 })} SOL`;
+  const mint = app.info?.quoteMint?.toBase58() ?? null;
+  if (!w) return null;
   return (
-    <div className="flex flex-col gap-1 border-t border-[var(--border)] pt-3 first:border-t-0 first:pt-0 sm:flex-row sm:items-center sm:justify-between">
-      <div className="min-w-0">
-        <div className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-dim)]">{label}</div>
-        <a data-testid={`${testid}-value`} className="block break-all text-[12px] text-[var(--text)] hover:text-[var(--accent)]" style={mono} href={explorerAddr(value)} target="_blank" rel="noreferrer">{value}</a>
+    <Card testid="lean-wallet-balances" id="wallet" title="Wallet">
+      <div className="flex flex-wrap items-end gap-x-10 gap-y-3 px-3 pb-3">
+        {beside ? null : <StatTile size="lg" label="Test USDC" testid="lean-wallet-usdc" value={a.tokenBalance == null ? (a.error ? null : undefined) : moneyText(a.tokenBalance)} help="What you trade with. It has no real value." />}
+        <StatTile size="sm" label="Devnet SOL" testid="lean-wallet-sol" value={solText} help="Pays the network fee of every transaction." sub={sol.error && sol.data === undefined ? <span data-testid="lean-wallet-sol-error" className="text-warn">Could not be read. Trying again.</span> : null} />
+        {beside ? null : <StatTile size="sm" label="In trades" testid="lean-wallet-in-markets" value={inTrades == null ? inTrades : moneyText(inTrades)} />}
+        {faucet.enabled ? (
+          <div data-testid="lean-wallet-faucet" className="flex flex-wrap items-center gap-3">
+            <Button data-testid="lean-wallet-faucet-claim" busy={faucet.busy} onClick={() => void faucet.claim().then(() => Promise.all([a.refresh(), sol.mutate()]))}>Get test USDC and SOL</Button>
+            {faucet.msg && <span data-testid="lean-wallet-faucet-msg" role="status">{faucet.msg}</span>}
+          </div>
+        ) : null}
       </div>
-      <Button size="sm" variant="secondary" data-testid={`${testid}-copy`} onClick={() => { void navigator.clipboard?.writeText(value); setDone(true); setTimeout(() => setDone(false), 1500); }}>{done ? "Copied" : "Copy"}</Button>
-    </div>
+      <div data-testid="lean-wallet-addresses" className="flex flex-wrap gap-x-8 gap-y-3 border-t border-line px-3 py-2">
+        <AddressLine address={w} label="Your wallet" testid="lean-wallet-address-copy" />
+        {mint ? <AddressLine address={mint} label="Test USDC mint" testid="lean-wallet-mint-copy" /> : null}
+      </div>
+    </Card>
   );
 };
 
 export default function LeanWallet() {
-  const app = useLeanApp();
-  const a = useLeanAccount();
-  const faucet = useLeanAppFaucet();
-  const w = a.wallet?.toBase58() ?? null;
-  const sol = useSWR(w ? ["lean-wallet-sol", w] : null, () => app.connection.getBalance(a.wallet!, "confirmed"), { refreshInterval: 30_000, dedupingInterval: 10_000, revalidateOnFocus: false, keepPreviousData: true });
-  const solText = sol.data === undefined ? (sol.error ? "–" : "…") : `${(sol.data / 1e9).toLocaleString(undefined, { maximumFractionDigits: 4 })} SOL`;
-  const mint = app.info?.quoteMint.toBase58() ?? null;
-  return (
-    <PageShell testid="lean-wallet-page" eyebrow="WALLET" title="Wallet" subtitle="Balances on Solana devnet. Nothing here is real money.">
-      <DeploymentGate error={app.error} ready={!!app.adapter}>
-        {!w ? <ConnectPrompt what="see your balances" testid="lean-wallet-connect" /> : (
-          <>
-            <Panel title="Balances" testid="lean-wallet-balances">
-              <StatGrid cols={3}>
-                <Stat label="SOL (devnet)" testid="lean-wallet-sol" value={solText} hint="SOL pays network fees" />
-                <Stat label="Test USDC in wallet" testid="lean-wallet-usdc" value={a.tokenBalance == null ? "…" : usd(a.tokenBalance)} />
-                <Stat label="Trading-account collateral" testid="lean-wallet-collateral" value={a.account === undefined ? "…" : a.account ? usd(a.account.capital) : "no account yet"} />
-              </StatGrid>
-              <p data-testid="lean-wallet-sol-note" className="mt-3 text-[11px] text-[var(--text-dim)]">SOL pays network fees for every transaction. Test USDC is what you trade with; move it into your trading account from Portfolio.</p>
-              {sol.error && sol.data === undefined ? <div className="mt-3"><Notice tone="warn" testid="lean-wallet-sol-error">The SOL balance could not be read right now. It retries on its own.</Notice></div> : null}
-            </Panel>
-            {faucet.enabled ? (
-              <Panel title="Devnet test funds" testid="lean-wallet-faucet">
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button size="sm" variant="glow" data-testid="lean-wallet-faucet-claim" loading={faucet.busy} disabled={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>
-                  {faucet.msg && <span data-testid="lean-wallet-faucet-msg" className="text-[12px] text-[var(--text-secondary)]">{faucet.msg}</span>}
-                </div>
-              </Panel>
-            ) : null}
-            <Panel title="Addresses" testid="lean-wallet-addresses">
-              <div className="flex flex-col gap-3">
-                <CopyRow label="Your wallet" value={w} testid="lean-wallet-address" />
-                {mint ? <CopyRow label="Test USDC mint" value={mint} testid="lean-wallet-mint" /> : null}
-              </div>
-            </Panel>
-          </>
-        )}
-      </DeploymentGate>
-    </PageShell>
-  );
+  return <WalletBlock inTrades={usePortfolio().inTrades} />;
 }

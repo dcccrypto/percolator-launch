@@ -16,7 +16,9 @@
  *   - The response is reshaped to the exact `getAccountInfo` result shape
  *     (`{ context, value }`), with the caller's own JSON-RPC id.
  *   - Duplicate keys inside a group are sent once and fanned out.
- *   - Upstream errors (RPC error object or transport failure) are delivered to every member.
+ *   - Upstream errors (RPC error object or transport failure) are delivered to every member of their chunk, and one chunk of 100 failing
+ *     takes nothing from the others. What a transport failure threw is kept beside the answer (`thrownBy`), so the caller can tell a rate
+ *     limit (429) from anything else.
  *   - Latency: every getAccountInfo waits the full `windowMs` (default 5 ms) for company, even a lone one. The browser's own
  *     batching window is 50 ms, so this is not user-visible.
  */
@@ -55,6 +57,10 @@ interface Waiter {
   resolve: (r: JsonRpcResponse) => void;
 }
 
+const thrown = new WeakMap<object, unknown>();
+/** what the upstream call behind this answer threw; undefined when it answered */
+export const thrownBy = (r: JsonRpcResponse): unknown => thrown.get(r);
+
 interface Group {
   configJson: string;
   config: Record<string, unknown> | undefined;
@@ -76,9 +82,17 @@ export function createAccountInfoCoalescer(send: Sender, windowMs = 5) {
 
   async function flush(g: Group): Promise<void> {
     const uniqueKeys = [...new Set(g.waiters.map((w) => w.key))];
-    const fail = (e: unknown) => {
-      for (const w of g.waiters) {
+    const fail = (waiters: Waiter[], e: unknown) => {
+      for (const w of waiters) {
         w.resolve({ jsonrpc: "2.0", id: w.id, error: e ?? { code: -32603, message: "Upstream RPC request failed" } });
+      }
+    };
+
+    const lost = (waiters: Waiter[], e: unknown) => {
+      for (const w of waiters) {
+        const r: JsonRpcResponse = { jsonrpc: "2.0", id: w.id, error: { code: -32603, message: "Upstream RPC request failed" } };
+        thrown.set(r, e);
+        w.resolve(r);
       }
     };
 
@@ -89,32 +103,29 @@ export function createAccountInfoCoalescer(send: Sender, windowMs = 5) {
         const params: unknown[] = g.config ? [uniqueKeys[0], g.config] : [uniqueKeys[0]];
         const r = await send({ jsonrpc: "2.0", id: ++seq, method: "getAccountInfo", params });
         for (const w of g.waiters) w.resolve({ ...r, jsonrpc: "2.0", id: w.id });
-      } catch {
-        fail(undefined);
+      } catch (e) {
+        lost(g.waiters, e);
       }
       return;
     }
 
-    const byKey = new Map<string, unknown>();
-    let context: unknown;
-    try {
-      for (let i = 0; i < uniqueKeys.length; i += MAX_KEYS_PER_CALL) {
-        const chunk = uniqueKeys.slice(i, i + MAX_KEYS_PER_CALL);
-        stats.upstreamCalls += 1;
-        const params: unknown[] = g.config ? [chunk, g.config] : [chunk];
+    const chunks: string[][] = [];
+    for (let i = 0; i < uniqueKeys.length; i += MAX_KEYS_PER_CALL) chunks.push(uniqueKeys.slice(i, i + MAX_KEYS_PER_CALL));
+    await Promise.all(chunks.map(async (chunk) => {
+      const keys = new Set(chunk), waiters = g.waiters.filter((w) => keys.has(w.key));
+      stats.upstreamCalls += 1;
+      const params: unknown[] = g.config ? [chunk, g.config] : [chunk];
+      try {
         const r = await send({ jsonrpc: "2.0", id: ++seq, method: "getMultipleAccounts", params });
-        if (r.error || !r.result || typeof r.result !== "object") return fail(r.error);
+        if (r.error || !r.result || typeof r.result !== "object") return fail(waiters, r.error);
         const res = r.result as { context?: unknown; value?: unknown };
-        if (!Array.isArray(res.value) || res.value.length !== chunk.length) return fail(undefined);
-        context = context ?? res.context;
-        chunk.forEach((k, j) => byKey.set(k, (res.value as unknown[])[j]));
+        if (!Array.isArray(res.value) || res.value.length !== chunk.length) return fail(waiters, undefined);
+        const value = res.value as unknown[], byKey = new Map(chunk.map((k, j) => [k, value[j]]));
+        for (const w of waiters) w.resolve({ jsonrpc: "2.0", id: w.id, result: { context: res.context, value: byKey.get(w.key) ?? null } });
+      } catch (e) {
+        lost(waiters, e);
       }
-    } catch {
-      return fail(undefined);
-    }
-    for (const w of g.waiters) {
-      w.resolve({ jsonrpc: "2.0", id: w.id, result: { context, value: byKey.get(w.key) ?? null } });
-    }
+    }));
   }
 
   /**

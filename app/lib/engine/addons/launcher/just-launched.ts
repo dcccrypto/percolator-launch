@@ -10,13 +10,13 @@ let fresh: { at: number; item: MarketItem }[] = [];
 let snapshot: readonly MarketItem[] = [];
 const listeners = new Set<() => void>();
 
-export interface Launched { market: PublicKey; record: PublicKey; creator: PublicKey; label: string; asset: string | null; initPrice: bigint; margins: { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint } }
+export interface Launched { market: PublicKey; record: PublicKey; creator: PublicKey; label: string; asset: string | null; price: bigint; margins: { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint } }
 
 export function noteLaunched(a: Launched, now = Date.now()): void {
   const item: MarketItem = {
-    address: a.market, label: a.label, asset: a.asset, markPrice: a.initPrice, margins: a.margins, creator: a.creator, record: a.record,
+    address: a.market, label: a.label, asset: a.asset, markPrice: a.price, margins: a.margins, creator: a.creator, record: a.record,
     funding: { kind: "none", rule: "" }, relayCfg: null, limits: null, limitsInput: null, riskCfg: null, position: null, nowSlot: 0n,
-    trading: { stage: "no-risk", lpEquity: 0n, rx: { long: 0n, short: 0n }, lpAuth: null },
+    unitExp: null, trading: { stage: "no-risk", lpEquity: 0n, lpAuth: null },
   };
   fresh = [...fresh.filter((x) => now - x.at < KEEP_MS && !x.item.address.equals(a.market)), { at: now, item }];
   snapshot = fresh.map((x) => x.item);
@@ -38,4 +38,9 @@ export function missingLaunched(items: readonly MarketItem[], mine: readonly Mar
 export function withOwnNew(items: readonly MarketItem[], tab: readonly MarketItem[], mine: readonly MarketItem[], wallet: PublicKey | null): MarketItem[] {
   const own = wallet ? items.filter((i) => mine.some((x) => !!x.creator?.equals(wallet) && x.address.equals(i.address))) : [];
   return [...own, ...tab.filter((i) => !own.includes(i))];
+}
+
+/** a market this wallet launched a moment ago is not listed yet, or has no price or limits to trade on yet */
+export function notReady(items: readonly MarketItem[], mine: readonly MarketItem[], wallet: PublicKey | null): boolean {
+  return !!wallet && mine.some((x) => { if (!x.creator?.equals(wallet)) return false; const i = items.find((y) => y.address.equals(x.address)); return !i || !i.markPrice || !i.limits; });
 }

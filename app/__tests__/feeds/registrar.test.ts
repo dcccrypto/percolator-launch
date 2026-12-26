@@ -3,31 +3,51 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, SendTransactionError } from "@solana/web3.js";
 import { resetCollectCache } from "@/lib/feeds/collect";
 import { readFeedLog, resetFeedLog } from "@/lib/feeds/feed-log";
-import { deriveFeedKey, readAdmin, registerFeed, resetRegistrar, type Deps } from "@/lib/feeds/registrar";
+import { deriveFeedKey, readAdmin, registerFeed as ask, resetRegistrar, WARM_EVERY_MS, WARM_PER_IP, warmFeed, type Deps } from "@/lib/feeds/registrar";
 import { createFeedTx, deriveFeedLog, policyHash, wakeFeedTx } from "@/lib/feeds/pushfeed";
 import { RULES, type RuleConfig } from "@/lib/feeds/rules";
 import { feedEventsInMemo, FLAGS, memoText, type FeedEvent } from "@/lib/feeds/user-policy";
-import { Chain, HOUR, NOW, World, key } from "./world";
+import { Chain, FEED_RENT, HOUR, NOW, World, key } from "./world";
 
 let w: World, c: Chain, t = NOW;
 beforeEach(() => { resetCollectCache(); resetFeedLog(); resetRegistrar(); w = new World(); c = new Chain(); t = NOW; c.now = () => t; });
 const deps = (o: Partial<Deps> = {}): Deps => ({ conn: c.conn, admin: c.admin, ids: { program: c.program, set: c.set }, send: c.send, fetch: w.fetch, now: () => t, ...o });
+/** a caller who pays: the rent is at the address before the server is asked */
+const registerFeed: typeof ask = (d, mint, ip, quote) => { c.fund(mint); return ask(d, mint, ip, quote); };
 const logKey = () => deriveFeedLog(c.program, c.set).toBase58();
 
 describe("creating a feed", () => {
   it("creates once, signed by the admin and the derived feed key, and lists it from the log", async () => {
-    const { mint, pools } = w.add({ symbol: "$Bonk", price: 2e-6, decimals: 5 });
+    const { mint, pools } = w.add({ symbol: "$Bonk", price: 2e-6, decimals: 5, pools: [{ liq: 90_000 }, { dex: "m2", quote: "USDC", liq: 50_000 }] });
     const r = await registerFeed(deps(), mint, "1.1.1.1");
     const feed = deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
-    expect(r).toMatchObject({ status: "created", feed, mint, symbol: "Bonk", displaySymbol: "1MBonk", unitExp: -12, tier: "standard", flags: [], oiCapUsd: 50_000, signature: "sig0" });
+    expect(r).toMatchObject({ status: "created", feed, mint, symbol: "Bonk", displaySymbol: "1MBonk", unitExp: -12, tier: "standard", flags: [], oiCapUsd: 200, testOnly: true, spreadBps: 100, priceUsd: 2e-6, signature: "sig0" });
     expect(c.sent[0]!.signers.map((s) => s.publicKey.toBase58())).toEqual([c.admin.publicKey.toBase58(), feed]);
     const [event] = feedEventsInMemo(c.sigs[0]!.memo) as FeedEvent[];
-    expect(event!.p).toEqual([["wp", pools[0], "SOL"], ["md", pools[1], "USDC"]]);
+    expect(event!.p).toEqual([["wp", pools[0], "SOL"], ["m2", pools[1], "USDC"]]);
     expect(c.accounts.get(feed)!.data.subarray(72, 104)).toEqual(policyHash(event!));
     resetFeedLog(); // another instance reads it from chain
     expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.f)).toEqual([feed]);
-    expect(await registerFeed(deps(), mint, "1.1.1.1")).toMatchObject({ status: "ready", feed, oiCapUsd: 50_000 });
+    expect(await registerFeed(deps(), mint, "1.1.1.1")).toMatchObject({ status: "ready", feed, oiCapUsd: 200 });
     expect(c.sent).toHaveLength(1);
+  });
+  it("offers 2 % instead of 1 % for a wild day, a young token or unknown price history, and asks for the history only when the age does not settle it", async () => {
+    const quoted = async (bars: number[][] | "down" | undefined, ageH = 1000) => {
+      const { mint, pools } = w.add({ pools: [{ liq: 150_000, ageH }] });
+      if (bars) w.bars.set(pools[0]!, bars);
+      w.requests.length = 0;
+      const r = await ask(deps(), mint, "a", true);
+      return { spread: (r as { spreadBps: number }).spreadBps, asked: w.requests.filter((q) => q.url.includes("/ohlcv/")).map((q) => q.url) };
+    };
+    const at = NOW / 1000, bar = (ago: number, high: number, low: number) => [at - ago * 3600, low, high, low, high, 1];
+    const calm = await quoted([bar(1, 1.6, 1.2), bar(20, 1.3, 1)]);
+    expect(calm.spread).toBe(100);
+    expect(calm.asked).toEqual([expect.stringContaining("/ohlcv/hour?aggregate=1&limit=25&currency=usd&token=")]);
+    expect((await quoted([bar(1, 1.61, 1.2), bar(20, 1.3, 1)])).spread).toBe(200);
+    expect((await quoted([bar(1, 1.1, 1), bar(30, 9, 1)])).spread).toBe(100); // the day before does not count
+    expect((await quoted("down")).spread).toBe(200);
+    expect((await quoted([])).spread).toBe(200);
+    expect(await quoted(undefined, 48)).toEqual({ spread: 200, asked: [] });
   });
   it("concurrent requests for one mint make one feed", async () => {
     const { mint } = w.add();
@@ -40,12 +60,30 @@ describe("creating a feed", () => {
     const send: Deps["send"] = async (conn, tx, s) => { await c.send(conn, tx, s); throw new Error("account already in use"); };
     expect((await registerFeed(deps({ send }), mint, "a")).status).toBe("ready");
   });
-  it("lamports sent to the address by a stranger do not block it", async () => {
-    const { mint } = w.add();
-    const feed = deriveFeedKey(c.admin, c.set, mint).publicKey;
-    c.accounts.set(feed.toBase58(), { owner: Keypair.generate().publicKey, data: Buffer.alloc(0), lamports: 1 });
-    expect((await registerFeed(deps(), mint, "a")).status).toBe("created");
-    expect(c.sent[0]!.tx.instructions[0]!.data.readUInt32LE(0)).toBe(2); // Transfer, then Allocate + Assign: no CreateAccount
+  it("without the rent it only quotes: nothing is sent, nobody is charged, and a part of the rent is counted", async () => {
+    const { mint } = w.add(), feed = deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
+    for (let i = 0; i < 20; i++) expect(await ask(deps(), mint, "a")).toMatchObject({ status: "unfunded", feed, lamports: FEED_RENT, oiCapUsd: 200, testOnly: true, spreadBps: 100, unitExp: -9, priceUsd: 0.01 });
+    c.fund(mint, 1); // a stranger's lamport does not block it
+    expect(await ask(deps(), mint, "a")).toMatchObject({ status: "unfunded", lamports: FEED_RENT - 1 });
+    expect(c.sent).toHaveLength(0);
+    c.accounts.get(feed)!.lamports = FEED_RENT + 5;
+    expect(await ask(deps(), mint, "a", true)).toMatchObject({ status: "unfunded", lamports: 0 }); // a quote never starts it
+    expect((await ask(deps(), mint, "a")).status).toBe("created");
+    expect(c.spent).toBe((1 + 128) * 6_960); // the ticket
+  });
+  it("the feed carries the cap, and a later quote never offers more than it", async () => {
+    const { mint } = w.add({ pools: [{ liq: 5_000_000 }] });
+    await registerFeed(deps(), mint, "a");
+    expect(c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.data.readBigUInt64LE(528)).toBe(5_500_000_000n);
+    for (const p of w.pairs.get(mint)! as { liquidity: { usd: number; base: number; quote: number } }[]) p.liquidity = { usd: 9_000_000, base: 450_000_000, quote: 45_000 };
+    resetCollectCache();
+    expect(await registerFeed(deps(), mint, "a", true)).toMatchObject({ status: "ready", oiCapUsd: 5_500, spreadBps: 100 });
+  });
+  it("a refused token stays refused when its rent was paid, and the rent waits for the next try", async () => {
+    const { mint } = w.add({ pools: [{ liq: 100 }] });
+    expect((await registerFeed(deps(), mint, "a")).status).toBe("refused");
+    expect(c.sent).toHaveLength(0);
+    expect(c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.lamports).toBe(FEED_RENT);
   });
   it("feed keys depend on the admin key, the set and the mint", () => {
     const a = Keypair.generate(), s = Keypair.generate().publicKey, m = key();
@@ -56,11 +94,11 @@ describe("creating a feed", () => {
 });
 
 describe("the real transaction", () => {
-  it.each([undefined, 1])("fits in a packet with 2 pools, every flag and a 12 character symbol (prefunded %s)", (prefunded) => {
+  it("fits in a packet with 3 pools, every flag and a 12 character symbol", () => {
     const admin = Keypair.generate(), feed = Keypair.generate(), program = Keypair.generate().publicKey, set = Keypair.generate().publicKey;
-    const event: FeedEvent = { pf: 1, op: "feed", f: feed.publicKey.toBase58(), m: key(), s: "WWWWWWWWWWWW", d: 12, u: -12, p: [["r4", key(), "USDC"], ["m2", key(), "USDT"]], t: "standard", g: [...FLAGS] };
+    const event: FeedEvent = { pf: 1, op: "feed", f: feed.publicKey.toBase58(), m: key(), s: "WWWWWWWWWWWW", d: 12, u: -12, p: [["r4", key(), "USDC"], ["m2", key(), "USDT"], ["wp", key(), "SOL"]], t: "standard", g: [...FLAGS] };
     const ticket = { hour: 999_999, n: 59, rentLamports: 897_840 };
-    const tx = createFeedTx({ ticket, program, set, admin: admin.publicKey, feed, event, rentLamports: 4_454_400, prefunded });
+    const tx = createFeedTx({ ticket, program, set, admin: admin.publicKey, feed, event, capUsd: 100_000_000_000n });
     tx.recentBlockhash = key();
     tx.sign(admin, feed);
     const size = tx.serialize().length;
@@ -68,6 +106,7 @@ describe("the real transaction", () => {
     expect(tx.instructions.at(-1)!.data.toString()).toBe(memoText(event));
     const init = tx.instructions.at(-2)!;
     expect([...init.data.subarray(0, 2)]).toEqual([2, 256 - 12]);
+    expect(init.data.readBigUInt64LE(40)).toBe(100_000_000_000n);
     expect(init.keys[4]).toMatchObject({ pubkey: deriveFeedLog(program, set), isSigner: false, isWritable: false });
   });
   it("the wake names the log read-only and the admin signs it", () => {
@@ -95,7 +134,8 @@ describe("waking", () => {
     data.writeBigUInt64LE(BigInt(c.slot - 150), 24); // pushed 150 slots ago: still being pushed
     expect(await status()).toBe("ready");
     data.writeBigUInt64LE(BigInt(c.slot - 151), 24);
-    expect(await status()).toBe("woken");
+    expect(await status()).toBe("ready"); // the same visitor woke it this hour: nothing more is to be done for it
+    expect((await registerFeed(deps(), mint, "b")).status).toBe("woken");
     expect(c.sent).toHaveLength(3);
   });
 });
@@ -106,17 +146,28 @@ describe("an existing feed is checked again", () => {
     const { mint } = w.add({ pools: [{ liq: 30_000 }] });
     expect((await registerFeed(deps(), mint, "a")).status).toBe("created");
     setLiquidity(mint, 13_000);
-    expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 3_250 });
+    expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 200, testOnly: true });
     setLiquidity(mint, 12_000);
     expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "refused", reasons: [expect.stringContaining("$12,000")] });
     resetCollectCache();
     const down = (async () => new Response("busy", { status: 500 })) as typeof fetch;
-    expect(await registerFeed(deps({ fetch: down }), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 6_250 });
+    expect(await registerFeed(deps({ fetch: down }), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 200, testOnly: true });
+  });
+  it("its cap is counted over its own pools, by depth and volume, and never above what the feed was given", async () => {
+    const { mint, pools } = w.add({ pools: [{ liq: 2_000_000 }] });
+    await registerFeed(deps(), mint, "a");
+    type Pair = { pairAddress: string; liquidity: { usd: number; base: number; quote: number }; volume?: { h24: number } };
+    const own = (usd: number, vol: number) => { const p = (w.pairs.get(mint) as Pair[]).find((x) => x.pairAddress === pools[0])!; p.liquidity = { usd, base: usd / 2 / 0.01, quote: usd / 2 / 100 }; p.volume = { h24: vol }; resetCollectCache(); };
+    w.add({ mint, pools: [{ liq: 9_000_000, dex: "m2" }] }); w.tokens.pop(); // a deeper pool that the feed does not read
+    const cap = async () => (await registerFeed(deps(), mint, "a", true) as { oiCapUsd: number }).oiCapUsd;
+    own(1_000_000, 0); expect(await cap()).toBe(1_100);
+    own(1_000_000, 200_000); expect(await cap()).toBe(1_200);
+    own(5_000_000, 0); expect(await cap()).toBe(2_200);
   });
 });
 
 describe("limits", () => {
-  const cfg = { ...RULES.devnet, perIpPerHour: 2, globalPerHour: 3, maxFeeds: 4 };
+  const cfg = { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, perIpPerHour: 2, globalPerHour: 3, maxFeeds: 4 };
   const make = (ip: string) => registerFeed(deps({ cfg }), w.add().mint, ip);
   it("refusals are not charged; per IP, per hour and total", async () => {
     for (let i = 0; i < 3; i++) expect((await registerFeed(deps({ cfg }), w.add({ pools: [{ liq: 100 }] }).mint, "a")).status).toBe("refused");
@@ -288,7 +339,7 @@ describe("strangers and heavy users", () => {
     expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.m)).toEqual([mint]);
   });
   it("waking feeds counts against the same limits as creating them", async () => {
-    const cfg = { ...RULES.devnet, perIpPerHour: 2 };
+    const cfg = { ...RULES.devnet, oneWakeEach: false, globalPerHour: 25, wakesPerHour: 1_000, perIpPerHour: 2 };
     const mints = await start(4, cfg);
     const as = async (m: string, ip: string) => (await registerFeed(deps({ cfg }), m, ip)).status;
     expect([await as(mints[0]!, "one"), await as(mints[1]!, "one"), await as(mints[2]!, "one"), await as(mints[2]!, "two")]).toEqual(["woken", "woken", "limited", "woken"]);
@@ -298,7 +349,7 @@ describe("strangers and heavy users", () => {
     expect(await as(mints[3]!, "two")).toBe("woken");
   });
   it("concurrent wakes and creations together cannot pass the capacity", async () => {
-    const cfg = { ...RULES.devnet, maxFeeds: 2 };
+    const cfg = { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, maxFeeds: 2 };
     const mints = await start(3, cfg);
     const res = await Promise.all([...mints, w.add().mint].map((m) => registerFeed(deps({ cfg }), m, m)));
     expect(res.map((r) => r.status).filter((x) => x === "woken" || x === "created")).toHaveLength(2);
@@ -318,7 +369,7 @@ const restart = () => { resetRegistrar(); resetFeedLog(); resetCollectCache(); }
 const feedOf = (mint: string) => deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
 const wakeMemo = (mint: string) => memoText({ pf: 1, op: "wake", f: feedOf(mint) });
 const status = async (mint: string, o: Partial<Deps> = {}, ip = mint) => (await registerFeed(deps(o), mint, ip)).status;
-const three = { ...RULES.devnet, perIpPerHour: 100, globalPerHour: 3 };
+const three = { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, perIpPerHour: 100, globalPerHour: 3 };
 
 describe("the hourly limit counts every instance's creations and wakes, each once", () => {
   it("wakes made by other instances count", async () => {
@@ -355,13 +406,13 @@ describe("the hourly limit counts every instance's creations and wakes, each onc
     expect(await status(m[0]!)).toBe("woken");
     restart();
     expect(await status(m[0]!)).toBe("ready");
-    expect(await status(w.add().mint, { cfg: { ...RULES.devnet, maxFeeds: 1 } })).toBe("unavailable");
+    expect(await status(w.add().mint, { cfg: { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, maxFeeds: 1 } })).toBe("unavailable");
   });
 });
 
 describe("the capacity at the charge", () => {
   it("counts a creation that finished while this token was being checked", async () => {
-    const cfg = { ...RULES.devnet, maxFeeds: 1 }, a = w.add().mint, b = w.add().mint;
+    const cfg = { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, maxFeeds: 1 }, a = w.add().mint, b = w.add().mint;
     let open!: () => void;
     const gate = new Promise<void>((r) => { open = r; });
     const slow: typeof fetch = async (u, i) => { if (String(u).includes(b)) await gate; return w.fetch(u, i); };
@@ -416,7 +467,7 @@ describe("a chain that rejects", () => {
   });
   it("a transaction refused in simulation gives the slot back", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const cfg = { ...RULES.devnet, perIpPerHour: 2 };
+    const cfg = { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, perIpPerHour: 2 };
     const send: Deps["send"] = async () => { throw simulation(); };
     await status(w.add().mint, { cfg, send }, "a"); await status(w.add().mint, { cfg, send }, "a");
     expect(await status(w.add().mint, { cfg }, "a")).toBe("created");
@@ -442,11 +493,19 @@ describe("a log that is not read to its end yet", () => {
   it("wakes nothing either", async () => {
     const { mint } = w.add();
     await registerFeed(deps(), mint, "a");
-    const creation = c.sigs[0]!, junk = Array.from({ length: 999 }, (_, i) => ({ ...creation, signature: `j${i}`, memo: "x" }));
-    c.conn.getSignaturesForAddress = (async () => [creation, ...junk]) as never; // never ends
+    const junk = Array.from({ length: 1_000 }, (_, i) => ({ ...c.sigs[0]!, signature: `j${i}`, memo: "x" }));
+    c.conn.getSignaturesForAddress = (async () => junk) as never; // never ends, and the feed's own memo is not among what was read
     restart(); t += 2 * HOUR;
     expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "unavailable", error: expect.stringContaining("still loading") });
     expect(c.sent).toHaveLength(1);
+  });
+  it("a log that never ends holds nothing up once every feed has its memo", async () => {
+    const { mint } = w.add();
+    await registerFeed(deps(), mint, "a");
+    const creation = c.sigs[0]!, junk = Array.from({ length: 999 }, (_, i) => ({ ...creation, signature: `j${i}`, memo: "x" }));
+    c.conn.getSignaturesForAddress = (async () => [creation, ...junk]) as never;
+    restart(); t += 2 * HOUR;
+    expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.m)).toEqual([mint]);
   });
   it("a pass that fails keeps what it read", async () => {
     const { mint } = w.add();
@@ -517,5 +576,43 @@ describe("guards", () => {
     expect(readAdmin({ LEAN_FEED_ADMIN_KEYPAIR: JSON.stringify(Array(65).fill(1)) } as never)).toBeNull();
     expect(load).not.toHaveBeenCalled();
     vi.restoreAllMocks();
+  });
+});
+
+describe("warming the price servers", () => {
+  const quoteOf = async (mint: string): Promise<FeedEvent> => {
+    let seen: FeedEvent | undefined;
+    await ask(deps({ warm: (e) => { seen = e; } }), mint, "1.1.1.1", true);
+    return seen!;
+  };
+  it("only a quote for a token with no feed hands out what the feed would be made of", async () => {
+    const { mint, pools } = w.add({ pools: [{ liq: 90_000 }, { dex: "m2", quote: "USDC", liq: 50_000 }] });
+    expect((await quoteOf(mint)).p.map((p) => p[1])).toEqual(pools);
+    const warm = vi.fn();
+    expect((await registerFeed(deps({ warm }), mint, "1.1.1.1")).status).toBe("created");
+    await ask(deps({ warm }), mint, "1.1.1.1", true); // the feed exists now
+    expect(warm).not.toHaveBeenCalled();
+  });
+  it("sends one admin-signed note naming the log, which the log's reader skips", async () => {
+    const { mint } = w.add();
+    const event = await quoteOf(mint);
+    expect(await warmFeed(deps(), event, "1.1.1.1")).toBe(true);
+    expect(c.sent[0]!.signers.map((s) => s.publicKey.toBase58())).toEqual([c.admin.publicKey.toBase58()]);
+    expect(c.sigs[0]!.address).toBe(logKey());
+    expect(JSON.parse(c.sigs[0]!.memo!.replace(/^\[\d+\] /, ""))).toEqual({ ...event, op: "warm" });
+    expect(feedEventsInMemo(c.sigs[0]!.memo)).toEqual([]);
+    expect(await readFeedLog(c.conn, deps().ids, 0, t)).toEqual([]);
+  });
+  it("is not sent twice for a token while it is warm, nor past a visitor's share, nor from a low admin key", async () => {
+    const event = await quoteOf(w.add().mint);
+    expect(await warmFeed(deps(), event, "a")).toBe(true);
+    expect(await warmFeed(deps(), event, "b")).toBe(false);
+    t += WARM_EVERY_MS;
+    expect(await warmFeed(deps(), event, "b")).toBe(true);
+    for (let i = 1; i < WARM_PER_IP; i++) expect(await warmFeed(deps(), await quoteOf(w.add().mint), "a")).toBe(true);
+    const next = await quoteOf(w.add().mint);
+    expect(await warmFeed(deps(), next, "a")).toBe(false);
+    c.balance = 2 * RULES.devnet.minAdminLamports - 1; // still enough to wake a feed
+    expect(await warmFeed(deps(), next, "c")).toBe(false);
   });
 });

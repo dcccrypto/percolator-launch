@@ -13,7 +13,7 @@ import {
   type ProviderResolution,
 } from "./data/provider";
 import { perpPricePrecision } from "@/lib/chart/precision";
-import type { TvBar, TvDatafeed, TvDatafeedConfiguration, TvResolution, TvSymbolInfo } from "./types";
+import type { TvBar, TvDatafeed, TvDatafeedConfiguration, TvMark, TvResolution, TvSymbolInfo } from "./types";
 
 /** Every resolution offered in the UI. 30 and 1W are built by the library from 15 and 1D. */
 export const TV_SUPPORTED_RESOLUTIONS: TvResolution[] = ["1", "5", "15", "30", "60", "240", "1D", "1W"];
@@ -52,10 +52,10 @@ export function toSymbolInfo(meta: ChartSymbolMeta): TvSymbolInfo {
     type: "crypto",
     session: "24x7",
     timezone: "Etc/UTC",
-    exchange: TV_EXCHANGE,
-    listed_exchange: TV_EXCHANGE,
+    exchange: meta.exchange ?? TV_EXCHANGE,
+    listed_exchange: meta.exchange ?? TV_EXCHANGE,
     format: "price",
-    pricescale: tvPriceScale(meta.referencePrice),
+    pricescale: meta.priceScale ?? tvPriceScale(meta.referencePrice),
     minmov: 1,
     has_intraday: true,
     intraday_multipliers: ["1", "5", "15", "60", "240"],
@@ -63,7 +63,7 @@ export function toSymbolInfo(meta: ChartSymbolMeta): TvSymbolInfo {
     daily_multipliers: ["1"],
     has_weekly_and_monthly: false,
     supported_resolutions: TV_SUPPORTED_RESOLUTIONS,
-    volume_precision: 2,
+    volume_precision: meta.volumeDecimals ?? 2,
     visible_plots_set: meta.hasVolume ? "ohlcv" : "ohlc",
     data_status: "streaming",
   };
@@ -84,6 +84,8 @@ export interface DatafeedHooks {
   onBarsLoaded?(ticker: string): void;
   /** The provider asked for a history refetch — call activeChart().resetData() after this. */
   onResetRequested?(ticker: string): void;
+  /** The trader's own fills, as signs on the bars. Not given: the chart does not ask. */
+  marks?(): readonly TvMark[];
   /** Errors worth surfacing to telemetry. */
   onError?(where: "resolve" | "bars", err: unknown): void;
 }
@@ -100,8 +102,10 @@ export function createTvDatafeed(provider: ChartDataProvider, hooks: DatafeedHoo
 
   return {
     onReady(cb) {
-      later(() => cb(TV_DATAFEED_CONFIG));
+      later(() => cb(hooks.marks ? { ...TV_DATAFEED_CONFIG, supports_marks: true } : TV_DATAFEED_CONFIG));
     },
+
+    ...(hooks.marks ? { getMarks: (_symbol: TvSymbolInfo, from: number, to: number, onResult: (marks: TvMark[]) => void) => { later(() => onResult(hooks.marks!().filter((m) => m.time >= from && m.time <= to))); } } : {}),
 
     searchSymbols(userInput, _exchange, _type, onResult) {
       provider.searchSymbols(userInput).then(

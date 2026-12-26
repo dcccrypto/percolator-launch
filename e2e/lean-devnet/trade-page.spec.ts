@@ -1,0 +1,76 @@
+/**
+ * The trade page, pressed through on the local chain by a fresh wallet: connect, test money, deposit and long in one press, add, a reload in the middle, a part closed, all of it closed, short,
+ * a refused order, the servers away and a close with the wallet, the money out, its trades in the history. LONGTAIL_MARKET = the market (default: the first in the list); LEAN_E2E_NO_INDEXER=1 where
+ * nothing keeps a history (a local chain); LONGTAIL_PHONE=1 = phone size. Pictures and times in LEAN_E2E_OUT.
+ */
+import { test, expect, type Page } from "@playwright/test";
+import { Keypair } from "@solana/web3.js";
+import fs from "node:fs";
+import path from "node:path";
+import { installWallet, Signer } from "./wallet";
+import { close, held, isPhone, money, openClose, order, quiet, ticket, told, words } from "./trade";
+
+const OUT = process.env.LEAN_E2E_OUT || path.join(process.cwd(), "trade-page-out"), PHONE = process.env.LONGTAIL_PHONE === "1", SERVERS = process.env.LONGTAIL_SERVERS_CMD || "";
+let MARKET = process.env.LONGTAIL_MARKET || "";
+fs.mkdirSync(OUT, { recursive: true });
+test.use({ viewport: PHONE ? { width: 390, height: 844 } : { width: 1440, height: 900 }, ...(PHONE ? { hasTouch: true, isMobile: true } : {}) });
+const signer = new Signer(Keypair.generate()), noise: string[] = [], steps: { step: string; ms: number; note: string; approvals: number }[] = [];
+let n = 0;
+const id = (page: Page, x: string) => page.getByTestId(x).first();
+async function step(page: Page, name: string, f: () => Promise<string | void>) {
+  const t = Date.now(); let note = "", ok = false;
+  try { note = (await f()) ?? ""; ok = true; } catch (e) { note = String((e as Error).message).split("\n").slice(0, 4).join(" ").slice(0, 500); throw e; } finally {
+    steps.push({ step: name, ms: Date.now() - t, note, approvals: signer.approvals }); console.log(`${ok ? "OK  " : "FAIL"} ${name} (${((Date.now() - t) / 1000).toFixed(1)} s, approvals ${signer.approvals}) ${note}`);
+    await page.screenshot({ path: path.join(OUT, `${String(++n).padStart(2, "0")}-${ok ? "" : "FAIL-"}${name.replace(/\W+/g, "-")}.png`) }).catch(() => {});
+    fs.writeFileSync(path.join(OUT, "journey.json"), JSON.stringify({ wallet: signer.kp.publicKey.toBase58(), phone: PHONE, market: MARKET, steps, noise }, null, 1));
+  }
+}
+/** the page is the window: it is neither wider nor higher, and what matters is in sight */
+const fits = async (page: Page) => { const o = await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight]); expect(o[0], "wider than the window").toBeLessThanOrEqual(1); expect(o[1], "higher than the window").toBeLessThanOrEqual(1); };
+
+test("the trade page from the first look to the money out", async ({ page, context }) => {
+  test.setTimeout(10 * 60_000);
+  await installWallet(context, signer);
+  page.on("console", (m) => { if (m.type() === "error") noise.push(m.text().slice(0, 300)); });
+  page.on("response", (r) => { if (r.status() >= 500 || r.status() === 429) noise.push(`${r.status()} ${new URL(r.url()).pathname}`); });
+
+  if (!MARKET) await step(page, "the first market of the list", async () => { await page.goto("/markets"); const row = page.locator('[data-testid="lean-market-row"][data-group="live"]').first(); await expect(row).toBeVisible({ timeout: 90_000 }); MARKET = (await row.getAttribute("data-market"))!; return words(row); });
+  await step(page, "a look without a wallet", async () => { await page.goto(`/trade/${MARKET}`); await expect(id(page, "lean-market-header")).toBeVisible({ timeout: 90_000 }); await page.waitForTimeout(3_000); await fits(page); return words(id(page, "lean-market-header")); });
+  await step(page, "connect", async () => {
+    await page.getByRole("button", { name: /connect/i }).first().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
+    await page.goto("/faucet"); await id(page, "lean-faucet-claim-btn").click({ timeout: 60_000 }); await expect(id(page, "lean-faucet-balance")).toContainText(/\$[1-9]/, { timeout: 60_000 }); await page.goto(`/trade/${MARKET}`); await expect(id(page, "lean-market-header")).toBeVisible({ timeout: 90_000 });
+    await ticket(page); await expect(id(page, "seat-money")).toBeVisible({ timeout: 60_000 }); await expect(id(page, "seat-submit")).toBeDisabled(); expect(await words(id(page, "seat-submit"))).toBe("Enter an amount"); await fits(page); return words(id(page, "seat-ticket"));
+  });
+  const before = signer.approvals;
+  await step(page, "deposit and long in one press", async () => { await id(page, "seat-money").fill("200"); await id(page, "seat-size-input").fill("80"); await expect(id(page, "seat-submit")).toHaveText(/^Deposit \$200\.00 and long .+ \$80\.00$/, { timeout: 45_000 }); const t = await order(page, "long", "80"); expect(signer.approvals - before).toBe(1); await expect(held(page)).toBeVisible({ timeout: 20_000 }); return `${t} | ${await words(held(page))}`; });
+  await step(page, "add to it", async () => { const was = await words(held(page)), t = await order(page, "long", "40"); await expect(held(page)).toContainText(/\$1[12]\d/, { timeout: 20_000 }); expect(signer.approvals - before).toBe(1); return `${t} | ${was} -> ${await words(held(page))}`; });
+  await step(page, "a reload finds it again", async () => { await page.reload(); await expect(held(page)).toContainText(/\$1[12]\d/, { timeout: 90_000 }); await ticket(page); await id(page, "seat-size-input").fill("40"); await expect(id(page, "seat-submit")).toHaveText(/^Long /, { timeout: 45_000 }); return words(held(page)); });
+  await step(page, "too large is refused before the press", async () => { await id(page, "seat-size-input").fill("50000"); await expect(id(page, "seat-stop")).toBeVisible({ timeout: 10_000 }); await expect(id(page, "seat-submit")).toBeDisabled(); return `${await words(id(page, "seat-submit"))} | ${await words(id(page, "seat-stop"))}`; });
+  await step(page, "a text that is no number", async () => { await id(page, "seat-size-input").fill("1,5"); await expect(id(page, "seat-size-other")).toContainText("Use a dot"); await expect(id(page, "seat-submit")).toBeDisabled(); await id(page, "seat-size-input").fill(""); return words(id(page, "seat-size-other")); });
+  await step(page, "half of it closed", async () => { const t = await close(page, 50); await expect(held(page)).toContainText(/\$(5|6)\d/, { timeout: 20_000 }); return `${t} | ${await words(held(page))}`; });
+  await step(page, "all of it closed from its row", async () => { const t = await close(page); await expect(held(page)).toHaveCount(0, { timeout: 20_000 }); expect(signer.approvals - before).toBe(1); return t; });
+  await step(page, "short", async () => { const t = await order(page, "short", "60"); await expect(held(page)).toHaveAttribute("data-side", "short", { timeout: 20_000 }); return `${t} | ${await words(held(page))}`; });
+  if (SERVERS) {
+    const { execSync } = await import("node:child_process");
+    try {
+      await step(page, "servers away: a close with the wallet", async () => {
+        execSync(`${SERVERS} stop 1 2`); await page.waitForTimeout(3_000);
+        await openClose(page);
+        await expect(page.locator('[data-testid="seat-away"]:visible').first()).toBeVisible({ timeout: 25_000 }); await quiet(page); const a = signer.approvals; await id(page, "close-here").getByTestId("seat-ask-close").click(); await expect(page.locator('[data-testid="seat-asked"]:visible').first()).toBeVisible({ timeout: 45_000 }); expect(signer.approvals - a).toBe(1); return words(page.locator('[data-testid="seat-asked"]:visible').first());
+      });
+      await step(page, "the network closes it", async () => { await expect(held(page)).toHaveCount(0, { timeout: 90_000 }); const t = await told(page, "done", /Closed/); expect(t).toContain("Close with your wallet"); return t; });
+    } finally { execSync(`${SERVERS} start 1 2`); }
+  } else await step(page, "the short closed", () => close(page));
+  await step(page, "the money out", async () => { await page.waitForTimeout(4_000); if (PHONE) await page.keyboard.press("Escape"); await money(page); await quiet(page); await expect(id(page, "seat-withdraw")).toBeEnabled({ timeout: 60_000 }); await id(page, "seat-withdraw").click(); return told(page, "done", /Withdrawn/, 60_000); });
+  await step(page, "another market keeps no amount of this one", async () => {
+    if (await isPhone(page) && (await id(page, "ticket-sheet").isVisible())) await page.keyboard.press("Escape");
+    await ticket(page); await id(page, "seat-size-input").fill("77"); if (PHONE) await page.keyboard.press("Escape");
+    if (PHONE) await id(page, "lean-market-select-open").click(); const other = page.locator(`[data-testid="lean-market-option"]:not([data-value="${MARKET}"]):visible`).first(); if (!(await other.isVisible({ timeout: 10_000 }).catch(() => false))) return "only one market here";
+    const k = await other.getAttribute("data-value"); await other.click(); await expect(id(page, "lean-market-select")).toHaveAttribute("data-value", k!, { timeout: 10_000 }); expect(new URL(page.url()).pathname).toBe(`/trade/${k}`); await ticket(page); await expect(id(page, "seat-size-input")).toHaveValue(""); await expect(id(page, "seat-submit")).toBeDisabled(); return `now on ${k}`;
+  });
+  if (process.env.LEAN_E2E_NO_INDEXER !== "1") await step(page, "its trades are in the history", async () => {
+    const rows = page.getByTestId("lean-portfolio-history-row"); for (let i = 0; i < 8 && (await rows.count()) < 2; i++) { await page.goto("/portfolio#history"); await expect(rows.nth(1)).toBeVisible({ timeout: 25_000 }).catch(() => {}); }
+    expect(await rows.count()).toBeGreaterThanOrEqual(2); return words(rows.first());
+  });
+  console.log(`noise: ${JSON.stringify([...new Set(noise)], null, 1)}`);
+});

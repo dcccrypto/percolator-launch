@@ -1,0 +1,29 @@
+/**
+ * What an owner has to hear about, said once, in the header: a position close to liquidation, a market that has ended with money of theirs in it, and money that waits to be taken.
+ * Display only. A figure that is not known says nothing here: no notice is made from a guess.
+ */
+
+export interface OwnerFacts {
+  positions: readonly { market: string; name: string; side: "long" | "short"; health: "ok" | "near" | "liquidatable" | "unknown" | null }[];
+  markets: readonly { market: string; name: string; ended: boolean; /** the wallet's money is the pool */ pool: boolean; /** money of theirs in it with no position, atoms */ idle: bigint; hasPosition: boolean }[];
+  fees: readonly { market: string; name: string; claimable: bigint }[];
+  buffers: readonly { market: string; name: string; ready: boolean }[];
+}
+export interface OwnerNotice { id: string; tone: "warn" | "act"; text: string; href: string }
+
+/** under this a claim or a leftover is not worth a press */
+export const NOTICE_FLOOR = 10_000n;
+const usd = (v: bigint) => `$${(v / 1_000_000n).toLocaleString("en-US")}.${String((v / 10_000n) % 100n).padStart(2, "0")}`;
+
+/** losses that can still be avoided come first, then markets that ended, then money that waits */
+export function ownerNotices(f: OwnerFacts): OwnerNotice[] {
+  const out: OwnerNotice[] = [];
+  for (const p of f.positions) if (p.health === "liquidatable" || p.health === "near")
+    out.push({ id: `liq-${p.market}`, tone: "warn", href: `/trade/${p.market}`, text: p.health === "near" ? `${p.name} ${p.side} is close to liquidation` : `${p.name} ${p.side} can be liquidated now` });
+  for (const m of f.markets) if (m.ended && (m.hasPosition || m.pool || m.idle >= NOTICE_FLOOR))
+    out.push({ id: `end-${m.market}`, tone: "warn", href: m.pool ? `/my-markets/${m.market}` : `/trade/${m.market}`, text: `${m.name} has ended: take your money out` });
+  for (const x of f.fees) if (x.claimable >= NOTICE_FLOOR) out.push({ id: `fee-${x.market}`, tone: "act", href: `/my-markets/${x.market}`, text: `${usd(x.claimable)} of fees to claim in ${x.name}` });
+  for (const b of f.buffers) if (b.ready) out.push({ id: `buf-${b.market}`, tone: "act", href: `/my-markets/${b.market}`, text: `Your loss buffer in ${b.name} can be taken out` });
+  for (const m of f.markets) if (!m.ended && !m.hasPosition && m.idle >= NOTICE_FLOOR) out.push({ id: `idle-${m.market}`, tone: "act", href: "/portfolio#positions", text: `${usd(m.idle)} waits in ${m.name}` });
+  return out;
+}

@@ -4,16 +4,22 @@
  * Uses `TRUSTED_PROXY_DEPTH` (parsed by lib/trusted-proxy-depth.ts, the same parser
  * middleware.ts uses) to determine how many hops to peel off the `x-forwarded-for` chain
  * (rightmost hop is most-trusted). Behind a proxy (depth > 0) it falls back to `x-real-ip`
- * if the forwarded-for header is absent, then "unknown". Depth 0 means no proxy, so no
+ * if the forwarded-for header is absent (and only then), then "unknown". Depth 0 means no proxy, so no
  * forwarded header is trusted at all (#3483) and the result is "unknown".
+ *
+ * What comes back names a CALLER: over IPv6 one connection is given a whole /64, so all of those addresses are one (normalizeAddress).
  */
 import { isIPv4, isIPv6 } from "net";
 import type { NextRequest } from "next/server";
+import { normalizeAddress } from "@/lib/chart/ws-guards";
 import { trustedProxyDepth } from "@/lib/trusted-proxy-depth";
 
 function isValidIp(s: string): boolean {
   return isIPv4(s) || isIPv6(s);
 }
+
+/** some proxies write the port too: 1.2.3.4:5678, [2001:db8::1]:5678 */
+const bare = (s: string): string => /^\[([^\]]+)\](?::\d+)?$/.exec(s)?.[1] ?? /^(\d+\.\d+\.\d+\.\d+):\d+$/.exec(s)?.[1] ?? s;
 
 export function getClientIp(req: NextRequest): string {
   const PROXY_DEPTH = trustedProxyDepth();
@@ -28,12 +34,15 @@ export function getClientIp(req: NextRequest): string {
     if (ips.length > 0) {
       const clientIdx = Math.max(0, ips.length - PROXY_DEPTH);
       const candidate = ips[clientIdx];
-      if (candidate && isValidIp(candidate)) return candidate;
+      const ip = candidate ? bare(candidate) : "";
+      if (isValidIp(ip)) return normalizeAddress(ip);
     }
+    // the proxy wrote something here that is no address: another header, which the caller may have written, does not stand in for it
+    return "unknown";
   }
 
   const realIp = req.headers.get("x-real-ip");
-  if (realIp && isValidIp(realIp)) return realIp;
+  if (realIp && isValidIp(realIp)) return normalizeAddress(realIp);
 
   return "unknown";
 }

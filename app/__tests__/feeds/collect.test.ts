@@ -1,9 +1,11 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { collectFacts, decodeMint, MAX_BYTES, poolDex, resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
+import { collectFacts, decodeMint, MAX_BYTES, poolDex, quoteAtPrice, resetCollectCache, SLICE, UpstreamError, failedName } from "@/lib/feeds/collect";
 import { searchTokens } from "@/lib/feeds/tokens";
 import { judge, RULES } from "@/lib/feeds/rules";
 import { QUOTES, SOL_MINT, USDC_MINT } from "@/lib/feeds/user-policy";
+import moreFx from "../live/fixtures/more-pools.json";
+import userFx from "../live/fixtures/user-pools.json";
 import { World, NOW, key, mintData, poolData, programOf } from "./world";
 
 let w: World;
@@ -12,13 +14,27 @@ beforeEach(() => { resetCollectCache(); w = new World(); });
 describe("pool identity comes from the chain", () => {
   it.each(["wp", "rc", "r4", "rl", "ps", "md", "m2"])("%s: owner program and both mints, either order", (dex) => {
     const mint = key(), owner = programOf(dex);
-    const read = (data: Buffer, o = owner) => poolDex({ owner: o, data: data.subarray(0, 464) }, mint, SOL_MINT);
+    const read = (data: Buffer, o = owner) => poolDex({ owner: o, data: data.subarray(0, SLICE) }, mint, SOL_MINT);
     expect(read(poolData(dex, mint, SOL_MINT))).toBe(dex);
     expect(read(poolData(dex, SOL_MINT, mint))).toBe(dex);
     expect(read(poolData(dex, mint, USDC_MINT))).toBeNull();
     expect(read(poolData(dex, key(), SOL_MINT))).toBeNull();
     expect(read(poolData(dex, mint, SOL_MINT), key())).toBeNull();
     expect(read(Buffer.alloc(8))).toBeNull();
+  });
+  /** [dex, what is wrong, how] */
+  const DEAD: [string, string, (d: Buffer) => Buffer][] = [
+    ["r4", "swaps off (status 1)", (d) => { d[0] = 1; return d; }], ["r4", "a status that only starts with 6", (d) => { d[3] = 1; return d; }],
+    ["rc", "no pool account", (d) => { d.fill(0, 0, 8); return d; }], ["rc", "swaps off", (d) => { d[329] = 4; return d; }],
+    ["ps", "150 bytes and no pool", (d) => Buffer.from(d.subarray(0, 150)).fill(0, 0, 8)], ["ps", "a size no pool has", (d) => Buffer.from(d.subarray(0, 299))],
+    ["rl", "swaps off", (d) => { d[389] = 16; return d; }], ["rl", "no liquidity at the price", (d) => d.fill(0, 237, 253)],
+    ["wp", "no liquidity at the price", (d) => d.fill(0, 49, 65)], ["wp", "another account of the program", (d) => { d[0] = 1; return d; }],
+    ["md", "swaps off", (d) => { d[82] = 1; return d; }], ["m2", "swaps off", (d) => { d[481] = 1; return d; }],
+    ["m2", "no liquidity at the price", (d) => d.fill(0, 360, 376)], ["m2", "priced by another rule", (d) => { d[484] = 2; return d; }],
+  ];
+  it.each(DEAD)("%s that a price server cannot read is no pool: %s", (dex, _what, spoil) => {
+    const mint = key(), read = (data: Buffer) => poolDex({ owner: programOf(dex), data }, mint, SOL_MINT);
+    expect(read(poolData(dex, mint, SOL_MINT))).toBe(dex); expect(read(spoil(poolData(dex, mint, SOL_MINT)))).toBeNull();
   });
   it("drops a pool DexScreener names that the chain does not confirm", async () => {
     const t = w.add({ pools: [
@@ -31,11 +47,66 @@ describe("pool identity comes from the chain", () => {
     expect(f!.pools[0]!.priceUsd).toBeCloseTo(0.01);
     expect(f!.pools[0]!.quoteSideUsd).toBeCloseTo(15_000);
   });
+  // live-test-1225, 26 Dec: the orders of a token whose pool keeps its money far from the price are all refused, so its market must not be let in for what the vaults hold
+  it.each(["wp", "rl", "m2"])("%s: only the SOL that lies at the price counts, on either side of the pool", async (dex) => {
+    const bits = dex === "m2" ? 64n : 0n, root = 1n << 63n; // the root of the price is 1/2: 40 SOL at the price are a liquidity of 80 as the second token, of 20 as the first
+    for (const [first, liquidity] of [[false, 80_000_000_000n], [true, 20_000_000_000n]] as const) {
+      const mint = key(), data = first ? poolData(dex, SOL_MINT, mint, [liquidity << bits, root]) : poolData(dex, mint, SOL_MINT, [liquidity << bits, root]), account = { owner: programOf(dex), data };
+      expect(quoteAtPrice(account, "SOL")).toBe(40);
+      w.add({ mint, pools: [{ dex, liq: 900_000, account }] }); const [f] = await collectFacts([mint], w.fetch);
+      expect(f!.pools[0]!.quoteSideUsd).toBeCloseTo(4_000); const v = judge(f!, RULES.devnet, NOW);
+      expect(v.status).toBe("refused"); expect(v.reasons.join(" ")).toMatch(/No pool holds at least \$5,500 on each side \(the token, and SOL, USDC or USDT\) at its price/);
+      // 1,000 times as much at the price: then it is the vault that says how much
+      const deep = first ? poolData(dex, SOL_MINT, mint, [(liquidity * 1000n) << bits, root]) : poolData(dex, mint, SOL_MINT, [(liquidity * 1000n) << bits, root]);
+      resetCollectCache(); const w2 = new World(); w2.add({ mint, pools: [{ dex, liq: 900_000, account: { ...account, data: deep } }] }); const [g] = await collectFacts([mint], w2.fetch);
+      expect(g!.pools[0]!.quoteSideUsd).toBeCloseTo(450_000); expect(judge(g!, RULES.devnet, NOW).status).toBe("ok"); resetCollectCache();
+    }
+    expect(quoteAtPrice({ owner: programOf(dex), data: poolData(dex, key(), SOL_MINT, [1n << 100n, 0n]) }, "SOL")).toBe(0);
+  });
+  // the numbers are what the price servers' own code (percolator-oracle-keeper 37c148f, pushfeed/sources/pool.ts `depth`) says for these accounts as they were on mainnet
+  it("real pools: the same dollars at the price as the price servers count", () => {
+    const more = moreFx.pools as unknown as { dex: string; pool: string; poolData: string }[], user = userFx as unknown as Record<string, { account: { data: string } }>, bytes = (x: string) => Buffer.from(x, "base64");
+    const pool = (at: string) => bytes(more.find((p) => p.pool.startsWith(at))!.poolData);
+    expect(quoteAtPrice({ owner: programOf("wp"), data: pool("C1MgLo") }, "SOL")).toBe(34065.413164034);
+    expect(quoteAtPrice({ owner: programOf("m2"), data: pool("7FZSue") }, "SOL")).toBe(327.989290945);
+    expect(quoteAtPrice({ owner: programOf("rl"), data: bytes(user.clmm_trump_usdc!.account.data) }, "USDC")).toBe(225230.003475);
+    expect(quoteAtPrice({ owner: programOf("rl"), data: bytes(user.clmm_ray_sol!.account.data) }, "SOL")).toBe(54518.110697534); // SOL is the pool's first token
+  });
+  it("the pools without such a range are counted by their vaults", () => { for (const dex of ["rc", "r4", "ps"]) expect(quoteAtPrice({ owner: programOf(dex), data: poolData(dex, key(), SOL_MINT) }, "SOL")).toBeNull(); });
   it("reads a mint only from a token program's mint account", () => {
     const owner = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-    expect(decodeMint({ owner, data: mintData(9, true, false) })).toEqual({ decimals: 9, mintable: true, freezable: false });
+    expect(decodeMint({ owner, data: mintData(9, true, false) })).toEqual({ decimals: 9, mintable: true, freezable: false, traps: [] });
     expect(decodeMint({ owner: key(), data: mintData() })).toBeNull();
     expect(decodeMint({ owner, data: Buffer.alloc(165, 1) })).toBeNull();
+  });
+});
+
+describe("Token-2022: what an extension lets the issuer do", () => {
+  const T22 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+  /** a Token-2022 mint with these extensions: [type, data] */
+  const mint22 = (...ext: [number, Buffer][]) => Buffer.concat([mintData(), Buffer.alloc(83), Buffer.from([1]), ...ext.flatMap(([t, d]) => { const h = Buffer.alloc(4); h.writeUInt16LE(t, 0); h.writeUInt16LE(d.length, 2); return [h, d]; })]);
+  const traps = (...ext: [number, Buffer][]) => decodeMint({ owner: T22, data: mint22(...ext).subarray(0, SLICE) })!.traps!;
+  const zero = (n: number) => Buffer.alloc(n), set = (n: number, at = 0) => { const b = Buffer.alloc(n); b[at] = 7; return b; };
+  it.each<[string, number, Buffer, RegExp]>([
+    ["transfer fee: a rate", 1, set(108, 106), /fee on every transfer/], ["transfer fee: a key that can set one", 1, set(108, 0), /fee on every transfer/], ["frozen from the start", 6, Buffer.from([2]), /frozen/],
+    ["not transferable", 9, zero(0), /cannot be transferred/], ["interest", 10, zero(52), /units/], ["permanent delegate", 12, set(32, 5), /out of anybody's wallet/], ["transfer hook", 14, set(64, 40), /own program/],
+    ["a key that can set a hook", 14, set(64, 1), /own program/], ["scaled amounts", 25, zero(56), /units/], ["pausable", 26, set(33, 1), /paused/], ["one nobody knows yet", 99, zero(8), /does not know/],
+  ])("%s", (_n, type, data, why) => {
+    expect(traps([type, data])).toEqual([expect.stringMatching(why)]);
+    expect(traps([18, set(64)], [19, set(300)], [type, data])).toHaveLength(1); // also behind the harmless ones
+  });
+  it("switched off for good, or only a name, is no trap", () => {
+    expect(traps()).toEqual([]);
+    expect(traps([18, set(64)], [19, set(400)], [3, set(32)])).toEqual([]);
+    expect(traps([1, zero(108)], [6, Buffer.from([1])], [12, zero(32)], [14, zero(64)], [26, zero(33)])).toEqual([]);
+  });
+  it("a list that is cut off or broken is a trap, never a pass", () => {
+    expect(traps([19, set(3_000)], [12, set(32)])).toHaveLength(1);
+    expect(decodeMint({ owner: T22, data: mint22([12, set(32)]).subarray(0, 190) })!.traps).toHaveLength(1);
+  });
+  it("refuses the token in one sentence", async () => {
+    const { mint } = w.add({ account: { owner: T22, data: mint22([12, set(32)]) } });
+    expect((await searchTokens(mint, RULES.devnet, w.fetch, NOW))[0]!.check).toMatchObject({ status: "refused", reasons: ["This token lets one key take tokens out of anybody's wallet. A market on it would not be fair to traders."] });
   });
 });
 
@@ -99,6 +170,12 @@ describe("token search", () => {
 
 describe("busy services", () => {
   afterEach(() => { vi.useRealTimers(); });
+  it("lookups that arrive while one is on its way go together in the next", async () => {
+    const mints = Array.from({ length: 6 }, () => w.add().mint), first = collectFacts([mints[0]!], w.fetch);
+    const facts = (await Promise.all([first, ...mints.slice(1).map((m) => collectFacts([m], w.fetch))])).map(([f]) => f!.mint);
+    expect(facts).toEqual(mints);
+    expect(w.requests.filter((r) => r.url.includes("/v2/search")).length).toBeLessThanOrEqual(2);
+  });
   it("a search asks Jupiter once, plus one verified list an hour, however many unverified tokens it finds", async () => {
     for (let i = 0; i < 8; i++) w.add({ symbol: `DOG${i}`, verified: false });
     w.add({ symbol: "DOG3" });
@@ -177,5 +254,13 @@ describe("the Jupiter key", () => {
     vi.stubEnv("JUPITER_API_KEY", "  k-123 \n");
     await collectFacts([w.add().mint], w.fetch);
     expect(w.requests[0]).toMatchObject({ url: expect.stringContaining("https://api.jup.ag/"), headers: { "x-api-key": "k-123" } });
+  });
+});
+
+describe("what a log may say about a failed service", () => {
+  it("the host and the status, and never another message", () => {
+    expect(failedName(new UpstreamError("lite-api.jup.ag: status 429"))).toBe("lite-api.jup.ag: status 429");
+    expect(failedName(new UpstreamError("lite-api.jup.ag: bad header SECRET"))).toBe("UpstreamError");
+    expect(failedName(new TypeError("SECRET"))).toBe("TypeError");
   });
 });

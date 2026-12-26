@@ -17,6 +17,7 @@ interface NavDropdownProps {
 export const NavDropdown: FC<NavDropdownProps> = ({ label, items }) => {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const pathname = usePathname();
   const timeoutRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -42,13 +43,19 @@ export const NavDropdown: FC<NavDropdownProps> = ({ label, items }) => {
   // Close on escape
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key !== "Escape") return;
+      // focus must not stay on an item that is about to be hidden
+      if (ref.current?.contains(document.activeElement)) triggerRef.current?.focus();
+      setOpen(false);
     };
     if (open) {
       document.addEventListener("keydown", onKey);
       return () => document.removeEventListener("keydown", onKey);
     }
   }, [open]);
+
+  // Close on route change (the header stays mounted)
+  useEffect(() => { setOpen(false); }, [pathname]);
 
   // Close on outside click
   useEffect(() => {
@@ -71,6 +78,7 @@ export const NavDropdown: FC<NavDropdownProps> = ({ label, items }) => {
       onMouseLeave={handleMouseLeave}
     >
       <button
+        ref={triggerRef}
         onClick={() => setOpen(!open)}
         aria-expanded={open}
         aria-haspopup="true"
@@ -123,7 +131,7 @@ export const NavDropdown: FC<NavDropdownProps> = ({ label, items }) => {
               tabIndex={open ? 0 : -1}
               onClick={() => setOpen(false)}
               className={[
-                "block px-4 py-2.5 text-sm transition-colors duration-150",
+                "block px-4 py-2.5 text-sm transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent)]",
                 active
                   ? "text-[var(--accent-text)] bg-[var(--accent)]/[0.06]"
                   : "text-[var(--text)] hover:bg-[var(--bg-surface)]",

@@ -19,7 +19,7 @@ export const ConnectionBarView: FC<{ degraded: boolean; stalled?: boolean; onRet
       data-testid="connection-bar"
       role="status"
       aria-live="polite"
-      className="flex h-7 items-center justify-center gap-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] text-[11px] text-[var(--text-secondary)]"
+      className="flex min-h-7 shrink-0 items-center justify-center gap-2 border-b border-line bg-raised px-3 py-1 text-[12px] leading-[18px] text-soft"
     >
       <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--warning)]" />
       {CONNECTION_STALLED_TEXT}
@@ -27,7 +27,7 @@ export const ConnectionBarView: FC<{ degraded: boolean; stalled?: boolean; onRet
         type="button"
         data-testid="connection-retry"
         onClick={onRetry}
-        className="border border-[var(--border)] px-2 py-px text-[10px] text-[var(--text)] hover:border-[var(--accent)]/40"
+        className="!min-h-0 cursor-pointer rounded-panel border border-line-strong px-2 text-ink hover:border-act"
       >
         Retry
       </button>
@@ -37,7 +37,7 @@ export const ConnectionBarView: FC<{ degraded: boolean; stalled?: boolean; onRet
       data-testid="connection-bar"
       role="status"
       aria-live="polite"
-      className="flex h-7 items-center justify-center gap-2 border-b border-[var(--border)] bg-[var(--bg-elevated)] text-[11px] text-[var(--text-secondary)]"
+      className="flex min-h-7 shrink-0 items-center justify-center gap-2 border-b border-line bg-raised px-3 py-1 text-[12px] leading-[18px] text-soft"
     >
       <span aria-hidden="true" className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--text-muted)]" />
       {CONNECTION_BAR_TEXT}

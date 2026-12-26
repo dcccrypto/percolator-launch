@@ -15,6 +15,9 @@ import { isReconnectFallbackEligible, useWalletNeedsReconnect } from "@/hooks/us
 import { useMenuDismiss } from "@/hooks/useMenuDismiss";
 import { useOptionalToast } from "@/hooks/useToast";
 import { copyAddress } from "@/lib/copy-address";
+import { buttonCls } from "@/components/lean/kit/button";
+import { menuItemCls } from "@/components/lean/kit/layer";
+import { WALLET_BOX, WALLET_MENU } from "./wallet-look";
 import { AccountSecurityModal } from "@/components/wallet/AccountSecurityModal";
 
 /**
@@ -81,7 +84,7 @@ export const ConnectButtonPrivyInner: FC = () => {
         (a): a is WalletLinkedAccount => a.type === "wallet",
       )?.address;
     if (!addr) return "";
-    return `${addr.slice(0, 4)}...${addr.slice(-4)}`;
+    return `${addr.slice(0, 4)}…${addr.slice(-4)}`;
   }, [activeWallet, user]);
 
   const network = useMemo(() => getConfig().network, []);
@@ -116,8 +119,9 @@ export const ConnectButtonPrivyInner: FC = () => {
   if (!ready) {
     return (
       <button
+        data-k="wallet"
         disabled
-        className="min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium text-[var(--text-muted)] opacity-50"
+        className={`${buttonCls("plain")} opacity-60`}
       >
         Loading…
       </button>
@@ -131,7 +135,8 @@ export const ConnectButtonPrivyInner: FC = () => {
           onClick={() => reconnectWallet()}
           data-testid="wallet-connect"
           data-state="reconnect"
-          className="min-h-10 rounded-sm border border-[var(--warning)]/50 bg-[var(--warning)]/10 px-4 text-[13px] font-medium text-[var(--text)] transition-all duration-200 hover:bg-[var(--warning)]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
+          data-k="wallet"
+          className={`${buttonCls("plain")} border-warn/50 text-warn`}
           aria-label="Reconnect wallet"
           title={displayAddress ? `Reconnect ${displayAddress}` : undefined}
         >
@@ -143,7 +148,8 @@ export const ConnectButtonPrivyInner: FC = () => {
             noteUserLogout();
             logout();
           }}
-          className="min-h-10 rounded-sm border border-[var(--border)] px-2 text-[13px] text-[var(--text-muted)] transition-colors hover:text-[var(--error)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          data-k="wallet"
+          className={buttonCls("quiet")}
           aria-label="Disconnect"
           title="Disconnect"
         >
@@ -161,16 +167,12 @@ export const ConnectButtonPrivyInner: FC = () => {
         data-testid="wallet-connect"
         data-state={authenticated ? "connected" : "disconnected"}
         onClick={handleClick}
-        className={[
-          "min-h-10 max-w-[10rem] truncate rounded-sm border px-4 text-[13px] font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]",
-          authenticated
-            ? "text-[var(--accent)] border-[var(--accent)]/30 bg-[var(--accent)]/[0.06] hover:bg-[var(--accent)]/[0.12]"
-            : "text-[var(--text)] border-[var(--accent)] bg-[var(--accent)]/20 hover:bg-[var(--accent)]/30",
-        ].join(" ")}
+        data-k="wallet"
+        className={authenticated ? WALLET_BOX : buttonCls("act")}
         aria-label={authenticated ? `Wallet: ${displayAddress || "connected"}` : "Connect wallet"}
         aria-expanded={authenticated ? menuOpen : undefined}
       >
-        {authenticated ? (displayAddress || "Wallet") : "Connect"}
+        {authenticated ? <><span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-long" />{displayAddress || "Wallet"}</> : "Connect"}
       </button>
 
       {!authenticated && needsReset ? (
@@ -201,24 +203,25 @@ export const ConnectButtonPrivyInner: FC = () => {
       ) : null}
 
       {menuOpen && authenticated && (
-        <div className="absolute right-0 top-full mt-1 min-w-[160px] rounded-md border border-[var(--border)] bg-[var(--bg)] p-1 shadow-lg z-50">
-          <div className="px-3 py-2 text-[11px] text-[var(--text-muted)] font-mono truncate">
+        <div className={WALLET_MENU}>
+          <div className="fig break-all px-2.5 py-2 text-[11.5px] leading-4 text-soft">
             {activeWallet?.address}
           </div>
-          <div className="h-px bg-[var(--border)] my-1" />
+          <div className="my-1 h-px bg-line" />
           <button
             onClick={() => {
               setMenuOpen(false);
               setAccountOpen(true);
             }}
-            className="w-full px-3 py-1.5 text-left text-[13px] text-[var(--text-secondary)] hover:bg-[var(--accent)]/[0.06] rounded-sm transition-colors"
+            data-k="item"
+            className={menuItemCls}
           >
             Account and Security
           </button>
           <Link
             href="/wallet"
             onClick={() => setMenuOpen(false)}
-            className="block w-full px-3 py-1.5 text-left text-[13px] text-[var(--text-secondary)] hover:bg-[var(--accent)]/[0.06] rounded-sm transition-colors"
+            className={menuItemCls}
           >
             Manage Wallet
           </Link>
@@ -227,7 +230,8 @@ export const ConnectButtonPrivyInner: FC = () => {
               void copyAddress(activeWallet?.address ?? "", toast);
               setMenuOpen(false);
             }}
-            className="w-full px-3 py-1.5 text-left text-[13px] text-[var(--text-secondary)] hover:bg-[var(--accent)]/[0.06] rounded-sm transition-colors"
+            data-k="item"
+            className={menuItemCls}
           >
             Copy address
           </button>
@@ -241,7 +245,8 @@ export const ConnectButtonPrivyInner: FC = () => {
                 setMenuOpen(false);
               }}
               disabled={!canFund}
-              className="w-full px-3 py-1.5 text-left text-[13px] text-[var(--text-secondary)] hover:bg-[var(--accent)]/[0.06] rounded-sm transition-colors disabled:opacity-40"
+              data-k="item"
+            className={`${menuItemCls} disabled:opacity-40`}
             >
               Add funds
             </button>
@@ -249,7 +254,7 @@ export const ConnectButtonPrivyInner: FC = () => {
             <Link
               href="/faucet"
               onClick={() => setMenuOpen(false)}
-              className="block w-full px-3 py-1.5 text-left text-[13px] text-[var(--text-secondary)] hover:bg-[var(--accent)]/[0.06] rounded-sm transition-colors"
+              className={menuItemCls}
             >
               Get test funds
             </Link>
@@ -261,7 +266,8 @@ export const ConnectButtonPrivyInner: FC = () => {
               setMenuOpen(false);
             }}
             disabled={!canExport}
-            className="w-full px-3 py-1.5 text-left text-[13px] text-[var(--text-secondary)] hover:bg-[var(--accent)]/[0.06] rounded-sm transition-colors disabled:opacity-40"
+            data-k="item"
+            className={`${menuItemCls} disabled:opacity-40`}
           >
             Export key
           </button>
@@ -272,7 +278,8 @@ export const ConnectButtonPrivyInner: FC = () => {
               logout();
               setMenuOpen(false);
             }}
-            className="w-full px-3 py-1.5 text-left text-[13px] text-[var(--error)] hover:bg-[var(--error)]/[0.06] rounded-sm transition-colors"
+            data-k="item"
+            className={menuItemCls}
           >
             Disconnect
           </button>

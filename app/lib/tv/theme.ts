@@ -9,7 +9,7 @@
  *   2. overrides: pane, grid, scales and series colours (applied above the ramps,
  *      re-applied on every site theme switch).
  *   3. public/tv-theme/percolator.css: toolbar/popup CSS variables.
- * The library's own font is kept: the site's JetBrains Mono is self-hosted by
+ * The library's own font is kept: the site's fonts are self-hosted by
  * next/font under hashed names the chart iframe cannot reference.
  */
 import type { ChartTheme } from "@/hooks/useChartTheme";
@@ -54,7 +54,7 @@ export function colorRamp(base: string, lightEnd = "#FFFFFF", darkEnd = "#000000
 }
 
 /** Page background per theme (globals.css --bg). The grey ramp ends here so dark UI surfaces match the site. */
-const PAGE_BG: Record<SiteThemeName, string> = { dark: "#0A0A0F", light: "#F8F8FC" };
+const PAGE_BG: Record<SiteThemeName, string> = { dark: "#08080D", light: "#EDEDF3" };
 
 function themeColors(name: SiteThemeName, t: ChartTheme): TvThemeColors {
   const darkEnd = PAGE_BG.dark;
@@ -123,6 +123,9 @@ export function chartOverrides(t: ChartTheme): Record<string, string | number | 
     "linetoolray.linecolor": ACCENT,
   };
 }
+
+/** the lean chart: no tag for the volume on the price axis, where the newest candle's few cents read like a price */
+export const leanChartOverrides = (t: ChartTheme): Record<string, string | number | boolean> => ({ ...chartOverrides(t), "scalesProperties.showStudyLastValue": false });
 
 /** Volume study colours (constructor `studies_overrides`). */
 export function studiesOverrides(t: ChartTheme): Record<string, string | number | boolean> {

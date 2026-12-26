@@ -1,17 +1,24 @@
 "use client";
 
 import { isLeanEngine } from "@/lib/engine/config";
+import dynamic from "next/dynamic";
 import { FC, useCallback, useMemo, useState, useRef, useEffect, useSyncExternalStore } from "react";
 import { useToast } from "@/hooks/useToast";
 import { useMenuDismiss } from "@/hooks/useMenuDismiss";
 import { copyAddress } from "@/lib/copy-address";
 import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
+import { getNetwork } from "@/lib/config";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { usePrivyAvailable } from "@/hooks/usePrivySafe";
 import { useWalletAdapterAvailable } from "@/hooks/useWalletAdapterAvailable";
+import { buttonCls } from "@/components/lean/kit/button";
+import { menuItemCls } from "@/components/lean/kit/layer";
+import { WALLET_BOX, WALLET_MENU } from "./wallet-look";
 import { ConnectButtonPlaceholder } from "./ConnectButtonPlaceholder";
-import { ConnectButtonPrivyInner } from "./ConnectButtonPrivyInner";
+
+// Loaded only where Privy is configured: its account window brings the animation library with it.
+const ConnectButtonPrivyInner = dynamic(() => import("./ConnectButtonPrivyInner").then((m) => m.ConnectButtonPrivyInner).catch(() => ConnectButtonPlaceholder));
 
 /**
  * Wallet connect button — backs Privy (primary) or wallet-adapter (fallback).
@@ -37,8 +44,9 @@ export const ConnectButton: FC = () => {
   // Neither Privy nor wallet-adapter — read-only mode
   return (
     <button
+      data-k="wallet"
       disabled
-      className="min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium text-[var(--text-muted)] opacity-50"
+      className={`${buttonCls("plain")} opacity-60`}
       aria-label="Wallet unavailable"
     >
       Connect
@@ -53,6 +61,12 @@ const SUPPORTED_WALLETS = [
   { name: "Phantom", installUrl: "https://phantom.com/download" },
   { name: "Solflare", installUrl: "https://solflare.com/download" },
   { name: "Backpack", installUrl: "https://backpack.app/download" },
+] as const;
+
+/** the wallets' own "browse" links (their documented universal links): the address of this page, opened inside the wallet */
+const OPEN_IN = [
+  { name: "Phantom", url: (at: string, from: string) => `https://phantom.app/ul/browse/${encodeURIComponent(at)}?ref=${encodeURIComponent(from)}` },
+  { name: "Solflare", url: (at: string, from: string) => `https://solflare.com/ul/v1/browse/${encodeURIComponent(at)}?ref=${encodeURIComponent(from)}` },
 ] as const;
 
 /**
@@ -87,7 +101,7 @@ const ConnectButtonAdapterInner: FC = () => {
   const displayAddress = useMemo(() => {
     if (!publicKey) return "";
     const addr = publicKey.toBase58();
-    return `${addr.slice(0, 4)}...${addr.slice(-4)}`;
+    return `${addr.slice(0, 4)}…${addr.slice(-4)}`;
   }, [publicKey]);
 
   // Wallets that are installed or loadable in the current browser
@@ -100,6 +114,8 @@ const ConnectButtonAdapterInner: FC = () => {
       ),
     [wallets],
   );
+
+  const phone = menuOpen && typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches;
 
   // Close menu on outside click or Escape
   useMenuDismiss(menuOpen, setMenuOpen, menuRef);
@@ -126,10 +142,11 @@ const ConnectButtonAdapterInner: FC = () => {
   if (connecting) {
     return (
       <button
+        data-k="wallet"
         disabled
-        className="min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium text-[var(--text-muted)] opacity-70"
+        className={`${buttonCls("plain")} opacity-70`}
       >
-        Connecting...
+        Connecting…
       </button>
     );
   }
@@ -141,40 +158,45 @@ const ConnectButtonAdapterInner: FC = () => {
           onClick={() => setMenuOpen((v) => !v)}
           data-testid="wallet-connect"
           data-state="connected"
-          className="min-h-10 max-w-[10rem] truncate rounded-sm border border-[var(--accent)]/30 bg-[var(--accent)]/[0.06] px-4 text-[13px] font-medium text-[var(--accent)] transition-all duration-200 hover:bg-[var(--accent)]/[0.12] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+          data-k="wallet"
+          className={WALLET_BOX}
           aria-label={`Wallet: ${displayAddress}`}
           aria-expanded={menuOpen}
         >
-          {displayAddress}
+          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-long" />{displayAddress}
         </button>
         {menuOpen && (
-          <div className="absolute right-0 top-full z-50 mt-1 min-w-[160px] rounded-md border border-[var(--border)] bg-[var(--bg)] p-1 shadow-lg">
-            <div className="truncate px-3 py-2 font-mono text-[11px] text-[var(--text-muted)]">
+          <div className={WALLET_MENU}>
+            <div className="fig break-all px-2.5 py-2 text-[11.5px] leading-4 text-soft">
               {publicKey.toBase58()}
             </div>
-            <div className="my-1 h-px bg-[var(--border)]" />
-            <Link
+            <div className="my-1 h-px bg-line" />
+            {getNetwork() === "mainnet" ? null : <Link
               href="/faucet"
               onClick={() => setMenuOpen(false)}
-              className="block w-full rounded-sm px-3 py-1.5 text-left text-[13px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent)]/[0.06]"
+              className={menuItemCls}
             >
               Get test funds
-            </Link>
+            </Link>}
             <button
+              data-k="item"
+              type="button"
               onClick={() => {
                 void copyAddress(publicKey.toBase58(), toast);
                 setMenuOpen(false);
               }}
-              className="w-full rounded-sm px-3 py-1.5 text-left text-[13px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent)]/[0.06]"
+              className={menuItemCls}
             >
               Copy address
             </button>
             <button
+              data-k="item"
+              type="button"
               onClick={() => {
                 void disconnect();
                 setMenuOpen(false);
               }}
-              className="w-full rounded-sm px-3 py-1.5 text-left text-[13px] text-[var(--error)] transition-colors hover:bg-[var(--error)]/[0.06]"
+              className={menuItemCls}
             >
               Disconnect
             </button>
@@ -198,17 +220,20 @@ const ConnectButtonAdapterInner: FC = () => {
         data-testid="wallet-connect"
         data-state="disconnected"
         aria-expanded={menuOpen}
-        className="min-h-10 rounded-sm border border-[var(--accent)] bg-[var(--accent)]/20 px-4 text-[13px] font-medium text-[var(--text)] transition-all hover:bg-[var(--accent)]/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+        data-k="wallet"
+        className={buttonCls("act")}
       >
-        Connect Wallet
+        Connect wallet
       </button>
       {menuOpen && (
-        <div className="absolute right-0 top-full z-50 mt-1 min-w-[160px] rounded-md border border-[var(--border)] bg-[var(--bg)] p-1 shadow-lg">
+        <div className={WALLET_MENU}>
           {readyWallets.map((w) => (
             <button
+              data-k="item"
+              type="button"
               key={w.adapter.name}
               onClick={() => void handleConnect(w.adapter.name)}
-              className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-[13px] text-[var(--text-secondary)] transition-colors hover:bg-[var(--accent)]/[0.06]"
+              className={menuItemCls}
             >
               {w.adapter.icon ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -218,7 +243,14 @@ const ConnectButtonAdapterInner: FC = () => {
             </button>
           ))}
           {readyWallets.length > 0 && missingWallets.length > 0 ? (
-            <div className="my-1 h-px bg-[var(--border)]" />
+            <div className="my-1 h-px bg-line" />
+          ) : null}
+          {phone && readyWallets.every((w) => w.readyState !== WalletReadyState.Installed) ? (
+            <>
+              {/* a phone browser holds no wallet: the page is opened inside the wallet's own browser instead */}
+              {OPEN_IN.map((o) => <a key={o.name} data-testid={`wallet-open-in-${o.name.toLowerCase()}`} href={o.url(window.location.href, window.location.origin)} className={menuItemCls}>Open in {o.name}</a>)}
+              <div className="my-1 h-px bg-line" />
+            </>
           ) : null}
           {missingWallets.map((s) => (
             <a
@@ -227,7 +259,7 @@ const ConnectButtonAdapterInner: FC = () => {
               target="_blank"
               rel="noreferrer"
               onClick={() => setMenuOpen(false)}
-              className="block w-full rounded-sm px-3 py-2 text-left text-[13px] text-[var(--text-muted)] transition-colors hover:bg-[var(--accent)]/[0.06]"
+              className={menuItemCls}
             >
               Install {s.name}
             </a>

@@ -8,44 +8,51 @@ import { createEngineAdapter } from "./loader";
 import { createAddonsContext } from "./addons/loader";
 import { readMarketItems, listIncomplete } from "./addons/views/read";
 import { recordingFetch, replayFetch, MAX_SNAPSHOT_BYTES, type Snapshot, type SnapshotPage } from "./snapshot";
-import { mergeAccountReads, retryRefusedReads } from "./snapshot-fetch";
-import { invalidateReads } from "./poll";
+import { aheadFetch, mergeAccountReads, retryRefusedReads } from "./snapshot-fetch";
+import { invalidateReads, ownReads } from "./poll";
 import { resetRentCache } from "./rent";
+import { marketHeads } from "./market-heads";
 import type { AddonsContext } from "./addons/context";
 
 /** what a page reads on top of the market list, with no wallet: the page's own functions, so the keys match. A read that fails is left out (the page asks for it itself). */
-const PAGE_READS: Record<SnapshotPage, (ctx: AddonsContext, vault: () => Promise<unknown>) => Promise<unknown>> = {
+const PAGE_READS: Record<SnapshotPage, (ctx: AddonsContext) => Promise<unknown>> = {
   create: async (ctx) => {
     if (!ctx.dep.launcher) return;
-    const L = await import("./addons/launcher");
-    return Promise.allSettled([L.listLauncherMarkets(ctx), L.launchEnv(ctx, null), ...L.listKnownFeeds(ctx).map((f) => L.readFeedState(ctx, f.feed))]);
-  },
-  earn: async (ctx, vault) => {
-    const [t, b, s] = await Promise.all([import("./addons/earn/tranche"), import("./addons/btranche/tranche"), import("./addons/earn/stake")]);
-    return Promise.allSettled([vault(), t.readTranches(ctx, null), b.readCards(ctx, null, undefined, 50 /* all: the transport merges what they read together */), ...s.stakeMarkets(ctx).map((m) => s.readStakeView(ctx, m.symbol, null))]);
+    return (await import("./addons/token-launch")).tokenLaunchEnv(ctx).catch(() => {});
   },
 };
 
 /** `connect` builds the server's Connection with the given transport wrapper (lib/server-rpc getServerConnection), `manifest` = the deployment manifest json */
-export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => typeof fetch) => Connection; manifest: unknown; page?: SnapshotPage | null; now?: () => number; /** no waiting for a busy RPC after this time (Date.now()) */ deadline?: number; /** a complete file made a moment ago (any page): what it holds is not asked again */ base?: Snapshot | null }): Promise<Snapshot> {
+export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => typeof fetch) => Connection; manifest: unknown; page?: SnapshotPage | null; now?: () => number; /** no waiting for a busy RPC after this time (Date.now()) */ deadline?: number; /** the list of price feeds; a file without it still serves the other markets */ feeds?: () => Promise<Record<string, unknown> | null>; /** a complete file made a moment ago (any page): what it holds is not asked again */ base?: Snapshot | null; /** the reads of the last file: started at once (aheadFetch) */ ahead?: readonly string[]; /** told how long each part took (ms since the start) */ took?: (part: string, ms: number) => void }): Promise<Snapshot> {
   const start = (a.now ?? Date.now)(), at = Math.min(start, a.base?.at ?? start); // the oldest read in the file, so that its age is never understated
   const entries: Record<string, unknown> = {};
   // the scans are shared in memory for a minute (sharedRead): on a server that built a file before, they would not be asked again, so they would be missing from this one
   invalidateReads();
   resetRentCache(); // the same for rent sizes: only the first file had them, and every visitor of /create then asked for them
-  let lost = 0;
-  const conn = a.connect((f) => {
+  let lost = 0, ahead: ReturnType<typeof aheadFetch> | undefined;
+  const tell = (part: string) => a.took?.(part, (a.now ?? Date.now)() - start);
+  const reading = a.feeds?.().catch(() => null); // beside the reads that start ahead
+  const connected = a.connect((f) => {
     const asked = retryRefusedReads(f, a.deadline ?? Infinity);
     const counted = (async (i: RequestInfo | URL, init?: RequestInit) => { try { const res = await asked(i, init); if (!res.ok) lost++; return res; } catch (e) { lost++; throw e; } }) as typeof fetch;
-    return recordingFetch(replayFetch(mergeAccountReads(counted), async () => a.base ?? null, () => !!a.base), entries);
+    ahead = aheadFetch(mergeAccountReads(counted), mergeAccountReads(asked));
+    return recordingFetch(replayFetch(ahead.fetch, async () => a.base ?? null, () => !!a.base), entries);
   });
+  ahead?.start(connected.rpcEndpoint, (a.ahead ?? []).filter((k) => a.base?.entries[k] === undefined));
+  const feeds = await reading ?? null, conn = ownReads(connected, feeds);
+  tell("feeds");
   const adapter = await createEngineAdapter(conn, a.manifest);
   await adapter.info(); // the mint read the page makes first
+  tell("mint");
   const add = await createAddonsContext(conn, adapter, a.manifest);
   // a read that swallowed a failure (a 429 on one scan) would leave holes in the file: such a snapshot is not published, the page does its own reads
-  if (add && listIncomplete(await readMarketItems(add.ctx, null))) throw new Error("incomplete read");
-  if (add && a.page) await PAGE_READS[a.page](add.ctx, () => adapter.getVault(undefined));
-  const snap: Snapshot = { v: 1, at, entries, ...(lost ? { partial: true as const } : {}) };
+  const items = add ? await readMarketItems(add.ctx, null) : null;
+  if (items && listIncomplete(items)) throw new Error("incomplete read");
+  tell("markets");
+  if (add && a.page) await PAGE_READS[a.page](add.ctx);
+  let heads: Pick<Snapshot, "heads" | "first" | "more" | "rows" | "home"> = {};
+  try { if (items && add) heads = marketHeads(items, !!add.caps?.tokenMarkets); } catch { /* a page without them shows its frame empty for a moment longer */ }
+  const snap: Snapshot = { v: 1, at, entries, ...(lost ? { partial: true as const } : {}), ...(feeds ? { feeds } : {}), ...heads };
   if (JSON.stringify(snap).length > MAX_SNAPSHOT_BYTES) throw new Error("snapshot too large");
   return snap;
 }

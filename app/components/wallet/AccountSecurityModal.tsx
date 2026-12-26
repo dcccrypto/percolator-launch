@@ -128,7 +128,7 @@ export const AccountSecurityModal: FC<AccountSecurityModalProps> = ({ onClose, w
           ) : (
             <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
               Your referral code is on your{" "}
-              <a href={WAITLIST_URL} target="_blank" rel="noreferrer" className="text-[var(--accent-text)] hover:text-[var(--accent)]">
+              <a href={WAITLIST_URL} target="_blank" rel="noreferrer" className="text-[var(--accent-text)] hover:text-[var(--accent-text)]">
                 waitlist page
               </a>
               .

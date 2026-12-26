@@ -1,0 +1,54 @@
+"use client";
+
+/** What can be done with the position of a seat now, and what a close would come to. Moved out of SeatTicket.tsx line by line; the boxes only draw it. */
+import { useLeanAccount } from "@/components/lean/app/LeanAppProvider";
+import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
+import { seatWorth, sinceRead, type Live } from "@/hooks/lean/addons/useLivePrice";
+import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { parseUnits } from "@/lib/engine/units";
+import { expectedFill } from "@/lib/engine/addons/seat/cost";
+import { seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
+import { exitWorst } from "@/lib/engine/addons/seat/flow";
+import { freeOf } from "@/lib/engine/addons/seat/free";
+import { pnlParts } from "@/lib/engine/addons/seat/pnl";
+import { CLOSE_ASK_BPS, basePrice, closeGapBps } from "@/lib/engine/addons/seat/servers";
+import { nothingLeft, waysHere } from "@/lib/engine/addons/seat/way-out";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
+
+export type CloseItem = Pick<MarketItem, "markPrice"> & Partial<Pick<MarketItem, "limitsInput" | "margins" | "unitExp" | "coreState" | "official">>;
+/** null = no position here */
+export function closeFacts(it: CloseItem, d: SeatDesk) {
+  const per = tokensPer(it), px = (v: bigint) => tokenPxText(v, per);
+  const pos = d.view?.account.positions[0], s = d.view?.seat;
+  if (!pos || !s) return null;
+  // what can be done here is way-out.ts's to say. "clear": no order ends this position, Core's own clearing does
+  const { steps, endIn } = waysHere(d.view!, it, d.lane.slot), ended = !nothingLeft(pos);
+  const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), off = d.busy !== null;
+  const gap = closeGapBps(d.lane.prices, it.markPrice, buys), far = gap >= CLOSE_ASK_BPS, way = buys ? "above" : "below", worth = (share: number) => (pos.size * BigInt(share) * base) / 100_000_000n;
+  const winners = !!it.limitsInput?.book?.closeWinners;
+  const held = buys ? -pos.size : pos.size, cost = expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd: null, held, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n });
+  const byWallet = d.lane.away || d.byWallet;
+  // what closing all of it would come to: the result so far, and the distance of the closing price from the market's
+  const book = it.margins && d.view ? seatBook(d.view) : null, market = d.view?.core?.market ?? it.coreState;
+  const so = book && it.margins ? pnlParts(book, market, it.markPrice, it.margins.tradeFeeBps) : null;
+  const comes = so && cost ? so.net + ((held > 0n ? 1n : -1n) * pos.size * (cost.px - (market?.markPrice ?? it.markPrice))) / 1_000_000n : null;
+  // the same result in its parts, at the price a close would fill at: entry against price, in words
+  const at = book && it.margins && cost ? pnlParts(book, market, it.markPrice, it.margins.tradeFeeBps, cost.px) : so;
+  const entry = d.view ? seatEntry(d.view) : null;
+  return { per, px, pos, s, steps, endIn, ended, buys, base, worst, off, gap, far, way, worth, winners, held, cost, byWallet, book, market, so, comes, at, entry };
+}
+export type CloseFacts = NonNullable<ReturnType<typeof closeFacts>>;
+
+export type MoneyItem = Pick<MarketItem, "limitsInput"> & Partial<Pick<MarketItem, "coreState" | "official" | "mint">>;
+/** the money of a seat: what it is worth, what of it may leave; null = no wallet or no seat */
+export function useSeatMoney(d: SeatDesk, it: MoneyItem, live?: Live) {
+  const v = d.view, a = useLeanAccount(), box = useTypedAmount("seat-money", v?.address.toBase58() ?? "", true), text = box.text ?? "";
+  if (!a.wallet || !v) return null;
+  const amount = parseUnits(text, 6), over = amount !== null && a.tokenBalance != null && amount > a.tokenBalance, off = d.busy !== null, pos = v.account.positions[0];
+  const still = off || box.resting;
+  const { steps, wait, endIn } = waysHere(v, it, d.lane.slot), /** nobody can settle what is owed here any more: the market can be ended by hand */ ends = !pos && steps.includes("end"), out = steps.includes("take") || steps.includes("part");
+  const free = freeOf(v.account, it.limitsInput, v.core), tooMuch = amount !== null && free !== null && amount > free;
+  const gain = pos && live ? sinceRead(pos, live) : 0n, worth = seatWorth(v.account, live), posNow = pos ? pos.notional + (pos.side === "long" ? gain : -gain) : 0n;
+  return { v, a, box, text, amount, over, off, pos, still, wait, endIn, ends, out, free, tooMuch, gain, worth, posNow };
+}

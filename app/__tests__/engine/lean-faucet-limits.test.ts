@@ -16,6 +16,8 @@ function tokenData(owner: Keypair["publicKey"], amount: bigint): Buffer { const 
 
 interface World { sigs?: SigInfo[] | "throw"; held?: Map<string, bigint> }
 const conn = (w: World = {}) => ({
+  // the tickets cannot be read here (fb-5-faucet-servers has them): what is tested below has to hold without them
+  getMultipleAccountsInfo: async () => { throw new Error("rpc"); }, getMinimumBalanceForRentExemption: async () => 890_880,
   getGenesisHash: async () => DEVNET_GENESIS_HASH,
   getAccountInfo: async (a: Keypair["publicKey"]) => {
     for (const [owner, amt] of w.held ?? []) { const o = new PublicKey(owner); if (a.equals(getAssociatedTokenAddressSync(mint, o))) return { data: tokenData(o, amt), owner: TOKEN_PROGRAM_ID, lamports: 1, executable: false }; }
@@ -31,7 +33,7 @@ const grant = (tag: string | null, ageMs: number, extra: Partial<SigInfo> = {}):
 const MIN = 60_000, HOUR = 3_600_000;
 
 describe("durable faucet limits", () => {
-  beforeEach(() => { resetFaucetLimiter(); resetGlobalCap(); resetIpCap(); delete process.env.LEAN_FAUCET_MAX_PER_HOUR; delete process.env.LEAN_FAUCET_MAX_PER_IP_24H; });
+  beforeEach(() => { process.env.LEAN_FAUCET_MINT = mint.toBase58(); resetFaucetLimiter(); resetGlobalCap(); resetIpCap(); delete process.env.LEAN_FAUCET_MAX_PER_HOUR; delete process.env.LEAN_FAUCET_MAX_PER_IP_24H; });
 
   it("the memo tag is salted by the faucet key and never contains the address", () => {
     const t = callerTag("203.0.113.7", key);
@@ -188,6 +190,11 @@ describe("durable faucet limits", () => {
     const small = { getSignaturesForAddress: async () => page(30, 3 * HOUR, "ccccccccccc") } as unknown as Connection;
     expect(await readHistory(small, key, NOW)).toHaveLength(30);
     expect(await readHistory({ getSignaturesForAddress: async () => { throw new Error("x"); } } as unknown as Connection, key, NOW)).toBeNull();
+  });
+  it("history: thousands of cheap transactions to the faucet's address do not hide the last hour's grants from its limits", async () => {
+    const flood = (ageMs: number) => { let n = 0; return { getSignaturesForAddress: async () => Array.from({ length: 1000 }, () => ({ err: null, memo: null, blockTime: Math.floor((NOW - ageMs) / 1000), signature: `x${n++}` })) } as unknown as Connection; };
+    expect(await readHistory(flood(1_000), key, NOW)).toBe("flooded"); expect(await readHistory(flood(59 * MIN), key, NOW)).toBe("flooded");
+    expect(await readHistory(flood(2 * HOUR), key, NOW)).toHaveLength(3_000); // the last hour was seen
   });
 
   it("a claim refused as busy does not use up the caller's daily grants", async () => {

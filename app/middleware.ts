@@ -20,10 +20,14 @@
 // NOTE: `proxy.ts` must export a `proxy` (or default) function; a route-segment
 // `export const runtime = ...` is NOT allowed (proxy is always Node.js).
 import { leanIndexerConnectSrc } from "@/lib/lean-indexer-csp";
+import { orderServersConnectSrc } from "@/lib/order-servers-csp";
 import { isBetaGateBlockedPath, isBetaGateEnabled } from "@/lib/v22/beta-gate-flag";
+import { isMoveFlowEnabled } from "@/lib/v21/move/flag";
 import { sentryConnectSrc } from "@/lib/obs/sentry-csp";
+import { beaconConnectSrc } from "@/lib/obs/report/csp";
+import { noteServer, visitOf } from "@/lib/obs/report/server";
 import { priceWsConnectSrc } from "@/lib/price-ws-csp";
-import { resolveServerPriceWsUrl } from "@/lib/price-ws-url";
+import { resolveServerLiveWsUrl, resolveServerPriceWsUrl } from "@/lib/price-ws-url";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { Redis } from "@upstash/redis";
@@ -31,13 +35,14 @@ import { Ratelimit } from "@upstash/ratelimit";
 import { BLOCKED_SLAB_ADDRESSES } from "@/lib/blocklist-edge";
 import { parseBlocklist, isIpBlocked } from "@/lib/ip-blocklist";
 import { gateDecision, LOCKED_PATH, SESSION_COOKIE } from "@/lib/playground-gate";
+import { normalizeAddress } from "@/lib/chart/ws-guards";
 import { trustedProxyDepth } from "@/lib/trusted-proxy-depth";
 
 // ── Rate limiter configuration ───────────────────────────────────────────────
 // Two tiers: RPC proxy gets a higher limit since Solana web3.js generates many calls per page load.
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 120;         // General API endpoints
-const RPC_RATE_LIMIT_MAX = 600;     // /api/rpc — Solana needs many RPC calls per page
+const RPC_RATE_LIMIT_MAX = 1_200;   // /api/rpc — a wallet's pages make about 40 calls a minute and 30 people may share one address. The route's own limit (200 per 10 s) is this rate too
 
 // ── Upstash Redis distributed rate limiter (GH#1213) ─────────────────────────
 // Primary: Upstash Redis + @upstash/ratelimit — globally consistent across
@@ -114,11 +119,35 @@ function getUpstashLimiters(): { general: Ratelimit | null; rpc: Ratelimit | nul
 // via UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN env vars.
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const rpcRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+/** token pictures: a market list asks for one per row, so they have their own count and do not use up the page's other calls */
+const iconRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+const ICON_RATE_LIMIT_MAX = 600;
+/**
+ * Reads that are the same for everybody (the market list's file and the public figures beside it, all cached) do not use up a visitor's other calls. Many people share one internet
+ * address (an office, a home, a phone network): a page asks for them at load and then every 15 to 60 s, and for the list file every 2 to 5 s while reads fail. 30 such pages at their
+ * worst make about 1,500 a minute. Price charts have a count of their own: they cost an outside service more.
+ */
+const sharedRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+const SHARED_RATE_LIMIT_MAX = 3_000;
+const chartRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+const CHART_RATE_LIMIT_MAX = 600;
+const SHARED_READS = new Set(["/api/lean/snapshot", "/api/lean/index-stats", "/api/lean/day", "/api/lean/qualifying", "/api/lean/feeds", "/api/incident", "/api/live-config", "/api/live-price"]);
+type OwnCount = "icon" | "shared" | "chart";
+const OWN_COUNTS = { icon: { map: iconRateLimitMap, max: ICON_RATE_LIMIT_MAX }, shared: { map: sharedRateLimitMap, max: SHARED_RATE_LIMIT_MAX }, chart: { map: chartRateLimitMap, max: CHART_RATE_LIMIT_MAX } } as const;
 
-function _getInMemoryRateLimit(ip: string, isRpc: boolean): { allowed: boolean; remaining: number; reset: number } {
+/** which count of its own a call has; none = the general one (or the RPC's) */
+function ownCount(method: string, url: URL): OwnCount | undefined {
+  const path = url.pathname, reads = method === "GET" || method === "HEAD";
+  if (path.startsWith("/api/lean/token-icon/")) return "icon";
+  if (path.startsWith("/api/chart/") || path.startsWith("/api/lean/candles/")) return "chart";
+  // /api/lean/feeds?mint= asks about one token: the caller's own question
+  return reads && SHARED_READS.has(path) && !url.searchParams.has("mint") ? "shared" : undefined;
+}
+
+function _getInMemoryRateLimit(ip: string, isRpc: boolean, own?: OwnCount): { allowed: boolean; remaining: number; reset: number } {
   const now = Date.now();
-  const map = isRpc ? rpcRateLimitMap : rateLimitMap;
-  const max = isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+  const map = own ? OWN_COUNTS[own].map : isRpc ? rpcRateLimitMap : rateLimitMap;
+  const max = own ? OWN_COUNTS[own].max : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
   let entry = map.get(ip);
   if (!entry || now > entry.resetAt) {
@@ -285,6 +314,12 @@ const OLD_PLAYGROUND_HOSTS = new Set([
   "www.percolator-playground.vercel.app",
 ]);
 const PLAYGROUND_CANONICAL_ORIGIN = "https://play.percolator.trade";
+/** the same page on another host of ours. Set part by part: as one text, a path that starts with "//" would name the host itself */
+function onHost(origin: string, at: { pathname: string; search: string }): URL {
+  const to = new URL(origin);
+  to.pathname = at.pathname.replace(/^[/\\]+/, "/"); to.search = at.search;
+  return to;
+}
 // Fetched from the old host by things that are not browser sessions and must
 // keep resolving there: Sim-USDC on-chain metadata URI (wallets/explorers),
 // well-known files, and the cookie-less server-to-server routes the gate also
@@ -353,17 +388,36 @@ function isAllowedOnWaitlistHost(pathname: string): boolean {
   return false;
 }
 
-export async function middleware(request: NextRequest) {
+/**
+ * Error reports are counted apart from everything else, so that a page that is failing does not use up the calls it needs to recover.
+ * Per instance only, like the in-memory counts below; the route has its own caps as well (api/lean/client-error/core.ts).
+ */
+const REPORT_PATH = "/api/lean/client-error";
+const REPORT_RATE_LIMIT_MAX = 120;
+const reportRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+function reportGate(ip: string): NextResponse {
+  const now = Date.now();
+  let entry = reportRateLimitMap.get(ip);
+  if (!entry || now > entry.resetAt) {
+    if (reportRateLimitMap.size > 5_000) reportRateLimitMap.clear();
+    entry = { count: 0, resetAt: now + RATE_LIMIT_WINDOW_MS };
+    reportRateLimitMap.set(ip, entry);
+  }
+  const response = ++entry.count > REPORT_RATE_LIMIT_MAX
+    ? new NextResponse(null, { status: 429, headers: { "Retry-After": String(Math.ceil((entry.resetAt - now) / 1000)) } })
+    : NextResponse.next();
+  addSecurityHeaders(response);
+  return response;
+}
+
+export async function middleware(request: NextRequest, event?: { waitUntil(p: Promise<unknown>): void }) {
   // ── Hostname routing ───────────────────────────────────────────────────────
   const host = (request.headers.get("host") || request.nextUrl.hostname || "").toLowerCase().split(":")[0];
 
   // Old playground host → canonical host. FIRST, so it runs before the waitlist
   // gate: old-host visitors must not be handed a gate redirect/cookie there.
   if (OLD_PLAYGROUND_HOSTS.has(host) && !isOldHostPassthrough(request.nextUrl.pathname, request.method)) {
-    const target = new URL(
-      request.nextUrl.pathname + request.nextUrl.search,
-      PLAYGROUND_CANONICAL_ORIGIN,
-    );
+    const target = onHost(PLAYGROUND_CANONICAL_ORIGIN, request.nextUrl);
     const res = NextResponse.redirect(target, { status: 308 });
     res.headers.set("Cache-Control", "no-store");
     return res;
@@ -371,10 +425,7 @@ export async function middleware(request: NextRequest) {
 
   // Apex/www redirect: percolatorlaunch.com → percolator.trade (path-preserving 301)
   if (REDIRECT_HOSTS.has(host)) {
-    const target = new URL(
-      request.nextUrl.pathname + request.nextUrl.search,
-      "https://percolator.trade",
-    );
+    const target = onHost("https://percolator.trade", request.nextUrl);
     return NextResponse.redirect(target, { status: 301 });
   }
 
@@ -543,15 +594,17 @@ export async function middleware(request: NextRequest) {
     if (forwarded) {
       const ips = forwarded.split(",").map((s) => s.trim());
       const idx = Math.max(0, ips.length - PROXY_DEPTH);
-      ip = ips[idx] ?? "unknown";
+      ip = normalizeAddress(ips[idx] ?? "unknown"); // one connection over IPv6 (a /64) is one caller
     }
   }
+  if (request.nextUrl.pathname === REPORT_PATH) return reportGate(ip);
   const isApi = request.nextUrl.pathname.startsWith("/api/");
 
   if (isApi) {
     const isRpc = request.nextUrl.pathname === "/api/rpc";
-    const { allowed, remaining, reset } = await getRateLimit(ip, isRpc);
-    const limit = isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+    const own = ownCount(request.method, request.nextUrl);
+    const { allowed, remaining, reset } = own ? _getInMemoryRateLimit(ip, false, own) : await getRateLimit(ip, isRpc);
+    const limit = own ? OWN_COUNTS[own].max : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
     // FIX(GH#1245): gate on `allowed` (the authoritative boolean) rather than
     // `remaining <= 0`.  The old guard blocked the last *allowed* request
@@ -560,8 +613,8 @@ export async function middleware(request: NextRequest) {
     // in distributed Edge (each isolate has its own in-memory counter at 0).
     if (!allowed) {
       // GH#1819: Log rate limit events for monitoring and alerting
+      // no address of the caller: nothing we keep may say whose connection it was
       const logContext = {
-        ip,
         path: request.nextUrl.pathname,
         rpcLimit: isRpc,
         limit,
@@ -569,6 +622,8 @@ export async function middleware(request: NextRequest) {
         reset,
       };
       console.warn("[RateLimit] Request blocked:", JSON.stringify(logContext));
+      const sending = noteServer({ route: request.nextUrl.pathname, status: 429, msg: "refused: too many requests from one address", limit: `${isRpc ? "rpc" : "api"}-${limit}-a-minute`, visit: visitOf(request.headers) });
+      if (sending) event?.waitUntil(sending);
 
       return new NextResponse(
         JSON.stringify({ error: "Too many requests. Please try again later." }),
@@ -600,7 +655,11 @@ export async function middleware(request: NextRequest) {
   // React escapes rendered output by default so baseline XSS protection remains;
   // this drops the nonce defense-in-depth layer, a deliberate trade for the
   // devnet playground's load speed. No per-request nonce → HTML is cacheable.
-  const response = NextResponse.next();
+  // /move with its flag off: the page's own notFound() is streamed under app/loading.tsx, so it answered 200.
+  // A path no route has gets the not-found page with a real 404.
+  const response = request.nextUrl.pathname === "/move" && !isMoveFlowEnabled()
+    ? NextResponse.rewrite(new URL("/move-not-here", request.url), { status: 404 })
+    : NextResponse.next();
   // The TradingView library's files carry their own, stricter CSP from next.config.ts (TV_FRAME_CSP:
   // connect-src 'self', frame-ancestors 'self', data: fonts). A header set here would replace it, so
   // leave CSP to next.config for that folder and add the rest.
@@ -638,11 +697,17 @@ function addSecurityHeaders(response: NextResponse, nonce?: string, opts: { skip
   // The configured price-WS origin itself (exact host only; lib/price-ws-csp.ts), resolved per request the same way
   // /api/runtime-config resolves it for the browser (PRICE_WS_URL, else NEXT_PUBLIC_WS_URL; lib/price-ws-url.ts).
   // Built from the same predicate's output (lib/price-ws-csp.ts): served ⇔ allowed. Production: wss:// only.
-  const priceWs = priceWsConnectSrc(resolveServerPriceWsUrl(process.env), { allowLocalWs: process.env.NODE_ENV !== "production" });
+  const priceWs = priceWsConnectSrc(resolveServerPriceWsUrl(process.env), { allowLocalWs: process.env.NODE_ENV !== "production" })
+    // the live price stream (lib/live): exactly its configured origin, by the same predicate (lib/price-ws-url.ts resolveServerLiveWsUrl)
+    + priceWsConnectSrc(resolveServerLiveWsUrl(process.env), { allowLocalWs: process.env.NODE_ENV !== "production" });
   // the Lean history indexer (HistoryPanel): exactly its configured origin (lib/lean-indexer-csp.ts)
   const leanIdx = leanIndexerConnectSrc(process.env.NEXT_PUBLIC_LEAN_INDEXER_URL);
+  // the three price servers of the launch pools: exactly the configured addresses (lib/order-servers-csp.ts)
+  const orderServers = orderServersConnectSrc(process.env.NEXT_PUBLIC_LEAN_ORDER_SERVERS);
   // Sentry browser ingest (exact DSN host; "" when no DSN is configured, so the CSP is unchanged then)
   const sentryIngest = sentryConnectSrc(process.env.NEXT_PUBLIC_SENTRY_DSN);
+  // the second address for error reports, when our own route cannot be reached (lib/obs/report)
+  const reportBeacon = beaconConnectSrc(process.env.NEXT_PUBLIC_OBS_BEACON_URL);
   const csp = [
     "default-src 'self'",
     // challenges.cloudflare.com: Turnstile widget script (api.js). Loaded
@@ -664,7 +729,7 @@ function addSecurityHeaders(response: NextResponse, nonce?: string, opts: { skip
     // challenges.cloudflare.com is appended for the Turnstile widget's
     // XHR back-channel (telemetry + challenge-state checks). Same
     // origin as the script load.
-    `connect-src 'self' https://privy.percolator.trade wss://privy.percolator.trade ${devLocalWs}${priceWs}${leanIdx}${sentryIngest}https://*.solana.com wss://*.solana.com https://*.supabase.co wss://*.supabase.co https://*.vercel-insights.com https://api.coingecko.com https://api.geckoterminal.com https://*.helius-rpc.com wss://*.helius-rpc.com https://api.dexscreener.com https://*.up.railway.app wss://*.up.railway.app https://lite.jup.ag https://token.jup.ag https://tokens.jup.ag https://auth.privy.io https://embedded-wallets.privy.io https://*.privy.systems https://*.rpc.privy.systems https://explorer-api.walletconnect.com wss://relay.walletconnect.com wss://relay.walletconnect.org wss://www.walletlink.org https://challenges.cloudflare.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://cloudflareinsights.com blob:`,
+    `connect-src 'self' https://privy.percolator.trade wss://privy.percolator.trade ${devLocalWs}${priceWs}${leanIdx}${orderServers}${sentryIngest}${reportBeacon}https://*.solana.com wss://*.solana.com https://*.supabase.co wss://*.supabase.co https://*.vercel-insights.com https://api.coingecko.com https://api.geckoterminal.com https://*.helius-rpc.com wss://*.helius-rpc.com https://api.dexscreener.com https://*.up.railway.app wss://*.up.railway.app https://lite.jup.ag https://token.jup.ag https://tokens.jup.ag https://auth.privy.io https://embedded-wallets.privy.io https://*.privy.systems https://*.rpc.privy.systems https://explorer-api.walletconnect.com wss://relay.walletconnect.com wss://relay.walletconnect.org wss://www.walletlink.org https://challenges.cloudflare.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://cloudflareinsights.com blob:`,
     // Removed https://*.vercel.app wildcard (issue #635) — no legitimate use case for embedding
     // arbitrary Vercel-hosted content in iframes. frame-src controls outbound iframe embedding.
     // challenges.cloudflare.com is the iframe origin the Turnstile widget

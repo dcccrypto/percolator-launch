@@ -56,6 +56,7 @@ import { getServerConnection, ServerSignatureTimeoutError } from "@/lib/server-r
 import { getDevnetMintSigner } from "@/lib/devnet-signer";
 import type { getServiceClient as _GetServiceClient } from "@/lib/supabase";
 import * as Sentry from "@sentry/nextjs";
+import { dexFetch } from "@/lib/feeds/dex-quota";
 
 type SupabaseClient = ReturnType<typeof _GetServiceClient>;
 
@@ -231,7 +232,7 @@ async function releaseClaim(
 /** Fetch token price from DexScreener for the mainnet CA */
 async function fetchTokenPriceUsd(mainnetCa: string): Promise<{ priceUsd: number } | null> {
   try {
-    const resp = await fetch(
+    const resp = await dexFetch(
       `https://api.dexscreener.com/latest/dex/tokens/${mainnetCa}`,
       { signal: AbortSignal.timeout(8000) },
     );

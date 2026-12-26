@@ -1,0 +1,40 @@
+// @vitest-environment node
+/**
+ * The one split of the trading fee on the REAL programs: what the page says waits is what a claim pays, to all four, and whoever puts money into a loss buffer gets nothing of what was earned before them.
+ *   SDKDIR=<sdk with the next launcher client> ELF=<its programs> FEE_PARTS=4 bash scripts/real.sh ...   the split of four parts; without FEE_PARTS the older one of three
+ */
+import { describe, expect, it } from "vitest";
+import { Keypair, type TransactionInstruction } from "@solana/web3.js";
+import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { planBufferAdd, readBuffers } from "@/lib/engine/addons/buffer";
+import { planClaim, readEarnings } from "@/lib/engine/addons/launcher/earnings";
+import { planWireSize } from "@/lib/engine/addons/views/enable";
+import { forgetScans } from "@/lib/engine/scan";
+import { invalidateReads } from "@/lib/engine/poll";
+import { SDK, U, deliver, realWorld, sitDown } from "./real-world";
+
+const FOUR = process.env.FEE_PARTS === "4";
+describe.skipIf(!SDK)("the split of the trading fee", () => {
+  it("a claim pays what the page says; a deposit into the buffer comes after a payout", async () => {
+    const s = await realWorld("user", 100n * U, 50_000n * U), { w, x, ctx } = s, creator = x.creator as Keypair, at = (k: Keypair) => getAssociatedTokenAddressSync(w.mint.publicKey, k.publicKey), of = (k: Keypair): bigint => (w.exists(at(k)) ? w.tokens(at(k)) : 0n);
+    const fresh = () => { invalidateReads(); forgetScans(); }, waits = (): bigint => w.market(x.market).rewardAccrued, pool = () => w.portfolio(x.keys.lpPortfolio).capital as bigint, buffer = () => w.market(x.market).buffer as bigint;
+    const read = async () => { fresh(); return (await readEarnings(ctx, [x.record])).get(x.market.toBase58())!; };
+    const send = (list: TransactionInstruction[], keys: Keypair[]) => { const r = deliver(w, keys)(list, []) as { ok: boolean; code?: unknown }; expect(r.ok, `code ${r.code}`).toBe(true); };
+    const newcomer = () => { const k = Keypair.generate(); w.fund(k.publicKey); const src = w.tokenAccount(k.publicKey, 500n * U); send([createAssociatedTokenAccountIdempotentInstruction(k.publicKey, at(k), k.publicKey, w.mint.publicKey), createTransferInstruction(src, at(k), k.publicKey, 500n * U)], [k]); fresh(); return k; }, add = (k: Keypair) => planBufferAdd(ctx, { market: x.market, owner: k.publicKey, amount: 500n * U });
+    const comes = async (k: Keypair) => { const p = await add(k); expect(planWireSize(p, k.publicKey)).toBeLessThanOrEqual(1_232); const r = deliver(w, [k])(p.instructions, p.signers) as { ok: boolean; code?: unknown }; expect(r.ok, `code ${r.code}`).toBe(true); fresh(); return p.instructions.some((i) => i.programId.equals(w.addons.launcher)); };
+    const worth = async (k: Keypair) => (await readBuffers(ctx, k.publicKey))[0]!.worth, first = newcomer(); expect(await comes(first)).toBe(false); // nothing waits: the deposit goes alone
+    await sitDown(s, 2_000n * U, 10n * U);
+    const all = waits(), e = await read(); expect(all).toBeGreaterThan(0n); expect([e.shareBps, e.liquidityBps, e.bufferBps]).toEqual(FOUR ? [1_600n, 4_800n, 1_600n] : [6_800n, 0n, 1_200n]);
+    const had = { me: of(creator), them: of(w.protocol), pool: pool(), buffer: buffer() }, p = await planClaim(ctx, { record: x.record, payer: creator.publicKey }); expect(planWireSize(p, creator.publicKey)).toBeLessThanOrEqual(1_232);
+    send(p.instructions, [creator]); const part = (bps: bigint) => (all * bps) / 10_000n;
+    expect(waits()).toBe(0n); expect(of(creator) - had.me).toBe(e.claimable); expect(pool() - had.pool).toBe(e.liquidityWaits); expect(of(w.protocol) - had.them).toBe(part(2_000n)); expect(buffer() - had.buffer).toBe(part(e.bufferBps));
+    expect(e.claimable + e.liquidityWaits + part(2_000n) + part(e.bufferBps)).toBe(all); if (FOUR) expect(e.claimable).toBe(part(1_600n)); else expect(e.liquidityWaits).toBe(0n);
+    const after = await read(); expect(after.claimed).toBe(e.claimable); expect(after.intoLiquidity).toBe(e.liquidityWaits); expect(after.claimable).toBe(0n);
+    await expect(planClaim(ctx, { record: x.record, payer: creator.publicKey })).rejects.toThrow("nothing to claim");
+
+    // fees wait again, and somebody new comes into the buffer
+    await sitDown({ ...s, wallet: (() => { const k = Keypair.generate(); w.fund(k.publicKey); return k; })() }, 2_000n * U, 10n * U); expect(waits()).toBeGreaterThan(0n);
+    const earlier = await worth(first), waiting = waits(), k = newcomer(); expect(await comes(k)).toBe(true); expect(waits()).toBe(0n);
+    expect(await worth(k)).toBeLessThanOrEqual(500n * U); expect(await worth(k)).toBeGreaterThan(499n * U); expect((await worth(first)) - earlier).toBeGreaterThan((waiting * e.bufferBps * 99n) / 1_000_000n);
+  }, 300_000);
+});

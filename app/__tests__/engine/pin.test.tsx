@@ -6,25 +6,30 @@
  */
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { Keypair, type Connection as Conn } from "@solana/web3.js";
-import devnetStack from "./fixtures/stack-manifest.devnet.public.json";
+import { devnetStackManifest } from "./helpers/rewrite-stack";
 import { LEAN_GENESIS } from "@/lib/engine/cluster";
 import { __setEngineForTest } from "@/lib/engine/config";
 import { createEngineAdapter, leanManifestOf } from "@/lib/engine/loader";
 import { loadAddonDeployment } from "@/lib/engine/addons/deployment";
+import { assertAccountPin, manifestAccountRoles } from "@/lib/engine/pin";
 
 afterEach(() => { __setEngineForTest(null); vi.unstubAllEnvs(); });
 
-const DEV = () => structuredClone(devnetStack) as Record<string, any>;
-const MAIN = () => ({ ...DEV(), network: "mainnet-beta", genesisHash: LEAN_GENESIS["mainnet-beta"] }) as Record<string, any>;
+const DEV = devnetStackManifest;
+const MAIN = () => ({ ...DEV(), network: "mainnet-beta", genesisHash: LEAN_GENESIS["mainnet-beta"], pythFeeds: Object.fromEntries(Object.entries(DEV().pythFeeds).map(([k, v]: [string, any]) => [k, { ...v, mode: "mainnet-sponsored" }])) }) as Record<string, any>;
 const setCluster = (c: "devnet" | "mainnet-beta") => { vi.stubEnv("NEXT_PUBLIC_LEAN_CLUSTER", c); vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", c === "mainnet-beta" ? "mainnet" : "devnet"); };
 const conn = (g: string) => ({ getGenesisHash: async () => g }) as unknown as Conn;
 const rnd = () => Keypair.generate().publicKey.toBase58();
+
+const makerRoles = (m: Record<string, any>): Record<string, string> => (m.maker ? { "maker.portfolio": m.maker.portfolio, "maker.ctx": m.maker.ctx } : {});
 
 /** the pin an operator would compile in for manifest `m` (its own program ids, Dex and quote mint) */
 async function pinOf(m: unknown, extra: Record<string, unknown> = {}) {
   const { deploymentFromManifest } = await import("@percolator/lean");
   const d = deploymentFromManifest(leanManifestOf(m));
-  return JSON.stringify({ programs: Object.fromEntries(Object.entries(d.programs).map(([k, v]) => [k, v.toBase58()])), dex: d.dex.toBase58(), quoteMint: d.quoteMint.toBase58(), ...extra });
+  // a stack manifest lists its markets' accounts and its maker: mainnet pins those too
+  const accounts = { ...manifestAccountRoles(leanManifestOf(m)), ...makerRoles(m as Record<string, any>) };
+  return JSON.stringify({ programs: Object.fromEntries(Object.entries(d.programs).map(([k, v]) => [k, v.toBase58()])), dex: d.dex.toBase58(), quoteMint: d.quoteMint.toBase58(), accounts, ...extra });
 }
 
 describe("M-1: the build pins the program ids, Dex and quote mint (mainnet-beta)", () => {
@@ -37,11 +42,11 @@ describe("M-1: the build pins the program ids, Dex and quote mint (mainnet-beta)
     vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", await pinOf(MAIN()));
     const ok = conn(LEAN_GENESIS["mainnet-beta"]);
     expect((await createEngineAdapter(ok, MAIN())).kind).toBe("lean");
-    const swappedProg = MAIN(); swappedProg.legacy.percolator = rnd(); // the Core program the adapter uses (legacy block of a stack manifest)
+    const swappedProg = MAIN(); swappedProg.programs.percolator.id = rnd(); // the Core program the adapter uses
     await expect(createEngineAdapter(ok, swappedProg)).rejects.toThrow(/percolator program .* is not the pinned one/);
-    const swappedDex = MAIN(); swappedDex.dex = rnd(); if (swappedDex.legacy) swappedDex.legacy.dex = swappedDex.dex;
+    const swappedDex = MAIN(); swappedDex.dex = rnd();
     await expect(createEngineAdapter(ok, swappedDex)).rejects.toThrow(/Dex .* is not the pinned one/);
-    const swappedMint = MAIN(); swappedMint.usdc = rnd(); if (swappedMint.legacy) swappedMint.legacy.usdc = swappedMint.usdc;
+    const swappedMint = MAIN(); swappedMint.mint = rnd();
     await expect(createEngineAdapter(ok, swappedMint)).rejects.toThrow(/quote mint .* is not the pinned one/);
   });
   it("the quote mint of a mainnet build is native USDC unless the pin names another", async () => {
@@ -55,9 +60,9 @@ describe("M-1: the build pins the program ids, Dex and quote mint (mainnet-beta)
     const p = JSON.parse(await pinOf(MAIN())); const noDex = { ...p }; delete noDex.dex;
     vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify(noDex));
     await expect(createEngineAdapter(conn(LEAN_GENESIS["mainnet-beta"]), MAIN())).rejects.toThrow(/names no dex/);
-    const noProg = { ...p, programs: { ...p.programs } }; delete noProg.programs.percolatorVault;
+    const noProg = { ...p, programs: { ...p.programs } }; delete noProg.programs.propAmm;
     vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify(noProg));
-    await expect(createEngineAdapter(conn(LEAN_GENESIS["mainnet-beta"]), MAIN())).rejects.toThrow(/does not pin program "percolatorVault"/);
+    await expect(createEngineAdapter(conn(LEAN_GENESIS["mainnet-beta"]), MAIN())).rejects.toThrow(/does not pin program "propAmm"/);
   });
   it("a malformed pin is an error, never ignored", async () => {
     __setEngineForTest("lean"); setCluster("devnet");
@@ -78,7 +83,7 @@ describe("M-1: the build pins the program ids, Dex and quote mint (mainnet-beta)
 });
 
 describe("M-2: every add-on manifest shape gets the cluster check and the pin", () => {
-  const plain = (extra: Record<string, unknown> = {}) => ({ launcher: { program: rnd(), cfg: rnd() }, feedRelay: rnd(), custody: { program: rnd() }, earn: { program: rnd() }, risk: { program: rnd() }, bufferTranche: { program: rnd() }, ...extra });
+  const plain = (extra: Record<string, unknown> = {}) => ({ launcher: { program: rnd(), cfg: rnd() }, feedRelay: rnd(), risk: { program: rnd() }, ...extra });
   it("a plain add-ons JSON on a mainnet build needs network + genesisHash", async () => {
     setCluster("mainnet-beta");
     vi.stubEnv("NEXT_PUBLIC_LEAN_ADDONS", JSON.stringify(plain()));
@@ -95,14 +100,14 @@ describe("M-2: every add-on manifest shape gets the cluster check and the pin", 
     const m = plain({ network: "mainnet-beta", genesisHash: LEAN_GENESIS["mainnet-beta"] }) as any;
     vi.stubEnv("NEXT_PUBLIC_LEAN_ADDONS", JSON.stringify(m));
     await expect(loadAddonDeployment()).rejects.toThrow(/needs NEXT_PUBLIC_LEAN_PIN/);
-    const addons = { "launcher.program": m.launcher.program, "launcher.cfg": m.launcher.cfg, feedRelay: m.feedRelay, "custody.program": m.custody.program, "earn.program": m.earn.program, "risk.program": m.risk.program, "bufferTranche.program": m.bufferTranche.program };
+    const addons = { "launcher.program": m.launcher.program, "launcher.cfg": m.launcher.cfg, feedRelay: m.feedRelay, "risk.program": m.risk.program };
     vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons }));
     expect((await loadAddonDeployment())?.launcher?.program.toBase58()).toBe(m.launcher.program);
-    const partial = { ...addons } as Record<string, string>; delete partial["custody.program"];
+    const partial = { ...addons } as Record<string, string>; delete partial.feedRelay;
     vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons: partial }));
-    await expect(loadAddonDeployment()).rejects.toThrow(/does not pin the add-on "custody.program"/);
-    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons: { ...addons, "earn.program": rnd() } }));
-    await expect(loadAddonDeployment()).rejects.toThrow(/earn\.program .* is not the pinned one/);
+    await expect(loadAddonDeployment()).rejects.toThrow(/does not pin the add-on "feedRelay"/);
+    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons: { ...addons, "risk.program": rnd() } }));
+    await expect(loadAddonDeployment()).rejects.toThrow(/risk\.program .* is not the pinned one/);
   });
   it("devnet: a plain add-ons JSON still loads without a pin", async () => {
     setCluster("devnet");
@@ -112,31 +117,46 @@ describe("M-2: every add-on manifest shape gets the cluster check and the pin", 
 });
 
 describe("round 2: account-level ids (F1), pyth feeds (F2), pin.programs keys (F3)", () => {
-  const v2 = () => ({ ...leanManifestOf(MAIN()) as Record<string, any>, network: "mainnet-beta", genesisHash: LEAN_GENESIS["mainnet-beta"], markets: { SOL: { marketId: 1, insCooldownSlots: 1, insWithdrawDelaySlots: 1, bufCooldownSlots: 1, bufWithdrawDelaySlots: 1, market: rnd(), adapterCfg: rnd(), rewardCfg: rnd(), insPool: rnd(), bufPool: rnd() } },
-    ammVault: { ctx: rnd(), vault: { state: rnd(), portfolio: rnd(), authority: rnd() } } });
-  const accountsOf = (m: any) => ({ ...Object.fromEntries(Object.entries(m.markets.SOL).filter(([k]) => /^(market|adapterCfg|rewardCfg|insPool|bufPool)$/.test(k)).map(([k, v]) => [`markets.SOL.${k}`, v])), "ammVault.ctx": m.ammVault.ctx,
-    "ammVault.vault.state": m.ammVault.vault.state, "ammVault.vault.portfolio": m.ammVault.vault.portfolio, "ammVault.vault.authority": m.ammVault.vault.authority });
-  it("F1: mainnet refuses a v2 manifest's account ids unless pin.accounts names them equal", async () => {
+  /** the flat manifest shape: one market with every account it can name, and the maker trades go against */
+  const flat = async () => {
+    const { deploymentFromManifest } = await import("@percolator/lean");
+    const d = deploymentFromManifest(leanManifestOf(MAIN()));
+    return { coreRules: "rewrite-v1", cluster: "mainnet-beta", network: "mainnet-beta", genesisHash: LEAN_GENESIS["mainnet-beta"], ...Object.fromEntries(Object.entries(d.programs).map(([k, v]) => [k, v.toBase58()])), dex: d.dex.toBase58(), usdc: d.quoteMint.toBase58(),
+      markets: { SOL: { marketId: 1, insCooldownSlots: 1, insWithdrawDelaySlots: 1, bufCooldownSlots: 1, bufWithdrawDelaySlots: 1, market: rnd(), adapterCfg: rnd(), rewardCfg: rnd(), insPool: rnd(), bufPool: rnd() } },
+      maker: { portfolio: rnd(), ctx: rnd() } } as Record<string, any>;
+  };
+  const marketRoles = (m: any) => Object.fromEntries(Object.entries(m.markets.SOL).filter(([k]) => /^(market|adapterCfg|rewardCfg|insPool|bufPool)$/.test(k)).map(([k, v]) => [`markets.SOL.${k}`, v as string]));
+  it("F1: mainnet refuses a flat manifest's market account ids unless pin.accounts names them equal", async () => {
     __setEngineForTest("lean"); setCluster("mainnet-beta");
-    const ok = conn(LEAN_GENESIS["mainnet-beta"]), m = v2();
-    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", await pinOf(MAIN()));
-    await expect(createEngineAdapter(ok, m)).rejects.toThrow(/does not pin it under "accounts"/);
-    const accounts = accountsOf(m);
-    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", await pinOf(MAIN(), { accounts }));
-    expect((await createEngineAdapter(ok, m)).kind).toBe("lean");
-    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", await pinOf(MAIN(), { accounts: { ...accounts, "ammVault.vault.state": rnd() } }));
-    await expect(createEngineAdapter(ok, m)).rejects.toThrow(/ammVault\.vault\.state .* is not the pinned one/);
-    const { accounts: _a, ...rest } = JSON.parse(await pinOf(MAIN(), { accounts }));
+    const m = await flat(), check = () => assertAccountPin(leanManifestOf(m), "mainnet-beta");
+    const base = JSON.parse(await pinOf(MAIN())); delete base.accounts;
+    const pin = (accounts?: Record<string, string>) => vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ ...base, accounts }));
+    pin();
+    expect(check).toThrow(/does not pin it under "accounts"/);
+    const accounts = { ...marketRoles(m), ...makerRoles(m) };
+    pin(accounts);
+    expect(check).not.toThrow();
+    pin({ ...accounts, "markets.SOL.bufPool": rnd() });
+    expect(check).toThrow(/markets\.SOL\.bufPool .* is not the pinned one/);
     const partial = { ...accounts } as Record<string, string>; delete partial["markets.SOL.market"];
-    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ ...rest, accounts: partial }));
-    await expect(createEngineAdapter(ok, m)).rejects.toThrow(/markets\.SOL\.market/);
+    pin(partial);
+    expect(check).toThrow(/markets\.SOL\.market/);
   });
-  it("F1: stack manifests (no markets, no vault) still build on mainnet; devnet v2 is unchanged without a pin and enforced with one", async () => {
+  it("F1: mainnet refuses a maker (the account and quote settings every trade goes against) that is not pinned equal", async () => {
+    __setEngineForTest("lean"); setCluster("mainnet-beta");
+    const ok = conn(LEAN_GENESIS["mainnet-beta"]), m = await flat();
+    const base = JSON.parse(await pinOf(MAIN()));
+    for (const role of ["maker.portfolio", "maker.ctx"]) {
+      vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ ...base, accounts: { ...marketRoles(m), ...makerRoles(m), [role]: rnd() } }));
+      await expect(createEngineAdapter(ok, m), role).rejects.toThrow(/is not the pinned one/);
+    }
+  });
+  it("F1: a devnet flat manifest needs no pin, and an account pin is enforced when set", async () => {
     __setEngineForTest("lean"); setCluster("devnet");
-    const ok = conn(LEAN_GENESIS.devnet), m = { ...v2(), cluster: "devnet", network: "devnet", genesisHash: LEAN_GENESIS.devnet } as any;
-    expect((await createEngineAdapter(ok, m)).kind).toBe("lean");
-    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ accounts: { "ammVault.ctx": rnd() } }));
-    await expect(createEngineAdapter(ok, m)).rejects.toThrow(/ammVault\.ctx .* is not the pinned one/);
+    const m = { ...(await flat()), cluster: "devnet", network: "devnet", genesisHash: LEAN_GENESIS.devnet } as any, check = () => assertAccountPin(leanManifestOf(m), "devnet");
+    expect(check).not.toThrow();
+    vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ accounts: { "markets.SOL.market": rnd() } }));
+    expect(check).toThrow(/markets\.SOL\.market .* is not the pinned one/);
   });
   const feedMain = () => { const m = MAIN(); const f = m.pythFeeds.SOL; return { m, pda: f.pda as string, feedId: f.feedId as string }; };
   const fullAddons = async (m: any) => {
@@ -173,24 +193,11 @@ describe("round 2: account-level ids (F1), pyth feeds (F2), pin.programs keys (F
     vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ addons: { "pyth.feeds.SOL.feedId": "cd".repeat(32) } }));
     await expect(loadAddonDeployment()).rejects.toThrow(/pyth\.feeds\.SOL\.feedId .* is not the pinned one/);
   });
-  it("F3: pin.programs accepts only the six program names, with a plain message", async () => {
+  it("F3: pin.programs accepts only the five program names, with a plain message", async () => {
     __setEngineForTest("lean"); setCluster("devnet");
     for (const k of ["__proto__", "percolatr"]) {
       vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", `{"programs":{"${k}":"${rnd()}"}}`);
       await expect(createEngineAdapter(conn(LEAN_GENESIS.devnet), DEV())).rejects.toThrow(/is not a known program name/);
     }
-  });
-});
-
-describe("the page shows the ids it signs against", () => {
-  it("DeploymentIds lists the quote mint and every Core-side program id in full", async () => {
-    const { render, screen, cleanup } = await import("@testing-library/react");
-    const { DeploymentIds } = await import("@/components/lean/DeploymentIds");
-    const { Keypair } = await import("@solana/web3.js");
-    const q = Keypair.generate().publicKey, p = Keypair.generate().publicKey;
-    render(<DeploymentIds info={{ quoteMint: q, programs: { percolator: p } } as never} />);
-    expect(screen.getByTestId("lean-id-quote").textContent).toContain(q.toBase58());
-    expect(screen.getByTestId("lean-id-percolator").textContent).toContain(p.toBase58());
-    cleanup();
   });
 });

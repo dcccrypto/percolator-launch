@@ -1,12 +1,19 @@
 // @vitest-environment happy-dom
-/** The Market limits panel renders the funding and leverage numbers (fixture data, no validator). */
+/** /trade renders the funding and leverage numbers (fixture data, no validator). */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup } from "@testing-library/react";
 import { PublicKey } from "@solana/web3.js";
 
-vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../helpers/trade-page")).provider());
+vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
+vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../helpers/trade-page")).chart());
+vi.mock("@/hooks/lean/useIndexStats", async (orig) => (await import("../helpers/trade-page")).indexStats(orig));
+vi.mock("@/hooks/lean/addons/useSeat", async (orig) => (await import("../helpers/trade-page")).seat(orig));
+vi.mock("next/navigation", async () => (await import("../helpers/trade-page")).navigation());
+vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helpers/trade-page")).shared(orig));
 
-import { MarketLimitsList } from "@/components/lean/addons/MarketLimitsPanel";
+import LeanTrade from "@/components/lean/app/pages/LeanTrade";
+import { renderTrade, byId, someone } from "../helpers/trade-page";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { limitsView, type LimitsInput } from "@/lib/engine/addons/views/limits";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -27,55 +34,47 @@ const item = (o: Partial<MarketItem>): MarketItem => ({
   address: new PublicKey("11111111111111111111111111111112"), label: "Test market", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: k,
   limits: limitsView(input), limitsInput: input, riskCfg: k, position: { side: "long", notional: 1_000n * U }, nowSlot: 300n, ...o,
 });
-import { quoteFor } from "@/lib/engine/addons/views/quote";
-import { ended } from "../ended";
-const noop = async () => {};
+import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
+const show = (it: MarketItem, data: Record<string, unknown> = {}, wallet = someone()) => renderTrade(it, { wallet, data, LeanTrade });
+const done = () => { cleanup(); __forgetTypedForTest(); };
 
-describe("MarketLimitsPanel (fixture data)", () => {
-  it("shows the funding sentence with the user's payment, the leverage and capacity lines, the age gate and the keeper buttons", () => {
-    render(<MarketLimitsList connected data={{ items: [item({})], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade: noop, closePosition: noop }} />);
-    const id = "111111";
-    expect(screen.getByTestId(`funding-${id}`).textContent).toBe("Longs pay shorts 0.030% per 8h; you would pay ~$0.30 per 8h on this position");
-    const lev = screen.getByTestId(`leverage-${id}`).textContent!;
+describe("/trade market figures (fixture data)", () => {
+  it("shows the funding sentence with the user's payment, the leverage and capacity lines, the age gate, and to the creator the two update buttons", async () => {
+    const creator = someone();
+    await show(item({ creator }), {}, creator);
+    expect(byId("lean-funding-line").textContent).toBe("Longs pay shorts 0.030% per 8h; you would pay ~$0.30 per 8h on this position");
+    const lev = byId("lean-limits").textContent!;
     expect(lev).toContain("Up to 2x on this market right now (market maximum 20x).");
     expect(lev).toContain("The limit rises by 1x each epoch towards 5x");
     expect(lev).toContain("Room left: $10,000 to buy, $10,000 to sell");
     expect(lev).toMatch(/New positions open in about \d+ min/);
-    expect(screen.getByTestId(`update-funding-${id}`)).toBeTruthy();
-    expect(screen.getByTestId(`update-limits-${id}`)).toBeTruthy();
-    cleanup();
+    expect(byId("lean-update-funding")).toBeTruthy();
+    expect(byId("lean-update-limits")).toBeTruthy();
+    done();
+    // the keeper sends both on its own: a trader is not asked to
+    await show(item({ creator }));
+    expect([screen.queryByTestId("lean-update-funding"), screen.queryByTestId("lean-update-limits")]).toEqual([null, null]);
+    // what a trader wants to know is in the open
+    expect([byId("info-liquidity").textContent, byId("info-room").textContent, byId("info-leverage").textContent]).toEqual([expect.stringContaining("$10,000 takes the other side"), expect.stringContaining("Long up to $10,000 more, short up to $10,000 more"), expect.stringMatching(/rises 1x at a time, up to 5x.*Up to 2×/)]);
+    done();
   });
-  it("a market without a relay says flat, one without a cap says none; no leverage block without a risk cfg", () => {
+  it("a market without a relay says flat, one without a cap says none; no leverage block without a risk cfg", async () => {
     const flat = item({ funding: fundingView(null, fm, 1040n), relayCfg: null, limits: null, riskCfg: null, position: null, label: "BTC" });
-    const none = item({ funding: fundingView(null, { ...fm, fundingCfg: 0n }, 1040n), relayCfg: null, limits: null, riskCfg: null, position: null, label: "ETH", address: new PublicKey("So11111111111111111111111111111111111111112") });
-    render(<MarketLimitsList connected={false} data={{ items: [flat, none], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade: noop, closePosition: noop }} />);
-    fireEvent.click(screen.getByTestId("limits-toggle-So1111")); // the second card starts collapsed
-    expect(screen.getByTestId("funding-111111").getAttribute("data-kind")).toBe("flat");
-    expect(screen.getByTestId("funding-111111").textContent).toMatch(/fixed small step/);
-    expect(screen.getByTestId("funding-111111").textContent).not.toMatch(/Longs pay/);
-    expect(screen.getByTestId("funding-So1111").getAttribute("data-kind")).toBe("none");
-    expect(screen.getByTestId("funding-So1111").textContent).toMatch(/no funding/);
-    expect(screen.queryByTestId("leverage-111111")).toBeNull();
-    expect(screen.queryByTestId("update-funding-111111")).toBeNull();
-    cleanup();
+    const none = item({ funding: fundingView(null, { ...fm, fundingCfg: 0n }, 1040n), relayCfg: null, limits: null, riskCfg: null, position: null, label: "ETH" });
+    await show(flat);
+    expect(byId("lean-funding-line").textContent).toMatch(/fixed small step/);
+    expect(byId("lean-funding-line").textContent).not.toMatch(/Longs pay/);
+    expect(screen.queryByTestId("lean-limits")).toBeNull();
+    expect(screen.queryByTestId("lean-update-funding")).toBeNull();
+    done();
+    await show(none);
+    expect(byId("lean-funding-line").textContent).toMatch(/no funding/);
+    done();
   });
-  it("wires an actual RC trade and a close-position action to buttons; the exit-window text is shown; Close is disabled without a position", () => {
-    const trade = ended(), closePosition = vi.fn(async () => {});
-    const open = { ...input, cfg: { ...cfg, minAgeSlots: 0n } }; // the shared fixture is inside the age gate (opens refused): Buy / Sell are then blocked, see r2-followup
-    const data = { items: [item({ limitsInput: open })], error: null, status: null, actionError: null, busy: null, updateFunding: noop, updateLimits: noop, trade, closePosition };
-    render(<MarketLimitsList connected data={data} />);
-    const id = "111111";
-    expect(screen.getByTestId(`exit-window-${id}`).textContent).toContain("close your whole position");
-    fireEvent.change(screen.getByTestId(`trade-size-${id}`), { target: { value: "2.5" } });
-    fireEvent.click(screen.getByTestId(`trade-buy-${id}`));
-    expect(trade).toHaveBeenCalledWith(k, true, 2_500_000n, quoteFor(open, true, 2_500_000n)!.limitPx, expect.any(Function));
-    fireEvent.click(screen.getByTestId(`trade-sell-${id}`));
-    expect(trade).toHaveBeenLastCalledWith(k, false, 2_500_000n, quoteFor(open, false, 2_500_000n)!.limitPx, expect.any(Function));
-    fireEvent.click(screen.getByTestId(`trade-close-${id}`));
-    expect(closePosition).toHaveBeenCalledWith(k);
-    cleanup();
-    render(<MarketLimitsList connected data={{ ...data, items: [item({ position: null })] }} />);
-    expect(screen.getByTestId(`trade-close-${id}`)).toBeDisabled();
-    cleanup();
+  it("the exit-window text is shown; there is no Close without a position", async () => {
+    await show(item({ bySeat: true, status: 0, position: null, margins: { imBps: 500n, mmBps: 250n, tradeFeeBps: 10n } }));
+    expect(byId("lean-market-info").textContent).toContain("close your whole position");
+    expect(screen.queryByTestId("seat-close")).toBeNull();
+    done();
   });
 });

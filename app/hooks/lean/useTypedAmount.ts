@@ -14,34 +14,47 @@
  * longer land; from then on the balance on the page is the answer.
  * The amount lives here and not in the component: a page that rebuilds itself (one list read without the market, a panel that comes and goes, a page left and opened
  * again) must not lose it.
- * There is ONE box, whichever wallet is connected: changing or disconnecting the wallet changes nothing on screen, so the next press still sends what was typed. A press that is out
- * keeps the box locked for the next wallet too, until its answer is known: copies per wallet made a landed amount come back.
+ * What nobody has pressed is the page's: changing or disconnecting the wallet changes nothing on screen, so the next press still sends what was typed. A press takes its box with it:
+ * while it is out, or its answer is unclear, the box is that wallet's alone, and the next wallet has an empty one that is not locked by somebody else's money. It is moved, never
+ * copied (copies per wallet made a landed amount come back), and with the answer it is the page's again if that wallet is still there.
  */
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
-import { partlyFilled } from "@/lib/engine/flows";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
 
 export type Outcome = "landed" | "failed" | "unknown";
 export type Settle = (o: Outcome) => void;
 /** what a failed action means for the amount that was typed */
 export const outcomeOf = (e: unknown): Outcome =>
-  partlyFilled(e) ? "landed" : /may still land|did not say whether|confirmation timeout|has not shown it yet/i.test(e instanceof Error ? e.message : String(e)) ? "unknown" : "failed";
+  /may still land|did not say whether|confirmation timeout|has not shown it yet/i.test(e instanceof Error ? e.message : String(e)) ? "unknown" : "failed";
 
 /** one box of one market (or other owner). `n` changes with every edit; `press` = the press that is out;
  * `wait` = the unclear press this box still waits for; `touched` = somebody typed or pressed here and it has not gone through yet */
-interface Typed { box: string; of: string; text: string | null; usd: boolean; n: number; other?: { text: string; usd: boolean }; resting?: number; press?: number; wait?: number; choice?: string; touched?: boolean }
+interface Typed { box: string; of: string; /** the wallet whose press took it; none = the page's */ by?: string; text: string | null; usd: boolean; n: number; other?: { text: string; usd: boolean }; resting?: number; press?: number; wait?: number; choice?: string; touched?: boolean }
 const NOTHING: Typed = { box: "", of: "", text: null, usd: false, n: 0 };
 export const REST_MS = 700;
 /** a signed transaction can land for 150 blocks (about a minute) after its blockhash; the wait starts at the unclear answer, which comes later still */
-export const UNCLEAR_MS = 90_000;
+const UNCLEAR_MS = 90_000;
 export const UNCLEAR_TEXT = "Your last request may still go through. You can try again in a minute or two.";
-const slots = new Map<string, Typed>(), listeners = new Set<() => void>(), idOf = (box: string, of: string) => `${box}|${of}`;
+const slots = new Map<string, Typed>(), listeners = new Set<() => void>(), idOf = (box: string, of: string, by?: string) => (by ? `${box}|${of}|${by}` : `${box}|${of}`);
 let edits = 0, presses = 0;
 const tell = () => listeners.forEach((f) => f());
-const put = (t: Typed) => { slots.set(idOf(t.box, t.of), t); tell(); };
+const put = (t: Typed) => { slots.set(idOf(t.box, t.of, t.by), t); tell(); };
+/** the box as this wallet has it: its own, else the page's */
+const seen = (box: string, of: string, me: string): Typed | undefined => (me ? slots.get(idOf(box, of, me)) : undefined) ?? slots.get(idOf(box, of));
+/** the wallet that the page shows now */
+let shown = "";
+/** the answer is known: the page's box again, for as long as the page is still that wallet's and nobody has typed there. Another wallet's box never fills or empties by it */
+const back = (t: Typed) => { if (t.by && t.by === shown && !slots.get(idOf(t.box, t.of))?.touched) { slots.delete(idOf(t.box, t.of, t.by)); put({ ...t, by: undefined }); } else put(t); };
+/** the slot of a press, or of its rest, wherever it is now */
+const find = (f: (t: Typed) => boolean): Typed | undefined => { for (const t of slots.values()) if (f(t)) return t; return undefined; };
+const useMe = (): string => { const me = useWalletCompat()?.publicKey?.toBase58() ?? ""; shown = me; return me; };
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
-export const __forgetTypedForTest = () => { slots.clear(); tell(); };
+export const __forgetTypedForTest = () => { slots.clear(); shown = ""; tell(); };
 /** the market (or other owner) somebody last typed or pressed on in this box, and it has not gone through; null = none */
-export const useTypedOwner = (box: string): string | null => useSyncExternalStore(subscribe, () => { let last: Typed | null = null; for (const t of slots.values()) if (t.box === box && t.touched && t.n > (last?.n ?? -1)) last = t; return last ? last.of : null; }, () => null);
+export function useTypedOwner(box: string): string | null {
+  const me = useMe();
+  return useSyncExternalStore(subscribe, () => { let last: Typed | null = null; for (const t of slots.values()) if (t.box === box && t.touched && (!t.by || t.by === me) && t.n > (last?.n ?? -1)) last = t; return last ? last.of : null; }, () => null);
+}
 
 export interface TypedAmount {
   /** null = nothing typed (the box shows its default) */
@@ -61,33 +74,34 @@ export interface TypedAmount {
 }
 /** `emptyActs`: an empty box does something here (withdraw all), so it is never emptied on an unclear answer */
 export function useTypedAmount(box: string, of = "", emptyActs = false): TypedAmount {
-  const id = idOf(box, of), mine = useSyncExternalStore(subscribe, () => slots.get(id) ?? NOTHING, () => NOTHING);
+  const me = useMe(), mine = useSyncExternalStore(subscribe, () => seen(box, of, me) ?? NOTHING, () => NOTHING);
   // another market is on screen: its box starts fresh, and so does the first one when it comes back. A box whose press is out waits for its answer.
   // `of` empty = the market is missing from one read: nothing is dropped for that
   useEffect(() => { if (!of) return; let gone = false; for (const [k, t] of slots) if (t.box === box && t.of !== of && !t.press && !t.wait) { slots.delete(k); gone = true; } if (gone) tell(); }, [box, of]);
-  const now = useCallback((): Typed => slots.get(id) ?? { ...NOTHING, box, of }, [id, box, of]);
+  const now = useCallback((): Typed => seen(box, of, me) ?? { ...NOTHING, box, of }, [box, of, me]);
   const type = useCallback((text: string | null) => put({ ...now(), text, n: ++edits, other: undefined, resting: undefined, touched: true }), [now]);
-  const convert = useCallback((text: string, usd: boolean) => { const t = now(); put({ ...t, text: t.other?.usd === usd ? t.other.text : text, usd, other: t.text === null ? undefined : { text: t.text, usd: t.usd }, resting: undefined, touched: true }); }, [now]);
-  const sending = useCallback((shown?: string): Settle => {
+  const convert = useCallback((text: string, usd: boolean) => { const t = now(); put({ ...t, text: t.other?.usd === usd ? t.other.text : text, usd, other: t.text === null ? undefined : { text: t.text, usd: t.usd }, resting: undefined, touched: t.touched || text.trim() !== "" || undefined }); }, [now]);
+  const sending = useCallback((start?: string): Settle => {
     const t = now(), press = ++presses;
     if (t.press) return () => {}; // this box already has a press out: the new one is not going to be sent, and must not open the lock of the first
-    const held: Typed = { ...t, text: t.text ?? shown ?? null, n: ++edits, press, touched: true };
+    const held: Typed = { ...t, by: me || undefined, text: t.text ?? start ?? null, n: ++edits, press, touched: true };
+    if (held.by !== t.by) slots.set(idOf(t.box, t.of), { ...NOTHING, box, of, usd: t.usd }); // what stays for the next wallet is empty, in the same unit
     put(held);
     return (o) => {
-      const cur = slots.get(id);
-      if (cur?.press !== press) return;
+      const cur = find((x) => x.press === press);
+      if (!cur) return;
       const free: Typed = { ...cur, press: undefined }, typedSince = cur.n !== held.n; // typed again since: that amount belongs to the next press
-      if (o === "unknown" && emptyActs) { put({ ...free, wait: press }); setTimeout(() => { const w = slots.get(id); if (w?.wait === press) put({ ...w, wait: undefined }); }, UNCLEAR_MS); }
-      else if (o === "failed" || typedSince) put(free);
+      if (o === "unknown" && emptyActs) { put({ ...free, wait: press }); setTimeout(() => { const w = find((x) => x.wait === press); if (w) back({ ...w, wait: undefined }); }, UNCLEAR_MS); }
+      else if (o === "failed" || typedSince) back(free);
       else if (o === "unknown") put({ ...free, text: "", other: undefined, n: ++edits });
       else {
         // the unit (USD or the asset) stays: 5 typed next must not be read as 5 of the other one
         const rest: Typed = { ...free, text: null, other: undefined, n: ++edits, resting: press, touched: undefined };
-        put(rest);
-        setTimeout(() => { const r = slots.get(id); if (r?.resting === press) put({ ...r, resting: undefined }); }, REST_MS);
+        back(rest);
+        setTimeout(() => { const r = find((x) => x.resting === press); if (r) put({ ...r, resting: undefined }); }, REST_MS);
       }
     };
-  }, [now, id, emptyActs]);
+  }, [now, me, emptyActs]);
   return useMemo(() => ({ text: mine.text, usd: mine.usd, resting: !!(mine.resting || mine.press || mine.wait), locked: !!(mine.press || mine.wait), waiting: !!mine.wait, type, convert, sending }), [mine, type, convert, sending]);
 }
 
@@ -96,7 +110,7 @@ export function useTypedAmount(box: string, of = "", emptyActs = false): TypedAm
  * come back as "Long 0.001". `box` and `of` are those of the amount.
  */
 export function useChoice<T extends string>(box: string, of: string, first: T): [T, (choice: T) => void] {
-  const id = idOf(box, of), slot = useSyncExternalStore(subscribe, () => slots.get(id) ?? NOTHING, () => NOTHING);
-  const set = useCallback((choice: T) => { const t = slots.get(id) ?? { ...NOTHING, box, of }; if (!t.press) put({ ...t, choice }); }, [id, box, of]);
+  const me = useMe(), slot = useSyncExternalStore(subscribe, () => seen(box, of, me) ?? NOTHING, () => NOTHING);
+  const set = useCallback((choice: T) => { const t = seen(box, of, me) ?? { ...NOTHING, box, of }; if (!t.press) put({ ...t, choice }); }, [box, of, me]);
   return [(slot.choice as T | undefined) ?? first, set];
 }

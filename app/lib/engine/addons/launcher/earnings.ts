@@ -1,0 +1,145 @@
+/**
+ * A creator's share of the trading fees. The program keeps a market's fees in the market itself until somebody sends Launcher op 2 `Distribute`, which pays all of them at once:
+ * the protocol, the market's loss buffer, the creator's liquidity in it and the creator (program: Launcher.lean handleDistribute; the split is split.ts). Anybody may send it: the price keeper does once a market holds $1 (keeper rewrite/payouts.ts), and "Claim" does it at any time.
+ * The amounts come from the chain: what waits is `market.rewardAccrued`, the split is the one written in the market's launch record, what was paid before is `record.cumCreator`.
+ */
+import { PublicKey, TransactionInstruction } from "@solana/web3.js";
+import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { STATUS, parseInsPool, parseMarket, companions } from "@percolator/lean";
+import type { EnginePlan } from "../../types";
+import type { AddonsContext } from "../context";
+import { MIN_POOL_SHARES, creatorBps, feeParts, isOurBufferPool, parseCfg, parseRecord, type LauncherCfg, type Split } from "./split";
+import { launcherRecordRows } from "./reads";
+
+const { launcher: L, riskController: RC } = companions;
+type Account = { owner: PublicKey; data: Uint8Array } | null | undefined;
+type Record_ = ReturnType<typeof parseRecord>;
+
+/** the creator's pool of this market as the program looks for it (Launcher.lean lpOurs): its config at its one address, made for this very market. null = there is none, and its part goes to the creator */
+function poolOf(ctx: AddonsContext, rec: Record_, a: Account): companions.riskController.RiskCfg | null {
+  const risk = ctx.dep.risk?.program, p = ctx.lean.deployment;
+  if (!risk || !a || !a.owner.equals(risk)) return null;
+  try { const c = RC.parseRiskCfg(Buffer.from(a.data)); return c.marketId === rec.marketId && c.percolator.equals(p.programs.percolator) && c.dex.equals(p.dex) ? c : null; } catch { return null; }
+}
+/** can the market's loss buffer be paid (Launcher.lean bufHeld)? Only this market's own, with enough shares in it, and not once the market is settled */
+function takes(ctx: AddonsContext, m: { key: PublicKey; data: Uint8Array; status: number }, a: Account): boolean {
+  const { programs: p, dex, quoteMint } = ctx.lean.deployment;
+  return (m.status === STATUS.ACTIVE || m.status === STATUS.WINDDOWN) && isOurBufferPool({ insuranceModule: p.insuranceModule, percolator: p.percolator, dex, quoteMint }, m, a) && parseInsPool(Buffer.from(a!.data)).totalShares >= MIN_POOL_SHARES;
+}
+const poolKey = (ctx: AddonsContext, rec: Record_): PublicKey | null => (ctx.dep.risk ? RC.deriveRiskCfg(ctx.dep.risk.program, rec.market, rec.creator)[0] : null);
+
+export interface Earnings {
+  market: PublicKey; record: PublicKey; creator: PublicKey;
+  /** the creator's share of the fees that wait in the market, quote atoms: what a claim pays now */
+  claimable: bigint;
+  /** what claims have paid the creator before, quote atoms */
+  claimed: bigint;
+  /** the creator's share of every fee, bps */
+  shareBps: bigint;
+  /** the share that goes into the creator's liquidity in the market, bps; what it was paid so far, and what waits for it, quote atoms */
+  liquidityBps: bigint; intoLiquidity: bigint; liquidityWaits: bigint;
+  /** the loss buffer's share, bps */
+  bufferBps: bigint;
+}
+
+/** the earnings of the markets behind `records`, keyed by market. A record or market that cannot be read is left out: it is "not known", never zero */
+export async function readEarnings(ctx: AddonsContext, records: readonly PublicKey[]): Promise<Map<string, Earnings>> {
+  const out = new Map<string, Earnings>(), l = ctx.dep.launcher;
+  if (!l || !records.length) return out;
+  const read = async (keys: PublicKey[]) => {
+    const got = [];
+    for (let i = 0; i < keys.length; i += 100) got.push(...(await ctx.conn.getMultipleAccountsInfo(keys.slice(i, i + 100), "confirmed")));
+    return got;
+  };
+  const infos = await read([...records]);
+  const all = records.flatMap((record, i) => {
+    const a = infos[i];
+    if (!a || !a.owner.equals(l.program)) return [];
+    try { return [{ record, r: parseRecord(Buffer.from(a.data)) }]; } catch { return []; }
+  });
+  const recs = all.filter(({ r }) => r.cfg.equals(l.cfg));
+  const [markets, pools] = await Promise.all([read(recs.map((x) => x.r.market)), read(recs.map((x) => poolKey(ctx, x.r) ?? x.r.market))]);
+  const seen = markets.map((a) => { try { return a?.owner.equals(ctx.lean.deployment.programs.percolator) ? parseMarket(Buffer.from(a.data)) : null; } catch { return null; } });
+  const buffers = await read(seen.map((m, i) => m?.bufferAuth ?? recs[i]!.r.market)); // no buffer named: the market itself, which is none
+  recs.forEach(({ record, r }, i) => {
+    const a = markets[i], m = seen[i];
+    if (!a || !m || m.marketId !== r.marketId) return; // no market, or another one was made at the address since
+    try {
+      const part = feeParts(r, m.rewardAccrued, { buffer: takes(ctx, { key: r.market, data: a.data, status: m.status }, buffers[i]), pool: !!poolOf(ctx, r, pools[i]) });
+      out.set(r.market.toBase58(), { market: r.market, record, creator: r.creator, claimable: part.creator, claimed: r.cumCreator, shareBps: creatorBps(r), liquidityBps: r.liquidityBps, intoLiquidity: r.cumLiquidity, liquidityWaits: part.liquidity, bufferBps: r.bufferBps });
+    } catch { /* not a market */ }
+  });
+  return out;
+}
+
+/** Launcher op 2. The vendored SDK has this builder and does not export it; the account order is checked against it in __tests__/engine/addons/earnings.test.ts */
+export function distributeIx(program: PublicKey, a: { cfg: PublicKey; record: PublicKey; percolator: PublicKey; dex: PublicKey; market: PublicKey; splitPda: PublicKey; mint: PublicKey; dexVault: PublicKey; protocolTok: PublicKey; creatorTok: PublicKey; tokenProgram: PublicKey; bufTok: PublicKey; bufPool: PublicKey; /** for a record with a part for the liquidity: the config of the creator's pool at its one address and, when the pool is there, its account */ liquidity?: { cfg: PublicKey; portfolio?: PublicKey | null } }): TransactionInstruction {
+  const r = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: false }), w = (pubkey: PublicKey) => ({ pubkey, isSigner: false, isWritable: true });
+  return new TransactionInstruction({
+    programId: program,
+    keys: [r(a.cfg), w(a.record), r(a.percolator), r(a.dex), w(a.market), r(a.splitPda), r(a.mint), w(a.dexVault), w(a.protocolTok), w(a.creatorTok), r(a.tokenProgram), w(a.bufTok), r(a.bufPool), ...(a.liquidity ? [r(a.liquidity.cfg), ...(a.liquidity.portfolio ? [w(a.liquidity.portfolio)] : [])] : [])],
+    data: Buffer.from([2]),
+  });
+}
+
+export const NOTHING_TO_CLAIM = "There is nothing to claim on this market yet.";
+
+/**
+ * One claim. `payer` signs and pays the network fee; the money goes to the accounts of the recorded creator, the protocol and the market's loss buffer, whoever presses.
+ * A token account that does not exist yet is made first (the payer pays its rent, once).
+ */
+export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; payer: PublicKey }): Promise<EnginePlan> {
+  const l = ctx.dep.launcher;
+  if (!l) throw new Error("Claiming is not available here.");
+  const NOT_READ = "This market's launch record could not be read.", ri = await ctx.conn.getAccountInfo(a.record, "confirmed");
+  if (!ri || !ri.owner.equals(l.program)) throw new Error(NOT_READ);
+  const rec = parseRecord(Buffer.from(ri.data)), ci = await ctx.conn.getAccountInfo(rec.cfg, "confirmed");
+  if (!ci || !ci.owner.equals(l.program)) throw new Error(NOT_READ);
+  const cfg = parseCfg(Buffer.from(ci.data));
+  if (!cfg.percolator.equals(ctx.lean.deployment.programs.percolator) || !cfg.dex.equals(ctx.lean.deployment.dex)) throw new Error("This market was not launched here.");
+  const at = rec.liquidityBps > 0n ? RC.deriveRiskCfg(cfg.riskController, rec.market, rec.creator)[0] : null;
+  const [mi, pi] = await ctx.conn.getMultipleAccountsInfo([rec.market, ...(at ? [at] : [])], "confirmed");
+  if (!mi) throw new Error("This market could not be read.");
+  const m = parseMarket(Buffer.from(mi.data));
+  if (m.rewardAccrued === 0n) throw new Error(NOTHING_TO_CLAIM);
+  const vault = await ctx.lean.client.vaultAccounts(), mint = vault.mint;
+  const [splitPda] = L.deriveSplitPda(l.program, a.record);
+  const [bufPool] = L.deriveBufferPool(ctx.lean.deployment.programs.insuranceModule, rec.market, cfg.bufCooldown, cfg.bufDelay);
+  const owners = [cfg.protocolOwner, rec.creator, splitPda];
+  const [protocolTok, creatorTok, bufTok] = owners.map((o) => getAssociatedTokenAddressSync(mint, o, true));
+  const toks = [protocolTok!, creatorTok!, bufTok!];
+  const there = await ctx.conn.getMultipleAccountsInfo(toks, "confirmed");
+  return {
+    label: "claim your fees", signers: [],
+    instructions: [
+      ...toks.flatMap((t, i) => (there[i] ? [] : [createAssociatedTokenAccountIdempotentInstruction(a.payer, t, owners[i]!, mint)])),
+      distributeIx(l.program, { cfg: rec.cfg, record: a.record, percolator: cfg.percolator, dex: cfg.dex, market: rec.market, splitPda, mint, dexVault: vault.vault, protocolTok: protocolTok!, creatorTok: creatorTok!, tokenProgram: TOKEN_PROGRAM_ID, bufTok: bufTok!, bufPool, ...(at ? { liquidity: { cfg: at, portfolio: poolOf(ctx, rec, pi)?.lpPortfolio } } : {}) }),
+    ],
+  };
+}
+
+/**
+ * The same payout in front of a deposit into the market's loss buffer: whoever comes in while fees wait would have a share of what was earned before them. null: nothing waits, or the market is not
+ * one of our launcher's
+ */
+export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey; payer: PublicKey }): Promise<EnginePlan | null> {
+  const l = ctx.dep.launcher; if (!l) return null;
+  const row = (await launcherRecordRows(ctx.conn, l.program)).find((r) => { try { const x = L.parseMarketRecord(Buffer.from(r.account.data)); return x.market.equals(a.market) && x.cfg.equals(l.cfg); } catch { return false; } });
+  return row ? planClaim(ctx, { record: row.pubkey, payer: a.payer }).catch((e: unknown) => { if (e instanceof Error && e.message === NOTHING_TO_CLAIM) return null; throw e; }) : null;
+}
+
+/** the launcher config that every new market is made under, read from the chain. The program copies its split into the market's record for good */
+export async function launchCfg(ctx: AddonsContext): Promise<{ key: PublicKey; cfg: LauncherCfg }> {
+  const l = ctx.dep.launcher;
+  if (!l) throw new Error("no launcher is configured for this deployment");
+  const a = await ctx.conn.getAccountInfo(l.cfg, "confirmed");
+  if (!a || !a.owner.equals(l.program)) throw new Error("the launcher config account is missing or not owned by the launcher program");
+  return { key: l.cfg, cfg: parseCfg(Buffer.from(a.data)) };
+}
+
+export interface FeeSplit extends Split { /** how long after asking the loss buffer can leave, slots */ bufDelay: bigint; bufCooldown: bigint }
+/** the split a market launched now gets */
+export async function readSplit(ctx: AddonsContext): Promise<FeeSplit> {
+  const { protocolBps, bufferBps, liquidityBps, bufDelay, bufCooldown } = (await launchCfg(ctx)).cfg;
+  return { protocolBps, bufferBps, liquidityBps, bufDelay, bufCooldown };
+}

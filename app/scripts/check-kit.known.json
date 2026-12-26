@@ -1,0 +1,47 @@
+{
+ "components/lean/addons/LaunchSettings.tsx": {
+  "control": 4
+ },
+ "components/lean/addons/LaunchTokenPanel.tsx": {
+  "control": 1
+ },
+ "components/lean/addons/LeverSlider.tsx": {
+  "control": 1
+ },
+ "components/lean/addons/SeatTicket.tsx": {
+  "control": 1
+ },
+ "components/lean/app/markets/MarketTable.tsx": {
+  "control": 1
+ },
+ "components/lean/app/OwnerNotices.tsx": {
+  "control": 1
+ },
+ "components/lean/app/shared.tsx": {
+  "control": 2
+ },
+ "components/lean/app/terminal/Phone.tsx": {
+  "control": 1
+ },
+ "components/lean/app/terminal/Rail.tsx": {
+  "control": 2
+ },
+ "components/lean/app/TokenImg.tsx": {
+  "size": 1
+ },
+ "components/lean/app/trade/chart/ChartBar.tsx": {
+  "control": 4
+ },
+ "components/lean/app/trade/chart/ChartKey.tsx": {
+  "control": 1
+ },
+ "components/lean/app/trade/MarketBar.tsx": {
+  "control": 1
+ },
+ "components/lean/app/ui.tsx": {
+  "code": 1
+ },
+ "components/lean/shell/TopBar.tsx": {
+  "control": 2
+ }
+}

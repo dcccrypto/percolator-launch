@@ -529,7 +529,7 @@ describe("unknown send outcome => never a blind re-launch", () => {
     expect(stateBox.outcomeUnknown).toBe(true);
   });
 
-  it("pending until the blockhash expires, still not found, NO slab => exactly one fallback", async () => {
+  it("pending until the blockhash expires, still not found, NO slab => says so, and the wallet is not opened again by itself (lib/tx.ts notTaken)", async () => {
     let polls = 0;
     let heights = 0;
     const { outcome } = await launch({
@@ -538,6 +538,16 @@ describe("unknown send outcome => never a blind re-launch", () => {
     });
     expect(heights).toBe(2);
     expect(sent).toHaveLength(1);
+    expect(S.signAllCompat).not.toHaveBeenCalled();
+    expect(outcome.status).toBe("aborted");
+    expect(JSON.stringify([outcome, stateBox.error])).toMatch(/expired before it landed. Nothing was created: launch again/);
+  });
+
+  it("the node itself refused the only post as expired, and it is gone => exactly one fallback", async () => {
+    const { outcome } = await launch({
+      singleTx: true,
+      deps: { send: async () => { throw new Error("Blockhash not found"); }, status: async () => ({ kind: "not-found" }), blockHeight: async () => 2_000, slabExists: async () => false },
+    });
     expect(S.signAllCompat).toHaveBeenCalledTimes(1);
     expect(outcome.status).toBe("fallback");
   });

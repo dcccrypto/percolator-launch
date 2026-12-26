@@ -30,22 +30,9 @@ export const OWNER_PORTFOLIO_MARKET_OFF = 16;
 /** Mutable owner (SDK PF_OWNER_OFF = HEADER_LEN 16 + provenance 100). Not provenanceOwner@80. */
 export const OWNER_PORTFOLIO_OWNER_OFF = 116;
 
-/** Shown when the account lookup could not reach the network. Nothing was signed or sent. */
-export const PORTFOLIO_LOOKUP_COPY =
-  "We couldn't load your account on this market just now. Nothing was sent. Try again in a moment.";
-
-export class PortfolioLookupError extends Error {
-  readonly cause?: unknown;
-  constructor(cause?: unknown) {
-    super(PORTFOLIO_LOOKUP_COPY);
-    this.name = "PortfolioLookupError";
-    this.cause = cause;
-  }
-}
-
-export function isPortfolioLookupError(e: unknown): e is PortfolioLookupError {
-  return e instanceof PortfolioLookupError || (e instanceof Error && e.message === PORTFOLIO_LOOKUP_COPY);
-}
+// Split out so that the message texts can name it without loading the SDK.
+import { PORTFOLIO_LOOKUP_COPY, PortfolioLookupError, isPortfolioLookupError } from "@/lib/portfolio-lookup-error";
+export { PORTFOLIO_LOOKUP_COPY, PortfolioLookupError, isPortfolioLookupError };
 
 export interface ScannedAccount {
   pubkey: PublicKey;

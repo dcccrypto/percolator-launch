@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Keypair } from "@solana/web3.js";
 vi.mock("@/lib/tx", () => ({ sendTx: async () => "sig" }));
 import { sendPlan } from "@/lib/engine/send";
-import { dedupeConnection, sharedRead, invalidateReads, LEAN_ONCE_OPTS } from "@/lib/engine/poll";
+import { dedupeConnection, sharedRead, invalidateReads } from "@/lib/engine/poll";
 
 const A = Keypair.generate().publicKey, B = Keypair.generate().publicKey;
 beforeEach(() => { vi.useFakeTimers(); invalidateReads(); });
@@ -55,10 +55,11 @@ describe("refresh right after a send", () => {
   });
 });
 
-describe("one-shot reads (feeds, launch environment)", () => {
-  it("are tried again every 30 s while they have no data, never once they have some (a rate-limited RPC must not leave the launch form stuck until a reload)", () => {
-    expect(LEAN_ONCE_OPTS.refreshInterval(undefined)).toBe(30_000);
-    expect(LEAN_ONCE_OPTS.refreshInterval([])).toBe(0);
-    expect(LEAN_ONCE_OPTS.refreshWhenHidden).toBe(false);
+describe("invalidateDeduped", () => {
+  it("the next read of an account goes to the chain; a scan shared for a minute stays", async () => {
+    const { dedupeConnection: dedupe, invalidateDeduped, sharedRead: share } = await import("@/lib/engine/poll");
+    let reads = 0, scans = 0; const c = dedupe({ getAccountInfo: async (_k: string) => ++reads }), scan = () => share("t:inv-dedupe", 60_000, async () => ++scans);
+    await c.getAccountInfo("a"); await c.getAccountInfo("a"); await scan(); expect([reads, scans]).toEqual([1, 1]);
+    invalidateDeduped(); await c.getAccountInfo("a"); await scan(); expect([reads, scans]).toEqual([2, 1]);
   });
 });

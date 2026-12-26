@@ -1,6 +1,9 @@
 /** Token search with the verdict for each result (GET /api/lean/tokens). */
-import { collectFacts, isMint, jupSearch, type Fetch, type JupToken } from "./collect";
-import { judge, type RuleConfig } from "./rules";
+import { collectFacts, isMint, jupSearch, jupTrending, type Fetch, type JupToken } from "./collect";
+import { judge, type RuleConfig, type TokenFacts } from "./rules";
+import { SOL_MINT, USDC_MINT, USDT_MINT, type DexCode } from "./user-policy";
+
+const POOL_NAMES: Record<DexCode, string> = { wp: "Orca", rc: "Raydium", r4: "Raydium", rl: "Raydium", ps: "PumpSwap", md: "Meteora", m2: "Meteora" };
 
 export const MAX_RESULTS = 10;
 export const MAX_QUERY = 64;
@@ -14,12 +17,28 @@ export async function searchTokens(q: string, cfg: RuleConfig, f: Fetch = fetch,
   const mints = isMint(query) ? [query] : ranked.slice(0, MAX_RESULTS).map((t: JupToken) => t.id);
   if (!mints.length) return [];
   const facts = await collectFacts(mints, f, found, true);
-  return facts.map((t) => {
-    const v = judge(t, cfg, now);
-    return {
-      mint: t.mint, symbol: t.symbol, name: t.name, icon: t.icon, decimals: t.spl?.decimals ?? null, priceUsd: t.jupPriceUsd,
-      liquidityUsd: Math.floor(v.liquidityUsd), holders: t.holders, ageHours: v.ageHours === null ? null : Math.floor(v.ageHours),
-      check: { status: v.status, tier: v.tier, flags: v.flags, reasons: v.reasons },
-    };
-  });
+  return facts.map((t) => resultOf(t, cfg, now));
+}
+
+function resultOf(t: TokenFacts, cfg: RuleConfig, now: number) {
+  const v = judge(t, cfg, now);
+  return {
+    mint: t.mint, symbol: t.symbol, name: t.name, icon: t.icon, decimals: t.spl?.decimals ?? null, priceUsd: t.jupPriceUsd,
+    liquidityUsd: Math.floor(v.liquidityUsd), holders: t.holders, topHoldersPct: t.topHoldersPct ?? null, pools: (v.pools ?? []).map((p) => `${POOL_NAMES[p.dex]} ${p.quote}`), ageHours: v.ageHours === null ? null : Math.floor(v.ageHours),
+    check: { status: v.status, tier: v.tier, oiCapUsd: v.oiCapUsd, ...(v.testOnly ? { testOnly: v.testOnly } : {}), flags: v.flags, reasons: v.reasons, ...(t.busy ? { later: true } : {}) },
+  };
+}
+
+/** how many of today's most traded tokens are checked, and how many of those that pass are kept (a launch hides the ones that have a market already) */
+export const QUALIFY_CHECKED = 16, QUALIFY_KEPT = 12;
+/**
+ * tokens traded a lot today that can have a market right now, judged by the same rule as a search and a launch. `partial` on the answer = not every token could be
+ * checked (an outside service failed), so tokens may be missing that pass: it is not to be kept as long as a whole look
+ */
+export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = Date.now()): Promise<ReturnType<typeof resultOf>[] & { partial?: boolean }> {
+  const found = (await jupTrending(f)).filter((t) => !([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(t.id)).slice(0, QUALIFY_CHECKED);
+  if (!found.length) return [];
+  const facts = await collectFacts(found.map((t) => t.id), f, found, true);
+  const passed = facts.map((t) => resultOf(t, cfg, now)).filter((r) => r.check.status === "ok").slice(0, QUALIFY_KEPT);
+  return facts.some((t) => t.unchecked) ? Object.defineProperty(passed, "partial", { value: true }) : passed;
 }

@@ -4,8 +4,8 @@ import { describe, it, expect } from "vitest";
 import { Keypair } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 import { defaultDials, validateEnable, maxTradeFeeFor } from "@/lib/engine/addons/views/enable";
-import { validateLaunch, DEFAULT_LAUNCH } from "@/lib/engine/addons/launcher/plans";
-import { plainRcRefusal, plainRcSetupRefusal } from "@/lib/engine/addons/views/rc";
+import { plainRcSetupRefusal } from "@/lib/engine/addons/views/rc";
+import { PROGRAM_SENTENCES } from "@/lib/engine/program-errors";
 
 const creator = Keypair.generate().publicKey;
 const U = 1_000_000n;
@@ -54,39 +54,13 @@ describe("defaults satisfy RC B dialsOk whenever the market can be enabled at al
   });
 });
 
-describe("the create form refuses what RC B or Core would refuse, up front", () => {
-  const cfg = { minTradeFeeBps: 0n };
-  const base = { ...DEFAULT_LAUNCH, initPrice: 100n * U };
-  const errs = (o: object) => validateLaunch({ ...base, feed: {} as never, ...o } as never, cfg);
-  it("fee too high for the margin gap (im 3% / mm 2.5% / fee 0.25%): says the largest fee", () => {
-    const e = errs({ imBps: 300n, mmBps: 250n, liqFeeBps: 20n, maxMoveBps: 20n, tradeFeeBps: 25n });
-    expect(e.join(" ")).toMatch(/Trading fee is too high for this margin gap.*at most 0\.24%/);
-  });
-  it("fee at the limit passes", () => expect(errs({ imBps: 300n, mmBps: 250n, liqFeeBps: 20n, maxMoveBps: 20n, tradeFeeBps: 24n })).toEqual([]));
-  it("Core 103: 5-slot move + liquidation fee above mm, and mm + maxMove above im", () => {
-    expect(errs({ imBps: 300n, mmBps: 250n, liqFeeBps: 50n, maxMoveBps: 40n, tradeFeeBps: 10n }).join(" ")).toMatch(/Five price updates.*maintenance margin/);
-    expect(errs({ imBps: 300n, mmBps: 250n, liqFeeBps: 40n, maxMoveBps: 30n, tradeFeeBps: 10n })).toEqual([]); // the soak bot's accepted tight market
-    expect(errs({ imBps: 1000n, mmBps: 990n, liqFeeBps: 1n, maxMoveBps: 15n, tradeFeeBps: 1n }).join(" ")).toMatch(/Maintenance margin plus the max price move/);
-  });
-  it("every combination validateLaunch accepts that the enable form can reach passes dialsOk with defaults", () => {
-    let n = 0;
-    for (const [im, mm, fee] of sweep) for (const move of [5n, 20n, 50n]) for (const liq of [10n, 40n]) {
-      if (errs({ imBps: im, mmBps: mm, liqFeeBps: liq, maxMoveBps: move, tradeFeeBps: fee }).length) continue;
-      n++;
-      const d = defaultDials({ imBps: im, mmBps: mm, tradeFeeBps: fee }, creator);
-      expect(leanDialsOk(d, im, mm, fee), `im ${im} mm ${mm} fee ${fee}`).toBe(true);
-    }
-    expect(n).toBeGreaterThan(20);
-  });
-});
-
 describe("plain messages for RC refusals 1036 and 1023", () => {
   it("1036: LP withdrawal while holder records are open on an active market", () => {
-    const t = plainRcRefusal(1036)!;
+    const t = plainRcSetupRefusal(1036)!;
     expect(t).toMatch(/liquidity cannot be withdrawn, and the risk settings cannot be lowered, while traders still have open positions/i); expect(t).toMatch(/\(1036\)$/);
   });
-  it("1023 in a trade stays 'does not reduce'; in set-up / settings it is the settings refusal", () => {
-    expect(plainRcRefusal(1023)).toMatch(/does not reduce your position/);
+  it("1023 in a trade stays 'would not make it smaller'; in set-up / settings it is the settings refusal", () => {
+    expect(PROGRAM_SENTENCES[1023]).toMatch(/would not make your position smaller/);
     const t = plainRcSetupRefusal(1023)!;
     expect(t).toMatch(/spread must be at least twice the market's trading fee/); expect(t).toMatch(/\(1023\)$/);
     expect(plainRcSetupRefusal(1036)).toMatch(/\(1036\)$/); expect(plainRcSetupRefusal(5)).toBeNull();

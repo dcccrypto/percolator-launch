@@ -1,61 +1,64 @@
 @import "tailwindcss";
 
-/* stripped — borders handled per-component */
-
+/*
+ * Tokens of the design direction of 26 Dec 2026. Pages use the short utilities made from them in "@theme inline" below (bg-panel, text-soft, border-line, text-act …), never a hex value.
+ *   --bg page · --panel-bg a panel on it · --bg-surface raised: a box, a chosen tab · --border line · --border-hover strong line
+ *   --text figures and names · --text-secondary labels · --text-muted / --text-dim marks only, not words
+ *   --act purple: what is chosen, and actions that are neither long nor short · --long / --short green and red: side, gain and loss, always with a sign or a word · --warning look here before you lose money
+ */
+[data-theme="dark"],
 :root {
-  /* ─── Solana Terminal Palette ─── */
-  --bg: #0A0A0F;
-  --bg-elevated: #0F1018;
-  --bg-surface: #141820;
-  --panel-bg: #0D0E15;
-  --border: #1C1F2E;
-  --border-subtle: #14161F;
-  --border-hover: #2A2E42;
+  color-scheme: dark;
+  --bg: #08080D;
+  --bg-elevated: #12131C;
+  --bg-surface: #151722;
+  --panel-bg: #0E0F16;
+  --border: #1D2030;
+  --border-subtle: #161825;
+  --border-hover: #2F3449;
+  --track: #262A3D;
 
+  --act: #AD62FF;
+  --act-hover: #BE80FF;
+  --act-soft: #1C1330;
+  --on-act: #0B0614;
+  /* the names the older pages use */
   --accent: #9945FF;
   --accent-muted: #7B38CC;
   --accent-subtle: rgba(153,69,255,0.06);
-
-  /* Readable accent-tinted text — plain --accent (or --accent at reduced
-     opacity, as eyebrow labels/step numbers used) tops out around 4.3:1
-     against --bg, just under WCAG AA's 4.5:1 floor for small text (the same
-     problem the --btn-primary-* retone below solves for button fills).
-     5.6:1 vs --bg. Light-mode override further down swaps to --accent-muted
-     (6.0:1 vs the light bg — a lighter tone would UNDER-perform on white). */
   --accent-text: #AD62FF;
 
   --cyan: #14F195;
-  --cyan-muted: rgba(20,241,149,0.08);
 
-  --text: #E1E2E8;
+  --text: #E8E9F0;
+  --text-secondary: #9CA1B8;
+  --text-muted: #8B90AA;
+  --text-dim: #7F85A1; /* the faintest still passes 4.5:1 on every surface */
 
   /* RotaryDial LCD stays dark in both themes, so its foreground must not
      inherit --text, which intentionally becomes near-black in light mode. */
   --dial-readout-bg: #07080D;
   --dial-readout-text: #E1E2E8;
-  /* Brightened a step for legibility — the secondary/muted/dim tiers read too
-     faint on --bg (labels like VOL 24H / ENTRY / LEVERAGE, nav items, axis
-     text). Contrast vs --bg: secondary 4.99->7.00, muted 2.28->4.62 (now clears
-     WCAG AA), dim 1.46->2.55. Hierarchy (text > secondary > muted > dim) and the
-     cool-gray hue are preserved. */
-  --text-secondary: #9499B0;
-  --text-muted: #737997;
-  --text-dim: #4C5268;
 
   --long: #14F195;
-  --short: #FF3B5C;
+  --long-hover: #4DF5B0;
+  --on-long: #04130D; /* text on a --long button */
+  --short: #FF4D6A;
+  --short-hover: #FF7088;
+  --on-short: #1B0308;
   --warning: #E5A100;
-  --good: #14F195;
-  --critical: #FF3B5C;
+}
+
+:root {
+  /* the frame: what a page may subtract from the window. The bars themselves are in the flow (components/lean/shell) */
+  --shell-top: 48px;
+  --shell-line: 26px;
 
   /* Timing */
   --timing-fast: 150ms;
-  --timing-normal: 300ms;
-  --timing-slow: 500ms;
 
   /* HUD Lines */
   --hud-line: rgba(153,69,255,0.20);
-  --hud-line-hover: rgba(153,69,255,0.45);
 
   /* ─── Elevation / Shadow Scale — neutral depth, no color halo ─── */
   --shadow-none: none;
@@ -80,81 +83,65 @@
      (looser leading + less negative tracking reads better once the type
      is this large relative to the column). */
   --fs-display: clamp(2.25rem, 6vw + 1rem, 3.5rem); --lh-display: 1.05; --ls-display: -0.02em;
-  --fs-h1:      2.25rem;   --lh-h1:      1.15; --ls-h1:      -0.02em;
-  --fs-h2:      1.5rem;    --lh-h2:      1.25; --ls-h2:      -0.01em;
-  --fs-body:    0.875rem;  --lh-body:    1.5;  --ls-body:    0em;
-  --fs-label:   0.6875rem; --lh-label:   1.3;  --ls-label:   0.08em;
 
   /* ─── Button Tokens ─── */
 
   /* Base */
-  --btn-radius: 8px;
+  --btn-radius: 5px;
   --btn-font-family: var(--font-sans);
-  --btn-font-weight: 600;
-  --btn-letter-spacing: 0.01em;
-  --btn-transition: all 0.18s ease;
+  --btn-font-weight: 500;
+  --btn-letter-spacing: 0;
+  --btn-transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
   --btn-focus-ring-width: 2px;
   --btn-focus-ring-offset: 2px;
 
   /* Sizing: height / horizontal-padding / font-size / icon-size */
   --btn-h-sm:    32px;
   --btn-px-sm:   12px;
-  --btn-fs-sm:   12px;
-  --btn-icon-sm: 14px;
+  --btn-fs-sm:   13px;
 
   --btn-h-md:    40px;
   --btn-px-md:   16px;
-  --btn-fs-md:   14px;
-  --btn-icon-md: 16px;
+  --btn-fs-md:   13px;
 
   --btn-h-lg:    48px;
   --btn-px-lg:   24px;
-  --btn-fs-lg:   16px;
-  --btn-icon-lg: 18px;
+  --btn-fs-lg:   15px;
 
-  /* ─── PRIMARY ─── (brand purple — main CTA)
-     Retoned off var(--accent) (#9945FF, 4.46:1 vs --btn-primary-text) and
-     var(--accent-muted) (#7B38CC, 3.15:1) — both fell below WCAG AA's 4.5:1
-     floor for text-on-fill. All three interaction states below are literal,
-     button-scoped tones (not var(--accent)/var(--accent-muted)) chosen so
-     DEFAULT/HOVER/ACTIVE each independently clear 4.5:1 against
-     --btn-primary-text, with the pressed state never dropping to the floor. */
-  --btn-primary-bg:           #AD62FF; /* 5.73:1 */
-  --btn-primary-bg-hover:     #C280FF; /* 7.51:1 */
-  --btn-primary-bg-active:    #A052FF; /* 4.94:1 — pressed, still clears AA */
-  --btn-primary-text:         #06070a;
+  /* The older pages' buttons in the look of the kit's (components/lean/kit/button.tsx): the same roles, so both themes follow by themselves */
+  --btn-primary-bg:           var(--act);
+  --btn-primary-bg-hover:     var(--act-hover);
+  --btn-primary-bg-active:    var(--act);
+  --btn-primary-text:         var(--on-act);
   --btn-primary-border:       transparent;
-  --btn-primary-shadow:       var(--shadow-none);
-  --btn-primary-shadow-hover: var(--shadow-xs);
-  --btn-primary-focus-ring:   rgba(173, 98, 255, 0.55);
+  --btn-primary-shadow:       none;
+  --btn-primary-shadow-hover: none;
+  --btn-primary-focus-ring:   var(--act);
 
-  /* ─── SECONDARY ─── (ghost / outlined) */
-  --btn-secondary-bg:           rgba(255, 255, 255, 0.04);
-  --btn-secondary-bg-hover:     rgba(255, 255, 255, 0.08);
-  --btn-secondary-bg-active:    rgba(255, 255, 255, 0.03);
+  --btn-secondary-bg:           transparent;
+  --btn-secondary-bg-hover:     var(--bg-surface);
+  --btn-secondary-bg-active:    var(--bg-surface);
   --btn-secondary-text:         var(--text);
-  --btn-secondary-border:       rgba(255, 255, 255, 0.14);
-  --btn-secondary-border-hover: rgba(255, 255, 255, 0.26);
+  --btn-secondary-border:       var(--border-hover);
+  --btn-secondary-border-hover: var(--text-dim);
   --btn-secondary-shadow:       none;
-  --btn-secondary-shadow-hover: 0 0 12px rgba(255, 255, 255, 0.06);
-  --btn-secondary-focus-ring:   rgba(246, 247, 251, 0.40);
+  --btn-secondary-shadow-hover: none;
+  --btn-secondary-focus-ring:   var(--act);
 
-  /* ─── DESTRUCTIVE ─── (danger / delete) */
-  --btn-destructive-bg:           rgba(239, 68, 68, 0.12);
-  --btn-destructive-bg-hover:     rgba(239, 68, 68, 0.22);
-  --btn-destructive-bg-active:    rgba(239, 68, 68, 0.08);
-  --btn-destructive-text:         #fca5a5;
-  --btn-destructive-text-hover:   #fecaca;
-  --btn-destructive-border:       rgba(239, 68, 68, 0.30);
-  --btn-destructive-border-hover: rgba(239, 68, 68, 0.55);
+  --btn-destructive-bg:           transparent;
+  --btn-destructive-bg-hover:     color-mix(in srgb, var(--short) 12%, transparent);
+  --btn-destructive-bg-active:    color-mix(in srgb, var(--short) 12%, transparent);
+  --btn-destructive-text:         var(--short);
+  --btn-destructive-text-hover:   var(--short);
+  --btn-destructive-border:       color-mix(in srgb, var(--short) 45%, transparent);
+  --btn-destructive-border-hover: var(--short);
   --btn-destructive-shadow:       none;
-  --btn-destructive-shadow-hover: 0 0 16px rgba(239, 68, 68, 0.25);
-  --btn-destructive-focus-ring:   rgba(239, 68, 68, 0.50);
+  --btn-destructive-shadow-hover: none;
+  --btn-destructive-focus-ring:   var(--short);
 
-  /* ─── DISABLED (universal) ─── */
-  --btn-disabled-bg:     rgba(255, 255, 255, 0.04);
-  --btn-disabled-text:   rgba(246, 247, 251, 0.24);
-  --btn-disabled-border: rgba(255, 255, 255, 0.06);
+  --btn-disabled-bg:     var(--bg-surface);
+  --btn-disabled-text:   var(--text-dim);
+  --btn-disabled-border: transparent;
   --btn-disabled-cursor: not-allowed;
   --btn-disabled-shadow: none;
 }
@@ -171,48 +158,38 @@
 
 /* ─── Light Mode Overrides ─── */
 [data-theme="light"] {
-  /* Backgrounds */
-  --bg:           #F8F8FC;
+  color-scheme: light;
+  --bg:           #EDEDF3;
   --bg-elevated:  #FFFFFF;
-  --bg-surface:   #F2F2F8;
-  --panel-bg:     #FAFAFD;
+  --bg-surface:   #F3F3F8;
+  --panel-bg:     #FFFFFF;
+  --border:        #DCDCE8;
+  --border-subtle: #E8E8F0;
+  --border-hover:  #B9B9CC;
+  --track:         #D3D3E0;
 
-  /* Borders */
-  --border:        #E0E0EC;
-  --border-subtle: #ECEDF5;
-  --border-hover:  #C4C4D8;
-
-  /* Text */
   --text:           #0D0E15;
   --text-secondary: #4A4B62;
-  --text-muted:     #6A6B87; /* 4.6:1 on --bg-surface, 4.9:1 on --bg (dark: 4.6:1) */
-  --text-dim:       #9899B1; /* 2.6:1 on --bg, level with dark mode's 2.55:1 */
+  --text-muted:     #505168;
+  --text-dim:       #595A71;
 
-  /* Accent subtle overlays — lighten on white bg */
+  --act:       #7430C4;
+  --act-hover: #5F22A8;
+  --act-soft:  #F0E6FC;
+  --on-act:    #FFFFFF;
   --accent-subtle:  rgba(153, 69, 255, 0.08);
-  /* Readable accent text on light: the dark-mode --accent-text (#AD62FF) is
-     a LIGHTER purple that would under-contrast on a white surface — reuse
-     --accent-muted (#7B38CC, 6.0:1 vs the light bg) instead. */
-  --accent-text: var(--accent-muted);
+  --accent-text: var(--act);
   --hud-line:       rgba(153, 69, 255, 0.15);
-  --hud-line-hover: rgba(153, 69, 255, 0.35);
 
-  /* Semantic colors — the dark-theme values are neons tuned for dark
-     surfaces and collapse on white (#14F195 lands at ~1.4:1 — every
-     positive-PnL numeral, Long fill, and APR figure was near-invisible in
-     light mode). These darker tones stay legible as TEXT on the light bg
-     (emerald-600 3.9:1, red-600 4.5:1, amber-700 4.6:1, teal-700 4.9:1)
-     while keeping the two FILL pairings readable: Long fills pair with
-     black text (black on #059669 ≈ 5.9:1), Short fills with white text
-     (white on #DC2626 ≈ 4.6:1). Chart candles use the same values via
-     useChartTheme's LIGHT_THEME — keep the two in sync. */
-  --long:     #059669;
-  --short:    #DC2626;
-  --good:     #059669;
-  --critical: #DC2626;
-  --warning:  #B45309;
+  /* The dark theme's neons collapse on white. These read as TEXT on every light surface, also on their own 12 % tint, and carry white on a filled button. */
+  --long:       #046A4C;
+  --long-hover: #03543C;
+  --on-long:    #FFFFFF;
+  --short:       #B91C1C;
+  --short-hover: #961414;
+  --on-short:    #FFFFFF;
+  --warning:  #8F4A05;
   --cyan:     #0F766E;
-  --cyan-muted: rgba(5, 150, 105, 0.10);
 
   /* Elevation — lighter neutral shadows read correctly on a white surface */
   --shadow-xs: 0 1px 2px rgba(13, 14, 21, 0.06);
@@ -221,30 +198,6 @@
   --shadow-lg: 0 16px 48px rgba(13, 14, 21, 0.14);
   --shadow-xl: 0 32px 80px rgba(13, 14, 21, 0.18);
 
-  /* Buttons: secondary needs higher contrast on light */
-  --btn-secondary-bg:           rgba(0, 0, 0, 0.04);
-  --btn-secondary-bg-hover:     rgba(0, 0, 0, 0.07);
-  --btn-secondary-bg-active:    rgba(0, 0, 0, 0.02);
-  --btn-secondary-text:         var(--text);
-  --btn-secondary-border:       rgba(0, 0, 0, 0.14);
-  --btn-secondary-border-hover: rgba(0, 0, 0, 0.24);
-
-  /* Disabled state */
-  --btn-disabled-bg:     rgba(0, 0, 0, 0.04);
-  --btn-disabled-text:   rgba(13, 14, 21, 0.28);
-  --btn-disabled-border: rgba(0, 0, 0, 0.08);
-}
-
-/* CRT/noise overlays — tone down in light mode */
-[data-theme="light"] body::before {
-  background: repeating-linear-gradient(
-    0deg,
-    transparent, transparent 2px,
-    rgba(0, 0, 0, 0.006) 2px, rgba(0, 0, 0, 0.006) 4px
-  );
-}
-[data-theme="light"] body::after {
-  opacity: 0.008;
 }
 
 html {
@@ -263,40 +216,16 @@ html {
   --color-background: var(--bg);
   --color-foreground: var(--text);
   --color-accent: var(--accent);
-  --color-long: var(--long);
-  --color-short: var(--short);
 
   /* ─── Semantic Theme Colors ─── */
-  --color-theme-bg: var(--bg);
-  --color-theme-bg-secondary: var(--bg-surface);
-  --color-theme-card: var(--bg-elevated);
-  --color-theme-card-hover: var(--bg-surface);
-  --color-theme-input: var(--bg-surface);
-  --color-theme-border: var(--border);
-  --color-theme-border-strong: var(--border-hover);
-  --color-theme-text: var(--text);
-  --color-theme-text-secondary: var(--text-secondary);
-  --color-theme-text-muted: var(--text-muted);
-  --color-theme-text-placeholder: var(--text-dim);
-  --color-theme-accent: var(--accent);
-  --color-theme-accent-hover: var(--accent-muted);
-  --color-theme-green: var(--long);
-  --color-theme-red: var(--short);
-  --color-theme-nav-bg: var(--bg);
-  --color-theme-nav-text: var(--text);
-  --color-theme-panel: var(--panel-bg);
 
-  --font-sans: var(--font-jetbrains-mono), var(--font-geist-mono), monospace;
-  --font-mono: var(--font-jetbrains-mono), var(--font-geist-mono), monospace;
-  --font-display: var(--font-outfit), var(--font-space-grotesk), system-ui;
+  --font-sans: var(--font-geist), system-ui, sans-serif; /* words */
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace; /* figures only */
+  --font-display: var(--font-outfit), system-ui, sans-serif; /* the name, market names, page titles */
 
   /* Custom Animations & Keyframes for Tailwind v4 */
   --animate-shimmer-sweep: shimmer-sweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   --animate-fade-in: fade-in 0.4s ease-out both;
-  --animate-fade-in-up: fade-in-up 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
-  --animate-float: float 5s ease-in-out infinite;
-  --animate-scale-in: scale-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) 0.2s both;
-  --animate-flow-line: flow-line 3s linear infinite;
 
   @keyframes shimmer-sweep {
     0% { transform: translateX(-100%); }
@@ -306,33 +235,91 @@ html {
     from { opacity: 0; }
     to { opacity: 1; }
   }
-  @keyframes fade-in-up {
-    from { opacity: 0; transform: translateY(24px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-  @keyframes float {
-    0%, 100% { transform: translateY(0px); }
-    50% { transform: translateY(-6px); }
-  }
-  @keyframes scale-in {
-    0% { transform: scale(0); opacity: 0; }
-    50% { transform: scale(1.1); }
-    100% { transform: scale(1); opacity: 1; }
-  }
-  @keyframes flow-line {
-    0% { background-position: -30% 0; }
-    100% { background-position: 130% 0; }
-  }
+        }
+
+/* Short names of the tokens. "inline": the utility reads the token where it stands, so a part of a page can carry the other theme (data-theme on any element). */
+@theme inline {
+  --color-page: var(--bg);
+  --color-panel: var(--panel-bg);
+  --color-raised: var(--bg-surface);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-hover);
+  --color-track: var(--track);
+  --color-ink: var(--text);
+  --color-soft: var(--text-secondary);
+  --color-mark: var(--text-dim);
+  --color-act: var(--act);
+  --color-act-hover: var(--act-hover);
+  --color-act-soft: var(--act-soft);
+  --color-on-act: var(--on-act);
+  --color-long: var(--long);
+  --color-long-hover: var(--long-hover);
+  --color-on-long: var(--on-long);
+  --color-short: var(--short);
+  --color-short-hover: var(--short-hover);
+  --color-on-short: var(--on-short);
+  --color-warn: var(--warning);
+
+  /* type: size / line. Weights 400, 500, 600 */
+  --text-label: 11.5px;  --text-label--line-height: 15px;
+  --text-body: 13px;     --text-body--line-height: 18px;
+  --text-cell: 0.96em;   /* a figure in a line of words: its digits are wider than the letters beside them */
+  --text-lead: 15px;     --text-lead--line-height: 20px;
+  --text-market: 17px;   --text-market--line-height: 22px;
+  --text-price: 21px;    --text-price--line-height: 24px;
+  --text-title: 24px;    --text-title--line-height: 30px;
+
+  --radius-panel: 4px;
+  --radius-btn: 5px;
 }
 
+/* a figure: digits of one width, in the figure font */
+@utility fig {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
 
 body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum";
 }
+
+/* ─── The kit (components/lean/kit) ─── */
+/* a price blinks its colour once when it moves */
+@keyframes k-up { from { color: var(--long); } }
+@keyframes k-down { from { color: var(--short); } }
+.k-up { animation: k-up 300ms ease-out; }
+.k-down { animation: k-down 300ms ease-out; }
+@keyframes k-fade { from { opacity: 0; } }
+@keyframes k-rise { from { transform: translateY(100%); } }
+@keyframes k-pop { from { opacity: 0; transform: translateY(6px); } }
+@utility k-fade { animation: k-fade 200ms ease-out; }
+@utility k-rise { animation: k-rise 200ms cubic-bezier(0.2, 0, 0, 1); }
+@utility k-pop { animation: k-pop 200ms cubic-bezier(0.2, 0, 0, 1); }
+
+/* the slider: chosen · what goes now · the rest, up to the limit. --at and --room are set by the component */
+input[type="range"].k-slider {
+  height: 40px;
+  margin-block: -8px;
+  touch-action: pan-y;
+  background: linear-gradient(90deg, var(--act) var(--at), var(--track) var(--at) var(--room), var(--border-subtle) var(--room)) center / 100% 4px no-repeat;
+}
+input[type="range"].k-slider.k-slider::-webkit-slider-thumb {
+  width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 4px solid var(--act); box-shadow: none; transition: none;
+}
+input[type="range"].k-slider.k-slider::-moz-range-thumb {
+  width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; background: #fff; border: 4px solid var(--act); box-shadow: none;
+}
+input[type="range"].k-slider.k-slider::-moz-range-track { background: transparent; }
+input[type="range"].k-slider:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--act); outline-offset: 2px; }
+input[type="range"].k-slider:focus-visible::-moz-range-thumb { outline: 2px solid var(--act); outline-offset: 2px; }
+input[type="range"].k-slider:disabled { cursor: not-allowed; }
+input[type="range"].k-slider:disabled::-webkit-slider-thumb { border-color: var(--border-hover); background: var(--bg-surface); }
 
 /* ─── Tabular Numbers — enforce on all numeric displays ─── */
 [style*="font-family: var(--font-jetbrains-mono)"],
@@ -348,36 +335,6 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* ─── Noise Texture Overlay ─── */
-body::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  pointer-events: none;
-  opacity: 0.015;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 512 512' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
-  background-repeat: repeat;
-  background-size: 512px 512px;
-}
-
-/* ─── CRT Scan Lines Background ─── */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background:
-    repeating-linear-gradient(
-      0deg,
-      transparent,
-      transparent 2px,
-      rgba(153, 69, 255, 0.012) 2px,
-      rgba(153, 69, 255, 0.012) 4px
-    );
-}
-
 /* ─── Keyframes ─── */
 @keyframes shimmer {
   0% { opacity: 0.5; }
@@ -390,29 +347,9 @@ body::before {
   50% { opacity: 0; }
 }
 
-@keyframes cursor-fade-out {
-  0%, 70% { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-
 .shimmer {
   background: var(--border);
   animation: shimmer 1.5s ease-in-out infinite;
-}
-
-/* Order-submit failure feedback (OrderTicket) — brief horizontal shake tied
-   to the --short semantic token, same restrained timing family as the
-   MarkPrice tick-flash (300ms). Not decorative: communicates "this action
-   failed" the instant the submit button reverts from "Submitting…". */
-.animate-error-shake {
-  animation: error-shake var(--timing-normal, 300ms) ease-in-out;
-}
-
-@keyframes error-shake {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-4px); }
-  75% { transform: translateX(4px); }
 }
 
 /* ponytail: explicit class bypasses tailwind v4 @theme compilation bug */
@@ -429,7 +366,6 @@ body::before {
   }
 }
 
-
 .gsap-fade { opacity: 0; animation: gsap-fade-fallback 0.3s ease-out 0.5s forwards; }
 @keyframes gsap-fade-fallback { to { opacity: 1; } }
 
@@ -439,14 +375,6 @@ body::before {
 .reveal-up { animation: reveal-up 0.7s cubic-bezier(0.215, 0.61, 0.355, 1) both; }
 @keyframes reveal-up { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .reveal-up { animation: none; } }
-
-.delay-100 { animation-delay: 100ms; }
-.delay-200 { animation-delay: 200ms; }
-.delay-300 { animation-delay: 300ms; }
-.delay-400 { animation-delay: 400ms; }
-.delay-500 { animation-delay: 500ms; }
-.delay-600 { animation-delay: 600ms; }
-.delay-800 { animation-delay: 800ms; }
 
 /* ─── HUD Corner Brackets (cards) ─── */
 .hud-corners {
@@ -663,141 +591,13 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
   box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px rgba(153, 69, 255, 0.35);
 }
 
-/* ─── Scrollbar ─── */
-::-webkit-scrollbar { width: 16px; height: 16px; }
-::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.03);
-  border-left: 1px solid var(--border);
-}
-@keyframes scrollbar-shimmer {
-  0%, 100% { background: rgba(153, 69, 255, 0.35); }
-  50%      { background: rgba(153, 69, 255, 0.55); }
-}
-::-webkit-scrollbar-thumb {
-  background: rgba(153, 69, 255, 0.35);
-  border-radius: 8px;
-  border: 3px solid transparent;
-  background-clip: padding-box;
-  animation: none;
-  transition: background 350ms ease, box-shadow 350ms ease;
-}
-@media (prefers-reduced-motion: no-preference) {
-  ::-webkit-scrollbar-thumb {
-    animation: scrollbar-shimmer 2.4s ease-in-out infinite;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  ::-webkit-scrollbar-thumb {
-    transition: none;
-  }
-}
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(153, 69, 255, 0.9) !important;
-  background-clip: padding-box;
-  animation: none;
-  box-shadow: 0 0 8px rgba(153, 69, 255, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-}
-::-webkit-scrollbar-thumb:active {
-  background: rgba(153, 69, 255, 1) !important;
-  background-clip: padding-box;
-  animation: none;
-}
-::-webkit-scrollbar-corner { background: transparent; }
-/* Firefox */
-* { scrollbar-width: auto; scrollbar-color: rgba(153, 69, 255, 0.5) rgba(255, 255, 255, 0.03); }
+/* ─── Scrollbar: thin and quiet ─── */
+* { scrollbar-width: thin; scrollbar-color: var(--border-hover) transparent; }
 
 /* ─── Selection ─── */
 ::selection {
   background: rgba(153,69,255,0.2);
   color: var(--text);
-}
-
-/* ─── Hero Horizontal Rules ─── */
-.hero-hud-lines {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  overflow: hidden;
-}
-.hero-hud-lines::before,
-.hero-hud-lines::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 1px;
-}
-.hero-hud-lines::before {
-  top: 25%;
-  background: linear-gradient(90deg, transparent 5%, rgba(153, 69, 255, 0.06) 20%, rgba(153, 69, 255, 0.06) 80%, transparent 95%);
-}
-.hero-hud-lines::after {
-  bottom: 25%;
-  background: linear-gradient(90deg, transparent 5%, rgba(153, 69, 255, 0.04) 20%, rgba(153, 69, 255, 0.04) 80%, transparent 95%);
-}
-
-/* ─── Hero Brand Name — underline ─── */
-.hero-brand-name {
-  position: relative;
-  display: inline-block;
-}
-.hero-brand-name::after {
-  content: "";
-  position: absolute;
-  bottom: -4px;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  opacity: 0.5;
-}
-
-/* ─── Hero Status Indicator ─── */
-.hero-status-bar {
-  position: relative;
-}
-.hero-status-bar::before {
-  content: "";
-  position: absolute;
-  left: -12px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 4px;
-  height: 4px;
-  background: var(--accent);
-  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
-}
-
-/* ─── Hero Headline Accent Line ─── */
-.hero-headline-rule {
-  width: 60px;
-  height: 1px;
-  background: linear-gradient(90deg, var(--accent), transparent);
-  opacity: 0.6;
-  margin: 0 auto;
-}
-
-/* ─── Hero Metric Divider ─── */
-.hero-metric-divider {
-  width: 1px;
-  height: 28px;
-  background: linear-gradient(180deg, transparent, var(--border), transparent);
-}
-
-/* ─── Hero Terminal Cursor ─── */
-.hero-terminal-cursor {
-  display: inline-block;
-  width: 8px;
-  height: 1.1em;
-  background: var(--accent);
-  vertical-align: middle;
-  margin-left: 2px;
-  animation: blink 1s step-end infinite;
-}
-
-@keyframes border-spin {
-  to { transform: rotate(360deg); }
 }
 
 /* ─── Reduced Motion ─── */
@@ -810,302 +610,6 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-}
-
-/* ─── Wallet Adapter Overrides — Terminal Style ─── */
-
-/* Header connect button */
-.wallet-adapter-button {
-  background-color: transparent !important;
-  color: var(--accent) !important;
-  border-radius: 0 !important;
-  font-family: var(--font-sans) !important;
-  font-size: 0.6875rem !important;
-  font-weight: 600 !important;
-  letter-spacing: 0.05em !important;
-  text-transform: uppercase !important;
-  height: 2.25rem !important;
-  padding: 0 1rem !important;
-  transition: all 200ms ease !important;
-  border: 1px solid rgba(153, 69, 255, 0.3) !important;
-  position: relative !important;
-  white-space: nowrap !important;
-  overflow: visible !important;
-}
-.wallet-adapter-button-trigger {
-  max-width: 160px !important;
-}
-@media (max-width: 380px) {
-  .wallet-adapter-button:not(.wallet-adapter-modal-list .wallet-adapter-button) {
-    font-size: 0.5625rem !important;
-    padding: 0 0.625rem !important;
-    max-width: 120px !important;
-    letter-spacing: 0.03em !important;
-  }
-}
-.wallet-adapter-button:not([disabled]):hover {
-  background-color: rgba(153, 69, 255, 0.08) !important;
-  border-color: rgba(153, 69, 255, 0.6) !important;
-}
-/* HUD corners on connect button */
-.wallet-adapter-button::before {
-  content: "" !important;
-  position: absolute !important;
-  inset: -1px !important;
-  pointer-events: none !important;
-  z-index: 1 !important;
-  opacity: 0.4 !important;
-  transition: opacity 0.15s ease !important;
-  background:
-    linear-gradient(var(--accent), var(--accent)) 0 0 / 5px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 0 0 / 1px 5px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 0 / 5px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 0 / 1px 5px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 0 100% / 5px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 0 100% / 1px 5px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 100% / 5px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 100% / 1px 5px no-repeat !important;
-}
-.wallet-adapter-button:hover::before {
-  opacity: 0.8 !important;
-}
-/* Connected state — show address in mono */
-.wallet-adapter-button-trigger {
-  max-width: 160px !important;
-  font-family: var(--font-mono) !important;
-  font-size: 0.6875rem !important;
-  letter-spacing: 0 !important;
-  text-transform: none !important;
-}
-/* Wallet icon inside button */
-.wallet-adapter-button .wallet-adapter-button-start-icon {
-  margin-right: 8px !important;
-}
-.wallet-adapter-button .wallet-adapter-button-start-icon img {
-  width: 16px !important;
-  height: 16px !important;
-}
-
-/* Dropdown (connected wallet menu) */
-.wallet-adapter-dropdown-list {
-  background-color: var(--bg) !important;
-  border: 1px solid var(--border) !important;
-  border-radius: 0 !important;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6) !important;
-  padding: 0 !important;
-  margin-top: 0 !important;
-  top: 100% !important;
-  gap: 0 !important;
-}
-.wallet-adapter-dropdown-list-item {
-  background-color: transparent !important;
-  color: var(--text-secondary) !important;
-  border-radius: 0 !important;
-  font-family: var(--font-sans) !important;
-  font-size: 0.6875rem !important;
-  font-weight: 500 !important;
-  letter-spacing: 0.04em !important;
-  text-transform: uppercase !important;
-  padding: 10px 14px !important;
-  transition: all 150ms ease !important;
-}
-.wallet-adapter-dropdown-list-item:hover {
-  background-color: rgba(153, 69, 255, 0.06) !important;
-  color: var(--text) !important;
-}
-.wallet-adapter-dropdown-list-item:not(:last-child) {
-  border-bottom: 1px solid var(--border) !important;
-}
-
-/* ─── Modal (wallet selection screen) ─── */
-.wallet-adapter-modal-overlay {
-  background-color: rgba(5, 5, 8, 0.85) !important;
-  backdrop-filter: blur(8px) !important;
-}
-.wallet-adapter-modal-wrapper {
-  background-color: var(--bg) !important;
-  color: var(--text) !important;
-  border-radius: 0 !important;
-  border: 1px solid var(--border) !important;
-  box-shadow:
-    0 0 0 1px rgba(153, 69, 255, 0.08),
-    0 32px 80px rgba(0, 0, 0, 0.7) !important;
-  max-width: 420px !important;
-  font-family: var(--font-sans) !important;
-  padding: 0 !important;
-  overflow: visible !important;
-}
-/* HUD corners on modal */
-.wallet-adapter-modal-wrapper::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  pointer-events: none;
-  z-index: 10;
-  opacity: 0.5;
-  background:
-    linear-gradient(var(--accent), var(--accent)) 0 0 / 16px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 0 0 / 1px 16px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 0 / 16px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 0 / 1px 16px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 0 100% / 16px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 0 100% / 1px 16px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 100% / 16px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 100% / 1px 16px no-repeat;
-}
-
-/* Modal title */
-.wallet-adapter-modal-title {
-  color: var(--text) !important;
-  font-family: var(--font-sans) !important;
-  font-size: 0.8125rem !important;
-  font-weight: 600 !important;
-  letter-spacing: 0.08em !important;
-  text-transform: uppercase !important;
-  text-align: left !important;
-  padding: 20px 56px 16px 24px !important;
-  border-bottom: 1px solid var(--border) !important;
-  margin: 0 !important;
-  line-height: 1 !important;
-}
-
-/* Modal middle content — the wallet icon + "You'll need a wallet" text */
-.wallet-adapter-modal-middle {
-  padding: 32px 24px !important;
-  border-bottom: 1px solid var(--border) !important;
-}
-.wallet-adapter-modal-middle-button {
-  display: none !important;
-}
-
-/* Wallet list */
-.wallet-adapter-modal-list {
-  padding: 8px !important;
-  margin: 0 !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  display: flex !important;
-  flex-direction: column !important;
-  grid-template-columns: 1fr !important;
-}
-.wallet-adapter-modal-list li,
-.wallet-adapter-modal-list li button {
-  margin: 0 !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  list-style: none !important;
-  box-sizing: border-box !important;
-}
-.wallet-adapter-modal-list .wallet-adapter-button {
-  background-color: var(--panel-bg) !important;
-  color: var(--text) !important;
-  border: 1px solid var(--border) !important;
-  border-radius: 0 !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  height: auto !important;
-  padding: 12px 16px !important;
-  font-size: 0.75rem !important;
-  font-weight: 500 !important;
-  letter-spacing: 0.03em !important;
-  text-transform: none !important;
-  justify-content: flex-start !important;
-  transition: all 150ms ease !important;
-  margin-bottom: 2px !important;
-}
-.wallet-adapter-modal-list .wallet-adapter-button::before {
-  display: none !important;
-}
-.wallet-adapter-modal-list .wallet-adapter-button:hover {
-  background-color: rgba(153, 69, 255, 0.06) !important;
-  border-color: rgba(153, 69, 255, 0.25) !important;
-  color: var(--accent) !important;
-}
-.wallet-adapter-modal-list .wallet-adapter-button .wallet-adapter-button-end-icon {
-  margin-left: auto !important;
-  font-size: 0.625rem !important;
-  opacity: 0.5 !important;
-  display: flex !important;
-  white-space: nowrap !important;
-}
-.wallet-adapter-modal-list .wallet-adapter-button .wallet-adapter-button-start-icon {
-  margin-right: 10px !important;
-  flex-shrink: 0 !important;
-}
-.wallet-adapter-modal-list .wallet-adapter-button {
-  gap: 8px !important;
-  overflow: visible !important;
-  display: flex !important;
-  align-items: center !important;
-  width: 100% !important;
-  box-sizing: border-box !important;
-}
-.wallet-adapter-modal-list,
-.wallet-adapter-modal-list ul {
-  width: 100% !important;
-  max-width: 100% !important;
-  box-sizing: border-box !important;
-}
-.wallet-adapter-modal-list li {
-  margin: 0 !important;
-  width: 100% !important;
-  list-style: none !important;
-}
-/* Close button fix */
-.wallet-adapter-modal-button-close {
-  overflow: visible !important;
-}
-
-/* Collapse/expand ("More options") button */
-.wallet-adapter-modal-list-more {
-  color: var(--text-muted) !important;
-  font-family: var(--font-sans) !important;
-  font-size: 0.625rem !important;
-  font-weight: 500 !important;
-  letter-spacing: 0.1em !important;
-  text-transform: uppercase !important;
-  cursor: pointer !important;
-  padding: 10px 16px !important;
-  transition: color 150ms ease !important;
-  border-radius: 0 !important;
-}
-.wallet-adapter-modal-list-more:hover {
-  color: var(--accent) !important;
-}
-.wallet-adapter-modal-list-more svg {
-  fill: var(--text-muted) !important;
-  transition: fill 150ms ease !important;
-}
-.wallet-adapter-modal-list-more:hover svg {
-  fill: var(--accent) !important;
-}
-
-/* Close button */
-.wallet-adapter-modal-button-close {
-  background-color: transparent !important;
-  border: 1px solid var(--border) !important;
-  border-radius: 0 !important;
-  width: 28px !important;
-  height: 28px !important;
-  padding: 0 !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  transition: all 150ms ease !important;
-  top: 16px !important;
-  right: 16px !important;
-}
-.wallet-adapter-modal-button-close:hover {
-  background-color: rgba(153, 69, 255, 0.08) !important;
-  border-color: rgba(153, 69, 255, 0.3) !important;
-}
-.wallet-adapter-modal-button-close svg {
-  fill: var(--text-muted) !important;
-  width: 12px !important;
-  height: 12px !important;
-}
-.wallet-adapter-modal-button-close:hover svg {
-  fill: var(--accent) !important;
 }
 
 /* ─── Oracle UI Animations ─── */
@@ -1129,12 +633,6 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
   from { transform: translateX(0); }
   to { transform: translateX(100%); }
 }
-
-@keyframes slide-up {
-  from { transform: translateY(16px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-.animate-slide-up { animation: slide-up 0.3s ease-out both; }
 
 @keyframes slide-in-bottom {
   from { transform: translateY(100%); }
@@ -1304,14 +802,14 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
   }
 }
 
-
 /* UX WP-10 (audit §4.7 / §4.8, AC4): on phones every tap target is at least 44 px high.
    Buttons stay their own width; only the hit area grows (content stays centred). */
 @media (max-width: 767.98px) {
-  button,
-  [role="button"],
-  [role="menuitem"],
-  [role="tab"] {
+  /* parts of the kit (data-k) are out: they are 40 px or carry a larger press area themselves */
+  button:not([data-k]),
+  [role="button"]:not([data-k]),
+  [role="menuitem"]:not([data-k]),
+  [role="tab"]:not([data-k]) {
     min-height: 44px;
   }
 }

@@ -13,8 +13,8 @@ import type { OverlayPrefs } from "@/lib/chart-overlays";
 import { ESTIMATE_LABEL } from "@/lib/entry-price-display";
 import type { TvChartApi, TvEntityId } from "./types";
 
-export type LineKind = "mark" | "live" | "liq" | "entry";
-export const LINE_KINDS: readonly LineKind[] = ["mark", "live", "liq", "entry"];
+export type LineKind = "mark" | "live" | "liq" | "entry" | "close";
+export const LINE_KINDS: readonly LineKind[] = ["mark", "live", "liq", "entry", "close"];
 
 /** Labels for the two price lines. The Mark is what PnL, margin and liquidation use; Live is the raw DEX spot. */
 export const MARK_LABEL_SMOOTHED = "Mark (smoothed)";
@@ -107,6 +107,8 @@ interface Live {
 export class PositionLines {
   private readonly lines = new Map<LineKind, Live>();
   private latest: DesiredLines = {};
+  /** Lines that were gone and drawn anew. Right after a load the library does not even list one that comes back a moment later: then the old one is taken away. */
+  private given: TvEntityId[] = [];
   private disposed = false;
 
   constructor(
@@ -128,6 +130,7 @@ export class PositionLines {
     this.latest = desired;
     const chart = this.safeChart();
     if (!chart) return;
+    if (this.given.length) this.given = this.given.filter((id) => !this.takeAway(chart, id));
     for (const kind of LINE_KINDS) {
       const want = desired[kind];
       const have = this.lines.get(kind);
@@ -150,8 +153,9 @@ export class PositionLines {
   private create(kind: LineKind, spec: LineSpec, chart: TvChartApi): void {
     const live: Live = { id: null, creating: null, spec };
     this.lines.set(kind, live);
-    live.creating = chart
-      .createShape(
+    let made: Promise<TvEntityId>;
+    try {
+      made = chart.createShape(
         { time: this.nowSec(), price: spec.price },
         {
           shape: "horizontal_line",
@@ -164,8 +168,13 @@ export class PositionLines {
           zOrder: "top",
           overrides: shapeOverrides(spec),
         },
-      )
-      .then(
+      );
+    } catch {
+      // no bars to draw on yet: the next sync tries again
+      this.lines.delete(kind);
+      return;
+    }
+    live.creating = made.then(
         (id) => {
           live.creating = null;
           if (this.disposed || this.lines.get(kind) !== live || !this.latest[kind]) {
@@ -192,8 +201,20 @@ export class PositionLines {
   private update(kind: LineKind, live: Live, want: LineSpec, chart: TvChartApi): void {
     if (live.id == null) return;
     const prev = live.spec;
+    let shape: ReturnType<TvChartApi["getShapeById"]>;
     try {
-      const shape = chart.getShapeById(live.id);
+      shape = chart.getShapeById(live.id);
+    } catch {
+      // While the bars are read again the library hands out no drawing, but still lists it: it comes back by itself, and a second one would stay beside it.
+      if (this.listed(chart, live.id)) return;
+      // The drawing vanished (layout reload, "remove drawings", symbol change): draw it again now.
+      if (this.lines.get(kind) !== live) return;
+      this.given.push(live.id);
+      this.lines.delete(kind);
+      this.create(kind, want, chart);
+      return;
+    }
+    try {
       if (prev.price !== want.price) shape.setPoints([{ time: this.nowSec(), price: want.price }]);
       if (prev.color !== want.color || prev.style !== want.style || prev.width !== want.width || prev.text !== want.text) {
         // text included: the Mark label switches between "Mark" and "Mark (smoothed)" as the Live line comes and goes (review #4030 N1).
@@ -201,8 +222,26 @@ export class PositionLines {
       }
       live.spec = want;
     } catch {
-      // The drawing vanished (layout reload, symbol change): recreate next sync.
-      if (this.lines.get(kind) === live) this.lines.delete(kind);
+      // It is there but cannot be moved now (no bars for a moment while the bar size changes): kept with its old values, the next sync moves it. Never a second one.
+    }
+  }
+
+  private listed(chart: TvChartApi, id: TvEntityId): boolean {
+    try {
+      return chart.getAllShapes().some((s) => s.id === id);
+    } catch {
+      return false;
+    }
+  }
+
+  /** True when a line that came back is off the chart again. */
+  private takeAway(chart: TvChartApi, id: TvEntityId): boolean {
+    if (!this.listed(chart, id)) return false;
+    try {
+      chart.removeEntity(id);
+      return true;
+    } catch {
+      return false;
     }
   }
 

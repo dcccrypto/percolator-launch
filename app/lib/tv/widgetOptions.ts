@@ -11,12 +11,13 @@ import type { TvDatafeed, TvResolution, TvSaveLoadAdapter, TvSettingsAdapter, Tv
 
 /**
  * - desktop:    the full TradingView UI (header, drawing toolbar, bottom bar).
+ * - terminal:   the Lean trade page: bar sizes, indicators and full screen are a row of the page itself, the drawing toolbar opens from the edge.
  * - compact:    phones. The library's minimum comfortable size is 500x500, so the
  *               toolbars are hidden; resolution comes from our own pill row and
  *               the "expand" button opens the full-screen sheet.
  * - fullscreen: the phone full-screen sheet — full toolbars, touch drawing.
  */
-export type TvLayoutMode = "desktop" | "compact" | "fullscreen";
+export type TvLayoutMode = "desktop" | "terminal" | "compact" | "fullscreen";
 
 /** Perp default: 15 minutes (a daily chart of a days-old market is a single bar). */
 export const DEFAULT_INTERVAL: TvResolution = "15";
@@ -55,8 +56,10 @@ export function featuresets(mode: TvLayoutMode): { enabled: string[]; disabled: 
   switch (mode) {
     case "desktop":
       return { enabled: [...BASE_ENABLED], disabled: [...BASE_DISABLED] };
+    case "terminal":
+      return { enabled: [...BASE_ENABLED, "hide_left_toolbar_by_default"], disabled: [...BASE_DISABLED, "header_widget", "timeframes_toolbar", "border_around_the_chart", "display_market_status"] };
     case "compact":
-      return { enabled: [...BASE_ENABLED, "adaptive_logo"], disabled: [...BASE_DISABLED, ...COMPACT_DISABLED] };
+      return { enabled: [...BASE_ENABLED, "adaptive_logo"], disabled: [...BASE_DISABLED, ...COMPACT_DISABLED, "display_market_status"] };
     case "fullscreen":
       return {
         enabled: [...BASE_ENABLED, "show_zoom_and_move_buttons_on_touch"],
@@ -99,6 +102,8 @@ export interface BuildOptionsInput {
   savedData: object | null;
   timezone: string;
   debug: boolean;
+  /** offer the library's own save / load layout menu */
+  layouts?: boolean;
 }
 
 export function buildWidgetOptions(i: BuildOptionsInput): TvWidgetOptions {
@@ -115,13 +120,14 @@ export function buildWidgetOptions(i: BuildOptionsInput): TvWidgetOptions {
     autosize: true,
     theme: i.themeName,
     custom_themes: customThemes(i.dark, i.light),
-    overrides: chartOverrides(active),
+    // the page says over the chart what it shows and in which bars: no second title inside it
+    overrides: { ...chartOverrides(active), ...(i.mode === "terminal" || i.mode === "compact" ? { "paneProperties.legendProperties.showSeriesTitle": false, "mainSeriesProperties.showCountdown": true } : {}), /* four prices fill the line on a phone */ ...(i.mode === "compact" ? { "paneProperties.legendProperties.showBarChange": false } : {}) },
     studies_overrides: studiesOverrides(active),
     custom_css_url: TV_CUSTOM_CSS_URL,
     loading_screen: { backgroundColor: active.bg, foregroundColor: "#9945FF" },
     toolbar_bg: active.bg,
     enabled_features: fs.enabled,
-    disabled_features: fs.disabled,
+    disabled_features: i.layouts ? fs.disabled.filter((f) => f !== "header_saveload") : fs.disabled,
     favorites: { intervals: ["1", "5", "15", "60", "240", "1D"] },
     time_frames: [
       { text: "1d", resolution: "5", description: "1 day" },

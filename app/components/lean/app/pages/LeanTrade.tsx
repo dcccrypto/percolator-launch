@@ -1,356 +1,144 @@
 "use client";
 
 /**
- * /trade and /trade/<market> on the Lean engine, in the app's trading layout: market bar, chart, order ticket on the right (risk-controller route:
- * one wallet prompt per order, with the quoted limit price) over the trading account, and a tabbed dock under the chart.
+ * /trade and /trade/<market>: the terminal. It fills the window under the header and scrolls nothing itself: the list of markets, the bar, the chart, the panel under it and the order box keep
+ * their places, and what is long scrolls inside them. On a phone the same parts stand as tabs, a card, two buttons and a sheet (terminal/Phone). Which market it is and what is known of it is
+ * trade/page.ts; what an order is and may do is seat-ticket/order.ts.
  */
-import { useEffect, useMemo, useRef, useState, type FC, type KeyboardEvent, type ReactNode } from "react";
-import Link from "next/link";
-import { useParams } from "next/navigation";
-import { PublicKey } from "@solana/web3.js";
-import { ConnectButton } from "@/components/wallet/ConnectButton";
-import { Button } from "@/components/ui/Button";
-import { useWalletCompat } from "@/hooks/useWalletCompat";
-import { parseUnits, formatUnits } from "@/lib/engine/units";
-import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import { tradeGate, defaultOrderSize, fitDefaultToWallet, equityForOpening } from "@/lib/engine/addons/views/quote";
-import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
-import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
-import { limitsLines, maxOrderQty, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
+import { useEffect, useMemo, useRef, useState, type FC, type ReactNode } from "react";
 import { feedUnchecked, listIncomplete, listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
-import { flagWords, unitText } from "@/lib/feeds/client";
-import { MintChip } from "../../addons/TokenPicker";
-import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
-import { checkHedge } from "@/lib/engine/leg-health";
-import { hedgeWarningText } from "@/lib/engine/leg-health-copy";
-import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
+import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
+import { flagWords } from "@/lib/feeds/client";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
-import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
-import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
-import { indexerUrl } from "@/components/lean/HistoryPanel";
-import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
+import { MarketWarnings } from "../../addons/UserTokenNotes";
+import { SeatClose, SeatMoney, SeatTicket } from "../../addons/SeatTicket";
+import { ButtonLink, Dialog, Empty, Notice, isTyping } from "../../kit";
+import { usePositions } from "../shared";
+import { Dock, useDockHeight } from "../terminal/Dock";
+import { InfoSheet } from "../terminal/InfoSheet";
+import { PHONE, RAIL, useMedia } from "../terminal/kept";
+import { useOrderToast } from "../terminal/order-toast";
+import { Phone } from "../terminal/Phone";
+import { Rail } from "../terminal/Rail";
 import { LeanChart } from "../trade/LeanChart";
+import { LookMarket } from "../trade/LookMarket";
 import { MarketBar } from "../trade/MarketBar";
-import { useChoice, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
-import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Stat, StatGrid, inputCls, mono, price, qty, shortKey, usd } from "../ui";
+import { MarketInfo } from "../trade/MarketInfo";
+import { useTradePage } from "../trade/page";
+import { TERMINAL, TradeFrame } from "../trade/TradeFrame";
+import { DeploymentGate, Retrying } from "../ui";
+import { setShellStatus } from "../../shell/status";
+import { Onboard } from "../start/Onboard";
 
-type Markets = ReturnType<typeof useOrderedMarkets>;
+/** a market that is not in the list yet is looked for: trade/page.ts */
+export { LOOK_EVERY_MS, LOOK_TRIES } from "../trade/page";
 
-/** a market that is not in the list yet (launched a moment ago) is looked for this often and this many times, then with the list's own slow poll */
-export const LOOK_EVERY_MS = 3_000;
-export const LOOK_TRIES = 10;
-/** true while a market named in the address is missing from the list and still being looked for */
-function useLookFor(address: string | null, refresh: () => Promise<void>): boolean {
-  const read = useRef(refresh);
-  read.current = refresh;
-  const [given, setGiven] = useState<string | null>(null);
-  useEffect(() => {
-    if (!address) return;
-    let alive = true, timer: ReturnType<typeof setTimeout> | undefined, tries = 0;
-    const next = () => { timer = setTimeout(() => void look(), LOOK_EVERY_MS); };
-    const look = async () => {
-      if (document.visibilityState !== "hidden") { tries++; await read.current().catch(() => {}); }
-      if (!alive) return;
-      if (tries >= LOOK_TRIES) setGiven(address); else next();
-    };
-    next();
-    return () => { alive = false; clearTimeout(timer); };
-  }, [address]);
-  return !!address && given !== address;
-}
+/** over the frame that waits, so that nothing moves when it goes */
+const Over: FC<{ children: ReactNode }> = ({ children }) => <div className="pointer-events-none absolute inset-x-4 top-20 z-10 mx-auto max-w-[420px] bg-page">{children}</div>;
+const Pad: FC<{ children: ReactNode }> = ({ children }) => <div className="mx-auto w-full max-w-[1100px] overflow-y-auto px-4 pt-10">{children}</div>;
 
-const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boolean) => void }> = ({ it, m, buys, setBuys }) => {
-  const a = useLeanAccount();
-  const box = useTypedAmount("order", it.address.toBase58()), typed = box.text, inUsd = box.usd;
-  // what an opening order here can use: the settled equity less the margin the wallet's positions in other markets already hold (equityForOpening)
-  const fullEquity = a.account?.equity ?? 0n;
-  const otherIm = it.position ? 0n : (a.account?.totalInitialMargin ?? 0n);
-  const equity = equityForOpening(fullEquity, a.account ? a.account.capital + a.account.lockedMargin : null, a.account?.totalInitialMargin ?? 0n, !!it.position);
-  const maxFor = (e: bigint) => { try { return it.limitsInput && e > 0n ? maxOrderQty(it.limitsInput, { buys, equity: e }) : null; } catch { return null; } };
-  const max = useMemo(() => maxFor(equity), [it.limitsInput, buys, equity]); // eslint-disable-line react-hooks/exhaustive-deps
-  // the start size is the market default, or about half of what the collateral is predicted to open when the default is more (fitDefaultToWallet), and NEVER larger than
-  // what the full equity gave before the margin held in other markets was taken off: the smaller of the two. A start value only: a typed size is never changed and nothing here disables a button.
-  const noFree = !it.position && otherIm > 0n && fullEquity > 0n && equity === 0n;
-  const baseMax = useMemo(() => maxFor(fullEquity), [it.limitsInput, buys, fullEquity]); // eslint-disable-line react-hooks/exhaustive-deps
-  const startSize = useMemo(() => {
-    const def = defaultOrderSize(it.limitsInput);
-    const old = fitDefaultToWallet(def, baseMax);
-    const fitted = fitDefaultToWallet(def, max);
-    const o = parseUnits(old, 6), f = parseUnits(fitted, 6);
-    return o !== null && f !== null && f > o ? old : fitted;
-  }, [it.limitsInput, baseMax, max]);
-  const startQty = parseUnits(startSize, 6);
-  const size = typed ?? (inUsd && startQty !== null ? formatUnits((startQty * it.markPrice) / 1_000_000n, 6, 2) : startSize);
-  const entered = parseUnits(size, 6);
-  const q = inUsd ? (entered !== null && it.markPrice > 0n ? (entered * 1_000_000n) / it.markPrice : null) : entered;
-  const connected = !!a.wallet;
-  const hasAccount = !!a.account;
-  const busy = m.busy !== null || a.actions.busy !== null;
-  const blocked = tradeBlockReason(it.trading) ?? (marketGroup(it) === "ended" ? "This market has ended (wind-down or resolved): you cannot open here. Positions are closed by the wind-down." : null);
-  const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted, openBlockLine(it));
-  const notional = q ? (q * it.markPrice) / 1_000_000n : null;
-  const asset = it.asset ?? "units";
-  const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
-  const canSend = connected && hasAccount && !busy && !box.resting && !blocked && !gate.block && !!it.riskCfg && !!q && q > 0n;
-  // does this order protect the position(s) it looks like a hedge for? Projected on the account's own state with the program's rule (lib/engine/leg-health.ts)
-  const hedge = useMemo(() => {
-    const st = a.account?.healthState;
-    if (!st || !it.coreState || !q || q <= 0n || feeBps === undefined) return null;
-    try { return checkHedge(st, { market: it.address.toBase58(), side: buys ? "long" : "short", qty: q, execPrice: gate.quote?.px, tradeFeeBps: feeBps }, it.coreState); } catch { return null; }
-  }, [a.account?.healthState, it.coreState, it.address, q, buys, feeBps, gate.quote?.px]);
-  const hedgeText = hedge ? hedgeWarningText(hedge, (k) => m.items?.find((x) => x.address.toBase58() === k) ? m.nameOf(m.items.find((x) => x.address.toBase58() === k)!) : `${k.slice(0, 4)}…${k.slice(-4)}`, m.nameOf(it)) : null;
-  const m1 = it.markPrice;
-  // USD entry is a way to type the size: the order itself is always the asset quantity
-  const flip = () => box.convert(q && q > 0n ? (inUsd ? formatUnits(q, 6, 6) : formatUnits((q * m1) / 1_000_000n, 6, 2)) : "", !inUsd);
-  const setQty = (v: bigint) => box.type(inUsd ? formatUnits((v * m1) / 1_000_000n, 6, 2) : formatUnits(v, 6, 6));
-  // leverage = order value / the equity this order can use; the slider sets the size and stops where the market (or the collateral) does
-  const maxNotional = max !== null ? (max * m1) / 1_000_000n : 0n;
-  const levOf = (n: bigint) => (equity > 0n ? Number((n * 100n) / equity) / 100 : 0);
-  const maxLev = Math.floor(levOf(maxNotional) * 10) / 10, lev = notional !== null ? levOf(notional) : 0;
-  const setLev = (x: number) => { const v = m1 > 0n ? (equity * BigInt(Math.round(x * 100)) * 10_000n) / m1 : 0n; setQty(max !== null && (v > max || x >= maxLev) ? max : v); };
-  const send = () => { if (!canSend) return; void m.trade(it.riskCfg!, buys, q!, gate.quote?.limitPx, box.sending(size)); };
-  const side = (long: boolean) => {
-    const c = long ? "var(--long)" : "var(--short)", on = buys === long;
-    return (
-      <button type="button" data-testid={long ? "lean-side-long" : "lean-side-short"} aria-pressed={on} disabled={box.locked} onClick={() => setBuys(long)}
-        className="flex-1 border py-2.5 text-[12px] font-bold uppercase tracking-[0.1em] transition-colors duration-150 pointer-coarse:min-h-11"
-        style={on ? { borderColor: c, background: `color-mix(in srgb, ${c} 16%, transparent)`, color: c } : { borderColor: "var(--border)", color: "var(--text-secondary)" }}>{long ? "Long" : "Short"}</button>
-    );
-  };
-  return (
-    <section data-testid="lean-ticket" aria-label="Order" className="border border-[var(--border)] bg-[var(--panel-bg)] p-3.5">
-      <div className="mb-3 flex gap-1" role="group" aria-label="Side">{side(true)}{side(false)}</div>
+/** where orders go to the price servers the ticket says when the price is too far off: they know better than the feed account, and a line up here that comes and goes moves the buttons */
+const noted = (x: MarketItem): MarketItem => (x.bySeat && x.priceCheck === "far" ? { ...x, priceCheck: undefined } : x);
 
-      <div className="mb-1.5 flex items-center justify-between">
-        <label htmlFor="lean-size" className="text-[10px] uppercase tracking-[0.15em] text-[var(--text)]" title="Limited by this market's room on your side and by your collateral.">Size</label>
-        {max !== null && max > 0n && <button type="button" data-testid="lean-size-max" disabled={box.locked} className="text-[11px] tabular-nums text-[var(--text-secondary)] hover:text-[var(--text)]" onClick={() => setQty(max)}>max ≈ {qty(max)} {asset}</button>}
-      </div>
-      <div className="flex gap-1.5">
-        <input id="lean-size" data-testid="lean-size-input" className={`${inputCls} flex-1 text-right text-[14px]`} style={mono} inputMode="decimal" autoComplete="off" value={size} readOnly={box.locked} onChange={(e) => box.type(e.target.value)} />
-        <button type="button" data-testid="lean-size-unit" aria-label={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} disabled={box.locked} onClick={flip}
-          className="w-16 shrink-0 truncate border border-[var(--border)] bg-[var(--bg-elevated)] px-1 text-[10px] font-medium uppercase tracking-[0.1em] text-[var(--text-secondary)] transition-colors hover:text-[var(--text)]">{inUsd ? "USD" : asset} <span aria-hidden="true">⇄</span></button>
-      </div>
-      <div className="mt-1 text-right text-[11px] tabular-nums text-[var(--text-secondary)]" style={mono} data-testid="lean-size-notional">{notional === null ? "Enter a size" : inUsd ? `≈ ${qty(q, 6)} ${asset}` : `≈ ${usd(notional)}`}</div>
-      <div className="mt-2 flex gap-1">
-        {[10n, 25n, 50n, 90n].map((p) => (
-          <button key={String(p)} type="button" data-testid={`lean-size-pct-${p}`} disabled={!max || box.locked} className="flex-1 border border-[var(--border)]/50 py-1 text-[10px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent)]/40 hover:text-[var(--text)] disabled:opacity-40 pointer-coarse:min-h-9"
-            onClick={() => max && setQty((max * p) / 100n)}>{String(p)}%</button>
-        ))}
-      </div>
-
-      <div className="mt-3 border-t border-[var(--border)]/40 pt-3">
-        <div className="flex items-center justify-between">
-          <label htmlFor="lean-leverage" className="text-[10px] uppercase tracking-[0.15em] text-[var(--text)]" title="Order value divided by the collateral it can use">Leverage</label>
-          <span data-testid="lean-leverage" className="text-[12px] tabular-nums text-[var(--text)]" style={mono}>{equity > 0n ? `${lev.toFixed(1)}x` : "–"} <span className="text-[var(--text-dim)]">/ {maxLevText(it)}</span></span>
-        </div>
-        <input id="lean-leverage" data-testid="lean-leverage-slider" type="range" min={0} max={maxLev || 1} step={0.1} value={Math.min(lev, maxLev || 1)} disabled={maxLev <= 0 || box.locked} aria-valuetext={`${lev.toFixed(1)}x`}
-          onChange={(e) => setLev(Number(e.target.value))} className="mt-2 h-6 w-full cursor-pointer disabled:cursor-not-allowed disabled:opacity-40" style={{ accentColor: "var(--accent)" }} />
-      </div>
-
-      <dl className="mt-1 space-y-1 text-[11px] text-[var(--text-secondary)]">
-        {gate.quote && <div data-testid="lean-quote" className="flex justify-between" title={`The order is refused if it would fill ${buys ? "above" : "below"} the limit`}><dt>Est. fill <span className="text-[var(--text-dim)]">/ limit</span></dt><dd className="tabular-nums text-[var(--text)]" style={mono}>{price(gate.quote.px, 4)} <span className="text-[var(--text-dim)]">/ {price(gate.quote.limitPx, 4)}</span></dd></div>}
-        {feeBps !== undefined && spreadBps !== undefined && <div data-testid="lean-cost-line" className="flex justify-between" title="The spread pays whoever backs the market; the fee goes to the market's fee account."><dt>Fee / spread</dt><dd className="tabular-nums" style={mono}>{(Number(feeBps) / 100).toFixed(2)}% / {(Number(spreadBps) / 100).toFixed(2)}%</dd></div>}
-      </dl>
-
-      {hedgeText && <p data-testid="lean-hedge-warning" className="mt-3 border border-[var(--warning)]/40 px-3 py-2 text-[12px] text-[var(--warning)]">{hedgeText}</p>}
-      {noFree ? <p data-testid="lean-ticket-no-free" className="mt-3 text-[12px] text-[var(--warning)]">Your collateral is in use by other positions. Close one or deposit more.</p> : null}
-      {blocked ? <p data-testid="lean-ticket-blocked" className="mt-3 text-[12px] text-[var(--warning)]">{blocked}</p> : gate.block ? <p data-testid="lean-ticket-block" className="mt-3 text-[12px] text-[var(--warning)]">{gate.block}</p> : null}
-      {!connected ? <div className="mt-3 [&_button]:w-full"><ConnectButton /></div> : (
-        <>
-          {!hasAccount && a.account !== undefined ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit below to start trading.</p> : null}
-          <Button className="mt-3" fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="lean-open-submit" disabled={!canSend} loading={m.busy === "buy" || m.busy === "sell"} onClick={send}
-            style={canSend ? { background: buys ? "var(--long)" : "var(--short)", borderColor: "transparent", color: buys ? "#04130d" : "#fff" } : undefined}>
-            {buys ? "Long" : "Short"} {q && q > 0n ? qty(q, 6) : ""} {it.asset ?? ""}
-          </Button>
-        </>
-      )}
-      {it.position && it.riskCfg && (
-        <Button className="mt-2" fullWidth variant="secondary" data-testid="lean-close-position" disabled={busy} loading={m.busy === "close position"} onClick={() => void m.closePosition(it.riskCfg!)}>
-          Close {it.position.side} ({usd(it.position.notional)})
-        </Button>
-      )}
-      {(m.status || m.actionError) && <div className="mt-3"><ActionStatus status={m.status} error={m.actionError} testid="lean-trade-status" /></div>}
-    </section>
-  );
-};
-
-const MarketInfo: FC<{ it: MarketItem; m: Markets }> = ({ it, m }) => {
-  const w = useWalletCompat();
-  const accountBusy = useLeanAccount().actions.busy !== null;
-  const busy = m.busy !== null || accountBusy;
-  const unit = it.mint ? unitText(it.displaySymbol!.replace(/^(1000|1M)/, ""), it.unitExp!) : null;
-  return (
-    <div data-testid="lean-market-info" className="p-4">
-      {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} /></div>}
-      <StatGrid cols={4}>
-        <Stat label="Open interest L / S" value={it.limitsInput ? `${qty(it.limitsInput.market.oiLong, 3)} / ${qty(it.limitsInput.market.oiShort, 3)}` : "–"} />
-        <Stat label="Margin initial / maint." value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(it.margins.mmBps) / 100).toFixed(1)}%` : "–"} />
-        <Stat label="Room to buy" value={it.limits ? usd((it.limits.roomBuy * it.markPrice) / 1_000_000n, 0) : "–"} hint="How much more this market can take on the long side" />
-        <Stat label="Room to sell" value={it.limits ? usd((it.limits.roomSell * it.markPrice) / 1_000_000n, 0) : "–"} hint="How much more this market can take on the short side" />
-      </StatGrid>
-      <p data-testid="lean-funding-line" className="mt-4 text-[13px] text-[var(--text)]" title="Paid every 8 hours between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</p>
-      {it.riskCfgWarning && <div className="mt-3"><Notice tone="warn">{it.riskCfgWarning}</Notice></div>}
-      <p className="mt-3 flex flex-wrap items-center gap-3 text-[12px] text-[var(--text-secondary)]">
-        <span style={mono}>{shortKey(it.address, 6)}</span>
-        {it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}
-        {unit ? <span>{unit}</span> : null}
-        <Link className="underline" href={`/analytics/${it.address.toBase58()}`}>Analytics</Link>
-      </p>
-      <details className="mt-4 border-t border-[var(--border)]/40 pt-3 text-[12px] text-[var(--text-secondary)]">
-        <summary className="cursor-pointer select-none text-[var(--text)]">Rules and price source</summary>
-        {it.limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(it.limits, it.markPrice).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{EXIT_WINDOW_TEXT}</p>}
-        {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3">{priceSourceLine(it)}</p>}
-        {it.smoothed && <p data-testid="lean-smoothing" className="mt-1">{smoothingLine(it) ?? "Long-tail class: the mark follows a smoothed price (it moves at most a set step per update) so a short spike cannot liquidate you."}</p>}
-        {it.funding.kind === "relay" && <p className="mt-1">{fundingLandedLine(it.funding)}</p>}
-        <div className="mt-3 flex flex-wrap gap-2">
-          {it.relayCfg && <Button size="sm" variant="secondary" data-testid="lean-update-funding" disabled={!w.publicKey || busy} onClick={() => void m.updateFunding(it.relayCfg!)} title="Anyone may send the funding update; it normally runs on its own.">Update funding</Button>}
-          {it.riskCfg && <Button size="sm" variant="secondary" data-testid="lean-update-limits" disabled={!w.publicKey || busy} onClick={() => void m.updateLimits(it.riskCfg!)}>Refresh limits</Button>}
-        </div>
-      </details>
-    </div>
-  );
-};
-
-const TABS = [["positions", "Positions"], ["trades", "Trades"], ["mine", "Your trades"], ["liquidations", "Liquidations"], ["info", "Market info"]] as const;
-type Tab = (typeof TABS)[number][0];
-/** the panel under the chart. Every tab stays mounted (hidden) so switching is instant and nothing refetches */
-const Dock: FC<{ it: MarketItem; m: Markets; names: ReturnType<typeof useMarketNames>; wallet: string | null }> = ({ it, m, names, wallet }) => {
-  const key = it.address.toBase58();
-  const settingUp = !!it.trading && it.trading.stage !== "ready";
-  const [tab, setTab] = useState<Tab>(settingUp ? "info" : "positions");
-  const count = m.items?.filter((x) => x.position).length ?? 0, indexer = !!indexerUrl();
-  const tabs = TABS.filter(([k]) => (k !== "mine" || wallet) && (indexer || (k !== "mine" && k !== "trades")));
-  const cur = tabs.some(([k]) => k === tab) ? tab : "positions";
-  const move = (e: KeyboardEvent<HTMLDivElement>) => {
-    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    if (!d) return;
-    const next = tabs[(tabs.findIndex(([k]) => k === cur) + d + tabs.length) % tabs.length][0];
-    setTab(next); document.getElementById(`lean-tab-${next}`)?.focus();
-  };
-  const body: Record<Tab, ReactNode> = {
-    positions: <PositionsTable />,
-    trades: <HistoryTable market={key} title="Recent trades" testid="lean-market-trades" limit={12} />,
-    mine: wallet ? <HistoryTable trader={wallet} title="Your trades" testid="lean-history" limit={25} names={names} /> : null,
-    liquidations: <LiquidationsTable market={key} names={names} />,
-    info: <MarketInfo it={it} m={m} />,
-  };
-  return (
-    <section data-testid="lean-dock" className="min-h-[220px] border border-[var(--border)] bg-[var(--panel-bg)]">
-      <div className="flex items-center border-b border-[var(--border)]">
-        <div role="tablist" aria-label="Market activity" onKeyDown={move} className="flex min-w-0 items-center overflow-x-auto">
-        {tabs.map(([k, label]) => (
-          <button key={k} type="button" role="tab" id={`lean-tab-${k}`} data-testid={`lean-tab-${k}`} aria-selected={cur === k} aria-controls={`lean-panel-${k}`} tabIndex={cur === k ? 0 : -1} onClick={() => setTab(k)}
-            className={`shrink-0 whitespace-nowrap border-b-2 px-4 py-2.5 text-[11px] font-medium transition-colors ${cur === k ? "border-[var(--accent)] text-[var(--text)]" : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>
-            {label}{k === "positions" && count > 0 ? ` (${count})` : ""}
-          </button>
-        ))}
-        </div>
-        {it.position && <span data-testid="lean-my-position" className="ml-auto shrink-0 px-4 text-[11px] tabular-nums" style={{ ...mono, color: it.position.side === "long" ? "var(--long)" : "var(--short)" }}>{it.position.side} {usd(it.position.notional)}</span>}
-        {!it.position && <span data-testid="lean-my-position" className="sr-only">–</span>}
-      </div>
-      {tabs.map(([k]) => (
-        <div key={k} role="tabpanel" id={`lean-panel-${k}`} aria-labelledby={`lean-tab-${k}`} hidden={cur !== k} className="[&>section]:border-0 [&>section>div:first-child:has(h2)]:hidden [&>section]:pt-3">{body[k]}</div>
-      ))}
-    </section>
-  );
-};
-
-/** phone: Long / Short always in reach over the bottom nav; gone while the ticket itself is on screen */
-const OrderBar: FC<{ onPick: (buys: boolean) => void }> = ({ onPick }) => {
-  const [show, setShow] = useState(false);
-  useEffect(() => {
-    const el = document.getElementById("order");
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const o = new IntersectionObserver(([e]) => setShow(!e.isIntersecting), { rootMargin: "0px 0px -120px 0px" });
-    o.observe(el);
-    return () => o.disconnect();
-  }, []);
-  if (!show) return null;
-  const go = (b: boolean) => { onPick(b); document.getElementById("order")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
-  return (
-    <div data-testid="lean-order-bar" className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom))] z-40 flex gap-2 border-t border-[var(--border)] bg-[var(--bg)] p-2 md:bottom-0 lg:hidden">
-      <button type="button" onClick={() => go(true)} className="min-h-11 flex-1 text-[13px] font-bold uppercase tracking-[0.1em]" style={{ background: "var(--long)", color: "#04130d" }}>Long</button>
-      <button type="button" onClick={() => go(false)} className="min-h-11 flex-1 text-[13px] font-bold uppercase tracking-[0.1em]" style={{ background: "var(--short)", color: "#fff" }}>Short</button>
-    </div>
-  );
-};
-
-const Pad: FC<{ children: ReactNode }> = ({ children }) => <div className="mx-auto max-w-[1100px] px-4 pt-10">{children}</div>;
-const TradeSkeleton: FC = () => (
-  <div data-testid="lean-trade-loading" className="animate-pulse px-2 pt-2 lg:px-6">
-    <div className="h-14 border border-[var(--border)] bg-[var(--panel-bg)]" />
-    <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,1fr)_340px]"><div className="h-[clamp(400px,64dvh,860px)] border border-[var(--border)] bg-[var(--panel-bg)]" /><div className="hidden border border-[var(--border)] bg-[var(--panel-bg)] lg:block" /></div>
+/** what has to be read before money is lost, over the chart. Nothing to say: nothing stands there */
+const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they stand in the bar, beside the name */ flags: boolean }> = ({ it, away, flags }) => (
+  <div className="flex max-h-[30%] shrink-0 flex-col gap-1 overflow-y-auto empty:hidden max-md:bg-panel max-md:px-2">
+    {isMarketStale(it)
+      ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
+      : <>
+        {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market.</Notice>}
+        {/* where orders go to the price servers the ticket says when an old price stops an opening: this line goes when the keeper moves the price, often in the middle of a press */}
+        {it.funding.kind === "relay" && it.funding.dtSlots > 750n && !(it.bySeat && !away) && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
+      </>}
+    {/* one reason is said once: "no live price" above says what an old price means, and the ticket says it at the button */}
+    {openBlockLine(noted(it)) && !(isMarketStale(it) && noted(it).priceCheck === "old") && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
+    {flags && it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="px-1.5 text-label text-warn">This token: {flagWords(it.flags).join(", ")}</p> : null}
+    {/* the lines above name the first reason only: a second one, "not listed", gets its short word */}
+    {noted(it).unlisted && noted(it).priceCheck ? <MarketWarnings it={{ unlisted: true }} /> : null}
   </div>
 );
 
-const tradesNow = (x: MarketItem): boolean => marketGroup(x) === "live" && !isMarketStale(x) && !openBlockLine(x);
+/** L and S choose the side, as long as nobody is typing. The key presses the button of the order box, so a box that is locked stays locked */
+function useSideKeys() {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const side = e.key === "l" || e.key === "L" ? "long" : e.key === "s" || e.key === "S" ? "short" : null;
+      if (!side || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || isTyping(e.target) || document.querySelector('[role="dialog"][aria-modal="true"]:not([hidden] *)')) return;
+      document.querySelector<HTMLButtonElement>(`[data-testid="seat-side-${side}"],[data-testid="lean-side-${side}"]`)?.click();
+    };
+    document.addEventListener("keydown", key); return () => document.removeEventListener("keydown", key);
+  }, []);
+}
+
+/** the line at the foot of the window: whether orders are answered here, and how long the last fill took. Nothing measured: nothing said */
+function useFootLine(it: MarketItem, seat: Page["seat"]) {
+  const { away, prices } = seat.lane, price = !it.bySeat ? null : away ? "stopped" : prices.length ? "live" : null, ms = seat.status?.tone === "good" ? seat.status.ms : undefined;
+  useEffect(() => { setShellStatus({ price }); }, [price]);
+  useEffect(() => { if (ms !== undefined) setShellStatus({ fillSecs: ms / 1000 }); }, [ms]);
+  useEffect(() => () => setShellStatus({ price: null, fillSecs: null }), []);
+}
+
+type Page = ReturnType<typeof useTradePage>;
+const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
+  const { m, w, buys, setBuys, seat, entry, live, name, nameOf, drawn, now } = page, key = it.address.toBase58(), wallet = w.publicKey?.toBase58() ?? null;
+  const phone = useMedia(PHONE), wide = useMedia(RAIL), held = usePositions(), positions = { ...held, rows: held.rows?.map((r) => (r.item ? { ...r, name: nameOf(r.item) } : r)) }, [info, setInfo] = useState(false), said = useRef(""), middle = useRef<HTMLDivElement>(null), dock = useDockHeight(middle);
+  useSideKeys(); useFootLine(it, seat);
+  useOrderToast(seat, name, () => said.current, key);
+  const settingUp = !!it.trading && it.trading.stage !== "ready", rules = <MarketInfo it={it} m={m} />;
+  // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled. One that is only asked for: beside the chart the order box says how long it takes, on a phone, where that box is folded away, the sheet stays and says it
+  const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good" && (!phone || seat.status.was === undefined);
+  useEffect(() => { if (good) setClosing(false); }, [good]);
+  // one position has one number on this page: the list, the table and the order box show the row's
+  const mineHere = held.rows?.find((r) => r.key === key), worthKey = held.rows?.map((r) => `${r.key}:${r.notional}`).join() ?? "", worth = useMemo(() => new Map((held.rows ?? []).map((r) => [r.key, r.notional])), [worthKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
+  const ticket = (
+    <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">
+      {/* the one step between this wallet and an order, with its button: nothing when nothing is missing */}
+      {w.publicKey ? <Onboard /> : null}
+      {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} onClose={close} row={mineHere} />
+        : <section data-testid="lean-ticket" aria-label="Order" className="bg-panel p-3 md:rounded-panel"><p data-testid="lean-ticket-blocked" className="text-label text-warn">{tradeBlockReason(it.trading) ?? "This market takes no orders."}</p></section>}
+    </div>
+  );
+  const sheet = <Dialog open={closing} onClose={() => setClosing(false)} title={`Close ${name}`} testid="close-here">{closing ? (seat.view?.account.positions[0] ? <SeatClose it={it} d={seat} /> : <p className="text-soft">This position is closed.</p>) : null}</Dialog>;
+  const chart = <LeanChart it={it} d={seat} entry={entry} />;
+  if (phone) return <><Phone key={key} bar={bar} it={it} d={seat} p={positions} wallet={wallet} notices={notices} chart={chart} ticket={ticket} info={rules} buys={buys} setBuys={setBuys} closing={closing} onClose={close} />{sheet}</>;
+  return (
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_316px] gap-1 min-[90rem]:grid-cols-[232px_minmax(0,1fr)_316px]">
+      {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden rounded-panel bg-panel"><Rail it={shown.it} live={shown.live} all={shown.all} wallet={w.publicKey ?? null} nameOf={nameOf} worth={worth} /></aside> : null}
+      <div ref={middle} className="flex min-h-0 min-w-0 flex-col">
+        <MarketBar {...bar} beside={wide} onInfo={() => setInfo(true)} />
+        <div className="h-1 shrink-0" />
+        {notices}
+        <div className="min-h-[200px] flex-1">{chart}</div>
+        {dock.handle}
+        <div style={{ height: dock.height }} className="min-h-0 max-h-[calc(100%-300px)] shrink-0"><Dock key={settingUp ? key : "dock"} it={it} d={seat} p={positions} wallet={wallet} onClose={close} info={settingUp ? rules : undefined} /></div>
+      </div>
+      <div className="min-h-0 overflow-y-auto overscroll-contain rounded-panel bg-panel [scrollbar-width:thin]">{ticket}</div>
+      <InfoSheet open={info} onClose={() => setInfo(false)} it={it} name={name} m={m} bare={settingUp} />
+      {sheet}
+    </div>
+  );
+};
 
 export default function LeanTrade({ market: marketProp }: { market?: string }) {
-  const params = useParams<{ slab?: string }>();
-  const market = marketProp ?? (params?.slab ? decodeURIComponent(params.slab) : undefined);
-  const app = useLeanApp();
-  const m = useOrderedMarkets();
-  const names = useMarketNames();
-  const w = useWalletCompat();
-  const valid = useMemo(() => { try { return market ? new PublicKey(market).toBase58() : null; } catch { return undefined; } }, [market]);
-  // /trade without an address opens on the first market that trades now and STAYS there: the list changes its order with every trade, and a price can go quiet, but the
-  // person has typed a size for the market they see
-  const typedFor = useTypedOwner("order");
-  const [opened, setOpened] = useState<string | null>(null);
-  const want = valid ?? opened ?? typedFor; // typedFor: a size was typed, the page was left and opened again
-  const it = useMemo(() => {
-    if (!m.items) return undefined;
-    if (want) return m.items.find((x) => x.address.toBase58() === want) ?? null;
-    return m.ordered.find(tradesNow) ?? m.ordered.find((x) => marketGroup(x) === "live") ?? m.ordered[0] ?? null;
-  }, [m.items, m.ordered, want]);
-  const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
-  useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
-  const [side, setSide] = useChoice<"long" | "short">("order", seen ?? "", "long"), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
-  const looking = useLookFor(want && it === null ? want : null, m.refresh);
-  // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
-  const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want));
-  const name = it ? m.nameOf(it) : want ? shortKey(want) : "Trade";
-  useEffect(() => { if (it) document.title = `${m.nameOf(it)} ${price(it.markPrice)} | Percolator`; }, [it, m]);
-
+  const page = useTradePage(marketProp), { app, m, valid, want, unanswered, it, there, lookOnly, looking, name } = page;
 
   return (
-    <div data-testid="lean-trade-page" data-engine="lean" className="mx-auto min-h-[calc(100dvh-48px)] max-w-[1920px] pb-24 md:pb-6">
+    <div data-testid="lean-trade-page" data-engine="lean" className={TERMINAL}>
       {/* the market's name and price sit in the bar; the page still needs one heading for screen readers */}
       <h1 className="sr-only">{`${name} perpetual`}</h1>
-      <DeploymentGate error={app.error} ready={!!app.adapter}>
-        {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address."><Link className="underline" href="/markets">Browse markets</Link></Empty></Pad>
-          : it === undefined ? <TradeSkeleton />
+      <DeploymentGate error={lookOnly && it ? null : app.error} ready={!!app.adapter || (lookOnly && !!it)} loading={unanswered ? <><Over><Retrying error="" testid="lean-trade-retrying" /></Over><TradeFrame /></> : <TradeFrame />}>
+        {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address." action={<ButtonLink kind="act" href="/markets">Browse markets</ButtonLink>} /></Pad>
+          : lookOnly && it ? <Pad><LookMarket it={page.drawn(it)} name={name} m={m} /></Pad>
+          : it === undefined ? <>{m.error ? <Over><Retrying error={m.error} testid="lean-trade-retrying" /></Over> : null}<TradeFrame /></>
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
-          : it === null && looking ? <Pad><Empty testid="lean-trade-looking" title="Looking for this market. A new one shows up within a few seconds." /></Pad>
-          : it === null ? <Pad><Empty testid="lean-trade-not-found" title={want ? "Market not found." : listPartial(m.items) ? "Markets could not be loaded right now. Retrying." : "No markets yet."}><Link className="underline" href={want ? "/markets" : "/create"}>{want ? "Browse markets" : "Launch the first one"}</Link></Empty></Pad>
-          : (
-            <>
-              <MarketBar it={it} list={live} nameOf={m.nameOf} />
-              <div className="flex flex-col gap-2 px-2 pt-2 empty:hidden lg:px-6">
-                {isMarketStale(it)
-                  ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
-                  : <>
-                    {it.halted && <Notice tone="warn" testid="lean-halted">Opening is paused on this market. Closes still work.</Notice>}
-                    {it.funding.kind === "relay" && it.funding.dtSlots > 750n && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
-                  </>}
-                {openBlockLine(it) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(it)}</Notice>}
-                {it.mint ? <div data-testid="lean-token-line" className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">token <MintChip mint={it.mint} />{it.flags?.length ? <span data-testid="lean-token-flags">{flagWords(it.flags).join(", ")}</span> : null}</div> : null}
-                <MarketWarnings it={it} />
-              </div>
-              <div className="flex flex-col gap-2 px-2 pt-2 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[clamp(480px,64dvh,860px)_auto] lg:gap-3 lg:px-6">
-                <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:h-full"><LeanChart it={it} /></div>
-                {/* the order ticket follows the chart on a phone; from lg it is the right-hand column over both rows */}
-                <div id="order" data-testid="lean-trade-side" className="flex min-w-0 scroll-mt-28 flex-col gap-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:gap-3">
-                  <Ticket it={it} m={m} buys={buys} setBuys={setBuys} />
-                  {w.publicKey && <AccountPanel compact />}
-                </div>
-                <div className="min-w-0 lg:col-start-1 lg:row-start-2"><Dock it={it} m={m} names={names} wallet={w.publicKey?.toBase58() ?? null} /></div>
-              </div>
-              <div className="px-4 lg:px-6"><BetaFootnote /></div>
-              <OrderBar onPick={setBuys} />
-            </>
-          )}
+          : it && looking && it.trading?.stage === "no-risk" && it.markPrice === 0n && !it.riskCfg ? <Pad><Empty testid="lean-trade-opening" title="Your market is open. It shows up here within a few seconds." /></Pad>
+          : it === null && want && there === undefined ? <TradeFrame />
+          : it === null && there === "before" ? <Pad><Empty testid="lean-trade-before" title="This market is not open any more." action={<ButtonLink kind="act" href="/portfolio">Portfolio</ButtonLink>}>If you have money in it, you can take it out from your portfolio.</Empty></Pad>
+          : it === null && looking && there !== "nothing" ? <Pad><Empty testid="lean-trade-looking" title="This market is new. It opens here within a few seconds." /></Pad>
+          : it === null ? <Pad><Empty mascot testid="lean-trade-not-found" title={want ? "There is no market at this address." : listPartial(m.items) ? "Markets could not be loaded right now. Retrying." : "No markets yet."} action={<ButtonLink kind="act" href={want ? "/markets" : "/create"}>{want ? "Browse markets" : "Launch the first one"}</ButtonLink>} /></Pad>
+          : <Terminal page={page} it={it} />}
       </DeploymentGate>
     </div>
   );

@@ -3,6 +3,7 @@
 import { FC, useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { isLeanEngine } from "@/lib/engine/config";
 
 interface NavTab {
   href: string;
@@ -77,7 +78,7 @@ export const MobileBottomNav: FC = () => {
 
   const isActive = (tab: NavTab): boolean => {
     if (tab.matchPrefix) {
-      return pathname.startsWith(tab.matchPrefix);
+      return pathname === tab.matchPrefix || pathname.startsWith(tab.matchPrefix + "/");
     }
     return pathname === tab.href;
   };
@@ -88,7 +89,7 @@ export const MobileBottomNav: FC = () => {
       aria-label="Bottom tab bar"
     >
       <div className="flex items-stretch justify-around">
-        {tabs.map((tab) => {
+        {tabs.filter((tab) => tab.href !== "/earn" || !isLeanEngine()).map((tab) => {
           const active = isActive(tab);
           return (
             <Link

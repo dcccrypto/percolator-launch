@@ -1,0 +1,127 @@
+/**
+ * One order from the press to its end: signed in this browser, sent to the price servers, and checked on the chain. The seat's order number makes a double fill impossible: whatever
+ * is signed twice with one number fills at most once.
+ */
+import type { PublicKey } from "@solana/web3.js";
+import type { AddonsContext } from "../context";
+import type { KeyStore } from "./keys";
+import { fillOf, whoUsed } from "./entry";
+import { ALL, FRESH_SLOTS, mayTrade, parseSeat, type Order, type Pool, type Seat } from "./orders";
+import { mayFast, poolAlive } from "./way-out";
+import { LIFE, whyText, type Fill, type Lane } from "./servers";
+import { FORCED, LATE, SERVERS_AWAY, UNSURE, codeText, heldText, noText } from "./words";
+
+export interface TradeDeps { ctx: AddonsContext; pool: Pool; wallet: PublicKey; lane: Lane; keys: KeyStore; sleep?: (ms: number) => Promise<void>; /** asked right before the order is signed and sent: it throws when the press is no longer what is on screen */ check?: () => void }
+export interface Wish { buys: boolean; /** contracts; ALL only with reduceOnly */ qty: bigint; worst: bigint; reduceOnly?: boolean }
+export type Stage = { at: "sent" } | /** refused by two servers, and it may still fill for a few seconds */ { at: "held"; text: string } | { at: "filling"; sig?: string; /** the server's own clock, see timing.ts */ steps?: unknown } | { at: "filled"; fill: Fill } | { at: "confirmed"; fill: Fill };
+export type End = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "unsure"; text: string };
+
+/** reads of the seat, 400 ms apart, while an order may still fill: longer than it lives (LIFE), also where slots are slow */
+const LOOKS = 50;
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * the seat as the chain has it at or after `slot`; null when the network does not get that far in time. `from`: no older answer than this: the app's RPC proxy gives the same answer for
+ * a second when the same thing is asked again, so every request names the slot it wants
+ */
+async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, from: bigint, enough: (s: Seat) => boolean, tries: number): Promise<(Seat & { /** the slot it was read at */ at: bigint }) | null> {
+  for (let i = 0; i < tries; i++) {
+    if (i) await (d.sleep ?? wait)(400);
+    try {
+      const r = await d.ctx.conn.getAccountInfoAndContext(address, { commitment: "confirmed", minContextSlot: Number(from) });
+      if (BigInt(r.context.slot) >= from) from = BigInt(r.context.slot) + 1n;
+      if (!r.value) continue;
+      const s = parseSeat(d.pool, d.wallet, address, r.value);
+      if (enough(s) || BigInt(r.context.slot) >= slot) return { ...s, at: BigInt(r.context.slot) };
+    } catch { /* asked again */ }
+  }
+  return null;
+}
+
+/** `seat`: as last read. Its number must be the current one: a stale one is refused by the servers and by the program, never filled twice. */
+export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat; /** when it was read */ slot?: bigint }, w: Wish, stage?: (s: Stage) => void): Promise<End> {
+  const desk = { pool: d.pool.cfg, seat: seat.address, portfolio: seat.seat.portfolio };
+  // the later of the servers' slot and the one the seat was read at: an old one would shorten the order's life. A node that is far ahead of two servers is wrong, and with its slot the order could still fill when this page says that it is over
+  const key = await d.keys.get(seat.address.toBase58()), said = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed")), own = (seat.slot ?? 0n) - 1n, slot = own > said && own <= said + FRESH_SLOTS ? own : said;
+  // while the pool closes a seat, its owner may still make the position smaller, at the servers' price and at once
+  if (seat.seat.asked && !(w.reduceOnly && mayFast(seat.seat, slot))) return { kind: "refused", why: "asked", text: poolAlive(seat.seat, slot) ? FORCED : noText("asked") };
+  if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };
+  const o: Order = { seat: seat.address, seq: seat.seat.seq, qty: w.qty, worst: w.worst, buys: w.buys, reduceOnly: !!w.reduceOnly, madeSlot: slot, lastSlot: slot + LIFE };
+  let named: string | undefined;
+  d.check?.();
+  const out = await d.lane.send(desk, o, key, (s, sig, steps) => { if (s === "held") { stage?.({ at: "held", text: heldText(whyText(sig)) }); return; } named = sig ?? named; stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}), ...(steps ? { steps } : {}) }); });
+  if (out.kind === "away") return { kind: "refused", why: "away", text: SERVERS_AWAY };
+  const used = (s: Seat) => s.seq > o.seq;
+  if (out.kind === "filled") {
+    stage?.({ at: "filled", fill: out.fill });
+    // one server said it, and one may lie: the seat says whether, and the transaction with this very order in it says at which price
+    const s = await seatFrom(d, seat.address, o.lastSlot + 1n, out.fill.slot > slot && out.fill.slot <= o.lastSlot ? out.fill.slot : slot, used, LOOKS);
+    if (!s) return { kind: "unsure", text: UNSURE };
+    if (!used(s)) return { kind: "refused", why: "late", text: LATE };
+    let found: Awaited<ReturnType<typeof fillOf>> = null;
+    for (let i = 0; i < 10 && !found; i++) { if (i) await (d.sleep ?? wait)(400); found = await fillOf(d.ctx.conn, o, d.pool.program, out.fill.sig).catch(() => null); } // a node has a new transaction a moment late
+    if (!found) {
+      const by = await whoUsed(d.ctx.conn, o, d.pool.program, seat.seat.portfolio, s.seq, s.at, out.fill.sig).catch(() => null); // that server was wrong, and something else took the number?
+      if (by === "other") return { kind: "refused", why: "number", text: codeText(1045) };
+      if (!by) return { kind: "unsure", text: UNSURE };
+      found = by;
+    }
+    const fill = { ...out.fill, ...found };
+    stage?.({ at: "confirmed", fill });
+    return { kind: "filled", fill };
+  }
+  // "nothing happened" is said only when it is so: all three servers say never, or the chain is past its last slot. "The number is used" says neither: the chain has to show it
+  const open = out.kind === "late" || out.why === "number";
+  const s = await seatFrom(d, seat.address, open ? o.lastSlot + 1n : 0n, slot, used, open ? LOOKS : 5);
+  if (!s) return { kind: "unsure", text: UNSURE };
+  if (used(s)) {
+    // the answer was lost, not the order: the chain knows at which price it filled. That something else used the number is said only when the chain shows what
+    let f: Awaited<ReturnType<typeof whoUsed>> = null;
+    for (let i = 0; i < 6 && !f; i++) { if (i) await (d.sleep ?? wait)(400); f = await whoUsed(d.ctx.conn, o, d.pool.program, seat.seat.portfolio, s.seq, s.at, named).catch(() => null); }
+    if (f === "other") return out.kind === "refused" && out.why === "number" ? { kind: "refused", why: "number", text: codeText(1045) } : { kind: "unsure", text: UNSURE };
+    if (!f) return { kind: "unsure", text: UNSURE };
+    const fill = { ...f, slot: 0n }; stage?.({ at: "filled", fill }); stage?.({ at: "confirmed", fill }); return { kind: "filled", fill };
+  }
+  if (!open) return out;
+  const why = out.kind === "late" ? out.why : undefined;
+  return why && why !== "busy" ? { kind: "refused", why, text: whyText(why) } : { kind: "refused", why: "late", text: why ? noText(why) : LATE };
+}
+
+/**
+ * An order without the wallet goes out with the seat as this page knows it, and the read that would hold it up runs beside it (`later`: what that read has brought by then). Only when the
+ * order was refused because its number is used already (another device, a fill this page has not heard of), and a newer number is there, it is made once more: the first can never fill.
+ * `same`: may it be made again on what is there now? An opening on a position that has changed meanwhile would be a second one that nobody pressed for (IFACE: "asks before it signs again").
+ */
+export async function quickly<S extends { seat: { seq: bigint } }, R extends { used?: true }>(a: { known: S | null; read: () => Promise<S>; go: (s: S, later?: () => S | null) => Promise<R>; same: (was: S, now: S) => boolean }): Promise<R> {
+  const read = a.read(); let got: S | null = null; read.then((x) => { got = x; }, () => {});
+  if (!a.known) return a.go(await read);
+  const was = a.known.seat.seq, r = await a.go(a.known, () => got);
+  if (!r.used) return r;
+  const first = await read.catch(() => null), now = first && first.seat.seq > was ? first : await a.read(); // the first may be from before the other fill
+  return now.seat.seq > was && a.same(a.known, now) ? a.go(now) : r;
+}
+
+/** the ends that mean "too late": the chain is past the order's last slot and its number is still free, so that order can never fill. It is signed once more, with the same number: at most one of the two fills */
+const TOO_LATE = new Set(["1046", "over", "late"]);
+/** the refusals of a close that say something about the order itself: the price passed its own limit, the number was used by another one, a close is asked already, the browser may not trade. "You have no position" is the servers' word only: the chain knows */
+const OWN = new Set(["worst", "1049", "number", "1045", "twice", "asked", "1042", "key", "1044", /* a wish on the chain has the same limit */ "130"]);
+/** the servers did not take a close, and not for a reason of its own: the chain takes it at the next agreed price (askClose), whatever keeps the servers from it */
+export const chainMayClose = (end: End): boolean => end.kind === "refused" && !OWN.has(end.why);
+/** the seat to sign the second try on; null = there is none to make. `same`: is it still what the trader pressed for? */
+export async function onceMore<S extends { seat: { seq: bigint } }>(end: End, was: S, read: () => Promise<S>, same: (was: S, now: S) => boolean): Promise<S | null> {
+  if (end.kind !== "refused" || !TOO_LATE.has(end.why)) return null;
+  const now = await read().catch(() => null);
+  return now && now.seat.seq === was.seat.seq && same(was, now) ? now : null;
+}
+
+export const closeAll = (long: boolean, worst: bigint): Wish => ({ buys: !long, qty: ALL, worst, reduceOnly: true });
+/** a part of a position; never nothing. All of it goes without a number, so that what a fill in between left over is closed too */
+export const closeShare = (p: { side: "long" | "short"; size: bigint }, share: 25 | 50 | 100, worst: bigint): Wish => {
+  if (share === 100) return closeAll(p.side === "long", worst);
+  const part = (p.size * BigInt(share)) / 100n;
+  return { ...closeAll(p.side === "long", worst), qty: part > 0n ? part : p.size };
+};
+
+export const EXIT_TOLERANCE_BPS = 300n;
+/** the worst price of a close: 3 % past the price now. Never 0, which the servers refuse */
+export const exitWorst = (base: bigint, buys: boolean): bigint => { const p = buys ? (base * (10_000n + EXIT_TOLERANCE_BPS) + 9_999n) / 10_000n : (base * (10_000n - EXIT_TOLERANCE_BPS)) / 10_000n; return p > 0n ? p : 1n; };

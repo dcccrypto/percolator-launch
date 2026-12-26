@@ -2,23 +2,33 @@
 
 /** Market limits (funding + leverage): reads for every market that has a relay or a risk cfg, plus the permissionless keeper-style actions. */
 import { LEAN_POLL_OPTS, invalidateReads } from "@/lib/engine/poll";
+import { useFeedOwnKick } from "@/hooks/lean/useFeed";
+import { usePolled } from "@/hooks/lean/usePolled";
+import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
-import { useCallback, useRef, useState } from "react";
-import useSWR from "swr";
+import { formatUnits } from "@/lib/engine/units";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { readMarketItems, visibleItems, feedUnchecked, listIncomplete, closedMarketsOf, uncheckedKey, type MarketItem } from "@/lib/engine/addons/views/read";
-import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow } from "@/lib/engine/addons/views/rc";
+import { asideKey, readMarketItems, visibleItems, feedUnchecked, listIncomplete, closedMarketsOf, uncheckedKey, type MarketItem } from "@/lib/engine/addons/views/read";
+import { crankRelayFlow } from "@/lib/engine/addons/views/rc";
+import { usePress } from "@/hooks/lean/usePress";
+import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
+import type { Press } from "@/lib/engine/press";
 import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
-import { enableTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
-import { withdrawPress, type LpSource, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
+import { openTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
+import { moneyToast } from "@/components/lean/addons/money-toast";
+import { planSettleOthers, withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
+import { planEndMarket } from "@/lib/engine/addons/seat/plans";
 import { outcomeOf, type Settle } from "@/hooks/lean/useTypedAmount";
+import { notePress } from "@/lib/obs/report/client";
+import { txFailure } from "@/lib/obs/report/press";
 
 /** the answer of one press of Withdraw, kept until the person dismisses it (it must outlive the market's card: taking out the last atoms of an ended market removes the card) */
-export interface LpResult { id: number; cfg: string; market: string; src: LpSource; amount: bigint; outcome: PressOutcome; at: number }
+export interface LpResult { id: number; cfg: string; market: string; amount: bigint; outcome: PressOutcome; at: number }
 
 export interface MarketLimitsData {
   items: MarketItem[] | undefined;
@@ -26,23 +36,31 @@ export interface MarketLimitsData {
   refresh: () => Promise<void>;
   busy: string | null;
   status: string | null;
+  /** the transaction `status` speaks of */
+  statusTx?: string | null;
   actionError: string | null;
   /** update the price and funding of a relay market (anyone may) */
   updateFunding: (relayCfg: PublicKey) => Promise<void>;
   /** refresh the leverage limit of a risk-controlled market (anyone may) */
   updateLimits: (riskCfg: PublicKey) => Promise<void>;
-  /** buy / sell `qty` (POS_SCALE units) on a risk-controlled market with the wallet's trading account (one wallet prompt). `settle` hears how it ended, before the buttons are free again (useTypedAmount). */
-  trade: (riskCfg: PublicKey, buys: boolean, qty: bigint, limitPx?: bigint, settle?: Settle) => Promise<void>;
-  /** close the wallet's whole position on a risk-controlled market through the RC exit route (one wallet prompt) */
-  closePosition: (riskCfg: PublicKey) => Promise<void>;
-  /** the market creator's setup: risk controller, settlement accounts, liquidity (up to 2 wallet prompts, 3 for a market an older version left half-way; resumes from the chain's state) */
+  /** finish opening a launched market: risk controller and liquidity (one wallet prompt; what is missing is read from the chain) */
   enableTrading: (a: EnableArgs, settle?: Settle) => Promise<void>;
-  /** one press of Withdraw (market liquidity or a settlement account): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
-  lpWithdraw: (a: { cfgAddress: PublicKey; src: LpSource; amount: bigint }, settle?: Settle) => Promise<void>;
+  /** one press of Withdraw (market liquidity): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
+  lpWithdraw: (a: { cfgAddress: PublicKey; amount: bigint }, settle?: Settle) => Promise<void>;
+  /** "End the market": it has had no price for a day, and that keeps the liquidity in (one wallet prompt; it ends for everybody) */
+  endMarket?: (cfgAddress: PublicKey) => Promise<void>;
+  /** positions that others left behind and that keep the liquidity in: as many as one transaction takes */
+  settleOthers?: (cfgAddress: PublicKey) => Promise<void>;
   lpResults: readonly LpResult[];
   dismissLpResult: (id: number) => void;
   /** counts finished presses: a panel that reads its own balances adds it to its read key */
   pressCount: number;
+  /** the age of the list when it is over its limit, else null */
+  overdue?: (now: number) => number | null;
+  /** the list has had nothing to show for too long: for how long, else null */
+  waiting?: (now: number) => number | null;
+  /** `items` is at least as new as this: when its chain read started, less the age a visitor's file may have */
+  readAt?: () => number | null;
 }
 
 /**
@@ -51,65 +69,86 @@ export interface MarketLimitsData {
  */
 export const MARKET_LIMITS_POLL_MS = 30_000;
 
-/** the relay cfg of the market `riskCfg` trades on, as the last read found it (null = no relay); undefined = not in the list (rcTradeFlow scans) */
-export const relayCfgOf = (items: readonly MarketItem[] | undefined, riskCfg: PublicKey): PublicKey | null | undefined => {
-  const it = items?.find((x) => x.riskCfg?.equals(riskCfg));
-  return it ? it.relayCfg : undefined;
-};
-
 /**
  * What one read hands to SWR. SWR keeps the OLD data when the new data hashes the same, and an array of items hashes by its items only: a failed list read that gives the
  * same (empty) list as the last good one would be dropped, and the page would say "You have not launched a market yet". `incomplete` and `closedKey` are hashed, so a read that
  * differs in either replaces the data (the closed-market list and the incomplete flag are carried on the `items` array itself, see read.ts).
  */
-interface MarketRead { items: MarketItem[]; incomplete: boolean; unchecked: boolean; uncheckedKey: string; closedKey: string }
-const readAll = async (ctx: AddonsContext, owner: PublicKey | null): Promise<MarketRead> => {
+interface MarketRead { items: MarketItem[]; incomplete: boolean; unchecked: boolean; uncheckedKey: string; closedKey: string; /** markets off the list, which only their address opens (asideOf) */ asideKey: string }
+/** one toast for one press: what it is, what the wallet is asked, how it ended. The error still goes to the caller */
+async function told<D extends { onStatus?: (s: string) => void }>(title: string, done: string, d: D, fn: (d: D) => Promise<{ signature?: string }>) {
+  const t = moneyToast(title);
+  try { const r = await fn({ ...d, onStatus: (s: string) => { d.onStatus?.(s); t.step(s); } }); t.done(done, r.signature); return r; } catch (e) { t.error(e); throw e; }
+}
+
+/** `had`: the markets of the last read that was kept. A read that lost markets to a refused call, or came back with none at all, is a failed read: the list on screen stays and it is tried again */
+const readAll = async (ctx: AddonsContext, owner: PublicKey | null, had: readonly MarketItem[] = []): Promise<MarketRead> => {
   const items = visibleItems(await readMarketItems(ctx, owner), owner);
-  return { items, incomplete: listIncomplete(items), unchecked: !!owner && feedUnchecked(items, owner.toBase58()), uncheckedKey: uncheckedKey(items), closedKey: closedMarketsOf(items).map((c) => `${c.market.toBase58()}:${c.holds ? 1 : 0}`).join(",") };
+  if (had.length && (!items.length || listIncomplete(items))) {
+    const now = new Set(items.map((x) => x.address.toBase58())), gone = new Set(closedMarketsOf(items).map((c) => c.market.toBase58()));
+    if (had.some((x) => !now.has(x.address.toBase58()) && !gone.has(x.address.toBase58()))) throw new Error("Upstream RPC request failed: the market list came back short");
+  }
+  return { items, incomplete: listIncomplete(items), unchecked: !!owner && feedUnchecked(items, owner.toBase58()), uncheckedKey: uncheckedKey(items), asideKey: asideKey(items), closedKey: closedMarketsOf(items).map((c) => `${c.market.toBase58()}:${c.holds ? 1 : 0}`).join(",") };
 };
 
-export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS): MarketLimitsData {
+/** a part of the read failed and was swallowed (the page shows what could be read): such a list is read again at the old interval, never kept for the long one */
+const partialRead = (r: MarketRead): boolean => r.incomplete || r.unchecked || r.uncheckedKey !== "" || r.items.some((x) => !!x.walletUnknown || (!!x.riskCfg && !x.limitsInput));
+
+export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | null, refreshMs = MARKET_LIMITS_POLL_MS, poll: { ticket: boolean; maySlow: boolean } = { ticket: true, maySlow: false }, /** reads the wallet's account again after an action, so the panel beside the ticket is not 10 s behind it */ after?: () => Promise<void>): MarketLimitsData {
   const wallet = useWalletCompat();
-  const swr = useSWR(ctx ? ["market-limits", owner?.toBase58() ?? null] : null, () => readAll(ctx!, owner), { ...LEAN_POLL_OPTS, refreshInterval: refreshMs });
-  const [busy, setBusy] = useState<string | null>(null);
-  const [status, setStatus] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const inflight = useRef(false);
-  const [lpResults, setLpResults] = useState<LpResult[]>([]);
+  const me = owner?.toBase58() ?? null;
+  // an order is sized and its limit is priced from this list: it keeps `refreshMs` unless the caller says that no order can be placed on this page and the wallet holds nothing (LeanAppProvider)
+  // A wallet's money on a user's market is in a seat, which the feed has no event for (the seat's program account trades, not the wallet): with a seat the list keeps its interval
+  const [seated, setSeated] = useState(!!owner);
+  const kept = useRef<{ me: string | null; list: MarketItem[] }>({ me, list: [] });
+  const swr = usePolled<MarketRead>(["market-limits", me], ctx ? `market-limits:${me}` : null, () => readAll(ctx!, owner, kept.current.me === me ? kept.current.list : []), LEAN_POLL_OPTS, { oldMs: refreshMs, ticket: poll.ticket, maySlow: poll.maySlow && !seated, partial: partialRead, dataAgeMs: owner ? 0 : VISITOR_FILE_AGE_MS });
+  if (swr.data) kept.current = { me, list: swr.data.items };
+  const hasSeat = !!owner && (!swr.data || swr.data.items.some((x) => !!x.seat || !!x.position));
+  if (hasSeat !== seated) setSeated(hasSeat); // known one render later, like the account's own rule (useLeanData)
+  // what a press is told, and that it is still out, is its own wallet's
+  const me58 = wallet.publicKey?.toBase58() ?? "", [busy, setBusy] = useOfWallet<string | null>(me58, null), [status, setStatus] = useOfWallet<string | null>(me58, null);
+  const [statusTx, setStatusTx] = useOfWallet<string | null>(me58, null), [actionError, setActionError] = useOfWallet<string | null>(me58, null), inflight = useOnePress(me58);
+  // every press is bound to the wallet and the page on screen at the click, (lib/engine/press.ts)
+  const press = usePress(wallet.publicKey?.toBase58() ?? null);
+  // what became of a press is said to the wallet that made it, and to no other
+  const [allResults, setLpResults] = useState<(LpResult & { of: string })[]>([]), lpResults = useMemo(() => allResults.filter((r) => r.of === me58), [allResults, me58]);
   const [pressCount, setPressCount] = useState(0);
   const seq = useRef(0);
   const refresh = useCallback(async () => { invalidateReads(); await swr.mutate(); }, [swr]);
-  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle): Promise<void> => {
-    if (inflight.current) { settle?.("failed"); return; }
+  // the wallet's own fill, close or liquidation: the position and the Close button on the list are read from the chain again
+  useFeedOwnKick(me, () => { invalidateReads(); swr.kick(); });
+  const run = useCallback(async (name: string, fn: (d: Parameters<typeof runPlan>[0]) => Promise<unknown>, settle?: Settle, done: string | ((r: unknown) => string) = `${name}: done`, /** made at the click */ p: Press = press()): Promise<void> => {
+    if (inflight.out()) { settle?.("failed"); return; }
     if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setActionError("Connect a wallet first."); settle?.("failed"); return; }
-    inflight.current = true; setBusy(name); setActionError(null);
+    inflight.take(); setBusy(name); setActionError(null); setStatus(null); setStatusTx(null);
     try {
-      await fn({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus });
-      setStatus(`${name}: done`);
+      const r = await fn({ ctx, ...p.deps(wallet, wallet.publicKey), onStatus: setStatus });
+      setStatus(typeof done === "string" ? done : done(r)); setStatusTx((r as { signature?: string } | undefined)?.signature ?? null);
       settle?.("landed");
     } catch (e) {
       setActionError(friendlyRpcError(e));
+      const x = txFailure(e); if (x) notePress({ ...x, action: name, msg: friendlyRpcError(e) }); // which button, besides the transaction's own record (lib/tx.ts)
       settle?.(outcomeOf(e));
-    } finally { inflight.current = false; setBusy(null); await swr.mutate().catch(() => {}); }
-  }, [ctx, wallet, swr]);
+    } finally { inflight.free(); setBusy(null); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
+  }, [ctx, wallet, swr, after, press, inflight, setBusy, setStatus, setStatusTx, setActionError]);
   return {
-    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, actionError,
-    updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg)),
-    // the market list already knows the market's relay cfg: the send path re-reads only its halt bit, alongside the limits read
-    // every order that opens anything shows its price limit first (tradeGate); one pressed without a limit was shown as a reduction, and must never open, whatever became of the position since
-    trade: (cfgAddress, buys, qty, limitPx, settle) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, reduceOnly: !limitPx, relayCfg: relayCfgOf(swr.data?.items, cfgAddress) }), settle),
-    enableTrading: (a, settle) => run("enable trading", (d) => enableTradingFlow(d, a), settle),
+    items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, busy, status, statusTx, actionError, overdue: swr.overdue, waiting: swr.waiting, readAt: swr.readAt,
+    updateFunding: (cfg) => run("update funding", (d) => crankRelayFlow(d, cfg), undefined, (r) => ((r as { landed?: boolean }).landed ? "Funding updated" : "No update was due yet. It goes through when the price or the funding is due.")),
+    enableTrading: (a, settle) => run("enable trading", (d) => openTradingFlow(d, a), settle, "Trading is open"),
+    endMarket: (cfgAddress) => run("end the market", (d) => told("End the market", "The market has ended. Now withdraw.", d, (s) => runPlan(s, "Approve it in your wallet: the market ends for everybody.", () => planEndMarket(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "The market has ended. Now withdraw.").finally(() => setPressCount((n) => n + 1)),
+    settleOthers: (cfgAddress) => run("settle open positions", (d) => told("Settle open positions", "Settled. The page shows what is left.", d, (s) => runPlan(s, "Settling what others left open…", () => planSettleOthers(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "Settled. The page shows what is left.").finally(() => setPressCount((n) => n + 1)),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a, settle) => {
-      if (inflight.current) { settle?.("failed"); return; }
-      const push = (outcome: PressOutcome, market = "") => setLpResults((r) => [{ id: ++seq.current, cfg: a.cfgAddress.toBase58(), market, src: a.src, amount: a.amount, outcome, at: Date.now() }, ...r].slice(0, 20));
+      if (inflight.out()) { settle?.("failed"); return; }
+      const push = (outcome: PressOutcome, market = "") => setLpResults((r) => [{ of: me58, id: ++seq.current, cfg: a.cfgAddress.toBase58(), market, amount: a.amount, outcome, at: Date.now() }, ...r].slice(0, 20));
       if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { push({ kind: "refused", code: null, text: "Connect a wallet first." }); settle?.("failed"); return; }
-      inflight.current = true; setBusy("withdraw liquidity"); setActionError(null);
-      try { const out = await withdrawPress({ ctx, wallet: { ...wallet, publicKey: wallet.publicKey }, onStatus: setStatus }, a); push(out, out.kind === "sent" ? out.market.toBase58() : ""); settle?.(out.kind === "sent" ? "landed" : out.kind === "failed" && out.maybeSent ? "unknown" : "failed"); }
-      catch (e) { push({ kind: "failed", text: `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`, maybeSent: true }); settle?.("unknown"); }
-      finally { inflight.current = false; setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await swr.mutate().catch(() => {}); }
+      inflight.take(); setBusy("withdraw liquidity"); setActionError(null);
+      const p = press();
+      const what = `${formatUnits(a.amount, 6, 6)} USDC`, t = moneyToast(`Take out ${what}`);
+      try { const out = await withdrawPress({ ctx, ...p.deps(wallet, wallet.publicKey), onStatus: (s) => { setStatus(s); if (s) t.step(s); } }, a); push(out, out.kind === "sent" ? out.market.toBase58() : ""); if (out.kind === "sent") t.done(`${what} is in your wallet.`, out.signature); else t.fail(out.text, out.kind === "failed" && out.maybeSent ? null : false); settle?.(out.kind === "sent" ? "landed" : out.kind === "failed" && out.maybeSent ? "unknown" : "failed"); }
+      catch (e) { const text = `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`; push({ kind: "failed", text, maybeSent: true }); t.fail(text, null); settle?.("unknown"); }
+      finally { inflight.free(); setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
     },
-    closePosition: (cfgAddress) => run("close position", (d) => closeRcPositionFlow(d, { cfgAddress })),
     updateLimits: (cfgAddress) => run("update limits", async (d) => {
       const { input } = await readLimitsInput(d.ctx, cfgAddress);
       return runPlan(d, "Refreshing leverage limits…", async () => planCrankRc(d.ctx, { cfg: input.cfg, cfgAddress }));
