@@ -13,6 +13,12 @@ const h0 = vi.hoisted(() => ({ send: false }));
 vi.mock("@/lib/engine/send", async (orig) => { const real = await orig<typeof import("@/lib/engine/send")>(); return { ...real, sendWithRetry: async (x: Parameters<typeof real.sendWithRetry>[0]) => (h0.send ? { signature: "s", attempts: 1, plan: await x.plan() } : real.sendWithRetry(x)) }; });
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: w0.me, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: async () => LIQ }));
+/** the press that puts a creator's fees into the liquidity: its end is the test's */
+const fees0 = vi.hoisted(() => ({ press: null as null | ((amount: bigint) => Promise<unknown>), chain: null as unknown }));
+vi.mock("@/lib/engine/addons/launcher/reinvest", async (o) => ({ ...(await o<object>()), addFeesFlow: (_d: unknown, a: { amount: bigint }) => fees0.press!(a.amount) }));
+vi.mock("@/lib/engine/addons/views/enable", async (o) => { const real = await o<typeof import("@/lib/engine/addons/views/enable")>(); return { ...real, readEnableChain: async (...a: Parameters<typeof real.readEnableChain>) => fees0.chain ?? real.readEnableChain(...a) }; });
+import { FeesToLiquidity } from "@/components/lean/addons/FeesToLiquidity";
+import { rememberFeesTo } from "@/lib/engine/addons/launcher/reinvest";
 import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedOwner, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
 import { STILL_OUT_TEXT } from "@/components/lean/BoxNote";
 import { useLeanActions } from "@/hooks/lean/useLeanEngine";
@@ -48,7 +54,14 @@ const boxUi = (stage: "new" | "emptied") => async () => {
   return { presses, node: <EnableTradingBox item={item} id={mk} busy={false} connected wallet={me} onEnable={(a, settle) => { presses.push({ amount: a.lpAmount, settle: settle! }); }} /> };
 };
 
+const FM = k(), feesUi = async () => {
+  const presses: Press[] = [], e = { market: FM, record: k(), creator: me, claimable: 3n * U, claimed: 0n, shareBps: 6_800n, bufferBps: 1_200n, buffered: 0n, bufferWaits: 0n };
+  rememberFeesTo(FM.toBase58(), "liquidity"); fees0.chain = { stage: "ready", walletBalance: 5_000n * U, cfg: { lpAuth: me } };
+  fees0.press = (amount) => new Promise((ok, no) => { presses.push({ amount, settle: (o) => (o === "landed" ? ok({ signature: "s", amount }) : no(new Error(o === "failed" ? "User rejected the request." : "Confirmation timeout: tx may still land"))) }); });
+  return { presses, node: <FeesToLiquidity ctx={{} as never} wallet={me} e={e} after={noop} /> };
+};
 const BOXES: Box[] = [
+  { name: "a creator's fees into the liquidity", input: `fees-lp-amount-${FM}`, submit: `fees-lp-add-${FM}`, typed: "10", sends: 10n * U, start: "3", emptyActs: true, ui: feesUi },
   { name: "creator's liquidity out", input: `lpw-amount-${lpw}`, submit: `lpw-submit-${lpw}`, typed: "10", sends: 10n * U, ui: lpwUi },
   { name: "liquidity that opens a market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, start: "1000", emptyActs: true, ui: boxUi("new") },
   { name: "more liquidity for an emptied market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, ui: boxUi("emptied") },
@@ -84,7 +97,7 @@ describe.each(BOXES)("$name", (b) => {
     fireEvent.click(btn(b.submit)); expect(x.presses).toHaveLength(1);
   });
   if (b.emptyActs) it("and stays locked until the first one can no longer land; the box says so", async () => {
-    const x = await open(); fireEvent.click(btn(b.submit)); vi.useFakeTimers(); act(() => x.presses[0].settle("unknown"));
+    const x = await open(); fireEvent.click(btn(b.submit)); vi.useFakeTimers(); await act(async () => x.presses[0].settle("unknown"));
     act(() => { vi.advanceTimersByTime(UNCLEAR_MS - 1); }); expect([inp(b.input).readOnly, btn(b.submit).disabled, screen.queryAllByText(UNCLEAR_TEXT).length]).toEqual([true, true, 1]);
     act(() => { vi.advanceTimersByTime(1); }); expect([inp(b.input).readOnly, btn(b.submit).disabled, screen.queryAllByText(UNCLEAR_TEXT).length]).toEqual([false, false, 0]);
     fireEvent.click(btn(b.submit)); expect(x.presses.map((p) => p.amount)).toEqual([b.sends, b.sends]);
@@ -125,7 +138,7 @@ it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx
   expect(outside.sort()).toEqual(OTHER.sort());
 });
 const FOLLOW = ["shared:lean-deposit-input", "shared:lean-withdraw-input", "LeanTrade:lean-size-input", "LiquidityWithdrawPanel:lpw-amount", "BufferPanel:buffer-amount",
-  "SeatTicket:seat-money", "SeatTicket:seat-size-input", "SeatTicket:seat-amount", "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev"];
+  "SeatTicket:seat-money", "SeatTicket:seat-size-input", "SeatTicket:seat-amount", "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev", "FeesToLiquidity:fees-lp-amount"];
 /** the settings of a market that does not exist yet: each launch is a new market, its money goes in once, and the boxes keep what was typed when it stops (launch-token-panel.test.tsx) */
 const OTHER = ["LaunchSettings:launch-lp", "LaunchSettings:launch-buffer", "LaunchSettings:launch-spread", "LaunchSettings:launch-maxlev"];
 

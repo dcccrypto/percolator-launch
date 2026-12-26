@@ -15,7 +15,9 @@ vi.mock("@/lib/engine/addons/launcher/open", () => ({ canSignTogether: () => fal
 import { EarningsTotal, MarketEarnings, useClaim } from "@/components/lean/addons/CreatorEarnings";
 
 const k = () => Keypair.generate().publicKey;
-const of = (claimable: bigint, claimed: bigint): Earnings => ({ market: k(), record: k(), creator: k(), claimable, claimed, shareBps: 6_800n });
+const of = (claimable: bigint, claimed: bigint): Earnings => ({ market: k(), record: k(), creator: k(), claimable, claimed, shareBps: 6_800n, bufferBps: 1_200n, buffered: 0n, bufferWaits: 0n });
+/** launched with the creator's share going into the loss buffer */
+const toBuffer = (buffered: bigint, bufferWaits: bigint): Earnings => ({ ...of(0n, 1n), shareBps: 0n, bufferBps: 8_000n, buffered, bufferWaits });
 const ME = k();
 function Page({ list }: { list: Earnings[] }) {
   const [shown, setShown] = useState(list);
@@ -87,5 +89,14 @@ describe("creator fees on My markets", () => {
     fireEvent.click(screen.getByTestId(`earnings-claim-${id(list[0]!)}`));
     await waitFor(() => expect(screen.getByTestId(`earnings-said-${id(list[0]!)}`).textContent).toContain("paid to you already"));
     expect(run).not.toHaveBeenCalled();
+  });
+  it("a market whose fees go to the loss buffer: what went there, that it stays so, and no Claim", () => {
+    const list = [toBuffer(4_000_000n, 500_000n)]; render(<Page list={list} />); const card = screen.getByTestId(`earnings-${id(list[0]!)}`).textContent!;
+    expect(card).toContain("$4.00 so far, $0.50 on its way"); expect(card).toContain("it stays so"); expect(card).toContain("goes to the protocol"); expect(screen.queryByTestId(`earnings-claim-${id(list[0]!)}`)).toBeNull();
+    expect(screen.queryByTestId("earnings-total-claimable")).toBeNull(); expect(screen.getByTestId("earnings-total").textContent).toContain("One market sends your part of the fees to its loss buffer, as you chose at launch: $4.00 so far. None of that is paid to your wallet.");
+  });
+  it("both kinds together: the wallet's sums count only what is paid to the wallet, whichever market comes first", () => {
+    const list = [toBuffer(4_000_000n, 0n), of(2_000_000n, 1_000_000n)]; render(<Page list={list} />); const all = screen.getByTestId("earnings-total").textContent!;
+    expect(all).toContain("68% of the trading fees is yours"); expect(screen.getByTestId("earnings-total-claimed").textContent).toBe("$1.00"); expect(screen.getByTestId("earnings-total-buffer").textContent).toContain("$4.00 so far");
   });
 });

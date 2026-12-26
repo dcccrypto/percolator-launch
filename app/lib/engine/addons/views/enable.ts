@@ -271,6 +271,8 @@ export async function sendDeposit(d: AddonFlowDeps, market: PublicKey, label: st
   return signature;
 }
 export const depositDone = (market: PublicKey): void => refills.delete(market.toBase58());
+/** the last deposit was signed and its answer is not known: it may be in, or still land */
+export const depositUnclear = (market: PublicKey): boolean => Date.now() - (refills.get(market.toBase58()) ?? -Infinity) < REFILL_HOLD_MS;
 
 /**
  * Open a market that exists, or (`refill`) put liquidity back into one that was emptied: one wallet prompt, decided by what the chain shows now. An open market is left alone.

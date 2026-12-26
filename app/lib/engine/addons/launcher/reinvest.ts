@@ -6,7 +6,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { mergePlans, EngineRefusal, readAgain, type AddonFlowDeps } from "../context";
 import type { EnginePlan } from "../../types";
 import { errorCodeOf } from "../../send";
-import { MARKET_CLOSED, depositDone, planProvide, planWireSize, readEnableChain, sendDeposit, MAX_TX_BYTES, type EnableChain } from "../views/enable";
+import { MARKET_CLOSED, depositDone, planProvide, planWireSize, readEnableChain, sendDeposit, MAX_TX_BYTES, depositUnclear, REFILL_PENDING, type EnableChain } from "../views/enable";
 import { FUNDING_STAYS } from "./token-costs";
 import { formatUnits } from "../../units";
 import { planClaim, readEarnings, type Earnings, type FeesTo } from "./earnings";
@@ -69,12 +69,15 @@ export async function addFeesFlow(d: AddonFlowDeps, a: AddFeesArgs): Promise<{ s
   const problem = addFeesProblem(st, creator, e.claimable, a.amount);
   if (problem) throw new Error(problem);
   let claims = false;
+  const k = [a.market.toBase58(), creator.toBase58()] as const, noteAdded = () => put(addedKey(...k), `${addedBefore(...k) + a.amount}`);
+  if (depositUnclear(a.market)) throw new Error(REFILL_PENDING);
   const signature = await sendDeposit(d, a.market, "Adding your fees to the liquidity…", async () => { const p = await planAddFees(d, creator, a, st, e.claimable); claims = p.claims; return p.plan; }).catch((x) => {
     if (claims && (x instanceof EngineRefusal ? x.code : errorCodeOf(x)) === NOTHING_ACCRUED) throw new Error(PAID_MEANWHILE, { cause: x });
+    // it may be in: counted as added, so that the page never offers the same fees twice
+    if (depositUnclear(a.market)) noteAdded();
     throw x;
   });
   depositDone(a.market); // it is confirmed: the next press is another deposit, not this one again
-  const k = [a.market.toBase58(), creator.toBase58()] as const;
-  put(addedKey(...k), `${addedBefore(...k) + a.amount}`);
+  noteAdded();
   return { signature, amount: a.amount };
 }

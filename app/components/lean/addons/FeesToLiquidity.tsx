@@ -17,20 +17,21 @@ import { ADD_FLOOR, addedBefore, addFeesFlow, addFeesProblem, offeredFees, wants
 import { readEnableChain } from "@/lib/engine/addons/views/enable";
 import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
 import { BusyButton, ring } from "@/components/lean/app/kit";
+import { BoxNote } from "@/components/lean/BoxNote";
 import { inputCls, usd } from "@/components/lean/app/ui";
 
-export const FeesToLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; e: Earnings; disabled?: boolean; after: () => Promise<unknown> }> = ({ ctx, wallet, e, disabled, after }) => {
-  const id = e.market.toBase58(), me = wallet.toBase58(), w = useWalletCompat();
+export const FeesToLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; e: Earnings; disabled?: boolean; after: () => Promise<unknown> }> = ({ ctx, wallet, e: fees, disabled, after }) => {
+  const id = fees.market.toBase58(), me = wallet.toBase58(), w = useWalletCompat();
   const [open, setOpen] = useState(() => wantsLiquidity(id)), [busy, setBusy] = useOfWallet(me, false), [said, setSaid] = useOfWallet<{ bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
-  const bind = usePress(w.publicKey?.toBase58() ?? null, id), box = useTypedAmount("fees-to-liquidity", id);
-  const st = useSWR(open ? ["fees-to-liquidity", id, me] : null, () => readEnableChain(ctx, e.market, wallet), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
-  const offered = st.data ? offeredFees(e, addedBefore(id, me), st.data.walletBalance) : null, text = box.text ?? (offered && offered >= ADD_FLOOR ? formatUnits(offered, 6, 6) : ""), amount = parseUnits(text, 6);
+  const bind = usePress(w.publicKey?.toBase58() ?? null, id), box = useTypedAmount("fees-to-liquidity", id, true); // left empty it offers the fees, so an unclear press keeps its amount and its lock
+  const st = useSWR(open ? ["fees-to-liquidity", id, me] : null, () => readEnableChain(ctx, fees.market, wallet), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
+  const offered = st.data ? offeredFees(fees, addedBefore(id, me), st.data.walletBalance) : null, text = box.text ?? (offered && offered >= ADD_FLOOR ? formatUnits(offered, 6, 6) : ""), amount = parseUnits(text, 6);
   const none = box.text === null && offered !== null && offered < ADD_FLOOR;
-  const problem = st.data && !none ? addFeesProblem(st.data, wallet, e.claimable, amount) : null;
+  const problem = st.data && !none ? addFeesProblem(st.data, wallet, fees.claimable, amount) : null;
   const add = async () => {
     if (amount === null || !pressed.take()) return;
     setBusy(true); setSaid(null); const settle = box.sending(text);
-    try { const r = await addFeesFlow({ ctx, ...bind().deps(w, wallet) }, { market: e.market, record: e.record, amount }); settle("landed"); setSaid({ bad: false, text: `${usd(r.amount)} is in your liquidity now.` }); }
+    try { const r = await addFeesFlow({ ctx, ...bind().deps(w, wallet) }, { market: fees.market, record: fees.record, amount }); settle("landed"); setSaid({ bad: false, text: `${usd(r.amount)} is in your liquidity now.` }); }
     catch (x) { settle(outcomeOf(x)); setSaid({ bad: true, text: friendlyRpcError(x) }); }
     finally { pressed.free(); setBusy(false); invalidateReads(); await Promise.all([st.mutate(), after()]).catch(() => {}); setTimeout(() => { invalidateReads(); void st.mutate(); void after().catch(() => {}); }, 1_500); } // the app's RPC repeats an answer for a second
   };
@@ -41,9 +42,10 @@ export const FeesToLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; e: Ear
           <p>Into this market&apos;s liquidity: the fees it paid to your wallet and those that wait, less what you added from here before. It earns the spread and loses when traders win. {beforeDepositLine}</p>
           {st.error && !st.data ? <p className="mt-2 text-[var(--warning)]">Your wallet could not be read. It retries on its own.</p> : none ? <p data-testid={`fees-lp-none-${id}`} className="mt-2">Nothing to add yet.</p> : (
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <input data-testid={`fees-lp-amount-${id}`} aria-label="Fees to add to the liquidity, in USDC" inputMode="decimal" autoComplete="off" className={`${inputCls} !w-32`} disabled={busy || !st.data} readOnly={box.locked} value={text} placeholder="0.00" onChange={(x) => box.type(x.target.value)} />
+              <input data-testid={`fees-lp-amount-${id}`} aria-label="Fees to add to the liquidity, in USDC" inputMode="decimal" autoComplete="off" className={`${inputCls} !w-32`} disabled={!st.data} value={text} placeholder="0.00" readOnly={box.locked} onChange={(e) => box.type(e.target.value)} />
               <BusyButton size="sm" variant="secondary" data-testid={`fees-lp-add-${id}`} busy={busy} busyText="Adding" disabled={disabled || !st.data || box.locked || box.resting || problem !== null} onClick={() => void add()}>Add to liquidity</BusyButton>
               {problem && <span data-testid={`fees-lp-problem-${id}`} className="text-[var(--warning)]">{problem}</span>}
+              <BoxNote boxes={[box]} busy={busy} testid={`fees-lp-wait-${id}`} />
             </div>
           )}
         </div>
