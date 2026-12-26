@@ -17,7 +17,7 @@ export interface PagePriceNow { px: number; pool: string; dex: DexCode; /** sinc
 export const FREE_RPCS = ["https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com"] as const;
 export const BACK_MS = 60_000;
 
-export interface PageReaderOptions { /** mainnet nodes, best first: the next is asked when one refuses, and the first again after a minute */ rpcUrl: string | readonly string[]; fetch?: Fetch; now?: () => number; ttlMs?: number; chooseMs?: number; maxTokens?: number; newPerMin?: number; idleMs?: number }
+export interface PageReaderOptions { /** mainnet nodes, best first: the next is asked when one refuses, and the first again after a minute */ rpcUrl: string | readonly string[]; /** the tokens that have a market (market-mints.ts): no other is looked at; unset = any (tests) */ listed?: (mint: string) => Promise<boolean>; fetch?: Fetch; now?: () => number; ttlMs?: number; chooseMs?: number; maxTokens?: number; newPerMin?: number; idleMs?: number }
 interface Token { mint: string; pool: PageCandidate | null; chosenAt: number; usedAt: number; choosing: Promise<void> | null; /** accounts the pool's price needs besides the pool */ deps: string[] }
 
 export class PageReader {
@@ -29,7 +29,7 @@ export class PageReader {
   private failedAt = -Infinity;
   private reading: Promise<void> | null = null;
   private opened: number[] = [];
-  private o: Required<PageReaderOptions>;
+  private o: Required<Omit<PageReaderOptions, "listed">> & Pick<PageReaderOptions, "listed">;
   /** upstream calls made, for tests and the health of the budget */
   stats = { rpc: 0, chosen: 0 };
   constructor(o: PageReaderOptions) { this.o = { fetch, now: Date.now, ttlMs: 900, chooseMs: 300_000, maxTokens: 60, newPerMin: 30, idleMs: 10_000, ...o }; }
@@ -38,6 +38,7 @@ export class PageReader {
   async price(mint: string): Promise<PagePriceNow | null> {
     let key: PublicKey;
     try { key = new PublicKey(mint); } catch { return null; }
+    if (!(await this.listed(key.toBase58()))) return null;
     const t = this.token(key.toBase58());
     if (!t) return null;
     if (this.o.now() - t.chosenAt >= this.o.chooseMs) { const run = this.choose(t); if (!t.pool) await run; }
@@ -53,11 +54,15 @@ export class PageReader {
 
   /** the pool itself, for the stream server (scripts/live-price-server.ts) */
   async poolOf(mint: string): Promise<{ pool: string; dex: DexCode } | null> {
+    if (!(await this.listed(mint))) return null;
     const t = this.token(mint);
     if (!t) return null;
     if (this.o.now() - t.chosenAt >= this.o.chooseMs) await this.choose(t);
     return t.pool;
   }
+
+  /** asked before the token takes a place or counts against the new ones of a minute: a stranger's names cost the market tokens nothing */
+  private async listed(mint: string): Promise<boolean> { return this.o.listed ? this.o.listed(mint).catch(() => false) : true; }
 
   private token(mint: string): Token | null {
     const now = this.o.now();

@@ -10,7 +10,8 @@
  */
 import { useCallback, useState, useSyncExternalStore } from "react";
 import { useLivePrice, type Live } from "@/hooks/lean/addons/useLivePrice";
-import { useLiveMark } from "@/hooks/useLiveMark";
+import { sharedLiveClient, useLiveMark } from "@/hooks/useLiveMark";
+import { POOL_RULE } from "@/lib/live/protocol";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { tokenUsd, tokensPer } from "@/lib/engine/per-token";
 
@@ -87,10 +88,14 @@ export function choosePrice(servers: Live, poolUsd: number | null, per: bigint):
 
 export function usePagePrice(it: MarketItem): PagePrice {
   const servers = useLivePrice(it), per = tokensPer(it), mint = it.mint && servers.state === "live" ? it.mint : null;
-  // one message per trade where a stream is configured (LIVE_PRICE_WS_URL); else a read a second
+  // one message per trade where a stream is configured (LIVE_PRICE_WS_URL)
   const stream = useLiveMark({ mint: it.mint, unitExp: it.unitExp }, tokenUsd(it.markPrice, per), { active: !!mint });
-  const polled = usePoolPrice(stream.live === null ? mint : null);
-  return choosePrice(servers, stream.live === null ? polled : stream.live / Number(per), per);
+  // a server that does not say it follows the page's pool rule may price a token from a quiet or a different pool: its token prices are not shown
+  const ruled = useSyncExternalStore(useCallback((f: () => void) => sharedLiveClient().onServer(f), []), () => sharedLiveClient().poolRule >= POOL_RULE, () => false);
+  const streamed = ruled && stream.live !== null ? stream.live / Number(per) : null;
+  // the stream first, a read a second while it has nothing, the price servers' number when neither has one: the same 2 % and 0.3 % for all three (choosePrice)
+  const polled = usePoolPrice(streamed === null ? mint : null);
+  return choosePrice(servers, streamed ?? polled, per);
 }
 
 /** which way the drawn text last moved; null until it has */

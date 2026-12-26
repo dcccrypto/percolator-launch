@@ -39,13 +39,15 @@ export interface PoolSourceOptions {
   coalesceMs?: number;
   /** retry after a failed read */
   retryMs?: number;
+  /** a watched token's pool is asked for again this often: the busy pool of a token changes, and a token somebody always watches would keep its first one */
+  rechooseMs?: number;
   log?: (s: string) => void;
 }
 /** one part in this many: 0.01 % */
 const SOL_STEP = 10_000n;
 type Scale = 0 | 3 | 6;
 /** one token: one place, one set of account subscriptions, whichever of its units are asked for (`scales`; it is priced in the largest, where it has the most digits) */
-interface Watch { mint: string; scales: Set<Scale>; pool: string; dex: PoolDex; more: MoreParsed | null; decs: { a: number; b: number } | null; cache: Map<string, AccountInfo<Buffer>>; subs: Map<string, number>; timer: ReturnType<typeof setTimeout> | null; touched: number; busy: boolean; again: boolean; dead: boolean; /** SOL/USD (e6) that the last price was made with */ sol?: bigint; /** per unit: see scaleDecimals */ decimals: Map<Scale, DecimalsCache> }
+interface Watch { mint: string; scales: Set<Scale>; pool: string; dex: PoolDex; more: MoreParsed | null; decs: { a: number; b: number } | null; cache: Map<string, AccountInfo<Buffer>>; subs: Map<string, number>; timer: ReturnType<typeof setTimeout> | null; touched: number; chosenAt: number; busy: boolean; again: boolean; dead: boolean; /** SOL/USD (e6) that the last price was made with */ sol?: bigint; /** per unit: see scaleDecimals */ decimals: Map<Scale, DecimalsCache> }
 const largest = (s: ReadonlySet<Scale>): Scale => (s.has(6) ? 6 : s.has(3) ? 3 : 0);
 
 export class PoolSource {
@@ -56,8 +58,10 @@ export class PoolSource {
   private lastSlot = 0;
   private slotSub: number | null = null;
   private o: Required<Omit<PoolSourceOptions, "hub" | "conn" | "solUsdE6" | "resolve">> & PoolSourceOptions;
-  stats = { updates: 0, reads: 0, resyncs: 0 };
-  constructor(o: PoolSourceOptions) { this.o = { maxPools: 40, idleMs: 60_000, coalesceMs: 50, retryMs: 2_000, log: () => {}, ...o }; }
+  stats = { updates: 0, reads: 0, resyncs: 0, notes: 0, noteBytes: 0 };
+  constructor(o: PoolSourceOptions) { this.o = { maxPools: 40, idleMs: 60_000, coalesceMs: 50, retryMs: 2_000, rechooseMs: 300_000, log: () => {}, ...o }; }
+  /** account subscriptions open now (the slot subscription is one more) */
+  subs(): number { let n = 0; for (const w of this.watches.values()) n += w.subs.size; return n; }
 
   start(): void {
     this.stopped = false;
@@ -104,13 +108,23 @@ export class PoolSource {
   /** drop pools nobody has asked for lately */
   sweep(wanted: ReadonlySet<string>): void {
     const now = Date.now();
-    for (const w of [...this.watches.values()]) { if ([...w.scales].some((x) => wanted.has(mintKey(w.mint, x)))) w.touched = now; else if (now - w.touched > this.o.idleMs) void this.drop(w); }
+    for (const w of [...this.watches.values()]) {
+      if (![...w.scales].some((x) => wanted.has(mintKey(w.mint, x)))) { if (now - w.touched > this.o.idleMs) void this.drop(w); continue; }
+      w.touched = now;
+      if (now - w.chosenAt >= this.o.rechooseMs) { w.chosenAt = now; void this.rechoose(w).catch(() => {}); } // no answer: the pool stays
+    }
+  }
+  private async rechoose(w: Watch): Promise<void> {
+    const found = await this.o.resolve(w.mint);
+    if (this.stopped || w.dead || found?.pool === w.pool) return;
+    const scales = [...w.scales];
+    await Promise.all([this.drop(w), ...(found ? scales.map((x) => this.ensure(mintKey(w.mint, x))) : [])]);
   }
   private async open(mint: string, scales: Set<Scale>): Promise<void> {
     const found = await this.o.resolve(mint);
     if (this.stopped || this.pending.get(mint) !== scales) return;
     if (!found) throw new Error("no supported pool");
-    const w: Watch = { mint, scales, more: null, decs: null, pool: found.pool, dex: found.dex, cache: new Map(), subs: new Map(), timer: null, touched: Date.now(), busy: false, again: false, dead: false, decimals: new Map() };
+    const w: Watch = { mint, scales, more: null, decs: null, pool: found.pool, dex: found.dex, cache: new Map(), subs: new Map(), timer: null, touched: Date.now(), chosenAt: Date.now(), busy: false, again: false, dead: false, decimals: new Map() };
     this.watches.set(mint, w); this.pending.delete(mint);
     await this.reprice(w);
   }
@@ -133,9 +147,10 @@ export class PoolSource {
     const k = pk.toBase58(), hit = w.cache.get(k);
     if (hit) return hit;
     // subscribe first, then read: a change between the two is seen by the subscription, and a newer notification is never overwritten by the (older) read
-    if (!w.subs.has(k) && !w.dead) w.subs.set(k, this.o.conn.onAccountChange(pk, (a) => { w.cache.set(k, a); this.schedule(w); }, "confirmed"));
+    // "processed": for looking at only, and half a second sooner than "confirmed"; a price off the servers' by 2 % is not shown anyway
+    if (!w.subs.has(k) && !w.dead) w.subs.set(k, this.o.conn.onAccountChange(pk, (a) => { this.stats.notes++; this.stats.noteBytes += Math.ceil(a.data.length * 4 / 3) + 300; w.cache.set(k, a); this.schedule(w); }, "processed"));
     this.stats.reads++;
-    const info = await this.o.conn.getAccountInfo(pk, "confirmed");
+    const info = await this.o.conn.getAccountInfo(pk, "processed");
     if (info && !w.cache.has(k) && !w.dead) w.cache.set(k, info);
     if (w.dead) for (const id of w.subs.values()) void this.o.conn.removeAccountChangeListener(id).catch(() => {}); // dropped while the read was in flight: no listener stays behind
     return w.cache.get(k) ?? info;

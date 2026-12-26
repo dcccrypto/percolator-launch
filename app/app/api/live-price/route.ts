@@ -1,18 +1,24 @@
 /**
  * GET /api/live-price?m=<mainnet mint> -> { px, pool, dex, ageMs } | { px: null }: one token's price in dollars from the pool where it trades (lib/feeds/page-pool).
  * For the page to SHOW. No order, limit or amount is made from it. The same answer for everybody, kept one second at the edge; LIVE_PAGE_PRICE=off turns it off.
+ * Only a token with a market (a price feed) is read, whatever is asked (lib/feeds/market-mints.ts).
  * RPC: LIVE_POOL_RPC_URL, else LEAN_MAINNET_READ_RPC, and the free public ones behind it. One read a second for all tokens together on each instance.
  */
 import { isMint } from "@/lib/feeds/collect";
+import { feedListJson } from "@/lib/feeds/list-json";
+import { MarketMints, mintsOfFeedList } from "@/lib/feeds/market-mints";
 import { FREE_RPCS, PageReader } from "@/lib/feeds/page-read";
+import { readIds } from "@/lib/feeds/registrar";
+import { getServerConnection } from "@/lib/server-rpc";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 15;
 
+const markets = new MarketMints(async () => { const ids = readIds(); return ids ? mintsOfFeedList(await feedListJson(getServerConnection(), ids)) : null; });
 let reader: PageReader | null = null, readerUrl = "";
 function get(): PageReader {
   const url = process.env.LIVE_POOL_RPC_URL?.trim() || process.env.LEAN_MAINNET_READ_RPC?.trim() || "";
-  if (!reader || url !== readerUrl) { reader = new PageReader({ rpcUrl: [...new Set([url, ...FREE_RPCS].filter(Boolean))] }); readerUrl = url; }
+  if (!reader || url !== readerUrl) { reader = new PageReader({ rpcUrl: [...new Set([url, ...FREE_RPCS].filter(Boolean))], listed: (m) => markets.listed(m) }); readerUrl = url; }
   return reader;
 }
 

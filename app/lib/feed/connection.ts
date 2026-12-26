@@ -19,14 +19,19 @@ export const TICK_MS = 2_000;
 /** how long the page waits for its live url to be known before it uses its own stream */
 export const DECIDE_MS = 3_000;
 
-function startHub(): () => void {
+function startHub(base: string | null): () => void {
   const c = sharedLiveClient();
   setTransport("hub");
   const push = () => { const w = wanted(); c.setFeedFilter(w.tr, w.mk); };
   push();
   const offWants = onWantsChange(push);
-  const off = c.feed({ ev: applyFeedEvent, st: setConnected });
-  return () => { offWants(); off(); };
+  // a price server that says it relays no indexer: the page's own stream to the indexer, as without a price server
+  let end = () => {};
+  const noRelay = () => { if (!base) return; end(); setConnected(false); end = startSse(base); };
+  const off = c.feed({ ev: applyFeedEvent, st: setConnected, none: noRelay });
+  end = () => { offWants(); off(); };
+  if (c.serverFeed === false) noRelay(); // it had said so already
+  return () => end();
 }
 function startSse(base: string): () => void {
   setTransport("sse");
@@ -42,7 +47,7 @@ export function openFeed(base: string | null = indexerUrl()): () => void {
     const choose = (giveUp: boolean) => {
       if (refs === 0 || stop) return;
       const u = sharedLiveUrl();
-      if (u.url) { stop = startHub(); return; }
+      if (u.url) { stop = startHub(base); return; }
       if (u.settled || giveUp) { if (base) stop = startSse(base); return; }
       decide = setTimeout(() => choose(false), 250);
       if (!decideAt) decideAt = Date.now();

@@ -20,6 +20,10 @@ export interface LiveConfig {
   origins?: string[];
   /** the pool source for `mint:` keys (needs the hub, so it is made here) */
   makePool?: (hub: PriceHub) => PoolSource | null;
+  /** the tokens that have a market: no pool is watched for any other (lib/feeds/market-mints.ts); unset = any (tests) */
+  markets?: { has: (mint: string) => boolean; listed: (mint: string) => Promise<boolean> };
+  /** the pool rule the pool source follows, told to every client */
+  poolRule?: number;
   /** the indexer's base url (its /lean/stream is read ONCE here and relayed to every browser that asks for it, see protocol.ts); absent = no feed frames */
   indexerUrl?: string;
   /** which deployment (dex) that indexer serves (relay.ts dexOf); sent with every beat, so a page of another deployment does not trust this feed */
@@ -50,7 +54,7 @@ export function parseSources(raw: string | undefined): Record<string, string[]> 
 }
 
 export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
-  const log = cfg.log ?? (() => {}), hub = new PriceHub();
+  const log = cfg.log ?? (() => {}), hub = new PriceHub({ offers: { ...(cfg.poolRule ? { rule: cfg.poolRule } : {}), feed: !!cfg.indexerUrl } });
   for (const [k, order] of Object.entries(cfg.sources)) hub.setOrder(k, order);
   const pool = cfg.makePool?.(hub) ?? null;
   pool?.start();
@@ -61,7 +65,7 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
       const keys: Record<string, unknown> = {};
       for (const k of hub.subscribedKeys().size ? [...hub.subscribedKeys(), ...MAJOR_KEYS] : MAJOR_KEYS) { const c = hub.current(k); keys[k] = c ? { price: c.price, ageMs: Math.round(c.ageMs), src: c.src, aliveAgeMs: Math.round(hub.aliveAge(k)) } : { aliveAgeMs: Math.round(hub.aliveAge(k)) }; }
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      res.end(JSON.stringify({ ok: true, uptimeS: Math.round((Date.now() - started) / 1000), clients: hub.clientCount(), pools: pool?.size() ?? 0, stats: hub.stats, keys }));
+      res.end(JSON.stringify({ ok: true, uptimeS: Math.round((Date.now() - started) / 1000), clients: hub.clientCount(), pools: pool?.size() ?? 0, ...(pool ? { subs: pool.subs(), poolStats: pool.stats } : {}), stats: hub.stats, keys }));
       return;
     }
     res.writeHead(404); res.end();
@@ -117,6 +121,7 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
     };
     const send = (frame: string): boolean => { if (ws.readyState !== WebSocket.OPEN) return false; if (ws.bufferedAmount > 64 * 1024) { ws.terminate(); return false; } ws.send(frame); return true; };
     whoOf.set(client, who);
+    let queue: Promise<void> = Promise.resolve(); // one browser's messages are taken in their order, also when one waits for the list of markets
     ws.on("message", (raw) => {
       if (!msgs.allow(who, Date.now())) { ws.terminate(); return; } // a page changes its set a few times at load; a flood is cut, and a real client reconnects with its full set
       const text = raw.toString();
@@ -134,11 +139,18 @@ export async function startLiveServer(cfg: LiveConfig): Promise<LiveServer> {
       }
       const m = parseClientMsg(text);
       if (!m) return;
-      const keys = m.k.slice(0, MAX_KEYS_PER_CLIENT);
+      const markets = cfg.markets, unknown = pool && markets ? mintsOf(m.k.slice(0, MAX_KEYS_PER_CLIENT)).find((x) => !markets.has(x)) : undefined;
+      queue = queue.then(() => (unknown ? markets!.listed(unknown).then(() => {}) : undefined)).then(() => take(m.k)).catch(() => {});
+    });
+    const take = (asked: string[]): void => {
+      if (ws.readyState !== WebSocket.OPEN) return; // left while the list was read
+      // a token without a market takes no place, pushes nobody out and is subscribed to nothing
+      const listed = asked.filter((k) => { const mint = parseMintKey(k)?.mint; return !mint || !cfg.markets || cfg.markets.has(mint); });
+      const keys = listed.slice(0, MAX_KEYS_PER_CLIENT);
       // before the subscription: it makes the key one the hub knows
       if (pool) keys.forEach((k) => { if (!isMintKey(k) || (!pool.knows(k) && !newMints.allow(who, Date.now()))) return; if (!pool.knows(k) && pool.full()) makeRoom(pool, client, who, keys.filter((x) => pool.knows(x))); pool.ensure(k); });
-      hub.setSubscription(client, m.k);
-    });
+      hub.setSubscription(client, listed);
+    };
     const gone = () => { hub.removeClient(client); feedSubs.delete(client); whoOf.delete(client); };
     ws.on("close", gone);
     ws.on("error", gone);
