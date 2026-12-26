@@ -4,10 +4,11 @@
  * Small layout pieces for the Lean pages, in the app's existing design language (dark terminal look: `// EYEBROW`, display-font title,
  * hairline borders, mono numbers, `--long` / `--short` colours, the shared Button). No new tokens: everything reads globals.css.
  */
-import type { FC, ReactNode } from "react";
+import { useEffect, useState, type FC, type ReactNode } from "react";
 import Link from "next/link";
+import { formatMarkPrice } from "@/lib/format";
 import { formatUnits } from "@/lib/engine/units";
-import { friendlyRpcError } from "@/lib/engine/friendly-error";
+import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 
 export const mono = { fontFamily: "var(--font-mono)" } as const;
@@ -19,7 +20,7 @@ export const PageShell: FC<{ eyebrow: string; title: ReactNode; subtitle?: React
     <div className={`relative mx-auto ${wide ? "max-w-[1280px]" : "max-w-[1100px]"} px-4 pb-12 pt-4 sm:px-6`}>
       <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.25em] text-[var(--accent)]/60">{`// ${eyebrow}`}</div>
+          <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.25em] text-[var(--accent-text)]/60">{`// ${eyebrow}`}</div>
           <h1 className="text-2xl font-medium tracking-[-0.01em] text-[var(--text)]" style={display}>{title}</h1>
           {subtitle ? <p className="mt-2 max-w-2xl text-[13px] text-[var(--text-secondary)]">{subtitle}</p> : null}
         </div>
@@ -63,11 +64,11 @@ export const StatGrid: FC<{ children: ReactNode; cols?: 2 | 3 | 4 | 5 | 6 }> = (
 );
 
 /** one line under an action: what is happening now, what landed, or a plain-words refusal */
-export const ActionStatus: FC<{ status: string | null; error: string | null; testid?: string }> = ({ status, error, testid = "lean-action-status" }) =>
+export const ActionStatus: FC<{ status: string | null; error: string | null; /** the transaction behind `status` */ tx?: string | null; testid?: string }> = ({ status, error, tx, testid = "lean-action-status" }) =>
   error || status ? (
     <div data-testid={testid} data-kind={error ? "error" : "ok"} role="status" className="rounded-sm border px-3 py-2 text-[12px]"
       style={{ borderColor: error ? "color-mix(in srgb, var(--short) 40%, transparent)" : "var(--border)", color: error ? "var(--short)" : "var(--text-secondary)" }}>
-      {error ?? status}
+      {error ?? status}{!error && tx ? <> · <a className="underline" href={explorerTx(tx)} target="_blank" rel="noreferrer">View</a></> : null}
     </div>
   ) : null;
 
@@ -92,7 +93,7 @@ export const ConnectPrompt: FC<{ what: string; testid?: string }> = ({ what, tes
   </div>
 );
 
-export const inputCls = "min-h-[40px] w-full rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-[13px] tabular-nums text-[var(--text)] placeholder-[var(--text-dim)] focus:border-[var(--accent)]/40 focus:outline-none";
+export const inputCls = "min-h-[40px] w-full rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-[13px] tabular-nums text-[var(--text)] placeholder-[var(--text-dim)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]";
 export const thCls = "px-3 py-2 text-left text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-dim)]";
 export const tdCls = "px-3 py-2.5 text-[13px] tabular-nums";
 
@@ -107,7 +108,8 @@ export function usd(v: bigint | null | undefined, dp = 2, dec = 6): string {
   return `${neg ? "-" : ""}$${grouped}${frac ? `.${frac}` : ""}`;
 }
 /** a price in quote atoms per base unit (6 dp) */
-export const price = (v: bigint | null | undefined, dp = 2): string => (v == null ? "–" : usd(v, dp));
+/** a market price: as many digits as it takes to tell two of them apart (a token can cost $0.000004) */
+export const price = (v: bigint | null | undefined): string => formatMarkPrice(v == null ? null : Number(v) / 1e6, "–");
 /** base-asset quantity in POS_SCALE (6 dp) */
 export const qty = (v: bigint | null | undefined, dp = 4): string => (v == null ? "–" : formatUnits(v < 0n ? -v : v, 6, dp));
 export const shortKey = (k: string | { toBase58(): string }, n = 4): string => { const s = typeof k === "string" ? k : k.toBase58(); return `${s.slice(0, n)}…${s.slice(-n)}`; };
@@ -119,6 +121,43 @@ export function ago(iso: string | undefined | null): string {
   return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`;
 }
 
+/** the first read of a page normally takes about a second; on a busy RPC its own retries run for half a minute before there is an error to show */
+const SLOW_AFTER_MS = 5_000;
+const LoadingBox: FC = () => {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setSlow(true), SLOW_AFTER_MS); return () => clearTimeout(t); }, []);
+  return (
+    <>
+      {slow && <Notice testid="lean-loading-slow">The network is busy. Still trying.</Notice>}
+      <div data-testid="lean-loading" className={`${slow ? "mt-3 " : ""}h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]`} />
+    </>
+  );
+};
+
+/** the one sentence for reads that have failed and are being tried again: nothing the person did, and nothing for them to do */
+export const RETRYING_TEXT = "Still loading. Trying again every few seconds.";
+/** a fault that trying again does not mend (a wrong build or deployment): said as it is, in red */
+const LASTING = /refusing|not enabled|no deployment is configured|only support a quote token/i;
+
+/** what a page says when its reads fail and there is nothing to show yet: calm, unless it is a fault that stays */
+export const Retrying: FC<{ error: string; testid: string }> = ({ error, testid }) =>
+  LASTING.test(error) && !/did not answer/i.test(error) ? <Notice tone="error" testid={testid}>{error}</Notice> : <Notice testid={testid}>{RETRYING_TEXT}</Notice>;
+
+/** how long ago, for the line above a list that is not live: "40 s", "5 min", "3 h" */
+export const spanWords = (ms: number): string => { const s = Math.max(1, Math.round(ms / 1000)); return s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`; };
+
+/** over a list that is the last known one and not the live one: how old it is. Nothing while it is recent and no read has failed (the page is only loading) */
+export const LookNote: FC<{ m: { isEarly?: boolean; earlyAt?: number | undefined; failing?: boolean | undefined } }> = ({ m }) => {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(t); }, []);
+  if (!m.isEarly || m.earlyAt === undefined) return null;
+  const age = now - m.earlyAt;
+  if (!m.failing && age < MAX_TOTAL_AGE_MS) return null;
+  // no role="status": the age changes every second and a screen reader would read it out every second
+  return <div data-testid="lean-updating" className="rounded-sm border border-[var(--border)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)]">Updating. Prices from {spanWords(age)} ago.</div>;
+};
+
 /** shown by every Lean page while the deployment manifest loads or when it fails */
-export const DeploymentGate: FC<{ error: string | null; ready: boolean; children: ReactNode }> = ({ error, ready, children }) =>
-  error ? <Notice tone="error" testid="lean-unavailable">{friendlyRpcError(error)} It retries on its own.</Notice> : !ready ? <div data-testid="lean-loading" className="h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" /> : <>{children}</>;
+/** `loading`: the page's own skeleton. It stays under the line too: the page is being tried again, not gone */
+export const DeploymentGate: FC<{ error: string | null; ready: boolean; loading?: ReactNode; children: ReactNode }> = ({ error, ready, loading = <LoadingBox />, children }) =>
+  error ? <><Retrying error={error} testid="lean-unavailable" />{loading}</> : !ready ? <>{loading}</> : <>{children}</>;

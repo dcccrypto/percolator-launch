@@ -1,21 +1,19 @@
 /**
  * Companion program error ranges (specs/README.md bands plus later non-contiguous additions): launcher 900-919 + 1090-1099 +
- * 1130-1135, beta-gate 920-939 (+ 141-153 app copy), stake-buffer 940-959, feed-relay 960-979 + 980-981, nft-custody 980-999,
- * earn-tranche 1000-1019 + 1100-1115, risk-controller 1020-1039. Names come from the vendored clients' tables.
+ * 1130-1135, feed-relay 960-981, risk-controller 1020-1039. Names come from the SDK's tables.
  *
- * FeedRelay (notUpgradeAuth 980, notPinnable 981) and PositionCustody (progMismatch 980, dexMismatch 981) share codes, so a code
- * alone is ambiguous there: pass the failing program (`programId`, from the tx logs "Program <id> failed: custom program error:
- * 0x3d4") and the lookup uses only that program's own table. Without it the result says "ambiguous: a.x | b.y (980)".
+ * A code alone can be claimed by more than one program: pass the failing program (`programId`, from the tx logs "Program <id> failed: custom
+ * program error: 0x3d4") and the lookup uses only that program's own table. Without it the result says "ambiguous: a.x | b.y (980)".
  */
 import { COMPANION_ERROR_BANDS, describeCompanionError, type CompanionName } from "@percolator/lean";
 import type { AddonDeployment } from "./deployment";
 
-export type AddonProgram = "launcher" | "relay" | "custody" | "tranche" | "risk" | "gate" | "btranche" | "ltv";
+export type AddonProgram = "launcher" | "relay" | "risk";
 export type AddonErrorBands = Readonly<Partial<Record<AddonProgram, { ranges: readonly (readonly [number, number])[]; names: Readonly<Record<string, number>> }>>>;
 
 /** this app's short program names <-> the SDK's companion names */
 const COMPANION_OF: Record<AddonProgram, CompanionName> = {
-  launcher: "launcher", relay: "feedRelay", custody: "positionCustody", tranche: "earnTranche", risk: "riskController", gate: "betaGate", btranche: "bufferTranche", ltv: "longTailVault",
+  launcher: "launcher", relay: "feedRelay", risk: "riskController",
 };
 const ALIAS_OF = Object.fromEntries(Object.entries(COMPANION_OF).map(([k, v]) => [v, k])) as Record<CompanionName, AddonProgram>;
 
@@ -29,7 +27,7 @@ const claims = (b: NonNullable<AddonErrorBands[AddonProgram]>, code: number) => 
 const nameOf = (b: NonNullable<AddonErrorBands[AddonProgram]>, code: number): string | null => Object.entries(b.names).find(([, v]) => v === code)?.[0] ?? null;
 const label = (p: string, b: NonNullable<AddonErrorBands[AddonProgram]>, code: number) => `${p}.${nameOf(b, code) ?? `unnamed(${code})`}`;
 
-/** "custody.notHolder (982)", "ambiguous: relay.x | custody.y (980)" when several programs claim the code and none is given, null when no program claims it */
+/** "launcher.badAdapter (913)", "ambiguous: relay.x | risk.y (980)" when several programs claim the code and none is given, null when no program claims it */
 export function resolveAddonError(bands: AddonErrorBands, code: number, program?: AddonProgram): string | null {
   if (program !== undefined) {
     const b = bands[program];
@@ -50,10 +48,7 @@ export function addonForProgram(dep: AddonDeployment | null | undefined, program
   if (!dep) return null;
   if (dep.launcher?.program.toBase58() === programId) return "launcher";
   if (dep.feedRelay?.toBase58() === programId) return "relay";
-  if (dep.custody?.program.toBase58() === programId) return "custody";
   if (dep.risk?.program.toBase58() === programId) return "risk";
-  if (dep.tranches?.some((t) => t.program.toBase58() === programId) || dep.earn?.program.toBase58() === programId) return "tranche";
-  if (dep.betaGate?.program?.toBase58() === programId) return "gate";
   return null;
 }
 
@@ -70,14 +65,14 @@ export function failingProgramOf(e: unknown, code: number | null = codeOf(e)): s
       if (Array.isArray(x.logs)) parts.push(...x.logs.map(String));
       if (typeof x.message === "string") parts.push(x.message);
     } else parts.push(String(o));
-    const fails = [...parts.join("\n").matchAll(/Program (\w{32,44}) failed: custom program error: 0x([0-9a-f]+)/gi)].map((m) => ({ id: m[1], code: parseInt(m[2], 16) }));
+    const fails = [...parts.join("\n").matchAll(/^[\s"']*Program (\w{32,44}) failed: custom program error: 0x([0-9a-f]+)/gim)].map((m) => ({ id: m[1], code: parseInt(m[2], 16) }));
     if (fails.length) return (code === null ? undefined : fails.find((f) => f.code === code))?.id ?? fails[fails.length - 1].id;
   }
   return null;
 }
 
 const COMPANION_LABEL: Record<AddonProgram, string> = {
-  launcher: "Launcher", relay: "FeedRelay", custody: "PositionCustody", tranche: "EarnTranche", risk: "RiskController", gate: "BetaGate", btranche: "BufferTranche", ltv: "LongTailVault",
+  launcher: "Launcher", relay: "FeedRelay", risk: "RiskController",
 };
 /** The base adapter's line prints a program it does not know as its first 8 characters ("BAxYmTYc… refused: ..."): when that program is a companion of this deployment, say its name. */
 export function nameCompanionInLine(line: string, programId: string | undefined, dep: AddonDeployment | null | undefined): string {
@@ -85,13 +80,13 @@ export function nameCompanionInLine(line: string, programId: string | undefined,
   return prog && programId ? line.replace(`${programId.slice(0, 8)}…`, COMPANION_LABEL[prog]) : line;
 }
 
-/** "tranche.impaired (1006)" for a companion code, null for anything else. `programId` (+ the deployment) picks that program's own table (the SDK's `describeCompanionError(code, companion)`). */
+/** "launcher.badAdapter (913)" for a companion code, null for anything else. `programId` (+ the deployment) picks that program's own table (the SDK's `describeCompanionError(code, companion)`). */
 export function addonErrorName(code: number, programId?: string, dep?: AddonDeployment | null): string | null {
   const program = programId ? addonForProgram(dep, programId) : null;
   const c = describeCompanionError(code, program ? COMPANION_OF[program] : undefined);
   if (!c) return null;
-  if (c.companion) return `${ALIAS_OF[c.companion]}.${c.name} (${code})`;
-  return `ambiguous: ${(c.candidates ?? []).map((h) => `${ALIAS_OF[h.companion!]}.${h.name}`).join(" | ")} (${code})`;
+  // the SDK may know programs this app does not use: they are not named
+  return c.companion && ALIAS_OF[c.companion] ? `${ALIAS_OF[c.companion]}.${c.name} (${code})` : null;
 }
 
 /** Name the custom error in a thrown tx error, dispatching on the failing program from its logs. Null when the error carries no code. */

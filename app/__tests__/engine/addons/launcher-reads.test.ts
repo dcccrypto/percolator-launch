@@ -17,7 +17,7 @@ const find = vi.fn(async (m: PublicKey) => {
   const addr = m.equals(A) ? recA : m.equals(B) ? recB : recC;
   return [{ address: addr, record: rec, verdict: { ours: m.equals(A), launchedByUs: true, verified: true, listable: m.equals(A), why: m.equals(A) ? undefined : "mark off the source" } }];
 });
-vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<typeof import("@percolator/lean")>()), parseMarket: () => ({ statusName: "Active", markPrice: 150_000_000n, tradeFeeBps: 10n }) }));
+vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<typeof import("@percolator/lean")>()), parseMarket: () => ({ statusName: "Active", markPrice: 150_000_000n, tradeFeeBps: 10n, liqFeeBps: 50n, imBps: 1_000n, mmBps: 500n, minMm: 1_000n, fundingCfg: 0n }) }));
 vi.mock("@/lib/engine/addons/client", () => ({ companionClient: () => ({ findMarketRecord: find }) }));
 import { listLauncherMarkets } from "@/lib/engine/addons/launcher/reads";
 

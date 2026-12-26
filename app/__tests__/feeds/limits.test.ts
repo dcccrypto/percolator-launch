@@ -21,14 +21,34 @@ beforeEach(async () => { vi.restoreAllMocks(); w = new World(); c = new Chain();
 const ids = () => ({ program: c.program, set: c.set });
 let visitor = 0;
 const ask = (i: Instance, mint: string, cfg: RuleConfig, o: Partial<Parameters<Registrar["registerFeed"]>[0]> = {}) =>
-  i.registerFeed({ conn: c.conn, admin: c.admin, ids: ids(), send: c.send, fetch: w.fetch, cfg, now: () => t, ...o }, mint, `ip${visitor++}`);
+  (c.fund(mint), i.registerFeed)({ conn: c.conn, admin: c.admin, ids: ids(), send: c.send, fetch: w.fetch, cfg, now: () => t, ...o }, mint, `ip${visitor++}`);
 const status = async (...a: Parameters<typeof ask>) => (await ask(...a)).status;
 const feedOf = (mint: string) => one.deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
 const pushed = (mint: string, slot = c.slot) => c.accounts.get(feedOf(mint))!.data.writeBigUInt64LE(BigInt(slot), 24);
 const list = async (i: Instance) => (await i.log.readFeedLog(c.conn, ids(), 0, t)).map((f) => f.event.m);
-const rules = (o: Partial<RuleConfig>): RuleConfig => ({ ...RULES.devnet, perIpPerHour: 100, ...o });
+const rules = (o: Partial<RuleConfig>): RuleConfig => ({ ...RULES.devnet, perIpPerHour: 100, globalPerHour: 25, wakesPerHour: 1_000, ...o }) // wakes and new feeds alike, unless a test says otherwise;
 /** feeds made in earlier hours, never pushed: asleep */
 const asleep = async (n: number) => { const out: string[] = []; for (let i = 0; i < n; i++) { const { mint } = w.add(); out.push(mint); expect(await status(one, mint, rules({}))).toBe("created"); t += HOUR; } return out; };
+
+describe("wakes are free, so they get a part of the hour only", () => {
+  it("waking old feeds never keeps a paid new one out, on any number of servers", async () => {
+    const old = await asleep(8), servers = [one, await instance()], cfg = rules({ globalPerHour: 6, wakesPerHour: 3 }), before = c.sent.length;
+    const woken = (await Promise.all(old.map((m, i) => status(servers[i % 2]!, m, cfg)))).filter((x) => x === "woken").length;
+    expect([woken, c.sent.length - before]).toEqual([3, 3]);
+    expect(await status(one, old.find((m) => !c.sent.slice(before).some((s) => s.tx.instructions.some((i) => i.data.toString("utf8").includes(feedOf(m)))))!, cfg)).toBe("limited");
+    for (let i = 0; i < 3; i++) expect(await status(servers[i % 2]!, w.add().mint, cfg)).toBe("created");
+    expect(await status(one, w.add().mint, cfg)).toBe("limited");
+  });
+  it("an admin key that runs low wakes nothing, and still makes the feeds others pay for", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const [old] = await asleep(1);
+    c.balance = RULES.devnet.minAdminLamports - 1;
+    const before = c.sent.length;
+    expect(await status(one, old!, rules({}))).toBe("unavailable");
+    expect(c.sent).toHaveLength(before);
+    expect(await status(one, w.add().mint, rules({}))).toBe("created");
+  });
+});
 
 describe("several servers at the same moment", () => {
   it.each([2, 4])("%i servers with a burst each start no more than the hourly limit together", async (n) => {

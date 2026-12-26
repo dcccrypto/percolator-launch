@@ -8,10 +8,12 @@
  */
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, type Connection } from "@solana/web3.js";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction, createTransferCheckedInstruction, getAccount, getAssociatedTokenAddress, getMint } from "@solana/spl-token";
+import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction, createTransferCheckedInstruction, getAccount, getAssociatedTokenAddress, getMint, TokenAccountNotFoundError, TokenInvalidAccountOwnerError, TokenInvalidAccountSizeError } from "@solana/spl-token";
 import { readFileSync } from "node:fs";
+import { ServerSignatureExecutionError, ServerTxNotSentError } from "@/lib/server-rpc";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
 import { LEAN_GENESIS, isDevnetCluster, leanCluster, normalizeLeanCluster } from "@/lib/engine/cluster";
+import { leanDeploymentInline } from "@/lib/engine/config";
 
 export const FAUCET_ENV = "LEAN_FAUCET_KEYPAIR_FILE";
 export const FAUCET_DEFAULT_UNITS = 1_000n;
@@ -94,16 +96,38 @@ export function clusterAllowsFaucet(env: NodeJS.ProcessEnv = process.env): boole
   } catch { return false; }
 }
 
+/** "unknown" = the chain did not answer: not the same as another chain */
+export type ClusterSeen = "devnet" | "other" | "unknown";
+export async function clusterSeen(conn: Connection): Promise<ClusterSeen> {
+  try { return (await conn.getGenesisHash()) === DEVNET_GENESIS_HASH ? "devnet" : "other"; } catch { return "unknown"; }
+}
 export async function isDevnet(conn: Connection): Promise<boolean> {
-  try { return (await conn.getGenesisHash()) === DEVNET_GENESIS_HASH; } catch { return false; }
+  return (await clusterSeen(conn)) === "devnet";
 }
 
+/** what an endpoint's chain was seen to be. A chain does not change its hash, so every page that asks shares one question */
+const seenBy = new Map<string, Promise<ClusterSeen>>();
+export const NO_NETWORK = "The network did not answer. Try again shortly.";
+export function clusterSeenOnce(conn: Connection): Promise<ClusterSeen> {
+  const url = (conn as { rpcEndpoint?: unknown }).rpcEndpoint;
+  if (typeof url !== "string") return clusterSeen(conn);
+  let p = seenBy.get(url);
+  if (!p) {
+    seenBy.set(url, (p = clusterSeen(conn)));
+    void p.then((v) => { if (v === "unknown") seenBy.delete(url); });
+  }
+  return p;
+}
+
+/**
+ * Is the button shown. A chain that does not answer is not "off": the page asks once, and a claim looks at the chain again before anything is signed.
+ */
 export async function faucetEnabled(conn: Connection, key: Keypair | null): Promise<boolean> {
-  return key !== null && clusterAllowsFaucet() && (await isDevnet(conn));
+  return key !== null && clusterAllowsFaucet() && !!faucetMint() && /* no token to give: every claim would be refused */ (await clusterSeenOnce(conn)) !== "other";
 }
 
 const last = new Map<string, number>();
-export function resetFaucetLimiter(): void { last.clear(); }
+export function resetFaucetLimiter(): void { last.clear(); held = 0n; gone = 0n; }
 /** reserve the wallet's slot; false when it already claimed inside the window */
 export function reserve(wallet: string, now = Date.now()): boolean {
   const t = last.get(wallet);
@@ -178,18 +202,23 @@ export function grantOfMemo(memo: string | null | undefined, key: Keypair): { te
 }
 export interface SigInfo { err: unknown; memo?: string | null; blockTime?: number | null }
 export interface DurableVerdict { ok: boolean; status?: number; error?: string }
-/** the faucet's recent signatures, newest first: up to 3 pages of 1000, stopping once a page reaches back past the 24 h window; null when the read fails */
-export async function readHistory(conn: Connection, key: Keypair, nowMs: number): Promise<SigInfo[] | null> {
+/**
+ * The faucet's recent signatures, newest first: up to 3 pages of 1000, stopping once a page reaches back past the 24 h window; null when the read fails. Anybody can send the
+ * faucet's address cheap transactions, so a walk that ends before it has seen the last hour counts nothing: "flooded", and the claim waits. One that ends between an hour and a
+ * day back still holds the hourly limit, which is the one that bounds what the faucet gives away; refusing then would let 3,000 cheap transactions shut it for a day.
+ */
+export async function readHistory(conn: Connection, key: Keypair, nowMs: number): Promise<SigInfo[] | "flooded" | null> {
   const all: SigInfo[] = []; let before: string | undefined;
   try {
     for (let page = 0; page < 3; page++) {
       const r = (await conn.getSignaturesForAddress(key.publicKey, before ? { limit: 1000, before } : { limit: 1000 }, "confirmed")) as (SigInfo & { signature?: string })[];
       all.push(...r);
       const last = r[r.length - 1];
-      if (r.length < 1000 || !last?.signature || typeof last.blockTime !== "number" || nowMs - last.blockTime * 1000 > IP_WINDOW_MS) break;
+      if (r.length < 1000 || !last?.signature || typeof last.blockTime !== "number" || nowMs - last.blockTime * 1000 > IP_WINDOW_MS) return all;
       before = last.signature;
     }
-    return all;
+    const end = all[all.length - 1]!.blockTime!;
+    return nowMs - end * 1000 > HOUR_MS ? all : "flooded";
   } catch { return null; }
 }
 /** pure: the verdict from the faucet's recent signatures (newest first) */
@@ -222,6 +251,21 @@ export function ipCapOk(tag: string, now = Date.now(), max = maxPerIpDay()): boo
   if (ipHits.size > 5000) for (const [k, v] of ipHits) if (!v.some((t) => now - t < IP_WINDOW_MS)) ipHits.delete(k);
   return true;
 }
+/** a claim that was counted in the hour and then not made */
+function globalCapBack(at: number): void { const i = recent.lastIndexOf(at); if (i >= 0) recent.splice(i, 1); }
+
+/**
+ * SOL promised to claims that are on their way: their balances are read before any of them lands, so each one must leave room for the others. `gone` only grows:
+ * what was released while a claim was reading the balance may not be in that reading yet.
+ */
+let held = 0n, gone = 0n;
+function reserveSol(lamports: bigint): () => void {
+  held += lamports;
+  let open = true;
+  return () => { if (open) { open = false; held -= lamports; gone += lamports; } };
+}
+/** a claim that was counted for its address and then not made */
+function ipCapBack(tag: string, at: number): void { const l = ipHits.get(tag), i = l?.lastIndexOf(at) ?? -1; if (i >= 0) l!.splice(i, 1); }
 const IP_REFUSED = "This network address has already received test funds several times in the last 24 hours. Try again tomorrow, or use the funds you already have.";
 
 /** a wallet that already holds this much of the token (half a grant) is not granted again: it has not used what it got */
@@ -233,9 +277,19 @@ export function sameOrigin(origin: string | null, referer: string | null, host: 
   try { return new URL(src).host.toLowerCase() === host.toLowerCase(); } catch { return false; }
 }
 
+const NO_ANSWER = "The faucet could not reach the network. Try again shortly.";
+/** the chain answered and there is no such account; anything else is a read that failed */
+const noSuchAccount = (e: unknown): boolean => e instanceof TokenAccountNotFoundError || e instanceof TokenInvalidAccountOwnerError || e instanceof TokenInvalidAccountSizeError;
+
 export type FaucetResult =
   | { ok: true; signature: string; amount: string; usdc: string; solLamports: string; solNote?: string }
   | { ok: false; status: number; error: string };
+
+/** the one token this faucet gives: LEAN_FAUCET_MINT, else the test USDC of the deployment that this app is built for */
+export function faucetMint(): string | null {
+  const set = process.env.LEAN_FAUCET_MINT?.trim(); if (set) return set;
+  try { const m = JSON.parse(leanDeploymentInline() ?? "null") as { mint?: unknown; quoteMint?: unknown } | null, k = m?.mint ?? m?.quoteMint; return typeof k === "string" ? k : null; } catch { return null; }
+}
 
 export async function claim(
   conn: Connection, key: Keypair, walletStr: string, mintStr: string,
@@ -244,22 +298,26 @@ export async function claim(
 ): Promise<FaucetResult> {
   let wallet: PublicKey, mint: PublicKey;
   try { wallet = new PublicKey(walletStr); mint = new PublicKey(mintStr); } catch { return { ok: false, status: 400, error: "bad wallet or mint address" }; }
-  if (!clusterAllowsFaucet() || !(await isDevnet(conn))) return { ok: false, status: 503, error: "faucet is off" };
-  const m = await getMint(conn, mint, "confirmed").catch(() => null);
-  if (!m) return { ok: false, status: 400, error: "this faucet does not serve that token" };
+  if (!clusterAllowsFaucet()) return { ok: false, status: 503, error: "faucet is off" };
+  const chain = await clusterSeen(conn);
+  if (chain !== "devnet") return { ok: false, status: 503, error: chain === "other" ? "faucet is off" : NO_ANSWER };
+  // ONE token, whichever way it is given: the caller names it, and anybody can make a token whose minter is this faucet
+  const only = faucetMint();
+  if (!only) console.error("[lean-faucet] no token is configured (LEAN_FAUCET_MINT, or the mint in NEXT_PUBLIC_LEAN_DEPLOYMENT): nothing is given out");
+  if (only !== mint.toBase58()) return { ok: false, status: 400, error: "this faucet does not serve that token" };
+  let m: Awaited<ReturnType<typeof getMint>>;
+  try { m = await getMint(conn, mint, "confirmed"); } catch (e) {
+    return noSuchAccount(e) ? { ok: false, status: 400, error: "this faucet does not serve that token" } : { ok: false, status: 503, error: NO_ANSWER };
+  }
   const minting = !!m.mintAuthority && m.mintAuthority.equals(key.publicKey);
   const w = wallet.toBase58();
-  if (!minting) { // transfer mode serves ONE configured mint (LEAN_FAUCET_MINT, required): the client names the mint, so without the pin any token the faucet wallet holds could be drained
-    const only = process.env.LEAN_FAUCET_MINT?.trim();
-    if (!only || only !== mint.toBase58()) return { ok: false, status: 400, error: "this faucet does not serve that token" };
-  }
   if (!reserve(w, now)) return { ok: false, status: 429, error: "already claimed in the last 24 hours" };
   const amount = faucetUnits() * 10n ** BigInt(m.decimals);
-  let built = false;
+  let built = false, giveBack = () => {}, freeSol = () => {};
   try {
     const faucetAta = await getAssociatedTokenAddress(mint, key.publicKey);
     if (!minting) {
-      const have = await getAccount(conn, faucetAta, "confirmed").then((a) => a.amount).catch(() => 0n);
+      const have = await getAccount(conn, faucetAta, "confirmed").then((a) => a.amount, (e) => { if (noSuchAccount(e)) return 0n; throw e; });
       if (have < amount) { release(w); return { ok: false, status: 503, error: "The faucet is empty right now; try later" }; }
     }
     const ata = await getAssociatedTokenAddress(mint, wallet);
@@ -271,13 +329,16 @@ export async function claim(
         return { ok: false, status: 429, error: `This wallet already holds ${(held / 10n ** BigInt(m.decimals)).toLocaleString("en-US")} test USDC. Spend some of it, then claim again when it is below ${(amount / 2n / 10n ** BigInt(m.decimals)).toLocaleString("en-US")}.` };
       }
       const sigs = await readHistory(conn, key, now);
+      if (sigs === "flooded") { release(w); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
       if (sigs) {
         const v = durableVerdict(sigs, tag, now, { perHour: maxPerHour(), perCallerDay: maxPerIpDay() }, key);
         if (!v.ok) { release(w); return { ok: false, status: v.status!, error: v.error! }; }
       } else console.error("[lean-faucet] the claim history could not be read; only the in-memory limits applied");
     }
-    if (!globalCapOk(now, maxPerHour())) { release(w); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
+    // the caller's own limit first: one address that is over it must not use up everybody's hour
     if (tag && !ipCapOk(tag, now)) { release(w); return { ok: false, status: 429, error: IP_REFUSED }; }
+    if (!globalCapOk(now, maxPerHour())) { if (tag) ipCapBack(tag, now); release(w); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
+    giveBack = () => { globalCapBack(now); if (tag) ipCapBack(tag, now); };
     const tx = new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(key.publicKey, ata, wallet, mint));
     if (opts.durable) tx.add(memoIx(memoFor(tag, w, now, key)));
     tx.add(minting
@@ -287,18 +348,24 @@ export async function claim(
     const target = solTargetLamports();
     if (target > 0n) {
       try {
+        const before = gone;
         const [theirs, ours] = await Promise.all([conn.getBalance(wallet, "confirmed"), conn.getBalance(key.publicKey, "confirmed")]);
-        const t = solTopUp(BigInt(theirs), BigInt(ours), target);
+        // decided and reserved in one step: no other claim can read in between
+        const t = solTopUp(BigInt(theirs), BigInt(ours) - held - (gone - before), target);
         if (t.lamports > 0n) { tx.add(SystemProgram.transfer({ fromPubkey: key.publicKey, toPubkey: wallet, lamports: t.lamports })); solLamports = t.lamports; }
         else if (t.skipped) solNote = "The faucet is low on SOL, so no SOL was sent this time.";
       } catch { solNote = "SOL balances could not be read, so no SOL was sent this time."; }
     }
+    freeSol = reserveSol(solLamports + TX_COST_MARGIN_LAMPORTS);
     tx.feePayer = key.publicKey;
     built = true;
     const signature = await send(conn, tx, key);
+    freeSol();
     return { ok: true, signature, amount: amount.toString(), usdc: amount.toString(), solLamports: solLamports.toString(), ...(solNote ? { solNote } : {}) };
-  } catch {
-    if (built) hold(w, UNCONFIRMED_HOLD_MS, now); else release(w); // built (maybe sent) but not confirmed: it may still land until its blockhash expires, so hold well past that
+  } catch (e) {
+    if (!built || e instanceof ServerTxNotSentError) { release(w); giveBack(); freeSol(); } // nothing left this server: nothing is counted
+    else if (e instanceof ServerSignatureExecutionError) { release(w); freeSol(); } // it landed and failed: nothing was given, but the fee was paid, so the limits keep it
+    else { hold(w, UNCONFIRMED_HOLD_MS, now); setTimeout(freeSol, UNCONFIRMED_HOLD_MS).unref?.(); } // it may still land until its blockhash expires
     return { ok: false, status: 502, error: "the faucet transaction failed; try again" };
   }
 }

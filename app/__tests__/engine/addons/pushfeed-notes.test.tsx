@@ -5,13 +5,15 @@ import { render, screen, cleanup, within, fireEvent } from "@testing-library/rea
 import { PublicKey } from "@solana/web3.js";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import type { LauncherMarketView } from "@/lib/engine/addons/launcher";
+import { companions } from "@percolator/lean";
 import { fixtureLimits } from "./limits-fixture";
 import { visibleItems } from "@/lib/engine/addons/views/read";
 import { nameWithNotes } from "@/components/lean/addons/UserTokenNotes";
+import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import LeanTrader from "@/components/lean/app/pages/LeanTrader";
 import LeanAnalytics from "@/components/lean/app/pages/LeanAnalytics";
 
+const { riskController: RC } = companions;
 const U = 1_000_000n;
 const K = (n: number) => new PublicKey(new Uint8Array(32).fill(n));
 const me = K(9), mint = K(8).toBase58(), short = `${mint.slice(0, 4)}…${mint.slice(-4)}`;
@@ -25,6 +27,7 @@ const state: { items: MarketItem[] } = { items: [] };
 const params = vi.hoisted(() => ({ wallet: undefined as string | undefined }));
 const close = vi.fn(), trade = vi.fn(async () => {});
 
+vi.mock("@/components/lean/addons/SeatTicket", () => ({ SeatTicket: () => <div data-testid="seat-ticket" />, SeatMoney: () => null }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ wallet: params.wallet }), useRouter: () => ({ push: () => {} }), usePathname: () => "/markets" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => ({
@@ -45,16 +48,14 @@ import LeanHomeMarkets from "@/components/lean/app/pages/LeanHomeMarkets";
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 import LeanMyMarkets from "@/components/lean/app/pages/LeanMyMarkets";
 import LeanPortfolio from "@/components/lean/app/pages/LeanPortfolio";
-import { LauncherMarketsTable } from "@/components/lean/addons/LauncherMarketsTable";
-import { MarketLimitsCard } from "@/components/lean/addons/MarketLimitsPanel";
 
 beforeEach(() => { state.items = [mk({ priceCheck: "far", oiCapAbove: true })]; });
-afterEach(() => { cleanup(); params.wallet = undefined; });
+afterEach(() => { cleanup(); __forgetTypedForTest(); params.wallet = undefined; });
 
 const both = (el: HTMLElement) => {
   expect(el.textContent).toContain(`mint ${short}`);
   expect(el.textContent).toContain("can freeze");
-  expect(within(el).getByTestId("market-warning").textContent).toBe("Warning: price far from the token's price · large open interest cap for this token");
+  expect(within(el).getByTestId("market-warning").textContent).toBe("Warning: price is catching up");
 };
 
 describe("lists", () => {
@@ -65,21 +66,6 @@ describe("lists", () => {
   });
   it("My markets card", () => { render(<LeanMyMarkets />); both(screen.getByTestId(`lean-my-market-${K(1).toBase58()}`)); });
   it("Portfolio, markets you launched", () => { render(<LeanPortfolio />); both(screen.getByTestId("lean-portfolio-market-row")); });
-  it("the market card of /lean, with Buy off and the reason", () => {
-    render(<MarketLimitsCard item={state.items[0]} busy={false} connected onTrade={() => {}} onClose={() => {}} />);
-    both(screen.getByTestId(`limits-${K(1).toBase58().slice(0, 6)}`));
-    expect((screen.getByTestId(`trade-buy-${K(1).toBase58().slice(0, 6)}`) as HTMLButtonElement).disabled).toBe(true);
-  });
-  it("the launcher table", () => {
-    const row = { market: K(1), record: K(2), creator: me, marketId: 1n, verifiedLevel: 0, verified: false, status: "active", markPrice: 100n * U, tradeFeeBps: 10n, protocolBps: 0n, bufferBps: 0n, lpBps: 0n, creatorBps: 0n,
-      oracleClass: 0, feedLabel: "1MBONK price feed", launchSlot: 1n, oracleCfg: K(3), user: { feed: K(4).toBase58(), mint, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags: ["freezable"] }, priceCheck: "far", oiCapAbove: true } as LauncherMarketView;
-    const r = render(<LauncherMarketsTable markets={[row]} />);
-    both(r.getByTestId(`launcher-market-${K(1).toBase58()}`));
-    cleanup();
-    const none = render(<LauncherMarketsTable markets={[]} unchecked />);
-    expect(none.getByTestId("launcher-markets-unchecked")).toBeTruthy();
-    expect(none.queryByTestId("launcher-markets-empty")).toBeNull();
-  });
   it("the home list keeps it out while a normal market can be shown", () => {
     state.items = [mk({ priceCheck: "far" }), mk({ address: K(2), mint: undefined })];
     render(<LeanHomeMarkets />);
@@ -90,7 +76,7 @@ describe("lists", () => {
 describe("more places that name it", () => {
   it("the trader page's launched markets", () => { params.wallet = me.toBase58(); render(<LeanTrader />); both(screen.getByTestId("lean-trader-created-row")); });
   it("tables that hold the name as words", () => {
-    expect(nameWithNotes("1MBONK-PERP", state.items[0])).toBe(`1MBONK-PERP · mint ${short} · can freeze · price far from the token's price · large open interest cap for this token`);
+    expect(nameWithNotes("1MBONK-PERP", state.items[0])).toBe(`1MBONK-PERP · mint ${short} · can freeze · price is catching up`);
     expect(nameWithNotes("BTC-PERP", mk({ mint: undefined }))).toBe("BTC-PERP");
   });
 });
@@ -115,11 +101,11 @@ describe("/trade", () => {
   const open = () => screen.getByTestId("lean-open-submit") as HTMLButtonElement;
   it("says why, names it in the header, holds Long and Short, and leaves Close on", () => {
     state.items = [mk({ priceCheck: "far", position: { side: "long", notional: 100n * U } })];
-    render(<LeanTrade market={K(1).toBase58()} />);
-    expect(screen.getByTestId("lean-price-warning").textContent).toContain("still far from the token's price. Opening is paused until it catches up.");
-    expect(screen.getByTestId("market-warning").textContent).toContain("price far");
+    render(<LeanTrade market={K(1).toBase58()} />); fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "10000" } });
+    expect(screen.getByTestId("lean-price-warning").textContent).toContain(RC.REFUSAL_TEXT.far);
+    expect(screen.getByTestId("market-warning").textContent).toContain("price is catching up");
     expect(open().disabled).toBe(true);
-    expect(screen.getByTestId("lean-ticket-block").textContent).toContain("Opening is paused");
+    expect(screen.getByTestId("lean-ticket-block").textContent).toContain(RC.REFUSAL_TEXT.far);
     fireEvent.click(screen.getByTestId("lean-side-short"));
     expect(open().disabled).toBe(true);
     const c = screen.getByTestId("lean-close-position") as HTMLButtonElement;
@@ -127,9 +113,14 @@ describe("/trade", () => {
     fireEvent.click(c);
     expect(close).toHaveBeenCalled();
   });
+  it("with price servers the ticket says it, not a line above that moves the buttons; other reasons stay above", () => {
+    state.items = [mk({ priceCheck: "far", bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />); expect(screen.getByTestId("seat-ticket")).toBeTruthy();
+    expect(screen.queryByTestId("lean-price-warning")).toBeNull(); expect(screen.queryByTestId("market-warning")).toBeNull(); cleanup();
+    state.items = [mk({ priceCheck: "halted", bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />); expect(screen.getByTestId("lean-price-warning").textContent).toContain(RC.REFUSAL_TEXT.halted);
+  });
   it("a market near its feed trades as usual", () => {
     state.items = [mk()];
-    render(<LeanTrade market={K(1).toBase58()} />);
+    render(<LeanTrade market={K(1).toBase58()} />); fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "10000" } });
     expect(screen.queryByTestId("lean-price-warning")).toBeNull();
     expect(screen.queryByTestId("market-warning")).toBeNull();
     expect(open().disabled).toBe(false);

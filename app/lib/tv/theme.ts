@@ -124,6 +124,9 @@ export function chartOverrides(t: ChartTheme): Record<string, string | number | 
   };
 }
 
+/** the lean chart: no tag for the volume on the price axis, where the newest candle's few cents read like a price */
+export const leanChartOverrides = (t: ChartTheme): Record<string, string | number | boolean> => ({ ...chartOverrides(t), "scalesProperties.showStudyLastValue": false });
+
 /** Volume study colours (constructor `studies_overrides`). */
 export function studiesOverrides(t: ChartTheme): Record<string, string | number | boolean> {
   return {
