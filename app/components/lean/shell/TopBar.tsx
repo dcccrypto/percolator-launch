@@ -38,7 +38,7 @@ const NetworkChip: FC = () => {
   const line = buildLine(useMaintenance());
   if (getNetwork() !== "devnet") return null;
   return (
-    <Menu label="About this network" align="left" width={280} testid="devnet-note" button={({ props }) => (
+    <span className="flex items-center gap-1"><Menu label="About this network" align="left" width={280} testid="devnet-note" button={({ props }) => (
       <button data-k="chip" type="button" data-testid="devnet-chip" {...props} className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-panel border border-warn/35 px-2.5 text-warn transition-colors duration-[120ms] hover:border-warn/70 max-md:h-7 max-md:px-2 max-md:relative max-md:before:absolute max-md:before:-inset-1.5 max-md:before:content-[''] ${ring}`}><b className="font-semibold">Devnet</b><span className="max-lg:hidden">test money</span></button>
     )}>
       {(close) => <div className="p-2 text-soft">
@@ -47,6 +47,8 @@ const NetworkChip: FC = () => {
         <div className="mt-2 flex gap-4"><Link href="/faucet" onClick={close} className="py-1 text-act hover:underline">Get test money</Link><Link href="/earn/risk" onClick={close} className="py-1 text-act hover:underline">Risks</Link></div>
       </div>}
     </Menu>
+    {/* on a phone the way to test money is in sight, not in a menu */}
+    <Link href="/faucet" data-testid="phone-faucet" className={`relative flex h-7 items-center rounded-panel px-1.5 text-label font-medium text-act before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] md:hidden ${ring}`}>Test money</Link></span>
   );
 };
 

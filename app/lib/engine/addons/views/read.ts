@@ -67,6 +67,8 @@ export interface MarketItem {
   smoothed?: boolean;
   /** a launcher market that is neither activated nor on a listed feed: shown only to a wallet with a position or liquidity in it (visibleItems) */
   unlisted?: boolean;
+  /** ... because its terms cost traders more than ours may (launcher/token-costs.ts); without it, because it could not be checked */
+  dear?: boolean;
   /** unlisted markets: the wallet's account has a leg on it (a position the risk controller's record does not show) */
   held?: boolean;
   /** unlisted markets: the wallet has a trading account but this market's taker record could not be read */
@@ -260,7 +262,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted,
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: rcParsed.get(k)?.cfg.lpAuth ?? null,
       position: pos, walletUnknown: seat === undefined ? walletUnknown || posUnread : seatsUnknown, ...(seat === undefined ? {} : { bySeat: true as const, ...(seatsUnknown ? {} : { seat }) }), nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, launchSlot: records.get(k)?.rec.launchSlot ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
-      ...(unlisted ? { unlisted, held: held.has(k), positionUnknown: !!acct?.address && !!rcAddr && !lim } : {}),
+      ...(unlisted ? { unlisted, ...(dear ? { dear } : {}), held: held.has(k), positionUnknown: !!acct?.address && !!rcAddr && !lim } : {}),
       ...(priced ? { tokenPrice: priced, ...(priced.check ? { priceCheck: priced.check } : {}) } : {}),
       asset, unitExp, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
       ...(token ? { displaySymbol: token.displaySymbol, mint: token.mint, tier: token.tier, flags: token.flags } : {}),

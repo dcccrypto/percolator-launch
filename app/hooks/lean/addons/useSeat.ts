@@ -25,7 +25,7 @@ import { chainMayClose, closeShare, exitWorst, onceMore, quickly, seatOrder, typ
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
 import { NO_ROOM, TOO_FAR, STAYS, AGAIN, ASKED, askSaid, CLOSE_GONE, SENT_FILLED, SPOILT, awayText, closeSaid, droppedText, filledText, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { tokensPer } from "@/lib/engine/per-token";
-import { UNLISTED_BLOCK_LINE } from "@/lib/engine/addons/views/user-price";
+import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { costBlock } from "@/lib/engine/addons/launcher/token-costs";
 import { usePress } from "@/hooks/lean/usePress";
 import { PressChanged, positionChanged, sameSize, type Press } from "@/lib/engine/press";
@@ -70,7 +70,7 @@ export interface SeatDesk {
 /** the press that a wallet has going in a market. `landed`: its order is filled on chain and only the reads after it are missing: the next press waits for those instead of being lost */
 interface Gate { inflight: boolean; landed: boolean; run: Promise<unknown> }
 
-export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & Partial<Pick<MarketItem, "limitsInput" | "coreState" | "mint" | "unlisted" | "official">> & { asset?: string | null; unitExp?: number | null } | null, after: () => Promise<unknown>): SeatDesk {
+export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & Partial<Pick<MarketItem, "limitsInput" | "coreState" | "mint" | "unlisted" | "dear" | "official">> & { asset?: string | null; unitExp?: number | null } | null, after: () => Promise<unknown>): SeatDesk {
   const wallet = useWalletCompat(), me = wallet.publicKey ?? null, cfg = it?.bySeat ? it.riskCfg : null, urls = ctx?.dep.orderServers;
   const at = useMemo(() => (ctx && cfg && me ? deriveSeat(ctx.dep.risk!.program, cfg, me)[0] : null), [ctx, cfg?.toBase58(), me?.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
   const at58 = at?.toBase58() ?? null;
@@ -232,7 +232,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       if (!lane || lane.state(cfg!).away) return { tone: "bad", text: awayText(lane?.state(cfg!).unknown, !!view?.account.positions.length) };
       // the list marks such a market and the box is off there: the order itself does not go out either
       const dear = w.reduceOnly ? null : costBlock(!!it?.official, it?.limitsInput); if (dear) return { tone: "bad", text: dear };
-      if (!w.reduceOnly && it?.unlisted) return { tone: "bad", text: UNLISTED_BLOCK_LINE };
+      if (!w.reduceOnly && it?.unlisted) return { tone: "bad", text: openBlockLine({ unlisted: true, dear: it.dear })! };
       // the money and the order have their own answers: a deposit that landed stays in when the order after it is refused
       if (!first) return quickFill(p, () => w, clock, done);
       const v = await pay(p, first.amount, true).then((x) => { cash("landed"); return x; }, (e) => { cash(outcomeOf(e)); throw e; });

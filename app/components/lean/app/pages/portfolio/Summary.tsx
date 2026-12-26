@@ -15,7 +15,9 @@ const text = (v: Sum) => (v == null ? v : usd(v));
 
 export const Summary: FC<{ p: Portfolio; /** this wallet has little test money, and the faucet gives some */ faucet: boolean }> = ({ p, faucet }) => {
   const parts = [p.inWallet, p.inTrades, p.inMarkets], sum = parts.reduce<bigint>((s, x) => s + (x ?? 0n), 0n), short = p.total === null;
-  const total = p.total === undefined ? undefined : short ? p.least : p.total, open = p.positions.rows?.length ?? 0, flat = p.pnl === 0n && !open;
+  // of what is read here: whole cents, so that the parts add up to the sum
+  const cents = (v: bigint) => v - (v % 10_000n);
+  const total = p.total === undefined ? undefined : short ? p.least : parts.reduce<bigint>((s, x) => s + cents(x ?? 0n), 0n), open = p.positions.rows?.length ?? 0, flat = p.pnl === 0n && !open;
   const tile = "border-line max-lg:border-t max-lg:pt-3 lg:border-l lg:pl-4";
   return (
     <section data-testid="portfolio-summary" aria-label="What you own" className="rounded-panel bg-panel p-3">
@@ -25,8 +27,8 @@ export const Summary: FC<{ p: Portfolio; /** this wallet has little test money, 
         <StatTile className={tile} label={<><Dot i={0} />Free in wallet</>} testid="portfolio-wallet" value={text(p.inWallet)} sub={faucet ? <Link href="/faucet" data-testid="portfolio-faucet" className={`text-act hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-10 pointer-coarse:items-center ${ring}`}>Get test USDC</Link> : null} />
         <StatTile className={tile} label={<><Dot i={1} />In trades</>} testid="lean-summary-equity" value={text(p.inTrades)} sub={p.seats.length || p.account.account || p.left.data?.left.length ? <><span data-testid="lean-summary-collateral" className="tabular-nums">{p.free == null ? "–" : usd(p.free)}</span> free to withdraw</> : null} />
         <StatTile className={tile} label={<><Dot i={2} />In my markets</>} testid="portfolio-markets-worth" value={text(p.inMarkets)} />
-        <StatTile className={tile} label={p.sinceEntry || !open ? "Open profit" : "Unsettled profit"} testid="lean-summary-pnl" value={p.pnl === undefined ? undefined : p.pnl === null ? null : <span style={{ color: pnlTone(p.pnl) }}>{pnlTone(p.pnl) && p.pnl > 0n ? "+" : ""}{pnlText(p.pnl)}</span>} tone={flat ? "dim" : null} sub={p.pnlShort ? <span data-testid="portfolio-pnl-part">listed markets only</span> : null}
-          help={<>{p.sinceEntry || !open ? `Open positions at the price now, after the cost to open${p.beforeFunding ? ", before funding" : ""}.` : "What the chain has not yet moved into your money. An entry price is not known, so this is not the whole result."}{p.left.data?.left.some((x) => x.position) ? " For positions in markets that are not listed any more it is not known." : ""}</>} />
+        <StatTile className={tile} label={p.sinceEntry || !open ? "Open profit" : "Unsettled profit"} testid="lean-summary-pnl" value={p.pnl === undefined ? undefined : p.pnl === null ? null : <span style={{ color: pnlTone(p.pnl) }}>{pnlTone(p.pnl) && p.pnl > 0n ? "+" : ""}{pnlText(p.pnl)}</span>} tone={flat ? "dim" : null} sub={p.pnlShort ? <span data-testid="portfolio-pnl-part">{p.left.data?.left.some((x) => x.position) ? "without older markets" : "a part could not be read"}</span> : null}
+          help={<>{p.sinceEntry || !open ? `Open positions at the price now, after the cost to open${p.beforeFunding ? ", before funding" : ""}.` : "What the chain has not yet moved into your money. An entry price is not known, so this is not the whole result."}{p.left.data?.left.some((x) => x.position) ? " For positions in older markets it is not known." : ""}</>} />
       </div>
       {p.total != null && sum > 0n ? (
         <div data-testid="portfolio-split" aria-hidden="true" className="mt-3 flex h-1.5 gap-0.5">

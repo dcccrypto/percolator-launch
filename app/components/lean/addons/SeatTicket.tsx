@@ -108,7 +108,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
           {lost && <Fact label="Money behind it" testid="seat-margin">{after ? usd(after.left) : "–"}</Fact>}
           {room !== null && <Fact label={buys ? "Room to buy" : "Room to sell"} testid="seat-room">{usd(room, 0)}</Fact>}
         </Facts>
-        <p className="leading-4">A price worse than the first line is refused, and nothing happens. The spread and the size cost pay whoever funds this market; closing pays neither.</p>
+        <p className="leading-4">A price worse than the first line is refused: nothing happens, and it costs nothing. The spread and the size cost pay whoever funds this market; closing pays neither.</p>
       </details>
 
       <div className="border-t border-line pt-2.5">

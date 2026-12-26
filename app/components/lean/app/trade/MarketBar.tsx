@@ -29,7 +29,7 @@ export function useMarketDay(it: MarketItem) {
 export const Funding: FC<{ it: MarketItem; hours?: 1 | 8 }> = ({ it, hours = 1 }) => { const t = fundingText(it, hours); return <>{/^[+-]/.test(t) ? <><span className="font-sans">{t[0] === "+" ? "longs" : "shorts"} pay</span> {t.slice(1)}</> : t}</>; };
 const side = (v: bigint): string => (v === 0n ? "$0" : moneyText(v, { whole: true }));
 export const OpenInterest: FC<{ it: MarketItem }> = ({ it }) => { const oi = openInterestSides(it); return oi === null ? <>–</> : <><span className="text-long">L {side(oi.long)}</span> / <span className="text-short">S {side(oi.short)}</span></>; };
-const S: FC<{ label: string; title?: string; testid?: string; children: ReactNode }> = ({ label, title, testid, children }) => <div title={title}><Stat label={label} testid={testid}>{children}</Stat></div>;
+const S: FC<{ label: string; title?: string; testid?: string; className?: string; children: ReactNode }> = ({ label, title, testid, className, children }) => <div title={title} className={className}><Stat label={label} testid={testid}>{children}</Stat></div>;
 
 /** the market's name opens the list: beside the chart it stands there anyway, and the press goes to its search */
 export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | "nameOf"> & { phone?: boolean; beside?: boolean }> = ({ it, list, all, wallet = null, nameOf, phone, beside }) => {
@@ -40,7 +40,7 @@ export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | 
       <MarketImg it={it} size={phone ? 30 : 24} />
       <span className="truncate font-display text-market font-semibold max-md:max-w-[34vw] md:max-w-[220px]"><MarketName name={name} /></span>
       <Chip soft tone="act" title="The highest leverage of this market"><span className="fig">{maxLevText(it)}</span></Chip>
-      <Icon name="down" size={14} className={`text-soft transition-transform duration-[120ms] ${o ? "rotate-180" : ""}`} />
+      {beside ? null : <Icon name="down" size={14} className={`text-soft transition-transform duration-[120ms] ${o ? "rotate-180" : ""}`} />}
     </button>
   );
   return (
@@ -52,7 +52,8 @@ export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | 
   );
 };
 
-const closed = (it: MarketItem) => marketGroup(it) !== "live" || it.halted || !!openBlockLine(it);
+/** nothing new can be opened here now */
+export const closed = (it: MarketItem) => marketGroup(it) !== "live" || it.halted || !!openBlockLine(it);
 export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ beside?: boolean }> = ({ it, list, all, wallet, nameOf, onInfo, beside }) => {
   const { change, note, index, own, dex } = useMarketDay(it), live = useLivePrice(it), on = live.state === "live", name = nameOf(it);
   return (
@@ -63,7 +64,7 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
       {/* one line: what does not fit is cut as a whole, and stands behind Info */}
       <div role="group" aria-label="Market figures" className="flex h-9 min-w-0 flex-1 flex-wrap items-center gap-x-[22px] gap-y-3 overflow-hidden">
         <S label="24h" title={note ?? "The market's own price over the last 24 h"}><Figure kind="change" v={change} /></S>
-        {dex !== undefined ? <S label="Volume, all DEXs" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
+        {dex !== undefined ? <S label="Volume, all DEXs" className="max-xl:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
         <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The pool takes the other side of the difference"><OpenInterest it={it} /></S>
         <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds. With a plus longs pay shorts, with a minus shorts pay longs">{fundingText(it, 1)}</S>
         <S label="Pool" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
