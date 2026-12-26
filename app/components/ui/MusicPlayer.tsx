@@ -224,7 +224,7 @@ export function MusicPlayer() {
           ? " relative z-[1] w-fit pb-4 pl-6"
           : moveToTop
           ? " fixed z-[90] top-[80px] right-3 sm:top-[72px] sm:right-5"
-          : " fixed z-[90] bottom-[72px] right-3 md:bottom-3 sm:right-5"
+          : " fixed z-[45] bottom-[72px] right-3 md:bottom-9 sm:right-5"
       }`}
       style={{ opacity: 0 }}
     >

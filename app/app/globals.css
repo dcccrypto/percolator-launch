@@ -1,53 +1,62 @@
 @import "tailwindcss";
 
-/* stripped — borders handled per-component */
-
+/*
+ * Tokens of the design direction of 26 Dec 2026. Pages use the short utilities made from them in "@theme inline" below (bg-panel, text-soft, border-line, text-act …), never a hex value.
+ *   --bg page · --panel-bg a panel on it · --bg-surface raised: a box, a chosen tab · --border line · --border-hover strong line
+ *   --text figures and names · --text-secondary labels · --text-muted / --text-dim marks only, not words
+ *   --act purple: what is chosen, and actions that are neither long nor short · --long / --short green and red: side, gain and loss, always with a sign or a word · --warning look here before you lose money
+ */
+[data-theme="dark"],
 :root {
-  /* ─── Solana Terminal Palette ─── */
-  --bg: #0A0A0F;
-  --bg-elevated: #0F1018;
-  --bg-surface: #141820;
-  --panel-bg: #0D0E15;
-  --border: #1C1F2E;
-  --border-subtle: #14161F;
-  --border-hover: #2A2E42;
+  color-scheme: dark;
+  --bg: #08080D;
+  --bg-elevated: #12131C;
+  --bg-surface: #151722;
+  --panel-bg: #0E0F16;
+  --border: #1D2030;
+  --border-subtle: #161825;
+  --border-hover: #2F3449;
+  --track: #262A3D;
 
+  --act: #AD62FF;
+  --act-hover: #BE80FF;
+  --act-soft: #1C1330;
+  --on-act: #0B0614;
+  /* the names the older pages use */
   --accent: #9945FF;
   --accent-muted: #7B38CC;
   --accent-subtle: rgba(153,69,255,0.06);
-
-  /* Readable accent-tinted text — plain --accent (or --accent at reduced
-     opacity, as eyebrow labels/step numbers used) tops out around 4.3:1
-     against --bg, just under WCAG AA's 4.5:1 floor for small text (the same
-     problem the --btn-primary-* retone below solves for button fills).
-     5.6:1 vs --bg. Light-mode override further down swaps to --accent-muted
-     (6.0:1 vs the light bg — a lighter tone would UNDER-perform on white). */
   --accent-text: #AD62FF;
 
   --cyan: #14F195;
   --cyan-muted: rgba(20,241,149,0.08);
 
-  --text: #E1E2E8;
+  --text: #E8E9F0;
+  --text-secondary: #9CA1B8;
+  --text-muted: #8B90AA;
+  --text-dim: #7F85A1; /* the faintest still passes 4.5:1 on every surface */
 
   /* RotaryDial LCD stays dark in both themes, so its foreground must not
      inherit --text, which intentionally becomes near-black in light mode. */
   --dial-readout-bg: #07080D;
   --dial-readout-text: #E1E2E8;
-  /* Brightened a step for legibility — the secondary/muted/dim tiers read too
-     faint on --bg (labels like VOL 24H / ENTRY / LEVERAGE, nav items, axis
-     text). Contrast vs --bg: secondary 4.99->7.00, muted 2.28->6.0, dim 1.46->5.1
-     (both clear WCAG AA). Hierarchy (text > secondary > muted > dim) and the
-     cool-gray hue are preserved. */
-  --text-secondary: #9499B0;
-  --text-muted: #878DAA;
-  --text-dim: #7A809E; /* the faintest text still passes 4.5:1 on every surface */
 
   --long: #14F195;
+  --long-hover: #4DF5B0;
   --on-long: #04130D; /* text on a --long button */
-  --short: #FF3B5C;
+  --short: #FF4D6A;
+  --short-hover: #FF7088;
+  --on-short: #1B0308;
   --warning: #E5A100;
   --good: #14F195;
-  --critical: #FF3B5C;
+  --critical: #FF4D6A;
+}
+
+:root {
+  /* the frame: what a page may subtract from the window. The bars themselves are in the flow (components/lean/shell) */
+  --shell-top: 48px;
+  --shell-line: 26px;
+  --shell-tabs: 56px;
 
   /* Timing */
   --timing-fast: 150ms;
@@ -172,47 +181,40 @@
 
 /* ─── Light Mode Overrides ─── */
 [data-theme="light"] {
-  /* Backgrounds */
-  --bg:           #F8F8FC;
+  color-scheme: light;
+  --bg:           #EDEDF3;
   --bg-elevated:  #FFFFFF;
-  --bg-surface:   #F2F2F8;
-  --panel-bg:     #FAFAFD;
+  --bg-surface:   #F3F3F8;
+  --panel-bg:     #FFFFFF;
+  --border:        #DCDCE8;
+  --border-subtle: #E8E8F0;
+  --border-hover:  #B9B9CC;
+  --track:         #D3D3E0;
 
-  /* Borders */
-  --border:        #E0E0EC;
-  --border-subtle: #ECEDF5;
-  --border-hover:  #C4C4D8;
-
-  /* Text */
   --text:           #0D0E15;
   --text-secondary: #4A4B62;
-  --text-muted:     #5A5B75; /* 5.9:1 on --bg-surface */
-  --text-dim:       #666782; /* 4.5:1 or more on every light surface */
+  --text-muted:     #505168;
+  --text-dim:       #595A71;
 
-  /* Accent subtle overlays — lighten on white bg */
+  --act:       #7430C4;
+  --act-hover: #5F22A8;
+  --act-soft:  #F0E6FC;
+  --on-act:    #FFFFFF;
   --accent-subtle:  rgba(153, 69, 255, 0.08);
-  /* Readable accent text on light: the dark-mode --accent-text (#AD62FF) is
-     a LIGHTER purple that would under-contrast on a white surface — reuse
-     --accent-muted (#7B38CC, 6.0:1 vs the light bg) instead. */
-  --accent-text: var(--accent-muted);
+  --accent-text: var(--act);
   --hud-line:       rgba(153, 69, 255, 0.15);
   --hud-line-hover: rgba(153, 69, 255, 0.35);
 
-  /* Semantic colors — the dark-theme values are neons tuned for dark
-     surfaces and collapse on white (#14F195 lands at ~1.4:1 — every
-     positive-PnL numeral, Long fill, and APR figure was near-invisible in
-     light mode). These darker tones stay legible as TEXT on the light bg
-     (emerald-600 3.9:1, red-600 4.5:1, amber-700 4.6:1, teal-700 4.9:1)
-     while keeping the two FILL pairings readable: Long fills pair with
-     black text (black on #059669 ≈ 5.9:1), Short fills with white text
-     (white on #DC2626 ≈ 4.6:1). Chart candles use the same values via
-     useChartTheme's LIGHT_THEME — keep the two in sync. */
-  --long:     #046A4C; /* 4.5:1 or more as text, also on its own 16 % tint */
-  --on-long:  #FFFFFF;
-  --short:    #B91C1C;
-  --good:     #059669;
-  --critical: #DC2626;
-  --warning:  #B45309;
+  /* The dark theme's neons collapse on white. These read as TEXT on every light surface, also on their own 12 % tint, and carry white on a filled button. */
+  --long:       #046A4C;
+  --long-hover: #03543C;
+  --on-long:    #FFFFFF;
+  --short:       #B91C1C;
+  --short-hover: #961414;
+  --on-short:    #FFFFFF;
+  --good:     #046A4C;
+  --critical: #B91C1C;
+  --warning:  #8F4A05;
   --cyan:     #0F766E;
   --cyan-muted: rgba(5, 150, 105, 0.10);
 
@@ -237,18 +239,6 @@
   --btn-disabled-border: rgba(0, 0, 0, 0.08);
 }
 
-/* CRT/noise overlays — tone down in light mode */
-[data-theme="light"] body::before {
-  background: repeating-linear-gradient(
-    0deg,
-    transparent, transparent 2px,
-    rgba(0, 0, 0, 0.006) 2px, rgba(0, 0, 0, 0.006) 4px
-  );
-}
-[data-theme="light"] body::after {
-  opacity: 0.008;
-}
-
 html {
   scroll-behavior: smooth;
   overflow-x: hidden; /* prevent horizontal scroll at viewport level */
@@ -265,8 +255,6 @@ html {
   --color-background: var(--bg);
   --color-foreground: var(--text);
   --color-accent: var(--accent);
-  --color-long: var(--long);
-  --color-short: var(--short);
 
   /* ─── Semantic Theme Colors ─── */
   --color-theme-bg: var(--bg);
@@ -288,9 +276,9 @@ html {
   --color-theme-nav-text: var(--text);
   --color-theme-panel: var(--panel-bg);
 
-  --font-sans: var(--font-jetbrains-mono), var(--font-geist-mono), monospace;
-  --font-mono: var(--font-jetbrains-mono), var(--font-geist-mono), monospace;
-  --font-display: var(--font-outfit), var(--font-space-grotesk), system-ui;
+  --font-sans: var(--font-geist), system-ui, sans-serif; /* words */
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace; /* figures only */
+  --font-display: var(--font-outfit), system-ui, sans-serif; /* the name, market names, page titles */
 
   /* Custom Animations & Keyframes for Tailwind v4 */
   --animate-shimmer-sweep: shimmer-sweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
@@ -327,14 +315,88 @@ html {
   }
 }
 
+/* Short names of the tokens. "inline": the utility reads the token where it stands, so a part of a page can carry the other theme (data-theme on any element). */
+@theme inline {
+  --color-page: var(--bg);
+  --color-panel: var(--panel-bg);
+  --color-raised: var(--bg-surface);
+  --color-line: var(--border);
+  --color-line-strong: var(--border-hover);
+  --color-track: var(--track);
+  --color-ink: var(--text);
+  --color-soft: var(--text-secondary);
+  --color-mark: var(--text-dim);
+  --color-act: var(--act);
+  --color-act-hover: var(--act-hover);
+  --color-act-soft: var(--act-soft);
+  --color-on-act: var(--on-act);
+  --color-long: var(--long);
+  --color-long-hover: var(--long-hover);
+  --color-on-long: var(--on-long);
+  --color-short: var(--short);
+  --color-short-hover: var(--short-hover);
+  --color-on-short: var(--on-short);
+  --color-warn: var(--warning);
+
+  /* type: size / line. Weights 400, 500, 600 */
+  --text-label: 11.5px;  --text-label--line-height: 15px;
+  --text-body: 13px;     --text-body--line-height: 18px;
+  --text-lead: 15px;     --text-lead--line-height: 20px;
+  --text-market: 17px;   --text-market--line-height: 22px;
+  --text-price: 21px;    --text-price--line-height: 24px;
+  --text-title: 24px;    --text-title--line-height: 30px;
+
+  --radius-panel: 4px;
+  --radius-btn: 5px;
+}
+
+/* a figure: digits of one width, in the figure font */
+@utility fig {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
 
 body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum";
 }
+
+/* ─── The kit (components/lean/kit) ─── */
+/* a price blinks its colour once when it moves */
+@keyframes k-up { from { color: var(--long); } }
+@keyframes k-down { from { color: var(--short); } }
+.k-up { animation: k-up 300ms ease-out; }
+.k-down { animation: k-down 300ms ease-out; }
+@keyframes k-fade { from { opacity: 0; } }
+@keyframes k-rise { from { transform: translateY(100%); } }
+@keyframes k-pop { from { opacity: 0; transform: translateY(6px); } }
+@utility k-fade { animation: k-fade 200ms ease-out; }
+@utility k-rise { animation: k-rise 200ms cubic-bezier(0.2, 0, 0, 1); }
+@utility k-pop { animation: k-pop 200ms cubic-bezier(0.2, 0, 0, 1); }
+
+/* the slider: chosen · what goes now · the rest, up to the limit. --at and --room are set by the component */
+input[type="range"].k-slider {
+  height: 40px;
+  margin-block: -8px;
+  touch-action: pan-y;
+  background: linear-gradient(90deg, var(--act) var(--at), var(--track) var(--at) var(--room), var(--border-subtle) var(--room)) center / 100% 4px no-repeat;
+}
+input[type="range"].k-slider.k-slider::-webkit-slider-thumb {
+  width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 4px solid var(--act); box-shadow: none; transition: none;
+}
+input[type="range"].k-slider.k-slider::-moz-range-thumb {
+  width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; background: #fff; border: 4px solid var(--act); box-shadow: none;
+}
+input[type="range"].k-slider.k-slider::-moz-range-track { background: transparent; }
+input[type="range"].k-slider:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--act); outline-offset: 2px; }
+input[type="range"].k-slider:focus-visible::-moz-range-thumb { outline: 2px solid var(--act); outline-offset: 2px; }
+input[type="range"].k-slider:disabled { cursor: not-allowed; }
+input[type="range"].k-slider:disabled::-webkit-slider-thumb { border-color: var(--border-hover); background: var(--bg-surface); }
 
 /* ─── Tabular Numbers — enforce on all numeric displays ─── */
 [style*="font-family: var(--font-jetbrains-mono)"],
@@ -348,36 +410,6 @@ body {
 /* ─── Safe Area — mobile bottom nav ─── */
 .safe-area-bottom {
   padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-
-/* ─── Noise Texture Overlay ─── */
-body::after {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 9999;
-  pointer-events: none;
-  opacity: 0.015;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 512 512' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
-  background-repeat: repeat;
-  background-size: 512px 512px;
-}
-
-/* ─── CRT Scan Lines Background ─── */
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background:
-    repeating-linear-gradient(
-      0deg,
-      transparent,
-      transparent 2px,
-      rgba(153, 69, 255, 0.012) 2px,
-      rgba(153, 69, 255, 0.012) 4px
-    );
 }
 
 /* ─── Keyframes ─── */
@@ -665,48 +697,8 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
   box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px rgba(153, 69, 255, 0.35);
 }
 
-/* ─── Scrollbar ─── */
-::-webkit-scrollbar { width: 16px; height: 16px; }
-::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.03);
-  border-left: 1px solid var(--border);
-}
-@keyframes scrollbar-shimmer {
-  0%, 100% { background: rgba(153, 69, 255, 0.35); }
-  50%      { background: rgba(153, 69, 255, 0.55); }
-}
-::-webkit-scrollbar-thumb {
-  background: rgba(153, 69, 255, 0.35);
-  border-radius: 8px;
-  border: 3px solid transparent;
-  background-clip: padding-box;
-  animation: none;
-  transition: background 350ms ease, box-shadow 350ms ease;
-}
-@media (prefers-reduced-motion: no-preference) {
-  ::-webkit-scrollbar-thumb {
-    animation: scrollbar-shimmer 2.4s ease-in-out infinite;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  ::-webkit-scrollbar-thumb {
-    transition: none;
-  }
-}
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(153, 69, 255, 0.9) !important;
-  background-clip: padding-box;
-  animation: none;
-  box-shadow: 0 0 8px rgba(153, 69, 255, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-}
-::-webkit-scrollbar-thumb:active {
-  background: rgba(153, 69, 255, 1) !important;
-  background-clip: padding-box;
-  animation: none;
-}
-::-webkit-scrollbar-corner { background: transparent; }
-/* Firefox */
-* { scrollbar-width: auto; scrollbar-color: rgba(153, 69, 255, 0.5) rgba(255, 255, 255, 0.03); }
+/* ─── Scrollbar: thin and quiet ─── */
+* { scrollbar-width: thin; scrollbar-color: var(--border-hover) transparent; }
 
 /* ─── Selection ─── */
 ::selection {
@@ -1310,10 +1302,11 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
 /* UX WP-10 (audit §4.7 / §4.8, AC4): on phones every tap target is at least 44 px high.
    Buttons stay their own width; only the hit area grows (content stays centred). */
 @media (max-width: 767.98px) {
-  button,
-  [role="button"],
-  [role="menuitem"],
-  [role="tab"] {
+  /* parts of the kit (data-k) are out: they are 40 px or carry a larger press area themselves */
+  button:not([data-k]),
+  [role="button"]:not([data-k]),
+  [role="menuitem"]:not([data-k]),
+  [role="tab"]:not([data-k]) {
     min-height: 44px;
   }
 }

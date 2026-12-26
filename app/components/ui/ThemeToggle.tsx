@@ -7,7 +7,8 @@ type Theme = "dark" | "light";
 const STORAGE_KEY = "pco-theme";
 
 
-export function ThemeToggle() {
+/** the theme of the page, and its change; it is remembered on this device */
+export function useTheme(): { theme: Theme; toggle: () => void } {
   const [theme, setTheme] = useState<Theme>("dark");
 
   useEffect(() => {
@@ -29,9 +30,13 @@ export function ThemeToggle() {
     const next: Theme = theme === "dark" ? "light" : "dark";
     setTheme(next);
     document.documentElement.setAttribute("data-theme", next);
-    localStorage.setItem(STORAGE_KEY, next);
+    try { localStorage.setItem(STORAGE_KEY, next); } catch { /* not kept */ }
   }
+  return { theme, toggle };
+}
 
+export function ThemeToggle() {
+  const { theme, toggle } = useTheme();
   return (
     <button
       onClick={toggle}

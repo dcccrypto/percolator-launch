@@ -12,6 +12,8 @@ import { ToastContainer } from "@/components/ui/Toast";
 import { LotExpLoaderBridge } from "@/components/v22/LotExpLoaderBridge";
 import dynamic from "next/dynamic";
 import { ObsSelftest } from "@/components/obs/ObsSelftest";
+import { Toaster } from "@/components/lean/kit/toast";
+import { explorerTx } from "@/components/lean/app/words";
 import { isLeanEngine } from "@/lib/engine/config";
 
 // Lean build only: one engine adapter + add-on context shared by every page (components/lean/app). The rust build never loads the chunk.
@@ -32,6 +34,7 @@ export const Providers: FC<{ children: ReactNode }> = ({ children }) => {
       <ToastProvider>
         {LEAN ? <LeanAppProvider>{children}</LeanAppProvider> : children}
         <ToastContainer />
+        {LEAN ? <Toaster link={explorerTx} /> : null}
         {LEAN ? null : <ResumeKeeperRegistrations />}
         {LEAN ? null : <LotExpLoaderBridge />}
         <ObsSelftest />
