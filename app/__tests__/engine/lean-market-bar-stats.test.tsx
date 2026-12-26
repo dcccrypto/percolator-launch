@@ -51,7 +51,7 @@ describe("market figures", () => {
     expect(text("lean-index")).toBe("$50,010.00"); expect(text("lean-volume")).toBe("$1,234");
     expect(text("lean-oi")).toBe("L $100,000 / S $50,000"); expect(text("lean-funding")).toBe("+0.0100%");
     cleanup(); render(<MarketFigures it={item()} />);
-    expect(text("lean-funding-8h")).toBe("+0.080%"); expect(text("lean-high")).toBe("$51,000.00"); expect(text("lean-low")).toBe("$49,000.00");
+    expect(text("lean-funding-8h")).toBe("longs pay 0.080%"); expect(text("lean-high")).toBe("$51,000.00"); expect(text("lean-low")).toBe("$49,000.00");
   });
   it("not known is a dash; nothing traded is a real zero", () => {
     render(<MarketBar it={item({ limitsInput: null, limits: null, funding: { kind: "none", rule: "" } })} list={[]} nameOf={() => "X"} />);

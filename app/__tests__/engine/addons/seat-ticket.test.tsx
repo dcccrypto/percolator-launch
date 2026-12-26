@@ -104,9 +104,9 @@ describe("what it costs is said before the press", () => {
 
 describe("adding to a position", () => {
   it("says beside the size what it comes to in all; a first order and one that closes do not", () => {
-    show(desk({ view: seat({ side: "long", size: 10n * U }) })); type("seat-size-input", "50"); expect(document.body.textContent).toMatch(/≈ 0\.5 NEET · \$1,050\.\d\d in all/); cleanup(); __forgetTypedForTest();
+    show(desk({ view: seat({ side: "long", size: 4n * U }) })); type("seat-size-input", "50"); expect(document.body.textContent).toMatch(/≈ 0\.5 NEET · \$450\.\d\d in all/); cleanup(); __forgetTypedForTest();
     show(desk()); type("seat-size-input", "50"); expect(document.body.textContent).not.toContain("in all"); cleanup(); __forgetTypedForTest();
-    show(desk({ view: seat({ side: "long", size: 10n * U }) }), item(), false); type("seat-size-input", "50"); expect(document.body.textContent).not.toContain("in all");
+    show(desk({ view: seat({ side: "long", size: 4n * U }) }), item(), false); type("seat-size-input", "50"); expect(document.body.textContent).not.toContain("in all");
   });
 });
 
