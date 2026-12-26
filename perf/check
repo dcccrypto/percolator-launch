@@ -152,16 +152,17 @@ async function presses(page) {
   const before = await page.evaluate(() => (window.__perf.events.length = 0));
   const side = page.locator('[data-testid="lean-trade-side"] button, button[data-testid="lean-trade-side"]').nth(1);
   if (await side.isVisible().catch(() => false)) {
-    await side.click({ timeout: 4000 }).catch(() => {});
+    await side.click({ timeout: 12000 }).catch(() => {});
     await paint(page); await page.waitForTimeout(200);
     // the browser reports only events of 16 ms and more: none reported = one frame
     out.press = await page.evaluate((b) => Math.max(16, ...window.__perf.events.slice(b)), before);
   }
   const open = page.locator('[data-testid="lean-market-select-open"], [data-testid="lean-market-select"]').first();
   if (await open.isVisible().catch(() => false)) {
-    await open.click({ timeout: 4000 }).catch(() => {});
+    await open.click({ timeout: 12000 }).catch(() => {});
     const here = page.url().split("/").pop();
     const opt = page.locator(`[data-testid="lean-market-option"]:not([data-value="${here}"])`).first();
+    await opt.waitFor({ timeout: 12000 }).catch(() => {});
     if (await opt.isVisible().catch(() => false)) {
       await opt.hover().catch(() => {});
       await page.waitForTimeout(250); // a finger or a mouse rests on the row before it presses: what is fetched then counts
@@ -176,7 +177,7 @@ async function presses(page) {
         };
         look();
       }, was);
-      await opt.click({ timeout: 4000 }).catch(() => {});
+      await opt.click({ timeout: 12000 }).catch(() => {});
       await page.waitForFunction(() => window.__sw !== null, null, { timeout: 11_000 }).catch(() => {});
       out.switch = await page.evaluate(() => window.__sw);
     }
