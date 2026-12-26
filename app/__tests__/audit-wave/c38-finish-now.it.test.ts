@@ -2,12 +2,12 @@
 /** The controller of the launch (c38) fills a close by the pool at once, at any price of up to 150 slots, and the owner's own wish at one made 15 slots after it and at most 60 old.
  * "Finish the close" follows it: no press is refused that the program would fill, none is sent that it would not. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { companions } from "@percolator/lean";
+import { companions, parsePortfolio } from "@percolator/lean";
 import { planAskClose, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { __forgetEntriesForTest } from "@/lib/engine/addons/seat/entry";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
-import { waitsNear } from "@/lib/engine/addons/seat/way-out";
-import { NO_NEW_PRICE, NOT_IN_TIME } from "@/lib/engine/addons/seat/words";
+import { ownWish, waitsNear } from "@/lib/engine/addons/seat/way-out";
+import { CALLED_OFF, NO_NEW_PRICE, NOT_IN_TIME, closeSaid } from "@/lib/engine/addons/seat/words";
 import { invalidateReads } from "@/lib/engine/poll";
 import { SDK, U, deliver, realWorld, sitDown } from "../engine/addons/real-world";
 
@@ -44,5 +44,12 @@ describe.skipIf(!SDK)("which price finishes a close", () => {
   }, 90_000);
   it("the owner asked first and the pool closes too: it goes at once, and nothing says that it waits for a nearer price", async () => {
     const x = await scene("both", 1n, 0n), seat = await x.seat(); expect(seat).toMatchObject({ forced: true, asked: true }); expect(waitsNear(seat, x.s.w.slot as bigint)).toBe(false); await fills(x);
+  }, 60_000);
+  it("the pool is out of danger again when the close is finished: what is said is what the chain did (c39 calls it off, c38 fills it)", async () => {
+    const x = await scene("pool", 1n, 0n), { s, base } = x, b = s.w.data(base.pool.cfg); b.writeBigUInt64LE(0n, 392); s.w.setData(base.pool.cfg, base.pool.program, b); invalidateReads();
+    const held = async () => { const a = s.w.data((await x.seat()).portfolio), leg = parsePortfolio(a).legs.find((l) => l.market.equals(base.pool.market)); return leg ? leg.rawBasis : 0n; };
+    const seat = await x.seat(), was = await held(), pools = seat.forced && !ownWish(seat); expect(pools).toBe(true); expect(was).toBeGreaterThan(0n);
+    await fills(x); const now = await held(); expect(closeSaid(was, { held: now, asked: false }, pools)).toEqual({ bad: false, text: now === 0n ? "Closed." : CALLED_OFF }); expect(now === 0n || now === was).toBe(true);
+    process.stderr.write(`pool out of danger: ${now === 0n ? "filled" : "called off"}\n`);
   }, 60_000);
 });

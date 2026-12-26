@@ -50,7 +50,7 @@ describe.skipIf(!SDK)("a creator's fees", () => {
     const st = await readEnableChain(t.ctx, t.x.market, me), e = (await readEarnings(t.ctx, [t.x.record])).get(t.x.market.toBase58())!, problem = addFeesProblem(st, me, e.claimable, 400n * U), before = await t.read();
     const { plan } = await planAddFees({ ctx: t.ctx }, me, { market: t.x.market, record: t.x.record, amount: 400n * U }, st, e.claimable), r = await t.go(plan, t.creator), after = await t.read();
     say(`price ${100_000n} slots old: the page's reason against it: ${problem}; ${r}; balance ${before.book!.capital} -> ${after.book!.capital}, locked ${after.locked}, end in ${after.end}; out now: ${await t.out()}`);
-    t.w.warp(130_000n); const now = await t.read(); say(`a day: end ${now.end} ${await t.go(planEndMarket(t.ctx, { market: now.market, dex: now.cfg.dex, wallet: me }), t.creator)}; out: ${await t.out()}`); expect((await t.read()).book!.capital).toBe(0n);
+    t.w.warp(130_000n); const now = await t.read(); say(`a day: end ${now.end} ${await t.go(planEndMarket(t.ctx, { cfgAddress: now.cfgAddress, wallet: me }), t.creator)}; out: ${await t.out()}`); expect((await t.read()).book!.capital).toBe(0n);
   }, 120_000);
 });
 
@@ -59,7 +59,7 @@ describe.skipIf(!SDK)("the liquidity of a wallet that is not the creator", () =>
     const t = await world(), boss = Keypair.generate(); t.w.fund(boss.publicKey); await t.other(2_000n * U, 20n * U);
     const d = Buffer.from(t.w.data(t.x.keys.cfg)); boss.publicKey.toBuffer().copy(d, 168); t.w.setData(t.x.keys.cfg, t.x.keys.program, d); invalidateReads(); t.w.warp(217_000n);
     const mine = await readPools(t.ctx, boss.publicKey), theirs = await readPools(t.ctx, t.creator.publicKey); say(`found for the authority ${mine.length} (${mine[0]?.capital}), for the creator ${theirs.length}`);
-    const s = await t.read(boss.publicKey); expect(s.end).toBe(0n); expect(await t.go(planEndMarket(t.ctx, { market: s.market, dex: s.cfg.dex, wallet: boss.publicKey }), boss)).toBe("sent");
+    const s = await t.read(boss.publicKey); expect(s.end).toBe(0n); expect(await t.go(planEndMarket(t.ctx, { cfgAddress: s.cfgAddress, wallet: boss.publicKey }), boss)).toBe("sent");
     say(`the creator: ${await t.out(t.creator)}`); const all = (await t.read(boss.publicKey)).book!.capital, r = await t.out(boss); say(`the authority: ${r}, received ${t.usdc(boss.publicKey)}`); expect(t.usdc(boss.publicKey)).toBe(all);
   }, 120_000);
 });
@@ -67,10 +67,10 @@ describe.skipIf(!SDK)("the liquidity of a wallet that is not the creator", () =>
 describe.skipIf(!SDK)("two absent traders, equal and opposite, so that the pool holds nothing", () => {
   for (const same of [true, false]) it(same ? "equal" : "CONTROL: one a little larger", async () => {
     const t = await world(); await t.other(4_000n * U, 40n * U); await t.other(4_000n * U, same ? 40n * U : 39n * U, false); t.w.warp(217_000n);
-    const s0 = await t.read(); say(`end ${s0.end}`); expect(await t.go(planEndMarket(t.ctx, { market: s0.market, dex: s0.cfg.dex, wallet: t.creator.publicKey }), t.creator)).toBe("sent");
+    const s0 = await t.read(); say(`end ${s0.end}`); expect(await t.go(planEndMarket(t.ctx, { cfgAddress: s0.cfgAddress, wallet: t.creator.publicKey }), t.creator)).toBe("sent");
     const s = await t.read(), r = await t.out(); let got = 0n; const all = s.book!.capital;
     if (!r.endsWith("sent")) for (let part = all / 2n; part >= U; part /= 2n) for (;;) { const st = await t.read(); if ((await t.go(planLpWithdraw(t.ctx, { owner: t.creator.publicKey, st, amount: part }), t.creator)) !== "sent") break; got += part; }
-    const kept = (await t.read()).book!.capital; say(`${same ? "equal" : "not equal"}: page "${lockLine(s)}", steps for others ${s.ends.others?.length ?? 0}, positions ${t.market().activeLegs}; all ${r}; by ever smaller presses ${got}; KEPT IN ${kept}`); expect(kept).toBe(0n);
+    const kept = (await t.read()).book!.capital; say(`${same ? "equal" : "not equal"}: page "${lockLine(s)}", others settled with it ${s.settles}, positions ${t.market().activeLegs}; all ${r}; by ever smaller presses ${got}; KEPT IN ${kept}`); expect(kept).toBe(0n);
   }, 120_000);
 });
 

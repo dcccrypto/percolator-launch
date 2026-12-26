@@ -6,13 +6,12 @@
  * pays or why the program refuses it in plain words, and only then send that same transaction. There is no search for a maximum, no re-test and no state carried between
  * two presses: the amount is whatever the person typed (the "Full balance" button only types the balance in).
  *
- * Locks: refused 1036 while any holder record is open and the market is ACTIVE, with no time limit (a record whose position is gone is closed on the way out, and a market that has had no
- * price for a day can be ended: `end`); otherwise Core's margin rule (107) and the stress lock (1029) keep
- * part in while the liquidity holds a position.
+ * Locks: refused 1036 while any holder record is open and the market is ACTIVE, with no time limit; otherwise Core's margin rule (107) and the stress lock (1029) keep part in while the
+ * liquidity holds a position. Who holds it back, and what frees it, is worked out in one place for every withdrawal: held.ts.
  */
 import { ComputeBudgetProgram, PublicKey, SystemProgram, Transaction, VersionedTransaction, TransactionInstruction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { STATUS, claimResolved, claimable, clearDeadLeg, parseMarket, parsePortfolio, refreshPortfolio, resolveMarket, simulateRefresh, companions, type Market, type Portfolio } from "@percolator/lean";
+import { STATUS, parseMarket, parsePortfolio, refreshPortfolio, companions, type Market } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { errorCodeOf, sendPlan, ENGINE_TX_COMPUTE_UNITS } from "../../send";
 import { untilStopped } from "@/lib/engine/stopped";
@@ -24,10 +23,9 @@ import { inDexOf } from "../in-dex";
 import type { EnginePlan } from "../../types";
 import { formatUnits } from "../../units";
 import { parseOwnedRiskCfg } from "./rc";
-import { AT_ONCE, booksOf, holdersIn, othersIn, takeOut, type Other } from "../seat/losers";
+import { ALONE, freeing, readCrowd, wayOf, type By } from "../held";
 import { poolOf } from "../seat/read";
 import { endSlots } from "../seat/way-out";
-import type { Pool } from "../seat/orders";
 
 const { riskController: RC } = companions;
 type RiskCfg = companions.riskController.RiskCfg;
@@ -52,62 +50,14 @@ export interface LiquidityState {
   recordsOpen: bigint;
   /** held back by open positions right now */
   locked: boolean;
-  /** the market has no price any more, and that keeps liquidity in: it may be ended (seat/plans.ts planEndMarket), at once (0) or in so many slots */ end?: bigint;
+  /** what frees it (held.ts): `settles` positions that others left open are settled with it, `left` more stay for the next press; null = nothing holds it back */ by: By | null; settles: number; left: number;
+  /** the market has no price any more, and that keeps money in: it may be ended (seat/plans.ts planEndMarket), at once (0) or in so many slots */ end?: bigint;
   /** the liquidity itself; null when its account was not found */
   book: LiquidityBook | null;
   destToken: PublicKey; destExists: boolean; destBalance: bigint;
   cfg: RiskCfg;
-  /** what else the withdrawal does in a market that has ended */ ends: Ends;
-}
-/** `clear`: the pool's own last position goes, and the margin behind it is free; `resolve`: nobody else has one, so the market can be settled; `claim`: the place of a gain that is then paid */
-interface Ends { clear: boolean; resolve: boolean; claim: number | null; /** the dead positions of others that go in front of it, and how many of them stay for the next time */ others?: TransactionInstruction[]; /** so many of them */ settles?: number; left?: number; /** the same for records whose position is gone already */ records?: TransactionInstruction[]; recordsLeft?: number; /** so much of the gain is not paid: the losers left less than the winners won */ cut?: bigint }
-/**
- * The liquidity as the withdrawal finds it. Its own first step brings the account up to date, so a loss that is not settled yet is off the balance here already; and in a market that winds
- * down it takes the pool's dead position away, which nobody else has a reason to do. The same goes for traders who lost and never came back: as long as one of them is in there the market cannot be
- * settled, the gain is not paid, and the program keeps liquidity back as cover for them (1029). Anybody may take such a position away; its owner keeps what is left in their account.
- */
-function settledBook(address: PublicKey, was: Portfolio, market: Market | null, pool: Pool | null = null, them: readonly Other[] = []): { book: LiquidityBook; ends: Ends } {
-  const r = market && was.legs.length && was.legs.every((l) => l.marketId === market.marketId) ? simulateRefresh(was, new Map([[was.legs[0]!.market.toBase58(), market]]), market.lastOracleSlot) : null, now = r?.ok ? r.portfolio : was;
-  // a pool that holds nothing (any more) in it still has to settle the others: the program keeps its money back for them all the same
-  const ending = market?.status === STATUS.WINDDOWN && (!!r?.ok || !was.legs.length), own = market ? now.legs.find((l) => l.marketId === market.marketId) : undefined, clear = ending && !!own && own.rawBasis > 0n;
-  let after = r?.ok ? [...r.markets.values()][0]! : market, left = 0, n = 0; const others: TransactionInstruction[] = [];
-  if (clear) after = { ...after!, activeLegs: after!.activeLegs - 1n };
-  if (ending && pool) {
-    const id = pool.market.toBase58(), held = them.filter((o) => o.book.legs.some((l) => l.market.equals(pool.market) && l.rawBasis > 0n));
-    for (const o of held) { const x = n < AT_ONCE ? takeOut(pool, o, new Map([[id, after!]]), market!.lastOracleSlot) : null; if (x) { n++; others.push(...x.ixs); after = x.markets.get(id)!; } }
-    left = held.length - n;
-  }
-  const resolve = ending && !!own && own.posPnl > 0n && after!.activeLegs === 0n;
-  // the settling is a step of the withdrawal, so what it pays is part of the balance already: Core shares out what the losers left, to everybody by their gain (op 16)
-  const paid = !!own && own.rawBasis === 0n && own.posPnl > 0n && market!.status === STATUS.RESOLVED, freed = clear ? own!.lockedMm : 0n;
-  const gain = paid ? claimable(market!, own!.posPnl) : resolve ? claimable({ resolvedNum: after!.realizedPool < after!.totalPosPnl ? after!.realizedPool : after!.totalPosPnl, resolvedDen: after!.totalPosPnl }, own!.posPnl) : 0n;
-  return {
-    ends: { clear, resolve, claim: resolve || paid ? own!.index : null, others, settles: n, left, ...((paid || resolve) && own!.posPnl > gain ? { cut: own!.posPnl - gain } : {}) },
-    book: {
-      address, capital: now.capital + freed + gain, lockedMm: now.totalLockedMm - freed, positions: now.legs.filter((l) => l.sideName !== "flat").length - (clear ? 1 : 0),
-      pendingPnl: paid || resolve ? 0n : now.legs.reduce((s, l) => s + l.posPnl, 0n), markets: was.legs.map((l) => l.market),
-    },
-  };
-}
-
-/** RiskController op 6: the record follows what its portfolio holds. Anybody may send it. The SDK keeps its builder to itself; a row holds this one to it */
-export const syncRec = (pool: Pick<Pool, "program" | "cfg" | "market">, portfolio: PublicKey, record = RC.deriveTakerRec(pool.program, pool.cfg, portfolio)[0]): TransactionInstruction =>
-  new TransactionInstruction({ programId: pool.program, data: Buffer.from([6]), keys: [[pool.cfg, true], [record, true], [portfolio, false], [pool.market, false]].map(([pubkey, isWritable]) => ({ pubkey: pubkey as PublicKey, isSigner: false, isWritable: isWritable as boolean })) });
-/**
- * The records behind a lock whose position is gone: Core closed it (a trader who went broke), or nothing is left of it, and nobody told the pool's program. Anybody may (op 6). null: somebody does
- * have a position, or one that only the keeper or the end of the market takes away, so the liquidity stays in whatever is done here.
- */
-async function finishedRecords(from: AddonsContext, a: { cfgAddress: PublicKey; cfg: RiskCfg; market: Market }): Promise<{ ixs: TransactionInstruction[]; left: number } | null> {
-  const ctx = inDexOf(from, a.cfg.dex), pool = poolOf(ctx, a.cfgAddress, a.cfg, a.cfg.marketId), open = await holdersIn(ctx, pool), steps: TransactionInstruction[][] = []; if (!open.length) return null;
-  const books = await booksOf(ctx, pool, open.map((x) => x.of)), now: ReadonlyMap<string, Market> = new Map([[pool.market.toBase58(), a.market]]);
-  for (const [i, x] of open.entries()) {
-    const leg = books[i]?.legs.find((l) => l.market.equals(pool.market) && l.marketId === a.cfg.marketId && l.rawBasis > 0n);
-    if (leg && companions.riskExit.worthOf(a.market, leg) > 0n) return null;
-    // nothing is left of the position, but its owner owes more than they have: Core brings no such account up to date (107), so nothing here takes it off the books
-    if (leg) { const r = simulateRefresh(books[i]!, now, a.market.lastOracleSlot); if (!r.ok && r.code === 107) return null; }
-    steps.push([...(leg ? [companions.poolOrders.fresh(pool, x.of), clearDeadLeg(pool.percolator, { market: pool.market, portfolio: x.of })] : []), syncRec(pool, x.of, x.record)]);
-  }
-  return { ixs: steps.slice(0, AT_ONCE).flat(), left: Math.max(0, steps.length - AT_ONCE) };
+  /** what goes in front of the withdrawal */ steps: TransactionInstruction[];
+  /** so much of the gain is not paid: the losers left less than the winners won */ cut?: bigint;
 }
 /** slots until a market without a price may be ended, 0 = now; undefined while it has one (or nobody can say) */
 async function endOf(ctx: AddonsContext, m: Market): Promise<bigint | undefined> {
@@ -122,22 +72,26 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
   RC.assertCfgBound(cfg, { percolator: p, dex: cfg.dex, market: cfg.market, marketId: cfg.marketId });
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.wallet);
   const [mktInfo, lpInfo, destInfo] = await ctx.conn.getMultipleAccountsInfo([cfg.market, cfg.lpPortfolio, dest], "confirmed");
-  let market: ReturnType<typeof parseMarket> | null = null;
+  let market: Market | null = null;
   if (mktInfo && mktInfo.owner.equals(p)) { try { market = parseMarket(Buffer.from(mktInfo.data)); } catch { market = null; } if (market && market.marketId !== cfg.marketId) market = null; } // only lamports at the address, or closed in place (magic gone), or another market opened there later: not this pool's market
-  const pf = lpInfo ? parsePortfolio(Buffer.from(lpInfo.data)) : null;
-  // a list that cannot be read holds nothing up: what is free goes out without it
-  const here = market?.status === STATUS.WINDDOWN && pf && market.activeLegs > (pf.legs.some((l) => l.marketId === market.marketId && l.rawBasis > 0n) ? 1n : 0n) ? inDexOf(ctx, cfg.dex) : null, pool = here ? poolOf(here, a.cfgAddress, cfg, cfg.marketId) : null;
-  const { book, ends } = pf ? settledBook(cfg.lpPortfolio, pf, market, pool, pool ? await othersIn(here!, pool, cfg.lpPortfolio).catch(() => []) : []) : { book: null, ends: { clear: false, resolve: false, claim: null } };
-  const status = market ? market.status : null, held = lpLockedByRecords(cfg, status);
-  // what cannot be read now holds nothing up: the page says "held back" and looks again
-  const done = held ? await finishedRecords(ctx, { cfgAddress: a.cfgAddress, cfg, market: market! }).catch(() => null) : null, locked = held && (!done || done.left > 0);
-  const end = market && status === STATUS.ACTIVE && ((held && !done) || (!!book && book.positions > 0)) ? await endOf(ctx, market).catch(() => undefined) : undefined;
+  const pf = lpInfo ? parsePortfolio(Buffer.from(lpInfo.data)) : null, asks = !!market && !!pf && pf.legs.every((l) => l.market.equals(cfg.market) && l.marketId === cfg.marketId) && (pf.legs.length > 0 || lpLockedByRecords(cfg, market.status) || (market.status === STATUS.WINDDOWN && market.activeLegs > 0n));
+  // who cannot be read holds nothing up: what is free goes out without them, and the page says that it does not know
+  const there = inDexOf(ctx, cfg.dex), way = asks ? await freeing(there, poolOf(there, a.cfgAddress, cfg, cfg.marketId), { address: cfg.lpPortfolio, book: pf! }, { market: market!, slot: market!.lastOracleSlot, cfg }) : null, by = way?.by ?? null;
+  // the balance is what the withdrawal finds: its own steps bring the account up to date, so a loss that is not settled yet is off it already, and a gain that is claimed on the way is in it
+  const now = way?.book ?? pf, status = market ? market.status : null, end = market && by === "end" ? await endOf(ctx, market).catch(() => undefined) : undefined;
   return {
     market: cfg.market, cfgAddress: a.cfgAddress, lpAuth: cfg.lpAuth, status, statusName: market ? market.statusName : "not found",
-    recordsOpen: cfg.rcLong + cfg.rcShort, locked, ...(end !== undefined ? { end } : {}), book,
-    destToken: dest, destExists: !!destInfo && destInfo.data.length >= 72 && !destInfo.owner.equals(SystemProgram.programId), destBalance: tokenBalanceOf(destInfo ?? null), cfg, ends: done ? { ...ends, records: done.ixs, recordsLeft: done.left } : ends,
+    recordsOpen: cfg.rcLong + cfg.rcShort, locked: way ? way.locked : lpLockedByRecords(cfg, market?.status ?? null), by, settles: way?.who.length ?? 0, left: way?.left ?? 0, ...(end !== undefined ? { end } : {}), ...(way?.cut ? { cut: way.cut } : {}), steps: way?.steps ?? [],
+    book: pf && now ? {
+      address: cfg.lpPortfolio, capital: now.capital + (way?.pays ?? 0n), lockedMm: now.totalLockedMm, positions: now.legs.filter((l) => l.sideName !== "flat").length,
+      pendingPnl: way?.claims ? 0n : now.legs.reduce((s, l) => s + l.posPnl, 0n), markets: pf.legs.map((l) => l.market),
+    } : null,
+    destToken: dest, destExists: !!destInfo && destInfo.data.length >= 72 && !destInfo.owner.equals(SystemProgram.programId), destBalance: tokenBalanceOf(destInfo ?? null), cfg,
   };
 }
+/** what the page offers for it, the next one first: `settle` as often as somebody is left, `end` once a day has gone by without a price */
+export type LpStep = "end" | "settle" | "withdraw";
+export const lpWays = (st: Pick<LiquidityState, "locked" | "left" | "end" | "book" | "by">): LpStep[] => [...(st.end === 0n ? ["end" as const] : []), ...(st.left > 0 ? ["settle" as const] : !st.locked && !!st.book && st.book.capital > 0n ? ["withdraw" as const] : [])];
 
 /**
  * The ONE instruction list of a withdrawal: the wallet's USDC account created if missing (idempotent), the liquidity's own positions brought up to date (Core wants that in the
@@ -159,12 +113,7 @@ export async function planLpWithdraw(from: AddonsContext, a: { owner: PublicKey;
     label: "withdraw market liquidity", signers: [],
     instructions: [
       createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint),
-      ...(book.markets.length ? [refreshPortfolio(p, { dex, portfolio: book.address, markets: book.markets })] : []),
-      ...(st.ends.clear ? [clearDeadLeg(p, { market: cfg.market, portfolio: book.address })] : []),
-      ...(st.ends.others ?? []),
-      ...(st.ends.records ?? []),
-      ...(st.ends.resolve ? [resolveMarket(p, { market: cfg.market })] : []),
-      ...(st.ends.claim !== null ? [claimResolved(p, { market: cfg.market, portfolio: book.address, place: st.ends.claim })] : []),
+      ...(st.steps.length || !book.markets.length ? st.steps : [refreshPortfolio(p, { dex, portfolio: book.address, markets: book.markets })]),
       RC.lpWithdraw(prog, {
         cfg: st.cfgAddress, percolator: p, dex, lpPortfolio: cfg.lpPortfolio, rcPda, lpAuth: a.owner, destTok: dest,
         mint, vault: v.vault, tokenProgram: TOKEN_PROGRAM_ID, market: cfg.market, amount: a.amount,
@@ -173,23 +122,11 @@ export async function planLpWithdraw(from: AddonsContext, a: { owner: PublicKey;
   };
 }
 
-/** more finished records than fit in front of a withdrawal: some of them, on their own */
-export async function planClearRecords(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan> {
-  const st = await readLiquidity(ctx, a); if (!st.ends.recordsLeft) throw new PlanRefusal("Nothing is left to clear. Withdraw now.");
-  return { label: "clear finished positions", signers: [], instructions: st.ends.records! };
-}
-
-/** more positions that others left open in a market that has ended than fit in front of a withdrawal: some of them, on their own. Beside a withdrawal that is refused they would not be settled either */
-export async function planSettleOthers(from: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan> {
-  const st = await readLiquidity(from, a), ctx = inDexOf(from, st.cfg.dex), p = ctx.lean.deployment.programs.percolator, book = st.book;
-  if (!book || !st.ends.settles) throw new PlanRefusal("Nothing is left to settle. Withdraw now.");
-  return {
-    label: "settle what others left open", signers: [],
-    instructions: [
-      ...(book.markets.length ? [refreshPortfolio(p, { dex: ctx.lean.deployment.dex, portfolio: book.address, markets: book.markets })] : []),
-      ...(st.ends.clear ? [clearDeadLeg(p, { market: st.market, portfolio: book.address })] : []), ...st.ends.others!,
-    ],
-  };
+/** more positions that others left open than fit in front of a withdrawal: as many as fit, on their own. Beside a withdrawal that is refused they would not be settled either */
+export async function planSettleOthers(from: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan & { settles: number; left: number }> {
+  const cfg = parseOwnedRiskCfg(from, await from.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg"), ctx = inDexOf(from, cfg.dex), pool = poolOf(ctx, a.cfgAddress, cfg, cfg.marketId), w = wayOf(await readCrowd(ctx, pool), pool.lpPortfolio, ALONE);
+  if (!w?.others.length) throw new PlanRefusal("Nothing is left to settle. Withdraw now.");
+  return { label: "settle what others left open", signers: [], instructions: w.others, settles: w.who.length, left: w.left };
 }
 
 // ------------------------------------------------------------------ refusals in plain words: ONE table
@@ -368,7 +305,7 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   try { plan = await planLpWithdraw(ctx, { owner, st, amount: a.amount }); } catch (e) { return e instanceof PlanRefusal ? { kind: "refused", code: null, text: `${e.message} Nothing was sent.` } : explainFailure({ at: "plan", err: e }, ctx); }
   d.onStatus?.("Checking the withdrawal with the network…");
   const r = await simulatePlan(ctx, { owner, instructions: plan.instructions, dest: st.destToken });
-  if (!r.ok && r.code === 1029 && st.ends.left && st.ends.settles) return { kind: "refused", code: 1029, text: "Part of this liquidity is cover for positions that others left open. Settle them first, then withdraw. Nothing was withdrawn." };
+  if (!r.ok && (r.code === 1029 || r.code === 1036) && st.left) return { kind: "refused", code: r.code, text: "This liquidity is cover for positions that others left open. Settle them first, then withdraw. Nothing was withdrawn." };
   if (!r.ok) return explainFailure({ at: "test", rpcFailed: r.rpcFailed, code: r.code, logs: r.logs, errText: r.errText, plan }, ctx);
   if (r.after < st.destBalance + a.amount) return { kind: "refused", code: null, text: `The test run did not show ${usdc(a.amount)} arriving in your USDC account (it showed ${r.after >= st.destBalance ? `${usdc(r.after - st.destBalance)}` : "a lower balance than before"}), possibly because your wallet balance changed while the network checked. Nothing was sent. Press Withdraw again.` };
   d.onStatus?.(`Approve it in your wallet: ${usdc(a.amount)} comes to you.`);
@@ -386,13 +323,15 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
 
 // ------------------------------------------------------------------ what the page says about the lock
 /** one plain line on whether the liquidity is held back right now, and when that ends */
-export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & { ends?: Pick<Ends, "left" | "recordsLeft" | "settles"> }): string {
+export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & Partial<Pick<LiquidityState, "by" | "left" | "settles">>): string {
+  const n = (st.left ?? 0) + (st.settles ?? 0), many = `Settle them first, up to ${ALONE} at a time. Then all of it is free.`;
   if (st.status === null) return "This market is closed. A press tests the withdrawal first and says what the network answers.";
-  if (st.locked && st.ends?.recordsLeft) return `Nobody has a position here any more, but ${st.ends.recordsLeft + AT_ONCE} finished ones are still on the books. Clear them first, up to ${AT_ONCE} at a time.`;
+  if (st.by === "unread") return "Not everybody's position here could be read, so it is not known yet what is free. This page looks again in a minute.";
+  if (st.left) return st.status === STATUS.ACTIVE ? `Nobody has a position here any more, but ${n} finished ones are still on the books. ${many}` : `This market is ending, and your liquidity is cover for ${n} positions that others left open. ${many}`;
+  if (st.locked && st.by === "keeper") return "Held back by a position whose owner owes more than they have. It frees within minutes, once that position is closed.";
   if (st.locked) return "Held back while anyone has an open position here, however small. There is no time limit: it frees within minutes of the last one closing.";
-  if (st.ends?.left && st.ends.settles) return `This market is ending, and your liquidity is cover for ${st.ends.left + st.ends.settles} positions that others left open. Settle them first, up to ${AT_ONCE} at a time. Then all of it is free.`;
-  if (st.ends?.settles) return "This market is ending. What others left open is settled with your withdrawal.";
-  if (st.status !== STATUS.ACTIVE) return "This market is ending. Part of the liquidity can stay as cover until its positions are settled.";
+  if (st.settles && st.status !== STATUS.ACTIVE) return "This market is ending. What others left open is settled with your withdrawal.";
+  if (st.status !== STATUS.ACTIVE) return st.by === null ? "This market is ending. All of the liquidity is free." : "This market is ending. Part of the liquidity can stay as cover until its positions are settled.";
   return "Free to withdraw now. As soon as someone opens a position here, it is held back until they close.";
 }
 /** what the opening form tells the creator BEFORE any deposit */

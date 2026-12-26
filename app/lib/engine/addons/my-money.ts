@@ -11,7 +11,7 @@ import { inDexOf } from "./in-dex";
 import { scanAccounts, scanning } from "../scan";
 import { freeOf } from "./seat/free";
 import { onPyth } from "./seat/plans";
-import { gainStuck } from "./seat/losers";
+import { gainStuck } from "./held";
 import { standOf, waysOut } from "./seat/way-out";
 import { readLimitsInput } from "./views/rc";
 

@@ -47,6 +47,9 @@ export const OWED_NO_PRICE = "The market still owes you a gain, and it has no pr
 /** "End the market" was pressed and the gain can still be paid without that */
 export const GAIN_COMES = "What the market owes you can still be paid while it goes on, so it was not ended and nothing was sent. Withdraw instead.";
 /** to the owner of its liquidity */
+export const NOT_NEEDED = "Nothing that only the end of this market frees holds your liquidity back any more, so it was not ended and nothing was sent. Withdraw instead.";
+/** nothing is locked, but a gain is still owed */
+export const POOL_OWED_ENDS = "This market has had no price for more than a day and still owes your liquidity a gain. You can end the market: everybody in it then leaves at its last price, and the gain is paid as far as the losers left money for it.";
 export const POOL_ENDS = "This market has had no price for more than a day, so nobody can close and your liquidity stays in. You can end the market: everybody in it then leaves at its last price, and you can withdraw.";
 export const poolEndsIn = (left: string): string => `This market has no price, so nobody can close. If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price, and you can withdraw.`;
 /** the same, on a market that others trade in, before the day is over */
@@ -64,11 +67,14 @@ export const PART_CLOSED = "A part of your position is closed, as much as this m
 /** the pool closed its part, and the owner had not asked for more */
 export const PART_ONLY = "Only a part of your position is closed. Close the rest again.";
 export const STILL_ASKED = "Nothing could fill at this price. Your close is still asked for. Try again in a few seconds.";
-/** what "finish the close" came to. `was`: the size at the press; `now`: what the chain shows after it, null: it has not shown it */
-export function closeSaid(was: bigint | undefined, now: { held: bigint; asked: boolean } | null): { bad: boolean; text: string } {
+/** a close by the pool that ended without a fill: the program calls it off when the pool is out of danger again */
+export const CALLED_OFF = "The market has called its close off, and nothing was closed. Your position is unchanged.";
+/** what "finish the close" came to. `was`: the size at the press; `now`: what the chain shows after it, null: it has not shown it; `pools`: only the pool had asked for the close */
+export function closeSaid(was: bigint | undefined, now: { held: bigint; asked: boolean } | null, pools = false): { bad: boolean; text: string } {
   if (!now) return { bad: false, text: NOT_SEEN };
   if (now.held === 0n) return { bad: false, text: "Closed." };
   const size = (v: bigint) => (v < 0n ? -v : v), part = was !== undefined && size(now.held) < size(was);
+  if (!part && !now.asked && pools) return { bad: false, text: CALLED_OFF };
   return part ? { bad: !now.asked, text: now.asked ? PART_CLOSED : PART_ONLY } : { bad: true, text: now.asked ? STILL_ASKED : NOT_FILLED };
 }
 /** what became of a close that was asked, as the chain moves on; null: nothing yet. `was`: the size it was asked for. The chain may show the seat from before the ask first: the same size, nothing asked */
@@ -81,7 +87,7 @@ export const laterEmpty = (): string => `Your money is out. The empty account ca
 /** a market that ended shares out what the losers left: with somebody broke in it that is less than the gains */
 export const cutText = (cut: bigint | undefined): string => (cut && cut >= 10_000n ? ` It is ${usdText(cut)} less than you had won: others lost more than they had.` : "");
 const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-export const leftText = (p: { claims?: boolean; more?: boolean; amount?: bigint; cut?: bigint }): string => p.claims ? `Your gain is in your account here now.${cutText(p.cut)} Withdraw once more.` : p.cut && !p.more ? `Withdrawn to your wallet, with your gain.${cutText(p.cut)}` : p.more ? `${p.amount ? "Withdrawn to your wallet. " : ""}The market still owes you a gain, and part of what others owe is settled now. Withdraw once more.` : "Withdrawn to your wallet.";
+export const leftText = (p: { claims?: boolean; more?: boolean; left?: number; amount?: bigint; cut?: bigint }): string => p.claims ? `Your gain is in your account here now.${cutText(p.cut)} Withdraw once more.` : p.cut && !p.more ? `Withdrawn to your wallet, with your gain.${cutText(p.cut)}` : p.more ? `${p.amount ? "Withdrawn to your wallet. " : ""}The market still owes you a gain, and part of what others owe is settled now. ${p.left ? `${p.left} of them ${p.left === 1 ? "is" : "are"} left: withdraw again.` : "Withdraw once more."}` : "Withdrawn to your wallet.";
 /** "finish the close" was refused by Core for want of margin (107, 108): a close pays no fee and needs none of the trader's, so it is the pool's */
 export const NO_ROOM = "This market's liquidity cannot take your position right now, so nothing was sent. Your close is still asked for: try again in a moment.";
 /** nobody but the keepers can close it then */
@@ -112,7 +118,7 @@ const BY_WORD: Record<string, string> = {
 /** the servers take no more orders of this seat for an hour, a close neither (IFACE "spoil"); the wallet's way on the chain is open */
 export const SPOILT = "Too many of your orders failed on their own terms, so the price servers take no more of them for an hour. You can close with your wallet.";
 /** a close that the pool asked for (op 21) */
-export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price. What is left is yours.";
+export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price, unless the market calls that off first. What is left is yours.";
 /** beside FORCED, while the owner has not asked for all of it */
 export const FORCED_ALL = "The market may close only a part of it. If you want to be out completely, ask for all of it: it then leaves at the next agreed price.";
 /** the owner's own close, once anybody may fill it and nobody has */

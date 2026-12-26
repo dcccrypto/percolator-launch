@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keypair } from "@solana/web3.js";
 import { PORTFOLIO_SIZE, companions, startWindDown } from "@percolator/lean";
 import { planLpWithdraw, readLiquidity, lockLine } from "@/lib/engine/addons/views/lp-withdraw";
-import { othersIn } from "@/lib/engine/addons/seat/losers";
+import { othersIn } from "./settle-first";
 import { planLeave, planClear } from "@/lib/engine/addons/seat/plans";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { refuseEnd } from "@/lib/engine/send";
@@ -33,7 +33,7 @@ const lpOut = async (t: Awaited<ReturnType<typeof scene>>) => {
   for (let i = 0; i < 4; i++) { invalidateReads(); const st = await readLiquidity(t.ctx, { cfgAddress: t.x.keys.cfg, wallet: owner }), all = st.book!.capital;
     let part = all; for (let k = 0; k < 12; k++) { res = await t.go(planLpWithdraw(t.ctx, { owner, st, amount: part }), t.creator); if (res === "sent") break; part = (part * 9n) / 10n; }
     invalidateReads(); const now = await readLiquidity(t.ctx, { cfgAddress: t.x.keys.cfg, wallet: owner }); left = now.book!.capital + now.book!.lockedMm + now.book!.pendingPnl;
-    say(`press ${i}: balance ${all} pending ${st.book!.pendingPnl} others' steps ${st.ends.others?.length} left ${st.ends.left} resolve ${st.ends.resolve} -> asked ${part}: ${res}; still in: capital ${now.book!.capital} locked ${now.book!.lockedMm} pending ${now.book!.pendingPnl}; status ${t.market().status} active legs ${t.market().activeLegs} "${lockLine(st)}"`); if (left === 0n) break; t.w.warp(216_000n); }
+    say(`press ${i}: balance ${all} pending ${st.book!.pendingPnl} settles ${st.settles} left ${st.left} steps ${st.steps.length} -> asked ${part}: ${res}; still in: capital ${now.book!.capital} locked ${now.book!.lockedMm} pending ${now.book!.pendingPnl}; status ${t.market().status} active legs ${t.market().activeLegs} "${lockLine(st)}"`); if (left === 0n) break; t.w.warp(216_000n); }
   return left;
 };
 describe.skipIf(!SDK)("a market that ended, one trader who stays away, and a stranger's empty seats", () => {

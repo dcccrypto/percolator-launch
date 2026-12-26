@@ -49,10 +49,10 @@ describe.skipIf(!SDK)("creator beside n absent traders", () => {
     const t = await world(), a = { cfgAddress: t.x.keys.cfg, wallet: t.x.creator.publicKey }, crowd: any[] = [];
     const read = async () => { invalidateReads(); return readLiquidity(t.ctx, a); };
     for (let i = 0; i < n; i++) { const k = Keypair.generate(); t.w.fund(k.publicKey); crowd.push(await sitDown({ ...t, wallet: k }, 2_000n * U, qty * U)); }
-    t.to(top * U); t.w.warp(217_000n); const st0 = await read(); expect(st0.end).toBe(0n); await t.go(planEndMarket(t.ctx, { market: st0.market, dex: st0.cfg.dex, wallet: a.wallet }), t.x.creator);
+    t.to(top * U); t.w.warp(217_000n); const st0 = await read(); expect(st0.end).toBe(0n); await t.go(planEndMarket(t.ctx, { cfgAddress: st0.cfgAddress, wallet: a.wallet }), t.x.creator);
     const log: string[] = []; let got = 0n;
     const press = async (amount: bigint) => { const s = await read(), p = await planLpWithdraw(t.ctx, { owner: a.wallet, st: s, amount }); refuseEnd(p); const r = deliver(t.w, [t.x.creator])(p.instructions, p.signers) as { ok: boolean; code: unknown }; if (r.ok) got += amount; return r.ok ? "PAID" : `refused ${r.code}`; };
-    const look = async (what: string) => { const s = await read(); log.push(`[${what}] balance ${s.book?.capital} | page: "${lockLine(s)}" | steps for others ${s.ends.others?.length ?? 0} | open positions in the market ${t.market().activeLegs}`); return s.book!.capital; };
+    const look = async (what: string) => { const s = await read(); log.push(`[${what}] balance ${s.book?.capital} | page: "${lockLine(s)}" | others settled with it ${s.settles} | open positions in the market ${t.market().activeLegs}`); return s.book!.capital; };
     const first = await settleFirst(t.ctx, a, async (p) => { refuseEnd(p); return (deliver(t.w, [t.x.creator])(p.instructions, p.signers) as { ok: boolean }).ok; }); log.push(`settle: ${first.presses} presses`); expect(first.presses).toBe(n > 5 ? 1 : 0);
     let all = await look("after End the market"); log.push(`   all: ${await press(all)}`); all = (await read()).book!.capital;
     if (all) { log.push(`   $100: ${await press(100n * U)}`); log.push(`   $0.000001: ${await press(1n)}`);
@@ -60,7 +60,7 @@ describe.skipIf(!SDK)("creator beside n absent traders", () => {
       // the most that does come out, searched by hand (the page has no such search)
       all = (await read()).book!.capital; const was = got; for (let part = all / 2n; part >= U; part /= 2n) while ((await press(part)) === "PAID"); if (all) log.push(`   all that comes out in ever smaller presses, by hand: ${got - was} of ${all}`); await look("then"); }
     const kept = (await read()).book!.capital; say(`\nRESULT ${n} absent x ${qty}, price ${top}: got ${got}, KEPT IN ${kept}, status ${t.market().status}\n  ${log.join("\n  ")}`);
-    if (kept) { const { othersIn, takeOut } = await import("@/lib/engine/addons/seat/losers"), pool = t.x.keys as any; let c = 0;
+    if (kept) { const { takeOut } = await import("@/lib/engine/addons/held"), { othersIn } = await import("./settle-first"), pool = t.x.keys as any; let c = 0;
       for (const o of (await othersIn(t.ctx, pool, t.x.keys.lpPortfolio)).filter((o) => o.book.legs.some((l) => l.rawBasis > 0n))) { const x = takeOut(pool, o, new Map([[t.x.market.toBase58(), t.market()]]), t.w.slot); if (x && t.w.send(x.ixs).ok) c++; }
       const s = await read(); say(`  CONTROL: the same steps for the ${c} others that are left, sent on their own by anybody; then the same press for all ${s.book!.capital}: ${await press(s.book!.capital)}`); }
     expect(kept).toBe(0n);
@@ -75,12 +75,12 @@ describe.skipIf(!SDK)("creator beside one absent trader, after another one has l
     t.to(top * U); t.w.warp(217_000n); const log: string[] = []; let got = 0n;
     if (otherFirst) { const r = await t.leave({ warp: 100n, n: 10 }); log.push(`the other trader: ${r.log.join(" ")}; got ${r.got}, out ${!t.seated()}`); }
     const press = async (amount: bigint) => { const s = await read(), p = await planLpWithdraw(t.ctx, { owner: a.wallet, st: s, amount }); refuseEnd(p); const r = deliver(t.w, [t.x.creator])(p.instructions, p.signers) as { ok: boolean; code: unknown }; if (r.ok) got += amount; return r.ok ? "PAID" : `refused ${r.code}`; };
-    const look = async (what: string) => { const s = await read(); log.push(`[${what}] status ${s.status} balance ${s.book?.capital} | page: "${lockLine(s)}" | end offered ${s.end} | steps for others ${s.ends.others?.length ?? 0} | open positions in the market ${t.market().activeLegs}`); return s; };
-    let s = await look("the creator comes"); if (s.end === 0n) { await t.go(planEndMarket(t.ctx, { market: s.market, dex: s.cfg.dex, wallet: a.wallet }), t.x.creator); s = await look("ended"); }
+    const look = async (what: string) => { const s = await read(); log.push(`[${what}] status ${s.status} balance ${s.book?.capital} | page: "${lockLine(s)}" | end offered ${s.end} | others settled with it ${s.settles} | open positions in the market ${t.market().activeLegs}`); return s; };
+    let s = await look("the creator comes"); if (s.end === 0n) { await t.go(planEndMarket(t.ctx, { cfgAddress: s.cfgAddress, wallet: a.wallet }), t.x.creator); s = await look("ended"); }
     for (const day of [0n, 1n, 100n]) { t.w.warp(day * 216_000n + 5n); s = await look(`day ${day}`); if (!s.book!.capital) break; log.push(`   all: ${await press(s.book!.capital)}`); }
     const was = got, all = (await read()).book!.capital; for (let part = all / 2n; part >= U; part /= 2n) while ((await press(part)) === "PAID"); if (all) log.push(`   all that comes out in ever smaller presses, by hand: ${got - was} of ${all}`);
     const kept = (await read()).book!.capital; say(`\nRESULT pool $${pool}, price ${top}, first out ${otherFirst ? "the other trader" : "the creator (CONTROL)"}: creator got ${got}, KEPT IN ${kept}\n  ${log.join("\n  ")}`);
-    if (kept) { const { othersIn, takeOut } = await import("@/lib/engine/addons/seat/losers"), pk = t.x.keys as any; let c = 0;
+    if (kept) { const { takeOut } = await import("@/lib/engine/addons/held"), { othersIn } = await import("./settle-first"), pk = t.x.keys as any; let c = 0;
       for (const o of (await othersIn(t.ctx, pk, t.x.keys.lpPortfolio)).filter((o) => o.book.legs.some((l) => l.rawBasis > 0n))) { const x = takeOut(pk, o, new Map([[t.x.market.toBase58(), t.market()]]), t.w.slot); if (x && t.w.send(x.ixs).ok) c++; }
       say(`  CONTROL: the app's own steps (takeOut) for the ${c} absent one(s), sent by anybody, then the same press for all: ${await press((await read()).book!.capital)}`); }
     expect(kept).toBe(0n);
