@@ -22,7 +22,7 @@ import { EarlyListPanel } from "../markets/EarlyRows";
 
 /** the page's own grouping: "Trading" = open for new positions now; "Closes only" = nothing new can be opened (not listed, held up, or no live price). One without a live price that you hold a position in stays under Trading */
 type PageGroup = MarketGroup | "paused";
-export const pageGroup = (it: Parameters<typeof marketGroup>[0] & Parameters<typeof openBlockLine>[0] & { halted?: boolean }): PageGroup => { const g = marketGroup(it); return g === "live" && (it.halted || !!openBlockLine(it) || (isMarketStale(it) && !it.position)) ? "paused" : g; };
+export const pageGroup = (it: Parameters<typeof marketGroup>[0] & Parameters<typeof openBlockLine>[0] & { halted?: boolean }): PageGroup => { const g = marketGroup(it); const old = isMarketStale(it) || it.priceCheck === "old"; return g === "live" && (old && !it.unlisted ? !it.position : it.halted || !!openBlockLine(it)) ? "paused" : g; };
 const FILTERS: { key: PageGroup | "all"; label: string }[] = [
   { key: "live", label: "Trading" }, { key: "paused", label: "Closes only" }, { key: "pending", label: "Setting up" }, { key: "ended", label: "Ended" }, { key: "all", label: "All" },
 ];
@@ -105,7 +105,7 @@ export default function LeanMarkets() {
                 <Segmented size="s" label="Market state" value={filter} onChange={setFilter}
                   options={filters.map((f) => ({ id: f.key, testid: `lean-markets-filter-${f.key}`, label: f.key === "all" ? f.label : `${f.label} ${counts[f.key]}` }))} />
               )}
-              <SearchField hotkey testid="lean-markets-search" label="Search a name or address" placeholder="Search" value={q} onChange={setQ} className="w-full md:w-60" />
+              <SearchField hotkey testid="lean-markets-search" label="Search a name or address" placeholder="Search" value={q} onChange={setQ} className="w-full md:w-40 lg:w-60" />
             </div>
           </div>
           {(m.error || m.addonsError) && !m.items ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-markets-error" /> : null}
@@ -120,7 +120,7 @@ export default function LeanMarkets() {
             </div>
           )}
         </div>
-        {filter === "paused" && !own && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="px-3 pt-1 text-label text-soft">Nothing new can be opened in these now. Closing and withdrawing always work.</p> : null}
+        {filter === "paused" && !own && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="px-3 pt-1 text-label text-soft">{m.ordered.every((it) => pageGroup(it) !== "paused" || isMarketStale(it)) ? "These have no live price right now. Trading resumes when one lands." : "Nothing new can be opened in these now. Closing and withdrawing work."}</p> : null}
         {m.ordered.some((it) => it.mint) ? <p className="px-3 pt-1 text-label text-soft">Anyone can launch a market. Check the mint, not the name.</p> : null}
       </DeploymentGate>
     </Page>

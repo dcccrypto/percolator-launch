@@ -31,7 +31,7 @@ import type { PositionRow } from "@/components/lean/app/shared";
 import { pnlText, pnlTone } from "@/components/lean/app/PositionCells";
 import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText, type Per, tokenBoxText } from "@/lib/engine/per-token";
 import { explorerTx, shortKey, usd } from "@/components/lean/app/ui";
-import { Button, ButtonLink, Fact, Facts, Field, Icon, Notice, Help, PoolFacts, PoolMeter, Quick, Segmented, leverText, ring } from "../kit";
+import { Button, ButtonLink, Fact, Facts, Field, Icon, Notice, Help, PoolFacts, PoolMeter, Quick, Segmented, leverText, moneyText, ring } from "../kit";
 
 /** the position as the positions table shows it */
 export type ShownRow = Pick<PositionRow, "side" | "notional" | "since" | "pnl" | "leverX10">;
@@ -169,7 +169,7 @@ const SeatCloseLine: FC<{ it: CloseItem; d: SeatDesk; onClose: () => void; row?:
   const of = row && row.side === f.pos.side ? row : null, worth = of ? of.notional : f.worth(100), gain = of ? of.since?.pnl ?? of.pnl : f.comes;
   return (
     <div data-testid="seat-open-line" className="flex items-center justify-between gap-3 border-t border-line pt-2">
-      <span className="min-w-0 truncate"><span className={`font-semibold ${f.pos.side === "long" ? "text-long" : "text-short"}`}>{f.pos.side === "long" ? "Long" : "Short"}</span> <span className="fig">{usd(worth)}</span>{gain !== null ? <span className="fig ml-2" style={{ color: pnlTone(gain) }}>{pnlText(gain)}</span> : null}</span>
+      <span className="min-w-0 truncate"><span className={`font-semibold ${f.pos.side === "long" ? "text-long" : "text-short"}`}>{f.pos.side === "long" ? "Long" : "Short"}</span> <span data-testid="seat-open-worth" className="fig">{moneyText(worth)}</span>{gain !== null ? <span data-testid="seat-open-gain" className="fig ml-2" style={{ color: pnlTone(gain) }}>{pnlText(gain)}</span> : null}</span>
       <Button size="s" data-testid="seat-open-close" busy={d.busy === "close"} busyText="Closing" disabled={f.off} onClick={onClose}>Close</Button>
     </div>
   );
