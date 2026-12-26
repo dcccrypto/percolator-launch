@@ -47,6 +47,22 @@ export function byToken(rows: readonly MarketItem[]): { it: MarketItem; more: bo
   return [...of.values()].flatMap((g) => [...g].sort((a, b) => (poolOf(b) > poolOf(a) ? 1 : poolOf(b) < poolOf(a) ? -1 : 0)).map((it, i) => ({ it, more: i > 0, twin: g.length > 1 })));
 }
 
+type Place = { it: MarketItem; more: boolean; twin: boolean };
+const UNDER = 2;
+/** a token with many markets does not push the others out of the list: two stand under the first, the rest behind one line. What is open or held stays in sight */
+export function folded(list: readonly Place[], open: ReadonlySet<string>, stays: (it: MarketItem) => boolean): (Place | { token: string; hidden: number })[] {
+  const out: (Place | { token: string; hidden: number })[] = [];
+  for (let i = 0; i < list.length;) {
+    let j = i + 1; while (j < list.length && list[j]!.more) j++;
+    const under = list.slice(i + 1, j), token = list[i]!.it.mint ?? key(list[i]!.it);
+    // one row behind a line would take the place of the line
+    const kept = open.has(token) || under.length <= UNDER + 1 ? under : under.filter((x, n) => n < UNDER || stays(x.it));
+    out.push(list[i]!, ...kept); if (kept.length < under.length) out.push({ token, hidden: under.length - kept.length });
+    i = j;
+  }
+  return out;
+}
+
 /** in sight: only those rows ask the price servers for their price */
 const useInSight = (): [React.RefObject<HTMLLIElement | null>, boolean] => {
   const at = useRef<HTMLLIElement>(null), [on, setOn] = useState(false);
@@ -88,6 +104,7 @@ export const Rail: FC<{ it: MarketItem; live: readonly MarketItem[]; all: readon
   // the youngest first is an order of its own: nothing is put together there, and each row says whose it is
   const twins = useMemo(() => { const n = new Map<string, number>(); for (const x of all) if (x.mint) n.set(x.mint, (n.get(x.mint) ?? 0) + 1); return n; }, [all]), chrono = tab === "new" && !find.trim();
   const list_ = useMemo(() => (chrono ? rows.map((x) => ({ it: x, more: false, twin: (twins.get(x.mint ?? "") ?? 0) > 1 })) : byToken(rows)), [rows, chrono, twins]);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set()), shown = folded(list_, opened, (x) => !!x.position || key(x) === here);
   const links = () => [...(list.current?.querySelectorAll<HTMLAnchorElement>("a[data-value]") ?? [])];
   const walk = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -104,7 +121,9 @@ export const Rail: FC<{ it: MarketItem; live: readonly MarketItem[]; all: readon
       {/* while something is searched for, it is searched for everywhere */}
       {find.trim() ? <div className="flex h-[35px] shrink-0 items-center border-b border-line px-3 text-soft max-md:h-10">Results in all markets</div> : <Tabs tabs={TABS} value={tab} onChange={setTab} label="Which markets" />}
       <ul ref={list} aria-label="Markets" className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
-        {list_.map(({ it: x, more, twin }) => <Row key={key(x)} it={x} name={nameOf(x)} here={key(x) === here} twin={twin} more={more} star={stars.has(key(x))} change={forMarket(x)?.change24h} onStar={stars.turn} intent={intent} onPicked={picked} />)}
+        {shown.map((row) => "token" in row ? (
+          <li key={`more-${row.token}`}><button type="button" data-testid="rail-more" onClick={() => setOpened((o) => new Set(o).add(row.token))} className={`block w-full cursor-pointer py-1 pl-11 pr-3 text-left text-label text-soft hover:bg-raised hover:text-ink max-md:min-h-10 ${ringIn}`}><span className="fig">{row.hidden}</span> more</button></li>
+        ) : <Row key={key(row.it)} it={row.it} name={nameOf(row.it)} here={key(row.it) === here} twin={row.twin} more={row.more} star={stars.has(key(row.it))} change={forMarket(row.it)?.change24h} onStar={stars.turn} intent={intent} onPicked={picked} />)}
         {rows.length === 0 ? <li className="px-3 py-3 text-soft">{empty}</li> : null}
       </ul>
     </div>
