@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@noble/curves": "^1.9.7",
-    "@percolator/lean": "file:vendor/percolator-lean-0.2.0-beta.0-3eed988.tgz",
+    "@percolator/lean": "file:vendor/percolator-lean-0.2.0-beta.0-5da6f15.tgz",
     "@percolatorct/sdk": "8.0.0",
     "@privy-io/node": "^0.18.0",
     "@privy-io/react-auth": "^3.41.0",
