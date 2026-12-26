@@ -1,17 +1,6 @@
 {
- "components/lean/addons/BufferPanel.tsx": {
-  "control": 1,
-  "size": 8
- },
  "components/lean/addons/ClosedSeats.tsx": {
   "size": 8
- },
- "components/lean/addons/CreatorEarnings.tsx": {
-  "size": 1
- },
- "components/lean/addons/FeesToLiquidity.tsx": {
-  "control": 2,
-  "size": 2
  },
  "components/lean/addons/LaunchSettings.tsx": {
   "control": 4
@@ -23,20 +12,14 @@
   "control": 1,
   "size": 1
  },
- "components/lean/addons/LiquidityWithdrawPanel.tsx": {
-  "control": 3,
-  "size": 1
- },
- "components/lean/addons/MarketLimitsPanel.tsx": {
-  "control": 3,
-  "colour": 1,
-  "size": 13
- },
  "components/lean/addons/SeatTicket.tsx": {
   "control": 1,
   "size": 15
  },
  "components/lean/app/markets/MarketTable.tsx": {
+  "control": 1
+ },
+ "components/lean/app/OwnerNotices.tsx": {
   "control": 1
  },
  "components/lean/app/pages/LeanMyMarkets.tsx": {
@@ -49,16 +32,13 @@
  "components/lean/app/pages/LeanTrade.tsx": {
   "size": 1
  },
- "components/lean/app/pages/LeanWallet.tsx": {
-  "size": 2
- },
  "components/lean/app/pages/portfolio/History.tsx": {
   "control": 1,
   "size": 4
  },
  "components/lean/app/pages/portfolio/Positions.tsx": {
   "control": 1,
-  "size": 11
+  "size": 10
  },
  "components/lean/app/PositionCells.tsx": {
   "size": 9
