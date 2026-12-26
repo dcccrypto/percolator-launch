@@ -125,12 +125,14 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }), ...(canChoose ? { feesTo } : {}) };
   const problems = choiceProblems(choices, wallet.publicKey ? usdcBalance : undefined), short = wallet.publicKey && usdcBalance !== undefined && usdcBalance !== null && usdcBalance < choices.lpAmount + choices.bufAmount;
   const flags = terms?.flags ?? token?.check.flags ?? [], mustTick = needsMintCheck(flags);
-  const [sent, setSent] = useState<Launched | null>(null);
+  const [sent, setSent] = useState<Launched | null>(null), [finishing, setFinishing] = useState(false);
   /** a press: what goes out is kept for the page that follows it */
   const press = (c: TokenChoices, of: { mint: string; symbol: string; resume?: string }, exact = true) => {
     const picked = token?.mint === of.mint ? token : null;
     setSent({ mint: of.mint, symbol: of.symbol, token: picked, choices: c, exact, oiCapUsd: picked ? terms?.oiCapUsd ?? null : null });
-    void T.launch(c, of);
+    setFinishing(!!of.resume);
+    // "another": the page says beside the button that there is one that is not open, and what a second one costs
+    void T.launch(c, { ...of, another: !of.resume && openAlready });
   };
   useEffect(() => { if (T.opened && sent?.exact && sent.choices.feesTo) rememberFeesTo(T.opened, sent.choices.feesTo); }, [T.opened, sent]);
   const symbol = token?.symbol || "this token", there = token && marketsOn ? marketsOn(token.mint) : [];
@@ -202,7 +204,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
             {T.busy ? <Steps steps={steps} at={T.stage} note={note} /> : <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} />}
             <div className="flex flex-col gap-3">
               <p data-testid="launch-pay" className="flex items-baseline justify-between gap-3 text-[13px] text-[var(--text-secondary)]">You pay <span className="text-right text-[16px] font-semibold tabular-nums text-[var(--text)]">{usdc(choices.lpAmount + choices.bufAmount)} USDC <span className="text-[13px] font-normal text-[var(--text-secondary)]">+ {terms ? sol(TOKEN_LAUNCH_SOL + (terms.status === "unfunded" ? terms.lamports : 0)) : "…"}</span></span></p>
-              {T.busy ? <p data-testid="launch-elapsed" className="text-[13px] tabular-nums text-[var(--text-secondary)]">Working: {elapsed} s. {T.stage === "check" || T.stage === "feed" ? "If the page closes, press Launch again: a price feed that is paid for is not paid again." : "If the page closes, come back and press Finish launch. Do not start a second one."}</p> : null}
+              {T.busy ? <p data-testid="launch-elapsed" className="text-[13px] tabular-nums text-[var(--text-secondary)]">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If the page closes, press Launch again: a price feed that is paid for is not paid again." : "If the page closes, come back and press Finish launch. Do not start a second one."}</p> : null}
               {!T.busy && T.offer?.phase === "ready" && reasons.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-[13px] text-[var(--warning)]">{reasons.map((p) => <li key={p}>{p}</li>)}</ul>}
               {!T.busy && openAlready && <p data-testid="launch-second" className="text-[13px] text-[var(--warning)]">You have a {token.symbol} market that is not open yet. Finish launch (above) continues it. Launching here makes a second market and pays again.</p>}
               {!T.busy && short ? faucet : null}

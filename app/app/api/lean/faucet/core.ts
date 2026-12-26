@@ -206,8 +206,8 @@ export interface SigInfo { err: unknown; memo?: string | null; blockTime?: numbe
 export interface DurableVerdict { ok: boolean; status?: number; error?: string }
 /**
  * The faucet's recent signatures, newest first: up to 3 pages of 1000, stopping once a page reaches back past the 24 h window; null when the read fails. Anybody can send the
- * faucet's address cheap transactions, so a walk that ends before it has seen the last hour counts nothing: "flooded", and the claim waits. One that ends between an hour and a
- * day back still holds the hourly limit, which is the one that bounds what the faucet gives away; refusing then would let 3,000 cheap transactions shut it for a day.
+ * faucet's address cheap transactions, so a walk that ends before it has seen the last hour counts nothing: "flooded". Then the tickets decide alone (claim): they are our own grants,
+ * which nobody else can write. One that ends between an hour and a day back still counts what it saw.
  */
 export async function readHistory(conn: Connection, key: Keypair, nowMs: number): Promise<SigInfo[] | "flooded" | null> {
   const all: SigInfo[] = []; let before: string | undefined;
@@ -345,7 +345,7 @@ export async function claim(
   const w = wallet.toBase58();
   if (!reserve(w, now)) return { ok: false, status: 429, error: "already claimed in the last 24 hours" };
   const amount = faucetUnits() * 10n ** BigInt(m.decimals);
-  let built = false, giveBack = () => {}, freeSol = () => {}, signature = "", solLamports = 0n; let solNote: string | undefined;
+  let crowded = false, built = false, giveBack = () => {}, freeSol = () => {}, signature = "", solLamports = 0n; let solNote: string | undefined;
   try {
     const faucetAta = await getAssociatedTokenAddress(mint, key.publicKey);
     if (!minting) {
@@ -361,8 +361,9 @@ export async function claim(
         return { ok: false, status: 429, error: `This wallet already holds ${(held / 10n ** BigInt(m.decimals)).toLocaleString("en-US")} test USDC. Spend some of it, then claim again when it is below ${(amount / 2n / 10n ** BigInt(m.decimals)).toLocaleString("en-US")}.` };
       }
       const sigs = await readHistory(conn, key, now);
-      if (sigs === "flooded") { release(w); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
-      if (sigs) {
+      crowded = sigs === "flooded";
+      if (sigs === "flooded") console.error("[lean-faucet] others' transactions fill the history; the tickets decide alone");
+      else if (sigs) {
         const v = durableVerdict(sigs, tag, now, { perHour: maxPerHour(), perCallerDay: maxPerIpDay() }, key);
         if (!v.ok) { release(w); return { ok: false, status: v.status!, error: v.error! }; }
       } else console.error("[lean-faucet] the claim history could not be read; only the in-memory limits applied");
@@ -373,6 +374,8 @@ export async function claim(
     giveBack = () => { globalCapBack(now); if (tag) ipCapBack(tag, now); };
     for (let tries = 1; ; tries++) {
       const slot = opts.durable ? await takeSlot(conn, key, tag, now) : null;
+      // somebody fills the history: without the tickets nothing that all servers share would count this grant
+      if (crowded && !slot) { release(w); giveBack(); return { ok: false, status: 503, error: NO_ANSWER }; }
       if (slot === "hour" || slot === "caller") {
         release(w); giveBack();
         return { ok: false, status: 429, error: slot === "caller" ? IP_REFUSED : "the faucet is busy; try again later" };

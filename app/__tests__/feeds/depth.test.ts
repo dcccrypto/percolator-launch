@@ -29,7 +29,7 @@ describe("real mainnet pools", () => {
     const { w, mint } = realWorld("CASHCAT"), { facts, v } = await run(w, mint);
     expect(v.status).toBe("refused");
     expect(Math.round(counted(facts.pools[0]!))).toBe(7_618);
-    expect(v.reasons.join(" ")).toMatch(/No pool holds at least \$5,000 on each side/);
+    expect(v.reasons.join(" ")).toMatch(/No pool holds at least \$5,500 on each side/);
   });
   it("nOPAL: a pool 1 % wide holds nothing 25 % away, so nothing counts", async () => {
     const { w, mint } = realWorld("nOPAL"), { facts, v } = await run(w, mint);
@@ -53,9 +53,9 @@ describe("real mainnet pools", () => {
 });
 
 it.each(["r4", "rc", "ps"])("%s: little of the token in the pool counts, however much SOL is in it", async (dex) => {
-  const w = new World(), { mint } = w.add({ pools: [{ dex, liq: 60_000, quoteUsd: 55_000, tokenUsd: 5_000 }] });
+  const w = new World(), { mint } = w.add({ pools: [{ dex, liq: 60_000, quoteUsd: 55_000, tokenUsd: 5_500 }] });
   const { v } = await run(w, mint);
-  expect(v).toMatchObject({ status: "refused", liquidityUsd: 10_000 });
+  expect(v).toMatchObject({ status: "refused", liquidityUsd: 11_000 });
 });
 
 /** a pool at price 1 (tick 0) with $1M of liquidity on each side, and tick arrays that change it at the ticks given (in L) */

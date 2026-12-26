@@ -6,7 +6,7 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { displaySymbol, pickUnitExp, QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
-import { counted, RULES, type PoolFact, type TokenFacts } from "./rules";
+import { counted, RULES, SERVERS_SIDE_USD, type PoolFact, type TokenFacts } from "./rules";
 import { lowestLiquidity, rangeLiquidity, readTicks, tickArrayKeys, TICK_SLICE } from "./depth";
 import { getGeckoConfig } from "@/lib/gecko-fetch";
 import { readU64LE } from "@/lib/u64le";
@@ -313,15 +313,15 @@ export function quoteAtPrice(a: Account, quote: QuoteCode, liquidity?: bigint): 
 
 interface Found { c: Candidate; dex: DexCode; account: Account; /** what the pool's liquidity near its price is worth on each side, in dollars; null = the vaults say it */ sideUsd: number | null }
 /** a pool under this on a side never counts in any cluster, so its tick arrays are not worth a read; the same for a token whose pools together do not reach the floor */
-const floorOf = (k: "minQuoteSideUsd" | "minLiquidityUsd"): number => Math.min(RULES.devnet[k], RULES.mainnet[k]);
+const LEAST_USD = Math.min(RULES.devnet.minLiquidityUsd, RULES.mainnet.minLiquidityUsd);
 const sides = ({ c, sideUsd }: Found): { quoteSideUsd: number; tokenSideUsd: number } => ({ quoteSideUsd: Math.min(c.quoteSideUsd, sideUsd ?? Infinity), tokenSideUsd: Math.min(c.tokenSideUsd, sideUsd ?? Infinity) });
 const usdSide = (p: Pick<Found, "account" | "c">, liquidity?: bigint): number | null => { const n = quoteAtPrice(p.account, p.c.quote, liquidity); return n === null ? null : n * p.c.quoteUsd; };
 
 /** turns what lies AT the price of the pools that could count into the least that lies anywhere near it (depth.ts). Whirlpool and Raydium CLMM need their tick arrays: one more read */
 async function nearPrice(tokens: Found[][], f: Fetch): Promise<void> {
   const wanted = tokens.flatMap((found) => {
-    const could = found.filter((p) => sides(p).quoteSideUsd >= floorOf("minQuoteSideUsd") && p.dex !== "md");
-    return could.reduce((s, p) => s + counted({ liquidityUsd: p.c.liquidityUsd, ...sides(p) }), 0) >= floorOf("minLiquidityUsd") ? could : [];
+    const could = found.filter((p) => sides(p).quoteSideUsd >= SERVERS_SIDE_USD && p.dex !== "md");
+    return could.reduce((s, p) => s + counted({ liquidityUsd: p.c.liquidityUsd, ...sides(p) }), 0) >= LEAST_USD ? could : [];
   }).flatMap((p) => {
     const at = atPrice(p.account);
     if (!at) return [];

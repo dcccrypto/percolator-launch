@@ -51,6 +51,9 @@ export const seedAddress = (admin: PublicKey, seed: string): PublicKey =>
 const ticketSeed = (set: PublicKey, hour: number, n: number): string => `${set.toBase58().slice(0, 8)}:${hour}:${n}`;
 const markSeed = (feed: PublicKey, bucket: number): string => `w:${feed.toBase58().slice(0, 16)}:${bucket}`;
 const hourSeed = (feed: PublicKey, hour: number): string => `h:${feed.toBase58().slice(0, 16)}:${hour}`;
+/** `caller` = a short hash of who asked, never the address itself */
+const callerSeed = (caller: string, hour: number): string => `c:${caller}:${hour}`;
+export const deriveCallerMark = (admin: PublicKey, caller: string, hour: number): PublicKey => seedAddress(admin, callerSeed(caller, hour));
 export const deriveTicket = (admin: PublicKey, set: PublicKey, hour: number, n: number): PublicKey => seedAddress(admin, ticketSeed(set, hour, n));
 export const deriveWakeMark = (admin: PublicKey, feed: PublicKey, bucket: number): PublicKey => seedAddress(admin, markSeed(feed, bucket));
 export const deriveHourMark = (admin: PublicKey, feed: PublicKey, hour: number): PublicKey => seedAddress(admin, hourSeed(feed, hour));
@@ -88,12 +91,12 @@ export function createFeedTx(a: CreateArgs): Transaction {
   );
 }
 
-/** a zero self-transfer that names the feed log, plus the wake memo, the ticket and the feed's marks (`firstInHour`: also the hour's). The pushers accept it only when the root admin signed. */
-export function wakeFeedTx(program: PublicKey, set: PublicKey, admin: PublicKey, feed: PublicKey, ticket: Ticket, bucket: number, firstInHour = true): Transaction {
+/** a zero self-transfer that names the feed log, plus the wake memo, the ticket and the feed's marks (`firstInHour`: also the hour's; `caller`: also the one wake that this caller has in the hour). The pushers accept it only when the root admin signed. */
+export function wakeFeedTx(program: PublicKey, set: PublicKey, admin: PublicKey, feed: PublicKey, ticket: Ticket, bucket: number, firstInHour = true, caller: string | null = null): Transaction {
   const carrier = SystemProgram.transfer({ fromPubkey: admin, toPubkey: admin, lamports: 0 });
   carrier.keys.push({ pubkey: deriveFeedLog(program, set), isSigner: false, isWritable: false });
   const event: WakeEvent = { pf: 1, op: "wake", f: feed.toBase58() };
-  const tx = new Transaction().add(carrier, memoIx(memoText(event)), ...allocateOnce(admin, ticketSeed(set, ticket.hour, ticket.n), ticket.rentLamports), ...allocateOnce(admin, markSeed(feed, bucket), ticket.rentLamports), ...(firstInHour ? allocateOnce(admin, hourSeed(feed, ticket.hour), ticket.rentLamports) : []));
+  const tx = new Transaction().add(carrier, memoIx(memoText(event)), ...allocateOnce(admin, ticketSeed(set, ticket.hour, ticket.n), ticket.rentLamports), ...allocateOnce(admin, markSeed(feed, bucket), ticket.rentLamports), ...(firstInHour ? allocateOnce(admin, hourSeed(feed, ticket.hour), ticket.rentLamports) : []), ...(caller ? allocateOnce(admin, callerSeed(caller, ticket.hour), ticket.rentLamports) : []));
   tx.feePayer = admin;
   return tx;
 }

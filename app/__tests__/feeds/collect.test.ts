@@ -55,7 +55,7 @@ describe("pool identity comes from the chain", () => {
       expect(quoteAtPrice(account, "SOL")).toBe(40);
       w.add({ mint, pools: [{ dex, liq: 900_000, account }] }); const [f] = await collectFacts([mint], w.fetch);
       expect(f!.pools[0]!.quoteSideUsd).toBeCloseTo(4_000); const v = judge(f!, RULES.devnet, NOW);
-      expect(v.status).toBe("refused"); expect(v.reasons.join(" ")).toMatch(/No pool holds at least \$5,000 on each side \(the token, and SOL, USDC or USDT\) at its price/);
+      expect(v.status).toBe("refused"); expect(v.reasons.join(" ")).toMatch(/No pool holds at least \$5,500 on each side \(the token, and SOL, USDC or USDT\) at its price/);
       // 1,000 times as much at the price: then it is the vault that says how much
       const deep = first ? poolData(dex, SOL_MINT, mint, [(liquidity * 1000n) << bits, root]) : poolData(dex, mint, SOL_MINT, [(liquidity * 1000n) << bits, root]);
       resetCollectCache(); const w2 = new World(); w2.add({ mint, pools: [{ dex, liq: 900_000, account: { ...account, data: deep } }] }); const [g] = await collectFacts([mint], w2.fetch);
