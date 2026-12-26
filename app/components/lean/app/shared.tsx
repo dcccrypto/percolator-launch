@@ -34,7 +34,7 @@ export function statusOf(it: MarketItem): { group: MarketGroup; text: string } {
   const group = marketGroup(it);
   if (group === "pending" && it.trading) return { group, text: it.trading.stage === "no-liquidity" ? "No liquidity" : "Setting up" };
   // a market with no live price is "Paused" (the same word as the Markets filter); "Closes only" is for a market the operator halted, or a user token's that opening is paused on
-  if (group === "live" && (it.halted || openBlockLine(it))) return { group, text: it.halted && isMarketStale(it) ? "Paused" : "Closes only" };
+  if (group === "live" && (it.halted || openBlockLine(it))) return { group, text: (it.halted && isMarketStale(it)) || it.priceCheck === "old" || it.priceCheck === "no-price" ? "Paused" : "Closes only" };
   return { group, text: STATUS_TEXT[group] };
 }
 

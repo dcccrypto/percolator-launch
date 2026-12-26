@@ -179,7 +179,7 @@ describe("limits", () => {
     t += HOUR;
     for (const f of await readFeedLog(c.conn, deps().ids, 0, t)) c.accounts.get(f.event.f)!.data.writeBigUInt64LE(BigInt(c.slot), 24); // all three are being pushed
     expect((await make("a")).status).toBe("created");
-    expect(await make("a")).toMatchObject({ status: "unavailable", error: expect.stringMatching(/^All 4 price feeds that can run at once are in use/) });
+    expect(await make("a")).toMatchObject({ status: "full", error: expect.stringMatching(/^No room for new tokens now/) });
   });
   it("feeds that went to sleep do not hold a slot, for a new feed or for a wake", async () => {
     const first = w.add().mint;
@@ -190,7 +190,7 @@ describe("limits", () => {
     expect(await make("e")).toMatchObject({ status: "created" }); // 4 in the log, 1 awake
     const awake = (await readFeedLog(c.conn, deps().ids, 0, t)).filter((f) => f.event.m !== first);
     for (const f of awake) c.accounts.get(f.event.f)!.data.writeBigUInt64LE(BigInt(c.slot), 24);
-    expect(await registerFeed(deps({ cfg }), first, "a")).toMatchObject({ status: "unavailable" }); // the other four run
+    expect(await registerFeed(deps({ cfg }), first, "a")).toMatchObject({ status: "full" }); // the other four run
     c.accounts.get(awake[0]!.event.f)!.data.writeBigUInt64LE(1n, 24);
     expect((await registerFeed(deps({ cfg }), first, "a")).status).toBe("woken");
   });
@@ -353,7 +353,7 @@ describe("strangers and heavy users", () => {
     const mints = await start(3, cfg);
     const res = await Promise.all([...mints, w.add().mint].map((m) => registerFeed(deps({ cfg }), m, m)));
     expect(res.map((r) => r.status).filter((x) => x === "woken" || x === "created")).toHaveLength(2);
-    expect(res.map((r) => r.status).filter((x) => x === "unavailable")).toHaveLength(2);
+    expect(res.map((r) => r.status).filter((x) => x === "full")).toHaveLength(2);
   });
 });
 
@@ -406,7 +406,7 @@ describe("the hourly limit counts every instance's creations and wakes, each onc
     expect(await status(m[0]!)).toBe("woken");
     restart();
     expect(await status(m[0]!)).toBe("ready");
-    expect(await status(w.add().mint, { cfg: { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, maxFeeds: 1 } })).toBe("unavailable");
+    expect(await status(w.add().mint, { cfg: { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, maxFeeds: 1 } })).toBe("full");
   });
 });
 
@@ -420,7 +420,7 @@ describe("the capacity at the charge", () => {
     await new Promise((r) => setTimeout(r, 5));
     expect(await status(a, { cfg })).toBe("created");
     open();
-    expect((await second).status).toBe("unavailable");
+    expect((await second).status).toBe("full");
     expect(c.sent).toHaveLength(1);
   });
 });

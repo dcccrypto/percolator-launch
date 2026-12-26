@@ -15,13 +15,13 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { browserLaunchStore } from "@/lib/engine/addons/launcher";
 import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { choicesOf, forgetLaunch, launchTokenFlow, LaunchPaused, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
-import { BusyError, requestFeed, type FeedOffer, type FeedRead, type TokenResult } from "@/lib/feeds/client";
+import { BusyError, FullError, requestFeed, type FeedOffer, type FeedRead, type TokenResult } from "@/lib/feeds/client";
 import { notePress } from "@/lib/obs/report/client";
 import { txFailure } from "@/lib/obs/report/press";
 
 /** a question the server could not answer is asked again by itself after these waits */
 export const OFFER_AGAIN_MS = [2_000, 5_000, 10_000, 20_000];
-export interface Offer { phase: "asking" | "ready" | "refused" | "failed"; terms: FeedOffer | null; reasons: string[]; problem: string | null }
+export interface Offer { phase: "asking" | "ready" | "refused" | "failed"; terms: FeedOffer | null; reasons: string[]; problem: string | null; /** the price servers have no place for one more token */ full?: boolean }
 export interface Unfinished { record: string; market: string; mint: string; symbol: string; /** it is not known yet whether its first transaction landed */ unsure: boolean; /** what the creator chose at the start */ chose?: TokenChoices | null; /** its loss buffer is in */ buffered?: boolean }
 export interface TokenLaunch {
   offer: Offer | null; askAgain: () => void;
@@ -45,7 +45,7 @@ function useOffer(token: TokenResult | null): { offer: Offer | null; askAgain: (
     const put = (o: Partial<Offer> & Pick<Offer, "phase">) => { if (alive) setOffer({ mint, o: { terms: null, reasons: [], problem: null, ...o } }); };
     const ask = (i: number): void => void requestFeed(mint, fetch, true).then((r) => put(r.status === "refused" ? { phase: "refused", reasons: r.reasons } : { phase: "ready", terms: r }), (e) => {
       const wait = e instanceof BusyError ? OFFER_AGAIN_MS[i] : undefined;
-      if (wait === undefined) put({ phase: "failed", problem: e instanceof Error ? e.message : String(e) }); else if (alive) timer = setTimeout(() => ask(i + 1), wait);
+      if (wait === undefined) put({ phase: "failed", problem: e instanceof Error ? e.message : String(e), full: e instanceof FullError }); else if (alive) timer = setTimeout(() => ask(i + 1), wait);
     });
     put({ phase: "asking" }); ask(0);
     return () => { alive = false; clearTimeout(timer); };

@@ -24,8 +24,10 @@ export interface RuleConfig {
   wakesPerHour: number;
   /** and each address gets one of them an hour, from the first one on. The chain keeps that too (deriveCallerMark), so a second server gives no second one */
   oneWakeEach: boolean;
-  /** what the pushers can take (USER_FEEDS_MAX; they push feeds with a market first and stop there). Here it only gives an early answer when they are full: it is counted from reads that can be seconds old */
+  /** what the price servers follow at once (PFP_MAX_TOKENS: 60 with their free third provider, 200 with a key). Their own word goes first where it can be read (places.ts) */
   maxFeeds: number;
+  /** and the accounts that all of those together may need a look */
+  maxAccounts: number;
 }
 /** a pool with less than this on either side is pushed for next to nothing: no feed is made from it, and none is woken on it. (The price servers have no such floor any more: such a pool still prices the markets that are there, with next to no room) */
 export const SERVERS_SIDE_USD = 5_000;
@@ -33,7 +35,7 @@ export const SERVERS_SIDE_USD = 5_000;
 export const SECOND_POOL_SHARE = 0.25;
 const BASE: RuleConfig = {
   minLiquidityUsd: 25_000, standardLiquidityUsd: 100_000, minAgeHours: 24, newAgeHours: 7 * 24, maxDisagreement: 0.02,
-  minQuoteSideUsd: 5_500, leastCapUsd: 0, perIpPerHour: 5, oneEachFrom: 5, globalPerHour: 10, wakesPerHour: 5, oneWakeEach: true, maxFeeds: 200, minAdminLamports: 200_000_000,
+  minQuoteSideUsd: 5_500, leastCapUsd: 0, perIpPerHour: 5, oneEachFrom: 5, globalPerHour: 10, wakesPerHour: 5, oneWakeEach: true, maxFeeds: 60, maxAccounts: 98, minAdminLamports: 200_000_000,
 };
 export const RULES: Record<"devnet" | "mainnet", RuleConfig> = {
   devnet: { ...BASE, leastCapUsd: 200, globalPerHour: 25, oneEachFrom: 12, wakesPerHour: 12 }, // launch day: at most 50 feeds without a market are awake
