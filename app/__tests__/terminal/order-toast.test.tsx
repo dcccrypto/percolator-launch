@@ -64,6 +64,9 @@ describe("useOrderToast", () => {
   });
   it.each([
     ["Nothing was sent. Try again.", undefined, "No money moved."],
+    ["The market did not accept one of the numbers. No money moved. Check the amount and try again.", undefined, "No money moved."],
+    ["This device may no longer trade. Nothing happened. Sign once with your wallet.", undefined, "No money moved."],
+    ["This may still land. Nothing happened yet.", undefined, "It may still go through."],
     ["Your deposit is in, the order was refused.", undefined, "Money moved: look at your position."],
     ["The answer got lost. Look before you press again.", true, "It may still go through."],
     ["Something went wrong.", undefined, "It may still go through."],

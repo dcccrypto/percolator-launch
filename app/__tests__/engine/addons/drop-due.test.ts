@@ -31,7 +31,7 @@ it("one that the pool asked goes by slots: more than 150 after the ask", async (
   h.forced = true; h.askQty = 0n; Object.assign(at, { slot: 1_143n, time: 9_000n }); const r = await done(planDropClose(a)); expect(r.v?.instructions).toHaveLength(1); expect(at.reads).toBe(3);
 });
 it("a clock that stands still: a plain sentence and nothing to sign. One that cannot be read: the program decides", async () => {
-  at.time = 4_000n; expect((await done(planDropClose(a))).e).toBe("Not yet. Wait a few seconds and try again.");
+  at.time = 4_000n; expect((await done(planDropClose(a))).e).toBe("Not yet. Wait a few seconds and try again. Nothing happened.");
   at.gone = true; expect((await planDropClose(a)).instructions).toHaveLength(1);
 });
 it("asking again after one that ran out waits for the same", async () => {

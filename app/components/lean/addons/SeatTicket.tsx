@@ -12,6 +12,7 @@ import { slotsToText } from "@/lib/engine/slot-time";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { type Live } from "@/hooks/lean/addons/useLivePrice";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
+import { useWalletNetworkGuard } from "@/hooks/useWalletNetworkGuard";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { closeLine } from "@/lib/engine/addons/seat/read";
 import { offText, partTooSmall, pct, priceNow } from "@/lib/engine/addons/seat/cost";
@@ -34,9 +35,12 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const o = useSeatOrder({ it, d, buys });
   const { a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, start, money, short, max, size, q, notional, range, lever, adds, added, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, asText, setQty, choose, moneyBox, liq, go, sending, said, closing, lost, verb } = o;
   const [l, s] = [poolSide(it, d.lane, true), poolSide(it, d.lane, false)];
-  // the first press also lets this browser trade here: said in the button ("Deposit … and long") and behind the mark; that another device loses its place stays in sight
+  // the first press also lets this browser trade here: said in the button ("Deposit … and long") and in the line above it; that another device loses its place stays in sight
   const asks = view !== undefined && d.knows && !d.mayTrade && !away, consent = <span data-testid="seat-consent">{CONSENT}</span>;
   const press = () => { onSend?.(`${verb} ${asset}${notional ? ` · ${usd(nearCent(notional))}` : ""}`); send(); };
+  // a wallet that does not say its network shows it by the way it refuses
+  const { networkWarning, reportTxError, clearNetworkWarning } = useWalletNetworkGuard(), tone = d.status?.tone, told = d.status?.text;
+  useEffect(() => { if (tone === "bad" && told) reportTxError(told); else if (tone === "good") clearNetworkWarning(); }, [tone, told, reportTxError, clearNetworkWarning]);
   const limit = it.limits ? Number(it.limitsInput && it.limits.maxLevX100 > 1_000_000n / it.limitsInput.market.imBps ? 1_000_000n / it.limitsInput.market.imBps : it.limits.maxLevX100) / 100 : null;
 
   return (
@@ -46,7 +50,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
 
       {connected && noSeat && (
         <div>
-          <Field id="seat-money" aria-label="You put in" label={<span className="inline-flex items-center gap-1.5">You put in{asks ? <Help label="the first order">{consent}</Help> : null}</span>} testid="seat-money" unit="USDC" note={`Wallet ${a.tokenBalance == null ? "…" : usd(a.tokenBalance)}`} value={money ?? formatUnits(start, 6, 2)} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={walletMoney > 0n ? () => moneyBox.type(formatUnits(walletMoney, 6, 2)) : undefined} maxTestid="seat-money-max"
+          <Field id="seat-money" aria-label="You put in" label="You put in" testid="seat-money" unit="USDC" note={`Wallet ${a.tokenBalance == null ? "…" : usd(a.tokenBalance)}`} value={money ?? formatUnits(start, 6, 2)} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={walletMoney > 0n ? () => moneyBox.type(formatUnits(walletMoney, 6, 2)) : undefined} maxTestid="seat-money-max"
             error={typedFault(money) ?? (short ? `You only have ${usd(walletMoney)} in your wallet.` : undefined)} errorTestid="seat-money-short" />
           {faucet.enabled && (walletMoney === 0n || !!faucet.msg) && a.tokenBalance != null && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-soft">
@@ -77,13 +81,14 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
 
       {!connected ? <div className="[&_button]:w-full"><ConnectButton /></div> : (
         <div>
-          {asks && !noSeat ? <p className="mb-2 flex items-center gap-1.5 text-[12px] leading-4 text-soft">Asks your wallet once <Help label="what your wallet allows">{consent}</Help></p> : null}
+          {asks ? <p className="mb-2 text-label text-soft">{noSeat ? "" : "Asks your wallet once. "}{consent}</p> : null}
           {asks ? <Loses d={d} /> : null}
           {/* it may grow with its words; being busy changes neither (kit) */}
           <Button kind={buys ? "long" : "short"} size="l" full data-testid="seat-submit" className="h-auto! min-h-11 scroll-mb-20 whitespace-normal py-2 [&_.truncate]:whitespace-normal" disabled={!canSend} why={canSend || sending ? null : why} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : d.mayTrade ? "Sending" : "Confirm in wallet"} onClick={press}>{sending ? said.current : go}</Button>
           <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
           {/* below the button: it comes and goes with the price, and must not move it under a finger */}
           {stop && !(it.walletUnknown && view === undefined && !late) && <p data-testid="seat-stop" className="mt-1.5 text-[12px] leading-4 text-warn">{stopSaid(stop, inUsd && max !== null && max > 0n ? usd((max * base) / 1_000_000n) : null)}</p>}
+          {networkWarning && <p data-testid="seat-wrong-network" role="alert" className="mt-1.5 text-label text-warn">{networkWarning}</p>}
         </div>
       )}
       {onClose ? <SeatCloseLine it={it} d={d} onClose={onClose} /> : <SeatClose it={it} d={d} />}

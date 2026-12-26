@@ -4,7 +4,7 @@
  *   const t = orderToast("Long RAY · $139"); t.sign(); t.sent(tx); t.done("Filled at 1.4156 in 1.3 s"); or t.fail("The price moved past your limit.", { moved: false, next: "Try again" })
  * What went through leaves by itself after six seconds, what failed stays until it is read. A failure always says whether money moved. `say` is for everything that is not an order: one line.
  */
-import { useSyncExternalStore, type FC } from "react";
+import { useEffect, useState, useSyncExternalStore, type FC } from "react";
 import { Icon, Spinner } from "./base";
 import { IconButton } from "./button";
 
@@ -59,7 +59,21 @@ export const ToastCard: FC<{ t: ToastState; onClose?: () => void }> = ({ t, onCl
   );
 };
 /** where they stand: above the status line on the right, on a phone under the header */
+/** on a phone: over whatever says `data-toast-above` (the card and the two buttons of the trade page), so that name, price and tabs stay free; at the top while a sheet is open or where nothing says so */
+function usePhoneFoot(on: boolean): number | null {
+  const [foot, setFoot] = useState<number | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    const look = () => {
+      const at = document.querySelector("[data-toast-above]"), sheet = document.querySelector('[role="dialog"][aria-modal="true"]:not([hidden] *):not([hidden])');
+      setFoot(at && !sheet && window.innerWidth < 768 ? Math.round(window.innerHeight - at.getBoundingClientRect().top) + 8 : null);
+    };
+    look(); const t = setInterval(look, 250); // a sheet that shuts and a card that comes with the fill tell nobody
+    return () => clearInterval(t);
+  }, [on]);
+  return foot;
+}
 export const Toaster: FC<{ link?: (tx: string) => string }> = ({ link }) => {
-  const toasts = useSyncExternalStore((f) => { ears.add(f); return () => { ears.delete(f); }; }, () => list, () => EMPTY);
-  return <div aria-live="polite" aria-relevant="additions text" data-testid="toaster" className="pointer-events-none fixed right-2 z-[70] flex w-[308px] flex-col gap-2 max-md:inset-x-2 max-md:top-[calc(var(--shell-top)+8px)] max-md:w-auto md:bottom-[calc(var(--shell-line)+8px)]">{toasts.map((t) => <ToastCard key={t.id} t={t.tx && link && !t.href ? { ...t, href: link(t.tx) } : t} onClose={() => { shut.add(t.id); dismissToast(t.id); }} />)}</div>;
+  const toasts = useSyncExternalStore((f) => { ears.add(f); return () => { ears.delete(f); }; }, () => list, () => EMPTY), foot = usePhoneFoot(toasts.length > 0);
+  return <div style={foot === null ? undefined : { top: "auto", bottom: foot }} aria-live="polite" aria-relevant="additions text" data-testid="toaster" className="pointer-events-none fixed right-2 z-[70] flex w-[308px] flex-col gap-2 max-md:inset-x-2 max-md:top-[calc(var(--shell-top)+8px)] max-md:w-auto md:bottom-[calc(var(--shell-line)+8px)]">{toasts.map((t) => <ToastCard key={t.id} t={t.tx && link && !t.href ? { ...t, href: link(t.tx) } : t} onClose={() => { shut.add(t.id); dismissToast(t.id); }} />)}</div>;
 };

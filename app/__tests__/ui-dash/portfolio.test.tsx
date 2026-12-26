@@ -84,6 +84,20 @@ describe("the portfolio", () => {
     fireEvent.click(screen.getByTestId("portfolio-desk-shut")); expect(screen.queryByTestId("portfolio-desk")).toBeNull();
   });
 
+  it("the keyboard goes as the eye does: History right after the positions where it stands beside them, last on a narrow page", async () => {
+    h.items = [market("WIF", { long: true, mine: true })]; h.trades = [{ slab_address: (h.items[0] as { address: PublicKey }).address.toBase58(), side: "long", size: "1000000", price: 1, fee: 0, is_liquidation: false, kind: "trade", tx_signature: "s", leg_index: 0, created_at: new Date().toISOString() }];
+    const after = (a: string, b: string) => !!(screen.getByTestId(a).compareDocumentPosition(screen.getByTestId(b)) & Node.DOCUMENT_POSITION_FOLLOWING);
+    for (const [wide, first] of [[true, true], [false, false]] as const) {
+      vi.stubGlobal("matchMedia", (q: string) => ({ matches: wide, media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+      show(); await screen.findByTestId("lean-my-markets-list"); expect(after("lean-positions", "lean-portfolio-history")).toBe(true); expect(after("lean-portfolio-history", "lean-my-markets-list")).toBe(first); cleanup();
+    }
+    vi.unstubAllGlobals();
+  });
+  it("shutting the close box gives the keyboard back to the button that opened it", async () => {
+    h.items = [market("WIF", { long: true })]; show(); const close = (await screen.findAllByTestId("lean-position-close"))[0]!;
+    close.focus(); fireEvent.click(close); const shut = screen.getByTestId("portfolio-desk-shut"); shut.focus(); fireEvent.click(shut);
+    expect(screen.queryByTestId("portfolio-desk")).toBeNull(); expect(document.activeElement).toBe(close);
+  });
   it("empty: a block without anything takes one line or none, and says the next step", async () => {
     h.balance = 0n; show();
     await waitFor(() => expect(text("portfolio-total")).toBe("$0.00"));
@@ -246,7 +260,7 @@ describe("what the page says is true (aw4-dashtruth-0126)", () => {
     const m = market("RAY", { equity: 50n * U, more: { unlisted: true } }); h.items = [m]; h.desk = { view: null, busy: null, status: { text: "Withdrawn to your wallet." } }; const r = render(page());
     fireEvent.click(await screen.findByTestId("portfolio-idle-withdraw")); const box = screen.getByTestId("portfolio-desk"); h.items = []; r.rerender(page());
     expect(screen.getByTestId("portfolio-desk")).toBe(box); expect(text("seat-status-stub")).toBe("Withdrawn to your wallet."); expect(text("portfolio-idle")).toContain("RAY"); expect(said()).not.toMatch(/No position/);
-    fireEvent.click(screen.getByTestId("portfolio-desk-shut")); expect(screen.queryByTestId("portfolio-idle")).toBeNull(); await waitFor(() => expect(screen.getByTestId("lean-no-positions")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("portfolio-desk-shut")); expect(screen.queryByTestId("portfolio-idle")).toBeNull(); expect(document.activeElement?.id).toBe("positions"); await waitFor(() => expect(screen.getByTestId("lean-no-positions")).toBeTruthy());
   });
 
   it("the profit says when funding is not in it", async () => {

@@ -52,7 +52,8 @@ const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they sta
       </>}
     {openBlockLine(noted(it)) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
     {flags && it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="px-1.5 text-[12px] text-warn">This token: {flagWords(it.flags).join(", ")}</p> : null}
-    <MarketWarnings it={noted(it)} />
+    {/* "not listed" is said by the line above; the short word under it would say it again */}
+    {noted(it).unlisted && !noted(it).priceCheck ? null : <MarketWarnings it={noted(it)} />}
   </div>
 );
 
@@ -78,15 +79,15 @@ function useFootLine(it: MarketItem, seat: Page["seat"]) {
 
 type Page = ReturnType<typeof useTradePage>;
 const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
-  const { m, names, w, buys, setBuys, seat, entry, live, name, now } = page, key = it.address.toBase58(), wallet = w.publicKey?.toBase58() ?? null;
-  const phone = useMedia(PHONE), wide = useMedia(RAIL), positions = usePositions(), [info, setInfo] = useState(false), said = useRef(""), middle = useRef<HTMLDivElement>(null), dock = useDockHeight(middle);
+  const { m, names, w, buys, setBuys, seat, entry, live, name, nameOf, drawn, now } = page, key = it.address.toBase58(), wallet = w.publicKey?.toBase58() ?? null;
+  const phone = useMedia(PHONE), wide = useMedia(RAIL), held = usePositions(), positions = { ...held, rows: held.rows?.map((r) => (r.item ? { ...r, name: nameOf(r.item) } : r)) }, [info, setInfo] = useState(false), said = useRef(""), middle = useRef<HTMLDivElement>(null), dock = useDockHeight(middle);
   useSideKeys(); useFootLine(it, seat);
   useOrderToast(seat, name, () => said.current, key);
   const settingUp = !!it.trading && it.trading.stage !== "ready", rules = <MarketInfo it={it} m={m} />;
   // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled; a close that is only asked for stays in it, with how long it takes
   const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good" && seat.status.was === undefined;
   useEffect(() => { if (good) setClosing(false); }, [good]);
-  const nameOf = (x: MarketItem) => (x === it ? name : m.nameOf(x)), bar = { it, list: live, all: m.ordered, wallet: w.publicKey ?? null, nameOf }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
+  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
   const ticket = (
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">
       {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} onClose={close} />
@@ -98,7 +99,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   if (phone) return <><Phone key={key} bar={bar} it={it} d={seat} p={positions} names={names} wallet={wallet} notices={notices} chart={chart} ticket={ticket} info={rules} buys={buys} setBuys={setBuys} closing={closing} onClose={close} />{sheet}</>;
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_316px] gap-1 min-[90rem]:grid-cols-[232px_minmax(0,1fr)_316px]">
-      {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden rounded-panel bg-panel"><Rail it={it} live={live} all={m.ordered} wallet={w.publicKey ?? null} nameOf={nameOf} /></aside> : null}
+      {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden rounded-panel bg-panel"><Rail it={shown.it} live={shown.live} all={shown.all} wallet={w.publicKey ?? null} nameOf={nameOf} /></aside> : null}
       <div ref={middle} className="flex min-h-0 min-w-0 flex-col">
         <MarketBar {...bar} beside={wide} onInfo={() => setInfo(true)} />
         <div className="h-1 shrink-0" />
@@ -123,7 +124,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
       <h1 className="sr-only">{`${name} perpetual`}</h1>
       <DeploymentGate error={lookOnly && it ? null : app.error} ready={!!app.adapter || (lookOnly && !!it)} loading={unanswered ? <><Over><Retrying error="" testid="lean-trade-retrying" /></Over><TradeFrame /></> : <TradeFrame />}>
         {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address." action={<ButtonLink kind="act" href="/markets">Browse markets</ButtonLink>} /></Pad>
-          : lookOnly && it ? <Pad><LookMarket it={it} name={m.nameOf(it)} m={m} /></Pad>
+          : lookOnly && it ? <Pad><LookMarket it={page.drawn(it)} name={name} m={m} /></Pad>
           : it === undefined ? <>{m.error ? <Over><Retrying error={m.error} testid="lean-trade-retrying" /></Over> : null}<TradeFrame /></>
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
           : it && looking && it.trading?.stage === "no-risk" && it.markPrice === 0n && !it.riskCfg ? <Pad><Empty testid="lean-trade-opening" title="Your market is open. It shows up here within a few seconds." /></Pad>

@@ -60,18 +60,19 @@ function TickerContent({ items, colorClass, dotClass }: { items: string[]; color
 }
 
 export function TickerBanner() {
-  const [network, setNetwork] = useState<Network>("mainnet");
+  // the build's own network from the first (server) render, so a devnet page never paints the mainnet strip; the effect adds a local override
+  const [network, setNetwork] = useState<Network>(process.env.NEXT_PUBLIC_DEFAULT_NETWORK?.trim() === "devnet" ? "devnet" : "mainnet");
   useEffect(() => { setNetwork(getConfig().network); }, []);
 
   const pathname = usePathname();
+  // No moving strip on the Lean build (owner, 26 Dec)
+  if (isLeanEngine()) return null;
   if (pathname && WORKSTATION_ROUTES.some((r) => pathname === r || pathname.startsWith(r + "/"))) {
     return null;
   }
 
   const isMainnet = network === "mainnet";
-  const all = isMainnet ? MAINNET_ITEMS : DEVNET_ITEMS;
-  // Lean markets: most start without an insurance fund, and each has its own leverage limit
-  const items = isLeanEngine() ? all.filter((t) => !/insurance fund|x leverage/.test(t)) : all;
+  const items = isMainnet ? MAINNET_ITEMS : DEVNET_ITEMS;
   const borderClass = isMainnet ? "border-[var(--accent)]/15" : "border-[var(--warning)]/15";
   const bgClass = isMainnet ? "bg-[var(--accent)]/[0.03]" : "bg-[var(--warning)]/[0.03]";
   const colorClass = isMainnet ? "text-[var(--accent)]/70" : "text-[var(--warning)]";

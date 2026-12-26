@@ -1,5 +1,5 @@
 "use client";
-/** A page that stopped, or is not there: what happened in one line, that nothing was lost, and the next step. What the program said is one press away, for a report. */
+/** A page that stopped, or is not there: what happened in one line, that nothing was lost, and the next step. The number for a report, if there is one, stands under it. */
 import { useEffect, type FC, type ReactNode } from "react";
 import * as Sentry from "@sentry/nextjs";
 import { reportClientError } from "@/lib/obs/client-error-browser";
@@ -21,8 +21,9 @@ export const PageFault: FC<{ error: Error & { digest?: string }; reset: () => vo
   }, [error, where]);
   return (
     <Fault title="This page stopped" actions={<><Button kind="act" onClick={reset}>Try again</Button><ButtonLink href={back.href}>{back.label}</ButtonLink></>}>
-      <p>Your money and your positions are on the chain and are not touched by this.</p>
-      <details className="mt-2"><summary className="cursor-pointer py-1 hover:text-ink">What went wrong</summary><p className="break-words text-label">{error.message || "No reason was given."}{error.digest ? ` (${error.digest})` : ""}</p></details>
+      <p>Your money and your positions are on the chain and are not touched by this. If you had just sent a transaction, check your portfolio before repeating it.</p>
+      {/* never error.message: it is a developer's text. The console and the report have it */}
+      {error.digest ? <p className="mt-2 text-label">For a report: <span className="fig">{error.digest}</span></p> : null}
     </Fault>
   );
 };
