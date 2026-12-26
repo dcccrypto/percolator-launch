@@ -15,6 +15,8 @@ export interface MoneyEvent { kind: string; subject: string | null; amount: stri
 /** the answer of the events list may be cut at this length (useIndexerEvents asks for so many) */
 export const EVENTS_ASKED = 1000;
 export interface InOut { put: bigint; taken: bigint }
+/** the record does not hold a press that was sent from here: it is behind the chain, and a sum of it beside the pool as it now is would read as money lost or won */
+export const behind = (events: readonly MoneyEvent[], sent: readonly string[]): boolean => sent.some((s) => !events.some((e) => e.signature === s));
 /**
  * What went into the liquidity account and out of it, as the chain recorded it: plain deposits and withdrawals of that account. null = the record cannot be whole: not read, cut, or without
  * the deposit that every market starts with.

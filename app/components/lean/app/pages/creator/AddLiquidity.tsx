@@ -18,7 +18,7 @@ import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { Button, Field, Help, moneyText } from "../../../kit";
 
-export const AddLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; market: PublicKey; disabled?: boolean; after: () => unknown }> = ({ ctx, wallet, market, disabled, after }) => {
+export const AddLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; market: PublicKey; disabled?: boolean; after: () => unknown; onSent?: (signature: string) => void }> = ({ ctx, wallet, market, disabled, after, onSent }) => {
   const id = market.toBase58(), me = wallet.toBase58(), w = useWalletCompat();
   const [busy, setBusy] = useOfWallet(me, false), [said, setSaid] = useOfWallet<string | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null, id), box = useTypedAmount("add-liquidity", id), text = box.text ?? "", amount = parseUnits(text, 6);
@@ -27,7 +27,7 @@ export const AddLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; market: P
   const add = async () => {
     if (amount === null || !pressed.take()) return;
     setBusy(true); setSaid(null); const settle = box.sending(), t = moneyToast("Add liquidity");
-    try { await addLiquidityFlow({ ctx, ...bind().deps(w, wallet), onStatus: t.step }, { market, amount }); settle("landed"); t.done(`${moneyText(amount)} is in your pool.`); }
+    try { const { signature } = await addLiquidityFlow({ ctx, ...bind().deps(w, wallet), onStatus: t.step }, { market, amount }); onSent?.(signature); settle("landed"); t.done(`${moneyText(amount)} is in your pool.`); }
     catch (e) { settle(outcomeOf(e)); setSaid(t.error(e)); }
     finally { pressed.free(); setBusy(false); invalidateReads(); await st.mutate().catch(() => {}); after(); setTimeout(() => { invalidateReads(); void st.mutate(); after(); }, 1_500); } // the app's RPC repeats an answer for a second
   };

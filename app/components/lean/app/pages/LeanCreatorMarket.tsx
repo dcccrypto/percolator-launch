@@ -4,7 +4,7 @@
  * /my-markets/<market>: one market for the person whose money is its pool. The pool meter, what the liquidity made, who is on the other side, what a price move would do, the fees,
  * the loss buffer, and taking out and adding. There is no staking for others: only the creator provides liquidity and loss buffer.
  */
-import { useState, type FC, type ReactNode } from "react";
+import { useEffect, useState, type FC, type ReactNode } from "react";
 import useSWR from "swr";
 import { useParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
@@ -17,7 +17,7 @@ import { readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
 import { closedMarketsOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { readBuffer } from "@/lib/engine/addons/buffer";
 import { stageLine } from "@/lib/engine/addons/views/enable";
-import { EVENTS_ASKED, holdersOf, moneyInOut, poolResult, poolWorth } from "@/lib/engine/addons/views/pool-book";
+import { behind, EVENTS_ASKED, holdersOf, moneyInOut, poolResult, poolWorth } from "@/lib/engine/addons/views/pool-book";
 import { FILLS_LIMIT } from "@/lib/engine/entry";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
@@ -43,9 +43,12 @@ const toneOf = (v: bigint | null | undefined) => (typeof v !== "bigint" || v ===
 const col = "flex min-w-0 flex-col gap-1 max-lg:contents";
 
 /** what the liquidity made: from the chain's own record of what went in and came out, and the fees beside it */
-const Result: FC<{ /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; fees: bigint | null | undefined; chart: ReactNode }> = ({ pool, worth, lpPortfolio, fees, chart }) => {
-  const events = useIndexerEvents({ actor: lpPortfolio, limit: EVENTS_ASKED });
-  const io = !lpPortfolio || !events.enabled ? null : events.rows ? moneyInOut(events.rows, lpPortfolio) : events.error ? null : undefined;
+const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; fees: bigint | null | undefined; chart: ReactNode }> = ({ sent, pool, worth, lpPortfolio, fees, chart }) => {
+  const [late, setLate] = useState(false);
+  const events = useIndexerEvents({ actor: lpPortfolio, limit: EVENTS_ASKED }, late ? 3_000 : undefined);
+  const missing = !!events.rows && behind(events.rows, sent);
+  useEffect(() => setLate(missing), [missing]);
+  const io = !lpPortfolio || !events.enabled ? null : missing ? undefined : events.rows ? moneyInOut(events.rows, lpPortfolio) : events.error ? null : undefined;
   const result = worth === undefined || io === undefined ? undefined : worth === null || io === null ? null : poolResult(worth, io);
   const net = result === undefined || fees === undefined ? undefined : result === null || fees === null ? null : result + fees;
   const money = (v: bigint | null | undefined) => (v === undefined ? "…" : moneyText(v));
@@ -90,9 +93,12 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   const line = lpPortfolio ? poolLine(trades.rows, id, marks.data, { at: Date.now(), px: mark }) : null;
   const holders = held ? holdersOf(trades.rows, id, mark, held) : null;
   // the bar shows what is taken of the pool; that nothing new opens is said once, under it
-  const room = (units: bigint | undefined) => (view === null || view === undefined ? null : worthOf(units!, mark));
+  const room = (units: bigint | undefined) => (view === null || view === undefined || input?.lpEquity === 0n ? null : worthOf(units!, mark));
   const crowd = view ? (view.utilBuyBps >= view.utilSellBps ? { side: "long" as const, bps: view.utilBuyBps } : { side: "short" as const, bps: view.utilSellBps }) : null;
   const [move, setMove] = useState<"out" | "add">("out");
+  // kept here: a result line that is dismissed takes its transaction with it
+  const [sent, setSent] = useState<readonly string[]>([]), noteSent = (s: string) => setSent((was) => (was.includes(s) ? was : [...was, s]));
+  useEffect(() => { for (const r of lm.lpResults) if (cfg && r.cfg === cfg.toBase58() && r.outcome.kind === "sent") noteSent(r.outcome.signature); }, [lm.lpResults]); // eslint-disable-line react-hooks/exhaustive-deps
   const needsEnable = !!it.trading && it.trading.stage !== "ready" && !ended && !!wallet && isCreator(it, wallet);
 
   return (
@@ -106,7 +112,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
           {closesOnly && !ended ? <p className="mt-2 text-warn">No new positions now: traders can only close.</p> : null}
           {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={input ? input.lpEquity : null} /></div> : null}
         </Card>
-        {lp ? <Result pool={input ? input.lpEquity : null} worth={worth} lpPortfolio={lpPortfolio} fees={fees} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
+        {lp ? <Result sent={sent} pool={input ? input.lpEquity : null} worth={worth} lpPortfolio={lpPortfolio} fees={fees} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
         <Card title="Against the pool" testid="creator-against" className="max-lg:order-4">
           <div className="px-3 pb-2">
             <Facts>
@@ -125,7 +131,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
             {!ended ? <Segmented label="Take out or add" value={move} onChange={setMove} options={[{ id: "out", label: "Take out", testid: "creator-move-out" }, { id: "add", label: "Add", testid: "creator-move-add" }]} /> : <h2 className="text-lead font-semibold">Take out</h2>}
             {move === "out" || ended
               ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={cfg} wallet={wallet!} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} onEnd={lm.endMarket} onClear={lm.clearRecords} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} />
-              : <div className="mt-3"><AddLiquidity key={wallet!.toBase58()} ctx={ctx} wallet={wallet!} market={it.address} disabled={busy} after={() => { void liq.mutate(); void lm.refresh(); }} /></div>}
+              : <div className="mt-3"><AddLiquidity key={wallet!.toBase58()} ctx={ctx} wallet={wallet!} market={it.address} disabled={busy} onSent={noteSent} after={() => { void liq.mutate(); void lm.refresh(); }} /></div>}
           </Card>
         ) : <div className="max-lg:order-2">{wallet ? <Card pad testid="creator-readonly"><p className="text-soft">Only the wallet that provides this market&apos;s liquidity can move it.</p></Card> : <ConnectPrompt what="see this market's result and move your money" testid="creator-connect" />}</div>}
         {creator && earned ? (
@@ -135,7 +141,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
               <Fact label="To you">{percentText(Number(earned.shareBps) / 100, { dp: 0 })}</Fact>
               <Fact label="To the loss buffer">{percentText(Number(earned.bufferBps) / 100, { dp: 0 })}</Fact>
             </Facts>
-            {lp && ctx && earned.shareBps > 0n && !closesOnly && it.trading?.stage === "ready" ? <FeesToLiquidity key={wallet!.toBase58()} ctx={ctx} wallet={wallet!} e={earned} disabled={busy || claiming.busy !== null} after={() => earnings.mutate()} /> : null}
+            {lp && ctx && earned.shareBps > 0n && !closesOnly && it.trading?.stage === "ready" ? <FeesToLiquidity key={wallet!.toBase58()} ctx={ctx} wallet={wallet!} e={earned} disabled={busy || claiming.busy !== null} onSent={noteSent} after={() => earnings.mutate()} /> : null}
           </Card>
         ) : null}
         {ctx ? <Card title="Loss buffer" testid="creator-buffer" pad className="max-lg:order-6"><BufferBlock ctx={ctx} wallet={creator ? wallet : null} market={it.address} balance={account.tokenBalance} />{!creator && wallet ? <BufferPanel ctx={ctx} wallet={wallet} market={it.address} disabled={busy} title="Your part" /> : null}</Card> : null}

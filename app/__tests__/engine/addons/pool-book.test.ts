@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { againstTraders, holdersOf, moneyInOut, onMove, poolResult, poolWorth, EVENTS_ASKED, type PoolFill } from "@/lib/engine/addons/views/pool-book";
+import { behind, againstTraders, holdersOf, moneyInOut, onMove, poolResult, poolWorth, EVENTS_ASKED, type PoolFill } from "@/lib/engine/addons/views/pool-book";
 import { FILLS_LIMIT } from "@/lib/engine/entry";
 
 const M = "market", u = 1_000_000n; // one unit, one dollar
@@ -57,4 +57,14 @@ describe("holdersOf: who holds what against the pool", () => {
     expect(h.map((x) => [x.trader, x.held, x.entry, x.pnl])).toEqual([["a", 50n * u, 1_000_000n, 10n * u], ["b", -30n * u, 1_100_000n, -3n * u]]);
   });
   it("names nobody when the sums do not match the chain", () => { expect(holdersOf(fills, M, 1_200_000n, { long: 60n * u, short: 30n * u })).toBeNull(); });
+});
+
+describe("a record that is behind the chain", () => {
+  const events = [{ kind: "collateral_deposit", subject: "pfl", amount: "1100000000", signature: "a" }];
+  it("is behind while a withdrawal sent from here is not in it, and not after", () => {
+    expect(behind(events, [])).toBe(false);
+    expect(behind(events, ["a"])).toBe(false);
+    expect(behind(events, ["a", "w"])).toBe(true);
+    expect(behind([...events, { kind: "collateral_withdraw", subject: "pfl", amount: "1102968119", signature: "w" }], ["a", "w"])).toBe(false);
+  });
 });
