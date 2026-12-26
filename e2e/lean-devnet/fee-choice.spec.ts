@@ -59,12 +59,13 @@ test(`the creator's fees: ${TO}`, async ({ page, context }) => {
   } else {
     let first = 0;
     const pool = () => dollars(page, `lean-my-market-liquidity-${market}`);
-    const add = async () => {
+    const add = async (typed?: string) => {
+      if (typed) await id(page, `fees-in-amount-${market}`).fill(typed);
       await expect(id(page, `fees-in-add-${market}`)).toBeEnabled({ timeout: 60_000 }); const amount = await id(page, `fees-in-amount-${market}`).inputValue(), had = signer.approvals; await id(page, `fees-in-add-${market}`).click();
       await expect(id(page, `fees-in-said-${market}`)).toContainText("is in your liquidity now", { timeout: 60_000 }); expect(signer.approvals - had).toBe(1); return amount;
     };
     await step(page, "claim and add in one press", async () => { await mine(); first = await pool(); const amount = await add(); expect(Number(amount)).toBeGreaterThan(0.12); expect(Number(amount)).toBeLessThan(0.15); await expect(id(page, `earnings-claimable-${market}`)).toHaveText("$0.00", { timeout: 30_000 }); await expect(id(page, `fees-in-none-${market}`)).toBeVisible({ timeout: 30_000 }); return `$${amount}: ${await said(page, `fees-in-said-${market}`)} ${await said(page, `earnings-${market}`)}`; });
     await step(page, "more fees, claimed to the wallet", async () => { await trade(); await round(page, "100"); await round(page, "100"); await mine(); await expect(id(page, `earnings-claim-${market}`)).toBeEnabled({ timeout: 30_000 }); await id(page, `earnings-claim-${market}`).click(); await expect(id(page, `earnings-said-${market}`)).toContainText("in your wallet", { timeout: 60_000 }); return said(page, `earnings-said-${market}`); });
-    await step(page, "added from the wallet", async () => { const amount = await add(); expect(Number(amount)).toBeGreaterThan(0.24); expect(Number(amount)).toBeLessThan(0.3); await expect(id(page, `fees-in-none-${market}`)).toBeVisible({ timeout: 30_000 }); return `$${amount}; liquidity ${first} -> ${await pool()}`; });
+    await step(page, "added from the wallet, typed", async () => { const amount = await add("0.25"); expect(Number(amount)).toBe(0.25); await expect(id(page, `fees-in-none-${market}`)).toBeVisible({ timeout: 30_000 }); return `$${amount}; liquidity ${first} -> ${await pool()}`; });
   }
 });

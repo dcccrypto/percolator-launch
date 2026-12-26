@@ -86,7 +86,9 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const sideOi = it.limitsInput ? (buys ? it.limitsInput.market.oiLong : it.limitsInput.market.oiShort) : 0n;
   // the smaller of what the pool can take and what the token's own pools allow
   const free = it.limits ? ((buys ? it.limits.roomBuy : it.limits.roomSell) * base) / 1_000_000n : null, usedUsd = ((it.limits ? (buys ? it.limits.usersLong : it.limits.usersShort) ?? sideOi : sideOi) * (base > it.markPrice ? base : it.markPrice)) / 1_000_000n, under = capUsd == null ? null : capUsd > usedUsd ? capUsd - usedUsd : 0n;
-  const room = free === null ? under : under === null || free < under ? free : under;
+  // and Core's own count of contracts a side, fixed at launch: the same one the slider and the stop line read
+  const coreLeft = room_ === undefined || !core || core.maxOi <= 0n ? null : ((room_ > 0n ? room_ : 0n) * base) / 1_000_000n;
+  const room = [free, under, coreLeft].reduce<bigint | null>((a, b) => (a === null || (b !== null && b < a) ? b : a), null);
   const users = it.limits ? (buys ? it.limits.usersLong : it.limits.usersShort) ?? sideOi : sideOi, dear = base > it.markPrice ? base : it.markPrice;
   // the part of the order that opens: the rest closes what is held on the other side
   const added = q && q > turns ? q - turns : 0n;
@@ -115,7 +117,11 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const cost = (q && gate.block) || (!it.margins && (opens || !q)) ? null : expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd, held, buys, qty: q ? q : least, feeBps: it.margins?.tradeFeeBps ?? 0n }), from = q ? "" : "from ";
   const busy = d.busy !== null || a.actions.busy !== null, asked = !!view?.seat.asked;
   const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !box.resting && !(noSeat && cashBox.resting) && !stop && !away && !asked && !!q && q > 0n && (noSeat ? !!paying && paying > 0n && !short : equity > 0n || !opens);
-  const send = () => { if (canSend && q) void d.trade({ buys, qty: q, worst, reduceOnly: !opens }, d.mayTrade ? undefined : noSeat ? { amount: paying ?? 0n, done: cashBox.sending(formatUnits(start, 6, 2)) } : { amount: 0n }, box.sending()); };
+  // a first order takes the money box and the consent line away, both above the button: from the press on they keep their room, so the button stays under the finger
+  const moneyAt = useRef<HTMLDivElement>(null), consentAt = useRef<HTMLParagraphElement>(null), [kept, setKept] = useState<{ of: string; money: number | null; consent: number | null } | null>(null);
+  const of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, held_ = kept?.of === of ? kept : null;
+  const keep = () => setKept({ of, money: moneyAt.current ? moneyAt.current.offsetHeight : held_?.money ?? null, consent: consentAt.current ? consentAt.current.offsetHeight : held_?.consent ?? null });
+  const send = () => { if (canSend && q) keep(), void d.trade({ buys, qty: q, worst, reduceOnly: !opens }, d.mayTrade ? undefined : noSeat ? { amount: paying ?? 0n, done: cashBox.sending(formatUnits(start, 6, 2)) } : { amount: 0n }, box.sending()); };
   const asText = (v: bigint) => (inUsd ? formatUnits((v * base) / 1_000_000n, 6, 2) : formatUnits(tokenQty(v, per), 6, 6));
   const setQty = (v: bigint) => box.type(asText(v));
   // the last leverage chosen: while the box still holds what the slider put there, the size follows the money. A price that moves changes nothing in the box
@@ -154,8 +160,14 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
     <section data-testid="seat-ticket" aria-label="Order" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] p-3 md:p-3.5">
       <div className="mb-2.5 flex gap-1.5" role="group" aria-label="Side">{side(true)}{side(false)}</div>
 
+      {held_?.money != null && view && (
+        <div data-testid="seat-money-kept" className="mb-3" style={{ minHeight: held_.money }}>
+          <div className="mb-1 text-[12px] text-[var(--text-secondary)]">Money for this market</div>
+          <p className="text-[12px] leading-[18px] text-[var(--text-secondary)]">Your deposit is in.</p>
+        </div>
+      )}
       {connected && noSeat && (
-        <div className="mb-3">
+        <div ref={moneyAt} className="mb-3">
           <div className="mb-1 flex items-center justify-between gap-2">
             <label htmlFor="seat-money" className={label}>Money for this market</label>
             <span className="text-[12px] tabular-nums text-[var(--text-secondary)]">wallet {a.tokenBalance == null ? "…" : usd(a.tokenBalance)}</span>
@@ -194,7 +206,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
       <dl className="mt-3 space-y-1.5 border-t border-[var(--border)]/60 pt-3">
         {/* always there, so that the button stays where it is when the box empties */}
         <Row name={closing ? "You get out at" : "You get in at"} title="What this order is expected to fill at. The price can move until it fills" testid="seat-expected"
-          beside={cost ? <span className={quiet} title={offText(cost, buys)}><span data-testid="seat-off">{from && <span className="sr-only">{from}</span>}{cost.offBps === 0n ? "" : cost.offBps > 0n === buys ? "+" : "−"}{pct(cost.offBps < 0n ? -cost.offBps : cost.offBps)}</span><span className="max-[359px]:sr-only"> vs now</span> · </span> : null}>{cost ? <>{from && <span className={quiet}>{from}</span>}{px(cost.px)}</> : "–"}</Row>
+          beside={cost ? <span className={from ? "sr-only" : quiet} title={offText(cost, buys)}><span data-testid="seat-off">{from && <span className="sr-only">{from}</span>}{cost.offBps === 0n ? "" : cost.offBps > 0n === buys ? "+" : "−"}{pct(cost.offBps < 0n ? -cost.offBps : cost.offBps)}</span><span className="max-[359px]:sr-only"> vs now</span> · </span> : null}>{cost ? <>{from && <span className={quiet}>{from}</span>}{px(cost.px)}</> : "–"}</Row>
         <Row name={closing ? "Cost to close" : "You pay to open"} title="How much worse than the price now this order fills, and the fee, together" testid="seat-cost">{cost ? <><span className={quiet}>{from}{pct(cost.totalBps)}</span>{q ? <><span className={quiet}> · </span>{usd(cost.usd)}</> : null}</> : "–"}</Row>
         {lost && <Row name={liq === "none" ? "Liquidation price" : "Liquidation at"} title={liq === "none" ? "None: your money covers the whole position" : "At this price the position is closed, and what is left behind it can be lost. Funding is not included"} testid="seat-liq">{adds && held !== 0n && liq !== null && pos?.health ? `${pos.health.liqPrice === null ? "none" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "none" : px(liq)}</Row>}
         <Row name={buys ? "You pay at most" : "You get at least"} title="A worse price than this is refused, and nothing happens" testid="seat-worst">{q && !gate.block ? tokenLimitText(worst, buys, per) : "–"}</Row>
@@ -213,7 +225,8 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
 
       {!connected ? <div className="mt-3 [&_button]:w-full"><ConnectButton /></div> : (
         <>
-          {view !== undefined && d.knows && !d.mayTrade && !away && <p data-testid="seat-consent" className="mt-2 text-[12px] leading-[18px] text-[var(--text-secondary)]">{CONSENT}<Loses d={d} /></p>}
+          {view !== undefined && d.knows && !d.mayTrade && !away ? <p ref={consentAt} data-testid="seat-consent" className="mt-2 text-[12px] leading-[18px] text-[var(--text-secondary)]">{CONSENT}<Loses d={d} /></p>
+            : held_?.consent != null && d.mayTrade ? <p data-testid="seat-consent-kept" className="mt-2 text-[12px] leading-[18px] text-[var(--text-secondary)]" style={{ minHeight: held_.consent }}>This browser can trade this market now. It can never withdraw.</p> : null}
           <BusyButton className={`mt-2 scroll-mb-20 ${grows} text-[13px]!`} fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="seat-submit" disabled={!canSend} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : d.mayTrade ? "Sending" : "Confirm in wallet"} onClick={send}
             style={canSend || sending ? { background: buys ? "var(--long)" : "color-mix(in srgb, var(--short) 80%, black)", borderColor: "transparent", color: buys ? "var(--on-long)" : "#fff" } : undefined}>
             {sending ? said.current : go}

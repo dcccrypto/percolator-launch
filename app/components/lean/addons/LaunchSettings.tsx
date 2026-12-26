@@ -166,6 +166,7 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
   <div className="text-[13px] leading-5">
     <p data-testid="launch-risk" className="text-[var(--warning)]">You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position. One open position, however small, keeps it locked in.</p>
     {/* 34 of 75 market runs at 1 % and 29 of 75 at 2 % on young or wild tokens: lanes/economics-1225/RESULT-c30.md section 3; the same 34 and 29 on the launch controller feda1b01 */}
+    <p data-testid="launch-loss-tests" className="mt-1 text-[var(--warning)]">In our tests the worst run lost $276 of $1,000. A thin token&apos;s price can be pushed: then even $1,000 is not safe.</p>
     {wild && <p data-testid="launch-wild" className="mt-1 text-[var(--warning)]">In 2 of 5 tests the creator lost money.</p>}
     <details data-testid="launch-know" className="mt-1 text-[13px] text-[var(--text-secondary)]">
       <summary className="inline-flex min-h-10 cursor-pointer select-none items-center text-[var(--text)] underline decoration-[var(--border-hover)] underline-offset-4">Risks</summary>
