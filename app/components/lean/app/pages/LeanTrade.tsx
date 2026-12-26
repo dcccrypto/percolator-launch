@@ -29,6 +29,7 @@ import { MarketInfo } from "../trade/MarketInfo";
 import { useTradePage } from "../trade/page";
 import { TERMINAL, TradeFrame } from "../trade/TradeFrame";
 import { DeploymentGate, Retrying } from "../ui";
+import { setShellStatus } from "../../shell/status";
 
 /** a market that is not in the list yet is looked for: trade/page.ts */
 export { LOOK_EVERY_MS, LOOK_TRIES } from "../trade/page";
@@ -66,11 +67,19 @@ function useSideKeys() {
   }, []);
 }
 
+/** the line at the foot of the window: whether orders are answered here, and how long the last fill took. Nothing measured: nothing said */
+function useFootLine(it: MarketItem, seat: Page["seat"]) {
+  const { away, prices } = seat.lane, price = !it.bySeat ? null : away ? "stopped" : prices.length ? "live" : null, ms = seat.status?.tone === "good" ? seat.status.ms : undefined;
+  useEffect(() => { setShellStatus({ price }); }, [price]);
+  useEffect(() => { if (ms !== undefined) setShellStatus({ fillSecs: ms / 1000 }); }, [ms]);
+  useEffect(() => () => setShellStatus({ price: null, fillSecs: null }), []);
+}
+
 type Page = ReturnType<typeof useTradePage>;
 const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   const { m, names, w, buys, setBuys, seat, entry, live, name, now } = page, key = it.address.toBase58(), wallet = w.publicKey?.toBase58() ?? null;
   const phone = useMedia(PHONE), wide = useMedia(RAIL), positions = usePositions(), [info, setInfo] = useState(false), said = useRef(""), middle = useRef<HTMLDivElement>(null), dock = useDockHeight(middle);
-  useSideKeys();
+  useSideKeys(); useFootLine(it, seat);
   useOrderToast(seat, name, () => said.current);
   const settingUp = !!it.trading && it.trading.stage !== "ready", rules = <MarketInfo it={it} m={m} />;
   // without the price servers a close is asked with the wallet, and a market that has ended or a position cut down to nothing is left another way: the dialog explains it, one press does not
@@ -86,7 +95,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   const chart = <LeanChart it={it} d={seat} entry={entry} />;
   if (phone) return <Phone key={key} bar={bar} it={it} d={seat} p={positions} names={names} wallet={wallet} notices={notices} chart={chart} ticket={ticket} info={rules} buys={buys} setBuys={setBuys} />;
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_316px] gap-1 min-[1440px]:grid-cols-[232px_minmax(0,1fr)_316px]">
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_316px] gap-1 min-[90rem]:grid-cols-[232px_minmax(0,1fr)_316px]">
       {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden rounded-panel bg-panel"><Rail it={it} live={live} all={m.ordered} wallet={w.publicKey ?? null} nameOf={m.nameOf} /></aside> : null}
       <div ref={middle} className="flex min-h-0 min-w-0 flex-col">
         <MarketBar {...bar} beside={wide} onInfo={() => setInfo(true)} />
