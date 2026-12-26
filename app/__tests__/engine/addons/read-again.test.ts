@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** what a step reads before the wallet opens is asked again while the RPC is busy; a refusal is not, and a wait never ends in a prompt on a page the user left */
 import { describe, expect, it, vi } from "vitest";
-import { readAgain } from "@/lib/engine/addons/context";
+import { lookTwice, readAgain } from "@/lib/engine/addons/context";
 import { isBusyError } from "@/lib/engine/friendly-error";
 
 const BUSY = () => new Error('429 : {"jsonrpc":"2.0","error":{"code":-32429,"message":"Too many requests: the RPC is rate limited."}}');
@@ -36,5 +36,13 @@ describe("readAgain", () => {
     const read = vi.fn(async () => { throw BUSY(); });
     await expect(readAgain({ sleep: async () => { left = true; }, stopped: () => left }, read)).rejects.toThrow(/429/);
     expect(read).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("lookTwice", () => {
+  it("money that came in a moment ago is seen: too little is looked at once more, enough is not, and still too little is what it is", async () => {
+    const of = (...v: number[]) => { const waits: number[] = []; let n = 0; return { waits, n: () => n, go: () => lookTwice({ sleep: async (ms) => { waits.push(ms); } }, async () => v[n++]!, (x) => x >= 5) }; };
+    const a = of(0, 9), b = of(7), c = of(0, 1);
+    expect(await a.go()).toBe(9); expect(a.waits).toEqual([1_500]); expect(await b.go()).toBe(7); expect(b.waits).toEqual([]); expect(await c.go()).toBe(1); expect(c.n()).toBe(2);
   });
 });

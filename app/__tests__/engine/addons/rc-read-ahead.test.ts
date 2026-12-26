@@ -141,7 +141,7 @@ describe("the flows use it", () => {
     const plan = vi.fn(async (c: AddonsContext) => { seen.push(c); return { label: "t", signers: [], instructions: [] }; });
     let sends = 0;
     const sender = vi.fn(async () => { if (sends++ === 0) throw Object.assign(new Error("custom program error: 0x7e"), {}); return "sig"; }); // 126 oracleSameSlot: transient
-    await rcTradeFlow(mkDeps(ctx, h.data.owner, sender), { cfgAddress: cfgAddr, buys: false, qty: 1n, reduceOnly: true }, { read: read as never, plan: plan as never });
+    await rcTradeFlow(mkDeps(ctx, h.data.owner, sender), { cfgAddress: cfgAddr, buys: false, qty: 1n, reduceOnly: true, told: true }, { read: read as never, plan: plan as never });
     expect(seen).toHaveLength(3);                       // limits read, first plan, second plan
     expect(seen[0]).not.toBe(ctx); expect(seen[1]).toBe(seen[0]);   // the batch's context
     expect(seen[2]).toBe(ctx);                          // the re-plan: live reads
@@ -153,7 +153,7 @@ describe("the flows use it", () => {
     const h = await holder(), { ctx, lean } = world();
     lean.rememberAccount(h.data.owner, h.address);
     const seen: AddonsContext[] = [];
-    const read = vi.fn(async (c: AddonsContext) => { seen.push(c); return { marketAddress: mkt, input: { cfg: { market: mkt }, taker: { signed: 0n, recSigned: 0n }, market: { markPrice: 1n }, nowSlot: 1n, lpEquity: 0n, lpSigned: 0n, lpLock: null } as never }; });
+    const read = vi.fn(async (c: AddonsContext) => { seen.push(c); return { marketAddress: mkt, input: { cfg: { market: mkt, spreadBps: 100n, utilMaxBps: 200n }, taker: { signed: 0n, recSigned: 0n }, market: { markPrice: 1n, tradeFeeBps: 10n, liqFeeBps: 50n, imBps: 1_000n, mmBps: 500n, minMm: 1_000n, fundingCfg: 0n }, nowSlot: 1n, lpEquity: 0n, lpSigned: 0n, lpLock: null } as never }; });
     const plan = vi.fn(async (c: AddonsContext) => { seen.push(c); return { label: "t", signers: [], instructions: [] }; });
     const sender = vi.fn(async () => "sig");
     // relayCfg omitted = scan; the limit price is given so the open is not refused for lack of a quote; the halt scan may throw (no relay in this fixture): then the open is refused, so stub it out

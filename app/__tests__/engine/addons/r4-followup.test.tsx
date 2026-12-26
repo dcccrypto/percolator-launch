@@ -36,7 +36,7 @@ describe("N1: the no-prices line says what is true about Close", () => {
   it("tradeGate: position known -> the line does not say Close is off; unknown -> it does", () => {
     expect(tradeGate(null, true, U, false, true).block).toBe(NO_PRICES_LINE_CLOSE_ON);
     expect(tradeGate(null, true, U).block).toBe(NO_PRICES_LINE);
-    expect(NO_PRICES_LINE_CLOSE_ON).toMatch(/Close position still works/); expect(NO_PRICES_LINE_CLOSE_ON).not.toMatch(/Close are off/);
+    expect(NO_PRICES_LINE_CLOSE_ON).toMatch(/Close position stays on/); expect(NO_PRICES_LINE_CLOSE_ON).not.toMatch(/Close are off/);
     expect(NO_PRICES_LINE).toMatch(/Close are off/); expect(noPricesLine(true)).toBe(NO_PRICES_LINE_CLOSE_ON);
   });
   const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: 0n as never };

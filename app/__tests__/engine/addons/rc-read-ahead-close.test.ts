@@ -42,7 +42,7 @@ describe("closeRcPositionFlow", () => {
     let sends = 0;
     const sender = vi.fn(async () => { if (sends++ === 0) throw new Error("custom program error: 0x7e"); return "sig"; }); // 126: transient
     const d = { ctx, wallet: { publicKey: owner }, sender, sleep: async () => {} } as unknown as AddonFlowDeps;
-    const r = await closeRcPositionFlow(d, { cfgAddress: cfgAddr });
+    const r = await closeRcPositionFlow(d, { cfgAddress: cfgAddr, told: true });
     expect(r.signature).toBe("sig");
     expect(exitSpy).toHaveBeenCalledTimes(2);
     const [c1, c2] = [exitSpy.mock.calls[0][1], exitSpy.mock.calls[1][1]];

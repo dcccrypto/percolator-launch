@@ -6,8 +6,10 @@
 import type { Connection, PublicKey } from "@solana/web3.js";
 import type { WalletLike } from "@/lib/tx";
 import type { EngineAccount, EngineAdapter, EnginePlan } from "./types";
+import { PressChanged, positionChanged, sameSize, type Press } from "./press";
 import { sendWithRetry, sendPlan } from "./send";
 import { invalidateReads } from "./poll";
+import { SEATS_ONLY } from "./closed-dex";
 
 export interface FlowDeps {
   adapter: EngineAdapter;
@@ -17,12 +19,14 @@ export interface FlowDeps {
   onStatus?: (message: string) => void;
   sender?: typeof sendPlan;
   sleep?: (ms: number) => Promise<void>;
+  /** the press this flow was started by (./press.ts); its wallet is `wallet` */
+  press?: Press;
 }
 
 const say = (d: FlowDeps, m: string) => d.onStatus?.(m);
 const run = (d: FlowDeps, label: string, plan: () => Promise<EnginePlan>) => {
   say(d, label);
-  return sendWithRetry({ adapter: d.adapter, connection: d.connection, wallet: d.wallet, plan, sender: d.sender, sleep: d.sleep });
+  return sendWithRetry({ adapter: d.adapter, connection: d.connection, wallet: d.wallet, plan, sender: d.sender, sleep: d.sleep, check: d.press ? () => d.press!.check() : undefined });
 };
 const merge = (label: string, ...ps: EnginePlan[]): EnginePlan => ({
   label, instructions: ps.flatMap((p) => p.instructions), signers: ps.flatMap((p) => p.signers), created: ps.find((p) => p.created)?.created,
@@ -47,14 +51,19 @@ async function readAfter(d: FlowDeps, address: PublicKey): Promise<EngineAccount
 }
 export const CLOSE_NOT_SHOWN = "Your close went through, but the network has not shown your account yet. Check your positions before you press again.";
 
+/** longer than the RPC proxy keeps an answer */
+const ASK_AGAIN_MS = 1_600;
 export interface DepositResult { account: PublicKey; signature: string; created: boolean }
 
 /** Deposit into the wallet's trading account; creates the account in the SAME transaction when it has none (one wallet prompt). */
 export async function depositFlow(d: FlowDeps, amount: bigint): Promise<DepositResult> {
   if (amount <= 0n) throw new Error("deposit amount must be > 0");
+  if (d.adapter.seatsOnly) throw new Error(SEATS_ONLY);
   const owner = d.wallet.publicKey;
   invalidateReads(); // an action: look for the account afresh, a shared "no account" answer (30 s) must not make this create a second one
-  const existing = await d.adapter.findAccount(owner);
+  let existing = await d.adapter.findAccount(owner);
+  // the list it is looked up in can come back short without an error (scan.ts), and a second account would hide the first: asked twice before one is made
+  if (!existing) { await (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(ASK_AGAIN_MS); invalidateReads(); existing = await d.adapter.findAccount(owner); }
   const source = await d.adapter.quoteTokenAccount(owner);
   if (existing) {
     const { signature } = await run(d, "Depositing…", () => d.adapter.planDeposit({ owner, account: existing.address, sourceToken: source, amount }));
@@ -70,6 +79,8 @@ export async function depositFlow(d: FlowDeps, amount: bigint): Promise<DepositR
 }
 
 
+const signedOf = (p?: { side: string; size: bigint }): bigint => (!p ? 0n : p.side === "long" ? p.size : -p.size);
+
 /** Close the whole position on a market (several fills if the matcher clamps), then settle any flat-leg PnL so the capital is withdrawable. */
 export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageBps?: bigint; maxFills?: number }): Promise<{ signatures: string[]; account: EngineAccount | null }> {
   const owner = d.wallet.publicKey;
@@ -78,6 +89,7 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
   const signatures: string[] = [];
   for (let i = 0; i < (a.maxFills ?? 16); i++) {
     const held = acct.positions.find((p) => p.marketId === a.marketId && p.rawSize > 0n);
+    if (!signatures.length) d.press?.holds(signedOf(held)); // what was on the screen at the press
     if (!held) break;
     // Core's NETTED trade works in EFFECTIVE (ADL-scaled) units and opens any surplus over the leg's close cap as a fresh opposite position:
     // send the close cap (closeSize), never the raw basis. A leg with cap 0 (ADL dust) cannot be reduced by a trade.
@@ -85,7 +97,15 @@ export async function closeFlow(d: FlowDeps, a: { marketId: string; maxSlippageB
     const closeSize = held.closeSize;
     if (closeSize === undefined) throw new Error(`cannot work out a safe size to close ${a.marketId}: this engine did not report the position's close cap`);
     if (closeSize <= 0n) throw new Error(`the ${a.marketId} position cannot be closed with a trade: after auto-deleveraging its effective size rounds to 0`);
-    const { signature } = await run(d, `Closing ${a.marketId} (fill ${i + 1})…`, () => d.adapter.planClose({ owner, account: acct!.address, marketId: a.marketId, size: closeSize, maxSlippageBps: a.maxSlippageBps }));
+    let tried = 0;
+    const { signature } = await run(d, `Closing ${a.marketId} (fill ${i + 1})…`, async () => {
+      // a repeated send goes only for the very position the first was made for
+      if (tried++ > 0 && d.press) {
+        const now = (await d.adapter.findAccount(owner))?.positions.find((p) => p.marketId === a.marketId && p.rawSize > 0n);
+        if (now?.rawSize !== held.rawSize || now.side !== held.side || !sameSize(signedOf(now), signedOf(held))) throw new PressChanged(positionChanged(signedOf(held), signedOf(now)), signedOf(now));
+      }
+      return d.adapter.planClose({ owner, account: acct!.address, marketId: a.marketId, size: closeSize, maxSlippageBps: a.maxSlippageBps });
+    });
     signatures.push(signature);
     const now = await readAfter(d, acct.address);
     if (!now) throw new Error(CLOSE_NOT_SHOWN);

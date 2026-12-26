@@ -39,7 +39,7 @@ describe("a second identical transaction must not be a replay of the first (sile
     rememberLanded(mk(BH("A")));
     const t = mk(BH("A"));
     const conn = { getLatestBlockhash: vi.fn().mockResolvedValue({ blockhash: BH("A"), lastValidBlockHeight: 1 }) };
-    await freshenIfDuplicateOfLanded(conn as never, t, { sleep: async () => {}, attempts: 3 });
+    await expect(freshenIfDuplicateOfLanded(conn as never, t, { sleep: async () => {}, attempts: 3 })).rejects.toThrow(/nothing was sent/); // the same bytes would read as done
     expect(conn.getLatestBlockhash).toHaveBeenCalledTimes(3);
   });
 });

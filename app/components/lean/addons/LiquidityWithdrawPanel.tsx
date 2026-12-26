@@ -14,6 +14,7 @@ import type { LpResult } from "@/hooks/lean/addons/useMarketLimits";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { BoxNote } from "@/components/lean/BoxNote";
+import { explorerTx } from "@/components/lean/app/ui";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
 
@@ -42,7 +43,7 @@ export const LpResultLine: FC<{ r: LpResult; onDismiss: (id: number) => void; la
   return (
     <div data-testid={`lpw-result-${r.id}`} data-kind={o.kind} className="mt-2 flex flex-wrap items-start justify-between gap-2 rounded-sm border border-[var(--border)] p-2 text-[13px]">
       <p className={o.kind === "sent" ? "" : "text-[var(--danger,#c0392b)]"}>
-        {o.kind === "sent" ? <>Withdrawn: {what}. The test run showed it arriving in your wallet and the network confirmed the transaction ({o.signature.slice(0, 8)}…{o.signature.slice(-6)}).</> : <>{what}: {o.text}</>}
+        {o.kind === "sent" ? <>Withdrawn: {what} · <a className="underline" href={explorerTx(o.signature)} target="_blank" rel="noreferrer">View</a></> : <>{what}: {o.text}</>}
       </p>
       <button data-testid={`lpw-dismiss-${r.id}`} className="underline text-[12px]" onClick={() => onDismiss(r.id)}>Dismiss</button>
     </div>

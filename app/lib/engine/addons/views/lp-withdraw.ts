@@ -11,15 +11,21 @@
  */
 import { ComputeBudgetProgram, PublicKey, SystemProgram, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
-import { STATUS, parseMarket, parsePortfolio, refreshPortfolio, companions } from "@percolator/lean";
+import { STATUS, claimResolved, claimable, clearDeadLeg, parseMarket, parsePortfolio, refreshPortfolio, resolveMarket, simulateRefresh, companions, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { errorCodeOf, sendPlan, ENGINE_TX_COMPUTE_UNITS } from "../../send";
+import { untilStopped } from "@/lib/engine/stopped";
+import { PressChanged } from "../../press";
 import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, type WalletLike } from "@/lib/tx";
 import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-raw-signer";
 import { invalidateReads } from "../../poll";
+import { inDexOf } from "../in-dex";
 import type { EnginePlan } from "../../types";
 import { formatUnits } from "../../units";
 import { parseOwnedRiskCfg } from "./rc";
+import { AT_ONCE, othersIn, takeOut, type Other } from "../seat/losers";
+import { poolOf } from "../seat/read";
+import type { Pool } from "../seat/orders";
 
 const { riskController: RC } = companions;
 type RiskCfg = companions.riskController.RiskCfg;
@@ -48,27 +54,56 @@ export interface LiquidityState {
   book: LiquidityBook | null;
   destToken: PublicKey; destExists: boolean; destBalance: bigint;
   cfg: RiskCfg;
+  /** what else the withdrawal does in a market that has ended */ ends: Ends;
+}
+/** `clear`: the pool's own last position goes, and the margin behind it is free; `resolve`: nobody else has one, so the market can be settled; `claim`: the place of a gain that is then paid */
+interface Ends { clear: boolean; resolve: boolean; claim: number | null; /** the dead positions of others that go in front of it, and how many of them stay for the next time */ others?: TransactionInstruction[]; left?: number }
+/**
+ * The liquidity as the withdrawal finds it. Its own first step brings the account up to date, so a loss that is not settled yet is off the balance here already; and in a market that winds
+ * down it takes the pool's dead position away, which nobody else has a reason to do. The same goes for traders who lost and never came back: as long as one of them is in there the market cannot be
+ * settled, the gain is not paid, and the program keeps liquidity back as cover for them (1029). Anybody may take such a position away; its owner keeps what is left in their account.
+ */
+function settledBook(address: PublicKey, was: Portfolio, market: Market | null, pool: Pool | null = null, them: readonly Other[] = []): { book: LiquidityBook; ends: Ends } {
+  const r = market && was.legs.length && was.legs.every((l) => l.marketId === market.marketId) ? simulateRefresh(was, new Map([[was.legs[0]!.market.toBase58(), market]]), market.lastOracleSlot) : null, now = r?.ok ? r.portfolio : was;
+  const own = market ? now.legs.find((l) => l.marketId === market.marketId) : undefined, clear = !!r?.ok && market!.status === STATUS.WINDDOWN && !!own && own.rawBasis > 0n, ending = !!r?.ok && market!.status === STATUS.WINDDOWN;
+  let after = r?.ok ? [...r.markets.values()][0]! : market, left = 0; const others: TransactionInstruction[] = [];
+  if (clear) after = { ...after!, activeLegs: after!.activeLegs - 1n };
+  if (ending && pool) {
+    const id = pool.market.toBase58(), held = them.filter((o) => o.book.legs.some((l) => l.market.equals(pool.market) && l.rawBasis > 0n)); let n = 0;
+    for (const o of held) { const x = n < AT_ONCE ? takeOut(pool, o, new Map([[id, after!]]), market!.lastOracleSlot) : null; if (x) { n++; others.push(...x.ixs); after = x.markets.get(id)!; } }
+    left = held.length - n;
+  }
+  const resolve = ending && !!own && own.posPnl > 0n && after!.activeLegs === 0n;
+  // the settling is a step of the withdrawal, so what it pays is part of the balance already: Core shares out what the losers left, to everybody by their gain (op 16)
+  const paid = !!own && own.rawBasis === 0n && own.posPnl > 0n && market!.status === STATUS.RESOLVED, freed = clear ? own!.lockedMm : 0n;
+  const gain = paid ? claimable(market!, own!.posPnl) : resolve ? claimable({ resolvedNum: after!.realizedPool < after!.totalPosPnl ? after!.realizedPool : after!.totalPosPnl, resolvedDen: after!.totalPosPnl }, own!.posPnl) : 0n;
+  return {
+    ends: { clear, resolve, claim: resolve || paid ? own!.index : null, others, left },
+    book: {
+      address, capital: now.capital + freed + gain, lockedMm: now.totalLockedMm - freed, positions: now.legs.filter((l) => l.sideName !== "flat").length - (clear ? 1 : 0),
+      pendingPnl: paid || resolve ? 0n : now.legs.reduce((s, l) => s + l.posPnl, 0n), markets: was.legs.map((l) => l.market),
+    },
+  };
 }
 
-/** Read the cfg, the market, the liquidity, the wallet's USDC account and the wallet's own (SOL) account in ONE batch. Call `invalidateReads()` first when the answer must be newer than the page's shared reads. */
+/** `ctx`: any dex of our programs; the pool's own is taken from its cfg, so liquidity from before the markets moved comes out like any other. Read the cfg, the market, the liquidity, the wallet's USDC account and the wallet's own (SOL) account in ONE batch. Call `invalidateReads()` first when the answer must be newer than the page's shared reads. */
 export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<LiquidityState> {
   const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg");
-  const p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
-  RC.assertCfgBound(cfg, { percolator: p, dex, market: cfg.market, marketId: cfg.marketId });
+  const p = ctx.lean.deployment.programs.percolator;
+  RC.assertCfgBound(cfg, { percolator: p, dex: cfg.dex, market: cfg.market, marketId: cfg.marketId });
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.wallet);
   const [mktInfo, lpInfo, destInfo] = await ctx.conn.getMultipleAccountsInfo([cfg.market, cfg.lpPortfolio, dest], "confirmed");
   let market: ReturnType<typeof parseMarket> | null = null;
   if (mktInfo && mktInfo.owner.equals(p)) { try { market = parseMarket(Buffer.from(mktInfo.data)); } catch { market = null; } if (market && market.marketId !== cfg.marketId) market = null; } // only lamports at the address, or closed in place (magic gone), or another market opened there later: not this pool's market
   const pf = lpInfo ? parsePortfolio(Buffer.from(lpInfo.data)) : null;
-  const book: LiquidityBook | null = pf && {
-    address: cfg.lpPortfolio, capital: pf.capital, lockedMm: pf.totalLockedMm, positions: pf.legs.filter((l) => l.sideName !== "flat").length,
-    pendingPnl: pf.legs.reduce((s, l) => s + l.posPnl, 0n), markets: pf.legs.map((l) => l.market),
-  };
+  // a list that cannot be read holds nothing up: what is free goes out without it
+  const here = market?.status === STATUS.WINDDOWN && pf && market.activeLegs > (pf.legs.some((l) => l.marketId === market.marketId && l.rawBasis > 0n) ? 1n : 0n) ? inDexOf(ctx, cfg.dex) : null, pool = here ? poolOf(here, a.cfgAddress, cfg, cfg.marketId) : null;
+  const { book, ends } = pf ? settledBook(cfg.lpPortfolio, pf, market, pool, pool ? await othersIn(here!, pool, cfg.lpPortfolio).catch(() => []) : []) : { book: null, ends: { clear: false, resolve: false, claim: null } };
   const status = market ? market.status : null;
   return {
     market: cfg.market, cfgAddress: a.cfgAddress, lpAuth: cfg.lpAuth, status, statusName: market ? market.statusName : "not found",
     recordsOpen: cfg.rcLong + cfg.rcShort, locked: lpLockedByRecords(cfg, status), book,
-    destToken: dest, destExists: !!destInfo && destInfo.data.length >= 72 && !destInfo.owner.equals(SystemProgram.programId), destBalance: tokenBalanceOf(destInfo ?? null), cfg,
+    destToken: dest, destExists: !!destInfo && destInfo.data.length >= 72 && !destInfo.owner.equals(SystemProgram.programId), destBalance: tokenBalanceOf(destInfo ?? null), cfg, ends,
   };
 }
 
@@ -78,7 +113,8 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
  */
 /** a reason the plan cannot be built that the app itself established (not a network failure): its words are shown as they are */
 export class PlanRefusal extends Error {}
-export async function planLpWithdraw(ctx: AddonsContext, a: { owner: PublicKey; st: LiquidityState; amount: bigint }): Promise<EnginePlan> {
+export async function planLpWithdraw(from: AddonsContext, a: { owner: PublicKey; st: LiquidityState; amount: bigint }): Promise<EnginePlan> {
+  const ctx = inDexOf(from, a.st.cfg.dex);
   const prog = ctx.dep.risk?.program;
   if (!prog) throw new PlanRefusal("This deployment has no risk controller program.");
   const { st } = a, cfg = st.cfg, book = st.book;
@@ -92,6 +128,10 @@ export async function planLpWithdraw(ctx: AddonsContext, a: { owner: PublicKey; 
     instructions: [
       createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint),
       ...(book.markets.length ? [refreshPortfolio(p, { dex, portfolio: book.address, markets: book.markets })] : []),
+      ...(st.ends.clear ? [clearDeadLeg(p, { market: cfg.market, portfolio: book.address })] : []),
+      ...(st.ends.others ?? []),
+      ...(st.ends.resolve ? [resolveMarket(p, { market: cfg.market })] : []),
+      ...(st.ends.claim !== null ? [claimResolved(p, { market: cfg.market, portfolio: book.address, place: st.ends.claim })] : []),
       RC.lpWithdraw(prog, {
         cfg: st.cfgAddress, percolator: p, dex, lpPortfolio: cfg.lpPortfolio, rcPda, lpAuth: a.owner, destTok: dest,
         mint, vault: v.vault, tokenProgram: TOKEN_PROGRAM_ID, market: cfg.market, amount: a.amount,
@@ -202,6 +242,8 @@ const ref = (step: string, code?: number | null) => `(ref ${step}${code != null 
  * The neutral sentence says what is certain ("Nothing was sent" / "may still have gone through") and a short ref. `maybeSent` is true only when the send may have been broadcast.
  */
 export function explainFailure(f: Failure, ctx: Pick<AddonsContext, "lean" | "dep">): PressOutcome {
+  // stopped by the press itself, before anything left: its own words say what changed
+  if (f.at === "send" && f.err instanceof PressChanged) return { kind: "failed", text: f.err.message, maybeSent: false };
   if (f.at === "read" || f.at === "plan") return { kind: "refused", code: null, text: `${NOT_SENT} ${ref(f.at === "read" ? "READ" : "PLAN")}` };
   if (f.at === "test" && f.rpcFailed) return { kind: "refused", code: null, text: `${NOT_SENT} ${ref("TEST-NOANSWER")}` };
   // sendTx's own verdict that the transaction may have landed wins over anything found in a cause
@@ -276,8 +318,10 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   const r = await simulatePlan(ctx, { owner, instructions: plan.instructions, dest: st.destToken });
   if (!r.ok) return explainFailure({ at: "test", rpcFailed: r.rpcFailed, code: r.code, logs: r.logs, errText: r.errText, plan }, ctx);
   if (r.after < st.destBalance + a.amount) return { kind: "refused", code: null, text: `The test run did not show ${usdc(a.amount)} arriving in your USDC account (it showed ${r.after >= st.destBalance ? `${usdc(r.after - st.destBalance)}` : "a lower balance than before"}), possibly because your wallet balance changed while the network checked. Nothing was sent. Press Withdraw again.` };
-  d.onStatus?.(`The test run shows ${usdc(a.amount)} arriving in your wallet. Approve it in your wallet to send.`);
-  const { wallet, rec } = guardWallet(d.wallet);
+  d.onStatus?.(`Approve it in your wallet: ${usdc(a.amount)} comes to you.`);
+  // the page may be gone or another wallet connected since the press: then nothing is asked and nothing sent
+  if (d.press?.changed()) return { kind: "refused", code: null, text: `${d.press.changed()} Nothing was sent.` };
+  const { wallet, rec } = guardWallet(d.press ? d.wallet : untilStopped(d.wallet, d.stopped));
   try {
     // the SAME plan that was simulated, sent once: no re-plan and no automatic second send, whatever the refusal (a retried withdrawal would ask the wallet again)
     const signature = await (d.sender ?? sendPlan)({ connection: ctx.conn, wallet, plan, maxRetries: 0 });
@@ -289,9 +333,10 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
 
 // ------------------------------------------------------------------ what the page says about the lock
 /** one plain line on whether the liquidity is held back right now, and when that ends */
-export function lockLine(st: Pick<LiquidityState, "locked" | "status">): string {
+export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & { ends?: Pick<Ends, "left"> }): string {
   if (st.status === null) return "This market is closed. A press tests the withdrawal first and says what the network answers.";
   if (st.locked) return "Held back while anyone has an open position here, however small. There is no time limit: it frees within minutes of the last one closing.";
+  if (st.ends?.left) return `This market is ending. Each withdrawal also settles up to ${AT_ONCE} positions that others left open, and ${st.ends.left} more are left after this one. Withdraw a small amount first: the rest comes free with the next ones.`;
   if (st.status !== STATUS.ACTIVE) return "This market is ending. Part of the liquidity can stay as cover until its positions are settled.";
   return "Free to withdraw now. As soon as someone opens a position here, it is held back until they close.";
 }

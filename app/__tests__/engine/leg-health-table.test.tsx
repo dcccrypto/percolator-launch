@@ -17,6 +17,7 @@ const account = {
 
 vi.mock("next/link", () => ({ default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a> }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
+  useLeanApp: () => ({ addons: {} }),
   useLeanAccount: () => ({ wallet: PublicKey.default, account, actions: { busy: null, status: null, error: null, close: async () => {}, deposit: async () => {}, withdraw: async () => {} }, quoteDecimals: 6, tokenBalance: 0n, refresh: async () => {} }),
   useLeanMarkets: () => ({ items: [], busy: null, status: null, actionError: null, closePosition: async () => {} }),
   useLeanAppFaucet: () => ({ enabled: false }),

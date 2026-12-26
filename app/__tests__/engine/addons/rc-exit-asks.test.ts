@@ -1,5 +1,5 @@
 // @vitest-environment node
-/** Closing never ends a market for everybody unless the user said so, and goes on until what was asked is closed. */
+/** Closing never ends a market for everybody, and goes on until what was asked is closed. */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { rcCfgBytes, portfolioBytes, marketBytes, relayOf } from "./rc-bytes";
@@ -10,7 +10,8 @@ vi.mock("@percolator/lean", async (orig) => {
   const o = await orig<typeof import("@percolator/lean")>();
   return { ...o, companions: { ...o.companions, riskExit: { ...o.companions.riskExit, buildExit: (...a: unknown[]) => exitSpy(...a) } } };
 });
-import { closeRcPositionFlow, planRcExit, EndsMarketError, ENDS_MARKET_LINE } from "@/lib/engine/addons/views/rc";
+import { forgetScans } from "@/lib/engine/scan";
+import { closeRcPositionFlow, planRcExit, NoPriceError } from "@/lib/engine/addons/views/rc";
 
 const k = () => Keypair.generate().publicKey;
 const P = { percolator: k(), dex: k(), market: k(), lp: k(), rcProg: k(), relay: k() }, cfg = k(), owner = k(), account = k(), relay = relayOf(P.relay, P.market);
@@ -26,7 +27,7 @@ function deps(onSend: (n: number) => void = () => { leg = 0n; }): AddonFlowDeps 
     getAccountInfo: async (a: PublicKey) => (a.equals(cfg) ? { data: rcCfgBytes({ ...P, lpPortfolio: P.lp }), owner: P.rcProg }
       : a.equals(P.market) ? { data: marketBytes({ marketId: 1n, dex: P.dex, oracleAuth: relay.oracleAuth }), owner: P.percolator }
       : a.equals(account) ? { data: portfolioBytes({ dex: P.dex, owner, places: [{ market: P.market, marketId: 1n, side: 1, rawBasis: shown.shift() ?? leg }] }), owner: P.percolator } : null),
-    getProgramAccounts: relay.list,
+    getProgramAccounts: relay.list, getSlot: async () => 0,
   };
   const lean = { deployment: { programs: { percolator: P.percolator }, dex: P.dex }, accountHint: () => null, findAccount: async () => ({ address: account }), isTransientError: () => false, explainError: () => "x" };
   return {
@@ -34,12 +35,12 @@ function deps(onSend: (n: number) => void = () => { leg = 0n; }): AddonFlowDeps 
     sender: async (a: { plan: { instructions: TransactionInstruction[] } }) => { const n = a.plan.instructions[0]!.data[0]!; sent.push(n); onSend(n); return `sig${sent.length}`; },
   } as unknown as AddonFlowDeps;
 }
-beforeEach(() => { exitSpy.mockReset(); leg = 100n; shown = []; sent = []; });
+beforeEach(() => { forgetScans(); exitSpy.mockReset(); leg = 100n; shown = []; sent = []; });
 
-describe("a close that could only end the market", () => {
-  it("is not sent: one price update is tried, then the user is asked", async () => {
+describe("a close that the client would only do by ending the market", () => {
+  it("is not sent: one price update is tried, then the user is told to wait", async () => {
     exitSpy.mockResolvedValue(ending);
-    await expect(closeRcPositionFlow(deps(() => {}), { cfgAddress: cfg })).rejects.toThrow(ENDS_MARKET_LINE);
+    await expect(closeRcPositionFlow(deps(() => {}), { cfgAddress: cfg })).rejects.toBeInstanceOf(NoPriceError);
     expect(sent).not.toContain(END);
     expect(sent.filter((n) => n === CRANK).length).toBeLessThanOrEqual(1);
     expect(exitSpy).toHaveBeenCalledTimes(2);
@@ -49,14 +50,16 @@ describe("a close that could only end the market", () => {
     await closeRcPositionFlow(deps(), { cfgAddress: cfg });
     expect(sent.at(-1)).toBe(TRADE); expect(sent).not.toContain(END);
   });
-  it("is sent once the user said yes", async () => {
-    exitSpy.mockResolvedValue(ending);
-    await closeRcPositionFlow(deps(), { cfgAddress: cfg, endMarket: true });
-    expect(sent).toEqual([END]);
-  });
-  it("no other caller of the plan gets it either", async () => {
+  it("another market's end inside the plan, and the client's words that offer one, are not handed out either", async () => {
     exitSpy.mockResolvedValue({ ...ending, steps: [{ op: "windDown", market: k() }, { op: "trade" }] });
-    await expect(planRcExit(deps().ctx, { owner, account, cfgAddress: cfg })).rejects.toBeInstanceOf(EndsMarketError);
+    await expect(planRcExit(deps().ctx, { owner, account, cfgAddress: cfg })).rejects.toBeInstanceOf(NoPriceError);
+    exitSpy.mockRejectedValue(new Error("this position was not opened against the pool, so Core closes it only while all your other positions have a young price. Too old: market X. Wait for a price there, or wind that market down first"));
+    await expect(planRcExit(deps().ctx, { owner, account, cfgAddress: cfg })).rejects.toThrow(/^Another market you hold a position on has no fresh price/);
+  });
+  it("a scan the network refuses does not hide that", async () => {
+    exitSpy.mockResolvedValue(ending);
+    const d = deps(() => {}); (d.ctx.conn as unknown as { getProgramAccounts: unknown }).getProgramAccounts = async () => { throw new Error("429 : Too many requests"); };
+    await expect(closeRcPositionFlow(d, { cfgAddress: cfg })).rejects.toBeInstanceOf(NoPriceError); expect(sent).toEqual([]);
   });
 });
 
@@ -73,10 +76,10 @@ describe("a close that leaves a rest", () => {
     await expect(closeRcPositionFlow(deps(() => {}), { cfgAddress: cfg })).rejects.toThrow(/Part of your position is closed\. Press Close again/);
     expect(sent).toEqual([TRADE]);
   });
-  it("says that a part is closed when the rest could only leave by ending the market, and does not end it", async () => {
+  it("says that a part is closed when the rest has to wait for a price", async () => {
     exitSpy.mockResolvedValueOnce(order(TRADE, 40n)).mockResolvedValue(ending);
     const e = await closeRcPositionFlow(deps(() => { leg = 40n; }), { cfgAddress: cfg }).catch((x) => x);
-    expect(e).toBeInstanceOf(EndsMarketError); expect(e.message).toMatch(/^Part of your position is closed\./);
+    expect(e).toBeInstanceOf(NoPriceError); expect(e.message).toMatch(/^Part of your position is closed\./); expect(e.partClosed).toBe(true);
     expect(sent).toEqual([TRADE]);
   });
 });

@@ -105,7 +105,7 @@ describe("the wallet is changed while a press is out", () => {
   for (const away of [null, two]) {
     const how = away ? "another wallet is connected" : "the wallet is disconnected";
     it(`withdraw 10, ${how}, it lands, the first wallet comes back: the box is empty`, async () => {
-      const p = await mount(ui.acct); type("lean-withdraw-input", "10"); await press("lean-withdraw-submit"); await p.go(away); if (away) expect([box("lean-withdraw-input").value, box("lean-withdraw-input").readOnly]).toEqual(["10", true]);
+      const p = await mount(ui.acct); type("lean-withdraw-input", "10"); await press("lean-withdraw-submit"); await p.go(away); if (away) expect([box("lean-withdraw-input").value, box("lean-withdraw-input").readOnly]).toEqual(["", false]); /* the press took its box along: the next wallet is not locked by it */
       await p.land(); await p.go(one); expect([box("lean-withdraw-input").value, box("lean-withdraw-input").readOnly]).toEqual(["", false]); expect(sent()).toEqual(["withdraw 10000000"]);
     });
     it(`Short 0.001, ${how}, it lands, the first wallet comes back: it is not offered again`, async () => {

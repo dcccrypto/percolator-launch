@@ -9,10 +9,10 @@ let seconds = NOMINAL_SLOT_SECONDS, asked: { conn: Connection; at: number } | nu
 const listeners = new Set<() => void>(), AGAIN_MS = 30 * 60_000;
 export const slotSeconds = (): number => seconds;
 export const onSlotSeconds = (f: () => void): (() => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
-/** seconds per slot over the samples; null when they make no sense */
+/** seconds per slot over the samples; null when they make no sense. A local chain answers with one slot in one second, whatever its speed: a sample that short measures nothing. */
 export function secondsOf(samples: readonly { numSlots: number; samplePeriodSecs: number }[]): number | null {
   const slots = samples.reduce((n, s) => n + s.numSlots, 0), secs = samples.reduce((n, s) => n + s.samplePeriodSecs, 0), v = secs / slots;
-  return slots > 0 && v >= 0.05 && v <= 5 ? Math.round(v * 1000) / 1000 : null;
+  return slots > 0 && secs / samples.length >= 10 && v >= 0.05 && v <= 5 ? Math.round(v * 1000) / 1000 : null;
 }
 /** one read per visit (again after half an hour); never throws */
 export async function learnSlotSeconds(conn: Connection, now = Date.now()): Promise<void> {

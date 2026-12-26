@@ -3,11 +3,14 @@
 /** /portfolio on the Lean engine: the account hub. Hash tabs: #overview, #positions, #history, #markets. */
 import Link from "next/link";
 import { Button, ButtonLink } from "@/components/ui/Button";
-import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
+import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, StatusBadge, isCreator, useMarketNames, useOrderedMarkets } from "../shared";
-import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, ConnectPrompt, mono, shortKey, usd } from "../ui";
+import { DeploymentGate, Empty, Notice, PageShell, Panel, RETRYING_TEXT, Stat, StatGrid, ConnectPrompt, mono, shortKey, usd } from "../ui";
 import { AccountStats, useHashTab } from "./LeanPortfolioParts";
 import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
+import { SeatsPanel } from "../../addons/SeatsPanel";
+import { ClosedSeats } from "../../addons/ClosedSeats";
+import { BufferStakes } from "../../addons/BufferPanel";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
 const TABS = [["overview", "Overview"], ["positions", "Positions"], ["history", "History"], ["markets", "My markets"]] as const;
@@ -20,7 +23,7 @@ function MyMarketsTab() {
   const mine = m.ordered.filter((it) => isCreator(it, a.wallet));
   return (
     <Panel title="Markets you launched" testid="lean-portfolio-markets" right={<ButtonLink href="/my-markets" size="sm" variant="secondary" data-testid="lean-portfolio-mymarkets-link">Manage</ButtonLink>} pad={false}>
-      {!m.items ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">{m.error ?? "Loading…"}</p> : mine.length === 0 && (listIncomplete(m.items) || feedUnchecked(m.items, a.wallet?.toBase58())) ? (
+      {!m.items ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">{m.error ? RETRYING_TEXT : "Loading…"}</p> : mine.length === 0 && (listIncomplete(m.items) || feedUnchecked(m.items, a.wallet?.toBase58())) ? (
         <p data-testid="lean-portfolio-markets-unread" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">Your markets could not be loaded right now. It retries on its own.</p>
       ) : mine.length === 0 ? (
         <p data-testid="lean-portfolio-markets-empty" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">You have not launched a market. <Link className="underline" href="/create">Launch one</Link>.</p>
@@ -42,8 +45,9 @@ function MyMarketsTab() {
 export default function LeanPortfolio() {
   const app = useLeanApp();
   const a = useLeanAccount();
-  const names = useMarketNames();
+  const names = useMarketNames(), markets = useLeanMarkets();
   const [tab, setTab] = useHashTab<Tab>(KEYS, "overview");
+  const bySeat = !!app.adapter?.seatsOnly || !!markets.items?.some((x) => x.bySeat);
   const wallet = a.wallet?.toBase58() ?? null;
   const acctAddr = a.account?.address.toBase58() ?? null;
   return (
@@ -57,13 +61,13 @@ export default function LeanPortfolio() {
                   className={`rounded-sm px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] ${tab === k ? "bg-[var(--accent)]/15 text-[var(--accent-text)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>{label}</button>
               ))}
             </div>
-            {a.error && !a.account ? <Notice tone="error" testid="lean-portfolio-error">{a.error} It retries on its own.</Notice> : null}
-            {tab === "overview" && (<><AccountStats /><AccountPanel /><PositionsTable /></>)}
-            {tab === "positions" && <PositionsTable />}
+            {a.error && !a.account ? <Notice testid="lean-portfolio-error">Your balances could not be read just now. Trying again every few seconds.</Notice> : null}
+            {tab === "overview" && (<>{bySeat ? <SeatsPanel /> : null}<ClosedSeats ctx={app.addons.ctx} wallet={a.wallet ?? null} items={markets.items ?? null} /><BufferStakes ctx={app.addons.ctx} wallet={a.wallet ?? null} nameOf={names} />{!bySeat || a.account ? <><AccountStats /><AccountPanel /></> : null}<PositionsTable /></>)}
+            {tab === "positions" && <><ClosedSeats ctx={app.addons.ctx} wallet={a.wallet ?? null} items={markets.items ?? null} /><PositionsTable none="No open positions in the markets that are listed now." /></>}
             {tab === "history" && (
               <>
                 <HistoryTable trader={wallet} names={names} testid="lean-portfolio-history" />
-                {acctAddr ? <LiquidationsTable portfolio={acctAddr} names={names} testid="lean-portfolio-liquidations" title="Your liquidations" /> : (
+                {app.adapter?.seatsOnly ? null : acctAddr ? <LiquidationsTable portfolio={acctAddr} names={names} testid="lean-portfolio-liquidations" title="Your liquidations" /> : (
                   <Panel title="Your liquidations" testid="lean-portfolio-liquidations">
                     <p data-testid="lean-portfolio-liquidations-noacct" className="text-[13px] text-[var(--text-secondary)]">{a.account === undefined ? "Loading…" : "You have no trading account yet, so nothing can be liquidated. Deposit on the Overview tab to open one."}</p>
                   </Panel>

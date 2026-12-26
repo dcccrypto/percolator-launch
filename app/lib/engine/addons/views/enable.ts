@@ -19,6 +19,8 @@ import { rentFor } from "../../rent";
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { atomicSendMayHaveBroadcast, isNotBroadcast } from "@/lib/tx";
 import { formatUnits } from "../../units";
+import { MIN_SPREAD_BPS } from "@/lib/feeds/rules";
+import { FUNDING_STAYS, POOL_COSTS, fundingStays, spreadProblem } from "../launcher/token-costs";
 
 const { riskController: RC } = companions;
 type RiskCfg = companions.riskController.RiskCfg;
@@ -29,7 +31,9 @@ export const MAX_TX_BYTES = 1232;
 /** the creator's LP deposit offered by default, in quote atoms (1,000 USDC) */
 export const DEFAULT_LP_DEPOSIT = 1_000_000_000n;
 
-export interface MarketMargins { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint; /** the market's minimum margin per position */ minMm?: bigint; markPrice?: bigint }
+export interface MarketMargins { imBps: bigint; mmBps: bigint; tradeFeeBps: bigint; /** the market's minimum margin per position */ minMm?: bigint; markPrice?: bigint; /** the largest step of its price: that says whether it is a token's market */ maxMoveBps?: bigint }
+/** a market on a token's own price: its pool has limits of its own (token-costs.ts) */
+const ofToken = (m: MarketMargins): boolean => m.maxMoveBps !== undefined && RC.isUserMarket({ maxMoveBps: m.maxMoveBps });
 export interface EnableChoices { spreadBps?: bigint; maxLevX100?: bigint }
 const min = (a: bigint, b: bigint) => (a < b ? a : b);
 const max = (a: bigint, b: bigint) => (a > b ? a : b);
@@ -47,7 +51,7 @@ export function defaultDials(m: MarketMargins, who: PublicKey, c: EnableChoices 
   const budget = m.imBps > m.mmBps ? m.imBps - m.mmBps - 1n : 0n; // spread + util must stay strictly below im - mm
   // RC option B: spread >= 2 * the market's trade fee (the fee is fixed at CreateMarket, so the spread is what moves). Raised to 2 * fee when the usual spread is below it, kept below the gap (budget);
   // a fee too high for the gap leaves spread = budget and `validateEnable` names it. A spread the creator typed is kept as typed so a too-low one is named, not silently changed.
-  const spread = c.spreadBps ?? min(budget, max(min(20n, budget / 11n), 2n * m.tradeFeeBps));
+  const spread = c.spreadBps ?? min(budget, max(ofToken(m) ? BigInt(MIN_SPREAD_BPS) : min(20n, budget / 11n), 2n * m.tradeFeeBps));
   const util = spread < budget ? min(200n, budget - spread) : 0n;
   const lam = m.imBps + m.tradeFeeBps > 0n ? min(10_000n, 100_000_000n / (m.imBps + m.tradeFeeBps)) : 10_000n;
   return {
@@ -74,6 +78,8 @@ export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmoun
   else if (d.spreadBps + d.utilMaxBps >= m.imBps - m.mmBps) r("spreadTooWide", `The spread plus the utilisation fee (${Number(d.spreadBps + d.utilMaxBps) / 100}%) must stay below the gap between this market's initial and maintenance margin (${Number(m.imBps - m.mmBps) / 100}%).`);
   if (m.imBps > m.mmBps && 2n * m.tradeFeeBps > m.imBps - m.mmBps - 1n) r("feeTooHighForMargin", `This market's trading fee (${Number(m.tradeFeeBps) / 100}%) is too high for the gap between its initial and maintenance margin (${Number(m.imBps - m.mmBps) / 100}%): the spread must be at least twice the fee and stay below that gap, so trading cannot be enabled on this market. A new market needs a fee of at most ${Number(maxTradeFeeFor(m.imBps, m.mmBps)) / 100}%.`);
   else if (2n * m.tradeFeeBps > d.spreadBps) r("spreadBelowFee", `The spread must be at least twice the market's trading fee: at least ${Number(2n * m.tradeFeeBps) / 100}% (the fee is ${Number(m.tradeFeeBps) / 100}%).`);
+  const wide = ofToken(m) || d.spreadBps > POOL_COSTS.spreadBps ? spreadProblem(d.spreadBps) : null; if (wide) r("spreadOfToken", wide); // a pool that costs more is not shown to anybody, whatever its market follows
+  if (d.utilMaxBps > POOL_COSTS.utilMaxBps) r("utilOfToken", `What crowding adds can be at most ${Number(POOL_COSTS.utilMaxBps) / 100}%.`);
   if (d.lLaunch < 100n || d.lLaunch > lTier || d.lLaunch > d.lev[0]) r("launchLeverageRange", `The starting leverage must be at least 1x and no more than the first leverage tier and the market's own limit (${Number(lTier) / 100}x).`);
   if (!(d.thr[0] >= 1n && d.thr[0] < d.thr[1] && d.thr[1] < d.thr[2])) r("thresholdsOrder", "The size thresholds must rise: small below medium below large.");
   if (!(d.lev[0] <= d.lev[1] && d.lev[1] <= d.lev[2])) r("leverageTiersOrder", "The leverage tiers must not fall as the market grows.");
@@ -93,13 +99,15 @@ export interface TradingState {
   stage: TradingStage;
   /** LP portfolio equity (capital + locked margin), quote atoms */
   lpEquity: bigint;
+  /** the market owes the LP a gain on top of it: money of the LP also with an equity of 0 */
+  lpGain?: boolean;
   /** who may withdraw the LP's money (the cfg's lpAuth); null before InitRisk */
   lpAuth: PublicKey | null;
 }
 /** less than this is no liquidity: anybody can send dust to a market's liquidity account, and dust must not make an emptied market read as open */
 export const MIN_LIQUIDITY = 1_000_000n; // 1 USDC
-export const tradingStateOf = (a: { cfg: Pick<RiskCfg, "lpAuth"> | null; lpEquity: bigint }): TradingState =>
-  !a.cfg ? { stage: "no-risk", lpEquity: 0n, lpAuth: null } : { stage: a.lpEquity >= MIN_LIQUIDITY ? "ready" : "no-liquidity", lpEquity: a.lpEquity, lpAuth: a.cfg.lpAuth };
+export const tradingStateOf = (a: { cfg: Pick<RiskCfg, "lpAuth"> | null; lpEquity: bigint; lpGain?: boolean }): TradingState =>
+  !a.cfg ? { stage: "no-risk", lpEquity: 0n, lpAuth: null } : { stage: a.lpEquity >= MIN_LIQUIDITY ? "ready" : "no-liquidity", lpEquity: a.lpEquity, ...(a.lpGain ? { lpGain: true } : {}), lpAuth: a.cfg.lpAuth };
 /** why Buy / Sell are off (null = on). `undefined` = a market that has no setup of ours to wait for (base deployment markets). */
 export const tradeBlockReason = (t: TradingState | null | undefined): string | null => (!t || t.stage === "ready" ? null : t.stage === "no-risk" ? "This market is not open for trading yet." : "This market has no liquidity right now.");
 export const stageLine = (t: TradingState): string => {
@@ -154,6 +162,8 @@ export function planWireSize(plan: EnginePlan, feePayer: PublicKey): number {
 export interface EnableChain extends TradingState {
   /** the market is winding down, resolved or closed: nobody can trade on it again */
   closed?: boolean;
+  /** its funding never fades (token-costs.ts): no liquidity goes in from here */
+  stays?: boolean;
   cfg: RiskCfg | null; cfgAddress: PublicKey | null;
   market: MarketMargins;
   /** the wallet's quote tokens (its associated token account), atoms */
@@ -172,11 +182,11 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
     readWalletQuote(ctx, wallet),
   ]);
   if (!mi) throw new Error("market account not found");
-  const m = parseMarket(Buffer.from(mi.data)), margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps };
+  const m = parseMarket(Buffer.from(mi.data)), margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, maxMoveBps: m.maxMoveBps };
   const li = found ? await ctx.conn.getAccountInfo(found.cfg.lpPortfolio, "confirmed") : null, lp = li ? parsePortfolio(Buffer.from(li.data)) : null;
   // the controller and its funded LP account appear in one transaction: one without the other is a late answer, not an empty market
   if (found && !lp) throw new Error(LP_NOT_SHOWN);
-  return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), closed: m.status !== STATUS.ACTIVE, cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
+  return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), closed: m.status !== STATUS.ACTIVE, ...(fundingStays(m) ? { stays: true } : {}), cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
 }
 
 /** `record`: the market's Launcher MarketRecord (MarketItem.record); InitRisk of a launched market is refused without it (notAuthority 1039) */
@@ -206,11 +216,23 @@ export async function waitOpen(d: AddonFlowDeps, market: PublicKey, read: Read =
   throw new Error(OPEN_NOT_SHOWN);
 }
 
+/** a node's answer that says it did not take the transaction (all of 4xx but a time-out; a 429 is said in its own words) */
+const NODE_SAID_NO = /^\s*4(?!08|29)\d\d\b/;
+/** the same as lib/tx.ts reads it (its own test failed, no SOL for the fee): only where nothing says that the network was busy */
+const nodeSaidNo = (e: unknown): boolean => { const m = e instanceof Error ? e.message : ""; return NODE_SAID_NO.test(m) || (!isRefusedAfterSigning(e) && !/^\s*4(08|29)\d*\b/.test(m) && !atomicSendMayHaveBroadcast(e)); };
 /** longer than a signed transaction can live */
 export const REFILL_HOLD_MS = 150_000;
 export const REFILL_PENDING = "Your last deposit is not confirmed yet, so nothing more was sent. Wait a few minutes and look at the market again.";
 export const REFILL_BUSY = "The network is busy and did not take your deposit. Wait 3 minutes, then press again.";
-const refills = new Map<string, number>();
+/** when the last deposit of a market was signed: also for another tab, and after a reload */
+const refills = (() => {
+  const mem = new Map<string, number>(), at = (k: string) => `percolator:refill:${k}`, box = (): Storage | null => { try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; } };
+  return {
+    get: (k: string): number | undefined => { const kept = Number(box()?.getItem(at(k)) ?? NaN); return Number.isFinite(kept) ? Math.max(kept, mem.get(k) ?? kept) : mem.get(k); },
+    set: (k: string, t: number) => { mem.set(k, t); try { box()?.setItem(at(k), String(t)); } catch { /* private window */ } },
+    delete: (k: string) => { mem.delete(k); try { box()?.removeItem(at(k)); } catch { /* private window */ } },
+  };
+})();
 export const OPENED_BEFORE = "This market was opened before and has no liquidity now. Nothing was sent. You can add liquidity on My markets.";
 export const MARKET_CLOSED = "This market has closed, so nothing was sent. You can launch a new one.";
 export const NO_PRICE_YET = "This market has no price yet, so nothing was sent. Press Finish launch on the Create page first.";
@@ -219,7 +241,12 @@ export const MARKET_NOT_SHOWN = "The network has not shown this market yet, so n
 async function withoutPrice(ctx: AddonsContext, record: PublicKey): Promise<boolean> {
   const info = await ctx.conn.getAccountInfo(record, "confirmed");
   if (!info) throw new Error(MARKET_NOT_SHOWN);
-  try { return companions.launcher.parseMarketRecord(Buffer.from(info.data)).verified === 0; } catch { return false; } // not a record this app can read: the program decides
+  let rec: ReturnType<typeof companions.launcher.parseMarketRecord>;
+  try { rec = companions.launcher.parseMarketRecord(Buffer.from(info.data)); } catch { return false; } // not a record this app can read: the program decides
+  if (rec.verified !== 0) return false;
+  // a token's market is never activated: it has its price as soon as its relay exists (both are made in one transaction)
+  const relay = rec.oracleClass === companions.launcher.ORACLE_CLASS.feedRelay && ctx.dep.feedRelay ? await ctx.conn.getAccountInfo(rec.adapterCfg, "confirmed") : null;
+  return !relay?.owner.equals(ctx.dep.feedRelay!);
 }
 
 /**
@@ -230,6 +257,7 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can open it: this wallet did not create the market.");
   const read = deps.read ?? readEnableChain, st = await readAgain(d, () => read(d.ctx, a.market, a.creator));
   if (st.closed) throw new Error(MARKET_CLOSED);
+  if (st.stays && st.stage !== "ready") throw new Error(FUNDING_STAYS); // neither opened nor filled up again
   if (st.stage === "ready") return { signatures: [], state: st };
   if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) throw new Error(`This market's liquidity belongs to another wallet (${st.cfg.lpAuth.toBase58().slice(0, 6)}…), so this app will not add any.`);
   if (st.cfg && !a.refill) throw new Error(OPENED_BEFORE);
@@ -250,8 +278,8 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
     try { const r = await f.call(w, tx); refills.set(key, Date.now()); return r; } catch (e) { if (sends && !isNotBroadcast(e) && atomicSendMayHaveBroadcast(e)) refills.set(key, Date.now()); throw e; }
   });
   const wallet = { ...w, publicKey: w.publicKey, signTransaction: held(w.signTransaction, false), signAndSendTransaction: held(w.signAndSendTransaction, true) };
-  const { signature } = await runPlan({ ...d, wallet }, "Adding your liquidity…", plan).catch((e) => {
-    if (e instanceof EngineRefusal) refills.delete(key); // the program refused it: nothing went in
+  const { signature } = await runPlan({ ...d, wallet }, "Adding your liquidity…", plan, 1).catch((e) => { // one signature a press: a deposit that is signed twice can go in twice
+    if (e instanceof EngineRefusal || isNotBroadcast(e) || nodeSaidNo(e)) refills.delete(key); // refused: nothing went in
     // the hold stays (a deposit could land twice, a first opening cannot), so the text says how long
     else if (isRefusedAfterSigning(e)) throw new Error(REFILL_BUSY, { cause: e });
     return plainSetupRefusal("other")(e);

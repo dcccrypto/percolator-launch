@@ -11,6 +11,7 @@ import { isStackManifest, leanManifestFromStack } from "./addons/deployment";
 import { assertConnectionCluster, assertManifestCluster, leanCluster } from "./cluster";
 import { assertCoreRules } from "./core-rules";
 import { assertAccountPin, assertDeploymentPin } from "./pin";
+import { isClosedDex } from "./closed-dex";
 
 export async function loadLeanDeploymentJson(): Promise<unknown> {
   const inline = leanDeploymentInline();
@@ -44,7 +45,7 @@ export async function createEngineAdapter(connection: Connection, manifest?: unk
   assertDeploymentPin(deployment, cluster);
   // and so must its account-level ids (markets, price feed accounts, AMM vault): pin.accounts, mandatory on mainnet-beta when listed
   assertAccountPin(lean, cluster);
-  return new LeanAdapter(connection, deployment);
+  return new LeanAdapter(connection, deployment, undefined, isClosedDex(raw, deployment));
 }
 
 /** a stack manifest (e2e/stack, schema percolator-lean-stack/1) carries the base deployment in its `legacy` block; any other manifest is the Toly v2 shape already */

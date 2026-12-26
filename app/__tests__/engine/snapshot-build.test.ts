@@ -112,3 +112,28 @@ it("a read that throws (no answer at all) counts as lost too", async () => {
   const rpc = (async (_u: unknown, i?: RequestInit) => { const q = JSON.parse(String(i?.body)) as { id: string; method: string }; if (q.method === "getAccountInfo") throw new Error("socket closed"); return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: [] }), { headers: { "content-type": "application/json" } }); }) as unknown as typeof fetch;
   expect((await buildSnapshot({ page: "create", manifest: {}, connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never }) })).partial).toBe(true);
 });
+
+it("a build starts the last file's reads together: one wait instead of one after the other, the same calls, and answers of now", async () => {
+  let n = 0;
+  const rpc = (asked: { m: string; at: number }[], bad?: string) => (async (_u: unknown, i?: RequestInit) => {
+    const q = JSON.parse(String(i?.body)) as { id: string; method: string };
+    asked.push({ m: q.method, at: Date.now() });
+    await new Promise((r) => setTimeout(r, 100));
+    if (q.method === bad && asked.filter((x) => x.m === bad).length === 1) return new Response("{}", { status: 500 });
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: q.method === "getMinimumBalanceForRentExemption" ? ++n : [] }), { headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  const build = async (ahead: string[], bad?: string) => { const asked: { m: string; at: number }[] = []; const t0 = Date.now(), snap = await buildSnapshot({ connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc(asked, bad)) as never }), manifest: {}, ahead }); return { asked, snap, ms: Date.now() - t0 }; };
+  const slow = await build([]), keys = Object.keys(slow.snap.entries), quick = await build(keys);
+  expect(slow.asked.length).toBeGreaterThan(1);
+  expect(slow.ms).toBeGreaterThanOrEqual(100 * slow.asked.length - 20);
+  expect(quick.ms).toBeLessThan(190);
+  expect(quick.asked.map((x) => x.m).sort()).toEqual(slow.asked.map((x) => x.m).sort());
+  expect(Object.keys(quick.snap.entries).sort()).toEqual([...keys].sort());
+  const rent = keys.find((k) => k.startsWith("getMinimum"))!;
+  expect(quick.snap.entries[rent]).not.toEqual(slow.snap.entries[rent]); // read again, not copied
+  // a read that fails ahead is made in its turn, and nothing is missing
+  const hurt = await build([...keys, "getSlot:[]", "sendTransaction:[]"], "getProgramAccounts");
+  expect(hurt.snap.partial).toBeUndefined();
+  expect(Object.keys(hurt.snap.entries).sort()).toEqual([...keys].sort());
+  expect(hurt.asked.some((x) => x.m === "sendTransaction")).toBe(false);
+});

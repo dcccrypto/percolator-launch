@@ -19,6 +19,7 @@ vi.mock("@percolator/lean", async (o) => ({ ...(await o<object>()),
   parsePortfolio: (b: Buffer) => ({ capital: b.readBigUInt64LE(8), totalLockedMm: 0n, legs: [] }) }));
 import { withdrawPress, REFUSALS, refusalText, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { dedupeConnection } from "@/lib/engine/poll";
+import { __resetLandedForTest } from "@/lib/tx";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 const ATA = getAssociatedTokenAddressSync(MINT, owner);
 const pf = (c: bigint) => { const b = Buffer.alloc(32); b[0] = 2; b.writeBigUInt64LE(c, 8); return b; };
@@ -58,7 +59,7 @@ const press = async () => {
 const text = (r: PressOutcome) => (r.kind === "sent" ? "" : r.text);
 /** the one neutral sentence: what is certain, then a short ref for support (no cause is named) */
 const NEUTRAL = (step: string) => new RegExp(`\\(ref ${step}(-\\d+)?\\)$`);
-beforeEach(() => { Object.assign(S, { sims: 0, prompts: 0, sends: 0, sendHttp429: false, blockhashHttp429: false, noAta: false, sendBhnf: false, lamports: 1e9, prio: [], simErr: [], marketGone: false, calls: [], statusErr: [] }); });
+beforeEach(() => { __resetLandedForTest(); /* one block hash for the whole file */ Object.assign(S, { sims: 0, prompts: 0, sends: 0, sendHttp429: false, blockhashHttp429: false, noAta: false, sendBhnf: false, lamports: 1e9, prio: [], simErr: [], marketGone: false, calls: [], statusErr: [] }); });
 const oneOutcomeOnePrompt = () => { expect(S.prompts).toBeLessThanOrEqual(1); expect(S.sends).toBeLessThanOrEqual(1); };
 
 describe("withdrawPress through the real sendTx and Connection: one press, one prompt, one outcome", () => {
@@ -79,7 +80,8 @@ describe("withdrawPress through the real sendTx and Connection: one press, one p
     expect(text(r)).not.toMatch(/did not approve|busy|rate limit/i); expect(text(r)).toMatch(NEUTRAL("SEND-NODE")); oneOutcomeOnePrompt();
   }, 60000);
   it("P2: 429 on the blockhash read, before any wallet prompt: neutral, nothing sent, zero prompts, not 'may still have gone through'", async () => {
-    S.blockhashHttp429 = true; const r = await press();
+    const at = Date.now() + 30_000, clock = vi.spyOn(Date, "now").mockImplementation(() => at); // the block hash kept from the press before is too old to be used again
+    S.blockhashHttp429 = true; const r = await press(); clock.mockRestore();
     expect(text(r)).not.toMatch(/busy|rate limit/i); expect(text(r)).toMatch(NEUTRAL("SEND-PRE")); expect(text(r)).toMatch(/Nothing was sent/); expect(text(r)).not.toMatch(/may still have gone through/);
     expect(r).toMatchObject({ maybeSent: false }); expect(S.prompts).toBe(0); expect(S.sends).toBe(0);
   });

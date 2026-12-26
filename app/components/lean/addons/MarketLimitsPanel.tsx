@@ -2,6 +2,7 @@
 
 /** Opening a launched market: the form used on /trade and /my-markets. */
 import { FC } from "react";
+import Link from "next/link";
 import type { PublicKey } from "@solana/web3.js";
 import { defaultDials, validateEnable, stageLine, DEFAULT_LP_DEPOSIT, lTierOf, type EnableArgs } from "@/lib/engine/addons/views/enable";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -25,6 +26,13 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
   const spread = spreadBox.text ?? (m ? formatUnits(defaultDials(m, item.creator ?? wallet!).spreadBps, 2, 2) : "0.2");
   const lev = levBox.text ?? (m ? String(Number(lTierOf(m.imBps) < 1000n ? lTierOf(m.imBps) : 1000n) / 100) : "10");
   if (t.stage === "ready") return <p data-testid={`enable-state-${id}`} className="text-[13px]">{stageLine(t)}</p>;
+  // a token's market is opened where its rules are (1% to 3% spread, liquidity by the depth of its pools): this form knows neither, and a spread cannot be changed later
+  if (item.mint && t.stage === "no-risk") return (
+    <div data-testid={`enable-${id}`} data-stage={t.stage} className="mt-3 flex flex-wrap items-center gap-3 rounded-sm border border-[var(--border)] p-3">
+      <p data-testid={`enable-state-${id}`} className="text-[13px] font-medium">{stageLine(t)}</p>
+      {isCreator ? <Link data-testid={`enable-finish-${id}`} className={`${btn} inline-flex items-center`} href="/create">Finish launch</Link> : <p data-testid={`enable-creator-only-${id}`} className="text-[12px] text-[var(--text-muted)]">Its creator can open it.</p>}
+    </div>
+  );
   const lpAmount = parseUnits(lp, 6), spreadBps = parseUnits(spread, 2), levX100 = parseUnits(lev, 2);
   const refusals: { name: string; text: string }[] = [];
   if (isCreator && m) {

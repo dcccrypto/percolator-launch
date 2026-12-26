@@ -4,6 +4,7 @@
  * No encoder, account parser or money math lives here: instructions come from `LeanClient`, sizes, PnL and margins from the SDK. This file only maps Lean
  * accounts onto the engine-neutral view types and turns a Lean market (a symbol of the deployment) into the adapter's market id.
  */
+import { noteCore } from "./send";
 import { Keypair, PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import {
@@ -11,6 +12,7 @@ import {
   type LeanProgramKind, type LeanDeployment, type LeanPrograms, type Market, type Portfolio,
 } from "@percolator/lean";
 import { sharedRead } from "./poll";
+import { SEATS_ONLY } from "./closed-dex";
 import { makeUsdcAccount } from "./usdc-account";
 import { prefetchedConnection } from "./addons/views/batch";
 import { portfolioHealth, type HealthInput } from "./leg-health";
@@ -36,6 +38,8 @@ export const leanDeploymentOf = (manifest: unknown): AppDeployment => deployment
 /** Core / adapter refusals a re-plan + re-send resolves: 126 oracleSameSlot, 106 oracleStale, 122 stalePortfolioLeg (a price came in between). */
 export const LEAN_TRANSIENT_ERRORS: readonly number[] = [126, 106, 122];
 
+/** longer than the RPC proxy keeps an answer, so that the second list is a new one */
+const LIST_AGAIN_MS = 1_600;
 const STATUS: EngineMarket["status"][] = ["active", "winddown", "resolved", "tombstoned"];
 
 /** label of a market that is not one of the deployment's symbols (a launcher market): the same short form the market card shows */
@@ -65,7 +69,8 @@ export class LeanAdapter implements EngineAdapter {
   readonly client: LeanClient;
   private infoCache: EngineInfo | null = null;
 
-  constructor(readonly conn: Connection, readonly deployment: AppDeployment, private readonly hints: AccountHints = browserHints()) {
+  constructor(readonly conn: Connection, readonly deployment: AppDeployment, private readonly hints: AccountHints = browserHints(), /** a closed dex: no wallet has a trading account of its own (closed-dex.ts) */ readonly seatsOnly = false) {
+    noteCore(deployment.programs.percolator); // the send step knows Core by it
     this.client = new LeanClient(conn, deployment as LeanDeployment); // the client reads the optional ids only to trade against the matcher
   }
   private hintKey(owner: PublicKey) { return `percolator:lean:account:${this.deployment.dex.toBase58()}:${owner.toBase58()}`; }
@@ -82,7 +87,7 @@ export class LeanAdapter implements EngineAdapter {
     const mint = await getMint(this.conn, this.deployment.quoteMint, "confirmed");
     this.infoCache = {
       kind: "lean", quoteMint: this.deployment.quoteMint, quoteDecimals: mint.decimals, cluster: this.deployment.cluster,
-      programs: (({ percolator, oracleAdapter, insuranceModule }) => ({ percolator, oracleAdapter, insuranceModule }))(this.deployment.programs),
+      programs: (({ percolator, oracleAdapter, insuranceModule }) => ({ percolator, oracleAdapter, insuranceModule }))(this.deployment.programs), dex: this.deployment.dex,
     };
     return this.infoCache;
   }
@@ -99,10 +104,15 @@ export class LeanAdapter implements EngineAdapter {
 
   private async view(address: PublicKey, p: Portfolio): Promise<EngineAccount> {
     // every market the account has a place in, the deployment's and launched ones alike; the slot decides whether a price is still young
-    const [markets, slot] = p.legs.length ? await Promise.all([this.client.marketsFor([p]), this.client.getSlot()]) : [new Map<string, Market>(), 0n];
+    if (!p.legs.length) return this.accountOf(address, p, new Map(), 0n);
+    const s = await this.client.snapshot([address]); // the account again, with its markets and the slot: all of one moment
+    return this.accountOf(address, s.portfolio(address), s.markets, s.slot);
+  }
+  /** the account view of state that was read already (or worked out from a fill): no request. `closedAt`: the maintenance margin that counts for this account, when it is not the market's own (a seat, seat/read.ts) */
+  accountOf(address: PublicKey, p: Portfolio, markets: ReadonlyMap<string, Market>, slot: bigint, closedAt?: (m: Market) => bigint): EngineAccount {
     let health: { state: HealthInput; out: ReturnType<typeof portfolioHealth> } | null = null;
     // a failure leaves the positions without `health`: the table then shows no liquidation price rather than a wrong one
-    if (p.legs.length) { try { const state: HealthInput = { slot, portfolio: p, markets }; health = { state, out: portfolioHealth(state) }; } catch { health = null; } }
+    if (p.legs.length) { try { const state: HealthInput = { slot, portfolio: p, markets: closedAt ? new Map([...markets].map(([k, m]) => [k, { ...m, mmBps: closedAt(m) }])) : markets }; health = { state, out: portfolioHealth(state) }; } catch { health = null; } }
     const positions: EnginePosition[] = [];
     let bookedFlat = 0n;
     for (const l of p.legs) {
@@ -128,7 +138,20 @@ export class LeanAdapter implements EngineAdapter {
     const p = await this.client.getPortfolio(address);
     return p ? this.view(address, p) : null;
   }
+  /**
+   * Every portfolio of a wallet this browser knows nothing about. The list can come back short without an error (scan.ts), and there is no address to read instead: the first time it is
+   * asked for twice, from what is likely another node, and both answers count. So "no account", or an old empty one in place of the real one, is never said from a single list.
+   */
+  private async discover(owner: PublicKey) {
+    const first = await this.client.findPortfolios({ owner }), id = owner.toBase58();
+    if (this.askedTwice.has(id)) return first;
+    await new Promise((r) => setTimeout(r, LIST_AGAIN_MS));
+    const again = await this.client.findPortfolios({ owner }); this.askedTwice.add(id);
+    return [...new Map([...first, ...again].map((r) => [r.address.toBase58(), r])).values()];
+  }
+  private readonly askedTwice = new Set<string>();
   async findAccount(owner: PublicKey): Promise<EngineAccount | null> {
+    if (this.seatsOnly) return null; // there can be none: nothing to look for
     // 1. the address we created / found last time: a plain account read (consistent, cheap)
     const hinted = this.hints.get(this.hintKey(owner));
     if (hinted) {
@@ -140,7 +163,7 @@ export class LeanAdapter implements EngineAdapter {
     // 2. discovery: every portfolio of this Dex owned by `owner` (getProgramAccounts with memcmp filters)
     // A wallet with no account yet is scanned for on every poll (marks every 10 s, limits every 30 s): an EMPTY answer is shared for 30 s (a create or any send clears it via
     // invalidateReads, and the created address is remembered as a hint). A non-empty answer is not cached: it sets the hint, so later reads are plain account reads.
-    const rows = await sharedRead(`owner-scan:${this.deployment.dex.toBase58()}:${owner.toBase58()}`, 30_000, () => this.client.findPortfolios({ owner }), (r) => r.length === 0);
+    const rows = await sharedRead(`owner-scan:${this.deployment.dex.toBase58()}:${owner.toBase58()}`, 30_000, () => this.discover(owner), (r) => r.length === 0);
     if (!rows.length) return null;
     // deterministic pick: the richest portfolio (the app creates exactly one per wallet; an older empty one must not shadow it)
     const best = rows.reduce((a, b) => (b.data.capital > a.data.capital || (b.data.capital === a.data.capital && b.data.legs.length > a.data.legs.length) ? b : a));
@@ -162,6 +185,7 @@ export class LeanAdapter implements EngineAdapter {
     return new LeanClient(await prefetchedConnection(this.conn, keys), d as LeanDeployment);
   }
   async planCreateAccount({ owner }: { owner: PublicKey }): Promise<EnginePlan> {
+    if (this.seatsOnly) throw new Error(SEATS_ONLY);
     const kp = Keypair.generate();
     return { label: "create account", instructions: await this.client.createPortfolio({ owner, portfolio: kp.publicKey }), signers: [kp], created: kp.publicKey };
   }

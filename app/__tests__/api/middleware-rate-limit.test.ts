@@ -13,7 +13,7 @@
  *  - GH#1245: Upstash success:true + remaining:0 (last allowed req) → 200 not 429
  *  - GH#1245: In-memory off-by-one — request #120 must be ALLOWED, #121 blocked
  *  - In-memory fallback (no Redis env) enforces 120/min per-IP limit
- *  - RPC tier uses a separate 600/min limit bucket
+ *  - RPC tier uses a separate 1200/min limit bucket
  *  - X-RateLimit-* + Retry-After headers present on 429 responses
  *  - Graceful Redis error fallback → in-memory, no 500s
  *  - GH#1363: Funding slab blocklist guard fires in middleware (pre-rewrite)
@@ -116,10 +116,10 @@ describe("middleware — Upstash Redis distributed rate limiter (GH#1213)", () =
     expect(typeof body.error).toBe("string");
   });
 
-  it("RPC tier reports limit=600 on 429", async () => {
+  it("RPC tier reports limit=1200 on 429", async () => {
     const res = await middleware(makeReq("/api/rpc"));
     expect(res.status).toBe(429);
-    expect(res.headers.get("X-RateLimit-Limit")).toBe("600");
+    expect(res.headers.get("X-RateLimit-Limit")).toBe("1200");
   });
 
   it("non-API routes are not rate-limited", async () => {

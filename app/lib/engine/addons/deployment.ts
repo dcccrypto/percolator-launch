@@ -10,6 +10,8 @@ import { PublicKey } from "@solana/web3.js";
 import { leanDeploymentInline, leanDeploymentUrl } from "../config";
 import { assertManifestCluster, leanCluster, type LeanCluster } from "../cluster";
 import { assertAddonPin } from "../pin";
+import { orderServersOf } from "../order-servers";
+import { orderServersFromEnv } from "@/lib/order-servers-csp";
 
 /** the manifest ~/leanmig/e2e/stack writes (stack-up.sh): one json for SDK, keeper, indexer and app */
 export const STACK_SCHEMA = "percolator-lean-stack/1";
@@ -28,12 +30,17 @@ export interface AddonDeployment {
   pyth?: { pushProgram: PublicKey; receiver?: PublicKey; feeds: Record<string, PythFeed> };
   /** RiskController program; cfgs are discovered per market (memcmp market) unless listed */
   risk?: { program: PublicKey; cfgs?: PublicKey[] };
+  /** PushFeed: prices of tokens without a Pyth feed. `set` = its pusher set, `registrar` = who may halt such a market's relay (never its creator). Absent = only the deployment's own markets */
+  pushFeed?: { program: PublicKey; set: PublicKey; registrar?: PublicKey };
+  /** the three price servers that fill signed orders against the pools (lib/engine/addons/seat); absent = orders go through the wallet */
+  orderServers?: string[];
 }
 
 export interface AddonCapabilities {
   createMarket: boolean; // launcher
   funding: boolean; // FeedRelay funding display
   leverageLimits: boolean; // RiskController display
+  tokenMarkets: boolean; // anybody launches a market on a token: PushFeed + launcher + relay + risk controller
 }
 
 const pk = (v: unknown, what: string): PublicKey => {
@@ -56,7 +63,7 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
   const j = rec(json, "manifest");
   if (j.schema !== STACK_SCHEMA) throw new Error(`stack manifest: schema "${String(j.schema)}" is not "${STACK_SCHEMA}"`);
   const programs = rec(j.programs, "programs"), singletons = rec(j.singletons ?? {}, "singletons");
-  const launcher = progId(programs, "launcher"), relay = progId(programs, "feed_relay"), risk = progId(programs, "risk_controller");
+  const launcher = progId(programs, "launcher"), relay = progId(programs, "feed_relay"), risk = progId(programs, "risk_controller"), push = progId(programs, "push_feed"), pushSet = single(singletons, "pushSet");
   let pyth: AddonDeployment["pyth"];
   if (j.pythFeeds && typeof j.pythFeeds === "object") {
     const feeds: Record<string, PythFeed> = {};
@@ -73,6 +80,8 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
     feedRelay: relay, relayRoot: single(singletons, "relayRoot"),
     pyth,
     risk: risk ? { program: risk } : undefined,
+    pushFeed: push && pushSet ? { program: push, set: pushSet, registrar: single(singletons, "relayRegistrar") } : undefined,
+    orderServers: orderServersOf(j.orderServers),
   };
 }
 
@@ -95,7 +104,8 @@ export function checkedAddonDeployment(json: unknown, cluster: LeanCluster = lea
   assertManifestCluster(json, cluster);
   const d = addonDeploymentFromManifest(json);
   assertAddonPin(d, cluster);
-  return d;
+  const servers = orderServersFromEnv(process.env.NEXT_PUBLIC_LEAN_ORDER_SERVERS);
+  return servers ? { ...d, orderServers: servers } : d;
 }
 
 export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
@@ -107,6 +117,8 @@ export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
     feedRelay: j.feedRelay == null ? undefined : pk(j.feedRelay, "feedRelay"),
     relayRoot: j.relayRoot == null ? undefined : pk(j.relayRoot, "relayRoot"),
     risk: opt(j.risk, (x) => ({ program: pk(x.program, "risk.program"), cfgs: Array.isArray(x.cfgs) ? x.cfgs.map((c, i) => pk(c, `risk.cfgs[${i}]`)) : undefined })),
+    pushFeed: opt(j.pushFeed, (x) => ({ program: pk(x.program, "pushFeed.program"), set: pk(x.set, "pushFeed.set"), registrar: x.registrar == null ? undefined : pk(x.registrar, "pushFeed.registrar") })),
+    orderServers: orderServersOf(j.orderServers),
   };
 }
 
@@ -115,6 +127,7 @@ export function addonCapabilities(d: AddonDeployment | null | undefined): AddonC
     createMarket: !!d?.launcher,
     funding: !!d?.feedRelay || !!d?.launcher,
     leverageLimits: !!d?.risk,
+    tokenMarkets: !!d?.pushFeed && !!d.launcher && !!d.feedRelay && !!d.risk,
   };
 }
 

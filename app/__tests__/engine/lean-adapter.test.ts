@@ -81,7 +81,7 @@ describe("LeanAdapter (fixture-backed)", () => {
     expect(await adapter.findAccount(Keypair.generate().publicKey)).toBeNull();
     await expect(adapter.getAccount(deployment.dex)).rejects.toThrow(/Portfolio: account has 80 bytes, expected 904/);
   });
-  it("findAccount: a wallet with no account is scanned for once in 30 s, and again after invalidateReads (a send)", async () => {
+  it("findAccount: a wallet with no account is asked for twice at first, then once in 30 s, and again after invalidateReads (a send)", async () => {
     const { LeanAdapter, memoryHints } = await import("@/lib/engine/lean");
     const { invalidateReads } = await import("@/lib/engine/poll");
     const { Keypair } = await import("@solana/web3.js");
@@ -90,10 +90,21 @@ describe("LeanAdapter (fixture-backed)", () => {
     a.client.findPortfolios = (async (o: Parameters<typeof real>[0]) => { scans++; return real(o); }) as typeof real;
     const stranger = Keypair.generate().publicKey;
     for (let i = 0; i < 5; i++) expect(await a.findAccount(stranger)).toBeNull();
-    expect(scans).toBe(1);
+    expect(scans).toBe(2);
     invalidateReads();
     expect(await a.findAccount(stranger)).toBeNull();
-    expect(scans).toBe(2);
+    expect(scans).toBe(3);
+  });
+  it("findAccount: a list that left the wallet's account out, or showed only its old empty one, does not decide", async () => {
+    const { memoryHints, LeanAdapter } = await import("@/lib/engine/lean");
+    const rows = await adapter.client.findPortfolios(), holder = rows.find((r) => r.data.legs.length > 0)!, { Keypair } = await import("@solana/web3.js");
+    for (const short of [[], [{ ...holder, address: Keypair.generate().publicKey, data: { ...holder.data, capital: 0n, legs: [] } }]]) {
+      const a = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment, memoryHints());
+      const real = a.client.findPortfolios.bind(a.client); let n = 0;
+      a.client.findPortfolios = (async (o: Parameters<typeof real>[0]) => (n++ === 0 ? short : real(o))) as typeof real;
+      (await import("@/lib/engine/poll")).invalidateReads();
+      expect((await a.findAccount(holder.data.owner))?.address.toBase58()).toBe(holder.address.toBase58());
+    }
   });
   it("findAccount: a remembered address is read directly (no owner scan); a wrong or stale hint falls back to the scan and re-learns", async () => {
     const { memoryHints, LeanAdapter } = await import("@/lib/engine/lean");
@@ -108,13 +119,13 @@ describe("LeanAdapter (fixture-backed)", () => {
     expect(scans).toBe(0);
     a.rememberAccount(holder.data.owner, Keypair.generate().publicKey);                  // hint points at nothing
     expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());
-    expect(scans).toBe(1);
+    expect(scans).toBe(2); // the first look at a wallet asks twice
     const other = rows.find((r) => !r.data.owner.equals(holder.data.owner))!;
     a.rememberAccount(holder.data.owner, other.address);                                 // hint points at SOMEONE ELSE's portfolio: refused
     expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());
-    expect(scans).toBe(2);
-    expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());   // re-learned: no third scan
-    expect(scans).toBe(2);
+    expect(scans).toBe(3);
+    expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());   // re-learned: no further scan
+    expect(scans).toBe(3);
   });
   it("plans: a fresh account's key signs (create), deposit needs no extra signer, transient errors are exactly 106/122/126", async () => {
     const { Keypair } = await import("@solana/web3.js");

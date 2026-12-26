@@ -46,11 +46,11 @@ const PROOF_POINTS = [
 /** the Lean engine: every line is true for its programs (no seeded insurance, no admin key on a market, three feeds) */
 const LEAN_PROOF_POINTS = [
   { index: "01", title: "Each market pays for itself", body: "A market pays only from its own money. If its losing side cannot pay, winners there may get only part of their gain." },
-  { index: "02", title: "Margins fixed at launch", body: "A market's margins and trading fee are set at launch. Its creator can still change the leverage limit, the market's size and the extra fee when it is busy, within program limits." },
-  { index: "03", title: "Launch a market yourself", body: "Open your own leveraged market on BTC, SOL or ETH. No listing committee, no gatekeeper." },
+  { index: "02", title: "Margins fixed at launch", body: "A market's margins, trading fee and spread are set at launch. How much leverage it allows and how large it can get follow its liquidity." },
+  { index: "03", title: "Launch a market yourself", body: "Open a leveraged market on a Solana token that has a deep enough trading pool. No listing committee, no gatekeeper." },
   PROOF_POINTS[3],
 ];
-const LEAN_PICK = "Trade any live market, launch your own on BTC, SOL or ETH, or stake in a market's loss buffer.";
+const LEAN_PICK = "Trade any live market, launch your own for a Solana token, or add to a market's loss buffer.";
 
 const HOW_IT_WORKS = [
   {
@@ -61,7 +61,7 @@ const HOW_IT_WORKS = [
   {
     step: "02",
     title: "Pick a market",
-    body: isLeanEngine() ? "Trade BTC, SOL or ETH, launch your own market on one of them, or deposit into a market's loss buffer for a share of its fees." : "Trade any live market, launch your own for a Solana token that already trades on a Solana exchange, or deposit into a market's Earn vault for a share of its trading fees.",
+    body: isLeanEngine() ? "Trade any live market, launch your own for a Solana token that already trades on a Solana exchange, or add to a market's loss buffer for a share of its fees." : "Trade any live market, launch your own for a Solana token that already trades on a Solana exchange, or deposit into a market's Earn vault for a share of its trading fees.",
   },
   {
     step: "03",
@@ -95,7 +95,7 @@ export default function Home() {
               fontWeight: 600,
             }}
           >
-            {lean ? "Trade the majors with leverage;" : "Trade Solana tokens with leverage;"}{" "}
+            Trade Solana tokens with leverage;{" "}
             <br className="hidden sm:inline xl:hidden" />
             <GradientText variant="headline">before anyone else</GradientText>
             .
@@ -106,7 +106,7 @@ export default function Home() {
           <p className="mt-6 max-w-[52ch] text-[15px] sm:max-w-[78ch] leading-relaxed text-[var(--text-secondary)]">
             {/* ux-1209 F11: one sentence of value, what you can do here. */}
             {lean
-              ? <>Go long or short on the majors (BTC, SOL, ETH) with leverage, or launch a market yourself.</>
+              ? <>Go long or short on Solana tokens with leverage, or launch a market for one yourself.</>
               : <>Go long or short on any Solana token that already trades on a Solana exchange, with up to {MAX_LEVERAGE_X}x leverage, or
             launch its market yourself.</>}
           </p>

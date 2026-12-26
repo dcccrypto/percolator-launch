@@ -8,10 +8,11 @@ import { createUpstashRateLimiter } from "@/lib/upstash-rate-limit";
 import { rpcCallCost } from "@/lib/rpc-call-cost";
 import { RPC_MAX_BATCH_SIZE } from "@/lib/rpc-limits";
 import { checkAdminSecret } from "@/lib/admin-secret";
-import { createAccountInfoCoalescer, parseAccountInfoParams, type Sender, type JsonRpcResponse } from "@/lib/rpc-coalesce";
+import { createAccountInfoCoalescer, parseAccountInfoParams, thrownBy, type Sender, type JsonRpcResponse } from "@/lib/rpc-coalesce";
 import { appUpstreams, redactJson, safeErrorText, sharedUpstreamPool, UpstreamRateLimitedError, type UpstreamSpec } from "@/lib/rpc-upstreams";
 import { RATE_LIMITED_RPC_ERROR } from "@/lib/server-rpc";
 import { appRpcOverride } from "@/lib/app-rpc-url";
+import { noteServer, visitOf } from "@/lib/obs/report/server";
 
 /**
  * AUD-RAPP #3563: results that mean "every upstream refused for rate". A single request answers HTTP 429 with one; a batch answers 429
@@ -158,9 +159,21 @@ function upstreamsFor(networkOverride?: "mainnet" | "devnet"): UpstreamSpec[] {
  */
 async function callUpstream(body: unknown, networkOverride?: "mainnet" | "devnet"): Promise<JsonRpcResponse> {
   const ups = upstreamsFor(networkOverride);
-  const data = await sharedUpstreamPool().post(ups, body, networkOverride ?? getDeploymentNetwork());
-  return redactJson(data, ups) as JsonRpcResponse;
+  const t0 = Date.now(), m = (body as { method?: unknown } | null)?.method, rpc = typeof m === "string" ? m : undefined;
+  try {
+    const data = await sharedUpstreamPool().post(ups, body, networkOverride ?? getDeploymentNetwork());
+    const ms = Date.now() - t0;
+    if (ms > SLOW_UPSTREAM_MS) noteServer({ route: "/api/rpc", level: "warn", msg: "slow upstream RPC call", rpc, ms });
+    return redactJson(data, ups) as JsonRpcResponse;
+  } catch (err) {
+    const limited = err instanceof UpstreamRateLimitedError;
+    noteServer({ route: "/api/rpc", status: limited ? 429 : 502, level: "error", msg: limited ? "every upstream RPC refused for rate" : `upstream RPC failed: ${safeErrorText(err, ups)}`, rpc, ms: Date.now() - t0, ...(limited ? { limit: "upstream-rpc" } : {}) });
+    throw err;
+  }
 }
+
+/** an upstream call slower than this is recorded */
+const SLOW_UPSTREAM_MS = 5_000;
 
 /**
  * Allowlist of JSON-RPC methods that may be proxied to Helius.
@@ -248,9 +261,13 @@ function staleAnswer(req: JsonRpcRequest, key: string): unknown | null {
   return { ...(e.data as Record<string, unknown>), id: req.id };
 }
 
-/** Simple in-memory cache with TTL */
-const cache = new Map<string, { data: unknown; expiresAt: number }>();
-const MAX_CACHE_SIZE = 500;
+/**
+ * In-memory cache with TTL, the least recently used entry goes first. What everybody shares and keeps for long (genesis hash, rent, the slow scans and static accounts)
+ * is kept apart from the reads of one second, of which every visitor has some of its own: they would push it out in seconds.
+ */
+type Cache = Map<string, { data: unknown; expiresAt: number }>;
+const cache: Cache = new Map(), lasting: Cache = new Map();
+const MAX_CACHE_SIZE = 2_000, MAX_LASTING_SIZE = 500, LASTING_FROM_MS = 2_500;
 
 function getCacheKey(method: string, params: unknown): string {
   // Hash the cache key to prevent leaking sensitive request patterns or wallet identifiers
@@ -260,22 +277,20 @@ function getCacheKey(method: string, params: unknown): string {
 }
 
 function getCached(key: string): unknown | undefined {
-  const entry = cache.get(key);
+  const at = lasting.has(key) ? lasting : cache, entry = at.get(key);
   if (!entry) return undefined;
-  if (Date.now() > entry.expiresAt) {
-    cache.delete(key);
-    return undefined;
-  }
+  at.delete(key);
+  if (Date.now() > entry.expiresAt) return undefined;
+  at.set(key, entry);
   return entry.data;
 }
 
 function setCache(key: string, data: unknown, ttlMs: number): void {
-  // Evict oldest entries if cache is too large
-  if (cache.size >= MAX_CACHE_SIZE) {
-    const firstKey = cache.keys().next().value;
-    if (firstKey !== undefined) cache.delete(firstKey);
-  }
-  cache.set(key, { data, expiresAt: Date.now() + ttlMs });
+  const [at, other, max] = ttlMs >= LASTING_FROM_MS ? [lasting, cache, MAX_LASTING_SIZE] : [cache, lasting, MAX_CACHE_SIZE];
+  other.delete(key); // an empty scan is kept short, the same scan with something in it long
+  at.delete(key);
+  if (at.size >= max) at.delete(at.keys().next().value!);
+  at.set(key, { data, expiresAt: Date.now() + ttlMs });
 }
 
 /** Methods that mutate state — never cache, never deduplicate */
@@ -513,12 +528,13 @@ async function processSingleRequest(
     // rare while the upstream fetch had no timeout (it hung rather than
     // rejected); adding AbortSignal.timeout makes rejection the NORMAL outcome
     // of a slow upstream, so the dedup path needs the same handling.
+    // whoever waits for another's call gets what that caller gets, the last good answer included
     try {
-      const result = await inflightRequests.get(cacheKey)!;
-      return { ...(result as Record<string, unknown>), id: req.id };
+      const result = (await inflightRequests.get(cacheKey)!) as Record<string, unknown>;
+      return (result.error ? staleAnswer(req, cacheKey) : null) ?? { ...result, id: req.id };
     } catch (err) {
       console.error(`[/api/rpc] deduped request failed for method ${method}:`, safeErrorText(err, upstreamsFor(networkOverride)));
-      return upstreamFailureResult(err, req.id);
+      return staleAnswer(req, cacheKey) ?? upstreamFailureResult(err, req.id);
     }
   }
 
@@ -529,7 +545,7 @@ async function processSingleRequest(
   recordRpcRequest(method, "miss");
   recordAccountRead(method, req.params);
   const fetchPromise = coalescible
-    ? coalescerFor(networkOverride).read(coalescible.pubkey, coalescible.config, req.id)
+    ? coalescerFor(networkOverride).read(coalescible.pubkey, coalescible.config, req.id).then((r) => { const e = thrownBy(r); if (e !== undefined) throw e; return r; })
     : (async () => {
     // #2522: bound the upstream call. Without a signal this fetch inherits the
     // platform default (effectively none), so one unresponsive RPC holds the
@@ -554,7 +570,7 @@ async function processSingleRequest(
       const pol = leanReadPolicy(req);
       const long = !!pol && !isEmptyGpa(data);
       setCache(cacheKey, data, long ? pol!.ttlMs : ttl);
-      if (long) { if (staleStore.size >= 60) staleStore.delete(staleStore.keys().next().value as string); staleStore.set(cacheKey, { data, at: Date.now() }); }
+      if (long) { staleStore.delete(cacheKey); if (staleStore.size >= 200) staleStore.delete(staleStore.keys().next().value as string); staleStore.set(cacheKey, { data, at: Date.now() }); }
     } else if (data.error && !isMutating) {
       const stale = staleAnswer(req, cacheKey);
       if (stale) return stale;
@@ -695,6 +711,8 @@ const rpcRateLimiter = createUpstashRateLimiter({
   limit: RATE_LIMIT_MAX,
   windowMs: RATE_LIMIT_WINDOW_MS,
   prefix: "rl:rpc-proxy",
+  // every visitor's page calls this: without Redis the limiter must hold a whole launch-day crowd, not 500 addresses
+  maxKeys: 20_000,
 });
 
 async function isRateLimited(req: NextRequest, cost: number): Promise<boolean> {
@@ -736,6 +754,7 @@ export async function POST(req: NextRequest) {
   // #2210: per-IP rate limit — Origin is spoofable, so cap drain rate regardless.
   // S3-C4: a batch is charged one unit per entry.
   if (await isRateLimited(req, rpcCallCost(body))) {
+    noteServer({ route: "/api/rpc", status: 429, msg: "refused: too many RPC calls from one address", limit: `rpc-proxy-${RATE_LIMIT_MAX}-calls-a-window`, visit: visitOf(req.headers) });
     return NextResponse.json(
       { jsonrpc: "2.0", error: { code: -32005, message: "Rate limit exceeded" }, id: null },
       { status: 429, headers: { "Retry-After": "2" } }
@@ -817,6 +836,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(result, { status: isRateLimitedResult(result) ? 429 : 200, ...(isRateLimitedResult(result) ? { headers: { "Retry-After": "5" } } : {}) });
   } catch (error) {
     console.error("[/api/rpc] Error:", safeErrorText(error));
+    noteServer({ route: "/api/rpc", status: 500, msg: `proxy failed: ${safeErrorText(error)}`, visit: visitOf(req.headers) });
     return NextResponse.json(
       { jsonrpc: "2.0", error: { code: -32603, message: "Internal RPC proxy error" }, id: null },
       { status: 500 }

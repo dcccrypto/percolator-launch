@@ -1,6 +1,8 @@
 // @vitest-environment node
 /** The adapter carries each position's own health and the account figure, read from a chain in the rewritten Core's layouts (helpers/rewrite-chain.ts). */
 import { describe, it, expect } from "vitest";
+import { companions, parseMarket, parsePortfolio, type Market } from "@percolator/lean";
+import { closeLine, seatAccount } from "@/lib/engine/addons/seat/read";
 import { LeanAdapter, memoryHints } from "@/lib/engine/lean";
 import { portfolioHealth } from "@/lib/engine/leg-health";
 import { FixtureConnection, type Fixture } from "./helpers/fixture-connection";
@@ -28,6 +30,16 @@ describe("EngineAccount.health", () => {
     const again = portfolioHealth(acct.healthState!);
     expect(again.account.equity).toBe(acct.equity);
     expect(again.legs.map((l) => l.status)).toEqual(acct.positions.map((p) => p.health!.status));
+  });
+  it("a seat on a user's token is closed earlier: its liquidation price is where the program's line is", () => {
+    const lean = adapterOn(rewriteFixture()), at = key("ETH"), qty = 1_000_000n, U = 1_000_000n, RC = companions.riskController;
+    const plain = { ...parseMarket(marketBytes({ marketId: 2n, mark: 100n * U })), imBps: 2_000n, mmBps: 1_000n, maxMoveBps: 5n }, user: Market = { ...plain, maxMoveBps: 90n };
+    expect([RC.isUserMarket(plain), RC.isUserMarket(user), closeLine(user, true)]).toEqual([false, true, 1_250n]);
+    const p = parsePortfolio(portfolioBytes({ owner: key("holder"), capital: 20n * U, legs: [{ market: at, marketId: 2n, side: 1, rawBasis: qty, entryK: plain.kLong, mm: 10n * U, im: 20n * U }] })); // one unit long at 100 with 30 in all
+    const liq = (m: Market) => seatAccount({ lean }, key("holder-portfolio"), p, new Map([[at.toBase58(), m]]), m.lastOracleSlot).positions[0]!, close = (a: bigint, b: bigint) => (a > b ? a - b : b - a) <= 2n;
+    // 30 + (P - 100) = line x P
+    expect(close(liq(user).health!.liqPrice!, (70n * U * 10_000n) / 8_750n)).toBe(true); expect(close(liq(plain).health!.liqPrice!, (70n * U * 10_000n) / 9_000n)).toBe(true);
+    expect(liq(user).maintenanceMargin).toBe(10n * U); // what Core itself holds is shown as it is
   });
   it("an account with no open position has no health to show on any row", async () => {
     const acct = (await adapterOn(rewriteFixture()).findAccount(key("idle")))!;
