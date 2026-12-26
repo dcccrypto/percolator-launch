@@ -13,6 +13,7 @@ describe("figures", () => {
     expect([null, undefined, 0, -1, NaN, Infinity].map((v) => priceText(v))).toEqual(["–", "–", "–", "–", "–", "–"]);
     expect(priceText(1.5, { unit: true })).toBe("$1.5000"); expect(pricePlain(0.00005835)).toBe("0.00005835");
   });
+  it("whole dollars stay whole at nothing", () => { expect([0, 0n, 39_400_000n, 1234.5].map((v) => moneyText(v, { whole: true }))).toEqual(["$0", "$0", "$39", "$1,235"]); });
   it("a price at the edge of two sizes does not grow a digit", () => { expect([0.99999, 9.99999, 99.99999, 0.099999].map((v) => priceText(v))).toEqual(["1.0000", "10.000", "100.00", "0.1000"]); });
   it("money has cents, a sign only when it moved, and is never cut in a way that adds a cent", () => {
     expect([2_397_080_000n, 1_999_999n, -2_660_000n, 0n].map((v) => moneyText(v))).toEqual(["$2,397.08", "$1.99", "-$2.66", "$0.00"]);

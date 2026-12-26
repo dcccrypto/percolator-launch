@@ -6,7 +6,7 @@ import { Button, ButtonLink, Segmented, TextArea } from "../../kit";
 import { Notice, PageShell, Panel } from "../ui";
 
 type Kind = "bug" | "idea" | "other";
-const KINDS: readonly { id: Kind; label: string; testid: string }[] = [{ id: "bug", label: "Something broke", testid: "lean-feedback-kind-bug" }, { id: "idea", label: "An idea", testid: "lean-feedback-kind-idea" }, { id: "other", label: "Other", testid: "lean-feedback-kind-other" }];
+const KINDS: readonly { id: Kind; label: string; testid: string }[] = [{ id: "bug", label: "A fault", testid: "lean-feedback-kind-bug" }, { id: "idea", label: "An idea", testid: "lean-feedback-kind-idea" }, { id: "other", label: "Other", testid: "lean-feedback-kind-other" }];
 
 /** the page the visitor came from, when it is on this site (where the problem was), else this page */
 function cameFrom(): string {
