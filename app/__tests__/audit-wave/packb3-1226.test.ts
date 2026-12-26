@@ -33,7 +33,7 @@ const pair = (mint: string, pool: string) => (w.pairs.get(mint) as Pair[]).find(
 const shrink = (mint: string, pool: string, part: number) => { const p = pair(mint, pool); p.liquidity = { usd: p.liquidity.usd * part, base: p.liquidity.base * part, quote: p.liquidity.quote * part }; resetCollectCache(); };
 
 describe("F1: DexScreener's allowance", () => {
-  it("40 searches in a minute, then a creator: the quote is answered, no good token is called refused, and the service never refuses us", async () => {
+  it("40 searches in a minute by two people, then a creator: the quote is answered, no good token is called refused, and the service never refuses us", async () => {
     let asked = 0, no = 0;
     vi.stubGlobal("fetch", (async (u: string, i?: RequestInit) => { if (String(u).includes("api.dexscreener.com") && ++asked > 300) { no++; return new Response("Too Many Requests", { status: 429 }); } return w.fetch(u, i); }) as typeof fetch);
     c.now = () => Date.now(); h.conn = c.conn; h.send = c.send;
@@ -41,8 +41,8 @@ describe("F1: DexScreener's allowance", () => {
     many(40);
     const good = w.add({ symbol: "GOOD", pools: GOOD }).mint, HD = (ip: string) => ({ origin: "http://app.test", host: "app.test", "x-forwarded-for": ip, "content-type": "application/json" });
     type Row = { check: { status: string; reasons: string[]; later?: boolean } };
-    const search = async (q: string) => ((await (await GET(new NextRequest(`http://app.test/api/lean/tokens?q=${q}`, { headers: HD("5.5.5.5") }))).json()) as { results: Row[] }).results;
-    const rows = (await Promise.all(Array.from({ length: 40 }, (_, i) => search(`q${String(i).padStart(3, "0")}x`)))).flat();
+    const search = async (q: string, ip: string) => ((await (await GET(new NextRequest(`http://app.test/api/lean/tokens?q=${q}`, { headers: HD(ip) }))).json()) as { results: Row[] }).results;
+    const rows = (await Promise.all(Array.from({ length: 40 }, (_, i) => search(`q${String(i).padStart(3, "0")}x`, i % 2 ? "5.5.5.5" : "5.5.5.6")))).flat();
     // every row is a good token: it is shown as good, or as one to be looked at again, never with a reason against it
     for (const r of rows) if (r.check.status !== "ok") expect(r.check).toMatchObject({ later: true, reasons: ["Checked again in a moment."] });
     expect(rows.filter((r) => r.check.status === "ok").length).toBeGreaterThan(100);
@@ -55,7 +55,7 @@ describe("F1: DexScreener's allowance", () => {
     let now = NOW; vi.spyOn(Date, "now").mockImplementation(() => now);
     const mints = Array.from({ length: 300 }, () => w.add({ pools: GOOD }).mint);
     let ok = 0;
-    for (const m of mints) await collectFacts([m], w.fetch).then(() => ok++, () => {});
+    for (const m of mints) await collectFacts([m], w.fetch, [], false, { share: "launch" }).then(() => ok++, () => {});
     expect(dexAsked()).toBe(ok); expect(ok).toBeGreaterThan(200); expect(ok).toBeLessThan(300);
     await expect(seenPairs(mints.at(-1)!, w.fetch)).rejects.toThrow(); expect(dexAsked()).toBe(ok);
     now += 61_000; await expect(seenPairs(mints.at(-1)!, w.fetch)).resolves.toHaveLength(2);
