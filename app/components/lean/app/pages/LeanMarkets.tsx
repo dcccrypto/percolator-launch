@@ -115,7 +115,7 @@ export default function LeanMarkets() {
               : unread ? <Empty testid="lean-markets-empty" title="Markets could not be loaded right now. The page keeps trying." />
                 : <Empty testid="lean-markets-empty" mascot title="No markets yet. Launch the first one." action={<ButtonLink href="/create" kind="act">Launch a market</ButtonLink>}>It takes about a minute, and you earn from every trade.</Empty>
           ) : (
-            <div data-testid={loading ? "lean-markets-loading" : undefined}>
+            <div data-testid={loading ? "lean-markets-loading" : undefined} className={loading ? "min-h-dvh" : undefined}>
               <MarketTable testid={loading ? undefined : "lean-markets-table"} label="Markets" lines={loading ? undefined : lines} loading={SKELETON_ROWS} sort={sort} onSort={setSort} before={before} />
             </div>
           )}

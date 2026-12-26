@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { bootScript, MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
-import { saidEarly } from "@/lib/engine/early-paint";
+import { earlySide, saidEarly, takeEarlyOpen } from "@/lib/engine/early-paint";
 import { TradeFrame } from "@/components/lean/app/trade/TradeFrame";
 
 const A = "EBvBpGpaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", B = "9J2sSfqZzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
@@ -14,7 +14,8 @@ const run = async (path: string, answer: unknown) => {
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: answer !== null, json: async () => answer })));
   new Function(bootScript(undefined))();
 };
-const said = () => [...document.querySelectorAll("[data-early]")].map((e) => e.textContent);
+/** the name and the price; the frame's other slots have their own tests below */
+const said = () => [...document.querySelectorAll('[data-early="n"], [data-early="p"]')].map((e) => e.textContent);
 beforeEach(() => { vi.useFakeTimers(); (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true; });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); document.body.innerHTML = ""; delete (window as unknown as Record<string, unknown>).__LEAN_BOOT__; window.history.replaceState(null, "", "/"); });
 
@@ -60,5 +61,49 @@ describe("the first price", () => {
     await run(path, answer());
     await vi.advanceTimersByTimeAsync(4_000);
     expect(said()).toEqual(["", ""]);
+  });
+});
+
+describe("the small file of one market (?head=)", () => {
+  const head = { k: A, n: "WIF", p: "", o: "$0.1138", q: "Closes only", l: "3×", c: "-4.20%", pts: "0.0,36.0 100.0,4.0" };
+  const slot = (w: string) => document.querySelector(`[data-early="${w}"]`)!;
+  const serve = async (path: string, small: unknown) => {
+    window.history.replaceState(null, "", path);
+    const get = vi.fn(async (u: string) => ({ ok: true, json: async () => (u.includes("?head=") ? small : null) }));
+    vi.stubGlobal("fetch", get);
+    new Function(bootScript(undefined))();
+    document.body.innerHTML = renderToString(<TradeFrame />);
+    await vi.advanceTimersByTimeAsync(200);
+    return get;
+  };
+  it("draws name, the old price as old with its word, change, leverage and our line, without the page file", async () => {
+    const get = await serve(`/trade/${A}`, { v: 1, at: Date.now(), head });
+    expect(get.mock.calls.map((c) => c[0])).toContain(`/api/lean/snapshot?head=${A}`);
+    expect(said()).toEqual(["WIF", "$0.1138"]);
+    expect(slot("p").hasAttribute("data-old")).toBe(true);
+    expect([slot("q").textContent, slot("c").textContent, slot("l").textContent]).toEqual(["Closes only", "-4.20%", "3×"]);
+    expect(slot("c").getAttribute("data-dir")).toBe("down");
+    expect(slot("line").getAttribute("points")).toBe(head.pts);
+  });
+  it("an answer about another market, or an old one, writes nothing", async () => {
+    await serve("/trade/somethingElse", { v: 1, at: Date.now(), head });
+    expect(said()).toEqual(["", ""]);
+    document.body.innerHTML = ""; delete (window as unknown as Record<string, unknown>).__LEAN_BOOT__;
+    await serve(`/trade/${A}`, { v: 1, at: Date.now() - MAX_TOTAL_AGE_MS, head });
+    expect(said()).toEqual(["", ""]);
+  });
+  it("a market nothing can be opened on offers neither side", async () => {
+    await serve(`/trade/${A}`, { v: 1, at: Date.now(), head });
+    expect([...document.querySelectorAll<HTMLButtonElement>("[data-early-side]")].every((e) => e.disabled)).toBe(true);
+  });
+  it("Long and Short answer at once, and the page takes the side over", async () => {
+    await serve(`/trade/${A}`, { v: 1, at: Date.now(), head: { ...head, q: undefined, p: "$0.11", o: undefined } });
+    expect(earlySide()).toBeUndefined();
+    const short = document.querySelector<HTMLButtonElement>('[data-early-side="short"]')!;
+    short.click();
+    expect([...document.querySelectorAll('[data-early-side]')].map((e) => e.getAttribute("aria-pressed"))).toEqual(["false", "true", "false", "true"]);
+    expect(earlySide()).toBe("short");
+    expect(takeEarlyOpen()).toBe(true);
+    expect(takeEarlyOpen()).toBe(false); // the sheet opens once
   });
 });

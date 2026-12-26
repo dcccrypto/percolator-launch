@@ -12,7 +12,7 @@ const flag = (n) => argv.includes(n);
 const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d; };
 const BASE = (argv.find((a) => /^https?:\/\//.test(a)) ?? "http://localhost:3000").replace(/\/$/, "");
 const FULL = flag("--full"), RUNS = Number(opt("--runs", FULL ? 3 : 1));
-const BUDGET = { listReturn: 1000, listFirst: 2000, press: 100, switch: 300, tick: 250, cls: 0.05, dup: 0 };
+const BUDGET = { listReturn: 1000, listFirst: 2000, tradeFirst: 3000, tradeReturn: 1500, press: 100, switch: 300, tick: 250, cls: 0.05, dup: 0 };
 
 function playwright() {
   const tries = [process.env.PERF_PLAYWRIGHT, "playwright", "@playwright/test"].filter(Boolean);
@@ -68,7 +68,11 @@ const PROBE = () => {
     const t = Math.round(performance.now()), set = (k, v) => { if (v && P.marks[k] === undefined) P.marks[k] = t; };
     // a row the server drew counts once the page file's words are in it
     set("list", [...document.querySelectorAll('[data-testid="lean-market-row"], [data-early-row][data-painted]')].some((e) => e.getBoundingClientRect().height > 0));
-    set("price", first('[data-testid="lean-mark"]', priced) || first('[data-testid="lean-market-row"], [data-early-row][data-painted]', priced));
+    // what a person feels on the trade page: a price to read (also the one the server drew), a side to press, a line to look at, then the live price and the chart
+    set("live", first('[data-testid="lean-mark"]', priced));
+    set("button", first('[data-early-side], [data-testid="lean-side-long"], [data-testid="seat-side-long"], [data-testid="phone-long"]', (e) => !e.disabled));
+    set("line", first('svg[data-painted] polyline, svg[data-painted]') || chart());
+    set("price", first('[data-testid="lean-mark"], [data-early="p"]', priced) || first('[data-testid="lean-market-row"], [data-early-row][data-painted]', priced));
     set("header", first('[data-testid="lean-market-header"]', priced));
     set("ticket", first('[data-testid="lean-trade-side"], [data-testid="lean-order-bar"]'));
     set("chart", chart());
@@ -121,7 +125,7 @@ async function watchNet(page, device) {
 }
 
 /** what a page has to show before it counts as loaded */
-const NEEDS = { "/": ["list"], "/markets": ["list", "price"], "/trade": ["header", "price", "chart"], "/portfolio": ["main"], "/create": ["main"] };
+const NEEDS = { "/": ["list"], "/markets": ["list", "price"], "/trade": ["header", "price", "button", "live", "chart"], "/portfolio": ["main"], "/create": ["main"] };
 const kind = (p) => (p.startsWith("/trade") ? "/trade" : p);
 
 async function load(page, net, p, idleMs) {
@@ -137,8 +141,10 @@ async function load(page, net, p, idleMs) {
   const polled = (at) => at.length >= 3 && at.every((t, i) => !i || t - at[i - 1] >= 900);
   const dup = [...count].flatMap(([k, at]) => { if (polled(at)) return []; const near = at.filter((t, i) => i && t - at[i - 1] < 5000).length; return near ? [{ what: short(k.replace(/^\S+ /, "")).slice(0, 110), extra: near }] : []; });
   const js = reqs.filter((r) => r.type === "Script");
+  // script asked for before the first price stood on the screen
+  const js1KB = inPage.marks.price === undefined ? undefined : Math.round(js.reduce((s, r) => s + (r.at < inPage.marks.price ? r.bytes : 0), 0) / 1024);
   return {
-    fcp: inPage.fcp, ...inPage.marks, cls: +inPage.cls.toFixed(3), shifts: inPage.shifts,
+    js1KB, fcp: inPage.fcp, ...inPage.marks, cls: +inPage.cls.toFixed(3), shifts: inPage.shifts,
     longN: inPage.long.length, longMs: inPage.long.reduce((s, x) => s + x[1], 0), longMax: Math.max(0, ...inPage.long.map((x) => x[1])),
     jsKB: Math.round(js.reduce((s, r) => s + r.bytes, 0) / 1024), jsN: js.length, kB: Math.round(reqs.reduce((s, r) => s + r.bytes, 0) / 1024),
     reqN: reqs.length, rpcN: reqs.filter((r) => r.rpc).length, dupN: dup.reduce((s, d) => s + d.extra, 0), dup, sockets: [...net.sockets], tickSeen: inPage.tick,
@@ -237,7 +243,7 @@ async function main() {
 
 function report(rows, secs) {
   const keys = [...new Set(rows.map((r) => [r.page, r.device, r.wallet, r.visit].join("|")))];
-  const cols = ["fcp", "list", "header", "price", "chart", "press", "switch", "cls", "longMs", "longMax", "jsKB", "reqN", "rpcN", "dupN", "kB"];
+  const cols = ["fcp", "list", "header", "price", "button", "line", "live", "chart", "press", "switch", "cls", "longMs", "longMax", "js1KB", "jsKB", "reqN", "rpcN", "dupN", "kB"];
   console.log(`\n${BASE}  ${new Date().toISOString().slice(0, 16)}Z  medians of ${RUNS}, ms unless named  (load ${os.loadavg()[0].toFixed(0)}, ${secs.toFixed(0)} s)`);
   console.log(`| page | device | wallet | visit | ${cols.join(" | ")} |\n|${"---|".repeat(cols.length + 4)}`);
   const over = [];
@@ -247,6 +253,10 @@ function report(rows, secs) {
     console.log(`| ${p} | ${d} | ${w === "true" ? "yes" : "no"} | ${v} | ${cols.map((c) => med[c] ?? "–").join(" | ")} |`);
     const bad = (name, val, max) => { if (val !== null && val > max) over.push(`${name} ${val} > ${max}  (${p} ${d}${w === "true" ? " wallet" : ""} ${v})`); };
     if (p === "/markets" || p === "/") bad("list visible", med.list, v === "first" ? BUDGET.listFirst : BUDGET.listReturn);
+    if (p === "/trade") for (const [name, c] of [["price readable", "price"], ["button pressable", "button"], ["chart visible", "line"]]) {
+      if (d === "phone4g") bad(name, med[c], v === "first" ? BUDGET.tradeFirst : BUDGET.tradeReturn);
+      if (med[c] === null) over.push(`${name}: never (${p} ${d}${w === "true" ? " wallet" : ""} ${v})`);
+    }
     if ((p === "/markets" || p === "/") && med.list === null) over.push(`list never shown (${p} ${d} ${v})`);
     bad("press to answer", med.press, BUDGET.press); bad("market change", med.switch, BUDGET.switch); bad("layout shift", med.cls, BUDGET.cls); bad("requests made twice", med.dupN, BUDGET.dup);
     if (g.some((r) => r.error)) over.push(`load failed (${k}): ${g.find((r) => r.error).error}`);

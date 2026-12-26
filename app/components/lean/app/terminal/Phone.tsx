@@ -2,6 +2,7 @@
 
 /** The trade page on a phone: the market, the chart in all the room there is, your position, and the two buttons under the thumb. The order box is a sheet from below; it stays in the page while shut, with what was typed in it. */
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
+import { takeEarlyOpen } from "@/lib/engine/early-paint";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { Button, Segmented, Sheet, Side, Tabs, leverText, moneyText } from "../../kit";
@@ -28,6 +29,8 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
   const key = it.address.toBase58(), [view, setView] = useState<View>("chart"), [whose, setWhose] = useState<"all" | "mine" | "liq">("all"), [open, setOpen] = useState(false);
   const row = p.rows?.find((r) => r.key === key), others = (p.rows?.length ?? 0) - (row ? 1 : 0), box = useRef<HTMLDivElement>(null);
   const go = (b: boolean) => { setBuys(b); setOpen(true); };
+  // Long or Short pressed before the page was there: its sheet opens now
+  useEffect(() => { if (takeEarlyOpen()) setOpen(true); }, []);
   // filled: the sheet goes, and the position stands where it was opened from. What was said stays in the toast
   const filled = (d.status?.tone === "good" && /* a close that is only asked for stays in sight */ d.status.was === undefined) || d.status?.stage === "filled" || d.status?.stage === "confirmed";
   useEffect(() => { if (filled || closing) setOpen(false); }, [filled, closing]);

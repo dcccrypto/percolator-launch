@@ -4,8 +4,12 @@
  * Candles are never the mark. They are the price the token trades at: its own pool's history (/api/chart) or, for BTC/SOL/ETH, the public exchanges' index
  * (/api/lean/candles), with the forming bar following the live price of the price servers. The mark is a line of its own (lines.ts). Only a market with
  * neither has candles of the mark, and it says so in its title. Everything is PER TOKEN.
+ *
+ * Our own record of the mark (lib/engine/index/own.ts) is read beside that history, so that a chart does not wait for, or stand empty without, an outside source:
+ * the outside bars replace and extend ours when they come.
  */
 import { indexMatchesMark, type IndexSymbol } from "@/lib/engine/index/candles";
+import { joinBars, ownBars, ownCandlesUrl } from "@/lib/engine/index/own";
 import { RESOLUTION_SECONDS, normalizeBars, type BarsPage, type ChartDataProvider, type ProviderBar, type ProviderResolution } from "../data/provider";
 
 export interface ChartMarket {
@@ -16,6 +20,8 @@ export interface ChartMarket {
   mint?: string;
   /** a market on a major: its history is the exchanges' index */
   index?: IndexSymbol;
+  /** tokens in one unit of the market; not known = our own candles (which are per market unit) are not read */
+  per?: bigint;
 }
 export type CandleKind = "dex" | "index" | "mark";
 export const candleKind = (m: ChartMarket): CandleKind => (m.index ? "index" : m.mint ? "dex" : "mark");
@@ -28,6 +34,14 @@ export function historyUrl(m: ChartMarket, res: ProviderResolution, beforeSec: n
   if (m.index) return `/api/lean/candles/${m.index}?${q}${before}`;
   return m.mint ? `/api/chart/${m.mint}?${q}&limit=1000${before}` : null;
 }
+
+/** our own candles of this market; null = not to be had (no indexer in this build, or the market's unit is not known) */
+export const ownHistoryUrl = (m: ChartMarket, res: ProviderResolution, beforeSec: number | null): string | null =>
+  m.per === undefined ? null : ownCandlesUrl(m.slab, RESOLUTION_SECONDS[res], beforeSec);
+/** once one of the two histories has bars, the other is waited for this long, then drawn over when it comes */
+export const GRACE_MS = 150;
+/** our own record is not waited for longer than this */
+export const OWN_WAIT_MS = 4_000;
 
 /** The newest price, pushed. `null` = none known now: the last bar then simply stands, it is never moved back or filled with something else. */
 export class PriceFeed {
@@ -105,6 +119,8 @@ export interface LeanProviderDeps {
   onPoolBars?: () => void;
   /** whether the history is on the chart: "refused" = it is not this market's, "missing" = the source gave none yet */
   onHistory?: (state: HistoryState) => void;
+  /** true while the chart's history is our own candles only */
+  onOwn?: (only: boolean) => void;
 }
 
 /** four significant digits under $1, down to what a token priced in hundred-millionths needs */
@@ -147,6 +163,28 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
     const bars = normalizeBars((j.candles ?? []).map((c) => ({ timeSec: Math.floor(c.timestamp / 1000), open: c.open, high: c.high, low: c.low, close: c.close, volume: Math.round(c.volume) })));
     return before === null ? bars : bars.filter((b) => b.timeSec < before);
   };
+  /** our own bars; a failed or slow read is none */
+  const readOwn = (res: ProviderResolution, before: number | null): Promise<ProviderBar[]> => {
+    const url = ownHistoryUrl(m, res, before);
+    if (!url) return Promise.resolve([]);
+    return new Promise((done) => {
+      const late = setTimeout(() => done([]), OWN_WAIT_MS);
+      void (async () => {
+        const r = await get(url);
+        if (!r.ok) throw new Error(`indexer HTTP ${r.status}`);
+        const bars = ownBars(await r.json(), m.per!);
+        return before === null ? bars : bars.filter((b) => b.timeSec < before);
+      })().catch(() => [] as ProviderBar[]).then((bars) => { clearTimeout(late); done(bars); });
+    });
+  };
+  /** the last answer of each source that was drawn or may be: what a chart read again starts from */
+  const keptOwn = new Map<ProviderResolution, ProviderBar[]>(), keptOutside = new Map<ProviderResolution, ProviderBar[]>();
+  /** an outside history must also agree roughly with our own last price: without a live price or a mark, this is what keeps another unit off the chart */
+  const accepts = (close: number, own: readonly ProviderBar[]) => fits(close) && (!own.length || within(close, own.at(-1)!.close, OLD_MARK_FACTOR));
+  /** the subscriber's "read everything again", and the resolutions that asked for it before there was a subscriber */
+  const resetters = new Map<ProviderResolution, () => void>(), due = new Set<ProviderResolution>();
+  const readAgain = (res: ProviderResolution) => { const r = resetters.get(res); if (r) r(); else due.add(res); };
+  const reads = new Map<ProviderResolution, number>();
   /** resolutions whose first answer was empty, mostly a rate limit of the free history source: asked again soon, while the chart already stands at the price now */
   const soon = new Set<ProviderResolution>();
   /** an older page: a failed read is asked again */
@@ -175,28 +213,60 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
     async getBars(req): Promise<BarsPage> {
       const res = req.resolution, source = kind === "mark" ? "perp-mark" : kind === "index" ? "external" : "dex";
       if (!req.firstRequest) {
-        const older = refused ? [] : await readSure(res, req.toSec).catch(() => [] as ProviderBar[]);
-        if (kind === "dex" && older.length) d.onPoolBars?.();
+        // behind our own bars alone, an outside history that was not judged yet is not drawn
+        const skip = refused || (bare.has(res) && keptOwn.has(res));
+        const [theirs, mine] = await Promise.all([skip ? Promise.resolve([] as ProviderBar[]) : readSure(res, req.toSec).catch(() => [] as ProviderBar[]), readOwn(res, req.toSec)]);
+        const older = joinBars(theirs, mine, RESOLUTION_SECONDS[res]);
+        if (kind === "dex" && theirs.length) d.onPoolBars?.();
         return { bars: older, noMoreHistory: older.length === 0, source };
       }
-      // a failed history read never takes the chart (and the trader's levels on it) away
-      let bars = await read(res, null).catch(() => [] as ProviderBar[]);
-      const has = !!historyUrl(m, res, null), tail = bars.at(-1);
-      refused = !!tail && !fits(tail.close);
-      bare.delete(res); fromMark.delete(res); unjudged.delete(res); reloading.delete(res);
+      // both histories are asked at once. A failed one never takes the chart (and the trader's levels on it) away, and a slow one does not hold up the other
+      const turn = (reads.get(res) ?? 0) + 1;
+      reads.set(res, turn);
+      let out: ProviderBar[] | null = null, own: ProviderBar[] | null = null;
+      const asked = read(res, null).catch(() => [] as ProviderBar[]).then((b) => (out = b)), askedOwn = readOwn(res, null).then((b) => (own = b));
+      await new Promise<void>((done) => {
+        let grace: ReturnType<typeof setTimeout> | undefined;
+        const look = () => { if (out && own) { clearTimeout(grace); done(); } else if ((out?.length || own?.length) && grace === undefined) grace = setTimeout(done, GRACE_MS); };
+        void asked.then(look); void askedOwn.then(look);
+      });
+      const first = out as ProviderBar[] | null, firstOwn = own as ProviderBar[] | null;
+      const mine = firstOwn?.length ? firstOwn : keptOwn.get(res) ?? [];
+      if (mine.length) keptOwn.set(res, mine);
+      const theirs = first?.length ? first : mine.length ? keptOutside.get(res) ?? [] : [];
+      const has = !!historyUrl(m, res, null), tail = theirs.at(-1);
+      refused = !!tail && !accepts(tail.close, mine);
+      bare.delete(res); fromMark.delete(res); unjudged.delete(res); reloading.delete(res); due.delete(res);
       const answered = !!tail && !refused;
       if (has && !tail) soon.add(res); else soon.delete(res);
-      if (refused) bars = [];
-      if (bars.length) good.set(res, bars);
+      if (answered) keptOutside.set(res, theirs); else if (refused) keptOutside.delete(res);
+      let bars = joinBars(answered ? theirs : [], mine, RESOLUTION_SECONDS[res]);
+      /** bars of the outside source are among them */
+      const extended = answered && bars.length > mine.length;
+      if (answered) good.set(res, bars);
       else if (has) {
         bare.add(res);
-        if (!refused) bars = good.get(res) ?? [];
-        // an older copy still gets the price of now on it
-        const old = bars.at(-1), px = livePrice();
-        if (old && px !== null) { const f = foldPrice(old, px, now(), res); bars = [...bars.slice(0, f.timeSec === old.timeSec ? -1 : undefined), f]; }
+        if (!mine.length) {
+          bars = refused ? [] : good.get(res) ?? [];
+          // an older copy still gets the price of now on it
+          const old = bars.at(-1), px = livePrice();
+          if (old && px !== null) { const f = foldPrice(old, px, now(), res); bars = [...bars.slice(0, f.timeSec === old.timeSec ? -1 : undefined), f]; }
+        }
       }
+      // the one that had not answered: when it brings bars the chart is read again
+      if (first === null) void asked.then((b) => {
+        if (reads.get(res) !== turn || !b.length) return;
+        if (!accepts(b.at(-1)!.close, keptOwn.get(res) ?? [])) { refused = true; d.onHistory?.("refused"); return; }
+        keptOutside.set(res, b);
+        if (bare.delete(res)) readAgain(res);
+      });
+      if (firstOwn === null && !mine.length) void askedOwn.then((b) => {
+        if (reads.get(res) !== turn || !b.length) return;
+        keptOwn.set(res, b);
+        readAgain(res);
+      });
       const fromHistory = bars.length > 0;
-      if (fromHistory && livePrice() === null && !(d.markFresh?.() ?? true)) unjudged.add(res);
+      if (fromHistory && !mine.length && livePrice() === null && !(d.markFresh?.() ?? true)) unjudged.add(res);
       if (!bars.length) {
         // no history: one bar at the price now, else at the mark, so there is a chart for the levels to be on
         const live = livePrice(), at = live ?? mark();
@@ -204,8 +274,9 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
       }
       atMark = fromMark.has(res);
       d.onHistory?.(atMark ? "at-mark" : refused ? "refused" : has && !answered ? "missing" : "shown");
+      d.onOwn?.(mine.length > 0 && !extended);
       if (bars.length) { last.set(res, bars.at(-1)!); lastClose = bars.at(-1)!.close; } else last.delete(res);
-      if (kind === "dex" && fromHistory) d.onPoolBars?.();
+      if (kind === "dex" && fromHistory && (extended || !mine.length)) d.onPoolBars?.();
       return { bars, noMoreHistory: bars.length === 0, source };
     },
     subscribeBars(_slab, res, handlers, lastBar) {
@@ -213,6 +284,10 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
       const current = (): ProviderBar | null => last.get(res) ?? lastBar;
       const push = (bar: ProviderBar) => { last.set(res, bar); handlers.onBar(bar); };
       const startOver = (t: number) => { heard = t; tickedAt = null; reloading.set(res, t + RELOAD_WAIT_SECS); handlers.onReset?.(); };
+      const again = () => { if (!stopped) startOver(now()); };
+      resetters.set(res, again);
+      // after this call returns: the reader of bars takes this subscription down before it asks again
+      if (due.delete(res)) queueMicrotask(again);
       const off = feed.subscribe((price) => {
         const t = now(), was = current();
         if ((reloading.get(res) ?? 0) > t) return;
@@ -226,10 +301,13 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
       });
       const poll = async () => {
         if (stopped || hidden()) return;
-        const bars = await read(res, null).catch(() => [] as ProviderBar[]);
-        if (stopped || !bars.length) return;
+        const [theirs, own] = await Promise.all([read(res, null).catch(() => [] as ProviderBar[]), readOwn(res, null)]);
+        if (stopped) return;
+        const mine = own.length ? own : keptOwn.get(res) ?? [];
+        if (own.length) keptOwn.set(res, own);
         // the history that was missing or refused is judged again, and if it is good the whole chart is read again, not only its newest bars
-        if (bare.has(res)) { if (fits(bars.at(-1)!.close)) { bare.delete(res); handlers.onReset?.(); } return; }
+        if (bare.has(res) && theirs.length && accepts(theirs.at(-1)!.close, mine)) { bare.delete(res); keptOutside.set(res, theirs); handlers.onReset?.(); return; }
+        const bars = joinBars(bare.has(res) ? [] : theirs, mine, RESOLUTION_SECONDS[res]);
         // once accepted, a history is followed wherever it goes: a source that moves away from a mark that stands still is exactly what has to be seen
         for (const b of bars.slice(-3)) {
           // a live price that stopped does not hold the close of a long bar: after a while the history's is the newer one
@@ -241,7 +319,7 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
       if (soon.delete(res)) void (async () => { for (const ms of RETRY_MS) { await sleep(ms); if (stopped || !bare.has(res)) return; await poll(); } })();
       const timer = POLL_MS[kind] ? setInterval(() => void poll(), POLL_MS[kind]) : null;
       const follow = setInterval(() => { const at = mark(); if (!stopped && fromMark.has(res) && at !== null) push(foldPrice(current(), at, now(), res)); }, MARK_FOLLOW_MS);
-      return () => { stopped = true; off(); if (timer) clearInterval(timer); clearInterval(follow); };
+      return () => { stopped = true; if (resetters.get(res) === again) resetters.delete(res); off(); if (timer) clearInterval(timer); clearInterval(follow); };
     },
   };
 }

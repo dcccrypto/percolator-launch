@@ -37,6 +37,7 @@ export function __resetLotRegistryForTest(c?: () => number): void {
   known.clear();
   holdingFee.clear();
   inflight.clear();
+  early.clear();
   loader = null;
   clock = c ?? (() => Date.now());
 }
@@ -87,11 +88,17 @@ export function onLotExp(cb: (slab: string, lotExp: number) => void): () => void
 /** The single app-level loader (reads the slab account). Null removes it. */
 export function setLotExpLoader(fn: ((slab: string) => Promise<number | null>) | null): void {
   loader = fn;
+  if (!fn) return;
+  // the loader arrives with its own code, after the first askers
+  for (const slab of early) ensureLotExp(slab);
+  early.clear();
 }
+const early = new Set<string>();
 
 /** Ask the loader for `slab`'s exponent if it is unknown (deduped, retried at most every LOT_LOAD_RETRY_MS). */
 export function ensureLotExp(slab: string): void {
-  if (!isDevnetV22Enabled() || known.has(slab) || !loader) return;
+  if (!isDevnetV22Enabled() || known.has(slab)) return;
+  if (!loader) { early.add(slab); return; }
   const last = inflight.get(slab);
   const now = clock();
   if (last !== undefined && now - last < LOT_LOAD_RETRY_MS) return;

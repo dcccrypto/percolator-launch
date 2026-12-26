@@ -7,7 +7,7 @@ import { BETA_GATE_COPY, V22_COPY, V22_DEPTH_INPUT_COPY, V22_DEPTH_SOURCE_COPY, 
 import { V22_COUNTERPARTY_CAP_COPY, V22_POSITION_CAP_REACHED_COPY, V22_SIDE_FULL_COPY } from "./trade-refusal-9-copy";
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { WRAPPER_ERR_V21 } from "@/lib/v21/wrapper-errors";
-import { STAKE_ERRORS_V5 } from "./sdk";
+import { STAKE_ERRORS_V5 } from "./sdk/v22-stake-errors";
 import { LEV_GUARD_COPY, SPOT_GATE_COPY, levGuardRefusedCopy } from "./lev-guard-copy";
 import { V22_CLOSE_AUX_RENT_REFUSED_COPY } from "./close-aux-copy";
 

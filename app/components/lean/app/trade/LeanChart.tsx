@@ -99,7 +99,7 @@ function useLivePrices(it: MarketItem, feed: PriceFeed, per: Per, intoCandles: b
 const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it, d, entry }) => {
   const slab = it.address.toBase58(), per = tokensPer(it), theme = useChartTheme(), go = useAfterNumbers();
   const named = chartMarketOf(it), { ticker, index } = named;
-  const market = useMemo<ChartMarket>(() => named, [slab, ticker, it.mint, index]); // eslint-disable-line react-hooks/exhaustive-deps
+  const market = useMemo<ChartMarket>(() => named, [slab, ticker, it.mint, index, named.per]); // eslint-disable-line react-hooks/exhaustive-deps
   const kind = candleKind(market);
 
   const markRef = useRef<number | null>(null);
@@ -116,7 +116,8 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   const staleRef = useRef(stale);
   staleRef.current = stale;
   const [poolBars, setPoolBars] = useState(false), [history, setHistory] = useState<HistoryState>("shown");
-  const provider = useMemo(() => createLeanProvider({ market, feed, fetchImpl: historyFetch, mark: () => markRef.current, markFresh: () => !staleRef.current, onPoolBars: () => setPoolBars(true), onHistory: setHistory }), [market, feed]);
+  const [ownOnly, setOwnOnly] = useState(false);
+  const provider = useMemo(() => createLeanProvider({ market, feed, fetchImpl: historyFetch, mark: () => markRef.current, markFresh: () => !staleRef.current, onPoolBars: () => setPoolBars(true), onHistory: setHistory, onOwn: setOwnOnly }), [market, feed]);
 
   // the program's own price for this position (lib/engine/leg-health.ts); no line without one
   const own = useLeanAccount().account?.positions.find((p) => p.marketAddress === slab);
@@ -145,9 +146,11 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   const marks = useMemo(() => fillMarks(fills?.filter((t) => t.slab_address === slab), per, theme), [fills, slab, per, theme]);
 
   if (!go) return <Skeleton mint={it.mint} />;
-  const head = <ChartKey kind={kind} history={history} mark={it.markPrice > 0n ? tokenPxText(it.markPrice, per) : undefined} still={stale} />;
-  // CoinGecko's terms: visible wherever its bars are shown
-  const foot = poolBars ? (
+  const head = <ChartKey kind={ownOnly ? "mark" : kind} history={history} mark={it.markPrice > 0n ? tokenPxText(it.markPrice, per) : undefined} still={stale} />;
+  // bars of our own record only are said to be that. CoinGecko's terms: visible wherever its bars are shown
+  const foot = ownOnly ? (
+    <div data-testid="chart-own-only" className="shrink-0 px-3 py-0.5 text-right text-label text-soft">Candles are Percolator&apos;s own record of the mark</div>
+  ) : poolBars ? (
     <div className="shrink-0 px-3 py-0.5 text-right text-label text-soft">
       <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer" data-testid="coingecko-attribution" className="underline decoration-dotted underline-offset-2">Pool history: Powered by CoinGecko</a>
     </div>

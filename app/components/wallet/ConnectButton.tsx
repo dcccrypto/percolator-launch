@@ -1,6 +1,7 @@
 "use client";
 
 import { isLeanEngine } from "@/lib/engine/config";
+import dynamic from "next/dynamic";
 import { FC, useCallback, useMemo, useState, useRef, useEffect, useSyncExternalStore } from "react";
 import { useToast } from "@/hooks/useToast";
 import { useMenuDismiss } from "@/hooks/useMenuDismiss";
@@ -15,7 +16,9 @@ import { buttonCls } from "@/components/lean/kit/button";
 import { menuItemCls } from "@/components/lean/kit/layer";
 import { WALLET_BOX, WALLET_MENU } from "./wallet-look";
 import { ConnectButtonPlaceholder } from "./ConnectButtonPlaceholder";
-import { ConnectButtonPrivyInner } from "./ConnectButtonPrivyInner";
+
+// Loaded only where Privy is configured: its account window brings the animation library with it.
+const ConnectButtonPrivyInner = dynamic(() => import("./ConnectButtonPrivyInner").then((m) => m.ConnectButtonPrivyInner).catch(() => ConnectButtonPlaceholder));
 
 /**
  * Wallet connect button — backs Privy (primary) or wallet-adapter (fallback).
