@@ -54,12 +54,12 @@ export function largestOpen(l: Lever): bigint {
 /** leverage in tenths, to the nearest one: 4.97x reads 5.0x */
 export const tenths = (levX100: bigint): number => Number((levX100 + 5n) / 10n) / 10;
 
-export interface LeverRange { /** the largest order */ most: bigint; /** slider ends, in x (tenths). `max` below `min`: not even `min` can be had */ min: number; max: number }
+export interface LeverRange { /** the largest order */ most: bigint; /** slider ends, in x (tenths). `max` below `min`: not even `min` can be had */ min: number; max: number; /** of the position that is held on this side, 0 without one */ now: number }
 
 export function leverRange(l: Lever): LeverRange {
   const most = largestOpen(l), at = opening(l, most);
   const now = l.money > 0n && l.held > 0n ? tenths((cdiv(l.held * l.mark, U) * 100n) / l.money) : 0;
-  return { most, min: Math.max(1, Math.ceil(now * 10) / 10), max: at ? tenths(at.levX100) : 0 };
+  return { most, min: Math.max(1, Math.ceil(now * 10) / 10), max: at ? tenths(at.levX100) : 0, now };
 }
 
 /** the order that brings the position to `lever` times the money; never more than the largest */

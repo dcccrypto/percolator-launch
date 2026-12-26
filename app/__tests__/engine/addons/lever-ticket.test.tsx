@@ -45,6 +45,10 @@ describe("the leverage slider", () => {
     // with room, the reason comes when the slider is at its end, not before
     cleanup(); __forgetTypedForTest(); show(); expect(screen.queryByTestId("seat-lever-why-button")).toBeNull(); slide(5); expect([text("seat-lever-max"), text("seat-lever-why-button")]).toEqual(["market 5×", "this market's limit why?"]);
   });
+  it("with an empty box: the leverage of the position that is held, as the positions table says it, and a dash without one", () => {
+    show(); expect(text("seat-lever-now")).toBe("–"); cleanup(); __forgetTypedForTest();
+    show(desk({ view: view({ size: (60n * U * U) / P }) })); expect(text("seat-lever-now")).toBe("0.6×");
+  });
   it("short: the price above", () => { show(desk(), item(), false); slide(3); expect(text("seat-lever-now")).toBe("3×"); expect(num("seat-liq")).toBeGreaterThan(120); expect(num("seat-liq")).toBeLessThan(122); });
   it("the largest order is one the program carries after its own costs, by the slider and by the max button, and the reason is shown there", () => {
     show(); fireEvent.click(el("seat-size-max")); expect(text("seat-lever-now")).toBe("5×"); expect(text("seat-lever-why")).toBe("5x is the most this market allows.");

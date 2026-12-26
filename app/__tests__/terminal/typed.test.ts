@@ -1,6 +1,6 @@
 /** what an amount box says about a text that is no amount, and money as a label (seat-ticket/typed.ts) */
-import { describe, expect, it } from "vitest";
-import { nearCent, typedFault } from "@/components/lean/addons/seat-ticket/typed";
+import { stopSaid, describe, expect, it } from "vitest";
+import { nearCent, stopSaid, typedFault } from "@/components/lean/addons/seat-ticket/typed";
 
 describe("typedFault", () => {
   it("nothing typed, a lone dot and an amount are no fault", () => {
@@ -18,5 +18,13 @@ describe("typedFault", () => {
 describe("nearCent", () => {
   it("goes to the nearest cent, both ways from zero", () => {
     expect([nearCent(49_999_999n), nearCent(50_000_000n), nearCent(1_004_999n), nearCent(1_005_000n), nearCent(-1_005_000n), nearCent(0n)]).toEqual([50_000_000n, 50_000_000n, 1_000_000n, 1_010_000n, -1_010_000n, 0n]);
+  });
+});
+
+describe("stopSaid", () => {
+  const long = "This order is too large: max about 2151.616 neet right now. Try a smaller size.";
+  it("says the most in dollars where the box is in dollars, and leaves everything else as it is", () => {
+    expect(stopSaid(long, "$77.66")).toBe("This order is too large: up to $77.66 right now."); expect(stopSaid(long, null)).toBe(long);
+    expect(stopSaid("This market has ended.", "$77.66")).toBe("This market has ended.");
   });
 });

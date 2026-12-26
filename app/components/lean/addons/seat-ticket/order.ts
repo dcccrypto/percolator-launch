@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
-import { nearCent, typedFault } from "./typed";
+import { TOO_LARGE, nearCent, typedFault } from "./typed";
 import { equityForOpening, HALTED_LINE, opensPosition, tradeGate } from "@/lib/engine/addons/views/quote";
 import { maxOrderQty } from "@/lib/engine/addons/views/limits";
 import { capLine, openBlockLine } from "@/lib/engine/addons/views/user-price";
@@ -118,7 +118,7 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   const go = noSeat ? `Deposit ${paying ? `${usd(paying)} ` : ""}and ${verb.toLowerCase()} ${what}` : d.mayTrade || !view || !d.knows ? `${verb} ${what}` : `Allow and ${verb.toLowerCase()} ${what}`;
   // why it cannot be pressed, short enough to stand in it; the whole sentence (`stop`) stands under it
   const why = sending_(d) || !connected ? null : !q ? (typedFault(size) ? "Not a number" : "Enter an amount") : short ? "Not enough in your wallet" : !stop ? null : stop === ended ? "This market has ended" : stop === down ? "Fast trading is down" : stop === small ? (opens ? `Smallest order ${usd(d.lane.minUsd!)}` : "That part is too small")
-    : stop === cap ? (room !== null && room > 0n ? `No room: ${usd(room, 0)} left` : "No room on this side") : stop === tooBig ? "More than your money can carry" : stop === nothing ? "No room right now" : stop === noFee ? "Loading the fee" : stop === empty ? (walletMoney === 0n ? "No test USDC in your wallet" : "Enter how much to put in") : stop === waits ? "Waiting for the price" : "Not possible right now";
+    : stop === cap ? (room !== null && room > 0n ? `No room: ${usd(room, 0)} left` : "No room on this side") : stop === tooBig ? "More than your money can carry" : stop === nothing ? "No room right now" : stop === noFee ? "Loading the fee" : stop === empty ? (walletMoney === 0n ? "No test USDC in your wallet" : "Enter how much to put in") : stop === waits ? "Waiting for the price" : TOO_LARGE.test(stop) ? "Too large right now" : "Not possible right now";
   const sending = sending_(d), said = useRef(go);
   if (!sending) said.current = go;
   const closing = !!cost && !cost.opens, lost = !!lever && (adds || added > 0n);

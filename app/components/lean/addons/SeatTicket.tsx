@@ -22,7 +22,7 @@ import { marketLeverage, roomLeft, whyNoMore } from "@/lib/engine/addons/seat/le
 import { closeFacts, useSeatMoney, type CloseItem, type MoneyItem } from "./seat-ticket/close";
 import { useSeatOrder } from "./seat-ticket/order";
 import { poolSide } from "./seat-ticket/pool";
-import { nearCent, typedFault } from "./seat-ticket/typed";
+import { nearCent, stopSaid, typedFault } from "./seat-ticket/typed";
 import { LeverSlider } from "./LeverSlider";
 import { SplitLine, signedUsd } from "@/components/lean/app/SplitLine";
 import { pnlText, pnlTone } from "@/components/lean/app/PositionCells";
@@ -64,7 +64,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
         <Quick label="A share of the largest order" disabled={!max || box.locked} items={[10n, 25n, 50n, 90n].map((p) => ({ label: `${p}%`, testid: `seat-size-pct-${p}`, say: `${p}% of the largest order`, onPick: () => { if (max) setQty((max * p) / 100n); } }))} />
       </div>
 
-      {lever && range && (adds || added > 0n) ? <LeverSlider min={range.min} max={range.max} now={after ? after.levX100 : null} over={over} disabled={box.locked} room={(() => { const r = roomLeft(lever, range.most); return r === null ? null : usd(r); })()} market={Number(marketLeverage(lever.limits).x100) / 100} why={() => whyNoMore(lever, range.most)} onPick={choose} />
+      {lever && range && (adds || added > 0n) ? <LeverSlider min={range.min} max={range.max} now={after ? after.levX100 : null} held={range.now} over={over} disabled={box.locked} room={(() => { const r = roomLeft(lever, range.most); return r === null ? null : usd(r); })()} market={Number(marketLeverage(lever.limits).x100) / 100} why={() => whyNoMore(lever, range.most)} onPick={choose} />
         : adds && !lever && limit !== null ? <p data-testid="seat-lever-none" className="text-soft">Leverage up to {leverText(limit)} on this market. {connected ? "Add money to choose it." : "Connect a wallet to choose it."}</p> : null}
 
       {/* always there, so that the button stays where it is when the box empties */}
@@ -83,7 +83,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
           <Button kind={buys ? "long" : "short"} size="l" full data-testid="seat-submit" className="h-auto! min-h-11 scroll-mb-20 whitespace-normal py-2 [&_.truncate]:whitespace-normal" disabled={!canSend} why={canSend || sending ? null : why} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : d.mayTrade ? "Sending" : "Confirm in wallet"} onClick={press}>{sending ? said.current : go}</Button>
           <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
           {/* below the button: it comes and goes with the price, and must not move it under a finger */}
-          {stop && !(it.walletUnknown && view === undefined && !late) && <p data-testid="seat-stop" className="mt-1.5 text-[12px] leading-4 text-warn">{stop}</p>}
+          {stop && !(it.walletUnknown && view === undefined && !late) && <p data-testid="seat-stop" className="mt-1.5 text-[12px] leading-4 text-warn">{stopSaid(stop, inUsd && max !== null && max > 0n ? usd((max * base) / 1_000_000n) : null)}</p>}
         </div>
       )}
       {onClose ? <SeatCloseLine it={it} d={d} onClose={onClose} /> : <SeatClose it={it} d={d} />}
