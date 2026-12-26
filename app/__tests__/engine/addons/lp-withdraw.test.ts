@@ -203,8 +203,8 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
     simRefuses(code);
     const r = (await press(5n)) as { kind: string; code: number; text: string };
     expect(r.kind).toBe("refused"); expect(r.code).toBe(code);
-    expect(r.text).toContain(`(${code})`);
-    expect(r.text).not.toMatch(/custom program error|0x[0-9a-f]+|risk\.unnamed/i);
+    expect(r.text).toContain("Nothing was withdrawn.");
+    expect(r.text).not.toMatch(/custom program error|0x[0-9a-f]+|risk\.unnamed|\(\d+\)/i);
     expect(r.text.length).toBeGreaterThan(60);
     expect(sender).not.toHaveBeenCalled();
   });

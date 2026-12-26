@@ -335,8 +335,8 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                   </>}
                 {openBlockLine(noted(it)) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
                 {it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="text-[12px] text-[var(--text-secondary)]">{flagWords(it.flags).join(", ")}</p> : null}
-                {/* the line above already says why */}
-                {openBlockLine(noted(it)) ? null : <MarketWarnings it={noted(it)} />}
+                {/* "not listed" is said by the line above; the short word under it would say it again */}
+                {noted(it).unlisted && !noted(it).priceCheck ? null : <MarketWarnings it={noted(it)} />}
               </div>
               <div className="flex flex-col gap-2 px-2 pt-2 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(clamp(480px,64dvh,860px),1fr)_auto] lg:gap-3 lg:px-6">
                 <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:h-full"><LeanChart it={it} d={seat} entry={entry} /></div>

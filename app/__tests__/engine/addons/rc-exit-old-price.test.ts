@@ -78,7 +78,7 @@ describe("closing on a price that is too old", () => {
     expect(await once()).toBe("sent");
     expect(sent).toEqual(order);
   });
-  it.each([[107, /not enough margin.*add collateral \(107\)\. The market's price is 33 min old/], [1031, /: refused, the market's price is 33 min old/], [106, /: refused, the market's price is 33 min old/]] as const)("the chain refuses it (%s): why, how old the price is, and that nothing changed", async (code, why) => {
+  it.each([[107, /not enough margin.*add collateral\. The market's price is 33 min old/], [1031, /: refused, the market's price is 33 min old/], [106, /: refused, the market's price is 33 min old/]] as const)("the chain refuses it (%s): why, how old the price is, and that nothing changed", async (code, why) => {
     refuse = code; const e = await said(flow());
     expect(e).toMatch(why); expect(e).toMatch(/Try a smaller size, or again when a new price arrives\. Your position is unchanged\.$/); expect(sent).toEqual([]);
   });
