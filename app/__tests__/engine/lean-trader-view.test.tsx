@@ -13,6 +13,7 @@ const item = (o: Partial<MarketItem> = {}): MarketItem => ({
 } as MarketItem);
 const st = vi.hoisted(() => ({ items: [] as unknown[], entry: null as bigint | null, leg: {} as Record<string, unknown>, me: { wallet: null as unknown }, stats: {} as Record<string, number>, volume: {} as Record<string, number | null> }));
 const legOf = (o = {}) => ({ marketId: "BTC", symbol: "BTC", side: "long", size: 2n * U, rawSize: 2n * U, notional: 220n * U, unsettledPnl: 1n * U, bookedPnl: 0n, pnl: 1n * U, maintenanceMargin: 11n * U, marketAddress: addr.toBase58(), ...o });
+vi.mock("next/navigation", () => ({ useRouter: () => ({ prefetch: () => {}, push: () => {} }), useParams: () => ({}), usePathname: () => "/markets" }));
 vi.mock("next/link", () => ({ default: ({ children, ...p }: { children: React.ReactNode; href: string }) => <a {...p}>{children}</a> }));
 vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => st.entry }));
 vi.mock("@/hooks/lean/useLeanIndexer", () => ({ useIndexerEvents: () => ({ rows: [], error: null, enabled: true }), useIndexerTrades: () => ({ rows: [], error: null, enabled: true }) }));

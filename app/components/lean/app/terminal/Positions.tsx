@@ -44,11 +44,11 @@ export const Profit: FC<{ r: PositionRow; under?: boolean }> = ({ r, under = tru
       <Part testid="pnl-fee" name="Fee to open" v={-p.fee} /><Part testid="pnl-funding" name="Funding" v={p.funding} /><Part testid="pnl-net" name={p.funding === null ? "Before funding" : "Net"} v={p.net} strong />
       <span className="mt-1 block text-soft">The part still open. Closing has no fee and no spread.{p.funding === null ? " Funding is in your money here; it cannot be split out in this browser." : ""}</span>
     </Help> : null}</span>;
-  return under && p ? <TwoLines top={top} under={<SplitLine p={p} testid="lean-position-split" className="flex-nowrap! justify-end text-label! max-md:justify-start" />} /> : top;
+  return under && p ? <TwoLines top={top} under={<SplitLine p={p} testid="lean-position-split" short className="flex-nowrap! justify-end gap-x-2! text-label! max-xl:md:hidden max-md:justify-start" />} /> : top;
 };
-export const EntryNow: FC<{ r: PositionRow }> = ({ r }) => {
+export const EntryNow: FC<{ r: PositionRow; /** under each other, in a row of the table */ stack?: boolean }> = ({ r, stack }) => {
   const per = tokensPer(r.item);
-  return <span className="fig text-[0.96em]"><span data-testid="lean-position-entry" title={r.entry === null ? "Not known here: a fill is missing in the trade history" : "What you got in at, spread and crowding in it"}>{r.entry === null ? "–" : tokenPxText(r.entry, per)}</span> <span aria-hidden="true" className="text-mark">→</span><span className="sr-only"> now </span> <span data-testid="lean-position-mark" data-live={r.live?.state} title={r.item ? `On chain ${tokenPxText(r.item.markPrice, per)}: liquidations are decided on that one` : undefined} className={r.live?.state === "stopped" ? "text-warn" : undefined}>{r.item ? tokenPxText(r.live?.px ?? r.item.markPrice, per) : "–"}</span></span>;
+  return <span className={`fig text-[0.96em] ${stack ? "md:grid" : ""}`}><span data-testid="lean-position-entry" title={r.entry === null ? "Not known here: a fill is missing in the trade history" : "What you got in at, spread and crowding in it"}>{r.entry === null ? "–" : tokenPxText(r.entry, per)}</span> <span className={stack ? "md:text-soft" : undefined}><span aria-hidden="true" className="text-mark">→</span><span className="sr-only"> now </span> <span data-testid="lean-position-mark" data-live={r.live?.state} title={r.item ? `On chain ${tokenPxText(r.item.markPrice, per)}: liquidations are decided on that one` : undefined} className={r.live?.state === "stopped" ? "text-warn" : undefined}>{r.item ? tokenPxText(r.live?.px ?? r.item.markPrice, per) : "–"}</span></span></span>;
 };
 
 /** the close of a position in another market, over this page: its own desk, the same order and the same checks as on its own page */
@@ -78,10 +78,10 @@ export const Positions: FC<{ p: OpenPositions; market: string; d: SeatDesk; here
   const cols: Column<PositionRow>[] = [
     { id: "market", label: "Market", phone: "lead", sort: (r) => r.name, cell: (r) => <span className="flex min-w-0 items-center gap-2"><MarketImg it={r.item ?? { label: r.name }} size={20} />{r.item && r.key !== market ? <a href={`/trade/${r.key}`} onClick={openHere(r.key)} className={`truncate rounded-[3px] font-semibold hover:text-act ${ring}`}><MarketName name={r.name} /></a> : <span className="truncate font-semibold"><MarketName name={r.name} /></span>}<Side side={r.side} lever={r.leverX10 === undefined ? null : leverText(r.leverX10 / 10)} testid="lean-position-lever" /></span> },
     { id: "size", label: "Size", phone: "side", sort: (r) => r.notional, cell: (r) => <TwoLines top={<span className="fig text-[0.96em]">{moneyText(r.notional)}</span>} under={r.size === null ? "–" : <span className="fig">{tokenQtyText(r.size, tokensPer(r.item))}</span>} /> },
-    { id: "entry", label: "Entry → now", cell: (r) => <EntryNow r={r} /> },
+    { id: "entry", label: "Entry → now", cell: (r) => <EntryNow r={r} stack /> },
     { id: "profit", label: "Profit", sort: (r) => r.since?.pnl ?? null, cell: (r) => <div data-testid="lean-position-pnl"><Profit r={r} /></div> },
     { id: "liq", label: "Liquidation", cell: (r) => { const c = liqOf(r); return <div data-testid="lean-position-liq">{!c ? "–" : c.none ? <span className="inline-flex items-center gap-1.5">None{c.sub ? <Help label="why there is no liquidation price" testid="lean-liq-why" align="right">{c.sub[0]!.toUpperCase() + c.sub.slice(1)}. This holds while your other positions stay as they are.</Help> : null}</span> : <TwoLines top={<span className="fig text-[0.96em]">{c.main}</span>} under={c.sub ? <span className="tabular-nums">{c.sub}</span> : null} />}</div>; } },
-    { id: "health", label: "Health", align: "left", cell: (r) => <div data-testid="lean-position-health">{r.health ? <HealthWord h={r.health} /> : r.mm === null ? "–" : <span className="text-label text-soft">needs {moneyText(r.mm)}</span>}</div> },
+    { id: "health", label: "Health", align: "left", from: "xl", cell: (r) => <div data-testid="lean-position-health">{r.health ? <HealthWord h={r.health} /> : r.mm === null ? "–" : <span className="text-label text-soft">needs {moneyText(r.mm)}</span>}</div> },
     { id: "close", label: <span className="sr-only">Close</span>, phone: "foot", cell: closeOf },
   ];
   const said = <Notice tone="warn" testid="lean-positions-unread" className="m-3">{rows?.length ? "Some of your positions could not be read just now." : "Your positions could not be read just now."} It retries on its own.</Notice>;

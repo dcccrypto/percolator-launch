@@ -57,9 +57,9 @@ export function featuresets(mode: TvLayoutMode): { enabled: string[]; disabled: 
     case "desktop":
       return { enabled: [...BASE_ENABLED], disabled: [...BASE_DISABLED] };
     case "terminal":
-      return { enabled: [...BASE_ENABLED, "hide_left_toolbar_by_default"], disabled: [...BASE_DISABLED, "header_widget", "timeframes_toolbar", "border_around_the_chart"] };
+      return { enabled: [...BASE_ENABLED, "hide_left_toolbar_by_default"], disabled: [...BASE_DISABLED, "header_widget", "timeframes_toolbar", "border_around_the_chart", "display_market_status"] };
     case "compact":
-      return { enabled: [...BASE_ENABLED, "adaptive_logo"], disabled: [...BASE_DISABLED, ...COMPACT_DISABLED] };
+      return { enabled: [...BASE_ENABLED, "adaptive_logo"], disabled: [...BASE_DISABLED, ...COMPACT_DISABLED, "display_market_status"] };
     case "fullscreen":
       return {
         enabled: [...BASE_ENABLED, "show_zoom_and_move_buttons_on_touch"],
@@ -120,7 +120,8 @@ export function buildWidgetOptions(i: BuildOptionsInput): TvWidgetOptions {
     autosize: true,
     theme: i.themeName,
     custom_themes: customThemes(i.dark, i.light),
-    overrides: chartOverrides(active),
+    // the page says over the chart what it shows and in which bars: no second title inside it
+    overrides: { ...chartOverrides(active), ...(i.mode === "terminal" || i.mode === "compact" ? { "paneProperties.legendProperties.showSeriesTitle": false } : {}) },
     studies_overrides: studiesOverrides(active),
     custom_css_url: TV_CUSTOM_CSS_URL,
     loading_screen: { backgroundColor: active.bg, foregroundColor: "#9945FF" },

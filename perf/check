@@ -69,7 +69,7 @@ const PROBE = () => {
     set("list", [...document.querySelectorAll('[data-testid="lean-market-row"]')].some((e) => e.getBoundingClientRect().height > 0));
     set("price", first('[data-testid="lean-mark"]', priced) || first('[data-testid="lean-market-row"]', priced));
     set("header", first('[data-testid="lean-market-header"]', priced));
-    set("ticket", first('[data-testid="lean-ticket"], [data-testid="lean-order-bar"]'));
+    set("ticket", first('[data-testid="lean-trade-side"], [data-testid="lean-order-bar"]'));
     set("chart", chart());
     set("main", first("main h1, main h2, h1"));
   };
@@ -131,7 +131,7 @@ async function load(page, net, p, idleMs) {
   await page.waitForTimeout(idleMs);
   const inPage = await page.evaluate(() => ({ ...window.__perf, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1) }));
   const reqs = net.list();
-  const count = new Map(); for (const r of reqs) if (!r.cache) count.set(r.key, [...(count.get(r.key) ?? []), r.at]);
+  const count = new Map(); for (const r of reqs) if (!r.cache && r.bytes > 0) count.set(r.key, [...(count.get(r.key) ?? []), r.at]);
   // twice = the same question again within 5 s; a poll later on is not counted
   const dup = [...count].flatMap(([k, at]) => { const near = at.filter((t, i) => i && t - at[i - 1] < 5000).length; return near ? [{ what: short(k.replace(/^\S+ /, "")).slice(0, 110), extra: near }] : []; });
   const js = reqs.filter((r) => r.type === "Script");
@@ -152,16 +152,17 @@ async function presses(page) {
   const before = await page.evaluate(() => (window.__perf.events.length = 0));
   const side = page.locator('[data-testid="lean-trade-side"] button, button[data-testid="lean-trade-side"]').nth(1);
   if (await side.isVisible().catch(() => false)) {
-    await side.click({ timeout: 4000 }).catch(() => {});
+    await side.click({ timeout: 12000 }).catch(() => {});
     await paint(page); await page.waitForTimeout(200);
     // the browser reports only events of 16 ms and more: none reported = one frame
     out.press = await page.evaluate((b) => Math.max(16, ...window.__perf.events.slice(b)), before);
   }
   const open = page.locator('[data-testid="lean-market-select-open"], [data-testid="lean-market-select"]').first();
   if (await open.isVisible().catch(() => false)) {
-    await open.click({ timeout: 4000 }).catch(() => {});
+    await open.click({ timeout: 12000 }).catch(() => {});
     const here = page.url().split("/").pop();
     const opt = page.locator(`[data-testid="lean-market-option"]:not([data-value="${here}"])`).first();
+    await opt.waitFor({ timeout: 12000 }).catch(() => {});
     if (await opt.isVisible().catch(() => false)) {
       await opt.hover().catch(() => {});
       await page.waitForTimeout(250); // a finger or a mouse rests on the row before it presses: what is fetched then counts
@@ -171,12 +172,12 @@ async function presses(page) {
         const t0 = performance.now();
         const look = () => {
           const h = document.querySelector('[data-testid="lean-market-header"]');
-          if (h && h.textContent.slice(0, 40) !== w && /\$\s?\d/.test(h.textContent) && document.querySelector('[data-testid="lean-ticket"], [data-testid="lean-order-bar"]')) window.__sw = Math.round(performance.now() - t0);
+          if (h && h.textContent.slice(0, 40) !== w && /\$\s?\d/.test(h.textContent) && document.querySelector('[data-testid="lean-trade-side"], [data-testid="lean-order-bar"]')) window.__sw = Math.round(performance.now() - t0);
           else if (performance.now() - t0 < 10_000) requestAnimationFrame(look);
         };
         look();
       }, was);
-      await opt.click({ timeout: 4000 }).catch(() => {});
+      await opt.click({ timeout: 12000 }).catch(() => {});
       await page.waitForFunction(() => window.__sw !== null, null, { timeout: 11_000 }).catch(() => {});
       out.switch = await page.evaluate(() => window.__sw);
     }

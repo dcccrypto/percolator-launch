@@ -11,7 +11,6 @@ import { useMarketIntent } from "@/hooks/lean/useMarketIntent";
 import { useStars } from "@/hooks/lean/useStars";
 import { Figure, IconButton, MarketImg, MarketName, Rows, SearchField, Tabs, moneyText, reach, ringIn, type Option } from "../../kit";
 import { isCreator, isLpAuth } from "../shared";
-import { marketFacts } from "../TokenImg";
 import { RowPx } from "../trade/LiveMark";
 import { openHere, openMarket } from "./open-market";
 import { useKept } from "./kept";
@@ -64,7 +63,7 @@ const Row: FC<{ it: MarketItem; name: string; here: boolean; twin: boolean; star
       <a href={`/trade/${k}`} {...(here ? {} : intent(it))} data-testid="lean-market-option" data-value={k} aria-current={here ? "page" : undefined} onClick={openHere(k, onPicked)} className={`min-w-0 outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-act`}>
         <span className="flex min-w-0 items-center gap-1 font-semibold"><span className="truncate"><MarketName name={name} /></span>{star ? <span aria-label="Starred" className="text-[10px] text-act">★</span> : null}</span>
         <span data-testid={twin ? "lean-market-option-facts" : undefined} className="block truncate text-label text-soft">
-          {it.position ? <span className={it.position.side === "long" ? "text-long" : "text-short"}>{it.position.side === "long" ? "Long" : "Short"} <span className="fig">{moneyText(it.position.notional)}</span></span> : note ?? (twin ? marketFacts(it) : pool === undefined ? "–" : <>Pool <span className="fig">{moneyText(pool, { whole: true, short: true })}</span></>)}
+          {it.position ? <span className={it.position.side === "long" ? "text-long" : "text-short"}>{it.position.side === "long" ? "Long" : "Short"} <span className="fig">{moneyText(it.position.notional)}</span></span> : note ?? (<>Pool <span className="fig">{moneyText(pool ?? null, { whole: true, short: true })}</span>{twin && it.creator ? <> · by <span className="fig">{it.creator.toBase58().slice(0, 4)}</span></> : null}</>)}
         </span>
       </a>
       <span className="grid text-right"><span className="fig text-[0.96em]"><RowPx it={it} on={seen} here={here} /></span><Figure kind="change" v={change ?? null} className="text-label" /></span>
