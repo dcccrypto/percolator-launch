@@ -27,11 +27,10 @@ const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 const run = async (ms: number, step: number, each: () => void) => { for (let t = 0; t < ms; t += step) await act(async () => { each(); await vi.advanceTimersByTimeAsync(step); }); };
 const slow = <T,>(ms: number, v: () => T) => new Promise<T>((r) => { const x = v(); setTimeout(() => r(x), ms); }); // the answer is as of the moment it was asked
 const me = Keypair.generate().publicKey;
-const acct = (equity: bigint, held = true) => ({ address: me, owner: me, equity, capital: equity, lockedMargin: 0n, totalInitialMargin: held ? 1n : 0n, positions: [] });
-const TICKET = { list: true, account: true };
-const data = (find: () => Promise<unknown>, surface = TICKET) => {
-  const adapter = { getMarkets: async () => [], findAccount: find, quoteTokenAccount: async () => me } as never;
-  const conn = { getTokenAccountBalance: async () => ({ value: { amount: "1" } }) } as never;
+/** `find` = what the chain says the wallet has in its token account */
+const data = (find: () => Promise<bigint>, surface = { list: true, account: true }) => {
+  const adapter = { getMarkets: async () => [], quoteTokenAccount: async () => me } as never;
+  const conn = { getTokenAccountBalance: async () => ({ value: { amount: String(await find()) } }) } as never;
   return renderHook(() => useLeanData(adapter, conn, me, undefined, surface), { wrapper: wrap });
 };
 
@@ -43,19 +42,19 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); _resetFeeds(); _resetStore(); delete process.env.NEXT_PUBLIC_LEAN_INDEXER_URL; });
 
 describe("B1 a ticket number keeps its interval, whatever the feed does", () => {
-  const equityAfter = async (each: () => void, step: number, latency: number) => {
-    let eq = 1000n; const r = data(() => slow(latency, () => acct(eq)));
+  const balanceAfter = async (each: () => void, step: number, latency: number) => {
+    let eq = 1000n; const r = data(() => slow(latency, () => eq));
     await wait(latency + 1_000); act(() => { setConnected(true); beat(); }); await wait(8_000);
-    expect(r.result.current.account?.equity).toBe(1000n);
+    expect(r.result.current.tokenBalance).toBe(1000n);
     eq = 10n; await run(60_000, step, each);
-    return r.result.current.account?.equity;
+    return r.result.current.tokenBalance;
   };
-  it("control: no events, 1.5 s RPC: the new equity is on screen", async () => { expect(await equityAfter(() => {}, 1_000, 1_500)).toBe(10n); });
-  it("own fills every second with a 1.5 s RPC do not keep the old equity on the ticket for a minute", async () => {
-    expect(await equityAfter(() => { beat(); applyFeedEvent({ kind: "trade", row: { trader: me.toBase58() } }); }, 1_000, 1_500)).toBe(10n);
+  it("control: no events, 1.5 s RPC: the new balance is on screen", async () => { expect(await balanceAfter(() => {}, 1_000, 1_500)).toBe(10n); });
+  it("own fills every second with a 1.5 s RPC do not keep the old balance on the ticket for a minute", async () => {
+    expect(await balanceAfter(() => { beat(); applyFeedEvent({ kind: "trade", row: { trader: me.toBase58() } }); }, 1_000, 1_500)).toBe(10n);
   });
   it("resets every second (a socket that opens and drops) do not either", async () => {
-    expect(await equityAfter(() => { beat(); applyFeedEvent({ kind: "reset" }); }, 1_000, 1_500)).toBe(10n);
+    expect(await balanceAfter(() => { beat(); applyFeedEvent({ kind: "reset" }); }, 1_000, 1_500)).toBe(10n);
   });
   it("the market list an order is sized from is still read (3 s list read, a reset every 2 s, 2 min)", async () => {
     let mark = 100n; h.read = () => slow(3_000, () => [{ address: me, label: "M", markPrice: mark, position: null, listed: true, funding: { kind: "none" } }]);
@@ -118,9 +117,9 @@ describe("B4 a stretched read must be worth keeping", () => {
     const n = calls; await run(120_000, 5_000, () => beat()); expect(calls - n).toBeGreaterThanOrEqual(3);
   });
   it("money put in from another device shows on /dashboard within the old 10 s to a minute", async () => {
-    let eq = 0n; const r = data(async () => acct(eq, false), surfaceOf("/dashboard")); await wait(500); act(() => { setConnected(true); }); await run(40_000, 5_000, () => beat());
+    let eq = 0n; const r = data(async () => eq, surfaceOf("/dashboard")); await wait(500); act(() => { setConnected(true); }); await run(40_000, 5_000, () => beat());
     eq = 500n; await run(60_000, 5_000, () => beat());
-    expect({ eq: r.result.current.account?.equity, strip: r.result.current.overdue!(Date.now()) }).toEqual({ eq: 500n, strip: null });
+    expect({ eq: r.result.current.tokenBalance, strip: r.result.current.overdue!(Date.now()) }).toEqual({ eq: 500n, strip: null });
   });
 });
 

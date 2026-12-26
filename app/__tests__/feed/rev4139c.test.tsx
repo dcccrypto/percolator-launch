@@ -21,7 +21,7 @@ const h = vi.hoisted(() => ({ read: null as any, live: null as any, chain: [] as
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/lib/engine/addons/views/read", async (orig) => ({ ...(await orig<any>()), readMarketItems: (...a: unknown[]) => h.read(...a) }));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
-vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({ account: null }) }));
+vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({}) }));
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
 
 const quiet = (): FeedSource => { const s: FeedSource = { addEventListener() {}, close() {}, onopen: null, onerror: null }; queueMicrotask(() => s.onopen?.()); return s; };
@@ -91,19 +91,18 @@ describe("C3 a list is called covered while nobody listened for its rows", () =>
 describe("C4 random runs, harsher than the PR's: other seeds, reads up to 28 s, more refusals, bursts, strict mode, offline and hidden phases", () => {
   async function play(seed: number, failing: boolean, strict: boolean): Promise<number> {
     const r = rng(seed), pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)];
-    const maxRead = pick([500, 6_000, 12_000, 28_000]), idle = r() < 0.5, pBad = failing ? pick([0.2, 0.5, 0.8]) : 0;
+    const maxRead = pick([500, 6_000, 12_000, 28_000]), pBad = failing ? pick([0.2, 0.5, 0.8]) : 0;
     let me: PublicKey | null = A, ticket = r() < 0.5, down = false, visible = true;
     vi.spyOn(document, "visibilityState", "get").mockImplementation(() => (visible ? "visible" : "hidden"));
     const running = new Map<string, number>(); let most = 0;
     const rpc = <T,>(key: string, v: () => T): Promise<T> => { const n = (running.get(key) ?? 0) + 1; running.set(key, n); most = Math.max(most, n); const x = v(), bad = down || r() < pBad; return new Promise<T>((ok, no) => setTimeout(() => { running.set(key, running.get(key)! - 1); if (bad) no(new Error("429")); else ok(x); }, 20 + r() * (maxRead - 20))); };
-    const acct = (o: PublicKey) => ({ address: o, owner: o, equity: BigInt(Date.now()), capital: 1n, lockedMargin: 0n, totalInitialMargin: idle ? 0n : 1n, positions: idle ? [] : [{ marketId: "m", marketAddress: M.toBase58() }] });
-    const adapter = { getMarkets: () => rpc(me ? "list" : "visitor list", () => [{ at: Date.now() }]), findAccount: (o: PublicKey) => rpc(`acct:${o.toBase58()}`, () => acct(o)), quoteTokenAccount: async (o: PublicKey) => o } as never;
+    const adapter = { getMarkets: () => rpc(me ? "list" : "visitor list", () => [{ at: Date.now() }]), quoteTokenAccount: async (o: PublicKey) => o } as never;
     const conn = { getTokenAccountBalance: (o: PublicKey) => rpc(`bal:${o.toBase58()}`, () => ({ value: { amount: String(Date.now()) } })) } as never;
     h.read = (_c: unknown, o: PublicKey | null) => rpc(`limits:${o?.toBase58()}`, () => [{ address: M, label: "M", markPrice: BigInt(Date.now()), position: null, listed: true, funding: { kind: "none" } }]);
     const ctx = { conn: {}, dep: {} } as never;
     const W = ({ children }: { children: ReactNode }) => (strict ? <StrictMode>{wrap({ children })}</StrictMode> : wrap({ children }));
     const store = new Map(); const wrapper = ({ children }: { children: ReactNode }) => { const x = <SWRConfig value={{ provider: () => store }}>{children}</SWRConfig>; return strict ? <StrictMode>{x}</StrictMode> : x; }; void W;
-    const hook = renderHook(({ me, ticket }: { me: PublicKey | null; ticket: boolean }) => { const s = { list: ticket, account: ticket }; const data = useLeanData(adapter, conn, me, undefined, s); return { data, m: useMarketLimits(ctx, me, undefined, { ticket, maySlow: !!data.idle }) }; }, { wrapper, initialProps: { me: A as PublicKey | null, ticket } });
+    const hook = renderHook(({ me, ticket }: { me: PublicKey | null; ticket: boolean }) => { const s = { list: ticket, account: ticket }; const data = useLeanData(adapter, conn, me, undefined, s); return { data, m: useMarketLimits(ctx, me, undefined, { ticket, maySlow: !me }) }; }, { wrapper, initialProps: { me: A as PublicKey | null, ticket } });
     const go = () => hook.rerender({ me, ticket }); let shown = 0, shownSince = 0; const log: string[] = [];
     const ev: [string, () => void][] = [
       ["own", () => applyFeedEvent({ kind: "trade", row: { trader: (me ?? A).toBase58() } })], ["reset", () => applyFeedEvent({ kind: "reset" })],
@@ -115,12 +114,12 @@ describe("C4 random runs, harsher than the PR's: other seeds, reads up to 28 s, 
     const check = () => {
       if (!ticket || !me || !visible || Date.now() - shownSince < maxRead + 12_000) return; // a tab that was just shown reads again; its strip is judged separately
       const now = Date.now(), { data, m } = hook.result.current, late = [data.overdue!(now), m.overdue!(now)].some((x) => x !== null);
-      const seen: [string, number, number | undefined][] = [["account", 10_000, data.account ? Number(data.account.equity) : undefined], ["base", 10_000, (data.markets?.[0] as { at?: number } | undefined)?.at], ["balance", 30_000, typeof data.tokenBalance === "bigint" ? Number(data.tokenBalance) : undefined], ["limits", 30_000, m.items?.[0] ? Number(m.items[0].markPrice) : undefined]];
+      const seen: [string, number, number | undefined][] = [["base", 10_000, (data.markets?.[0] as { at?: number } | undefined)?.at], ["balance", 30_000, typeof data.tokenBalance === "bigint" ? Number(data.tokenBalance) : undefined], ["limits", 30_000, m.items?.[0] ? Number(m.items[0].markPrice) : undefined]];
       for (const [name, old, at] of seen) { if (at === undefined) continue; shown++; const age = now - at, bound = failing ? old + TICKET_LATE_MS : 2 * maxRead + old + HOLD_SLACK_MS + 2 * DUE_TICK_MS; if (age > bound && !late) throw new Error(`seed ${seed} read<=${maxRead} bad=${pBad}: ${name} ${age} ms old (max ${bound}) and no strip; ${log.slice(-12).join(", ")}`); if (age > old + TICKET_LATE_MS + 50 && !late) throw new Error(`seed ${seed}: ${name} ${age} ms old, over its limit, not reported`); }
     };
     for (let t = 0; t < 300_000;) { const step = r() < 0.6 ? 50 + r() * 500 : 1_000 + r() * 9_000; t += step; const [name, fn] = r() < 0.25 ? (["beat", () => beat()] as [string, () => void]) : r() < 0.5 ? ev[Math.floor(r() * 4)] : pick(ev); log.push(`${Math.round(t / 100) / 10}s ${name}`); act(fn); check(); await wait(step); check(); }
     failing = false; down = false; const end = pBad; if (!visible) { visible = true; document.dispatchEvent(new Event("visibilitychange")); } me = me ?? A; ticket = true; go(); await wait(150_000);
-    const e = hook.result.current; if (!end && (e.data.account == null || e.data.tokenBalance == null || !e.data.markets || !e.m.items)) throw new Error(`seed ${seed}: something never came back`);
+    const e = hook.result.current; if (!end && (e.data.tokenBalance == null || !e.data.markets || !e.m.items)) throw new Error(`seed ${seed}: something never came back`);
     if (most > 1 && maxRead <= 28_000) throw new Error(`seed ${seed}: ${most} reads of one key at once`);
     hook.unmount(); return shown;
   }

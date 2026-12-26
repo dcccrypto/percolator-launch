@@ -15,20 +15,25 @@ import { overlayMarks } from "@/lib/feed/overlay";
 import { parseFeedSub } from "@/lib/live/protocol";
 import { _resetFeeds, _setFeedEnv, type FeedSource } from "@/lib/engine/indexer-feed";
 
-const h = vi.hoisted(() => ({ st: {} as any, realData: null as any }));
+const h = vi.hoisted(() => ({ st: {} as any, realData: null as any, trade: null as any }));
 const me = Keypair.generate().publicKey, U = 1_000_000n;
 const addr = new PublicKey("11111111111111111111111111111112");
 vi.mock("next/navigation", () => ({ useParams: () => ({ slab: "11111111111111111111111111111112" }), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: h.st.me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/hooks/lean/useLeanEngine", async (orig) => {
   const real = await orig<any>(); h.realData = real.useLeanData;
-  return { ...real, useLeanAdapter: () => h.st.app, useLeanData: () => h.st.data, useLeanActions: () => ({ busy: null }) };
+  return { ...real, useLeanAdapter: () => h.st.app, useLeanData: () => h.st.data };
 });
 vi.mock("@/hooks/lean/addons/useAddons", () => ({ useAddons: () => h.st.addons }));
 vi.mock("@/hooks/lean/addons/useMarketLimits", async (orig) => ({ ...(await orig<any>()), useMarketLimits: () => h.st.markets }));
 vi.mock("@/hooks/lean/useLeanFaucet", () => ({ useLeanFaucet: () => ({}) }));
+/** the desk of the wallet's seat with its sending stubbed: what the ticket hands it is what would be signed */
+vi.mock("@/hooks/lean/addons/useSeat", async (orig) => ({ ...(await orig<any>()), useSeat: () => ({
+  view: { address: me, seat: { asked: false, askTime: 0n, askSlot: 0n, keys: [], portfolio: me }, account: { equity: 1000_000_000n, capital: 1000_000_000n, lockedMargin: 0n, positions: [] } },
+  readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [100_000_000n, 100_000_000n, 100_000_000n], capUsd: 10_000_000_000n, minUsd: null }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, far: null, trade: h.trade,
+}) }));
 vi.mock("@/components/lean/app/trade/LeanChart", () => ({ LeanChart: () => null }));
-vi.mock("@/components/lean/app/shared", async (orig) => { const S = () => null; return { ...(await orig<any>()), HistoryTable: S, LiquidationsTable: S, PositionsTable: S, AccountPanel: S }; });
+vi.mock("@/components/lean/app/shared", async (orig) => { const S = () => null; return { ...(await orig<any>()), HistoryTable: S, LiquidationsTable: S, PositionsTable: S }; });
 
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 import { LeanAppProvider } from "@/components/lean/app/LeanAppProvider";
@@ -38,7 +43,7 @@ import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 
 const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 100n << 16n | 100n << 32n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: PREM_ZERO };
 const relay = { mode: 1, version: 3, fundCarry: 0n, carrySign: 0, halt: 0, multBps: 10_000n, minFundDt: 0n, cumFundE6: 0n, crankCount: 0n, lastPushSlot: 0n } as unknown as RelayCfg;
-const item = { address: addr, label: "M", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: PublicKey.default, limits: null, limitsInput: fixtureLimits, riskCfg: PublicKey.default, position: null, nowSlot: 1040n, creator: me,
+const item = { address: addr, label: "M", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: PublicKey.default, limits: null, limitsInput: fixtureLimits, riskCfg: PublicKey.default, position: null, nowSlot: 1040n, creator: me, bySeat: true, status: 0,
   trading: tradingStateOf({ cfg: { rxLong: me, rxShort: me, lpAuth: me }, lpEquity: 1000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } }), margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, asset: "SOL" } as unknown as MarketItem;
 
 const beat = (ws: "up" | "down" | "off" = "up", passAgeMs = 1) => applyFeedEvent({ kind: "beat", asOf: Date.now(), slot: 1, passAgeMs, ws });
@@ -49,11 +54,11 @@ const wrap = ({ children }: { children: ReactNode }) => <SWRConfig value={{ prov
 let fetches = 0;
 
 beforeEach(() => {
-  _resetStore(); _resetFeeds(); _setFeedEnv({ open: quiet, visible: () => true }); fetches = 0;
+  h.trade = vi.fn(async () => true); _resetStore(); _resetFeeds(); _setFeedEnv({ open: quiet, visible: () => true }); fetches = 0;
   h.st = {
     me, app: { adapter: {}, info: { quoteDecimals: 6, quoteMint: me }, error: null, connection: {} }, addons: { ctx: null, caps: {}, error: null, loaded: true },
-    data: { markets: [], tokenBalance: 0n, refresh: async () => {}, seedAccount() {}, error: null, account: { equity: 1000n * U, capital: 1000n * U, lockedMargin: 0n, totalInitialMargin: 0n, positions: [] } },
-    markets: { items: [item], busy: null, status: null, actionError: null, error: null, trade: vi.fn(async () => true), closePosition: vi.fn(), lpResults: [], pressCount: 0 },
+    data: { markets: [], tokenBalance: 5000n * U, refresh: async () => {}, error: null },
+    markets: { items: [item], busy: null, status: null, actionError: null, error: null, lpResults: [], pressCount: 0 },
   };
   vi.stubGlobal("fetch", vi.fn(async (u: string) => { if (String(u).includes("live-config")) return { ok: true, json: async () => ({ url: "" }) } as Response; fetches++; return { ok: true, json: async () => ({ trades: [row("s1")] }) } as Response; }));
 });
@@ -64,32 +69,15 @@ describe("R1 the pushed mark must not decide a signed amount", () => {
     __forgetTypedForTest(); // the box keeps what was typed until the order before it is answered
     render(<LeanAppProvider><LeanTrade market={addr.toBase58()} /></LeanAppProvider>);
     if (pushed) act(() => { setConnected(true); beat(); push(pushed); });
-    fireEvent.click(screen.getByTestId("lean-size-unit")); // size in USD
-    fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "10" } });
-    fireEvent.click(screen.getByTestId("lean-open-submit"));
-    const c = h.st.markets.trade.mock.calls[0]; cleanup(); return c?.[2] as bigint;
+    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "10" } }); // the box starts in dollars
+    fireEvent.click(screen.getByTestId("seat-submit"));
+    const c = h.trade.mock.calls[0]; cleanup(); return c?.[0]?.qty as bigint;
   };
   it("a $10 order signs the same quantity with and without a hostile pushed mark", () => {
-    const quietQty = press(null); h.st.markets.trade.mockClear(); _resetStore();
+    const quietQty = press(null); h.trade.mockClear(); _resetStore();
     const liveQty = press(1n * U); // chain 100, pushed 1
     expect(quietQty).toBe(100_000n);
     expect(liveQty).toBe(quietQty);
-  });
-});
-
-describe("R2 the order limit", () => {
-  // STILL OPEN, older than the feed: rcTradeFlow signs the limit the ticket showed. Changing that is send code (its own PR and council), so the review's assertion stands here unchanged and is
-  // marked as failing; when the send path re-prices, this line goes red and `.fails` comes off. What this change guarantees instead: that list is never older than before the feed (reads.test.tsx).
-  it.fails("the limit that is signed comes from the read made at the press, not from the list on screen", async () => {
-    const { rcTradeFlow } = await import("@/lib/engine/addons/views/rc"); const { quoteFor } = await import("@/lib/engine/addons/views/quote");
-    const conn = { getAccountInfo: async () => null, getMultipleAccountsInfo: async (k: unknown[]) => k.map(() => null), getSlot: async () => 1 };
-    const ctx = { conn, lean: { accountHint: () => null, findAccount: async () => ({ address: me }) }, dep: { risk: { program: me } } };
-    const qty = 100_000n, old = quoteFor(fixtureLimits, true, qty)!.limitPx; // what the ticket hands over from its list
-    const fresh = { ...fixtureLimits, taker: undefined, market: { ...fixtureLimits.market, markPrice: fixtureLimits.market.markPrice / 2n } };
-    const plan = vi.fn(async (_c: unknown, _a: any) => { throw new Error("stop"); });
-    await rcTradeFlow({ ctx, wallet: { publicKey: me }, sender: vi.fn(), sleep: async () => {} } as never, { cfgAddress: addr, buys: true, qty, limitPx: old, relayCfg: null }, { read: (async () => ({ marketAddress: addr, input: fresh })) as never, plan: plan as never }).catch(() => {});
-    expect(plan).toHaveBeenCalled();
-    expect(plan.mock.calls[0][1].limitPx).toBe(quoteFor(fresh as never, true, qty)!.limitPx);
   });
 });
 
@@ -108,55 +96,55 @@ describe("R3 / R4 marks and age", () => {
   });
 });
 
-describe("R2 / R5 the account's own numbers", () => {
-  const account = (equity: bigint) => ({ address: me, owner: me, equity, capital: equity, lockedMargin: 0n, positions: [] });
-  const start = (find: () => unknown) => {
-    const adapter = { getMarkets: async () => [], findAccount: vi.fn(async () => find()), quoteTokenAccount: async () => me };
-    const conn = { getTokenAccountBalance: async () => ({ value: { amount: "1" } }) };
+describe("R2 / R5 the wallet's own numbers", () => {
+  /** `find` = what the chain says the wallet has in its token account */
+  const start = (find: () => bigint) => {
+    const adapter = { getMarkets: vi.fn(async () => []), quoteTokenAccount: async () => me };
+    const conn = { getTokenAccountBalance: async () => ({ value: { amount: String(find()) } }) };
     return { adapter, hook: renderHook(() => h.realData(adapter, conn, me), { wrapper: wrap }) };
   };
   const run = async (ms: number, each = () => beat()) => { for (let t = 0; t < ms; t += 4_000) await act(async () => { each(); await vi.advanceTimersByTimeAsync(4_000); }); };
-  it("equity that fell with the mark is not shown for a minute as it was, while the feed is live", async () => {
+  it("a balance that fell while a mark was pushed is not shown for a minute as it was, while the feed is live", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true }); act(() => { setConnected(true); beat(); });
-    let eq = 1000n; const { hook } = start(() => account(eq));
-    await act(async () => { await vi.advanceTimersByTimeAsync(100); }); expect((hook.result.current as any).account.equity).toBe(1000n);
+    let eq = 1000n; const { hook } = start(() => eq);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); }); expect((hook.result.current as any).tokenBalance).toBe(1000n);
     eq = 10n; await run(60_000, () => { beat(); push(50n * U); });
     expect(isLive()).toBe(true);
-    expect((hook.result.current as any).account.equity).toBe(10n);
+    expect((hook.result.current as any).tokenBalance).toBe(10n);
   }, 20_000);
   it("control: with no live feed the same change is on screen within the minute", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    let eq = 1000n; const { hook } = start(() => account(eq));
+    let eq = 1000n; const { hook } = start(() => eq);
     await act(async () => { await vi.advanceTimersByTimeAsync(100); }); eq = 10n; await run(60_000, () => {});
-    expect((hook.result.current as any).account.equity).toBe(10n);
+    expect((hook.result.current as any).tokenBalance).toBe(10n);
   }, 20_000);
   it("control: a feed that stays down leaves the 10 s reads running", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { adapter } = start(() => account(1n)); await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-    const n = adapter.findAccount.mock.calls.length; await run(240_000, () => {});
-    expect(adapter.findAccount.mock.calls.length - n).toBeGreaterThan(20);
+    const { adapter } = start(() => 1n); await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    const n = adapter.getMarkets.mock.calls.length; await run(240_000, () => {});
+    expect(adapter.getMarkets.mock.calls.length - n).toBeGreaterThan(20);
   }, 20_000);
   it("an own fill whose first re-read hits an RPC that is a moment behind is still shown within a minute", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true }); act(() => { setConnected(true); beat(); });
-    let eq = 1000n; const { hook } = start(() => account(eq));
+    let eq = 1000n; const { hook } = start(() => eq);
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     await act(async () => { applyFeedEvent({ kind: "trade", row: row("x", me.toBase58()) }); await vi.advanceTimersByTimeAsync(1_000); });
     eq = 10n; await run(60_000);
-    expect((hook.result.current as any).account.equity).toBe(10n);
+    expect((hook.result.current as any).tokenBalance).toBe(10n);
   }, 20_000);
   it("a feed that flaps faster than the interval does not stop the chain reads", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true }); act(() => { setConnected(true); beat(); });
-    const { adapter } = start(() => account(1n)); await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-    const n = adapter.findAccount.mock.calls.length; let up = true;
+    const { adapter } = start(() => 1n); await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    const n = adapter.getMarkets.mock.calls.length; let up = true;
     await run(240_000, () => { up = !up; beat(up ? "up" : "down"); });
-    expect(adapter.findAccount.mock.calls.length - n).toBeGreaterThan(3); // before the change: every 10 s = 24
+    expect(adapter.getMarkets.mock.calls.length - n).toBeGreaterThan(3); // before the change: every 10 s = 24
   }, 20_000);
   it("when the feed dies after minutes of safety interval the chain is read at once", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true }); act(() => { setConnected(true); beat(); });
-    const { adapter } = start(() => account(1n)); await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-    await run(200_000); const n = adapter.findAccount.mock.calls.length;
+    const { adapter } = start(() => 1n); await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    await run(200_000); const n = adapter.getMarkets.mock.calls.length;
     await act(async () => { setConnected(false); await vi.advanceTimersByTimeAsync(2_000); });
-    expect(adapter.findAccount.mock.calls.length).toBeGreaterThan(n);
+    expect(adapter.getMarkets.mock.calls.length).toBeGreaterThan(n);
   }, 20_000);
 });
 
