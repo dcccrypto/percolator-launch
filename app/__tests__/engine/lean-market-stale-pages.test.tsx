@@ -113,6 +113,10 @@ describe("pages", () => {
     expect(screen.getAllByTestId("lean-market-row").length).toBe(1);
     expect(screen.getByTestId("market-status").textContent).toBe("Paused");
   });
+  it("/trade: an old price is said once over the chart, though the age and the feed's own check both know it", () => {
+    state.items = [{ ...mk(1, STALE), priceCheck: "old" }]; render(<LeanTrade market={K(1).toBase58()} />);
+    expect(screen.getByTestId("lean-paused").textContent).toContain("No live price"); expect(screen.queryByTestId("lean-price-warning")).toBeNull(); expect(screen.queryByTestId("market-warning")).toBeNull();
+  });
   it("/trade: a stale market says why in one line and blocks opens; the picker lists live-price markets and the one on screen only", () => {
     state.items = [mk(1, STALE), mk(2, FRESH), mk(3, FRESH, unset), mk(4, STALE)];
     state.items[2] = { ...state.items[2], creator: Keypair.generate().publicKey }; // not mine

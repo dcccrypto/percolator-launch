@@ -28,7 +28,7 @@ export async function told(page: Page, stage: "done" | "failed", what?: string |
 export async function order(page: Page, side: "long" | "short", size: string, what?: string | RegExp): Promise<string> {
   await ticket(page, side); await quiet(page); await at(page, "seat-size-input").fill(size); await expect(at(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); await at(page, "seat-submit").click();
   // one order speaks in one place: the servers' word, the chain's word and the end of the press all go into the same toast
-  const said = await told(page, "done", what ?? / at \d/); await page.waitForTimeout(1_500); await expect(page.getByTestId("order-toast")).toHaveCount(1); return said;
+  const said = await told(page, "done", what ?? / at \$?\d/); await page.waitForTimeout(1_500); await expect(page.getByTestId("order-toast")).toHaveCount(1); return said;
 }
 export async function openClose(page: Page): Promise<void> {
   if (await page.getByTestId("close-here").isVisible().catch(() => false)) return;
