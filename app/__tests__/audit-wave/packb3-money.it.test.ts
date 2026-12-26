@@ -70,3 +70,10 @@ describe.skipIf(!SDK)("one market with the creator's money on a token", () => {
     const p = await people(), broken = Object.assign(Object.create(p.c.conn), { getProgramAccounts: async () => { throw new Error("429"); } });
     expect(await launch(p, MINT(), { ctx: { ...p.c, conn: broken } })).toBe(flow.UNCHECKED); expect(p.sent).toEqual([]); expect(p.usdc()).toBe(HAS);
   }, 90_000);
+  it.each([["the note of it still here", true], ["in another browser", false]])("an OPEN market is not an unfinished one (%s)", async (_n, noted) => {
+    const { p, mint, u } = await stopped(3); expect((await p.press({ resume: u.record, deps: clock() })).stage).toBe("ready");
+    if (noted) keepPending(p.store, p.c.dep.launcher.cfg, p.creator.publicKey, u);
+    for (let i = 0; i < 6; i++) p.w.tick(p.x, 100n * U + 37n);
+    expect(await launch(p, mint, noted ? {} : { store: memoryLaunchStore() })).toBe("ready"); expect(p.sent.filter((x) => x === STEPS[1])).toHaveLength(2);
+  }, 90_000);
+});
