@@ -11,6 +11,7 @@ import { inDexOf } from "./in-dex";
 import { scanAccounts, scanning } from "../scan";
 import { freeOf } from "./seat/free";
 import { onPyth } from "./seat/plans";
+import { gainStuck } from "./seat/losers";
 import { standOf, waysOut } from "./seat/way-out";
 import { readLimitsInput } from "./views/rc";
 
@@ -31,7 +32,7 @@ export async function inOurMoney(ctx: AddonsContext, dexes: readonly PublicKey[]
 
 export type Left = companions.poolOrders.FoundSeat & { worth: bigint; position?: Pick<EnginePosition, "side" | "notional" | "closeSize">; /** its signed size */ held?: bigint; /** what a withdrawal pays out of it now; null = not known */ free?: bigint | null; /** when it was read */ slot: bigint } & ReturnType<typeof waysOut>;
 /** the seats of pools that no market on the page trades with (`shown`: their risk configs), with the steps that get the money out. One that cannot be read is left out and counted */
-export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: ReadonlySet<string>): Promise<{ left: Left[]; unread: number }> {
+export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: ReadonlySet<string>, /** the page's list came back short: a market that is not on it may still be one that others trade in */ short = false): Promise<{ left: Left[]; unread: number }> {
   let unread = 0;
   const found = (await PO.findSeats(scanning(ctx.conn), ctx.dep.risk!.program, wallet, () => { unread++; })).filter((s) => !shown.has(s.rcfg.toBase58()));
   const left = await Promise.all(found.map(async (f) => {
@@ -39,12 +40,12 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
       // the scan that found it can be 15 s old (the app's RPC keeps the answer); what it says of a close must be from now
       const fresh = await PO.readSeat(ctx.conn, f.pool, wallet); if (!fresh) return [];
       const s = { ...f, ...fresh };
-      const { lean } = inDexOf(ctx, s.pool.dex), [r, pyth, now] = await Promise.all([lean.client.snapshot([s.portfolio]), s.asked && onPyth(ctx, s.pool.market), s.asked ? ctx.conn.getSlot("confirmed") : 0]);
+      const there = inDexOf(ctx, s.pool.dex), { lean } = there, [r, pyth, now] = await Promise.all([lean.client.snapshot([s.portfolio]), s.asked && onPyth(ctx, s.pool.market), s.asked ? ctx.conn.getSlot("confirmed") : 0]);
       const portfolio = r.portfolio(s.portfolio); if (!portfolio.owner.equals(s.address)) return [];
       const a = lean.accountOf(s.portfolio, portfolio, r.markets, r.slot), position = a.positions[0], slot = BigInt(now) > r.slot ? BigInt(now) : r.slot;
-      const market = r.markets.get(s.pool.market.toBase58()), ways = waysOut(standOf({ seat: s, portfolio, markets: r.markets, market, slot, pyth, listed: false, position }));
+      const market = r.markets.get(s.pool.market.toBase58()), ways = waysOut(standOf({ seat: s, portfolio, markets: r.markets, market, slot, pyth, listed: short, position, stuck: !position && await gainStuck(there, s.pool, s.portfolio, portfolio, r.markets, slot) }));
       // as the withdrawal works it out (plans.ts planLeave): beside a position the pool's rules say how much has to stay
-      const out = ways.steps.includes("take") || ways.steps.includes("part"), rules = out && position ? await readLimitsInput(inDexOf(ctx, s.pool.dex), s.rcfg, s.portfolio).then((x) => x.input, () => null) : null;
+      const out = ways.steps.includes("take") || ways.steps.includes("part"), rules = out && position ? await readLimitsInput(there, s.rcfg, s.portfolio).then((x) => x.input, () => null) : null;
       const free = !out ? 0n : market ? freeOf(a, rules, { portfolio, key: s.pool.market, market, slot: r.slot }) : position ? null : a.capital;
       return [{ ...s, slot, worth: a.equity, position, held: !position ? 0n : position.side === "long" ? position.size : -position.size, free, ...ways }];
     } catch { unread++; return []; }
