@@ -73,7 +73,7 @@ export const ActionStatus: FC<{ status: string | null; error: string | null; /**
   ) : null;
 
 export const Notice: FC<{ children: ReactNode; tone?: "info" | "warn" | "error"; testid?: string }> = ({ children, tone = "info", testid }) => (
-  <div data-testid={testid} role={tone === "error" ? "alert" : "note"} className="rounded-sm border px-4 py-3 text-[13px]"
+  <div data-testid={testid} data-obs={tone === "info" ? undefined : tone} role={tone === "error" ? "alert" : "note"} className="rounded-sm border px-4 py-3 text-[13px]"
     style={{ borderColor: tone === "warn" ? "color-mix(in srgb, var(--warning) 40%, transparent)" : tone === "error" ? "color-mix(in srgb, var(--short) 40%, transparent)" : "var(--border)", color: tone === "warn" ? "var(--warning)" : tone === "error" ? "var(--short)" : "var(--text-secondary)" }}>
     {children}
   </div>

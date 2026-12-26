@@ -9,6 +9,7 @@ import { jupSearch } from "@/lib/feeds/collect";
 import { readFeedLog } from "@/lib/feeds/feed-log";
 import { readIds } from "@/lib/feeds/registrar";
 import { INDEX_SYMBOLS, indexCandles, statsOf, type IndexStats } from "@/lib/engine/index/candles";
+import { observed } from "@/lib/obs/report/server";
 
 export const dynamic = "force-dynamic";
 type Day = { stats: Record<string, IndexStats | null>; tokens: Record<string, number>; volume: Record<string, number> | null };
@@ -23,7 +24,7 @@ const tokens = async (): Promise<Record<string, number>> => {
 };
 const read = async (): Promise<Day> => { const [s, volume, t] = await Promise.all([stats(), readDayVolume(indexerUrl()), tokens().catch(() => ({}))]); return { stats: s, volume, tokens: t }; };
 
-export async function GET(): Promise<NextResponse> {
+async function handleGet(): Promise<NextResponse> {
   if (!isLeanEngine()) return NextResponse.json({ error: "not a Lean build" }, { status: 404 });
   if (!last || Date.now() - last.at > 30_000) last = { at: Date.now(), p: read() };
   const day = await last.p;
@@ -31,3 +32,6 @@ export async function GET(): Promise<NextResponse> {
   if (!any) last = null;
   return NextResponse.json(day, { headers: { "Cache-Control": any ? "public, s-maxage=30, stale-while-revalidate=120" : "no-store" } });
 }
+
+// every refusal and failure of this route is recorded (lib/obs/report/server.ts)
+export const GET = observed("/api/lean/index-stats", handleGet);

@@ -15,6 +15,8 @@ import { browserLaunchStore } from "@/lib/engine/addons/launcher";
 import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { choicesOf, forgetLaunch, launchTokenFlow, LaunchPaused, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { BusyError, requestFeed, type FeedOffer, type FeedRead, type TokenResult } from "@/lib/feeds/client";
+import { notePress } from "@/lib/obs/report/client";
+import { txFailure } from "@/lib/obs/report/press";
 
 /** a question the server could not answer is asked again by itself after these waits */
 export const OFFER_AGAIN_MS = [2_000, 5_000, 10_000, 20_000];
@@ -87,7 +89,9 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
       put({ busy: false, stage: null, opened: r.market }); onOpened?.();
       invalidateReads(); await rememberAccount(ctx.conn, ctx.dep.launcher!.program, new PublicKey(r.record)).catch(() => {}); // without it the list finds the market some seconds later
     } catch (e) {
-      put({ busy: false, stage: null, error: e instanceof LaunchPaused || e instanceof TokenRefused ? e.message : friendlyRpcError(e), paused: e instanceof LaunchPaused });
+      const said = e instanceof LaunchPaused || e instanceof TokenRefused ? e.message : friendlyRpcError(e), x = txFailure(e) ?? txFailure((e as { cause?: unknown }).cause);
+      notePress({ ...x, action: "launch", stage: now.stage ?? "check", msg: said });
+      put({ busy: false, stage: null, error: said, paused: e instanceof LaunchPaused });
     } finally {
       inflight.free(); invalidateReads();
       void look(); void mutate((k) => Array.isArray(k) && k[0] === "market-limits");

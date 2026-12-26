@@ -18,7 +18,7 @@ export function DataAgeStrip({ overdue, waiting, readAt = null }: { waiting?: (n
   }, []);
   const age = overdue ? overdue(now) : readAt !== null && !isCurrent(ageOf(readAt, now), CHAIN_READ_LIMIT_MS) ? ageOf(readAt, now) : null;
   if (age === null && (waiting?.(now) ?? null) === null) return null;
-  const box = (text: string) => <div role="status" data-testid="data-age-strip" className="mb-2 rounded-sm border border-[var(--border)] px-3 py-1.5 text-xs opacity-80">{text}</div>;
+  const box = (text: string) => <div role="status" data-obs="warn" data-testid="data-age-strip" className="mb-2 rounded-sm border border-[var(--border)] px-3 py-1.5 text-xs opacity-80">{text}</div>;
   if (age === null) return box("Some prices or balances are taking long to load: the network is busy. This page keeps trying.");
   const mins = Math.max(1, Math.round(age / 60_000));
   return box(`Some prices or balances on this page were last read ${mins} min ago. They may have changed.`);

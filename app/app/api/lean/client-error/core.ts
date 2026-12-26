@@ -12,7 +12,22 @@ const perCaller = new Map<string, number[]>();
 const all: number[] = [];
 const seenAt = new Map<string, number>();
 const hook: number[] = [];
-export function resetErrorLimits(): void { perCaller.clear(); all.length = 0; seenAt.clear(); hook.length = 0; }
+export function resetErrorLimits(): void { perCaller.clear(); all.length = 0; seenAt.clear(); hook.length = 0; batchCaller.clear(); batchAll.length = 0; }
+
+const batchCaller = new Map<string, number[]>();
+const batchAll: number[] = [];
+/** batches: a page sends a few, a whole office behind one address a few hundred. Per instance, and the address is only held in memory for the window */
+export function batchLimitOk(caller: string | null, now = Date.now(), per = 300, overall = 6_000): boolean {
+  while (batchAll.length && now - batchAll[0]! >= 3_600_000) batchAll.shift();
+  if (batchAll.length >= overall) return false;
+  if (caller) {
+    const l = (batchCaller.get(caller) ?? []).filter((t) => now - t < 3_600_000);
+    if (l.length >= per) { batchCaller.set(caller, l); return false; }
+    l.push(now); batchCaller.set(caller, l);
+    if (batchCaller.size > 5000) for (const [k, v] of batchCaller) if (!v.some((t) => now - t < 3_600_000)) batchCaller.delete(k);
+  }
+  batchAll.push(now); return true;
+}
 
 /** 20 per caller per hour, 600 per hour overall (per instance). The caller key is only held in memory for the window. */
 export function logLimitOk(caller: string | null, now = Date.now(), per = 20, overall = 600): boolean {

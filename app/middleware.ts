@@ -23,6 +23,8 @@ import { leanIndexerConnectSrc } from "@/lib/lean-indexer-csp";
 import { orderServersConnectSrc } from "@/lib/order-servers-csp";
 import { isBetaGateBlockedPath, isBetaGateEnabled } from "@/lib/v22/beta-gate-flag";
 import { sentryConnectSrc } from "@/lib/obs/sentry-csp";
+import { beaconConnectSrc } from "@/lib/obs/report/csp";
+import { noteServer, serverDrain, serverObsOn, visitOf } from "@/lib/obs/report/server";
 import { priceWsConnectSrc } from "@/lib/price-ws-csp";
 import { resolveServerLiveWsUrl, resolveServerPriceWsUrl } from "@/lib/price-ws-url";
 import { NextResponse } from "next/server";
@@ -118,11 +120,14 @@ const rpcRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 /** token pictures: a market list asks for one per row, so they have their own count and do not use up the page's other calls */
 const iconRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const ICON_RATE_LIMIT_MAX = 600;
+/** error reports: a count of their own, so that a page that is failing does not use up the calls it needs to recover */
+const reportRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+const REPORT_RATE_LIMIT_MAX = 120;
 
-function _getInMemoryRateLimit(ip: string, isRpc: boolean, isIcon = false): { allowed: boolean; remaining: number; reset: number } {
+function _getInMemoryRateLimit(ip: string, isRpc: boolean, isIcon = false, isReport = false): { allowed: boolean; remaining: number; reset: number } {
   const now = Date.now();
-  const map = isIcon ? iconRateLimitMap : isRpc ? rpcRateLimitMap : rateLimitMap;
-  const max = isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+  const map = isReport ? reportRateLimitMap : isIcon ? iconRateLimitMap : isRpc ? rpcRateLimitMap : rateLimitMap;
+  const max = isReport ? REPORT_RATE_LIMIT_MAX : isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
   let entry = map.get(ip);
   if (!entry || now > entry.resetAt) {
@@ -363,7 +368,7 @@ function isAllowedOnWaitlistHost(pathname: string): boolean {
   return false;
 }
 
-export async function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest, event?: { waitUntil(p: Promise<unknown>): void }) {
   // ── Hostname routing ───────────────────────────────────────────────────────
   const host = (request.headers.get("host") || request.nextUrl.hostname || "").toLowerCase().split(":")[0];
 
@@ -555,8 +560,9 @@ export async function middleware(request: NextRequest) {
   if (isApi) {
     const isRpc = request.nextUrl.pathname === "/api/rpc";
     const isIcon = request.nextUrl.pathname.startsWith("/api/lean/token-icon/");
-    const { allowed, remaining, reset } = isIcon ? _getInMemoryRateLimit(ip, false, true) : await getRateLimit(ip, isRpc);
-    const limit = isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+    const isReport = request.nextUrl.pathname === "/api/lean/client-error";
+    const { allowed, remaining, reset } = isIcon || isReport ? _getInMemoryRateLimit(ip, false, isIcon, isReport) : await getRateLimit(ip, isRpc);
+    const limit = isReport ? REPORT_RATE_LIMIT_MAX : isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
     // FIX(GH#1245): gate on `allowed` (the authoritative boolean) rather than
     // `remaining <= 0`.  The old guard blocked the last *allowed* request
@@ -565,8 +571,8 @@ export async function middleware(request: NextRequest) {
     // in distributed Edge (each isolate has its own in-memory counter at 0).
     if (!allowed) {
       // GH#1819: Log rate limit events for monitoring and alerting
+      // no address of the caller: nothing we keep may say whose connection it was
       const logContext = {
-        ip,
         path: request.nextUrl.pathname,
         rpcLimit: isRpc,
         limit,
@@ -574,6 +580,8 @@ export async function middleware(request: NextRequest) {
         reset,
       };
       console.warn("[RateLimit] Request blocked:", JSON.stringify(logContext));
+      noteServer({ route: request.nextUrl.pathname, status: 429, msg: "refused: too many requests from one address", limit: `${isReport ? "reports" : isIcon ? "pictures" : isRpc ? "rpc" : "api"}-${limit}-a-minute`, visit: visitOf(request.headers) });
+      if (serverObsOn()) event?.waitUntil(serverDrain());
 
       return new NextResponse(
         JSON.stringify({ error: "Too many requests. Please try again later." }),
@@ -652,6 +660,8 @@ function addSecurityHeaders(response: NextResponse, nonce?: string, opts: { skip
   const orderServers = orderServersConnectSrc(process.env.NEXT_PUBLIC_LEAN_ORDER_SERVERS);
   // Sentry browser ingest (exact DSN host; "" when no DSN is configured, so the CSP is unchanged then)
   const sentryIngest = sentryConnectSrc(process.env.NEXT_PUBLIC_SENTRY_DSN);
+  // the second address for error reports, when our own route cannot be reached (lib/obs/report)
+  const reportBeacon = beaconConnectSrc(process.env.NEXT_PUBLIC_OBS_BEACON_URL);
   const csp = [
     "default-src 'self'",
     // challenges.cloudflare.com: Turnstile widget script (api.js). Loaded
@@ -673,7 +683,7 @@ function addSecurityHeaders(response: NextResponse, nonce?: string, opts: { skip
     // challenges.cloudflare.com is appended for the Turnstile widget's
     // XHR back-channel (telemetry + challenge-state checks). Same
     // origin as the script load.
-    `connect-src 'self' https://privy.percolator.trade wss://privy.percolator.trade ${devLocalWs}${priceWs}${leanIdx}${orderServers}${sentryIngest}https://*.solana.com wss://*.solana.com https://*.supabase.co wss://*.supabase.co https://*.vercel-insights.com https://api.coingecko.com https://api.geckoterminal.com https://*.helius-rpc.com wss://*.helius-rpc.com https://api.dexscreener.com https://*.up.railway.app wss://*.up.railway.app https://lite.jup.ag https://token.jup.ag https://tokens.jup.ag https://auth.privy.io https://embedded-wallets.privy.io https://*.privy.systems https://*.rpc.privy.systems https://explorer-api.walletconnect.com wss://relay.walletconnect.com wss://relay.walletconnect.org wss://www.walletlink.org https://challenges.cloudflare.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://cloudflareinsights.com blob:`,
+    `connect-src 'self' https://privy.percolator.trade wss://privy.percolator.trade ${devLocalWs}${priceWs}${leanIdx}${orderServers}${sentryIngest}${reportBeacon}https://*.solana.com wss://*.solana.com https://*.supabase.co wss://*.supabase.co https://*.vercel-insights.com https://api.coingecko.com https://api.geckoterminal.com https://*.helius-rpc.com wss://*.helius-rpc.com https://api.dexscreener.com https://*.up.railway.app wss://*.up.railway.app https://lite.jup.ag https://token.jup.ag https://tokens.jup.ag https://auth.privy.io https://embedded-wallets.privy.io https://*.privy.systems https://*.rpc.privy.systems https://explorer-api.walletconnect.com wss://relay.walletconnect.com wss://relay.walletconnect.org wss://www.walletlink.org https://challenges.cloudflare.com https://www.googletagmanager.com https://*.google-analytics.com https://*.analytics.google.com https://cloudflareinsights.com blob:`,
     // Removed https://*.vercel.app wildcard (issue #635) — no legitimate use case for embedding
     // arbitrary Vercel-hosted content in iframes. frame-src controls outbound iframe embedding.
     // challenges.cloudflare.com is the iframe origin the Turnstile widget

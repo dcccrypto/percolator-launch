@@ -6,10 +6,11 @@ import { NOT_HERE, readAdmin, readIds } from "@/lib/feeds/registrar";
 import { RULES } from "@/lib/feeds/rules";
 import { searchTokens } from "@/lib/feeds/tokens";
 import { failedName } from "@/lib/feeds/collect";
+import { observed } from "@/lib/obs/report/server";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(req: NextRequest): Promise<NextResponse> {
+async function handleGet(req: NextRequest): Promise<NextResponse> {
   if (!readIds() || !readAdmin() || !clusterAllowsFaucet()) return NextResponse.json({ error: NOT_HERE, off: true }, { status: 503 });
   const q = req.nextUrl.searchParams.get("q") ?? "";
   try {
@@ -23,3 +24,6 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Token search is not answering right now. Try again shortly." }, { status: 503 });
   }
 }
+
+// every refusal and failure of this route is recorded (lib/obs/report/server.ts)
+export const GET = observed("/api/lean/tokens", handleGet);

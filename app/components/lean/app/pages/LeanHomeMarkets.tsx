@@ -19,7 +19,7 @@ export default function LeanHomeMarkets() {
     <div data-testid="lean-home-markets" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]">
       <MarketHeaderRow compact />
       {!m.items ? (
-        m.error || m.addonsError ? <p data-testid="lean-home-markets-error" className="border-t border-[var(--border)] px-4 py-6 text-[13px] text-[var(--text-secondary)]">Markets are not reachable right now. They load again on their own.</p>
+        m.error || m.addonsError ? <p data-obs="error" data-testid="lean-home-markets-error" className="border-t border-[var(--border)] px-4 py-6 text-[13px] text-[var(--text-secondary)]">Markets are not reachable right now. They load again on their own.</p>
           : <div data-testid="lean-home-markets-loading" className="space-y-px">{[0, 1, 2].map((i) => <div key={i} className="h-[52px] animate-pulse border-t border-[var(--border)]" />)}</div>
       ) : top.length === 0 ? (
         <p data-testid="lean-home-markets-empty" className="border-t border-[var(--border)] px-4 py-6 text-[13px] text-[var(--text-secondary)]">No market is trading yet. <Link className="underline" href="/create">Launch the first one</Link>.</p>
