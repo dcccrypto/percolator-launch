@@ -13,6 +13,8 @@ import type { Look } from "@/lib/engine/look";
 /** waits before the file is asked for again while there is no live list */
 export const LOOK_RETRY_MS = [2_000, 2_000, 2_000, 3_000] as const;
 export const LOOK_RETRY_SLOW_MS = 5_000;
+/** the <head> script's file is waited for this long before the browser's own copy is shown */
+export const FILE_PATIENCE_MS = 700;
 /** with a live list, the browser's copy is refreshed this often, so that a reload while reads fail has a recent one */
 export const KEEP_REFRESH_MS = 120_000;
 
@@ -29,7 +31,10 @@ export function useLook(live: boolean, failing: boolean): Look | null {
     const lib = () => import("@/lib/engine/look");
     // the <head> script's file first (the usual case, a third of a second after the code); without a recent one, whatever list this browser or that file still has
     void (async () => {
-      const first = await startLook();
+      const coming = startLook();
+      // a file that hangs does not keep the list this browser already has off the screen
+      const slow = setTimeout(() => { void lib().then((l) => l.lookKept()).then(put).catch(() => {}); }, FILE_PATIENCE_MS);
+      const first = await coming.finally(() => clearTimeout(slow));
       put(first);
       if (!first || Date.now() - first.at >= MAX_TOTAL_AGE_MS) put(await (await lib()).lookHere());
     })().catch(() => {});

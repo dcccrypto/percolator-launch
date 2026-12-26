@@ -73,6 +73,13 @@ describe("the market list", () => {
       expect(screen.queryByRole("alert")).toBeNull();
     }, 20_000);
   }
+  it("a list file that hangs does not keep the saved list off the screen", async () => {
+    (window as unknown as Record<string, unknown>).__LEAN_BOOT__ = { snap: new Promise(() => {}) }; // the <head> script's request: never answered
+    net.snapshot = "slow"; net.rpc = "refused"; keep(5 * 60_000);
+    await page();
+    expect(await until(() => rows().length > 0, 3_000)).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+  }, 20_000);
   it("a first visit with everything refused: one plain sentence, no red box, and the list is there within 3 s of the file answering", async () => {
     await page();
     await wait(1_500);

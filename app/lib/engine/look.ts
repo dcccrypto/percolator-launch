@@ -25,6 +25,12 @@ export async function lookHere(manifest?: unknown): Promise<Look | null> {
   return null;
 }
 
+/** this browser's copy alone: for the moment the <head> script's file is still on its way and may never come */
+export async function lookKept(manifest?: unknown): Promise<Look | null> {
+  const kept = keptFile();
+  return kept ? lookAt({ ...kept.snap, seenAt: kept.at }, manifest) : null;
+}
+
 /** asks the server for its file again; null = no newer list than `than` */
 export async function lookAgain(url: string, than: number, manifest?: unknown): Promise<Look | null> {
   const snap = await requestFile(url);
