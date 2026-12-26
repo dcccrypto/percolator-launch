@@ -28,9 +28,13 @@ export async function told(page: Page, stage: "done" | "failed", what?: string |
 export async function order(page: Page, side: "long" | "short", size: string, what?: string | RegExp): Promise<string> {
   await ticket(page, side); await quiet(page); await at(page, "seat-size-input").fill(size); await expect(at(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); await at(page, "seat-submit").click(); return told(page, "done", what);
 }
-/** the close of the whole position: the row's own button, on a phone the card's and then the dialog's */
+export async function openClose(page: Page): Promise<void> {
+  if (await page.getByTestId("close-here").isVisible().catch(() => false)) return;
+  if (await isPhone(page)) { if (await at(page, "ticket-sheet").isVisible().catch(() => false)) await page.keyboard.press("Escape"); await at(page, "lean-phone-close").click({ timeout: 30_000 }); }
+  else await held(page).getByTestId("lean-position-close").click({ timeout: 45_000 });
+}
+/** the close: the row's button, on a phone the card's; then the sheet, which is the same everywhere */
 export async function close(page: Page, share?: 25 | 50): Promise<string> {
-  if (await isPhone(page)) { if (await at(page, "ticket-sheet").isVisible().catch(() => false)) await page.keyboard.press("Escape"); await at(page, "lean-phone-close").click({ timeout: 30_000 }); await quiet(page); await page.getByTestId("close-here").getByTestId(share ? `seat-close-${share}` : "seat-close").click({ timeout: 30_000 }); }
-  else { await quiet(page); await (share ? at(page, `seat-close-${share}`) : held(page).getByTestId("lean-position-close")).click({ timeout: 45_000 }); }
+  await quiet(page); await openClose(page); await page.getByTestId("close-here").getByTestId(share ? `seat-close-${share}` : "seat-close").click({ timeout: 45_000 });
   return told(page, "done", /[Cc]losed/);
 }

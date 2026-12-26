@@ -39,6 +39,14 @@ export function railRows(tab: Tab, find: string, p: { live: readonly MarketItem[
   }
 }
 
+const poolOf = (it: MarketItem): bigint => it.limitsInput?.lpEquity ?? it.trading?.lpEquity ?? 0n;
+/** several markets of one token stand together, where the first of them would: the largest pool on top, the others under it without the token's name again */
+export function byToken(rows: readonly MarketItem[]): { it: MarketItem; more: boolean; twin: boolean }[] {
+  const of = new Map<string, MarketItem[]>(), id = (it: MarketItem) => it.mint ?? key(it);
+  for (const it of rows) of.set(id(it), [...(of.get(id(it)) ?? []), it]);
+  return [...of.values()].flatMap((g) => [...g].sort((a, b) => (poolOf(b) > poolOf(a) ? 1 : poolOf(b) < poolOf(a) ? -1 : 0)).map((it, i) => ({ it, more: i > 0, twin: g.length > 1 })));
+}
+
 /** in sight: only those rows ask the price servers for their price */
 const useInSight = (): [React.RefObject<HTMLLIElement | null>, boolean] => {
   const at = useRef<HTMLLIElement>(null), [on, setOn] = useState(false);
@@ -49,24 +57,25 @@ const useInSight = (): [React.RefObject<HTMLLIElement | null>, boolean] => {
   return [at, on];
 };
 
-const Row: FC<{ it: MarketItem; name: string; here: boolean; twin: boolean; star: boolean; change: number | null | undefined; onStar: (k: string) => void; intent: ReturnType<typeof useMarketIntent>; onPicked?: () => void }> = memo(function Row({ it, name, here, twin, star, change, onStar, intent, onPicked }) {
+const Row: FC<{ it: MarketItem; name: string; here: boolean; twin: boolean; more: boolean; star: boolean; change: number | null | undefined; onStar: (k: string) => void; intent: ReturnType<typeof useMarketIntent>; onPicked?: () => void }> = memo(function Row({ it, name, here, twin, more, star, change, onStar, intent, onPicked }) {
   const k = key(it), [at, seen] = useInSight(), pool = it.limitsInput?.lpEquity;
+  const facts = <>Pool <span className="fig">{moneyText(pool ?? null, { whole: true, short: true })}</span>{twin && it.creator ? <> · by <span className="fig">{it.creator.toBase58().slice(0, 4)}</span></> : null}</>;
+  const mine = it.position ? <span className={it.position.side === "long" ? "text-long" : "text-short"}>{it.position.side === "long" ? "Long" : "Short"} <span className="fig">{moneyText(it.position.notional)}</span></span> : null;
   const note = marketGroup(it) !== "live" ? "Not trading" : openBlockLine(it) ? "Closes only" : null;
   return (
-    <li ref={at} className={`group relative grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-2 px-3 py-[7px] transition-colors duration-[120ms] ${here ? "bg-act-soft shadow-[inset_2px_0_var(--act)]" : "hover:bg-raised"}`}>
+    <li ref={at} className={`group relative grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-2 px-3 ${more ? "py-1" : "py-[7px]"} transition-colors duration-[120ms] ${here ? "bg-act-soft shadow-[inset_2px_0_var(--act)]" : "hover:bg-raised"}`}>
       <span className="relative size-6">
-        <MarketImg it={it} size={24} />
+        {more ? <span aria-hidden="true" className="absolute inset-y-[-4px] left-1/2 w-px bg-line-strong" /> : <MarketImg it={it} size={24} />}
         {/* the star lies over the picture while the row is pointed at, so the row needs no place for it */}
         <button data-k="star" type="button" aria-label={star ? `Take the star off ${name}` : `Star ${name}`} aria-pressed={star} onClick={() => onStar(k)}
           className={`${reach} z-[2] absolute inset-0 grid cursor-pointer place-items-center rounded-full bg-raised opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:pointer-events-none [@media(hover:none)]:hidden ${star ? "text-act" : "text-soft hover:text-ink"} ${ringIn}`}><span aria-hidden="true">{star ? "★" : "☆"}</span></button>
       </span>
       <a href={`/trade/${k}`} {...(here ? {} : intent(it))} data-testid="lean-market-option" data-value={k} aria-current={here ? "page" : undefined} onClick={openHere(k, onPicked)} className={`min-w-0 outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-act`}>
-        <span className="flex min-w-0 items-center gap-1 font-semibold"><span className="truncate"><MarketName name={name} /></span>{star ? <span aria-label="Starred" className="text-[10px] text-act">★</span> : null}</span>
-        <span data-testid={twin ? "lean-market-option-facts" : undefined} className="block truncate text-label text-soft">
-          {it.position ? <span className={it.position.side === "long" ? "text-long" : "text-short"}>{it.position.side === "long" ? "Long" : "Short"} <span className="fig">{moneyText(it.position.notional)}</span></span> : note ?? (<>Pool <span className="fig">{moneyText(pool ?? null, { whole: true, short: true })}</span>{twin && it.creator ? <> · by <span className="fig">{it.creator.toBase58().slice(0, 4)}</span></> : null}</>)}
-        </span>
+        <span className={`flex min-w-0 items-center gap-1 ${more ? "" : "font-semibold"}`}><span className="truncate">{more ? <><span className="sr-only">{name}, </span>{facts}</> : <MarketName name={twin ? it.asset ?? name : name} />}</span>{star ? <span aria-label="Starred" className="text-[10px] text-act">★</span> : null}</span>
+        {more && !mine && !note ? null : <span data-testid={twin && !more ? "lean-market-option-facts" : undefined} className="block truncate text-label text-soft">{more ? mine ?? note : mine && twin ? <>{mine} · {facts}</> : mine ?? note ?? facts}</span>}
       </a>
-      <span className="grid text-right"><span className="fig text-[0.96em]"><RowPx it={it} on={seen} here={here} /></span><Figure kind="change" v={change ?? null} className="text-label" /></span>
+      {/* the price of the same token again says nothing new: under the first row only the change */}
+      <span className="grid text-right">{more ? null : <span className="fig text-[0.96em]"><RowPx it={it} on={seen} here={here} /></span>}<Figure kind="change" v={change ?? null} className="text-label" /></span>
     </li>
   );
 });
@@ -76,8 +85,9 @@ export const Rail: FC<{ it: MarketItem; live: readonly MarketItem[]; all: readon
   const { forMarket } = useIndexStats(), intent = useMarketIntent(), stars = useStars(), box = useRef<HTMLInputElement>(null), list = useRef<HTMLUListElement>(null), here = key(it);
   useEffect(() => { if (hung) box.current?.focus({ preventScroll: true }); }, [hung]);
   const rows = useMemo(() => railRows(tab, find, { live, all, wallet, starred: stars.has, nameOf }), [tab, find, live, all, wallet, stars, nameOf]);
-  // two markets on one token: what tells them apart stands under the name
-  const many = useMemo(() => { const n = new Map<string, number>(); for (const x of all) if (x.asset) n.set(x.asset, (n.get(x.asset) ?? 0) + 1); return n; }, [all]);
+  // the youngest first is an order of its own: nothing is put together there, and each row says whose it is
+  const twins = useMemo(() => { const n = new Map<string, number>(); for (const x of all) if (x.mint) n.set(x.mint, (n.get(x.mint) ?? 0) + 1); return n; }, [all]), chrono = tab === "new" && !find.trim();
+  const list_ = useMemo(() => (chrono ? rows.map((x) => ({ it: x, more: false, twin: (twins.get(x.mint ?? "") ?? 0) > 1 })) : byToken(rows)), [rows, chrono, twins]);
   const links = () => [...(list.current?.querySelectorAll<HTMLAnchorElement>("a[data-value]") ?? [])];
   const walk = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -90,11 +100,11 @@ export const Rail: FC<{ it: MarketItem; live: readonly MarketItem[]; all: readon
   return (
     <div data-testid="market-rail" onKeyDown={walk} className="flex h-full min-h-0 flex-col">
       <SearchField ref={box} hotkey={!hung} testid="lean-market-search" label="Search markets" placeholder="Search markets" value={find} onChange={setFind} className="m-2 shrink-0"
-        onKeyDown={(e) => { if (e.key === "Enter" && find.trim() && rows[0]) { e.preventDefault(); openMarket(key(rows[0])); picked(); } }} />
+        onKeyDown={(e) => { if (e.key === "Enter" && find.trim() && list_[0]) { e.preventDefault(); openMarket(key(list_[0].it)); picked(); } }} />
       {/* while something is searched for, it is searched for everywhere */}
       {find.trim() ? <div className="flex h-[35px] shrink-0 items-center border-b border-line px-3 text-soft max-md:h-10">Results in all markets</div> : <Tabs tabs={TABS} value={tab} onChange={setTab} label="Which markets" />}
       <ul ref={list} aria-label="Markets" className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
-        {rows.map((x) => <Row key={key(x)} it={x} name={nameOf(x)} here={key(x) === here} twin={(many.get(x.asset ?? "") ?? 0) > 1} star={stars.has(key(x))} change={forMarket(x)?.change24h} onStar={stars.turn} intent={intent} onPicked={picked} />)}
+        {list_.map(({ it: x, more, twin }) => <Row key={key(x)} it={x} name={nameOf(x)} here={key(x) === here} twin={twin} more={more} star={stars.has(key(x))} change={forMarket(x)?.change24h} onStar={stars.turn} intent={intent} onPicked={picked} />)}
         {rows.length === 0 ? <li className="px-3 py-3 text-soft">{empty}</li> : null}
       </ul>
     </div>

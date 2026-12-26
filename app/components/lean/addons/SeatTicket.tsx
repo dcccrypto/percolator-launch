@@ -24,16 +24,18 @@ import { useSeatOrder } from "./seat-ticket/order";
 import { poolSide } from "./seat-ticket/pool";
 import { nearCent, typedFault } from "./seat-ticket/typed";
 import { LeverSlider } from "./LeverSlider";
-import { SplitLine } from "@/components/lean/app/SplitLine";
+import { SplitLine, signedUsd } from "@/components/lean/app/SplitLine";
 import { pnlText, pnlTone } from "@/components/lean/app/PositionCells";
 import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText } from "@/lib/engine/per-token";
 import { explorerTx, shortKey, usd } from "@/components/lean/app/ui";
-import { Button, Fact, Facts, Field, Icon, Notice, PoolFacts, PoolMeter, Quick, Segmented, leverText, ring } from "../kit";
+import { Button, Fact, Facts, Field, Icon, Notice, Help, PoolFacts, PoolMeter, Quick, Segmented, leverText, ring } from "../kit";
 
-export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** the money already here, between the side and the size */ money?: ReactNode; /** what became of a press is said in a toast by the page (terminal/order-toast.ts): not a second time here */ quiet?: boolean; /** told what the button said when it was pressed */ onSend?: (words: string) => void }> = ({ it, d, buys, setBuys, money: moneyRow, quiet: silent, onSend }) => {
+export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** the money already here, between the side and the size */ money?: ReactNode; /** what became of a press is said in a toast by the page (terminal/order-toast.ts): not a second time here */ quiet?: boolean; /** told what the button said when it was pressed */ onSend?: (words: string) => void; /** opens the close, which has a sheet of its own: the box then only says that there is a position */ onClose?: () => void }> = ({ it, d, buys, setBuys, money: moneyRow, quiet: silent, onSend, onClose }) => {
   const o = useSeatOrder({ it, d, buys });
   const { a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, start, money, short, max, size, q, notional, range, lever, adds, added, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, asText, setQty, choose, moneyBox, liq, go, sending, said, closing, lost, verb } = o;
   const [l, s] = [poolSide(it, d.lane, true), poolSide(it, d.lane, false)];
+  // the first press also lets this browser trade here: said in the button ("Deposit … and long") and behind the mark; that another device loses its place stays in sight
+  const asks = view !== undefined && d.knows && !d.mayTrade && !away, consent = <span data-testid="seat-consent">{CONSENT}</span>;
   const press = () => { onSend?.(`${verb} ${asset}${notional ? ` · ${usd(nearCent(notional))}` : ""}`); send(); };
   const limit = it.limits ? Number(it.limitsInput && it.limits.maxLevX100 > 1_000_000n / it.limitsInput.market.imBps ? 1_000_000n / it.limitsInput.market.imBps : it.limits.maxLevX100) / 100 : null;
 
@@ -44,7 +46,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
 
       {connected && noSeat && (
         <div>
-          <Field id="seat-money" label="You put in" testid="seat-money" unit="USDC" note={`Wallet ${a.tokenBalance == null ? "…" : usd(a.tokenBalance)}`} value={money ?? formatUnits(start, 6, 2)} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={walletMoney > 0n ? () => moneyBox.type(formatUnits(walletMoney, 6, 2)) : undefined} maxTestid="seat-money-max"
+          <Field id="seat-money" aria-label="You put in" label={<span className="inline-flex items-center gap-1.5">You put in{asks ? <Help label="the first order">{consent}</Help> : null}</span>} testid="seat-money" unit="USDC" note={`Wallet ${a.tokenBalance == null ? "…" : usd(a.tokenBalance)}`} value={money ?? formatUnits(start, 6, 2)} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={walletMoney > 0n ? () => moneyBox.type(formatUnits(walletMoney, 6, 2)) : undefined} maxTestid="seat-money-max"
             error={typedFault(money) ?? (short ? `You only have ${usd(walletMoney)} in your wallet.` : undefined)} errorTestid="seat-money-short" />
           {faucet.enabled && (walletMoney === 0n || !!faucet.msg) && a.tokenBalance != null && (
             <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-soft">
@@ -75,7 +77,8 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
 
       {!connected ? <div className="[&_button]:w-full"><ConnectButton /></div> : (
         <div>
-          {view !== undefined && d.knows && !d.mayTrade && !away && <p data-testid="seat-consent" className="mb-2 text-[12px] leading-4 text-soft">{CONSENT}<Loses d={d} /></p>}
+          {asks && !noSeat ? <p className="mb-2 flex items-center gap-1.5 text-[12px] leading-4 text-soft">Asks your wallet once <Help label="what your wallet allows">{consent}</Help></p> : null}
+          {asks ? <Loses d={d} /> : null}
           {/* it may grow with its words; being busy changes neither (kit) */}
           <Button kind={buys ? "long" : "short"} size="l" full data-testid="seat-submit" className="h-auto! min-h-11 scroll-mb-20 whitespace-normal py-2 [&_.truncate]:whitespace-normal" disabled={!canSend} why={canSend || sending ? null : why} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : d.mayTrade ? "Sending" : "Confirm in wallet"} onClick={press}>{sending ? said.current : go}</Button>
           <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
@@ -83,7 +86,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
           {stop && !(it.walletUnknown && view === undefined && !late) && <p data-testid="seat-stop" className="mt-1.5 text-[12px] leading-4 text-warn">{stop}</p>}
         </div>
       )}
-      <SeatClose it={it} d={d} />
+      {onClose ? <SeatCloseLine it={it} d={d} onClose={onClose} /> : <SeatClose it={it} d={d} />}
       {d.under && (!pos || d.under.two || d.under.forced) && <Notice tone="warn" testid="seat-under">{underText(d.under, it.margins ? closeLine(it.margins, !!it.limitsInput?.book) : null, per, asset)} <a className="underline" href={explorerTx(d.under.sig)} target="_blank" rel="noreferrer">View</a></Notice>}
       {d.status && (silent ? <div hidden data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage}>{d.status.text}</div> /* read by the journeys (e2e); people and screen readers have the toast */ : <SeatStatusLine d={d} />)}
 
@@ -128,6 +131,19 @@ const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bi
           <Button size="s" data-testid="seat-far-no" disabled={off} onClick={d.dropFar}>Keep it</Button>
         </span>
       </Notice>
+    </div>
+  );
+};
+
+/** opening and closing are two moods: in the order box a position is one line. Only where something has to be done about it (the servers are away, a close is asked for or did not come) does the whole of it stand here */
+const SeatCloseLine: FC<{ it: CloseItem; d: SeatDesk; onClose: () => void }> = ({ it, d, onClose }) => {
+  const f = closeFacts(it, d);
+  if (!f) return null;
+  if (f.steps.includes("clear") || f.s.asked || f.byWallet || f.winners || f.endIn !== undefined || d.stuck) return <SeatClose it={it} d={d} />;
+  return (
+    <div data-testid="seat-open-line" className="flex items-center justify-between gap-3 border-t border-line pt-2">
+      <span className="min-w-0 truncate"><span className={`font-semibold ${f.pos.side === "long" ? "text-long" : "text-short"}`}>{f.pos.side === "long" ? "Long" : "Short"}</span> <span className="fig">{usd(f.worth(100))}</span>{f.comes !== null ? <span className="fig ml-2" style={{ color: pnlTone(f.comes) }}>{signedUsd(f.comes)}</span> : null}</span>
+      <Button size="s" data-testid="seat-open-close" busy={d.busy === "close"} busyText="Closing" disabled={f.off} onClick={onClose}>Close</Button>
     </div>
   );
 };
@@ -211,7 +227,7 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
 };
 
 /** four devices may trade at most: a fifth takes the place of the one that ends first, and says so before it is signed */
-const Loses: FC<{ d: SeatDesk }> = ({ d }) => { const k = d.view ? loses(d.view.seat, d.myKey) : null; return k ? <span data-testid="seat-loses"> Four devices may trade already, so {shortKey(k)} loses its place.</span> : null; };
+const Loses: FC<{ d: SeatDesk }> = ({ d }) => { const k = d.view ? loses(d.view.seat, d.myKey) : null; return k ? <span data-testid="seat-loses" className="mb-2 block text-[12px] leading-4 text-warn">Four devices may trade already, so {shortKey(k)} loses its place.</span> : null; };
 
 /** the money in this market: in, out, and which devices may trade with it. `folded`: one line in the order box, that opens */
 export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what the money is worth is counted at it */ live?: Live; folded?: boolean }> = ({ d, it, live, folded }) => {

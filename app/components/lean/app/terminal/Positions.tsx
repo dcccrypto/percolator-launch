@@ -56,20 +56,20 @@ const CloseThere: FC<{ r: PositionRow; onClose: () => void; refresh: () => Promi
   const app = useLeanApp(), a = useLeanAccount(), it = r.item!, d = useSeat(app.addons.ctx, it, () => Promise.all([refresh(), a.refresh()])), held = !!d.view?.account.positions[0];
   useOrderToast(d, r.name, () => "");
   return (
-    <Dialog open onClose={onClose} title={`${r.name}: ${held ? "close" : "your money"}`} testid="close-there">
+    <Dialog open onClose={onClose} title={held ? `Close ${r.name}` : `${r.name}: your money`} testid="close-there">
       {d.view === undefined ? (d.readError ? <p className="py-2 text-soft">{d.readError}</p> : <Rows n={2} h={40} />) : held ? <SeatClose it={it} d={d} /> : <><p className="pb-2">This position is closed. The money stays in its market until you take it out.</p><SeatMoney d={d} it={it} live={r.live ?? undefined} /></>}
     </Dialog>
   );
 };
 
-/** `here`: closes the position of the market on screen with one press; null = not that simple now, the dialog says why and what to do */
-export const Positions: FC<{ p: OpenPositions; market: string; d: SeatDesk; here: { off: boolean; busy: boolean; run: () => void } | null }> = ({ p, market, d, here }) => {
+/** `onClose`: the close of the market on screen, the page's own sheet. The one of another market opens over this page, with its own desk */
+export const Positions: FC<{ p: OpenPositions; market: string; d: SeatDesk; onClose: () => void }> = ({ p, market, d, onClose }) => {
   const { rows, markets, account } = p, [at, setAt] = useState<string | null>(null), unread = walletUnread(markets.items, account.wallet?.toBase58());
   const busy = markets.busy !== null || account.actions.busy !== null, asked = rows?.find((r) => r.key === at);
   if (!account.wallet) return <p className="px-3 py-3 text-soft">Connect a wallet to see your positions.</p>;
   const closeOf = (r: PositionRow): ReactNode => {
     const B = (o: { off?: boolean; busy?: boolean; run: () => void }) => <Button size="s" data-testid="lean-position-close" disabled={o.off} busy={o.busy} onClick={o.run}>Close</Button>;
-    if (r.key === market && here && r.item?.bySeat) return B(here);
+    if (r.key === market && r.item?.bySeat) return B({ off: d.busy !== null, busy: d.busy === "close", run: onClose });
     if (r.item?.bySeat) return <Button size="s" data-testid="lean-position-manage" aria-label={`Close ${r.name}`} onClick={() => setAt(r.key)}>Close</Button>;
     if (r.item?.riskCfg) return <>{B({ off: busy, busy: markets.busy === "close position", run: () => void markets.closePosition(r.item!.riskCfg!) })}{closeNote(r.item) ? <span data-testid="lean-close-old-price" className="block whitespace-normal text-[11px] text-warn">{closeNote(r.item)}</span> : null}</>;
     if (r.core && !r.core.foreign && !r.core.noMatcher) return B({ off: busy, run: () => void account.actions.close(r.core!.marketId, r.core!.side === "long" ? r.core!.size : -r.core!.size) });
@@ -92,8 +92,6 @@ export const Positions: FC<{ p: OpenPositions; market: string; d: SeatDesk; here
       {rows?.length === 0 && unread ? null : <DataTable rows={rows} columns={cols} rowKey={(r) => r.key} label="Your open positions" sticky loading={2} rowTestid="lean-position-row" chosen={(r) => r.key === market && (rows?.length ?? 0) > 1}
         rowProps={(r) => ({ "data-market": r.key, "data-side": r.side, "data-health": r.health?.status ?? "none" })} empty={<p data-testid="lean-no-positions" className="px-3 py-3 text-soft">No open positions.</p>} />}
       {asked?.item && asked.key !== market ? <CloseThere key={asked.key} r={asked} onClose={() => setAt(null)} refresh={markets.refresh} /> : null}
-      {/* the market on screen, where one press is not enough: the servers are away, or a close is already asked for */}
-      <Dialog open={!!asked && asked.key === market} onClose={() => setAt(null)} title="Close your position" testid="close-here">{asked?.item ? <SeatClose it={asked.item} d={d} /> : null}</Dialog>
     </div>
   );
 };

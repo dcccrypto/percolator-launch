@@ -11,7 +11,7 @@ import { Positions, openProfit, type OpenPositions } from "./Positions";
 import { Liquidations, MINE, Trades } from "./Trades";
 
 export type DockTab = "positions" | "trades" | "mine" | "liquidations" | "info";
-export const Dock: FC<{ it: MarketItem; d: SeatDesk; p: OpenPositions; names: (address: string) => string; wallet: string | null; here: Parameters<typeof Positions>[0]["here"]; /** a market that is still being set up: what is missing stands here first */ info?: ReactNode }> = ({ it, d, p, names, wallet, here, info }) => {
+export const Dock: FC<{ it: MarketItem; d: SeatDesk; p: OpenPositions; names: (address: string) => string; wallet: string | null; onClose: () => void; /** a market that is still being set up: what is missing stands here first */ info?: ReactNode }> = ({ it, d, p, names, wallet, onClose, info }) => {
   const key = it.address.toBase58(), [tab, setTab] = useState<DockTab>(info ? "info" : "positions"), count = p.rows?.length ?? 0, indexer = !!indexerUrl(), sum = openProfit(p.rows);
   const tabs: Option<DockTab>[] = [
     { id: "positions", label: "Positions", count, testid: "lean-tab-positions" },
@@ -22,7 +22,7 @@ export const Dock: FC<{ it: MarketItem; d: SeatDesk; p: OpenPositions; names: (a
   ];
   const cur = tabs.some((t) => t.id === tab) ? tab : "positions";
   const body: Record<DockTab, () => ReactNode> = {
-    positions: () => <Positions p={p} market={key} d={d} here={here} />,
+    positions: () => <Positions p={p} market={key} d={d} onClose={onClose} />,
     trades: () => <Trades market={key} limit={50} names={names} testid="lean-market-trades" />,
     mine: () => <Trades trader={wallet} limit={MINE} names={names} testid="lean-history" />,
     liquidations: () => <Liquidations market={key} />,

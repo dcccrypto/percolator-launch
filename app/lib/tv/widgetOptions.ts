@@ -121,8 +121,8 @@ export function buildWidgetOptions(i: BuildOptionsInput): TvWidgetOptions {
     theme: i.themeName,
     custom_themes: customThemes(i.dark, i.light),
     // the page says over the chart what it shows and in which bars: no second title inside it
-    overrides: { ...chartOverrides(active), ...(i.mode === "terminal" || i.mode === "compact" ? { "paneProperties.legendProperties.showSeriesTitle": false } : {}) },
-    studies_overrides: studiesOverrides(active),
+    overrides: { ...chartOverrides(active), ...(i.mode === "terminal" || i.mode === "compact" ? { "paneProperties.legendProperties.showSeriesTitle": false, "mainSeriesProperties.showCountdown": true } : {}) },
+    studies_overrides: { ...studiesOverrides(active), ...(i.mode === "terminal" || i.mode === "compact" ? { "volume.showLegendValues": false } : {}) },
     custom_css_url: TV_CUSTOM_CSS_URL,
     loading_screen: { backgroundColor: active.bg, foregroundColor: "#9945FF" },
     toolbar_bg: active.bg,

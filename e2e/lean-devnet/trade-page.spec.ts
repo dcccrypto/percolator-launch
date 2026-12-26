@@ -7,7 +7,7 @@ import { Keypair } from "@solana/web3.js";
 import fs from "node:fs";
 import path from "node:path";
 import { installWallet, Signer } from "./wallet";
-import { close, held, isPhone, money, order, quiet, ticket, told, words } from "./trade";
+import { close, held, isPhone, money, openClose, order, quiet, ticket, told, words } from "./trade";
 
 const OUT = process.env.LEAN_E2E_OUT || path.join(process.cwd(), "trade-page-out"), MARKET = process.env.LONGTAIL_MARKET || "", PHONE = process.env.LONGTAIL_PHONE === "1", SERVERS = process.env.LONGTAIL_SERVERS_CMD || "";
 fs.mkdirSync(OUT, { recursive: true });
@@ -52,7 +52,7 @@ test("the trade page from the first look to the money out", async ({ page, conte
     try {
       await step(page, "servers away: a close with the wallet", async () => {
         execSync(`${SERVERS} stop 1 2`); await page.waitForTimeout(3_000);
-        if (await isPhone(page)) await id(page, "lean-phone-close").click();
+        await openClose(page);
         await expect(page.locator('[data-testid="seat-away"]:visible').first()).toBeVisible({ timeout: 25_000 }); await quiet(page); const a = signer.approvals; await page.locator('[data-testid="seat-ask-close"]:visible').first().click(); await expect(page.locator('[data-testid="seat-asked"]:visible').first()).toBeVisible({ timeout: 45_000 }); expect(signer.approvals - a).toBe(1); return words(page.locator('[data-testid="seat-asked"]:visible').first());
       });
       await step(page, "the network closes it", async () => { await expect(held(page)).toHaveCount(0, { timeout: 90_000 }); return words(page.getByTestId("order-toast").last()); });

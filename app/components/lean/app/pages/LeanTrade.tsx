@@ -9,11 +9,10 @@ import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { feedUnchecked, listIncomplete, listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { flagWords } from "@/lib/feeds/client";
-import { mayFast, slotHere, waysHere } from "@/lib/engine/addons/seat/way-out";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
-import { SeatMoney, SeatTicket } from "../../addons/SeatTicket";
-import { ButtonLink, Empty, Notice, isTyping } from "../../kit";
+import { SeatClose, SeatMoney, SeatTicket } from "../../addons/SeatTicket";
+import { ButtonLink, Dialog, Empty, Notice, isTyping } from "../../kit";
 import { AccountPanel, usePositions } from "../shared";
 import { Dock, useDockHeight } from "../terminal/Dock";
 import { InfoSheet } from "../terminal/InfoSheet";
@@ -84,18 +83,19 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   useSideKeys(); useFootLine(it, seat);
   useOrderToast(seat, name, () => said.current);
   const settingUp = !!it.trading && it.trading.stage !== "ready", rules = <MarketInfo it={it} m={m} />;
-  // without the price servers a close is asked with the wallet, and a market that has ended or a position cut down to nothing is left another way: the dialog explains it, one press does not
-  const one = it.bySeat && !seat.lane.away && !seat.byWallet && (!seat.view || mayFast(seat.view.seat, slotHere(seat.view, seat.lane.slot))) && !(seat.view && waysHere(seat.view, it, seat.lane.slot).steps.includes("clear"));
-  const here = one ? { off: seat.busy !== null, busy: seat.busy === "close", run: () => void seat.close(it.markPrice) } : null;
+  // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled
+  const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good";
+  useEffect(() => { if (good) setClosing(false); }, [good]);
   const nameOf = (x: MarketItem) => (x === it ? name : m.nameOf(x)), bar = { it, list: live, all: m.ordered, wallet: w.publicKey ?? null, nameOf }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
   const ticket = (
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">
-      {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} />
+      {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} onClose={close} />
         : <><CoreTicket it={it} m={m} buys={buys} setBuys={setBuys} />{w.publicKey && <AccountPanel compact />}</>}
     </div>
   );
+  const sheet = <Dialog open={closing} onClose={() => setClosing(false)} title={`Close ${name}`} testid="close-here">{closing ? (seat.view?.account.positions[0] ? <SeatClose it={it} d={seat} /> : <p className="text-soft">This position is closed.</p>) : null}</Dialog>;
   const chart = <LeanChart it={it} d={seat} entry={entry} />;
-  if (phone) return <Phone key={key} bar={bar} it={it} d={seat} p={positions} names={names} wallet={wallet} notices={notices} chart={chart} ticket={ticket} info={rules} buys={buys} setBuys={setBuys} />;
+  if (phone) return <><Phone key={key} bar={bar} it={it} d={seat} p={positions} names={names} wallet={wallet} notices={notices} chart={chart} ticket={ticket} info={rules} buys={buys} setBuys={setBuys} closing={closing} onClose={close} />{sheet}</>;
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_316px] gap-1 min-[90rem]:grid-cols-[232px_minmax(0,1fr)_316px]">
       {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden rounded-panel bg-panel"><Rail it={it} live={live} all={m.ordered} wallet={w.publicKey ?? null} nameOf={nameOf} /></aside> : null}
@@ -105,10 +105,11 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
         {notices}
         <div className="min-h-[200px] flex-1">{chart}</div>
         {dock.handle}
-        <div style={{ height: dock.height }} className="min-h-0 max-h-[calc(100%-300px)] shrink-0"><Dock key={settingUp ? key : "dock"} it={it} d={seat} p={positions} names={names} wallet={wallet} here={here} info={settingUp ? rules : undefined} /></div>
+        <div style={{ height: dock.height }} className="min-h-0 max-h-[calc(100%-300px)] shrink-0"><Dock key={settingUp ? key : "dock"} it={it} d={seat} p={positions} names={names} wallet={wallet} onClose={close} info={settingUp ? rules : undefined} /></div>
       </div>
       <div className="min-h-0 overflow-y-auto overscroll-contain rounded-panel bg-panel [scrollbar-width:thin]">{ticket}</div>
       <InfoSheet open={info} onClose={() => setInfo(false)} it={it} name={name} m={m} bare={settingUp} />
+      {sheet}
     </div>
   );
 };
