@@ -12,10 +12,7 @@ const price = (v: bigint, dec = 6): string => { const n = Number(formatUnits(v, 
 const at = (v: bigint, per: Per): string => (per === 1n ? price(v) : tokenPxText(v, per));
 export const pctOfBps = (bps: bigint): string => `${(Number(bps) / 100).toFixed(bps < 100n ? 2 : 1)}%`;
 
-export const POSITION_HEALTH_HEADER = "Position health";
 export const POSITION_HEALTH_HINT = "A position can be liquidated when your account falls below its total margin, or when this position falls below three fifths of its own.";
-export const LIQ_PRICE_HEADER = "Liq. price";
-export const LIQ_PRICE_HINT = "The price of this market at which the position can be liquidated, if your other markets stay where they are. Without funding.";
 
 export function statusLabel(h: LegHealth): string {
   switch (h.status) {

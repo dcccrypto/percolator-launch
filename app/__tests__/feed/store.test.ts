@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FEED_HEARD_MS, FEED_MAX_WANTS, FEED_PASS_MS, SAFETY_READ_MS, SLOW_AFTER_MS, WANT_SETTLE_MS, ageOf, gatedMs, isCurrent, readLimitMs } from "@/lib/feed/limits";
 import { FEED_MAX_FILTER } from "@/lib/live/protocol";
 import { _resetWants, want, wanted } from "@/lib/feed/wants";
-import { _resetStore, _setStoreClock, applyFeedEvent, feedDroppedAt, feedQuietSince, getFeed, isLive, onFeedReset, onFeedRow, rowsCover, rowsQuietSince, setConnected, setPageDex, setTransport, tickFeed } from "@/lib/feed/store";
+import { _resetStore, _setStoreClock, applyFeedEvent, feedDroppedAt, feedQuietSince, getFeed, isLive, onFeedReset, onFeedRow, rowsQuietSince, setConnected, setPageDex, setTransport, tickFeed } from "@/lib/feed/store";
 
 let t = 1_000_000;
 const beat = (o: { ws?: "up" | "down" | "off" | null; passAgeMs?: number | null; dex?: string } = {}) => applyFeedEvent({ kind: "beat", asOf: t, slot: 5, passAgeMs: 1000, ws: "up", ...o });
@@ -73,10 +73,10 @@ describe("marks and rows", () => {
 describe("what the hub's rows cover", () => {
   it("the page's cap is the hub's", () => expect(FEED_MAX_WANTS).toBe(FEED_MAX_FILTER));
   it("the wallet's own traders come first; one past the cap is not covered until a place is free", () => {
-    setTransport("hub"); const rel = Array.from({ length: FEED_MAX_WANTS }, (_, i) => want("trader", `t${i}`)); want("trader", "me", true);
-    expect(wanted().tr).toHaveLength(FEED_MAX_WANTS); expect(wanted().tr[0]).toBe("me"); expect(rowsCover({ trader: "me" })).toBe(true);
-    expect(rowsCover({ trader: `t${FEED_MAX_WANTS - 1}` })).toBe(false); rel[0](); expect(rowsCover({ trader: `t${FEED_MAX_WANTS - 1}` })).toBe(true);
-    expect(rowsCover({})).toBe(false); setTransport("sse"); expect(rowsCover({})).toBe(true); setTransport(null); expect(rowsCover({ trader: "me" })).toBe(false);
+    setTransport("hub"); setConnected(true); beat(); t += SLOW_AFTER_MS; beat(); const covered = (f: Parameters<typeof rowsQuietSince>[0]) => rowsQuietSince(f) !== null; const rel = Array.from({ length: FEED_MAX_WANTS }, (_, i) => want("trader", `t${i}`)); want("trader", "me", true);
+    expect(wanted().tr).toHaveLength(FEED_MAX_WANTS); expect(wanted().tr[0]).toBe("me"); expect(covered({ trader: "me" })).toBe(true);
+    expect(covered({ trader: `t${FEED_MAX_WANTS - 1}` })).toBe(false); rel[0](); expect(covered({ trader: `t${FEED_MAX_WANTS - 1}` })).toBe(true);
+    expect(covered({})).toBe(false); setTransport("sse"); expect(covered({})).toBe(true); setTransport(null); expect(covered({ trader: "me" })).toBe(false);
   });
   it("rows count from when they were asked for, not from when the feed went live", () => {
     t = Date.now(); setTransport("hub"); setConnected(true); beat(); t += 9_000; beat();

@@ -83,14 +83,13 @@ export function tickFeed(): void { const l = isLive(); if (l !== live) put({}); 
 
 export function setTransport(transport: "sse" | "hub" | null): void { if (state.transport !== transport) put({ transport }); }
 type RowFilter = { trader?: string | null; market?: string | null };
+/** do pushed rows cover a list with this filter? The page's own stream carries every row; the hub's socket only the traders and markets it was asked for (a list of ALL trades, or one past the hub's cap, keeps polling) */
 const rowsSince = (f: RowFilter, s: FeedSnapshot): number | null => {
   if (s.transport === "sse") return 0;
   if (s.transport !== "hub") return null;
   const t = [wantedSince("trader", f.trader), wantedSince("market", f.market)].filter((x): x is number => x !== null);
   return t.length ? Math.min(...t) : null;
 };
-/** do pushed rows cover a list with this filter? The page's own stream carries every row; the hub's socket only the traders and markets it was asked for (a list of ALL trades, or one past the hub's cap, keeps polling) */
-export const rowsCover = (f: RowFilter, s: FeedSnapshot = state): boolean => rowsSince(f, s) !== null;
 /** since when the feed has carried every row of this list without a break; null = it does not */
 export function rowsQuietSince(f: RowFilter): number | null { const a = feedQuietSince(), b = rowsSince(f, state); return a === null || b === null ? null : Math.max(a, b); }
 /** the stream opened or closed: nothing of the connection before counts for the next one */

@@ -1,7 +1,7 @@
 /**
  * A market whose oracle is older than its maxStaleness is PAUSED for the user: the program refuses opens until a price lands, and a close may be refused too.
  * Devnet serves a capped set of markets on the free RPC budget, so most markets sit in this state on purpose (22 Dec). The pages say so before the
- * user tries (this is the MarketItem twin of lib/engine/market-paused.ts, which serves the internal /lean page).
+ * user tries.
  * Unknown age or unknown limit (no FeedRelay funding view and no user-market oracle age, limit 0) is not stale: nothing is claimed.
  */
 import type { MarketItem } from "./read";
