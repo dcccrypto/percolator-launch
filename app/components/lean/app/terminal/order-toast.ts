@@ -21,14 +21,15 @@ const took = (s: SeatStatus): string => (s.ms === undefined || / in \d/.test(s.t
 
 /** `order`: what the order's button said, "Long RAY · $139" */
 export function useOrderToast(d: SeatDesk, name: string, order: () => string): void {
-  const open = useRef<{ t: OrderToast; busy: string | null } | null>(null), before = useRef<{ busy: string | null; status: SeatStatus | null }>({ busy: null, status: null });
+  const open = useRef<{ t: OrderToast; busy: string | null; /** its last word */ last?: string } | null>(null), before = useRef<{ busy: string | null; status: SeatStatus | null }>({ busy: null, status: null });
   const { busy, status } = d;
   useEffect(() => {
     const was = before.current; before.current = { busy, status };
     const title = (b: string | null) => (b === "buy" || b === "sell" ? order() || `${b === "buy" ? "Long" : "Short"} ${name}` : b ? `${WHAT[b] ?? "Working"} · ${name}` : `Your order · ${name}`);
     if (busy && busy !== was.busy) { open.current = { t: orderToast(title(busy)), busy }; if (!signed(d)) open.current.t.sent(); }
-    if (status && (status !== was.status || busy !== was.busy)) {
-      const o = (open.current ??= { t: orderToast(title(busy)), busy });
+    // the desk may say its last word twice, once when the button is free and once when the press is over
+    if (status && (status !== was.status || busy !== was.busy) && (busy || !open.current || open.current.last !== `${status.tone} ${status.text}`)) {
+      const o = (open.current ??= { t: orderToast(title(busy)), busy }); o.last = `${status.tone} ${status.text}`;
       // "filled" is the servers' word, "confirmed" the chain's: the person has the position with the first
       if (status.tone === "good" || status.stage === "filled" || status.stage === "confirmed") o.t.done(`${status.text}${took(status)}`, { tx: status.tx });
       else if (status.tone === "bad") o.t.fail(status.text, { moved: moneyMoved(status), tx: status.tx });
@@ -37,7 +38,7 @@ export function useOrderToast(d: SeatDesk, name: string, order: () => string): v
     }
     // it ended without a word: the wallet's window was closed
     if (!busy && was.busy && !status) open.current?.t.dismiss();
-    // the button is free with the servers' "filled"; the chain's word comes after it and belongs to the same toast. Only a last word, or none, ends it
-    if (!busy && (!status || status.tone !== "busy")) open.current = null;
+    // the button is free before the last word is said, and a close that is only asked for ends a while later: all of it belongs to the toast of its press, until the next press or another market
+    if (!busy && !status) open.current = null;
   }, [busy, status]); // eslint-disable-line react-hooks/exhaustive-deps
 }

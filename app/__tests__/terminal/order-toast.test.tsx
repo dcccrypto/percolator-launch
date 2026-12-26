@@ -46,7 +46,15 @@ describe("useOrderToast", () => {
     r.rerender(<Page d={desk(null, { tone: "busy", stage: "filled", text: "A price server says it filled." }, true)} />);
     r.rerender(<Page d={desk(null, { tone: "good", text: "Long 595 RAY at 0.068", ms: 600 }, true)} />);
     expect(now()[1]).toContain("Long RAY · $139"); expect(now()[1]).toContain("Long 595 RAY at 0.068. In 0.6 s.");
+    // the desk says it again when the press is over: a new object with the same words
+    r.rerender(<Page d={desk(null, { tone: "good", text: "Long 595 RAY at 0.068", ms: 600 }, true)} />); expect(toasts()).toHaveLength(1);
     r.rerender(<Page d={desk("close", null, true)} />); expect(toasts()).toHaveLength(2);
+  });
+  it("a close that is asked for ends in the toast of its press", () => {
+    const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("ask")} />);
+    r.rerender(<Page d={desk(null, { tone: "good", text: "Your close is asked." })} />);
+    r.rerender(<Page d={desk(null, { tone: "good", text: "Closed." })} />);
+    expect(now()[1]).toContain("Close with your wallet · RAY"); expect(now()[1]).toContain("Closed.");
   });
   it("a browser that may trade signs nothing: its order starts as sent", () => {
     const r = render(<Page d={desk(null, null, true)} />); r.rerender(<Page d={desk("buy", null, true)} />);

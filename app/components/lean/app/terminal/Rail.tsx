@@ -9,7 +9,7 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { useMarketIntent } from "@/hooks/lean/useMarketIntent";
 import { useStars } from "@/hooks/lean/useStars";
-import { Figure, IconButton, MarketImg, MarketName, Rows, SearchField, Tabs, moneyText, reach, ringIn, type Option } from "../../kit";
+import { Figure, IconButton, MarketImg, MarketName, Rows, SearchField, Tabs, moneyText, ringIn, type Option } from "../../kit";
 import { isCreator, isLpAuth } from "../shared";
 import { RowPx } from "../trade/LiveMark";
 import { openHere, openMarket } from "./open-market";
@@ -84,7 +84,7 @@ const Row: FC<{ it: MarketItem; name: string; here: boolean; twin: boolean; more
         {more ? <span aria-hidden="true" className="absolute inset-y-[-4px] left-1/2 w-px bg-line-strong" /> : <MarketImg it={it} size={24} />}
         {/* the star lies over the picture while the row is pointed at, so the row needs no place for it */}
         <button data-k="star" type="button" aria-label={star ? `Take the star off ${name}` : `Star ${name}`} aria-pressed={star} onClick={() => onStar(k)}
-          className={`${reach} z-[2] absolute inset-0 grid cursor-pointer place-items-center rounded-full bg-raised opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:pointer-events-none [@media(hover:none)]:hidden ${star ? "text-act" : "text-soft hover:text-ink"} ${ringIn}`}><span aria-hidden="true">{star ? "★" : "☆"}</span></button>
+          className={`z-[2] absolute inset-0 grid before:absolute before:-inset-2 before:content-[''] cursor-pointer place-items-center rounded-full bg-raised opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:pointer-events-none [@media(hover:none)]:hidden ${star ? "text-act" : "text-soft hover:text-ink"} ${ringIn}`}><span aria-hidden="true">{star ? "★" : "☆"}</span></button>
       </span>
       <a href={`/trade/${k}`} {...(here ? {} : intent(it))} data-testid="lean-market-option" data-value={k} aria-current={here ? "page" : undefined} onClick={openHere(k, onPicked)} className={`min-w-0 outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-act`}>
         <span className={`flex min-w-0 items-center gap-1 ${more ? "" : "font-semibold"}`}><span className="truncate">{more ? <><span className="sr-only">{name}, </span>{facts}</> : <MarketName name={twin ? it.asset ?? name : name} />}</span>{star ? <span aria-label="Starred" className="text-[10px] text-act">★</span> : null}</span>
