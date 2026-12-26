@@ -14,10 +14,10 @@ fs.mkdirSync(OUT, { recursive: true });
 const id = (page: Page, x: string) => page.getByTestId(x).first();
 
 async function open(browser: Browser, feed: boolean, wallet: boolean): Promise<{ page: Page; reads: { at: number; m: string }[] }> {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, ignoreHTTPSErrors: true, baseURL: process.env.LEAN_E2E_BASE_URL }), reads: { at: number; m: string }[] = [];
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, ignoreHTTPSErrors: true, baseURL: process.env.LEAN_E2E_BASE_URL }), reads: { at: number; m: string; /** a scan: which program, by what */ of?: string }[] = [];
   if (wallet) await installWallet(context, new Signer(Keypair.generate()));
   const page = await context.newPage(); page.setDefaultTimeout(20_000);
-  page.on("request", (r) => { if (/snapshot/.test(r.url())) { reads.push({ at: Date.now(), m: "page file" }); return; } const b = r.method() === "POST" ? r.postData() : null; if (!b?.includes('"jsonrpc"')) return; for (const x of [JSON.parse(b)].flat()) reads.push({ at: Date.now(), m: x.method }); });
+  page.on("request", (r) => { if (/snapshot/.test(r.url())) { reads.push({ at: Date.now(), m: "page file" }); return; } const b = r.method() === "POST" ? r.postData() : null; if (!b?.includes('"jsonrpc"')) return; for (const x of [JSON.parse(b)].flat()) reads.push({ at: Date.now(), m: x.method, ...(x.method === "getProgramAccounts" ? { of: `${String(x.params?.[0]).slice(0, 6)} ${JSON.stringify(x.params?.[1]?.filters ?? []).slice(0, 160)}` } : {}) }); });
   await page.route("**/api/live-config", (r) => r.fulfill({ json: { url: feed ? LIVE : "" } }));
   await page.routeWebSocket(/live\.percolator\.trade/, (ws) => {
     const say = (x: object) => { try { ws.send(JSON.stringify(x)); } catch { /* closed */ } }; let on = false, keys: string[] = [];
@@ -45,7 +45,7 @@ test("idle pages with a live feed", async ({ browser }) => {
   const n: Record<string, number> = {}, lists: Record<string, number> = {};
   for (const [k, p] of Object.entries(all)) {
     const r = p.reads.filter((x) => x.at >= from), by: Record<string, number> = {}; for (const x of r) by[x.m] = (by[x.m] ?? 0) + 1;
-    n[k] = r.length; lists[k] = by.getProgramAccounts ?? 0; console.log(`     ${k}: ${r.length} reads in the second minute ${JSON.stringify(by)}`);
+    n[k] = r.length; lists[k] = by.getProgramAccounts ?? 0; console.log(`     ${k}: ${r.length} reads in the second minute ${JSON.stringify(by)}${k.endsWith(", feed") ? r.filter((x) => x.of).map((x) => `\n       ${((x.at - from) / 1000).toFixed(0)} s: ${x.of}`).join("") : ""}`);
   }
   fs.writeFileSync(path.join(OUT, "reads.json"), JSON.stringify(n, null, 1));
   expect(n["visitor, feed"]!).toBeLessThanOrEqual(1); console.log("OK   a visitor's page is quiet with the feed");

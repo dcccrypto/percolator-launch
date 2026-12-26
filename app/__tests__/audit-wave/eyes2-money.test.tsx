@@ -14,6 +14,8 @@ const mockState = vi.hoisted(() => ({
   readPool: vi.fn(),
 }));
 
+const mockBuffers = vi.hoisted(() => vi.fn(async () => []));
+vi.mock("@/lib/engine/addons/buffer", async (o) => ({ ...(await o<object>()), readBuffers: mockBuffers }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => mockState.wallet ?? { publicKey: null } }));
 vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o<object>()), runPlan: (...a: unknown[]) => mockState.runPlan(...a) }));
 vi.mock("@/lib/engine/addons/seat/read", async (o) => ({ ...(await o<object>()), readPool: (...a: unknown[]) => mockState.readPool(...a), readSeatView: (...a: unknown[]) => mockState.readSeatView(...a) }));
@@ -93,6 +95,15 @@ describe("what the header asks for on every page", () => {
   it("the scan for loss buffers is rare for a wallet that has none, and as before for one that has, or whose answer is not whole", async () => {
     const { bufferPoll } = await import("@/components/lean/addons/BufferPanel");
     expect([bufferPoll({ rows: [], unread: 0 }), bufferPoll({ rows: [{}], unread: 0 }), bufferPoll({ rows: [{ request: {} }], unread: 0 }), bufferPoll({ rows: [], unread: 1 }), bufferPoll()]).toEqual([600_000, 60_000, 10_000, 60_000, 60_000]);
+  });
+  it("and it is rare from the first answer on, not only after another minute", async () => {
+    vi.useFakeTimers(); try {
+      const { useBuffers } = await import("@/components/lean/addons/BufferPanel"); const me = k(), ctx = {} as never, cache = new Map(), Own = ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => cache }}>{children}</SWRConfig>;
+      mockBuffers.mockClear(); renderHook(() => useBuffers(ctx, me), { wrapper: Own });
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); }); expect(mockBuffers).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(590_000); }); expect(mockBuffers).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); }); expect(mockBuffers).toHaveBeenCalledTimes(2);
+    } finally { cleanup(); vi.useRealTimers(); }
   });
 });
 
