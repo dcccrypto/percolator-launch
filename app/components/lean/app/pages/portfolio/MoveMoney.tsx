@@ -6,7 +6,8 @@
  */
 import { useState, type FC } from "react";
 import { useSeat } from "@/hooks/lean/addons/useSeat";
-import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
+import { useTypedAmount, type Outcome } from "@/hooks/lean/useTypedAmount";
+import { NO_MONEY } from "@/lib/engine/program-errors";
 import { moneyToast } from "@/components/lean/addons/money-toast";
 import { BoxNote } from "@/components/lean/BoxNote";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -18,21 +19,31 @@ export const MoveMoney: FC<{ ctx: AddonsContext; from: MarketItem; fromName: str
   const [to, setTo] = useState<string | null>(null), [busy, setBusy] = useState(false), [said, setSaid] = useState<string | null>(null);
   const target = targets.find((t) => t.it.address.toBase58() === to) ?? null;
   const out = useSeat(ctx, from, refresh), into = useSeat(ctx, target?.it ?? null, refresh);
-  const box = useTypedAmount("move-money", from.address.toBase58()), text = box.text ?? "", amount = parseUnits(text, 6);
+  // an empty-box-acts box: after an unclear answer it keeps its amount and stays shut for a while
+  const box = useTypedAmount("move-money", from.address.toBase58(), true), text = box.text ?? "", amount = parseUnits(text, 6);
   const why = !target ? "Choose a market" : amount === null || amount === 0n ? "Enter an amount" : amount > free ? `${moneyText(free)} is free` : into.view === undefined ? "Reading the market…" : null;
   const move = async () => {
     if (!target || amount === null || why) return;
     setBusy(true); setSaid(null);
     const settle = box.sending(), t = moneyToast(`Move ${moneyText(amount)} to ${target.name}`);
+    // false from leave and enter is "refused" and also "sent, no answer yet": only what the press says of itself tells them apart
+    const answer: { out?: Outcome; into?: Outcome } = {};
+    const stop = (text: string, moved: boolean | null, box: Outcome) => { t.fail(text, moved); setSaid(text); settle(box); setBusy(false); };
     t.step(`1 of 2: approve taking it out of ${fromName}`);
-    if (!(await out.leave(amount))) { const text = "It was not taken out, so nothing moved."; t.fail(text, false); setSaid(text); settle("failed"); setBusy(false); return; }
-    settle("landed");
+    if (!(await out.leave(amount, (o) => { answer.out = o; }))) {
+      return answer.out === "failed" ? stop("It was not taken out, so nothing moved.", false, "failed")
+        : stop(`No answer yet: taking it out of ${fromName} may still go through. Look at your wallet before you press again.`, null, "unknown");
+    }
     t.step(`2 of 2: approve putting it into ${target.name}`);
-    if (!(await into.enter(amount, false))) { const text = `${moneyText(amount)} is in your wallet. It did not go into ${target.name}.`; t.fail(text, true); setSaid(text); setBusy(false); return; }
+    if (!(await into.enter(amount, false, (o) => { answer.into = o; }))) {
+      return answer.into === "failed" ? stop(`${moneyText(amount)} is in your wallet. It did not go into ${target.name}.`, true, "landed")
+        : stop(`${moneyText(amount)} left ${fromName}. No answer yet from ${target.name}: it may still go through. Look at your wallet before you press again.`, null, "unknown");
+    }
+    settle("landed");
     t.done(`${moneyText(amount)} is in ${target.name}.`);
     setBusy(false); onClose();
   };
-  const status = out.status?.tone === "bad" ? out.status.text : into.status?.tone === "bad" ? into.status.text : null;
+  const status = out.status?.tone === "bad" ? out.status.text : into.status?.tone === "bad" ? into.status.text.replace(` ${NO_MONEY}`, "") : null;
   return (
     <Dialog open onClose={onClose} closable={!busy} title={`Move money from ${fromName}`} testid="move-money"
       footer={<Button kind="act" size="l" full data-testid="move-money-submit" busy={busy} busyText="Approve in your wallet" why={busy ? null : why} disabled={box.locked || box.resting} onClick={() => void move()}>Move</Button>}>
