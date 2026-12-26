@@ -90,16 +90,16 @@ export const MarketSelect: FC<{ it: MarketItem; list: MarketItem[]; nameOf: (it:
 
 /** what few need: shut until it is asked for, the figures are in the page also while shut */
 const MoreFacts: FC<{ children: ReactNode }> = ({ children }) => {
-  const [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
-    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); }, esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); }, esc = (e: KeyboardEvent) => { if (e.key !== "Escape") return; setOpen(false); if (box.current?.contains(document.activeElement)) button.current?.focus(); };
     document.addEventListener("mousedown", away); document.addEventListener("keydown", esc);
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
   }, [open]);
   return (
     <div ref={box} className="relative shrink-0">
-      <button type="button" data-testid="lean-market-more" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={`flex min-h-8 items-center gap-1 rounded-sm px-2 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text)] pointer-coarse:min-h-10 ${ring}`}>
+      <button ref={button} type="button" data-testid="lean-market-more" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={`flex min-h-8 items-center gap-1 rounded-sm px-2 text-[12px] text-[var(--text-secondary)] hover:text-[var(--text)] pointer-coarse:min-h-10 ${ring}`}>
         More <span aria-hidden="true" className={`text-[9px] ${open ? "rotate-180" : ""}`}>▼</span>
       </button>
       <div hidden={!open} data-testid="lean-market-more-panel" className="absolute right-0 top-full z-50 mt-1 w-[min(86vw,300px)] rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] p-3 shadow-xl xl:left-0 xl:right-auto">

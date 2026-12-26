@@ -79,6 +79,10 @@ describe("a working button", () => {
     expect(button().textContent).toContain("Confirm in wallet");
     expect(button().disabled).toBe(true);
     expect(button().getAttribute("aria-busy")).toBe("true");
+    // held back by the servers: it is being checked, not filled
+    r.rerender(view(desk({ view: seat(), busy: "buy", status: { tone: "busy", stage: "held", text: "x" } })));
+    expect(button().textContent).toContain("Checking");
+    expect(button().textContent).not.toContain("Filling");
     for (const cls of ["h-auto!", "min-h-[var(--btn-h-lg)]", "whitespace-normal"]) expect(button().className).toContain(cls);
   });
 });

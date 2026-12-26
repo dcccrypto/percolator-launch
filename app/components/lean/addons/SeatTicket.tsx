@@ -207,7 +207,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
       {!connected ? <div className="mt-3 [&_button]:w-full"><ConnectButton /></div> : (
         <>
           {view !== undefined && d.knows && !d.mayTrade && !away && <p data-testid="seat-consent" className="mt-2 text-[12px] leading-[18px] text-[var(--text-secondary)]">{CONSENT}<Loses d={d} /></p>}
-          <BusyButton className={`mt-2 scroll-mb-20 ${grows} text-[13px]!`} fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="seat-submit" disabled={!canSend} busy={sending} busyText={d.status?.stage ? "Filling" : d.mayTrade ? "Sending" : "Confirm in wallet"} onClick={send}
+          <BusyButton className={`mt-2 scroll-mb-20 ${grows} text-[13px]!`} fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="seat-submit" disabled={!canSend} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : d.mayTrade ? "Sending" : "Confirm in wallet"} onClick={send}
             style={canSend || sending ? { background: buys ? "var(--long)" : "color-mix(in srgb, var(--short) 80%, black)", borderColor: "transparent", color: buys ? "var(--on-long)" : "#fff" } : undefined}>
             {sending ? said.current : go}
           </BusyButton>
