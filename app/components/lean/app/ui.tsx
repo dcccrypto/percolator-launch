@@ -35,8 +35,8 @@ export const PageShell: FC<{ eyebrow?: string; title: ReactNode; subtitle?: Reac
 /** G2 of docs/lean-beta/in-app-copy.md, on every Lean page */
 export const BetaFootnote: FC = () => (
   <p data-testid="lean-beta-footnote" className="mt-8 text-[11px] text-[var(--text-dim)]">
-    Test network only: nothing here is real money. Beta software, not audited for production use. You can lose everything you put in.{" "}
-    <Link href="/earn/risk" className="underline hover:text-[var(--text-secondary)]">Risk disclosures</Link>
+    Test network, no real money. Beta, not audited: you can lose everything you put in.{" "}
+    <Link href="/earn/risk" className="underline hover:text-[var(--text-secondary)]">Risks</Link>
   </p>
 );
 

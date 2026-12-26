@@ -10,11 +10,12 @@ import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { readLiquidity, lockLine, exactUsdc, type LiquidityState } from "@/lib/engine/addons/views/lp-withdraw";
+import { STATUS } from "@percolator/lean";
 import type { LpResult } from "@/hooks/lean/addons/useMarketLimits";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { BoxNote } from "@/components/lean/BoxNote";
-import { BusyButton } from "@/components/lean/app/kit";
+import { BusyButton, Help } from "@/components/lean/app/kit";
 import { explorerTx } from "@/components/lean/app/ui";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
@@ -55,6 +56,8 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
   const amount = parseUnits(text, 6);
   const swr = useSWR(["lp-liquidity", cfgAddress.toBase58(), wallet.toBase58(), pressCount], () => readLiquidity(ctx, { cfgAddress, wallet }), { revalidateOnFocus: false, refreshInterval: LEAN_SLOW_POLL_MS });
   const st: LiquidityState | undefined = swr.data, b = st?.book;
+  // on a running market the first sentence says it, and the rest explains it; what is said about an ending or closed one is read whole
+  const line = st ? lockLine(st) : "", cut = st?.status === STATUS.ACTIVE ? line.indexOf(". ") + 1 : 0, said = cut ? line.slice(0, cut) : line, more = cut ? line.slice(cut + 1) : "";
   const mine = results.filter((r) => r.cfg === cfgAddress.toBase58());
   return (
     <div data-testid={`lpw-${id}`} className="mt-3">
@@ -68,7 +71,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 {b.lockedMm > 0n ? <span className="text-[var(--text-secondary)]"> (margin held for open positions: {usdc(b.lockedMm)})</span> : null}
                 {b.pendingPnl > 0n ? <span data-testid={`lpw-pending-${id}`} className="text-[var(--text-secondary)]"> (booked profit not yet paid into this account: {usdc(b.pendingPnl)}; it is not part of the balance)</span> : null}
               </p>
-              <p data-testid={`lpw-lock-${id}`} data-locked={st.locked ? "1" : "0"} className="text-[12px] text-[var(--text-secondary)]">{lockLine(st)}</p>
+              <div data-testid={`lpw-lock-${id}`} data-locked={st.locked ? "1" : "0"} className="flex items-center gap-1 text-[12px] text-[var(--text-secondary)]">{said}{more ? <> <Help label="when it can be taken out">{more}</Help></> : null}</div>
               <div className="flex flex-wrap items-end gap-2">
                 <label className="text-[12px]">Amount (USDC)
                   <input data-testid={`lpw-amount-${id}`} className={field} inputMode="decimal" disabled={busy} value={text} placeholder="0.00" readOnly={amountBox.locked} onChange={(e) => amountBox.type(e.target.value)} />

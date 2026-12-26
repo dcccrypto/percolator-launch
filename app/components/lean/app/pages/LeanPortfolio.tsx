@@ -45,18 +45,22 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   const older = !!items && (!(p.app.adapter?.seatsOnly || items.some((x) => x.bySeat)) || !!a.account);
   const history = trades.enabled && (!trades.rows || trades.rows.length > 0);
   const fresh = !!items && !p.unread && !!p.positions.rows && !p.positions.rows.length && !p.left.data?.left.length && !history && !items.some((it) => isCreator(it, w) || isLpAuth(it, w)) && !gone.length;
+  /** as many trades as are about as high as the positions beside them */
+  const lines = (p.positions.rows?.length ?? 0) + (p.left.data?.left.length ?? 0), beside = Math.min(8, Math.max(4, Math.ceil((lines * 84 + 40) / 60)));
   return (
     <>
       {a.error && !a.account ? <Notice testid="lean-portfolio-error">Your balances could not be read. Trying again.</Notice> : null}
       <Summary p={p} faucet={faucet.enabled && p.inWallet != null && p.inWallet < LITTLE} />
       <div className={`grid items-start gap-4 ${history ? "xl:grid-cols-[minmax(0,1fr)_380px]" : ""}`}>
-        <div className="flex min-w-0 flex-col gap-4">
+        <div className="flex min-w-0 flex-col gap-4 empty:hidden">
           <Positions p={p} named={named} poolsShown={(k) => gone.some((c) => c.holds && c.market.toBase58() === k)} />
           {older ? <AccountPanel /> : null}
+        </div>
+        <div className={`flex min-w-0 flex-col gap-4 ${history ? "xl:col-span-2" : ""}`}>
           <LeanMyMarkets named={named} />
           {fresh ? <section aria-labelledby="top-markets"><div className="mb-2 flex items-center justify-between"><h2 id="top-markets" className="text-[15px] font-semibold">Markets</h2><Link href="/markets" className="text-[13px] text-[var(--accent-text)] underline underline-offset-2">All markets</Link></div><LeanHomeMarkets /></section> : null}
         </div>
-        {history ? <History trader={wallet} named={named} /> : null}
+        {history ? <History trader={wallet} named={named} first={beside} className="xl:col-start-2 xl:row-start-1" /> : null}
       </div>
     </>
   );

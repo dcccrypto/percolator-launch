@@ -24,10 +24,10 @@ import { pnlText, pnlTone, signedPct, usedPct } from "../../PositionCells";
 import { ActionStatus, mono, usd } from "../../ui";
 import type { Named } from "./names";
 
-const COLS = "md:grid-cols-[minmax(150px,1.5fr)_minmax(84px,0.9fr)_minmax(76px,0.7fr)_minmax(92px,0.9fr)_minmax(92px,0.9fr)_minmax(168px,1.3fr)_84px]";
+const COLS = "lg:grid-cols-[minmax(130px,1.5fr)_minmax(80px,0.9fr)_minmax(72px,0.7fr)_minmax(84px,0.9fr)_minmax(84px,0.9fr)_minmax(186px,1.3fr)_76px]";
 const Cell: FC<{ label: string; children: ReactNode; sub?: ReactNode; testid?: string; className?: string; title?: string }> = ({ label, children, sub, testid, className = "", title }) => (
-  <div role="cell" title={title} className={`min-w-0 md:text-right ${className}`}>
-    <div aria-hidden="true" className={`md:hidden ${labelCls}`}>{label}</div>
+  <div role="cell" title={title} className={`min-w-0 lg:text-right ${className}`}>
+    <div aria-hidden="true" className={`lg:hidden ${labelCls}`}>{label}</div>
     <div data-testid={testid} className="text-[14px] tabular-nums text-[var(--text)]" style={mono}>{children}</div>
     {sub ? <div className="text-[12px] tabular-nums text-[var(--text-secondary)]" style={mono}>{sub}</div> : null}
   </div>
@@ -38,10 +38,10 @@ const Health: FC<{ h: LegHealth | null; per: bigint; live: bigint | null }> = ({
   if (!h || h.status === "unknown") return <Cell label="Health" testid="portfolio-health">–</Cell>;
   const c = liqPriceCell(h, per, live === null ? undefined : { px: live, away: h.liqPrice === null ? null : liqAway(h.side, h.liqPrice, live) }), used = usedPct(h);
   return (
-    <div role="cell" data-testid="portfolio-health" data-health={h.status} className="min-w-0 max-md:col-span-3">
+    <div role="cell" data-testid="portfolio-health" data-health={h.status} className="min-w-0 max-lg:col-span-3">
       <div className="flex items-center justify-between gap-2 text-[12px]"><span className="font-semibold" style={{ color: LEVEL[h.status] }}>{h.status === "ok" ? "Healthy" : statusLabel(h)}</span><span className="tabular-nums text-[var(--text-secondary)]" style={mono}>{used}%</span></div>
       <div role="meter" aria-label="Share of your money that this position must keep; at 100% it can be liquidated" aria-valuemin={0} aria-valuemax={100} aria-valuenow={used} className="my-1 h-1 overflow-hidden rounded-[2px] bg-[var(--border)]"><span className="block h-full" style={{ width: `${used}%`, background: LEVEL[h.status] }} /></div>
-      <div className="text-[12px] tabular-nums text-[var(--text-secondary)]" style={mono} title={h.liqPrice === null ? c.sub ?? undefined : undefined}>{h.liqPrice === null && !h.liquidatable ? "No liquidation price" : <>Liq. <span className="text-[var(--text)]">{c.main}</span>{c.sub ? <span className={h.status === "ok" ? "" : "block"}> {c.sub.replace(" from the price", " away")}</span> : null}</>}</div>
+      <div className="text-[12px] tabular-nums text-[var(--text-secondary)]" style={mono} title={h.liqPrice === null ? c.sub ?? undefined : undefined}>{h.liqPrice === null && !h.liquidatable ? "No liquidation price" : <>Liq. <span className="text-[var(--text)]">{c.main}</span>{c.sub ? <span> {c.sub.replace(" from the price", " away")}</span> : null}</>}</div>
     </div>
   );
 };
@@ -95,7 +95,7 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
           {unread}
           {rows.length ? (
             <div role="table" aria-label={`Open positions, ${count}`}>
-              <div role="row" className={`hidden gap-3 border-t border-[var(--border)] px-5 py-2 md:grid ${COLS} ${labelCls}`}>
+              <div role="row" className={`hidden gap-3 border-t border-[var(--border)] px-5 py-2 lg:grid ${COLS} ${labelCls}`}>
                 <span role="columnheader">Market</span><span role="columnheader" className="text-right">Size</span><span role="columnheader" className="text-right">Your money</span><span role="columnheader" className="text-right">Entry, now</span>
                 <span role="columnheader" className="flex items-center justify-end gap-1">Profit<Help label="profit" align="right">After the fee to open. Funding is in it where this browser knows it; it is always in your money. Closing has no fee.</Help></span>
                 <span role="columnheader" className="flex items-center gap-1">Health<Help label="health" align="right">How much of your money the position must keep. At 100% it can be liquidated, and what is left behind it can be lost. Liquidations follow the price on chain, which can trail the live one.</Help></span>
@@ -106,15 +106,15 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
                 const money = it?.seat ? seatWorth(it.seat.account, r.live) : null, now = r.live?.px ?? it?.markPrice ?? null;
                 return (
                   <div key={r.key} role="rowgroup">
-                    <div role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={r.health?.status ?? "none"} className={`grid grid-cols-3 gap-x-3 gap-y-3 border-t border-[var(--border)] px-4 py-3 sm:px-5 md:items-center ${COLS}`}>
-                      <div role="cell" className="min-w-0 max-md:col-span-2"><MarketLabel it={it ? { ...it, mint: n.mint ?? it.mint } : { label: name }} name={name} href={it ? `/trade/${r.key}` : undefined} testid="lean-position-name" size={32}
-                        sub={<span className="mt-0.5 flex items-center gap-1.5"><Side side={r.side} lever={r.leverX10 !== undefined ? `${(r.leverX10 / 10).toFixed(1)}x` : null} /></span>} />{it ? <MarketWarnings it={it} /> : null}</div>
-                      <div role="cell" className="self-center text-right md:order-last [&_.btn]:w-full max-md:[&_.btn]:min-h-10">{closeOf(r, name)}{note ? <div data-testid="lean-close-old-price" className="mt-1 text-[12px] text-[var(--warning)]">{note}</div> : null}</div>
+                    <div role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={r.health?.status ?? "none"} className={`grid grid-cols-3 gap-x-3 gap-y-3 border-t border-[var(--border)] px-4 py-3 sm:px-5 lg:items-center ${COLS}`}>
+                      <div role="cell" className="min-w-0 max-lg:col-span-2"><MarketLabel it={it ? { ...it, mint: n.mint ?? it.mint } : { label: name }} name={name} href={it ? `/trade/${r.key}` : undefined} testid="lean-position-name" size={32}
+                        sub={<span className="mt-0.5 flex flex-wrap items-center gap-x-1.5"><Side side={r.side} lever={r.leverX10 !== undefined ? `${(r.leverX10 / 10).toFixed(1)}x` : null} />{it ? <MarketWarnings it={it} /> : null}</span>} /></div>
+                      <div role="cell" className="self-center text-right lg:order-last [&_.btn]:w-full max-lg:[&_.btn]:min-h-10">{closeOf(r, name)}{note ? <div data-testid="lean-close-old-price" className="mt-1 text-[12px] text-[var(--warning)]">{note}</div> : null}</div>
                       <Cell label="Size" testid="lean-position-size" sub={r.size === null ? null : tokenQtyText(r.size, per)}>{usd(r.notional)}</Cell>
                       <Cell label="Your money" testid="lean-position-money">{money === null ? "–" : usd(money)}</Cell>
-                      <Cell label="Profit" testid="lean-position-pnl" className="md:order-1" sub={v === null ? null : r.since ? <span style={{ color: pnlTone(v) }}>{signedPct(r.since.bps)}</span> : "unsettled"} title={r.parts?.funding === null ? "Before funding" : undefined}><span className="font-medium" style={{ color: v === null ? undefined : pnlTone(v) }}>{v === null ? "–" : `${pnlTone(v) && v > 0n ? "+" : ""}${pnlText(v)}`}</span></Cell>
-                      <Cell label="Entry, now" testid="lean-position-entry" className="max-md:col-span-3 max-md:hidden" sub={now === null ? null : <span data-testid="lean-position-mark" className={r.live?.state === "stopped" ? "text-[var(--warning)]" : ""} title={on ? undefined : r.live?.state === "stopped" ? "The live price has stopped: this is the price on chain" : "The price on chain"}>{tokenPxText(now, per)}</span>}>{r.entry === null ? "–" : tokenPxText(r.entry, per)}</Cell>
-                      <div className="contents md:[&>*]:order-2"><Health h={r.health} per={per} live={on ? r.live!.px : null} /></div>
+                      <Cell label="Profit" testid="lean-position-pnl" className="lg:order-1" sub={v === null ? null : r.since ? <span style={{ color: pnlTone(v) }}>{signedPct(r.since.bps)}</span> : "unsettled"} title={r.parts?.funding === null ? "Before funding" : undefined}><span className="font-medium" style={{ color: v === null ? undefined : pnlTone(v) }}>{v === null ? "–" : `${pnlTone(v) && v > 0n ? "+" : ""}${pnlText(v)}`}</span></Cell>
+                      <Cell label="Entry, now" testid="lean-position-entry" className="max-lg:col-span-3 max-lg:hidden" sub={now === null ? null : <span data-testid="lean-position-mark" className={r.live?.state === "stopped" ? "text-[var(--warning)]" : ""} title={on ? undefined : r.live?.state === "stopped" ? "The live price has stopped: this is the price on chain" : "The price on chain"}>{tokenPxText(now, per)}</span>}>{r.entry === null ? "–" : tokenPxText(r.entry, per)}</Cell>
+                      <div className="contents lg:[&>*]:order-2"><Health h={r.health} per={per} live={on ? r.live!.px : null} /></div>
                     </div>
                     {it?.bySeat ? desk(it, r.live, name) : null}
                   </div>

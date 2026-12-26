@@ -50,14 +50,14 @@ export default function LeanMarkets() {
   const loading = !m.items && !m.error && !m.addonsError;
 
   return (
-    <PageShell testid="lean-markets-page" eyebrow="BROWSE" title={<><span className="font-normal">All </span>Markets</>} subtitle="Pick a market, or launch your own."
-      actions={<ButtonLink href="/create" variant="glow" size="sm">+ Launch market</ButtonLink>}>
+    <PageShell testid="lean-markets-page" title="Markets" wide
+      actions={<ButtonLink href="/create" variant="secondary" size="sm" className="pointer-coarse:min-h-10">Launch a market</ButtonLink>}>
       {/* the last known list stays on screen while the page's own reads are refused (useLook): only with no list at all is there nothing but the line and the skeleton */}
       <DeploymentGate error={m.isEarly ? null : app.error} ready={!!app.adapter || m.isEarly}>
         <LookNote m={m} />
         <EarlierMoney ctx={app.addons.ctx} wallet={wallet ?? null} items={m.items ?? null} />
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <input data-testid="lean-markets-search" className={`${inputCls} sm:flex-1`} aria-label="Search a market or address" placeholder="Search a market or address…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input data-testid="lean-markets-search" className={`${inputCls} sm:flex-1`} aria-label="Search a market or address" placeholder="Search a name or address" value={q} onChange={(e) => setQ(e.target.value)} />
           <div className="flex gap-1 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] p-1" role="group" aria-label="Market state">
             {filters.map((f) => (
               <button key={f.key} data-testid={`lean-markets-filter-${f.key}`} aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}
@@ -72,7 +72,7 @@ export default function LeanMarkets() {
           <div data-testid="lean-markets-loading" className="space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-[52px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
         ) : m.items && shown.length === 0 ? (
           <Empty testid="lean-markets-empty" title={m.ordered.length > 0 ? "Nothing here." : listPartial(m.items) ? "Markets could not be loaded right now. The page keeps trying." : "No markets yet. Launch the first one."}>
-            {m.ordered.length > 0 ? "Try a different search or filter." : listPartial(m.items) ? null : <span className="flex flex-col items-center gap-3"><span>Pick any token with a deep enough pool. It takes about a minute, and you earn from every trade.</span><ButtonLink href="/create" variant="primary" size="sm">Launch a market</ButtonLink></span>}
+            {m.ordered.length > 0 ? "Try a different search or filter." : listPartial(m.items) ? null : <span className="flex flex-col items-center gap-3"><span>It takes about a minute, and you earn from every trade.</span><ButtonLink href="/create" variant="primary" size="sm">Launch a market</ButtonLink></span>}
           </Empty>
         ) : m.items ? (
           <div data-testid="lean-markets-table" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]">
@@ -88,8 +88,8 @@ export default function LeanMarkets() {
             ); })}
           </div>
         ) : null}
-        {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These have no live price right now. Trading resumes when a price lands.</p> : null}
-        {m.ordered.some((it) => it.mint) ? <p className="text-[11px] text-[var(--text-dim)]">Anyone can launch a market on any token. Check the mint address, not the name.</p> : null}
+        {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">No live price right now. Trading resumes when one lands.</p> : null}
+        {m.ordered.some((it) => it.mint) ? <p className="text-[12px] text-[var(--text-secondary)]">Anyone can launch a market. Check the mint, not the name.</p> : null}
       </DeploymentGate>
     </PageShell>
   );

@@ -40,20 +40,19 @@ export default function LeanLeaderboard() {
   );
 
   return (
-    <PageShell testid="lean-leaderboard-page" eyebrow="RANKS" title="Leaderboard" subtitle="The most active traders, from the latest 1,000 trades.">
+    <PageShell testid="lean-leaderboard-page" title="Leaderboard" subtitle={<span data-testid="lean-leaderboard-note">By trading volume, not profit, in the latest 1,000 trades.</span>}>
       <>
-        <Notice testid="lean-leaderboard-note">Ranked by trading volume, not profit. Devnet test funds only.</Notice>
-        {!t.enabled ? <Notice tone="warn" testid="lean-leaderboard-off">No indexer is configured for this build, so there is nothing to rank.</Notice>
+        {!t.enabled ? <Notice tone="warn" testid="lean-leaderboard-off">The trade history is not available here.</Notice>
           : t.error && !rows ? <Notice testid="lean-leaderboard-error">{t.error}</Notice>
           : !rows ? <div data-testid="lean-leaderboard-loading" className="space-y-2">{[0, 1, 2, 3, 4].map((i) => <div key={i} className="h-[44px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
-          : rows.length === 0 ? <Empty testid="lean-leaderboard-empty" title="No trades yet.">The first trader to fill an order will show up here within about a minute. <Link className="underline" href="/trade">Trade now</Link></Empty>
+          : rows.length === 0 ? <Empty testid="lean-leaderboard-empty" title="No trades yet."><Link className="underline" href="/trade">Trade now</Link></Empty>
           : (
             <Panel title={`Traders (${rows.length})`} testid="lean-leaderboard" pad={false}
               right={<div className="flex gap-1 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] p-1" role="group" aria-label="Sort by">{sortBtn("volume", "Volume")}{sortBtn("trades", "Trades")}</div>}>
-              {me && <p data-testid="lean-leaderboard-me" className="px-4 pb-3 text-[12px] text-[var(--text-secondary)]">{myRank ? `You are #${myRank} by ${sort}.` : "Your wallet has no fills in this window yet."}</p>}
+              {me && <p data-testid="lean-leaderboard-me" className="px-4 pb-3 text-[13px] text-[var(--text)]">{myRank ? `You are #${myRank} by ${sort}.` : "You are not on it yet."}</p>}
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[640px]">
-                  <thead><tr><th className={thCls}>#</th><th className={thCls}>Trader</th><th className={`${thCls} text-right`}>Volume</th><th className={`${thCls} text-right`}>Trades</th><th className={`${thCls} text-right`}>Markets</th><th className={`${thCls} text-right`}>Last trade</th></tr></thead>
+                <table className="w-full">
+                  <thead><tr><th className={thCls}>#</th><th className={thCls}>Trader</th><th className={`${thCls} text-right`}>Volume</th><th className={`${thCls} text-right`}>Trades</th><th className={`${thCls} text-right max-sm:hidden`}>Markets</th><th className={`${thCls} text-right max-sm:hidden`}>Last trade</th></tr></thead>
                   <tbody>
                     {rows.map((r, i) => {
                       const mine = r.trader === me;
@@ -63,8 +62,8 @@ export default function LeanLeaderboard() {
                           <td className={tdCls} style={mono}><Link className="hover:text-[var(--accent-text)]" href={`/trader/${r.trader}`}>{shortKey(r.trader, 5)}</Link>{mine ? <span className="ml-2 text-[10px] uppercase tracking-[0.1em] text-[var(--accent-text)]">you</span> : null}</td>
                           <td className={`${tdCls} text-right`} style={mono}>{money(r.volume)}</td>
                           <td className={`${tdCls} text-right`} style={mono}>{r.trades}</td>
-                          <td className={`${tdCls} text-right`} style={mono}>{r.markets}</td>
-                          <td className={`${tdCls} text-right text-[var(--text-secondary)]`}>{ago(r.last) || "–"}</td>
+                          <td className={`${tdCls} text-right max-sm:hidden`} style={mono}>{r.markets}</td>
+                          <td className={`${tdCls} text-right text-[var(--text-secondary)] max-sm:hidden`}>{ago(r.last) || "–"}</td>
                         </tr>
                       );
                     })}

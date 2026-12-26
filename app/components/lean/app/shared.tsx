@@ -117,8 +117,8 @@ export const MarketRow: FC<{ it: MarketItem; name: string; compact?: boolean }> 
         <MarketImg it={it} size={28} />
         <div className="min-w-0">
         <div className="truncate text-[14px] font-semibold text-[var(--text)]"><MarketName name={name} />{it.official && <OfficialMark />}</div>
-        <div className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{shortKey(it.address)}{it.mint ? ` · mint ${shortMint(it.mint)}` : ""}{it.flags?.length ? ` · ${flagWords(it.flags).join(", ")}` : ""}{it.position ? ` · you: ${it.position.side}` : ""}</div>
-        {marketFacts(it) ? <div data-testid="lean-row-facts" className="truncate text-[11px] text-[var(--text-dim)]" style={mono}>{marketFacts(it)}</div> : null}
+        {it.mint || it.flags?.length || it.position ? <div className="truncate text-[11px] text-[var(--text-secondary)]" style={mono}>{[it.mint ? `mint ${shortMint(it.mint)}` : "", it.flags?.length ? flagWords(it.flags).join(", ") : "", it.position ? `you: ${it.position.side}` : ""].filter(Boolean).join(" · ")}</div> : null}
+        {marketFacts(it) ? <div data-testid="lean-row-facts" className="truncate text-[11px] text-[var(--text-secondary)]" style={mono}>{marketFacts(it)}</div> : null}
         <MarketWarnings it={it} />
         </div>
       </div>
