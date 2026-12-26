@@ -61,7 +61,7 @@ const FM = k(), feesUi = async () => {
   return { presses, node: <FeesToLiquidity ctx={{} as never} wallet={me} e={e} after={noop} /> };
 };
 const BOXES: Box[] = [
-  { name: "a creator's fees into the liquidity", input: `fees-lp-amount-${FM}`, submit: `fees-lp-add-${FM}`, typed: "10", sends: 10n * U, start: "3", emptyActs: true, ui: feesUi },
+  { name: "a creator's fees into the liquidity", input: `fees-in-amount-${FM}`, submit: `fees-in-add-${FM}`, typed: "10", sends: 10n * U, start: "3", emptyActs: true, ui: feesUi },
   { name: "creator's liquidity out", input: `lpw-amount-${lpw}`, submit: `lpw-submit-${lpw}`, typed: "10", sends: 10n * U, ui: lpwUi },
   { name: "liquidity that opens a market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, start: "1000", emptyActs: true, ui: boxUi("new") },
   { name: "more liquidity for an emptied market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, ui: boxUi("emptied") },
@@ -138,7 +138,7 @@ it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx
   expect(outside.sort()).toEqual(OTHER.sort());
 });
 const FOLLOW = ["shared:lean-deposit-input", "shared:lean-withdraw-input", "LeanTrade:lean-size-input", "LiquidityWithdrawPanel:lpw-amount", "BufferPanel:buffer-amount",
-  "SeatTicket:seat-money", "SeatTicket:seat-size-input", "SeatTicket:seat-amount", "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev", "FeesToLiquidity:fees-lp-amount"];
+  "SeatTicket:seat-money", "SeatTicket:seat-size-input", "SeatTicket:seat-amount", "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev", "FeesToLiquidity:fees-in-amount"];
 /** the settings of a market that does not exist yet: each launch is a new market, its money goes in once, and the boxes keep what was typed when it stops (launch-token-panel.test.tsx) */
 const OTHER = ["LaunchSettings:launch-lp", "LaunchSettings:launch-buffer", "LaunchSettings:launch-spread", "LaunchSettings:launch-maxlev"];
 

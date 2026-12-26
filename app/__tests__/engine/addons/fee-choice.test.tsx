@@ -60,16 +60,16 @@ describe("fees into the liquidity, on My markets", () => {
   const state = (o: object = {}) => ({ stage: "ready", lpEquity: 1_000n * U, lpAuth: me, cfg: { lpAuth: me, lpPortfolio: key() }, walletBalance: 100n * U, ...o });
   const show = async (x: Earnings) => { render(<SWRConfig value={{ provider: () => new Map() }}><FeesToLiquidity ctx={ctx} wallet={me} e={x} after={async () => {}} /></SWRConfig>); await tick(10); };
   it("open at once where that was the choice, else one press away; the amount is what was paid and what waits", async () => {
-    const x = e(500_000n, 3_250_000n), id = x.market.toBase58(); h.chain = state(); await show(x); expect(screen.queryByTestId(`fees-lp-add-${id}`)).toBeNull(); fireEvent.click(screen.getByTestId(`fees-lp-open-${id}`)); await tick(10);
-    expect((screen.getByTestId(`fees-lp-amount-${id}`) as HTMLInputElement).value).toBe("3.75"); expect(text(`fees-lp-${id}`)).toContain("all of it stays in"); cleanup(); rememberFeesTo(id, "liquidity"); await show(x); expect(screen.getByTestId(`fees-lp-add-${id}`)).toBeTruthy();
+    const x = e(500_000n, 3_250_000n), id = x.market.toBase58(); h.chain = state(); await show(x); expect(screen.queryByTestId(`fees-in-add-${id}`)).toBeNull(); fireEvent.click(screen.getByTestId(`fees-in-open-${id}`)); await tick(10);
+    expect((screen.getByTestId(`fees-in-amount-${id}`) as HTMLInputElement).value).toBe("3.75"); expect(text(`fees-in-${id}`)).toContain("all of it stays in"); cleanup(); rememberFeesTo(id, "liquidity"); await show(x); expect(screen.getByTestId(`fees-in-add-${id}`)).toBeTruthy();
   });
   it("one press sends the amount on screen once, and says what went in", async () => {
     const x = e(500_000n, 0n), id = x.market.toBase58(); rememberFeesTo(id, "liquidity"); h.chain = state(); h.add.mockImplementation(async (_d: unknown, a: { amount: bigint }) => ({ signature: "s", amount: a.amount })); await show(x);
-    const b = screen.getByTestId(`fees-lp-add-${id}`); fireEvent.click(b); fireEvent.click(b); await tick(50); expect(h.add).toHaveBeenCalledTimes(1); expect(h.add.mock.calls[0]![1]).toMatchObject({ market: x.market, record: x.record, amount: 500_000n }); expect(text(`fees-lp-said-${id}`)).toBe("$0.50 is in your liquidity now."); await tick(2_000);
+    const b = screen.getByTestId(`fees-in-add-${id}`); fireEvent.click(b); fireEvent.click(b); await tick(50); expect(h.add).toHaveBeenCalledTimes(1); expect(h.add.mock.calls[0]![1]).toMatchObject({ market: x.market, record: x.record, amount: 500_000n }); expect(text(`fees-in-said-${id}`)).toBe("$0.50 is in your liquidity now."); await tick(2_000);
   });
   it("nothing to add, too much, a market that is over: words, and no press", async () => {
-    const none = e(0n, 0n); rememberFeesTo(none.market.toBase58(), "liquidity"); h.chain = state(); await show(none); expect(text(`fees-lp-none-${none.market.toBase58()}`)).toBe("Nothing to add yet."); cleanup();
-    const x = e(U, 0n), id = x.market.toBase58(), off = () => (screen.getByTestId(`fees-lp-add-${id}`) as HTMLButtonElement).disabled; rememberFeesTo(id, "liquidity"); await show(x); expect(off()).toBe(false); fireEvent.change(screen.getByTestId(`fees-lp-amount-${id}`), { target: { value: "101.01" } }); await tick(1); expect(off()).toBe(true); expect(text(`fees-lp-problem-${id}`)).toContain("Your wallet has 101"); cleanup(); __forgetTypedForTest();
+    const none = e(0n, 0n); rememberFeesTo(none.market.toBase58(), "liquidity"); h.chain = state(); await show(none); expect(text(`fees-in-none-${none.market.toBase58()}`)).toBe("Nothing to add yet."); cleanup();
+    const x = e(U, 0n), id = x.market.toBase58(), off = () => (screen.getByTestId(`fees-in-add-${id}`) as HTMLButtonElement).disabled; rememberFeesTo(id, "liquidity"); await show(x); expect(off()).toBe(false); fireEvent.change(screen.getByTestId(`fees-in-amount-${id}`), { target: { value: "101.01" } }); await tick(1); expect(off()).toBe(true); expect(text(`fees-in-problem-${id}`)).toContain("Your wallet has 101"); cleanup(); __forgetTypedForTest();
     h.chain = state({ closed: true }); await show(x); expect(off()).toBe(true); expect(h.add).not.toHaveBeenCalled();
   });
   it("never more than the wallet has with the fees, and never what was added before", () => {

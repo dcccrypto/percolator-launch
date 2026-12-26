@@ -36,21 +36,21 @@ export const FeesToLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; e: Ear
     finally { pressed.free(); setBusy(false); invalidateReads(); await Promise.all([st.mutate(), after()]).catch(() => {}); setTimeout(() => { invalidateReads(); void st.mutate(); void after().catch(() => {}); }, 1_500); } // the app's RPC repeats an answer for a second
   };
   return (
-    <div data-testid={`fees-lp-${id}`} className="mt-2 text-[12px] text-[var(--text-secondary)]">
-      {!open ? <button type="button" data-testid={`fees-lp-open-${id}`} className={`min-h-10 underline decoration-[var(--border-hover)] underline-offset-4 hover:text-[var(--text)] ${ring}`} onClick={() => setOpen(true)}>Add your fees to the liquidity</button> : (
+    <div data-testid={`fees-in-${id}`} className="mt-2 text-[12px] text-[var(--text-secondary)]">
+      {!open ? <button type="button" data-testid={`fees-in-open-${id}`} className={`min-h-10 underline decoration-[var(--border-hover)] underline-offset-4 hover:text-[var(--text)] ${ring}`} onClick={() => setOpen(true)}>Add your fees to the liquidity</button> : (
         <div className="border-t border-[var(--border)] pt-2">
           <p>Into this market&apos;s liquidity: the fees it paid to your wallet and those that wait, less what you added from here before. It earns the spread and loses when traders win. {beforeDepositLine}</p>
-          {st.error && !st.data ? <p className="mt-2 text-[var(--warning)]">Your wallet could not be read. It retries on its own.</p> : none ? <p data-testid={`fees-lp-none-${id}`} className="mt-2">Nothing to add yet.</p> : (
+          {st.error && !st.data ? <p className="mt-2 text-[var(--warning)]">Your wallet could not be read. It retries on its own.</p> : none ? <p data-testid={`fees-in-none-${id}`} className="mt-2">Nothing to add yet.</p> : (
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <input data-testid={`fees-lp-amount-${id}`} aria-label="Fees to add to the liquidity, in USDC" inputMode="decimal" autoComplete="off" className={`${inputCls} !w-32`} disabled={!st.data} value={text} placeholder="0.00" readOnly={box.locked} onChange={(e) => box.type(e.target.value)} />
-              <BusyButton size="sm" variant="secondary" data-testid={`fees-lp-add-${id}`} busy={busy} busyText="Adding" disabled={disabled || !st.data || box.locked || box.resting || problem !== null} onClick={() => void add()}>Add to liquidity</BusyButton>
-              {problem && <span data-testid={`fees-lp-problem-${id}`} className="text-[var(--warning)]">{problem}</span>}
-              <BoxNote boxes={[box]} busy={busy} testid={`fees-lp-wait-${id}`} />
+              <input data-testid={`fees-in-amount-${id}`} aria-label="Fees to add to the liquidity, in USDC" inputMode="decimal" autoComplete="off" className={`${inputCls} !w-32`} disabled={!st.data} value={text} placeholder="0.00" readOnly={box.locked} onChange={(e) => box.type(e.target.value)} />
+              <BusyButton size="sm" variant="secondary" data-testid={`fees-in-add-${id}`} busy={busy} busyText="Adding" disabled={disabled || !st.data || box.locked || box.resting || problem !== null} onClick={() => void add()}>Add to liquidity</BusyButton>
+              {problem && <span data-testid={`fees-in-problem-${id}`} className="text-[var(--warning)]">{problem}</span>}
+              <BoxNote boxes={[box]} busy={busy} testid={`fees-in-wait-${id}`} />
             </div>
           )}
         </div>
       )}
-      {said && <p data-testid={`fees-lp-said-${id}`} role="status" className={`mt-2 ${said.bad ? "text-[var(--short)]" : "text-[var(--long)]"}`}>{said.text}</p>}
+      {said && <p data-testid={`fees-in-said-${id}`} role="status" className={`mt-2 ${said.bad ? "text-[var(--short)]" : "text-[var(--long)]"}`}>{said.text}</p>}
     </div>
   );
 };
