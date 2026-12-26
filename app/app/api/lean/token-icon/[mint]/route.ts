@@ -41,7 +41,7 @@ async function find(mint: string, who: string): Promise<TokenImage | null | unde
   const first = url ? await fetchImage(url) : null;
   if (first) return first;
   if (!maySecond(who)) return undefined;
-  const other = await resolveTokenLogo(mint);
+  const other = await resolveTokenLogo(mint, who);
   const second = other ? await fetchImage(other) : null;
   // "none" is not said when the first source could not be asked
   return second ?? (failed ? undefined : null);

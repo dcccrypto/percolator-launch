@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { PublicKey } from "@solana/web3.js";
+import { getClientIp } from "@/lib/get-client-ip";
 import { resolveTokenLogo } from "@/lib/token-logo";
 
 /**
@@ -29,7 +30,7 @@ const CACHE_HEADERS = {
 } as const;
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ mint: string }> },
 ) {
   const { mint } = await params;
@@ -42,6 +43,6 @@ export async function GET(
   }
 
   // Single implementation, shared with market registration — see lib/token-logo.ts.
-  const logoUrl = await resolveTokenLogo(canonicalMint);
+  const logoUrl = await resolveTokenLogo(canonicalMint, getClientIp(req));
   return NextResponse.json({ logoUrl }, { headers: CACHE_HEADERS });
 }

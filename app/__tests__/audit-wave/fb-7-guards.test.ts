@@ -55,7 +55,7 @@ describe("notes that a token is being looked at", () => {
     resetCollectCache(); resetFeedLog(); resetRegistrar();
     const w = new World(), c = new Chain(); let t = NOW; c.now = () => t;
     const deps = (o: Partial<Deps> = {}): Deps => ({ conn: c.conn, admin: c.admin, ids: { program: c.program, set: c.set }, send: c.send, fetch: w.fetch, now: () => t, ...o });
-    const event = async (): Promise<FeedEvent> => { let e: FeedEvent | undefined; await registerFeed(deps({ warm: (x) => { e = x; } }), w.add().mint, "q", true); return e!; };
+    let q = 0; const event = async (): Promise<FeedEvent> => { let e: FeedEvent | undefined; await registerFeed(deps({ warm: (x) => { e = x; } }), w.add().mint, `q${q++}`, true); return e!; };
     let sent = 0; for (let i = 0; i < 34; i++) if (await warmFeed(deps(), await event(), `ip${i}`)) sent++;
     expect([sent, c.sent.length]).toEqual([30, 30]);
     t += HOUR; expect(await warmFeed(deps(), await event(), "ip0")).toBe(true);

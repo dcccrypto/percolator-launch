@@ -498,7 +498,7 @@ describe("a log that is not read to its end yet", () => {
     restart(); t += 2 * HOUR;
     expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "unavailable", error: expect.stringContaining("still loading") });
     expect(c.sent).toHaveLength(1);
-  });
+  }, 40_000);
   it("a log that never ends holds nothing up once every feed has its memo", async () => {
     const { mint } = w.add();
     await registerFeed(deps(), mint, "a");

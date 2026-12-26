@@ -22,6 +22,7 @@
  * — the keypair must be the mint authority for the given mint.
  */
 
+import { goneHere } from "@/lib/old-routes";
 import { NextRequest, NextResponse } from "next/server";
 // ONE definition of what a launch costs, shared with this route's tests so a
 // test can no longer mirror a stale copy of it. See lib/prefund-requirement.ts.
@@ -188,6 +189,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * POST ends the launch before anything is sent.
  */
 export async function GET(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   if (deploymentNetwork() !== "devnet") {
     return NextResponse.json({ error: "Only available on devnet" }, { status: 403, headers: { "Cache-Control": "no-store" } });
   }
@@ -237,6 +240,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   let releaseFallbackClaimOnError: (() => Promise<void>) | null = null;
   /**
    * Gives back the Supabase faucet claim reserved by tryFaucetGate (GH#2597).

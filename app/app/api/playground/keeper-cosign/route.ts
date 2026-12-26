@@ -38,6 +38,7 @@
  *   DEVNET_MINT_AUTHORITY_KEYPAIR — fallback if above not set
  */
 
+import { goneHere } from "@/lib/old-routes";
 import { NextRequest, NextResponse } from "next/server";
 import {
   PublicKey,
@@ -159,6 +160,8 @@ const NETWORK = process.env.NEXT_PUBLIC_DEFAULT_NETWORK?.trim() ?? process.env.N
 
 /** GET /api/playground/keeper-cosign — return keeper pubkey so clients can inspect without a POST */
 export async function GET(_req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   if (NETWORK !== "devnet") {
     return NextResponse.json({ error: "Only available on devnet" }, { status: 403 });
   }
@@ -174,6 +177,8 @@ export async function GET(_req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   if (NETWORK !== "devnet") {
     return NextResponse.json({ error: "Only available on devnet" }, { status: 403 });
   }

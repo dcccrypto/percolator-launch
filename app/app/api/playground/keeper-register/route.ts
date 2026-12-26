@@ -71,6 +71,7 @@
  *   ADMIN_API_SECRET      — optional; enables the admin-bypass auth path (H1b).
  */
 
+import { goneHere } from "@/lib/old-routes";
 import { NextRequest, NextResponse } from "next/server";
 import { checkAdminSecret } from "@/lib/admin-secret";
 import {
@@ -147,6 +148,8 @@ const PLAYGROUND_COLLATERAL_MINT =
   process.env.NEXT_PUBLIC_TEST_USDC_MINT?.trim() || "DJ54k4wH92NTtNP8RuHAwG8si1bevXEknzctDdqYN8eC";
 
 export async function POST(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   if (NETWORK !== "devnet") {
     return NextResponse.json({ error: "Only available on devnet" }, { status: 403 });
   }

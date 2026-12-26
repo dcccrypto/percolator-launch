@@ -21,6 +21,7 @@
  * letting the RPC path run and returning a confusing "devnet unavailable" 503.
  */
 
+import { goneHere } from "@/lib/old-routes";
 import { NextRequest, NextResponse } from "next/server";
 import { getSolFaucetSigner, grantServerSol, type ServerSolGrant } from "@/lib/server-sol-faucet";
 import { getClientIp } from "@/lib/get-client-ip";
@@ -183,6 +184,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
  * signature up once (bounded) and answers landed | failed | unknown. Read-only; it never mints. When the chain shows the mint FAILED (confirmed or finalized, never processed) it gives the claim back and says so: `released`.
  */
 export async function GET(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   const signature = req.nextUrl.searchParams.get("signature") ?? "";
   let valid = false;
   try { valid = bs58.decode(signature).length === 64; } catch { valid = false; }
@@ -208,6 +211,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   const routeDeadlineAt = Date.now() + FAUCET_ROUTE_DEADLINE_MS;
   // Starts after the DB gate (reassigned below); until then it is capped by the route deadline.
   let rpcDeadlineAt = Math.min(Date.now() + FAUCET_RPC_DEADLINE_MS, routeDeadlineAt);

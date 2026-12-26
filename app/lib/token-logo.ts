@@ -47,11 +47,11 @@ async function fetchViaGeckoTerminal(mint: string): Promise<string | null> {
 }
 
 /** Fall back to DexScreener — covers pump.fun and other community tokens. */
-async function fetchViaDexScreener(mint: string): Promise<string | null> {
+async function fetchViaDexScreener(mint: string, who?: string): Promise<string | null> {
   try {
     const res = await dexFetch(
       `https://api.dexscreener.com/latest/dex/tokens/${mint}`,
-      { signal: AbortSignal.timeout(5000), headers: { Accept: "application/json" } },
+      { signal: AbortSignal.timeout(5000), headers: { Accept: "application/json" } }, fetch, "other", who,
     );
     if (!res.ok) return null;
     const json = await res.json();
@@ -80,6 +80,6 @@ async function fetchViaDexScreener(mint: string): Promise<string | null> {
 /**
  * Resolve a logo for `mint`, or null. Tries GeckoTerminal then DexScreener.
  */
-export async function resolveTokenLogo(mint: string): Promise<string | null> {
-  return (await fetchViaGeckoTerminal(mint)) ?? (await fetchViaDexScreener(mint));
+export async function resolveTokenLogo(mint: string, /** the caller's address: one caller gets only a part of the shared allowance */ who?: string): Promise<string | null> {
+  return (await fetchViaGeckoTerminal(mint)) ?? (await fetchViaDexScreener(mint, who));
 }

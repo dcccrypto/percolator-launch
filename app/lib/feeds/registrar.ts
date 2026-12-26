@@ -390,9 +390,10 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
   // this mint may have a feed under another address, made with an earlier admin key: nothing is created on a part of the list
   if (!feedLogComplete(ids)) return unavailable(LOADING);
 
-  const [facts] = await collectFacts([mint], d.fetch);
   // the caller pays for the account: nothing is sent, or charged to anybody's limit, before the rent is there
   const missing = (await rentFor(conn, FEED_SIZE)) - (account?.lamports ?? 0);
+  // the requests kept for launches are for those who have paid: asking is free, so a stranger could use them up
+  const [facts] = await collectFacts([mint], d.fetch, [], false, { who: ip, share: !quote && missing <= 0 ? "launch" : "asked" });
   // somebody paid on a quote: a small slip since then does not turn the token away. The servers' own least depth stays
   let v = judge(facts!, cfg, now);
   if (v.status !== "ok" && missing <= 0) {
@@ -467,7 +468,7 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   const e = rec.event, cfg = d.cfg ?? RULES.devnet, feed = new PublicKey(e.f);
   // half the floor, and half the room above what the servers need: a token near either must not flip between yes and no
   const half = { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2, minQuoteSideUsd: (cfg.minQuoteSideUsd + SERVERS_SIDE_USD) / 2 };
-  const v = await collectFacts([e.m], d.fetch).then(([f]) => (f!.unchecked ? null : { ...judge(f!, half, now), own: capFor(listedOf(e, f!.pools), cfg), priceUsd: f!.jupPriceUsd ?? f!.pools[0]?.priceUsd ?? null, dry: isDry(e, f!.pools), apart: isApart(e, f!, cfg.maxDisagreement) })).catch(() => null);
+  const v = await collectFacts([e.m], d.fetch, [], false, { who: ip }).then(([f]) => (f!.unchecked ? null : { ...judge(f!, half, now), own: capFor(listedOf(e, f!.pools), cfg), priceUsd: f!.jupPriceUsd ?? f!.pools[0]?.priceUsd ?? null, dry: isDry(e, f!.pools), apart: isApart(e, f!, cfg.maxDisagreement) })).catch(() => null);
   if (v?.status === "refused") return { status: "refused", reasons: v.reasons };
   // cap from what the feed's own pools hold and trade today; if that cannot be read, only the test floor is known. Never above the cap the feed itself was given: the programs hold every market to that one
   const today = v ? v.own : { oiCapUsd: cfg.leastCapUsd, ...(cfg.leastCapUsd ? { testOnly: true as const } : {}) }, own = Number(account.capUsd / 1_000_000n);

@@ -38,6 +38,7 @@
  *     usdc_sig: string, nextClaimAt: string }
  */
 
+import { goneHere } from "@/lib/old-routes";
 import { firstTradeMinSolLamports } from "@/lib/first-trade-sol";
 import { NextRequest, NextResponse } from "next/server";
 import { getClientIp } from "@/lib/get-client-ip";
@@ -136,6 +137,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 export async function POST(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   /**
    * GH#2600: gives back the Supabase faucet claim reserved by tryFaucetGate when
    * this request funds nothing.
