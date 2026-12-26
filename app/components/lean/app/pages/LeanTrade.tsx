@@ -4,107 +4,38 @@
  * /trade and /trade/<market> on the Lean engine, in the app's trading layout: market bar, chart, order ticket on the right (risk-controller route:
  * one wallet prompt per order, with the quoted limit price) over the trading account, and a tabbed dock under the chart.
  */
-import { useEffect, useMemo, useRef, useState, type FC, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useState, type FC, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { PublicKey } from "@solana/web3.js";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button } from "@/components/ui/Button";
-import { useWalletCompat } from "@/hooks/useWalletCompat";
-import { parseUnits, formatUnits } from "@/lib/engine/units";
-import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import { opensPosition, tradeGate, equityForOpening } from "@/lib/engine/addons/views/quote";
-import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
-import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText, tokensPer, toUnits } from "@/lib/engine/per-token";
-import { maxOrderQty } from "@/lib/engine/addons/views/limits";
+import { tokenLimitText, tokenPxText, tokenQtyText } from "@/lib/engine/per-token";
 import { feedUnchecked, listIncomplete, listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { flagWords } from "@/lib/feeds/client";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
-import { useLivePrices } from "@/hooks/lean/addons/useLivePrice";
 import { SeatMoney, SeatTicket } from "../../addons/SeatTicket";
 import { mayFast, slotHere, waysHere } from "@/lib/engine/addons/seat/way-out";
-import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
+import { type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { closeNote, isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
-import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { indexerUrl } from "@/components/lean/HistoryPanel";
-import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, usePositions, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
+import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, maxLevText, useMarketNames } from "../shared";
+import { useCoreOrder, type Markets } from "../trade/core-order";
+import { useTradePage } from "../trade/page";
 import { LeanChart } from "../trade/LeanChart";
 import { MarketBar } from "../trade/MarketBar";
 import { TradeFrame } from "../trade/TradeFrame";
 import { LookMarket } from "../trade/LookMarket";
-import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
-import { opensOn, tradesNow } from "@/lib/engine/market-heads";
-import { saidEarly } from "@/lib/engine/early-paint";
 import { AfterOrderLines } from "../trade/AfterOrderLines";
 import { PositionStrip } from "../trade/PositionStrip";
 import { MarketInfo } from "../trade/MarketInfo";
-import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Retrying, inputCls, mono, shortKey, usd } from "../ui";
+import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Retrying, inputCls, mono, usd } from "../ui";
 import { BusyButton } from "../kit";
-import { useChoice, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 
-type Markets = ReturnType<typeof useOrderedMarkets>;
-
-/** a market that is not in the list yet (launched a moment ago) is looked for this often and this many times, then with the list's own slow poll */
-export const LOOK_EVERY_MS = 3_000;
-export const LOOK_TRIES = 10;
-/** true while a market named in the address is missing from the list and still being looked for */
-function useLookFor(address: string | null, refresh: () => Promise<void>): boolean {
-  const read = useRef(refresh);
-  read.current = refresh;
-  const [given, setGiven] = useState<string | null>(null);
-  useEffect(() => {
-    if (!address) return;
-    let alive = true, timer: ReturnType<typeof setTimeout> | undefined, tries = 0;
-    const next = () => { timer = setTimeout(() => void look(), LOOK_EVERY_MS); };
-    const look = async () => {
-      if (document.visibilityState !== "hidden") { tries++; await read.current().catch(() => {}); }
-      if (!alive) return;
-      if (tries >= LOOK_TRIES) setGiven(address); else next();
-    };
-    next();
-    return () => { alive = false; clearTimeout(timer); };
-  }, [address]);
-  return !!address && given !== address;
-}
+/** a market that is not in the list yet is looked for: trade/page.ts */
+export { LOOK_EVERY_MS, LOOK_TRIES } from "../trade/page";
 
 const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boolean) => void }> = ({ it, m, buys, setBuys }) => {
-  const a = useLeanAccount(), seatsOnly = !!useLeanApp().adapter?.seatsOnly;
-  const box = useTypedAmount("order", it.address.toBase58()), typed = box.text, inUsd = box.usd;
-  // what an opening order here can use: the settled equity less the margin the wallet's positions in other markets already hold (equityForOpening)
-  const fullEquity = a.account?.equity ?? 0n;
-  const otherIm = it.position ? 0n : (a.account?.totalInitialMargin ?? 0n);
-  const equity = equityForOpening(fullEquity, a.account ? a.account.capital + a.account.lockedMargin : null, a.account?.totalInitialMargin ?? 0n, !!it.position);
-  const maxFor = (e: bigint) => { try { return it.limitsInput && e > 0n ? maxOrderQty(it.limitsInput, { buys, equity: e }) : null; } catch { return null; } };
-  const max = useMemo(() => maxFor(equity), [it.limitsInput, buys, equity]); // eslint-disable-line react-hooks/exhaustive-deps
-  const noFree = !it.position && otherIm > 0n && fullEquity > 0n && equity === 0n;
-  // the box starts empty: one press must not open a position nobody chose. The quick sizes are one press away
-  const size = typed ?? "", per = tokensPer(it);
-  const entered = parseUnits(size, 6);
-  const q = inUsd ? (entered !== null && it.markPrice > 0n ? (entered * 1_000_000n) / it.markPrice : null) : entered === null ? null : toUnits(entered, per);
-  const connected = !!a.wallet;
-  const hasAccount = !!a.account;
-  const busy = m.busy !== null || a.actions.busy !== null;
-  const blocked = tradeBlockReason(it.trading) ?? (marketGroup(it) === "ended" ? "This market has ended (wind-down or resolved): you cannot open here. Positions are closed by the wind-down." : null);
-  const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted, openBlockLine(it), it.asset ?? "", per);
-  // more than this wallet can open: said before the press, in words only. The button stays on: right after a trade this read can still
-  // show no position, and an order that closes it must never be held back. 1 % slack, because `max` moves a little with every price
-  const tooBig = !!q && max !== null && max > 0n && !gate.block && q * 100n > max * 101n && opensPosition(it.limitsInput?.taker?.signed ?? 0n, buys, q);
-  const notional = q ? (q * it.markPrice) / 1_000_000n : null;
-  const asset = it.asset ?? "units";
-  const feeBps = it.margins?.tradeFeeBps, spreadBps = it.limits?.spreadBps;
-  const canSend = connected && hasAccount && !busy && !box.resting && !blocked && !gate.block && !!it.riskCfg && !!q && q > 0n;
-  const m1 = it.markPrice;
-  // USD entry is a way to type the size: the order itself is always the asset quantity
-  const flip = () => box.convert(q && q > 0n ? (inUsd ? formatUnits(tokenQty(q, per), 6, 6) : formatUnits((q * m1) / 1_000_000n, 6, 2)) : "", !inUsd);
-  const setQty = (v: bigint) => box.type(inUsd ? formatUnits((v * m1) / 1_000_000n, 6, 2) : formatUnits(tokenQty(v, per), 6, 6));
-  // leverage = order value / the equity this order can use; the slider sets the size and stops where the market (or the collateral) does
-  const maxNotional = max !== null ? (max * m1) / 1_000_000n : 0n;
-  const levOf = (n: bigint) => (equity > 0n ? Number((n * 100n) / equity) / 100 : 0);
-  const maxLev = Math.floor(levOf(maxNotional) * 10) / 10, lev = notional !== null ? levOf(notional) : 0;
-  const setLev = (x: number) => { const v = m1 > 0n ? (equity * BigInt(Math.round(x * 100)) * 10_000n) / m1 : 0n; setQty(max !== null && (v > max || x >= maxLev) ? max : v); };
-  const send = () => { if (!canSend) return; void m.trade(it.riskCfg!, buys, q!, gate.quote?.limitPx, box.sending()); };
-  const held = it.limitsInput?.taker?.signed ?? 0n;
+  const { a, seatsOnly, box, inUsd, equity, max, noFree, size, per, q, connected, hasAccount, busy, blocked, gate, tooBig, notional, asset, feeBps, spreadBps, canSend, flip, setQty, lev, maxLev, setLev, send, held } = useCoreOrder({ it, m, buys });
   const side = (long: boolean) => {
     const c = long ? "var(--long)" : "var(--short)", on = buys === long;
     return (
@@ -257,54 +188,8 @@ const Pad: FC<{ children: ReactNode }> = ({ children }) => <div className="mx-au
 /** where orders go to the price servers the ticket says when the price is too far off: they know better than the feed account, and a line up here that comes and goes moves the buttons */
 const noted = (x: MarketItem): MarketItem => (x.bySeat && x.priceCheck === "far" ? { ...x, priceCheck: undefined } : x);
 
-/** as it stands when it cannot be decoded: then it is no address either, and the page says so */
-const decoded = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
-
-/** an adapter that is not there this long after the page started is not coming soon */
-const UNANSWERED_MS = 2_000;
-const useAfter = (on: boolean, ms: number): boolean => {
-  const [due, setDue] = useState(false);
-  useEffect(() => { if (!on) { setDue(false); return; } const t = setTimeout(() => setDue(true), ms); return () => clearTimeout(t); }, [on, ms]);
-  return on && due;
-};
-
 export default function LeanTrade({ market: marketProp }: { market?: string }) {
-  const params = useParams<{ slab?: string }>();
-  const market = marketProp ?? (params?.slab ? decoded(params.slab) : undefined);
-  const app = useLeanApp();
-  const m = useOrderedMarkets(true);
-  const names = useMarketNames();
-  const w = useWalletCompat();
-  const valid = useMemo(() => { try { return market ? new PublicKey(market).toBase58() : null; } catch { return undefined; } }, [market]);
-  // /trade without an address opens on the first market that trades now and STAYS there: the list changes its order with every trade, and a price can go quiet, but the
-  // person has typed a size for the market they see
-  const typedFor = useTypedOwner("order");
-  const [opened, setOpened] = useState<string | null>(null);
-  const want = valid ?? opened ?? typedFor; // typedFor: a size was typed, the page was left and opened again
-  const unanswered = useAfter(!app.adapter, UNANSWERED_MS);
-  const it = useMemo(() => {
-    if (!m.items) return undefined;
-    if (want) return m.items.find((x) => x.address.toBase58() === want) ?? (m.isEarly ? undefined : null); // a market of one's own that is not open yet is not in the page's file
-    // without an address: a market that was really read before one that is only saved
-    const said = saidEarly(), read = m.isEarly ? m.ordered.filter(m.fromLive) : [], pool = read.length ? read : m.ordered;
-    return pool.find((x) => x.address.toBase58() === said && tradesNow(x)) ?? opensOn(pool) ?? (m.isEarly ? undefined : null);
-  }, [m.items, m.ordered, m.isEarly, want]);
-  // a saved copy in place of the live market, because a read was refused or not answered or the list is old: the market is shown, with no ticket (nothing is sized or signed from
-  // it). A market the live list has keeps its ticket whatever else was refused. "not answered": the RPC client tries a refused read again for half a minute before there is an error
-  const lookOnly = !!m.isEarly && !(!!it && m.fromLive(it)) && (!!app.error || !!m.failing || unanswered || (m.earlyAt !== undefined && Date.now() - m.earlyAt >= MAX_TOTAL_AGE_MS));
-  const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
-  useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
-  const [side, setSide] = useChoice<"long" | "short">("order", seen ?? "", "long"), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
-  const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, lookOnly ? null : it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
-  const row = usePositions().rows?.find((r) => r.key === it?.address.toBase58()), entry = row?.entry ?? null;
-  // a market made a moment ago is in the list before its pool is (just-launched.ts): it is looked for until the pool is there too
-  const looking = useLookFor(want && (it === null || it?.trading?.stage === "no-risk") ? want : null, m.refresh);
-  // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
-  const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want));
-  const name = it ? m.nameOf(it) : want ? shortKey(want) : "Trade";
-  const liveOf = useLivePrices(it ? [it] : []), now = it ? liveOf(it) : undefined, title = it && now ? `${name} ${tokenPxText(now.px, tokensPer(it))} | Percolator` : null;
-  useEffect(() => { if (title) document.title = title; }, [title]);
-
+  const { app, m, names, w, valid, want, unanswered, it, lookOnly, buys, setBuys, seat, row, entry, looking, live, name, now } = useTradePage(marketProp);
 
   return (
     <div data-testid="lean-trade-page" data-engine="lean" className="mx-auto min-h-[calc(100dvh-48px)] max-w-[1920px] pb-24 md:pb-6">
