@@ -4,136 +4,36 @@
  * The order box of a market whose pool is traded through the price servers. The first trade is one approval (account here, this browser's key, money), then the order fills; every later
  * order needs no wallet window. When the servers are away the wallet can still close, on the chain.
  */
-import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
+import { useEffect, useRef, type FC, type ReactNode } from "react";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button } from "@/components/ui/Button";
-import { formatUnits, parseUnits } from "@/lib/engine/units";
-import { equityForOpening, HALTED_LINE, opensPosition, tradeGate } from "@/lib/engine/addons/views/quote";
-import { maxOrderQty } from "@/lib/engine/addons/views/limits";
-import { capLine, openBlockLine, priceAgeText } from "@/lib/engine/addons/views/user-price";
-import { marketGroup } from "@/lib/engine/addons/views/market-order";
+import { formatUnits } from "@/lib/engine/units";
+import { priceAgeText } from "@/lib/engine/addons/views/user-price";
 import { slotsToText } from "@/lib/engine/slot-time";
-import { isMarketStale, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { seatWorth, sinceRead, type Live } from "@/hooks/lean/addons/useLivePrice";
+import { type Live } from "@/hooks/lean/addons/useLivePrice";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { BoxNote } from "@/components/lean/BoxNote";
-import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
-import { CLOSE_ASK_BPS, basePrice, closeGapBps, pricesKnown, tooFarApart } from "@/lib/engine/addons/seat/servers";
 import { closeLine } from "@/lib/engine/addons/seat/read";
-import { exitWorst } from "@/lib/engine/addons/seat/flow";
-import { PART, expectedFill, offText, partTooSmall, pct, priceNow, pricedInput } from "@/lib/engine/addons/seat/cost";
+import { offText, partTooSmall, pct, priceNow } from "@/lib/engine/addons/seat/cost";
 import { KEY_SLOTS, loses } from "@/lib/engine/addons/seat/plans";
-import { mayFast, nothingLeft, paysOut, poolAlive, slotHere, waysHere } from "@/lib/engine/addons/seat/way-out";
-import { APART, ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, MARK_OLD_SLOTS, markOld, markStopped, NO_CAP, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, ASK_STAYS, noPriceYet, OWED, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
-import { leverRange, marketLeverage, opening, qtyForLever, roomLeft, whyNoMore, type Lever, type LeverRange } from "@/lib/engine/addons/seat/leverage";
-import { afterOrder } from "@/lib/engine/after-order";
-import { seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
-import { freeOf } from "@/lib/engine/addons/seat/free";
-import { pnlParts } from "@/lib/engine/addons/seat/pnl";
+import { mayFast, paysOut, poolAlive, slotHere } from "@/lib/engine/addons/seat/way-out";
+import { ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, ASK_STAYS, noPriceYet, OWED, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
+import { marketLeverage, roomLeft, whyNoMore } from "@/lib/engine/addons/seat/leverage";
 import { xs } from "@/lib/engine/addons/views/limits";
+import { closeFacts, useSeatMoney, type CloseItem, type MoneyItem } from "./seat-ticket/close";
+import { useSeatOrder } from "./seat-ticket/order";
 import { LeverSlider } from "./LeverSlider";
 import { BusyButton, ring } from "@/components/lean/app/kit";
 import { SplitLine } from "@/components/lean/app/SplitLine";
 import { pnlText, pnlTone } from "@/components/lean/app/PositionCells";
-import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText, tokensPer, toUnits } from "@/lib/engine/per-token";
-import { useLeanAccount, useLeanAppFaucet } from "@/components/lean/app/LeanAppProvider";
+import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText } from "@/lib/engine/per-token";
 import { Notice, explorerTx, inputCls, mono, shortKey, usd } from "@/components/lean/app/ui";
 
-const BPS = 10_000n;
-
 const label = "text-[12px] text-[var(--text-secondary)]";
-const FIRST_DEPOSIT = 100_000_000n;
 
 export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void }> = ({ it, d, buys, setBuys }) => {
-  const a = useLeanAccount(), faucet = useLeanAppFaucet(), connected = !!a.wallet;
-  // the wallet's part of a page that just opened is on its way: that is worth a line only when it takes long
-  const [late, setLate] = useState(false); useEffect(() => { const t = setTimeout(() => setLate(true), 3_000); return () => clearTimeout(t); }, []);
-  const box = useTypedAmount("order", it.address.toBase58()), /* a first deposit that may still land keeps its amount and stays locked: the box is not empty when it is empty, it then offers the usual amount again */ cashBox = useTypedAmount("seat-first", it.address.toBase58(), true), inUsd = box.usd, money = cashBox.text;
-  // a token's own unit says little (1000NEET), so the box starts in dollars; whoever changes that keeps their choice
-  useEffect(() => { if (box.text === null && !box.usd) box.convert("", true); }, [it.address.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
-  // sizes are typed and read in tokens; `q` and every price below stay in the market's units, which is what is signed
-  const per = tokensPer(it), px = (v: bigint) => tokenPxText(v, per);
-  const asset = it.asset ?? "units", view = d.view, noSeat = view === null, pos = view?.account.positions[0];
-  const held = pos ? (pos.side === "long" ? pos.size : -pos.size) : 0n;
-  const base = basePrice(d.lane.prices, it.markPrice, buys), capUsd = d.lane.capUsd ?? it.tokenPrice?.capUsd;
-  const input = pricedInput(it.limitsInput, base, capUsd, held);
-  const walletMoney = a.tokenBalance ?? 0n;
-
-  // money: what is here already, plus what goes in with this press
-  const start = walletMoney < FIRST_DEPOSIT ? walletMoney - (walletMoney % 10_000n) : FIRST_DEPOSIT; // whole cents: what the box shows is what is taken
-  const paying = noSeat ? (money === null ? start : parseUnits(money, 6)) : 0n, short = paying !== null && paying > walletMoney;
-  const settled = view ? view.account.capital + view.account.lockedMargin : 0n;
-  const equity = noSeat ? paying ?? 0n : equityForOpening(view?.account.equity ?? 0n, settled, 0n, held !== 0n);
-  // leverage and the largest order: by the money that is left after the fee and the distance of the fill from the mark, which is what the program checks (seat/leverage.ts)
-  const adds = held === 0n || (held > 0n) === buys, behind = noSeat ? paying ?? 0n : !view ? 0n : view.account.equity < settled ? view.account.equity : settled;
-  const holds = held < 0n ? -held : held, turns = adds ? 0n : holds, core = it.coreState, room_ = core ? core.maxOi - (buys ? core.oiLong : core.oiShort) : undefined;
-  // without the market's fee nothing about an opening can be said
-  const bet: Omit<Lever, "money"> | null = it.limitsInput && it.margins && base > 0n ? { limits: it.limitsInput, mark: it.markPrice, base, capUsd, held: adds ? holds : 0n, turns, buys, feeBps: it.margins.tradeFeeBps, ...(room_ !== undefined && room_ >= 0n && core!.maxOi > 0n ? { room: room_ } : {}) } : null;
-  const lever: Lever | null = bet && connected && behind > 0n ? { ...bet, money: behind } : null;
-  const range = (() => { try { return lever ? leverRange(lever) : null; } catch { return null; } })();
-  const max = range ? turns + range.most : (() => { try { return input && equity > 0n ? maxOrderQty(input, { buys, equity }) : null; } catch { return null; } })();
-  // the size starts empty: one press must not open a position nobody chose
-  const size = box.text ?? "", entered = parseUnits(size, 6);
-  const q = entered === null ? null : inUsd ? (base > 0n ? (entered * 1_000_000n) / base : null) : toUnits(entered, per), notional = q ? (q * base) / 1_000_000n : null;
-
-  const opens = !!q && opensPosition(held, buys, q), gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(it.priceCheck === "far" && pricesKnown(d.lane.prices) ? { ...it, priceCheck: undefined } : it), it.asset ?? "", per);
-  const sideOi = it.limitsInput ? (buys ? it.limitsInput.market.oiLong : it.limitsInput.market.oiShort) : 0n;
-  // the smaller of what the pool can take and what the token's own pools allow
-  const free = it.limits ? ((buys ? it.limits.roomBuy : it.limits.roomSell) * base) / 1_000_000n : null, usedUsd = ((it.limits ? (buys ? it.limits.usersLong : it.limits.usersShort) ?? sideOi : sideOi) * (base > it.markPrice ? base : it.markPrice)) / 1_000_000n, under = capUsd == null ? null : capUsd > usedUsd ? capUsd - usedUsd : 0n;
-  const room = free === null ? under : under === null || free < under ? free : under;
-  const users = it.limits ? (buys ? it.limits.usersLong : it.limits.usersShort) ?? sideOi : sideOi, dear = base > it.markPrice ? base : it.markPrice;
-  // the part of the order that opens: the rest closes what is held on the other side
-  const added = q && q > turns ? q - turns : 0n;
-  // the program counts all of a side after the fill, at the mark: what the pool holds on this side is closed by the order, not added to
-  const cap = opens && q ? capLine(capUsd == null ? undefined : { capUsd }, dear, users > sideOi - q ? users : sideOi - q, added) : null;
-  const small = opens && notional !== null && !!d.lane.minUsd && notional < d.lane.minUsd ? `The smallest order here is ${usd(d.lane.minUsd)}.`
-    : !opens && !!q && q < (held < 0n ? -held : held) && partTooSmall(notional, d.lane.minUsd) ? `The smallest part you can close is ${usd(d.lane.minUsd! / PART)}. All of it can always be closed.` : null;
-  // with the market's figures, the exact question is whether the program takes it at this price
-  const after = lever && added > 0n ? opening(lever, added, 0n) : null;
-  const over = opens && added > 0n && (lever ? !after : max !== null && max > 0n && q! * 100n > max * 101n);
-  const tooBig = over && max !== null && max > 0n ? `The most you can open now is about ${inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}.` : null;
-  const ended = marketGroup(it) === "ended" ? "This market has ended: you cannot open here." : null;
-  // both are answers the program or the servers would give anyway: said before the press, for openings only
-  const waits = !opens ? null : capUsd === 0n ? NO_CAP : it.limits && tooFarApart(d.lane.prices, it.markPrice, it.limits.spreadBps) ? (it.funding.kind === "relay" && it.funding.dtSlots > MARK_OLD_SLOTS ? markOld(slotsAge(it.funding.dtSlots)) : APART) : null;
-  // with a position the line beside Close says it
-  const away = d.lane.away, down = away && held === 0n ? awayText(d.lane.unknown, false) : null;
-  const nothing = added > 0n && opens && !!lever && range?.most === 0n ? whyNoMore(lever, 0n) : null;
-  const noFee = opens && !it.margins ? "Loading this market's fee, wait a few seconds." : null;
-  // a wallet that has been read and pays nothing in: the button would only be grey
-  const empty = connected && noSeat && a.tokenBalance != null && !!q && !(paying && paying > 0n) ? (walletMoney === 0n ? "Your wallet has no test USDC yet." : "Enter how much USDC to put in.") : null;
-  const stop = ended ?? down ?? (gate.block === HALTED_LINE && isMarketStale(it) && it.funding.kind === "relay" ? markStopped(slotsAge(it.funding.dtSlots)) : gate.block) ?? noFee ?? waits ?? cap ?? small ?? tooBig ?? nothing ?? empty;
-  // an order that only makes the position smaller goes with a wider limit: getting out matters more than the last tenth
-  const worst = gate.quote?.limitPx ?? exitWorst(base, buys);
-  // what it will fill at, by the numbers its limit is made of; with an empty box what the smallest order would get, so that a crowded side shows before anybody types
-  const least = base > 0n ? ((d.lane.minUsd || 1_000_000n) * 1_000_000n) / base + 1n : 0n;
-  const cost = (q && gate.block) || (!it.margins && (opens || !q)) ? null : expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd, held, buys, qty: q ? q : least, feeBps: it.margins?.tradeFeeBps ?? 0n }), from = q ? "" : "from ";
-  const busy = d.busy !== null || a.actions.busy !== null, asked = !!view?.seat.asked;
-  const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !box.resting && !(noSeat && cashBox.resting) && !stop && !away && !asked && !!q && q > 0n && (noSeat ? !!paying && paying > 0n && !short : equity > 0n || !opens);
-  const send = () => { if (canSend && q) void d.trade({ buys, qty: q, worst, reduceOnly: !opens }, d.mayTrade ? undefined : noSeat ? { amount: paying ?? 0n, done: cashBox.sending(formatUnits(start, 6, 2)) } : { amount: 0n }, box.sending()); };
-  const asText = (v: bigint) => (inUsd ? formatUnits((v * base) / 1_000_000n, 6, 2) : formatUnits(tokenQty(v, per), 6, 6));
-  const setQty = (v: bigint) => box.type(asText(v));
-  // the last leverage chosen: while the box still holds what the slider put there, the size follows the money. A price that moves changes nothing in the box
-  const here = it.address.toBase58(), [pick, setPick] = useState<{ at: string; x: number; text: string } | null>(null);
-  const atLever = (l: Lever, r: LeverRange, x: number) => asText((l.turns ?? 0n) + (x >= r.max ? r.most : qtyForLever(l, x, r.most)));
-  const choose = (x: number) => { if (!lever || !range) return; const text = atLever(lever, range, x); setPick({ at: here, x, text }); box.type(text); };
-  // the money box, which also carries the size along
-  const moneyBox = { locked: cashBox.locked, type: (typed: string) => {
-    cashBox.type(typed);
-    const m = parseUnits(typed, 6);
-    if (pick?.at !== here || pick.text !== box.text || !bet || !m || m <= 0n) return;
-    const l = { ...bet, money: m }, r = leverRange(l);
-    if (r.most === 0n) return;
-    const text = atLever(l, r, pick.x); setPick({ ...pick, text }); box.type(text);
-  } };
-  const liq = after && cost?.opens && it.margins && it.limitsInput ? afterOrder({ held, buys, qty: q!, px: cost.px, mark: it.markPrice, feeBps: cost.feeBps, mmBps: closeLine(it.margins, !!it.limitsInput.book), minMm: it.limitsInput.market.minMm, imBps: it.margins.imBps, equity: noSeat ? behind : view!.account.equity, others: false }).liq : null;
-  const verb = buys ? "Buy" : "Sell", amount = notional ? usd(notional) : "";
-
-  // the words on the button, held while it is working: the panel can learn of the new seat half way, and the button must not change its size under a finger
-  const go = noSeat ? `Deposit ${paying ? `${usd(paying)} ` : ""}and ${verb.toLowerCase()} ${amount}` : d.mayTrade || !view || !d.knows ? `${verb} ${amount}` : `Allow and ${verb.toLowerCase()} ${amount}`;
-  const sending = d.busy === "buy" || d.busy === "sell", said = useRef(go);
-  if (!sending) said.current = go;
-  const closing = !!cost && !cost.opens, lost = !!lever && (adds || added > 0n);
+  const { a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, start, money, short, max, size, q, notional, range, lever, adds, added, after, over, room, worst, cost, from, busy, gate, stop, away, canSend, send, asText, setQty, choose, moneyBox, liq, go, sending, said, closing, lost } = useSeatOrder({ it, d, buys });
 
   const side = (long: boolean) => {
     const c = long ? "var(--long)" : "var(--short)", on = buys === long;
@@ -262,30 +162,16 @@ const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bi
 };
 
 /** close: at once through the servers, else on the chain with the wallet */
-export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<MarketItem, "limitsInput" | "margins" | "unitExp" | "coreState" | "official">>; d: SeatDesk }> = ({ it, d }) => {
-  const per = tokensPer(it), px = (v: bigint) => tokenPxText(v, per);
-  const pos = d.view?.account.positions[0], s = d.view?.seat;
-  if (!pos || !s) return null;
-  // what can be done here is way-out.ts's to say. "clear": no order ends this position, Core's own clearing does
-  const { steps, endIn } = waysHere(d.view!, it, d.lane.slot), ended = !nothingLeft(pos);
+export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
+  const f = closeFacts(it, d);
+  if (!f) return null;
+  const { per, px, pos, s, steps, endIn, ended, buys, base, worst, off, gap, far, way, worth, winners, cost, byWallet, so, comes, at, entry } = f;
   if (steps.includes("clear")) return (
     <div className="mt-2" data-testid={ended ? "seat-ended" : "seat-nothing-left"}>
       <Notice tone="warn">{ended ? ENDED : NOTHING_LEFT}<BusyButton size="sm" className="mt-2 block" variant="secondary" data-testid="seat-clear" disabled={d.busy !== null} busy={d.busy === "clear"} onClick={() => void d.clear()}>{ended ? "Take it out" : "Clear it away"}</BusyButton></Notice>
     </div>
   );
-  const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), off = d.busy !== null;
-  const gap = closeGapBps(d.lane.prices, it.markPrice, buys), far = gap >= CLOSE_ASK_BPS, way = buys ? "above" : "below", worth = (share: number) => (pos.size * BigInt(share) * base) / 100_000_000n;
-  const winners = !!it.limitsInput?.book?.closeWinners;
-  const held = buys ? -pos.size : pos.size, cost = expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd: null, held, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n });
-  const byWallet = d.lane.away || d.byWallet;
-  // what closing all of it would come to: the result so far, and the distance of the closing price from the market's
-  const book = it.margins && d.view ? seatBook(d.view) : null, market = d.view?.core?.market ?? it.coreState;
-  const so = book && it.margins ? pnlParts(book, market, it.markPrice, it.margins.tradeFeeBps) : null;
-  const comes = so && cost ? so.net + ((held > 0n ? 1n : -1n) * pos.size * (cost.px - (market?.markPrice ?? it.markPrice))) / 1_000_000n : null;
   const noPrice = endIn !== undefined && <p data-testid="seat-end-in" className="mt-2 text-[12px] text-[var(--warning)]">{noPriceYet(slotsToText(endIn))}</p>;
-  // the same result in its parts, at the price a close would fill at: entry against price, in words
-  const at = book && it.margins && cost ? pnlParts(book, market, it.markPrice, it.margins.tradeFeeBps, cost.px) : so;
-  const entry = d.view ? seatEntry(d.view) : null;
   let asked: ReactNode = null;
   if (s.asked) {
     if (steps.includes("again")) return (
@@ -355,14 +241,10 @@ export const SeatClose: FC<{ it: Pick<MarketItem, "markPrice"> & Partial<Pick<Ma
 const Loses: FC<{ d: SeatDesk }> = ({ d }) => { const k = d.view ? loses(d.view.seat, d.myKey) : null; return k ? <span data-testid="seat-loses"> Four devices may trade already, so {shortKey(k)} loses its place.</span> : null; };
 
 /** the money in this market: in, out, and which devices may trade with it */
-export const SeatMoney: FC<{ d: SeatDesk; it: Pick<MarketItem, "limitsInput"> & Partial<Pick<MarketItem, "coreState" | "official" | "mint">>; /** the price now: what the money is worth is counted at it */ live?: Live }> = ({ d, it, live }) => {
-  const v = d.view, a = useLeanAccount(), box = useTypedAmount("seat-money", v?.address.toBase58() ?? "", true), text = box.text ?? "";
-  if (!a.wallet || !v) return null;
-  const amount = parseUnits(text, 6), over = amount !== null && a.tokenBalance != null && amount > a.tokenBalance, off = d.busy !== null, pos = v.account.positions[0];
-  const still = off || box.resting;
-  const { steps, wait } = waysHere(v, it, d.lane.slot), out = steps.includes("take") || steps.includes("part");
-  const free = freeOf(v.account, it.limitsInput, v.core), tooMuch = amount !== null && free !== null && amount > free;
-  const gain = pos && live ? sinceRead(pos, live) : 0n, worth = seatWorth(v.account, live), posNow = pos ? pos.notional + (pos.side === "long" ? gain : -gain) : 0n;
+export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what the money is worth is counted at it */ live?: Live }> = ({ d, it, live }) => {
+  const m = useSeatMoney(d, it, live);
+  if (!m) return null;
+  const { v, a, box, text, amount, over, off, pos, still, wait, out, free, tooMuch, worth, posNow } = m;
   return (
     <section data-testid="seat-money-panel" aria-label="Your money in this market" className="border border-[var(--border)] bg-[var(--panel-bg)] p-3.5">
       <h2 className={label}>Your money in this market</h2>
