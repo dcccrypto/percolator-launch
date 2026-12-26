@@ -113,7 +113,7 @@ export const BufferBlock: FC<{ ctx: AddonsContext; wallet: PublicKey | null; mar
           <p data-testid="buffer-risk" className="text-warn">A crash can take all of it. Put in only what you can lose.</p>
           <Field label="Add to the loss buffer" unit="USDC" testid="buffer-amount" value={text} readOnly={amountBox.locked} onChange={amountBox.type}
             note={typeof balance === "bigint" ? `${usd(balance)} in wallet` : undefined} onMax={balance ? () => amountBox.type(formatUnits(balance, 6, 6)) : undefined} />
-          <p className="text-label text-soft">One approval. You can ask for it back at any time. The earliest it can leave is {slotsToText(p.data.withdrawDelaySlots > p.data.cooldownSlots ? p.data.withdrawDelaySlots : p.data.cooldownSlots)} after you put it in{into ? "; adding more starts that time again for all of it" : ""}.</p>
+          <p className="text-label text-soft">One approval. You can ask for it back at any time. It can leave {slotsToText(p.data.withdrawDelaySlots)} after you ask{p.data.cooldownSlots > p.data.withdrawDelaySlots ? `, and not before ${slotsToText(p.data.cooldownSlots)} after you put it in${into ? "; adding more starts that time again for all of it" : ""}` : ""}. Until then it still pays losses.</p>
           <Button kind="act" full data-testid="buffer-add-submit" disabled={busy || amountBox.resting || !!problem} busy={busy} onClick={() => void add()}>Add to the buffer</Button>
           {text && problem && <span data-testid="buffer-problem" className="text-label text-warn">{problem}</span>}
           <BoxNote boxes={[amountBox]} busy={busy} testid="buffer-wait" />

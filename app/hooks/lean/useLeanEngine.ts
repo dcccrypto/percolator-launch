@@ -75,10 +75,10 @@ export async function readTokenBalance(connection: Connection, ata: PublicKey): 
   }
 }
 
-export function useLeanData(adapter: EngineAdapter | null, connection: Connection, owner: PublicKey | null, refreshMs = LEAN_MARK_POLL_MS, surface: Surface = TICKET_PAGE): LeanData {
+export function useLeanData(adapter: EngineAdapter | null, connection: Connection, owner: PublicKey | null, refreshMs = LEAN_MARK_POLL_MS, surface: Surface = TICKET_PAGE, /** the wallet has something in a market, or that is not known */ holds = true): LeanData {
   // Each read keeps its own interval. Only on a page where no amount depends on it (`surface`, lib/feed/surfaces.ts), and only for a wallet with nothing at stake, may a live push feed stretch it.
   const me = owner?.toBase58() ?? null;
-  const idle = !owner; // whoever has a wallet connected may have money in a pool: their numbers keep their interval
+  const idle = !owner || !holds; // whoever has money in a pool keeps the interval of their numbers
   // A visitor without a wallet only looks at the list: 30 s. With a wallet connected the marks matter for a trade, so the caller's refreshMs (10 s) applies.
   const listKey = owner ? "wallet" : "visitor";
   const markets = usePolled<EngineMarket[]>(["lean-markets", listKey], adapter ? `lean-markets:${listKey}` : null, () => adapter!.getMarkets(), LEAN_POLL_OPTS, { oldMs: owner ? refreshMs : Math.max(refreshMs, 30_000), maySlow: idle, ticket: surface.list, dataAgeMs: owner ? 0 : VISITOR_FILE_AGE_MS });

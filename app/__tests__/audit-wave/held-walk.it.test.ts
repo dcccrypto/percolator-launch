@@ -69,6 +69,7 @@ const SCENES: Record<string, Scene> = {
   "450 empty seats in front of the one who stays away": { ...plain, seats: [{ ...L10 }, { ...L10, here: true, out: true }], to: 118, empty: 450, state: "ending" },
   "a flat winner beside one who can pay": { ...plain, seats: [{ ...L10, here: true, out: true }, { ...S10 }], to: 110 },
   "a flat winner beside a broke one": { ...plain, pool: 5_000, seats: [{ money: 1_000, qty: 5, long: false, here: true, out: true }, { money: 150, qty: 2.5, long: true }], to: 35 },
+  "a flat winner in a market off the list": { ...plain, pool: 5_000, seats: [{ money: 1_000, qty: 5, long: false, here: true, out: true }, { money: 150, qty: 2.5, long: true }], to: 35, hidden: true },
   "a flat winner whom thirteen absent pay, five at a time": { ...plain, pool: 4_000, seats: [{ ...S10, qty: 13, money: 4_000, here: true, out: true }, ...of(13, { money: 500, qty: 1.5, long: true })], to: 80 },
   "a flat winner where the market was settled short": { ...plain, pool: 3_000, seats: [{ money: 1_000, qty: 5, long: false, here: true, out: true }, { money: 150, qty: 2.5, long: true }], to: 35, state: "ended" },
   "the other side cut to nothing, its owner can pay": { ...plain, seats: [{ money: 400, qty: 7, long: true }, { money: 4_000, qty: 7, long: false }], to: 35, cut: true, late: true, buffer: 2_000 },
