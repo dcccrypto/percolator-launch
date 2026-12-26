@@ -72,6 +72,7 @@ describe.skipIf(!SDK)("a stopped launch that has money in it", () => {
     const p = await people(); stopAt(p, 1); await p.press(); const [u] = await p.left(); expect(u!.state.stage).toBe("made"); p.w.warp(400n); const record = u!.launch.record;
     expect((await p.press({ resume: record, deps: clock() })).stage).toBe(`The price servers have not agreed on a price for this token yet. ${GO_ON_MADE}`);
     expect((await p.press({ resume: record, deps: { feed: async () => ({ status: "refused", reasons: ["No."] }) } })).stage).toBe(`No. ${REFUSED_MADE}`);
+    alive(p); expect((await token(p, u!.launch.mint, clock())).stage).toBe("ready"); // no money of theirs is in the first one: Launch is free to make another
   }, 60_000);
   it("the deposit into the buffer names the least it takes: every share but the program's own", async () => {
     const p = await people(); let least = 0n; const usual = p.deps().sender; await p.press({ deps: { sender: async (x: Any) => { if (x.plan.label === STEPS[1]) least = x.plan.instructions[2].data.readBigUInt64LE(9); return usual(x); } } });
