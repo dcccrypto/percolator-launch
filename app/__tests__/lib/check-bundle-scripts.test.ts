@@ -68,5 +68,5 @@ describe("check-bundle-styles", () => {
     expect(missing(theme, good.replace(/\.text-body\{[^}]*\}/, ""))).toEqual([".text-body { font-size: 13px }"]);
     expect(missing(theme, good.replace("font-size:13px", "font-size:16px"))).toEqual([".text-body { font-size: 13px }"]);
   });
-  it("runs in the build, before anything is served", () => { expect(readFileSync(path.join(process.cwd(), "package.json"), "utf8")).toContain("next build && node scripts/check-bundle-styles.mjs"); });
+  it("runs in the build, before anything is served", () => { expect(readFileSync(path.join(process.cwd(), "package.json"), "utf8")).toContain("check-bundle-rpc-keys.mjs && node scripts/check-bundle-styles.mjs"); });
 });
