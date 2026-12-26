@@ -4,6 +4,10 @@ import { SITE_NAME, SITE_URL, TWITTER_HANDLE } from "@/lib/seo";
 import { fetchMarketMeta, formatUsd } from "@/lib/market-meta";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { marketSchema, breadcrumbSchema } from "@/lib/structured-data";
+import { isLeanEngine } from "@/lib/engine/config";
+
+/** the Lean app names a market by its token's ticker alone */
+const perp = () => (isLeanEngine() ? "" : "-PERP");
 
 export async function generateMetadata({
   params,
@@ -20,7 +24,7 @@ export async function generateMetadata({
   const url = `${SITE_URL}${path}`;
 
   const sym = market?.symbol || "";
-  const title = sym ? `${sym}-PERP Perpetual Futures` : "Perpetual Futures Market";
+  const title = sym ? `${sym}${perp()} Perpetual Futures` : "Perpetual Futures Market";
   const priceStr = market?.price ? ` Mark price ${formatUsd(market.price)}.` : "";
   const description = sym
     ? `Trade ${sym} perpetual futures on Percolator — on-chain, permissionless, and self-custodial.${priceStr} Live funding, deep liquidity, no signup, on Solana.`
@@ -70,7 +74,7 @@ async function TradeJsonLd({ slab }: { slab: string }) {
         marketSchema({ symbol: sym, path }),
         breadcrumbSchema([
           { name: "Markets", path: "/markets" },
-          { name: sym ? `${sym}-PERP` : "Market", path },
+          { name: sym ? `${sym}${perp()}` : "Market", path },
         ]),
       ]}
     />

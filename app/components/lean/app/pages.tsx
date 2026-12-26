@@ -6,26 +6,28 @@
  */
 import dynamic from "next/dynamic";
 import { isLeanEngine } from "@/lib/engine/config";
+import { TradeFramePage } from "./trade/TradeFrame";
 
 const skeleton = () => <div className="mx-auto mt-6 h-[60vh] max-w-[1100px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" aria-busy="true" />;
 /** `at` = the route's path. The page the visitor is on is fetched as soon as this file runs, not after the whole app has started (about half a second sooner). */
-const page = <P extends object>(at: string, load: () => Promise<{ default: React.ComponentType<P> }>) => {
+const page = <P extends object>(at: string, load: () => Promise<{ default: React.ComponentType<P> }>, loading: () => React.ReactElement = skeleton) => {
   if (isLeanEngine() && typeof window !== "undefined" && `${window.location.pathname}/`.startsWith(`/${at}/`)) load().catch(() => {}); // a failed early fetch is asked again by the page itself
-  return dynamic(load, { ssr: false, loading: skeleton });
+  return dynamic(load, { ssr: false, loading });
 };
 
 export const LeanHomeMarkets = dynamic(() => import("./pages/LeanHomeMarkets"), { ssr: false });
 export const LeanMarkets = page("markets", () => import("./pages/LeanMarkets"));
-export const LeanTrade = page<{ market?: string }>("trade", () => import("./pages/LeanTrade"));
+export const LeanTrade = page<{ market?: string }>("trade", () => import("./pages/LeanTrade"), () => <TradeFramePage />);
 export const LeanPortfolio = page("portfolio", () => import("./pages/LeanPortfolio"));
 export const LeanDashboard = page("dashboard", () => import("./pages/LeanDashboard"));
 export const LeanWallet = page("wallet", () => import("./pages/LeanWallet"));
 export const LeanTrader = page<{ wallet?: string }>("trader", () => import("./pages/LeanTrader"));
 export const LeanCreate = page("create", () => import("./pages/LeanCreate"));
-export const LeanMyMarkets = page("my-markets", () => import("./pages/LeanMyMarkets"));
-export const LeanEarn = page<{ market?: string }>("earn", () => import("./pages/LeanEarn"));
+export const LeanMyMarkets = page("my-markets", () => import("./pages/LeanToMyMarkets")); // a part of the portfolio
+/** /earn, /earn/<market> and /stake are not offered on the Lean engine */
+export const LeanEarn = page("earn", () => import("./pages/LeanToMyMarkets"));
 export const LeanEarnRisk = page("earn/risk", () => import("./pages/LeanEarnRisk"));
-export const LeanStake = page("stake", () => import("./pages/LeanStake"));
+export const LeanStake = page("stake", () => import("./pages/LeanToMyMarkets"));
 export const LeanLeaderboard = page("leaderboard", () => import("./pages/LeanLeaderboard"));
 export const LeanAnalytics = page<{ market?: string }>("analytics", () => import("./pages/LeanAnalytics"));
 export const LeanFaucet = page("faucet", () => import("./pages/LeanFaucet"));

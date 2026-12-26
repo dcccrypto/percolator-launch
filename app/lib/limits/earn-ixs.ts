@@ -22,6 +22,7 @@ import { encodeRequestRedeemLpSharesV22 } from "@/lib/v22/sdk/v22-wire";
 import { buildLpVaultCrankFeesIx, withBoundVaultLpTail } from "./p3-ix";
 import type { EarnMarketLayout } from "./earn-market-layout";
 import { MARKET_MODE_LIVE, TAG_DEPOSIT_TO_LP_VAULT, TAG_EXECUTE_REDEMPTION, TAG_REQUEST_REDEEM_LP_SHARES } from "./constants";
+import { isRefusedAfterSigning } from "@/lib/error-text";
 
 export type EarnOp = typeof TAG_DEPOSIT_TO_LP_VAULT | typeof TAG_REQUEST_REDEEM_LP_SHARES | typeof TAG_EXECUTE_REDEMPTION;
 
@@ -291,7 +292,7 @@ export async function sendWithHarvestOn84<T>(p: {
   try {
     return await p.send(await p.build(false));
   } catch (e) {
-    if (!p.isHarvestPendingRefusal(e)) throw e;
+    if (!p.isHarvestPendingRefusal(e) || isRefusedAfterSigning(e)) throw e;
     return p.send(await p.build(true));
   }
 }
@@ -306,7 +307,7 @@ export async function sendWithUpgradeRetry<T>(attempt: () => Promise<T>, isVersi
   try {
     return await attempt();
   } catch (e) {
-    if (!isVersionRefusal(e)) throw e;
+    if (!isVersionRefusal(e) || isRefusedAfterSigning(e)) throw e;
     invalidateUpgradeDetection();
     return attempt();
   }

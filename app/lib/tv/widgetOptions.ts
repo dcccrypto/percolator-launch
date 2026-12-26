@@ -99,6 +99,8 @@ export interface BuildOptionsInput {
   savedData: object | null;
   timezone: string;
   debug: boolean;
+  /** offer the library's own save / load layout menu */
+  layouts?: boolean;
 }
 
 export function buildWidgetOptions(i: BuildOptionsInput): TvWidgetOptions {
@@ -121,7 +123,7 @@ export function buildWidgetOptions(i: BuildOptionsInput): TvWidgetOptions {
     loading_screen: { backgroundColor: active.bg, foregroundColor: "#9945FF" },
     toolbar_bg: active.bg,
     enabled_features: fs.enabled,
-    disabled_features: fs.disabled,
+    disabled_features: i.layouts ? fs.disabled.filter((f) => f !== "header_saveload") : fs.disabled,
     favorites: { intervals: ["1", "5", "15", "60", "240", "1D"] },
     time_frames: [
       { text: "1d", resolution: "5", description: "1 day" },

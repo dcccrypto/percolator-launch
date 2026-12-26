@@ -2,7 +2,8 @@
 
 /** /try: how to try the devnet app in five minutes: wallet on devnet, test funds, a first trade, what is limited today, and a way to tell us what broke. */
 import { useState } from "react";
-import { Button, ButtonLink } from "@/components/ui/Button";
+import { BusyButton } from "../kit";
+import { ButtonLink } from "@/components/ui/Button";
 import { Notice, PageShell, Panel } from "../ui";
 
 type Kind = "bug" | "idea" | "other";
@@ -37,7 +38,7 @@ export function FeedbackBox() {
         placeholder="What did you do, and what happened?"
         className="w-full rounded-sm border border-[var(--border)] bg-transparent p-3 text-[13px] text-[var(--text)] placeholder:text-[var(--text-dim)]" />
       <div className="flex items-center gap-3">
-        <Button variant="glow" size="md" data-testid="lean-feedback-send" loading={busy} disabled={busy || message.trim().length < 8} onClick={() => void send()}>Send</Button>
+        <BusyButton variant="glow" size="md" data-testid="lean-feedback-send" busy={busy} disabled={busy || message.trim().length < 8} onClick={() => void send()}>Send</BusyButton>
         {note && <span data-testid="lean-feedback-note" role="status" className={`text-[13px] ${note.ok ? "text-[var(--long)]" : "text-[var(--short)]"}`}>{note.text}</span>}
       </div>
     </div>
@@ -58,7 +59,7 @@ export default function LeanTry() {
         <p className="text-[13px] text-[var(--text-secondary)]">Connect your wallet and claim test USDC, plus a little devnet SOL for fees.</p>
       </Panel>
       <Panel title="3. Make a trade" testid="lean-try-trade" right={<ButtonLink href="/markets" size="sm" variant="glow">Pick a market</ButtonLink>}>
-        <p className="text-[13px] text-[var(--text-secondary)]">Deposit, choose long or short, open. Close and withdraw any time.</p>
+        <p className="text-[13px] text-[var(--text-secondary)]">Deposit, open a long or a short, close it, withdraw.</p>
       </Panel>
       <Panel title="4. Launch your own market" testid="lean-try-launch" right={<ButtonLink href="/create" size="sm" variant="glow">Launch</ButtonLink>}>
         <p className="text-[13px] text-[var(--text-secondary)]">Pick a token and set the dials. It opens for trading in about a minute.</p>
@@ -67,7 +68,7 @@ export default function LeanTry() {
         <summary className="cursor-pointer">Good to know</summary>
         <ul className="mt-2 list-disc space-y-1 pl-5">
           <li>Test network only. Balances and markets can be reset without notice. Beta software, not audited.</li>
-          <li>A market with no recent price pauses by itself. You can still close.</li>
+          <li>A market with no recent price pauses by itself, until a price lands.</li>
           <li>If the network is busy, wait a few seconds and press again. Your funds are not touched.</li>
           <li>More devnet SOL: <a className="underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a></li>
         </ul>

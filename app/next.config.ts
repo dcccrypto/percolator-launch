@@ -77,11 +77,6 @@ const TV_FRAME_CSP = [
 // version omits them from the NextConfig type — hence the `as NextConfig` cast below.
 /** Lean engine build (NEXT_PUBLIC_PERCOLATOR_ENGINE=lean): only then is the browser Buffer polyfill routed to the `buffer` package (BigInt accessors). A default (rust) build keeps Next's own polyfill, exactly as before. */
 const LEAN_BUILD = process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE?.trim().toLowerCase() === "lean";
-// a typo here would ship the wrong liquidation copy, so it fails the build (lib/engine/core-rules.ts reads the same value)
-const CORE_RULES = process.env.NEXT_PUBLIC_LEAN_CORE_RULES?.trim();
-if (CORE_RULES && CORE_RULES !== "leg-v1" && CORE_RULES !== "portfolio-v1") throw new Error(`NEXT_PUBLIC_LEAN_CORE_RULES must be "leg-v1" or "portfolio-v1", not "${CORE_RULES}"`);
-const EARN_RULES = process.env.NEXT_PUBLIC_LEAN_EARN_RULES?.trim();
-if (EARN_RULES && EARN_RULES !== "leg-v1" && EARN_RULES !== "portfolio-v1") throw new Error(`NEXT_PUBLIC_LEAN_EARN_RULES must be "leg-v1" or "portfolio-v1", not "${EARN_RULES}"`);
 
 const nextConfig = {
   env: {
@@ -154,6 +149,8 @@ const nextConfig = {
         headers: [
           // Clickjacking protection — SAMEORIGIN allows Privy embedded wallet iframes
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
+          // An address that is given to a few people only (a test build): no search engine may list it
+          ...(process.env.LEAN_UNLISTED === "1" ? [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] : []),
           // MIME sniffing protection
           { key: "X-Content-Type-Options", value: "nosniff" },
           // Referrer control

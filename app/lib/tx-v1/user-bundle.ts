@@ -25,6 +25,7 @@
  * (micro-lamports/CU for legacy; the same total in lamports for v1).
  */
 import { errorText } from "@/lib/error-text";
+import { isRateLimitText } from "@/lib/errorMessages";
 import {
   Keypair,
   PublicKey,
@@ -58,6 +59,7 @@ import {
   getFreshBlockhash,
   clampPriorityFee,
   getPriorityFee,
+  notTaken,
   pollConfirmation,
   presimulateOrThrow,
   signAllCompat,
@@ -613,7 +615,7 @@ async function sendV1Plan<T>(txs: readonly PackedTx<T>[], c: SendCtx & { rawSign
         // sent", never a resend.
         sig = v1TransactionSignature(wires[k]!);
       } else {
-        if (k === 0) throw e;
+        if (k === 0) throw isRateLimitText(errorText(e)) ? notTaken(e) : e; // signed: only the user opens the wallet again
         throw new PartialBundleError(`Transaction ${k + 1} of ${wires.length} failed after ${k} landed`, sigs, k, e);
       }
     }

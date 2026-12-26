@@ -8,7 +8,7 @@ import { PublicKey } from "@solana/web3.js";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { useLeanApp } from "../LeanAppProvider";
 import { HistoryTable, StatusBadge, useMarketNames, useOrderedMarkets } from "../shared";
-import { DeploymentGate, Empty, PageShell, Panel, Stat, StatGrid, mono, shortKey } from "../ui";
+import { DeploymentGate, Empty, RETRYING_TEXT, PageShell, Panel, Stat, StatGrid, mono, shortKey } from "../ui";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
 
@@ -50,13 +50,13 @@ function Profile({ wallet }: { wallet: string }) {
       </Panel>
       <HistoryTable trader={wallet} names={names} limit={50} testid="lean-trader-history" />
       <Panel title="Markets launched" testid="lean-trader-created" pad={false}>
-        {!m.items ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">{m.error ?? "Loading…"}</p> : created.length === 0 && (listIncomplete(m.items) || feedUnchecked(m.items, wallet)) ? (
+        {!m.items ? <p className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">{m.error ? RETRYING_TEXT : "Loading…"}</p> : created.length === 0 && (listIncomplete(m.items) || feedUnchecked(m.items, wallet)) ? (
           <p data-testid="lean-trader-created-unread" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">This wallet's markets could not be loaded right now. It retries on its own.</p>
         ) : created.length === 0 ? (
           <p data-testid="lean-trader-created-empty" className="px-4 pb-4 text-[13px] text-[var(--text-secondary)]">No markets launched by this wallet.</p>
         ) : created.map((it) => (
           <div key={it.address.toBase58()} data-testid="lean-trader-created-row" className="flex items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3">
-            <Link className="text-[14px] font-semibold text-[var(--text)] hover:text-[var(--accent)]" href={`/trade/${it.address.toBase58()}`}>{m.nameOf(it)}</Link>
+            <Link className="text-[14px] font-semibold text-[var(--text)] hover:text-[var(--accent-text)]" href={`/trade/${it.address.toBase58()}`}>{m.nameOf(it)}</Link>
             <div className="min-w-0 flex-1"><MarketNotes it={it} /></div>
             <StatusBadge it={it} />
           </div>

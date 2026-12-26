@@ -62,3 +62,12 @@ describe("one-shot reads (feeds, launch environment)", () => {
     expect(LEAN_ONCE_OPTS.refreshWhenHidden).toBe(false);
   });
 });
+
+describe("invalidateDeduped", () => {
+  it("the next read of an account goes to the chain; a scan shared for a minute stays", async () => {
+    const { dedupeConnection: dedupe, invalidateDeduped, sharedRead: share } = await import("@/lib/engine/poll");
+    let reads = 0, scans = 0; const c = dedupe({ getAccountInfo: async (_k: string) => ++reads }), scan = () => share("t:inv-dedupe", 60_000, async () => ++scans);
+    await c.getAccountInfo("a"); await c.getAccountInfo("a"); await scan(); expect([reads, scans]).toEqual([1, 1]);
+    invalidateDeduped(); await c.getAccountInfo("a"); await scan(); expect([reads, scans]).toEqual([2, 1]);
+  });
+});

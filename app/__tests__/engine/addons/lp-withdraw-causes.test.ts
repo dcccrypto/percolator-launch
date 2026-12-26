@@ -10,7 +10,8 @@
  * Ported from the council's probes: attacker-r2-probe.test.ts (R1-R11), risk-a-probe.test.tsx (N4 is in lean-my-markets-scan-failed.test.tsx).
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction } from "@solana/web3.js";
+import { clockInfo } from "../helpers/clock";
 import { TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import bs58 from "bs58";
 process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE = "lean";
@@ -18,11 +19,11 @@ const NET = vi.hoisted(() => ({ n: "devnet" }));
 vi.mock("@/lib/config", async (o) => ({ ...(await o<object>()), getConfig: () => ({ network: NET.n, rpcUrl: "http://x/api/rpc" }), getNetwork: () => NET.n }));
 const k = () => Keypair.generate().publicKey;
 const me = Keypair.generate(), owner = me.publicKey;
-const P = k(), DEX = k(), MKT = k(), RC_PROG = k(), CFG = k(), MINT = k(), VAULT = k(), LPP = k(), RXL = k(), RXS = k();
-const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rxLong: RXL, rxShort: RXS, rcLong: 0n, rcShort: 0n, padBps: 0n, rxHeldL: 0n, rxHeldS: 0n };
+const P = k(), DEX = k(), MKT = k(), RC_PROG = k(), CFG = k(), MINT = k(), VAULT = k(), LPP = k();
+const cfg = { percolator: P, dex: DEX, market: MKT, lpAuth: owner, lpPortfolio: LPP, rcLong: 0n, rcShort: 0n, padBps: 0n, marketId: 1n };
 vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()), parseOwnedRiskCfg: () => cfg }));
 vi.mock("@percolator/lean", async (o) => ({ ...(await o<object>()),
-  parseMarket: () => ({ status: 0, statusName: "Active", markPrice: 150_000_000n, imBps: 1000n, tradeFeeBps: 10n, minMm: 1000n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n }),
+  parseMarket: () => ({ marketId: 1n, status: 0, statusName: "Active", markPrice: 150_000_000n, imBps: 1000n, tradeFeeBps: 10n, minMm: 1000n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n }),
   parsePortfolio: (b: Buffer) => ({ capital: b.readBigUInt64LE(8), totalLockedMm: 0n, legs: [] }) }));
 import { withdrawPress, REFUSALS, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { dedupeConnection } from "@/lib/engine/poll";
@@ -66,7 +67,7 @@ const FAULTS: Fault[] = [
 const DECLINES = { plain: () => new Error("User rejected the request."), window: () => new Error("The wallet already has a request window open. Finish or close it first."), type: () => new TypeError("x is not a function"), code4001: () => Object.assign(new Error("User rejected the request."), { code: 4001 }), wrapped4001: () => Object.assign(new Error("Wallet sign failed"), { error: Object.assign(new Error("rejected"), { code: 4001 }) }) } as const;
 const e = (d: Buffer, o: PublicKey, lamports = 1) => ({ data: [d.toString("base64"), "base64"], owner: o.toBase58(), lamports, executable: false, rentEpoch: 0, space: d.length });
 const SYS = new PublicKey("11111111111111111111111111111111");
-const acct = (key: string) => key === owner.toBase58() ? (W.lamports > 0 ? e(Buffer.alloc(0), SYS, W.lamports) : null) : key === MKT.toBase58() ? e(Buffer.alloc(64), P) : key === LPP.toBase58() ? e(pf(1_000_000_000n), P) : key === RXL.toBase58() || key === RXS.toBase58() ? e(pf(7_000_000n), P) : key === ATA.toBase58() ? (W.noAta ? null : e(tok(100n), TOKEN_PROGRAM_ID)) : key === CFG.toBase58() ? e(Buffer.alloc(8), RC_PROG) : key === DEX.toBase58() ? e(Buffer.alloc(64), P) : null;
+const acct = (key: string) => key === SYSVAR_CLOCK_PUBKEY.toBase58() ? e(clockInfo(1).data, clockInfo(1).owner) : key === owner.toBase58() ? (W.lamports > 0 ? e(Buffer.alloc(0), SYS, W.lamports) : null) : key === MKT.toBase58() ? e(Buffer.alloc(64), P) : key === LPP.toBase58() ? e(pf(1_000_000_000n), P) : key === ATA.toBase58() ? (W.noAta ? null : e(tok(100n), TOKEN_PROGRAM_ID)) : key === CFG.toBase58() ? e(Buffer.alloc(8), RC_PROG) : key === DEX.toBase58() ? e(Buffer.alloc(64), P) : null;
 const X = { hangBalFrom: null as number | null, edge429: false, lateFirstBal: false, balHttp: 0, topUpAtSim: false, hangStatus: false };
 const AFTER_OUTCOME_FORBIDDEN = new Set(["getBalance", "getTransaction", "getAccountInfo", "getMultipleAccounts", "getMinimumBalanceForRentExemption", "getRecentPrioritizationFees", "getLatestBlockhash", "getSlot"]);
 const LIM = new Set<string>(["getBalance"]); const SEEN: string[] = [];
@@ -89,6 +90,7 @@ const http = async (_u: unknown, init: { body: string }) => {
   }
   if (m === "getAccountInfo" && W.dex429 && q.params[0] === DEX.toBase58()) { W.injected = true; return new Response(RLS, { status: 429 }); }
   if (m === "getAccountInfo") return ok({ context: ctx, value: acct(q.params[0]) });
+  if (m === "getMultipleAccounts" && W.dex429 && q.params[0].includes(DEX.toBase58())) { W.injected = true; return new Response(RLS, { status: 429 }); } // the SDK reads the dex together with the clock
   if (m === "getMultipleAccounts") return ok({ context: ctx, value: q.params[0].map(acct) });
   if (m === "getGenesisHash") return ok(W.genesis);
   if (m === "isBlockhashValid") return ok({ context: ctx, value: true });
@@ -110,13 +112,12 @@ const sign = async (t: Transaction) => { W.prompts++; t.partialSign(me); return 
 const press = async (wallet: object = { signTransaction: sign }, conn0 = mkConn(), realClient = false) => {
   const conn = dedupeConnection(conn0), deployment = { programs: { percolator: P }, dex: DEX, quoteMint: MINT, markets: {} };
   const ctx = { conn, lean: { isTransientError: () => true, explainError: () => "named", deployment, client: realClient ? new LeanClient(conn as never, deployment as never) : { vaultAccounts: async () => { const i = await conn.getAccountInfo(DEX, "confirmed"); if (!i) throw new Error("dex: account not found"); return { dex: DEX, mint: MINT, vault: VAULT }; } } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
-  return withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, ...wallet } as never }, { cfgAddress: CFG, src: 0, amount: AMT });
+  return withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, ...wallet } as never }, { cfgAddress: CFG, amount: AMT });
 };
 const reset = (lamports = 1e9) => { skewMs += 3_600_000; __resetLandedForTest(); W.n = 0; W.seq = []; W.fault = null; W.injected = false; W.forwarded = false; W.sends = 0; W.prompts = 0; W.lamports = lamports; W.simN = 0; W.noAta = false; W.genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG"; W.dex429 = false; W.fault2 = null; W.simErr = null; W.seen = new Map(); };
-const f0 = { closed: false, stays: null, held: 0n };
 const text = (r: PressOutcome) => (r.kind === "sent" ? "" : r.text);
 const causes = (t: string) => ({
-  refusal: Object.keys(REFUSALS).some((c) => t.includes(REFUSALS[+c](f0).slice(0, 45))) || /The network refused the withdrawal/.test(t),
+  refusal: Object.keys(REFUSALS).some((c) => t.includes(REFUSALS[+c].slice(0, 45))) || /The network refused the withdrawal/.test(t),
   noSol: /enough SOL/i.test(t), decline: /did not approve it/.test(t), notSent: /Nothing was sent/.test(t),
 });
 type Exp = { rc?: boolean; low?: boolean; decline?: boolean };
@@ -185,11 +186,11 @@ describe("the table: faults thrown at every call of the press and at the wallet;
     const f1036 = (name: string) => FAULTS.find((x) => x.name === name)!;
     for (const [name, method] of [["struct-1036@withdraw-test", "simulateTransaction"], ["struct-1036@withdraw-send", "sendTransaction"]] as const) {
       reset(); W.fault = { method, nth: 0, f: f1036(name), phase: "other" }; const r = await press();
-      expect(r.kind, name).toBe("refused"); expect(text(r), name).toContain(REFUSALS[1036](f0).slice(0, 45)); expect(W.prompts).toBe(method === "simulateTransaction" ? 0 : 1); expect(W.forwarded).toBe(false);
+      expect(r.kind, name).toBe("refused"); expect(text(r), name).toContain(REFUSALS[1036].slice(0, 45)); expect(W.prompts).toBe(method === "simulateTransaction" ? 0 : 1); expect(W.forwarded).toBe(false);
     }
     for (const [name, method] of [["struct-1036@ata-test", "simulateTransaction"], ["struct-1036@ata-send", "sendTransaction"]] as const) {
       reset(); W.fault = { method, nth: 0, f: f1036(name), phase: "other" }; const r = await press();
-      expect(text(r), name).not.toContain(REFUSALS[1036](f0).slice(0, 45)); expect(text(r), name).toMatch(/\(ref [A-Z]+(-[A-Z]+)?-1036\)/);
+      expect(text(r), name).not.toContain(REFUSALS[1036].slice(0, 45)); expect(text(r), name).toMatch(/\(ref [A-Z]+(-[A-Z]+)?-1036\)/);
     }
   });
   it("no SOL is ever named (council r5 H1): a failed press with an empty or low wallet shows the one neutral sentence with its ref, and nothing is read after the test run's answer", async () => {
