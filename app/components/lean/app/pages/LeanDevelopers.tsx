@@ -1,14 +1,12 @@
 "use client";
 
 /** /developers on the Lean engine: this deployment's program ids, quote mint, the public indexer endpoints and the SDK. */
-import { indexerUrl } from "@/components/lean/HistoryPanel";
 import useSWR from "swr";
-import { leanDeploymentUrl } from "@/lib/engine/config";
+import { indexerUrl } from "@/components/lean/HistoryPanel";
+import { leanDeploymentInline, leanDeploymentUrl } from "@/lib/engine/config";
+import { AddressLine, Card, DataTable, Page, type Column } from "../../kit";
 import { useLeanApp } from "../LeanAppProvider";
-
-/** the programs this launch uses; other ids in the manifest (risk_controller_legacy, _v8c) are not listed */
-const RELEASE_SET = ["percolator", "oracle_adapter", "insurance_module", "percolator_vault", "launcher", "feed_relay", "risk_controller"];
-import { DeploymentGate, PageShell, Panel, explorerAddr, mono, tdCls, thCls } from "../ui";
+import { DeploymentGate, explorerAddr } from "../ui";
 
 const ENDPOINTS: { path: string; what: string }[] = [
   { path: "/lean/trades?trader=&market=&limit=", what: "Fills, liquidations and wind-down closes, newest first. Filter by trader wallet and market address." },
@@ -16,52 +14,66 @@ const ENDPOINTS: { path: string; what: string }[] = [
   { path: "/lean/events?actor=&market=&kind=&limit=", what: "Raw on-chain events (deposits, withdrawals, liquidations and more), newest first." },
 ];
 
+interface Manifest { programs?: Record<string, { id?: unknown }>; release?: { set?: unknown } }
+type Program = { name: string; id: string };
+
+/** old ids that stay in a manifest for reading old accounts: never listed */
+const LEGACY = /legacy|_v\d/i;
+
+/** the programs of the manifest's release (`release.set`, and the price feed beside it); a manifest without a release: all it has but the legacy ones */
+function releasePrograms(m: Manifest): Program[] {
+  const all = m.programs ?? {};
+  const set = Array.isArray(m.release?.set) ? m.release.set.filter((n): n is string => typeof n === "string") : null;
+  const names = set ? [...new Set([...set, "push_feed"])] : Object.keys(all);
+  return names.flatMap((name) => { const id = all[name]?.id; return !LEGACY.test(name) && typeof id === "string" ? [{ name, id }] : []; });
+}
+
+const COLUMNS: Column<Program>[] = [
+  { id: "name", label: "Name", phone: "lead", width: "14rem", cell: (p) => <span className="text-ink">{p.name}</span> },
+  { id: "id", label: "Program id", align: "left", phone: "foot", cell: (p) => <span className="fig whitespace-normal break-all text-soft">{p.id}</span> },
+  { id: "copy", label: "", phone: "side", cell: (p) => <AddressLine address={p.id} label="Id" bare /> },
+];
+
 export default function LeanDevelopers() {
   const app = useLeanApp();
   const base = indexerUrl();
-  // the full program list lives in the public deployment manifest; the adapter's info only carries the core ones
-  const man = useSWR(leanDeploymentUrl() ?? null, async (u: string) => ((await (await fetch(u)).json()) as { programs?: Record<string, { id?: string }> }).programs ?? {}, { revalidateOnFocus: false });
-  const fromManifest = Object.entries(man.data ?? {}).filter(([n, p]) => RELEASE_SET.includes(n) && typeof p.id === "string").map(([n, p]) => [n, p.id!] as const);
-  const programs = (fromManifest.length ? fromManifest : Object.entries(app.info?.programs ?? {}).map(([n, k]) => [n, k.toBase58()] as const)).sort(([a], [b]) => RELEASE_SET.indexOf(a) - RELEASE_SET.indexOf(b));
+  // the full program list lives in the public deployment manifest (inline first, as the adapter reads it); the adapter's info only carries the core ones
+  const inline = leanDeploymentInline(), url = leanDeploymentUrl();
+  const man = useSWR(inline ? "lean-manifest-inline" : (url ?? null), async () => (inline ? JSON.parse(inline) : await (await fetch(url!)).json()) as Manifest, { revalidateOnFocus: false });
+  const fromManifest = man.data ? releasePrograms(man.data) : [];
+  const programs = fromManifest.length ? fromManifest : man.isLoading ? undefined : Object.entries(app.info?.programs ?? {}).flatMap(([name, k]) => (k ? [{ name, id: k.toBase58() }] : []));
   const mint = app.info?.quoteMint.toBase58();
   return (
-    <PageShell testid="lean-developers-page" eyebrow="DEVELOPERS" title="Build on Percolator" subtitle="The programs, token and public data endpoints of this devnet deployment.">
+    <Page testid="lean-developers-page" title="Build on Percolator" sub="Programs, test token and public data of this deployment.">
       <DeploymentGate error={app.error} ready={!!app.adapter}>
-        <Panel title={`Programs${app.info?.cluster ? ` (${app.info.cluster})` : ""}`} testid="lean-dev-programs" pad={false}>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[560px]">
-              <thead><tr><th className={thCls}>Name</th><th className={thCls}>Program id</th></tr></thead>
-              <tbody>
-                {programs.map(([name, id]) => (
-                  <tr key={name} data-testid="lean-dev-program" data-name={name} className="border-t border-[var(--border)]">
-                    <td className={tdCls}>{name}</td>
-                    <td className={tdCls} style={mono}><a className="break-all hover:text-[var(--accent-text)]" href={explorerAddr(id)} target="_blank" rel="noreferrer">{id}</a></td>
-                  </tr>
-                ))}
-                {programs.length === 0 && <tr><td className={tdCls} colSpan={2}>No program ids in this deployment.</td></tr>}
-              </tbody>
-            </table>
-          </div>
-        </Panel>
-        <Panel title="Quote token" testid="lean-dev-mint">
-          <p className="text-[13px] text-[var(--text-secondary)]">Test USDC ({app.info?.quoteDecimals ?? 6} decimals), the collateral for every market.</p>
-          {mint ? <a data-testid="lean-dev-mint-link" className="mt-1 block break-all text-[13px] hover:text-[var(--accent-text)]" style={mono} href={explorerAddr(mint)} target="_blank" rel="noreferrer">{mint}</a> : null}
-        </Panel>
-        <Panel title="Public indexer" testid="lean-dev-indexer">
-          {base ? <p className="text-[13px] text-[var(--text-secondary)]">Read-only JSON over HTTP at <span data-testid="lean-dev-indexer-url" style={mono}>{base}</span>.</p> : <p className="text-[13px] text-[var(--text-secondary)]">No indexer is configured for this build.</p>}
+        <Card title={`Programs${app.info?.cluster ? ` (${app.info.cluster})` : ""}`} testid="lean-dev-programs">
+          <DataTable label="Programs" rows={programs} columns={COLUMNS} rowKey={(p) => p.name} rowTestid="lean-dev-program" rowProps={(p) => ({ "data-name": p.name })}
+            empty={<p className="px-3 pb-3 text-soft">No program ids in this deployment.</p>} />
+        </Card>
+        <Card title="Quote token" testid="lean-dev-mint" pad>
+          <p className="text-soft">Test USDC ({app.info?.quoteDecimals ?? 6} decimals), the collateral for every market.</p>
+          {mint ? (
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <a data-testid="lean-dev-mint-link" className="fig min-w-0 break-all py-2 text-ink hover:text-act" href={explorerAddr(mint)} target="_blank" rel="noreferrer">{mint}</a>
+              <AddressLine address={mint} label="Mint" bare />
+            </div>
+          ) : null}
+        </Card>
+        <Card title="Public indexer" testid="lean-dev-indexer" pad>
+          {base ? <p className="text-soft">Read-only JSON over HTTP at <span data-testid="lean-dev-indexer-url" className="fig break-all text-ink">{base}</span></p> : <p className="text-soft">No indexer is configured for this build.</p>}
           <ul className="mt-3 space-y-2">
             {ENDPOINTS.map((e) => (
-              <li key={e.path} data-testid="lean-dev-endpoint" className="text-[13px]">
-                <code className="break-all text-[var(--text)]" style={mono}>GET {e.path}</code>
-                <div className="text-[12px] text-[var(--text-secondary)]">{e.what}</div>
+              <li key={e.path} data-testid="lean-dev-endpoint">
+                <code className="fig break-all text-ink">GET {e.path}</code>
+                <div className="text-label text-soft">{e.what}</div>
               </li>
             ))}
           </ul>
-        </Panel>
-        <Panel title="SDK" testid="lean-dev-sdk">
-          <p className="text-[13px] text-[var(--text-secondary)]">TypeScript client for the Lean programs: <code style={mono}>@percolator/lean</code>. Use the program ids above for this deployment. Beta software on a test network: not audited for production use.</p>
-        </Panel>
+        </Card>
+        <Card title="SDK" testid="lean-dev-sdk" pad>
+          <p className="text-soft">TypeScript client: <code className="fig text-ink">@percolator/lean</code>, with the program ids above. Beta on a test network, not audited.</p>
+        </Card>
       </DeploymentGate>
-    </PageShell>
+    </Page>
   );
 }
