@@ -112,8 +112,9 @@ describe("Finding #13: Home page (/) in Lean long-tail mode contradicts any-toke
 
     mocks.leanEngine = true;
     render(<Home />);
-    fireEvent.click(screen.getByRole("button", { name: /Why it's different/i }));
+    expect(screen.getByText("Why it's different")).toBeTruthy(); // its text is in the page also while shut
     const said = document.body.textContent ?? "";
+    expect(said).toContain("Margins fixed at launch");
     expect(said).not.toMatch(/the majors|BTC, SOL|SOL or ETH/);
     expect(said).not.toContain("creator can still change the leverage limit");
   });

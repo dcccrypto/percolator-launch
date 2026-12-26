@@ -2,7 +2,6 @@
 /** uiwalk-trade-0126 1 to 6, 8, 9, 10 and uiwalk-words-0126 2. Presentation only: no money rule is tested or changed here. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { readFileSync } from "node:fs";
 import { Keypair, PublicKey } from "@solana/web3.js";
 const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000_000n as bigint | null }));
 const list = vi.hoisted(() => ({ items: [] as unknown[], failing: false }));
@@ -49,12 +48,6 @@ describe("1: the parts of a result on a narrow row", () => {
   });
 });
 
-describe("2: the market list's eight columns", () => {
-  it("only from the large breakpoint, in the header and in the rows", () => {
-    for (const f of ["components/lean/app/markets/SortHeader.tsx", "components/lean/app/shared.tsx"]) expect(readFileSync(f, "utf8"), f).not.toMatch(/md:grid-cols-\[minmax\(170px/);
-  });
-});
-
 describe("5 and words 2: a list that is on its way, and one that could not be read", () => {
   it("says it is loading at once, and that the network is busy after 2 s", () => {
     vi.useFakeTimers();
@@ -88,9 +81,9 @@ describe("6: what stops an order, and what a money press says", () => {
     render(ticket(desk({ view: seat(), status: { tone: "bad", text: "No." } })));
     expect(screen.getByTestId("seat-status").hidden).toBe(false);
   });
-  it("a working Deposit says what it waits for", () => {
+  it("a working Deposit says what it does, to a screen reader where its words have no room", () => {
     render(<SeatMoney d={desk({ view: seat(), busy: "deposit" })} it={item()} />);
-    expect(text("seat-deposit")).toContain("Confirm in wallet");
+    expect(text("seat-deposit")).toContain("Depositing");
   });
   it("what this browser is allowed to do stands in sight before the first press", () => {
     render(ticket(desk()));

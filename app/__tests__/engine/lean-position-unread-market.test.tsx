@@ -10,7 +10,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanAppFaucet: () => ({}), useLeanApp: () => ({ addons: { ctx: null } }),
 }));
 vi.mock("@/hooks/lean/useIndexStats", () => ({ useIndexStats: () => ({ forMarket: () => null, volumeOf: () => null }) }));
-import { PositionsTable } from "@/components/lean/app/shared";
+import { PositionsTable } from "./helpers/positions";
 import { foreignMarketLabel } from "@/lib/engine/lean";
 afterEach(cleanup);
 
