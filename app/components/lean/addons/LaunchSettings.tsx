@@ -15,13 +15,10 @@ import { slotsToText } from "@/lib/engine/slot-time";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { FeedOffer } from "@/lib/feeds/client";
 import { WILD_DAY_SWING, WILD_SPREAD_BPS } from "@/lib/feeds/rules";
-import { Help, labelCls } from "@/components/lean/app/kit";
-import { mono } from "@/components/lean/app/ui";
+import { Help, Notice, labelCls } from "@/components/lean/kit";
 import { Dial, nearestStop } from "./Dial";
 
-export const box = "rounded-[4px] border border-[var(--border)] bg-[var(--panel-bg)] p-4 sm:p-5";
-export const cap = "text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--text-secondary)]";
-const field = "block min-h-10 w-full rounded-[2px] bg-transparent text-center text-[20px] font-semibold tabular-nums focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] disabled:opacity-60";
+const field = "block min-h-10 w-full fig rounded-btn bg-transparent text-center text-xl font-semibold focus:outline-none focus-visible:outline-2 focus-visible:outline-act disabled:opacity-60";
 const U = 1_000_000n;
 export const dollars = (n: number) => `$${Math.floor(n).toLocaleString("en-US")}`;
 /** quote atoms with cents */
@@ -41,11 +38,11 @@ export const LEVERAGE_STOPS = Array.from({ length: Number((LEVERAGE_CHOICES[LEVE
 export const grouped = (t: string): string => (/^\d+(\.\d*)?$/.test(t) ? t.replace(/^\d+/, (i) => i.replace(/\B(?=(\d{3})+$)/g, ",")) : t);
 /** "20,000" as somebody pastes it: a comma counts as a separator only where one belongs */
 export const ungrouped = (t: string): string => { const x = t.trim().replace(/^\$/, ""); return /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(x) ? x.replace(/,/g, "") : x; };
-const long = (t: string) => (grouped(t).length > 7 ? "!text-[14px]" : "");
+const long = (t: string) => (grouped(t).length > 7 ? "!text-body" : "");
 /** the box always holds the plain number, so that selecting and typing over it works; at rest "1,000" is drawn over it */
-const amountField = (t: string) => `peer ${field} text-transparent focus:text-[var(--text)] ${long(t)}`;
+const amountField = (t: string) => `peer ${field} text-transparent focus:text-ink ${long(t)}`;
 const Grouped: FC<{ text: string; children: ReactNode }> = ({ text, children }) => (
-  <span className="relative block">{children}<span aria-hidden="true" className={`pointer-events-none absolute inset-0 flex items-center justify-center text-[20px] font-semibold tabular-nums text-[var(--text)] peer-focus:hidden ${long(text)}`} style={mono}>{grouped(text)}</span></span>
+  <span className="relative block">{children}<span aria-hidden="true" className={`pointer-events-none absolute inset-0 fig flex items-center justify-center text-xl font-semibold text-ink peer-focus:hidden ${long(text)}`}>{grouped(text)}</span></span>
 );
 const dialValue = (t: string): number => Number(parseUnits(t, 6) ?? 0n) / 1e6;
 
@@ -77,8 +74,8 @@ const Stairs: FC<{ steps: readonly { from: bigint; x100: bigint }[]; reach: bigi
   <ol className="mt-1 flex items-end gap-1" data-testid="launch-stairs" aria-label="Leverage by liquidity">
     {steps.map((s, i) => { const on = s.x100 <= reach; return (
       <li key={String(s.from)} data-on={on} className="min-w-0 flex-1">
-        <span className={`flex items-start justify-center rounded-[2px] border pt-1 text-[12px] font-semibold tabular-nums ${on ? "border-transparent bg-[var(--btn-primary-bg)] text-[var(--btn-primary-text)]" : "border-dashed border-[var(--border-hover)] text-[var(--text-secondary)]"}`} style={{ ...mono, height: 14 + Number(s.x100) / 8 }}>{lev(s.x100)}</span>
-        <span className="mt-1 block truncate text-center text-[11px] tabular-nums text-[var(--text-secondary)]">{i ? dollars(Number(s.from / U)) : "\u00a0"}</span>
+        <span className={`flex items-start justify-center fig rounded-[3px] border pt-1 text-label font-semibold ${on ? "border-transparent bg-act text-on-act" : "border-dashed border-line-strong text-soft"}`} style={{ height: 14 + Number(s.x100) / 8 }}>{lev(s.x100)}</span>
+        <span className="mt-1 block truncate text-center text-label tabular-nums text-soft">{i ? dollars(Number(s.from / U)) : "\u00a0"}</span>
       </li>); })}
   </ol>
 );
@@ -89,7 +86,7 @@ const Tile: FC<{ label: string; help?: ReactNode; helpAlign?: "left" | "right"; 
     {children}
   </div>
 );
-const big = "mt-1 text-[24px] font-semibold leading-8 tabular-nums text-[var(--text)]";
+const big = "fig mt-1 text-price font-semibold text-ink";
 
 export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, rewards }) => {
   const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), next = steps.find((s) => s.from > lpAtoms), trades = stepsUp(lpAtoms, dials);
@@ -102,73 +99,75 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
   const pays = depthUsd === null ? undefined : depthUsd * PUSH_PAYS_SHARE, thin = pays !== undefined && Number(lpAtoms / U) > pays;
   const width = side === null || !most ? 0 : Math.max(6, Math.sqrt(side / most) * 100);
   return (
-    <section data-testid="launch-settings" className="rounded-[4px] border border-[var(--border)] bg-[var(--panel-bg)] [&_button[aria-controls]]:!min-h-0 max-sm:[&_[role=note]]:w-56">
+    <section data-testid="launch-settings" className="rounded-panel bg-panel [&_button[aria-controls]]:!min-h-0 max-sm:[&_[role=note]]:w-56">
       <div className="grid grid-cols-2 gap-x-3 gap-y-6 px-3 py-5 sm:px-5 md:grid-cols-4">
         <Dial testid="dial-liquidity" label="Liquidity" unit="USDC" stops={LIQUIDITY_STOPS} value={dialValue(lp)} disabled={busy} onChange={(v) => setLp(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`} marks={steps.slice(1).map((s) => ({ at: Number(s.from / U), text: lev(s.x100) }))} warnFrom={pays}
           help={<>The other side of every trade. It earns the spread and loses when traders win. More of it lets traders hold more and, from the marks on the dial, use more leverage. {beforeDepositLine}</>}>
-          <Grouped text={lp}><input data-testid="launch-lp" aria-label="Liquidity in USDC" inputMode="decimal" autoComplete="off" className={amountField(lp)} style={mono} disabled={busy} value={lp} onChange={(e) => setLp(ungrouped(e.target.value))} /></Grouped>
+          <Grouped text={lp}><input data-testid="launch-lp" aria-label="Liquidity in USDC" inputMode="decimal" autoComplete="off" className={amountField(lp)} disabled={busy} value={lp} onChange={(e) => setLp(ungrouped(e.target.value))} /></Grouped>
         </Dial>
         <Dial testid="dial-buffer" helpAlign="right" label="Loss buffer" unit="USDC" stops={BUFFER_STOPS} value={dialValue(buf)} disabled={busy} onChange={(v) => setBuf(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`}
           help={<span data-testid="launch-buffer-effect">Pays first when a trader owes more than they have. If it runs out, the market closes and everyone is settled. {split ? `It gets ${pct(split.bufferBps)} of the fees, and you can take your part out ${slotsToText(split.bufDelay > split.bufCooldown ? split.bufDelay : split.bufCooldown)} after you ask.` : "It gets a part of the fees."}</span>}>
-          <Grouped text={buf}><input data-testid="launch-buffer" aria-label="Loss buffer in USDC" inputMode="decimal" autoComplete="off" className={amountField(buf)} style={mono} disabled={busy} value={buf} onChange={(e) => setBuf(ungrouped(e.target.value))} /></Grouped>
+          <Grouped text={buf}><input data-testid="launch-buffer" aria-label="Loss buffer in USDC" inputMode="decimal" autoComplete="off" className={amountField(buf)} disabled={busy} value={buf} onChange={(e) => setBuf(ungrouped(e.target.value))} /></Grouped>
         </Dial>
         <Dial testid="dial-spread" label="Spread" stops={SPREAD_STOPS} value={spreadBps} disabled={busy} onChange={setSpread} say={(v) => `${v / 100} percent`}
           help={<>What a trader pays on top of the price when they open, never when they close. It goes into your liquidity. Wider earns more per trade and may draw fewer traders. {terms ? `We suggest ${terms.spreadBps / 100}% for this token` : `We suggest ${WILD_SPREAD_BPS / 100}% for wild tokens`}: {WILD_SPREAD_BPS / 100}% is for one under 7 days old, or whose price swung more than {WILD_DAY_SWING * 100}% in a day. It protects you only partly against people who see the token&apos;s pools move first. Cannot be changed later.</>}>
-          <input data-testid="launch-spread" aria-label="Spread in percent" inputMode="decimal" autoComplete="off" className={`${field} text-[var(--text)]`} style={mono} disabled={busy} {...spreadBox} />
+          <input data-testid="launch-spread" aria-label="Spread in percent" inputMode="decimal" autoComplete="off" className={`${field} text-ink`} disabled={busy} {...spreadBox} />
         </Dial>
         <Dial testid="dial-lev" helpAlign="right" label="Top leverage" stops={LEVERAGE_STOPS} value={levNow} disabled={busy} onChange={putLev} say={(v) => `at most ${v} times`}
           help={<>The market never goes above this. Lower means traders can win and lose less against your liquidity. {top}× is the most there is: a position needs {Number(TOKEN_TERMS.imBps) / 100}% of its size as margin. Set at launch.</>}>
-          <input data-testid="launch-maxlev" aria-label="Highest leverage" inputMode="numeric" autoComplete="off" className={`${field} text-[var(--text)]`} style={mono} disabled={busy} {...levBox} />
+          <input data-testid="launch-maxlev" aria-label="Highest leverage" inputMode="numeric" autoComplete="off" className={`${field} text-ink`} disabled={busy} {...levBox} />
         </Dial>
       </div>
 
-      <dl data-testid="launch-terms" className="grid grid-cols-2 border-t border-[var(--border)] sm:grid-cols-3">
+      <dl data-testid="launch-terms" className="grid grid-cols-2 border-t border-line sm:grid-cols-3">
         <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green): a fifth of the liquidity you put in, less after a loss, and never more than the token's own pools can carry.">
-          <dd className={big} style={mono}>{side === null ? "…" : dollars(side)} <span className="text-[13px] font-normal text-[var(--text-secondary)]">a side</span></dd>
+          <dd className={big}>{side === null ? "…" : dollars(side)} <span className="text-body font-normal text-soft">a side</span></dd>
           <dd aria-hidden="true" className="mt-3 grid grid-cols-2 gap-0.5">
-            <span className="flex h-3 justify-end rounded-l-full bg-[var(--bg-surface)]"><span className="rounded-l-full bg-[var(--short)] transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${width}%` }} /></span>
-            <span className="flex h-3 rounded-r-full bg-[var(--bg-surface)]"><span className="rounded-r-full bg-[var(--long)] transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${width}%` }} /></span>
+            <span className="flex h-3 justify-end rounded-l-full bg-raised"><span className="rounded-l-full bg-short transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${width}%` }} /></span>
+            <span className="flex h-3 rounded-r-full bg-raised"><span className="rounded-r-full bg-long transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${width}%` }} /></span>
           </dd>
         </Tile>
-        <Tile label="You earn" testid="launch-earn" helpAlign="right" className="border-l border-[var(--border)]" help={money ? (
+        <Tile label="You earn" testid="launch-earn" helpAlign="right" className="border-l border-line" help={money ? (
           <span className="block space-y-1.5">
             <span className="flex justify-between gap-3"><span>Spread {spreadBps / 100}%, into your liquidity</span><span className="whitespace-nowrap tabular-nums">+{cents(money.spread)}</span></span>
             <span className="flex justify-between gap-3"><span>{split!.protocolBps + split!.bufferBps >= 10_000n ? "Your part of the fees: all of it goes to the loss buffer" : `Your ${yours} of the fees, paid to you`}</span><span className="whitespace-nowrap tabular-nums">+{cents(money.claim)}</span></span>
             <span className="flex justify-between gap-3"><span>Fee your liquidity pays as the other side</span><span className="whitespace-nowrap tabular-nums">−{cents(money.poolFee)}</span></span>
-            <span className="block border-t border-[var(--border-hover)] pt-1.5">Before the price moves. Then the price decides: winning traders are paid from your liquidity. The trading fee is {pct(TOKEN_TERMS.tradeFeeBps)}, only on opening, and the program keeps to the split below for as long as the market lives.</span>
+            <span className="block border-t border-line-strong pt-1.5">Before the price moves. Then the price decides: winning traders are paid from your liquidity. The trading fee is {pct(TOKEN_TERMS.tradeFeeBps)}, only on opening, and the program keeps to the split below for as long as the market lives.</span>
           </span>) : "Reading the fee split…"}>
-          <dd className={`${big} !text-[var(--long)]`} style={mono}><span data-testid="launch-earn-net">{money ? `+${cents(money.net)}` : "…"}</span></dd>
-          <dd className="text-[12px] leading-4 text-[var(--text)]">per {dollars(Number(EXAMPLE_OPEN / U))} traders open, before price moves</dd>
+          <dd className={`${big} !text-long`}><span data-testid="launch-earn-net">{money ? `+${cents(money.net)}` : "…"}</span></dd>
+          <dd className="text-label text-ink">per {dollars(Number(EXAMPLE_OPEN / U))} traders open, before price moves</dd>
           {split && (
             <dd data-testid="launch-split" className="mt-3">
               <span aria-hidden="true" className="flex h-2 gap-0.5 overflow-hidden rounded-full">
-                <span className="bg-[var(--long)]" style={{ width: yours }} /><span className="bg-[var(--accent)]" style={{ width: pct(split.bufferBps) }} /><span className="bg-[var(--text-dim)]" style={{ width: pct(split.protocolBps) }} />
+                <span className="bg-long" style={{ width: yours }} /><span className="bg-act" style={{ width: pct(split.bufferBps) }} /><span className="bg-mark" style={{ width: pct(split.protocolBps) }} />
               </span>
-              <span className="mt-1 block text-[11px] leading-4 text-[var(--text-secondary)]">Fees: {split.protocolBps + split.bufferBps >= 10_000n ? "" : `you ${yours}, `}buffer {pct(split.bufferBps)}, protocol {pct(split.protocolBps)}</span>
+              <span className="mt-1 block text-label text-soft">Fees: {split.protocolBps + split.bufferBps >= 10_000n ? "" : `you ${yours}, `}buffer {pct(split.bufferBps)}, protocol {pct(split.protocolBps)}</span>
             </dd>
           )}
         </Tile>
-        <Tile label="Leverage" testid="launch-leverage" className="border-[var(--border)] max-sm:col-span-2 max-sm:border-t sm:border-l" help={<span data-testid="launch-ladder-why">Every market opens at {lev(dials.lLaunch)}. Each trade adds 1×, at most one step in {slotsToText(dials.epochSlots)}, up to what your liquidity allows. Without trades our servers add the steps, about every 15 minutes. If losses take the liquidity under a step, the leverage falls back at once.</span>}>
+        <Tile label="Leverage" testid="launch-leverage" className="border-line max-sm:col-span-2 max-sm:border-t sm:border-l" help={<span data-testid="launch-ladder-why">Every market opens at {lev(dials.lLaunch)}. Each trade adds 1×, at most one step in {slotsToText(dials.epochSlots)}, up to what your liquidity allows. Without trades our servers add the steps, about every 15 minutes. If losses take the liquidity under a step, the leverage falls back at once.</span>}>
           <dd><Stairs steps={steps} reach={reach} /></dd>
-          <dd data-testid="launch-ladder" className="mt-2 text-[12px] leading-4 text-[var(--text)]">
+          <dd data-testid="launch-ladder" className="mt-2 text-label text-ink">
             Opens at {lev(dials.lLaunch)}{trades > 0 ? `, ${lev(reach)} after ${trades} trade${trades === 1 ? "" : "s"}.` : "."}{next ? ` ${lev(next.x100)} needs ${dollars(Number(next.from / U))}.` : reach === dials.lLaunch ? " Your cap." : ""}
           </dd>
         </Tile>
       </dl>
-      {rewards ? <div data-testid="launch-rewards" className="border-t border-[var(--border)] px-4 py-4 sm:px-5">{rewards}</div> : null}
-      {thin && <p data-testid="launch-thin" role="note" className="border-t border-[var(--border)] px-4 py-3 text-[13px] leading-5 text-[var(--warning)] sm:px-5">Too much for this token: above {dollars(pays)} a stranger can push its price in the DEX and earn from your liquidity, the coin&apos;s own creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}.</p>}
+      {rewards ? <div data-testid="launch-rewards" className="border-t border-line px-4 py-4 sm:px-5">{rewards}</div> : null}
+      {thin && <p data-testid="launch-thin" role="note" className="border-t border-line px-4 py-3 text-warn sm:px-5">Too much for this token: above {dollars(pays)} a stranger can push its price in the DEX and earn from your liquidity, the coin&apos;s own creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}.</p>}
     </section>
   );
 };
 
 /** the risk in one sentence, always on the page, and all that is known about it one press away */
 export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean }> = ({ wild = false }) => (
-  <div className="text-[13px] leading-5">
-    <p data-testid="launch-risk" className="text-[var(--warning)]">You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position. One open position, however small, keeps it locked in.</p>
+  <div>
+    <Notice tone="warn">
+    <p data-testid="launch-risk" className="text-warn">You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position. One open position, however small, keeps it locked in.</p>
     {/* 34 of 75 market runs at 1 % and 29 of 75 at 2 % on young or wild tokens: lanes/economics-1225/RESULT-c30.md section 3; the same 34 and 29 on the launch controller feda1b01 */}
-    {wild && <p data-testid="launch-wild" className="mt-1 text-[var(--warning)]">In 2 of 5 tests the creator lost money.</p>}
-    <details data-testid="launch-know" className="mt-1 text-[13px] text-[var(--text-secondary)]">
-      <summary className="inline-flex min-h-10 cursor-pointer select-none items-center text-[var(--text)] underline decoration-[var(--border-hover)] underline-offset-4">Risks</summary>
+    {wild && <p data-testid="launch-wild" className="mt-1 text-warn">In 2 of 5 tests the creator lost money.</p>}
+    </Notice>
+    <details data-testid="launch-know" className="mt-1 text-soft">
+      <summary className="inline-flex min-h-10 cursor-pointer select-none items-center text-ink underline decoration-line-strong underline-offset-4">Risks</summary>
       <ul className="max-w-[70ch] list-disc space-y-1.5 pb-2 pl-4">
         <li>Your liquidity earns the spread, and loses when traders win. {beforeDepositLine} A trader with a few dollars can keep all of it in for as long as they like, and you cannot end that alone today.</li>
         <li data-testid="launch-worst">In our tests at 1%, with nobody pushing the token&apos;s price, a creator earned about $11 for every $1,000 traded on ordinary tokens and $6 on wild or young ones, on average; at 2% about $15. On ordinary tokens 2 of 90 test runs, up to a week long, ended in a loss, the worst $53 down. On wild or young ones about 2 in 5 did, and 2% does not change that, the worst $276 down on $1,000 of liquidity. How much people will trade is not known: this is no income promise.</li>
