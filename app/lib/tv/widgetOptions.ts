@@ -50,6 +50,9 @@ const COMPACT_DISABLED = [
   "border_around_the_chart",
   "header_screenshot",
   "header_fullscreen_button",
+  // the stacked layout: the wheel is the page's, or a zoomed window cannot be scrolled over the chart
+  "mouse_wheel_scroll",
+  "mouse_wheel_scale",
 ];
 
 export function featuresets(mode: TvLayoutMode): { enabled: string[]; disabled: string[] } {

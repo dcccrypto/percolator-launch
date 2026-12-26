@@ -224,7 +224,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
             <div className="flex flex-col gap-3">
               {!T.busy && <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} />}
               <Steps steps={steps} at={T.busy ? T.stage : null} note={note} />
-              <Facts boxed testid="launch-pay"><Fact label="You pay" sub={`+ ${terms ? sol(needLamports) : "…"}`}>{usdc(choices.lpAmount + choices.bufAmount)} USDC</Fact></Facts>
+              <Facts boxed testid="launch-pay"><Fact label="You pay" /* a reserve: what a launch spends is less, and what is not spent stays in the wallet */ sub={`+ ${terms ? `up to ${sol(needLamports)}` : "…"}`}>{usdc(choices.lpAmount + choices.bufAmount)} USDC</Fact></Facts>
               {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If the page closes, press Launch again: a price feed that is paid for is not paid again." : "If the page closes, come back and press Finish launch. Do not start a second one."}</p> : null}
               {!T.busy && T.offer?.phase === "ready" && reasons.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-warn">{reasons.map((p) => <li key={p}>{p}</li>)}</ul>}
               {!T.busy && openAlready && <p data-testid="launch-second" className="text-warn">You have a {token.symbol} market that is not open yet. Finish launch (above) continues it. Launching here makes a second market and pays again.</p>}

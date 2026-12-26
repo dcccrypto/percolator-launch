@@ -20,6 +20,9 @@ const SHORT_SOL = /Insufficient SOL for transaction fees.*?Balance: ([\d.]+) SOL
 const SHORT_TOKEN = /token refused: custom 1 \(1\)/;
 /** Core's margin and free-funds refusals (107 / 108), as the trade and withdraw flows word them */
 const NO_MARGIN = /not enough (?:margin|free funds) on one side of this trade/, NO_FREE = /^withdraw: .*\(108\)/;
+/** the request never got an answer: offline, or the node is not reachable (Chrome, Firefox and Safari word it differently). It may have been a send, so it says to look */
+export const NO_NETWORK_TEXT = "Network error — cannot reach Solana RPC. Check your internet connection and try again. If you had just sent something, check the page first.";
+const NO_NETWORK = /failed to fetch|fetch failed|networkerror when attempting|TypeError: (?:load failed|network ?error)|^load failed$/i;
 const sol = (s: string, up = false): string => { const n = Number(s) * 1e4; return ((up ? Math.ceil(n) : Math.floor(n)) / 1e4).toFixed(4); };
 /** the node's own words for a transaction it did not take, with no number of ours in them: raw JSON and a program's address */
 const RAW_FAILURE = /InstructionError|Error processing Instruction \d/;
@@ -40,5 +43,6 @@ export function friendlyRpcError(e: unknown): string {
   const refusal = /may still land|did not say whether/i.test(m) ? null : programRefusal(m);
   if (refusal) return refusal;
   if (RATE.test(m)) return RATE_LIMITED_TEXT;
+  if (NO_NETWORK.test(m) && !/may still land|did not say whether/i.test(m)) return NO_NETWORK_TEXT;
   return RAW_FAILURE.test(m) && !/may still land|did not say whether/i.test(m) ? `The network did not accept this. ${NO_MONEY} Reload the page and try again.` : m;
 }

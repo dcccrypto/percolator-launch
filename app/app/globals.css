@@ -211,6 +211,12 @@ html {
     scroll-padding-bottom: 80px;
   }
 }
+/* from a tablet up the status line (26 px, shell/StatusLine) stays at the foot: what the keyboard focuses must not come to rest under it, its ring included */
+@media (min-width: 768px) {
+  html {
+    scroll-padding-bottom: 30px;
+  }
+}
 
 @theme {
   --color-background: var(--bg);
