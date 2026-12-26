@@ -9,48 +9,21 @@
 import { describe, it, expect, beforeEach } from "vitest";
 
 // We test the pure logic directly — no DOM needed for the color definitions.
-// Import the theme constants by re-declaring them (mirrors useChartTheme internals).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DARK_THEME, LIGHT_THEME } from "@/hooks/useChartTheme";
 
-interface ChartTheme {
-  bg: string;
-  textColor: string;
-  gridColor: string;
-  borderColor: string;
-  upColor: string;
-  downColor: string;
-  volUpColor: string;
-  volDownColor: string;
-}
-
-const DARK_THEME: ChartTheme = {
-  bg: "#0D0D0F",
-  textColor: "rgba(255,255,255,0.45)",
-  gridColor: "rgba(255,255,255,0.04)",
-  borderColor: "rgba(255,255,255,0.06)",
-  upColor: "#22c55e",
-  downColor: "#ef4444",
-  volUpColor: "rgba(34,197,94,0.6)",
-  volDownColor: "rgba(239,68,68,0.6)",
-};
-
-const LIGHT_THEME: ChartTheme = {
-  bg: "#FAFAFD",
-  textColor: "rgba(13,14,21,0.65)",
-  gridColor: "rgba(0,0,0,0.05)",
-  borderColor: "rgba(0,0,0,0.10)",
-  upColor: "#16a34a",
-  downColor: "#dc2626",
-  volUpColor: "rgba(22,163,74,0.5)",
-  volDownColor: "rgba(220,38,38,0.5)",
-};
+const css = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");
+const token = (theme: "dark" | "light", name: string) => new RegExp(`--${name}:\\s*(#[0-9A-Fa-f]{6})`).exec(css.slice(css.indexOf(`[data-theme="${theme}"]`)))?.[1];
 
 describe("PERC-8181: TradingChart theme colors", () => {
-  it("dark theme has dark background", () => {
-    expect(DARK_THEME.bg).toBe("#0D0D0F");
-  });
-
-  it("light theme has light background", () => {
-    expect(LIGHT_THEME.bg).toBe("#FAFAFD");
+  it("the chart stands on the panel and its candles have the colours of the figures beside it", () => {
+    for (const [name, t] of [["dark", DARK_THEME], ["light", LIGHT_THEME]] as const) {
+      expect(t.bg).toBe(token(name, "panel-bg"));
+      expect(t.upColor).toBe(token(name, "long"));
+      expect(t.downColor).toBe(token(name, "short"));
+      expect(t.borderColor).toBe(token(name, "border"));
+    }
   });
 
   it("dark theme text is white-toned", () => {

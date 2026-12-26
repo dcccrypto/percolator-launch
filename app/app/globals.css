@@ -424,29 +424,9 @@ input[type="range"].k-slider:disabled::-webkit-slider-thumb { border-color: var(
   50% { opacity: 0; }
 }
 
-@keyframes cursor-fade-out {
-  0%, 70% { opacity: 1; }
-  100% { opacity: 0; }
-}
-
-
 .shimmer {
   background: var(--border);
   animation: shimmer 1.5s ease-in-out infinite;
-}
-
-/* Order-submit failure feedback (OrderTicket) — brief horizontal shake tied
-   to the --short semantic token, same restrained timing family as the
-   MarkPrice tick-flash (300ms). Not decorative: communicates "this action
-   failed" the instant the submit button reverts from "Submitting…". */
-.animate-error-shake {
-  animation: error-shake var(--timing-normal, 300ms) ease-in-out;
-}
-
-@keyframes error-shake {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-4px); }
-  75% { transform: translateX(4px); }
 }
 
 /* ponytail: explicit class bypasses tailwind v4 @theme compilation bug */
@@ -463,7 +443,6 @@ input[type="range"].k-slider:disabled::-webkit-slider-thumb { border-color: var(
   }
 }
 
-
 .gsap-fade { opacity: 0; animation: gsap-fade-fallback 0.3s ease-out 0.5s forwards; }
 @keyframes gsap-fade-fallback { to { opacity: 1; } }
 
@@ -473,14 +452,6 @@ input[type="range"].k-slider:disabled::-webkit-slider-thumb { border-color: var(
 .reveal-up { animation: reveal-up 0.7s cubic-bezier(0.215, 0.61, 0.355, 1) both; }
 @keyframes reveal-up { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .reveal-up { animation: none; } }
-
-.delay-100 { animation-delay: 100ms; }
-.delay-200 { animation-delay: 200ms; }
-.delay-300 { animation-delay: 300ms; }
-.delay-400 { animation-delay: 400ms; }
-.delay-500 { animation-delay: 500ms; }
-.delay-600 { animation-delay: 600ms; }
-.delay-800 { animation-delay: 800ms; }
 
 /* ─── HUD Corner Brackets (cards) ─── */
 .hud-corners {
@@ -706,94 +677,6 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
   color: var(--text);
 }
 
-/* ─── Hero Horizontal Rules ─── */
-.hero-hud-lines {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  overflow: hidden;
-}
-.hero-hud-lines::before,
-.hero-hud-lines::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 1px;
-}
-.hero-hud-lines::before {
-  top: 25%;
-  background: linear-gradient(90deg, transparent 5%, rgba(153, 69, 255, 0.06) 20%, rgba(153, 69, 255, 0.06) 80%, transparent 95%);
-}
-.hero-hud-lines::after {
-  bottom: 25%;
-  background: linear-gradient(90deg, transparent 5%, rgba(153, 69, 255, 0.04) 20%, rgba(153, 69, 255, 0.04) 80%, transparent 95%);
-}
-
-/* ─── Hero Brand Name — underline ─── */
-.hero-brand-name {
-  position: relative;
-  display: inline-block;
-}
-.hero-brand-name::after {
-  content: "";
-  position: absolute;
-  bottom: -4px;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--accent), transparent);
-  opacity: 0.5;
-}
-
-/* ─── Hero Status Indicator ─── */
-.hero-status-bar {
-  position: relative;
-}
-.hero-status-bar::before {
-  content: "";
-  position: absolute;
-  left: -12px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 4px;
-  height: 4px;
-  background: var(--accent);
-  clip-path: polygon(50% 0%, 100% 50%, 50% 100%, 0% 50%);
-}
-
-/* ─── Hero Headline Accent Line ─── */
-.hero-headline-rule {
-  width: 60px;
-  height: 1px;
-  background: linear-gradient(90deg, var(--accent), transparent);
-  opacity: 0.6;
-  margin: 0 auto;
-}
-
-/* ─── Hero Metric Divider ─── */
-.hero-metric-divider {
-  width: 1px;
-  height: 28px;
-  background: linear-gradient(180deg, transparent, var(--border), transparent);
-}
-
-/* ─── Hero Terminal Cursor ─── */
-.hero-terminal-cursor {
-  display: inline-block;
-  width: 8px;
-  height: 1.1em;
-  background: var(--accent);
-  vertical-align: middle;
-  margin-left: 2px;
-  animation: blink 1s step-end infinite;
-}
-
-@keyframes border-spin {
-  to { transform: rotate(360deg); }
-}
-
 /* ─── Reduced Motion ─── */
 @media (prefers-reduced-motion: reduce) {
   html {
@@ -804,302 +687,6 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-}
-
-/* ─── Wallet Adapter Overrides — Terminal Style ─── */
-
-/* Header connect button */
-.wallet-adapter-button {
-  background-color: transparent !important;
-  color: var(--accent) !important;
-  border-radius: 0 !important;
-  font-family: var(--font-sans) !important;
-  font-size: 0.6875rem !important;
-  font-weight: 600 !important;
-  letter-spacing: 0.05em !important;
-  text-transform: uppercase !important;
-  height: 2.25rem !important;
-  padding: 0 1rem !important;
-  transition: all 200ms ease !important;
-  border: 1px solid rgba(153, 69, 255, 0.3) !important;
-  position: relative !important;
-  white-space: nowrap !important;
-  overflow: visible !important;
-}
-.wallet-adapter-button-trigger {
-  max-width: 160px !important;
-}
-@media (max-width: 380px) {
-  .wallet-adapter-button:not(.wallet-adapter-modal-list .wallet-adapter-button) {
-    font-size: 0.5625rem !important;
-    padding: 0 0.625rem !important;
-    max-width: 120px !important;
-    letter-spacing: 0.03em !important;
-  }
-}
-.wallet-adapter-button:not([disabled]):hover {
-  background-color: rgba(153, 69, 255, 0.08) !important;
-  border-color: rgba(153, 69, 255, 0.6) !important;
-}
-/* HUD corners on connect button */
-.wallet-adapter-button::before {
-  content: "" !important;
-  position: absolute !important;
-  inset: -1px !important;
-  pointer-events: none !important;
-  z-index: 1 !important;
-  opacity: 0.4 !important;
-  transition: opacity 0.15s ease !important;
-  background:
-    linear-gradient(var(--accent), var(--accent)) 0 0 / 5px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 0 0 / 1px 5px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 0 / 5px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 0 / 1px 5px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 0 100% / 5px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 0 100% / 1px 5px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 100% / 5px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 100% / 1px 5px no-repeat !important;
-}
-.wallet-adapter-button:hover::before {
-  opacity: 0.8 !important;
-}
-/* Connected state — show address in mono */
-.wallet-adapter-button-trigger {
-  max-width: 160px !important;
-  font-family: var(--font-mono) !important;
-  font-size: 0.6875rem !important;
-  letter-spacing: 0 !important;
-  text-transform: none !important;
-}
-/* Wallet icon inside button */
-.wallet-adapter-button .wallet-adapter-button-start-icon {
-  margin-right: 8px !important;
-}
-.wallet-adapter-button .wallet-adapter-button-start-icon img {
-  width: 16px !important;
-  height: 16px !important;
-}
-
-/* Dropdown (connected wallet menu) */
-.wallet-adapter-dropdown-list {
-  background-color: var(--bg) !important;
-  border: 1px solid var(--border) !important;
-  border-radius: 0 !important;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6) !important;
-  padding: 0 !important;
-  margin-top: 0 !important;
-  top: 100% !important;
-  gap: 0 !important;
-}
-.wallet-adapter-dropdown-list-item {
-  background-color: transparent !important;
-  color: var(--text-secondary) !important;
-  border-radius: 0 !important;
-  font-family: var(--font-sans) !important;
-  font-size: 0.6875rem !important;
-  font-weight: 500 !important;
-  letter-spacing: 0.04em !important;
-  text-transform: uppercase !important;
-  padding: 10px 14px !important;
-  transition: all 150ms ease !important;
-}
-.wallet-adapter-dropdown-list-item:hover {
-  background-color: rgba(153, 69, 255, 0.06) !important;
-  color: var(--text) !important;
-}
-.wallet-adapter-dropdown-list-item:not(:last-child) {
-  border-bottom: 1px solid var(--border) !important;
-}
-
-/* ─── Modal (wallet selection screen) ─── */
-.wallet-adapter-modal-overlay {
-  background-color: rgba(5, 5, 8, 0.85) !important;
-  backdrop-filter: blur(8px) !important;
-}
-.wallet-adapter-modal-wrapper {
-  background-color: var(--bg) !important;
-  color: var(--text) !important;
-  border-radius: 0 !important;
-  border: 1px solid var(--border) !important;
-  box-shadow:
-    0 0 0 1px rgba(153, 69, 255, 0.08),
-    0 32px 80px rgba(0, 0, 0, 0.7) !important;
-  max-width: 420px !important;
-  font-family: var(--font-sans) !important;
-  padding: 0 !important;
-  overflow: visible !important;
-}
-/* HUD corners on modal */
-.wallet-adapter-modal-wrapper::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  pointer-events: none;
-  z-index: 10;
-  opacity: 0.5;
-  background:
-    linear-gradient(var(--accent), var(--accent)) 0 0 / 16px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 0 0 / 1px 16px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 0 / 16px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 0 / 1px 16px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 0 100% / 16px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 0 100% / 1px 16px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 100% / 16px 1px no-repeat,
-    linear-gradient(var(--accent), var(--accent)) 100% 100% / 1px 16px no-repeat;
-}
-
-/* Modal title */
-.wallet-adapter-modal-title {
-  color: var(--text) !important;
-  font-family: var(--font-sans) !important;
-  font-size: 0.8125rem !important;
-  font-weight: 600 !important;
-  letter-spacing: 0.08em !important;
-  text-transform: uppercase !important;
-  text-align: left !important;
-  padding: 20px 56px 16px 24px !important;
-  border-bottom: 1px solid var(--border) !important;
-  margin: 0 !important;
-  line-height: 1 !important;
-}
-
-/* Modal middle content — the wallet icon + "You'll need a wallet" text */
-.wallet-adapter-modal-middle {
-  padding: 32px 24px !important;
-  border-bottom: 1px solid var(--border) !important;
-}
-.wallet-adapter-modal-middle-button {
-  display: none !important;
-}
-
-/* Wallet list */
-.wallet-adapter-modal-list {
-  padding: 8px !important;
-  margin: 0 !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  display: flex !important;
-  flex-direction: column !important;
-  grid-template-columns: 1fr !important;
-}
-.wallet-adapter-modal-list li,
-.wallet-adapter-modal-list li button {
-  margin: 0 !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  list-style: none !important;
-  box-sizing: border-box !important;
-}
-.wallet-adapter-modal-list .wallet-adapter-button {
-  background-color: var(--panel-bg) !important;
-  color: var(--text) !important;
-  border: 1px solid var(--border) !important;
-  border-radius: 0 !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  height: auto !important;
-  padding: 12px 16px !important;
-  font-size: 0.75rem !important;
-  font-weight: 500 !important;
-  letter-spacing: 0.03em !important;
-  text-transform: none !important;
-  justify-content: flex-start !important;
-  transition: all 150ms ease !important;
-  margin-bottom: 2px !important;
-}
-.wallet-adapter-modal-list .wallet-adapter-button::before {
-  display: none !important;
-}
-.wallet-adapter-modal-list .wallet-adapter-button:hover {
-  background-color: rgba(153, 69, 255, 0.06) !important;
-  border-color: rgba(153, 69, 255, 0.25) !important;
-  color: var(--accent) !important;
-}
-.wallet-adapter-modal-list .wallet-adapter-button .wallet-adapter-button-end-icon {
-  margin-left: auto !important;
-  font-size: 0.625rem !important;
-  opacity: 0.5 !important;
-  display: flex !important;
-  white-space: nowrap !important;
-}
-.wallet-adapter-modal-list .wallet-adapter-button .wallet-adapter-button-start-icon {
-  margin-right: 10px !important;
-  flex-shrink: 0 !important;
-}
-.wallet-adapter-modal-list .wallet-adapter-button {
-  gap: 8px !important;
-  overflow: visible !important;
-  display: flex !important;
-  align-items: center !important;
-  width: 100% !important;
-  box-sizing: border-box !important;
-}
-.wallet-adapter-modal-list,
-.wallet-adapter-modal-list ul {
-  width: 100% !important;
-  max-width: 100% !important;
-  box-sizing: border-box !important;
-}
-.wallet-adapter-modal-list li {
-  margin: 0 !important;
-  width: 100% !important;
-  list-style: none !important;
-}
-/* Close button fix */
-.wallet-adapter-modal-button-close {
-  overflow: visible !important;
-}
-
-/* Collapse/expand ("More options") button */
-.wallet-adapter-modal-list-more {
-  color: var(--text-muted) !important;
-  font-family: var(--font-sans) !important;
-  font-size: 0.625rem !important;
-  font-weight: 500 !important;
-  letter-spacing: 0.1em !important;
-  text-transform: uppercase !important;
-  cursor: pointer !important;
-  padding: 10px 16px !important;
-  transition: color 150ms ease !important;
-  border-radius: 0 !important;
-}
-.wallet-adapter-modal-list-more:hover {
-  color: var(--accent) !important;
-}
-.wallet-adapter-modal-list-more svg {
-  fill: var(--text-muted) !important;
-  transition: fill 150ms ease !important;
-}
-.wallet-adapter-modal-list-more:hover svg {
-  fill: var(--accent) !important;
-}
-
-/* Close button */
-.wallet-adapter-modal-button-close {
-  background-color: transparent !important;
-  border: 1px solid var(--border) !important;
-  border-radius: 0 !important;
-  width: 28px !important;
-  height: 28px !important;
-  padding: 0 !important;
-  display: flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  transition: all 150ms ease !important;
-  top: 16px !important;
-  right: 16px !important;
-}
-.wallet-adapter-modal-button-close:hover {
-  background-color: rgba(153, 69, 255, 0.08) !important;
-  border-color: rgba(153, 69, 255, 0.3) !important;
-}
-.wallet-adapter-modal-button-close svg {
-  fill: var(--text-muted) !important;
-  width: 12px !important;
-  height: 12px !important;
-}
-.wallet-adapter-modal-button-close:hover svg {
-  fill: var(--accent) !important;
 }
 
 /* ─── Oracle UI Animations ─── */
@@ -1123,12 +710,6 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
   from { transform: translateX(0); }
   to { transform: translateX(100%); }
 }
-
-@keyframes slide-up {
-  from { transform: translateY(16px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-.animate-slide-up { animation: slide-up 0.3s ease-out both; }
 
 @keyframes slide-in-bottom {
   from { transform: translateY(100%); }
@@ -1297,7 +878,6 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
     outline: none !important;
   }
 }
-
 
 /* UX WP-10 (audit §4.7 / §4.8, AC4): on phones every tap target is at least 44 px high.
    Buttons stay their own width; only the hit area grows (content stays centred). */
