@@ -50,9 +50,13 @@ interface Entry<T> { at: number; epoch: number; p: Promise<T> }
 /** a connection whose reads are not for the rest of the page (the page file's, first-look.ts): its shared scans get keys of their own */
 const own = Symbol.for("percolator.ownReads");
 /** `feeds`: the list of price feeds that goes with those reads */
-export const ownReads = <T extends object>(conn: T, feeds: unknown = null): T => { Object.defineProperty(conn, own, { value: { feeds }, enumerable: true }); return conn; };
+let owned = 0;
+export const ownReads = <T extends object>(conn: T, feeds: unknown = null): T => { Object.defineProperty(conn, own, { value: { feeds, id: ++owned }, enumerable: true }); return conn; };
 export const ownFeeds = (conn: object): unknown => ((conn as Record<symbol, { feeds: unknown } | undefined>)[own])?.feeds;
-export const readsOf = (conn: object): string => ((conn as Record<symbol, unknown>)[own] ? "own:" : "");
+/** each such connection has keys of its own: two files looked at within a minute must not share a scan */
+export const readsOf = (conn: object): string => { const o = (conn as Record<symbol, { id: number } | undefined>)[own]; return o ? `own${o.id}:` : ""; };
+/** the file was looked at: its shared scans are not needed any more */
+export const dropReads = (conn: object): void => { const p = readsOf(conn); if (p) for (const k of shared.keys()) if (k.startsWith(p)) shared.delete(k); };
 const shared = new Map<string, Entry<unknown>>();
 export function sharedRead<T>(key: string, ttlMs: number, fn: () => Promise<T>, keep: (v: T) => boolean = () => true): Promise<T> {
   const hit = shared.get(key) as Entry<T> | undefined;

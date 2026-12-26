@@ -10,7 +10,7 @@ import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useLeanApp } from "../LeanAppProvider";
 import { HistoryTable, LiquidationsTable, StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useMarketNames, useOrderedMarkets } from "../shared";
-import { DeploymentGate, Empty, Notice, PageShell, Panel, Stat, StatGrid, mono, shortKey, tdCls, thCls, usd } from "../ui";
+import { DeploymentGate, Empty, Retrying, Notice, PageShell, Panel, Stat, StatGrid, mono, shortKey, tdCls, thCls, usd } from "../ui";
 import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { closeLine } from "@/lib/engine/addons/seat/read";
 import { MarketImg } from "../TokenImg";
@@ -128,7 +128,7 @@ function Overview() {
         <div className="mt-4"><StatGrid cols={6}><Stat label="Liquidations recorded" testid="lean-analytics-total-liquidations" value={liq.rows ? liq.rows.length : liq.error ? "–" : "…"} /></StatGrid></div>
         {t.error && <p className="mt-2 text-[12px] text-[var(--short)]">{t.error}</p>}
       </Panel>
-      {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-analytics-error">{m.error ?? m.addonsError} It retries on its own.</Notice>
+      {(m.error || m.addonsError) && !m.items ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-analytics-error" />
         : !m.items ? <div data-testid="lean-analytics-loading" className="h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />
         : m.ordered.length === 0 ? (listPartial(m.items) ? <Empty testid="lean-analytics-unread" title="Markets could not be loaded right now. The page keeps trying." /> : <Empty testid="lean-analytics-empty" title="No markets yet.">Nothing to analyse until a market is launched.</Empty>)
         : (

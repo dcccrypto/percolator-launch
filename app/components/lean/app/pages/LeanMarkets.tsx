@@ -13,7 +13,7 @@ import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { MarketRow, isCreator, useOrderedMarkets } from "../shared";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { SortHeader, sortMarkets, type Sort } from "../markets/SortHeader";
-import { DeploymentGate, Empty, Notice, PageShell, inputCls } from "../ui";
+import { DeploymentGate, Empty, LookNote, PageShell, Retrying, inputCls } from "../ui";
 
 /** the page's own grouping: "Trading" = open for new positions now; "Paused" = listed as trading but no live price, so opens are refused (closes work); one you hold a position in stays under Trading */
 type PageGroup = MarketGroup | "paused";
@@ -52,7 +52,9 @@ export default function LeanMarkets() {
   return (
     <PageShell testid="lean-markets-page" eyebrow="BROWSE" title={<><span className="font-normal">All </span>Markets</>} subtitle="Pick a market, or launch your own."
       actions={<ButtonLink href="/create" variant="glow" size="sm">+ Launch market</ButtonLink>}>
-      <DeploymentGate error={app.error} ready={!!app.adapter}>
+      {/* the last known list stays on screen while the page's own reads are refused (useLook): only with no list at all is there nothing but the line and the skeleton */}
+      <DeploymentGate error={m.isEarly ? null : app.error} ready={!!app.adapter || m.isEarly}>
+        <LookNote m={m} />
         <EarlierMoney ctx={app.addons.ctx} wallet={wallet ?? null} items={m.items ?? null} />
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <input data-testid="lean-markets-search" className={`${inputCls} sm:flex-1`} aria-label="Search a market or address" placeholder="Search a market or address…" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -65,7 +67,7 @@ export default function LeanMarkets() {
             ))}
           </div>
         </div>
-        {(m.error || m.addonsError) && !m.items ? <Notice tone="error" testid="lean-markets-error">{m.error ?? m.addonsError} It retries on its own.</Notice> : null}
+        {(m.error || m.addonsError) && !m.items ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-markets-error" /> : null}
         {loading ? (
           <div data-testid="lean-markets-loading" className="space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-[52px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
         ) : m.items && shown.length === 0 ? (

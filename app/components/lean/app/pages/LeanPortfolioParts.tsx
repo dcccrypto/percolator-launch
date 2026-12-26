@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState, type FC } from "react";
 import { Panel, Stat, StatGrid, usd } from "../ui";
 import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL } from "@/lib/engine/leg-health-copy";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
-import { pnlText, pnlTone, usePositions } from "../shared";
+import { pnlText, pnlTone, usePositions, walletUnread } from "../shared";
 
 export function useHashTab<T extends string>(keys: readonly T[], fallback: T): [T, (k: T) => void] {
   const [tab, setTab] = useState<T>(fallback);
@@ -22,7 +22,7 @@ export function useHashTab<T extends string>(keys: readonly T[], fallback: T): [
 
 export const AccountStats: FC<{ testid?: string; /** with the money in the markets where the wallet has an account of its own; without: the one trading account only */ all?: boolean }> = ({ testid = "lean-summary", all }) => {
   const { rows, account, markets } = usePositions();
-  const seats = all ? (markets.items ?? []).flatMap((x) => (x.seat ? [x.seat] : [])) : [], unread = !!all && !!markets.items?.some((x) => x.walletUnknown);
+  const seats = all ? (markets.items ?? []).flatMap((x) => (x.seat ? [x.seat] : [])) : [], unread = !!all && walletUnread(markets.items, account.wallet?.toBase58());
   const own = account.account, sum = (f: (a: { equity: bigint; capital: bigint }) => bigint) => [...(own ? [own] : []), ...seats.map((x) => x.account)].reduce((s, a) => s + f(a), 0n);
   // a total with a part missing is not a total
   // at the same price as the rows below: what the live price has moved since the chain's own

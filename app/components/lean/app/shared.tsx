@@ -13,7 +13,7 @@ import { formatMarkPrice } from "@/lib/format";
 import { parseUnits } from "@/lib/engine/units";
 import { foreignMarketLabel } from "@/lib/engine/lean";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
-import { marketName, type MarketItem } from "@/lib/engine/addons/views/read";
+import { feedUnchecked, listIncomplete, marketName, type MarketItem, sameRead } from "@/lib/engine/addons/views/read";
 import { flagWords, shortMint } from "@/lib/feeds/client";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { MarketWarnings, MarketNotes, nameWithNotes } from "../addons/UserTokenNotes";
@@ -90,10 +90,20 @@ export { openInterestNotional };
  */
 /** `early`: also what the page's file says while the live list is on its way (`isEarly`): for pages that show markets, not for those that say what a wallet has */
 export function useOrderedMarkets(early = false) {
-  const read = useLeanMarkets(), isEarly = early && !read.items && !!read.early, m = isEarly ? { ...read, items: read.early } : read, app = useLeanApp(), { wallet } = useLeanAccount(), { volumeOf } = useIndexStats(), tokenMarkets = !!app.addons.caps?.tokenMarkets;
+  const read = useLeanMarkets(), app = useLeanApp(), { wallet } = useLeanAccount(), { volumeOf } = useIndexStats();
+  // a live list that lost markets to a refused read is not shown in place of a fuller one
+  const isEarly = early && !!read.early && (!read.items || (listIncomplete(read.items) && read.early.length > read.items.length));
+  // what the live list does have wins over the saved one, entry by entry: a market that was read, with what the wallet holds there, is never swapped for its saved copy
+  const live = useMemo(() => new Set((read.items ?? []).map((x) => x.address.toBase58())), [read.items]);
+  const merged = useMemo(() => (isEarly && read.items?.length ? sameRead(read.items, [...read.items, ...read.early!.filter((x) => !live.has(x.address.toBase58()))]) : read.early), [isEarly, read.items, read.early, live]);
+  const m = isEarly ? { ...read, items: merged } : read, tokenMarkets = !!app.addons.caps?.tokenMarkets || (isEarly && !!read.earlyTokenMarkets);
   const ordered = useMemo(() => offeredInOrder(m.items ?? [], { tokenMarkets, wallet, volumeOf }), [m.items, tokenMarkets, wallet, volumeOf]);
-  return { ...m, isEarly, ordered, nameOf: (it: MarketItem) => marketName(it, m.items) };
+  return { ...m, isEarly, ordered, nameOf: (it: MarketItem) => marketName(it, m.items), fromLive: (it: MarketItem) => !isEarly || live.has(it.address.toBase58()) };
 }
+
+/** a part of the wallet's money could not be read: a market says so itself, or the list is short of markets it may be in. Nothing is then said to be zero or none */
+export const walletUnread = (items: readonly MarketItem[] | undefined, wallet: string | null | undefined, only?: string): boolean =>
+  !!items && (items.some((x) => x.walletUnknown && (!only || x.address.toBase58() === only)) || (!!wallet && (listIncomplete(items) || feedUnchecked(items, only ?? wallet))));
 
 /** marks the markets of the deployment itself; anybody can launch another one on the same asset */
 export const OfficialMark: FC = () => <span data-testid="market-official" title="Run by Percolator. Every other market was launched by a user" className="ml-2 inline-block rounded-sm border border-[var(--accent)]/40 px-1 align-middle text-[9px] font-medium uppercase tracking-[0.1em] text-[var(--accent-text)]">Official</span>;
@@ -275,7 +285,7 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
   const { rows, markets, account } = usePositions();
   const shown = rows?.filter((r) => !only || r.key === only);
   // a read that failed is not "you have nothing"
-  const unread = !!markets.items?.some((x) => x.walletUnknown && (!only || x.address.toBase58() === only));
+  const unread = walletUnread(markets.items, account.wallet?.toBase58(), only);
   const unreadLine = <p data-testid="lean-positions-unread" className="px-4 pb-4 text-[13px] text-[var(--warning)]">{shown?.length ? "Some of your positions could not be read just now." : "Your positions could not be read just now."} It retries on its own.</p>;
   const busy = markets.busy !== null || account.actions.busy !== null;
   if (!account.wallet) return <Panel title="Positions" testid={testid}><p className="text-[13px] text-[var(--text-secondary)]">Connect a wallet to see your positions.</p></Panel>;

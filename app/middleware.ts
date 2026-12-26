@@ -38,7 +38,7 @@ import { trustedProxyDepth } from "@/lib/trusted-proxy-depth";
 // Two tiers: RPC proxy gets a higher limit since Solana web3.js generates many calls per page load.
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 120;         // General API endpoints
-const RPC_RATE_LIMIT_MAX = 600;     // /api/rpc — Solana needs many RPC calls per page
+const RPC_RATE_LIMIT_MAX = 1_200;   // /api/rpc — a wallet's pages make about 40 calls a minute and 30 people may share one address. The route's own limit (200 per 10 s) is this rate too
 
 // ── Upstash Redis distributed rate limiter (GH#1213) ─────────────────────────
 // Primary: Upstash Redis + @upstash/ratelimit — globally consistent across
@@ -118,11 +118,32 @@ const rpcRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 /** token pictures: a market list asks for one per row, so they have their own count and do not use up the page's other calls */
 const iconRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const ICON_RATE_LIMIT_MAX = 600;
+/**
+ * Reads that are the same for everybody (the market list's file and the public figures beside it, all cached) do not use up a visitor's other calls. Many people share one internet
+ * address (an office, a home, a phone network): a page asks for them at load and then every 15 to 60 s, and for the list file every 2 to 5 s while reads fail. 30 such pages at their
+ * worst make about 1,500 a minute. Price charts have a count of their own: they cost an outside service more.
+ */
+const sharedRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+const SHARED_RATE_LIMIT_MAX = 3_000;
+const chartRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+const CHART_RATE_LIMIT_MAX = 600;
+const SHARED_READS = new Set(["/api/lean/snapshot", "/api/lean/index-stats", "/api/lean/qualifying", "/api/lean/feeds", "/api/incident", "/api/live-config"]);
+type OwnCount = "icon" | "shared" | "chart";
+const OWN_COUNTS = { icon: { map: iconRateLimitMap, max: ICON_RATE_LIMIT_MAX }, shared: { map: sharedRateLimitMap, max: SHARED_RATE_LIMIT_MAX }, chart: { map: chartRateLimitMap, max: CHART_RATE_LIMIT_MAX } } as const;
 
-function _getInMemoryRateLimit(ip: string, isRpc: boolean, isIcon = false): { allowed: boolean; remaining: number; reset: number } {
+/** which count of its own a call has; none = the general one (or the RPC's) */
+function ownCount(method: string, url: URL): OwnCount | undefined {
+  const path = url.pathname, reads = method === "GET" || method === "HEAD";
+  if (path.startsWith("/api/lean/token-icon/")) return "icon";
+  if (path.startsWith("/api/chart/") || path.startsWith("/api/lean/candles/")) return "chart";
+  // /api/lean/feeds?mint= asks about one token: the caller's own question
+  return reads && SHARED_READS.has(path) && !url.searchParams.has("mint") ? "shared" : undefined;
+}
+
+function _getInMemoryRateLimit(ip: string, isRpc: boolean, own?: OwnCount): { allowed: boolean; remaining: number; reset: number } {
   const now = Date.now();
-  const map = isIcon ? iconRateLimitMap : isRpc ? rpcRateLimitMap : rateLimitMap;
-  const max = isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+  const map = own ? OWN_COUNTS[own].map : isRpc ? rpcRateLimitMap : rateLimitMap;
+  const max = own ? OWN_COUNTS[own].max : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
   let entry = map.get(ip);
   if (!entry || now > entry.resetAt) {
@@ -554,9 +575,9 @@ export async function middleware(request: NextRequest) {
 
   if (isApi) {
     const isRpc = request.nextUrl.pathname === "/api/rpc";
-    const isIcon = request.nextUrl.pathname.startsWith("/api/lean/token-icon/");
-    const { allowed, remaining, reset } = isIcon ? _getInMemoryRateLimit(ip, false, true) : await getRateLimit(ip, isRpc);
-    const limit = isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+    const own = ownCount(request.method, request.nextUrl);
+    const { allowed, remaining, reset } = own ? _getInMemoryRateLimit(ip, false, own) : await getRateLimit(ip, isRpc);
+    const limit = own ? OWN_COUNTS[own].max : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
     // FIX(GH#1245): gate on `allowed` (the authoritative boolean) rather than
     // `remaining <= 0`.  The old guard blocked the last *allowed* request

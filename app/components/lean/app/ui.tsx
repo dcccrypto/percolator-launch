@@ -8,7 +8,7 @@ import { useEffect, useState, type FC, type ReactNode } from "react";
 import Link from "next/link";
 import { formatMarkPrice } from "@/lib/format";
 import { formatUnits } from "@/lib/engine/units";
-import { friendlyRpcError } from "@/lib/engine/friendly-error";
+import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 
 export const mono = { fontFamily: "var(--font-mono)" } as const;
@@ -128,13 +128,36 @@ const LoadingBox: FC = () => {
   useEffect(() => { const t = setTimeout(() => setSlow(true), SLOW_AFTER_MS); return () => clearTimeout(t); }, []);
   return (
     <>
-      {slow && <Notice tone="warn" testid="lean-loading-slow">The network is busy. Still trying.</Notice>}
+      {slow && <Notice testid="lean-loading-slow">The network is busy. Still trying.</Notice>}
       <div data-testid="lean-loading" className={`${slow ? "mt-3 " : ""}h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]`} />
     </>
   );
 };
 
+/** the one sentence for reads that have failed and are being tried again: nothing the person did, and nothing for them to do */
+export const RETRYING_TEXT = "Still loading. Trying again every few seconds.";
+/** a fault that trying again does not mend (a wrong build or deployment): said as it is, in red */
+const LASTING = /refusing|not enabled|no deployment is configured|only support a quote token/i;
+
+/** what a page says when its reads fail and there is nothing to show yet: calm, unless it is a fault that stays */
+export const Retrying: FC<{ error: string; testid: string }> = ({ error, testid }) =>
+  LASTING.test(error) && !/did not answer/i.test(error) ? <Notice tone="error" testid={testid}>{error}</Notice> : <Notice testid={testid}>{RETRYING_TEXT}</Notice>;
+
+/** how long ago, for the line above a list that is not live: "40 s", "5 min", "3 h" */
+export const spanWords = (ms: number): string => { const s = Math.max(1, Math.round(ms / 1000)); return s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`; };
+
+/** over a list that is the last known one and not the live one: how old it is. Nothing while it is recent and no read has failed (the page is only loading) */
+export const LookNote: FC<{ m: { isEarly?: boolean; earlyAt?: number | undefined; failing?: boolean | undefined } }> = ({ m }) => {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1_000); return () => clearInterval(t); }, []);
+  if (!m.isEarly || m.earlyAt === undefined) return null;
+  const age = now - m.earlyAt;
+  if (!m.failing && age < MAX_TOTAL_AGE_MS) return null;
+  // no role="status": the age changes every second and a screen reader would read it out every second
+  return <div data-testid="lean-updating" className="rounded-sm border border-[var(--border)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)]">Updating. Prices from {spanWords(age)} ago.</div>;
+};
+
 /** shown by every Lean page while the deployment manifest loads or when it fails */
-/** `loading`: the page's own skeleton. It stays under the error too: the page is being tried again, not gone */
+/** `loading`: the page's own skeleton. It stays under the line too: the page is being tried again, not gone */
 export const DeploymentGate: FC<{ error: string | null; ready: boolean; loading?: ReactNode; children: ReactNode }> = ({ error, ready, loading = <LoadingBox />, children }) =>
-  error ? <><Notice tone="error" testid="lean-unavailable">{friendlyRpcError(error)} It retries on its own.</Notice>{loading}</> : !ready ? <>{loading}</> : <>{children}</>;
+  error ? <><Retrying error={error} testid="lean-unavailable" />{loading}</> : !ready ? <>{loading}</> : <>{children}</>;

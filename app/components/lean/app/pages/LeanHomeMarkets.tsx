@@ -3,12 +3,13 @@
 /** the landing page's market list on the Lean engine: the six busiest tradable markets, in the compact market-row style */
 import Link from "next/link";
 import { MarketHeaderRow, MarketRow, useOrderedMarkets } from "../shared";
+import { LookNote } from "../ui";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 
 export default function LeanHomeMarkets() {
-  const m = useOrderedMarkets();
+  const m = useOrderedMarkets(true);
   // markets you can open on now; with none, the paused ones (labelled) rather than an empty list
   const live = m.ordered.filter((it) => marketGroup(it) === "live");
   const closesOnly = (it: (typeof live)[number]) => isMarketStale(it) || !!openBlockLine(it); // no live price, or a mark far from its token's
@@ -17,6 +18,7 @@ export default function LeanHomeMarkets() {
   const top = (fresh.length > 0 ? [...held, ...fresh] : live).slice(0, 6);
   return (
     <div data-testid="lean-home-markets" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]">
+      <LookNote m={m} />
       <MarketHeaderRow compact />
       {!m.items ? (
         m.error || m.addonsError ? <p data-testid="lean-home-markets-error" className="border-t border-[var(--border)] px-4 py-6 text-[13px] text-[var(--text-secondary)]">Markets are not reachable right now. They load again on their own.</p>
