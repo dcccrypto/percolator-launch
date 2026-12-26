@@ -44,7 +44,7 @@
  },
  "components/lean/addons/LiquidityWithdrawPanel.tsx": {
   "control": 3,
-  "size": 12
+  "size": 1
  },
  "components/lean/addons/MarketLimitsPanel.tsx": {
   "control": 4,
