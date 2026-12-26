@@ -3,7 +3,7 @@
 import { useEffect, useState, type FC, type ReactNode } from "react";
 import {
   AddressLine, Button, ButtonLink, Card, Chip, DataTable, Dialog, Empty, Fact, Facts, Field, Figure, Help, Icon, IconButton, MarketLabel, Menu, NextStep, Notice, Page, PoolBar, PoolFacts, PoolMeter, Quick, Rows, SearchField, Segmented, Sheet, Side, Skeleton, Slider,
-  Stat, StatTile, StatusWord, Tabs, TextArea, TextField, ToastCard, TwoLines, menuItemCls, orderToast, say, type Column,
+  Stat, StatTile, StatusWord, Tabs, TextArea, TextField, ToastCard, TwoLines, MenuItem, orderToast, say, type Column,
 } from "@/components/lean/kit";
 
 const Set: FC<{ name: string; children: ReactNode }> = ({ name, children }) => <Card title={name} pad><div className="flex flex-col items-start gap-3">{children}</div></Card>;
@@ -65,7 +65,7 @@ const All: FC = () => {
       </Set>
       <Card>
         <Tabs label="Your trading" value={tab} onChange={setTab} tabs={[{ id: "p", label: "Positions", count: 2 }, { id: "t", label: "Trades" }, { id: "h", label: "Your history" }]} right={<>Open profit <Figure kind="money" v={-4_210_000n} signed /></>} />
-        <DataTable label="Markets" rows={LIST} columns={COLS} rowKey={(r) => r.name} href={() => "/markets"} chosen={(r) => r.name === "RAY"} />
+        <DataTable label="Markets" rows={LIST} columns={COLS} rowKey={(r) => r.name} href={() => "/markets"} chosen={(r) => r.name === "RAY"} before={(r, _i, sorted) => (r.name === "BONK" && !sorted ? "Launched by users" : null)} />
       </Card>
       <Card title="Table on its way, and empty"><DataTable label="Loading" rows={undefined} columns={COLS} rowKey={(r) => r.name} loading={2} /><DataTable label="Empty" rows={[]} columns={COLS} rowKey={(r) => r.name} empty={<Empty title="No open positions" action={<ButtonLink href="/markets" kind="act">Find a market</ButtonLink>}>What you hold stands here, with its profit.</Empty>} /></Card>
       <Set name="Figures">
@@ -83,7 +83,7 @@ const All: FC = () => {
       </Set>
       <Set name="Over the page">
         <Row><Button onClick={() => setOpen("sheet")}>Sheet</Button><Button onClick={() => setOpen("dialog")}>Dialog</Button><Button onClick={() => demo(false)}>Order that fills</Button><Button onClick={() => demo(true)}>Order that fails</Button><Button onClick={() => say("Address copied")}>One line</Button>
-          <Menu label="More pages" button={({ props }) => <Button {...props} icon="down">Menu</Button>}>{(close) => <><button data-k="item" type="button" className={menuItemCls} onClick={close}>Copy address</button><button data-k="item" type="button" className={menuItemCls} onClick={close}>Disconnect</button></>}</Menu></Row>
+          <Menu label="More pages" button={({ props }) => <Button {...props} icon="down">Menu</Button>}>{(close) => <><MenuItem onClick={close}>Copy address</MenuItem><MenuItem onClick={close}>Disconnect</MenuItem></>}</Menu></Row>
         <div className="grid w-full max-w-[308px] gap-2">{([{ stage: "sign" }, { stage: "sent" }, { stage: "done", text: "Filled at 1.4156 in 1.3 s", href: "#" }, { stage: "failed", text: "The price moved past your limit.", moved: false, next: "Try again." }] as const).map((t) => <ToastCard key={t.stage} t={{ id: t.stage, title: "Long RAY · $139", ...t }} onClose={() => {}} />)}</div>
         <Sheet open={open === "sheet"} onClose={() => setOpen(null)} title="Long RAY" footer={<Button kind="long" size="l" full onClick={() => setOpen(null)}>Long RAY · $139</Button>}><Field label="You put in" note="Free $2,397.08" value={amount} onChange={setAmount} unit="USDC" /></Sheet>
         <Dialog open={open === "dialog"} onClose={() => setOpen(null)} title="Close your position" footer={<div className="flex justify-end gap-2"><Button onClick={() => setOpen(null)}>Keep it</Button><Button kind="act" onClick={() => setOpen(null)}>Close all</Button></div>}><Facts><Fact label="You get back about">$97.34</Fact><Fact label="Profit" tone="short">-$2.66</Fact></Facts></Dialog>

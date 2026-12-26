@@ -4,12 +4,12 @@ import { flagWords, shortMint, type Flag } from "@/lib/feeds/client";
 import { marketWarnings } from "@/lib/engine/addons/views/user-price";
 
 export const UserTokenLine: FC<{ mint: string; flags?: readonly Flag[] }> = ({ mint, flags }) => (
-  <div data-testid="user-token-line" className="text-[11px] text-[var(--text-dim)]" title={mint}>mint {shortMint(mint)}{flags?.length ? ` · ${flagWords(flags).join(", ")}` : ""}</div>
+  <div data-testid="user-token-line" className="text-label text-soft" title={mint}>mint {shortMint(mint)}{flags?.length ? ` · ${flagWords(flags).join(", ")}` : ""}</div>
 );
 
 export const MarketWarnings: FC<{ it: Parameters<typeof marketWarnings>[0] }> = ({ it }) => {
   const w = marketWarnings(it);
-  return w.length ? <div data-testid="market-warning" className="whitespace-normal text-[11px] text-[var(--warning)]">Warning: {w.join(" · ")}</div> : null;
+  return w.length ? <div data-testid="market-warning" className="whitespace-normal text-label text-warn">Warning: {w.join(" · ")}</div> : null;
 };
 
 /** both lines, under a market's name */

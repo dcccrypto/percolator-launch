@@ -10,5 +10,5 @@ export const STILL_OUT_TEXT = "Your last request is not finished. If your wallet
  */
 export const BoxNote: FC<{ boxes: TypedAmount[]; busy: boolean; testid: string }> = ({ boxes, busy, testid }) => {
   const text = boxes.some((b) => b.waiting) ? UNCLEAR_TEXT : !busy && boxes.some((b) => b.locked) ? STILL_OUT_TEXT : null;
-  return text && <p data-testid={testid} role="status" className="mt-2 text-[12px] text-[var(--warning)]">{text}</p>;
+  return text && <p data-testid={testid} role="status" className="mt-2 text-label text-warn">{text}</p>;
 };
