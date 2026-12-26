@@ -63,25 +63,36 @@ describe("the page is loaded again between the deposit and its order", () => {
   const later = (n: number) => { const real = Date.now(); vi.spyOn(Date, "now").mockReturnValue(real + n); };
   afterEach(() => vi.restoreAllMocks());
   /** Long, with $100 from the wallet, and the page goes while the wallet is open; the next load finds `capital` and `seq` in the seat */
-  const again = async (now: { capital: bigint; seq?: bigint; none?: true }, wait = 0, amount = 100n) => {
-    const t = setup(), first = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap }); await waitFor(() => expect(first.result.current.view).toBeTruthy());
+  const again = async (now: { capital: bigint; seq?: bigint; none?: true; /** the first trade here: there is no seat before the deposit */ first?: true }, wait = 0, amount = 100n) => {
+    const t = setup(), seats = mockState.readSeatView.getMockImplementation()!; if (now.first) { t.itemA.seat = null; mockState.readSeatView.mockImplementation(async () => null); }
+    const first = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap }); await waitFor(() => now.first ? expect(first.result.current.view).toBeNull() : expect(first.result.current.view).toBeTruthy());
     mockState.runPlan.mockImplementation(() => new Promise(() => {})); act(() => { void first.result.current.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, { amount: amount * U }); });
     await waitFor(() => expect(mockState.runPlan).toHaveBeenCalled()); first.unmount();
     for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i)!, n = JSON.parse(sessionStorage.getItem(k)!); sessionStorage.setItem(k, JSON.stringify({ ...n, by: "the load before" })); }
     if (wait) later(wait);
-    const was = mockState.readSeatView.getMockImplementation()!; mockState.readSeatView.mockImplementation(async (...a: unknown[]) => { if (now.none) return null; const v = await (was as (...a: unknown[]) => Promise<{ seat: object; account: object }>)(...a); return { ...v, seat: { ...v.seat, seq: now.seq ?? 1n }, account: { ...v.account, capital: now.capital * U } }; });
+    const was = seats; mockState.readSeatView.mockImplementation(async (...a: unknown[]) => { if (now.none) return null; const v = await (was as (...a: unknown[]) => Promise<{ seat: object; account: object }>)(...a); return { ...v, seat: { ...v.seat, seq: now.seq ?? 1n }, account: { ...v.account, capital: now.capital * U } }; });
     const Desk = () => { const d = useSeat(t.ctx, { ...t.itemA, seat: undefined }, async () => {}); (lost as { useLostOrder?: (d: unknown) => void }).useLostOrder?.(d); return <><p>{d.view === undefined ? "reading" : "read"}</p><Toaster /></>; };
     render(<Desk />, { wrapper: wrap }); await screen.findByText("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); }); return document.body.textContent!;
   };
   it("the deposit is in: said, with what to do", async () => {
     const text = await again({ capital: 600n }); expect(text).toContain("Your deposit is in. The order was not sent."); expect(text).toContain("Your $100.00 are in this market: press Long to send the order, or withdraw."); expect(sessionStorage.length).toBe(0);
   });
+  // the program numbers a new seat from its opening slot times 2^16, never from 0 (read on the chain: 150,076 -> 9,835,380,736)
+  it("the first trade here: the deposit opened the seat, and that is said too", async () => { expect(await again({ capital: 100n, seq: 9_835_380_736n, first: true })).toContain("Your deposit is in. The order was not sent."); expect(sessionStorage.length).toBe(0); });
+  it("the first trade here, and its order went out: nothing is said", async () => { expect(await again({ capital: 100n, seq: 9_835_380_737n, first: true })).toBe("read"); expect(sessionStorage.length).toBe(0); });
   it("the order did go out: nothing is said", async () => { expect(await again({ capital: 590n, seq: 2n })).toBe("read"); expect(sessionStorage.length).toBe(0); });
   it("the deposit is not there yet: nothing is said, and the note waits", async () => { expect(await again({ capital: 500n })).toBe("read"); expect(sessionStorage.length).toBe(1); });
   it("it never came: the note goes without a word", async () => { expect(await again({ capital: 500n }, 100_000)).toBe("read"); expect(sessionStorage.length).toBe(0); });
   it("a press that fails while the page is there leaves no note", async () => {
     const t = setup(), { result } = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap }); await waitFor(() => expect(result.current.view).toBeTruthy());
     mockState.runPlan.mockRejectedValue(new Error("User rejected the request.")); await act(async () => { await result.current.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, { amount: 100n * U }); }); expect(mockState.runPlan).toHaveBeenCalledTimes(1); expect(sessionStorage.length).toBe(0);
+  });
+});
+
+describe("what the header asks for on every page", () => {
+  it("the scan for loss buffers is rare for a wallet that has none, and as before for one that has, or whose answer is not whole", async () => {
+    const { bufferPoll } = await import("@/components/lean/addons/BufferPanel");
+    expect([bufferPoll({ rows: [], unread: 0 }), bufferPoll({ rows: [{}], unread: 0 }), bufferPoll({ rows: [{ request: {} }], unread: 0 }), bufferPoll({ rows: [], unread: 1 }), bufferPoll()]).toEqual([600_000, 60_000, 10_000, 60_000, 60_000]);
   });
 });
 

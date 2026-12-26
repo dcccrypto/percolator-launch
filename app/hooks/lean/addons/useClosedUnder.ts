@@ -9,6 +9,7 @@ import useSWR from "swr";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { closedUnder, heldOf, wasCut, type Closed } from "@/lib/engine/addons/seat/entry";
+import { ordered } from "@/lib/engine/addons/seat/deposit-note";
 import { closeLine } from "@/lib/engine/addons/seat/read";
 import { underText } from "@/lib/engine/addons/seat/words";
 import type { Per } from "@/lib/engine/per-token";
@@ -19,7 +20,7 @@ const NONE: ClosedHere[] = [];
 
 export function useClosedUnder(ctx: AddonsContext | null, items: readonly MarketItem[] | undefined): ClosedHere[] {
   // as the order box asks (useSeat): a seat that has traded and holds nothing, or one whose position was cut
-  const asked = !ctx?.dep.risk ? [] : (items ?? []).flatMap((it) => (it.seat && it.seat.seat?.seq > 0n && (!it.seat.account.positions.length || wasCut(it.seat)) ? [{ it, view: it.seat, at: `${it.seat.address.toBase58()}:${it.seat.seat.seq}:${heldOf(it.seat)}` }] : []));
+  const asked = !ctx?.dep.risk ? [] : (items ?? []).flatMap((it) => (it.seat && ordered(it.seat.seat?.seq) && (!it.seat.account.positions.length || wasCut(it.seat)) ? [{ it, view: it.seat, at: `${it.seat.address.toBase58()}:${it.seat.seat.seq}:${heldOf(it.seat)}` }] : []));
   const { data } = useSWR(asked.length ? ["seats-under", ...asked.map((x) => x.at)] : null, async () => new Map(await Promise.all(asked.map(async ({ view, at }) => {
     let one = looked.get(at);
     if (!one) {

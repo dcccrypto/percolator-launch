@@ -6,7 +6,7 @@ import { broadcastSignedTx, buildBatchTx, getFreshBlockhash, getPriorityFee, isB
 import { isRefusedAfterSigning, markRefusedAfterSigning } from "@/lib/error-text";
 import { BATCH_TX_COMPUTE_UNITS, refuseEnd } from "../../send";
 import { PressChanged } from "../../press";
-import { invalidateReads } from "../../poll";
+import { invalidateReads, noteSent } from "../../poll";
 import type { EnginePlan } from "../../types";
 import { readAgain, runPlan, type AddonFlowDeps } from "../context";
 
@@ -50,7 +50,7 @@ export async function signTogether(d: OpenDeps, plans: EnginePlan[], test: Engin
       d.press?.check();
       if (d.stopped?.()) throw new Error("Stopped. Nothing more was sent.");
       invalidateReads();
-      try { return await broadcastSignedTx(conn, signed[i], { skipPreflight: blind(i) }); }
+      try { const sig = await broadcastSignedTx(conn, signed[i], { skipPreflight: blind(i) }); noteSent(); return sig; }
       finally { invalidateReads(); }
     },
   };
