@@ -6,9 +6,12 @@
  * (rightmost hop is most-trusted). Behind a proxy (depth > 0) it falls back to `x-real-ip`
  * if the forwarded-for header is absent (and only then), then "unknown". Depth 0 means no proxy, so no
  * forwarded header is trusted at all (#3483) and the result is "unknown".
+ *
+ * What comes back names a CALLER: over IPv6 one connection is given a whole /64, so all of those addresses are one (normalizeAddress).
  */
 import { isIPv4, isIPv6 } from "net";
 import type { NextRequest } from "next/server";
+import { normalizeAddress } from "@/lib/chart/ws-guards";
 import { trustedProxyDepth } from "@/lib/trusted-proxy-depth";
 
 function isValidIp(s: string): boolean {
@@ -32,14 +35,14 @@ export function getClientIp(req: NextRequest): string {
       const clientIdx = Math.max(0, ips.length - PROXY_DEPTH);
       const candidate = ips[clientIdx];
       const ip = candidate ? bare(candidate) : "";
-      if (isValidIp(ip)) return ip;
+      if (isValidIp(ip)) return normalizeAddress(ip);
     }
     // the proxy wrote something here that is no address: another header, which the caller may have written, does not stand in for it
     return "unknown";
   }
 
   const realIp = req.headers.get("x-real-ip");
-  if (realIp && isValidIp(realIp)) return realIp;
+  if (realIp && isValidIp(realIp)) return normalizeAddress(realIp);
 
   return "unknown";
 }

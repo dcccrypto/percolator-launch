@@ -47,8 +47,8 @@ function useElapsed(on: boolean): number {
 const Approvals: FC<{ newFeed: boolean; together: boolean; rent: string; symbol: string }> = ({ newFeed, together, rent, symbol }) => (
   <ol data-testid="launch-why" className="list-decimal space-y-1 pl-4 text-[12px] text-[var(--text-secondary)]">
     {newFeed ? <li><span className="text-[var(--text)]">Pay for {symbol}&apos;s price feed</span> ({rent}, once per token). The price servers start only when it is paid, and the rest needs their price.</li> : null}
-    {together ? <li><span className="text-[var(--text)]">Open the market</span>: one approval signs three transactions (create it; set its price and loss buffer; add your liquidity).</li>
-      : <><li>Create the market.</li><li>Set its price and put in the loss buffer.</li><li>Add your liquidity and open. Your wallet signs one at a time, so it asks for each.</li></>}
+    {together ? <li><span className="text-[var(--text)]">Open the market</span>: one approval signs four transactions (make its accounts; create it with your loss buffer in it; set its price; add your liquidity).</li>
+      : <><li>Make the market&apos;s accounts.</li><li>Create the market, with your loss buffer in it.</li><li>Set its price.</li><li>Add your liquidity and open. Your wallet signs one at a time, so it asks for each.</li></>}
   </ol>
 );
 
@@ -142,7 +142,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const toFinish = (u: { chose?: TokenChoices | null; buffered?: boolean }): TokenChoices => u.chose ? { ...u.chose, lpAmount: atMost(u.chose.lpAmount, u.buffered ? 0n : u.chose.bufAmount) } : { ...choices, lpAmount: atMost(choices.lpAmount, u.buffered ? 0n : choices.bufAmount), spreadBps: BigInt(WILD_SPREAD_BPS), maxLevX100: choices.maxLevX100 ?? LEVERAGE_CHOICES[0]! };
   const leverageWords = (x?: bigint) => x === undefined ? "leverage automatic" : `leverage never above ${Number(x) / 100}×`;
   const openAlready = !!token && half.some((u) => u.mint === token.mint);
-  const newFeed = terms?.status === "unfunded", together = !!wallet.signAllTransactions, approvals = (newFeed ? 1 : 0) + (together ? 1 : 3);
+  const newFeed = terms?.status === "unfunded", together = !!wallet.signAllTransactions, approvals = (newFeed ? 1 : 0) + (together ? 1 : 4);
   const canLaunch = !!wallet.publicKey && !!token && T.offer?.phase === "ready" && problems.length === 0 && (!mustTick || ticked) && !T.busy;
 
   const elapsed = useElapsed(T.busy);
@@ -151,8 +151,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     : T.status ?? "Approve in your wallet.";
   const steps: Step[] = [
     { key: "feed", text: `Price feed for ${symbol}`, cost: !terms ? "–" : newFeed ? sol(terms.lamports) : "running already", note: "Three servers read the token's own pools. Paid once per token." },
-    { key: "market", text: "Create the market", cost: `about ${sol(TOKEN_LAUNCH_SOL * 0.7)}` },
-    { key: "price", text: "Set its price and the loss buffer", cost: `${usdc(choices.bufAmount)} USDC` },
+    { key: "market", text: "Create the market and its loss buffer", cost: `${usdc(choices.bufAmount)} USDC and about ${sol(TOKEN_LAUNCH_SOL * 0.7)}` },
+    { key: "price", text: "Set its price", cost: "only its fee" },
     { key: "open", text: "Add your liquidity and open", cost: `${usdc(choices.lpAmount)} USDC` },
   ];
 

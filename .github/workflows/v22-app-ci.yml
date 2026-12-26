@@ -13,10 +13,11 @@ permissions:
   contents: read
 
 # PR runs: a newer push to the same PR supersedes the older run. Push runs on feat/v22-app are keyed on the SHA and never
-# cancelled, so every merge SHA (the one the preview deploys) keeps its own result (review r3 Low).
+# cancelled, so every merge SHA (the one the preview deploys) keeps its own result (review r3 Low). longtail/ux-1226 deploys nothing
+# and takes many small merges: there a newer push supersedes the older run too.
 concurrency:
-  group: v22-app-ci-${{ github.event_name == 'push' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: v22-app-ci-${{ github.event_name == 'push' && github.ref == 'refs/heads/feat/v22-app' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/longtail/ux-1226' }}
 
 jobs:
   # The suite in five parts side by side (13 to 20 minutes in one). vitest gives every file to exactly one part; "v2.2 App Tests (blocking)" below is green only if all are.

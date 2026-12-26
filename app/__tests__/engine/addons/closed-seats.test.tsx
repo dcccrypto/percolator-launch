@@ -4,8 +4,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { SWRConfig } from "swr";
 import { Keypair } from "@solana/web3.js";
 
-const h = vi.hoisted(() => ({ left: 5n, refuse: null as string | null, seats: [] as unknown[], scan: null as unknown[] | null, accounts: new Map<string, unknown>(), sent: [] as unknown[], dexes: [] as unknown[], slot: 7, priced: 0n, stays: false, lists: false }));
-vi.mock("@percolator/lean", async (orig) => { const o = await orig<{ companions: { poolOrders: object } }>(); return { ...o, companions: { ...o.companions, poolOrders: { ...o.companions.poolOrders, findSeats: async () => h.scan ?? h.seats, readSeat: async (_c: unknown, p: unknown) => h.seats.find((x) => (x as { pool: unknown }).pool === p) ?? null } } }; });
+const h = vi.hoisted(() => ({ left: 5n, refuse: null as string | null, seats: [] as unknown[], scan: null as unknown[] | null, accounts: new Map<string, unknown>(), sent: [] as unknown[], dexes: [] as unknown[], slot: 7, priced: 0n, stays: false, lists: false, short: false, stuck: false, owed: false }));
+vi.mock("@percolator/lean", async (orig) => { const o = await orig<{ simulateRefresh: (...a: unknown[]) => unknown; companions: { poolOrders: object } }>(); return { ...o, simulateRefresh: (...a: unknown[]) => (h.owed ? { ok: false } : o.simulateRefresh(...a)), companions: { ...o.companions, poolOrders: { ...o.companions.poolOrders, findSeats: async () => h.scan ?? h.seats, readSeat: async (_c: unknown, p: unknown) => h.seats.find((x) => (x as { pool: unknown }).pool === p) ?? null } } }; });
+vi.mock("@/lib/engine/addons/seat/free", async (o) => { const x = await o<{ freeOf: (...a: unknown[]) => unknown }>(); return { ...x, freeOf: (...a: unknown[]) => (h.owed ? 7_000_000n : x.freeOf(...a)) }; });
+vi.mock("@/lib/engine/addons/seat/losers", async (o) => ({ ...(await o<object>()), gainStuck: async () => h.stuck }));
+vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>()), listPartial: () => h.short }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 vi.mock("@/lib/engine/addons/seat/plans", () => {
   const p = (label: string) => async (a: { pool: unknown }) => { h.sent.push(label === "take" || label === "part" ? a.pool : label); return { label, instructions: [], signers: [] }; };
@@ -13,10 +16,10 @@ vi.mock("@/lib/engine/addons/seat/plans", () => {
 });
 vi.mock("@/lib/engine/addons/in-dex", () => {
   // the account as the chain has it, read in the dex it is in; `open`: with a position
-  const lean = { client: { snapshot: async ([k]: { toBase58(): string }[]) => { const a = h.accounts.get(k!.toBase58()); if (a instanceof Error) throw a; const x = a as { owner: unknown; status?: number; market: string }; return { slot: 7n, markets: new Map(x.status === undefined ? [] : [[x.market, { status: x.status, lastOracleSlot: h.priced, maxStaleness: 4_500n }]]), portfolio: () => ({ owner: x.owner, legs: [] }) }; } }, accountOf: (k: { toBase58(): string }) => h.accounts.get(k.toBase58()) };
+  const lean = { client: { snapshot: async ([k]: { toBase58(): string }[]) => { const a = h.accounts.get(k!.toBase58()); if (a instanceof Error) throw a; const x = a as { owner: unknown; status?: number; market: string }; return { slot: 7n, markets: new Map(x.status === undefined ? [] : [[x.market, { status: x.status, lastOracleSlot: h.priced, maxStaleness: 4_500n }]]), portfolio: () => ({ owner: x.owner, legs: h.owed ? [{ rawBasis: 0n, posPnl: 5n }] : [] }) }; } }, accountOf: (k: { toBase58(): string }) => h.accounts.get(k.toBase58()) };
   return { inDexOf: (c: object, dex: unknown) => { h.dexes.push(dex); return { ...c, lean }; } };
 });
-vi.mock("@/lib/engine/addons/seat/read", async (orig) => ({ ...(await orig<object>()), seatAfter: async () => ({ held: h.stays ? h.left : 0n, asked: h.stays && h.left < 5n }), readSeatView: async () => ({ account: { positions: [{ side: "long", size: 5n }] } }) }));
+vi.mock("@/lib/engine/addons/seat/read", async (orig) => ({ ...(await orig<object>()), seatAfter: async () => ({ held: h.stays ? h.left : 0n, asked: h.stays && h.left < 5n }), readSeatView: async () => ({ account: { positions: h.owed ? [] : [{ side: "long", size: 5n }] } }) }));
 vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<unknown>) => { const done = {  plan: await plan(), signature: "S" }; if (h.refuse) throw new Error(h.refuse); return done; } }));
 import { ClosedSeats, EarlierMoney } from "@/components/lean/addons/ClosedSeats";
 
@@ -28,7 +31,7 @@ type Row = { asked: boolean; forced: boolean; askSlot: bigint; readonly ownSlot:
 const add = (worth: bigint | Error, positions = 0, status = 0) => { const s = { address: key(), rcfg: key(), portfolio: key(), pool: { market: key(), dex: key() }, asked: false, forced: false, askSlot: 0n, get ownSlot() { return this.askSlot; }, askQty: 0n }; h.seats.push(s); h.accounts.set(s.portfolio.toBase58(), worth instanceof Error ? worth : { owner: s.address, equity: worth * U, market: s.pool.market.toBase58(), ...(positions ? { status } : {}), positions: Array(positions).fill({ side: "long", notional: 40n * U, size: 5n, closeSize: 1n }) }); return s; };
 const patch = (s: Row, o: object) => h.accounts.set(s.portfolio.toBase58(), { ...(h.accounts.get(s.portfolio.toBase58()) as object), ...o });
 const show = (items: unknown[] | null) => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><ClosedSeats ctx={ctx} wallet={wallet} items={items as never} /></SWRConfig>);
-beforeEach(() => { h.seats = []; h.scan = null; h.accounts.clear(); h.sent = []; h.dexes = []; h.refuse = null; h.slot = 7; h.priced = 0n; h.stays = false; h.lists = false; }); afterEach(cleanup);
+beforeEach(() => { h.seats = []; h.scan = null; h.accounts.clear(); h.sent = []; h.dexes = []; h.refuse = null; h.slot = 7; h.priced = 0n; h.stays = false; h.lists = false; h.short = false; h.stuck = false; h.owed = false; }); afterEach(cleanup);
 
 it("shows only what no market on the page holds, and takes it out", async () => {
   const listed = add(5n), gone = add(42n); show([{ riskCfg: listed.rcfg }, { riskCfg: null }]);
@@ -85,6 +88,19 @@ it("a market that has ended: the way out goes through Core, no close is asked", 
 it("no price for longer than Core allows, and a close asked in vain: the market can be ended, and it says what that is", async () => {
   const s = add(7n, 1); s.asked = true; s.askSlot = 5_000n; h.slot = 5_200; show([]); expect(await screen.findByTestId("closed-seat-end")).toBeTruthy(); expect(screen.getByTestId("closed-seat-why").textContent).toMatch(/everybody in it then leaves at its last price/);
   fireEvent.click(screen.getByTestId("closed-seat-end")); await waitFor(() => expect(h.sent).toEqual(["end"]));
+});
+it("the page's list came back short (fa-5, review of 26 Dec): others may still trade there, so the market is not ended before a day without a price, and it says when", async () => {
+  const s = add(7n, 1); s.asked = true; s.askSlot = 5_000n; h.slot = 5_200; h.short = true; show([]);
+  await waitFor(() => expect(screen.getByTestId("closed-seat-why").textContent).toMatch(/no price/)); expect(screen.getByTestId("closed-seat-why").textContent).toMatch(/you can end the market in about [\d.]+ h/); expect(screen.queryByTestId("closed-seat-end")).toBeNull(); expect(screen.getByTestId("closed-seat-close")).toBeTruthy();
+});
+it("the list was short at first and whole at the next look: the seat is read again by the new rule", async () => {
+  const s = add(7n, 1); s.asked = true; s.askSlot = 5_000n; h.slot = 5_200; h.short = true; const page = (items: unknown[]) => <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><ClosedSeats ctx={ctx} wallet={wallet} items={items as never} /></SWRConfig>, r = render(page([]));
+  await waitFor(() => expect(screen.getByTestId("closed-seat-why")).toBeTruthy()); expect(screen.queryByTestId("closed-seat-end")).toBeNull(); h.short = false; r.rerender(page([])); expect(await screen.findByTestId("closed-seat-end")).toBeTruthy();
+});
+it("a gain that only the end can pay (fa-2): the button says what it does to the market, and the line says why", async () => {
+  const s = add(7n), of = h.accounts.get(s.portfolio.toBase58()) as object; h.stuck = true; h.priced = -5_000n; h.accounts.set(s.portfolio.toBase58(), { ...of, status: 0, capital: 7n * U }); h.owed = true; show([]);
+  const b = await screen.findByTestId("closed-seat-end"); expect(b.textContent).toBe("End the market"); expect(screen.getByTestId("closed-seat-why").textContent).toMatch(/still owes you a gain.*You can end the market: everybody in it then leaves at its last price/); expect(screen.getByTestId("closed-seat-take").textContent).toBe("Withdraw all");
+  fireEvent.click(b); await waitFor(() => expect(h.sent).toEqual(["end"])); await waitFor(() => expect(screen.getByTestId("closed-seats-said").textContent).toBe("The market has ended. Now withdraw.")); cleanup();
 });
 it("the markets page names it only after a move, and only to who has some", async () => {
   const note = () => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><EarlierMoney ctx={ctx} wallet={wallet} items={[]} /></SWRConfig>);
