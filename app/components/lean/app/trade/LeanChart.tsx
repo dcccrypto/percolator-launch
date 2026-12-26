@@ -130,7 +130,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
     close = expectedFill({ limits: it.limitsInput, prices, mark: it.markPrice, capUsd: null, held: buys ? -pos.size : pos.size, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n })?.px ?? null;
   }
   const held = pos ? entry : null;
-  const lines = useMemo(() => leanLines({ mark: it.markPrice, stale, entry: held, liq, close }, per, kind, theme), [it.markPrice, stale, held, liq, close, per, kind, theme]);
+  const lines = useMemo(() => leanLines({ mark: it.markPrice, entry: held, liq, close }, per, kind, theme), [it.markPrice, held, liq, close, per, kind, theme]);
 
   const [engine, setEngine] = useState(() => selectChartEngine({ libraryVersion: tvLibraryVersion(), envEngine: process.env.NEXT_PUBLIC_CHART_ENGINE, query: chartQueryParam() }));
   // the chart's code, the library and the first page of history are asked for side by side, at once: one after the other they took seconds (chart, not money: the bars only)
@@ -145,7 +145,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   const marks = useMemo(() => fillMarks(fills?.filter((t) => t.slab_address === slab), per, theme), [fills, slab, per, theme]);
 
   if (!go) return <Skeleton mint={it.mint} />;
-  const head = <ChartKey kind={kind} history={history} mark={it.markPrice > 0n ? tokenPxText(it.markPrice, per) : undefined} />;
+  const head = <ChartKey kind={kind} history={history} mark={it.markPrice > 0n ? tokenPxText(it.markPrice, per) : undefined} still={stale} />;
   // CoinGecko's terms: visible wherever its bars are shown
   const foot = poolBars ? (
     <div className="shrink-0 px-3 py-0.5 text-right text-[10px] text-soft">

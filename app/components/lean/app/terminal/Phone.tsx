@@ -29,7 +29,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
   const row = p.rows?.find((r) => r.key === key), others = (p.rows?.length ?? 0) - (row ? 1 : 0), box = useRef<HTMLDivElement>(null);
   const go = (b: boolean) => { setBuys(b); setOpen(true); };
   // filled: the sheet goes, and the position stands where it was opened from. What was said stays in the toast
-  const filled = d.status?.tone === "good" || d.status?.stage === "filled" || d.status?.stage === "confirmed";
+  const filled = (d.status?.tone === "good" && /* a close that is only asked for stays in sight */ d.status.was === undefined) || d.status?.stage === "filled" || d.status?.stage === "confirmed";
   useEffect(() => { if (filled || closing) setOpen(false); }, [filled, closing]);
   return (
     <>

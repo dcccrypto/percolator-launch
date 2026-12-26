@@ -1,5 +1,5 @@
 /** what an amount box says about a text that is no amount, and money as a label (seat-ticket/typed.ts) */
-import { stopSaid, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { nearCent, stopSaid, typedFault } from "@/components/lean/addons/seat-ticket/typed";
 
 describe("typedFault", () => {

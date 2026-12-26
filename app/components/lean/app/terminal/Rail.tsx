@@ -88,7 +88,7 @@ const Row: FC<{ it: MarketItem; name: string; here: boolean; twin: boolean; more
       </span>
       <a href={`/trade/${k}`} {...(here ? {} : intent(it))} data-testid="lean-market-option" data-value={k} aria-current={here ? "page" : undefined} onClick={openHere(k, onPicked)} className={`min-w-0 outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-act`}>
         <span className={`flex min-w-0 items-center gap-1 ${more ? "" : "font-semibold"}`}><span className="truncate">{more ? <><span className="sr-only">{name}, </span>{facts}</> : <MarketName name={twin ? it.asset ?? name : name} />}</span>{star ? <span aria-label="Starred" className="text-[10px] text-act">★</span> : null}</span>
-        {more && !mine && !note ? null : <span data-testid={twin && !more ? "lean-market-option-facts" : undefined} className="block truncate text-label text-soft">{more ? mine ?? note : mine && twin ? <>{mine} · {facts}</> : mine ?? note ?? facts}</span>}
+        {more && !mine && !note ? null : <span data-testid={twin && !more ? "lean-market-option-facts" : undefined} className="block truncate text-label text-soft">{more ? mine ?? note : mine ?? note ?? facts}</span>}
       </a>
       {/* the price of the same token again says nothing new: under the first row only the change */}
       <span className="grid text-right">{more ? null : <span className="fig text-[0.96em]"><RowPx it={it} on={seen} here={here} /></span>}<Figure kind="change" v={change ?? null} className="text-label" /></span>

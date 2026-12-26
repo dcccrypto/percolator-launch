@@ -88,7 +88,9 @@ export const LeanTvChart: FC<{
       const chart = w.activeChart();
       try { w.applyOverrides(leanChartOverrides(latest.current.theme)); } catch { /* colours only */ }
       // the volume of the newest bar has only just begun and reads like "no trade": the bars say it, a number does not stand in the legend. Full screen has it
-      if (mode !== "fullscreen") try { for (const s of chart.getAllStudies()) if (s.name === "Volume") chart.getStudyById?.(s.id).applyOverrides({ showLegendValues: false }); } catch { /* a legend only */ }
+      const legend = () => { if (!dead) try { for (const s of chart.getAllStudies()) if (s.name === "Volume") chart.getStudyById?.(s.id).applyOverrides({ showLegendValues: mode === "fullscreen" }); } catch { /* a legend only */ } };
+      // the volume may be added only once the bars are there
+      legend(); void chart.dataReady?.(legend);
       const save = () => { w.save().then((state) => saveSlabLayout(saveLoad, slab, chart.symbol(), chart.resolution(), state), () => { /* not saved this time */ }); };
       w.subscribe("onAutoSaveNeeded", save);
       undo.push(() => { try { w.unsubscribe("onAutoSaveNeeded", save); } catch { /* widget gone */ } });

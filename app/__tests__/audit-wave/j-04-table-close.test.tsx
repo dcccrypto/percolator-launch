@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** aw2-app-journey-1225-04: once the price servers refused a close, the table under the chart offers no quick one either: the wallet's is the way out, in both places. */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act, within } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { SWRConfig } from "swr";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
@@ -143,6 +143,16 @@ import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 
 afterEach(() => { cleanup(); h.closeCalls = 0; h.askCloseCalls = 0; });
 
+const sheet = () => within(screen.getByTestId("close-here"));
+const shut = () => fireEvent.click(sheet().getByRole("button", { name: "Close" }));
+/** the table's Close opens the sheet, which asks with the wallet: no press there is a quick close, and opening it signs nothing */
+function tableOffersNoQuickClose() {
+  fireEvent.click(screen.getByTestId("lean-position-close"));
+  expect(sheet().queryByTestId("seat-close")).toBeNull();
+  expect(sheet().getByTestId("seat-ask-close").textContent).toContain("Close with your wallet");
+  expect([h.closeCalls, h.askCloseCalls]).toEqual([0, 0]);
+}
+
 describe("the quick close in the positions table", () => {
   it("a refused close: gone from the ticket and from the table", async () => {
     h.byWallet = true;
@@ -153,14 +163,18 @@ describe("the quick close in the positions table", () => {
     expect(screen.queryByTestId("seat-close")).toBeNull();
     expect(screen.getByTestId("seat-ask-close").textContent).toContain("Close with your wallet");
 
-    expect(screen.queryByTestId("lean-position-close")).toBeNull();
+    tableOffersNoQuickClose();
   });
 
   it("while the servers take closes, both offer the quick one", async () => {
     h.byWallet = false; h.away = false;
     render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><LeanTrade market={addr.toBase58()} /></SWRConfig>);
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
-    expect(screen.getByTestId("seat-close")).toBeTruthy(); fireEvent.click(screen.getByTestId("lean-position-close")); expect(h.closeCalls).toBe(1);
+    // the order box's line and the table both open the page's close sheet, and the quick close stands in it
+    fireEvent.click(screen.getByTestId("seat-open-close"));
+    expect(sheet().getByTestId("seat-close")).toBeTruthy(); shut(); expect(screen.queryByTestId("close-here")).toBeNull();
+    fireEvent.click(screen.getByTestId("lean-position-close")); expect(h.closeCalls).toBe(0);
+    fireEvent.click(sheet().getByTestId("seat-close")); expect(h.closeCalls).toBe(1);
   });
 
   it("no price servers: the same", async () => {
@@ -170,6 +184,6 @@ describe("the quick close in the positions table", () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 
     expect(screen.getByTestId("seat-ask-close").textContent).toContain("Close with your wallet");
-    expect(screen.queryByTestId("lean-position-close")).toBeNull();
+    tableOffersNoQuickClose();
   });
 });

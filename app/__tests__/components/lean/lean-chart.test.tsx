@@ -92,9 +92,10 @@ describe("LeanChart", () => {
     await waitFor(() => expect(shapes.length).toBeGreaterThan(0), wait);
     expect(shapes.map((s) => s.text)).toEqual([""]);
   });
-  it("a mark the page calls not moving is labelled so on the chart too", async () => {
+  it("a mark the page calls not moving is said over the chart, and no words lie over the candles", async () => {
     render(<LeanChart it={market({ funding: { kind: "relay", dtSlots: 1_500n } } as never)} />);
-    await waitFor(() => expect(shapes.map((s) => s.text)).toEqual(["Mark (not updating)"]), wait);
+    await waitFor(() => expect(shapes.map((s) => s.text)).toEqual([""]), wait);
+    expect(screen.getByTestId("chart-mark-still").textContent).toBe("not moving");
   });
   it("a flagged look-alike keeps its mint in the chart's title", async () => {
     render(<LeanChart it={market({ asset: "PENGU (Fake)" } as never)} />);
