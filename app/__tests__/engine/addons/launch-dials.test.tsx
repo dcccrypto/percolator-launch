@@ -51,9 +51,9 @@ describe("typing", () => {
   it("going into a box does not change what is in it, so that what was selected is typed over and not added to", () => { open(); const b = inputOf("launch-lp"); expect(b.value).toBe("1000"); fireEvent.focus(b); expect(b.value).toBe("1000"); fireEvent.blur(b); expect(b.value).toBe("1000"); expect(shown("launch-lp")).toBe("1,000"); });
   it("nothing typed is no amount: it is never sent as another number", () => { const now = open(); for (const v of ["", "abc", "1,00", "1.2.3"]) { fireEvent.change(inputOf("launch-lp"), { target: { value: v } }); expect(now().lpAmount).toBe(0n); expect(inputOf("launch-lp").value).toBe(v); } });
   it("commas only where they belong", () => { expect(["1,000", "12,345.6", "1,00", "1000", "$5,000"].map(ungrouped)).toEqual(["1000", "12345.6", "1,00", "1000", "5000"]); expect(["1000", "1234567.5", "999", "", "x"].map(grouped)).toEqual(["1,000", "1,234,567.5", "999", "", "x"]); });
-  it("spread and leverage go to the nearest value there is, and show it when the box is left", () => {
+  it("spread and leverage go to the nearest value there is, and show it at once", () => {
     const now = open(), s = inputOf("launch-spread"), l = inputOf("launch-maxlev"); expect([s.value, l.value]).toEqual(["1%", "5×"]);
-    fireEvent.change(s, { target: { value: "2.4" } }); expect(now().spreadBps).toBe(250n); fireEvent.blur(s); expect(s.value).toBe("2.5%");
+    fireEvent.change(s, { target: { value: "2.4" } }); expect(now().spreadBps).toBe(250n); expect(s.value).toBe("2.5%"); fireEvent.blur(s); expect(s.value).toBe("2.5%");
     fireEvent.change(s, { target: { value: "50" } }); fireEvent.blur(s); expect(s.value).toBe("3%"); expect(now().spreadBps).toBe(300n);
     fireEvent.change(l, { target: { value: "3" } }); fireEvent.blur(l); expect(l.value).toBe("3×"); expect(now().maxLevX100).toBe(300n);
     fireEvent.change(l, { target: { value: "100" } }); fireEvent.blur(l); expect(l.value).toBe("5×"); expect(now().maxLevX100).toBeUndefined(); // the most there is = automatic
