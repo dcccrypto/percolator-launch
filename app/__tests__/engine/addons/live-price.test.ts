@@ -1,7 +1,7 @@
 /** the price for the eye: which servers' words count, when it is called stopped, and that greetings leave room for orders */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Keypair } from "@solana/web3.js";
-import { GREET_MAX, Lane, QUIET_MS, type Socket } from "@/lib/engine/addons/seat/servers";
+import { GREET_MAX, Lane, PRICE_OLD_MS, QUIET_MS, type Socket } from "@/lib/engine/addons/seat/servers";
 import { liqAway, sinceRead } from "@/hooks/lean/addons/useLivePrice";
 
 const pk = () => Keypair.generate().publicKey;
@@ -18,7 +18,7 @@ describe("the live price", () => {
   it("stops at once when two sockets go, after 4 s of silence, and when the servers say that the price itself is old", async () => {
     const w = world(), p = pk(); w.lane.watch(p); w.up(); const all = () => [0, 1, 2].forEach((i) => w.say(i, p, "100"));
     all(); await vi.advanceTimersByTimeAsync(QUIET_MS - 1); expect(w.lane.live(p).state).toBe("live"); await vi.advanceTimersByTimeAsync(1); expect(w.lane.live(p)).toEqual({ px: null, state: "stopped" });
-    all(); expect(w.lane.live(p).state).toBe("live"); [0, 1, 2].forEach((i) => w.say(i, p, "100", { ageMs: 9_000 })); expect(w.lane.live(p).state).toBe("stopped");
+    all(); expect(w.lane.live(p).state).toBe("live"); [0, 1, 2].forEach((i) => w.say(i, p, "100", { ageMs: PRICE_OLD_MS })); expect(w.lane.live(p).state).toBe("stopped");
     all(); w.all[0]!.onclose!(); expect(w.lane.live(p).state).toBe("live"); w.all[1]!.onclose!(); expect(w.lane.live(p).state).toBe("stopped");
   });
   it("a pool that no server names is not called stopped", async () => { const w = world(), p = pk(); w.lane.watch(p); w.up(); await vi.advanceTimersByTimeAsync(QUIET_MS + 1); expect(w.lane.live(p).state).toBe("none"); });
