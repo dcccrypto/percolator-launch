@@ -69,9 +69,9 @@ describe("cap a side", () => {
 describe("which pools are listed: two must agree all the time, of three the middle one counts", () => {
   const usd = (l: number, dex: DexCode, o: Partial<PoolFact> = {}) => pool({ liquidityUsd: l, dex, ...o });
   it("one deep pool alone rather than two", () => { const a = usd(150_000, "wp"), b = usd(50_000, "m2"); expect(run([a, b]).pools).toEqual([a]); });
-  it("two when the first is not deep enough, or too young, to stand alone", () => {
+  it("two when the first is not deep enough to stand alone; one that is too young is not listed at all", () => {
     const a = usd(90_000, "wp"), b = usd(50_000, "m2"); expect(run([a, b]).pools).toEqual([a, b]);
-    const young = usd(150_000, "wp", { createdAtMs: NOW - HOUR }); expect(run([young, b]).pools).toEqual([young, b]);
+    const young = usd(150_000, "wp", { createdAtMs: NOW - HOUR }); expect(run([young, b]).pools).toEqual([b]);
   });
   it("three when there are three, another dex before the same one", () => {
     const [a, b, c, d] = [usd(400_000, "wp"), usd(300_000, "wp"), usd(200_000, "m2"), usd(100_000, "rc")];

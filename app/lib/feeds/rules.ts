@@ -105,9 +105,11 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   const jup = f.jupPriceUsd, priced = jup !== null && jup > 0;
   const gap = (p: PoolFact) => Math.abs(p.priceUsd - jup!) / jup!;
   const close = (p: PoolFact) => !priced || gap(p) <= cfg.maxDisagreement + 1e-9;
-  // pools with real money on both sides (the price servers drop any other), deepest first; only those on the price count for the floor, the tier, the cap and the sources
+  // pools with real money on both sides (the price servers drop any other), deepest first; only those on the price and old enough count for the floor, the tier, the cap and the sources
   const backed = pools.filter((p) => Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= cfg.minQuoteSideUsd).sort((a, b) => counted(b) - counted(a));
-  const usable = backed.filter(close);
+  // each of them old enough itself, as soon as one is: a pool made a minute ago would stay a source of this price for good, and its maker could take it off the price
+  const old = (p: PoolFact) => p.createdAtMs !== null && nowMs - p.createdAtMs >= cfg.minAgeHours * 3_600_000;
+  const onPrice = backed.filter(close), usable = onPrice.some(old) ? onPrice.filter(old) : onPrice;
   const liquidityUsd = total(usable);
   // the listed pools. The servers want two to agree all the time, and take the middle one of three: so three when there are three, and one deep pool rather than two
   const listable = usable.filter((p) => p.feeBp !== null), first = listable[0];
@@ -118,7 +120,7 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   const rest = others.filter((p) => p !== second), third = rest.find((p) => p.dex !== first!.dex && p.dex !== second!.dex) ?? rest[0];
   const off = total(backed.filter((p) => !close(p)));
   // alone only if it passes by itself what two would have to: old enough, and more than every pool that is off the price
-  const alone = !!first && counted(first) >= cfg.standardLiquidityUsd && counted(first) > off && first.createdAtMs !== null && nowMs - first.createdAtMs >= cfg.minAgeHours * 3_600_000;
+  const alone = !!first && counted(first) >= cfg.standardLiquidityUsd && counted(first) > off && old(first);
   const picked = !first ? [] : third ? [first, second!, third] : second && !alone ? [first, second] : [first];
   // age and weight are judged on the first two, so that a third pool lets nothing in that two would not
   const checked = picked.slice(0, 2);

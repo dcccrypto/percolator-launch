@@ -123,6 +123,16 @@ describe("only money on the other side of a pool counts", () => {
     expect(run({ pools: [md, pool({ liquidityUsd: 8_200 })] }).reasons[0]).toMatch(/hold \$8,200\. .*DLMM pools do not count yet\.$/);
     expect(run({ pools: [md, pool({ createdAtMs: NOW - HOUR })] })).toMatchObject({ status: "refused", ageHours: 1 });
   });
+  it("a pool younger than a day is no source beside older ones, however deep, and counts for nothing (pack B 4)", () => {
+    const main = pool({ liquidityUsd: 60_000, dex: "rc" }), also = pool({ liquidityUsd: 50_000, dex: "rc" });
+    for (const [mine, depth] of [[[main], 60_000], [[main, also], 110_000]] as const) for (const liquidityUsd of [15_500, 900_000]) {
+      const strange = pool({ liquidityUsd, dex: "ps", createdAtMs: NOW - HOUR / 60 }), v = run({ pools: [...mine, strange] });
+      expect(v.status).toBe("ok"); expect(v.pools.map((p) => p.pool)).toEqual(mine.map((p) => p.pool)); expect(v.liquidityUsd).toBe(depth);
+      expect(run({ pools: [...mine, { ...strange, createdAtMs: NOW - 25 * HOUR }] }).pools.map((p) => p.pool)).toContain(strange.pool);
+    }
+    // it does not lift a token over the floor either
+    expect(run({ pools: [pool({ liquidityUsd: 15_000 }), pool({ liquidityUsd: 900_000, createdAtMs: NOW - HOUR })] }).status).toBe("refused");
+  });
   it("a pool under $5,500 on its quote side is not picked, whatever its share", () => {
     const main = pool({ liquidityUsd: 35_000 });
     expect(run({ pools: [main, pool({ dex: "m2", liquidityUsd: 100_000, quoteSideUsd: 5_499 })] })).toMatchObject({ pools: [main], liquidityUsd: 35_000 });
