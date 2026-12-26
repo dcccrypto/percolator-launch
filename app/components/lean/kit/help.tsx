@@ -7,24 +7,27 @@ import { reach, ring } from "./base";
  * The words are in the page also while shut.
  */
 export const Help: FC<{ /** what it explains, for a screen reader */ label: string; children: ReactNode; testid?: string; /** the side of the mark the box hangs from */ align?: "left" | "right" }> = ({ label, children, testid, align = "left" }) => {
-  const [open, setOpen] = useState(false), box = useRef<HTMLSpanElement>(null), note = useRef<HTMLSpanElement>(null), [at, setAt] = useState({ x: 0, up: false }), id = useId();
-  // it stays on the screen wherever the mark stands
+  const [open, setOpen] = useState(false), box = useRef<HTMLSpanElement>(null), note = useRef<HTMLSpanElement>(null), [at, setAt] = useState<{ left: number; top: number } | null>(null), id = useId();
+  // in the browser's top layer (`popover`): no list that scrolls, no sheet and no container cuts it off. Under the mark, over it where there is no room, and always inside the window
   useLayoutEffect(() => {
-    if (!open || !note.current) { setAt({ x: 0, up: false }); return; }
-    const r = note.current.getBoundingClientRect(), w = document.documentElement.clientWidth, h = window.innerHeight;
-    setAt({ x: r.right > w - 8 ? w - 8 - r.right : r.left < 8 ? 8 - r.left : 0, up: r.bottom > h - 8 && r.top - r.height > 48 });
-  }, [open]);
+    const el = note.current as (HTMLSpanElement & { showPopover?: () => void; hidePopover?: () => void }) | null, mark = box.current?.getBoundingClientRect();
+    if (!open || !el || !mark) { setAt(null); return; }
+    try { el.showPopover?.(); } catch { /* shown already, or a browser without it: then it is a fixed box */ }
+    const r = el.getBoundingClientRect(), w = document.documentElement.clientWidth, h = window.innerHeight, up = mark.bottom + 6 + r.height > h - 8 && mark.top - 6 - r.height > 8;
+    setAt({ left: Math.max(8, Math.min(align === "right" ? mark.right - r.width : mark.left, w - 8 - r.width)), top: up ? mark.top - 6 - r.height : mark.bottom + 6 });
+    return () => { try { el.hidePopover?.(); } catch { /* gone already */ } };
+  }, [open, align]);
   useEffect(() => {
     if (!open) return;
-    const out = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); }, key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); } };
-    document.addEventListener("pointerdown", out); document.addEventListener("keydown", key, true);
-    return () => { document.removeEventListener("pointerdown", out); document.removeEventListener("keydown", key, true); };
+    const shut = () => setOpen(false), out = (e: Event) => { if (!box.current?.contains(e.target as Node)) shut(); }, key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); shut(); } };
+    document.addEventListener("pointerdown", out); document.addEventListener("keydown", key, true); document.addEventListener("scroll", out, true); window.addEventListener("resize", shut);
+    return () => { document.removeEventListener("pointerdown", out); document.removeEventListener("keydown", key, true); document.removeEventListener("scroll", out, true); window.removeEventListener("resize", shut); };
   }, [open]);
   return (
     <span ref={box} className="relative inline-flex">
       <button data-k="help" type="button" data-testid={testid} aria-label={`About ${label}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}
         className={`${reach} inline-flex size-[15px] cursor-pointer items-center justify-center rounded-full border border-line-strong font-sans text-[10px] font-semibold leading-none text-soft transition-colors duration-[120ms] hover:border-act hover:text-act ${ring}`}>?</button>
-      <span ref={note} id={id} role="note" hidden={!open} style={at.x ? { translate: `${at.x}px 0` } : undefined} className={`absolute z-40 w-64 max-w-[calc(100vw-2rem)] whitespace-normal rounded-panel border border-line-strong bg-raised p-3 text-left font-sans text-[12.5px] font-normal normal-case leading-[18px] tracking-normal text-ink ${at.up ? "bottom-6" : "top-6"} ${align === "right" ? "right-0" : "left-0"}`}>{children}</span>
+      <span ref={note} id={id} role="note" {...{ popover: "manual" }} hidden={!open} style={at ?? { left: 0, top: 0, visibility: "hidden" }} className="fixed inset-auto z-[80] m-0 max-h-[60dvh] w-64 max-w-[calc(100vw-1rem)] overflow-y-auto whitespace-normal rounded-panel border border-line-strong bg-raised p-3 text-left font-sans text-[12.5px] font-normal normal-case leading-[18px] tracking-normal text-ink">{children}</span>
     </span>
   );
 };
