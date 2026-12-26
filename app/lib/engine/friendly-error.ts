@@ -1,4 +1,5 @@
 import { isDevnetCluster } from "./cluster";
+import { refusalWords } from "./refusal-words";
 /**
  * What a user sees for a failed read or send. A rate-limited public RPC answers with JSON-RPC text ("429 : {\"jsonrpc\":...,\"message\":\"Too many requests: the RPC is rate limited...\"}"
  * or "Rate limited after retries"): that is the network being busy, not something the user did, and nothing was changed.
@@ -32,5 +33,5 @@ export function friendlyRpcError(e: unknown): string {
   if (SHORT_TOKEN.test(m)) return "Not enough USDC for this amount.";
   if (NO_MARGIN.test(m)) return "There is not enough margin for this size. Try a smaller one, or add collateral.";
   if (NO_FREE.test(m)) return "Not enough free collateral for this amount.";
-  return UNCONFIRMED.test(m) ? UNCONFIRMED_TEXT : RATE.test(m) ? RATE_LIMITED_TEXT : m;
+  return UNCONFIRMED.test(m) ? UNCONFIRMED_TEXT : RATE.test(m) ? RATE_LIMITED_TEXT : refusalWords(m) ?? m;
 }
