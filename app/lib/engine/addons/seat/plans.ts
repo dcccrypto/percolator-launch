@@ -160,13 +160,12 @@ async function losersFirst(from: AddonsContext, pool: O.Pool, account: PublicKey
 export async function planSettleClose(a: Base): Promise<EnginePlan> {
   const { ctx, pool } = a, { address, seat } = await mustSeat(a);
   if (!seat.asked) throw new Error("There is no close to finish: it has been filled or cancelled.");
-  const proof = await feedProofOf(ctx, pool.market);
+  const proof = await feedProofOf(ctx, pool.market, pool);
   if (typeof proof !== "object") throw new Error("This market's price source could not be read. Try again in a moment.");
   const [{ value: infos, context }, old] = await Promise.all([ctx.conn.getMultipleAccountsInfoAndContext([seat.portfolio, pool.lpPortfolio, proof.feed, pool.market], "confirmed"), proof.crank ? oldPrice(ctx, pool.market) : null]);
   // a token's feed: the owner's wish is filled by a price made PUSH_DELAY slots after it and at most PUSH_AGE old, the pool's own close at once by any price that is not older than PUSH_LIFE (c38). Without one the wallet is not asked to sign what would be refused
   const feed = proof.crank && infos[2]?.data.length === companions.pushFeed.FEED_SIZE ? companions.pushFeed.parseFeed(Buffer.from(infos[2].data)) : null, { PUSH_DELAY, PUSH_AGE, PUSH_LIFE } = companions.poolOrders;
-  const slot = BigInt(context.slot), forPool = poolAlive(seat, slot), late = !!feed && feed.publishSlot + (forPool && !old ? PUSH_LIFE : PUSH_AGE) < slot;
-  // the price update (`old`) takes no price older than PUSH_AGE, whoever asked
+  const slot = BigInt(context.slot), forPool = poolAlive(seat, slot), late = !!feed && feed.publishSlot + (forPool ? PUSH_LIFE : PUSH_AGE) < slot;
   if (feed && askOver(seat, slot)) throw new Error(NOT_IN_TIME);
   if (feed && (late || (!forPool && feed.publishSlot < seat.ownSlot + PUSH_DELAY))) throw new Error(NO_NEW_PRICE);
   // at a price that is young, an account that owes more than it has is refused (107), and that is not the pool's lack of money: it is closed by the keepers, who need nothing from its owner
@@ -191,8 +190,8 @@ async function wouldLand(ctx: AddonsContext, wallet: PublicKey, instructions: Tr
   return !(await ctx.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" })).value.err;
 }
 /** Would the market take a price now? Asked of the chain with the price update that anybody may send, unsigned. A relay that holds an update back answers without an error, so what counts is whether the market's own price is newer after it */
-async function priceComes(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<boolean> {
-  const proof = await feedProofOf(ctx, market); if (!proof) return false;
+async function priceComes(ctx: AddonsContext, pool: O.Pool, wallet: PublicKey): Promise<boolean> {
+  const { market } = pool, proof = await feedProofOf(ctx, market, pool); if (!proof) return false;
   const { instructions } = await planCrankRelay(ctx, { cfg: proof.relayCfg }), before = await ctx.conn.getAccountInfo(market, "confirmed"), tx = new Transaction().add(...instructions);
   tx.feePayer = wallet; tx.recentBlockhash = PublicKey.default.toBase58();
   const { value } = await ctx.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed", accounts: { encoding: "base64", addresses: [market.toBase58()] } });
@@ -206,7 +205,7 @@ async function priceComes(ctx: AddonsContext, market: PublicKey, wallet: PublicK
  */
 export async function planEnd(a: Base): Promise<EnginePlan> {
   const ctx = inDexOf(a.ctx, a.pool.dex), { seat } = await mustSeat(a);
-  return ending(ctx, a.pool.market, a.wallet, async () => {
+  return ending(ctx, a.pool, a.wallet, async () => {
     const s = await ctx.lean.client.snapshot([seat.portfolio]), book = s.portfolio(seat.portfolio);
     if (book.legs.some((l) => l.market.equals(a.pool.market) && l.rawBasis > 0n)) return { ...(await planRcExit(ctx, { owner: a.wallet, account: seat.portfolio, cfgAddress: a.pool.cfg, mayEnd: true })), label: "end the market and leave" };
     if (!(await gainStuck(ctx, a.pool, seat.portfolio, book, s.markets, s.slot, true))) throw new Error(GAIN_COMES);
@@ -216,15 +215,15 @@ export async function planEnd(a: Base): Promise<EnginePlan> {
 /** The same for the owner of the liquidity: one trader who never comes back would keep all of it in for good. Always after a whole day without a price, and only while that is what holds it back: asked again at the press, of everybody in the market */
 export async function planEndMarket(from: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan> {
   const cfg = parseOwnedRiskCfg(from, await from.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg"), ctx = inDexOf(from, cfg.dex), pool = poolOf(ctx, a.cfgAddress, cfg, cfg.marketId);
-  return ending(ctx, cfg.market, a.wallet, async (slots) => {
+  return ending(ctx, pool, a.wallet, async (slots) => {
     if (slots <= endSlots()) throw new Error(noPriceYet(slotsToText(endSlots() + 1n - slots)));
     const by = wayOf(await readCrowd(ctx, pool), pool.lpPortfolio)?.by; if (by === "unread") throw new Error(UNREAD); if (by !== "end") throw new Error(NOT_NEEDED);
     return null;
   });
 }
 /** `leaves`: the steps that end the market and take a position out with it; null = it only ends. `slots`: the age of its price */
-async function ending(ctx: AddonsContext, market: PublicKey, wallet: PublicKey, leaves: (slots: bigint) => Promise<EnginePlan | null>): Promise<EnginePlan> {
-  const old = await oldPrice(ctx, market); if (!old || await priceComes(ctx, market, wallet)) throw new Error(PRICE_IS_BACK);
+async function ending(ctx: AddonsContext, pool: O.Pool, wallet: PublicKey, leaves: (slots: bigint) => Promise<EnginePlan | null>): Promise<EnginePlan> {
+  const { market } = pool, old = await oldPrice(ctx, market); if (!old || await priceComes(ctx, pool, wallet)) throw new Error(PRICE_IS_BACK);
   const p = await leaves(old.slots) ?? { label: "end the market", signers: [], instructions: [startWindDown(ctx.lean.deployment.programs.percolator, { market })] };
   return { ...p, ends: endPress(market) };
 }

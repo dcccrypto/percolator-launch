@@ -79,17 +79,26 @@ export async function readFundingInput(ctx: AddonsContext, market: PublicKey, kn
   };
 }
 
-/** Relay op 3 (permissionless): price + premium funding CPI into Core UpdateOracle. Keeper-style: anyone may press it. Takes the relay root (6 accounts). */
+/** the pool behind a market: its RiskController config and the account of its liquidity */
+export type PoolAt = Pick<companions.poolOrders.Pool, "cfg" | "lpPortfolio">;
+const poolAt = async (ctx: AddonsContext, market: PublicKey): Promise<PoolAt | null> => { const r = await discoverRiskCfg(ctx, market); return r && { cfg: r.address, lpPortfolio: r.cfg.lpPortfolio }; };
+/**
+ * A price update of a token's market names the pool behind it: the relay holds the market's price while that pool is at its stop, and with positions in the market it refuses an update without them (984).
+ * The relay before that takes them and does not look
+ */
+const namingPool = (ix: TransactionInstruction, pool: PoolAt | null): TransactionInstruction => { if (pool) for (const pubkey of [pool.cfg, pool.lpPortfolio]) ix.keys.push({ pubkey, isSigner: false, isWritable: false }); return ix; };
+
+/** Relay op 3 (permissionless): price + premium funding CPI into Core UpdateOracle. Keeper-style: anyone may press it. Takes the relay root and, on a token's market, its pool. */
 export async function planCrankRelay(ctx: AddonsContext, a: { cfg: PublicKey }): Promise<EnginePlan> {
   const prog = ctx.dep.feedRelay;
   if (!prog) throw new Error("no FeedRelay program in this deployment");
   const c = F.parseRelayCfg(bytes(await ctx.conn.getAccountInfo(a.cfg, "confirmed"), "relay cfg"));
   if (c.mode !== 1) throw new Error("this relay does not drive a market's funding (mode 0)");
   if (c.version !== F.RELAY_VERSION) throw new Error(`this relay is version ${c.version}; only FeedRelay v${F.RELAY_VERSION} is served`);
-  const [pda] = F.deriveRelayPda(prog, a.cfg);
+  const [pda] = F.deriveRelayPda(prog, a.cfg), pool = c.sourceType === F.USER_MARKET.relay.sourceType ? await poolAt(ctx, c.market) : null;
   return {
     label: "update price and funding", signers: [],
-    instructions: [F.crank(prog, { cfg: a.cfg, market: c.market, source: c.sourceAccount, relayPda: pda, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot })],
+    instructions: [namingPool(F.crank(prog, { cfg: a.cfg, market: c.market, source: c.sourceAccount, relayPda: pda, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot }), pool)],
   };
 }
 /**
@@ -198,7 +207,7 @@ async function poolKeys(ctx: AddonsContext, cfgAddress: PublicKey): Promise<{ ke
   const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(cfgAddress, "confirmed"));
   const percolator = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
   // a close goes without the price source: that it could not be read must not stop one
-  const [mi, feedProof] = await Promise.all([ctx.conn.getAccountInfo(cfg.market, "confirmed"), feedProofOf(ctx, cfg.market).catch(() => undefined)]), m = parseMarket(bytes(mi, "market"));
+  const [mi, feedProof] = await Promise.all([ctx.conn.getAccountInfo(cfg.market, "confirmed"), feedProofOf(ctx, cfg.market, { cfg: cfgAddress, lpPortfolio: cfg.lpPortfolio }).catch(() => undefined)]), m = parseMarket(bytes(mi, "market"));
   RC.assertCfgBound(cfg, { percolator, dex, market: cfg.market, marketId: m.marketId });
   return { cfg, m, ...(feedProof?.crank ? { crank: feedProof.crank } : {}), keys: { program, cfg: cfgAddress, percolator, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rcPda: RC.deriveRcPda(program, cfgAddress)[0], feedProof } };
 }
@@ -211,7 +220,7 @@ export const __clearProofsForTest = () => proofs.clear();
  * What an order that can open has to show the RiskController: the market's relay cfg and the price account behind it (the program checks that the price is young and near the mark
  * right before the order). Undefined = the relay could not be found: only a close can go without.
  */
-export async function feedProofOf(ctx: AddonsContext, market: PublicKey): Promise<Priced | undefined> {
+export async function feedProofOf(ctx: AddonsContext, market: PublicKey, /** the market's pool; not given = it is looked up */ pool?: PoolAt): Promise<Priced | undefined> {
   const key = market.toBase58(), had = proofs.get(key);
   if (had) return had;
   const prog = ctx.dep.feedRelay;
@@ -222,7 +231,7 @@ export async function feedProofOf(ctx: AddonsContext, market: PublicKey): Promis
   if (!hit) return undefined;
   const relay = { address: hit.pubkey, cfg: F.parseRelayCfg(Buffer.from(hit.account.data)) };
   const proof: Priced = { relayCfg: relay.address, feed: relay.cfg.sourceAccount };
-  if (relay.cfg.sourceType === F.USER_MARKET.relay.sourceType) proof.crank = F.crank(prog, { cfg: relay.address, market, source: relay.cfg.sourceAccount, relayPda: auth, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot });
+  if (relay.cfg.sourceType === F.USER_MARKET.relay.sourceType) proof.crank = namingPool(F.crank(prog, { cfg: relay.address, market, source: relay.cfg.sourceAccount, relayPda: auth, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot }), pool ?? await poolAt(ctx, market));
   proofs.set(key, proof);
   return proof;
 }

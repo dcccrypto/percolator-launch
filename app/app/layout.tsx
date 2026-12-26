@@ -142,6 +142,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <Providers>
           <AutoSignIn />
           <div className="relative z-[1] flex min-h-screen flex-col">
+            {/* this branch is only the older test build: it stays up for the money that is still in it */}
+            <p data-testid="older-build" role="note" className="w-full border-b border-[var(--warning)]/30 bg-[var(--warning)]/10 px-4 py-2 text-center text-[13px] font-medium text-[var(--warning)]">
+              Older test build. Take your test money out here; new markets are on <a className="underline underline-offset-2" href="https://devnet.percolator.trade">the new address</a>.
+            </p>
             <MaintenanceBanner />
             <BetaGateBanner />
             <ChromeGate>
