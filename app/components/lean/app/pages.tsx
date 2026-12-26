@@ -15,7 +15,9 @@ const page = <P extends object>(at: string, load: () => Promise<{ default: React
   return dynamic(load, { ssr: false, loading });
 };
 
-export const LeanHomeMarkets = dynamic(() => import("./pages/LeanHomeMarkets"), { ssr: false });
+const homeMarkets = () => import("./pages/LeanHomeMarkets");
+if (isLeanEngine() && typeof window !== "undefined" && window.location.pathname === "/") homeMarkets().catch(() => {}); // as `page` below does for the others
+export const LeanHomeMarkets = dynamic(homeMarkets, { ssr: false });
 export const LeanMarkets = page("markets", () => import("./pages/LeanMarkets"));
 export const LeanTrade = page<{ market?: string }>("trade", () => import("./pages/LeanTrade"), () => <TradeFramePage />);
 export const LeanPortfolio = page("portfolio", () => import("./pages/LeanPortfolio"));
