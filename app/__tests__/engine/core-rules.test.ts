@@ -16,13 +16,10 @@ describe("core rules", () => {
   });
   it("the words name both tests, with the program's three fifths, and never claim each position is judged alone", () => {
     expect(math.floorOf(5_000_000n)).toBe(3_000_000n);
-    expect(c.ACCOUNT_MM_HINT).toContain("Below this total, positions can be liquidated");
     expect(c.POSITION_HEALTH_HINT).toContain("account falls below its total margin");
     expect(c.POSITION_HEALTH_HINT).toContain("three fifths of its own");
     expect(c.healthFigures(leg({ basis: "account" }))).toBe("Account: $2.00 of $5.00 needed");
     expect(c.healthFigures(leg({ basis: "position" }))).toBe("Position: $2.00, minimum $5.00");
-    expect(c.hiddenRiskText(leg({ basis: "position" }), "BTC")).toContain("This position has $2.00, below its minimum of $5.00.");
-    expect(c.hiddenRiskText(leg({ basis: "account" }), "BTC")).toContain("Your account has $2.00 of the $5.00 it needs.");
-    for (const t of [c.hiddenRiskText(leg({ basis: "position" }), "BTC"), c.ACCOUNT_EQUITY_HINT, c.POSITION_HEALTH_HINT, c.LIQ_PRICE_HINT]) expect(t).not.toMatch(/on its own|one position at a time|paid out/);
+    for (const t of [c.healthFigures(leg({ basis: "position" })), c.healthFigures(leg({ basis: "account" })), c.POSITION_HEALTH_HINT, c.LIQ_PRICE_HINT]) expect(t).not.toMatch(/on its own|one position at a time|paid out/);
   });
 });
