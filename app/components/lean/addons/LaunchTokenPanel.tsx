@@ -145,6 +145,9 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const newFeed = terms?.status === "unfunded", together = !!wallet.signAllTransactions, approvals = (newFeed ? 1 : 0) + (together ? 1 : 4);
   const canLaunch = !!wallet.publicKey && !!token && T.offer?.phase === "ready" && problems.length === 0 && (!mustTick || ticked) && !T.busy;
 
+  /** why the button is off, in words. The tick is at the top of the page, so it is named here too */
+  const reasons = wallet.publicKey && mustTick && !ticked ? [...problems, "Tick the token address check above before launching."] : problems;
+
   const elapsed = useElapsed(T.busy);
   const note = !T.busy ? null
     : T.stage === "feed" ? (T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers have reported; ${QUORUM} must agree. Each needs at least 10 seconds of readings of the token's pools, so this can take up to a minute.` : T.status ?? "Asking for the price feed…")
@@ -200,7 +203,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
             <div className="flex flex-col gap-3">
               <p data-testid="launch-pay" className="flex items-baseline justify-between gap-3 text-[13px] text-[var(--text-secondary)]">You pay <span className="text-right text-[16px] font-semibold tabular-nums text-[var(--text)]">{usdc(choices.lpAmount + choices.bufAmount)} USDC <span className="text-[13px] font-normal text-[var(--text-secondary)]">+ {terms ? sol(TOKEN_LAUNCH_SOL + (terms.status === "unfunded" ? terms.lamports : 0)) : "…"}</span></span></p>
               {T.busy ? <p data-testid="launch-elapsed" className="text-[13px] tabular-nums text-[var(--text-secondary)]">Working: {elapsed} s. {T.stage === "check" || T.stage === "feed" ? "If the page closes, press Launch again: a price feed that is paid for is not paid again." : "If the page closes, come back and press Finish launch. Do not start a second one."}</p> : null}
-              {!T.busy && T.offer?.phase === "ready" && problems.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-[13px] text-[var(--warning)]">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+              {!T.busy && T.offer?.phase === "ready" && reasons.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-[13px] text-[var(--warning)]">{reasons.map((p) => <li key={p}>{p}</li>)}</ul>}
               {!T.busy && openAlready && <p data-testid="launch-second" className="text-[13px] text-[var(--warning)]">You have a {token.symbol} market that is not open yet. Finish launch (above) continues it. Launching here makes a second market and pays again.</p>}
               {!T.busy && short ? faucet : null}
               {!wallet.publicKey ? <div className="[&_button]:min-h-12 [&_button]:w-full"><ConnectButton /></div>

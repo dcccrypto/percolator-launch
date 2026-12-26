@@ -80,9 +80,9 @@ const navLinkCls = (active: boolean) =>
   }`;
 
 export const Header: FC = () => {
-  const [network, setNet] = useState<Network>("mainnet");
+  const [network, setNet] = useState<Network>(process.env.NEXT_PUBLIC_DEFAULT_NETWORK?.trim() === "devnet" ? "devnet" : "mainnet");
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [mobileExpanded, setMobileExpanded] = useState<string | null>(null);
+  const [mobileExpanded, setMobileExpanded] = useState<string | null>("Menu");
   const [scrolled, setScrolled] = useState(false);
   const [isWaitlistHost, setIsWaitlistHost] = useState(false);
   const pathname = usePathname();
@@ -157,8 +157,11 @@ export const Header: FC = () => {
   // Close mobile on route change
   useEffect(() => {
     setMobileOpen(false);
-    setMobileExpanded(null);
+    setMobileExpanded("Menu");
   }, [pathname]);
+
+  // "/trader/…" is not the trade flow: match the route itself or a child of it
+  const onTrade = ["/markets", "/trade"].some((r) => pathname === r || pathname.startsWith(r + "/"));
 
   const toggleMobileGroup = (label: string) => {
     setMobileExpanded(mobileExpanded === label ? null : label);
@@ -214,9 +217,9 @@ export const Header: FC = () => {
                 <Link
                   href="/markets"
                   aria-label="Trade — browse all markets"
-                  aria-current={pathname.startsWith("/markets") || pathname.startsWith("/trade") ? "page" : undefined}
+                  aria-current={onTrade ? "page" : undefined}
                   className={`flex min-h-8 items-center rounded-sm px-3 text-[13px] font-semibold text-[var(--text)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] ${
-                    pathname.startsWith("/markets") || pathname.startsWith("/trade")
+                    onTrade
                       ? "bg-[var(--accent)]/25"
                       : "hover:bg-[var(--accent)]/15"
                   }`}

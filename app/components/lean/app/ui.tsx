@@ -102,14 +102,14 @@ export function ago(iso: string | undefined | null): string {
 }
 
 /** the first read of a page normally takes about a second; on a busy RPC its own retries run for half a minute before there is an error to show */
-const SLOW_AFTER_MS = 5_000;
-const LoadingBox: FC = () => {
+const SLOW_AFTER_MS = 2_000;
+export const LoadingBox: FC<{ what?: string }> = ({ what = "Loading…" }) => {
   const [slow, setSlow] = useState(false);
   useEffect(() => { const t = setTimeout(() => setSlow(true), SLOW_AFTER_MS); return () => clearTimeout(t); }, []);
   return (
     <>
       {slow && <Notice testid="lean-loading-slow">The network is busy. Still trying.</Notice>}
-      <div data-testid="lean-loading" className={`${slow ? "mt-3 " : ""}h-40 animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]`} />
+      <div data-testid="lean-loading" role="status" className={`${slow ? "mt-3 " : ""}grid h-40 place-items-center rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] text-[13px] text-[var(--text-secondary)]`}><span className="animate-pulse motion-reduce:animate-none">{what}</span></div>
     </>
   );
 };

@@ -47,14 +47,14 @@
   "size": 1
  },
  "components/lean/addons/MarketLimitsPanel.tsx": {
-  "control": 4,
+  "control": 3,
   "colour": 1,
   "size": 13
  },
  "components/lean/addons/SeatTicket.tsx": {
   "control": 7,
   "colour": 1,
-  "size": 45
+  "size": 43
  },
  "components/lean/addons/TokenPicker.tsx": {
   "control": 4,

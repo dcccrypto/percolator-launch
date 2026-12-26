@@ -30,17 +30,17 @@ const COLS: { key: SortKey; label: string; wide?: boolean }[] = [
   { key: "price", label: "Mark" }, { key: "change", label: "24h" }, { key: "volume", label: "Volume 24h", wide: true }, { key: "funding", label: "Funding 8h", wide: true }, { key: "oi", label: "Open interest", wide: true }, { key: "lev", label: "Max lev", wide: true },
 ];
 export const SortHeader: FC<{ sort: Sort | null; onSort: (s: Sort | null) => void }> = ({ sort, onSort }) => (
-  <div role="group" aria-label="Sort markets" className="grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 px-4 py-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-dim)] md:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]">
+  <div role="group" aria-label="Sort markets" className="grid grid-cols-[minmax(140px,2fr)_1fr_1fr] items-center gap-2 px-4 py-1 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-dim)] lg:grid-cols-[minmax(170px,2.2fr)_1fr_0.7fr_0.8fr_0.8fr_0.9fr_0.6fr_1fr]">
     <div>Market</div>
     {COLS.map((c) => {
       const on = sort?.key === c.key;
       return (
         <button key={c.key} type="button" data-testid={`lean-sort-${c.key}`} aria-pressed={on} aria-label={`Sort by ${c.label}${on ? (sort.down ? ", now high to low" : ", now low to high") : ""}`} onClick={() => onSort(nextSort(sort, c.key))}
-          className={`min-h-7 whitespace-nowrap text-right uppercase tracking-[inherit] pointer-coarse:min-h-11 hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${c.wide ? "max-md:hidden" : ""} ${on ? "text-[var(--text)]" : ""}`}>
+          className={`min-h-7 whitespace-nowrap text-right uppercase tracking-[inherit] pointer-coarse:min-h-11 hover:text-[var(--text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--accent)] ${c.wide ? "max-lg:hidden" : ""} ${on ? "text-[var(--text)]" : ""}`}>
           {c.label}<span aria-hidden="true">{on ? (sort.down ? " ↓" : " ↑") : ""}</span>
         </button>
       );
     })}
-    <div className="text-right max-md:hidden">Status</div>
+    <div className="text-right max-lg:hidden">Status</div>
   </div>
 );

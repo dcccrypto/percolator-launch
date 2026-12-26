@@ -27,6 +27,7 @@ import { mayFast, slotHere, waysHere } from "@/lib/engine/addons/seat/way-out";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { closeNote, isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
+import { useNamed } from "./portfolio/names";
 import { indexerUrl } from "@/components/lean/HistoryPanel";
 import { AccountPanel, HistoryTable, LiquidationsTable, PositionsTable, usePositions, isCreator, maxLevText, useMarketNames, useOrderedMarkets } from "../shared";
 import { LeanChart } from "../trade/LeanChart";
@@ -179,7 +180,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
 const TABS = [["positions", "Positions"], ["trades", "Trades"], ["mine", "Your trades"], ["liquidations", "Liquidations"], ["info", "Market info"]] as const;
 type Tab = (typeof TABS)[number][0];
 /** the panel under the chart. Every tab stays mounted (hidden) so switching is instant and nothing refetches */
-const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<typeof useMarketNames>; wallet: string | null; /** the position at the price now */ size?: bigint }> = ({ it, d, m, names, wallet, size }) => {
+const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<typeof useMarketNames>; wallet: string | null; /** the position at the price now */ size?: bigint; named: (x: MarketItem) => { name: string; item: MarketItem } }> = ({ it, d, m, names, wallet, size, named }) => {
   const key = it.address.toBase58();
   const settingUp = !!it.trading && it.trading.stage !== "ready";
   const [tab, setTab] = useState<Tab>(settingUp ? "info" : "positions");
@@ -195,7 +196,7 @@ const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<type
   const body: Record<Tab, ReactNode> = {
     // without the price servers a close is asked with the wallet: the ticket explains that, so the row does not offer it
     // only where a signed order can close it: a market that has ended, or a position cut down to nothing, is left by the ticket's own button
-    positions: <PositionsTable quiet {...(it.bySeat && !d.lane.away && !d.byWallet && (!d.view || mayFast(d.view.seat, slotHere(d.view, d.lane.slot))) && !(d.view && waysHere(d.view, it, d.lane.slot).steps.includes("clear")) ? { closer: { key, off: d.busy !== null, busy: d.busy === "close", run: () => void d.close(it.markPrice) } } : {})} />,
+    positions: <PositionsTable quiet here={key} named={named} {...(it.bySeat && !d.lane.away && !d.byWallet && (!d.view || mayFast(d.view.seat, slotHere(d.view, d.lane.slot))) && !(d.view && waysHere(d.view, it, d.lane.slot).steps.includes("clear")) ? { closer: { key, off: d.busy !== null, busy: d.busy === "close", run: () => void d.close(it.markPrice) } } : {})} />,
     trades: <HistoryTable market={key} title="Recent trades" testid="lean-market-trades" limit={12} />,
     mine: wallet ? <HistoryTable trader={wallet} title="Your trades" testid="lean-history" limit={25} names={names} /> : null,
     liquidations: <LiquidationsTable market={key} names={names} />,
@@ -228,7 +229,7 @@ const OrderBar: FC<{ onPick: (buys: boolean) => void; market: string }> = ({ onP
   useEffect(() => {
     const el = document.getElementById("order");
     if (!el || typeof IntersectionObserver === "undefined") return;
-    const o = new IntersectionObserver(([e]) => setShow(!e.isIntersecting), { rootMargin: "0px 0px -50% 0px" }); // a ticket that only peeks in from below is not "on screen"
+    const o = new IntersectionObserver(([e]) => setShow(!e.isIntersecting), { rootMargin: "0px 0px -170px 0px" }); // the bar and the bottom nav are about 120px: it goes as soon as the ticket's top shows above them, so it never lies over the size box
    
     o.observe(el);
     return () => o.disconnect();
@@ -242,7 +243,7 @@ const OrderBar: FC<{ onPick: (buys: boolean) => void; market: string }> = ({ onP
     (tall ? buy : el)?.scrollIntoView({ behavior: "smooth", block: tall ? "end" : "start" });
   };
   return (
-    <div data-testid="lean-order-bar" className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom))] z-40 border-t border-[var(--border)] bg-[var(--bg)] p-2 md:bottom-0 lg:hidden">
+    <div data-testid="lean-order-bar" className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom))] z-40 border-t border-[var(--border)] bg-[var(--bg)] p-2 md:bottom-0 lg:hidden [@media(max-height:499px)]:hidden">
       <div className="mb-2 empty:hidden"><PositionStrip market={market} /></div>
       <div className="flex gap-2">
       <button type="button" onClick={() => go(true)} className="min-h-11 flex-1 text-[13px] font-bold uppercase tracking-[0.1em]" style={{ background: "var(--long)", color: "var(--on-long)" }}>Long</button>
@@ -301,7 +302,10 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const looking = useLookFor(want && (it === null || it?.trading?.stage === "no-risk") ? want : null, m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
   const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want));
-  const name = it ? m.nameOf(it) : want ? shortKey(want) : "Trade";
+  // a market off the list has its token's name and picture here too, as on /markets, never its address
+  const named = useNamed(app.addons.ctx, m.items, []), plain = (x: MarketItem) => !!x.asset || !!x.official;
+  const nameOf = (x: MarketItem) => (plain(x) ? m.nameOf(x) : named(x.address.toBase58()).name), drawn = (x: MarketItem) => (plain(x) ? x : { ...x, mint: x.mint ?? named(x.address.toBase58()).mint ?? undefined });
+  const name = it ? nameOf(it) : want ? shortKey(want) : "Trade";
   const liveOf = useLivePrices(it ? [it] : []), now = it ? liveOf(it) : undefined, title = it && now ? `${name} ${tokenPxText(now.px, tokensPer(it))} | Percolator` : null;
   useEffect(() => { if (title) document.title = title; }, [title]);
 
@@ -312,7 +316,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
       <h1 className="sr-only">{`${name} perpetual`}</h1>
       <DeploymentGate error={lookOnly && it ? null : app.error} ready={!!app.adapter || (lookOnly && !!it)} loading={unanswered ? <><Pad><Retrying error="" testid="lean-trade-retrying" /></Pad><TradeFrame /></> : <TradeFrame />}>
         {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address."><Link className="underline" href="/markets">Browse markets</Link></Empty></Pad>
-          : lookOnly && it ? <LookMarket it={it} name={m.nameOf(it)} m={m} />
+          : lookOnly && it ? <LookMarket it={drawn(it)} name={nameOf(it)} m={m} />
           : it === undefined ? <>{m.error ? <Pad><Retrying error={m.error} testid="lean-trade-retrying" /></Pad> : null}<TradeFrame /></>
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
           : it && looking && it.trading?.stage === "no-risk" && it.markPrice === 0n && !it.riskCfg ? <Pad><Empty testid="lean-trade-opening" title="Your market is open. It shows up here within a few seconds." /></Pad>
@@ -320,7 +324,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
           : it === null ? <Pad><Empty testid="lean-trade-not-found" title={want ? "Market not found." : listPartial(m.items) ? "Markets could not be loaded right now. Retrying." : "No markets yet."}><Link className="underline" href={want ? "/markets" : "/create"}>{want ? "Browse markets" : "Launch the first one"}</Link></Empty></Pad>
           : (
             <>
-              <MarketBar it={it} list={live} nameOf={m.nameOf} />
+              <MarketBar it={drawn(it)} list={live.map(drawn)} nameOf={nameOf} />
               <div className="flex flex-col gap-2 px-2 pt-2 empty:hidden lg:px-6">
                 {isMarketStale(it)
                   ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
@@ -331,17 +335,18 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                   </>}
                 {openBlockLine(noted(it)) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
                 {it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="text-[12px] text-[var(--text-secondary)]">{flagWords(it.flags).join(", ")}</p> : null}
-                <MarketWarnings it={noted(it)} />
+                {/* "not listed" is said by the line above; the short word under it would say it again */}
+                {noted(it).unlisted && !noted(it).priceCheck ? null : <MarketWarnings it={noted(it)} />}
               </div>
               <div className="flex flex-col gap-2 px-2 pt-2 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(clamp(480px,64dvh,860px),1fr)_auto] lg:gap-3 lg:px-6">
                 <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:h-full"><LeanChart it={it} d={seat} entry={entry} /></div>
                 {/* the order ticket follows the chart on a phone; from lg it is the right-hand column over both rows */}
                 <div id="order" data-testid="lean-trade-side" className="flex min-w-0 scroll-mt-14 flex-col gap-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:gap-3 md:scroll-mt-28">
                   {it.bySeat
-                    ? <><SeatTicket key={it.address.toBase58()} it={it} d={seat} buys={buys} setBuys={setBuys} /><SeatMoney d={seat} it={it} live={now} /></>
+                    ? <><SeatTicket key={it.address.toBase58()} it={it} d={seat} buys={buys} setBuys={setBuys} /><SeatMoney d={seat} it={it} live={now} statusHere /></>
                     : <><Ticket it={it} m={m} buys={buys} setBuys={setBuys} />{w.publicKey && <AccountPanel compact />}</>}
                 </div>
-                <div className="min-w-0 lg:col-start-1 lg:row-start-2"><Dock it={it} size={row?.notional} d={seat} m={m} names={names} wallet={w.publicKey?.toBase58() ?? null} /></div>
+                <div className="min-w-0 lg:col-start-1 lg:row-start-2"><Dock it={it} named={(x) => ({ name: nameOf(x), item: drawn(x) })} size={row?.notional} d={seat} m={m} names={names} wallet={w.publicKey?.toBase58() ?? null} /></div>
               </div>
               <div className="px-4 lg:px-6"><BetaFootnote /></div>
               <OrderBar onPick={setBuys} market={it.address.toBase58()} />

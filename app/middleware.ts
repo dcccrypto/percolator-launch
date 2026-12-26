@@ -22,6 +22,7 @@
 import { leanIndexerConnectSrc } from "@/lib/lean-indexer-csp";
 import { orderServersConnectSrc } from "@/lib/order-servers-csp";
 import { isBetaGateBlockedPath, isBetaGateEnabled } from "@/lib/v22/beta-gate-flag";
+import { isMoveFlowEnabled } from "@/lib/v21/move/flag";
 import { sentryConnectSrc } from "@/lib/obs/sentry-csp";
 import { beaconConnectSrc } from "@/lib/obs/report/csp";
 import { noteServer, visitOf } from "@/lib/obs/report/server";
@@ -654,7 +655,11 @@ export async function middleware(request: NextRequest, event?: { waitUntil(p: Pr
   // React escapes rendered output by default so baseline XSS protection remains;
   // this drops the nonce defense-in-depth layer, a deliberate trade for the
   // devnet playground's load speed. No per-request nonce → HTML is cacheable.
-  const response = NextResponse.next();
+  // /move with its flag off: the page's own notFound() is streamed under app/loading.tsx, so it answered 200.
+  // A path no route has gets the not-found page with a real 404.
+  const response = request.nextUrl.pathname === "/move" && !isMoveFlowEnabled()
+    ? NextResponse.rewrite(new URL("/move-not-here", request.url), { status: 404 })
+    : NextResponse.next();
   // The TradingView library's files carry their own, stricter CSP from next.config.ts (TV_FRAME_CSP:
   // connect-src 'self', frame-ancestors 'self', data: fonts). A header set here would replace it, so
   // leave CSP to next.config for that folder and add the rest.

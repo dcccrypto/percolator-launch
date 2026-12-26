@@ -186,14 +186,14 @@ export async function planClearRecords(ctx: AddonsContext, a: { cfgAddress: Publ
 export const REFUSALS: Record<number, string> = {
   1036: "This liquidity is held back while anyone has an open position on this market, however small. There is no time limit: it frees when they have closed.",
   1029: "The market has to keep part of its liquidity as cover for the positions it has open, so that much cannot leave. Try a smaller amount, or wait until positions close.",
-  1028: "Only the wallet that owns this market's liquidity can withdraw it.",
+  1028: "Only the wallet that owns this market's liquidity can withdraw it. Connect that wallet.",
   106: "The market's price is too old right now. Try again after the next price update.",
   107: "Not enough margin would be left behind for the positions this liquidity still has, so that much cannot leave. Try a smaller amount.",
   108: "That is more than this account holds. Try a smaller amount.",
   1020: "These accounts do not belong to this market. Reload the page and try again.",
   1021: "These accounts do not belong to this market. Reload the page and try again.",
 };
-export const refusalText = (code: number): string => `${REFUSALS[code]} (${code})`;
+export const refusalText = (code: number): string => `${REFUSALS[code]} Nothing was withdrawn.`;
 
 // ------------------------------------------------------------------ ONE mapper: what stopped the press, in words, for the read, the test run and the send
 /** the compute-budget lines in front of the plan: the test run puts 2 (heap frame, limit); sendTx puts 3 (heap frame, limit, price) */

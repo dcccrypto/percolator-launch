@@ -1,5 +1,5 @@
 import { isDevnetCluster } from "./cluster";
-import { refusalWords } from "./refusal-words";
+import { NO_MONEY, programRefusal } from "./program-errors";
 /**
  * What a user sees for a failed read or send. A rate-limited public RPC answers with JSON-RPC text ("429 : {\"jsonrpc\":...,\"message\":\"Too many requests: the RPC is rate limited...\"}"
  * or "Rate limited after retries"): that is the network being busy, not something the user did, and nothing was changed.
@@ -21,6 +21,8 @@ const SHORT_TOKEN = /token refused: custom 1 \(1\)/;
 /** Core's margin and free-funds refusals (107 / 108), as the trade and withdraw flows word them */
 const NO_MARGIN = /not enough (?:margin|free funds) on one side of this trade/, NO_FREE = /^withdraw: .*\(108\)/;
 const sol = (s: string, up = false): string => { const n = Number(s) * 1e4; return ((up ? Math.ceil(n) : Math.floor(n)) / 1e4).toFixed(4); };
+/** the node's own words for a transaction it did not take, with no number of ours in them: raw JSON and a program's address */
+const RAW_FAILURE = /InstructionError|Error processing Instruction \d/;
 /** what wallets say when the person closes or refuses their window */
 const DECLINED = /^\s*(?:user rejected the request|user denied|user exited the modal before submitting|transaction (?:cancell?ed|was rejected)|rejected by user)/i;
 
@@ -31,7 +33,12 @@ export function friendlyRpcError(e: unknown): string {
   const s = SHORT_SOL.exec(m);
   if (s) return `Not enough SOL for the network fee: you have ${sol(s[1])}, this needs about ${sol(s[2], true)}.${isDevnetCluster() ? " Get free test SOL on the Faucet page." : ""}`;
   if (SHORT_TOKEN.test(m)) return "Not enough USDC for this amount.";
-  if (NO_MARGIN.test(m)) return "There is not enough margin for this size. Try a smaller one, or add collateral.";
-  if (NO_FREE.test(m)) return "Not enough free collateral for this amount.";
-  return UNCONFIRMED.test(m) ? UNCONFIRMED_TEXT : RATE.test(m) ? RATE_LIMITED_TEXT : refusalWords(m) ?? m;
+  if (NO_MARGIN.test(m)) return `There is not enough margin for this size. ${NO_MONEY} Try a smaller one, or add collateral.`;
+  if (NO_FREE.test(m)) return `Not enough free collateral for this amount. ${NO_MONEY} Try a smaller amount.`;
+  if (UNCONFIRMED.test(m)) return UNCONFIRMED_TEXT;
+  // a send that may still land is never told "no money moved"
+  const refusal = /may still land|did not say whether/i.test(m) ? null : programRefusal(m);
+  if (refusal) return refusal;
+  if (RATE.test(m)) return RATE_LIMITED_TEXT;
+  return RAW_FAILURE.test(m) && !/may still land|did not say whether/i.test(m) ? `The network did not accept this. ${NO_MONEY} Reload the page and try again.` : m;
 }
