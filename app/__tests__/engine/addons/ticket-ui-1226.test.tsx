@@ -51,7 +51,7 @@ describe("entry against price is the known split", () => {
   it("where the price at the fill is not known here it does not make one up: the price since the fill, and the fee", () => {
     const p = pnlParts({ seq: 3n, held: HELD, cost: HELD * FILL }, market(1_390_000n), 1_390_000n, 10n)!, parts = splitParts(p);
     expect(p.entryCost).toBeNull();
-    expect(parts.map((x) => x.label)).toEqual(["price since your fill", "fee"]);
+    expect(parts.map((x) => x.label)).toEqual(["price since your fill", "fee to open"]);
     expect(parts.reduce((s, x) => s + x.v, 0n)).toBe(p.net);
   });
 

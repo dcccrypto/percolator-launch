@@ -121,7 +121,7 @@ export function buildWidgetOptions(i: BuildOptionsInput): TvWidgetOptions {
     theme: i.themeName,
     custom_themes: customThemes(i.dark, i.light),
     // the page says over the chart what it shows and in which bars: no second title inside it
-    overrides: { ...chartOverrides(active), ...(i.mode === "terminal" || i.mode === "compact" ? { "paneProperties.legendProperties.showSeriesTitle": false, "mainSeriesProperties.showCountdown": true } : {}) },
+    overrides: { ...chartOverrides(active), ...(i.mode === "terminal" || i.mode === "compact" ? { "paneProperties.legendProperties.showSeriesTitle": false, "mainSeriesProperties.showCountdown": true } : {}), /* four prices fill the line on a phone */ ...(i.mode === "compact" ? { "paneProperties.legendProperties.showBarChange": false } : {}) },
     studies_overrides: studiesOverrides(active),
     custom_css_url: TV_CUSTOM_CSS_URL,
     loading_screen: { backgroundColor: active.bg, foregroundColor: "#9945FF" },

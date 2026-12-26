@@ -161,6 +161,6 @@ export const SENT_FILLED = "A price server says it filled. Checking the price on
 export const LATE = "Nothing happened: no price server filled the order in time. Try again.";
 
 const n6 = (v: bigint, d: number) => (Number(v) / 1e6).toLocaleString("en-US", { maximumSignificantDigits: d });
-/** "Long 0.02 BTC at 49,476.49"; an order that made the position smaller: "Closed 0.02 BTC at …" */
+/** "Long 0.02 BTC at $49,476.49"; an order that made the position smaller: "Closed 0.02 BTC at …" */
 /** `per`: the size and the price are said per token, whatever the market counts in */
-export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }, buys: boolean, asset: string, per = 1n) => `${f.exit ? "Closed" : buys ? "Long" : "Short"} ${n6(tokenQty(f.qty, per), 6)}${asset ? ` ${asset}` : ""} at ${tokenPxText(f.px, per).replace(/^\$/, "")}`;
+export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }, buys: boolean, asset: string, per = 1n) => `${f.exit ? "Closed" : buys ? "Long" : "Short"} ${n6(tokenQty(f.qty, per), 6)}${asset ? ` ${asset}` : ""} at ${tokenPxText(f.px, per)}`;

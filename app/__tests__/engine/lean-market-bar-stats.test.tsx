@@ -49,7 +49,7 @@ describe("market figures", () => {
     day.stats = { last: 50_010, change24h: 1.5, high24h: 51_000, low24h: 49_000 }; day.volume = 1234.4;
     render(<MarketBar it={item()} list={[]} nameOf={() => "BTC"} />);
     expect(text("lean-index")).toBe("$50,010.00"); expect(text("lean-volume")).toBe("$1,234");
-    expect(text("lean-oi")).toBe("$100,000 / $50,000"); expect(text("lean-funding")).toBe("+0.0100%");
+    expect(text("lean-oi")).toBe("L $100,000 / S $50,000"); expect(text("lean-funding")).toBe("+0.0100%");
     cleanup(); render(<MarketFigures it={item()} />);
     expect(text("lean-funding-8h")).toBe("+0.080%"); expect(text("lean-high")).toBe("$51,000.00"); expect(text("lean-low")).toBe("$49,000.00");
   });
@@ -79,7 +79,7 @@ describe("market figures", () => {
   it("on a phone pool and funding stand in the bar's second line, with nothing to scroll", () => {
     render(<PhoneBar it={item({ limitsInput: { lpEquity: 8_000_000_000n, market: { oiLong: 2_000_000n, oiShort: 2_000_000n } } as never })} list={[]} nameOf={() => "X"} />);
     const head = screen.getByTestId("lean-market-header"), pool = screen.getByTestId("lean-pool"), funding = screen.getByTestId("lean-funding");
-    expect([pool.textContent, funding.textContent]).toEqual(["$8,000", "+0.0100%"]);
+    expect([pool.textContent, funding.textContent]).toEqual(["$8,000", "longs pay 0.0100%"]);
     expect(pool.parentElement).toBe(funding.parentElement); expect(head.contains(pool)).toBe(true);
     for (let e: HTMLElement | null = funding; e; e = e.parentElement) expect(e.className).not.toMatch(/overflow-(x-)?(auto|scroll)/);
     for (const id of ["lean-index", "lean-volume"]) expect(screen.queryByTestId(id)).toBeNull();

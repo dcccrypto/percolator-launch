@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef } from "react";
 import type { SeatDesk, SeatStatus } from "@/hooks/lean/addons/useSeat";
+import { ASKED } from "@/lib/engine/addons/seat/words";
 import { orderToast, type OrderToast } from "../../kit/toast";
 
 /** whether money moved, by what the desk itself says; null = it does not say, and then the toast tells the person to look first. "No money moved" is only ever said where the desk said as much */
@@ -21,6 +22,8 @@ const took = (s: SeatStatus): string => (s.ms === undefined || / in \d/.test(s.t
 
 /** a close with the wallet that is not filled yet: the toast waits with it this long, then the page alone says it */
 const WAITS = 60_000;
+/** all of ASKED stands beside the close; the toast has one line for it */
+const ASKED_SHORT = "Asked. It fills at the next price, usually in 10 to 20 seconds.";
 /** `order`: what the order's button said, "Long RAY · $139". `market`: another one ends what was being said about the last */
 export function useOrderToast(d: SeatDesk, name: string, order: () => string, market = name): void {
   const open = useRef<{ t: OrderToast; busy: string | null; /** its last word */ last?: string; /** a close that is only asked for: its end is still to come */ waits?: ReturnType<typeof setTimeout> } | null>(null), before = useRef<{ busy: string | null; status: SeatStatus | null }>({ busy: null, status: null });
@@ -35,7 +38,7 @@ export function useOrderToast(d: SeatDesk, name: string, order: () => string, ma
       const o = (open.current ??= { t: orderToast(title(busy)), busy }); o.last = `${status.tone} ${status.text}`;
       // "filled" is the servers' word, "confirmed" the chain's: the person has the position with the first
       clearTimeout(o.waits); o.waits = undefined;
-      if (status.tone === "good" && status.was !== undefined) { o.t.sent(status.tx, status.text); o.waits = setTimeout(() => o.t.dismiss(), WAITS); }
+      if (status.tone === "good" && status.was !== undefined) { o.t.sent(status.tx, status.text === ASKED ? ASKED_SHORT : status.text); o.waits = setTimeout(() => o.t.dismiss(), WAITS); }
       else if (status.tone === "good" || status.stage === "filled" || status.stage === "confirmed") o.t.done(`${status.text}${took(status)}`, { tx: status.tx });
       else if (status.tone === "bad") o.t.fail(status.text, { moved: moneyMoved(status), tx: status.tx });
       else if (status.stage) o.t.sent(status.tx, status.stage === "held" ? status.text : undefined);

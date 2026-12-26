@@ -83,8 +83,8 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   useSideKeys(); useFootLine(it, seat);
   useOrderToast(seat, name, () => said.current, key);
   const settingUp = !!it.trading && it.trading.stage !== "ready", rules = <MarketInfo it={it} m={m} />;
-  // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled; a close that is only asked for stays in it, with how long it takes
-  const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good" && seat.status.was === undefined;
+  // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled. One that is only asked for: beside the chart the order box says how long it takes, on a phone, where that box is folded away, the sheet stays and says it
+  const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good" && (!phone || seat.status.was === undefined);
   useEffect(() => { if (good) setClosing(false); }, [good]);
   const nameOf = (x: MarketItem) => (x === it ? name : m.nameOf(x)), bar = { it, list: live, all: m.ordered, wallet: w.publicKey ?? null, nameOf }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
   const ticket = (

@@ -26,10 +26,10 @@ export function useMarketDay(it: MarketItem) {
   // the same change as the list shows: a token's bars and Jupiter count its day differently, and one market had two
   return { s, change: forMarket(it)?.change24h ?? s?.change24h ?? null, index, own: volumeOf(it), dex: it.mint ? day?.volume24h ?? null : undefined };
 }
-const fundingTone = (it: MarketItem) => { const f = it.funding.kind === "relay" ? it.funding.rateE6 : 0n; return f > 0n ? "text-short" : f < 0n ? "text-long" : ""; };
-export const Funding: FC<{ it: MarketItem; hours?: 1 | 8 }> = ({ it, hours = 1 }) => <span className={fundingTone(it)}>{fundingText(it, hours)}</span>;
+/** who pays, in words: a sign alone does not say it, and a colour would call it a gain or a loss */
+export const Funding: FC<{ it: MarketItem; hours?: 1 | 8 }> = ({ it, hours = 1 }) => { const t = fundingText(it, hours); return <>{/^[+-]/.test(t) ? <><span className="font-sans">{t[0] === "+" ? "longs" : "shorts"} pay</span> {t.slice(1)}</> : t}</>; };
 const side = (v: bigint): string => (v === 0n ? "$0" : moneyText(v, { whole: true }));
-export const OpenInterest: FC<{ it: MarketItem }> = ({ it }) => { const oi = openInterestSides(it); return oi === null ? <>–</> : <><span className="text-long">{side(oi.long)}</span> / <span className="text-short">{side(oi.short)}</span></>; };
+export const OpenInterest: FC<{ it: MarketItem }> = ({ it }) => { const oi = openInterestSides(it); return oi === null ? <>–</> : <><span className="text-long">L {side(oi.long)}</span> / <span className="text-short">S {side(oi.short)}</span></>; };
 const S: FC<{ label: string; title?: string; testid?: string; children: ReactNode }> = ({ label, title, testid, children }) => <div title={title}><Stat label={label} testid={testid}>{children}</Stat></div>;
 
 /** the market's name opens the list: beside the chart it stands there anyway, and the press goes to its search */
@@ -66,7 +66,7 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
         <S label="24h" title={it.mint ? "The token's price in its own pools" : "The price on public exchanges"}><Figure kind="change" v={change} /></S>
         {dex !== undefined ? <S label="Volume, all DEXs" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
         <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The pool takes the other side of the difference"><OpenInterest it={it} /></S>
-        <S label="Funding 1h" testid="lean-funding" title="Paid all the time. With a plus longs pay shorts, with a minus shorts pay longs"><Funding it={it} /></S>
+        <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds. With a plus longs pay shorts, with a minus shorts pay longs">{fundingText(it, 1)}</S>
         <S label="Pool" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
         {live.state === "none" ? null : <S label="Mark" testid="lean-chain-mark" title="The price on chain: positions are valued and liquidated at it. It follows the live price in steps">{tokenPxText(it.markPrice, tokensPer(it))}</S>}
         {/* a token's live price comes from these same pools: the figure would stand here twice */}

@@ -98,7 +98,15 @@ describe("what it costs is said before the press", () => {
   it("an order that would be refused names no price; one that closes costs no spread and no fee", () => {
     show(desk(), crowd(0n)); type("seat-size-input", "2100"); expect([text("seat-expected"), text("seat-cost")]).toEqual(["–", "–"]); cleanup(); __forgetTypedForTest();
     const view = seat({ side: "long", size: 10n * U }); show(desk({ view }), crowd(17n * U), false); type("seat-size-input", "100"); expect(screen.getByText("Cost to close")).toBeTruthy(); expect([text("seat-expected"), text("seat-cost")]).toEqual(["$100.00", "0.00% · $0.00"]);
-    expect(text("seat-close-about")).toBe("Closes at about $100.00, the price now. No spread, no fee."); expect(text("seat-close-worst")).toBe("At least $97.00");
+    expect(text("seat-close-about")).toBe("Closes at about $100.00, the price now. No spread or fee to close."); expect(text("seat-close-worst")).toBe("Never below $97.00");
+  });
+});
+
+describe("adding to a position", () => {
+  it("says beside the size what it comes to in all; a first order and one that closes do not", () => {
+    show(desk({ view: seat({ side: "long", size: 10n * U }) })); type("seat-size-input", "50"); expect(document.body.textContent).toMatch(/≈ 0\.5 NEET · \$1,050\.\d\d in all/); cleanup(); __forgetTypedForTest();
+    show(desk()); type("seat-size-input", "50"); expect(document.body.textContent).not.toContain("in all"); cleanup(); __forgetTypedForTest();
+    show(desk({ view: seat({ side: "long", size: 10n * U }) }), item(), false); type("seat-size-input", "50"); expect(document.body.textContent).not.toContain("in all");
   });
 });
 
