@@ -13,6 +13,7 @@ import { MarketNotes } from "../../addons/UserTokenNotes";
 import type { PublicKey } from "@solana/web3.js";
 import { BufferPanel, BufferStakes } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
+import { FeesToLiquidity } from "../../addons/FeesToLiquidity";
 import { EarningsTotal, MarketEarnings, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -100,7 +101,12 @@ export default function LeanMyMarkets() {
   const earnings = useEarnings(app.addons.ctx, [...mine.flatMap((it) => (isCreator(it, wallet) && it.record ? [it.record] : [])), ...closedMine.flatMap((c) => (c.record ? [c.record] : []))]);
   const claiming = useClaim(app.addons.ctx, wallet, (fresh) => (fresh ? earnings.mutate((old) => new Map([...(old ?? []), ...fresh]), { revalidate: false }) : earnings.mutate()));
   const earned = [...(earnings.data?.values() ?? [])].filter((e) => !!wallet && e.creator.equals(wallet));
-  const feesOf = (market: PublicKey) => <MarketEarnings e={earned.find((e) => e.market.equals(market))} c={claiming} disabled={busy} />, fees = (it: MarketItem) => feesOf(it.address);
+  const feesOf = (market: PublicKey, open = false) => { const e = earned.find((x) => x.market.equals(market)); return (
+    <MarketEarnings e={e} c={claiming} disabled={busy}>
+      {open && e && wallet && app.addons.ctx ? <FeesToLiquidity key={wallet.toBase58()} ctx={app.addons.ctx} wallet={wallet} e={e} disabled={busy || claiming.busy !== null} after={() => earnings.mutate()} /> : null}
+    </MarketEarnings>); };
+  // into the liquidity only where there is some that this wallet can take out again
+  const fees = (it: MarketItem) => feesOf(it.address, marketGroup(it) !== "ended" && it.trading?.stage === "ready" && isLpAuth(it, wallet));
   // a card shows the wallet's buffer in its own market; the others come below
   const carded = new Set([...active, ...holding, ...(showEnded ? ended : [])].map((it) => it.address.toBase58()).concat(closedHolding.map((c) => c.market.toBase58())));
   // the answer of a press stays until dismissed, also when the market it was about is no longer listed (its last atoms are out)

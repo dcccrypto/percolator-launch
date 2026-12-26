@@ -20,8 +20,11 @@ export const STACK_SCHEMA = "percolator-lean-stack/1";
 export interface PythFeed { feedId: string; pda: PublicKey; bump: number; shard: number }
 
 export interface AddonDeployment {
-  /** Launcher program + its canonical LauncherCfg (the only cfg whose markets the app labels "Percolator launcher") and its FeedRegistry (v7+ cfg) */
-  launcher?: { program: PublicKey; cfg: PublicKey; feedRegistry?: PublicKey };
+  /**
+   * Launcher program + its canonical LauncherCfg and its FeedRegistry (v7+ cfg). `cfgBuffer`: a second cfg of ours, the same but for the fee split: the creator's share goes into the market's
+   * loss buffer (`singletons.launcherCfgBuffer`). Absent = creators have no choice. Only markets of these cfgs are "Percolator launcher" (`ownCfgs`); any other `launcherCfg…` key is not ours
+   */
+  launcher?: { program: PublicKey; cfg: PublicKey; cfgBuffer?: PublicKey; feedRegistry?: PublicKey };
   /** FeedRelay program (oracle class 1: price + premium funding) */
   feedRelay?: PublicKey;
   /** the FeedRelay root PDA ["frrt"] (v2+ relays register their sources in it; InitRelay / Crank take it) */
@@ -35,6 +38,9 @@ export interface AddonDeployment {
   /** the three price servers that fill signed orders against the pools (lib/engine/addons/seat); absent = orders go through the wallet */
   orderServers?: string[];
 }
+
+/** the launcher cfgs of this deployment: a market of any other one is not shown as ours */
+export const ownCfgs = (l: { cfg: PublicKey; cfgBuffer?: PublicKey }): PublicKey[] => (l.cfgBuffer ? [l.cfg, l.cfgBuffer] : [l.cfg]);
 
 export interface AddonCapabilities {
   createMarket: boolean; // launcher
@@ -52,6 +58,12 @@ const opt = <T,>(v: unknown, f: (x: Record<string, unknown>) => T): T | undefine
 
 export const isStackManifest = (json: unknown): boolean =>
   !!json && typeof json === "object" && typeof (json as { schema?: unknown }).schema === "string" && (json as { schema: string }).schema.startsWith("percolator-lean-stack/");
+
+/** a second cfg that is the first one again would offer a choice that changes nothing */
+const other = (cfg: PublicKey, second: PublicKey | undefined, what: string): { cfgBuffer?: PublicKey } => {
+  if (second?.equals(cfg)) throw new Error(`add-on manifest: ${what} is the launcher cfg itself`);
+  return second ? { cfgBuffer: second } : {};
+};
 
 type Rec = Record<string, unknown>;
 const rec = (v: unknown, what: string): Rec => { if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`stack manifest: ${what} must be an object`); return v as Rec; };
@@ -74,9 +86,10 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
     }
     pyth = { pushProgram: pk(j.pythPushProgram, "pythPushProgram"), receiver: j.pythReceiver == null ? undefined : pk(j.pythReceiver, "pythReceiver"), feeds };
   }
+  const lcfg = launcher && single(singletons, "launcherCfg");
   return {
     // a launcher program whose canonical cfg is not listed yet is off (never a flow on an unknown cfg); a malformed one is refused
-    launcher: launcher && singletons.launcherCfg != null ? { program: launcher, cfg: pk(singletons.launcherCfg, "singletons.launcherCfg"), feedRegistry: single(singletons, "launcherFeedRegistry") } : undefined,
+    launcher: launcher && lcfg ? { program: launcher, cfg: lcfg, ...other(lcfg, single(singletons, "launcherCfgBuffer"), "singletons.launcherCfgBuffer"), feedRegistry: single(singletons, "launcherFeedRegistry") } : undefined,
     feedRelay: relay, relayRoot: single(singletons, "relayRoot"),
     pyth,
     risk: risk ? { program: risk } : undefined,
@@ -113,7 +126,7 @@ export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
   if (isStackManifest(json)) return addonDeploymentFromStack(json);
   const j = json as Record<string, unknown>;
   return {
-    launcher: opt(j.launcher, (x) => ({ program: pk(x.program, "launcher.program"), cfg: pk(x.cfg, "launcher.cfg"), feedRegistry: x.feedRegistry == null ? undefined : pk(x.feedRegistry, "launcher.feedRegistry") })),
+    launcher: opt(j.launcher, (x) => ({ program: pk(x.program, "launcher.program"), cfg: pk(x.cfg, "launcher.cfg"), ...other(pk(x.cfg, "launcher.cfg"), x.cfgBuffer == null ? undefined : pk(x.cfgBuffer, "launcher.cfgBuffer"), "launcher.cfgBuffer"), feedRegistry: x.feedRegistry == null ? undefined : pk(x.feedRegistry, "launcher.feedRegistry") })),
     feedRelay: j.feedRelay == null ? undefined : pk(j.feedRelay, "feedRelay"),
     relayRoot: j.relayRoot == null ? undefined : pk(j.relayRoot, "relayRoot"),
     risk: opt(j.risk, (x) => ({ program: pk(x.program, "risk.program"), cfgs: Array.isArray(x.cfgs) ? x.cfgs.map((c, i) => pk(c, `risk.cfgs[${i}]`)) : undefined })),

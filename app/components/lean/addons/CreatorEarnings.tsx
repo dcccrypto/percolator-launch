@@ -4,7 +4,7 @@
  * A creator's fees on My markets: what waits, what was paid, one press to claim one market or all of them.
  * The money waits in each market until somebody sends it out (lib/engine/addons/launcher/earnings.ts): the price keeper does from $1, the creator at any time.
  */
-import { FC, useRef, useState } from "react";
+import { FC, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { PublicKey } from "@solana/web3.js";
 import { Button } from "@/components/ui/Button";
@@ -19,6 +19,7 @@ import type { EnginePlan } from "@/lib/engine/types";
 import { canSignTogether, sendStep, signTogether } from "@/lib/engine/addons/launcher/open";
 import { NOTHING_TO_CLAIM, planClaim, readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
 import { usd } from "@/components/lean/app/ui";
+import { BUFFER_SHARED } from "./FeeChoice";
 
 /** dollars with cents, and a small amount is never shown as nothing */
 export const money = (v: bigint): string => (v > 0n && v < 10_000n ? "under $0.01" : usd(v));
@@ -89,27 +90,35 @@ const Said: FC<{ c: Claim; of: string }> = ({ c, of }) => (c.said?.of === of ? <
 /** above the list: everything that waits, in all of the wallet's markets */
 export const EarningsTotal: FC<{ list: readonly Earnings[]; c: Claim; disabled?: boolean }> = ({ list, c, disabled }) => {
   if (!list.length) return null;
-  const claimable = list.reduce((s, e) => s + e.claimable, 0n), claimed = list.reduce((s, e) => s + e.claimed, 0n), due = list.filter((e) => e.claimable >= CLAIM_ALL_FLOOR);
-  const share = Number(list[0]!.shareBps) / 100;
+  const toBuffer = list.filter((e) => e.shareBps === 0n), paid = list.filter((e) => e.shareBps > 0n);
+  const claimable = list.reduce((s, e) => s + e.claimable, 0n), claimed = paid.reduce((s, e) => s + e.claimed, 0n), due = list.filter((e) => e.claimable >= CLAIM_ALL_FLOOR);
+  const share = paid.length && paid.every((e) => e.shareBps === paid[0]!.shareBps) ? `${Number(paid[0]!.shareBps) / 100}%` : "A part";
   return (
     <section data-testid="earnings-total" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] p-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      {paid.length > 0 && <><div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap gap-x-8 gap-y-2">
           <div><p className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">Fees to claim</p><p data-testid="earnings-total-claimable" className="mt-1 text-[20px] tabular-nums text-[var(--text)]">{money(claimable)}</p></div>
           <div><p className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">Paid to you so far</p><p data-testid="earnings-total-claimed" className="mt-1 text-[20px] tabular-nums text-[var(--text-secondary)]">{money(claimed)}</p></div>
         </div>
         {due.length > 1 ? <Button size="sm" variant="primary" data-testid="earnings-claim-all" disabled={disabled || c.busy !== null} loading={c.busy === "all"} onClick={() => void c.claim("all", due)}>Claim all ({due.length})</Button> : null}
       </div>
-      <p className="mt-2 text-[12px] text-[var(--text-secondary)]">{share}% of the trading fees is yours. It is paid to your wallet automatically once a market has collected $1 or more; Claim pays what waits now. A market&apos;s first claim can cost about 0.002 SOL (a token account). Spread is not here: it goes straight into your liquidity.</p>
+      <p className="mt-2 text-[12px] text-[var(--text-secondary)]">{share} of the trading fees is yours. It is paid to your wallet automatically once a market has collected $1 or more; Claim pays what waits now. A market&apos;s first claim can cost about 0.002 SOL (a token account). Spread is not here: it goes straight into your liquidity.</p></>}
+      {toBuffer.length > 0 && <p data-testid="earnings-total-buffer" className={`${paid.length ? "mt-2 " : ""}text-[12px] text-[var(--text-secondary)]`}>{toBuffer.length === 1 ? "One market sends" : `${toBuffer.length} markets send`} your part of the fees to {toBuffer.length === 1 ? "its" : "their"} loss buffer, as you chose at launch: {money(toBuffer.reduce((s, e) => s + e.buffered, 0n))} so far. None of that is paid to your wallet.</p>}
       <Said c={c} of="all" />
     </section>
   );
 };
 
 /** on one market's card */
-export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: boolean }> = ({ e, c, disabled }) => {
+export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: boolean; /** more to do with the fees of this market */ children?: ReactNode }> = ({ e, c, disabled, children }) => {
   if (!e) return null;
   const id = e.market.toBase58();
+  if (e.shareBps === 0n) return (
+    <div data-testid={`earnings-${id}`} data-to="buffer" className="mt-3 rounded-sm border border-[var(--border)] p-3">
+      <p className="text-[13px] text-[var(--text)]">Your part of the fees goes to this market&apos;s loss buffer: <span data-testid={`earnings-buffered-${id}`} className="font-medium tabular-nums">{money(e.buffered)}</span> so far<span className="text-[12px] text-[var(--text-secondary)]">, <span className="tabular-nums">{money(e.bufferWaits)}</span> on its way</span></p>
+      <p className="mt-1 text-[12px] text-[var(--text-secondary)]">You chose this at launch, and it stays so. {BUFFER_SHARED}</p>
+    </div>
+  );
   return (
     <div data-testid={`earnings-${id}`} className="mt-3 rounded-sm border border-[var(--border)] p-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -117,6 +126,7 @@ export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: 
         <Button size="sm" variant="secondary" data-testid={`earnings-claim-${id}`} disabled={disabled || c.busy !== null || e.claimable === 0n} loading={c.busy === id} onClick={() => void c.claim(id, [e])}>Claim</Button>
       </div>
       <Said c={c} of={id} />
+      {children}
     </div>
   );
 };

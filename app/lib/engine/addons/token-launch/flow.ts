@@ -62,6 +62,8 @@ const PLAIN: Record<number, string> = {
 const sleepOf = (d: TokenLaunchDeps) => d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 const offer = (r: FeedReply): FeedOffer => { if (r.status === "refused") throw new TokenRefused(r.reasons); return r; };
 const BLOCKS = 150, LOOK_ALIVE_MS = 20_000;
+/** launches in flight are written down under the deployment's first launcher config, whichever one the market is made under */
+const bookOf = (d: Pick<TokenLaunchDeps, "ctx">): PublicKey => d.ctx.dep.launcher!.cfg;
 /** the last block that can take in what is signed from now on */
 const lastBlock = async (conn: TokenLaunchDeps["ctx"]["conn"]): Promise<number> => (typeof conn.getLatestBlockhash === "function" ? (await conn.getLatestBlockhash("confirmed")).lastValidBlockHeight : (await conn.getBlockHeight("confirmed")) + BLOCKS);
 /** Runs `f` (an approval), and keeps writing down until when what it sends could land. So a note has an end also when the page is closed in the middle; the room is for a page in the background, whose timers sleep */
@@ -100,7 +102,7 @@ interface Made { record: PublicKey; market: PublicKey; relay: Keypair; signature
 async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLaunchArgs, feed: PublicKey, maxOi: bigint, openPlan: (market: PublicKey, record: PublicKey) => Promise<EnginePlan>): Promise<Made> {
   const { conn } = d.ctx, creator = d.wallet.publicKey, record = Keypair.generate(), market = Keypair.generate(), relay = Keypair.generate();
   const note: PendingLaunch = { record: record.publicKey.toBase58(), market: market.publicKey.toBase58(), mint: a.mint, symbol: a.symbol, relay: relaySeedOf(relay), at: (d.now ?? Date.now)(), until: null,
-    chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}`, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: `${a.choices.maxLevX100}` }) } };
+    chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}`, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: `${a.choices.maxLevX100}` }), ...(a.choices.feesTo === undefined ? {} : { feesTo: a.choices.feesTo }) } };
   const together = canSignTogether(d.wallet);
   const [plan, rest] = await Promise.all([
     readAgain(d, () => planMarket(d.ctx, env, { creator, record, market, relay: relay.publicKey, maxOi })),
@@ -109,21 +111,21 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
   let batch: SignedBatch | undefined;
   const sender: AddonFlowDeps["sender"] = together ? signAndSendFirst(d, rest, (b) => { batch = b; }) : d.sender;
   // written down BEFORE the wallet opens: a page closed while the transaction is on its way must not make a second market
-  keepPending(d.store, env.cfgKey, creator, note);
+  keepPending(d.store, bookOf(d), creator, note);
   try {
-    const { signature } = await whileOpen(conn, (until) => keepPending(d.store, env.cfgKey, creator, { ...note, until }), () => runPlan({ ...d, sender }, "Creating the market…", async () => plan));
+    const { signature } = await whileOpen(conn, (until) => keepPending(d.store, bookOf(d), creator, { ...note, until }), () => runPlan({ ...d, sender }, "Creating the market…", async () => plan));
     return { record: record.publicKey, market: market.publicKey, relay, signature, batch };
   } catch (e) {
     if (mayStillLand(e)) {
       // any block hash it was signed with ends no later than one read now
       const until = await conn.getLatestBlockhash("confirmed").then((b) => b.lastValidBlockHeight, () => null);
-      keepPending(d.store, env.cfgKey, creator, { ...note, until });
+      keepPending(d.store, bookOf(d), creator, { ...note, until });
       if ((await settle(d, { ...note, until }).catch(() => "unknown")) === "landed") return { record: record.publicKey, market: market.publicKey, relay, signature: "", batch };
       throw new LaunchPaused(UNKNOWN_FIRST, { cause: e });
     }
     // "the network did not take it" is a node's word after the wallet has signed: the note, and the only key to the market in it, stays until the chain is past the last block that could take it in
-    if (isRefusedAfterSigning(e)) { keepPending(d.store, env.cfgKey, creator, { ...note, until: await lastBlock(conn).catch(() => null) }); throw e; }
-    dropPending(d.store, env.cfgKey, creator, note.record);
+    if (isRefusedAfterSigning(e)) { keepPending(d.store, bookOf(d), creator, { ...note, until: await lastBlock(conn).catch(() => null) }); throw e; }
+    dropPending(d.store, bookOf(d), creator, note.record);
     throw e;
   }
 }
@@ -212,12 +214,12 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const money = () => Promise.all([readWalletQuote(ctx, creator), ctx.conn.getBalance(creator, "confirmed")]);
   const early = a.resume ? null : { quote: d.feed(a.mint, true), money: money() };
   early?.quote.catch(() => {}); early?.money.catch(() => {});
-  const env = await readAgain(d, () => tokenLaunchEnv(ctx));
+  const env = await readAgain(d, () => tokenLaunchEnv(ctx, a.resume ? undefined : a.choices.feesTo)); // a market that is there keeps the split it was made with
   let record = a.resume ?? null, st: TokenLaunchState = record ? await readAgain(d, () => readTokenLaunch(ctx, creator, record!)) : { stage: "none" };
-  const forget = () => dropPending(d.store, env.cfgKey, creator, record!.toBase58());
+  const forget = () => dropPending(d.store, bookOf(d), creator, record!.toBase58());
   const finish = (state: TradingState): TokenLaunchResult => { forget(); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean) }; };
   if (st.stage === "closed") { forget(); throw new Error(st.buffered ? ENDED_BUFFERED : ENDED); }
-  const note = record && pendingLaunches(d.store, env.cfgKey, creator).find((x) => x.record === record!.toBase58());
+  const note = record && pendingLaunches(d.store, bookOf(d), creator).find((x) => x.record === record!.toBase58());
   if (record && st.stage === "none") {
     if (note && (await settle(d, note)) === "gone") { forget(); throw new Error("Your last launch did not reach the network and no market was made. You can launch again."); }
     throw new LaunchPaused(UNKNOWN_FIRST);
@@ -238,7 +240,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const chosen = { spreadBps: a.choices.spreadBps, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: a.choices.maxLevX100 }) };
   const openPlan = (market: PublicKey, rec: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, chosen), lpAmount: a.choices.lpAmount });
   if (st.stage === "none") {
-    for (const p of pendingLaunches(d.store, env.cfgKey, creator)) if ((await settle(d, p)) === "unknown") throw new LaunchPaused(UNKNOWN_FIRST);
+    for (const p of pendingLaunches(d.store, bookOf(d), creator)) if ((await settle(d, p)) === "unknown") throw new LaunchPaused(UNKNOWN_FIRST);
     const quote = offer(await (early?.quote ?? d.feed(a.mint, true))), need = TOKEN_LAUNCH_SOL + (quote.status === "unfunded" ? quote.lamports : 0);
     if (sol < need) throw new Error(`Launching takes about ${(need / 1e9).toFixed(3)} SOL for the new accounts; this wallet holds ${(sol / 1e9).toFixed(3)}.`);
     on("feed");

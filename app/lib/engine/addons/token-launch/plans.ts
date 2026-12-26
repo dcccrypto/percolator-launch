@@ -13,6 +13,7 @@ import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
 import { rentFor } from "../../rent";
 import type { LauncherCfg } from "../launcher/plans";
+import { launchCfg, type FeesTo } from "../launcher/earnings";
 import { TOKEN_RELAY, TOKEN_TERMS } from "./terms";
 
 const { launcher: L, feedRelay: F } = companions;
@@ -21,14 +22,13 @@ export interface TokenLaunchEnv {
   launcher: PublicKey; cfgKey: PublicKey; cfg: LauncherCfg; percolator: PublicKey; dex: PublicKey; quoteMint: PublicKey; insuranceModule: PublicKey;
   feedRelay: PublicKey; relayRoot: PublicKey; pushSet: PublicKey; pushFeed: PublicKey; registrar: PublicKey; vault: PublicKey;
 }
-export async function tokenLaunchEnv(ctx: AddonsContext): Promise<TokenLaunchEnv> {
+/** `to`: where the creator's share of the fees of a NEW market goes. It decides only which launcher config the market is made under */
+export async function tokenLaunchEnv(ctx: AddonsContext, to?: FeesTo): Promise<TokenLaunchEnv> {
   const { launcher: l, feedRelay, pushFeed } = ctx.dep;
   if (!l || !feedRelay || !pushFeed || !ctx.dep.risk) throw new Error("Markets on any token are not available here.");
-  const info = await ctx.conn.getAccountInfo(l.cfg, "confirmed");
-  if (!info || !info.owner.equals(l.program)) throw new Error("the launcher config account is missing or not owned by the launcher program");
-  const cfg = L.parseLauncherCfg(Buffer.from(info.data)), p = ctx.lean.deployment.programs, v = await ctx.lean.client.vaultAccounts();
+  const { key: cfgKey, cfg } = await launchCfg(ctx, to), p = ctx.lean.deployment.programs, v = await ctx.lean.client.vaultAccounts();
   return {
-    launcher: l.program, cfgKey: l.cfg, cfg, percolator: p.percolator, dex: v.dex, quoteMint: v.mint, vault: v.vault, insuranceModule: p.insuranceModule,
+    launcher: l.program, cfgKey, cfg, percolator: p.percolator, dex: v.dex, quoteMint: v.mint, vault: v.vault, insuranceModule: p.insuranceModule,
     feedRelay, relayRoot: ctx.dep.relayRoot ?? F.deriveRelayRoot(feedRelay)[0], pushSet: pushFeed.set, pushFeed: pushFeed.program, registrar: pushFeed.registrar ?? cfg.protocolOwner,
   };
 }

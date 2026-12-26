@@ -250,6 +250,29 @@ async function withoutPrice(ctx: AddonsContext, record: PublicKey): Promise<bool
 }
 
 /**
+ * Sends a transaction with a plain deposit into the liquidity of `market`: one signature a press, and no other while the last one may still land. The hold is the caller's to end
+ * (`depositDone`) once the chain shows the money.
+ */
+export async function sendDeposit(d: AddonFlowDeps, market: PublicKey, label: string, plan: () => Promise<EnginePlan>): Promise<string> {
+  // a plain deposit can land again and again: until the chain shows the last one, or it can no longer land, this page sends no other
+  const key = market.toBase58(), now = Date.now();
+  if (now - (refills.get(key) ?? -Infinity) < REFILL_HOLD_MS) throw new Error(REFILL_PENDING);
+  // the hold starts when the wallet has signed: whatever fails before that (declined, its window closed) sent nothing. A wallet that sends by itself may have sent when it fails
+  const w = d.wallet, held = <T,>(f: ((tx: Transaction) => Promise<T>) | undefined, sends: boolean) => f && (async (tx: Transaction) => {
+    try { const r = await f.call(w, tx); refills.set(key, Date.now()); return r; } catch (e) { if (sends && !isNotBroadcast(e) && atomicSendMayHaveBroadcast(e)) refills.set(key, Date.now()); throw e; }
+  });
+  const wallet = { ...w, publicKey: w.publicKey, signTransaction: held(w.signTransaction, false), signAndSendTransaction: held(w.signAndSendTransaction, true) };
+  const { signature } = await runPlan({ ...d, wallet }, label, plan, 1).catch((e) => { // one signature a press: a deposit that is signed twice can go in twice
+    if (e instanceof EngineRefusal || isNotBroadcast(e) || nodeSaidNo(e)) refills.delete(key); // refused: nothing went in
+    // the hold stays (a deposit could land twice, a first opening cannot), so the text says how long
+    else if (isRefusedAfterSigning(e)) throw new Error(REFILL_BUSY, { cause: e });
+    return plainSetupRefusal("other")(e);
+  });
+  return signature;
+}
+export const depositDone = (market: PublicKey): void => refills.delete(market.toBase58());
+
+/**
  * Open a market that exists, or (`refill`) put liquidity back into one that was emptied: one wallet prompt, decided by what the chain shows now. An open market is left alone.
  * `priced`: the caller has just seen the price step confirmed.
  */
@@ -270,21 +293,8 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
     const { signature } = await runPlan(d, "Opening the market…", plan).catch(plainSetupRefusal("init-risk"));
     return { signatures: [signature], state: await waitOpen(d, a.market, read) };
   }
-  // a plain deposit can land again and again: until the chain shows the last one, or it can no longer land, this page sends no other
-  const key = a.market.toBase58(), now = Date.now();
-  if (now - (refills.get(key) ?? -Infinity) < REFILL_HOLD_MS) throw new Error(REFILL_PENDING);
-  // the hold starts when the wallet has signed: whatever fails before that (declined, its window closed) sent nothing. A wallet that sends by itself may have sent when it fails
-  const w = d.wallet, held = <T,>(f: ((tx: Transaction) => Promise<T>) | undefined, sends: boolean) => f && (async (tx: Transaction) => {
-    try { const r = await f.call(w, tx); refills.set(key, Date.now()); return r; } catch (e) { if (sends && !isNotBroadcast(e) && atomicSendMayHaveBroadcast(e)) refills.set(key, Date.now()); throw e; }
-  });
-  const wallet = { ...w, publicKey: w.publicKey, signTransaction: held(w.signTransaction, false), signAndSendTransaction: held(w.signAndSendTransaction, true) };
-  const { signature } = await runPlan({ ...d, wallet }, "Adding your liquidity…", plan, 1).catch((e) => { // one signature a press: a deposit that is signed twice can go in twice
-    if (e instanceof EngineRefusal || isNotBroadcast(e) || nodeSaidNo(e)) refills.delete(key); // refused: nothing went in
-    // the hold stays (a deposit could land twice, a first opening cannot), so the text says how long
-    else if (isRefusedAfterSigning(e)) throw new Error(REFILL_BUSY, { cause: e });
-    return plainSetupRefusal("other")(e);
-  });
+  const signature = await sendDeposit(d, a.market, "Adding your liquidity…", plan);
   const state = await waitOpen(d, a.market, read);
-  refills.delete(key);
+  depositDone(a.market);
   return { signatures: [signature], state };
 }

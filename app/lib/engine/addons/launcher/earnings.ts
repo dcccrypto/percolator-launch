@@ -8,6 +8,7 @@ import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, ge
 import { parseMarket, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
+import { ownCfgs } from "../deployment";
 import { inDexOf } from "../in-dex";
 import { inOurMoney } from "../my-money";
 
@@ -23,8 +24,10 @@ export interface Earnings {
   claimable: bigint;
   /** what claims have paid the creator before, quote atoms */
   claimed: bigint;
-  /** the creator's share of every fee, bps */
+  /** the creator's share of every fee, bps. 0 = the market was launched with that share going into its loss buffer: nothing is ever paid to the creator, and `claimable` is 0 */
   shareBps: bigint;
+  /** the loss buffer's share, bps; what it was paid so far, and what waits for it, quote atoms */
+  bufferBps: bigint; buffered: bigint; bufferWaits: bigint;
 }
 
 /** the earnings of the markets behind `records`, keyed by market. A record or market that cannot be read is left out: it is "not known", never zero */
@@ -43,9 +46,10 @@ export async function readEarnings(ctx: AddonsContext, records: readonly PublicK
     try { return [{ record, r: L.parseMarketRecord(Buffer.from(a.data)) }]; } catch { return []; }
   });
   // a market from before a move was launched under another config of the same program: its fees are the creator's all the same, when they are in our money
-  const cfgs = [...new Map(all.filter((x) => !x.r.cfg.equals(l.cfg)).map((x) => [x.r.cfg.toBase58(), x.r.cfg])).values()], found = cfgs.length ? await read(cfgs) : [], dexOf = new Map<string, PublicKey>();
+  const own = (k: PublicKey) => ownCfgs(l).some((c) => c.equals(k));
+  const cfgs = [...new Map(all.filter((x) => !own(x.r.cfg)).map((x) => [x.r.cfg.toBase58(), x.r.cfg])).values()], found = cfgs.length ? await read(cfgs) : [], dexOf = new Map<string, PublicKey>();
   cfgs.forEach((k, i) => { const a = found[i]; try { const c = a?.owner.equals(l.program) ? L.parseLauncherCfg(Buffer.from(a.data)) : null; if (c?.percolator.equals(ctx.lean.deployment.programs.percolator)) dexOf.set(k.toBase58(), c.dex); } catch { /* not a config */ } });
-  const ours = await inOurMoney(ctx, [...dexOf.values()]), recs = all.filter(({ r }) => { const d = dexOf.get(r.cfg.toBase58()); return r.cfg.equals(l.cfg) || (!!d && ours(d)); });
+  const ours = await inOurMoney(ctx, [...dexOf.values()]), recs = all.filter(({ r }) => { const d = dexOf.get(r.cfg.toBase58()); return own(r.cfg) || (!!d && ours(d)); });
   const markets = await read(recs.map((x) => x.r.market));
   recs.forEach(({ record, r }, i) => {
     const a = markets[i];
@@ -53,7 +57,8 @@ export async function readEarnings(ctx: AddonsContext, records: readonly PublicK
     try {
       const m = parseMarket(Buffer.from(a.data));
       if (m.marketId !== r.marketId) return; // another market was made at the address since
-      out.set(r.market.toBase58(), { market: r.market, record, creator: r.creator, claimable: creatorPart(m.rewardAccrued, r.protocolBps, r.bufferBps), claimed: r.cumCreator, shareBps: BPS - r.protocolBps - r.bufferBps });
+      const shareBps = BPS - r.protocolBps - r.bufferBps; // at 0 the rounding still leaves an atom or two of a payout: that is no money to claim
+      out.set(r.market.toBase58(), { market: r.market, record, creator: r.creator, claimable: shareBps > 0n ? creatorPart(m.rewardAccrued, r.protocolBps, r.bufferBps) : 0n, claimed: r.cumCreator, shareBps, bufferBps: r.bufferBps, buffered: r.cumBuffer, bufferWaits: (m.rewardAccrued * r.bufferBps) / BPS });
     } catch { /* not a market */ }
   });
   return out;
@@ -105,13 +110,33 @@ export async function planClaim(from: AddonsContext, a: { record: PublicKey; pay
   };
 }
 
-export interface FeeSplit { protocolBps: bigint; bufferBps: bigint; /** how long after asking the loss buffer can leave, slots */ bufDelay: bigint; bufCooldown: bigint }
-/** the split every market launched now gets, from the launcher's config on chain */
-export async function readSplit(ctx: AddonsContext): Promise<FeeSplit | null> {
+/** where a creator wants their share of the trading fees. "wallet" and "liquidity" are the same market on chain: the fees are paid to the wallet, and My markets offers to add them to the liquidity */
+export type FeesTo = "wallet" | "buffer" | "liquidity";
+type LauncherCfg = ReturnType<typeof L.parseLauncherCfg>;
+export const NO_CHOICE = "Sending your share of the fees to the loss buffer is not available here.";
+/**
+ * The launcher config a new market is made under, read from the chain. The program copies its split into the market's record for good, so the second config is taken only when it is the
+ * first one in everything but the split, and its split leaves the creator nothing: what the page says is then what the program does.
+ */
+export async function launchCfg(ctx: AddonsContext, to: FeesTo = "wallet"): Promise<{ key: PublicKey; cfg: LauncherCfg }> {
   const l = ctx.dep.launcher;
-  if (!l) return null;
-  const a = await ctx.conn.getAccountInfo(l.cfg, "confirmed");
-  if (!a || !a.owner.equals(l.program)) return null;
-  const c = L.parseLauncherCfg(Buffer.from(a.data));
-  return { protocolBps: c.protocolBps, bufferBps: c.bufferBps, bufDelay: c.bufDelay, bufCooldown: c.bufCooldown };
+  if (!l) throw new Error("no launcher is configured for this deployment");
+  if (to === "buffer" && !l.cfgBuffer) throw new Error(NO_CHOICE);
+  const keys = to === "buffer" ? ownCfgs(l) : [l.cfg], infos = keys.length === 1 ? [await ctx.conn.getAccountInfo(l.cfg, "confirmed")] : await ctx.conn.getMultipleAccountsInfo(keys, "confirmed");
+  const [first, second] = infos.map((a) => {
+    if (!a || !a.owner.equals(l.program)) throw new Error("the launcher config account is missing or not owned by the launcher program");
+    return L.parseLauncherCfg(Buffer.from(a.data));
+  });
+  if (to !== "buffer") return { key: l.cfg, cfg: first! };
+  const but = (c: LauncherCfg) => JSON.stringify({ ...c, bufferBps: 0, feedRegistry: 0, marketCount: 0 }, (_, v) => (typeof v === "bigint" ? `${v}` : v));
+  if (but(first!) !== but(second!) || second!.protocolBps + second!.bufferBps !== BPS) throw new Error(NO_CHOICE);
+  return { key: l.cfgBuffer!, cfg: second! };
+}
+
+export interface FeeSplit { protocolBps: bigint; bufferBps: bigint; /** how long after asking the loss buffer can leave, slots */ bufDelay: bigint; bufCooldown: bigint }
+const splitOf = (c: LauncherCfg): FeeSplit => ({ protocolBps: c.protocolBps, bufferBps: c.bufferBps, bufDelay: c.bufDelay, bufCooldown: c.bufCooldown });
+/** the splits a market launched now can get, from the launcher's configs on chain. `buffer` is null when creators have no choice here */
+export async function readSplits(ctx: AddonsContext): Promise<{ wallet: FeeSplit; buffer: FeeSplit | null }> {
+  const [wallet, buffer] = await Promise.all([launchCfg(ctx), ctx.dep.launcher?.cfgBuffer ? launchCfg(ctx, "buffer").catch((e) => { if (e instanceof Error && e.message === NO_CHOICE) return null; throw e; }) : null]);
+  return { wallet: splitOf(wallet.cfg), buffer: buffer && splitOf(buffer.cfg) };
 }

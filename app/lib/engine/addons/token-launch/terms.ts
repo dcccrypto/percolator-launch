@@ -3,6 +3,7 @@ import { companions } from "@percolator/lean";
 import { CORE_MAX_OI, FUNDING_CFG } from "../launcher/plans";
 import { TOKEN_COSTS, spreadProblem } from "../launcher/token-costs";
 import { MIN_LIQUIDITY } from "../views/enable";
+import type { FeesTo } from "../launcher/earnings";
 import { MAX_SPREAD_BPS, MIN_SPREAD_BPS } from "@/lib/feeds/rules";
 
 const { feedRelay: F } = companions;
@@ -40,7 +41,7 @@ export function offeredLiquidity(depthUsd: number | null): bigint {
   return line >= DEFAULT_LIQUIDITY ? DEFAULT_LIQUIDITY : line > MIN_LIQUIDITY ? line : MIN_LIQUIDITY;
 }
 
-export interface TokenChoices { spreadBps: bigint; lpAmount: bigint; bufAmount: bigint; /** the highest leverage the creator allows, x100; not set = automatic */ maxLevX100?: bigint }
+export interface TokenChoices { spreadBps: bigint; lpAmount: bigint; bufAmount: bigint; /** the highest leverage the creator allows, x100; not set = automatic */ maxLevX100?: bigint; /** where the creator's share of the fees goes; not set = their wallet */ feesTo?: FeesTo }
 const usd = (a: bigint) => (Number(a) / 1e6).toLocaleString("en-US", { maximumFractionDigits: 2 });
 /** what is wrong with the creator's choices, in the words the page shows; empty = fine */
 export function choiceProblems(c: TokenChoices, usdc?: bigint | null, /** the loss buffer is in already */ buffered = false): string[] {
