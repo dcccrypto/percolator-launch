@@ -121,7 +121,14 @@ describe("the trade page", () => {
     keep(10_000); env.path = "/trade"; net.rpc = "slow";
     await page("trade");
     expect(await until(() => !!screen.queryByTestId("lean-look-market"), 5_000)).toBe(true);
+    expect(await until(() => !!screen.queryByTestId("lean-updating"), 2_000)).toBe(true); // its age is said although it is recent
     expect(screen.queryByTestId("lean-trade-side")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  }, 20_000);
+  it("/trade first visit while nothing answers: one plain sentence within a few seconds, not a blank frame", async () => {
+    env.path = "/trade"; net.rpc = "slow"; net.snapshot = "slow";
+    await page("trade");
+    expect(await until(() => said().includes("Still loading. Trying again every few seconds."), 4_000)).toBe(true);
     expect(screen.queryByRole("alert")).toBeNull();
   }, 20_000);
 });

@@ -13,7 +13,8 @@ export const LookMarket: FC<{ it: MarketItem; name: string; m: Parameters<typeof
   const oi = openInterestNotional(it);
   return (
     <div data-testid="lean-look-market" data-market={it.address.toBase58()} className="mx-auto flex max-w-[720px] flex-col gap-3 px-4 pt-3">
-      <LookNote m={m} />
+      {/* this view is never the live one: its age is always said */}
+      <LookNote m={{ ...m, failing: true }} />
       <Panel>
         <div className="mb-4 flex items-center gap-3">
           <MarketImg it={it} size={36} />
