@@ -120,7 +120,7 @@ async function getJson(url: string, f: Fetch, init?: RequestInit, maxBytes = MAX
   }
 }
 
-export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null; usdPrice: number | null; topHoldersPct: number | null; /** percent */ change24h?: number | null; /** the big coin (or the dollar) that this token follows, as far as Jupiter's tags and its ticker tell */ follows?: Follows | null }
+export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null; usdPrice: number | null; topHoldersPct: number | null; /** percent */ change24h?: number | null; change6h?: number | null; change1h?: number | null; change5m?: number | null; /** the big coin (or the dollar) that this token follows, as far as Jupiter's tags and its ticker tell */ follows?: Follows | null }
 /**
  * Wrapped and staked big coins, and dollars. Jupiter tags staked SOL, dollars and some of the majors; the rest (cbBTC, tBTC) is known by its ticker, on a verified token that costs what
  * such a coin costs: a joke token with BTC in its name costs cents.
@@ -155,7 +155,7 @@ async function jupRows(path: string, f: Fetch): Promise<JupToken[]> {
     const icon = typeof t.icon === "string" && t.icon.startsWith("https://") && t.icon.length <= 512 ? t.icon : null;
     return {
       id: t.id as string, symbol: plain(String(t.symbol ?? "")).slice(0, 32), name: plain(String(t.name ?? "")).slice(0, 80), icon,
-      decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null, topHoldersPct: finite(obj(t.audit).topHoldersPercentage), change24h: finite(obj(t.stats24h).priceChange),
+      decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null, topHoldersPct: finite(obj(t.audit).topHoldersPercentage), change24h: finite(obj(t.stats24h).priceChange), change6h: finite(obj(t.stats6h).priceChange), change1h: finite(obj(t.stats1h).priceChange), change5m: finite(obj(t.stats5m).priceChange),
       follows: followsOf({ symbol: String(t.symbol ?? ""), tags: Array.isArray(t.tags) ? t.tags.map(String) : [], verified: t.isVerified === true, priceUsd: price }),
     };
   });
