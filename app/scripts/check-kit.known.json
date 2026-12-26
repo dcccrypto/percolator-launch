@@ -6,37 +6,18 @@
  "components/lean/addons/ClosedSeats.tsx": {
   "size": 8
  },
- "components/lean/addons/CreateStart.tsx": {
-  "control": 1,
-  "size": 8
- },
  "components/lean/addons/CreatorEarnings.tsx": {
   "size": 1
- },
- "components/lean/addons/Dial.tsx": {
-  "control": 2,
-  "size": 2
- },
- "components/lean/addons/FeeChoice.tsx": {
-  "control": 1,
-  "size": 2
  },
  "components/lean/addons/FeesToLiquidity.tsx": {
   "control": 2,
   "size": 2
  },
- "components/lean/addons/LaunchDone.tsx": {
-  "control": 3,
-  "code": 1,
-  "size": 12
- },
  "components/lean/addons/LaunchSettings.tsx": {
-  "control": 4,
-  "size": 14
+  "control": 4
  },
  "components/lean/addons/LaunchTokenPanel.tsx": {
-  "control": 2,
-  "size": 25
+  "control": 1
  },
  "components/lean/addons/LeverSlider.tsx": {
   "control": 1,
@@ -55,35 +36,12 @@
   "control": 1,
   "size": 15
  },
- "components/lean/addons/TokenPicker.tsx": {
-  "control": 4,
-  "code": 1,
-  "size": 12
+ "components/lean/app/markets/MarketTable.tsx": {
+  "control": 1
  },
  "components/lean/app/markets/SortHeader.tsx": {
   "control": 1,
   "size": 1
- },
- "components/lean/app/pages/LeanCreate.tsx": {
-  "size": 3
- },
- "components/lean/app/pages/LeanDevelopers.tsx": {
-  "control": 1,
-  "size": 7
- },
- "components/lean/app/pages/LeanFaucet.tsx": {
-  "size": 3
- },
- "components/lean/app/pages/LeanHomeMarkets.tsx": {
-  "size": 3
- },
- "components/lean/app/pages/LeanLeaderboard.tsx": {
-  "control": 2,
-  "size": 3
- },
- "components/lean/app/pages/LeanMarkets.tsx": {
-  "control": 3,
-  "size": 5
  },
  "components/lean/app/pages/LeanMyMarkets.tsx": {
   "control": 1,

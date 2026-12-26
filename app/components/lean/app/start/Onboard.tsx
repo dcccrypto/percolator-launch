@@ -1,0 +1,45 @@
+"use client";
+
+/**
+ * What stands between a person and a first trade, as one line with one button that fixes it where they are: test money, or SOL for fees. Nothing when there is nothing
+ * to do, while it is not known, and without a wallet (the header's Connect button is that step).
+ */
+import { useState, type FC } from "react";
+import useSWR from "swr";
+import { Button, ButtonLink, NextStep } from "../../kit";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { useLeanAccount, useLeanApp, useLeanAppFaucet } from "../LeanAppProvider";
+
+/** a first trade and its account rent cost less than this (lamports) */
+export const LOW_SOL = 10_000_000;
+/** the faucet gives nothing, SOL included, to a wallet that already holds half a grant (app/api/lean/faucet/core.ts) */
+const HALF_GRANT = 1_250_000_000n;
+
+export type OnboardStep = "money" | "fees" | "fees-elsewhere" | null;
+export const onboardStep = (p: { wallet: boolean; usdc: bigint | null | undefined; lamports: number | null | undefined; faucet: boolean }): OnboardStep => {
+  if (!p.wallet || p.usdc === null || p.usdc === undefined) return null;
+  if (p.usdc === 0n && p.faucet) return "money";
+  if (p.lamports !== null && p.lamports !== undefined && p.lamports < LOW_SOL) return p.faucet && p.usdc < HALF_GRANT ? "fees" : "fees-elsewhere";
+  return null;
+};
+
+export const Onboard: FC = () => {
+  const app = useLeanApp(), a = useLeanAccount(), faucet = useLeanAppFaucet();
+  const w = a.wallet?.toBase58() ?? null;
+  const sol = useSWR(w && typeof app.connection?.getBalance === "function" ? ["lean-wallet-sol", w] : null, () => app.connection.getBalance(a.wallet!, "confirmed"), { refreshInterval: 30_000, dedupingInterval: 10_000, revalidateOnFocus: false });
+  const [claimed, setClaimed] = useState(false);
+  // before the faucet has said whether it is on, no step is named: it would change under the finger
+  const step = !faucet.checked ? null : onboardStep({ wallet: !!w, usdc: a.tokenBalance, lamports: sol.data, faucet: faucet.enabled });
+  const claim = () => void faucet.claim().then(() => { setClaimed(true); void a.refresh(); void sol.mutate(); });
+  if (!step) return claimed && faucet.msg ? <NextStep testid="lean-onboard-done" action={<ButtonLink href="/trade" kind="act" size="s">Trade</ButtonLink>}><span role="status">{faucet.msg}</span></NextStep> : null;
+  return (
+    <NextStep testid="lean-onboard" action={step === "fees-elsewhere"
+      ? <ButtonLink href="https://faucet.solana.com" kind="act" size="s">Get devnet SOL</ButtonLink>
+      : <Button size="s" kind="act" data-testid="lean-onboard-claim" busy={faucet.busy} onClick={claim}>{step === "money" ? "Get free test money" : "Get SOL for fees"}</Button>}>
+      <span role="status">{faucet.msg ?? (step === "money" ? "Your wallet has no test USDC yet." : "Your wallet needs a little devnet SOL for network fees.")}</span>
+    </NextStep>
+  );
+};
+
+/** the same, asked for only when a wallet is there: a visitor's page asks nothing of the faucet or the chain */
+export const OnboardConnected: FC = () => (useWalletCompat().publicKey ? <Onboard /> : null);

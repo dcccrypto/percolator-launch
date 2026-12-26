@@ -60,6 +60,12 @@ const SUPPORTED_WALLETS = [
   { name: "Backpack", installUrl: "https://backpack.app/download" },
 ] as const;
 
+/** the wallets' own "browse" links (their documented universal links): the address of this page, opened inside the wallet */
+const OPEN_IN = [
+  { name: "Phantom", url: (at: string, from: string) => `https://phantom.app/ul/browse/${encodeURIComponent(at)}?ref=${encodeURIComponent(from)}` },
+  { name: "Solflare", url: (at: string, from: string) => `https://solflare.com/ul/v1/browse/${encodeURIComponent(at)}?ref=${encodeURIComponent(from)}` },
+] as const;
+
 /**
  * Pages are server-rendered, but which wallets this browser has (and whether a remembered one
  * auto-connects, so the button shows an address) is only known in the browser, and the
@@ -105,6 +111,8 @@ const ConnectButtonAdapterInner: FC = () => {
       ),
     [wallets],
   );
+
+  const phone = menuOpen && typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches;
 
   // Close menu on outside click or Escape
   useMenuDismiss(menuOpen, setMenuOpen, menuRef);
@@ -233,6 +241,13 @@ const ConnectButtonAdapterInner: FC = () => {
           ))}
           {readyWallets.length > 0 && missingWallets.length > 0 ? (
             <div className="my-1 h-px bg-line" />
+          ) : null}
+          {phone && readyWallets.every((w) => w.readyState !== WalletReadyState.Installed) ? (
+            <>
+              {/* a phone browser holds no wallet: the page is opened inside the wallet's own browser instead */}
+              {OPEN_IN.map((o) => <a key={o.name} data-testid={`wallet-open-in-${o.name.toLowerCase()}`} href={o.url(window.location.href, window.location.origin)} className={menuItemCls}>Open in {o.name}</a>)}
+              <div className="my-1 h-px bg-line" />
+            </>
           ) : null}
           {missingWallets.map((s) => (
             <a

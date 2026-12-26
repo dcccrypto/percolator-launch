@@ -1,143 +1,52 @@
 import { ImageResponse } from "next/og";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { leanCluster } from "@/lib/engine/cluster";
 
 export const runtime = "nodejs";
-export const alt = "Percolator — Permissionless Perpetuals on Solana";
+export const alt = "Percolator: trade Solana tokens with leverage, or launch a market for one.";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
-// Load a bundled (self-hosted, OFL) TTF for Satori: static instances cut from the
-// same variable fonts next/font serves. Wrapped by the caller in try/catch so a
-// read failure degrades to the embedded default font rather than 500ing the
-// route (crawlers must always get a valid image).
-async function loadFont(file: string): Promise<ArrayBuffer> {
-  const buf = await readFile(join(process.cwd(), "app/fonts/og", file));
-  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+// the dark tokens of app/globals.css; a picture cannot read CSS variables
+const BG = "#08080D", TEXT = "#E8E9F0", WARN = "#E5A100", WARN_LINE = "rgba(229,161,0,0.35)";
+
+/** a build that names two networks gets no chip: the picture must render all the same */
+const devnet = (): boolean => { try { return leanCluster() === "devnet"; } catch { return false; } };
+
+/** a read failure falls back to the built-in font: crawlers must always get a picture */
+async function fonts(): Promise<{ name: string; data: ArrayBuffer; weight: 700; style: "normal" }[] | undefined> {
+  try {
+    const buf = await readFile(join(process.cwd(), "app/fonts/og", "Outfit-Bold.ttf"));
+    return [{ name: "Outfit", data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer, weight: 700, style: "normal" }];
+  } catch {
+    return undefined;
+  }
 }
 
 export default async function OpengraphImage() {
-  const logoBuffer = await readFile(
-    join(process.cwd(), "public/images/logo-mark.png"),
-  );
-  const logoSrc = `data:image/png;base64,${logoBuffer.toString("base64")}`;
-
-  // Site type system: Outfit is the logo wordmark (--font-display); JetBrains
-  // Mono is the body face (--font-sans / --font-mono). Match both so
-  // the card reads like the site rather than a generic sans.
-  let fonts:
-    | { name: string; data: ArrayBuffer; weight: 400 | 700; style: "normal" }[]
-    | undefined;
-  try {
-    const [outfit700, mono400, mono700] = await Promise.all([
-      loadFont("Outfit-Bold.ttf"),
-      loadFont("JetBrainsMono-Regular.ttf"),
-      loadFont("JetBrainsMono-Bold.ttf"),
-    ]);
-    fonts = [
-      { name: "Outfit", data: outfit700, weight: 700, style: "normal" },
-      { name: "JetBrains Mono", data: mono400, weight: 400, style: "normal" },
-      { name: "JetBrains Mono", data: mono700, weight: 700, style: "normal" },
-    ];
-  } catch {
-    fonts = undefined;
-  }
-
-  const monoFamily = fonts ? "JetBrains Mono, monospace" : "monospace";
-  const displayFamily = fonts ? "Outfit, sans-serif" : "sans-serif";
-  // Site signature gradient (waitlist hero): purple → Solana green.
-  const brandGradient =
-    "linear-gradient(110deg, #B97AFF 0%, #9945FF 38%, #14F195 100%)";
-
+  // the coloured P (the same mark as logo-icon.png, which is only 64 px)
+  const logo = `data:image/png;base64,${(await readFile(join(process.cwd(), "public/images/logo-mark.png"))).toString("base64")}`;
   return new ImageResponse(
     (
-      <div
-        style={{
-          width: "100%",
-          height: "100%",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          position: "relative",
-          backgroundColor: "#0A0A0F",
-          // Dual aurora — one purple light top-left, one green wash bottom-right.
-          backgroundImage:
-            "radial-gradient(ellipse 1000px 760px at 12% 6%, rgba(153,69,255,0.42) 0%, rgba(10,10,15,0) 56%), radial-gradient(ellipse 920px 720px at 100% 104%, rgba(20,241,149,0.22) 0%, rgba(10,10,15,0) 55%)",
-          fontFamily: monoFamily,
-        }}
-      >
-        {/* Grid — mirrors the site backdrop, kept visible */}
-        <div
-          style={{
-            position: "absolute",
-            inset: 0,
-            display: "flex",
-            backgroundImage:
-              "linear-gradient(to right, rgba(225,226,232,0.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(225,226,232,0.14) 1px, transparent 1px)",
-            backgroundSize: "48px 48px",
-            maskImage: "linear-gradient(to bottom, black 60%, transparent 100%)",
-          }}
-        />
-
-        {/* Logo — transparent colorful mark on a soft purple glow halo */}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            width: 400,
-            height: 260,
-            backgroundImage:
-              "radial-gradient(closest-side, rgba(153,69,255,0.42) 0%, rgba(153,69,255,0) 72%)",
-          }}
-        >
+      <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", justifyContent: "center", padding: "0 96px", backgroundColor: BG, color: TEXT, fontFamily: "Outfit" }}>
+        <div style={{ display: "flex", alignItems: "center" }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={logoSrc} width={258} height={214} alt="Percolator" />
+          <img src={logo} width={118} height={98} alt="" />
+          <div style={{ display: "flex", marginLeft: 24, fontSize: 80, letterSpacing: "-0.02em" }}>Percolator</div>
         </div>
-
-        {/* Wordmark — Outfit, matches the site header wordmark (--font-display) */}
-        <div
-          style={{
-            display: "flex",
-            marginTop: 16,
-            fontFamily: displayFamily,
-            fontSize: 120,
-            fontWeight: 700,
-            letterSpacing: "-0.035em",
-            lineHeight: 1,
-            color: "#E1E2E8",
-          }}
-        >
-          Percolator
+        {/* one sentence, broken at its comma so no word stands alone */}
+        <div style={{ display: "flex", flexDirection: "column", marginTop: 56, fontSize: 56, lineHeight: 1.3 }}>
+          <div style={{ display: "flex" }}>Trade Solana tokens with leverage,</div>
+          <div style={{ display: "flex" }}>or launch a market for one.</div>
         </div>
-
-        {/* Tagline — JetBrains Mono (site body/heading face) + gradient accent */}
-        <div
-          style={{
-            display: "flex",
-            marginTop: 30,
-            fontFamily: monoFamily,
-            fontSize: 34,
-            fontWeight: 400,
-            letterSpacing: "-0.01em",
-          }}
-        >
-          <span style={{ color: "#8A8BA8", marginRight: 16 }}>
-            Perp futures for
-          </span>
-          <span
-            style={{
-              backgroundImage: brandGradient,
-              backgroundClip: "text",
-              color: "transparent",
-            }}
-          >
-            every Solana token
-          </span>
-        </div>
+        {devnet() ? (
+          <div style={{ display: "flex", alignSelf: "flex-start", marginTop: 56, padding: "12px 24px", border: `2px solid ${WARN_LINE}`, borderRadius: 8, color: WARN, fontSize: 30 }}>
+            Devnet, test money
+          </div>
+        ) : null}
       </div>
     ),
-    { ...size, fonts },
+    { ...size, fonts: await fonts() },
   );
 }
