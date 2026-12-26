@@ -90,9 +90,6 @@
  "components/lean/app/TokenImg.tsx": {
   "size": 1
  },
- "components/lean/app/trade/Change.tsx": {
-  "size": 2
- },
  "components/lean/app/trade/chart/ChartBar.tsx": {
   "control": 4
  },
