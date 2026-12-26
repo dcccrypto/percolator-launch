@@ -169,7 +169,7 @@ export default function LeanCreatorMarket() {
             <Card pad testid="creator-closed">
               <p className="text-soft">This market is closed. Liquidity left in it may still be paid: press Withdraw to find out.</p>
               <BufferPanel ctx={ctx} wallet={wallet} market={gone.market} disabled={busy} title="Loss buffer" />
-              {gone.riskCfg && gone.lpAuth?.equals(wallet) ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={gone.riskCfg} wallet={wallet} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} /> : null}
+              {gone.riskCfg && gone.lpAuth?.equals(wallet) ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={gone.riskCfg} wallet={wallet} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} onEnd={lm.endMarket} onSettle={lm.settleOthers} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} /> : null}
             </Card>
           ) : !m.items ? (m.error || m.addonsError ? <Notice tone="warn" testid="creator-error">The market could not be read. Trying again.</Notice> : <Card testid="creator-loading"><Rows n={3} /></Card>)
           : <Notice testid="creator-none" action={<ButtonLink href="/portfolio" size="s">Portfolio</ButtonLink>}>There is no market at this address.</Notice>}
