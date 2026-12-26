@@ -8,7 +8,7 @@ const POOL_NAMES: Record<DexCode, string> = { wp: "Orca", rc: "Raydium", r4: "Ra
 export const MAX_RESULTS = 10;
 export const MAX_QUERY = 64;
 
-export async function searchTokens(q: string, cfg: RuleConfig, f: Fetch = fetch, now = Date.now()) {
+export async function searchTokens(q: string, cfg: RuleConfig, f: Fetch = fetch, now = Date.now(), who?: string) {
   const query = q.trim().slice(0, MAX_QUERY);
   if (!query) return [];
   const found = await jupSearch(query, f);
@@ -16,7 +16,7 @@ export async function searchTokens(q: string, cfg: RuleConfig, f: Fetch = fetch,
   const ranked = [...found].sort((a, b) => Number(b.isVerified) - Number(a.isVerified));
   const mints = isMint(query) ? [query] : ranked.slice(0, MAX_RESULTS).map((t: JupToken) => t.id);
   if (!mints.length) return [];
-  const facts = await collectFacts(mints, f, found, true);
+  const facts = await collectFacts(mints, f, found, true, { who });
   return facts.map((t) => resultOf(t, cfg, now));
 }
 

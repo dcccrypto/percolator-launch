@@ -6,6 +6,7 @@ import { NOT_HERE, readAdmin, readIds } from "@/lib/feeds/registrar";
 import { RULES } from "@/lib/feeds/rules";
 import { searchTokens } from "@/lib/feeds/tokens";
 import { failedName } from "@/lib/feeds/collect";
+import { getClientIp } from "@/lib/get-client-ip";
 import { observed } from "@/lib/obs/report/server";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ async function handleGet(req: NextRequest): Promise<NextResponse> {
   try {
     const seen = await clusterSeenOnce(getServerConnection()); // one question for everybody who types
     if (seen !== "devnet") return NextResponse.json({ error: seen === "other" ? NOT_HERE : NO_NETWORK }, { status: 503 });
-    const results = await searchTokens(q, RULES.devnet);
+    const results = await searchTokens(q, RULES.devnet, fetch, Date.now(), getClientIp(req));
     return NextResponse.json({ results }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     // names only: a fetch error message can quote a request header

@@ -214,9 +214,9 @@ function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
 interface Candidate { pool: string; quote: QuoteCode; /** dollars for one SOL, USDC or USDT */ quoteUsd: number; liquidityUsd: number; priceUsd: number; quoteSideUsd: number; tokenSideUsd: number; createdAtMs: number | null; vol24hUsd: number }
 const quoteOf = (mint: string): QuoteCode | undefined => (Object.keys(QUOTES) as QuoteCode[]).find((q) => QUOTES[q].mint === mint);
 
-function dexPairs(mint: string, f: Fetch, share: DexShare): Promise<Candidate[]> {
+function dexPairs(mint: string, f: Fetch, share: DexShare, who?: string): Promise<Candidate[]> {
   return cached(`ds:${mint}`, async () => {
-    const raw = await getJson(DEXSCREENER + mint, (url, init) => dexFetch(String(url), init, f, share));
+    const raw = await getJson(DEXSCREENER + mint, (url, init) => dexFetch(String(url), init, f, share, who));
     if (!Array.isArray(raw)) throw new UpstreamError("api.dexscreener.com: unexpected answer");
     return raw.map(obj).flatMap((p): Candidate[] => {
       const base = obj(p.baseToken).address, quoteAddr = obj(p.quoteToken).address, liq = obj(p.liquidity);
@@ -395,14 +395,14 @@ export const daySwing = (pool: string, mint: string, f: Fetch = fetch, now = Dat
  * Facts for several mints at once (one RPC batch). `known` = the Jupiter rows already searched for; a mint missing from them is looked
  * up by itself. Throws UpstreamError when a service fails: a token is never judged on half the facts.
  */
-export async function collectFacts(mints: string[], f: Fetch = fetch, known: JupToken[] = [], partial = false): Promise<TokenFacts[]> {
+export async function collectFacts(mints: string[], f: Fetch = fetch, known: JupToken[] = [], partial = false, /** whose question it is, and which part of the token service's allowance it uses */ by: { who?: string; share?: DexShare } = {}): Promise<TokenFacts[]> {
   // `partial` (search only): one token whose own lookups fail is reported "could not be checked" instead of failing the whole list
   const unchecked = new Set<string>(), busy = new Set<string>();
   const soft = <T>(mint: string, p: Promise<T>, fallback: T): Promise<T> => (partial ? p.catch((e) => { if (!(e instanceof UpstreamError)) throw e; unchecked.add(mint); if (e.busy) busy.add(mint); return fallback; }) : p);
   const rows = await Promise.all(mints.map(async (mint) => ({
     mint,
     jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupByMint(mint, f), [])).find((t) => t.id === mint),
-    pairs: await soft(mint, dexPairs(mint, f, partial ? "other" : "launch"), []),
+    pairs: await soft(mint, dexPairs(mint, f, by.share ?? (partial ? "other" : "asked"), by.who), []),
   })));
   const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f, (a) => a);
   const found = rows.map(({ mint, pairs }) => pairs.flatMap((c): Found[] => {

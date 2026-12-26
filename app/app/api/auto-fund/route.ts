@@ -10,6 +10,7 @@
  * Rate-limited: one fund per wallet per 24h (tracked in Supabase).
  */
 
+import { goneHere } from "@/lib/old-routes";
 import { NextRequest, NextResponse } from "next/server";
 import { getClientIp } from "@/lib/get-client-ip";
 import { checkFundRateLimit } from "@/lib/fund-ip-rate-limit";
@@ -71,6 +72,8 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
 }
 
 export async function POST(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   /**
    * GH#2600: gives back the Supabase faucet claim reserved by tryFaucetGate when
    * this request funds nothing.

@@ -29,6 +29,7 @@
  * the user to navigate to the devnet faucet page.
  */
 
+import { goneHere } from "@/lib/old-routes";
 import { NextRequest, NextResponse } from "next/server";
 import { getClientIp } from "@/lib/get-client-ip";
 import { checkFundRateLimit } from "@/lib/fund-ip-rate-limit";
@@ -494,6 +495,8 @@ async function resolveServerOwnedDevnetMint(
 }
 
 export async function POST(req: NextRequest) {
+  const gone = goneHere();
+  if (gone) return gone;
   try {
     if (NETWORK !== "devnet") {
       return NextResponse.json({ error: "Only available on devnet" }, { status: 403 });
