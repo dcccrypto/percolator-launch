@@ -25,7 +25,8 @@ async function setupRentTabs() {
     getRecentPrioritizationFees: async () => [{ prioritizationFee: 1000 }],
   });
   const fullCtx = { ...ctx, conn: fullConn, dep: { ...ctx.dep, pushFeed: { program: w.addons.pushFeed, set: w.set.publicKey, registrar: w.registrar.publicKey } } } as any;
-  const feedFn = vi.fn(async () => ({ status: "unfunded" as const, feed: feedKey.toBase58(), lamports: 5_000_000, oiCapUsd: 1000, spreadBps: 150, flags: [] }));
+  const rent = Number(w.svm.minimumBalanceForRentExemption(576n)); // what this chain asks for a feed: more than twice that is not paid (aw9-money)
+  const feedFn = vi.fn(async () => ({ status: "unfunded" as const, feed: feedKey.toBase58(), lamports: rent, oiCapUsd: 1000, spreadBps: 150, flags: [] }));
   const wallet = { publicKey: creator.publicKey, signTransaction: async (t: any) => t };
   const args = { mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", choices: { spreadBps: 150n, lpAmount: 1_000n * TU, bufAmount: DEFAULT_BUFFER } };
   return { fullCtx, store, feedFn, wallet, args, inc: () => ++rentTxCount, count: () => rentTxCount };

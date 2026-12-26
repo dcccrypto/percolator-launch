@@ -123,7 +123,7 @@ async function build(sc: Scene, R: Rng, fixed: boolean) {
     w.send([resolveMarket(core, { market: x.market })]);
     if (claims) for (const a of [pool.lpPortfolio as PublicKey, ...accounts]) { if (!w.exists(a)) continue; const l = legOf(book(a), x.market); if (l && !l.rawBasis) w.send([claimResolved(core, { market: x.market, portfolio: a, place: l.index })]); }
   };
-  if (sc.state !== "alive") w.warp(sc.late ? DAY + 9_000n : 5_000n);
+  if (sc.state !== "alive") w.warp(sc.late ? DAY + 9_000n : 9_500n);
   if (sc.state === "ending" || sc.state === "ended") { w.send([startWindDown(core, { market: x.market })]); if (sc.state === "ended") sweep(!fixed && R.chance(0.3)); }
   const ctx: AddonsContext = s.ctx;
   return { ...s, ctx, core, pool, market, people, accounts, log, tick, sweep, book, broke, id };
@@ -201,7 +201,7 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
     let did = false, soon: bigint | null = null;
     if (alive) { // somebody keeps the price young, fills what is asked and closes the broke ones; then all of that stops for good
       if (round < 5) { for (let i = 0; i < 4; i++) t.tick(market().markPrice); w.send([PO.fresh(pool, pool.lpPortfolio)]); for (const p of people) if (p.seat && w.exists(p.seat.address)) { const v = await PO.readSeat(t.conn, pool, p.key.publicKey); if (v?.asked) w.send([PO.fresh(pool, p.seat.account), PO.fresh(pool, pool.lpPortfolio), PO.settleClose(pool, { seat: p.seat.address, portfolio: p.seat.account, relayCfg: x.relayCfg, price: x.source })]); } for (const a of t.accounts) if (market().status === 0 && w.exists(a) && legOf(t.book(a), x.market)?.rawBasis && t.broke(a)) w.send([liquidatePortfolio(t.core, { dex: pool.dex, portfolio: a, markets: [x.market] })]); did = true; }
-      else { alive = false; w.warp(5_000n); log.push("the price stops"); }
+      else { alive = false; w.warp(9_500n); log.push("the price stops"); }
     }
     for (const p of [...people].sort(() => (R.chance(0.5) ? 1 : -1))) {
       if (isOut(p)) continue; const o = await offers(p);
@@ -221,7 +221,7 @@ async function walk(name: string, sc: Scene, seed: number, fixed = false) {
   }
   // ---- the end: nobody has anything left in there
   const left = people.filter((p) => !isOut(p)).map((p) => p.name); if (left.length) bad.push(`STUCK: ${left.join(", ")}; market ${market().status}, positions ${market().activeLegs}, pool ${t.book(pool.lpPortfolio).capital}${left.includes("buffer") ? `; buffer ${pot}` : ""}`);
-  if (market().status === 0) { w.warp(5_000n); w.send([startWindDown(t.core, { market: x.market })]); }
+  if (market().status === 0) { w.warp(9_500n); w.send([startWindDown(t.core, { market: x.market })]); }
   if (market().status === 1) t.sweep();
   for (const p of people) { const a = p.name === "creator" ? pool.lpPortfolio as PublicKey : p.seat && w.exists(p.seat.address) ? p.seat.account : null; if (!a) continue; const b = t.book(a), more = b.capital + b.totalLockedMm; if (more > 0n) bad.push(`${p.name}: an outsider finds ${more} more`); }
   // ---- exactly what was worked out: where all can pay, or where the market had ended already (then nothing depends on who comes first), and nobody took the buffer out from under it

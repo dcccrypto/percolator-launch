@@ -46,7 +46,7 @@ describe.skipIf(!SDK)("the creator's liquidity in a market whose price is gone f
   for (const kind of ["small and winning", "bankrupt", "nobody (control)"]) it(kind, async () => {
     const t = await world(), a = { cfgAddress: t.x.keys.cfg, wallet: t.x.creator.publicKey }; const absent = Keypair.generate(); t.w.fund(absent.publicKey);
     if (kind.startsWith("small")) await sitDown({ ...t, wallet: absent }, 100n * U, U / 20n); if (kind === "bankrupt") await sitDown({ ...t, wallet: absent }, 550n * U, 10n * U);
-    t.to(kind === "bankrupt" ? 30n * U : 102n * U); t.w.warp(4_600n);
+    t.to(kind === "bankrupt" ? 30n * U : 102n * U); t.w.warp(9_100n);
     const read = async () => { invalidateReads(); return readLiquidity(t.ctx, a); }; const log: string[] = []; let out = 0n;
     for (let day = 0; day < 30 && !out; day += 5) { const st0 = await read(); if (st0.end === 0n) await t.go(planEndMarket(t.ctx, { cfgAddress: st0.cfgAddress, wallet: a.wallet }), t.x.creator); const st = await read(), all = st.book!.capital; const plan = await planLpWithdraw(t.ctx, { owner: a.wallet, st, amount: all }).catch((e: Error) => e); if (plan instanceof Error) { log.push(plan.message); continue; } refuseEnd(plan); const r = deliver(t.w, [t.x.creator])(plan.instructions, plan.signers) as { ok: boolean; code: unknown }; log.push(`day ${day}: ${all} locked=${st.locked} "${lockLine(st)}" -> ${r.ok ? "PAID" : r.code}`); if (r.ok) out = all; t.w.warp(5n * 216_000n); }
     say(kind, "\n", log.join("\n "));
@@ -61,7 +61,7 @@ describe.skipIf(!SDK)("loss buffer in every state of its market", () => {
     let acc; if (state !== "ending, empty" && state !== "settled") acc = await sitDown({ ...t, wallet: him }, 550n * U, 10n * U);
     const read = async () => { invalidateReads(); return (await readBuffers(t.ctx, t.me))[0]!; };
     if (state === "a loss was paid from it") { t.to(47n * U); }
-    if (state !== "alive" && !state.startsWith("a loss")) t.w.warp(4_600n);
+    if (state !== "alive" && !state.startsWith("a loss")) t.w.warp(9_100n);
     if (/ending|settled/.test(state)) t.w.send([startWindDown(t.core, { market: t.x.market })]).must(); if (state === "settled") { const { resolveMarket } = await import("@percolator/lean"); t.w.send([resolveMarket(t.core, { market: t.x.market })]).must(); }
     const s0 = await read(); await t.go(planBufferAsk(t.ctx, { receipt: s0.address, ...h }));
     if (state.startsWith("a loss")) { t.to(43n * U); const q = t.w.send([liquidatePortfolio(t.core, { dex: t.x.keys.dex, portfolio: acc!, markets: [t.x.market] })]); say("op12", q.ok, q.code, "buffer now", t.market().buffer, "status", t.market().status); }

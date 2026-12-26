@@ -29,9 +29,9 @@ beforeEach(() => { acc.wallet = Keypair.generate().publicKey; });
 afterEach(() => { cleanup(); __slotSecondsForTest(); vi.useRealTimers(); });
 
 const TRUTH = [
-  { ms: 216, days: "4", pool: "13 hours", feed: "32 s", ended: "16 min", empty: "32 s" },
-  { ms: 239, days: "4", pool: "15 hours", feed: "36 s", ended: "18 min", empty: "36 s" },
-  { ms: 400, days: "7", pool: "25 hours", feed: "60 s", ended: "30 min", empty: "60 s" },
+  { ms: 216, days: "4", pool: "13 hours", feed: "32 s", ended: "32 min", empty: "32 s" },
+  { ms: 239, days: "4", pool: "15 hours", feed: "36 s", ended: "36 min", empty: "36 s" },
+  { ms: 400, days: "7", pool: "25 hours", feed: "60 s", ended: "60 min", empty: "60 s" },
 ];
 
 describe.each(TRUTH)("-02 at $ms ms a slot, the waits are said as they are", (t) => {

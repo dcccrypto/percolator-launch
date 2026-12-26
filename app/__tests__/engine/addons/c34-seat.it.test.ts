@@ -11,7 +11,7 @@ import { planAskClose, planDropClose, planEnter, planLeave, planRemoveKey, planS
 import { readSeatView } from "@/lib/engine/addons/seat/read";
 import { heldOf } from "@/lib/engine/addons/seat/entry";
 import { paysOut, waitsNear, waysHere } from "@/lib/engine/addons/seat/way-out";
-import { TOO_FAR, whyNotFilled } from "@/lib/engine/addons/seat/words";
+import { PAST_LIMIT, TOO_FAR, closeSaid, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { invalidateReads } from "@/lib/engine/poll";
 import { SDK, U, deliver, realWorld, sitDown } from "./real-world";
@@ -42,11 +42,16 @@ describe.skipIf(!SDK)("a seat on controller c34", () => {
   });
   it("removing a device takes a fresh wish back; one that a price may have come for stays, near the mark, and waits while the token's price is far", async () => {
     const t = await world(); await sitDown(t, 500n * U, U / 10n); const key = Keypair.generate().publicKey; await t.go(planEnter({ ...t.base, key, amount: 0n }));
-    await t.go(planAskClose(t.base)); t.later(20n); await t.go(planRemoveKey({ ...t.base, key })); let s = await t.seat(); expect(s).toMatchObject({ asked: true, near: true, keys: [] });
+    await t.go(planAskClose({ ...t.base, worst: 1n })); t.later(20n); await t.go(planRemoveKey({ ...t.base, key })); let s = await t.seat(); expect(s).toMatchObject({ asked: true, near: true, keys: [] });
     const far = (PRICE * 85n) / 100n; t.w.warp(5n); t.w.post(t.x, far); invalidateReads(); s = await t.seat(); // the token falls, and nobody has moved the market's price yet
  const said = await t.go(planSettleClose(t.base)).then(() => "filled", (e: unknown) => whyNotFilled(e, s.near));
     expect(said).toBe(TOO_FAR); expect(heldOf(await t.view())).not.toBe(0n); expect((await t.seat()).asked).toBe(true);
     t.later(60n); await t.go(planDropClose(t.base)); await t.go(planAskClose(t.base)); expect((await t.seat()).near).toBe(false); t.later(20n); await t.go(planSettleClose(t.base)); expect(heldOf(await t.view())).toBe(0n);
+  });
+  it("the same with the limit that the page signs: a price past it fills nothing and ends the wish, and the page says that", async () => {
+    const t = await world(); await sitDown(t, 500n * U, U / 10n); const key = Keypair.generate().publicKey; await t.go(planEnter({ ...t.base, key, amount: 0n }));
+    await t.go(planAskClose(t.base)); t.later(20n); await t.go(planRemoveKey({ ...t.base, key })); const was = heldOf(await t.view()); t.w.warp(5n); t.w.post(t.x, (PRICE * 85n) / 100n); invalidateReads();
+    await t.go(planSettleClose(t.base)); const now = { held: heldOf(await t.view()), asked: (await t.seat()).asked }; expect(now).toEqual({ held: was, asked: false }); expect(closeSaid(was, now)).toEqual({ bad: true, text: PAST_LIMIT });
   });
   it("the owner asked first and the pool closes the seat too: a price late enough for the wish fills all of it, before one for the pool's close exists", async () => {
     const t = await world(), account = await sitDown(t, 500n * U, U / 10n); await t.go(planAskClose(t.base)); const own = (await t.seat()).askSlot; t.later(5n); t.mark(account);

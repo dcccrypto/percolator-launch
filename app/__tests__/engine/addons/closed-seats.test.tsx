@@ -53,7 +53,7 @@ it("a position there is closed first: asked, waited for, finished by the wallet 
     await later(12); expect((screen.getByTestId("closed-seat-closing") as HTMLButtonElement).disabled).toBe(true); for (const none of ["close", "take", "cancel", "finish"]) expect(screen.queryByTestId(`closed-seat-${none}`)).toBeNull();
     await later(55); h.refuse = "finish the close: risk.notYet (1052)"; fireEvent.click(screen.getByTestId("closed-seat-finish")); await vi.advanceTimersByTimeAsync(10); expect(said()).toBe("Not yet. Wait a few seconds and try again. Nothing happened."); h.refuse = null;
     // the program can end the ask without a fill: that is not called closed
-    h.stays = true; fireEvent.click(screen.getByTestId("closed-seat-finish")); await vi.advanceTimersByTimeAsync(10); expect(said()).toMatch(/did not fill.*position is unchanged/);
+    h.stays = true; fireEvent.click(screen.getByTestId("closed-seat-finish")); await vi.advanceTimersByTimeAsync(10); expect(said()).toMatch(/without a fill.*past your limit.*position is unchanged/);
     // and one that went in part is said as that
     h.left = 1n; fireEvent.click(screen.getByTestId("closed-seat-finish")); await vi.advanceTimersByTimeAsync(10); expect(said()).toMatch(/^A part of your position is closed.*still asked for/); h.stays = false; h.left = 5n;
     await later(20); expect(screen.getByTestId("closed-seat-cancel")).toBeTruthy(); expect(screen.queryByTestId("closed-seat-close")).toBeNull();

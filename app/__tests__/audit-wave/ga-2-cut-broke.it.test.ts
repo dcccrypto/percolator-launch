@@ -41,7 +41,7 @@ async function scene(second: "broke" | "solvent", units = 10n, cleared = false) 
 describe.skipIf(!SDK)("the creator's liquidity behind a position cut to nothing, then no price", () => {
   it.each([["broke", 10n, false], ["solvent", 10n, false], ["broke", 5n, false], ["broke", 5n, true], ["broke", 1n, true]] as const)("the owner of it is %s, %s units short beside 10 long, the pool's dead position cleared by a stranger: %s", async (second, units, cleared) => {
     say(`--- ${second} ${units} cleared ${cleared}`); const t = await scene(second, units, cleared); let out = (await t.press("price young")).ok, end: bigint | undefined;
-    for (let day = 0; day < 6 && !out; day += 2) { t.w.warp(day ? 432_000n : 5_000n); const r = await t.press(`day ${day}`); out = r.ok; end = r.end; }
+    for (let day = 0; day < 6 && !out; day += 2) { t.w.warp(day ? 432_000n : 9_500n); const r = await t.press(`day ${day}`); out = r.ok; end = r.end; }
     if (!out) { t.w.send([startWindDown(t.core, { market: t.x.market })]).must(); say(`control, after a stranger's op 14: ${(await t.press("ended")).ok}`); }
     expect(out || end === 0n).toBe(true);
   }, 240_000);

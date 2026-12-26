@@ -14,8 +14,8 @@ const ask = (o: Partial<Ask> = {}): Ask => ({ limits: market(0n), prices: [P, P,
 
 describe("opening", () => {
   it("an empty market: the spread and the fee, nothing else", () => {
-    const e = expectedFill(ask())!; expect(e).toMatchObject({ px: 101n * U, offBps: 100n, spreadBps: 100n, crowdBps: 0n, feeBps: 10n, totalBps: 110n, opens: true }); expect(e.usd).toBe(U + 101_000n);
-    expect(expectedFill(ask({ buys: false }))).toMatchObject({ px: 99n * U, offBps: 100n, crowdBps: 0n, totalBps: 109n });
+    const e = expectedFill(ask())!; expect(e).toMatchObject({ px: 101n * U, offBps: 100n, spreadBps: 100n, crowdBps: 0n, feeBps: 10n, totalBps: 110n, opens: true }); expect(e.usd).toBe(U + 100_000n); // the fee is counted on the market's own price ($100), not on the fill's ($101)
+    expect(expectedFill(ask({ buys: false }))).toMatchObject({ px: 99n * U, offBps: 100n, crowdBps: 0n, totalBps: 110n });
   });
   it("a crowded side costs more, and the ticket's parts add up to it; the other side does not", () => {
     // 15 of 20 contracts held after this order: half way from the kink to full
@@ -51,8 +51,8 @@ describe("the fee is the opening's alone: the chain charges nothing for a close"
   });
   it("an order that turns a position round pays on the part that opens", () => {
     const e = expectedFill(ask({ held: -U, buys: true, qty: 4n * U }))!; expect(e.opens).toBe(true); expect(e.feeBps).toBe(8n); // 10 bps on 3 of 4, in whole ones
-    // the money is the program's own sum: 4 contracts $1 above the price, and 10 bps of 3 at $101 (pack C 6: shown $6.91, taken $6.94)
-    expect(e.usd).toBe(4n * U + 303_000n); expect(e.totalBps).toBe(107n);
+    // the money is the program's own sum: 4 contracts $1 above the price, and 10 bps of 3 at the market's own $100 (Core: computeMarginReq qty markP tradeFeeBps)
+    expect(e.usd).toBe(4n * U + 300_000n); expect(e.totalBps).toBe(107n);
   });
 });
 

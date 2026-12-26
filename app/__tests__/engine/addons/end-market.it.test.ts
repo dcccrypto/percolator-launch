@@ -29,27 +29,27 @@ async function setUp() {
 afterEach(() => vi.restoreAllMocks());
 describe.skipIf(!SDK)("a market that nobody prices any more", () => {
   it("on no list: asked once in vain, then it can be ended, and everything comes out", async () => {
-    const { w, x, list, press, open } = await setUp(); w.warp(6_000n);
+    const { w, x, list, press, open } = await setUp(); w.warp(10_500n);
     expect((await list()).steps[0]).toBe("close"); expect(await press("close")).toBe("sent"); w.warp(200n);
     expect((await list()).steps).toContain("end"); expect(await press("end")).toBe("sent"); expect(w.market(x.market).status).toBe(STATUS.WINDDOWN); expect(open()).toBe(false);
     expect(net.sent.at(-1)!.filter((op) => op === 14)).toHaveLength(1);
     w.warp(5n); expect((await list()).steps).toEqual(["take"]); expect(await press("take")).toBe("sent"); expect(await list()).toBeUndefined();
   }, 120_000);
   it("on the page's list: it says for how long the market can still get a price, and only then offers it", async () => {
-    const { w, x, page, press, open } = await setUp(); w.warp(6_000n);
+    const { w, x, page, press, open } = await setUp(); w.warp(10_500n);
     const first = await page(); expect(first.steps[0]).toBe("close"); expect(first.endIn).toBeGreaterThan(200_000n); expect(await press("close")).toBe("sent"); w.warp(200n);
     const now = await page(); expect(now.steps).toEqual(["again", "cancel"]); expect(now.endIn).toBeGreaterThan(200_000n);
     w.warp(now.endIn!); const then = await page(); expect(then.endIn).toBeUndefined(); expect(then.steps).toContain("end"); expect(await press("end")).toBe("sent"); expect(open()).toBe(false); expect(w.market(x.market).status).toBe(STATUS.WINDDOWN);
     w.warp(5n); expect(await press("take")).toBe("sent");
   }, 120_000);
   it("the pushers are back when it is pressed: nothing is ended and nothing sent, and the close goes the usual way", async () => {
-    const { w, x, desk, list, press, open } = await setUp(); w.warp(6_000n); await press("close"); w.warp(200n); expect((await list()).steps).toContain("end"); const sent = net.sent.length;
+    const { w, x, desk, list, press, open } = await setUp(); w.warp(10_500n); await press("close"); w.warp(200n); expect((await list()).steps).toContain("end"); const sent = net.sent.length;
     w.post(x, desk.price); // a new price is in the feed; nobody has sent it on to the market yet, so its own price is as old as before
     expect(await press("end")).toBe(PRICE_IS_BACK); expect(net.sent).toHaveLength(sent); expect(w.market(x.market).status).toBe(STATUS.ACTIVE);
     expect(await press("again")).toBe("sent"); w.warp(20n); w.post(x, desk.price); w.warp(1n); expect(await press("finish")).toBe("sent"); expect(open()).toBe(false); expect(w.market(x.market).status).toBe(STATUS.ACTIVE);
   }, 120_000);
   it("a market with a young price, and somebody without a position: no such transaction is made", async () => {
     const { press, open } = await setUp(); expect(await press("end")).toBe(PRICE_IS_BACK); expect(open()).toBe(true); expect(net.sent).toEqual([]);
-    const t = await setUp(); t.w.warp(6_000n); await t.press("close"); t.w.warp(200n); await t.press("end"); t.w.warp(5n); const sent = net.sent.length; expect(await t.press("end")).toBe(PRICE_IS_BACK); expect(net.sent).toHaveLength(sent);
+    const t = await setUp(); t.w.warp(10_500n); await t.press("close"); t.w.warp(200n); await t.press("end"); t.w.warp(5n); const sent = net.sent.length; expect(await t.press("end")).toBe(PRICE_IS_BACK); expect(net.sent).toHaveLength(sent);
   }, 120_000);
 });

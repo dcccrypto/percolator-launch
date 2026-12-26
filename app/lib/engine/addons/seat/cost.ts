@@ -45,8 +45,8 @@ export function expectedFill(a: Ask): Expected | null {
   // of an order that turns a position round, only the part that opens pays
   const closing = (a.held > 0n && !a.buys) || (a.held < 0n && a.buys) ? (abs(a.held) < a.qty ? abs(a.held) : a.qty) : 0n;
   const opening = a.qty - closing, feeBps = (a.feeBps * opening + a.qty / 2n) / a.qty;
-  const worse = a.buys ? px - now : now - px, /* the program's own sum, rounded up; whole basis points of the whole order would leave out some of it */ fee = cdiv(px * opening * a.feeBps, U * BPS), over = opens ? (abs(px - base) * BPS + base / 2n) / base : 0n, spread = opens ? (over < input!.cfg.spreadBps ? over : input!.cfg.spreadBps) : 0n;
-  return { px, now, offBps: (worse * BPS) / now, spreadBps: spread, crowdBps: over - spread, feeBps, totalBps: (worse * a.qty * BPS + px * opening * a.feeBps) / (now * a.qty), usd: (worse * a.qty) / U + fee, opens, use: opens ? sideUse(input, a.buys, opening) : null };
+  const worse = a.buys ? px - now : now - px, /* the program's own sum: on the market's own price, not on the fill's, rounded up */ paidOn = a.mark > 0n ? a.mark : px, fee = cdiv(paidOn * opening * a.feeBps, U * BPS), over = opens ? (abs(px - base) * BPS + base / 2n) / base : 0n, spread = opens ? (over < input!.cfg.spreadBps ? over : input!.cfg.spreadBps) : 0n;
+  return { px, now, offBps: (worse * BPS) / now, spreadBps: spread, crowdBps: over - spread, feeBps, totalBps: (worse * a.qty * BPS + paidOn * opening * a.feeBps) / (now * a.qty), usd: (worse * a.qty) / U + fee, opens, use: opens ? sideUse(input, a.buys, opening) : null };
 }
 
 export const pct = (bps: bigint): string => `${(Number(bps) / 100).toFixed(2)}%`;

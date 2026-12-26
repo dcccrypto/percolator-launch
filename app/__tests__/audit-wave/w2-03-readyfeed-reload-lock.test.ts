@@ -34,7 +34,7 @@ async function setup() {
     getRecentPrioritizationFees: async () => [{ prioritizationFee: 1000 }],
   });
   const fullCtx = { ...ctx, conn: fullConn, dep: { ...ctx.dep, pushFeed: { program: w.addons.pushFeed, set: w.set.publicKey, registrar: w.registrar.publicKey } } } as any;
-  const feedFn = vi.fn(async () => ({ status: funded ? ("live" as const) : ("unfunded" as const), feed: feedKey.toBase58(), lamports: 5_000_000, oiCapUsd: 1000, spreadBps: 150, flags: [] }));
+  const feedFn = vi.fn(async () => ({ status: funded ? ("live" as const) : ("unfunded" as const), feed: feedKey.toBase58(), lamports: Number(w.svm.minimumBalanceForRentExemption(576n)), oiCapUsd: 1000, spreadBps: 150, flags: [] }));
   const wallet = { publicKey: creator.publicKey, signTransaction: async (t: any) => t };
   const args = { mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", choices: { spreadBps: 150n, lpAmount: 1_000n * TU, bufAmount: DEFAULT_BUFFER } };
   return { fullCtx, store, feedKey, feedFn, wallet, args, setFunded: (v: boolean) => { funded = v; }, isFunded: () => funded };
