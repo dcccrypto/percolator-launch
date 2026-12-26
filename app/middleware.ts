@@ -120,14 +120,11 @@ const rpcRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 /** token pictures: a market list asks for one per row, so they have their own count and do not use up the page's other calls */
 const iconRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const ICON_RATE_LIMIT_MAX = 600;
-/** error reports: a count of their own, so that a page that is failing does not use up the calls it needs to recover */
-const reportRateLimitMap = new Map<string, { count: number; resetAt: number }>();
-const REPORT_RATE_LIMIT_MAX = 120;
 
-function _getInMemoryRateLimit(ip: string, isRpc: boolean, isIcon = false, isReport = false): { allowed: boolean; remaining: number; reset: number } {
+function _getInMemoryRateLimit(ip: string, isRpc: boolean, isIcon = false): { allowed: boolean; remaining: number; reset: number } {
   const now = Date.now();
-  const map = isReport ? reportRateLimitMap : isIcon ? iconRateLimitMap : isRpc ? rpcRateLimitMap : rateLimitMap;
-  const max = isReport ? REPORT_RATE_LIMIT_MAX : isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+  const map = isIcon ? iconRateLimitMap : isRpc ? rpcRateLimitMap : rateLimitMap;
+  const max = isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
   let entry = map.get(ip);
   if (!entry || now > entry.resetAt) {
@@ -368,6 +365,28 @@ function isAllowedOnWaitlistHost(pathname: string): boolean {
   return false;
 }
 
+/**
+ * Error reports are counted apart from everything else, so that a page that is failing does not use up the calls it needs to recover.
+ * Per instance only, like the in-memory counts below; the route has its own caps as well (api/lean/client-error/core.ts).
+ */
+const REPORT_PATH = "/api/lean/client-error";
+const REPORT_RATE_LIMIT_MAX = 120;
+const reportRateLimitMap = new Map<string, { count: number; resetAt: number }>();
+function reportGate(ip: string): NextResponse {
+  const now = Date.now();
+  let entry = reportRateLimitMap.get(ip);
+  if (!entry || now > entry.resetAt) {
+    if (reportRateLimitMap.size > 5_000) reportRateLimitMap.clear();
+    entry = { count: 0, resetAt: now + RATE_LIMIT_WINDOW_MS };
+    reportRateLimitMap.set(ip, entry);
+  }
+  const response = ++entry.count > REPORT_RATE_LIMIT_MAX
+    ? new NextResponse(null, { status: 429, headers: { "Retry-After": String(Math.ceil((entry.resetAt - now) / 1000)) } })
+    : NextResponse.next();
+  addSecurityHeaders(response);
+  return response;
+}
+
 export async function middleware(request: NextRequest, event?: { waitUntil(p: Promise<unknown>): void }) {
   // ── Hostname routing ───────────────────────────────────────────────────────
   const host = (request.headers.get("host") || request.nextUrl.hostname || "").toLowerCase().split(":")[0];
@@ -555,14 +574,14 @@ export async function middleware(request: NextRequest, event?: { waitUntil(p: Pr
       ip = ips[idx] ?? "unknown";
     }
   }
+  if (request.nextUrl.pathname === REPORT_PATH) return reportGate(ip);
   const isApi = request.nextUrl.pathname.startsWith("/api/");
 
   if (isApi) {
     const isRpc = request.nextUrl.pathname === "/api/rpc";
     const isIcon = request.nextUrl.pathname.startsWith("/api/lean/token-icon/");
-    const isReport = request.nextUrl.pathname === "/api/lean/client-error";
-    const { allowed, remaining, reset } = isIcon || isReport ? _getInMemoryRateLimit(ip, false, isIcon, isReport) : await getRateLimit(ip, isRpc);
-    const limit = isReport ? REPORT_RATE_LIMIT_MAX : isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
+    const { allowed, remaining, reset } = isIcon ? _getInMemoryRateLimit(ip, false, true) : await getRateLimit(ip, isRpc);
+    const limit = isIcon ? ICON_RATE_LIMIT_MAX : isRpc ? RPC_RATE_LIMIT_MAX : RATE_LIMIT_MAX;
 
     // FIX(GH#1245): gate on `allowed` (the authoritative boolean) rather than
     // `remaining <= 0`.  The old guard blocked the last *allowed* request
@@ -580,7 +599,7 @@ export async function middleware(request: NextRequest, event?: { waitUntil(p: Pr
         reset,
       };
       console.warn("[RateLimit] Request blocked:", JSON.stringify(logContext));
-      noteServer({ route: request.nextUrl.pathname, status: 429, msg: "refused: too many requests from one address", limit: `${isReport ? "reports" : isIcon ? "pictures" : isRpc ? "rpc" : "api"}-${limit}-a-minute`, visit: visitOf(request.headers) });
+      noteServer({ route: request.nextUrl.pathname, status: 429, msg: "refused: too many requests from one address", limit: `${isRpc ? "rpc" : "api"}-${limit}-a-minute`, visit: visitOf(request.headers) });
       if (serverObsOn()) event?.waitUntil(serverDrain());
 
       return new NextResponse(

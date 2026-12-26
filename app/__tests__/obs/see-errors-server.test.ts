@@ -62,3 +62,19 @@ describe("what our routes refuse, and the report route", () => {
     expect(beaconConnectSrc("https://a.example;script-src *")).toBe("");
   });
 });
+
+describe("error reports are counted apart from a visitor's other calls", () => {
+  afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
+  it("a page that sends reports without end is refused them, and can still load", async () => {
+    vi.resetModules();
+    vi.stubEnv("UPSTASH_REDIS_REST_URL", ""); vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { middleware } = await import("@/middleware");
+    const call = (path: string) => middleware(new NextRequest(`http://localhost${path}`, { method: "POST", headers: { "x-forwarded-for": "9.9.9.9" } }));
+    for (let i = 0; i < 120; i++) expect((await call("/api/lean/client-error")).status).toBe(200);
+    const over = await call("/api/lean/client-error");
+    expect(over.status).toBe(429);
+    expect(over.headers.get("retry-after")).toMatch(/^\d+$/);
+    expect((await call("/api/lean/tokens")).headers.get("x-ratelimit-remaining")).toBe("119");
+  });
+});
