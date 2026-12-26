@@ -35,14 +35,14 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
  * The token launches of this wallet that the chain shows with its money in them and no price, or a price and no market opened (the caller looks at the risk controller). Read from the launcher's
  * records, so another browser and another tab count. Before the price nothing on chain says which token a market is for: `feed` is missing then. A read that fails throws: it is not "none"
  */
-export async function stoppedOnChain(ctx: AddonsContext, creator: PublicKey, skip: ReadonlySet<string>): Promise<TokenLaunchState[]> {
-  const l = ctx.dep.launcher!, out: TokenLaunchState[] = [];
+export async function stoppedOnChain(ctx: AddonsContext, creator: PublicKey): Promise<(TokenLaunchState & { record: PublicKey })[]> {
+  const l = ctx.dep.launcher!, out: (TokenLaunchState & { record: PublicKey })[] = [];
   for (const row of await scanAccounts(ctx.conn, l.program, [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }])) {
     let rec: ReturnType<typeof L.parseMarketRecord>;
     try { rec = L.parseMarketRecord(row.account.data as Buffer); } catch { continue; }
-    if (!rec.creator.equals(creator) || rec.oracleClass !== L.ORACLE_CLASS.feedRelay || !rec.cfg.equals(l.cfg) || skip.has(row.pubkey.toBase58())) continue;
+    if (!rec.creator.equals(creator) || rec.oracleClass !== L.ORACLE_CLASS.feedRelay || !rec.cfg.equals(l.cfg)) continue;
     const st = await readTokenLaunch(ctx, creator, row.pubkey);
-    if ((st.stage === "market" || st.stage === "priced") && st.buffered && !st.oldTerms) out.push(st);
+    if ((st.stage === "market" || st.stage === "priced") && st.buffered && !st.oldTerms) out.push({ ...st, record: row.pubkey });
   }
   return out;
 }
