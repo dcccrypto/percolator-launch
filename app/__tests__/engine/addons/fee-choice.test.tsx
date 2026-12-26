@@ -37,7 +37,7 @@ describe("the launch page", () => {
   });
   it("the wallet until something else is pressed; the bar, the earnings and the words follow the choice", async () => {
     await open(); expect(screen.getByTestId("fee-choice").dataset.value).toBe("wallet"); expect(text("fee-choice-said")).toBeNull(); const paid = text("launch-earn-net");
-    fireEvent.click(screen.getByTestId("fee-choice-buffer")); expect(text("fee-choice-said")).toBe("Nothing is paid to you. Cannot be changed later."); expect(text("launch-split")).toBe("Fees: buffer 80%, protocol 20%");
+    fireEvent.click(screen.getByTestId("fee-choice-buffer")); expect(text("fee-choice-said")).toBe("No trading fees are paid to you. The spread still goes into your liquidity. Cannot be changed later."); expect(text("launch-split")).toBe("Fees: buffer 80%, protocol 20%");
     expect(text("launch-earn-net")).not.toBe(paid); expect(text("launch-buffer-effect")).toContain("It gets 80% of the fees"); expect(text("launch-earn")).toContain("all of it goes to the loss buffer"); expect(text("launch-earn")).not.toContain("paid to you");
     fireEvent.click(screen.getByTestId("fee-choice-liquidity")); expect(text("fee-choice-said")).toBe("Paid to your wallet. You add it on My markets."); expect(text("launch-earn-net")).toBe(paid); expect(text("launch-split")).toContain("you 68%");
     const help = text("launch-rewards")!; for (const said of ["68% of every trading fee is yours", "80% of the fees instead of 12%", "Everyone with money in the loss buffer shares it", "goes to the protocol instead", "Nothing adds it by itself"]) expect(help).toContain(said);

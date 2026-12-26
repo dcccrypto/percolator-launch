@@ -6,7 +6,7 @@ import { pageMetadata } from "@/lib/seo";
 import { RiskSwitch } from "./RiskSwitch";
 
 export const metadata: Metadata = isLeanEngine()
-  ? pageMetadata({ title: "Risks", description: "What can go wrong when you trade on Percolator or provide liquidity, in plain words.", path: "/earn/risk" })
+  ? pageMetadata({ title: "Risk disclosures", description: "What can go wrong when you trade on Percolator or provide liquidity, in plain words.", path: "/earn/risk" })
   : { title: P.title };
 
 /** D3: the backtest lives here and only here. The deposit flow never quotes it. */

@@ -51,6 +51,16 @@ export function sums(byFile) {
   return n;
 }
 
+/** What --write keeps: a count falls to what is there. It follows code to another file only for a rule whose sum over all files has not risen. */
+export function kept(now, known) {
+  const risen = known ? above(sums(now), sums(known)) : [], next = {};
+  for (const p of Object.keys(now).sort((a, b) => a.localeCompare(b))) {
+    const k = Object.fromEntries(Object.entries(now[p]).map(([r, c]) => [r, risen.includes(r) ? Math.min(c, known[p]?.[r] ?? 0) : c]).filter(([, c]) => c > 0));
+    if (Object.keys(k).length) next[p] = k;
+  }
+  return next;
+}
+
 function files(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const p = join(dir, e.name);
@@ -69,11 +79,7 @@ function main() {
   let known = null;
   try { known = JSON.parse(readFileSync(KNOWN, "utf8")); } catch { /* the first run writes it */ }
   if (process.argv.includes("--write")) {
-    const next = {};
-    for (const [p, f] of Object.entries(all).sort(([a], [b]) => a.localeCompare(b))) {
-      const n = count(f), k = Object.fromEntries(Object.entries(n).map(([r, c]) => [r, known ? Math.min(c, known[p]?.[r] ?? 0) : c]).filter(([, c]) => c > 0));
-      if (Object.keys(k).length) next[p] = k;
-    }
+    const next = kept(Object.fromEntries(Object.entries(all).map(([p, f]) => [p, count(f)])), known);
     writeFileSync(KNOWN, JSON.stringify(next, null, 1) + "\n");
   }
   known = JSON.parse(readFileSync(KNOWN, "utf8"));

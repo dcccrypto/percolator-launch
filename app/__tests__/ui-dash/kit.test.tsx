@@ -32,6 +32,22 @@ describe("kit", () => {
     fireEvent.keyDown(document, { key: "Escape" }); expect(words.hidden).toBe(true);
     fireEvent.click(q); fireEvent.pointerDown(screen.getByTestId("out")); expect(words.hidden).toBe(true);
   });
+  it("a label longer than its button is cut, at work and at rest, and does not widen the button", () => {
+    const name = "Launch SUPERLONGTOKENNAMETHATNEVERENDS", cell = () => { const c = screen.getByTestId("long").querySelector(".grid > span")!; return [...c.className.split(/\s+/), ...(c.lastElementChild!.textContent === name ? c.lastElementChild!.className.split(/\s+/) : [])]; };
+    const { rerender } = render(<BusyButton data-testid="long">{name}</BusyButton>);
+    for (const c of ["min-w-0", "max-w-full", "truncate"]) expect(cell()).toContain(c);
+    rerender(<BusyButton data-testid="long" busy>{name}</BusyButton>); for (const c of ["min-w-0", "truncate", "invisible"]) expect(cell()).toContain(c);
+  });
+  it("the box of a ? stands over everything and never runs past the window: on the side with more room, and scrolling inside where neither is enough", () => {
+    const rect = (top: number, bottom: number) => ({ top, bottom, left: 20, right: 276, width: 256, height: bottom - top, x: 20, y: top, toJSON: () => ({}) }) as DOMRect;
+    let at = 600; const spy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) { return this.getAttribute("role") === "note" ? rect(at + 20, at + 460) : rect(at, at + 16); });
+    Object.defineProperty(window, "innerHeight", { value: 844, configurable: true });
+    render(<Help label="fees" testid="q">Many words.</Help>); const q = screen.getByTestId("q"), words = screen.getByRole("note", { hidden: true }), open = () => fireEvent.click(q);
+    open(); expect(words.style.top).toBe("154px"); expect(words.style.maxHeight).toBe(""); expect(words.className).toContain("overflow-y-auto"); open(); // over the mark at 600: 154 to 594
+    at = 400; open(); expect(words.style.top).toBe("422px"); expect(words.style.maxHeight).toBe("414px"); open(); // neither side is enough: 422 to 836 of 844
+    at = 100; open(); expect(words.style.top).toBe("122px"); expect(words.style.maxHeight).toBe(""); // it fits under it
+    spy.mockRestore();
+  });
   it("a market is a picture and a name; a very long name is cut and whole in its title", () => {
     const name = "AVERYLONGTOKENNAMETHATNEVERENDS · 28Eu";
     render(<MarketLabel it={{ label: "x" }} name={name} href="/trade/x" testid="m" side={<Side side="short" lever="1.4x" testid="s" />} />);

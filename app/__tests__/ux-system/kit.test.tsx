@@ -107,6 +107,14 @@ describe("over the page", () => {
     act(() => { orderToast("Short RAY").fail("The price moved.", { moved: false }); }); act(() => { vi.advanceTimersByTime(60_000); }); expect(screen.getByRole("alert").textContent).toContain("No money moved.");
     act(() => { orderToast("Long ZEC").fail("No answer.", { moved: null }); }); expect(screen.getAllByRole("alert")[1].textContent).toContain("It may still go through");
   });
+  it("on a phone it stands over the order buttons, and at the top while a sheet is open", () => {
+    vi.useFakeTimers(); vi.stubGlobal("innerWidth", 390); vi.stubGlobal("innerHeight", 844);
+    render(<><div data-toast-above ref={(e) => { if (e) e.getBoundingClientRect = () => ({ top: 700 }) as DOMRect; }} /><Toaster /></>); const at = () => screen.getByTestId("toaster").style.bottom;
+    act(() => { orderToast("Long RAY"); }); expect(at()).toBe("152px");
+    const sheet = document.createElement("div"); sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-modal", "true"); document.body.append(sheet);
+    act(() => { vi.advanceTimersByTime(300); }); expect(at()).toBe("");
+    sheet.remove(); act(() => { vi.advanceTimersByTime(300); }); expect(at()).toBe("152px"); vi.unstubAllGlobals();
+  });
   it("one that was shut by hand comes back only with its last word", () => {
     render(<Toaster />); let t!: ReturnType<typeof orderToast>; act(() => { t = orderToast("Long RAY"); }); fireEvent.click(screen.getByLabelText("Dismiss")); act(() => t.sent()); expect(screen.queryByTestId("order-toast")).toBeNull(); act(() => t.fail("Refused.", { moved: false })); expect(screen.getByTestId("order-toast")).toBeTruthy();
     act(() => say("Address copied")); expect(screen.getAllByTestId("order-toast")).toHaveLength(2);

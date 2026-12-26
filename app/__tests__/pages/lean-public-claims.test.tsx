@@ -13,10 +13,8 @@ afterEach(() => { h.lean = true; vi.resetModules(); });
 const home = async () => { vi.resetModules(); const { default: Home } = await import("@/app/page"); return renderToStaticMarkup(<Home />).replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " "); };
 
 describe("public claims on the Lean engine", () => {
-  it("the ticker names no insurance fund and no leverage number", () => {
-    const t = render(<TickerBanner />).container.textContent ?? "";
-    expect(t).toContain("fully on-chain.");
-    expect(t).not.toMatch(/insurance fund|\dx leverage/i);
+  it("there is no ticker, so it claims nothing", () => {
+    expect(render(<TickerBanner />).container.textContent).toBe("");
   });
   it("the older engine keeps its lines", () => {
     h.lean = false;

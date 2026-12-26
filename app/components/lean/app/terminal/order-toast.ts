@@ -11,8 +11,10 @@ import { orderToast, type OrderToast } from "../../kit/toast";
 
 /** whether money moved, by what the desk itself says; null = it does not say, and then the toast tells the person to look first. "No money moved" is only ever said where the desk said as much */
 export function moneyMoved(s: Pick<SeatStatus, "text" | "unsure">): boolean | null {
-  if (s.unsure || /answer got lost|\bmay\b|not shown your account/i.test(s.text)) return null;
+  if (s.unsure || /answer got lost|not shown your account|\bmay (still|have)\b/i.test(s.text)) return null;
   if (/deposit is in|money is in|part of your position is closed/i.test(s.text)) return true;
+  if (/no money moved|nothing happened/i.test(s.text)) return false; // "This device may no longer trade. Nothing happened."
+  if (/\bmay\b/i.test(s.text)) return null;
   return /\bnothing\b|unchanged|did not take|not sent|refused|declined|rejected|cancell?ed|connect a wallet|still loading|no position here|smallest|fast trading is down|take no more of them/i.test(s.text) ? false : null;
 }
 const WHAT: Record<string, string> = { deposit: "Deposit", withdraw: "Withdraw", close: "Close", ask: "Close with your wallet", settle: "Finish the close", drop: "Cancel the close", clear: "Clear the position", end: "End the market", remove: "Remove a device" };

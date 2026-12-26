@@ -51,7 +51,7 @@ const NetworkChip: FC = () => {
 const Free: FC = () => {
   const a = useLeanAccount();
   if (!a.wallet) return null;
-  return <Link href="/portfolio" title="Free in your wallet" className={`flex h-8 shrink-0 items-center gap-2 rounded-panel border border-line px-2.5 transition-colors duration-[120ms] hover:border-line-strong max-lg:hidden ${ring}`}><span className="text-soft">Free</span><Figure testid="shell-free" kind="money" v={a.tokenBalance} /></Link>;
+  return <Link href="/portfolio" title="USDC in your wallet, free to use" className={`flex h-8 shrink-0 items-center gap-2 rounded-panel border border-line px-2.5 transition-colors duration-[120ms] hover:border-line-strong max-lg:hidden ${ring}`}><span className="text-soft">Wallet</span><Figure testid="shell-free" kind="money" v={a.tokenBalance} /></Link>;
 };
 
 export const TopBar: FC = () => {

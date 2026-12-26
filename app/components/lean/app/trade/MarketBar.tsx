@@ -85,7 +85,7 @@ export const PhoneBar: FC<BarProps> = ({ it, list, all, wallet, nameOf }) => {
     <div data-testid="lean-market-header" className="flex h-[62px] shrink-0 items-center gap-2.5 bg-panel px-3.5">
       <div className="min-w-0 flex-1">
         <MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} phone />
-        <div className="-mt-1.5 truncate pl-[39px] text-label text-soft">{closed(it) ? <StatusBadge it={it} /> : <>Pool <span data-testid="lean-pool" className="fig">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</span> · Funding <span data-testid="lean-funding" className="fig"><Funding it={it} /></span></>}</div>
+        <div className="-mt-1.5 truncate pl-[39px] text-label text-soft">{closed(it) ? <StatusBadge it={it} /> : <>Pool <span data-testid="lean-pool" className="fig">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</span> · {/^[+-]/.test(fundingText(it, 1)) ? <><span data-testid="lean-funding" className="fig"><Funding it={it} /></span>/h</> : <>Funding <span data-testid="lean-funding" className="fig">{fundingText(it, 1)}</span></>}</>}</div>
       </div>
       <div className="shrink-0 text-right"><PagePrice it={it} className="text-price tracking-[-0.04em]" align="right" /><Figure kind="change" v={change} className="text-label" /></div>
     </div>

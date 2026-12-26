@@ -78,7 +78,7 @@ export const MobileBottomNav: FC = () => {
 
   const isActive = (tab: NavTab): boolean => {
     if (tab.matchPrefix) {
-      return pathname.startsWith(tab.matchPrefix);
+      return pathname === tab.matchPrefix || pathname.startsWith(tab.matchPrefix + "/");
     }
     return pathname === tab.href;
   };

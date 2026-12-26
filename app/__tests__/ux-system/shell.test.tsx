@@ -62,5 +62,5 @@ describe("what has to be read", () => {
 });
 it("a page that stopped says that money is not touched, gives the next step and keeps the reason for a report", () => {
   const again = vi.fn(); vi.spyOn(console, "error").mockImplementation(() => {}); render(<PageFault error={new Error("x is undefined")} reset={again} where="trade" />);
-  expect(screen.getByRole("heading").textContent).toBe("This page stopped"); expect(screen.getByText(/not touched/)).toBeTruthy(); fireEvent.click(screen.getByRole("button", { name: "Try again" })); expect(again).toHaveBeenCalled(); expect(screen.getByText("x is undefined")).toBeTruthy();
+  expect(screen.getByRole("heading").textContent).toBe("This page stopped"); expect(screen.getByText(/not touched/)).toBeTruthy(); fireEvent.click(screen.getByRole("button", { name: "Try again" })); expect(again).toHaveBeenCalled(); expect(screen.queryByText(/x is undefined/)).toBeNull(); expect(screen.getByText(/check your portfolio/)).toBeTruthy();
 });

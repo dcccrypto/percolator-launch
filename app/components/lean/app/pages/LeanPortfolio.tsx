@@ -4,7 +4,7 @@
  * /portfolio on the Lean engine: everything a person owns on one page, without tabs: the whole sum and where it lies, the open positions with their close button, the markets they run, and
  * what they did last. A block with nothing in it takes one line or none. The older addresses (/portfolio?tab=..., #positions, /my-markets, /dashboard) lead to the part they meant.
  */
-import { useEffect, useRef, type FC } from "react";
+import { useEffect, useRef, useSyncExternalStore, type FC } from "react";
 import Link from "next/link";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { usePortfolio, type Portfolio } from "@/hooks/lean/addons/usePortfolio";
@@ -34,6 +34,11 @@ function useSection(ready: boolean) {
   }, [ready]);
 }
 
+/** from here History stands beside the positions */
+const WIDE = "(min-width: 1280px)";
+const onWide = (changed: () => void) => { const m = window.matchMedia?.(WIDE); m?.addEventListener("change", changed); return () => m?.removeEventListener("change", changed); };
+const useWide = () => useSyncExternalStore(onWide, () => !!window.matchMedia?.(WIDE).matches, () => false);
+
 const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   const a = p.account, items = p.positions.markets.items, w = a.wallet!, faucet = useLeanAppFaucet();
   const trades = useIndexerTrades({ trader: wallet, limit: 50 }), gone = closedMarketsOf(items).filter((c) => c.creator?.equals(w) || c.lpAuth?.equals(w));
@@ -41,6 +46,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
     ...(p.left.data?.left ?? []).map((x) => x.pool.market.toBase58()), ...(p.pools.data?.rows ?? []).map((x) => x.market.toBase58()), ...(p.buffers.data?.rows ?? []).map((x) => x.pool.market.toBase58()),
     ...gone.map((c) => c.market.toBase58()), ...(trades.rows ?? []).map((t) => t.slab_address),
   ]);
+  const wide = useWide();
   useSection(!!items && !!p.positions.rows && (!!trades.rows || !trades.enabled || !!trades.error));
   // an account of its own for all markets: only deployments from before each market held its own money
   const older = !!items && (!(p.app.adapter?.seatsOnly || items.some((x) => x.bySeat)) || !!a.account);
@@ -48,6 +54,14 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   const fresh = !!items && !p.unread && !!p.positions.rows && !p.positions.rows.length && p.leftKnown && !p.left.data?.left.length && !history && !items.some((it) => isCreator(it, w) || isLpAuth(it, w)) && !gone.length && p.positions.markets.ordered.some((it) => marketGroup(it) === "live");
   /** as many trades as are about as high as the positions beside them */
   const lines = (p.positions.rows?.length ?? 0) + (p.left.data?.left.length ?? 0), beside = Math.min(8, Math.max(4, Math.ceil((lines * 84 + 40) / 60)));
+  // the keyboard goes as the eye does: beside the positions History comes right after them, on a narrow page last. The keys let the two swap without being made anew
+  const past = history ? <History key="history" trader={wallet} named={named} first={beside} className="xl:col-start-2 xl:row-start-1" /> : null;
+  const mine = (
+    <div key="markets" className={`flex min-w-0 flex-col gap-4 ${history ? "xl:col-span-2" : ""}`}>
+      <LeanMyMarkets named={named} />
+      {fresh ? <section aria-labelledby="top-markets"><div className="mb-2 flex items-center justify-between"><h2 id="top-markets" className="text-[15px] font-semibold">Markets</h2><Link href="/markets" className="text-[13px] text-[var(--accent-text)] underline underline-offset-2">All markets</Link></div><LeanHomeMarkets /></section> : null}
+    </div>
+  );
   return (
     <>
       {a.error && !a.account ? <Notice testid="lean-portfolio-error">Your balances could not be read. Trying again.</Notice> : null}
@@ -57,11 +71,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
           <Positions p={p} named={named} poolsShown={(k) => gone.some((c) => c.holds && c.market.toBase58() === k)} />
           {older ? <AccountPanel /> : null}
         </div>
-        <div className={`flex min-w-0 flex-col gap-4 ${history ? "xl:col-span-2" : ""}`}>
-          <LeanMyMarkets named={named} />
-          {fresh ? <section aria-labelledby="top-markets"><div className="mb-2 flex items-center justify-between"><h2 id="top-markets" className="text-[15px] font-semibold">Markets</h2><Link href="/markets" className="text-[13px] text-[var(--accent-text)] underline underline-offset-2">All markets</Link></div><LeanHomeMarkets /></section> : null}
-        </div>
-        {history ? <History trader={wallet} named={named} first={beside} className="xl:col-start-2 xl:row-start-1" /> : null}
+        {wide ? [past, mine] : [mine, past]}
       </div>
     </>
   );

@@ -14,7 +14,7 @@ import { MarketRow, isCreator, useOrderedMarkets } from "../shared";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { SortHeader, sortMarkets, type Sort } from "../markets/SortHeader";
 import { useNamed } from "./portfolio/names";
-import { DeploymentGate, Empty, LookNote, PageShell, Retrying, inputCls } from "../ui";
+import { DeploymentGate, Empty, LoadingBox, LookNote, PageShell, Retrying, inputCls } from "../ui";
 
 /** the page's own grouping: "Trading" = open for new positions now; "Paused" = listed as trading but no live price, so opens are refused (closes work); one you hold a position in stays under Trading */
 type PageGroup = MarketGroup | "paused";
@@ -51,12 +51,14 @@ export default function LeanMarkets() {
   const tokens = useMemo(() => foldSameToken(rows, (it) => !!it.position || isCreator(it, wallet), pageGroup), [rows, wallet]);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const loading = !m.items && !m.error && !m.addonsError;
+  // an empty list from a read that failed says nothing about what there is
+  const unread = !!m.failing || !!m.error || !!m.addonsError || (!!m.items && listPartial(m.items));
 
   return (
     <PageShell testid="lean-markets-page" title="Markets" wide
       actions={<ButtonLink href="/create" variant="secondary" size="sm" className="pointer-coarse:min-h-10">Launch a market</ButtonLink>}>
       {/* the last known list stays on screen while the page's own reads are refused (useLook): only with no list at all is there nothing but the line and the skeleton */}
-      <DeploymentGate error={m.isEarly ? null : app.error} ready={!!app.adapter || m.isEarly}>
+      <DeploymentGate error={m.isEarly ? null : app.error} ready={!!app.adapter || m.isEarly} loading={<LoadingBox what="Loading markets…" />}>
         <LookNote m={m} />
         <EarlierMoney ctx={app.addons.ctx} wallet={wallet ?? null} items={m.items ?? null} />
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -72,10 +74,10 @@ export default function LeanMarkets() {
         </div>
         {(m.error || m.addonsError) && !m.items ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-markets-error" /> : null}
         {loading ? (
-          <div data-testid="lean-markets-loading" className="space-y-2">{[0, 1, 2, 3].map((i) => <div key={i} className="h-[52px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
+          <div data-testid="lean-markets-loading" className="space-y-2"><p role="status" className="text-[13px] text-[var(--text-secondary)]">Loading markets…</p>{[0, 1, 2, 3].map((i) => <div key={i} className="h-[52px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
         ) : m.items && shown.length === 0 ? (
-          <Empty testid="lean-markets-empty" title={m.ordered.length > 0 ? "Nothing here." : listPartial(m.items) ? "Markets could not be loaded right now. The page keeps trying." : "No markets yet. Launch the first one."}>
-            {m.ordered.length > 0 ? "Try a different search or filter." : listPartial(m.items) ? null : <span className="flex flex-col items-center gap-3"><span>It takes about a minute, and you earn from every trade.</span><ButtonLink href="/create" variant="primary" size="sm">Launch a market</ButtonLink></span>}
+          <Empty testid="lean-markets-empty" title={m.ordered.length > 0 ? "Nothing here." : unread ? "Markets could not be loaded right now. The page keeps trying." : "No markets yet. Launch the first one."}>
+            {m.ordered.length > 0 ? "Try a different search or filter." : unread ? null : <span className="flex flex-col items-center gap-3"><span>It takes about a minute, and you earn from every trade.</span><ButtonLink href="/create" variant="primary" size="sm">Launch a market</ButtonLink></span>}
           </Empty>
         ) : m.items ? (
           <div data-testid="lean-markets-table" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]">
@@ -92,7 +94,7 @@ export default function LeanMarkets() {
           </div>
         ) : null}
         {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These have no live price right now. Trading resumes when one lands.</p> : null}
-        {m.ordered.some((it) => it.mint) ? <p className="text-[12px] text-[var(--text-secondary)]">Anyone can launch a market. Check the mint, not the name.</p> : null}
+        {m.ordered.some((it) => it.mint) ? <p className="text-label text-[var(--text-secondary)]">Anyone can launch a market. Check the mint, not the name.</p> : null}
       </DeploymentGate>
     </PageShell>
   );

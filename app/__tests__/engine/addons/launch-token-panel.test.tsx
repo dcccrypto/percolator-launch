@@ -84,6 +84,10 @@ describe("what the server offers for it", () => {
 });
 
 describe("before the press", () => {
+  it("a flagged token that is not ticked says that this is why the button is off", async () => {
+    flags = ["copycat"]; await picked(); expect(submit().disabled).toBe(true); expect(text("launch-problems")).toBe("Tick the token address check above before launching.");
+    fireEvent.click(screen.getByTestId("launch-mint-tick")); expect(text("launch-problems")).toBeNull(); expect(submit().disabled).toBe(false);
+  });
   it("a flagged token asks for the exact mint to be ticked, for each token anew", async () => {
     flags = ["copycat"]; await picked(); expect(submit().disabled).toBe(true); expect(screen.getByTestId("launch-mint-tick").parentElement!.textContent).toContain(good); fireEvent.click(screen.getByTestId("launch-mint-tick")); expect(submit().disabled).toBe(false);
     fireEvent.click(screen.getByTestId("launch-change")); await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${other}`)); await tick(50); expect((screen.getByTestId("launch-mint-tick") as HTMLInputElement).checked).toBe(false); expect(submit().disabled).toBe(true);
