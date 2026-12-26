@@ -222,7 +222,7 @@ export function closeFrom(prices: readonly bigint[], mark: bigint, buys: boolean
 export const GAP_MAX_BPS = ORDER_GAP;
 /** the servers' own prices are here: they, not the feed account, say whether the mark is near enough for an opening */
 export const pricesKnown = (prices: readonly bigint[]): boolean => prices.length >= NEED;
-/** true = no two servers could sign an opening the program takes now. Not a fast market: the chain's price also follows the token's last trade, which carries the pool's fee */
+/** true = no two servers could sign an opening the program takes now. The chain's price is a mean of 20 s and has a speed limit, so after a jump it is behind the pools for a while */
 export function tooFarApart(prices: readonly bigint[], mark: bigint, spreadBps: bigint): boolean {
   if (prices.length < NEED || mark <= 0n) return false;
   const d = (mark * (spreadBps < GAP_MAX_BPS ? spreadBps : GAP_MAX_BPS)) / 10_000n;

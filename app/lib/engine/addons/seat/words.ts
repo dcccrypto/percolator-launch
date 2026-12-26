@@ -12,7 +12,7 @@ const BY_CODE: Record<number, string> = {
   1045: "Another device was faster. Nothing happened. Look at your position and try again.",
   1046: "Too slow. Nothing happened, try again.",
   1048: "The price is moving fast. Openings wait a moment. Nothing happened.",
-  1050: "The token's last trade and its pool are too far apart right now. Openings wait until they meet again. Nothing happened.",
+  1050: "This market's price is still catching up with the token's pools. Openings wait until it has. Nothing happened.",
   1049: "The price passed your limit. Nothing happened. Try again at the new price.",
   1051: "This market is full. Nothing happened. Try a smaller order.",
   1052: "Not yet. Wait a few seconds and try again. Nothing happened.",
@@ -26,7 +26,7 @@ const BY_CODE: Record<number, string> = {
   107: "There is not enough margin for this order, on your side or the pool's. Nothing happened. A smaller one can go through, or closing all of it.",
   108: "There is not enough margin for this order, on your side or the pool's. Nothing happened. A smaller one can go through.",
   // Core takes no fill further than its price band from the mark (docs/pool-orders.md): the mark follows a jump in small steps
-  130: "The price has just jumped, and the market's own price is still catching up. That takes a few minutes at most. Nothing happened, try again then.",
+  130: "The price has just jumped, and the market's own price is still catching up. That usually takes a few minutes. Nothing happened, try again then.",
   1031: "The market's liquidity cannot take this order right now. Nothing happened. A smaller one can go through.",
 };
 /** a position that was cut down to nothing (plans.ts, nothingLeft) */
@@ -152,7 +152,7 @@ export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
 export const heldText = (text: string): string => `${/^.*?\.(?= |$)/.exec(text)?.[0] ?? text} Checking that nothing was filled, a few seconds…`;
 
 export const CONSENT = "Also lets this browser trade this market. It can never withdraw.";
-export const APART = "The token's last trade and its pool are too far apart right now. Openings wait until they meet again. You can still close.";
+export const APART = "This market's price is still catching up with the token's pools. Openings wait until it has. You can still close.";
 /** the same bound, but the price on chain is only old: the token moved while nobody updated the market. `age`: in words */
 /** older than the program takes for an opening, wherever the token's price is */
 export const markStopped = (age: string): string => `This market's own price was last updated ${age} ago. Openings wait for the next update. You can still close.`;
