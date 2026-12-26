@@ -235,7 +235,10 @@ function wrapWebSocket(): void {
 
 // ---------------------------------------------------------------- watching the page
 /** everything that says something went wrong. Notice marks itself with data-obs; "off" = a standing banner that is no failure */
-export const SHOWN = '[data-obs="error"],[data-obs="warn"],[role="alert"],[data-kind="error"],[data-testid$="-error"],[data-testid$="-failed"],[data-testid$="-refused"]';
+const RED = '[data-obs="error"],[role="alert"],[data-kind="error"],[data-testid$="-error"],[data-testid$="-failed"],[data-testid$="-refused"]';
+/** the calm lines that still mean something did not load: busy, trying again, old prices */
+const CALM = '[data-obs="warn"],[data-testid="lean-unavailable"],[data-testid="lean-loading-slow"],[data-testid="lean-updating"],[data-testid$="-retrying"]';
+export const SHOWN = `${RED},${CALM}`;
 
 function watchPage(): void {
   const said = new WeakMap<Element, string>();
@@ -253,7 +256,7 @@ function watchPage(): void {
         const same = text.replace(/\d+/g, "#");
         if (was === same) continue;
         said.set(el, same);
-        const warn = el.getAttribute("data-obs") === "warn";
+        const warn = el.getAttribute("data-obs") === "warn" || (el.getAttribute("data-obs") !== "error" && el.matches(CALM));
         obsReport({ kind: "shown", level: warn ? "warn" : "error", msg: text, action: el.getAttribute("data-testid") ?? el.closest("[data-testid]")?.getAttribute("data-testid") ?? undefined });
       }
       const loading = !!document.querySelector('[data-testid="lean-loading"],[data-obs-loading]');

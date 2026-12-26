@@ -38,6 +38,13 @@ describe("what a visitor sees go wrong reaches us", () => {
     expect(events()[1].n).toBeGreaterThanOrEqual(1);
   });
 
+  it("a calm line that something did not load is recorded too, as a warning", async () => {
+    await start();
+    document.body.innerHTML = `<div data-testid="lean-unavailable">Still loading. Trying again every few seconds.</div><div role="status" data-testid="lean-updating">Updating. Prices from 40 s ago.</div><div data-testid="lean-trade-retrying">Still loading.</div>`;
+    await tick();
+    expect(events().map((e) => [e.kind, e.level, e.action])).toEqual([["shown", "warn", "lean-unavailable"], ["shown", "warn", "lean-updating"], ["shown", "warn", "lean-trade-retrying"]]);
+  });
+
   it("a refused request is recorded with path, status, time and RPC method, and goes with what is shown after it", async () => {
     await start();
     answer = async (url) => new Response(null, { status: url === "/api/rpc" ? 429 : 204 });
