@@ -79,7 +79,9 @@ export function noteError(e: unknown, kind: "error" | "rejection" | "boundary" =
 
 /** a press that was refused or failed: never filtered as noise, a declined wallet is one of the things we count */
 export function notePress(p: { action: string; msg: string; stage?: string; code?: string | number | null; sig?: string; level?: "error" | "warn" }): void {
-  obsReport({ kind: "press", level: p.level ?? "warn", msg: p.msg, action: p.action, ...(p.stage ? { stage: p.stage } : {}), ...(p.code !== undefined && p.code !== null ? { code: String(p.code) } : {}), ...(p.sig ? { sig: p.sig } : {}) });
+  try {
+    obsReport({ kind: "press", level: p.level ?? "warn", msg: p.msg, action: p.action, ...(p.stage ? { stage: p.stage } : {}), ...(p.code !== undefined && p.code !== null ? { code: String(p.code) } : {}), ...(p.sig ? { sig: p.sig } : {}) });
+  } catch { /* a press is never stopped by its record */ }
 }
 
 function noteRequest(r: ObsRequest, why: string, level: "error" | "warn", kind: "request" | "ws" = "request"): void {

@@ -89,7 +89,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
       put({ busy: false, stage: null, opened: r.market }); onOpened?.();
       invalidateReads(); await rememberAccount(ctx.conn, ctx.dep.launcher!.program, new PublicKey(r.record)).catch(() => {}); // without it the list finds the market some seconds later
     } catch (e) {
-      const said = e instanceof LaunchPaused || e instanceof TokenRefused ? e.message : friendlyRpcError(e), x = txFailure(e) ?? txFailure((e as { cause?: unknown }).cause);
+      const said = e instanceof LaunchPaused || e instanceof TokenRefused ? e.message : friendlyRpcError(e), x = txFailure(e) ?? txFailure((e as { cause?: unknown } | null)?.cause);
       notePress({ ...x, action: "launch", stage: now.stage ?? "check", msg: said });
       put({ busy: false, stage: null, error: said, paused: e instanceof LaunchPaused });
     } finally {

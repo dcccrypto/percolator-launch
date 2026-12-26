@@ -4,7 +4,16 @@ import { notePress, obsOn } from "./client";
 const SIG = /\b[1-9A-HJ-NP-Za-km-z]{86,88}\b/;
 const DECLINED = /user rejected|rejected the request|user declined|declined the request|cancell?ed by (?:the )?user|user cancell?ed/i;
 
-export function txFailure(e: unknown): { stage: string; code: string | null; sig?: string; msg: string } | null {
+/** the stages at which nothing has gone out: an id there would name a signed transaction that was never sent, so none is kept */
+const UNSENT = new Set(["wallet", "simulate", "before-send"]);
+
+/** total: the flows call this from their catch, so no error value may make it throw (null then: nothing recorded) */
+export function txFailure(e: unknown): TxFailure | null {
+  try { return readFailure(e); } catch { return null; }
+}
+type TxFailure = { stage: string; code: string | null; sig?: string; msg: string };
+
+function readFailure(e: unknown): TxFailure | null {
   const o = e as { name?: string; message?: string; code?: unknown; signature?: unknown; logs?: unknown; cause?: { message?: string } } | null;
   const msg = typeof o?.message === "string" ? o.message : String(e);
   // a flow that was stopped because the page was left: nobody saw anything go wrong
@@ -15,7 +24,7 @@ export function txFailure(e: unknown): { stage: string; code: string | null; sig
   const declined = o?.code === 4001 || DECLINED.test(text);
   const stage = o?.name === "SimulationRefusal" ? "simulate" : declined ? "wallet" : /confirmation timeout/i.test(msg) ? "confirm"
     : /failed on.?chain/i.test(msg) ? "chain" : /nothing (?:more )?was sent/i.test(msg) ? "before-send" : "send";
-  const sig = typeof o?.signature === "string" ? o.signature : (stage === "confirm" || stage === "chain" ? SIG.exec(msg)?.[0] : undefined);
+  const sig = UNSENT.has(stage) ? undefined : typeof o?.signature === "string" ? o.signature : (stage === "confirm" || stage === "chain" ? SIG.exec(msg)?.[0] : undefined);
   return { stage, code: declined ? "declined" : code, ...(sig ? { sig } : {}), msg };
 }
 
