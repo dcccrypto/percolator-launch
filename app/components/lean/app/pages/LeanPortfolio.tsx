@@ -10,7 +10,7 @@ import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { usePortfolio, type Portfolio } from "@/hooks/lean/addons/usePortfolio";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { closedMarketsOf } from "@/lib/engine/addons/views/read";
-import { useLeanAppFaucet } from "../LeanAppProvider";
+import { useLeanAccount, useLeanAppFaucet } from "../LeanAppProvider";
 import { AccountPanel, isCreator, isLpAuth } from "../shared";
 import { ConnectPrompt, DeploymentGate, Notice, PageShell } from "../ui";
 import LeanHomeMarkets from "./LeanHomeMarkets";
@@ -45,7 +45,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   // an account of its own for all markets: only deployments from before each market held its own money
   const older = !!items && (!(p.app.adapter?.seatsOnly || items.some((x) => x.bySeat)) || !!a.account);
   const history = trades.enabled && (!trades.rows || trades.rows.length > 0);
-  const fresh = !!items && !p.unread && !!p.positions.rows && !p.positions.rows.length && !p.left.data?.left.length && !history && !items.some((it) => isCreator(it, w) || isLpAuth(it, w)) && !gone.length && p.positions.markets.ordered.some((it) => marketGroup(it) === "live");
+  const fresh = !!items && !p.unread && !!p.positions.rows && !p.positions.rows.length && p.leftKnown && !p.left.data?.left.length && !history && !items.some((it) => isCreator(it, w) || isLpAuth(it, w)) && !gone.length && p.positions.markets.ordered.some((it) => marketGroup(it) === "live");
   /** as many trades as are about as high as the positions beside them */
   const lines = (p.positions.rows?.length ?? 0) + (p.left.data?.left.length ?? 0), beside = Math.min(8, Math.max(4, Math.ceil((lines * 84 + 40) / 60)));
   return (
@@ -67,12 +67,15 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   );
 };
 
-export default function LeanPortfolio() {
+/** another wallet starts from nothing: no figure of the one before it is added to its own */
+export default function LeanPortfolio() { return <Page key={useLeanAccount().wallet?.toBase58() ?? ""} />; }
+
+function Page() {
   const p = usePortfolio(), wallet = p.account.wallet?.toBase58() ?? null;
   return (
     <PageShell testid="lean-portfolio-page" title="Portfolio" wide="full">
       <DeploymentGate error={p.app.error} ready={!!p.app.adapter}>
-        {!wallet ? <ConnectPrompt what="see your portfolio" testid="lean-portfolio-connect" /> : <Body key={wallet} p={p} wallet={wallet} />}
+        {!wallet ? <ConnectPrompt what="see your portfolio" testid="lean-portfolio-connect" /> : <Body p={p} wallet={wallet} />}
       </DeploymentGate>
     </PageShell>
   );

@@ -121,8 +121,8 @@ export const BusyButton: FC<Omit<ButtonProps, "loading" | "iconLeft" | "iconRigh
 );
 
 /** a block of a page: a title that can be read, a count beside it, and what can be done with all of it on the right */
-export const Card: FC<{ title?: ReactNode; count?: number; right?: ReactNode; children: ReactNode; testid?: string; id?: string; className?: string }> = ({ title, count, right, children, testid, id, className = "" }) => (
-  <section id={id} data-testid={testid} className={`scroll-mt-24 rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] ${className}`}>
+export const Card: FC<{ title?: ReactNode; count?: number; right?: ReactNode; children: ReactNode; testid?: string; id?: string; className?: string; /** without its frame, for a block that has nothing to show now */ bare?: boolean }> = ({ title, count, right, children, testid, id, className = "", bare }) => (
+  <section id={id} data-testid={testid} className={`scroll-mt-24 ${bare ? "" : "rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]"} ${className}`}>
     {title || right ? (
       <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 sm:px-5">
         <h2 className="flex items-center gap-2 text-[15px] font-semibold text-[var(--text)]">{title}{count ? <span className="rounded-full bg-[var(--bg-surface)] px-2 text-[12px] font-medium leading-5 text-[var(--text-secondary)]" style={mono}>{count}</span> : null}</h2>

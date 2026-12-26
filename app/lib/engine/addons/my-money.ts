@@ -58,7 +58,7 @@ export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: 
 }
 
 /** a pool whose liquidity belongs to `owner` */
-export interface OwnPool { cfg: PublicKey; market: PublicKey; dex: PublicKey; lpAuth: PublicKey; capital: bigint; /** nothing is in it any more */ empty: boolean }
+export interface OwnPool { cfg: PublicKey; market: PublicKey; dex: PublicKey; lpAuth: PublicKey; capital: bigint; /** what its open positions hold on top of the capital */ locked?: bigint; /** nothing is in it any more */ empty: boolean }
 /** offset of the liquidity's owner in a risk config (SDK companions/risk.ts parseRiskCfg) */
 const LP_AUTH = 168;
 type Cfgs = readonly { address: PublicKey; data: Uint8Array | null }[];
@@ -71,7 +71,7 @@ export async function readPools(ctx: AddonsContext, owner: PublicKey, unread: Un
   });
   const ours = await inOurMoney(ctx, rows.map((r) => r.c.dex)), mine = rows.filter((r) => ours(r.c.dex)), books = await many(ctx, mine.map((r) => r.c.lpPortfolio));
   return mine.flatMap(({ cfg, c }, i) => {
-    try { const a = books[i], p = a ? parsePortfolio(Buffer.from(a.data)) : null; return [{ cfg, market: c.market, dex: c.dex, lpAuth: c.lpAuth, capital: p?.capital ?? 0n, empty: !p || (p.capital === 0n && !p.legs.length) }]; } catch { unread(); return []; }
+    try { const a = books[i], p = a ? parsePortfolio(Buffer.from(a.data)) : null; return [{ cfg, market: c.market, dex: c.dex, lpAuth: c.lpAuth, capital: p?.capital ?? 0n, locked: p?.totalLockedMm ?? 0n, empty: !p || (p.capital === 0n && !p.legs.length) }]; } catch { unread(); return []; }
   });
 }
 /** the pools that lie in another dex than the page's */
