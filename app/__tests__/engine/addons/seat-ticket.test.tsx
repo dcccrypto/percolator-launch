@@ -81,6 +81,12 @@ describe("the size box keeps what was typed", () => {
     render(<SeatMoney it={item()} d={desk({ view: seat({ side: "long", size: 4n * U }) })} />); expect(screen.getByTestId("seat-free").textContent).toBe("$298.00"); // $500, $400 long at 2x: $200 and a hundredth stay
     type("seat-amount", "299"); expect(btn("seat-withdraw").disabled).toBe(true); expect(screen.getByTestId("seat-money-free").textContent).toMatch(/At most \$298\.00/); type("seat-amount", "298"); expect(btn("seat-withdraw").disabled).toBe(false); expect(screen.queryByTestId("seat-money-free")).toBeNull();
   });
+  it("an empty box withdraws all; '1.5' withdraws 1.5; 'abc', '1.2.3', '0' and a 7-decimal amount disable the button, never a full withdrawal", async () => {
+    render(<SeatMoney it={item()} d={desk()} />); expect(btn("seat-withdraw").disabled).toBe(false); fireEvent.click(btn("seat-withdraw")); expect(money[0]).toMatchObject({ what: "out" }); expect(money[0]!.amount).toBeUndefined(); await end(money[0]!.done, "landed");
+    await act(async () => { await new Promise((x) => setTimeout(x, 750)); }); type("seat-amount", "1.5"); expect(btn("seat-withdraw").disabled).toBe(false); fireEvent.click(btn("seat-withdraw")); expect(money[1]!.amount).toBe(1_500_000n); await end(money[1]!.done, "failed");
+    for (const bad of ["abc", "1.2.3", "0", "1.1234567", "-1"]) { type("seat-amount", bad); expect(btn("seat-withdraw").disabled, bad).toBe(true); fireEvent.click(btn("seat-withdraw")); }
+    expect(money).toHaveLength(2);
+  });
   it("more than is free, or more than the wallet has, cannot be pressed", () => { render(<SeatMoney it={item()} d={desk()} />); type("seat-amount", "501"); expect(btn("seat-withdraw").disabled).toBe(true); expect(btn("seat-deposit").disabled).toBe(false); type("seat-amount", "5001"); expect(btn("seat-deposit").disabled).toBe(true); });
 });
 

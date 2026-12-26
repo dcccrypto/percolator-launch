@@ -4,7 +4,7 @@ import { companions, LegOff, MktOff, PflOff, MAGIC, PORTFOLIO_SIZE, PORTFOLIO_HE
 
 export function rcCfgBytes(a: { percolator: PublicKey; dex: PublicKey; market: PublicKey; lpPortfolio: PublicKey; lpAuth?: PublicKey; marketId?: bigint }): Buffer {
   const b = Buffer.alloc(companions.riskController.RC_CFG_SIZE);
-  b.writeUInt32LE(0x43524c50, 0); b[7] = companions.riskController.RC_CFG_VERSION;
+  b.writeUInt32LE(0x43524c50, 0); b[7] = 8; // a pool of signed orders (ORDERS_VERSION), the only kind the app lists
   a.percolator.toBuffer().copy(b, 8); a.dex.toBuffer().copy(b, 40); a.market.toBuffer().copy(b, 72); a.lpPortfolio.toBuffer().copy(b, 104);
   if (a.lpAuth) for (const o of [136, 168, 200]) a.lpAuth.toBuffer().copy(b, o);
   b.writeBigUInt64LE(a.marketId ?? 1n, 232);

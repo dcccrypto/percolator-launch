@@ -1,7 +1,7 @@
 // @vitest-environment node
 /** LeanAdapter reads over a real captured chain state (GREEN local e2e snapshot "opened"): maps Lean accounts to the engine-neutral views. */
 import { describe, it, expect } from "vitest";
-import { MktOff, explainLeanError, legCloseCapU64 } from "@percolator/lean";
+import { MktOff, explainLeanError, legCloseCapU64, parseMarket } from "@percolator/lean";
 import { LeanAdapter } from "@/lib/engine/lean";
 import { FixtureConnection } from "./helpers/fixture-connection";
 import { rewriteDeployment, rewriteFixture } from "./helpers/rewrite-chain";
@@ -9,6 +9,13 @@ import { rewriteDeployment, rewriteFixture } from "./helpers/rewrite-chain";
 const deployment = rewriteDeployment();
 const fx = rewriteFixture();
 const adapter = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment);
+
+/** the account view of a portfolio as the seat reads make it: its state and its legs' markets, read off the chain (LeanAdapter.accountOf) */
+type Holder = Awaited<ReturnType<LeanAdapter["client"]["findPortfolios"]>>[number];
+async function viewOf(a: LeanAdapter, holder: Holder) {
+  const markets = new Map(await Promise.all(holder.data.legs.map(async (l) => [l.market.toBase58(), parseMarket(Buffer.from((await a.conn.getAccountInfo(l.market))!.data))] as const)));
+  return a.accountOf(holder.address, holder.data, markets, BigInt(await a.conn.getSlot("confirmed")));
+}
 
 describe("LeanAdapter (fixture-backed)", () => {
   it("declares what Lean supports today and what waits on the launcher companion", () => {
@@ -22,7 +29,7 @@ describe("LeanAdapter (fixture-backed)", () => {
   it("account views carry side, size, notional and PnL consistent with the leg and the market's K", async () => {
     const rows = await adapter.client.findPortfolios();
     const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market, l.marketId) === "ETH"))!;
-    const acct = (await adapter.findAccount(holder.data.owner))!;
+    const acct = await viewOf(adapter, holder);
     expect(acct.address.toBase58()).toBe(holder.address.toBase58());
     expect(acct.capital).toBe(holder.data.capital);
     const eth = acct.positions.find((p) => p.symbol === "ETH")!;
@@ -38,7 +45,7 @@ describe("LeanAdapter (fixture-backed)", () => {
   it("A-1: closeSize is Core's legCloseCapU64 (effective close cap): = rawSize on an unreduced side, floor(raw * oi / rawSide) once the side is ADL-reduced", async () => {
     const rows = await adapter.client.findPortfolios();
     const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market, l.marketId) === "ETH"))!;
-    const plain = (await adapter.findAccount(holder.data.owner))!.positions.find((p) => p.symbol === "ETH")!;
+    const plain = (await viewOf(adapter, holder)).positions.find((p) => p.symbol === "ETH")!;
     expect(plain.closeSize).toBe(plain.rawSize);
     // same chain state with the ETH long side ADL-reduced to 3/5 of its raw basis (MktOff.oiLong, MktOff.rawBasisLong)
     const fx2 = rewriteFixture();
@@ -48,7 +55,7 @@ describe("LeanAdapter (fixture-backed)", () => {
     buf.writeBigUInt64LE(oi, MktOff.oiLong);
     acct.b64 = buf.toString("base64");
     const reduced = new LeanAdapter(new FixtureConnection(fx2).asConnection(), deployment);
-    const eth = (await reduced.findAccount(holder.data.owner))!.positions.find((p) => p.symbol === "ETH")!;
+    const eth = (await viewOf(reduced, holder)).positions.find((p) => p.symbol === "ETH")!;
     expect(eth.rawSize).toBe(plain.rawSize);
     expect(eth.closeSize).toBe((plain.rawSize * oi) / rawSide);
     expect(eth.closeSize!).toBeLessThan(eth.rawSize);
@@ -64,10 +71,10 @@ describe("LeanAdapter (fixture-backed)", () => {
   it("a leg on a market that is NOT in the deployment (a launcher market) is shown and counted in equity, labelled by its address, and flagged foreign", async () => {
     const rows = await adapter.client.findPortfolios();
     const holder = rows.find((r) => r.data.legs.some((l) => l.sideName === "long" && l.rawBasis > 0n && adapter.client.symbolOf(l.market, l.marketId) === "ETH"))!;
-    const full = (await adapter.findAccount(holder.data.owner))!;
+    const full = await viewOf(adapter, holder);
     const eth = full.positions.find((p) => p.symbol === "ETH")!;
     const partial = new LeanAdapter(new FixtureConnection(fx).asConnection(), { ...deployment, markets: { BTC: deployment.markets.BTC } });
-    const acct = (await partial.findAccount(holder.data.owner))!;
+    const acct = await viewOf(partial, holder);
     const ethAddr = deployment.markets.ETH.market.toBase58();
     const row = acct.positions.find((p) => p.foreign)!;
     expect(row).toBeDefined();
@@ -75,66 +82,7 @@ describe("LeanAdapter (fixture-backed)", () => {
     expect([row.side, row.size, row.notional, row.pnl]).toEqual([eth.side, eth.size, eth.notional, eth.pnl]);
     expect(acct.equity).toBe(full.equity);
   });
-  it("a missing account and a stranger's wallet are null; an address that is not a portfolio is refused, not mis-read", async () => {
-    const { Keypair } = await import("@solana/web3.js");
-    expect(await adapter.getAccount(Keypair.generate().publicKey)).toBeNull();
-    expect(await adapter.findAccount(Keypair.generate().publicKey)).toBeNull();
-    await expect(adapter.getAccount(deployment.dex)).rejects.toThrow(/Portfolio: account has 80 bytes, expected 904/);
-  });
-  it("findAccount: a wallet with no account is asked for twice at first, then once in 30 s, and again after invalidateReads (a send)", async () => {
-    const { LeanAdapter, memoryHints } = await import("@/lib/engine/lean");
-    const { invalidateReads } = await import("@/lib/engine/poll");
-    const { Keypair } = await import("@solana/web3.js");
-    const a = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment, memoryHints());
-    let scans = 0; const real = a.client.findPortfolios.bind(a.client);
-    a.client.findPortfolios = (async (o: Parameters<typeof real>[0]) => { scans++; return real(o); }) as typeof real;
-    const stranger = Keypair.generate().publicKey;
-    for (let i = 0; i < 5; i++) expect(await a.findAccount(stranger)).toBeNull();
-    expect(scans).toBe(2);
-    invalidateReads();
-    expect(await a.findAccount(stranger)).toBeNull();
-    expect(scans).toBe(3);
-  });
-  it("findAccount: a list that left the wallet's account out, or showed only its old empty one, does not decide", async () => {
-    const { memoryHints, LeanAdapter } = await import("@/lib/engine/lean");
-    const rows = await adapter.client.findPortfolios(), holder = rows.find((r) => r.data.legs.length > 0)!, { Keypair } = await import("@solana/web3.js");
-    for (const short of [[], [{ ...holder, address: Keypair.generate().publicKey, data: { ...holder.data, capital: 0n, legs: [] } }]]) {
-      const a = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment, memoryHints());
-      const real = a.client.findPortfolios.bind(a.client); let n = 0;
-      a.client.findPortfolios = (async (o: Parameters<typeof real>[0]) => (n++ === 0 ? short : real(o))) as typeof real;
-      (await import("@/lib/engine/poll")).invalidateReads();
-      expect((await a.findAccount(holder.data.owner))?.address.toBase58()).toBe(holder.address.toBase58());
-    }
-  });
-  it("findAccount: a remembered address is read directly (no owner scan); a wrong or stale hint falls back to the scan and re-learns", async () => {
-    const { memoryHints, LeanAdapter } = await import("@/lib/engine/lean");
-    const { Keypair } = await import("@solana/web3.js");
-    const rows = await adapter.client.findPortfolios();
-    const holder = rows.find((r) => r.data.legs.length > 0)!;
-    const a = new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment, memoryHints());
-    let scans = 0; const real = a.client.findPortfolios.bind(a.client);
-    a.client.findPortfolios = (async (o: Parameters<typeof real>[0]) => { scans++; return real(o); }) as typeof real;
-    a.rememberAccount(holder.data.owner, holder.address);
-    expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());
-    expect(scans).toBe(0);
-    a.rememberAccount(holder.data.owner, Keypair.generate().publicKey);                  // hint points at nothing
-    expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());
-    expect(scans).toBe(2); // the first look at a wallet asks twice
-    const other = rows.find((r) => !r.data.owner.equals(holder.data.owner))!;
-    a.rememberAccount(holder.data.owner, other.address);                                 // hint points at SOMEONE ELSE's portfolio: refused
-    expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());
-    expect(scans).toBe(3);
-    expect((await a.findAccount(holder.data.owner))!.address.toBase58()).toBe(holder.address.toBase58());   // re-learned: no further scan
-    expect(scans).toBe(3);
-  });
-  it("plans: a fresh account's key signs (create), deposit needs no extra signer, transient errors are exactly 106/122/126", async () => {
-    const { Keypair } = await import("@solana/web3.js");
-    const owner = Keypair.generate().publicKey;
-    const create = await adapter.planCreateAccount({ owner });
-    expect(create.signers).toHaveLength(1);
-    expect(create.created!.equals(create.signers[0].publicKey)).toBe(true);
-    const dep = await adapter.planDeposit({ owner, account: create.created!, sourceToken: await adapter.quoteTokenAccount(owner), amount: 1_000_000n });
-    expect(dep.signers).toHaveLength(0);
+  it("transient errors are exactly 106/122/126", () => {
     expect([106, 122, 126, 107, 501, null].map((c) => adapter.isTransientError(c))).toEqual([true, true, true, false, false, false]);
   });
   it("explainError decodes by the program that raised it: the same number means different things in the Core and the maker", () => {

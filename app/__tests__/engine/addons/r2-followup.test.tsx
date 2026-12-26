@@ -1,32 +1,20 @@
 // @vitest-environment happy-dom
 /** Review follow-ups (percolator-launch #4048 notes): V1 price limit + shown quote, V3 cfg owner, F-A quote decimals. No validator. */
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { describe, it, expect } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
-import { rcCfgBytes, portfolioBytes, marketBytes, relayOf } from "./rc-bytes";
+import { rcCfgBytes, marketBytes } from "./rc-bytes";
 import { withClock } from "../helpers/clock";
 
-vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../helpers/trade-page")).provider());
-vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
-vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../helpers/trade-page")).chart());
-vi.mock("@/hooks/lean/useIndexStats", async (orig) => (await import("../helpers/trade-page")).indexStats(orig));
-vi.mock("next/navigation", async () => (await import("../helpers/trade-page")).navigation());
-vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helpers/trade-page")).shared(orig));
-
-import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
-import { renderTrade, byId, side, typeSize, someone } from "../helpers/trade-page";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { limitsView, previewOrder, type LimitsInput, type RiskCfg } from "@/lib/engine/addons/views/limits";
 import { quoteFor, LIMIT_TOLERANCE_BPS } from "@/lib/engine/addons/views/quote";
-import { planRcTrade, discoverRiskCfg } from "@/lib/engine/addons/views/rc";
+import { discoverRiskCfg } from "@/lib/engine/addons/views/rc";
 import { createAddonsContext } from "@/lib/engine/addons/loader";
 import { LeanAdapter } from "@/lib/engine/lean";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { ended } from "../ended";
 
 const U = 1_000_000n;
 const k = () => Keypair.generate().publicKey;
@@ -42,9 +30,8 @@ const item = (o: Partial<MarketItem>): MarketItem => ({
   address: new PublicKey("11111111111111111111111111111112"), label: "Test market", markPrice: 100n * U, funding: fundingView(null as unknown as RelayCfg, fm, 1040n), relayCfg: null,
   limits: limitsView(input), limitsInput: input, riskCfg: k(), position: null, nowSlot: 300n, ...o,
 });
-const noop = async () => {};
 
-describe("V1: Buy / Sell carry the shown quote as a price limit", () => {
+describe("V1: the shown quote as a price limit", () => {
   it("quoteFor: buy limit = expected price + tolerance (rounded up), sell limit = expected price - tolerance; the price is previewOrder's", () => {
     const b = quoteFor(input, true, 2n * U)!, s = quoteFor(input, false, 2n * U)!;
     const pb = previewOrder(input, { buys: true, qty: 2n * U, equity: 10n ** 30n }), ps = previewOrder(input, { buys: false, qty: 2n * U, equity: 10n ** 30n });
@@ -56,30 +43,6 @@ describe("V1: Buy / Sell carry the shown quote as a price limit", () => {
   it("no quote (so no limit) when the preview refuses, the size is empty, or there is no preview input", () => {
     expect(quoteFor({ ...input, nowSlot: 0n, cfg: { ...cfg, minAgeSlots: 500n } }, true, U)).toBeNull();
     expect(quoteFor(input, true, 0n)).toBeNull(); expect(quoteFor(input, true, null)).toBeNull(); expect(quoteFor(null, true, U)).toBeNull();
-  });
-  it("the ticket shows the expected price and the limit, and Long / Short hand the SAME limit to the trade call", async () => {
-    const trade = ended();
-    await renderTrade(item({}), { wallet: someone(), data: { trade }, LeanTrade });
-    const fmt = (v: bigint) => (Number(v) / 1e6).toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
-    for (const buys of [true, false]) {
-      const q = quoteFor(input, buys, U)!;
-      side(buys); typeSize("1");
-      expect(byId("lean-quote").textContent).toContain(fmt(q.limitPx));
-      fireEvent.click(byId("lean-open-submit"));
-      expect(trade).toHaveBeenLastCalledWith(expect.anything(), buys, U, q.limitPx, expect.any(Function));
-    }
-    cleanup(); __forgetTypedForTest();
-  });
-  it("the limit reaches the instruction data (offset 16)", async () => {
-    const cfgAddr = k(), owner = k(), account = k(), P = { percolator: k(), dex: k(), market: k(), lp: k(), rc: k() };
-    const relayProg = k(), relay = relayOf(relayProg, P.market);
-    const cfgData = rcCfgBytes({ percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp });
-    const conn = { getAccountInfo: async (a: PublicKey) => (a.equals(cfgAddr) ? { data: cfgData, owner: P.rc } : a.equals(account) ? { data: portfolioBytes({ dex: P.dex, owner }), owner: P.dex }
-      : a.equals(P.market) ? { data: marketBytes({ marketId: 1n, dex: P.dex, oracleAuth: relay.oracleAuth }), owner: P.percolator } : null), getProgramAccounts: relay.list };
-    const ctx = { conn, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex } }, dep: { feedRelay: relayProg, risk: { program: P.rc } } } as never;
-    const ix = (await planRcTrade(ctx, { owner, account, cfgAddress: cfgAddr, buys: true, qty: 5n, limitPx: 123_456_789n })).instructions.at(-1)!;
-    expect(ix.programId.equals(P.rc)).toBe(true);
-    expect(ix.data.readBigUInt64LE(16)).toBe(123_456_789n);
   });
 });
 

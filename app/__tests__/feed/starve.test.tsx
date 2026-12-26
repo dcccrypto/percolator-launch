@@ -35,20 +35,19 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); _resetFe
 /** one random run of 4 minutes; `failing` = the RPC also refuses calls, in phases */
 async function play(seed: number, failing: boolean): Promise<{ shown: number }> {
   const r = rng(seed), pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)];
-  const maxRead = pick([200, 1_500, 3_000, 6_000]), idle = r() < 0.5;
+  const maxRead = pick([200, 1_500, 3_000, 6_000]);
   let me: PublicKey | null = A, ticket = false, down = false; const running = new Map<string, number>(); let most = 0;
   const rpc = <T,>(key: string, v: () => T): Promise<T> => {
     const n = (running.get(key) ?? 0) + 1; running.set(key, n); most = Math.max(most, n);
     const x = v(), bad = down || (failing && r() < 0.15);
     return new Promise<T>((ok, no) => setTimeout(() => { running.set(key, running.get(key)! - 1); if (bad) no(new Error("429")); else ok(x); }, 20 + r() * (maxRead - 20)));
   };
-  const acct = (o: PublicKey) => ({ address: o, owner: o, equity: BigInt(Date.now()), capital: 1n, lockedMargin: 0n, totalInitialMargin: idle ? 0n : 1n, positions: idle ? [] : [{ marketId: "m", marketAddress: M.toBase58() }] });
-  const adapter = { getMarkets: () => rpc(me ? "list" : "visitor list", () => [{ at: Date.now() }]), findAccount: (o: PublicKey) => rpc(`acct:${o.toBase58()}`, () => acct(o)), quoteTokenAccount: async (o: PublicKey) => o } as never;
+  const adapter = { getMarkets: () => rpc(me ? "list" : "visitor list", () => [{ at: Date.now() }]), quoteTokenAccount: async (o: PublicKey) => o } as never;
   const conn = { getTokenAccountBalance: (o: PublicKey) => rpc(`bal:${o.toBase58()}`, () => ({ value: { amount: String(Date.now()) } })) } as never;
   h.read = (_c: unknown, o: PublicKey | null) => rpc(`limits:${o?.toBase58()}`, () => [{ address: M, label: "M", markPrice: BigInt(Date.now()), position: null, listed: true, funding: { kind: "none" } }]);
   const ctx = { conn: {}, dep: {} } as never;
   const hook = renderHook(({ me, ticket }: { me: PublicKey | null; ticket: boolean }) => {
-    const data = useLeanData(adapter, conn, me, undefined, ticket ? TICKET : DISPLAY); return { data, m: useMarketLimits(ctx, me, undefined, { ticket, maySlow: !!data.idle }) };
+    const data = useLeanData(adapter, conn, me, undefined, ticket ? TICKET : DISPLAY); return { data, m: useMarketLimits(ctx, me, undefined, { ticket, maySlow: !me }) };
   }, { wrapper: wrap, initialProps: { me: A as PublicKey | null, ticket: r() < 0.5 } });
   let shown = 0; const go = () => hook.rerender({ me, ticket });
   const mode = pick(["storm", "mixed", "calm"] as const), log: string[] = [];
@@ -62,7 +61,7 @@ async function play(seed: number, failing: boolean): Promise<{ shown: number }> 
   const check = () => {
     if (!ticket || !me) return;
     const now = Date.now(), { data, m } = hook.result.current, late = [data.overdue!(now), m.overdue!(now)].some((x) => x !== null);
-    const seen: [string, number, number | undefined][] = [["account", 10_000, data.account ? Number(data.account.equity) : undefined], ["base list", 10_000, (data.markets?.[0] as { at?: number } | undefined)?.at], ["balance", 30_000, typeof data.tokenBalance === "bigint" ? Number(data.tokenBalance) : undefined], ["limits list", 30_000, m.items?.[0] ? Number(m.items[0].markPrice) : undefined]];
+    const seen: [string, number, number | undefined][] = [["base list", 10_000, (data.markets?.[0] as { at?: number } | undefined)?.at], ["balance", 30_000, typeof data.tokenBalance === "bigint" ? Number(data.tokenBalance) : undefined], ["limits list", 30_000, m.items?.[0] ? Number(m.items[0].markPrice) : undefined]];
     for (const [name, old, at] of seen) {
       if (at === undefined) continue; shown++;
       // the RPC answers: old interval + one read + the queue. It also refuses: the interval and the time for the retries, then the strip
@@ -77,7 +76,7 @@ async function play(seed: number, failing: boolean): Promise<{ shown: number }> 
   }
   // and it does not hide behind "loading": once the RPC answers everything is on screen and current
   down = false; me = me ?? A; ticket = true; go(); failing = false; await wait(90_000); check(); const e = hook.result.current;
-  if (e.data.account == null || e.data.tokenBalance == null || !e.data.markets || !e.m.items || e.data.overdue!(Date.now()) !== null || e.m.overdue!(Date.now()) !== null) throw new Error(`seed ${seed}: not everything is back`);
+  if (e.data.tokenBalance == null || !e.data.markets || !e.m.items || e.data.overdue!(Date.now()) !== null || e.m.overdue!(Date.now()) !== null) throw new Error(`seed ${seed}: not everything is back`);
   if (most > 1) throw new Error(`seed ${seed}: ${most} reads of one key at the same time (a feed event ran over a read)`);
   hook.unmount(); return { shown };
 }

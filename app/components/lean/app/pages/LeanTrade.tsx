@@ -3,24 +3,24 @@
 /**
  * /trade and /trade/<market>: the terminal. It fills the window under the header and scrolls nothing itself: the list of markets, the bar, the chart, the panel under it and the order box keep
  * their places, and what is long scrolls inside them. On a phone the same parts stand as tabs, a card, two buttons and a sheet (terminal/Phone). Which market it is and what is known of it is
- * trade/page.ts; what an order is and may do is seat-ticket/order.ts and trade/core-order.ts.
+ * trade/page.ts; what an order is and may do is seat-ticket/order.ts.
  */
 import { useEffect, useMemo, useRef, useState, type FC, type ReactNode } from "react";
 import { feedUnchecked, listIncomplete, listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
+import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
 import { flagWords } from "@/lib/feeds/client";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { SeatClose, SeatMoney, SeatTicket } from "../../addons/SeatTicket";
 import { ButtonLink, Dialog, Empty, Notice, isTyping } from "../../kit";
-import { AccountPanel, usePositions } from "../shared";
+import { usePositions } from "../shared";
 import { Dock, useDockHeight } from "../terminal/Dock";
 import { InfoSheet } from "../terminal/InfoSheet";
 import { PHONE, RAIL, useMedia } from "../terminal/kept";
 import { useOrderToast } from "../terminal/order-toast";
 import { Phone } from "../terminal/Phone";
 import { Rail } from "../terminal/Rail";
-import { CoreTicket } from "../trade/CoreTicket";
 import { LeanChart } from "../trade/LeanChart";
 import { LookMarket } from "../trade/LookMarket";
 import { MarketBar } from "../trade/MarketBar";
@@ -97,7 +97,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
       {/* the one step between this wallet and an order, with its button: nothing when nothing is missing */}
       {w.publicKey ? <Onboard /> : null}
       {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} onClose={close} row={mineHere} />
-        : <><CoreTicket it={it} m={m} buys={buys} setBuys={setBuys} />{w.publicKey && <AccountPanel compact />}</>}
+        : <section data-testid="lean-ticket" aria-label="Order" className="bg-panel p-3 md:rounded-panel"><p data-testid="lean-ticket-blocked" className="text-label text-warn">{tradeBlockReason(it.trading) ?? "This market takes no orders."}</p></section>}
     </div>
   );
   const sheet = <Dialog open={closing} onClose={() => setClosing(false)} title={`Close ${name}`} testid="close-here">{closing ? (seat.view?.account.positions[0] ? <SeatClose it={it} d={seat} /> : <p className="text-soft">This position is closed.</p>) : null}</Dialog>;

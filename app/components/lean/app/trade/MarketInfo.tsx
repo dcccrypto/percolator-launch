@@ -35,7 +35,7 @@ const Sub: FC<{ children: ReactNode }> = ({ children }) => <span className="mt-1
 
 export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMarkets> }> = ({ it, m }) => {
   const w = useWalletCompat(), acct = useLeanAccount(), ctx = useLeanApp().addons.ctx;
-  const busy = m.busy !== null || acct.actions.busy !== null, per = tokensPer(it), input = it.limitsInput ? withCap(it.limitsInput, it.tokenPrice) : null, limits = input && input !== it.limitsInput ? limitsView(input) : it.limits;
+  const busy = m.busy !== null, per = tokensPer(it), input = it.limitsInput ? withCap(it.limitsInput, it.tokenPrice) : null, limits = input && input !== it.limitsInput ? limitsView(input) : it.limits;
   const mine = !!w.publicKey && !!it.creator && w.publicKey.equals(it.creator);
   const worth = (units: bigint) => usd((units * it.markPrice) / 1_000_000n, 0);
   const lever = input ? marketLeverage(input) : null;

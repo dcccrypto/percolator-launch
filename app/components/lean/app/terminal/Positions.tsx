@@ -3,7 +3,6 @@
 /** The open positions under the chart: every one of the wallet, the one of this market among them, each with what its profit is made of and a Close of its own. */
 import { useState, type FC, type ReactNode } from "react";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
-import { closeNote } from "@/lib/engine/addons/views/market-stale";
 import { POSITION_HEALTH_HINT, healthFigures, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { livePxText, tokenPxText, tokenQtyText, type Per } from "@/lib/engine/per-token";
@@ -13,7 +12,7 @@ import { SeatClose, SeatMoney } from "../../addons/SeatTicket";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { cents, pnlText, pnlTone, usedPct } from "../PositionCells";
 import { SplitLine, signedUsd } from "../SplitLine";
-import { HiddenRiskNotice, perOfRow, walletUnread, type PositionRow, type usePositions } from "../shared";
+import { perOfRow, walletUnread, type PositionRow, type usePositions } from "../shared";
 import { openHere } from "./open-market";
 import { useOrderToast } from "./order-toast";
 
@@ -82,21 +81,18 @@ export const positionCols = ({ here, closeOf, nameOf = (r) => r.name, perOf = (r
 /** `market`, `d`, `onClose`: the market on screen, its desk and the page's own sheet for the close. A position of another market, and all of them on a page without a market, closes in a sheet over the page, with its own desk */
 export const Positions: FC<{ p: OpenPositions; market?: string; d?: SeatDesk; onClose?: () => void }> = ({ p, market, d, onClose }) => {
   const { rows, markets, account } = p, [at, setAt] = useState<string | null>(null), unread = walletUnread(markets.items, account.wallet?.toBase58());
-  const busy = markets.busy !== null || account.actions.busy !== null, asked = rows?.find((r) => r.key === at);
+  const asked = rows?.find((r) => r.key === at);
   if (!account.wallet) return <p className="px-3 py-3 text-soft">Connect a wallet to see your positions.</p>;
   const closeOf = (r: PositionRow): ReactNode => {
     const B = (o: { off?: boolean; busy?: boolean; /** a close is asked for and not filled yet */ asked?: boolean; run: () => void }) => <Button size="s" data-testid="lean-position-close" disabled={o.off} busy={o.busy} onClick={o.run}>{o.asked ? "Closing…" : "Close"}</Button>;
     if (d && onClose && r.key === market && r.item?.bySeat) return B({ off: d.busy !== null, busy: d.busy === "close", asked: d.view?.seat.asked, run: onClose });
     if (r.item?.bySeat) return <Button size="s" data-testid="lean-position-manage" aria-label={`Close ${r.name}`} onClick={() => setAt(r.key)}>{r.item.seat?.seat.asked ? "Closing…" : "Close"}</Button>;
-    if (r.item?.riskCfg) return <>{B({ off: busy, busy: markets.busy === "close position", run: () => void markets.closePosition(r.item!.riskCfg!) })}{closeNote(r.item) ? <span data-testid="lean-close-old-price" className="block whitespace-normal text-label text-warn">{closeNote(r.item)}</span> : null}</>;
-    if (r.core && !r.core.foreign && !r.core.noMatcher) return B({ off: busy, run: () => void account.actions.close(r.core!.marketId, r.core!.side === "long" ? r.core!.size : -r.core!.size) });
     return <span className="text-label text-soft">no close here</span>;
   };
   const cols = positionCols({ here: market, closeOf });
   const said = <Notice tone="warn" testid="lean-positions-unread" className="m-3">{rows?.length ? "Some of your positions could not be read just now." : "Your positions could not be read just now."} It retries on its own.</Notice>;
   return (
     <div data-testid="lean-positions">
-      {rows ? <HiddenRiskNotice rows={rows} account={account.account} /> : null}
       {unread ? said : null}
       {rows?.length === 0 && unread ? null : <DataTable rows={rows} columns={cols} rowKey={(r) => r.key} label="Your open positions" sticky loading={2} rowTestid="lean-position-row" chosen={(r) => r.key === market && (rows?.length ?? 0) > 1}
         rowProps={(r) => ({ "data-market": r.key, "data-side": r.side, "data-health": r.health?.status ?? "none" })} empty={<p data-testid="lean-no-positions" className="px-3 py-3 text-soft">No open positions.</p>} />}

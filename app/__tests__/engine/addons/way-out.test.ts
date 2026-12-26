@@ -1,10 +1,10 @@
 // @vitest-environment node
 /** The table of way-out.ts: for every state of a seat, what gets the money out next. The walk on the real programs (way-out-walk.it.test.ts) shows that it is enough. */
 import { describe, expect, it } from "vitest";
-import { DROP_SLOTS, END_SLOTS, FINISH_PYTH_SLOTS, FINISH_SLOTS, PYTH_LIFE_SLOTS, askOver, waysOut, type Stand } from "@/lib/engine/addons/seat/way-out";
+import { DROP_SLOTS, END_SLOTS, FINISH_SLOTS, askOver, waysOut, type Stand } from "@/lib/engine/addons/seat/way-out";
 import { ALL, PUSH_LIFE } from "@/lib/engine/addons/seat/orders";
 
-const at = (o: Partial<Omit<Stand, "seat">> & { age?: bigint; forced?: boolean; own?: bigint; late?: bigint } = {}): Stand => ({ seat: { asked: o.age !== undefined, forced: !!o.forced, askSlot: 1_000n, ownSlot: 1_000n + (o.late ?? 0n), askQty: o.own ?? (o.forced ? 0n : ALL) }, slot: 1_000n + (o.age ?? 0n), pyth: false, status: 0, dead: null, listed: false, position: { closeSize: 5n }, owed: false, ...o });
+const at = (o: Partial<Omit<Stand, "seat">> & { age?: bigint; forced?: boolean; own?: bigint; late?: bigint } = {}): Stand => ({ seat: { asked: o.age !== undefined, forced: !!o.forced, askSlot: 1_000n, ownSlot: 1_000n + (o.late ?? 0n), askQty: o.own ?? (o.forced ? 0n : ALL) }, slot: 1_000n + (o.age ?? 0n), status: 0, dead: null, listed: false, position: { closeSize: 5n }, owed: false, ...o });
 const steps = (o: Parameters<typeof at>[0]) => waysOut(at(o)).steps, L = PUSH_LIFE;
 
 describe("a position", () => {
@@ -21,7 +21,6 @@ describe("a position", () => {
   });
   it("the controller before c31 (2^63 - 1) takes no wish beside its own, and pays nothing out", () => { const own = (1n << 63n) - 1n; expect(steps({ age: 1n, forced: true, own })).toEqual([]); expect(steps({ age: L, forced: true, own })).toEqual(["finish"]); expect(steps({ age: L + 1n, forced: true, own })).toEqual(["again", "cancel"]); expect(steps({ position: null, age: L, forced: true, own })).toEqual([]); });
   it("a wish for a part, alone", () => expect(steps({ age: 1n, own: 3n })).toEqual([]));
-  it("on a Pyth price it is finished sooner, and it runs out sooner", () => { expect(steps({ age: FINISH_PYTH_SLOTS, pyth: true })).toEqual(["finish"]); expect(steps({ age: PYTH_LIFE_SLOTS, pyth: true })).toEqual(["finish"]); expect(steps({ age: PYTH_LIFE_SLOTS + 1n, pyth: true })).toEqual(["again"]); });
   it("a market that ended, was closed, or left nothing of it: cleared, never an order", () => { for (const o of [{ status: 1 }, { status: 2 }, { status: null }, { position: { closeSize: 0n } }]) expect(steps(o)).toEqual(["clear", "part"]); expect(steps({ status: 1, age: 5n })).toEqual(["clear"]); });
   it("no price any more: ended only after a close was asked in vain; where others trade, only after a day", () => {
     expect(steps({ dead: 5_000n })).toEqual(["close"]); /* and nothing beside it: Core pays nothing out beside a position at an old price (106) */ expect(steps({ dead: 5_000n, age: L })).not.toContain("end"); expect(steps({ dead: 5_000n, age: L + 1n })).toEqual(["again", "end", "cancel"]);
@@ -45,7 +44,7 @@ describe("a gain that only the end of the market can pay (fa-2, review of 26 Dec
   it("never while the price is young, while the gain can still be settled, or once the market ends by itself", () => { for (const o of [{ dead: null }, { stuck: false }, { status: 1 }, { status: 2 }, { status: null }]) { const x = waysOut(stuck(o)); expect(x.steps).toEqual(["take"]); expect(x).not.toHaveProperty("endIn"); } });
 });
 it("no state is without a step or a reason to wait, and every wait ends", () => {
-  for (const status of [0, 1, 2, null]) for (const position of [null, { closeSize: 0n }, { closeSize: 5n }]) for (const forced of [false, true]) for (const pyth of [false, true]) for (const owed of [false, true]) for (const listed of [false, true]) for (const dead of [null, 5_000n, END_SLOTS + 1n]) for (const age of [undefined, 0n, 40n, 70n, 100n, 151n, 10_000n]) {
-    const x = waysOut(at({ status, position, forced, pyth, owed, listed, dead, ...(age === undefined ? {} : { age }) })); expect(x.steps.length > 0 || x.wait !== null).toBe(true); if (age === undefined || age > L) expect(x.steps.length).toBeGreaterThan(0);
+  for (const status of [0, 1, 2, null]) for (const position of [null, { closeSize: 0n }, { closeSize: 5n }]) for (const forced of [false, true]) for (const owed of [false, true]) for (const listed of [false, true]) for (const dead of [null, 5_000n, END_SLOTS + 1n]) for (const age of [undefined, 0n, 40n, 70n, 100n, 151n, 10_000n]) {
+    const x = waysOut(at({ status, position, forced, owed, listed, dead, ...(age === undefined ? {} : { age }) })); expect(x.steps.length > 0 || x.wait !== null).toBe(true); if (age === undefined || age > L) expect(x.steps.length).toBeGreaterThan(0);
   }
 });

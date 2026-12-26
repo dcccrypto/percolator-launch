@@ -2,7 +2,7 @@
 /**
  * Persona 4 (depositor wanting out on worst day) & Persona 5 (returning after a week with old + new market):
  * 1) BufferStakes `seen` ref leaks Wallet A's buffer panel & `said` message into Wallet B on wallet switch.
- * 2) LeanPortfolio `#positions` tab omits ClosedSeats -> returning user with open position in an old/earlier-dex market sees "No open positions."
+ * 2) LeanPortfolio `#positions` tab omits ClosedSeats -> returning user with open position in a market off the list sees "No open positions."
  * 3) LeanWallet faucet claim never refreshes `sol` SWR balance (and button omits SOL).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -35,8 +35,6 @@ vi.mock("@solana/spl-token", async (orig) => ({
 vi.mock("@/lib/engine/addons/my-money", () => ({
   readBuffers: async (_c: unknown, w: PublicKey) => h.stakesByWallet.get(w.toBase58()) ?? [],
   readLeft: async () => ({ left: h.leftSeats, unread: 0 }),
-  poolsElsewhere: async () => [],
-  readElsewhere: async () => ({ sum: 0n, unread: 0 }),
 }));
 vi.mock("@/hooks/useWalletCompat", () => ({
   useWalletCompat: () => ({ publicKey: h.wallet, signTransaction: async <T,>(t: T) => t }),
@@ -158,7 +156,7 @@ describe("P4 & P5: Portfolio, Buffer, Wallet real-user failures", () => {
     expect(screen.queryByTestId("buffer-stakes")).toBeNull();
   });
 
-  it("REPRO (Idea #5a): returning user with open position in an old/earlier-dex market clicks Portfolio -> Positions and is told 'No open positions.'", async () => {
+  it("REPRO (Idea #5a): returning user with open position in a market off the list clicks Portfolio -> Positions and is told 'No open positions.'", async () => {
     const oldMarket = key(), oldSeat = key(), oldCfg = key();
     h.leftSeats = [{
       address: oldSeat,
@@ -182,7 +180,7 @@ describe("P4 & P5: Portfolio, Buffer, Wallet real-user failures", () => {
     expect((await screen.findByTestId("closed-seat-position")).textContent).toContain("long");
   });
 
-  it("CONTROL (Idea #5a): on Portfolio -> Overview, the same old/earlier-dex open position IS displayed", async () => {
+  it("CONTROL (Idea #5a): on Portfolio -> Overview, the same open position IS displayed", async () => {
     const oldMarket = key(), oldSeat = key(), oldCfg = key();
     h.leftSeats = [{
       address: oldSeat, rcfg: oldCfg, pool: { market: oldMarket, cfg: oldCfg, dex: key() },

@@ -8,7 +8,6 @@
  */
 import { tokenBoxText, type Per } from "@/lib/engine/per-token";
 import { previewOrder, maxOrderQty, poolRoom, type LimitsInput } from "./limits";
-import { formatUnits, parseUnits } from "../../units";
 import { slotSeconds } from "../../slot-time";
 
 export const LIMIT_TOLERANCE_BPS = 100n;

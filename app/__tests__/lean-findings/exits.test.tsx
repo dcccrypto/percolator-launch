@@ -152,13 +152,13 @@ describe("everything out of a seat without a position", () => {
   it("the market has ended: the gain is claimed, also when nothing else is there", async () => { for (const capital of [100n * U, 0n]) { const x = await leaving({ gain: 25n * U, status: 2, capital }); expect(x.ops[0]).toBe("core 17"); expect(x.closes).toBe(true); expect(x.ops.at(-1)).toBe(CLOSE); } });
 });
 
-describe("a close on a Pyth price can be filled from 12 to 20 s after it was asked", () => {
-  // 0.4 s a slot, and not this computer's clock: the servers are at slot 1000
-  it.each([[29n, false], [38n, true], [50n, true], [60n, false]])("asked %s slots ago: finish is offered %s", (age, offered) => {
+describe("an asked close can be finished by the wallet once nobody else has filled it", () => {
+  // counted in slots, not by this computer's clock: the servers are at slot 1000
+  it.each([[29n, false], [61n, false], [62n, true], [100n, true], [10_000n, false]])("asked %s slots ago: finish is offered %s", (age, offered) => {
     render(<SeatClose it={item({ official: true, label: "SOL", asset: "SOL" })} d={desk({ view: seatView({ side: "long", size: U, asked: true, askSlot: 1_000n - age }) })} />);
     expect(screen.queryByTestId("seat-settle") !== null).toBe(offered);
     // nobody has filled it by then: the page does not go on saying that it closes without them
-    if (age < 55n) expect(screen.getByTestId("seat-asked").textContent).toMatch(offered ? /nobody has filled it yet\. Finish it yourself now/ : /It fills at the next price/);
+    if (age < 100n) expect(screen.getByTestId("seat-asked").textContent).toMatch(offered ? /nobody has filled it yet\. Finish it yourself now/ : /It fills at the next price/);
   });
 });
 

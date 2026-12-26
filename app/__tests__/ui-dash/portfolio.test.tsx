@@ -7,12 +7,12 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 
 const U = 1_000_000n, key = () => Keypair.generate().publicKey, me = key();
 const h = vi.hoisted(() => ({
-  items: [] as unknown[] | undefined, balance: 0n as bigint | null, balanceError: null as string | null, left: [] as unknown[], leftUnread: 0, leftHangs: false, pools: [] as unknown[], live: null as unknown, wallet: null as unknown, earnings: null as null | ((records: unknown[]) => Promise<Map<string, unknown>>), onPlan: null as null | (() => void), addonsError: null as string | null, sol: null as null | ((w: string) => Promise<number>), desk: null as unknown, entry: null as bigint | null, buffers: [] as unknown[], trades: [] as unknown[] | undefined, tradesError: null as string | null,
+  items: [] as unknown[] | undefined, balance: 0n as bigint | null, balanceError: null as string | null, left: [] as unknown[], leftUnread: 0, leftHangs: false, live: null as unknown, wallet: null as unknown, earnings: null as null | ((records: unknown[]) => Promise<Map<string, unknown>>), onPlan: null as null | (() => void), addonsError: null as string | null, sol: null as null | ((w: string) => Promise<number>), desk: null as unknown, entry: null as bigint | null, buffers: [] as unknown[], trades: [] as unknown[] | undefined, tradesError: null as string | null,
   names: new Map<string, { name: string; mint: string | null }>(), noNames: false, replaced: [] as string[], desks: [] as string[], faucet: true, itemsError: null as string | null,
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {}, replace: (x: string) => { h.replaced.push(x); } }), usePathname: () => "/portfolio", useParams: () => ({}) }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
-vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.buffers, readLeft: async () => (h.leftHangs ? new Promise(() => {}) : { left: h.left, unread: h.leftUnread }), poolsElsewhere: async () => h.pools, readElsewhere: async () => ({ sum: 0n, unread: 0 }) }));
+vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.buffers, readLeft: async () => (h.leftHangs ? new Promise(() => {}) : { left: h.left, unread: h.leftUnread }) }));
 vi.mock("@/lib/engine/addons/views/market-names", async (orig) => ({ ...(await orig<object>()), namesOf: async () => { if (h.noNames) throw new Error("429"); return h.names; } }));
 vi.mock("@/hooks/lean/addons/useSeat", () => ({ useSeat: (_c: unknown, it: { address: PublicKey }) => { h.desks.push(it.address.toBase58()); return h.desk ?? { view: { account: { positions: [{}] } }, status: null }; } }));
 vi.mock("@/components/lean/addons/SeatTicket", () => ({ SeatTicket: () => null, SeatClose: () => <div data-testid="seat-close-stub" />, SeatMoney: () => <div data-testid="seat-money-stub" />, SeatStatusLine: ({ d }: { d: { status: { text: string } | null } }) => (d.status ? <p data-testid="seat-status-stub">{d.status.text}</p> : null) }));
@@ -58,7 +58,7 @@ const old = (at: PublicKey) => ({ address: key(), rcfg: key(), pool: { market: a
 const show = () => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><LeanPortfolio /></SWRConfig>);
 const text = (id: string) => screen.getByTestId(id).textContent, said = () => document.body.textContent!;
 
-beforeEach(() => { Object.assign(h, { items: [], balance: 1_000n * U, balanceError: null, left: [], leftUnread: 0, leftHangs: false, pools: [], live: null, wallet: null, earnings: null, onPlan: null, addonsError: null, sol: null, desk: null, entry: null, buffers: [], trades: [], tradesError: null, names: new Map(), noNames: false, replaced: [], desks: [], faucet: true, itemsError: null }); window.history.replaceState(null, "", "/portfolio"); });
+beforeEach(() => { Object.assign(h, { items: [], balance: 1_000n * U, balanceError: null, left: [], leftUnread: 0, leftHangs: false, live: null, wallet: null, earnings: null, onPlan: null, addonsError: null, sol: null, desk: null, entry: null, buffers: [], trades: [], tradesError: null, names: new Map(), noNames: false, replaced: [], desks: [], faucet: true, itemsError: null }); window.history.replaceState(null, "", "/portfolio"); });
 afterEach(cleanup);
 
 describe("the portfolio", () => {
@@ -190,9 +190,6 @@ describe("an answer is not lost, and what is not known is not said", () => {
     const r = render(page()); await waitFor(() => expect(text("portfolio-total")).toBe("$2,005.00"));
     h.wallet = other; r.rerender(page()); await waitFor(() => expect(screen.getByTestId("portfolio-total").getAttribute("aria-label")).toBe("Loading")); await new Promise((x) => setTimeout(x, 30)); expect(screen.getByTestId("portfolio-total").getAttribute("aria-label")).toBe("Loading");
   });
-  it("liquidity in an earlier market counts with what its open positions hold", async () => {
-    h.pools = [{ cfg: key(), market: key(), dex: key(), lpAuth: me, capital: 100n * U, locked: 900n * U, empty: false }]; show(); await waitFor(() => expect(text("portfolio-markets-worth")).toBe("$1,000.00"));
-  });
   it("a stopped live price is said in words, and a token's flags stay beside its name", async () => {
     h.live = { state: "stopped", px: 100n * U }; h.items = [market("RAY", { long: true, more: { flags: ["copycat"] } })]; show();
     await waitFor(() => expect(text("lean-position-stopped")).toMatch(/^The live price has stopped\. On chain it is \$100/)); expect(text("lean-position-flags")).toBe(flagWords(["copycat"]).join(", "));
@@ -290,7 +287,7 @@ describe("sums and names", () => {
   });
   it("a relay's feed gives the token's name and picture; a feed nobody lists gives none", () => {
     const feed = key(), relay = { sourceAccount: feed, sourceFeedId: Buffer.alloc(32, 7) } as never, f = { feed: feed.toBase58(), mint: "M", displaySymbol: "1000Fartcoin", unitExp: -9, flags: [] };
-    expect(nameOfRelay(relay, { feeds: [f] } as never, undefined)).toMatchObject({ name: "Fartcoin", mint: "M", unitExp: -9 });
-    expect(nameOfRelay(relay, { feeds: [] }, { BTC: { feedId: "0x" + "07".repeat(32) } })).toEqual({ name: "BTC", mint: null }); expect(nameOfRelay(relay, null, undefined)).toBeNull();
+    expect(nameOfRelay(relay, { feeds: [f] } as never)).toMatchObject({ name: "Fartcoin", mint: "M", unitExp: -9 });
+    expect(nameOfRelay(relay, { feeds: [] })).toBeNull(); expect(nameOfRelay(relay, null)).toBeNull();
   });
 });

@@ -10,7 +10,6 @@
  *  - `launcher.so` ACCEPTS `launchMarket` + `activate` (`verified = 2`)!
  *  - `risk_controller.so` ACCEPTS `initRisk` with `spreadBps = 7500` (75%)!
  *  - `readMarketItems` + `visibleItems` LIST IT with `unlisted: undefined` (visible to ALL traders)!
- *  - `listLauncherMarkets` LISTS IT as `verified: true`!
  *  - `useSeat.trade` SIGNS ORDERS FOR IT (`it.mint === undefined`, `it.unlisted === false`)!
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +17,6 @@ import { Keypair } from "@solana/web3.js";
 import { MARKET_SIZE, PORTFOLIO_SIZE, depositCollateral, insInitPool, companions } from "@percolator/lean";
 import { realWorld, SDK, U } from "../engine/addons/real-world";
 import { readMarketItems, visibleItems } from "@/lib/engine/addons/views/read";
-import { listLauncherMarkets } from "@/lib/engine/addons/launcher/reads";
 import { FUNDING_CFG } from "@/lib/engine/addons/launcher/plans";
 import { invalidateReads } from "@/lib/engine/poll";
 
@@ -39,7 +37,7 @@ describe.skipIf(!SDK)("aw2-16: Real-program hostile VERIFIED Pyth market (90% IM
     expect(honest!.limitsInput!.cfg.spreadBps).toBe(20n);
   }, 60_000);
 
-  it("repro: permissionless verified Pyth market with 75% spread & 90% IM is listed as visible/verified by readMarketItems & listLauncherMarkets", async () => {
+  it("repro: permissionless verified Pyth market with 75% spread & 90% IM is listed as visible/verified by readMarketItems", async () => {
     const s = await realWorld("verified", PRICE);
     const { w, x, ctx } = s;
 
@@ -105,9 +103,7 @@ describe.skipIf(!SDK)("aw2-16: Real-program hostile VERIFIED Pyth market (90% IM
     invalidateReads();
     const afterAll = await readMarketItems(ctx, null);
     const afterVisible = visibleItems(afterAll, null);
-    const launchedList = await listLauncherMarkets(ctx);
     const evilItem = afterVisible.find((m) => m.address.equals(kp.publicKey));
-    const evilLauncher = launchedList.find((m) => m.market.equals(kp.publicKey));
 
     console.log("REPRO-16 (real-program hostile verified Pyth market):", {
       visibleInMarketsList: !!evilItem,
@@ -115,7 +111,6 @@ describe.skipIf(!SDK)("aw2-16: Real-program hostile VERIFIED Pyth market (90% IM
       spreadBps: evilItem?.limitsInput?.cfg.spreadBps?.toString(),
       imBps: evilItem?.margins?.imBps?.toString(),
       tradeFeeBps: evilItem?.margins?.tradeFeeBps?.toString(),
-      verifiedInLauncherList: evilLauncher?.verified,
     });
 
     // Expected: a 75%-spread, 90%-IM hostile market MUST NOT appear in visibleItems for traders!

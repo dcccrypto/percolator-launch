@@ -3,17 +3,23 @@
 import { describe, it, expect } from "vitest";
 import { companions, parseMarket, parsePortfolio, type Market } from "@percolator/lean";
 import { closeLine, seatAccount } from "@/lib/engine/addons/seat/read";
-import { LeanAdapter, memoryHints } from "@/lib/engine/lean";
+import { LeanAdapter } from "@/lib/engine/lean";
 import { portfolioHealth } from "@/lib/engine/leg-health";
 import { FixtureConnection, type Fixture } from "./helpers/fixture-connection";
-import { BTC_MARK, ETH_ENTRY_K, key, marketBytes, portfolioBytes, rewriteDeployment, rewriteFixture } from "./helpers/rewrite-chain";
+import { BTC_MARK, ETH_ENTRY_K, SLOT, key, marketBytes, portfolioBytes, rewriteDeployment, rewriteFixture } from "./helpers/rewrite-chain";
 
 const deployment = rewriteDeployment();
-const adapterOn = (fx: Fixture) => new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment, memoryHints());
+const adapterOn = (fx: Fixture) => new LeanAdapter(new FixtureConnection(fx).asConnection(), deployment);
+/** the account view of one portfolio of the fixture, from the state as it was read (LeanAdapter.accountOf) */
+const view = (fx: Fixture, name: string) => {
+  const bytes = (n: string) => Buffer.from(fx.accounts.find((a) => a.address === key(n).toBase58())!.b64, "base64");
+  const markets = new Map(["BTC", "ETH"].map((s) => [key(s).toBase58(), parseMarket(bytes(s))]));
+  return adapterOn(fx).accountOf(key(`${name}-portfolio`), parsePortfolio(bytes(`${name}-portfolio`)), markets, SLOT);
+};
 
 describe("EngineAccount.health", () => {
-  it("every open position has its own health and a liquidation price; the account figure is the old equity", async () => {
-    const acct = (await adapterOn(rewriteFixture()).findAccount(key("holder")))!;
+  it("every open position has its own health and a liquidation price; the account figure is the old equity", () => {
+    const acct = view(rewriteFixture(), "holder");
     expect(acct.positions.length).toBe(2);
     for (const p of acct.positions) {
       expect(p.health, p.symbol).toBeDefined();
@@ -41,12 +47,12 @@ describe("EngineAccount.health", () => {
     expect(close(liq(user).health!.liqPrice!, (70n * U * 10_000n) / 8_750n)).toBe(true); expect(close(liq(plain).health!.liqPrice!, (70n * U * 10_000n) / 9_000n)).toBe(true);
     expect(liq(user).maintenanceMargin).toBe(10n * U); // what Core itself holds is shown as it is
   });
-  it("an account with no open position has no health to show on any row", async () => {
-    const acct = (await adapterOn(rewriteFixture()).findAccount(key("idle")))!;
+  it("an account with no open position has no health to show on any row", () => {
+    const acct = view(rewriteFixture(), "idle");
     expect(acct.positions).toEqual([]);
     expect(acct.health).toBeUndefined();
   });
-  it("the unpaid gain of a closed position counts: its market is read too", async () => {
+  it("the unpaid gain of a closed position counts: its market is taken into the figure", () => {
     const fx = rewriteFixture(), row = fx.accounts.find((a) => a.address === key("holder-portfolio").toBase58())!;
     row.b64 = portfolioBytes({ owner: key("holder"), capital: 1_000_000_000n, legs: [
       { market: key("ETH"), marketId: 2n, side: 1, rawBasis: 1_000_000n, entryK: ETH_ENTRY_K, mm: 150_000_000n, im: 300_000_000n },
@@ -54,7 +60,7 @@ describe("EngineAccount.health", () => {
     ] }).toString("base64");
     // the market's books owe that gain (and hold nothing to pay it with)
     fx.accounts.find((a) => a.address === key("BTC").toBase58())!.b64 = marketBytes({ marketId: 1n, mark: BTC_MARK, totalPosPnl: 7_000_000n }).toString("base64");
-    const acct = (await adapterOn(fx).findAccount(key("holder")))!;
+    const acct = view(fx, "holder");
     expect(acct.positions.map((p) => p.symbol)).toEqual(["ETH"]);
     expect(acct.equity).toBe(1_000_000_000n + 150_000_000n + 100_000_000n + 7_000_000n);
     expect(acct.health!.account.equity).toBe(acct.equity);

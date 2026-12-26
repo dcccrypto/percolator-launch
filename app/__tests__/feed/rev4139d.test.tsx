@@ -73,7 +73,7 @@ describe("D1 the overlay drops a pushed mark because of the time the read ENDED,
   it("control: the same with a file that is not old", async () => { const x = await wrongFor(null, 290_000, true, visitor(0)); expect(x.secs).toBeLessThanOrEqual(2); });
   /** wallet: the accounts are answered early in the read, the rest of it waits for a busy RPC */
   const slow = (rest: number) => { const chain = { mark: 100_000_000n }; h.read = async () => { const x = item(chain.mark); await new Promise((ok) => setTimeout(ok, rest)); return [x]; }; return chain; };
-  it("RED idle wallet, live feed, a 12 s read whose accounts were answered first, the mark moves meanwhile and is pushed", async () => {
+  it("RED connected wallet, live feed, a 12 s read whose accounts were answered first, the mark moves meanwhile and is pushed", async () => {
     const x = await wrongFor(A, 305_000, true, slow(12_000)); expect(x.strip || x.secs <= 60, JSON.stringify(x)).toBe(true);
   });
   it("control: the same without a live feed", async () => { const x = await wrongFor(A, 50_000, false, slow(12_000)); expect(x.secs).toBeLessThanOrEqual(60); });
@@ -82,8 +82,8 @@ describe("D1 the overlay drops a pushed mark because of the time the read ENDED,
 describe("D2 a visitor's market lists are not read again on a reset while the feed stays live", () => {
   it.each([["wallet", A], ["visitor", null]] as const)("%s: both lists are read within 5 s of a reset", async (_n, me) => {
     let base = 0, list = 0; h.read = async () => { list++; return [item(1n)]; };
-    const adapter = { getMarkets: async () => { base++; return [{ n: base }]; }, findAccount: async () => null, quoteTokenAccount: async (o: PublicKey) => o } as never, conn = { getTokenAccountBalance: async () => ({ value: { amount: "1" } }) } as never, store = new Map();
-    renderHook(() => { const d = useLeanData(adapter, conn, me, undefined, { list: false, account: false }); useMarketLimits(CTX, me, undefined, { ticket: false, maySlow: !!d.idle }); }, { wrapper: ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => store }}>{children}</SWRConfig> });
+    const adapter = { getMarkets: async () => { base++; return [{ n: base }]; }, quoteTokenAccount: async (o: PublicKey) => o } as never, conn = { getTokenAccountBalance: async () => ({ value: { amount: "1" } }) } as never, store = new Map();
+    renderHook(() => { useLeanData(adapter, conn, me, undefined, { list: false, account: false }); useMarketLimits(CTX, me, undefined, { ticket: false, maySlow: !me }); }, { wrapper: ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => store }}>{children}</SWRConfig> });
     act(() => setConnected(true)); for (let i = 0; i < 12; i++) { act(() => beat()); await wait(5_000); }
     const b = base, l = list; act(() => applyFeedEvent({ kind: "reset" })); await wait(5_000); expect({ base: base > b, list: list > l }).toEqual({ base: true, list: true });
   });
@@ -92,20 +92,19 @@ describe("D2 a visitor's market lists are not read again on a reset while the fe
 describe("D3 random runs, harsher: reads up to 280 s, some that never end, 85 % refusals, bursts, wallet switches, own trades during a hung read", () => {
   async function play(seed: number): Promise<{ shown: number; replaced: number }> {
     const r = rng(seed), pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)];
-    const maxRead = pick([1_000, 20_000, 90_000, 280_000]), pBad = pick([0, 0.5, 0.85]), pHang = pick([0, 0.1, 0.3]), idle = r() < 0.5;
+    const maxRead = pick([1_000, 20_000, 90_000, 280_000]), pBad = pick([0, 0.5, 0.85]), pHang = pick([0, 0.1, 0.3]);
     let me: PublicKey | null = A, ticket = true, calm = false; const running = new Map<string, number>(); let refreshes = 0, most = 0, replaced = 0;
     const rpc = <T,>(key: string, v: () => T): Promise<T> => {
       const n = (running.get(key) ?? 0) + 1; running.set(key, n); if (!refreshes) most = Math.max(most, n); const x = v(), bad = !calm && r() < pBad, hang = !calm && r() < pHang;
       return new Promise<T>((ok, no) => { if (hang) { setTimeout(() => running.set(key, running.get(key)! - 1), 299_900); return; } setTimeout(() => { running.set(key, running.get(key)! - 1); if (bad) no(new Error("429")); else ok(x); }, calm ? 200 : 20 + r() * maxRead); });
     };
-    const acct = (o: PublicKey) => ({ address: o, owner: o, equity: BigInt(Date.now()), capital: 1n, lockedMargin: 0n, totalInitialMargin: idle ? 0n : 1n, positions: idle ? [] : [{ marketId: "m", marketAddress: M.toBase58() }] });
-    const adapter = { getMarkets: () => rpc(me ? "list" : "v", () => [{ at: Date.now() }]), findAccount: (o: PublicKey) => rpc(`a:${o.toBase58()}`, () => acct(o)), quoteTokenAccount: async (o: PublicKey) => o } as never;
-    const conn = { getTokenAccountBalance: (o: PublicKey) => rpc(`b:${o.toBase58()}`, () => ({ value: { amount: String(Date.now()) } })) } as never;
+    const adapter = { getMarkets: () => rpc(me ? "list" : "v", () => [{ at: Date.now() }]), quoteTokenAccount: async (o: PublicKey) => o } as never;
+    const conn = { getTokenAccountBalance: (o: PublicKey) => rpc(`b:${o.toBase58()}`, () => ({ value: { amount: String(Date.now() * 10 + (o.equals(A) ? 1 : 2)) } })) } as never;
     h.read = (_c: unknown, o: PublicKey | null) => rpc(`l:${o?.toBase58()}`, () => [{ ...item(BigInt(Date.now())), label: o?.toBase58() }]);
     const store = new Map();
-    const hook = renderHook(({ me, ticket }: { me: PublicKey | null; ticket: boolean }) => { const data = useLeanData(adapter, conn, me, undefined, { list: ticket, account: ticket }); return { data, m: useMarketLimits(CTX, me, undefined, { ticket, maySlow: !!data.idle }) }; }, { wrapper: ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => store }}>{children}</SWRConfig>, initialProps: { me: A as PublicKey | null, ticket: true } });
+    const hook = renderHook(({ me, ticket }: { me: PublicKey | null; ticket: boolean }) => { const data = useLeanData(adapter, conn, me, undefined, { list: ticket, account: ticket }); return { data, m: useMarketLimits(CTX, me, undefined, { ticket, maySlow: !me }) }; }, { wrapper: ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => store }}>{children}</SWRConfig>, initialProps: { me: A as PublicKey | null, ticket: true } });
     const go = () => hook.rerender({ me, ticket }); let shown = 0, blank = 0; const log: string[] = []; const acted = new Map<string, number>(), last = new Map<string, number>();
-    const own = () => { if (!me) return; refreshes++; replaced++; const k = me.toBase58(); if (r() < 0.5) hook.result.current.data.seedAccount(acct(me) as never); acted.set(k, Date.now()); void hook.result.current.data.refresh(); void hook.result.current.m.refresh(); };
+    const own = () => { if (!me) return; refreshes++; replaced++; const k = me.toBase58(); acted.set(k, Date.now()); void hook.result.current.data.refresh(); void hook.result.current.m.refresh(); };
     const ev: [string, () => void][] = [
       ["own row", () => applyFeedEvent({ kind: "trade", row: { trader: (me ?? A).toBase58() } })], ["reset", () => applyFeedEvent({ kind: "reset" })], ["mark", () => applyFeedEvent({ kind: "marks", asOf: Date.now(), marks: [{ market: M.toBase58(), markE6: String(1 + Math.floor(r() * 1e6)), ageMs: 1 }] })],
       ["burst", () => { for (let i = 0; i < 100; i++) ev[i % 3][1](); }], ["drop", () => setConnected(false)], ["open", () => { setConnected(true); beat(); }], ["ws", () => beat("down")], ["wallet", () => { me = pick([A, B, null]); blank = 0; go(); }], ["page", () => { ticket = !ticket; blank = 0; go(); }], ["own trade", own],
@@ -114,8 +113,8 @@ describe("D3 random runs, harsher: reads up to 280 s, some that never end, 85 % 
     const check = () => {
       const now = Date.now(), { data, m } = hook.result.current; if (!me) return; const k = me.toBase58();
       const late = [data.overdue!(now), m.overdue!(now)].some((x) => x !== null), waits = [data.waiting!(now), m.waiting!(now)].some((x) => x !== null);
-      if (data.account && !data.account.owner.equals(me)) fail("another wallet's account"); if (m.items?.[0] && m.items[0].label !== k) fail("another wallet's list");
-      const seen: [string, number, number | undefined][] = [["account", 10_000, data.account ? Number(data.account.equity) : undefined], ["base", 10_000, (data.markets?.[0] as { at?: number } | undefined)?.at], ["balance", 30_000, typeof data.tokenBalance === "bigint" ? Number(data.tokenBalance) : undefined], ["limits", 30_000, m.items?.[0] ? Number(m.items[0].markPrice) : undefined]];
+      if (typeof data.tokenBalance === "bigint" && data.tokenBalance % 10n !== (me.equals(A) ? 1n : 2n)) fail("another wallet's balance"); if (m.items?.[0] && m.items[0].label !== k) fail("another wallet's list");
+      const seen: [string, number, number | undefined][] = [["base", 10_000, (data.markets?.[0] as { at?: number } | undefined)?.at], ["balance", 30_000, typeof data.tokenBalance === "bigint" ? Number(data.tokenBalance / 10n) : undefined], ["limits", 30_000, m.items?.[0] ? Number(m.items[0].markPrice) : undefined]];
       let none = false;
       for (const [name, old, at] of seen) {
         if (at === undefined) { none = true; last.delete(`${name}:${k}`); continue; } shown++; // (a number that was held back and is shown again on a display page did not land now)
@@ -129,7 +128,7 @@ describe("D3 random runs, harsher: reads up to 280 s, some that never end, 85 % 
     if (most > 1) fail(`${most} reads of one key without an own action`);
     // the RPC is well again: a hung read holds its key for 5 min at most, or until the user presses refresh
     calm = true; me = A; ticket = true; go(); await act(async () => { void hook.result.current.data.refresh(); void hook.result.current.m.refresh(); }); await wait(2_000); const e = hook.result.current, n = Date.now();
-    if (!e.data.account || e.data.tokenBalance == null || !e.data.markets || !e.m.items || e.data.overdue!(n) !== null || e.m.overdue!(n) !== null) fail("refresh did not bring everything back");
+    if (e.data.tokenBalance == null || !e.data.markets || !e.m.items || e.data.overdue!(n) !== null || e.m.overdue!(n) !== null) fail("refresh did not bring everything back");
     hook.unmount(); return { shown, replaced };
   }
   it.each([[910_001, 40], [920_001, 40], [930_001, 40], [940_001, 40], [950_001, 40]])("seeds from %i, %i runs of 15 min", async (from, n) => { let s = 0, o = 0; for (let i = from; i < from + n; i++) { const x = await play(i); s += x.shown; o += x.replaced; cleanup(); _resetStore(); _resetWants(); _resetFeeds(); } (await import("node:fs")).appendFileSync("/tmp/rev4139d.txt", `from ${from}: numbers checked ${s}, own actions ${o}\n`); expect(s).toBeGreaterThan(5_000); expect(o).toBeGreaterThan(100); }, 300_000);

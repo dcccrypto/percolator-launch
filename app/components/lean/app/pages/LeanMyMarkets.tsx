@@ -36,13 +36,13 @@ const WithdrawPanel = ({ w, cfg, wallet }: { w: Withdraw; cfg: ClosedMarket["ris
 const block = "border-t border-line p-3", tiles = "mt-3 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4";
 
 /** a market whose account is gone (closed): the network may still pay what the settlement accounts and the LP hold; the test run before sending says whether it does */
-function ClosedMarketCard({ c, wallet, w, fees, named }: { c: ClosedMarket; wallet: Wallet; w: Withdraw; fees?: ReactNode; named: Named }) {
+function ClosedMarketCard({ c, wallet, w, named }: { c: ClosedMarket; wallet: Wallet; w: Withdraw; named: Named }) {
   const id = c.market.toBase58(), n = named(id);
   return (
     <div data-testid={`lean-my-closed-${id}`} className={block}>
-      <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} sub={<>{c.earlier ? "Not listed any more" : "Closed"} · <AddressLine bare address={id} label="address" /></>} />
-      {c.earlier ? null : <p className="mt-2">It was not found on the network any more. Liquidity left in it may still be paid: press Withdraw to find out.</p>}
-      <div className={tiles}>{fees}{w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={c.market} disabled={w.busy} /> : null}
+      <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} sub={<>Closed · <AddressLine bare address={id} label="address" /></>} />
+      <p className="mt-2">It was not found on the network any more. Liquidity left in it may still be paid: press Withdraw to find out.</p>
+      <div className={tiles}>{w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={c.market} disabled={w.busy} /> : null}
         {c.lpAuth && c.lpAuth.equals(wallet) ? <div className="col-span-2 [&>div]:mt-0"><WithdrawPanel w={w} cfg={c.riskCfg} wallet={wallet} /></div> : null}</div>
     </div>
   );
@@ -83,7 +83,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, intoPoo
 
 export default function LeanMyMarkets({ named }: { /** what the page calls a market, listed or not */ named?: Named }) {
   const app = useLeanApp(), w = useWalletCompat(), m = useOrderedMarkets(), lm = useLeanMarkets();
-  const account = useLeanAccount(), accountBusy = account.actions.busy !== null, busy = lm.busy !== null || accountBusy;
+  const account = useLeanAccount(), busy = lm.busy !== null;
   const [showEnded, setShowEnded] = useState(false);
   const wallet = w.publicKey ?? null;
   const called: Named = named ?? ((k) => { const it = m.items?.find((x) => x.address.toBase58() === k); return it ? { name: m.nameOf(it), mint: it.mint ?? null, listed: true, per: tokensPer(it) } : { name: NAMELESS, mint: null, listed: false, per: null }; });
@@ -96,8 +96,8 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const endedAll = mine.filter((it) => marketGroup(it) === "ended");
   const closedHolding = closedMine.filter((c) => c.holds), closedEmpty = closedMine.filter((c) => !c.holds);
   const wd: Withdraw = { ctx: app.addons.ctx, lm, busy };
-  // fees of the markets this wallet launched: an ended market can still hold some. Whose they are is what the record itself says (`earned`): a market off the list does not name its creator
-  const earnings = useEarnings(app.addons.ctx, [...mine.flatMap((it) => (it.record ? [it.record] : [])), ...closedMine.flatMap((c) => (c.record ? [c.record] : []))]);
+  // fees of the markets this wallet launched: an ended market can still hold some. Whose they are is what the record itself says (`earned`)
+  const earnings = useEarnings(app.addons.ctx, mine.flatMap((it) => (it.record ? [it.record] : [])));
   const claiming = useClaim(app.addons.ctx, wallet, (fresh) => (fresh ? earnings.mutate((old) => new Map([...(old ?? []), ...fresh]), { revalidate: false }) : earnings.mutate()));
   const earned = [...(earnings.data?.values() ?? [])].filter((e) => !!wallet && e.creator.equals(wallet));
   const feesOf = (market: PublicKey, /** it has a launch record of this wallet, so it can earn */ earns: boolean) => { const e = earned.find((x) => x.market.equals(market)); return e ? <MarketEarnings e={e} c={claiming} disabled={busy} /> : earns && app.addons.ctx ? <StatTile label="Earned" value={earnings.data || earnings.error ? null : undefined} /> : null; };
@@ -136,7 +136,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
               <div className={active.length + holding.length + closedHolding.length > 1 ? "grid gap-px xl:grid-cols-2 xl:[&>*:nth-child(even)]:border-l" : ""}>
               {active.map((it) => card(it, true))}
               {holding.map((it) => card(it))}
-              {closedHolding.map((c) => <ClosedMarketCard key={c.market.toBase58()} c={c} wallet={wallet} w={wd} fees={earned.some((e) => e.market.equals(c.market) && e.claimable + e.claimed > 0n) ? feesOf(c.market, true) : null} named={called} />)}
+              {closedHolding.map((c) => <ClosedMarketCard key={c.market.toBase58()} c={c} wallet={wallet} w={wd} named={called} />)}
               </div>
               {folded > 0 ? (
                 <div data-testid="lean-my-markets-ended">

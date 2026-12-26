@@ -105,7 +105,7 @@ export async function readSeats(ctx: AddonsContext, pools: readonly { cfg: Publi
   return out;
 }
 /** the seat after that transaction: its signed size, and whether a close is still asked for (the program can end one without a fill, or fill a part) */
-export async function seatAfter(/** seen from the pool's own dex */ ctx: AddonsContext, p: Pool, wallet: PublicKey, signature: string): Promise<{ held: bigint; asked: boolean }> {
+export async function seatAfter(ctx: AddonsContext, p: Pool, wallet: PublicKey, signature: string): Promise<{ held: bigint; asked: boolean }> {
   let slot: number | undefined;
   for (let i = 0; i < 5 && !slot; i++) { if (i) await new Promise((r) => setTimeout(r, 400)); slot = await ctx.conn.getSignatureStatus(signature, { searchTransactionHistory: true }).then((r) => r.value?.slot, () => undefined); }
   // a node that does not know the transaction yet would show the seat from before it

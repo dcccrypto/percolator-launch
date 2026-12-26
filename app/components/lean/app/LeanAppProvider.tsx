@@ -10,7 +10,7 @@ import { usePathname } from "next/navigation";
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { useWatchWallet } from "@/hooks/lean/usePress";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
-import { useLeanAdapter, useLeanData, useLeanActions, type LeanData, type LeanActions } from "@/hooks/lean/useLeanEngine";
+import { useLeanAdapter, useLeanData, type LeanData } from "@/hooks/lean/useLeanEngine";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { useMarketLimits, type MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import { useLeanFaucet } from "@/hooks/lean/useLeanFaucet";
@@ -43,7 +43,7 @@ export interface LeanApp {
   addons: { ctx: AddonsContext | null; caps: AddonCapabilities | null; error: string | null; loaded: boolean };
 }
 
-type LeanAccount = LeanData & { actions: LeanActions; wallet: PublicKey | null; quoteDecimals: number };
+type LeanAccount = LeanData & { wallet: PublicKey | null; quoteDecimals: number };
 type LeanMarkets = MarketLimitsData & {
   /** the last known list, until `items` are there and whole: to look at, and without the wallet's own part (first-look.ts, look.ts) */
   early?: MarketItem[] | undefined;
@@ -87,9 +87,8 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   // which numbers an amount on this page depends on (lib/feed/surfaces.ts): those keep their own read interval whatever the push feed says
   const surface = surfaceOf(usePathname());
   const data = useLeanData(adapter, connection, wallet, undefined, surface);
-  const actions = useLeanActions(adapter, connection, data.refresh, data.seedAccount);
-  const account: LeanAccount = { ...data, actions, wallet, quoteDecimals: info?.quoteDecimals ?? 6 };
-  const m = useMarketLimits(addons.ctx, wallet, undefined, { ticket: surface.list, maySlow: !!data.idle }, data.refresh);
+  const account: LeanAccount = { ...data, wallet, quoteDecimals: info?.quoteDecimals ?? 6 };
+  const m = useMarketLimits(addons.ctx, wallet, undefined, { ticket: surface.list, maySlow: !wallet }, data.refresh);
   const mine = useSyncExternalStore(onLaunched, justLaunched, () => NONE);
   const listed = useMemo(() => {
     const read = withStaleMarkets(m.items);
@@ -149,14 +148,14 @@ export function useLeanApp(): LeanApp {
   return v;
 }
 
-/** the connected wallet's trading account (collateral, equity, positions), its quote-token balance and the account actions (one shared instance) */
+/** the connected wallet and its quote-token balance (one shared instance) */
 export function useLeanAccount(): LeanAccount {
   const v = useContext(AccountCtx);
   if (!v) throw new Error(`useLeanAccount ${OUTSIDE}`);
   return v;
 }
 
-/** every launcher / risk-controlled market with mark, funding, limits, trading state and the wallet's position, plus the trade / enable actions (one shared instance) */
+/** every launcher / risk-controlled market with mark, funding, limits, trading state and the wallet's position, plus the creator's actions (one shared instance) */
 export function useLeanMarkets(): LeanMarkets {
   const v = useContext(MarketsCtx);
   if (!v) throw new Error(`useLeanMarkets ${OUTSIDE}`);

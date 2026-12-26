@@ -38,9 +38,3 @@ export function freeOf(a: Pick<EngineAccount, "capital" | "lockedMargin" | "equi
   const money = min(a.capital + a.lockedMargin, a.equity), stay = cdiv(mustStay(i, p.size) * (BPS + STAY_BPS), BPS), free = min(a.capital, money - stay);
   return free > 0n ? free : 0n;
 }
-/** the same for the one trading account over all markets: open positions keep their initial margin, a loss counts though it is not settled, a gain that is not booked yet does not leave */
-export function nowFreeOf(a: Pick<EngineAccount, "capital" | "lockedMargin" | "equity" | "totalInitialMargin" | "bookedFlat"> | null | undefined): bigint {
-  if (!a) return 0n;
-  const flat = a.bookedFlat ?? 0n, free = min(a.capital + flat, min(a.capital + a.lockedMargin + flat, a.equity) - a.totalInitialMargin);
-  return free > 0n ? free : 0n;
-}

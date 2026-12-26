@@ -131,47 +131,15 @@ export class EngineUnsupportedError extends Error {
   }
 }
 
-export interface CloseArgs {
-  owner: PublicKey;
-  account: PublicKey;
-  marketId: string;
-  /** POS_SCALE units to close in this fill, in EFFECTIVE units (<= the position's closeSize); default = the whole leg */
-  size?: bigint;
-  maxSlippageBps?: bigint;
-}
-
 export interface EngineAdapter {
   readonly kind: EngineKind;
   readonly capabilities: EngineCapabilities;
-  /** a wallet has no trading account of its own in this deployment: its money is in the markets it uses (closed-dex.ts) */
-  readonly seatsOnly?: boolean;
   info(): Promise<EngineInfo>;
 
   // ---- reads
   getMarkets(): Promise<EngineMarket[]>;
-  /** the owner's trading account (Lean: the first Portfolio of the Dex owned by `owner`), or null */
-  findAccount(owner: PublicKey): Promise<EngineAccount | null>;
-  getAccount(address: PublicKey): Promise<EngineAccount | null>;
-  /**
-   * Tell the adapter which account the owner now has (called after a create lands). Owner scans (getProgramAccounts) are
-   * cached / lagging on public RPC and can miss a brand-new account for minutes; a remembered address is read directly.
-   */
-  rememberAccount?(owner: PublicKey, address: PublicKey): void;
   /** the owner's token account for the quote mint */
   quoteTokenAccount(owner: PublicKey): Promise<PublicKey>;
-
-  // ---- plans (unsigned; signing + sending is the caller's, see lib/engine/send.ts)
-  planCreateAccount(a: { owner: PublicKey }): Promise<EnginePlan>;
-  planDeposit(a: { owner: PublicKey; account: PublicKey; sourceToken: PublicKey; amount: bigint }): Promise<EnginePlan>;
-  /** amount omitted = everything withdrawable */
-  planWithdraw(a: { owner: PublicKey; account: PublicKey; destToken: PublicKey; amount?: bigint }): Promise<EnginePlan>;
-  /** ONE fill; the matcher may clamp it, so the flow reads the account back and repeats */
-  planClose(a: CloseArgs): Promise<EnginePlan>;
-  /** bookings of flat legs so the capital is withdrawable; [] when nothing to do */
-  planRealizeFlat(a: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan | null>;
-  planCloseAccount(a: { owner: PublicKey; account: PublicKey }): Promise<EnginePlan>;
-
-  // ---- LP vault
 
   /** transient refusals worth re-planning and re-sending (oracle same-slot / stale / stale leg) */
   isTransientError(code: number | null): boolean;

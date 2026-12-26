@@ -17,10 +17,10 @@ const feed = () => { const b = Buffer.alloc(companions.pushFeed.FEED_SIZE); b.wr
 const ctx = { conn: { getMultipleAccountsInfoAndContext: async () => ({ context: { slot: 1_100 }, value: [null, null, feedAt.slot === null ? null : feed()] }) } } as never;
 const plan = async () => (await planSettleClose({ ctx, pool: pool as never, wallet: key() })).instructions;
 
-it("a young price: only the fill; an old one: the update first, then the fill; a public feed has no update of ours", async () => {
+it("a young price: only the fill; an old one: the update first, then the fill", async () => {
   h.old = null; let ixs = await plan(); expect(ixs).toHaveLength(1); expect(ixs[0]!.data[0]).toBe(16);
   h.old = { slots: 5_000n }; ixs = await plan(); expect(ixs).toHaveLength(2); expect(ixs[0]).toBe(h.crank); expect(ixs[1]!.data[0]).toBe(16);
-  h.crank = undefined; expect(await plan()).toHaveLength(1);
+ 
 });
 it("no price that can fill it: nothing is sent, in plain words. The program takes one from 15 slots after the ask on, at most 60 slots old", async () => {
   h.crank = { crank: true }; h.old = null; expect(companions.pushFeed.parseFeed(((feedAt.slot = 7n), feed()).data).publishSlot).toBe(7n);

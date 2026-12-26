@@ -33,7 +33,7 @@ interface Typed { box: string; of: string; /** the wallet whose press took it; n
 const NOTHING: Typed = { box: "", of: "", text: null, usd: false, n: 0 };
 export const REST_MS = 700;
 /** a signed transaction can land for 150 blocks (about a minute) after its blockhash; the wait starts at the unclear answer, which comes later still */
-export const UNCLEAR_MS = 90_000;
+const UNCLEAR_MS = 90_000;
 export const UNCLEAR_TEXT = "Your last request may still go through. You can try again in a minute or two.";
 const slots = new Map<string, Typed>(), listeners = new Set<() => void>(), idOf = (box: string, of: string, by?: string) => (by ? `${box}|${of}|${by}` : `${box}|${of}`);
 let edits = 0, presses = 0;

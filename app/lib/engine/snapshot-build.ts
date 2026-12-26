@@ -18,8 +18,7 @@ import type { AddonsContext } from "./addons/context";
 const PAGE_READS: Record<SnapshotPage, (ctx: AddonsContext) => Promise<unknown>> = {
   create: async (ctx) => {
     if (!ctx.dep.launcher) return;
-    const L = await import("./addons/launcher");
-    return Promise.allSettled([L.listLauncherMarkets(ctx), L.launchEnv(ctx, null), ...L.listKnownFeeds(ctx).map((f) => L.readFeedState(ctx, f.feed))]);
+    return (await import("./addons/token-launch")).tokenLaunchEnv(ctx).catch(() => {});
   },
 };
 

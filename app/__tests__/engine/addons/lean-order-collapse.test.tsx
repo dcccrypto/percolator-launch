@@ -1,19 +1,8 @@
 // @vitest-environment happy-dom
 /** Order of markets and order size: own markets first, a default size that fits, "too large: max about X". */
-import { describe, it, expect, vi } from "vitest";
-import { screen, fireEvent, cleanup } from "@testing-library/react";
+import { describe, it, expect } from "vitest";
 import { PublicKey, Keypair } from "@solana/web3.js";
 
-vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../helpers/trade-page")).provider());
-vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
-vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../helpers/trade-page")).chart());
-vi.mock("@/hooks/lean/useIndexStats", async (orig) => (await import("../helpers/trade-page")).indexStats(orig));
-vi.mock("next/navigation", async () => (await import("../helpers/trade-page")).navigation());
-vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helpers/trade-page")).shared(orig));
-
-import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
-import { renderTrade, byId, someone } from "../helpers/trade-page";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { limitsView, maxOrderQty, type LimitsInput, type RiskCfg } from "@/lib/engine/addons/views/limits";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -37,7 +26,6 @@ const baseItem = (o: Partial<MarketItem>): MarketItem => ({
 });
 
 const input = baseInput, item = baseItem;
-const show = async (it: MarketItem) => { cleanup(); __forgetTypedForTest(); await renderTrade(it, { wallet: someone(), LeanTrade }); };
 const key = () => Keypair.generate().publicKey;
 const M = (label: string, o: Partial<MarketItem> = {}) => item({ label, address: key(), position: null, ...o });
 
@@ -58,25 +46,12 @@ describe("market order and collapse (F6, F7)", () => {
 describe("order size (F2)", () => {
   const input = { ...baseInput, nowSlot: 1000n }; // past the age gate: new positions are open
   const item = (o: Partial<MarketItem>) => baseItem({ limitsInput: input, ...o });
-  it("the size box starts empty, and a typed size sticks", async () => {
-    await show(item({}));
-    const box = byId("lean-size-input");
-    expect(box.value).toBe("");
-    expect(byId("lean-open-submit")).toBeDisabled();
-    fireEvent.change(box, { target: { value: "3" } });
-    expect(box.value).toBe("3");
-  });
   it("an order above the max says 'too large: max about X' (not 'wait'); a size that fits is not blocked", async () => {
     const max = maxOrderQty(input, { buys: true, equity: 10n ** 30n });
     const g = tradeGate(input, true, max * 5n);
     expect(g.block).toContain(`too large: max about ${formatUnits(max, 6, 6)}`);
     expect(g.block).not.toMatch(/wait for the next update/);
     expect(tradeGate(input, true, max).block).toBeNull();
-    // the ticket shows it, with the order button off
-    await show(item({}));
-    fireEvent.change(byId("lean-size-input"), { target: { value: formatUnits(max * 5n, 6, 6) } });
-    expect(screen.getByTestId("lean-ticket-block").textContent).toMatch(/too large: max about/);
-    expect(byId("lean-open-submit")).toBeDisabled();
   });
   it("no room at all on a side (capacity 0): says so and does not tell the user to try a smaller size", () => {
     const g = tradeGate({ ...input, lpEquity: 0n }, true, U);

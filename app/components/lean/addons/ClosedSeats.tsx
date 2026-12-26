@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Portfolio: the wallet's money in markets that are on no list any more: ended and closed, taken off, or from before the markets moved to another dex. It is theirs, so it is found on the
+ * Portfolio: the wallet's money in markets that are on no list any more: ended and closed, or taken off. It is theirs, so it is found on the
  * chain, and here it can be got out: close the position, then withdraw. Neither needs a price server, only the wallet.
  */
 import { useEffect, type FC, type ReactNode } from "react";
@@ -13,8 +13,7 @@ import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
-import { inDexOf } from "@/lib/engine/addons/in-dex";
-import { poolsElsewhere, readElsewhere, readLeft, type Left } from "@/lib/engine/addons/my-money";
+import { readLeft, type Left } from "@/lib/engine/addons/my-money";
 import { planOf } from "@/lib/engine/addons/seat/plans";
 import { heldOf } from "@/lib/engine/addons/seat/entry";
 import { readSeatView, seatAfter } from "@/lib/engine/addons/seat/read";
@@ -58,26 +57,14 @@ const useMoney = <T,>(what: string, { ctx, wallet, items }: Of, read: (ctx: Addo
   return useSWR(ctx?.dep.risk && wallet && items ? [what, wallet.toBase58(), [...shown].sort().join(), short] : null, () => read(ctx!, wallet!, shown, short), { refreshInterval: (x) => (x !== undefined && settled(x) ? 0 : LEAN_SLOW_POLL_MS), revalidateOnFocus: false });
 };
 
-/** NEXT_PUBLIC_LEAN_MOVED=1, set for a while after the markets moved to another dex: who still has money in the earlier ones, in a seat, a pool or a loss buffer, is told where it is */
-export const EarlierMoney: FC<Of> = (p) => {
-  const on = process.env.NEXT_PUBLIC_LEAN_MOVED === "1", r = useMoney("earlier-money", on ? p : { ctx: null, wallet: null, items: null }, readElsewhere, (x) => !x.sum && !x.unread); // nothing comes into markets that everybody has left
-  // less than a cent reads "$0.00": it stays in the lists, but nobody is sent there for it
-  const all = r.data?.sum ?? 0n, sum = all < 10_000n ? 0n : all, unread = !!r.data?.unread || (!!r.error && !r.data);
-  if (!sum && !unread) return null;
-  const out = <Link className="underline" href="/portfolio">{sum ? "Take it out" : "Look again"}</Link>;
-  return <Notice tone="warn" testid="earlier-money">The markets have moved. {sum ? <>You still have {usd(sum)} in earlier ones{unread ? ", and more that could not be read right now" : ""}. </> : "Whether you still have money in earlier ones could not be read right now. "}{out}</Notice>;
-};
-
 /** the seats that no listed market shows; shared by every reader of the page (SWR, by its key) */
 export const useLeft = (p: Of) => useMoney("closed-seats", p, readLeft);
-/** the wallet's pools in another dex than the page's */
-export const usePoolsElsewhere = (p: Of) => useMoney("pools-elsewhere", p, async (c, w) => { let unread = 0; const rows = await poolsElsewhere(c, w, () => { unread++; }); return { rows, unread }; });
 
 /** rows of the positions block; nothing while there are none */
-export const ClosedSeats: FC<Of & { /** what the market is called; without it, plain words */ named?: (market: string) => { name: string; mint: string | null }; /** a pool that stands with the wallet's markets on this page */ poolsShown?: (market: string) => boolean }> = ({ ctx, wallet, items, named = () => ({ name: NAMELESS, mint: null }), poolsShown }) => {
+export const ClosedSeats: FC<Of & { /** what the market is called; without it, plain words */ named?: (market: string) => { name: string; mint: string | null } }> = ({ ctx, wallet, items, named = () => ({ name: NAMELESS, mint: null }) }) => {
   const w = useWalletCompat(), me = wallet?.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string; /** a close was asked: of which seat and size */ ask?: { of: string; was: bigint } } | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null);
-  const r = useLeft({ ctx, wallet, items }), pools = usePoolsElsewhere({ ctx, wallet, items });
+  const r = useLeft({ ctx, wallet, items });
   const rows = r.data?.left ?? [], closing = rows.some((s) => s.wait === "fill" || s.wait === "ask");
   // a close that was asked is looked at until it is filled
   const again = r.mutate;
@@ -85,16 +72,16 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
   // what was said about an asked close stands until the chain shows what became of it
   const ask = said?.ask, its = ask && r.data?.left.find((s) => s.address.toBase58() === ask.of), over = ask && its?.held !== undefined ? askSaid(ask.was, { held: its.held, asked: its.asked }) : null, overText = over?.text;
   useEffect(() => { if (overText) setSaid({ bad: over!.bad, text: overText }); }, [overText]); // eslint-disable-line react-hooks/exhaustive-deps
-  const mine = (pools.data?.rows ?? []).filter((p) => !p.empty && !poolsShown?.(p.market.toBase58())), unread = (r.data ? r.data.unread : r.error ? 1 : 0) + (pools.data ? pools.data.unread : pools.error ? 1 : 0);
-  if (!ctx || !wallet || (!rows.length && !mine.length && !unread && !said)) return null;
+  const unread = r.data ? r.data.unread : r.error ? 1 : 0;
+  if (!ctx || !wallet || (!rows.length && !unread && !said)) return null;
   const act = async (s: Left, step: Step) => {
     if (!pressed.take()) return; setBusy(s.address.toBase58()); setSaid(null);
     try {
       // what closes all of a position is for the one that stood here at the press, and is read again for every plan
-      const ends = CLOSES.has(step), p = bind(ends ? s.held : undefined), here = () => inDexOf(ctx, s.pool.dex);
-      const { plan, signature } = await runPlan({ ctx, ...p.deps(w, wallet) }, "Waiting for your wallet…", async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(here(), s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step]({ ctx, pool: s.pool, wallet }); });
+      const ends = CLOSES.has(step), p = bind(ends ? s.held : undefined);
+      const { plan, signature } = await runPlan({ ctx, ...p.deps(w, wallet) }, "Waiting for your wallet…", async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(ctx, s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step]({ ctx, pool: s.pool, wallet }); });
       // the program may end an asked close without a fill, and that is no error
-      const now = step === "finish" || step === "cancel" ? await seatAfter(here(), s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, now, s.forced && !ownWish(s)) : step === "cancel" ? { bad: false, text: droppedText(now) } : null;
+      const now = step === "finish" || step === "cancel" ? await seatAfter(ctx, s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, now, s.forced && !ownWish(s)) : step === "cancel" ? { bad: false, text: droppedText(now) } : null;
       setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : buttonOf(step, !!s.position).said, ...(BUTTON[step].said === ASKED && s.held !== undefined ? { ask: { of: s.address.toBase58(), was: s.held } } : {}) });
     }
     catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, waitsNear(s, s.slot)) : whyNot(e) }); }
@@ -124,12 +111,6 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
   return (
     <div data-testid="closed-seats">
       {rows.map(row)}
-      {mine.map((p) => (
-        <div key={p.cfg.toBase58()} data-testid="closed-pool" data-market={p.market.toBase58()} className={line}>
-          {label(p.market)}
-          <span className="flex flex-wrap items-center gap-4">{sum("Your liquidity", p.capital + (p.locked ?? 0n), "closed-pool-worth")}<Link className="text-act hover:underline" href="/portfolio#markets">Withdraw</Link></span>
-        </div>
-      ))}
       {unread > 0 && <p data-testid="closed-seats-unread" className="border-t border-line px-3 py-3 text-label text-warn">{unread === 1 ? "One account" : `${unread} accounts`} of yours could not be read. Trying again.</p>}
       {said && <p data-testid="closed-seats-said" role="status" className={`border-t border-line px-3 py-3 text-body ${said.bad ? "text-short" : "text-long"}`}>{said.text}</p>}
     </div>
