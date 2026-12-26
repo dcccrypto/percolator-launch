@@ -31,7 +31,7 @@ vi.mock("@/hooks/lean/addons/useLivePrice", () => ({
 }));
 
 import { Lane, type Socket } from "@/lib/engine/addons/seat/servers";
-import { PositionsTable } from "@/components/lean/app/shared";
+import { PositionsTable } from "../engine/helpers/positions";
 
 function makeSockets() {
   const list: (Socket & { sent: string[]; emit: (msg: unknown) => void })[] = [];

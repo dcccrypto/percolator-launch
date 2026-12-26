@@ -39,10 +39,6 @@
  "components/lean/app/markets/MarketTable.tsx": {
   "control": 1
  },
- "components/lean/app/markets/SortHeader.tsx": {
-  "control": 1,
-  "size": 1
- },
  "components/lean/app/pages/LeanMyMarkets.tsx": {
   "control": 1,
   "size": 6
@@ -68,8 +64,8 @@
   "size": 9
  },
  "components/lean/app/shared.tsx": {
-  "control": 5,
-  "size": 36
+  "control": 4,
+  "size": 10
  },
  "components/lean/app/SplitLine.tsx": {
   "size": 1

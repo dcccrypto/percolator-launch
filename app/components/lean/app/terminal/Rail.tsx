@@ -9,7 +9,7 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { useMarketIntent } from "@/hooks/lean/useMarketIntent";
 import { useStars } from "@/hooks/lean/useStars";
-import { Figure, IconButton, MarketImg, MarketName, Rows, SearchField, Tabs, moneyText, ringIn, type Option } from "../../kit";
+import { Figure, IconButton, MarketImg, MarketName, SearchField, Tabs, moneyText, ringIn, type Option } from "../../kit";
 import { isCreator, isLpAuth } from "../shared";
 import { RowPx } from "../trade/LiveMark";
 import { openHere, openMarket } from "./open-market";
@@ -129,7 +129,4 @@ export const Rail: FC<{ it: MarketItem; live: readonly MarketItem[]; all: readon
     </div>
   );
 };
-/** its place while the page's numbers are on the way */
-export const RailFrame: FC = () => <div aria-busy="true" className="pt-[87px]"><Rows n={9} h={48} /></div>;
-
 export const StarButton: FC<{ market: string; name: string }> = ({ market, name }) => { const s = useStars(), on = s.has(market); return <IconButton icon="star" size="s" on={on} aria-pressed={on} data-testid="lean-market-star" label={on ? `Take the star off ${name}` : `Star ${name}`} onClick={() => s.turn(market)} />; };

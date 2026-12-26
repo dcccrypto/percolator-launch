@@ -10,7 +10,6 @@ vi.mock("@/hooks/lean/useIndexStats", () => ({ markUsd: (it: { markPrice: bigint
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({}), useLeanAppFaucet: () => ({}), useLeanMarkets: () => ({}) }));
 import { MarketBar, PhoneBar } from "@/components/lean/app/trade/MarketBar";
 import { MarketFigures } from "@/components/lean/app/terminal/InfoSheet";
-import { MarketRow } from "@/components/lean/app/shared";
 import { tokenDay } from "@/lib/engine/index/candles";
 const bars = vi.hoisted(() => ({ rows: [] as unknown[], asked: [] as unknown[] }));
 vi.mock("@/hooks/useTokenChart", () => ({ useTokenChart: (m: unknown) => { bars.asked.push(m); return { candles: m ? bars.rows : [] }; } }));
@@ -63,18 +62,10 @@ describe("market figures", () => {
     day.volume = 0; render(<MarketBar it={item()} list={[]} nameOf={() => "X"} />);
     expect(text("lean-volume")).toBe("$0");
   });
-  it("a list row carries the volume and the 24 h change", () => {
-    day.stats = { last: 1, change24h: -2, high24h: 1, low24h: 1 }; day.volume = 70.7;
-    render(<MarketRow it={item()} name="BTC" />);
-    expect(text("lean-row-volume")).toBe("$71"); expect(text("lean-row-day")).toBe("-2.00%$71"); // the phone's cell
-    expect(screen.getAllByText("-2.00%").map((e) => !!e.closest('[data-testid="lean-row-day"]'))).toEqual([false, true]); // the 24 h column, then the phone's cell
-  });
-  it("official markets are marked and keep the plain name; one launched by a user on the same asset carries its address", () => {
+  it("official markets keep the plain name; one launched by a user on the same asset carries its address", () => {
     const [mine, other] = [item({ official: true }), item()];
     expect(marketName(mine, [mine, other])).toBe("BTC");
     expect(marketName(other, [mine, other])).toBe(`BTC · ${other.address.toBase58().slice(0, 4)}`);
-    render(<><MarketRow it={mine} name="BTC" /><MarketRow it={other} name="BTC · x" /></>);
-    expect(screen.getAllByTestId("lean-market-row").map((r) => within(r).queryByTestId("market-official") !== null)).toEqual([true, false]);
   });
   it("on a phone pool and funding stand in the bar's second line, with nothing to scroll", () => {
     render(<PhoneBar it={item({ limitsInput: { lpEquity: 8_000_000_000n, market: { oiLong: 2_000_000n, oiShort: 2_000_000n } } as never })} list={[]} nameOf={() => "X"} />);

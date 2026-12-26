@@ -23,10 +23,10 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanMarkets: () => ({ items: st.items, busy: null, status: null, actionError: null, closePosition: vi.fn() }),
   useLeanAccount: () => ({ wallet: st.me.wallet, account: { equity: 500n * U, capital: 480n * U, positions: st.leg.size ? [st.leg] : [] }, actions: { busy: null }, quoteDecimals: 6 }),
 }));
-import { PositionsTable, MarketRow, usePositions } from "@/components/lean/app/shared";
+import { usePositions } from "@/components/lean/app/shared";
+import { PositionsTable } from "./helpers/positions";
 import { Card } from "@/components/lean/app/terminal/Phone";
 import { AfterOrderLines } from "@/components/lean/app/trade/AfterOrderLines";
-import { AccountStats } from "@/components/lean/app/pages/LeanPortfolioParts";
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
 
 const text = (id: string) => screen.getByTestId(id).textContent;
@@ -35,15 +35,13 @@ afterEach(() => { cleanup(); st.stats = {}; st.volume = {}; });
 
 describe("position row", () => {
   it("entry, mark and profit since entry, not the part the chain has not settled yet", () => {
-    setup({ entry: 100 }); render(<><PositionsTable /><AccountStats /></>);
-    expect(text("lean-position-entry")).toBe("$100.00from trades"); expect(text("lean-position-mark")).toBe("$110.00");
-    expect(text("lean-position-pnl")).toBe("$20.00+10.00%");
-    expect(text("lean-summary-pnl")).toBe("$20.00"); expect(screen.getByText("Unrealised PnL")).toBeTruthy();
+    setup({ entry: 100 }); render(<PositionsTable />);
+    expect(text("lean-position-entry")).toBe("$100.00"); expect(text("lean-position-mark")).toBe("$110.00");
+    expect(text("lean-position-pnl")).toBe("+$20.00+10.00%");
   });
   it("no proven entry: a dash, and the chain's figure under its own name", () => {
-    setup(); render(<><PositionsTable /><AccountStats /></>);
-    expect(text("lean-position-entry")).toBe("–"); expect(text("lean-position-pnl")).toBe("$1.00unsettled");
-    expect(text("lean-summary-pnl")).toBe("$1.00"); expect(screen.getByText("Unsettled PnL")).toBeTruthy();
+    setup(); render(<PositionsTable />);
+    expect(text("lean-position-entry")).toBe("–"); expect(text("lean-position-pnl")).toBe("+$1.00unsettled");
   });
   it("a loss below a cent is zero, never -$0.00", () => {
     setup({ leg: { pnl: -3_000n } }); render(<PositionsTable />);
@@ -84,12 +82,5 @@ describe("market list", () => {
     fireEvent.click(vol); expect(order()).toEqual(["BTC", "ETH", "SOL"]);
     fireEvent.click(vol); expect(order()).toEqual(first);
     const day = screen.getByTestId("lean-sort-change"); fireEvent.click(day); expect(order()).toEqual(["ETH", "BTC", "SOL"]); fireEvent.click(day); expect(order()).toEqual(["BTC", "ETH", "SOL"]);
-  });
-  it("home and phone rows show the day; a market that only closes shows that instead", () => {
-    st.stats = { BTC: 1.5 }; st.volume = { BTC: 1234 };
-    const { rerender } = render(<MarketRow it={item({ position: null })} name="BTC" compact />);
-    expect(text("lean-row-day")).toBe("+1.50%$1,234"); expect(screen.queryByTestId("market-status")).toBeNull();
-    rerender(<MarketRow it={item({ position: null, halted: true })} name="BTC" compact />);
-    expect(within(screen.getByTestId("lean-market-row")).getByTestId("market-status")).toBeTruthy(); expect(screen.queryByTestId("lean-row-day")).toBeNull();
   });
 });
