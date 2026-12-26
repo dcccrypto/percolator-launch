@@ -47,7 +47,7 @@ jobs:
         run: |
           set -o pipefail
           echo "commit ${GITHUB_SHA} (event ${GITHUB_EVENT_NAME}; PR head ${PR_HEAD_SHA:-n/a})"
-          cd app && pnpm test --shard=${{ matrix.part }}/5 2>&1 | tee /tmp/app-tests.log
+          cd app && pnpm exec vitest run --shard=${{ matrix.part }}/5 2>&1 | tee /tmp/app-tests.log
       - name: Summarise results
         if: always()
         env:
