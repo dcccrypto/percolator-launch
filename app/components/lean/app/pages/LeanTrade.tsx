@@ -42,7 +42,7 @@ const Pad: FC<{ children: ReactNode }> = ({ children }) => <div className="mx-au
 const noted = (x: MarketItem): MarketItem => (x.bySeat && x.priceCheck === "far" ? { ...x, priceCheck: undefined } : x);
 
 /** what has to be read before money is lost, over the chart. Nothing to say: nothing stands there */
-const Notices: FC<{ it: MarketItem; away: boolean }> = ({ it, away }) => (
+const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they stand in the bar, beside the name */ flags: boolean }> = ({ it, away, flags }) => (
   <div className="flex max-h-[30%] shrink-0 flex-col gap-1 overflow-y-auto empty:hidden max-md:bg-panel max-md:px-2">
     {isMarketStale(it)
       ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
@@ -52,7 +52,7 @@ const Notices: FC<{ it: MarketItem; away: boolean }> = ({ it, away }) => (
         {it.funding.kind === "relay" && it.funding.dtSlots > 750n && !(it.bySeat && !away) && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
       </>}
     {openBlockLine(noted(it)) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
-    {it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="px-3 text-[12px] text-soft">{flagWords(it.flags).join(", ")}</p> : null}
+    {flags && it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="px-1.5 text-[12px] text-warn">This token: {flagWords(it.flags).join(", ")}</p> : null}
     <MarketWarnings it={noted(it)} />
   </div>
 );
@@ -87,7 +87,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   // without the price servers a close is asked with the wallet, and a market that has ended or a position cut down to nothing is left another way: the dialog explains it, one press does not
   const one = it.bySeat && !seat.lane.away && !seat.byWallet && (!seat.view || mayFast(seat.view.seat, slotHere(seat.view, seat.lane.slot))) && !(seat.view && waysHere(seat.view, it, seat.lane.slot).steps.includes("clear"));
   const here = one ? { off: seat.busy !== null, busy: seat.busy === "close", run: () => void seat.close(it.markPrice) } : null;
-  const nameOf = (x: MarketItem) => (x === it ? name : m.nameOf(x)), bar = { it, list: live, all: m.ordered, wallet: w.publicKey ?? null, nameOf }, notices = <Notices it={it} away={seat.lane.away} />;
+  const nameOf = (x: MarketItem) => (x === it ? name : m.nameOf(x)), bar = { it, list: live, all: m.ordered, wallet: w.publicKey ?? null, nameOf }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
   const ticket = (
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">
       {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} />

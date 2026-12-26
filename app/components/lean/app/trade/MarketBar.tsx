@@ -6,6 +6,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { flagWords } from "@/lib/feeds/client";
 import { formatMarkPrice } from "@/lib/format";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { useTokenDay } from "@/hooks/lean/useTokenDay";
@@ -57,7 +58,7 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
   const { change, index, own, dex } = useMarketDay(it), live = useLivePrice(it), on = live.state === "live", name = nameOf(it);
   return (
     <div data-testid="lean-market-header" className="relative z-20 flex h-[52px] shrink-0 items-center gap-[22px] rounded-panel bg-panel px-3">
-      <div className="flex min-w-0 shrink-0 items-center gap-1"><MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} beside={beside} /><StarButton market={it.address.toBase58()} name={name} /></div>
+      <div className="flex min-w-0 shrink-0 items-center gap-1"><MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} beside={beside} /><StarButton market={it.address.toBase58()} name={name} />{it.mint && it.flags?.length ? <span data-testid="lean-token-flags" className="ml-1 max-w-[180px] truncate" title="Read from the token itself"><Chip soft tone="warn">{flagWords(it.flags).join(", ")}</Chip></span> : null}</div>
       <PagePrice it={it} className="text-price tracking-[-0.04em]" />
       {closed(it) ? <StatusBadge it={it} /> : null}
       {/* one line: what does not fit is cut as a whole, and stands behind Info */}
