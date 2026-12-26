@@ -21,6 +21,7 @@ import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import type { useOrderedMarkets } from "../shared";
 import { shortKey, usd } from "../ui";
+import { withinCore } from "../../addons/seat-ticket/pool";
 import { Button, Fact, Facts, Help, ring } from "../../kit";
 
 const pct = (bps: bigint) => `${(Number(bps) / 100).toFixed(2)}%`;
@@ -35,7 +36,7 @@ const Sub: FC<{ children: ReactNode }> = ({ children }) => <span className="mt-1
 
 export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMarkets> }> = ({ it, m }) => {
   const w = useWalletCompat(), acct = useLeanAccount(), ctx = useLeanApp().addons.ctx;
-  const busy = m.busy !== null, per = tokensPer(it), input = it.limitsInput ? withCap(it.limitsInput, it.tokenPrice) : null, limits = input && input !== it.limitsInput ? limitsView(input) : it.limits;
+  const busy = m.busy !== null, per = tokensPer(it), input = it.limitsInput ? withCap(it.limitsInput, it.tokenPrice) : null, raw = input && input !== it.limitsInput ? limitsView(input) : it.limits, limits = raw && withinCore(raw, it);
   const mine = !!w.publicKey && !!it.creator && w.publicKey.equals(it.creator);
   const worth = (units: bigint) => usd((units * it.markPrice) / 1_000_000n, 0);
   const lever = input ? marketLeverage(input) : null;
