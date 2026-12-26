@@ -284,7 +284,7 @@ const PnlCell: FC<{ r: PositionRow }> = ({ r }) => {
 
 /** in a narrow place (under 768 px of its own width) each position row becomes a small card: label above value, health and liquidation price on their own lines (the table needs 760 px) */
 const mobCell = "@max-3xl:block @max-3xl:p-0! @max-3xl:text-left! @max-3xl:before:mb-0.5 @max-3xl:before:block @max-3xl:before:text-[10px] @max-3xl:before:uppercase @max-3xl:before:tracking-wide @max-3xl:before:text-[var(--text-dim)] @max-3xl:before:content-[attr(data-label)]";
-export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; /** closes the position in this market of signed orders, here on its own page */ closer?: { key: string; off: boolean; busy: boolean; run: () => void }; testid?: string; /** what an empty table says where it is not the whole answer */ none?: string; /** the market whose page this is: its ticket is right here */ here?: string }> = ({ only, quiet, closer, testid = "lean-positions", none, here }) => {
+export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; /** closes the position in this market of signed orders, here on its own page */ closer?: { key: string; off: boolean; busy: boolean; run: () => void }; testid?: string; /** what an empty table says where it is not the whole answer */ none?: string; /** the market whose page this is: its ticket is right here */ here?: string; /** how the page names a market that is off the list */ named?: (it: MarketItem) => { name: string; item: MarketItem } }> = ({ only, quiet, closer, testid = "lean-positions", none, here, named }) => {
   const { rows, markets, account } = usePositions();
   const shown = rows?.filter((r) => !only || r.key === only);
   // a read that failed is not "you have nothing"
@@ -303,7 +303,8 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
           <table role="table" className="w-full @3xl:min-w-[760px] @max-3xl:block">
             <thead className="@max-3xl:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`} title={PRICE_HINT}>Price</th><th className={`${thCls} text-right`} title={PNL_HEAD}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>
             <tbody role="rowgroup" className="@max-3xl:block">
-              {shown.map((r) => {
+              {shown.map((row) => {
+                const r = named && row.item ? { ...row, ...named(row.item) } : row;
                 const h = r.health, per = tokensPer(r.item), on = r.live?.state === "live";
                 const entryDisplay = describeEntryPrice({ entryE6: r.entry, source: r.entry === null ? "unknown" : "server", formatPrice: (v: bigint) => tokenPxText(v, per), unknownText: "–" });
                 return (

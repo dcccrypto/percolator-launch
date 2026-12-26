@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** uiwalk-trade-0126 1, 2, 5, 6, 8, 10 and uiwalk-words-0126 2. Presentation only: no money rule is tested or changed here. */
+/** uiwalk-trade-0126 1 to 6, 8, 9, 10 and uiwalk-words-0126 2. Presentation only: no money rule is tested or changed here. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { readFileSync } from "node:fs";
@@ -21,12 +21,14 @@ import { SeatMoney, SeatTicket, badNumber } from "@/components/lean/addons/SeatT
 import { SplitLine } from "@/components/lean/app/SplitLine";
 import { DeploymentGate } from "@/components/lean/app/ui";
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
+import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { RX_DEPOSIT, tradingStateOf } from "@/lib/engine/addons/views/enable";
 import { fixtureLimits } from "../engine/addons/limits-fixture";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey, me = k(), at: PublicKey = k(), P = fixtureLimits.market.markPrice;
-const item = (o: object = {}) => ({ address: at, label: "RAY", asset: "RAY", markPrice: P, limitsInput: fixtureLimits, limits: { spreadBps: 100n, roomBuy: 1_000n * U, roomSell: 1_000n * U, maxLevX100: 500n }, margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n },
+const item = (o: object = {}) => ({ address: at, label: "RAY", asset: "RAY", markPrice: P, limitsInput: fixtureLimits, limits: { spreadBps: 100n, roomBuy: 1_000n * U, roomSell: 1_000n * U, maxLevX100: 500n, usersLong: 0n, usersShort: 0n }, margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n },
   funding: { kind: "none" }, trading: { stage: "ready" }, ...o }) as unknown as MarketItem;
 const seat = (size = 0n) => ({ address: at, seat: { asked: false, askTime: 0n, askSlot: 990n, ownSlot: 990n, askQty: 1n << 63n, keys: [], portfolio: at, seq: 3n }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: size ? 100n * U : 0n, positions: size ? [{ side: "long", size, notional: (size * P) / U, pendingFunding: 0n, market: at }] : [] } });
 const desk = (o: object = {}) => ({ view: null, readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: false, knows: true, myKey: null, busy: null, status: null, far: null, stuck: false, under: null,
@@ -122,5 +124,23 @@ describe("10: a wallet that acts like it is on mainnet", () => {
   it("any other refusal is not", () => {
     render(ticket(desk({ status: { tone: "bad", text: "This market is full. Try a smaller order." } })));
     expect(screen.queryByTestId("seat-wrong-network")).toBeNull();
+  });
+});
+
+describe("3, 4, 9: the trade page of a market that is off the list, with the price servers away", () => {
+  const off = () => item({ limits: null, mint: undefined, oiLong: 0n, label: `Market ${at.toBase58().slice(0, 4)}…${at.toBase58().slice(-4)}`, asset: undefined, unlisted: true, bySeat: true, position: { side: "long", notional: 100n * U }, funding: { kind: "none" }, creator: k(), nowSlot: 1000n, trading: tradingStateOf({ cfg: { rxLong: k(), rxShort: k(), lpAuth: me }, lpEquity: 1_000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } }) });
+  it("has a name instead of its address, the close link goes to the ticket, and the bar leaves the size box free", () => {
+    const seen: (string | undefined)[] = [];
+    vi.stubGlobal("IntersectionObserver", class { constructor(cb: (e: unknown[]) => void, o?: { rootMargin?: string }) { seen.push(o?.rootMargin); this.cb = cb; } cb: (e: unknown[]) => void; observe() { this.cb([{ isIntersecting: false }]); } disconnect() {} unobserve() {} });
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    list.items = [off()];
+    render(<LeanTrade market={at.toBase58()} />);
+    expect(document.body.textContent).not.toContain(`Market ${at.toBase58().slice(0, 4)}`);
+    expect(fireEvent.click(screen.getByTestId("lean-position-manage"))).toBe(false); // handled here: no link to the page it is on
+    expect(scrolled).toHaveBeenCalled();
+    expect(seen).toContain("0px 0px -170px 0px");
+    expect(screen.getByTestId("lean-order-bar").className).toContain("[@media(max-height:499px)]:hidden");
+    vi.unstubAllGlobals();
   });
 });

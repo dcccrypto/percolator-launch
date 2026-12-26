@@ -180,7 +180,7 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
 const TABS = [["positions", "Positions"], ["trades", "Trades"], ["mine", "Your trades"], ["liquidations", "Liquidations"], ["info", "Market info"]] as const;
 type Tab = (typeof TABS)[number][0];
 /** the panel under the chart. Every tab stays mounted (hidden) so switching is instant and nothing refetches */
-const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<typeof useMarketNames>; wallet: string | null; /** the position at the price now */ size?: bigint }> = ({ it, d, m, names, wallet, size }) => {
+const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<typeof useMarketNames>; wallet: string | null; /** the position at the price now */ size?: bigint; named: (x: MarketItem) => { name: string; item: MarketItem } }> = ({ it, d, m, names, wallet, size, named }) => {
   const key = it.address.toBase58();
   const settingUp = !!it.trading && it.trading.stage !== "ready";
   const [tab, setTab] = useState<Tab>(settingUp ? "info" : "positions");
@@ -196,7 +196,7 @@ const Dock: FC<{ it: MarketItem; d: SeatDesk; m: Markets; names: ReturnType<type
   const body: Record<Tab, ReactNode> = {
     // without the price servers a close is asked with the wallet: the ticket explains that, so the row does not offer it
     // only where a signed order can close it: a market that has ended, or a position cut down to nothing, is left by the ticket's own button
-    positions: <PositionsTable quiet here={key} {...(it.bySeat && !d.lane.away && !d.byWallet && (!d.view || mayFast(d.view.seat, slotHere(d.view, d.lane.slot))) && !(d.view && waysHere(d.view, it, d.lane.slot).steps.includes("clear")) ? { closer: { key, off: d.busy !== null, busy: d.busy === "close", run: () => void d.close(it.markPrice) } } : {})} />,
+    positions: <PositionsTable quiet here={key} named={named} {...(it.bySeat && !d.lane.away && !d.byWallet && (!d.view || mayFast(d.view.seat, slotHere(d.view, d.lane.slot))) && !(d.view && waysHere(d.view, it, d.lane.slot).steps.includes("clear")) ? { closer: { key, off: d.busy !== null, busy: d.busy === "close", run: () => void d.close(it.markPrice) } } : {})} />,
     trades: <HistoryTable market={key} title="Recent trades" testid="lean-market-trades" limit={12} />,
     mine: wallet ? <HistoryTable trader={wallet} title="Your trades" testid="lean-history" limit={25} names={names} /> : null,
     liquidations: <LiquidationsTable market={key} names={names} />,
@@ -346,7 +346,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                     ? <><SeatTicket key={it.address.toBase58()} it={it} d={seat} buys={buys} setBuys={setBuys} /><SeatMoney d={seat} it={it} live={now} statusHere /></>
                     : <><Ticket it={it} m={m} buys={buys} setBuys={setBuys} />{w.publicKey && <AccountPanel compact />}</>}
                 </div>
-                <div className="min-w-0 lg:col-start-1 lg:row-start-2"><Dock it={it} size={row?.notional} d={seat} m={m} names={names} wallet={w.publicKey?.toBase58() ?? null} /></div>
+                <div className="min-w-0 lg:col-start-1 lg:row-start-2"><Dock it={it} named={(x) => ({ name: nameOf(x), item: drawn(x) })} size={row?.notional} d={seat} m={m} names={names} wallet={w.publicKey?.toBase58() ?? null} /></div>
               </div>
               <div className="px-4 lg:px-6"><BetaFootnote /></div>
               <OrderBar onPick={setBuys} market={it.address.toBase58()} />
