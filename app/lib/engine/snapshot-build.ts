@@ -51,7 +51,7 @@ export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => ty
   if (items && listIncomplete(items)) throw new Error("incomplete read");
   tell("markets");
   if (add && a.page) await PAGE_READS[a.page](add.ctx);
-  let heads: Pick<Snapshot, "heads" | "first" | "rows"> = {};
+  let heads: Pick<Snapshot, "heads" | "first" | "rows" | "home"> = {};
   try { if (items && add) heads = marketHeads(items, !!add.caps?.tokenMarkets); } catch { /* a page without them shows its frame empty for a moment longer */ }
   const snap: Snapshot = { v: 1, at, entries, ...(lost ? { partial: true as const } : {}), ...(feeds ? { feeds } : {}), ...heads };
   if (JSON.stringify(snap).length > MAX_SNAPSHOT_BYTES) throw new Error("snapshot too large");

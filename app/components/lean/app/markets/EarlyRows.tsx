@@ -17,11 +17,13 @@ export const EarlyRows: FC = () => (
   <div ref={paintEarly} data-testid="lean-early-rows" aria-busy="true">
     <div className="h-8 max-md:hidden" />
     {Array.from({ length: EARLY_ROWS }, (_, i) => (
-      <a key={i} data-early-row="" suppressHydrationWarning className="flex h-[53px] items-center gap-2 border-t border-line px-3 md:h-[41px]">
+      <a key={i} data-early-row="" suppressHydrationWarning className="flex h-[53px] items-center gap-2 border-t border-line px-3 md:h-10">
         <span aria-hidden="true" className="size-6 shrink-0 rounded-full bg-line" />
         <Slot what="n" className={`min-w-0 truncate font-semibold text-ink [&:empty]:w-24 ${bar}`} />
-        <Slot what="p" className={`fig ml-auto text-ink [&:empty]:w-14 ${bar}`} />
-        <Slot what="c" className="fig w-[9ch] text-right data-[dir=down]:text-short data-[dir=up]:text-long max-md:hidden" />
+        <span className="ml-auto flex shrink-0 flex-col items-end md:flex-row md:items-center md:gap-4">
+          <Slot what="p" className={`fig text-ink [&:empty]:w-14 ${bar}`} />
+          <Slot what="c" className="fig text-label data-[dir=down]:text-short data-[dir=up]:text-long md:w-[9ch] md:text-right" />
+        </span>
       </a>
     ))}
   </div>
@@ -30,10 +32,10 @@ export const EarlyRows: FC = () => (
 /** the start page's list, and the whole list page, while their code is on the way */
 export const EarlyHomeList: FC = () => <div className="rounded-panel bg-panel"><EarlyRows /></div>;
 /** the list page's panel before its tabs and search: the same room is left above the rows */
-export const EarlyListPanel: FC = () => <div className="rounded-panel bg-panel"><div className="h-[41px] border-b border-line max-md:h-[97px]" /><EarlyRows /></div>;
+export const EarlyListPanel: FC = () => <div className="rounded-panel bg-panel"><div className="h-[38px] border-b border-line max-md:h-[138px]" /><EarlyRows /></div>;
 export const EarlyMarketsPage: FC = () => (
   <div data-engine="lean" className="mx-auto w-full max-w-[1600px] px-1 pb-6">
-    <div className="px-3 pb-3 pt-4"><h1 className="font-display text-title font-medium text-ink">Markets</h1></div>
+    <div className="min-h-16 px-3 pb-3 pt-4 max-md:min-h-[68px]"><h1 className="font-display text-title font-medium text-ink">Markets</h1></div>
     <EarlyListPanel />
   </div>
 );

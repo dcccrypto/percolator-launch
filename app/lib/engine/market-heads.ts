@@ -9,6 +9,7 @@ import { isMarketStale } from "./addons/views/market-stale";
 import { openBlockLine } from "./addons/views/user-price";
 import { isOffered } from "./offer";
 import { livePxText, tokensPer } from "./per-token";
+import { foldSameToken } from "./addons/views/same-token";
 import type { EarlyRow, MarketHead } from "./snapshot";
 
 /** what is open on this market, in quote atoms. Every long has a short against it (the pool's own is one of them), so it is one side and not the sum of both */
@@ -36,11 +37,11 @@ export const tradesNow = (x: MarketItem): boolean => marketGroup(x) === "live" &
 export const opensOn = (ordered: readonly MarketItem[]): MarketItem | undefined => ordered.find(tradesNow) ?? ordered.find((x) => marketGroup(x) === "live") ?? ordered[0];
 
 /** for a visitor without a wallet. A price that is too old to trade on is left out: the page says so in words, a frame cannot */
-export function marketHeads(read: MarketItem[], tokenMarkets: boolean): { heads: Record<string, MarketHead>; first?: string; rows?: EarlyRow[] } {
+export function marketHeads(read: MarketItem[], tokenMarkets: boolean): { heads: Record<string, MarketHead>; first?: string; rows?: EarlyRow[]; home?: EarlyRow[] } {
   const items = visibleItems(read, null), ordered = offeredInOrder(items, { tokenMarkets }), first = opensOn(ordered);
   const heads = Object.fromEntries(items.filter((it) => marketGroup(it) === "live").map((it) => [it.address.toBase58(), { n: marketName(it, items), p: it.markPrice > 0n && !isMarketStale(it) ? livePxText(it.markPrice, tokensPer(it)) : "" }]));
-  // the list's own first rows: what trades now, one market for each token, in the list's order
-  const seen = new Set<string>(), rows = ordered.filter((it) => tradesNow(it) && !seen.has(it.mint ?? it.address.toBase58()) && !!seen.add(it.mint ?? it.address.toBase58())).slice(0, 8)
-    .map((it): EarlyRow => ({ k: it.address.toBase58(), n: heads[it.address.toBase58()]!.n, p: heads[it.address.toBase58()]!.p }));
-  return { heads, ...(first ? { first: first.address.toBase58() } : {}), ...(rows.length ? { rows } : {}) };
+  // the first rows of each list, as that list orders and folds them: the start page shows every market, the list page one row for each token
+  const row = (it: MarketItem): EarlyRow => ({ k: it.address.toBase58(), n: heads[it.address.toBase58()]!.n, p: heads[it.address.toBase58()]!.p });
+  const trading = ordered.filter(tradesNow), home = trading.slice(0, 8).map(row), rows = foldSameToken(trading, () => false, () => "live").slice(0, 8).map((x) => row(x.it));
+  return { heads, ...(first ? { first: first.address.toBase58() } : {}), ...(rows.length ? { rows, home } : {}) };
 }

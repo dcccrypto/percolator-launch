@@ -8,7 +8,7 @@
 import { NextRequest, NextResponse, after } from "next/server";
 import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/engine/config";
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
-import { MAX_TOTAL_AGE_MS, snapshotPage, type Snapshot } from "@/lib/engine/snapshot";
+import { MAX_TOTAL_AGE_MS, snapshotPage, type EarlyRow, type Snapshot } from "@/lib/engine/snapshot";
 import { KEPT_MS, keptStore, readKept, writeKept } from "@/lib/engine/kept-server";
 import { worthKeeping } from "@/lib/engine/kept";
 import { getServerConnection } from "@/lib/server-rpc";
@@ -60,7 +60,18 @@ async function manifestOf(origin: string): Promise<unknown> {
   return r.json();
 }
 
-export const GET = observed("/api/lean/snapshot", handleGet);
+/** the newest first rows any build had: a file built without its list does not take them away */
+let kept: Pick<Snapshot, "at" | "rows" | "home"> | null = null;
+export const GET = observed("/api/lean/snapshot", async (req: NextRequest) => {
+  const res = await handleGet(req);
+  // ?rows=1: the list's first rows alone, a few KB, from the same file. A phone has them while the 1 MB file is still on its way
+  if (req.nextUrl.searchParams.get("rows") !== "1" || !res.ok) return res;
+  const { at, rows, home } = (await res.json()) as Snapshot;
+  if (rows?.length && (!kept || at >= kept.at)) kept = { at, rows, home };
+  const headers = new Headers(res.headers); headers.delete("content-length");
+  if (!kept) headers.set("Cache-Control", "no-store");
+  return NextResponse.json({ v: 1, ...(kept ?? { at }) }, { headers });
+});
 async function handleGet(req: NextRequest): Promise<NextResponse> {
   if (!isLeanEngine()) return NextResponse.json({ error: "not a Lean build" }, { status: 404 });
   const took: Record<string, number> = {}, now = Date.now(), page = snapshotPage(`/${req.nextUrl.searchParams.get("page") ?? ""}`), key = page ?? "", had = last.get(key);
@@ -115,5 +126,6 @@ const reply = (snap: Snapshot, cache = "public, s-maxage=10, stale-while-revalid
 const withDay = (snap: Snapshot): Snapshot => {
   const day = snap.rows ? dayAtHand() : null;
   if (!day) return snap;
-  return { ...snap, rows: snap.rows!.map((r) => { const c = day[r.k]?.change24h; return c === null || c === undefined ? r : { ...r, c: `${c >= 0 ? "+" : ""}${c.toFixed(2)}%` }; }) };
+  const change = (r: EarlyRow): EarlyRow => { const c = day[r.k]?.change24h; return c === null || c === undefined ? r : { ...r, c: `${c >= 0 ? "+" : ""}${c.toFixed(2)}%` }; };
+  return { ...snap, rows: snap.rows!.map(change), home: snap.home?.map(change) };
 };
