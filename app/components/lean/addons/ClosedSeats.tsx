@@ -20,7 +20,7 @@ import { planOf } from "@/lib/engine/addons/seat/plans";
 import { heldOf } from "@/lib/engine/addons/seat/entry";
 import { readSeatView, seatAfter } from "@/lib/engine/addons/seat/read";
 import { waitsNear, type Step } from "@/lib/engine/addons/seat/way-out";
-import { ASKED, closeSaid, droppedText, NO_PRICE_ENDS, OWED, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
+import { ASKED, askSaid, closeSaid, droppedText, NO_PRICE_ENDS, OWED, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import Link from "next/link";
 import { Notice, Panel, mono, shortKey, usd } from "@/components/lean/app/ui";
 
@@ -60,13 +60,16 @@ export const EarlierMoney: FC<Of> = (p) => {
 };
 
 export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
-  const w = useWalletCompat(), me = wallet?.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
+  const w = useWalletCompat(), me = wallet?.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string; /** a close was asked: of which seat and size */ ask?: { of: string; was: bigint } } | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null);
   const r = useMoney("closed-seats", { ctx, wallet, items }, readLeft), pools = useMoney("pools-elsewhere", { ctx, wallet, items }, async (c, w) => { let unread = 0; const rows = await poolsElsewhere(c, w, () => { unread++; }); return { rows, unread }; });
   const rows = r.data?.left ?? [], closing = rows.some((s) => s.wait === "fill" || s.wait === "ask");
   // a close that was asked is looked at until it is filled
   const again = r.mutate;
   useEffect(() => { if (!closing) return; const t = setInterval(() => { invalidateReads(); void again(); }, LOOK_MS); return () => clearInterval(t); }, [closing, again]);
+  // what was said about an asked close stands until the chain shows what became of it
+  const ask = said?.ask, its = ask && r.data?.left.find((s) => s.address.toBase58() === ask.of), over = ask && its?.held !== undefined ? askSaid(ask.was, { held: its.held, asked: its.asked }) : null, overText = over?.text;
+  useEffect(() => { if (overText) setSaid({ bad: over!.bad, text: overText }); }, [overText]); // eslint-disable-line react-hooks/exhaustive-deps
   const mine = (pools.data?.rows ?? []).filter((p) => !p.empty), unread = (r.data ? r.data.unread : r.error ? 1 : 0) + (pools.data ? pools.data.unread : pools.error ? 1 : 0);
   if (!ctx || !wallet || (!rows.length && !mine.length && !unread && !said)) return null;
   const act = async (s: Left, step: Step) => {
@@ -77,7 +80,7 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
       const { plan, signature } = await runPlan({ ctx, ...p.deps(w, wallet) }, "Waiting for your wallet…", async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(here(), s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step]({ ctx, pool: s.pool, wallet }); });
       // the program may end an asked close without a fill, and that is no error
       const now = step === "finish" || step === "cancel" ? await seatAfter(here(), s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, now) : step === "cancel" ? { bad: false, text: droppedText(now) } : null;
-      setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : BUTTON[step].said });
+      setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : BUTTON[step].said, ...(BUTTON[step].said === ASKED && s.held !== undefined ? { ask: { of: s.address.toBase58(), was: s.held } } : {}) });
     }
     catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, waitsNear(s, s.slot)) : whyNot(e) }); }
     finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate(); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
