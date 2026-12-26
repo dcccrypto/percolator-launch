@@ -117,7 +117,10 @@ describe.skipIf(!HERE)("a market on any token, on real programs (local chain)", 
           say(`  ${buys ? "long" : "short"} with ${l.money}: slider to ${r.max}x = ${r.most} contracts (half: ${half}); 104 % ${over?.kind === "refused" ? over.why : "not tried again"}, the largest ${e.kind}`);
           if (e.kind !== "filled" && i < 5) { say(`    ${e.kind}: ${e.text}`); await later(3_000); continue; } // the price moved more than what is kept back
           expect(e.kind).toBe("filled"); const now = await view(), p = now.account.positions[0]!; expect(p.size).toBe(r.most);
-          const lev = Number((p.size * now.core!.market.markPrice) / now.account.equity) / Number(U); expect(Math.abs(lev - r.max)).toBeLessThan(0.15); break;
+          const lev = Number((p.size * now.core!.market.markPrice) / now.account.equity) / Number(U);
+          // a mark that moved m between the slider and this reading moves the figure by about m * (x + x * x): both the position's worth and the money under it change
+          const moved = Math.abs(Number(now.core!.market.markPrice) / Number(mark) - 1), room = 0.15 + moved * (r.max + r.max ** 2); say(`    leverage ${lev.toFixed(3)}, the mark moved ${(moved * 100).toFixed(2)} % meanwhile`);
+          expect(moved, "the mark ran away: no measurement").toBeLessThan(0.05); expect(Math.abs(lev - r.max)).toBeLessThan(room); break;
         }
         await trade(closeAll(buys, buys ? down : up));
       }
