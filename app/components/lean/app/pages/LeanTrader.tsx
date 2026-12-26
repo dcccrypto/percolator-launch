@@ -14,7 +14,7 @@ import { MarketNotes } from "../../addons/UserTokenNotes";
 import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
 
 function parseKey(s: string | undefined): PublicKey | null { try { return s ? new PublicKey(s) : null; } catch { return null; } }
-const fmtTime = (iso?: string) => (iso ? new Date(iso).toLocaleString() : "–");
+const fmtTime = (iso?: string) => (iso ? new Date(iso).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }) : "–");
 
 function Profile({ wallet }: { wallet: string }) {
   const t = useIndexerTrades({ trader: wallet, limit: 500 });
@@ -42,8 +42,8 @@ function Profile({ wallet }: { wallet: string }) {
             <Stat label="Trades" testid="lean-trader-trades" value={s ? `${s.count}${capped ? "+" : ""}` : "…"} />
             <Stat label="Volume" testid="lean-trader-volume" value={s ? `$${s.vol.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : "…"} />
             <Stat label="Markets traded" testid="lean-trader-markets" value={s ? String(s.markets) : "…"} />
-            <Stat label="First trade" testid="lean-trader-first" value={s ? <span className="text-body">{fmtTime(s.first)}</span> : "…"} />
-            <Stat label="Last trade" testid="lean-trader-last" value={s ? <span className="text-body">{fmtTime(s.last)}</span> : "…"} />
+            <Stat label="First trade" testid="lean-trader-first" value={s ? <span className="font-sans text-body">{fmtTime(s.first)}</span> : "…"} />
+            <Stat label="Last trade" testid="lean-trader-last" value={s ? <span className="font-sans text-body">{fmtTime(s.last)}</span> : "…"} />
           </StatGrid>
         )}
         {capped ? <p className="mt-3 text-label text-soft">Based on the latest 500 trades.</p> : null}

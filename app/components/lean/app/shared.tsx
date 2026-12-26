@@ -65,8 +65,8 @@ export function fundingText(it: MarketItem, hours: 1 | 8 = 8): string {
 }
 
 export const maxLevText = (it: MarketItem): string => {
-  if (it.limits) return `${(Number(it.limits.maxLevX100) / 100).toFixed(it.limits.maxLevX100 % 100n === 0n ? 0 : 1)}x`;
-  if (it.margins && it.margins.imBps > 0n) return `${Math.floor(10_000 / Number(it.margins.imBps))}x`;
+  if (it.limits) return `${(Number(it.limits.maxLevX100) / 100).toFixed(it.limits.maxLevX100 % 100n === 0n ? 0 : 1)}×`;
+  if (it.margins && it.margins.imBps > 0n) return `${Math.floor(10_000 / Number(it.margins.imBps))}×`;
   return "–";
 };
 /** what traders hold on each side. The pool takes the other side of the difference: with it in, both would always be the same */

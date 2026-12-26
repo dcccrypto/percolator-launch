@@ -11,7 +11,7 @@ import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer
 import { useLeanApp } from "../LeanAppProvider";
 import { StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useOrderedMarkets } from "../shared";
 import { Liquidations, Trades } from "../terminal/Trades";
-import { DeploymentGate, Empty, Retrying, PageShell, Panel, Stat, StatGrid, mono, shortKey, usd } from "../ui";
+import { DeploymentGate, Empty, Retrying, PageShell, Panel, Stat, StatGrid, shortKey, usd } from "../ui";
 import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { closeLine } from "@/lib/engine/addons/seat/read";
 import { MarketImg } from "../TokenImg";
@@ -25,10 +25,12 @@ const within24h = (t: IndexerTrade): boolean => !!t.created_at && Date.now() - D
 const money = (v: number): string => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 const pct = (v: bigint): string => `${(Number(v) / 100).toFixed(2)}%`;
 
+const when = (t: number): string => new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
 /** price over time as a plain SVG line; needs two or more fills */
 function PriceLine({ rows, per }: { rows: IndexerTrade[]; /** tokens in one unit of the market */ per: bigint }) {
   const pts = useMemo(() => rows.filter((r) => r.price !== null && r.created_at).map((r) => ({ t: Date.parse(r.created_at!), p: r.price as number })).sort((a, b) => a.t - b.t), [rows]);
-  if (pts.length < 2) return <p data-testid="lean-analytics-chart-empty" className="px-4 pb-4 text-body text-soft">Not enough fills yet to draw a price line. It needs at least two.</p>;
+  if (pts.length < 2) return <p data-testid="lean-analytics-chart-empty" className="px-4 pb-4 text-body text-soft">No line yet: it needs two trades.</p>;
   const W = 800, H = 220, PX = 8, PY = 14;
   const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
   const lo = Math.min(...pts.map((p) => p.p)), hi = Math.max(...pts.map((p) => p.p));
@@ -39,13 +41,13 @@ function PriceLine({ rows, per }: { rows: IndexerTrade[]; /** tokens in one unit
   const fmt = (v: number) => tokenPxText(BigInt(Math.round(v * 1e6)), per);
   return (
     <div className="px-4 pb-4">
-      <svg data-testid="lean-analytics-chart" viewBox={`0 0 ${W} ${H}`} className="h-[220px] w-full" role="img" aria-label="Fill price over time" preserveAspectRatio="none">
+      <svg data-testid="lean-analytics-chart" viewBox={`0 0 ${W} ${H}`} className="h-[220px] w-full" role="img" aria-label="The price of the trades over time" preserveAspectRatio="none">
         <line x1={PX} x2={W - PX} y1={y(hi)} y2={y(hi)} stroke="var(--border)" strokeDasharray="3 4" />
         <line x1={PX} x2={W - PX} y1={y(lo)} y2={y(lo)} stroke="var(--border)" strokeDasharray="3 4" />
         <path d={d} fill="none" stroke={up ? "var(--long)" : "var(--short)"} strokeWidth={1.6} vectorEffect="non-scaling-stroke" />
       </svg>
-      <div className="mt-1 flex justify-between text-label text-soft" style={mono}>
-        <span>low {fmt(lo)}</span><span>{pts.length} fills, {new Date(t0).toLocaleString()} to {new Date(t1).toLocaleString()}</span><span>high {fmt(hi)}</span>
+      <div className="mt-1 flex justify-between text-label text-soft">
+        <span>low <span className="fig">{fmt(lo)}</span></span><span className="max-sm:hidden">{pts.length} trades, {when(t0)} to {when(t1)}</span><span>high <span className="fig">{fmt(hi)}</span></span>
       </div>
     </div>
   );
@@ -68,22 +70,21 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
           <Stat label="Open interest long" testid="lean-analytics-oi-long" value={lim ? `${tokenQtyText(lim.usersLong, tokensPer(it), 3)} (${oiNote(lim.usersLong)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
           <Stat label="Open interest short" testid="lean-analytics-oi-short" value={lim ? `${tokenQtyText(lim.usersShort, tokensPer(it), 3)} (${oiNote(lim.usersShort)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
           <Stat label="Max leverage" testid="lean-analytics-maxlev" value={maxLevText(it)} />
-          <Stat label="Margins IM / MM" testid="lean-analytics-margins" value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"} />
+          <Stat label="Your money: to open / to keep" testid="lean-analytics-margins" value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"} />
           <Stat label="Trade fee" testid="lean-analytics-fee" value={it.margins ? pct(it.margins.tradeFeeBps) : "–"} />
           <Stat label="Room to buy / sell" testid="lean-analytics-room" value={lim ? `${tokenQtyText(lim.roomBuy, tokensPer(it), 3)} / ${tokenQtyText(lim.roomSell, tokensPer(it), 3)}` : "–"} hint="How much a taker can still buy or sell before this market's capacity refuses" />
         </StatGrid>
       </Panel>
       <Panel testid="lean-analytics-activity" title="Activity (24 h)">
         {!t.enabled ? <p className="text-body text-soft">There is no trade history on this network.</p> : (
-          <StatGrid cols={3}>
-            <Stat label="Volume 24h" testid="lean-analytics-volume" value={vol === undefined ? (t.error ? "–" : "…") : money(vol)} hint="Sum of size times fill price over the latest 500 fills" />
+          <StatGrid cols={4}>
+            <Stat label="Volume 24h" testid="lean-analytics-volume" value={vol === undefined ? (t.error ? "–" : "…") : money(vol)} hint="From the latest 500 trades" />
             <Stat label="Trades 24h" testid="lean-analytics-trades" value={day === undefined ? (t.error ? "–" : "…") : day.length} />
-            <Stat label="Fills loaded" value={t.rows ? t.rows.length : "–"} />
           </StatGrid>
         )}
         {t.error && <p className="mt-2 text-body text-short">{t.error}</p>}
       </Panel>
-      <Panel testid="lean-analytics-price" title="Price (fills)" pad={false}>
+      <Panel testid="lean-analytics-price" title="Price of the trades" pad={false}>
         {!t.enabled ? <p className="px-4 pb-4 text-body text-soft">There is no trade history on this network.</p> : !t.rows ? <p className="px-4 pb-4 text-body text-soft">{t.error ?? "Loading…"}</p> : <PriceLine rows={t.rows} per={tokensPer(it)} />}
       </Panel>
       <Panel title="Recent trades" pad={false}><Trades market={addr} limit={25} testid="lean-analytics-history" /></Panel>
