@@ -250,9 +250,9 @@ function wrapWebSocket(): void {
 
 // ---------------------------------------------------------------- watching the page
 /** everything that says something went wrong. Notice marks itself with data-obs; "off" = a standing banner that is no failure */
-const RED = '[data-obs="error"],[role="alert"],[data-kind="error"],[data-testid$="-error"],[data-testid$="-failed"],[data-testid$="-refused"]';
-/** the calm lines that still mean something did not load: busy, trying again, old prices */
-const CALM = '[data-obs="warn"],[data-testid="lean-unavailable"],[data-testid="lean-loading-slow"],[data-testid="lean-updating"],[data-testid$="-retrying"]';
+const RED = '[data-obs="error"],[role="alert"],[data-kind="error"],[data-kind="bad"],[data-testid$="-error"],[data-testid$="-failed"],[data-testid$="-refused"]';
+/** the calm lines that still mean something is wrong: busy, trying again, old prices, a list not read, why a button cannot be pressed */
+const CALM = '[data-obs="warn"],[data-testid="lean-unavailable"],[data-testid="lean-loading-slow"],[data-testid="lean-updating"],[data-testid$="-retrying"],[data-testid$="-unread"],[data-testid$="-stopped"],[data-testid="seat-stop"],[data-testid="lean-ticket-block"],[data-testid="lean-ticket-blocked"],[data-testid="launch-problems"]';
 export const SHOWN = `${RED},${CALM}`;
 
 function watchPage(): void {
