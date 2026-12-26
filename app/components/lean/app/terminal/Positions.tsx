@@ -37,7 +37,7 @@ export const Profit: FC<{ r: PositionRow; under?: boolean }> = ({ r, under = tru
   const v = r.since?.pnl ?? r.pnl, p = r.parts;
   if (v === null) return <span className="text-soft">–</span>;
   const top = <span className="inline-flex items-center gap-1.5"><span className="fig text-[0.96em]" style={{ color: pnlTone(v) }}>{cents(v) > 0n ? "+" : ""}{pnlText(v)}</span>
-    {r.since ? <Figure kind="change" v={Number(r.since.bps) / 100} tone={null} className="text-soft" /> : <span className="text-label text-soft">unsettled</span>}
+    {r.since ? <Figure kind="change" v={Number(r.since.bps) / 100} tone={null} className="text-soft md:max-lg:hidden" /> : <span className="text-label text-soft">unsettled</span>}
     {p ? <Help label="this profit" testid="lean-pnl-parts" align="right">
       <Part testid="pnl-move" name={p.entryCost === null ? "Price since your fill" : "The price moved"} v={p.priceMove} />
       {p.entryCost !== null ? <Part testid="pnl-entry" name="Spread and crowding, paid at the start" v={-p.entryCost} /> : null}

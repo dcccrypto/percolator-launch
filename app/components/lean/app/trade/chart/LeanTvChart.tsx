@@ -91,6 +91,8 @@ export const LeanTvChart: FC<{
       const legend = () => { if (!dead) try { for (const s of chart.getAllStudies()) if (s.name === "Volume") chart.getStudyById?.(s.id).applyOverrides({ showLegendValues: mode === "fullscreen" }); } catch { /* a legend only */ } };
       // the volume may be added only once the bars are there
       legend(); void chart.dataReady?.(legend);
+      const loaded = chart.onDataLoaded?.(); loaded?.subscribe(null, legend);
+      undo.push(() => { try { loaded?.unsubscribe(null, legend); } catch { /* widget gone */ } });
       const save = () => { w.save().then((state) => saveSlabLayout(saveLoad, slab, chart.symbol(), chart.resolution(), state), () => { /* not saved this time */ }); };
       w.subscribe("onAutoSaveNeeded", save);
       undo.push(() => { try { w.unsubscribe("onAutoSaveNeeded", save); } catch { /* widget gone */ } });

@@ -166,6 +166,7 @@ export interface TvChartApi {
   removeEntity(id: TvEntityId): void;
   getAllShapes(): { id: TvEntityId; name: string }[];
   getAllStudies(): { id: TvEntityId; name: string }[];
+  onDataLoaded?(): { subscribe(obj: object | null, cb: () => void): void; unsubscribe(obj: object | null, cb: () => void): void };
   dataReady?(cb?: () => void): Promise<boolean> | boolean;
   getStudyById?(id: TvEntityId): { applyOverrides(o: Record<string, string | number | boolean>): void };
   applyOverrides(overrides: Record<string, string | number | boolean>): void;
