@@ -149,6 +149,6 @@ describe("the newest state", () => {
 });
 
 it("one line says what happened", () => {
-  expect(filledText({ px: 49_476_490_000n, qty: 20_000n, exit: false }, true, "BTC")).toBe("Long 0.02 BTC at 49,476.49");
-  expect(filledText({ px: 303_210n, qty: 1_234_000_000n, exit: true }, false, "PIE")).toBe("Closed 1,234 PIE at 0.3032");
+  expect(filledText({ px: 49_476_490_000n, qty: 20_000n, exit: false }, true, "BTC")).toBe("Long 0.02 BTC at $49,476.49");
+  expect(filledText({ px: 303_210n, qty: 1_234_000_000n, exit: true }, false, "PIE")).toBe("Closed 1,234 PIE at $0.3032");
 });

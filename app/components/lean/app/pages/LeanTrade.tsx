@@ -80,13 +80,13 @@ function useFootLine(it: MarketItem, seat: Page["seat"]) {
 
 type Page = ReturnType<typeof useTradePage>;
 const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
-  const { m, names, w, buys, setBuys, seat, entry, live, name, nameOf, drawn, now } = page, key = it.address.toBase58(), wallet = w.publicKey?.toBase58() ?? null;
+  const { m, w, buys, setBuys, seat, entry, live, name, nameOf, drawn, now } = page, key = it.address.toBase58(), wallet = w.publicKey?.toBase58() ?? null;
   const phone = useMedia(PHONE), wide = useMedia(RAIL), held = usePositions(), positions = { ...held, rows: held.rows?.map((r) => (r.item ? { ...r, name: nameOf(r.item) } : r)) }, [info, setInfo] = useState(false), said = useRef(""), middle = useRef<HTMLDivElement>(null), dock = useDockHeight(middle);
   useSideKeys(); useFootLine(it, seat);
   useOrderToast(seat, name, () => said.current, key);
   const settingUp = !!it.trading && it.trading.stage !== "ready", rules = <MarketInfo it={it} m={m} />;
-  // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled; a close that is only asked for stays in it, with how long it takes
-  const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good" && seat.status.was === undefined;
+  // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled. One that is only asked for: beside the chart the order box says how long it takes, on a phone, where that box is folded away, the sheet stays and says it
+  const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good" && (!phone || seat.status.was === undefined);
   useEffect(() => { if (good) setClosing(false); }, [good]);
   const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
   const ticket = (
@@ -99,7 +99,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   );
   const sheet = <Dialog open={closing} onClose={() => setClosing(false)} title={`Close ${name}`} testid="close-here">{closing ? (seat.view?.account.positions[0] ? <SeatClose it={it} d={seat} /> : <p className="text-soft">This position is closed.</p>) : null}</Dialog>;
   const chart = <LeanChart it={it} d={seat} entry={entry} />;
-  if (phone) return <><Phone key={key} bar={bar} it={it} d={seat} p={positions} names={names} wallet={wallet} notices={notices} chart={chart} ticket={ticket} info={rules} buys={buys} setBuys={setBuys} closing={closing} onClose={close} />{sheet}</>;
+  if (phone) return <><Phone key={key} bar={bar} it={it} d={seat} p={positions} wallet={wallet} notices={notices} chart={chart} ticket={ticket} info={rules} buys={buys} setBuys={setBuys} closing={closing} onClose={close} />{sheet}</>;
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_316px] gap-1 min-[90rem]:grid-cols-[232px_minmax(0,1fr)_316px]">
       {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden rounded-panel bg-panel"><Rail it={shown.it} live={shown.live} all={shown.all} wallet={w.publicKey ?? null} nameOf={nameOf} /></aside> : null}
@@ -109,7 +109,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
         {notices}
         <div className="min-h-[200px] flex-1">{chart}</div>
         {dock.handle}
-        <div style={{ height: dock.height }} className="min-h-0 max-h-[calc(100%-300px)] shrink-0"><Dock key={settingUp ? key : "dock"} it={it} d={seat} p={positions} names={names} wallet={wallet} onClose={close} info={settingUp ? rules : undefined} /></div>
+        <div style={{ height: dock.height }} className="min-h-0 max-h-[calc(100%-300px)] shrink-0"><Dock key={settingUp ? key : "dock"} it={it} d={seat} p={positions} wallet={wallet} onClose={close} info={settingUp ? rules : undefined} /></div>
       </div>
       <div className="min-h-0 overflow-y-auto overscroll-contain rounded-panel bg-panel [scrollbar-width:thin]">{ticket}</div>
       <InfoSheet open={info} onClose={() => setInfo(false)} it={it} name={name} m={m} bare={settingUp} />
