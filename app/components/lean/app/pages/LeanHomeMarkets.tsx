@@ -9,13 +9,14 @@ import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { ButtonLink, Empty } from "../../kit";
 import { MarketTable } from "../markets/MarketTable";
-import { Onboard } from "../start/Onboard";
+import { OnboardConnected } from "../start/Onboard";
 
 /** bars alone for this long at most: after it the wait is also said */
 const SAY_AFTER_MS = 2_000;
 const ROWS = 8;
 
-export default function LeanHomeMarkets() {
+/** `onboard`: the start page also says the one step between this wallet and a trade */
+export default function LeanHomeMarkets({ onboard }: { onboard?: boolean }) {
   const m = useOrderedMarkets(true);
   const [waited, setWaited] = useState(false);
   useEffect(() => { const t = setTimeout(() => setWaited(true), SAY_AFTER_MS); return () => clearTimeout(t); }, []);
@@ -27,7 +28,7 @@ export default function LeanHomeMarkets() {
   const top = (fresh.length > 0 ? [...held, ...fresh] : live).slice(0, ROWS);
   return (
     <>
-      <Onboard />
+      {onboard ? <OnboardConnected /> : null}
       <div data-testid="lean-home-markets" className="rounded-panel bg-panel">
         <LookNote m={m} />
         {!m.items ? (

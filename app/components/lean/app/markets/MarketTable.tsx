@@ -4,22 +4,20 @@
  * The list of markets as a table of 40 px rows (on a phone a card of two lines): /markets and the start page. One row is one link to /trade/<market>.
  * What is wrong with a market is one coloured word; the sentence about it stands where the order is made. Numbers only: nothing here is an order's input.
  */
-import { memo, useEffect, useMemo, useRef, useState, type FC, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FC, type ReactNode } from "react";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
-import { tokenPxText, tokenUsd, tokensPer, livePxText } from "@/lib/engine/per-token";
+import { tokenUsd, tokensPer } from "@/lib/engine/per-token";
 import { flagWords, shortMint } from "@/lib/feeds/client";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { useMarketIntent } from "@/hooks/lean/useMarketIntent";
-import { useLivePrice } from "@/hooks/lean/addons/useLivePrice";
 import { useStars } from "@/hooks/lean/useStars";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { poolSide } from "../../addons/seat-ticket/pool";
 import { Chip, DataTable, Figure, IconButton, MarketImg, MarketName, PoolBar, StatusWord, marketFacts, moneyText, type Column, type SortState, type Tone } from "../../kit";
 import { fundingText, maxLevText, openInterestNotional, statusOf } from "../shared";
-import { LivePx } from "../trade/LiveMark";
-import { useDisplayMark } from "../displayMarks";
+import { RowPx } from "../trade/LiveMark";
 import { Spark } from "./Spark";
 
 /** a line across the table ("Launched by users"), or a market */
@@ -37,14 +35,10 @@ function useInSight(): [React.RefObject<HTMLSpanElement | null>, boolean] {
   return [at, on];
 }
 
-/** the price the trade header shows: what the price servers say while the row is in sight, the chain's mark otherwise */
-const Served: FC<{ it: MarketItem; on: boolean }> = memo(function Served({ it, on }) {
-  const mark = useDisplayMark(it), p = useLivePrice(on ? { ...it, markPrice: mark } : { ...it, markPrice: mark, bySeat: undefined });
-  return <span data-live={p.state}>{(p.state === "live" ? livePxText : tokenPxText)(p.px, tokensPer(it))}</span>;
-});
+/** the price the trade header shows, drawn by the one leaf that may (trade/LiveMark): what the price servers say while the row is in sight, the chain's mark otherwise. Text only */
 const Price: FC<{ it: MarketItem }> = ({ it }) => {
   const [at, seen] = useInSight();
-  return <span ref={at} data-testid="lean-row-price" className="fig">{it.bySeat ? <Served it={it} on={seen} /> : <LivePx it={it} active={seen} />}</span>;
+  return <span ref={at} data-testid="lean-row-price" className="fig"><RowPx it={it} on={seen} /></span>;
 };
 
 /** the state as one word; its colour says how much it matters */
@@ -86,7 +80,7 @@ const NameCell: FC<{ line: MarketLine; brief?: boolean; intent: ReturnType<typeo
 };
 
 const Pool: FC<{ it: MarketItem }> = ({ it }) => {
-  const [l, s] = [poolSide(it, { prices: [], capUsd: undefined }, true), poolSide(it, { prices: [], capUsd: undefined }, false)], pool = it.limitsInput?.lpEquity ?? it.trading?.lpEquity ?? null;
+  const [l, s] = [poolSide(it, { prices: [], capUsd: null }, true), poolSide(it, { prices: [], capUsd: null }, false)], pool = it.limitsInput?.lpEquity ?? it.trading?.lpEquity ?? null;
   return (
     <span data-testid="lean-row-pool" className="inline-flex items-center justify-end gap-2">
       <span className="w-14"><PoolBar h={5} longUsed={l.used} longRoom={l.room} shortUsed={s.used} shortRoom={s.room} /></span>
@@ -105,10 +99,10 @@ export const MarketTable: FC<{
     const change = (it: MarketItem) => forMarket(it)?.change24h ?? null, day = (it: MarketItem) => (pending ? undefined : change(it)), traded = (it: MarketItem) => (pending ? undefined : volumeOf(it));
     const all: (Column<MarketLine> & { brief?: boolean })[] = [
       { id: "market", label: "Market", align: "left", phone: "lead", brief: true, sort: (r) => r.name, cell: (r) => <NameCell line={r} brief={brief} intent={intent} /> },
-      { id: "price", label: "Price", phone: "side", brief: true, sort: (r) => tokenUsd(r.it.markPrice, tokensPer(r.it)), cell: (r) => <span className="inline-grid justify-items-end leading-4"><Price it={r.it} /><Figure kind="change" v={day(r.it)} className="text-label md:hidden" /></span> },
+      { id: "price", label: "Price", testid: "lean-sort-price", phone: "side", brief: true, sort: (r) => tokenUsd(r.it.markPrice, tokensPer(r.it)), cell: (r) => <span className="inline-grid justify-items-end leading-4"><Price it={r.it} /><Figure kind="change" v={day(r.it)} className="text-label md:hidden" /></span> },
       { id: "change", label: "24h", testid: "lean-sort-change", phone: "hide", brief: true, sort: (r) => change(r.it), cell: (r) => <Figure testid="lean-row-day" kind="change" v={day(r.it)} /> },
-      { id: "line", label: "Last 24h", phone: "hide", brief: true, from: "lg", cell: (r) => <Spark points={sparkOf(r.it)} /> },
-      { id: "volume", label: "Volume 24h", phone: "hide", brief: true, from: brief ? "lg" : undefined, sort: (r) => volumeOf(r.it), cell: (r) => <Figure testid="lean-row-volume" kind="money" short whole v={traded(r.it)} /> },
+      { id: "line", label: "Last 24h", phone: "hide", brief: true, from: "lg", cell: (r) => <Spark points={sparkOf?.(r.it)} /> },
+      { id: "volume", label: "Volume 24h", testid: "lean-sort-volume", phone: "hide", brief: true, from: brief ? "lg" : undefined, sort: (r) => volumeOf(r.it), cell: (r) => <Figure testid="lean-row-volume" kind="money" short whole v={traded(r.it)} /> },
       { id: "oi", label: "Open interest", phone: "hide", from: "lg", sort: (r) => openInterestNotional(r.it), cell: (r) => <Figure kind="money" short whole v={openInterestNotional(r.it)} /> },
       { id: "funding", label: "Funding 1h", title: "Positive: longs pay shorts", phone: "hide", from: "xl", sort: (r) => (r.it.funding.kind === "relay" ? r.it.funding.rateE6 : null), cell: (r) => <span className="fig">{fundingText(r.it, 1)}</span> },
       { id: "pool", label: "Pool", title: "Room long and short, and the money in the pool", phone: "hide", from: "xl", sort: (r) => r.it.limitsInput?.lpEquity ?? r.it.trading?.lpEquity ?? null, cell: (r) => <Pool it={r.it} /> },

@@ -78,8 +78,9 @@ describe("market list", () => {
   const order = () => screen.getAllByTestId("lean-market-row").map((r) => r.textContent!.slice(0, 3));
   it("a header sorts high to low, then low to high, then gives the first order back; unknown figures stay last; it says so to a screen reader", () => {
     three(); render(<LeanMarkets />); const first = order(), vol = screen.getByTestId("lean-sort-volume");
-    expect(vol.getAttribute("aria-pressed")).toBe("false"); expect(screen.getByTestId("lean-markets-users")).toBeTruthy();
-    fireEvent.click(vol); expect(order()).toEqual(["SOL", "ETH", "BTC"]); expect(vol.getAttribute("aria-label")).toContain("now high to low"); expect(screen.queryByTestId("lean-markets-users")).toBeNull();
+    const dir = () => vol.closest("th")!.getAttribute("aria-sort");
+    expect(dir()).toBe("none"); expect(screen.getByTestId("lean-markets-users")).toBeTruthy();
+    fireEvent.click(vol); expect(order()).toEqual(["SOL", "ETH", "BTC"]); expect(dir()).toBe("descending"); expect(screen.queryByTestId("lean-markets-users")).toBeNull();
     fireEvent.click(vol); expect(order()).toEqual(["BTC", "ETH", "SOL"]);
     fireEvent.click(vol); expect(order()).toEqual(first);
     const day = screen.getByTestId("lean-sort-change"); fireEvent.click(day); expect(order()).toEqual(["ETH", "BTC", "SOL"]); fireEvent.click(day); expect(order()).toEqual(["BTC", "ETH", "SOL"]);

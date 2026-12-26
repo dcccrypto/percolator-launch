@@ -5,8 +5,27 @@
 import Image from "next/image";
 import Link from "next/link";
 import { getNetwork } from "@/lib/config";
+import { InfoTabs } from "@/components/waitlist/InfoTabs";
 import { ButtonLink } from "../../kit";
 import { LeanHomeMarkets } from "../pages";
+
+/** every line is true for the Lean programs (no seeded insurance, no admin key on a market, three feeds) */
+const WHY = [
+  { title: "Each market pays for itself", body: "A market pays only from its own money. If its losing side cannot pay, winners there may get only part of their gain." },
+  { title: "Margins fixed at launch", body: "A market's margins, trading fee and spread are set at launch. How much leverage it allows and how large it can get follow its liquidity." },
+  { title: "Launch a market yourself", body: "Open a leveraged market on a Solana token that has a deep enough trading pool. No listing committee, no gatekeeper." },
+  { title: "Devnet — not real money", body: "This playground runs on Solana devnet with test funds. Claim test USDC from the faucet and trade freely, no risk." },
+];
+const HOW = [
+  { title: "Connect & fund", body: "Connect a devnet wallet and claim test USDC from the faucet — one click, no signup." },
+  { title: "Pick a market", body: "Trade any live market, launch your own for a Solana token, or add to a market's loss buffer." },
+  { title: "Go long or short", body: "Real market prices, open liquidation rules. Each market shows its leverage limit." },
+];
+const Points = ({ items }: { items: readonly { title: string; body: string }[] }) => (
+  <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-4">
+    {items.map((p) => <div key={p.title} className="rounded-panel bg-panel p-3"><h3 className="mb-1 font-semibold text-ink">{p.title}</h3><p className="text-soft">{p.body}</p></div>)}
+  </div>
+);
 
 export function LeanHome() {
   const devnet = getNetwork() === "devnet";
@@ -34,7 +53,15 @@ export function LeanHome() {
         <h2 className="text-lead font-semibold text-ink">Live markets</h2>
         <Link href="/markets" data-testid="landing-all-markets" className="-my-2.5 py-2.5 text-act hover:underline">All markets</Link>
       </div>
-      <LeanHomeMarkets />
+      <LeanHomeMarkets onboard />
+      {/* what a person should know before money is at stake, closed until it is asked for */}
+      <section className="px-3 pt-6">
+        <h2 className="sr-only">About Percolator</h2>
+        <InfoTabs tabs={[
+          { id: "why", label: "Why it's different", content: <Points items={WHY} /> },
+          { id: "how", label: "How it works", content: <Points items={HOW} /> },
+        ]} />
+      </section>
     </div>
   );
 }

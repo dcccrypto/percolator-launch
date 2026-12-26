@@ -7,6 +7,7 @@
 import { useState, type FC } from "react";
 import useSWR from "swr";
 import { Button, ButtonLink, NextStep } from "../../kit";
+import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useLeanAccount, useLeanApp, useLeanAppFaucet } from "../LeanAppProvider";
 
 /** a first trade and its account rent cost less than this (lamports) */
@@ -25,7 +26,7 @@ export const onboardStep = (p: { wallet: boolean; usdc: bigint | null | undefine
 export const Onboard: FC = () => {
   const app = useLeanApp(), a = useLeanAccount(), faucet = useLeanAppFaucet();
   const w = a.wallet?.toBase58() ?? null;
-  const sol = useSWR(w && app.connection?.getBalance ? ["lean-wallet-sol", w] : null, () => app.connection.getBalance(a.wallet!, "confirmed"), { refreshInterval: 30_000, dedupingInterval: 10_000, revalidateOnFocus: false });
+  const sol = useSWR(w && typeof app.connection?.getBalance === "function" ? ["lean-wallet-sol", w] : null, () => app.connection.getBalance(a.wallet!, "confirmed"), { refreshInterval: 30_000, dedupingInterval: 10_000, revalidateOnFocus: false });
   const [claimed, setClaimed] = useState(false);
   // before the faucet has said whether it is on, no step is named: it would change under the finger
   const step = !faucet.checked ? null : onboardStep({ wallet: !!w, usdc: a.tokenBalance, lamports: sol.data, faucet: faucet.enabled });
@@ -39,3 +40,6 @@ export const Onboard: FC = () => {
     </NextStep>
   );
 };
+
+/** the same, asked for only when a wallet is there: a visitor's page asks nothing of the faucet or the chain */
+export const OnboardConnected: FC = () => (useWalletCompat().publicKey ? <Onboard /> : null);

@@ -86,7 +86,7 @@ export default function LeanMarkets() {
       <DeploymentGate error={m.isEarly ? null : app.error} ready={!!app.adapter || m.isEarly}>
         <LookNote m={m} />
         <EarlierMoney ctx={app.addons.ctx} wallet={wallet ?? null} items={m.items ?? null} />
-        <Onboard />
+        {wallet ? <Onboard /> : null}
         <div className="rounded-panel bg-panel">
           <div className="md:flex md:items-stretch">
             <Tabs tabs={TABS} value={tab} onChange={setTab} label="Which markets" className="min-w-0 flex-1" />
