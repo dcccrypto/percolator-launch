@@ -19,7 +19,7 @@ export const Field = forwardRef<HTMLInputElement, Rest & {
     <div className={`rounded-btn border bg-raised px-[11px] py-2 transition-colors duration-[120ms] ${error ? "border-short" : "border-line focus-within:border-act hover:border-line-strong focus-within:hover:border-act"} ${disabled ? "opacity-60" : ""} ${className}`}>
       <div className="flex items-baseline justify-between gap-3 text-soft">
         <label htmlFor={at} className="shrink-0">{label}</label>
-        {note || onMax ? <span className="flex min-w-0 items-baseline gap-2">{note ? <span className="fig truncate text-[0.96em]">{note}</span> : null}{onMax ? <button data-k="max" type="button" data-testid={maxTestid} disabled={disabled || readOnly} onClick={onMax} className={`relative cursor-pointer rounded-[3px] font-medium text-act before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:text-act-hover disabled:text-soft ${ringIn}`}>{maxLabel}</button> : null}</span> : null}
+        {note || onMax ? <span className="flex min-w-0 items-baseline gap-2">{note ? <span className="fig truncate text-cell">{note}</span> : null}{onMax ? <button data-k="max" type="button" data-testid={maxTestid} disabled={disabled || readOnly} onClick={onMax} className={`relative cursor-pointer rounded-[3px] font-medium text-act before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:text-act-hover disabled:text-soft ${ringIn}`}>{maxLabel}</button> : null}</span> : null}
       </div>
       <div className="flex items-baseline gap-2">
         {/* no type: the older pages' glow is on type="text" */}

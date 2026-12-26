@@ -6,7 +6,7 @@ import { labelCls, toneCls, type Tone } from "./base";
 import { Skeleton } from "./state";
 import { Help } from "./help";
 
-const SIZE = { body: "text-[0.96em]", lead: "text-lead font-medium", amount: "text-xl font-medium", price: "text-price font-semibold tracking-[-0.04em]", hero: "text-[32px] leading-10 font-medium sm:text-[40px] sm:leading-[48px]" } as const;
+const SIZE = { body: "text-cell", lead: "text-lead font-medium", amount: "text-xl font-medium", price: "text-price font-semibold tracking-[-0.04em]", hero: "text-[32px] leading-10 font-medium sm:text-[40px] sm:leading-[48px]" } as const;
 /** "auto": green for more, red for less. null: the colour of the text around it */
 export const Figure: FC<MoneyStyle & { kind: FigureKind; v: number | bigint | null | undefined; dp?: number; tone?: Tone | "auto"; size?: keyof typeof SIZE; /** what stands after it: a token's name */ unit?: ReactNode; /** it blinks its colour when it moves */ live?: boolean; testid?: string; className?: string }> = ({ kind, v, tone, size = "body", unit, live, testid, className = "", dp, signed, short, whole }) => {
   const o = { dp, signed, short, whole }, box = useRef<HTMLSpanElement>(null), last = useRef(v);
@@ -31,7 +31,7 @@ export const Facts: FC<{ children: ReactNode; /** in a box of its own */ boxed?:
 export const Fact: FC<{ label: ReactNode; children: ReactNode; sub?: ReactNode; tone?: Tone; help?: ReactNode; testid?: string }> = ({ label, children, sub, tone, help, testid }) => (
   <div className="flex min-w-0 items-baseline justify-between gap-3">
     <dt className="flex shrink-0 items-center gap-1 text-soft">{label}{help ? <Help label={typeof label === "string" ? label : "this figure"}>{help}</Help> : null}</dt>
-    <dd className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-1.5 text-right"><span data-testid={testid} className={`fig text-[0.96em] ${toneCls(tone)}`}>{children}</span>{sub ? <span className="fig text-[0.96em] text-soft">{sub}</span> : null}</dd>
+    <dd className="flex min-w-0 flex-wrap items-baseline justify-end gap-x-1.5 text-right"><span data-testid={testid} className={`fig text-cell ${toneCls(tone)}`}>{children}</span>{sub ? <span className="fig text-cell text-soft">{sub}</span> : null}</dd>
   </div>
 );
 
@@ -39,7 +39,7 @@ export const Fact: FC<{ label: ReactNode; children: ReactNode; sub?: ReactNode; 
 export const Stat: FC<{ label: ReactNode; children: ReactNode; help?: ReactNode; testid?: string; className?: string }> = ({ label, children, help, testid, className = "" }) => (
   <div className={`shrink-0 whitespace-nowrap ${className}`}>
     <div className={`flex items-center gap-1 ${labelCls}`}>{label}{help ? <Help label={typeof label === "string" ? label : "this figure"}>{help}</Help> : null}</div>
-    <div data-testid={testid} className="fig text-[0.96em]">{children}</div>
+    <div data-testid={testid} className="fig text-cell">{children}</div>
   </div>
 );
 

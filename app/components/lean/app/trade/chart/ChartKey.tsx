@@ -34,11 +34,11 @@ export const ChartKey: FC<{ kind: CandleKind; history?: HistoryState; /** the ma
       <button ref={button} type="button" data-k="key" data-testid="chart-key" aria-expanded={open} aria-label={`${CANDLE_NAMES[shows]}${kind !== "mark" ? ` and mark${mark ? ` ${mark}` : ""}${still ? ", not moving" : ""}` : ""}: what they are`} onClick={() => setOpen((o) => !o)} className={`relative flex min-h-7 cursor-pointer items-center gap-3 whitespace-nowrap hover:text-ink ${reach} ${ringIn}`}>
         <span className="flex items-center gap-1"><span aria-hidden="true" className="inline-block h-2.5 w-1.5" style={{ background: "var(--long)" }} /><span aria-hidden="true" className="-ml-0.5 inline-block h-2.5 w-1.5" style={{ background: "var(--short)" }} /><span className="md:max-lg:hidden">{CANDLE_NAMES[shows]}</span></span>
         {kind !== "mark" && <span className="flex items-center gap-1"><span aria-hidden="true" className="inline-block h-0.5 w-3" style={{ background: ACCENT }} />Mark{mark ? <span className="fig text-ink">{mark}</span> : null}{still ? <span data-testid="chart-mark-still" className="md:max-xl:hidden">not moving</span> : null}</span>}
-        <span aria-hidden="true" className={`grid size-[15px] shrink-0 place-items-center rounded-full border text-[10px] font-semibold leading-none ${history !== "shown" ? "border-line-strong md:max-lg:border-warn md:max-lg:text-warn" : "border-line-strong"}`}>?</span>
+        <span aria-hidden="true" className={`grid size-[15px] shrink-0 place-items-center rounded-full border text-label font-semibold leading-none ${history !== "shown" ? "border-line-strong md:max-lg:border-warn md:max-lg:text-warn" : "border-line-strong"}`}>?</span>
         {history !== "shown" && <span data-testid="chart-no-history" className="text-warn md:max-lg:hidden">{history === "at-mark" ? `no ${kind === "index" ? "index" : "DEX"} price` : history === "missing" ? "history delayed" : "no history"}</span>}
       </button>
       {open && (
-        <div role="note" data-testid="chart-key-about" className="fixed right-4 z-40 mt-1 w-[min(80vw,340px)] translate-y-[calc(50%+14px)] rounded-panel border border-line-strong bg-raised p-3 text-[12.5px] leading-[18px] text-ink">
+        <div role="note" data-testid="chart-key-about" className="fixed right-4 z-40 mt-1 w-[min(80vw,340px)] translate-y-[calc(50%+14px)] rounded-panel border border-line-strong bg-raised p-3 text-body text-ink">
           {ABOUT[shows]}{still && shows !== "mark" ? " The mark has not been updated for some minutes." : ""}{WITHOUT[history]}
         </div>
       )}

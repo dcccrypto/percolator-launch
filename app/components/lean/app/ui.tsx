@@ -5,7 +5,6 @@
  * hairline borders, mono numbers, `--long` / `--short` colours, the shared Button). No new tokens: everything reads globals.css.
  */
 import { useEffect, useState, type FC, type ReactNode } from "react";
-import Link from "next/link";
 import { formatMarkPrice } from "@/lib/format";
 import { formatUnits } from "@/lib/engine/units";
 import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
@@ -58,7 +57,7 @@ export const StatGrid: FC<{ children: ReactNode; cols?: 2 | 3 | 4 | 5 | 6 }> = (
 /** one line under an action: what is happening now, what landed, or a plain-words refusal */
 export const ActionStatus: FC<{ status: string | null; error: string | null; /** the transaction behind `status` */ tx?: string | null; testid?: string }> = ({ status, error, tx, testid = "lean-action-status" }) =>
   error || status ? (
-    <div data-testid={testid} data-kind={error ? "error" : "ok"} role="status" className="rounded-sm border px-3 py-2 text-[12px]"
+    <div data-testid={testid} data-kind={error ? "error" : "ok"} role="status" className="rounded-sm border px-3 py-2 text-label"
       style={{ borderColor: error ? "color-mix(in srgb, var(--short) 40%, transparent)" : "var(--border)", color: error ? "var(--short)" : "var(--text-secondary)" }}>
       {error ?? status}{!error && tx ? <> · <a className="underline" href={explorerTx(tx)} target="_blank" rel="noreferrer">View</a></> : null}
     </div>
@@ -68,14 +67,12 @@ export const Empty: FC<{ title: string; children?: ReactNode; testid?: string }>
 
 export const ConnectPrompt: FC<{ what: string; testid?: string }> = ({ what, testid = "lean-connect-prompt" }) => (
   <div data-testid={testid} className="flex flex-col items-center gap-3 rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] px-6 py-10 text-center">
-    <p className="text-[13px] text-[var(--text-secondary)]">Connect a wallet to {what}.</p>
+    <p className="text-body text-[var(--text-secondary)]">Connect a wallet to {what}.</p>
     <ConnectButton />
   </div>
 );
 
-export const inputCls = "min-h-[40px] w-full rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-[13px] tabular-nums text-[var(--text)] placeholder-[var(--text-dim)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]";
-export const thCls = "px-3 py-2 text-left text-label font-normal text-soft";
-export const tdCls = "px-3 py-2.5 text-[13px] tabular-nums";
+export const inputCls = "min-h-[40px] w-full rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-body tabular-nums text-[var(--text)] placeholder-[var(--text-dim)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]";
 
 /** USDC atoms (6 dp) as $1,234.56 */
 export function usd(v: bigint | null | undefined, dp = 2, dec = 6): string {
@@ -106,7 +103,7 @@ export const LoadingBox: FC<{ what?: string }> = ({ what = "Loading…" }) => {
   return (
     <>
       {slow && <Notice testid="lean-loading-slow">The network is busy. Still trying.</Notice>}
-      <div data-testid="lean-loading" role="status" className={`${slow ? "mt-3 " : ""}grid h-40 place-items-center rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] text-[13px] text-[var(--text-secondary)]`}><span className="animate-pulse motion-reduce:animate-none">{what}</span></div>
+      <div data-testid="lean-loading" role="status" className={`${slow ? "mt-3 " : ""}grid h-40 place-items-center rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] text-body text-[var(--text-secondary)]`}><span className="animate-pulse motion-reduce:animate-none">{what}</span></div>
     </>
   );
 };

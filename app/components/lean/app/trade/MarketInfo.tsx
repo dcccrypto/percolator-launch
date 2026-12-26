@@ -66,7 +66,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
         </Answer>
       </dl>
       {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} /> : null}
-      <details data-testid="info-advanced" className="mt-3 border-t border-line pt-2 text-[12px] leading-4 text-soft">
+      <details data-testid="info-advanced" className="mt-3 border-t border-line pt-2 text-label text-soft">
         <summary className={`min-h-7 cursor-pointer select-none rounded-[3px] pt-1.5 hover:text-ink pointer-coarse:min-h-10 ${ring}`}>Rules and price source</summary>
         <Facts className="py-1">
           <Fact label="Open interest, long / short" help="What traders hold, in tokens. The pool takes the other side of the difference.">{limits ? `${tokenQtyText(limits.usersLong, per, 3)} / ${tokenQtyText(limits.usersShort, per, 3)}` : "–"}</Fact>
@@ -84,7 +84,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           </div>
         )}
       </details>
-      <p className="mt-2 flex flex-wrap items-center gap-3 text-[12px] text-soft">
+      <p className="mt-2 flex flex-wrap items-center gap-3 text-label text-soft">
         <span className="fig">{shortKey(it.address, 6)}</span>
         {it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}
         <Link className="underline" href={`/analytics/${it.address.toBase58()}`}>Analytics</Link>

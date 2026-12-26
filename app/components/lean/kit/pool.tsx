@@ -33,7 +33,7 @@ export const PoolMeter: FC<PoolFigures & { pool: bigint | null | undefined; size
   const room = (v: bigint | null | undefined) => (v !== null && v !== undefined && v <= 0n ? "full" : <span className="fig">{moneyText(v, { whole: true })}</span>);
   return (
     <div data-testid={testid}>
-      {size === "s" ? null : <div className="flex items-baseline justify-between"><span className={`font-semibold ${size === "l" ? "text-lead" : ""}`}>{title}</span><span className={`fig ${size === "l" ? "text-xl font-medium" : "text-[0.96em] text-soft"}`}>{moneyText(pool, { whole: true })}</span></div>}
+      {size === "s" ? null : <div className="flex items-baseline justify-between"><span className={`font-semibold ${size === "l" ? "text-lead" : ""}`}>{title}</span><span className={`fig ${size === "l" ? "text-xl font-medium" : "text-cell text-soft"}`}>{moneyText(pool, { whole: true })}</span></div>}
       <PoolBar {...p} h={size === "l" ? 14 : size === "s" ? 5 : 8} className={size === "s" ? "mb-1" : "mb-[5px] mt-[7px]"} />
       <div className="flex justify-between gap-3 text-label"><span className="text-long">Long room {room(p.longRoom)}</span><span className="text-right text-short">Short room {room(p.shortRoom)}</span></div>
       {size === "l" ? <div className="flex justify-between gap-3 text-label text-soft"><span>taken <span className="fig">{moneyText(p.longUsed, { whole: true })}</span></span><span>taken <span className="fig">{moneyText(p.shortUsed, { whole: true })}</span></span></div> : null}

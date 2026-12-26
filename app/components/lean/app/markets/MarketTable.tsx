@@ -108,7 +108,7 @@ export const MarketTable: FC<{
       { id: "oi", label: "Open interest", phone: "hide", from: "lg", sort: (r) => openInterestNotional(r.it), cell: (r) => <Figure kind="money" short whole v={openInterestNotional(r.it)} /> },
       { id: "funding", label: "Funding 1h", title: "Positive: longs pay shorts", phone: "hide", from: "xl", sort: (r) => (r.it.funding.kind === "relay" ? r.it.funding.rateE6 : null), cell: (r) => <span className="fig">{fundingText(r.it, 1)}</span> },
       { id: "pool", label: "Pool", title: "Room long and short, and the money in the pool", phone: "hide", from: "xl", sort: (r) => r.it.limitsInput?.lpEquity ?? r.it.trading?.lpEquity ?? null, cell: (r) => <Pool it={r.it} /> },
-      { id: "lev", label: "Leverage", phone: "hide", brief: true, sort: (r) => (r.it.limits ? Number(r.it.limits.maxLevX100) : r.it.margins && r.it.margins.imBps > 0n ? 1e6 / Number(r.it.margins.imBps) : null), cell: (r) => <span className="fig">{maxLevText(r.it).replace("x", "×")}</span> },
+      { id: "lev", label: "Leverage", phone: "hide", brief: true, sort: (r) => (r.it.limits ? Number(r.it.limits.maxLevX100) : r.it.margins && r.it.margins.imBps > 0n ? 1e6 / Number(r.it.margins.imBps) : null), cell: (r) => <span className="fig">{maxLevText(r.it)}</span> },
       { id: "state", label: "State", phone: "hide", cell: (r) => { const s = stateOf(r.it); return <span data-testid="market-status" data-group={s.group}><StatusWord tone={s.tone} title={s.why}>{s.word}</StatusWord></span>; } },
     ];
     if (brief) return all.filter((c) => c.brief || (odd && c.id === "state"));

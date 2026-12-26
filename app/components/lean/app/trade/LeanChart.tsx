@@ -148,7 +148,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   const head = <ChartKey kind={kind} history={history} mark={it.markPrice > 0n ? tokenPxText(it.markPrice, per) : undefined} still={stale} />;
   // CoinGecko's terms: visible wherever its bars are shown
   const foot = poolBars ? (
-    <div className="shrink-0 px-3 py-0.5 text-right text-[10px] text-soft">
+    <div className="shrink-0 px-3 py-0.5 text-right text-label text-soft">
       <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer" data-testid="coingecko-attribution" className="underline decoration-dotted underline-offset-2">Pool history: Powered by CoinGecko</a>
     </div>
   ) : null;

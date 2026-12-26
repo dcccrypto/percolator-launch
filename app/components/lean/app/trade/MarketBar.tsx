@@ -40,7 +40,7 @@ export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | 
     <button ref={at} data-k="market" type="button" data-testid="lean-market-select-open" title={name} {...press} className={`flex min-w-0 cursor-pointer items-center gap-[9px] rounded-btn py-1 pr-1 text-left ${ring}`}>
       <MarketImg it={it} size={phone ? 30 : 24} />
       <span className="truncate font-display text-market font-semibold max-md:max-w-[34vw] md:max-w-[220px]"><MarketName name={name} /></span>
-      <Chip soft tone="act" title="The highest leverage of this market"><span className="fig">{maxLevText(it).replace("x", "×")}</span></Chip>
+      <Chip soft tone="act" title="The highest leverage of this market"><span className="fig">{maxLevText(it)}</span></Chip>
       <Icon name="down" size={14} className={`text-soft transition-transform duration-[120ms] ${o ? "rotate-180" : ""}`} />
     </button>
   );
