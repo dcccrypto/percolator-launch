@@ -75,6 +75,11 @@ describe("pieces", () => {
     fireEvent.click(screen.getByTestId("sort")); expect(names()).toBe("acb"); fireEvent.click(screen.getByTestId("sort")); expect(names()).toBe("abc"); expect(screen.getAllByRole("link")).toHaveLength(3);
     expect(sortRows(rows, cols, { id: "v", down: true }).map((r) => r.n)).toEqual(["c", "a", "b"]); expect(rows.map((r) => r.n)).toEqual(["a", "b", "c"]);
   });
+  it("a line above a row crosses the whole table, and hears when the reader has sorted", () => {
+    render(<DataTable label="T" rows={rows} columns={cols} rowKey={(r) => r.n} before={(r, _i, sorted) => (r.n === "c" && !sorted ? "Launched by users" : null)} />);
+    const all = () => screen.getAllByRole("row").slice(1).map((r) => r.textContent![0]).join("");
+    expect(all()).toBe("abLc"); expect(screen.getByText("Launched by users").getAttribute("colspan")).toBe("2"); fireEvent.click(screen.getByTestId("sort")); expect(all()).toBe("cab"); expect(screen.queryByText("Launched by users")).toBeNull();
+  });
   it("the pool meter: parts add up, a tiny one can be seen, unknown is a dash and no bar", () => {
     const p = poolParts({ longUsed: 1n, longRoom: 1_000_000_000n, shortRoom: 1_000_000_000n, shortUsed: 0n })!; expect(p.reduce((a, b) => a + b, 0)).toBeCloseTo(100); expect(p[0]).toBeGreaterThan(1.5); expect(p[3]).toBe(0);
     expect(poolParts({ longUsed: null, longRoom: 1n, shortRoom: 1n, shortUsed: 1n })).toBeNull(); expect(poolParts({ longUsed: 0n, longRoom: 0n, shortRoom: 0n, shortUsed: 0n })).toBeNull();

@@ -61,12 +61,6 @@
   "code": 1,
   "size": 12
  },
- "components/lean/addons/UserTokenNotes.tsx": {
-  "size": 2
- },
- "components/lean/app/DataAgeStrip.tsx": {
-  "size": 1
- },
  "components/lean/app/markets/SortHeader.tsx": {
   "control": 1,
   "size": 1
@@ -166,13 +160,7 @@
   "code": 1,
   "size": 5
  },
- "components/lean/BoxNote.tsx": {
-  "size": 1
- },
- "components/lean/shell/Fault.tsx": {
-  "size": 1
- },
  "components/lean/shell/TopBar.tsx": {
-  "control": 4
+  "control": 2
  }
 }

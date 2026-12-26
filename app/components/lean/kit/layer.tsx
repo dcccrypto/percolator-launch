@@ -4,7 +4,7 @@
  * Escape and a press beside it close the top one only, the page behind does not scroll, the keyboard stays inside and goes back to what opened it. Below the wallet's own windows (z 1040), so a
  * signature can always be given.
  */
-import { useEffect, useId, useRef, useState, type FC, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type FC, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { lockPageScroll } from "@/hooks/useLockBodyScroll";
@@ -70,3 +70,5 @@ export const Menu: FC<{ label: string; button: (p: { open: boolean; props: { "ar
 };
 /** the look of a line in a Menu, for a link or a button */
 export const menuItemCls = `flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-[3px] px-2.5 text-left text-body text-soft transition-colors duration-[120ms] hover:bg-raised hover:text-ink aria-[current=page]:text-ink max-md:min-h-10 ${ringIn}`;
+/** one thing to do in a Menu; a way to another page is a Link with `menuItemCls` */
+export const MenuItem: FC<Omit<ButtonHTMLAttributes<HTMLButtonElement>, "className">> = (p) => <button data-k="item" type="button" {...p} className={menuItemCls} />;
