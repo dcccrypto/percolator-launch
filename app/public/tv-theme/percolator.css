@@ -5,8 +5,8 @@
  * Do NOT hide the TradingView attribution/logo here: the licence requires it to stay visible.
  */
 :root:not(.theme-dark) {
-  --tv-color-platform-background: #FAFAFD;
-  --tv-color-pane-background: #FAFAFD;
+  --tv-color-platform-background: #FFFFFF;
+  --tv-color-pane-background: #FFFFFF;
   --tv-color-toolbar-button-background-hover: #ECECF4;
   --tv-color-toolbar-button-background-expanded: #ECECF4;
   --tv-color-toolbar-button-background-active: rgba(153, 69, 255, 0.10);
@@ -38,8 +38,8 @@
 }
 
 .theme-dark:root {
-  --tv-color-platform-background: #0D0E15;
-  --tv-color-pane-background: #0D0D0F;
+  --tv-color-platform-background: #0E0F16;
+  --tv-color-pane-background: #0E0F16;
   --tv-color-toolbar-button-background-hover: #161825;
   --tv-color-toolbar-button-background-expanded: #161825;
   --tv-color-toolbar-button-background-active: rgba(153, 69, 255, 0.14);

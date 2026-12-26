@@ -1,0 +1,41 @@
+"use client";
+
+/**
+ * What became of a press, once: the desk's own words (hooks/lean/addons/useSeat) go step by step into one toast. Nothing is decided or reworded here.
+ * After a reload in the middle of an order the desk finds it again by itself, and the toast opens at the step it is at.
+ */
+import { useEffect, useRef } from "react";
+import type { SeatDesk, SeatStatus } from "@/hooks/lean/addons/useSeat";
+import { orderToast, type OrderToast } from "../../kit/toast";
+
+/** whether money moved, by what the desk itself says; null = it does not say, and then the toast tells the person to look first. "No money moved" is only ever said where the desk said as much */
+export function moneyMoved(s: Pick<SeatStatus, "text" | "unsure">): boolean | null {
+  if (s.unsure || /answer got lost|\bmay\b|not shown your account/i.test(s.text)) return null;
+  if (/deposit is in|money is in|part of your position is closed/i.test(s.text)) return true;
+  return /\bnothing\b|unchanged|did not take|not sent|refused|declined|rejected|cancell?ed|connect a wallet|still loading|no position here|smallest|fast trading is down|take no more of them/i.test(s.text) ? false : null;
+}
+const WHAT: Record<string, string> = { deposit: "Deposit", withdraw: "Withdraw", close: "Close", ask: "Close with your wallet", settle: "Finish the close", drop: "Cancel the close", clear: "Clear the position", end: "End the market", remove: "Remove a device" };
+/** the wallet has a window for these; an order of a browser that may trade, and a close through the servers, have none */
+const signed = (d: Pick<SeatDesk, "busy" | "mayTrade">): boolean => d.busy !== "close" && !((d.busy === "buy" || d.busy === "sell") && d.mayTrade);
+const took = (s: SeatStatus): string => (s.ms === undefined || / in \d/.test(s.text) ? "" : ` In ${(s.ms / 1000).toFixed(1)} s.`);
+
+/** `order`: what the order's button said, "Long RAY · $139" */
+export function useOrderToast(d: SeatDesk, name: string, order: () => string): void {
+  const open = useRef<{ t: OrderToast; busy: string | null } | null>(null), before = useRef<{ busy: string | null; status: SeatStatus | null }>({ busy: null, status: null });
+  const { busy, status } = d;
+  useEffect(() => {
+    const was = before.current; before.current = { busy, status };
+    const title = (b: string | null) => (b === "buy" || b === "sell" ? order() || `${b === "buy" ? "Long" : "Short"} ${name}` : b ? `${WHAT[b] ?? "Working"} · ${name}` : `Your order · ${name}`);
+    if (busy && busy !== was.busy) { open.current = { t: orderToast(title(busy)), busy }; if (!signed(d)) open.current.t.sent(); }
+    if (status && (status !== was.status || busy !== was.busy)) {
+      const o = (open.current ??= { t: orderToast(title(busy)), busy });
+      // "filled" is the servers' word, "confirmed" the chain's: the person has the position with the first
+      if (status.tone === "good" || status.stage === "filled" || status.stage === "confirmed") o.t.done(`${status.text}${took(status)}`, { tx: status.tx });
+      else if (status.tone === "bad") o.t.fail(status.text, { moved: moneyMoved(status), tx: status.tx });
+      else if (status.stage) o.t.sent(status.tx, status.stage === "held" ? status.text : undefined);
+      else o.t.sign(status.text);
+    }
+    // it ended without a word: the wallet's window was closed
+    if (!busy && was.busy) { if (!status) open.current?.t.dismiss(); open.current = null; }
+  }, [busy, status]); // eslint-disable-line react-hooks/exhaustive-deps
+}

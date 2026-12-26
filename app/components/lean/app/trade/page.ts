@@ -2,7 +2,7 @@
 
 /** Which market the trade page is on and what is known of it: the address, the first market that trades, the side chosen, the seat, and the reads that are still on their way. Moved out of LeanTrade.tsx line by line. */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, usePathname } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
@@ -17,6 +17,7 @@ import { useChoice, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { isCreator, useMarketNames, useOrderedMarkets, usePositions } from "../shared";
 import { shortKey } from "../ui";
+import { marketInPath } from "../terminal/open-market";
 
 /** a market that is not in the list yet (launched a moment ago) is looked for this often and this many times, then with the list's own slow poll */
 export const LOOK_EVERY_MS = 3_000;
@@ -41,9 +42,6 @@ function useLookFor(address: string | null, refresh: () => Promise<void>): boole
   return !!address && given !== address;
 }
 
-/** as it stands when it cannot be decoded: then it is no address either, and the page says so */
-const decoded = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
-
 /** an adapter that is not there this long after the page started is not coming soon */
 const UNANSWERED_MS = 2_000;
 const useAfter = (on: boolean, ms: number): boolean => {
@@ -53,8 +51,9 @@ const useAfter = (on: boolean, ms: number): boolean => {
 };
 
 export function useTradePage(marketProp?: string) {
-  const params = useParams<{ slab?: string }>();
-  const market = marketProp ?? (params?.slab ? decoded(params.slab) : undefined);
+  // the address first: another market is another address on the same page (terminal/open-market.ts), which the page's own parameters do not follow
+  const params = useParams<{ slab?: string }>(), path = usePathname();
+  const market = marketInPath(path) ?? marketProp ?? (params?.slab ? marketInPath(`/trade/${params.slab}`) : undefined);
   const app = useLeanApp();
   const m = useOrderedMarkets(true);
   const names = useMarketNames();

@@ -20,7 +20,8 @@ export interface ChartTheme {
 }
 
 export const DARK_THEME: ChartTheme = {
-  bg: "#0D0D0F",
+  // --panel-bg, --border, --long, --short of globals.css: a canvas cannot read them
+  bg: "#0E0F16",
   // Bumped 0.45 → 0.60 for legibility — the axis price/time labels read too
   // faint (effective contrast on the chart bg ~4.3 → ~7.1, matching the
   // brightened --text-secondary in globals.css).
@@ -34,35 +35,35 @@ export const DARK_THEME: ChartTheme = {
   // textColor at ~25% / 75% alpha, which after multiplying through
   // textColor's own 0.60 lands at ~0.15 / ~0.45 effective — still
   // clearly above this 0.07 grid, so the hierarchy holds.
-  gridColor: "rgba(255,255,255,0.07)",
-  borderColor: "rgba(255,255,255,0.10)",
+  gridColor: "rgba(255,255,255,0.05)",
+  borderColor: "#1D2030",
   // Brand --long/--short (globals.css), not generic Tailwind green/red-500 —
   // candles + volume bars are the single most visible color on the chart,
   // and they were the one surface still off-brand vs. MarketInfoBar /
   // PositionsDock / OrderTicket, which all use these exact tokens (canvas
   // can't read CSS custom properties, so these are the literal hex values).
   upColor: "#14F195",
-  downColor: "#FF3B5C",
+  downColor: "#FF4D6A",
   volUpColor: "rgba(20,241,149,0.6)",
-  volDownColor: "rgba(255,59,92,0.6)",
+  volDownColor: "rgba(255,77,106,0.6)",
   neutralLine: "rgba(255,255,255,0.6)",
-  entryLine: "#22d3ee",
+  entryLine: "#E8E9F0",
   liveLine: "#c084fc",
 };
 
 export const LIGHT_THEME: ChartTheme = {
-  bg: "#FAFAFD",
+  bg: "#FFFFFF",
   textColor: "rgba(13,14,21,0.65)",
   gridColor: "rgba(0,0,0,0.05)",
-  borderColor: "rgba(0,0,0,0.10)",
+  borderColor: "#DCDCE8",
   // Same values as the light-theme --long/--short tokens in globals.css —
   // candles and UI numerals must agree on what "up" green looks like.
-  upColor: "#059669",
-  downColor: "#DC2626",
-  volUpColor: "rgba(5,150,105,0.5)",
-  volDownColor: "rgba(220,38,38,0.5)",
+  upColor: "#046A4C",
+  downColor: "#B91C1C",
+  volUpColor: "rgba(4,106,76,0.5)",
+  volDownColor: "rgba(185,28,28,0.5)",
   neutralLine: "rgba(13,14,21,0.55)",
-  entryLine: "#0F766E",
+  entryLine: "#0D0E15",
   liveLine: "#7C3AED",
 };
 

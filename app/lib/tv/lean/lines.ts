@@ -32,7 +32,7 @@ export function leanLines(v: LeanLevels, per: bigint, kind: CandleKind, theme: C
   const at = (px: bigint | null) => (px !== null && px > 0n ? tokenUsd(px, per) : null);
   const mark = at(v.mark), entry = at(v.entry), liq = at(v.liq), close = at(v.close);
   // where the candles themselves are the mark, the chart's own price line is the mark's
-  if (mark !== null && kind !== "mark") out.mark = { price: mark, color: ACCENT, style: 0, width: 2, text: v.stale ? MARK_STALE_TEXT : MARK_TEXT };
+  if (mark !== null && kind !== "mark") out.mark = { price: mark, color: ACCENT, style: 0, width: 1, text: v.stale ? MARK_STALE_TEXT : MARK_TEXT };
   if (entry !== null) out.entry = { price: entry, color: theme.entryLine, style: 2, width: 1, text: "Your entry" };
   if (liq !== null) out.liq = { price: liq, color: theme.downColor, style: 0, width: 2, text: "Your liquidation" };
   if (close !== null && v.mark > 0n) {

@@ -25,9 +25,15 @@ import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
 import { ListReadAt } from "../displayMarks";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
+import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
+import { fillMarks } from "@/lib/tv/lean/marks";
+import { tokenPxText } from "@/lib/engine/per-token";
 import { ChartKey } from "./chart/ChartKey";
+import { ChartPicture } from "./chart/ChartPicture";
+import { MINE } from "../terminal/Trades";
 
-const Skeleton: FC = () => <div data-testid="chart-skeleton" className="h-full min-h-[420px] animate-pulse border border-[var(--border)] bg-[var(--panel-bg)]" />;
+/** the chart's frame at its full size, with the row over it already in its place */
+const Skeleton: FC<{ mint?: string | null }> = ({ mint = null }) => <div data-testid="chart-skeleton" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel md:rounded-panel"><div className="h-[35px] shrink-0 border-b border-line max-md:h-7 max-md:border-0" /><div className="relative min-h-0 flex-1"><ChartPicture mint={mint} /></div></div>;
 const tvPanel = () => import("./chart/LeanTvPanel"), plainChart = () => import("./chart/LeanPlainChart");
 const TvPanel = dynamic(() => tvPanel().then((m) => m.LeanTvPanel), { ssr: false, loading: () => <Skeleton /> });
 const PlainChart = dynamic(() => plainChart().then((m) => m.LeanPlainChart), { ssr: false, loading: () => <Skeleton /> });
@@ -134,17 +140,21 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   }, [engine, market]);
   const fallBack = useCallback((reason: string) => { console.warn(`[chart] TradingView unavailable (${reason}), plain chart shown`); setEngine("lwc"); }, []);
 
-  if (!go) return <Skeleton />;
-  const head = <ChartKey kind={kind} history={history} />;
+  // the trader's own fills in this market, as signs on the bars. The same read as the table under the chart
+  const wallet = useLeanAccount().wallet?.toBase58() ?? null, fills = useIndexerTrades({ trader: wallet, limit: MINE }).rows;
+  const marks = useMemo(() => fillMarks(fills?.filter((t) => t.slab_address === slab), per, theme), [fills, slab, per, theme]);
+
+  if (!go) return <Skeleton mint={it.mint} />;
+  const head = <ChartKey kind={kind} history={history} mark={it.markPrice > 0n ? tokenPxText(it.markPrice, per) : undefined} />;
   // CoinGecko's terms: visible wherever its bars are shown
   const foot = poolBars ? (
-    <div className="shrink-0 pt-1 text-right text-[9px] text-[var(--text-secondary)]">
+    <div className="shrink-0 px-3 py-0.5 text-right text-[10px] text-soft">
       <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer" data-testid="coingecko-attribution" className="underline decoration-dotted underline-offset-2">Pool history: Powered by CoinGecko</a>
     </div>
   ) : null;
-  const plain = <PlainChart slab={slab} provider={provider} lines={lines} head={head} foot={foot} />;
+  const plain = <PlainChart slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} marks={marks} head={head} foot={foot} />;
   if (engine === "lwc") return plain;
-  return <ErrorBoundary label="Chart" fallback={plain}><TvPanel slab={slab} provider={provider} lines={lines} head={head} foot={foot} atMark={history === "at-mark"} onFailure={fallBack} /></ErrorBoundary>;
+  return <ErrorBoundary label="Chart" fallback={plain}><TvPanel slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} marks={marks} head={head} foot={foot} atMark={history === "at-mark"} onFailure={fallBack} /></ErrorBoundary>;
 };
 
 /** `entry`: the position's average fill price, atoms per market unit; null = not known. Keyed: every market gets its own chart, saved layout and feed */
