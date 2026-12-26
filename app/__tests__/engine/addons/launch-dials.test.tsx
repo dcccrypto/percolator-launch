@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /** The dials of the launch page: turned with the mouse, swiped with a finger, pressed, moved with the keyboard and typed; and what they show is what the launch gets. */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Dial, nearestStop, placeOf, stepFrom } from "@/components/lean/addons/Dial";
@@ -103,5 +103,9 @@ describe("the picture follows the dials", () => {
   it("the ring and a sentence warn where the liquidity is too much for the token; not known is not warned about as if it were", () => {
     open({ depth: 200_000 }); expect(screen.getByTestId("dial-lp-warns")).toBeTruthy(); expect(screen.queryByTestId("launch-thin")).toBeNull(); fireEvent.keyDown(knob("dial-lp"), { key: "End" }); expect(screen.getByTestId("launch-thin").textContent).toContain("Too much for this token"); cleanup();
     open({ depth: null }); expect(screen.queryByTestId("dial-lp-warns")).toBeNull();
+  });
+  it("the place for the rewards choice is there only when something is put into it", () => {
+    const put = (rewards?: ReactNode) => render(<LaunchSettings terms={terms} depthUsd={null} lp="1000" setLp={vi.fn()} buf="200" setBuf={vi.fn()} spreadBps={100} setSpread={vi.fn()} maxLevX100={undefined} setMaxLev={vi.fn()} split={split} busy={false} rewards={rewards} />);
+    put(); expect(screen.queryByTestId("launch-rewards")).toBeNull(); cleanup(); put(<b>choice</b>); expect(screen.getByTestId("launch-rewards").textContent).toBe("choice");
   });
 });
