@@ -88,9 +88,9 @@ describe("the entry-price surface list is discovered, not hand-maintained", () =
     );
     // Pinned exactly: adding a surface must fail here and get a reviewed edit.
     // 10: + components/trade/perp/PerpChart.tsx (exempt above), + the public trader profile (#3479).
-    // 10: + components/lean/app/shared.tsx, the Lean positions table: through describeEntryPrice, its entry proven from the indexer's fills (hooks/lean/useEntryPrices.ts).
-    // 11: + components/lean/app/pages/creator/PoolResult.tsx, who holds against a creator's pool: through describeEntryPrice, its entry from the indexer's fills (views/pool-book.ts holdersOf; a dash without one).
-    expect(names.length).toBe(11); // OrderTicket no longer shows an "Entry" label: its quote is "Est. fill" (Council r4 N7)
+    // 9: the old Lean positions table is gone. The one that stands (components/lean/app/terminal/Positions.tsx) heads its cell "Entry → now" and draws a dash for an entry that is not proven (engine/lean-trader-view.test.tsx).
+    // 10: + components/lean/app/pages/creator/PoolResult.tsx, who holds against a creator's pool: through describeEntryPrice, its entry from the indexer's fills (views/pool-book.ts holdersOf; a dash without one).
+    expect(names.length).toBe(10); // OrderTicket no longer shows an "Entry" label: its quote is "Est. fill" (Council r4 N7)
   });
 
   it("every exemption still names a discovered surface, with a real reason", () => {

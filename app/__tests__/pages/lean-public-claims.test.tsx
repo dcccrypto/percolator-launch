@@ -21,7 +21,8 @@ describe("public claims on the Lean engine", () => {
     expect(render(<TickerBanner />).container.textContent).toContain("insurance fund on every market.");
   });
   it("the home page gives no leverage number and does not offer a market for any token", async () => {
-    expect(await home()).not.toMatch(/token that/);
+    expect(await home()).not.toMatch(/token that|any (Solana )?token/i);
+    expect(await home()).toMatch(/a Solana token with a deep enough trading pool/); // launching has a condition, and the page says it
     expect(await home()).toMatch(/with leverage/);
     expect(await home()).not.toMatch(/\d+x leverage/);
   });

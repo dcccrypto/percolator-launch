@@ -24,7 +24,8 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
 }));
 vi.mock("@/hooks/lean/useLeanIndexer", () => ({ useIndexerEvents: () => ({ rows: [], error: null, enabled: true }), useIndexerTrades: () => ({ rows: [], error: null, enabled: true }) }));
 
-import { PositionsTable, AccountPanel } from "@/components/lean/app/shared";
+import { AccountPanel } from "@/components/lean/app/shared";
+import { PositionsTable } from "./helpers/positions";
 
 describe("positions table (the #265 hedged case)", () => {
   it("warns that BTC can be liquidated while the account shows $25 of equity", () => {

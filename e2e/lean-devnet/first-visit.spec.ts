@@ -40,15 +40,17 @@ test("a new wallet: from the start page to its first trade", async ({ page, cont
   await page.goto("/"); const r = run("trade");
   await expect(page.getByRole("link", { name: /start trading/i }).first()).toBeVisible({ timeout: 60_000 }); await mark(page, r, "start page");
   await press(r, page.getByRole("link", { name: /start trading/i }).first());
-  await expect(id(page, "seat-ticket").or(id(page, "lean-trade-side")).first()).toBeVisible({ timeout: 120_000 }); await mark(page, r, "trade page");
+  await expect(id(page, "seat-ticket").or(id(page, "lean-trade-side")).or(id(page, "lean-order-bar")).first()).toBeVisible({ timeout: 120_000 }); await mark(page, r, "trade page");
   await connect(page, r, "seat-ticket"); await mark(page, r, "connected");
+  // on a phone the ticket stands behind Long and Short
+  if (await id(page, "lean-order-bar").isVisible() && !(await id(page, "seat-ticket").isVisible())) await press(r, id(page, "phone-long"));
   const faucet = id(page, "seat-faucet").or(id(page, "lean-onboard-claim")).or(id(page, "lean-faucet")).first();
   await press(r, faucet); await expect(id(page, "seat-size-input")).toBeVisible({ timeout: 60_000 });
   await expect(faucet).toBeHidden({ timeout: 90_000 }).catch(() => {}); await mark(page, r, "test money");
   await type(r, id(page, "seat-size-input"), "40");
   await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 90_000 }); await mark(page, r, "ready to press");
   await press(r, id(page, "seat-submit"));
-  await expect(id(page, "seat-position")).toBeVisible({ timeout: 90_000 }); await mark(page, r, "in the trade");
+  await expect(id(page, "seat-position").or(id(page, "lean-position-strip")).first()).toBeVisible({ timeout: 90_000 }); await mark(page, r, "in the trade");
   done(r, signer);
 });
 
@@ -68,6 +70,6 @@ test("a new wallet: from the start page to its own market", async ({ page, conte
   await press(r, id(page, "launch-submit"));
   await expect(page.locator('[data-testid="launch-done"], [data-testid="launch-error"]').first()).toBeVisible({ timeout: 180_000 });
   await expect(page.getByTestId("launch-error")).toHaveCount(0); await mark(page, r, "launched");
-  await press(r, id(page, "launch-trade")); await expect(id(page, "seat-ticket")).toBeVisible({ timeout: 150_000 }); await mark(page, r, "its trade page");
+  await press(r, id(page, "launch-trade")); await expect(id(page, "seat-ticket").or(id(page, "lean-order-bar")).first()).toBeVisible({ timeout: 150_000 }); await mark(page, r, "its trade page");
   done(r, signer);
 });

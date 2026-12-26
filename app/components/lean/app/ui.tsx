@@ -32,9 +32,6 @@ export const PageShell: FC<{ /** no longer shown */ eyebrow?: string; title: Rea
   </div>
 );
 
-/** the sentence about risk stands in the frame of the app now (components/lean/shell), on every page */
-export const BetaFootnote: FC = () => null;
-
 export const Panel: FC<{ title?: ReactNode; right?: ReactNode; children: ReactNode; testid?: string; className?: string; pad?: boolean }> = ({ title, right, children, testid, className = "", pad = true }) => (
   <section data-testid={testid} className={`rounded-panel bg-panel ${pad ? "p-3" : ""} ${className}`}>
     {title || right ? (

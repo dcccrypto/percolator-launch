@@ -32,11 +32,13 @@ describe("kit", () => {
     fireEvent.keyDown(document, { key: "Escape" }); expect(words.hidden).toBe(true);
     fireEvent.click(q); fireEvent.pointerDown(screen.getByTestId("out")); expect(words.hidden).toBe(true);
   });
-  it("a label longer than its button is cut, at work and at rest, and does not widen the button", () => {
-    const name = "Launch SUPERLONGTOKENNAMETHATNEVERENDS", cell = () => { const c = screen.getByTestId("long").querySelector(".grid > span")!; return [...c.className.split(/\s+/), ...(c.lastElementChild!.textContent === name ? c.lastElementChild!.className.split(/\s+/) : [])]; };
-    const { rerender } = render(<BusyButton data-testid="long">{name}</BusyButton>);
-    for (const c of ["min-w-0", "max-w-full", "truncate"]) expect(cell()).toContain(c);
-    rerender(<BusyButton data-testid="long" busy>{name}</BusyButton>); for (const c of ["min-w-0", "truncate", "invisible"]) expect(cell()).toContain(c);
+  it("only a button as wide as its place cuts a label that is too long, at work and at rest; Withdraw beside a box keeps all its letters", () => {
+    const name = "Launch SUPERLONGTOKENNAMETHATNEVERENDS", words = () => { const c = screen.getByTestId("long").querySelector(".grid > span")!; return { cell: c.className.split(/\s+/), text: c.lastElementChild!.className.split(/\s+/) }; };
+    const { rerender } = render(<BusyButton data-testid="long" fullWidth>{name}</BusyButton>);
+    expect(words().cell).toEqual(expect.arrayContaining(["min-w-0", "max-w-full"])); expect(words().text).toContain("truncate");
+    rerender(<BusyButton data-testid="long" fullWidth busy>{name}</BusyButton>); expect(words().cell).toContain("invisible"); expect(words().text).toContain("truncate");
+    rerender(<BusyButton data-testid="long">Withdraw</BusyButton>); expect(words().text).not.toContain("truncate"); expect(screen.getByTestId("long").className).toContain("shrink-0");
+    rerender(<BusyButton data-testid="long" busy busyLabel="Withdrawing">Withdraw</BusyButton>); expect(words().text).not.toContain("truncate"); expect(screen.getByTestId("long").querySelector(".sr-only")!.textContent).toBe("Withdrawing");
   });
   it("the box of a ? stands over everything and never runs past the window: on the side with more room, and scrolling inside where neither is enough", () => {
     const rect = (top: number, bottom: number) => ({ top, bottom, left: 20, right: 276, width: 256, height: bottom - top, x: 20, y: top, toJSON: () => ({}) }) as DOMRect;
