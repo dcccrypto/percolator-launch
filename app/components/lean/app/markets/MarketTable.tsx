@@ -18,6 +18,7 @@ import { poolSide } from "../../addons/seat-ticket/pool";
 import { Chip, DataTable, Figure, IconButton, MarketImg, MarketName, PoolBar, StatusWord, marketFacts, moneyText, type Column, type SortState, type Tone } from "../../kit";
 import { fundingText, maxLevText, openInterestNotional, statusOf } from "../shared";
 import { RowPx } from "../trade/LiveMark";
+import { EarlyRows } from "./EarlyRows";
 import { Spark } from "./Spark";
 
 /** a line across the table ("Launched by users"), or a market */
@@ -102,7 +103,7 @@ export const MarketTable: FC<{
     const all: (Column<MarketLine> & { brief?: boolean })[] = [
       { id: "market", label: "Market", align: "left", phone: "lead", brief: true, sort: (r) => r.name, cell: (r) => <NameCell line={r} brief={brief} intent={intent} /> },
       { id: "price", label: "Price", testid: "lean-sort-price", phone: "side", brief: true, sort: (r) => tokenUsd(r.it.markPrice, tokensPer(r.it)), cell: (r) => <span className="inline-grid justify-items-end leading-4"><Price it={r.it} /><Figure kind="change" v={day(r.it)} className="text-label md:hidden" /></span> },
-      { id: "change", label: "24h", testid: "lean-sort-change", phone: "hide", brief: true, sort: (r) => change(r.it), cell: (r) => <Figure testid="lean-row-day" kind="change" v={day(r.it)} /> },
+      { id: "change", label: "24h", testid: "lean-sort-change", phone: "hide", brief: true, sort: (r) => change(r.it), cell: (r) => { const note = forMarket(r.it)?.note; return <span title={note} className={note ? "underline decoration-dotted decoration-soft underline-offset-4" : undefined}><Figure testid="lean-row-day" kind="change" v={day(r.it)} /></span>; } },
       { id: "line", label: "Last 24h", phone: "hide", brief: true, from: "lg", cell: (r) => <Spark points={sparkOf?.(r.it)} /> },
       { id: "volume", label: "Volume 24h", testid: "lean-sort-volume", phone: "hide", brief: true, from: brief ? "lg" : undefined, sort: (r) => volumeOf(r.it), cell: (r) => <Figure testid="lean-row-volume" kind="money" short whole v={traded(r.it)} /> },
       { id: "oi", label: "Open interest", phone: "hide", from: "lg", sort: (r) => openInterestNotional(r.it), cell: (r) => <Figure kind="money" short whole v={openInterestNotional(r.it)} /> },
@@ -115,6 +116,8 @@ export const MarketTable: FC<{
     const star: Column<MarketLine> = { id: "star", label: <span className="sr-only">Starred</span>, phone: "hide", width: "32px", align: "center", cell: (r) => <IconButton icon="star" size="s" data-testid="lean-row-star" on={stars.has(key(r.it))} aria-pressed={stars.has(key(r.it))} label={`${stars.has(key(r.it)) ? "Take the star off" : "Star"} ${r.name}`} onClick={() => stars.turn(key(r.it))} /> };
     return [star, ...all];
   }, [brief, odd, pending, forMarket, volumeOf, sparkOf, intent, stars]);
+  // no list yet: the rows the server drew stay (EarlyRows), not bars in their place
+  if (!lines) return <EarlyRows />;
   return (
     <DataTable testid={testid} label={label} rows={lines} columns={columns} rowKey={(r) => key(r.it)} sort={sort} onSort={onSort} before={before} loading={loading} empty={empty}
       href={(r) => `/trade/${key(r.it)}`} rowTestid="lean-market-row" rowProps={(r) => ({ "data-market": key(r.it), "data-group": marketGroup(r.it) })} />

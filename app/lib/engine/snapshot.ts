@@ -47,7 +47,11 @@ export interface Snapshot {
   /** name and price on chain of the markets that trade, for the trade page's frame while the app starts (market-heads.ts), and the market /trade opens on. To look at only */
   heads?: Record<string, MarketHead>;
   first?: string;
+  /** the first rows of the market list, for the frame the server draws (components/lean/app/markets/EarlyRows). To look at only */
+  rows?: EarlyRow[];
 }
+/** k = address, n = name, p = one token's price as the list writes it, c = our own 24 h change ("" = not known) */
+export interface EarlyRow { k: string; n: string; p: string; c?: string }
 /** n = the name as the page writes it, p = one token's price as the page writes it ("" = too old to show) */
 export interface MarketHead { n: string; p: string }
 
@@ -263,7 +267,9 @@ const js = (v: string): string => JSON.stringify(v).replace(/</g, "\\u003c").rep
  * Part of the <head> script: writes the market's name and price into the trade page's frame (components/lean/app/trade/TradeFrame.tsx: [data-early]) when the page file arrives; the frame may
  * come later (the HTML is streamed), so it looks again for a few seconds. Text only (textContent). A file older than a page accepts writes nothing.
  */
-const PAINT = `b.paint=function(){var s=b.file,m=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname),h,e,i;if(!s||!s.heads||!m||!(Date.now()-(s.seenAt||s.at)<${MAX_TOTAL_AGE_MS}))return 1;`
+const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;if(s&&s.rows&&/^\\/(markets\\/?)?$/.test(location.pathname)){if(!(Date.now()-(s.seenAt||s.at)<${MAX_TOTAL_AGE_MS}))return 1;e=document.querySelectorAll("[data-early-row]");`
+  + `for(i=0;i<e.length;i++){a=e[i];h=s.rows[i];if(!h){a.style.display="none";continue}a.setAttribute("href","/trade/"+h.k);a.setAttribute("data-painted","");f=a.querySelectorAll("[data-early]");for(j=0;j<f.length;j++){v=h[f[j].getAttribute("data-early")]||"";f[j].textContent=v;if(v)f[j].setAttribute("data-dir",v.charAt(0)==="-"?"down":"up")}}return e.length}`
+  + `m=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);if(!s||!s.heads||!m||!(Date.now()-(s.seenAt||s.at)<${MAX_TOTAL_AGE_MS}))return 1;`
   + `h=s.heads[m[1]||s.first];if(!h||typeof h.n!=="string"||typeof h.p!=="string")return 1;e=document.querySelectorAll("[data-early]");for(i=0;i<e.length;i++)e[i].textContent=e[i].getAttribute("data-early")==="p"?h.p:h.n;if(e.length&&!m[1])b.said=s.first;return e.length};`
   + `b.snap.then(function(j){var n=0;b.file=j;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()});`;
 

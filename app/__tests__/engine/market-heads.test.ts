@@ -21,3 +21,9 @@ it("traded volume counts for the order", () => {
   const a = mk("A"), b = mk("B");
   expect(offeredInOrder([a, b], { tokenMarkets: true, volumeOf: (x) => (x === b ? 50 : null) })).toEqual([b, a]);
 });
+it("the first rows of the list: what trades now, one market for each token, in the list's order", () => {
+  const quiet = mk("QUIET", { mint: "q" }), busy = mk("BUSY", { mint: "b", limitsInput: { market: { oiLong: 9_000_000n, oiShort: 0n } } }), second = mk("BUSY2", { mint: "b" }), soon = mk("SOON", { mint: "s", trading: { stage: "no-risk" } });
+  const r = marketHeads([quiet, second, busy, soon], true);
+  expect(r.rows!.map((x) => x.k)).toEqual([busy, quiet].map(at));
+  expect(r.rows![0]).toEqual({ k: at(busy), n: r.heads[at(busy)]!.n, p: "$1.2346" });
+});

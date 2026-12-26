@@ -7,6 +7,7 @@
 import dynamic from "next/dynamic";
 import { isLeanEngine } from "@/lib/engine/config";
 import { TradeFramePage } from "./trade/TradeFrame";
+import { EarlyHomeList, EarlyMarketsPage } from "./markets/EarlyRows";
 
 const skeleton = () => <div className="mx-auto mt-6 h-[60vh] max-w-[1100px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" aria-busy="true" />;
 /** `at` = the route's path. The page the visitor is on is fetched as soon as this file runs, not after the whole app has started (about half a second sooner). */
@@ -17,8 +18,8 @@ const page = <P extends object>(at: string, load: () => Promise<{ default: React
 
 const homeMarkets = () => import("./pages/LeanHomeMarkets");
 if (isLeanEngine() && typeof window !== "undefined" && window.location.pathname === "/") homeMarkets().catch(() => {}); // as `page` below does for the others
-export const LeanHomeMarkets = dynamic(homeMarkets, { ssr: false });
-export const LeanMarkets = page("markets", () => import("./pages/LeanMarkets"));
+export const LeanHomeMarkets = dynamic(homeMarkets, { ssr: false, loading: () => <EarlyHomeList /> });
+export const LeanMarkets = page("markets", () => import("./pages/LeanMarkets"), () => <EarlyMarketsPage />);
 export const LeanTrade = page<{ market?: string }>("trade", () => import("./pages/LeanTrade"), () => <TradeFramePage />);
 export const LeanPortfolio = page("portfolio", () => import("./pages/LeanPortfolio"));
 export const LeanDashboard = page("dashboard", () => import("./pages/LeanDashboard"));

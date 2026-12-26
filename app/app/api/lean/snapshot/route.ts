@@ -15,6 +15,7 @@ import { getServerConnection } from "@/lib/server-rpc";
 import { clusterAllowsFaucet } from "@/app/api/lean/faucet/core";
 import { feedListJson } from "@/lib/feeds/list-json";
 import { observed } from "@/lib/obs/report/server";
+import { dayAtHand } from "@/lib/engine/index/day-kept";
 import { readIds } from "@/lib/feeds/registrar";
 
 export const dynamic = "force-dynamic";
@@ -109,4 +110,10 @@ const fresh = (s: Snapshot | undefined): boolean => !!s && Date.now() - s.at < M
 /** for an answer that is not the newest complete file: ask again soon */
 const SHORT = "public, s-maxage=5";
 // stale-if-error: when the function fails altogether the CDN keeps serving its last answer; a page reads from it only while its reads are younger than MAX_TOTAL_AGE_MS, and after that only looks
-const reply = (snap: Snapshot, cache = "public, s-maxage=10, stale-while-revalidate=20, stale-if-error=21600") => NextResponse.json(snap, { headers: { "Cache-Control": cache } });
+const reply = (snap: Snapshot, cache = "public, s-maxage=10, stale-while-revalidate=20, stale-if-error=21600") => NextResponse.json(withDay(snap), { headers: { "Cache-Control": cache } });
+/** the first rows carry our own 24 h change when it is at hand; the file is never held back for it */
+const withDay = (snap: Snapshot): Snapshot => {
+  const day = snap.rows ? dayAtHand() : null;
+  if (!day) return snap;
+  return { ...snap, rows: snap.rows!.map((r) => { const c = day[r.k]?.change24h; return c === null || c === undefined ? r : { ...r, c: `${c >= 0 ? "+" : ""}${c.toFixed(2)}%` }; }) };
+};
