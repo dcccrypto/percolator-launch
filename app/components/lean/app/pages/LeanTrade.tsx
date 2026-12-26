@@ -19,7 +19,6 @@ import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText, tokensPer, toUnits
 import { maxOrderQty } from "@/lib/engine/addons/views/limits";
 import { feedUnchecked, listIncomplete, listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { flagWords } from "@/lib/feeds/client";
-import { MintChip } from "../../addons/TokenPicker";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { useLivePrices } from "@/hooks/lean/addons/useLivePrice";
@@ -41,6 +40,7 @@ import { AfterOrderLines } from "../trade/AfterOrderLines";
 import { PositionStrip } from "../trade/PositionStrip";
 import { MarketInfo } from "../trade/MarketInfo";
 import { ActionStatus, BetaFootnote, DeploymentGate, Empty, Notice, Retrying, inputCls, mono, shortKey, usd } from "../ui";
+import { BusyButton } from "../kit";
 import { useChoice, useTypedAmount, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 
 type Markets = ReturnType<typeof useOrderedMarkets>;
@@ -154,10 +154,10 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
       {!connected ? <div className="mt-3 [&_button]:w-full"><ConnectButton /></div> : (
         <>
           {!seatsOnly && a.account !== undefined && (!a.account || (a.account.equity <= 0n && a.account.positions.length === 0)) ? <p data-testid="lean-ticket-need-account" className="mt-3 text-[12px] text-[var(--text-secondary)]">Deposit below to start trading.</p> : null}
-          <Button className="mt-3" fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="lean-open-submit" disabled={!canSend} loading={m.busy === "buy" || m.busy === "sell"} onClick={send}
-            style={canSend ? { background: buys ? "var(--long)" : "var(--short)", borderColor: "transparent", color: buys ? "var(--on-long)" : "#fff" } : undefined}>
+          <BusyButton className="mt-3 h-auto! min-h-[var(--btn-h-lg)] whitespace-normal py-2 leading-snug" fullWidth size="lg" variant={buys ? "primary" : "destructive"} data-testid="lean-open-submit" disabled={!canSend} busy={m.busy === "buy" || m.busy === "sell"} busyText="Sending" onClick={send}
+            style={canSend ? { background: buys ? "var(--long)" : "color-mix(in srgb, var(--short) 80%, black)", borderColor: "transparent", color: buys ? "var(--on-long)" : "#fff" } : undefined}>
             {buys ? "Long" : "Short"} {q && q > 0n ? tokenQtyText(q, per, 6) : ""} {it.asset ?? ""}
-          </Button>
+          </BusyButton>
         </>
       )}
       {it.position && it.riskCfg && (
@@ -165,9 +165,9 @@ const Ticket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boole
           {held !== 0n && [25n, 50n].map((p) => (
             <Button key={String(p)} variant="secondary" data-testid={`lean-close-${p}`} aria-label={`Close ${p}% of the position`} disabled={busy || m.partBusy(it.riskCfg!, held)} onClick={() => void m.closePart(it.riskCfg!, held, p)}>{String(p)}%</Button>
           ))}
-          <Button className="flex-1" fullWidth variant="secondary" data-testid="lean-close-position" disabled={busy} loading={m.busy === "close position"} onClick={() => void m.closePosition(it.riskCfg!)}>
+          <BusyButton className="flex-1" fullWidth variant="secondary" data-testid="lean-close-position" disabled={busy} busy={m.busy === "close position"} onClick={() => void m.closePosition(it.riskCfg!)}>
             Close {it.position.side} ({usd(it.position.notional)})
-          </Button>
+          </BusyButton>
         </div>
       )}
       {it.position && it.riskCfg && closeNote(it) && <p data-testid="lean-close-old-price" className="mt-2 text-[12px] text-[var(--warning)]">{closeNote(it)}</p>}
@@ -228,18 +228,25 @@ const OrderBar: FC<{ onPick: (buys: boolean) => void; market: string }> = ({ onP
   useEffect(() => {
     const el = document.getElementById("order");
     if (!el || typeof IntersectionObserver === "undefined") return;
-    const o = new IntersectionObserver(([e]) => setShow(!e.isIntersecting), { rootMargin: "0px 0px -120px 0px" });
+    const o = new IntersectionObserver(([e]) => setShow(!e.isIntersecting), { rootMargin: "0px 0px -50% 0px" }); // a ticket that only peeks in from below is not "on screen"
+   
     o.observe(el);
     return () => o.disconnect();
   }, []);
   if (!show) return null;
-  const go = (b: boolean) => { onPick(b); document.getElementById("order")?.scrollIntoView({ behavior: "smooth", block: "start" }); };
+  // to the ticket's top; on a screen too short for all of it, to its buy button, which is what was asked for
+  const go = (b: boolean) => {
+    onPick(b);
+    const el = document.getElementById("order"), buy = el?.querySelector('[data-testid="seat-submit"]');
+    const tall = !!el && !!buy && buy.getBoundingClientRect().bottom - el.getBoundingClientRect().top > window.innerHeight - 128;
+    (tall ? buy : el)?.scrollIntoView({ behavior: "smooth", block: tall ? "end" : "start" });
+  };
   return (
     <div data-testid="lean-order-bar" className="fixed inset-x-0 bottom-[calc(57px+env(safe-area-inset-bottom))] z-40 border-t border-[var(--border)] bg-[var(--bg)] p-2 md:bottom-0 lg:hidden">
       <div className="mb-2 empty:hidden"><PositionStrip market={market} /></div>
       <div className="flex gap-2">
       <button type="button" onClick={() => go(true)} className="min-h-11 flex-1 text-[13px] font-bold uppercase tracking-[0.1em]" style={{ background: "var(--long)", color: "var(--on-long)" }}>Long</button>
-      <button type="button" onClick={() => go(false)} className="min-h-11 flex-1 text-[13px] font-bold uppercase tracking-[0.1em]" style={{ background: "var(--short)", color: "#fff" }}>Short</button>
+      <button type="button" onClick={() => go(false)} className="min-h-11 flex-1 text-[13px] font-bold uppercase tracking-[0.1em]" style={{ background: "color-mix(in srgb, var(--short) 80%, black)", color: "#fff" }}>Short</button>
       </div>
     </div>
   );
@@ -323,13 +330,13 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
                     {it.funding.kind === "relay" && it.funding.dtSlots > 750n && !(it.bySeat && !seat.lane.away) && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
                   </>}
                 {openBlockLine(noted(it)) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
-                {it.mint ? <div data-testid="lean-token-line" className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">token <MintChip mint={it.mint} />{it.flags?.length ? <span data-testid="lean-token-flags">{flagWords(it.flags).join(", ")}</span> : null}</div> : null}
+                {it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="text-[12px] text-[var(--text-secondary)]">{flagWords(it.flags).join(", ")}</p> : null}
                 <MarketWarnings it={noted(it)} />
               </div>
-              <div className="flex flex-col gap-2 px-2 pt-2 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[clamp(480px,64dvh,860px)_auto] lg:gap-3 lg:px-6">
+              <div className="flex flex-col gap-2 px-2 pt-2 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:grid-rows-[minmax(clamp(480px,64dvh,860px),1fr)_auto] lg:gap-3 lg:px-6">
                 <div className="min-w-0 lg:col-start-1 lg:row-start-1 lg:h-full"><LeanChart it={it} d={seat} entry={entry} /></div>
                 {/* the order ticket follows the chart on a phone; from lg it is the right-hand column over both rows */}
-                <div id="order" data-testid="lean-trade-side" className="flex min-w-0 scroll-mt-28 flex-col gap-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:gap-3">
+                <div id="order" data-testid="lean-trade-side" className="flex min-w-0 scroll-mt-14 flex-col gap-2 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:gap-3 md:scroll-mt-28">
                   {it.bySeat
                     ? <><SeatTicket key={it.address.toBase58()} it={it} d={seat} buys={buys} setBuys={setBuys} /><SeatMoney d={seat} it={it} live={now} /></>
                     : <><Ticket it={it} m={m} buys={buys} setBuys={setBuys} />{w.publicKey && <AccountPanel compact />}</>}

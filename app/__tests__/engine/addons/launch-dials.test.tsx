@@ -1,0 +1,112 @@
+// @vitest-environment happy-dom
+/** The dials of the launch page: turned with the mouse, swiped with a finger, pressed, moved with the keyboard and typed; and what they show is what the launch gets. */
+import { useState, type ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Dial, nearestStop, placeOf, stepFrom } from "@/components/lean/addons/Dial";
+import { BUFFER_STOPS, grouped, LaunchSettings, LEVERAGE_STOPS, LIQUIDITY_STOPS, SPREAD_STOPS, ungrouped } from "@/components/lean/addons/LaunchSettings";
+import { choiceProblems, U } from "@/lib/engine/addons/token-launch";
+import { parseUnits } from "@/lib/engine/units";
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+const knob = (id: string) => screen.getByTestId(`${id}-knob`), inputOf = (id: string) => screen.getByTestId(id) as HTMLInputElement, off = (id: string) => (screen.getByTestId(id) as HTMLButtonElement).disabled;
+/** the number drawn over the box while nobody types in it */
+const shown = (id: string) => inputOf(id).nextElementSibling!.textContent;
+const split = { protocolBps: 2_000n, bufferBps: 1_200n, bufDelay: 100n, bufCooldown: 100n } as never;
+const terms = { spreadBps: 100, oiCapUsd: 1_000_000 } as never;
+/** the settings as the page holds them; `now()` is what a press would send */
+function open({ busy = false, depth = 50_000_000 as number | null } = {}) {
+  let now!: { lp: string; buf: string; spread: number; lev: bigint | undefined };
+  const Page = () => {
+    const [lp, setLp] = useState("1000"), [buf, setBuf] = useState("200"), [spread, setSpread] = useState(100), [lev, setLev] = useState<bigint | undefined>(undefined); now = { lp, buf, spread, lev };
+    return <LaunchSettings terms={terms} depthUsd={depth} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spread} setSpread={setSpread} maxLevX100={lev} setMaxLev={setLev} split={split} busy={busy} />;
+  };
+  render(<Page />);
+  return () => ({ spreadBps: BigInt(now.spread), lpAmount: parseUnits(now.lp, 6) ?? 0n, bufAmount: parseUnits(now.buf, 6) ?? 0n, ...(now.lev === undefined ? {} : { maxLevX100: now.lev }) });
+}
+/** a place on the ring of a 176 px dial at (0, 0): 0 = its first stop, 1 = its last */
+const at = (part: number) => { const a = ((135 + 270 * part) * Math.PI) / 180; return { clientX: 88 + 60 * Math.cos(a), clientY: 88 + 60 * Math.sin(a) }; };
+const sized = (el: HTMLElement) => { el.getBoundingClientRect = () => ({ left: 0, top: 0, width: 176, height: 176, right: 176, bottom: 176, x: 0, y: 0, toJSON: () => ({}) }); return el; };
+const mouse = { pointerId: 1, pointerType: "mouse", button: 0 }, touch = { pointerId: 2, pointerType: "touch", button: 0 };
+
+describe("the stops", () => {
+  const s = [10, 20, 40];
+  it("a value has its place, also between two stops and outside them", () => { expect([5, 10, 15, 20, 30, 40, 99, NaN].map((v) => placeOf(s, v))).toEqual([0, 0, 0.5, 1, 1.5, 2, 2, 0]); });
+  it("a typed value beyond an end is not pulled the wrong way by a key", () => { const s = [100, 500, 1_000]; expect([stepFrom(s, 50, -1), stepFrom(s, 200_000, 1), stepFrom(s, 50, -3), stepFrom(s, 200_000, 3)]).toEqual([50, 200_000, 50, 200_000]); expect([stepFrom(s, 50, 1), stepFrom(s, 200_000, -1)]).toEqual([500, 500]); });
+  it("a step from between two stops goes to the next one in that direction, and stops at the ends", () => { expect([stepFrom(s, 15, 1), stepFrom(s, 15, -1), stepFrom(s, 20, 1), stepFrom(s, 20, -1), stepFrom(s, 40, 1), stepFrom(s, 10, -1), stepFrom(s, 10, 9), stepFrom(s, 500, -1)]).toEqual([20, 10, 40, 10, 40, 10, 40, 20]); });
+  it("a typed value counts as the nearest", () => { expect([0, 14, 29, 31, 500].map((v) => nearestStop(s, v))).toEqual([10, 10, 20, 40, 40]); });
+  it("every value a dial stops at is one the launch takes", () => {
+    const ok = { spreadBps: 100n, lpAmount: 1_000n * U, bufAmount: 200n * U }, none = (c: object) => expect(choiceProblems({ ...ok, ...c }, undefined)).toEqual([]);
+    LIQUIDITY_STOPS.forEach((v) => none({ lpAmount: BigInt(v) * U })); BUFFER_STOPS.forEach((v) => none({ bufAmount: BigInt(v) * U })); SPREAD_STOPS.forEach((v) => none({ spreadBps: BigInt(v) })); LEVERAGE_STOPS.forEach((v) => none({ maxLevX100: BigInt(v * 100) }));
+    expect(LEVERAGE_STOPS).toEqual([2, 3, 4, 5]);
+  });
+});
+
+describe("typing", () => {
+  it("the amounts take any number, also with commas, and it is sent exactly", () => {
+    const now = open(); fireEvent.change(inputOf("launch-lp"), { target: { value: "1234.56" } }); expect(shown("launch-lp")).toBe("1,234.56"); expect(now().lpAmount).toBe(1_234_560_000n);
+    fireEvent.change(inputOf("launch-lp"), { target: { value: "$250,000" } }); expect([inputOf("launch-lp").value, shown("launch-lp")]).toEqual(["250000", "250,000"]); expect(now().lpAmount).toBe(250_000n * U); expect(knob("dial-liquidity").getAttribute("aria-valuenow")).toBe("100000"); expect(off("dial-liquidity-more")).toBe(true);
+    fireEvent.change(inputOf("launch-buffer"), { target: { value: "75.5" } }); expect(now().bufAmount).toBe(75_500_000n);
+  });
+  it("going into a box does not change what is in it, so that what was selected is typed over and not added to", () => { open(); const b = inputOf("launch-lp"); expect(b.value).toBe("1000"); fireEvent.focus(b); expect(b.value).toBe("1000"); fireEvent.blur(b); expect(b.value).toBe("1000"); expect(shown("launch-lp")).toBe("1,000"); });
+  it("nothing typed is no amount: it is never sent as another number", () => { const now = open(); for (const v of ["", "abc", "1,00", "1.2.3"]) { fireEvent.change(inputOf("launch-lp"), { target: { value: v } }); expect(now().lpAmount).toBe(0n); expect(inputOf("launch-lp").value).toBe(v); } });
+  it("commas only where they belong", () => { expect(["1,000", "12,345.6", "1,00", "1000", "$5,000"].map(ungrouped)).toEqual(["1000", "12345.6", "1,00", "1000", "5000"]); expect(["1000", "1234567.5", "999", "", "x"].map(grouped)).toEqual(["1,000", "1,234,567.5", "999", "", "x"]); });
+  it("spread and leverage go to the nearest value there is, and show it when the box is left", () => {
+    const now = open(), s = inputOf("launch-spread"), l = inputOf("launch-maxlev"); expect([s.value, l.value]).toEqual(["1%", "5×"]);
+    fireEvent.change(s, { target: { value: "2.4" } }); expect(now().spreadBps).toBe(250n); fireEvent.blur(s); expect(s.value).toBe("2.5%");
+    fireEvent.change(s, { target: { value: "50" } }); fireEvent.blur(s); expect(s.value).toBe("3%"); expect(now().spreadBps).toBe(300n);
+    fireEvent.change(l, { target: { value: "3" } }); fireEvent.blur(l); expect(l.value).toBe("3×"); expect(now().maxLevX100).toBe(300n);
+    fireEvent.change(l, { target: { value: "100" } }); fireEvent.blur(l); expect(l.value).toBe("5×"); expect(now().maxLevX100).toBeUndefined(); // the most there is = automatic
+    fireEvent.change(l, { target: { value: "" } }); fireEvent.blur(l); expect(l.value).toBe("5×");
+  });
+});
+
+describe("turning", () => {
+  it("the mouse takes the knob to the place under it, and only while it is held", () => {
+    const now = open(), k = sized(knob("dial-liquidity")), n = LIQUIDITY_STOPS.length - 1; fireEvent.pointerMove(k, { ...mouse, ...at(1) }); expect(now().lpAmount).toBe(1_000n * U);
+    fireEvent.pointerDown(k, { ...mouse, ...at(9 / n) }); expect(now().lpAmount).toBe(5_000n * U); expect(shown("launch-lp")).toBe("5,000"); fireEvent.pointerMove(k, { ...mouse, ...at(13 / n) }); expect(now().lpAmount).toBe(20_000n * U);
+    fireEvent.pointerUp(k, mouse); fireEvent.pointerMove(k, { ...mouse, ...at(0) }); expect(now().lpAmount).toBe(20_000n * U);
+  });
+  it("through the gap at the bottom it does not jump from the most to the least", () => {
+    const now = open(), k = sized(knob("dial-liquidity")); fireEvent.pointerDown(k, { ...mouse, ...at(0.97) }); fireEvent.pointerMove(k, { ...mouse, ...at(1.04) }); fireEvent.pointerMove(k, { ...mouse, ...at(1.3) }); fireEvent.pointerMove(k, { ...mouse, ...at(0.02) }); expect(now().lpAmount).toBe(100_000n * U);
+  });
+  it("a finger moves it from side to side; a tap changes nothing, and up and down is the page's", () => {
+    const now = open(), k = sized(knob("dial-spread")); expect(k.style.touchAction).toBe("pan-y");
+    fireEvent.pointerDown(k, { ...touch, ...at(1) }); fireEvent.pointerUp(k, touch); expect(now().spreadBps).toBe(100n);
+    fireEvent.pointerDown(k, { ...touch, clientX: 50, clientY: 50 }); fireEvent.pointerMove(k, { ...touch, clientX: 55, clientY: 200 }); expect(now().spreadBps).toBe(100n);
+    fireEvent.pointerMove(k, { ...touch, clientX: 160, clientY: 50 }); expect(now().spreadBps).toBe(200n); fireEvent.pointerMove(k, { ...touch, clientX: 900, clientY: 50 }); expect(now().spreadBps).toBe(300n); fireEvent.pointerMove(k, { ...touch, clientX: -900, clientY: 50 }); expect(now().spreadBps).toBe(100n);
+  });
+  it("less and more go one stop, and are off at the ends", () => {
+    const now = open(); expect(off("dial-spread-less")).toBe(true); expect(off("dial-lev-more")).toBe(true); fireEvent.click(screen.getByTestId("dial-spread-more")); expect(now().spreadBps).toBe(150n); expect(off("dial-spread-less")).toBe(false);
+    fireEvent.click(screen.getByTestId("dial-lev-less")); expect(now().maxLevX100).toBe(400n); fireEvent.click(screen.getByTestId("dial-buffer-less")); expect(now().bufAmount).toBe(150n * U);
+  });
+});
+
+describe("the keyboard", () => {
+  it("arrows, page keys, Home and End; it says its value in words", () => {
+    const now = open(), k = knob("dial-liquidity"), press = (key: string) => { fireEvent.keyDown(k, { key }); return now().lpAmount / U; }; expect(k.getAttribute("role")).toBe("slider"); expect(k.tabIndex).toBe(0); expect(k.getAttribute("aria-valuetext")).toBe("1,000 USDC");
+    expect([press("ArrowUp"), press("ArrowRight"), press("ArrowDown"), press("PageUp"), press("PageDown"), press("Home"), press("ArrowLeft"), press("End"), press("ArrowUp")]).toEqual([1_500n, 2_000n, 1_500n, 5_000n, 1_500n, 100n, 100n, 100_000n, 100_000n]);
+    expect(press("a")).toBe(100_000n);
+  });
+  it("while a launch runs nothing moves", () => {
+    const now = open({ busy: true }), k = sized(knob("dial-liquidity")), before = now(); fireEvent.keyDown(k, { key: "End" }); fireEvent.pointerDown(k, { ...mouse, ...at(1) }); expect(now()).toEqual(before); expect(k.tabIndex).toBe(-1); expect([off("dial-liquidity-less"), off("dial-liquidity-more"), inputOf("launch-lp").disabled, inputOf("launch-spread").disabled]).toEqual([true, true, true, true]);
+  });
+  it("a value outside the stops is told as the end it lies beyond", () => { const change = vi.fn(); render(<Dial testid="d" label="X" stops={[1, 2, 3]} value={9} onChange={change} say={(v) => `${v}`}>9</Dial>); expect(knob("d").getAttribute("aria-valuenow")).toBe("3"); fireEvent.keyDown(knob("d"), { key: "ArrowDown" }); expect(change).toHaveBeenCalledWith(2); });
+});
+
+describe("the picture follows the dials", () => {
+  it("size, leverage and earnings", () => {
+    open(); const text = (id: string) => screen.getByTestId(id).textContent!, lit = () => [...screen.getByTestId("launch-stairs").children].map((c) => c.getAttribute("data-on")), put = (v: string) => fireEvent.change(inputOf("launch-lp"), { target: { value: v } });
+    expect(text("launch-cap")).toContain("$200 a side"); expect(lit()).toEqual(["true", "false", "false"]); expect(text("launch-ladder")).toBe("Opens at 2×. 3× needs $5,000."); expect(text("launch-earn-net")).toBe("+$10.36");
+    put("5000"); expect(lit()).toEqual(["true", "true", "false"]); expect(text("launch-ladder")).toBe("Opens at 2×, 3× after 1 trade. 5× needs $20,000."); put("20000"); expect(lit()).toEqual(["true", "true", "true"]); expect(text("launch-ladder")).toBe("Opens at 2×, 5× after 3 trades.");
+    fireEvent.keyDown(knob("dial-lev"), { key: "Home" }); expect(text("launch-ladder")).toBe("Opens at 2×. Your cap."); fireEvent.keyDown(knob("dial-spread"), { key: "ArrowUp" }); expect(text("launch-earn-net")).toBe("+$15.36");
+  });
+  it("the ring and a sentence warn where the liquidity is too much for the token; not known is not warned about as if it were", () => {
+    open({ depth: 200_000 }); expect(screen.getByTestId("dial-liquidity-warns")).toBeTruthy(); expect(screen.queryByTestId("launch-thin")).toBeNull(); fireEvent.keyDown(knob("dial-liquidity"), { key: "End" }); expect(screen.getByTestId("launch-thin").textContent).toContain("Too much for this token"); cleanup();
+    open({ depth: null }); expect(screen.queryByTestId("dial-liquidity-warns")).toBeNull();
+  });
+  it("the place for the rewards choice is there only when something is put into it", () => {
+    const put = (rewards?: ReactNode) => render(<LaunchSettings terms={terms} depthUsd={null} lp="1000" setLp={vi.fn()} buf="200" setBuf={vi.fn()} spreadBps={100} setSpread={vi.fn()} maxLevX100={undefined} setMaxLev={vi.fn()} split={split} busy={false} rewards={rewards} />);
+    put(); expect(screen.queryByTestId("launch-rewards")).toBeNull(); cleanup(); put(<b>choice</b>); expect(screen.getByTestId("launch-rewards").textContent).toBe("choice");
+  });
+});

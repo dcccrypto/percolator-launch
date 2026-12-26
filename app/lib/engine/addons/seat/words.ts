@@ -118,7 +118,7 @@ export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
 /** the reason alone, while it is not yet sure that nothing happened */
 export const heldText = (text: string): string => `${/^.*?\.(?= |$)/.exec(text)?.[0] ?? text} Checking that nothing was filled, a few seconds…`;
 
-export const CONSENT = "Allow this browser to trade for you? It can open and close positions in this market. It can never withdraw.";
+export const CONSENT = "Also lets this browser trade this market. It can never withdraw.";
 export const APART = "The token's last trade and its pool are too far apart right now. Openings wait until they meet again. You can still close.";
 /** the same bound, but the price on chain is only old: the token moved while nobody updated the market. `age`: in words */
 /** older than the program takes for an opening, wherever the token's price is */

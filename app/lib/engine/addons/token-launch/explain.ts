@@ -21,6 +21,11 @@ export function leverageSteps(d: LeverageTable): LeverageStep[] {
 }
 /** the highest leverage for this much liquidity (the market's margin and the program's step-by-step rise apply on chain) */
 export const leverageFor = (liquidity: bigint, d: LeverageTable): bigint => leverageSteps(d).reduce((x, s) => (liquidity >= s.from ? s.x100 : x), d.lLaunch);
+/**
+ * How many steps of 1x lie between the leverage a market opens with and the highest one for this liquidity. Every trade makes one, and so does the keeper on its rounds; the program allows one in
+ * `epochSlots` (views/enable.ts), and takes all of them back at once when the liquidity falls under the step (RiskController ratchetTouch; held to the real program in leverage-rise.it.test.ts).
+ */
+export const stepsUp = (liquidity: bigint, d: LeverageTable): number => Number((leverageFor(liquidity, d) - d.lLaunch + 99n) / 100n);
 /** the choices the form offers, lowest first: every step the automatic market can reach */
 export const LEVERAGE_CHOICES: bigint[] = leverageSteps(launchDials()).map((s) => s.x100);
 

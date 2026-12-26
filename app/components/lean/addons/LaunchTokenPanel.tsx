@@ -18,7 +18,8 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { choiceProblems, DEFAULT_BUFFER, offeredLiquidity, SPREAD, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
 import { readSplit } from "@/lib/engine/addons/launcher/earnings";
-import { box, cap, LaunchSettings } from "./LaunchSettings";
+import { box, LaunchRisk, LaunchSettings } from "./LaunchSettings";
+import { BusyButton } from "@/components/lean/app/kit";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { flagWords, needsMintCheck, PUSHERS, QUORUM, type TokenResult } from "@/lib/feeds/client";
 import { MintChip, TokenFactsLine, TokenIcon, TokenPicker } from "./TokenPicker";
@@ -161,48 +162,53 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
         </section>
       ))}
 
-      <section className={box}>
-        <h2 className={cap}>Token</h2>
-        {!token && T.busy ? <p data-testid="launch-finishing" className="mt-3 text-[13px] text-[var(--text)]">Finishing your {sent?.symbol} market.</p> : !token ? <div className="mt-3"><TokenPicker onPick={pick} initial={mint && mint !== left ? mint : undefined} /></div> : (
-          <div data-testid="launch-token" className="mt-3">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <TokenIcon token={token} size={36} />
-              <div className="min-w-0"><p className="truncate text-[16px] font-medium text-[var(--text)]">{token.symbol} <span className="text-[13px] font-normal text-[var(--text-secondary)]">{token.name}</span></p><MintChip mint={token.mint} /></div>
-              {!T.busy && <Button size="sm" variant="secondary" className="ml-auto" data-testid="launch-change" onClick={leave}>← Other token</Button>}
-            </div>
-            <TokenFactsLine token={token} className="mt-2" />
-            {T.offer?.phase === "asking" && <p data-testid="launch-asking" role="status" className="mt-3 text-[12px] text-[var(--text-secondary)]">Checking the token's pools…</p>}
-            {T.offer?.phase === "refused" && <div data-testid="launch-refused" role="alert" className="mt-3 text-[13px] text-[var(--warning)]">{T.offer.reasons.map((r) => <p key={r}>{r}</p>)}</div>}
-            {T.offer?.phase === "failed" && <p data-testid="launch-offer-failed" role="alert" className="mt-3 text-[13px] text-[var(--warning)]">{T.offer.problem} <button type="button" className="underline" onClick={T.askAgain}>Try again</button></p>}
-            {there.length > 0 && !T.busy && <p data-testid="launch-exists" className="mt-3 text-[13px] text-[var(--text)]">There is a {token.symbol} market already: <Link className="underline" href={`/trade/${there[0].address}`}>trade {there[0].name}</Link>. You can still launch your own.</p>}
-            {mustTick && T.offer?.phase === "ready" && (
-              <label className="mt-3 flex items-start gap-2 text-[13px]"><input data-testid="launch-mint-tick" type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
-                <span>This token is {flagWords(flags).join(", ")}. I checked that this is the one I mean: <span className="break-all">{token.mint}</span></span></label>
-            )}
+      {!token ? (T.busy ? null : <TokenPicker onPick={pick} initial={mint && mint !== left ? mint : undefined} />) : (
+        <section data-testid="launch-token" className={box}>
+          <div className="flex items-start gap-x-4">
+            <TokenIcon token={token} size={48} />
+            <div className="min-w-0 flex-1"><h2 className="truncate text-[20px] font-semibold leading-7 text-[var(--text)]">{token.symbol} <span className="text-[13px] font-normal text-[var(--text-secondary)]">{token.name}</span></h2></div>
+            {!T.busy && <Button variant="secondary" className="shrink-0" aria-label="Choose another token" data-testid="launch-change" onClick={leave}>Change</Button>}
           </div>
-        )}
-      </section>
+          <div className="flex flex-wrap items-center gap-x-4 pl-16 -mb-2 sm:-mt-5 text-[var(--text-secondary)]"><MintChip mint={token.mint} /><details className="text-[12px] open:basis-full"><summary className="inline-flex min-h-10 cursor-pointer select-none items-center underline decoration-[var(--border-hover)] underline-offset-4">Facts</summary><TokenFactsLine token={token} /></details></div>
+          {T.offer?.phase === "asking" && <p data-testid="launch-asking" role="status" className="mt-2 text-[13px] text-[var(--text-secondary)]">Checking the token's pools…</p>}
+          {T.offer?.phase === "refused" && <div data-testid="launch-refused" role="alert" className="mt-2 text-[14px] text-[var(--warning)]">{T.offer.reasons.map((r) => <p key={r}>{r}</p>)}</div>}
+          {T.offer?.phase === "failed" && <p data-testid="launch-offer-failed" role="alert" className="mt-2 text-[13px] text-[var(--warning)]">{T.offer.problem} <button type="button" className="min-h-10 underline" onClick={T.askAgain}>Try again</button></p>}
+          {there.length > 0 && !T.busy && <p data-testid="launch-exists" className="mt-2 text-[13px] text-[var(--text)]">There is a {token.symbol} market already: <Link className="underline" href={`/trade/${there[0].address}`}>trade {there[0].name}</Link>. You can still launch your own.</p>}
+          {mustTick && T.offer?.phase === "ready" && (
+            <label className="mt-2 flex min-h-10 items-start gap-2 text-[13px]"><input data-testid="launch-mint-tick" type="checkbox" className="mt-1 h-4 w-4 shrink-0" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
+              <span>This token is {flagWords(flags).join(", ")}. I checked that this is the one I mean: <span className="break-all">{token.mint}</span></span></label>
+          )}
+        </section>
+      )}
+      {!token && T.busy && <section className={box}><p data-testid="launch-finishing" className="text-[14px] text-[var(--text)]">Finishing your {sent?.symbol} market.</p></section>}
 
-      {!token && !T.busy && <CreateStart onPick={pick} hasMarket={(x) => !!marketsOn?.(x).length} latest={latest} split={split} />}
+      {!token && !T.busy && <CreateStart onPick={pick} hasMarket={(x) => !!marketsOn?.(x).length} latest={latest} />}
 
       {token && T.offer?.phase !== "refused" && (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <>
           <LaunchSettings terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy} />
 
-          <section className={`${box} flex flex-col gap-3`}>
-            <div className="flex items-baseline justify-between gap-3"><h2 className={cap}>Launch</h2><span data-testid="launch-approvals" className="text-[12px] text-[var(--text-secondary)]">{approvals} wallet approval{approvals === 1 ? "" : "s"}</span></div>
-            <Steps steps={steps} at={T.busy ? T.stage : null} note={note} />
-            {T.busy ? <p data-testid="launch-elapsed" className="text-[12px] tabular-nums text-[var(--text-secondary)]">Working: {elapsed} s. {T.stage === "check" || T.stage === "feed" ? "If the page closes, press Launch again: a price feed that is paid for is not paid again." : "If the page closes, come back and press Finish launch. Do not start a second one."}</p>
-              : <Approvals newFeed={newFeed} together={together} rent={terms?.status === "unfunded" ? sol(terms.lamports) : ""} symbol={token.symbol} />}
-            {!T.busy && T.offer?.phase === "ready" && problems.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-[12px] text-[var(--warning)]">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
-            {!T.busy && openAlready && <p data-testid="launch-second" className="text-[12px] text-[var(--warning)]">You have a {token.symbol} market that is not open yet. Finish launch (above) continues it. Launching here makes a second market and pays again.</p>}
-            {!T.busy && short ? faucet : null}
-            {!wallet.publicKey ? <div className="[&_button]:w-full"><ConnectButton /></div>
-              : <Button data-testid="launch-submit" size="lg" fullWidth variant="primary" disabled={!canLaunch} loading={T.busy} onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol} market</Button>}
-            {T.error && <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words text-[13px] ${T.paused ? "text-[var(--warning)]" : "text-[var(--short)]"}`}>{T.error}</p>}
-            <p data-testid="launch-testnet" className="text-[12px] text-[var(--text-dim)]">This is Solana devnet. The prices are real, the money is test money.</p>
+          <section className={`${box} grid gap-x-8 gap-y-4 lg:grid-cols-[1fr_360px]`}>
+            {T.busy ? <Steps steps={steps} at={T.stage} note={note} /> : <LaunchRisk />}
+            <div className="flex flex-col gap-3">
+              <p data-testid="launch-pay" className="flex items-baseline justify-between gap-3 text-[13px] text-[var(--text-secondary)]">You pay <span className="text-right text-[16px] font-semibold tabular-nums text-[var(--text)]">{usdc(choices.lpAmount + choices.bufAmount)} USDC <span className="text-[13px] font-normal text-[var(--text-secondary)]">+ {terms ? sol(TOKEN_LAUNCH_SOL + (terms.status === "unfunded" ? terms.lamports : 0)) : "…"}</span></span></p>
+              {T.busy ? <p data-testid="launch-elapsed" className="text-[13px] tabular-nums text-[var(--text-secondary)]">Working: {elapsed} s. {T.stage === "check" || T.stage === "feed" ? "If the page closes, press Launch again: a price feed that is paid for is not paid again." : "If the page closes, come back and press Finish launch. Do not start a second one."}</p> : null}
+              {!T.busy && T.offer?.phase === "ready" && problems.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-[13px] text-[var(--warning)]">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+              {!T.busy && openAlready && <p data-testid="launch-second" className="text-[13px] text-[var(--warning)]">You have a {token.symbol} market that is not open yet. Finish launch (above) continues it. Launching here makes a second market and pays again.</p>}
+              {!T.busy && short ? faucet : null}
+              {!wallet.publicKey ? <div className="[&_button]:min-h-12 [&_button]:w-full"><ConnectButton /></div>
+                : <BusyButton data-testid="launch-submit" size="lg" fullWidth variant="primary" disabled={!canLaunch} busy={T.busy} busyText="Launching" onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol}</BusyButton>}
+              {!T.busy && (
+                <details data-testid="launch-prompts" className="text-[13px] text-[var(--text-secondary)]">
+                  <summary className="flex min-h-10 cursor-pointer select-none items-center justify-center underline decoration-[var(--border-hover)] underline-offset-4"><span data-testid="launch-approvals">{approvals} wallet approval{approvals === 1 ? "" : "s"}</span></summary>
+                  <Approvals newFeed={newFeed} together={together} rent={terms?.status === "unfunded" ? sol(terms.lamports) : ""} symbol={token.symbol} />
+                  <Steps steps={steps} at={null} note={note} />
+                </details>
+              )}
+              {T.error && <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words text-[13px] ${T.paused ? "text-[var(--warning)]" : "text-[var(--short)]"}`}>{T.error}</p>}
+            </div>
           </section>
-        </div>
+        </>
       )}
       {!token && T.error && <p data-testid="launch-error" role="alert" className="text-[13px] text-[var(--warning)]">{T.error}</p>}
       {!token && T.busy && <section className={box}><Steps steps={steps.map((s) => ({ ...s, text: s.key === "feed" ? "Price feed" : s.text }))} at={T.stage} note={note} /><p data-testid="launch-elapsed" className="mt-2 text-[12px] tabular-nums text-[var(--text-secondary)]">Working: {elapsed} s.</p></section>}
