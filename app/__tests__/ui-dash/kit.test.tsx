@@ -32,11 +32,12 @@ describe("kit", () => {
     fireEvent.keyDown(document, { key: "Escape" }); expect(words.hidden).toBe(true);
     fireEvent.click(q); fireEvent.pointerDown(screen.getByTestId("out")); expect(words.hidden).toBe(true);
   });
-  it("a label longer than its button is cut, at work and at rest, and does not widen the button", () => {
+  it("only where it is asked for a label longer than its button is cut, at work and at rest; Withdraw beside a box keeps all its letters", () => {
     const name = "Launch SUPERLONGTOKENNAMETHATNEVERENDS", cell = () => screen.getByTestId("long").querySelector(".grid > span")!.className.split(/\s+/);
-    const { rerender } = render(<BusyButton data-testid="long">{name}</BusyButton>);
+    const { rerender } = render(<BusyButton data-testid="long" clip>{name}</BusyButton>);
     for (const c of ["min-w-0", "max-w-full", "truncate"]) expect(cell()).toContain(c);
-    rerender(<BusyButton data-testid="long" busy>{name}</BusyButton>); for (const c of ["min-w-0", "truncate", "invisible"]) expect(cell()).toContain(c);
+    rerender(<BusyButton data-testid="long" clip busy>{name}</BusyButton>); for (const c of ["min-w-0", "truncate", "invisible"]) expect(cell()).toContain(c);
+    rerender(<BusyButton data-testid="long">Withdraw</BusyButton>); expect(cell()).toEqual([""]); rerender(<BusyButton data-testid="long" busy>Withdraw</BusyButton>); expect(cell()).toEqual(["invisible"]);
   });
   it("on a phone the box of a ? ends above the bottom bar: it hangs on the side with more room and scrolls inside", () => {
     const rect = (top: number, bottom: number) => ({ top, bottom, left: 20, right: 276, width: 256, height: bottom - top, x: 20, y: top, toJSON: () => ({}) }) as DOMRect;

@@ -114,14 +114,14 @@ export const AddressLine: FC<{ address: string; label?: string; /** without its 
  * A button that shows it is working without moving: the label keeps its place (and the button its width) while a spinner, with `busyText` when it is given, stands in the same place.
  * Use it wherever a press waits for the wallet or the chain.
  */
-export const BusyButton: FC<Omit<ButtonProps, "loading" | "iconLeft" | "iconRight"> & { busy?: boolean; /** what it is doing, short: "Approve in wallet" */ busyText?: string }> = ({ busy = false, busyText, disabled, children, className = "", ...rest }) => (
+export const BusyButton: FC<Omit<ButtonProps, "loading" | "iconLeft" | "iconRight"> & { busy?: boolean; /** what it is doing, short: "Approve in wallet" */ busyText?: string; /** the same for a screen reader only, where the button is too narrow for it */ busyLabel?: string; /** only for a button as wide as its place whose words can be any length (a token's name): they are cut. Any other button never gets narrower than its words */ clip?: boolean }> = ({ busy = false, busyText, busyLabel = "Working", clip = false, disabled, children, className = "", ...rest }) => (
   <Button {...rest} disabled={disabled || busy} aria-busy={busy || undefined} className={`pointer-coarse:min-h-10 aria-busy:*:text-[var(--text)] ${className}`}>
     <span className="grid min-w-0 place-items-center [&>*]:col-start-1 [&>*]:row-start-1">
-      <span className={`min-w-0 max-w-full truncate ${busy ? "invisible" : ""}`}>{children}</span>
+      <span className={`${clip ? "min-w-0 max-w-full truncate" : ""} ${busy ? "invisible" : ""}`.trim() || undefined}>{children}</span>
       {busy ? (
         <span className="flex min-w-0 max-w-full items-center justify-center gap-2">
           <svg aria-hidden="true" width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" className="shrink-0 animate-spin motion-reduce:animate-none"><path d="M12 2a10 10 0 0 1 10 10" /></svg>
-          {busyText ? <span className="truncate">{busyText}</span> : <span className="sr-only">Working</span>}
+          {busyText ? <span className="truncate">{busyText}</span> : <span className="sr-only">{busyLabel}</span>}
         </span>
       ) : null}
     </span>

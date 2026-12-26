@@ -207,7 +207,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
               {!T.busy && openAlready && <p data-testid="launch-second" className="text-[13px] text-[var(--warning)]">You have a {token.symbol} market that is not open yet. Finish launch (above) continues it. Launching here makes a second market and pays again.</p>}
               {!T.busy && short ? faucet : null}
               {!wallet.publicKey ? <div className="[&_button]:min-h-12 [&_button]:w-full"><ConnectButton /></div>
-                : <BusyButton data-testid="launch-submit" size="lg" fullWidth variant="primary" disabled={!canLaunch} busy={T.busy} busyText="Launching" onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol}</BusyButton>}
+                : <BusyButton data-testid="launch-submit" size="lg" fullWidth clip variant="primary" disabled={!canLaunch} busy={T.busy} busyText="Launching" onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol}</BusyButton>}
               {!T.busy && (
                 <details data-testid="launch-prompts" className="text-[13px] text-[var(--text-secondary)]">
                   <summary className="flex min-h-10 cursor-pointer select-none items-center justify-center underline decoration-[var(--border-hover)] underline-offset-4"><span data-testid="launch-approvals">{approvals} wallet approval{approvals === 1 ? "" : "s"}</span></summary>
