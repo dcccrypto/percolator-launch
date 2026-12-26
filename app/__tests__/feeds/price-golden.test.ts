@@ -2,7 +2,7 @@
 /** price-golden.json is the price servers' golden.json, byte for byte (percolator-oracle-keeper src/lean/price): the page counts the cap and the depth as they do. */
 import { describe, expect, it } from "vitest";
 import golden from "./price-golden.json";
-import { capOf } from "@/lib/feeds/rules";
+import { capFor, capOf, type PoolFact } from "@/lib/feeds/rules";
 import { evenLiquidity, type Curve, type Tick } from "@/lib/feeds/depth";
 
 /** what of our own numbers is not the file's. The pools have 6 and 6 decimals: what counts of one on each side, in whole tokens and dollars */
@@ -20,5 +20,12 @@ describe("the price servers' golden numbers", () => {
   it("a changed number is seen", () => {
     const g = structuredClone(golden); g.caps[1]!.capUsd += 0.001; g.pools[2]!.quote *= 1 + 1e-6;
     expect(differs(g)).toEqual(["cap 1", g.pools[2]!.why]);
+  });
+  it("of three pools the two with the least depth count, and the volume in the same part; of one the one, of two both (aw9-prices-1226)", () => {
+    const pool = (depth: number, vol24hUsd: number, feeBp = 25) => ({ dex: "r4", pool: "x", quote: "s", liquidityUsd: depth, quoteSideUsd: depth / 2, tokenSideUsd: depth / 2, priceUsd: 1, createdAtMs: 0, feeBp, vol24hUsd }) as unknown as PoolFact, cap = (...p: PoolFact[]) => capFor(p, { leastCapUsd: 0 }).oiCapUsd;
+    const deep = pool(4_000_000, 1_000_000), a = pool(1_000_000, 100_000), b = pool(1_000_000, 100_000);
+    expect(cap(deep)).toBe(4_900); expect(cap(deep, a)).toBe(6_050); expect(cap(deep, a, b)).toBe(Math.floor(capOf(2_000_000, 25, (1_200_000 * 2) / 6))); expect(cap(a, deep, b)).toBe(cap(deep, b, a));
+    // two pools of a stranger, emptied after the listing, set the middle price: next to nothing may be open
+    expect(cap(deep, pool(20, 0), pool(20, 0))).toBeLessThan(5); expect(golden.rule).toMatch(/of three the/);
   });
 });

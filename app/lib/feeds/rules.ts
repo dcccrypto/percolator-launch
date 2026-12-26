@@ -24,7 +24,7 @@ export interface RuleConfig {
   wakesPerHour: number;
   /** and each address gets one of them an hour, from the first one on. The chain keeps that too (deriveCallerMark), so a second server gives no second one */
   oneWakeEach: boolean;
-  /** what the price servers follow at once (PFP_MAX_TOKENS: 60 with their free third provider, 200 with a key). Their own word goes first where it can be read (places.ts) */
+  /** what the price servers follow at once (PFP_MAX_TOKENS: 100 and 300 accounts, what their paid provider carries). Their own word goes first where it can be read (places.ts) */
   maxFeeds: number;
   /** and the accounts that all of those together may need a look */
   maxAccounts: number;
@@ -35,7 +35,7 @@ export const SERVERS_SIDE_USD = 5_000;
 export const SECOND_POOL_SHARE = 0.25;
 const BASE: RuleConfig = {
   minLiquidityUsd: 25_000, standardLiquidityUsd: 100_000, minAgeHours: 24, newAgeHours: 7 * 24, maxDisagreement: 0.02,
-  minQuoteSideUsd: 5_500, leastCapUsd: 0, perIpPerHour: 5, oneEachFrom: 5, globalPerHour: 10, wakesPerHour: 5, oneWakeEach: true, maxFeeds: 60, maxAccounts: 98, minAdminLamports: 200_000_000,
+  minQuoteSideUsd: 5_500, leastCapUsd: 0, perIpPerHour: 5, oneEachFrom: 5, globalPerHour: 10, wakesPerHour: 5, oneWakeEach: true, maxFeeds: 100, maxAccounts: 300, minAdminLamports: 200_000_000,
 };
 export const RULES: Record<"devnet" | "mainnet", RuleConfig> = {
   devnet: { ...BASE, leastCapUsd: 200, globalPerHour: 25, oneEachFrom: 12, wakesPerHour: 12 }, // launch day: at most 50 feeds without a market are awake
@@ -81,7 +81,7 @@ const total = (pools: PoolFact[]): number => pools.reduce((s, p) => s + counted(
 
 /** the price servers' rule for the most that may be open on a side, and their numbers (percolator-oracle-keeper src/lean/price/room.ts; price-golden.json) */
 const MOST_USD = 20_000, DEPTH_SHARE = 0.0011, VOLUME_SHARE = 0.0005, FULL_FEE_BP = 25;
-/** `depthUsd`: both sides of the listed pools, within a quarter of the price. `feeBp`: the lowest fee of them; more than 25 bp does not count for more */
+/** `depthUsd`: both sides of the pools that have to be moved to move the price, within a quarter of it. `feeBp`: the lowest fee of them; more than 25 bp does not count for more */
 export function capOf(depthUsd: number, feeBp: number, dexVol24hUsd: number): number {
   const n = DEPTH_SHARE * Math.min(1, feeBp / FULL_FEE_BP) * depthUsd + VOLUME_SHARE * dexVol24hUsd;
   return n > 0 && Number.isFinite(n) ? Math.min(MOST_USD, n) : 0;
@@ -95,7 +95,9 @@ export const TOO_LITTLE = `This token's pools hold and trade too little for a ma
 export function capFor(pools: PoolFact[], cfg: Pick<RuleConfig, "leastCapUsd">): { oiCapUsd: number; testOnly?: true } {
   const listed = pools.flatMap((p) => (p.feeBp === null ? [] : [{ p, fee: p.feeBp }]));
   if (!listed.length) return { oiCapUsd: 0 };
-  const raw = capOf(total(listed.map((x) => x.p)), Math.min(...listed.map((x) => x.fee)), listed.reduce((s, x) => s + (x.p.vol24hUsd ?? 0), 0));
+  // the price of three is the middle one: whoever moves the two with the least depth moves it, so only those two count, and the volume in the same part. Two agree or say nothing, so both have to be moved
+  const deep = listed.map((x) => counted(x.p)).sort((a, b) => a - b), sum = (l: number[]) => l.reduce((n, x) => n + x, 0), moved = sum(deep.slice(0, Math.floor(deep.length / 2) + 1)), whole = sum(deep);
+  const raw = capOf(moved, Math.min(...listed.map((x) => x.fee)), whole > 0 ? (sum(listed.map((x) => x.p.vol24hUsd ?? 0)) * moved) / whole : 0);
   return raw < cfg.leastCapUsd ? { oiCapUsd: cfg.leastCapUsd, testOnly: true } : { oiCapUsd: Math.floor(raw) };
 }
 

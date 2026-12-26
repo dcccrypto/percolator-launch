@@ -218,7 +218,7 @@ describe("copied names", () => {
     const real = w.add({ symbol: "BONK", price: 0.00001 });
     const fake = (symbol: string, price = 0.00001) => w.add({ symbol, price, verified: false }).mint;
     const copies = [fake("\u0412ONK"), fake("B\u039fN\u039a"), fake("b\u043enk"), fake("B\u00d3NK"), fake("BONK\u200b"), fake("1MBONK", 10), fake("1\u041cBONK", 10)];
-    copies.push(fake("B0NK"), fake("b0nk"), fake("\u0299\u1d0f\u0274\u1d0b"), fake("\u13f4ONK"), fake("\ua4d0\ua4f3\ua4e0\ua4d7"), fake("1MB0NK", 10));
+    copies.push(fake("\u15f7O\u144eK"), fake("B0NK"), fake("b0nk"), fake("\u0299\u1d0f\u0274\u1d0b"), fake("\u13f4ONK"), fake("\ua4d0\ua4f3\ua4e0\ua4d7"), fake("1MB0NK", 10));
     const honest = [fake("BONKX"), fake("BANK"), fake("\u041f\u0423\u0422\u0418\u041d"), fake("1000BONK", 10), real.mint];
     const facts = await collectFacts([...copies, ...honest], w.fetch);
     expect(facts.map((f) => f.copycat)).toEqual([...copies.map(() => true), ...honest.map(() => false)]);
