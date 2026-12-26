@@ -4,10 +4,9 @@
  * Portfolio: the wallet's money in markets that are on no list any more: ended and closed, taken off, or from before the markets moved to another dex. It is theirs, so it is found on the
  * chain, and here it can be got out: close the position, then withdraw. Neither needs a price server, only the wallet.
  */
-import { useEffect, useRef, useState, type FC } from "react";
+import { useEffect, type FC, type ReactNode } from "react";
 import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
-import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { usePress } from "@/hooks/lean/usePress";
 import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
@@ -22,7 +21,9 @@ import { readSeatView, seatAfter } from "@/lib/engine/addons/seat/read";
 import { waitsNear, type Step } from "@/lib/engine/addons/seat/way-out";
 import { ASKED, closeSaid, droppedText, NO_PRICE_ENDS, OWED, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import Link from "next/link";
-import { Notice, Panel, mono, shortKey, usd } from "@/components/lean/app/ui";
+import { NAMELESS } from "@/lib/engine/addons/views/market-names";
+import { AddressLine, BusyButton, MarketLabel, Side } from "@/components/lean/app/kit";
+import { Notice, mono, usd } from "@/components/lean/app/ui";
 
 export { readLeft };
 /** how often a close that was asked is looked at */
@@ -59,15 +60,21 @@ export const EarlierMoney: FC<Of> = (p) => {
   return <Notice tone="warn" testid="earlier-money">The markets have moved. {sum ? <>You still have {usd(sum)} in earlier ones{unread ? ", and more that could not be read right now" : ""}. </> : "Whether you still have money in earlier ones could not be read right now. "}{out}</Notice>;
 };
 
-export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
+/** the seats that no listed market shows; shared by every reader of the page (SWR, by its key) */
+export const useLeft = (p: Of) => useMoney("closed-seats", p, readLeft);
+/** the wallet's pools in another dex than the page's */
+export const usePoolsElsewhere = (p: Of) => useMoney("pools-elsewhere", p, async (c, w) => { let unread = 0; const rows = await poolsElsewhere(c, w, () => { unread++; }); return { rows, unread }; });
+
+/** rows of the positions block; nothing while there are none */
+export const ClosedSeats: FC<Of & { /** what the market is called; without it, plain words */ named?: (market: string) => { name: string; mint: string | null }; /** a pool that stands with the wallet's markets on this page */ poolsShown?: (market: string) => boolean }> = ({ ctx, wallet, items, named = () => ({ name: NAMELESS, mint: null }), poolsShown }) => {
   const w = useWalletCompat(), me = wallet?.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null);
-  const r = useMoney("closed-seats", { ctx, wallet, items }, readLeft), pools = useMoney("pools-elsewhere", { ctx, wallet, items }, async (c, w) => { let unread = 0; const rows = await poolsElsewhere(c, w, () => { unread++; }); return { rows, unread }; });
+  const r = useLeft({ ctx, wallet, items }), pools = usePoolsElsewhere({ ctx, wallet, items });
   const rows = r.data?.left ?? [], closing = rows.some((s) => s.wait === "fill" || s.wait === "ask");
   // a close that was asked is looked at until it is filled
   const again = r.mutate;
   useEffect(() => { if (!closing) return; const t = setInterval(() => { invalidateReads(); void again(); }, LOOK_MS); return () => clearInterval(t); }, [closing, again]);
-  const mine = (pools.data?.rows ?? []).filter((p) => !p.empty), unread = (r.data ? r.data.unread : r.error ? 1 : 0) + (pools.data ? pools.data.unread : pools.error ? 1 : 0);
+  const mine = (pools.data?.rows ?? []).filter((p) => !p.empty && !poolsShown?.(p.market.toBase58())), unread = (r.data ? r.data.unread : r.error ? 1 : 0) + (pools.data ? pools.data.unread : pools.error ? 1 : 0);
   if (!ctx || !wallet || (!rows.length && !mine.length && !unread && !said)) return null;
   const act = async (s: Left, step: Step) => {
     if (!pressed.take()) return; setBusy(s.address.toBase58()); setSaid(null);
@@ -82,33 +89,38 @@ export const ClosedSeats: FC<Of> = ({ ctx, wallet, items }) => {
     catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, waitsNear(s, s.slot)) : whyNot(e) }); }
     finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate(); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
   };
+  const line = "flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-[var(--border)] px-4 py-3 sm:px-5";
+  const label = (market: PublicKey, side?: ReactNode) => { const k = market.toBase58(), n = named(k); return <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} testid="closed-name" side={side} sub={<>Not listed any more · <AddressLine address={k} label="address" testid="closed-address" /></>} />; };
+  const sum = (what: string, v: bigint, testid: string) => <span className="text-[12px] text-[var(--text-secondary)]">{what} <span data-testid={testid} className="text-[14px] tabular-nums text-[var(--text)]" style={mono}>{usd(v)}</span></span>;
   const row = (s: Left) => {
-    const id = s.address.toBase58();
-    const button = (step: Step, i: number) => <Button key={step} size="sm" variant={i === 0 ? "primary" : "secondary"} data-testid={`closed-seat-${BUTTON[step].id}`} disabled={busy !== null} loading={busy === id} onClick={() => void act(s, step)}>{BUTTON[step].label}</Button>;
+    const id = s.address.toBase58(), closes = (step: Step) => CLOSES.has(step);
+    const button = (step: Step, i: number) => <BusyButton key={step} size="sm" variant={i === 0 && !closes(step) ? "primary" : "secondary"} data-testid={`closed-seat-${BUTTON[step].id}`} disabled={busy !== null} busy={busy === id} onClick={() => void act(s, step)}>{BUTTON[step].label}</BusyButton>;
     return (
-      <div key={id} data-testid="closed-seat" data-market={s.pool.market.toBase58()} className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3 text-[13px]">
-        <span className="text-[var(--text-secondary)]">Market <span style={mono}>{shortKey(s.pool.market)}</span>{s.position ? <span data-testid="closed-seat-position" className="ml-2">{s.position.side} {usd(s.position.notional)}</span> : null}</span>
-        <span data-testid="closed-seat-worth" className="tabular-nums" style={mono}>{usd(s.worth > 0n ? s.worth : 0n)}</span>
-        <span className="flex flex-wrap gap-2">
-          {(s.wait === "fill" || s.wait === "ask") && !s.steps.includes("finish") && <Button size="sm" variant="secondary" data-testid="closed-seat-closing" disabled>{s.wait === "fill" ? "Closing…" : "A moment…"}</Button>}
-          {s.steps.map(button)}
+      <div key={id} data-testid="closed-seat" data-market={s.pool.market.toBase58()} className={line}>
+        {label(s.pool.market, s.position ? <Side side={s.position.side} /> : null)}
+        <span className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          {s.position ? <span className="text-[12px] text-[var(--text-secondary)]">Size <span data-testid="closed-seat-position" data-side={s.position.side} className="text-[14px] tabular-nums text-[var(--text)]" style={mono}><span className="sr-only">{s.position.side} </span>{usd(s.position.notional)}</span></span> : null}
+          {sum("Your money", s.worth > 0n ? s.worth : 0n, "closed-seat-worth")}
+          <span className="flex flex-wrap gap-2">
+            {(s.wait === "fill" || s.wait === "ask") && !s.steps.includes("finish") && <BusyButton size="sm" variant="secondary" data-testid="closed-seat-closing" disabled>{s.wait === "fill" ? "Closing…" : "A moment…"}</BusyButton>}
+            {s.steps.map(button)}
+          </span>
         </span>
         {(s.wait === "gain" || s.steps.includes("end")) && <p data-testid="closed-seat-why" className="w-full text-[12px] text-[var(--text-secondary)]">{s.wait === "gain" ? OWED : NO_PRICE_ENDS}</p>}
       </div>
     );
   };
   return (
-    <Panel title="Money in markets that are not listed any more" testid="closed-seats" pad={false}>
+    <div data-testid="closed-seats">
       {rows.map(row)}
       {mine.map((p) => (
-        <div key={p.cfg.toBase58()} data-testid="closed-pool" data-market={p.market.toBase58()} className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3 text-[13px]">
-          <span className="text-[var(--text-secondary)]">Market <span style={mono}>{shortKey(p.market)}</span><span className="ml-2">your liquidity</span></span>
-          <span data-testid="closed-pool-worth" className="tabular-nums" style={mono}>{usd(p.capital)}</span>
-          <Link className="underline" href="/my-markets">Withdraw it on My markets</Link>
+        <div key={p.cfg.toBase58()} data-testid="closed-pool" data-market={p.market.toBase58()} className={line}>
+          {label(p.market)}
+          <span className="flex flex-wrap items-center gap-4">{sum("Your liquidity", p.capital, "closed-pool-worth")}<Link className="text-[13px] underline underline-offset-2" href="/portfolio#markets">Withdraw</Link></span>
         </div>
       ))}
-      {unread > 0 && <p data-testid="closed-seats-unread" className="border-t border-[var(--border)] px-4 py-3 text-[12px] text-[var(--warning)]">{unread === 1 ? "One account" : `${unread} accounts`} of yours could not be read right now. It retries on its own.</p>}
-      {said && <p data-testid="closed-seats-said" role="status" className={`px-4 py-3 text-[12px] ${said.bad ? "text-[var(--short)]" : "text-[var(--long)]"}`}>{said.text}</p>}
-    </Panel>
+      {unread > 0 && <p data-testid="closed-seats-unread" className="border-t border-[var(--border)] px-4 py-3 text-[12px] text-[var(--warning)] sm:px-5">{unread === 1 ? "One account" : `${unread} accounts`} of yours could not be read. Trying again.</p>}
+      {said && <p data-testid="closed-seats-said" role="status" className={`border-t border-[var(--border)] px-4 py-3 text-[13px] sm:px-5 ${said.bad ? "text-[var(--short)]" : "text-[var(--long)]"}`}>{said.text}</p>}
+    </div>
   );
 };

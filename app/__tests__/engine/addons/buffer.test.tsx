@@ -57,8 +57,8 @@ it("the amount is read again at the press: clearly less than the button said is 
   await planBufferTake(ctx, { receipt: key(), owner: wallet, shown: 50_400_000n }); expect(h.took).toHaveLength(1);
 });
 it("a buffer that cannot be read is said, on the portfolio too", async () => {
-  h.unread = 1; render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferStakes ctx={ctx} wallet={wallet} nameOf={() => "X"} /></SWRConfig>);
-  expect((await screen.findByTestId("buffer-stakes-unread")).textContent).toBe("Some money of yours in loss buffers could not be read. It retries on its own.");
+  h.unread = 1; render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferStakes ctx={ctx} wallet={wallet} named={() => ({ name: "X", mint: null })} /></SWRConfig>);
+  expect((await screen.findByTestId("buffer-stakes-unread")).textContent).toBe("Some money of yours in loss buffers could not be read. Trying again.");
 });
 it("a failed press says why and can be pressed again", async () => {
   h.fail = new Error("nothing is held"); h.stakes = [stake()]; show(); fireEvent.click(await screen.findByTestId("buffer-ask")); await waitFor(() => expect(screen.getByTestId("buffer-said").textContent).not.toBe("")); expect(h.sent).toEqual([]);
@@ -84,6 +84,6 @@ it("declined keeps the amount; an unclear answer empties the box, so the same mo
 });
 it("a pool that takes nothing says so", () => { expect(addProblem({ ...stake().pool, closed: "the market is resolved" } as never, 5n * U, null)).toBe("Nothing can be added to this buffer now."); expect(addProblem({ ...stake().pool, closed: null } as never, 5n * U, null)).toBeNull(); });
 it("portfolio: one entry per market with its name, nothing without money in a buffer", async () => {
-  const at = (r = 0) => render(<SWRConfig key={r} value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferStakes ctx={ctx} wallet={wallet} nameOf={() => "NEET-PERP"} /></SWRConfig>); at(); await new Promise((x) => setTimeout(x, 30)); expect(screen.queryByTestId("buffer-stakes")).toBeNull(); cleanup();
-  h.stakes = [stake(), stake()]; at(1); expect((await screen.findByTestId("buffer-stakes")).textContent).toContain("NEET-PERP: your money in the loss buffer"); await waitFor(() => expect(screen.getAllByTestId("buffer-row")).toHaveLength(2));
+  const at = (r = 0) => render(<SWRConfig key={r} value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferStakes ctx={ctx} wallet={wallet} named={() => ({ name: "NEET-PERP", mint: null })} /></SWRConfig>); at(); await new Promise((x) => setTimeout(x, 30)); expect(screen.queryByTestId("buffer-stakes")).toBeNull(); cleanup();
+  h.stakes = [stake(), stake()]; at(1); expect((await screen.findByTestId("buffer-stakes")).textContent).toContain("NEET-PERP"); await waitFor(() => expect(screen.getAllByTestId("buffer-row")).toHaveLength(2));
 });

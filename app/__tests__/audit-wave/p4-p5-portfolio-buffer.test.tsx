@@ -72,6 +72,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
     busy: null,
     status: null,
     actionError: null,
+    lpResults: [], pressCount: 0,
     refresh: async () => {},
   }),
   useLeanAppFaucet: () => ({
@@ -127,7 +128,7 @@ describe("P4 & P5: Portfolio, Buffer, Wallet real-user failures", () => {
 
     const ui = (w: PublicKey) => (
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <BufferStakes ctx={ctx} wallet={w} nameOf={() => "OLD-BONK"} />
+        <BufferStakes ctx={ctx} wallet={w} named={() => ({ name: "OLD-BONK", mint: null })} />
       </SWRConfig>
     );
     const { rerender } = render(ui(walletA));
@@ -150,7 +151,7 @@ describe("P4 & P5: Portfolio, Buffer, Wallet real-user failures", () => {
     h.stakesByWallet.set(walletB.toBase58(), []);
     render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
-        <BufferStakes ctx={ctx} wallet={walletB} nameOf={() => "OLD-BONK"} />
+        <BufferStakes ctx={ctx} wallet={walletB} named={() => ({ name: "OLD-BONK", mint: null })} />
       </SWRConfig>,
     );
     await new Promise((r) => setTimeout(r, 30));
@@ -173,13 +174,11 @@ describe("P4 & P5: Portfolio, Buffer, Wallet real-user failures", () => {
         <LeanPortfolio />
       </SWRConfig>,
     );
-    // Control check on Overview: the old market position IS shown
+    // one page without tabs: the old market's position stands with the positions
     await screen.findByTestId("closed-seat-position");
-    // Now user clicks the "Positions" tab
-    fireEvent.click(screen.getByTestId("lean-portfolio-tab-positions"));
-    // Expected: Positions tab must NOT claim "No open positions." while the user has an open $900 long in an old market!
+    // it must NOT claim "No open positions." while the user has an open $900 long in an old market!
     expect(screen.queryByText("No open positions.")).toBeNull();
-    expect(screen.getByTestId("lean-no-positions").textContent).toContain("listed now");
+    expect(screen.queryByTestId("lean-no-positions")).toBeNull();
     expect((await screen.findByTestId("closed-seat-position")).textContent).toContain("long");
   });
 

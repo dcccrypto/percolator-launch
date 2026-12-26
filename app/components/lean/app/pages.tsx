@@ -23,7 +23,7 @@ export const LeanDashboard = page("dashboard", () => import("./pages/LeanDashboa
 export const LeanWallet = page("wallet", () => import("./pages/LeanWallet"));
 export const LeanTrader = page<{ wallet?: string }>("trader", () => import("./pages/LeanTrader"));
 export const LeanCreate = page("create", () => import("./pages/LeanCreate"));
-export const LeanMyMarkets = page("my-markets", () => import("./pages/LeanMyMarkets"));
+export const LeanMyMarkets = page("my-markets", () => import("./pages/LeanToMyMarkets")); // a part of the portfolio
 /** /earn, /earn/<market> and /stake are not offered on the Lean engine */
 export const LeanEarn = page("earn", () => import("./pages/LeanToMyMarkets"));
 export const LeanEarnRisk = page("earn/risk", () => import("./pages/LeanEarnRisk"));

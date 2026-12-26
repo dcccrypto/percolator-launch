@@ -34,6 +34,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => ({
   ...(await orig<typeof import("@/components/lean/app/LeanAppProvider")>()),
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
   useLeanMarkets: () => ({ items: state.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null, closePosition: close, trade, lpResults: [], pressCount: 0 }),
+  useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }),
   useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null, account: { address: K(30), capital: 1000n * U, lockedMargin: 0n, totalInitialMargin: 0n, equity: 1000n * U, positions: [] } }),
 }));
 vi.mock("@/components/lean/app/shared", async (orig) => {
@@ -41,7 +42,6 @@ vi.mock("@/components/lean/app/shared", async (orig) => {
   const Stub = (id: string) => () => <div data-testid={id} />;
   return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions"), AccountPanel: Stub("stub-account") };
 });
-vi.mock("@/components/lean/app/pages/LeanPortfolioParts", () => ({ AccountStats: () => null, useHashTab: () => ["markets", () => {}] }));
 
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
 import LeanHomeMarkets from "@/components/lean/app/pages/LeanHomeMarkets";
@@ -65,7 +65,7 @@ describe("lists", () => {
     expect(screen.getByTestId("market-status").textContent).toBe("Closes only");
   });
   it("My markets card", () => { render(<LeanMyMarkets />); both(screen.getByTestId(`lean-my-market-${K(1).toBase58()}`)); });
-  it("Portfolio, markets you launched", () => { render(<LeanPortfolio />); both(screen.getByTestId("lean-portfolio-market-row")); });
+  it("Portfolio, markets you launched", () => { render(<LeanPortfolio />); both(screen.getByTestId(`lean-my-market-${K(1).toBase58()}`)); });
   it("the home list keeps it out while a normal market can be shown", () => {
     state.items = [mk({ priceCheck: "far" }), mk({ address: K(2), mint: undefined })];
     render(<LeanHomeMarkets />);
@@ -87,7 +87,7 @@ describe("an empty list that may be missing a market is never called empty", () 
   it.each<[string, () => unknown, string, RegExp]>([
     ["/markets", () => render(<LeanMarkets />), "lean-markets-empty", /could not be loaded/],
     ["/trade", () => render(<LeanTrade />), "lean-trade-not-found", /could not be loaded/],
-    ["portfolio", () => render(<LeanPortfolio />), "lean-portfolio-markets-unread", /could not be loaded/],
+    ["portfolio", () => render(<LeanPortfolio />), "lean-my-markets-incomplete", /Could not load/],
     ["trader", () => { params.wallet = me.toBase58(); return render(<LeanTrader />); }, "lean-trader-created-unread", /could not be loaded/],
     ["analytics", () => render(<LeanAnalytics />), "lean-analytics-unread", /could not be loaded/],
   ])("%s", (_n, show, id, words) => {

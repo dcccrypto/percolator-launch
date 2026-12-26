@@ -81,7 +81,7 @@ export const Help: FC<{ /** what it explains, for a screen reader */ label: stri
     <span ref={box} className="relative inline-flex">
       {/* the mark is small, the place to press it is 40 px */}
       <button type="button" data-testid={testid} aria-label={`About ${label}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}
-        className={`relative inline-flex h-4 w-4 items-center justify-center rounded-full border border-[var(--border-hover)] text-[10px] font-semibold leading-none text-[var(--text-secondary)] transition-colors before:absolute before:-inset-3 before:content-[''] hover:border-[var(--accent-text)] hover:text-[var(--accent-text)] ${ring}`}>?</button>
+        className={`relative inline-flex h-4 !min-h-0 w-4 items-center justify-center rounded-full border border-[var(--border-hover)] text-[10px] font-semibold leading-none text-[var(--text-secondary)] transition-colors before:absolute before:-inset-3 before:content-[''] hover:border-[var(--accent-text)] hover:text-[var(--accent-text)] ${ring}`}>?</button>
       <span id={id} role="note" hidden={!open} className={`absolute top-6 z-30 w-64 max-w-[calc(100vw-3rem)] whitespace-normal rounded-sm border border-[var(--border-hover)] bg-[var(--bg-surface)] p-3 text-left text-[12px] font-normal normal-case leading-[18px] tracking-normal text-[var(--text)] shadow-lg ${align === "right" ? "right-0" : "left-0"}`}>{children}</span>
     </span>
   );
@@ -92,10 +92,10 @@ export const AddressLine: FC<{ address: string; label?: string; testid?: string 
   const [done, setDone] = useState(false);
   useEffect(() => { if (!done) return; const t = setTimeout(() => setDone(false), 1_500); return () => clearTimeout(t); }, [done]);
   return (
-    <span className="inline-flex items-center gap-1 text-[12px] text-[var(--text-secondary)]">
+    <span className="inline-flex items-center gap-1 whitespace-nowrap text-[12px] text-[var(--text-secondary)]">
       <button type="button" data-testid={testid} title={address} aria-label={`Copy ${label.toLowerCase()} ${address}`} onClick={() => { void navigator.clipboard?.writeText(address).then(() => setDone(true), () => {}); }}
-        className={`rounded-sm px-1 transition-colors hover:text-[var(--text)] pointer-coarse:min-h-10 ${ring}`}>{label} <span style={mono}>{done ? "copied" : shortKey(address)}</span></button>
-      <a href={explorerAddr(address)} target="_blank" rel="noreferrer" aria-label={`Open ${label.toLowerCase()} in the explorer`} className={`inline-flex items-center justify-center rounded-sm px-1 hover:text-[var(--accent-text)] pointer-coarse:min-h-10 pointer-coarse:min-w-10 ${ring}`}>↗</a>
+        className={`relative !min-h-0 rounded-sm transition-colors before:absolute before:-inset-x-1 before:-inset-y-3 before:content-[''] hover:text-[var(--text)] ${ring}`}>{label} <span style={mono}>{done ? "copied" : shortKey(address)}</span></button>
+      <a href={explorerAddr(address)} target="_blank" rel="noreferrer" aria-label={`Open ${label.toLowerCase()} in the explorer`} className={`relative !min-h-0 rounded-sm px-1 before:absolute before:-inset-y-3 before:-left-1 before:-right-3 before:content-[''] hover:text-[var(--accent-text)] ${ring}`}>↗</a>
     </span>
   );
 };

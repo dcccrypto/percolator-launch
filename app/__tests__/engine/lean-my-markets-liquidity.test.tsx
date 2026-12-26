@@ -183,7 +183,7 @@ describe("the answer of a press stays until dismissed, also when the market is n
     state.results = [sent(gone.toBase58())];
     render(<LeanMyMarkets />);
     const line = screen.getByTestId("lpw-result-1");
-    expect(line.getAttribute("data-kind")).toBe("sent"); expect(line.textContent).toMatch(/Withdrawn: Market .+: 1000 USDC · View/); expect(line.querySelector("a")!.getAttribute("href")).toMatch(/explorer\.solana\.com\/tx\//);
+    expect(line.getAttribute("data-kind")).toBe("sent"); expect(line.textContent).toMatch(/Withdrawn: Older market: 1000 USDC · View/); expect(line.querySelector("a")!.getAttribute("href")).toMatch(/explorer\.solana\.com\/tx\//);
     fireEvent.click(screen.getByTestId("lpw-dismiss-1"));
     expect(dismiss).toHaveBeenCalledWith(1);
   });

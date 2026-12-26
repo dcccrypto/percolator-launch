@@ -7,7 +7,6 @@
 import { FC, useRef, useState } from "react";
 import useSWR from "swr";
 import { PublicKey } from "@solana/web3.js";
-import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { usePress } from "@/hooks/lean/usePress";
 import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
@@ -18,6 +17,7 @@ import { EngineRefusal, errorCodeOf } from "@/lib/engine/send";
 import type { EnginePlan } from "@/lib/engine/types";
 import { canSignTogether, sendStep, signTogether } from "@/lib/engine/addons/launcher/open";
 import { NOTHING_TO_CLAIM, planClaim, readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
+import { BusyButton, StatTile } from "@/components/lean/app/kit";
 import { usd } from "@/components/lean/app/ui";
 
 /** dollars with cents, and a small amount is never shown as nothing */
@@ -86,23 +86,23 @@ type Claim = ReturnType<typeof useClaim>;
 
 const Said: FC<{ c: Claim; of: string }> = ({ c, of }) => (c.said?.of === of ? <p data-testid={`earnings-said-${of}`} role="status" className={`mt-2 text-[12px] ${c.said.bad ? "text-[var(--short)]" : "text-[var(--long)]"}`}>{c.said.text}</p> : null);
 
-/** above the list: everything that waits, in all of the wallet's markets */
+const share = (e: Earnings) => `${Number(e.shareBps) / 100}% of the trading fees is yours. It comes to your wallet by itself once a market has collected $1; Claim pays what waits now. A market's first claim can cost about 0.002 SOL (a token account). Spread is not here: it goes straight into your liquidity.`;
+
+/** above several markets: everything that waits in them */
 export const EarningsTotal: FC<{ list: readonly Earnings[]; c: Claim; disabled?: boolean }> = ({ list, c, disabled }) => {
   if (!list.length) return null;
   const claimable = list.reduce((s, e) => s + e.claimable, 0n), claimed = list.reduce((s, e) => s + e.claimed, 0n), due = list.filter((e) => e.claimable >= CLAIM_ALL_FLOOR);
-  const share = Number(list[0]!.shareBps) / 100;
   return (
-    <section data-testid="earnings-total" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] p-4">
+    <div data-testid="earnings-total" className="border-t border-[var(--border)] px-4 py-3 sm:px-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-wrap gap-x-8 gap-y-2">
-          <div><p className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">Fees to claim</p><p data-testid="earnings-total-claimable" className="mt-1 text-[20px] tabular-nums text-[var(--text)]">{money(claimable)}</p></div>
-          <div><p className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">Paid to you so far</p><p data-testid="earnings-total-claimed" className="mt-1 text-[20px] tabular-nums text-[var(--text-secondary)]">{money(claimed)}</p></div>
+        <div className="flex flex-wrap gap-x-10 gap-y-2">
+          <StatTile label="Fees to claim" testid="earnings-total-claimable" value={money(claimable)} help={share(list[0]!)} />
+          <StatTile label="Paid to you so far" testid="earnings-total-claimed" value={money(claimed)} />
         </div>
-        {due.length > 1 ? <Button size="sm" variant="primary" data-testid="earnings-claim-all" disabled={disabled || c.busy !== null} loading={c.busy === "all"} onClick={() => void c.claim("all", due)}>Claim all ({due.length})</Button> : null}
+        {due.length > 1 ? <BusyButton size="sm" variant="primary" data-testid="earnings-claim-all" disabled={disabled || c.busy !== null} busy={c.busy === "all"} onClick={() => void c.claim("all", due)}>Claim all ({due.length})</BusyButton> : null}
       </div>
-      <p className="mt-2 text-[12px] text-[var(--text-secondary)]">{share}% of the trading fees is yours. It is paid to your wallet automatically once a market has collected $1 or more; Claim pays what waits now. A market&apos;s first claim can cost about 0.002 SOL (a token account). Spread is not here: it goes straight into your liquidity.</p>
       <Said c={c} of="all" />
-    </section>
+    </div>
   );
 };
 
@@ -111,11 +111,9 @@ export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: 
   if (!e) return null;
   const id = e.market.toBase58();
   return (
-    <div data-testid={`earnings-${id}`} className="mt-3 rounded-sm border border-[var(--border)] p-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-[13px] text-[var(--text)]">Your fees: <span data-testid={`earnings-claimable-${id}`} className="font-medium tabular-nums">{money(e.claimable)}</span> to claim<span className="text-[12px] text-[var(--text-secondary)]"> · <span data-testid={`earnings-claimed-${id}`} className="tabular-nums">{money(e.claimed)}</span> paid so far</span></p>
-        <Button size="sm" variant="secondary" data-testid={`earnings-claim-${id}`} disabled={disabled || c.busy !== null || e.claimable === 0n} loading={c.busy === id} onClick={() => void c.claim(id, [e])}>Claim</Button>
-      </div>
+    <div data-testid={`earnings-${id}`} className="flex min-w-0 flex-col items-start gap-2">
+      <StatTile label="Earned" value={money(e.claimable + e.claimed)} help={share(e)} sub={<><span data-testid={`earnings-claimable-${id}`} className="tabular-nums text-[var(--text)]">{money(e.claimable)}</span> to claim<span className="sr-only">, <span data-testid={`earnings-claimed-${id}`}>{money(e.claimed)}</span> paid so far</span></>} />
+      <BusyButton size="sm" variant={e.claimable > 0n ? "primary" : "secondary"} data-testid={`earnings-claim-${id}`} disabled={disabled || c.busy !== null || e.claimable === 0n} busy={c.busy === id} onClick={() => void c.claim(id, [e])}>Claim</BusyButton>
       <Said c={c} of={id} />
     </div>
   );

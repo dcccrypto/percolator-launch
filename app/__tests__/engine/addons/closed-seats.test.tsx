@@ -86,7 +86,7 @@ it("the markets page names it only after a move, and only to who has some", asyn
 
 it("money that could not be looked for is said, never shown as none", async () => {
   h.lists = true; const wrap = (x: React.ReactNode) => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{x}</SWRConfig>);
-  show([]); expect((await screen.findByTestId("closed-seats-unread")).textContent).toBe("One account of yours could not be read right now. It retries on its own."); cleanup();
+  show([]); expect((await screen.findByTestId("closed-seats-unread")).textContent).toBe("One account of yours could not be read. Trying again."); cleanup();
   vi.stubEnv("NEXT_PUBLIC_LEAN_MOVED", "1");
   try {
     wrap(<EarlierMoney ctx={ctx} wallet={wallet} items={[]} />); expect((await screen.findByTestId("earlier-money")).textContent).toContain("Whether you still have money in earlier ones could not be read right now."); cleanup();
