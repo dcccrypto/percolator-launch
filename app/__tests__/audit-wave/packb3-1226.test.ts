@@ -109,3 +109,17 @@ describe("F6: a sleeping feed whose pools stand off the price", () => {
   });
 });
 
+describe("F2: many presses for one mint", () => {
+  it("the creator's press after paying waits for two runs, not for the line", async () => {
+    const { mint } = w.add({ pools: GOOD });
+    let looks = 0; const info = c.conn.getAccountInfo.bind(c.conn);
+    h.conn = null; (c.conn as { getAccountInfo: unknown }).getAccountInfo = async (...a: Parameters<typeof info>) => { looks++; await new Promise((r) => setTimeout(r, 5)); return info(...a); };
+    const line = Array.from({ length: 60 }, (_, i) => ask(mint, false, `7.7.7.${i}`));
+    c.fund(mint);
+    const mine = await ask(mint, false, "9.9.9.9");
+    expect(["created", "ready"]).toContain(mine.status);
+    expect(looks).toBeLessThan(10);
+    const all = await Promise.all(line); expect(all.filter((r) => r.status === "created").length).toBeLessThanOrEqual(1);
+    expect(c.sent.filter((s) => s.signers.length === 2)).toHaveLength(1); // one feed was made
+  });
+});

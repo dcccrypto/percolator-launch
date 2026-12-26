@@ -113,7 +113,7 @@ const made: { at: number; ip: string; wake: boolean }[] = [];
 const mine = new Map<string, { at: number; failed?: boolean }>();
 /** tickets this instance used or is using, as "hour:n": the chain may not show them yet */
 const held = new Set<string>();
-const inflight = new Map<string, Promise<RegisterResult>>();
+const inflight = new Map<string, Promise<RegisterResult>>(), waiting = new Map<string, Promise<RegisterResult>>();
 let pending = 0, rejections = 0, pausedUntil = 0, refusedUntil = 0;
 /** feeds whose transaction was refused before it was sent, since the last one that was sent */
 const refused = new Set<string>();
@@ -121,7 +121,7 @@ const refused = new Set<string>();
 const resting = new Map<string, number>();
 const rests = (key: string, now: number): boolean => (resting.get(key) ?? 0) > now;
 function rest(key: string, until: number, now: number): void { for (const [k, t] of resting) if (t <= now) resting.delete(k); resting.set(key, until); }
-export function resetRegistrar(): void { seenNow = null; resting.clear(); made.length = 0; warmed.length = 0; mine.clear(); held.clear(); inflight.clear(); refused.clear(); pending = 0; rejections = 0; pausedUntil = 0; refusedUntil = 0; }
+export function resetRegistrar(): void { seenNow = null; resting.clear(); made.length = 0; warmed.length = 0; mine.clear(); held.clear(); inflight.clear(); waiting.clear(); refused.clear(); pending = 0; rejections = 0; pausedUntil = 0; refusedUntil = 0; }
 /** what this caller was charged in `list`. "unknown" (no address could be read) is not one caller: everybody would share its limit */
 const ofCaller = <T extends { ip: string }>(list: T[], ip: string): T[] => (ip === "unknown" ? [] : list.filter((x) => x.ip === ip));
 const hourOf = (at: number): number => Math.floor(at / HOUR);
@@ -337,11 +337,24 @@ async function startFeed(d: Deps, cfg: RuleConfig, s: Start): Promise<Started> {
 /** `quote`: only say what it would take; nothing is sent and nothing is charged */
 export async function registerFeed(d: Deps, mint: string, ip: string, quote = false): Promise<RegisterResult> {
   if (quote) return register(d, mint, ip, true);
-  // one request per mint at a time: the next one then finds the feed and reports it ready
-  while (inflight.has(mint)) await inflight.get(mint)!.catch(() => {});
-  const run = register(d, mint, ip, false);
-  inflight.set(mint, run);
-  try { return await run; } finally { inflight.delete(mint); }
+  // one run per mint at a time, and whoever comes during it shares the next one: a press never waits for more than two, however many there are
+  const run = (): Promise<RegisterResult> => {
+    const r = register(d, mint, ip, false);
+    inflight.set(mint, r);
+    r.finally(() => { if (inflight.get(mint) === r && !waiting.has(mint)) inflight.delete(mint); }).catch(() => {});
+    return r;
+  };
+  const going = inflight.get(mint);
+  if (!going) return run();
+  const next = waiting.get(mint);
+  if (!next) {
+    const mine = going.catch(() => {}).then(() => { waiting.delete(mint); return run(); });
+    waiting.set(mint, mine);
+    return mine;
+  }
+  const r = await next;
+  if (r.status === "limited") return registerFeed(d, mint, ip); // that was about the one who started it
+  return r.status === "created" || r.status === "woken" ? { ...r, status: "ready", signature: undefined } : r;
 }
 
 async function register(d: Deps, mint: string, ip: string, quote: boolean): Promise<RegisterResult> {
