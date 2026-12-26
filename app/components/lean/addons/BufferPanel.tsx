@@ -53,7 +53,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
               <div key={k} data-testid="buffer-row" data-state={st.at} className={wrap}>
                 <StatTile label="Loss buffer" size={title ? "sm" : "md"} testid="buffer-worth" value={usd(s.worth)}
                   help={st.at === "in" ? `Pays when a trader owes more than they have. Without it the market closes at its first such loss. It can leave ${bufferWait(s)} after you ask.` : "Pays when a trader owes more than they have."}
-                  sub={st.at === "in" ? null : <span className="text-[var(--text)]">{st.at === "waiting" ? `Yours to take out in about ${st.left}. Until then it still pays losses.` : "Ready. Until you take it out it still pays losses."}{title ? null : " Without it the market closes at its first loss."}</span>} />
+                  sub={st.at === "in" ? `Leaves ${bufferWait(s)} after you ask` : <span className="text-[var(--text)]">{st.at === "waiting" ? `Yours to take out in about ${st.left}. Until then it still pays losses.` : "Ready. Until you take it out it still pays losses."}{title ? null : " Without it the market closes at its first loss."}</span>} />
                 <div className="flex flex-wrap gap-2">
                   {st.at === "in" && button("ask", "Ask back", () => planBufferAsk(ctx, at), "Asked. Come back when the waiting time is over.")}
                   {st.at === "ready" && button("take", `Take out ${usd(st.pays)}`, () => planBufferTake(ctx, { ...at, shown: st.pays }), "It is in your wallet.", st.pays === 0n)}

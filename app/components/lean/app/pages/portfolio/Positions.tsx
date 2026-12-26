@@ -10,7 +10,7 @@ import type { Portfolio } from "@/hooks/lean/addons/usePortfolio";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
 import { closeNote } from "@/lib/engine/addons/views/market-stale";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
+import { tokenPxText, tokenQtyText } from "@/lib/engine/per-token";
 import { SeatClose, SeatMoney, SeatStatusLine } from "../../../addons/SeatTicket";
 import { ClosedSeats } from "../../../addons/ClosedSeats";
 import { MarketWarnings } from "../../../addons/UserTokenNotes";
@@ -50,12 +50,18 @@ const Desk: FC<{ it: MarketItem; p: Portfolio; live: PositionRow["live"]; onShut
   );
 };
 
+/** the market with the unit that its feed says, when the list could not: for the figures of the close box, which are per token */
+const inUnit = (it: MarketItem, per: bigint | null): MarketItem => (it.unitExp !== undefined || per === null || per === 1n ? it : { ...it, unitExp: per === 1_000n ? -9 : -12 });
+
 export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the page shows with the wallet's markets */ poolsShown: (market: string) => boolean }> = ({ p, named, poolsShown }) => {
   const { rows, markets, account } = p.positions, [open, setOpen] = useState<string | null>(null), [sending, setSending] = useState(false), w58 = account.wallet?.toBase58();
   useEffect(() => setOpen(null), [w58]);
   const busy = markets.busy !== null || account.actions.busy !== null, left = p.left.data?.left ?? [];
   // money in a market that no position uses; the one whose box is open stays, so that its answer can be read
-  const idle = (markets.items ?? []).flatMap((it) => { const worth = it.seat ? seatWorth(it.seat.account) : 0n; return !it.position && !rows?.some((r) => r.item === it) && (worth > 0n || open === it.address.toBase58()) ? [{ it, worth }] : []; });
+  // a market off the list leaves it with the last money (views/read.ts visibleItems): the one whose box is open is kept until the box is shut
+  const kept = useRef<{ it: MarketItem; as: ReturnType<Named> } | null>(null), here = open === null ? null : (markets.items ?? []).find((it) => it.address.toBase58() === open); kept.current = open === null ? null : here ? { it: here, as: named(open) } : kept.current;
+  const off = open !== null && !here && kept.current && !rows?.some((r) => r.key === open) ? [{ it: kept.current.it, worth: null }] : [];
+  const idle: { it: MarketItem; worth: bigint | null }[] = [...(markets.items ?? []).flatMap((it) => { const worth = it.seat ? seatWorth(it.seat.account) : 0n; return !it.position && !rows?.some((r) => r.item === it) && (worth > 0n || open === it.address.toBase58()) ? [{ it, worth }] : []; }), ...off];
   const none = !!rows && p.leftKnown && !rows.length && !idle.length && !left.length;
   const unread = p.unread && <p data-testid="lean-positions-unread" className="border-t border-[var(--border)] px-4 py-3 text-[13px] text-[var(--warning)] sm:px-5">{rows?.length ? "Some of your positions" : "Your positions"} could not be read. Trying again.</p>;
   const toggle = (k: string) => setOpen((x) => (x === k ? null : k));
@@ -71,7 +77,7 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
   return (
     // one frame for both: what a press on a row below has answered stays when the last row goes
     <Card id="positions" testid={quiet ? undefined : "lean-positions"} bare={quiet} title={quiet ? undefined : <>Positions</>} right={quiet ? undefined : <span data-testid="lean-summary-positions" className="sr-only">{rows ? String(rows.length) : "…"}</span>}>
-      {quiet ? <NextStep testid="lean-no-positions" action={<ButtonLink href="/trade" variant="primary" size="sm" className="pointer-coarse:min-h-10">Trade</ButtonLink>}>No open positions.</NextStep> : !rows ? <Rows n={2} testid="portfolio-positions-loading" /> : (
+      {quiet ? <NextStep testid="lean-no-positions" action={<ButtonLink href="/trade" variant="primary" size="sm" className="pointer-coarse:min-h-10">Trade</ButtonLink>}>No open positions.</NextStep> : !rows ? (p.unread ? unread : <Rows n={2} testid="portfolio-positions-loading" />) : (
         <>
           <HiddenRiskNotice rows={rows} account={account.account} />
           {unread}
@@ -86,7 +92,7 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
               </div>
               {/* one list: a market keeps its key when its position is gone, so the open box and its answer stay */}
               {[...rows.map((r) => {
-                const it = r.item, per = tokensPer(it), n = named(r.key), name = it ? n.name : r.name, on = r.live?.state === "live", v = r.since?.pnl ?? r.pnl, note = it?.riskCfg && !it.bySeat ? closeNote(it) : null;
+                const it = r.item, n = named(r.key), per = it ? n.per : 1n, name = it ? n.name : r.name, on = r.live?.state === "live", v = r.since?.pnl ?? r.pnl, note = it?.riskCfg && !it.bySeat ? closeNote(it) : null;
                 const money = it?.seat ? seatWorth(it.seat.account, r.live) : null, now = r.live?.px ?? it?.markPrice ?? null;
                 return (
                   <div key={r.key} role="rowgroup">
@@ -94,24 +100,24 @@ export const Positions: FC<{ p: Portfolio; named: Named; /** a pool that the pag
                       <div role="cell" className="min-w-0 max-lg:col-span-2"><MarketLabel it={it ? { ...it, mint: n.mint ?? it.mint } : { label: name }} name={name} href={it ? `/trade/${r.key}` : undefined} testid="lean-position-name" size={32}
                         sub={<span className="mt-0.5 flex flex-wrap items-center gap-x-1.5"><Side side={r.side} lever={r.leverX10 !== undefined ? `${(r.leverX10 / 10).toFixed(1)}x` : null} />{it?.flags?.length ? <span data-testid="lean-position-flags" className="text-[11px] text-[var(--text-secondary)]">{flagWords(it.flags).join(", ")}</span> : null}{it ? <MarketWarnings it={it} /> : null}{side(r, name)}</span>} /></div>
                       <div role="cell" className="self-center text-right lg:order-last lg:[&_.btn]:w-full max-sm:[&_.btn]:w-full max-lg:[&_.btn]:min-h-10">{closeOf(r, name)}{note ? <div data-testid="lean-close-old-price" className="mt-1 text-[12px] text-[var(--warning)]">{note}</div> : null}</div>
-                      <Cell label="Size" testid="lean-position-size" sub={r.size === null ? null : tokenQtyText(r.size, per)}>{usd(r.notional)}</Cell>
+                      <Cell label="Size" testid="lean-position-size" sub={r.size === null || per === null ? null : tokenQtyText(r.size, per)}>{usd(r.notional)}</Cell>
                       <Cell label="Your money" testid="lean-position-money">{money === null ? "–" : usd(money)}</Cell>
-                      <Cell label="Profit" testid="lean-position-pnl" className="lg:order-1" sub={v === null ? null : r.since ? <span style={{ color: pnlTone(v) }}>{signedPct(r.since.bps)}</span> : "unsettled"} title={r.parts?.funding === null ? "Before funding" : undefined}><span className="font-medium" style={{ color: v === null ? undefined : pnlTone(v) }}>{v === null ? "–" : `${pnlTone(v) && v > 0n ? "+" : ""}${pnlText(v)}`}</span></Cell>
-                      <Cell label="Entry, now" testid="lean-position-entry" className="max-lg:col-span-3 max-lg:hidden" sub={now === null ? null : <span data-testid="lean-position-mark" className={r.live?.state === "stopped" ? "text-[var(--warning)]" : ""} title={on ? undefined : r.live?.state === "stopped" ? "The live price has stopped: this is the price on chain" : "The price on chain"}>{tokenPxText(now, per)}</span>}>{r.entry === null ? "–" : tokenPxText(r.entry, per)}</Cell>
+                      <Cell label="Profit" testid="lean-position-pnl" className="lg:order-1" sub={v === null ? null : r.since ? <><span style={{ color: pnlTone(v) }}>{signedPct(r.since.bps)}</span>{(r.parts?.funding ?? null) === null ? <span data-testid="lean-position-before-funding" className="block text-[11px] leading-4">before funding</span> : null}</> : "unsettled"}><span className="font-medium" style={{ color: v === null ? undefined : pnlTone(v) }}>{v === null ? "–" : `${pnlTone(v) && v > 0n ? "+" : ""}${pnlText(v)}`}</span></Cell>
+                      <Cell label="Entry, now" testid="lean-position-entry" className="max-lg:col-span-3 max-lg:hidden" sub={now === null || per === null ? null : <span data-testid="lean-position-mark" className={r.live?.state === "stopped" ? "text-[var(--warning)]" : ""} title={on ? undefined : r.live?.state === "stopped" ? "The live price has stopped: this is the price on chain" : "The price on chain"}>{tokenPxText(now, per)}</span>}>{r.entry === null || per === null ? "–" : tokenPxText(r.entry, per)}</Cell>
                       <div className="contents lg:[&>*]:order-2"><HealthLine h={r.health} per={per} live={on ? r.live!.px : null} /></div>
-                      {r.live?.state === "stopped" && now !== null ? <p role="cell" data-testid="lean-position-stopped" className="col-span-full text-[12px] text-[var(--warning)] lg:order-last">The live price has stopped. On chain it is <span className="tabular-nums" style={mono}>{tokenPxText(now, per)}</span>.</p> : null}
+                      {r.live?.state === "stopped" && now !== null ? <p role="cell" data-testid="lean-position-stopped" className="col-span-full text-[12px] text-[var(--warning)] lg:order-last">The live price has stopped.{per === null ? null : <> On chain it is <span className="tabular-nums" style={mono}>{tokenPxText(now, per)}</span>.</>}</p> : null}
                     </div>
-                    {it?.bySeat ? desk(it, r.live, name) : null}
+                    {it?.bySeat ? desk(inUnit(it, per), r.live, name) : null}
                   </div>
                 );
               }),
-              ...idle.map(({ it, worth }) => { const k = it.address.toBase58(), name = named(k).name; return (
+              ...idle.map(({ it, worth }) => { const k = it.address.toBase58(), n = worth === null && kept.current ? kept.current.as : named(k), name = n.name; return (
                 <div key={k} role="rowgroup" data-testid="portfolio-idle" data-market={k}>
                   <div role="row" className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] px-4 py-3 sm:px-5">
-                    <div role="cell" className="min-w-0"><MarketLabel it={it} name={name} href={`/trade/${k}`} sub={<>No position{name === UNNAMED ? <> · <AddressLine bare address={k} label="address" /></> : null}</>} /></div>
-                    <div role="cell" className="flex items-center gap-3"><span className="text-[14px] tabular-nums" style={mono}>{usd(worth)}</span><BusyButton size="sm" variant="secondary" aria-label={`Withdraw from ${name}`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={() => toggle(k)}>Withdraw</BusyButton></div>
+                    <div role="cell" className="min-w-0"><MarketLabel it={{ ...it, mint: n.mint ?? it.mint }} name={name} href={`/trade/${k}`} sub={<>{worth === null ? null : "No position"}{name === UNNAMED ? <>{worth === null ? null : " · "}<AddressLine bare address={k} label="address" /></> : null}</>} /></div>
+                    {worth === null ? null : <div role="cell" className="flex items-center gap-3"><span className="text-[14px] tabular-nums" style={mono}>{usd(worth)}</span><BusyButton size="sm" variant="secondary" aria-label={`Withdraw from ${name}`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={() => toggle(k)}>Withdraw</BusyButton></div>}
                   </div>
-                  {desk(it, null, name)}
+                  {desk(inUnit(it, n.per), null, name)}
                 </div>
               ); })]}
             </div>

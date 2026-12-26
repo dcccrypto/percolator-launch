@@ -6,6 +6,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { ButtonLink } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { stageLine } from "@/lib/engine/addons/views/enable";
+import { STATUS } from "@percolator/lean";
 import { lpLockedByRecords } from "@/lib/engine/addons/views/lp-withdraw";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
@@ -14,7 +15,7 @@ import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { BufferPanel, BufferStakes } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
-import { CLAIM_ALL_FLOOR, EarningsTotal, MarketEarnings, useClaim, useEarnings } from "../../addons/CreatorEarnings";
+import { CLAIM_ALL_FLOOR, EarningsTotal, MarketEarnings, Said, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { AddressLine, Card, MarketLabel, NextStep, Rows, StatTile, ring } from "../kit";
@@ -48,7 +49,7 @@ function ClosedMarketCard({ c, wallet, w, fees, named }: { c: ClosedMarket; wall
 function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees }: { /** the creator's fees of this market */ fees?: ReactNode; it: MarketItem; name: string; mint: string | null; busy: boolean; wallet: Wallet; onEnable?: Parameters<typeof EnableTradingBox>[0]["onEnable"]; w: Withdraw }) {
   const id = it.address.toBase58(), group = marketGroup(it), oi = openInterestNotional(it), lp = isLpAuth(it, wallet);
   const needsEnable = !!it.trading && it.trading.stage !== "ready" && group !== "ended" && isCreator(it, wallet); // only the creator can enable (enable.ts); a market listed only because this wallet can withdraw from it gets the withdraw panel alone
-  const held = !!it.limitsInput && lpLockedByRecords(it.limitsInput.cfg, it.status ?? null), out = holdsLiquidity(it) && lp;
+  const held = !!it.limitsInput && lpLockedByRecords(it.limitsInput.cfg, it.status ?? null), out = holdsLiquidity(it) && lp, /** in a market that ends a part can stay as cover, and without its records nobody knows */ free = !!it.limitsInput && it.status === STATUS.ACTIVE && !held;
   return (
     <div data-testid={`lean-my-market-${id}`} className={block}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
@@ -61,7 +62,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees }: { /**
       {it.trading && it.trading.stage !== "ready" ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-3 text-[13px] text-[var(--warning)]">{stageLine(it.trading)}</p> : null}
       <div className={tiles}>
         {fees}
-        <StatTile label={lp ? "Your liquidity" : "Liquidity"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : "Free to withdraw") : null} />
+        <StatTile label={lp ? "Your liquidity" : "Liquidity"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : free ? "Free to withdraw" : null) : null} />
         {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} disabled={w.busy} /> : null}
         <StatTile label="Open interest" testid={`lean-my-market-oi-${id}`} value={oi == null ? null : usd(oi)} sub={<>Price <span data-testid={`lean-my-market-mark-${id}`} className="tabular-nums text-[var(--text)]">{tokenPxText(it.markPrice, tokensPer(it))}</span></>} />
       </div>
@@ -89,8 +90,6 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const active = mine.filter((it) => marketGroup(it) !== "ended");
   // an ended market that still holds money in any of its three accounts is always listed (never behind the toggle); only empty ones are folded
   const endedAll = mine.filter((it) => marketGroup(it) === "ended");
-  const holding = endedAll.filter(holdsLiquidity);
-  const ended = endedAll.filter((it) => !holdsLiquidity(it));
   const closedHolding = closedMine.filter((c) => c.holds), closedEmpty = closedMine.filter((c) => !c.holds);
   const wd: Withdraw = { ctx: app.addons.ctx, lm, busy };
   // fees of the markets this wallet launched: an ended market can still hold some. Whose they are is what the record itself says (`earned`): a market off the list does not name its creator
@@ -98,8 +97,12 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const claiming = useClaim(app.addons.ctx, wallet, (fresh) => (fresh ? earnings.mutate((old) => new Map([...(old ?? []), ...fresh]), { revalidate: false }) : earnings.mutate()));
   const earned = [...(earnings.data?.values() ?? [])].filter((e) => !!wallet && e.creator.equals(wallet));
   const feesOf = (market: PublicKey, /** it has a launch record of this wallet, so it can earn */ earns: boolean) => { const e = earned.find((x) => x.market.equals(market)); return e ? <MarketEarnings e={e} c={claiming} disabled={busy} /> : earns && app.addons.ctx ? <StatTile label="Earned" value={earnings.data || earnings.error ? null : undefined} /> : null; };
+  // fees that wait are money too, and the answer of a claim is read on the card it was pressed on
+  const holds = (it: MarketItem) => { const k = it.address.toBase58(); return holdsLiquidity(it) || earned.some((e) => e.market.equals(it.address) && e.claimable > 0n) || claiming.busy === k || claiming.said?.of === k; };
+  const holding = endedAll.filter(holds), ended = endedAll.filter((it) => !holds(it));
   // a card shows the wallet's buffer in its own market; the others come below
   const carded = new Set([...active, ...holding, ...(showEnded ? ended : [])].map((it) => it.address.toBase58()).concat(closedHolding.map((c) => c.market.toBase58())));
+  const claimSaid = claiming.said && claiming.said.of !== "all" && !carded.has(claiming.said.of) ? claiming.said : null; // its market left the list with its last money
   // the answer of a press stays until dismissed, also when the market it was about is no longer listed (its last atoms are out)
   const panelCfgs = new Set<string>(!wallet ? [] : [...active, ...holding].filter((it) => holdsLiquidity(it) && isLpAuth(it, wallet)).map((it) => it.riskCfg!.toBase58()).concat(closedHolding.filter((c) => c.riskCfg && c.lpAuth && c.lpAuth.equals(wallet!)).map((c) => c.riskCfg!.toBase58())));
   const orphans = lm.lpResults.filter((r) => !panelCfgs.has(r.cfg));
@@ -115,6 +118,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
       <div id="markets" data-testid="lean-my-markets" className="flex scroll-mt-24 flex-col gap-4">
         <ActionStatus status={lm.status} error={lm.actionError} testid="lean-my-markets-status" />
         {orphans.length > 0 ? <div data-testid="lean-my-markets-results">{orphans.map((r) => <LpResultLine key={r.id} r={r} label={resultName(r.cfg)} onDismiss={lm.dismissLpResult} />)}</div> : null}
+        {claimSaid ? <Said c={claiming} of={claimSaid.of} /> : null}
         {!m.items ? ((m.error || m.addonsError) ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-my-markets-error" /> : <Card title="My markets" testid="lean-my-markets-loading"><Rows n={1} /></Card>)
           : none && partial ? <Notice tone="warn" testid="lean-my-markets-incomplete">Could not load your markets. This says nothing about what you have. Trying again.</Notice>
           : none ? <NextStep testid="lean-my-markets-empty" action={launch(true)}>You have not launched a market yet. A launched market pays you a share of its fees.</NextStep> : (

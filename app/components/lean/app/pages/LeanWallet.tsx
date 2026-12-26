@@ -11,7 +11,7 @@ import { ConnectPrompt, DeploymentGate, PageShell, usd } from "../ui";
 export default function LeanWallet() {
   const app = useLeanApp(), a = useLeanAccount(), inTrades = usePortfolio().inTrades, faucet = useLeanAppFaucet();
   const w = a.wallet?.toBase58() ?? null;
-  const sol = useSWR(w ? ["lean-wallet-sol", w] : null, () => app.connection.getBalance(a.wallet!, "confirmed"), { refreshInterval: 30_000, dedupingInterval: 10_000, revalidateOnFocus: false, keepPreviousData: true });
+  const sol = useSWR(w ? ["lean-wallet-sol", w] : null, () => app.connection.getBalance(a.wallet!, "confirmed"), { refreshInterval: 30_000, dedupingInterval: 10_000, revalidateOnFocus: false });
   const solText = sol.data === undefined ? (sol.error ? null : undefined) : `${(sol.data / 1e9).toLocaleString(undefined, { maximumFractionDigits: 4 })} SOL`;
   const mint = app.info?.quoteMint.toBase58() ?? null;
   return (
