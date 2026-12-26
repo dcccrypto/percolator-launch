@@ -20,7 +20,7 @@ vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => null
 vi.mock("@/lib/engine/addons/seat/entry", async (o) => ({ ...(await o<object>()), seatEntry: () => h.entry }));
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerTrades: () => ({ rows: h.trades, error: h.tradesError, enabled: true }), useIndexerEvents: () => ({ rows: [], error: null, enabled: true }) }));
 vi.mock("@/hooks/lean/useIndexStats", async (o) => ({ ...(await o<object>()), useIndexStats: () => ({ forMarket: () => null, volumeOf: () => null }) }));
-vi.mock("@/hooks/lean/addons/useLivePrice", async (o) => ({ ...(await o<object>()), useLivePrices: () => () => h.live, useLivePrice: () => null, sinceRead: () => 0n }));
+vi.mock("@/hooks/lean/addons/useLivePrice", async (o) => ({ ...(await o<object>()), useLivePrices: () => () => h.live, useLivePrice: (it: { markPrice: bigint }) => ({ px: it.markPrice, state: "none" }), sinceRead: () => 0n }));
 const ctx = { conn: {}, dep: { risk: { program: PublicKey.default }, feedRelay: PublicKey.default }, lean: { deployment: { dex: key(), programs: {} } } };
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: { seatsOnly: true }, info: { quoteDecimals: 6, quoteMint: PublicKey.default }, error: null, connection: { getBalance: async (w: { toBase58(): string }) => (h.sol ? h.sol(w.toBase58()) : 0) }, addons: { loaded: true, caps: { tokenMarkets: true }, ctx, error: null } }),

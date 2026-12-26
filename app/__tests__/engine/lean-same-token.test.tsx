@@ -21,6 +21,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => ({
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
   useLeanMarkets: () => ({ items: state.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
   useLeanAccount: () => ({ actions: { busy: null }, wallet: me.key, quoteDecimals: 6, vault: null, account: null }),
+  useLeanAppFaucet: () => ({ enabled: false, checked: true, busy: false, msg: null, claim: async () => {} }),
 }));
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
 afterEach(cleanup);

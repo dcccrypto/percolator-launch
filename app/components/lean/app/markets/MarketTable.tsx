@@ -95,6 +95,8 @@ export const MarketTable: FC<{
   /** the line that stands across the table before this row */ before?: (line: MarketLine) => ReactNode;
 }> = ({ lines, brief, sort, onSort, label, testid, empty, loading, before }) => {
   const { pending, forMarket, volumeOf, sparkOf } = useIndexStats(), intent = useMarketIntent(), stars = useStars();
+  // the short list says a state only when a row has one that is not plainly open
+  const odd = !!brief && !!lines?.some((l) => stateOf(l.it).word !== "Trading");
   const columns = useMemo(() => {
     const change = (it: MarketItem) => forMarket(it)?.change24h ?? null, day = (it: MarketItem) => (pending ? undefined : change(it)), traded = (it: MarketItem) => (pending ? undefined : volumeOf(it));
     const all: (Column<MarketLine> & { brief?: boolean })[] = [
@@ -109,10 +111,10 @@ export const MarketTable: FC<{
       { id: "lev", label: "Leverage", phone: "hide", brief: true, sort: (r) => (r.it.limits ? Number(r.it.limits.maxLevX100) : r.it.margins && r.it.margins.imBps > 0n ? 1e6 / Number(r.it.margins.imBps) : null), cell: (r) => <span className="fig">{maxLevText(r.it).replace("x", "×")}</span> },
       { id: "state", label: "State", phone: "hide", cell: (r) => { const s = stateOf(r.it); return <span data-testid="market-status" data-group={s.group}><StatusWord tone={s.tone} title={s.why}>{s.word}</StatusWord></span>; } },
     ];
-    if (brief) return all.filter((c) => c.brief);
+    if (brief) return all.filter((c) => c.brief || (odd && c.id === "state"));
     const star: Column<MarketLine> = { id: "star", label: <span className="sr-only">Starred</span>, phone: "hide", width: "32px", align: "center", cell: (r) => <IconButton icon="star" size="s" data-testid="lean-row-star" on={stars.has(key(r.it))} aria-pressed={stars.has(key(r.it))} label={`${stars.has(key(r.it)) ? "Take the star off" : "Star"} ${r.name}`} onClick={() => stars.turn(key(r.it))} /> };
     return [star, ...all];
-  }, [brief, pending, forMarket, volumeOf, sparkOf, intent, stars]);
+  }, [brief, odd, pending, forMarket, volumeOf, sparkOf, intent, stars]);
   return (
     <DataTable testid={testid} label={label} rows={lines} columns={columns} rowKey={(r) => key(r.it)} sort={sort} onSort={onSort} before={before} loading={loading} empty={empty}
       href={(r) => `/trade/${key(r.it)}`} rowTestid="lean-market-row" rowProps={(r) => ({ "data-market": key(r.it), "data-group": marketGroup(r.it) })} />
