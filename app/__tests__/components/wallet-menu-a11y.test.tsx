@@ -11,9 +11,9 @@ import { ToastProvider } from "@/hooks/useToast";
 import { ToastContainer } from "@/components/ui/Toast";
 
 const ADDR = "9sM73A4MvS2ye2Fuvpr1tmkj68iA61eebuRKz1rnGUWa";
-const flags = vi.hoisted(() => ({ privy: true }));
+const flags = vi.hoisted(() => ({ privy: true, network: "devnet" }));
 
-vi.mock("@/lib/config", () => ({ getConfig: () => ({ network: "devnet" }) }));
+vi.mock("@/lib/config", () => ({ getConfig: () => ({ network: flags.network }), getNetwork: () => flags.network }));
 vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/hooks/usePrivySafe", () => ({ usePrivyAvailable: () => flags.privy, usePrivyLogin: () => vi.fn() }));
 vi.mock("@/hooks/useWalletAdapterAvailable", () => ({ useWalletAdapterAvailable: () => true }));
@@ -92,4 +92,13 @@ describe.each(menus)("header wallet $name", ({ privy, ui }) => {
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy address" })); });
     await waitFor(() => expect(screen.getByText("Couldn't copy the address")).toBeInTheDocument());
   });
+});
+
+it("test funds are offered on devnet only", () => {
+  flags.privy = false;
+  for (const [net, there] of [["devnet", true], ["mainnet", false]] as const) {
+    flags.network = net; fireEvent.click(renderMenu(menus[1].ui));
+    expect(!!screen.queryByText("Get test funds")).toBe(there); cleanup();
+  }
+  flags.network = "devnet";
 });
