@@ -1,6 +1,7 @@
 /** Where a launch stands, read from the chain. Nothing the page remembers decides what is sent next: a record, a relay account and a risk controller each exist or do not. */
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { STATUS, companions, parseMarket } from "@percolator/lean";
+import { STATUS, companions, discoverReceipts, parseInsPool, parseMarket } from "@percolator/lean";
+import nacl from "tweetnacl";
 import type { AddonsContext } from "../context";
 import { LAUNCH_SOL_LAMPORTS } from "../launcher/open";
 import { marketCostsMore } from "../launcher/token-costs";
@@ -8,26 +9,40 @@ import type { FeesTo } from "../launcher/earnings";
 import type { TokenChoices } from "./terms";
 
 const { launcher: L, feedRelay: F } = companions;
-/** nothing | the market exists without a price | it has a price and its buffer, and is not open | open for trading | it ended before it opened */
-export type TokenLaunchStage = "none" | "market" | "priced" | "closed";
-export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey; /** its price step landed, and with it the loss buffer went in */ buffered?: boolean; /** made with terms this app does not show a market with: nobody would find it */ oldTerms?: boolean }
+/** nothing | its accounts are there and empty | the market exists without a price | it has a price and its buffer, and is not open | it ended before it opened */
+export type TokenLaunchStage = "none" | "made" | "market" | "priced" | "closed";
+export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey; /** the creator's loss buffer is in */ buffered?: boolean; /** made with terms this app does not show a market with: nobody would find it */ oldTerms?: boolean }
 
-export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, record: PublicKey): Promise<TokenLaunchState> {
+/** `receipt`: the account that the creator's loss buffer is written on, when its address is known: it is looked at itself. Without it the wallet's receipts are searched, which a node may answer some seconds late */
+export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, record: PublicKey, receipt?: PublicKey): Promise<TokenLaunchState> {
   const l = ctx.dep.launcher!, prog = ctx.dep.feedRelay!, ri = await ctx.conn.getAccountInfo(record, "confirmed");
   if (!ri || !ri.owner.equals(l.program)) return { stage: "none" }; // lamports alone are no record
+  if (ri.data.length && ri.data.every((b) => b === 0)) return { stage: "made" };
   const rec = L.parseMarketRecord(Buffer.from(ri.data));
   if (!rec.creator.equals(creator) || rec.oracleClass !== L.ORACLE_CLASS.feedRelay) throw new Error("This market was not started here by this wallet, so it cannot be finished here.");
-  const relay = rec.adapterCfg, [mi, ci] = await ctx.conn.getMultipleAccountsInfo([rec.market, relay], "confirmed");
+  const relay = rec.adapterCfg, [mi, ci, got] = await ctx.conn.getMultipleAccountsInfo([rec.market, relay, ...(receipt ? [receipt] : [])], "confirmed");
   let m: ReturnType<typeof parseMarket> | null = null;
   try { m = mi ? parseMarket(Buffer.from(mi.data)) : null; } catch { m = null; }
-  const buffered = !!ci && ci.owner.equals(prog);
-  if (!m || m.status !== STATUS.ACTIVE) return { stage: "closed", market: rec.market, buffered };
+  const priced = !!ci && ci.owner.equals(prog), ended = !m || m.status !== STATUS.ACTIVE;
+  // the price comes after the buffer, so a market with a price has it. Before that: a launch begun by an earlier version of this app puts it in together with the price
+  const buffered = priced || (receipt ? !!got && got.owner.equals(ctx.lean.deployment.programs.insuranceModule) && got.data.some((b) => b !== 0) : await hasBuffer(ctx, creator, rec.market));
+  if (!m || ended) return { stage: "closed", market: rec.market, buffered };
   const base = { market: rec.market, maxOi: m.maxOi, relay, buffered, ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
-  return ci && buffered ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
+  return ci && priced ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
+}
+/** has this wallet a part of the market's loss buffer? */
+async function hasBuffer(ctx: AddonsContext, owner: PublicKey, market: PublicKey): Promise<boolean> {
+  const rows = (await discoverReceipts(ctx.conn, ctx.lean.deployment.programs.insuranceModule, { owner })).filter((r) => r.data.shares > 0n);
+  for (let i = 0; i < rows.length; i += 100) {
+    const pools = await ctx.conn.getMultipleAccountsInfo(rows.slice(i, i + 100).map((r) => r.data.pool), "confirmed");
+    if (pools.some((p) => { try { return !!p && parseInsPool(Buffer.from(p.data)).market.equals(market); } catch { return false; } })) return true;
+  }
+  return false;
 }
 
 /* ------------------------------------------------------------------ launches in flight, so that a reload can finish them
  * `relay` is the key of the market's empty price account. It has one use, signing the price step; after that the account belongs to the program and the key opens nothing.
+ * The keys of the three accounts that are made first come from it (launchKeys): each signs once for its empty account and once for what is written into it, and opens nothing after that.
  * It holds no money and no right before it either: the program accepts only the fixed terms of a user market (982, 983). It is forgotten as soon as the market has its price. */
 export interface PendingLaunch { record: string; market: string; mint: string; symbol: string; relay: number[]; at: number; /** the last block that can still include the first transaction, moved on while its approval is open (flow.ts whileOpen); null = not known yet */ until: number | null; /** what the creator chose, atoms as text: finishing it later must not use other numbers */ chose?: { spreadBps: string; lpAmount: string; bufAmount: string; maxLevX100?: string; feesTo?: string } }
 export interface PendingStore { get(k: string): string | null; set(k: string, v: string): void; remove(k: string): void }
@@ -40,6 +55,14 @@ export function choicesOf(p: Pick<PendingLaunch, "chose">): TokenChoices | null 
 }
 export const relaySeedOf = (k: Keypair): number[] => [...k.secretKey.subarray(0, 32)];
 export const relayOf = (p: PendingLaunch): Keypair => Keypair.fromSeed(Uint8Array.from(p.relay));
+/** the accounts of a launch that are made empty, before anything is in them. While they are, only who has these keys can use them: LaunchMarket and a first deposit want their signatures */
+export interface LaunchKeys { record: Keypair; market: Keypair; receipt: Keypair }
+export function launchKeys(relay: Keypair): LaunchKeys {
+  const seed = relay.secretKey.subarray(0, 32), of = (what: string) => Keypair.fromSeed(nacl.hash(Uint8Array.from([...seed, ...new TextEncoder().encode(`percolator launch ${what}`)])).subarray(0, 32));
+  return { record: of("record"), market: of("market"), receipt: of("receipt") };
+}
+/** null: written down by an earlier version of this app, whose market had keys of its own and got its buffer with its price */
+export function keysOf(p: PendingLaunch): LaunchKeys | null { const k = launchKeys(relayOf(p)); return k.record.publicKey.toBase58() === p.record && k.market.publicKey.toBase58() === p.market ? k : null; }
 export function pendingLaunches(store: PendingStore, cfg: PublicKey, wallet: PublicKey): PendingLaunch[] {
   try { const v = JSON.parse(store.get(keyOf(cfg, wallet)) ?? "[]") as unknown; return Array.isArray(v) ? v.filter(isPending) : []; } catch { return []; }
 }

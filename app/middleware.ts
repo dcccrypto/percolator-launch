@@ -34,6 +34,7 @@ import { Ratelimit } from "@upstash/ratelimit";
 import { BLOCKED_SLAB_ADDRESSES } from "@/lib/blocklist-edge";
 import { parseBlocklist, isIpBlocked } from "@/lib/ip-blocklist";
 import { gateDecision, LOCKED_PATH, SESSION_COOKIE } from "@/lib/playground-gate";
+import { normalizeAddress } from "@/lib/chart/ws-guards";
 import { trustedProxyDepth } from "@/lib/trusted-proxy-depth";
 
 // ── Rate limiter configuration ───────────────────────────────────────────────
@@ -592,7 +593,7 @@ export async function middleware(request: NextRequest, event?: { waitUntil(p: Pr
     if (forwarded) {
       const ips = forwarded.split(",").map((s) => s.trim());
       const idx = Math.max(0, ips.length - PROXY_DEPTH);
-      ip = ips[idx] ?? "unknown";
+      ip = normalizeAddress(ips[idx] ?? "unknown"); // one connection over IPv6 (a /64) is one caller
     }
   }
   if (request.nextUrl.pathname === REPORT_PATH) return reportGate(ip);

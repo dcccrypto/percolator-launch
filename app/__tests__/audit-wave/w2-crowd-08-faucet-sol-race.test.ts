@@ -42,6 +42,8 @@ describe("aw2-crowd-08: Concurrent faucet claims race on faucet SOL balance — 
     let faucetLamports = startFaucetLamports;
     const mintData = encodeMint(faucetKey.publicKey, 6);
     const conn = {
+      // the tickets cannot be read here (fb-5-faucet-servers has them): what is tested below has to hold without them
+      getMultipleAccountsInfo: async () => { throw new Error("rpc"); }, getMinimumBalanceForRentExemption: async () => 890_880,
       getGenesisHash: async () => DEVNET_GENESIS_HASH,
       getAccountInfo: async (pk: PublicKey) => {
         if (pk.equals(mintKey)) return { data: mintData, owner: TOKEN_PROGRAM_ID, lamports: 1_461_600, executable: false };

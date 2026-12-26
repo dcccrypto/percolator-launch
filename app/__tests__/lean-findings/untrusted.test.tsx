@@ -26,6 +26,8 @@ function mintData(authority: PublicKey): Buffer {
 }
 
 const makeConn = () => ({
+  // the tickets cannot be read here (fb-5-faucet-servers has them): what is tested below has to hold without them
+  getMultipleAccountsInfo: async () => { throw new Error("rpc"); }, getMinimumBalanceForRentExemption: async () => 890_880,
   getGenesisHash: async () => DEVNET_GENESIS_HASH,
   getAccountInfo: async (a: PublicKey) => {
     if (a.equals(mint)) return { data: mintData(key.publicKey), owner: TOKEN_PROGRAM_ID, lamports: 1, executable: false };

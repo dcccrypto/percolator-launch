@@ -12,14 +12,15 @@ import { usePress } from "@/hooks/lean/usePress";
 import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
-import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { inDexOf } from "@/lib/engine/addons/in-dex";
 import { poolsElsewhere, readElsewhere, readLeft, type Left } from "@/lib/engine/addons/my-money";
 import { planOf } from "@/lib/engine/addons/seat/plans";
 import { heldOf } from "@/lib/engine/addons/seat/entry";
 import { readSeatView, seatAfter } from "@/lib/engine/addons/seat/read";
 import { waitsNear, type Step } from "@/lib/engine/addons/seat/way-out";
-import { ASKED, askSaid, closeSaid, droppedText, NO_PRICE_ENDS, OWED, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
+import { ASKED, askSaid, closeSaid, droppedText, NO_PRICE_ENDS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
+import { slotsToText } from "@/lib/engine/slot-time";
 import Link from "next/link";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 import { AddressLine, BusyButton, MarketLabel, Side } from "@/components/lean/app/kit";
@@ -39,15 +40,22 @@ const BUTTON: Record<Step, { id: string; label: string; said: string }> = {
   take: { id: "take", label: "Withdraw all", said: "Withdrawn to your wallet." }, part: { id: "take", label: "Withdraw free", said: "Withdrawn to your wallet." },
 };
 
+/** without a position there is nothing to leave with */
+const buttonOf = (step: Step, holds: boolean) => (step === "end" && !holds ? { id: "end", label: "End the market", said: "The market has ended. Now withdraw." } : BUTTON[step]);
+/** why it waits, and what can be done about it */
+const whyOf = (s: Pick<Left, "wait" | "steps" | "endIn">): string | null => {
+  const ends = s.steps.includes("end"), left = s.endIn !== undefined ? slotsToText(s.endIn) : null;
+  return s.wait === "gain" ? (ends ? OWED_ENDS : left ? `${OWED_NO_PRICE} ${endsIn(left)}` : OWED) : ends ? NO_PRICE_ENDS : left ? noPriceYet(left) : null;
+};
 /** steps that close all of a position */
 const CLOSES: ReadonlySet<Step> = new Set<Step>(["close", "again", "all", "end"]);
 
 type Of = { ctx: AddonsContext | null; wallet: PublicKey | null; /** null = the markets are not read yet */ items: readonly MarketItem[] | null };
 const shownOf = (items: Of["items"]) => new Set((items ?? []).flatMap((x) => (x.riskCfg ? [x.riskCfg.toBase58()] : [])));
 /** one way to ask for a wallet's money: `what` is only read once the page's own markets are there, because what they show is left out */
-const useMoney = <T,>(what: string, { ctx, wallet, items }: Of, read: (ctx: AddonsContext, wallet: PublicKey, shown: Set<string>) => Promise<T>, /** this answer stays true: it is not asked for again */ settled: (x: T) => boolean = () => false) => {
-  const shown = shownOf(items);
-  return useSWR(ctx?.dep.risk && wallet && items ? [what, wallet.toBase58(), [...shown].sort().join()] : null, () => read(ctx!, wallet!, shown), { refreshInterval: (x) => (x !== undefined && settled(x) ? 0 : LEAN_SLOW_POLL_MS), revalidateOnFocus: false });
+const useMoney = <T,>(what: string, { ctx, wallet, items }: Of, read: (ctx: AddonsContext, wallet: PublicKey, shown: Set<string>, short: boolean) => Promise<T>, /** this answer stays true: it is not asked for again */ settled: (x: T) => boolean = () => false) => {
+  const shown = shownOf(items), short = listPartial(items ?? undefined);
+  return useSWR(ctx?.dep.risk && wallet && items ? [what, wallet.toBase58(), [...shown].sort().join(), short] : null, () => read(ctx!, wallet!, shown, short), { refreshInterval: (x) => (x !== undefined && settled(x) ? 0 : LEAN_SLOW_POLL_MS), revalidateOnFocus: false });
 };
 
 /** NEXT_PUBLIC_LEAN_MOVED=1, set for a while after the markets moved to another dex: who still has money in the earlier ones, in a seat, a pool or a loss buffer, is told where it is */
@@ -87,7 +95,7 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
       const { plan, signature } = await runPlan({ ctx, ...p.deps(w, wallet) }, "Waiting for your wallet…", async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(here(), s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step]({ ctx, pool: s.pool, wallet }); });
       // the program may end an asked close without a fill, and that is no error
       const now = step === "finish" || step === "cancel" ? await seatAfter(here(), s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, now) : step === "cancel" ? { bad: false, text: droppedText(now) } : null;
-      setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : BUTTON[step].said, ...(BUTTON[step].said === ASKED && s.held !== undefined ? { ask: { of: s.address.toBase58(), was: s.held } } : {}) });
+      setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : buttonOf(step, !!s.position).said, ...(BUTTON[step].said === ASKED && s.held !== undefined ? { ask: { of: s.address.toBase58(), was: s.held } } : {}) });
     }
     catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, waitsNear(s, s.slot)) : whyNot(e) }); }
     finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate(); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
@@ -97,7 +105,7 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
   const sum = (what: string, v: bigint, testid: string) => <span className="text-[12px] text-[var(--text-secondary)]">{what} <span data-testid={testid} className="text-[14px] tabular-nums text-[var(--text)]" style={mono}>{usd(v)}</span></span>;
   const row = (s: Left) => {
     const id = s.address.toBase58(), closes = (step: Step) => CLOSES.has(step);
-    const button = (step: Step, i: number) => <BusyButton key={step} size="sm" variant={i === 0 && !closes(step) ? "primary" : "secondary"} data-testid={`closed-seat-${BUTTON[step].id}`} disabled={busy !== null} busy={busy === id} onClick={() => void act(s, step)}>{BUTTON[step].label}</BusyButton>;
+    const button = (step: Step, i: number) => <BusyButton key={step} size="sm" variant={i === 0 && !closes(step) ? "primary" : "secondary"} data-testid={`closed-seat-${BUTTON[step].id}`} disabled={busy !== null} busy={busy === id} onClick={() => void act(s, step)}>{buttonOf(step, !!s.position).label}</BusyButton>, why = whyOf(s);
     return (
       <div key={id} data-testid="closed-seat" data-market={s.pool.market.toBase58()} className={line}>
         {label(s.pool.market, s.position ? <Side side={s.position.side} /> : null)}
@@ -109,7 +117,7 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
             {s.steps.map(button)}
           </span>
         </span>
-        {(s.wait === "gain" || s.steps.includes("end")) && <p data-testid="closed-seat-why" className="w-full text-[12px] text-[var(--text-secondary)]">{s.wait === "gain" ? OWED : NO_PRICE_ENDS}</p>}
+        {why && <p data-testid="closed-seat-why" className="w-full text-[12px] text-[var(--text-secondary)]">{why}</p>}
       </div>
     );
   };
