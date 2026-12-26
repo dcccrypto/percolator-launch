@@ -4,7 +4,7 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { defaultDials, type Dials } from "../views/enable";
-import { creatorPart } from "../launcher/earnings";
+import { feeParts, type Split } from "../launcher/split";
 import { TOKEN_TERMS } from "./terms";
 
 const BPS = 10_000n;
@@ -35,10 +35,11 @@ export interface OpenMoney {
   /** the same fee again, paid by the creator's liquidity: it is the other side of the trade */ poolFee: bigint;
   /** the creator's share of both fees, claimed on My markets */ claim: bigint;
   /** the loss buffer's share of both fees */ buffer: bigint;
-  /** spread + claim - the liquidity's own fee: what the creator is ahead before any price move */ net: bigint;
+  /** the part of both fees that goes into the creator's liquidity */ intoLiquidity: bigint;
+  /** spread + claim + that part - the liquidity's own fee: what the creator is ahead before any price move */ net: bigint;
 }
 /** the money of one trader opening `size` (quote atoms). Closing costs the trader neither spread nor fee. */
-export function openMoney(size: bigint, spreadBps: bigint, split: { protocolBps: bigint; bufferBps: bigint }): OpenMoney {
-  const fee = (size * TOKEN_TERMS.tradeFeeBps) / BPS, both = 2n * fee, spread = (size * spreadBps) / BPS, claim = creatorPart(both, split.protocolBps, split.bufferBps);
-  return { spread, fee, poolFee: fee, claim, buffer: (both * split.bufferBps) / BPS, net: spread + claim - fee };
+export function openMoney(size: bigint, spreadBps: bigint, split: Split): OpenMoney {
+  const fee = (size * TOKEN_TERMS.tradeFeeBps) / BPS, both = 2n * fee, spread = (size * spreadBps) / BPS, part = feeParts(split, both, { buffer: true, pool: true });
+  return { spread, fee, poolFee: fee, claim: part.creator, buffer: part.buffer, intoLiquidity: part.liquidity, net: spread + part.creator + part.liquidity - fee };
 }

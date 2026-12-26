@@ -11,6 +11,8 @@ import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
 import { CAP_SHARE_BPS, CREATOR_PUSH_SHARE, MIN_BUFFER, MIN_LAUNCH_LIQUIDITY, PUSH_PAYS_SHARE, SPREAD, TOKEN_TERMS } from "@/lib/engine/addons/token-launch";
 import { launchDials, leverageFor, leverageSteps, LEVERAGE_CHOICES, openMoney, stepsUp } from "@/lib/engine/addons/token-launch/explain";
 import type { FeeSplit } from "@/lib/engine/addons/launcher/earnings";
+import { creatorBps } from "@/lib/engine/addons/launcher/split";
+import { pct } from "./fee-words";
 import { slotsToText } from "@/lib/engine/slot-time";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { FeedOffer } from "@/lib/feeds/client";
@@ -91,7 +93,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
   const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), next = steps.find((s) => s.from > lpAtoms), trades = stepsUp(lpAtoms, dials);
   const most = terms ? (terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000 : null, side = most === null ? null : Math.min(most, Number(poolRoom(lpAtoms)) / 1e6);
   const money = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split) : null;
-  const pct = (bps: bigint) => `${Number(bps) / 100}%`, yours = split ? pct(10_000n - split.protocolBps - split.bufferBps) : "…";
+  const yours = split ? pct(creatorBps(split)) : "…";
   const top = LEVERAGE_STOPS[LEVERAGE_STOPS.length - 1]!, levNow = maxLevX100 === undefined ? top : Number(maxLevX100) / 100;
   const putLev = (x: number) => setMaxLev(x >= top ? undefined : BigInt(x * 100)), putSpread = (pc: number) => setSpread(Math.round(pc * 100));
   const spreadBox = useSnapped(spreadBps / 100, "%", SPREAD_STOPS.map((b) => b / 100), putSpread), levBox = useSnapped(levNow, "×", LEVERAGE_STOPS, putLev);
@@ -129,7 +131,8 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
         <Tile label="You earn" testid="launch-earn" helpAlign="right" className="border-l border-line" help={money ? (
           <span className="block space-y-1.5">
             <span className="flex justify-between gap-3"><span>Spread {spreadBps / 100}%, into your liquidity</span><span className="whitespace-nowrap tabular-nums">+{cents(money.spread)}</span></span>
-            <span className="flex justify-between gap-3"><span>{split!.protocolBps + split!.bufferBps >= 10_000n ? "Your part of the fees: all of it goes to the loss buffer" : `Your ${yours} of the fees, paid to you`}</span><span className="whitespace-nowrap tabular-nums">+{cents(money.claim)}</span></span>
+            <span className="flex justify-between gap-3"><span>{yours} of the fees, paid to you</span><span className="whitespace-nowrap tabular-nums">+{cents(money.claim)}</span></span>
+            {split!.liquidityBps > 0n && <span className="flex justify-between gap-3"><span>{pct(split!.liquidityBps)} of the fees, into your liquidity</span><span className="whitespace-nowrap tabular-nums">+{cents(money.intoLiquidity)}</span></span>}
             <span className="flex justify-between gap-3"><span>Fee your liquidity pays as the other side</span><span className="whitespace-nowrap tabular-nums">−{cents(money.poolFee)}</span></span>
             <span className="block border-t border-line-strong pt-1.5">Before the price moves. Then the price decides: winning traders are paid from your liquidity. The trading fee is {pct(TOKEN_TERMS.tradeFeeBps)}, only on opening, and the program keeps to the split below for as long as the market lives.</span>
           </span>) : "Reading the fee split…"}>
@@ -138,9 +141,9 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
           {split && (
             <dd data-testid="launch-split" className="mt-3">
               <span aria-hidden="true" className="flex h-2 gap-0.5 overflow-hidden rounded-full">
-                <span className="bg-long" style={{ width: yours }} /><span className="bg-act" style={{ width: pct(split.bufferBps) }} /><span className="bg-mark" style={{ width: pct(split.protocolBps) }} />
+                <span className="bg-long" style={{ width: pct(split.liquidityBps + creatorBps(split)) }} /><span className="bg-act" style={{ width: pct(split.bufferBps) }} /><span className="bg-mark" style={{ width: pct(split.protocolBps) }} />
               </span>
-              <span className="mt-1 block text-label text-soft">Fees: {split.protocolBps + split.bufferBps >= 10_000n ? "" : `you ${yours}, `}buffer {pct(split.bufferBps)}, protocol {pct(split.protocolBps)}</span>
+              <span className="mt-1 block text-label text-soft">Fees: {split.liquidityBps > 0n ? `your liquidity ${pct(split.liquidityBps)}, ` : ""}you {yours}, buffer {pct(split.bufferBps)}, protocol {pct(split.protocolBps)}</span>
             </dd>
           )}
         </Tile>

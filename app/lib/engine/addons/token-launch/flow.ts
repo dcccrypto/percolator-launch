@@ -20,7 +20,7 @@ import type { Transaction } from "@solana/web3.js";
 import { atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast, prewarmTxLanding } from "@/lib/tx";
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { capFits, choiceProblems, maxOiFor, TOKEN_TERMS, U, type TokenChoices } from "./terms";
-import { askingRent, choicesOf, dropPending, dropRent, keepAsking, keepPending, keepRent, keysOf, launchKeys, rentUntil, pendingLaunches, readTokenLaunch, stoppedOnChain, relayOf, relaySeedOf, TOKEN_LAUNCH_SOL, type LaunchKeys, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
+import { askingRent, dropPending, dropRent, keepAsking, keepPending, keepRent, keysOf, launchKeys, rentUntil, pendingLaunches, readTokenLaunch, stoppedOnChain, relayOf, relaySeedOf, TOKEN_LAUNCH_SOL, type LaunchKeys, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
 
 export type TokenStage = "check" | "feed" | "market" | "price" | "open" | "ready";
 export interface TokenLaunchDeps extends OpenDeps {
@@ -161,7 +161,7 @@ interface Made { record: PublicKey; market: PublicKey; relay: Keypair; signature
 async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLaunchArgs, feed: PublicKey, maxOi: bigint, openPlan: (market: PublicKey, record: PublicKey) => Promise<EnginePlan>, from: Keypair | null): Promise<Made> {
   const { conn } = d.ctx, creator = d.wallet.publicKey, relay = from ?? Keypair.generate(), keys: LaunchKeys = launchKeys(relay), record = keys.record.publicKey, market = keys.market.publicKey;
   const note: PendingLaunch = { record: record.toBase58(), market: market.toBase58(), mint: a.mint, symbol: a.symbol, relay: relaySeedOf(relay), at: (d.now ?? Date.now)(), until: null,
-    chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}`, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: `${a.choices.maxLevX100}` }), ...(a.choices.feesTo === undefined ? {} : { feesTo: a.choices.feesTo }) } };
+    chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}`, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: `${a.choices.maxLevX100}` }) } };
   const together = canSignTogether(d.wallet), what = { creator, keys, relay: relay.publicKey, maxOi }, marketPlan = () => planMarket(d.ctx, env, { ...what, bufAmount: a.choices.bufAmount });
   const [plans, test] = await readAgain(d, () => Promise.all([
     Promise.all([...(from ? [] : [planAccounts(d.ctx, env, { creator, keys })]), marketPlan(), ...(together ? [planPrice(d.ctx, env, { creator, relay, market, feed }), openPlan(market, record)] : [])]),
@@ -307,7 +307,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const look = () => readTokenLaunch(ctx, creator, record!, note ? receiptOf(note) : undefined);
   let st: TokenLaunchState = record ? await readAgain(d, look) : { stage: "none" };
   // a market that is there keeps the split it was made with; one whose accounts are still empty gets the one that was chosen for it
-  const env = await readAgain(d, () => tokenLaunchEnv(ctx, !a.resume ? a.choices.feesTo : st.stage === "made" && note ? choicesOf(note)?.feesTo : undefined));
+  const env = await readAgain(d, () => tokenLaunchEnv(ctx));
   const forget = () => dropPending(d.store, bookOf(d), creator, record!.toBase58());
   const finish = (state: TradingState): TokenLaunchResult => { forget(); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean) }; };
   if (st.stage === "closed") { forget(); throw new Error(st.buffered ? ENDED_BUFFERED : endedLine()); }

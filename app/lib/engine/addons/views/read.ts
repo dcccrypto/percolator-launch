@@ -15,7 +15,6 @@ import { scanAccounts } from "../../scan";
 import { tradingStateOf, type TradingState, type MarketMargins } from "./enable";
 import { fundingView, type FundingView } from "./funding";
 import { limitsView, withCap, previewOrder, maxOrderQty, type LimitsInput, type LimitsView } from "./limits";
-import { ownCfgs } from "../deployment";
 import { readFundingInput, MarketGone, readLimitsInput, relayCfgHalted, RELAY_CFG_SIZE, RC_CFG_SIZE } from "./rc";
 
 const { feedRelay: F, riskController: RC, launcher: L } = companions;
@@ -120,9 +119,9 @@ async function launcherCreators(ctx: AddonsContext): Promise<Map<string, LaunchR
   const l = ctx.dep.launcher;
   const out = new Map<string, LaunchRecord>();
   if (!l) return out;
-  const own = ownCfgs(l), rows = await launcherRecordRows(ctx.conn, l.program);
+  const rows = await launcherRecordRows(ctx.conn, l.program);
   for (const r of rows) {
-    try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); if (own.some((k) => k.equals(rec.cfg))) out.set(rec.market.toBase58(), { creator: rec.creator, verified: rec.verified > 0, record: r.pubkey, rec }); } catch { /* not a record */ }
+    try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); if (rec.cfg.equals(l.cfg)) out.set(rec.market.toBase58(), { creator: rec.creator, verified: rec.verified > 0, record: r.pubkey, rec }); } catch { /* not a record */ }
   }
   return out;
 }

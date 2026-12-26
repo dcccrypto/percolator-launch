@@ -17,8 +17,8 @@ import { MARKET_SIZE, MODULE_INS_RECEIPT_SIZE, insDeposit, insInitPool, parseIns
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
 import { rentFor } from "../../rent";
-import type { LauncherCfg } from "../launcher/plans";
-import { launchCfg, type FeesTo } from "../launcher/earnings";
+import { launchCfg } from "../launcher/earnings";
+import { isOurBufferPool, type LauncherCfg } from "../launcher/split";
 import type { LaunchKeys } from "./state";
 import { TOKEN_RELAY, TOKEN_TERMS } from "./terms";
 
@@ -28,11 +28,10 @@ export interface TokenLaunchEnv {
   launcher: PublicKey; cfgKey: PublicKey; cfg: LauncherCfg; percolator: PublicKey; dex: PublicKey; quoteMint: PublicKey; insuranceModule: PublicKey;
   feedRelay: PublicKey; relayRoot: PublicKey; pushSet: PublicKey; pushFeed: PublicKey; registrar: PublicKey; vault: PublicKey;
 }
-/** `to`: where the creator's share of the fees of a NEW market goes. It decides only which launcher config the market is made under */
-export async function tokenLaunchEnv(ctx: AddonsContext, to?: FeesTo): Promise<TokenLaunchEnv> {
+export async function tokenLaunchEnv(ctx: AddonsContext): Promise<TokenLaunchEnv> {
   const { launcher: l, feedRelay, pushFeed } = ctx.dep;
   if (!l || !feedRelay || !pushFeed || !ctx.dep.risk) throw new Error("Markets on any token are not available here.");
-  const { key: cfgKey, cfg } = await launchCfg(ctx, to), p = ctx.lean.deployment.programs, v = await ctx.lean.client.vaultAccounts();
+  const { key: cfgKey, cfg } = await launchCfg(ctx), p = ctx.lean.deployment.programs, v = await ctx.lean.client.vaultAccounts();
   return {
     launcher: l.program, cfgKey, cfg, percolator: p.percolator, dex: v.dex, quoteMint: v.mint, vault: v.vault, insuranceModule: p.insuranceModule,
     feedRelay, relayRoot: ctx.dep.relayRoot ?? F.deriveRelayRoot(feedRelay)[0], pushSet: pushFeed.set, pushFeed: pushFeed.program, registrar: pushFeed.registrar ?? cfg.protocolOwner,
@@ -97,8 +96,8 @@ export interface BufferNow { shares: bigint; worth: bigint }
 /** Only for a launch begun by an earlier version of this app, whose market was made without its pool: anybody may make that then (its address and terms are fixed by the market), and making it again is refused */
 export async function readBuffer(ctx: AddonsContext, env: TokenLaunchEnv, market: PublicKey): Promise<BufferNow | null> {
   const [pool, mkt] = await ctx.conn.getMultipleAccountsInfo([L.deriveBufferPool(env.insuranceModule, market, env.cfg.bufCooldown, env.cfg.bufDelay)[0], market], "confirmed");
-  if (!pool || !pool.owner.equals(env.insuranceModule) || !pool.data.length) return null;
-  return { shares: parseInsPool(pool.data).totalShares, worth: mkt ? parseMarket(mkt.data).buffer : 0n };
+  if (!mkt || !isOurBufferPool(env.cfg, { key: market, data: mkt.data }, pool)) return null;
+  return { shares: parseInsPool(pool!.data).totalShares, worth: parseMarket(mkt.data).buffer };
 }
 /** the shares nobody owns: the first deposit pays for them. And the shares a pool must have to earn fees (Launcher; the program that comes next asks for 20,000) */
 const DEAD_SHARES = 1_000n, EARNING_SHARES = 1_000_000n;

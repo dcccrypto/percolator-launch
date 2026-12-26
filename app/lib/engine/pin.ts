@@ -10,7 +10,7 @@
  *                                 "accounts": { "<role>": "<base58>" } }   (programs keys must be one of the five names above)
  *   accounts roles (Toly v2 manifests only): markets.<sym>.{market,adapterCfg,rewardCfg,insPool,bufPool}, pythOracle.markets.<sym>.priceFeedAccount,
  *                                 ammVault.ctx, ammVault.vault.{state,portfolio,authority}. On mainnet-beta every such id the manifest lists must be pinned.
- *   addons roles: launcher.program, launcher.cfg, launcher.cfgBuffer, launcher.feedRegistry, feedRelay, relayRoot,
+ *   addons roles: launcher.program, launcher.cfg, launcher.feedRegistry, feedRelay, relayRoot,
  *                                 pyth.pushProgram, pyth.receiver, risk.program, risk.cfgs.<i>,
  *                                 pyth.feeds.<SYM>.pda (base58), pyth.feeds.<SYM>.feedId (64 hex chars)
  *
@@ -91,7 +91,7 @@ export function assertDeploymentPin(d: { programs: object; dex: PublicKey; quote
 export function addonRoles(d: Record<string, any>): Record<string, string> {
   const out: Record<string, string> = {};
   const put = (role: string, v: unknown) => { if (v && typeof (v as PublicKey).toBase58 === "function") out[role] = (v as PublicKey).toBase58(); };
-  put("launcher.program", d.launcher?.program); put("launcher.cfg", d.launcher?.cfg); put("launcher.cfgBuffer", d.launcher?.cfgBuffer); put("launcher.feedRegistry", d.launcher?.feedRegistry);
+  put("launcher.program", d.launcher?.program); put("launcher.cfg", d.launcher?.cfg); put("launcher.feedRegistry", d.launcher?.feedRegistry);
   put("feedRelay", d.feedRelay); put("relayRoot", d.relayRoot);
   put("pyth.pushProgram", d.pyth?.pushProgram); put("pyth.receiver", d.pyth?.receiver);
   put("risk.program", d.risk?.program);

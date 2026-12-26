@@ -17,7 +17,7 @@ import { formatUnits } from "@/lib/engine/units";
 import { shortMint, type TokenResult } from "@/lib/feeds/client";
 import { explorerAddr } from "@/components/lean/app/ui";
 import { MintChip, TokenIcon } from "./TokenPicker";
-import { feesToLine } from "./fee-words";
+import { yourPart } from "./fee-words";
 import { dollars } from "./LaunchSettings";
 
 const U = 1_000_000n;
@@ -89,7 +89,7 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
           <Line k="Traders can hold" testid="done-size">{side === null ? "…" : `${dollars(side)} a side`}</Line>
           <Line k="Leverage now" testid="done-leverage" sub={levSub}>{leverage === null ? "…" : lev(leverage)}</Line>
           <Line k="Spread" testid="done-spread" sub="paid on opening, into your liquidity">{spreadBps === null ? "…" : `${Number(spreadBps) / 100}%`}</Line>
-          <Line k="Trading fee" testid="done-fee" sub={split && sent ? feesToLine(sent.feesTo, split) : "your share: see My markets"}>{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Line>
+          <Line k="Trading fee" testid="done-fee" sub={split ? `${yourPart(split)}, see My markets` : "your share: see My markets"}>{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Line>
         </Facts>
         <dl className="mt-3 border-t border-line pt-2 text-soft">
           <div data-testid="done-mint" className="flex flex-wrap items-center justify-between gap-2"><dt>Token mint</dt><dd><MintChip mint={l.mint} /></dd></div>

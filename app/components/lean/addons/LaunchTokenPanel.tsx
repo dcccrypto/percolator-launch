@@ -18,8 +18,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { choiceProblems, DEFAULT_BUFFER, offeredLiquidity, SPREAD, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { OPEN_ELSEWHERE, OPEN_UNTOLD } from "@/lib/engine/addons/token-launch/flow";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
-import { readSplits, type FeesTo } from "@/lib/engine/addons/launcher/earnings";
-import { rememberFeesTo } from "@/lib/engine/addons/launcher/reinvest";
+import { readSplit } from "@/lib/engine/addons/launcher/earnings";
 import { LaunchRisk, LaunchSettings } from "./LaunchSettings";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { flagWords, needsMintCheck, PUSHERS, QUORUM, type TokenResult } from "@/lib/feeds/client";
@@ -115,9 +114,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   };
   const [lpTyped, setLp] = useState<string | null>(null), lp = lpTyped ?? amount(offeredLiquidity(token?.liquidityUsd ?? null)), [buf, setBuf] = useState(amount(DEFAULT_BUFFER)), [spread, setSpread] = useState<number | null>(null), [ticked, setTicked] = useState(false);
   const [maxLev, setMaxLev] = useState<bigint | undefined>(undefined);
-  // one fee split for every new market. The second launcher config is read only for a launch that was begun under it and is finished here
-  const splits = useSWR(ctx.dep?.launcher ? ["fee-split", String(ctx.dep.launcher.cfg), String(ctx.dep.launcher.cfgBuffer)] : null, () => readSplits(ctx), { revalidateOnFocus: false }).data ?? null;
-  const splitFor = (to?: FeesTo) => (to === "buffer" ? splits?.buffer : splits?.wallet) ?? null, split = splitFor();
+  // one fee split for every new market
+  const split = useSWR(ctx.dep?.launcher ? ["fee-split", String(ctx.dep.launcher.cfg)] : null, () => readSplit(ctx), { revalidateOnFocus: false }).data ?? null;
   useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); }, [token?.mint]);
   const spreadBps = spread ?? terms?.spreadBps ?? Number(SPREAD.min);
   const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }) };
@@ -132,7 +130,6 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     // "another": the page says beside the button that there is one that is not open, and what a second one costs
     void T.launch(c, { ...of, another: !of.resume && (openAlready || told) });
   };
-  useEffect(() => { if (T.opened && sent?.exact && sent.choices.feesTo) rememberFeesTo(T.opened, sent.choices.feesTo); }, [T.opened, sent]);
   const symbol = token?.symbol || "this token", there = token && marketsOn ? marketsOn(token.mint) : [];
   // the ones this browser started, then those the chain shows; the same market once
   const half = [...T.unfinished, ...unopened.filter((u) => !T.unfinished.some((x) => x.record === u.record) && u.market !== T.opened).map((u) => ({ ...u, unsure: false, chose: null, buffered: true }))];
@@ -173,14 +170,14 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     { key: "open", text: "Add your liquidity and open", cost: `${usdc(choices.lpAmount)} USDC` },
   ];
 
-  if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={splitFor(sent.choices.feesTo)} onAgain={leave} />;
+  if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={split} onAgain={leave} />;
 
   return (
     <div data-testid="launch-panel" className="flex flex-col gap-1">
       {!T.busy && half.map((u) => (
         <Notice key={u.record} tone="warn" testid={`launch-unfinished-${u.record}`} className="flex-wrap">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether it reached the network. That is settled within five minutes, and then you can go on here. You can also forget it: if it did arrive, its market ends by itself, and only the rent of its accounts is spent, none of your USDC." : `Finishing puts in ${usdc(toFinish(u).lpAmount)} USDC of liquidity${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC as the loss buffer`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}% and ${leverageWords(toFinish(u).maxLevX100)}.${u.chose?.feesTo === "buffer" ? " Your share of the fees goes to its loss buffer." : ""}${!u.chose ? " This browser does not have your choices, so these are the cautious ones." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)} USDC, but your wallet has less now.` : ""}`}</span></p>
+            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether it reached the network. That is settled within five minutes, and then you can go on here. You can also forget it: if it did arrive, its market ends by itself, and only the rent of its accounts is spent, none of your USDC." : `Finishing puts in ${usdc(toFinish(u).lpAmount)} USDC of liquidity${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC as the loss buffer`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}% and ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " This browser does not have your choices, so these are the cautious ones." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)} USDC, but your wallet has less now.` : ""}`}</span></p>
             <div className="flex gap-2">
               <Button data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => press(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record }, !!u.chose)}>Finish launch</Button>
               {u.unsure && <Button kind="quiet" data-testid="launch-forget" onClick={() => T.forget(u.record)}>Forget it</Button>}
