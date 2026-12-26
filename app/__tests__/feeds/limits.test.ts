@@ -39,14 +39,15 @@ describe("wakes are free, so they get a part of the hour only", () => {
     for (let i = 0; i < 3; i++) expect(await status(servers[i % 2]!, w.add().mint, cfg)).toBe("created");
     expect(await status(one, w.add().mint, cfg)).toBe("limited");
   });
-  it("an admin key that runs low wakes nothing, and still makes the feeds others pay for", async () => {
+  it("an admin key that runs low wakes nothing and makes nothing, and says so before anybody pays (fb-2-feed-hour)", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const [old] = await asleep(1);
     c.balance = RULES.devnet.minAdminLamports - 1;
     const before = c.sent.length;
     expect(await status(one, old!, rules({}))).toBe("unavailable");
     expect(c.sent).toHaveLength(before);
-    expect(await status(one, w.add().mint, rules({}))).toBe("created");
+    expect(await status(one, w.add().mint, rules({}))).toBe("unavailable");
+    expect(c.sent).toHaveLength(before);
   });
 });
 

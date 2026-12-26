@@ -6,7 +6,8 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { displaySymbol, pickUnitExp, QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
-import { counted, type PoolFact, type TokenFacts } from "./rules";
+import { counted, RULES, type PoolFact, type TokenFacts } from "./rules";
+import { lowestLiquidity, rangeLiquidity, readTicks, tickArrayKeys, TICK_SLICE } from "./depth";
 import { getGeckoConfig } from "@/lib/gecko-fetch";
 import { readU64LE } from "@/lib/u64le";
 
@@ -205,7 +206,7 @@ function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
   }, VERIFIED_MS, VERIFIED_STALE_MS);
 }
 
-interface Candidate { pool: string; quote: QuoteCode; /** dollars for one SOL, USDC or USDT */ quoteUsd: number; liquidityUsd: number; priceUsd: number; quoteSideUsd: number; createdAtMs: number | null }
+interface Candidate { pool: string; quote: QuoteCode; /** dollars for one SOL, USDC or USDT */ quoteUsd: number; liquidityUsd: number; priceUsd: number; quoteSideUsd: number; tokenSideUsd: number; createdAtMs: number | null }
 const quoteOf = (mint: string): QuoteCode | undefined => (Object.keys(QUOTES) as QuoteCode[]).find((q) => QUOTES[q].mint === mint);
 
 function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
@@ -223,24 +224,24 @@ function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
       const quoteUsd = flipped ? priceBase : priceBase && native ? priceBase / native : null;
       const priceUsd = flipped ? (priceBase && native ? priceBase / native : null) : priceBase;
       if (!liquidityUsd || liquidityUsd <= 0 || !priceUsd || !quoteUsd) return [];
-      return [{ pool: p.pairAddress as string, quote, quoteUsd, liquidityUsd, priceUsd, quoteSideUsd: (finite(flipped ? liq.base : liq.quote) ?? 0) * quoteUsd, createdAtMs: finite(p.pairCreatedAt) }];
+      return [{ pool: p.pairAddress as string, quote, quoteUsd, liquidityUsd, priceUsd, quoteSideUsd: (finite(flipped ? liq.base : liq.quote) ?? 0) * quoteUsd, tokenSideUsd: (finite(flipped ? liq.quote : liq.base) ?? 0) * priceUsd, createdAtMs: finite(p.pairCreatedAt) }];
     }).sort((a, b) => counted(b) - counted(a)).slice(0, POOLS_CHECKED);
   }, CACHE_MS, STALE_MS);
 }
 
 export interface Account { owner: string; data: Buffer }
-/** getMultipleAccounts on the mainnet read RPC (100 keys a call); no web3 Connection so the same bound and timeout apply */
-function mainnetAccounts(keys: string[], f: Fetch): Promise<Map<string, Account | null>> {
+/** getMultipleAccounts on the mainnet read RPC (100 keys a call); no web3 Connection so the same bound and timeout apply. `keep` = what of an account is kept (and cached) */
+function mainnetAccounts<T>(keys: string[], f: Fetch, keep: (a: Account | null, key: string) => T, length = SLICE): Promise<Map<string, T>> {
   const rpc = process.env.LEAN_MAINNET_READ_RPC?.trim() || DEFAULT_MAINNET_RPC;
   const sorted = [...new Set(keys)].sort();
-  return cached(`acc:${sorted.join(",")}`, async () => {
-    const out = new Map<string, Account | null>();
+  return cached(`acc:${length}:${sorted.join(",")}`, async () => {
+    const out = new Map<string, T>();
     for (let i = 0; i < sorted.length; i += 100) {
       const chunk = sorted.slice(i, i + 100);
-      const res = obj(await getJson(rpc, f, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [chunk, { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 0, length: SLICE } }] }) }));
+      const res = obj(await getJson(rpc, f, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [chunk, { encoding: "base64", commitment: "confirmed", dataSlice: { offset: 0, length } }] }) }));
       const value = obj(res.result).value;
       if (!Array.isArray(value) || value.length !== chunk.length) throw new UpstreamError("mainnet RPC: unexpected answer");
-      chunk.forEach((k, j) => { const a = value[j] ? obj(value[j]) : null; out.set(k, a ? { owner: String(a.owner), data: Buffer.from(String((a.data as unknown[] | undefined)?.[0] ?? ""), "base64") } : null); });
+      chunk.forEach((k, j) => { const a = value[j] ? obj(value[j]) : null; out.set(k, keep(a ? { owner: String(a.owner), data: Buffer.from(String((a.data as unknown[] | undefined)?.[0] ?? ""), "base64") } : null, k)); });
     }
     return out;
   });
@@ -294,14 +295,48 @@ export function poolDex(a: Account | null, mint: string, quoteMint: string): Dex
 }
 
 const u128 = (d: Uint8Array, o: number): bigint => readU64LE(d, o) + (readU64LE(d, o + 8) << 64n);
+/** where a concentrated pool states its liquidity and the root of its price; null = the vaults say it (other kinds) */
+function atPrice(a: Account): { liquidity: bigint; root: bigint } | null {
+  const near = POOL_PROGRAMS[a.owner]?.near; if (!near) return null;
+  const [l, r, bits] = near;
+  return { liquidity: u128(a.data, l) >> bits, root: u128(a.data, r) };
+}
 /**
- * How much of `quoteMint` lies at a concentrated pool's price (its liquidity as if it reached over all prices). Its vaults also hold what is offered far away from there, and that keeps nobody from
- * moving the price. The price servers count the same (keeper pushfeed/sources/pool.ts `depth`): a market let in for its vaults would have every order refused. null = the vaults say it (other kinds)
+ * How much of `quoteMint` a concentrated pool holds as if `liquidity` (at its price unless said otherwise) reached over all prices; the token beside it is worth the same. Its
+ * vaults also hold what is offered far away from the price, and that keeps nobody from moving it. null = the vaults say it (other kinds)
  */
-export function quoteAtPrice(a: Account, quote: QuoteCode): number | null {
-  const p = POOL_PROGRAMS[a.owner]; if (!p?.near) return null;
-  const [l, r, bits] = p.near, liquidity = u128(a.data, l) >> bits, root = u128(a.data, r), first = new PublicKey(a.data.subarray(p.mints[0], p.mints[0] + 32)).toBase58() === QUOTES[quote].mint;
-  return root === 0n ? 0 : Number(first ? (liquidity << 64n) / root : (liquidity * root) >> 64n) / 10 ** QUOTES[quote].decimals;
+export function quoteAtPrice(a: Account, quote: QuoteCode, liquidity?: bigint): number | null {
+  const at = atPrice(a); if (!at) return null;
+  const l = liquidity ?? at.liquidity, first = new PublicKey(a.data.subarray(POOL_PROGRAMS[a.owner]!.mints[0], POOL_PROGRAMS[a.owner]!.mints[0] + 32)).toBase58() === QUOTES[quote].mint;
+  return at.root === 0n ? 0 : Number(first ? (l << 64n) / at.root : (l * at.root) >> 64n) / 10 ** QUOTES[quote].decimals;
+}
+
+interface Found { c: Candidate; dex: DexCode; account: Account; /** what the pool's liquidity near its price is worth on each side, in dollars; null = the vaults say it */ sideUsd: number | null }
+/** a pool under this on a side never counts in any cluster, so its tick arrays are not worth a read; the same for a token whose pools together do not reach the floor */
+const floorOf = (k: "minQuoteSideUsd" | "minLiquidityUsd"): number => Math.min(RULES.devnet[k], RULES.mainnet[k]);
+const sides = ({ c, sideUsd }: Found): { quoteSideUsd: number; tokenSideUsd: number } => ({ quoteSideUsd: Math.min(c.quoteSideUsd, sideUsd ?? Infinity), tokenSideUsd: Math.min(c.tokenSideUsd, sideUsd ?? Infinity) });
+const usdSide = (p: Pick<Found, "account" | "c">, liquidity?: bigint): number | null => { const n = quoteAtPrice(p.account, p.c.quote, liquidity); return n === null ? null : n * p.c.quoteUsd; };
+
+/** turns what lies AT the price of the pools that could count into the least that lies anywhere near it (depth.ts). Whirlpool and Raydium CLMM need their tick arrays: one more read */
+async function nearPrice(tokens: Found[][], f: Fetch): Promise<void> {
+  const wanted = tokens.flatMap((found) => {
+    const could = found.filter((p) => sides(p).quoteSideUsd >= floorOf("minQuoteSideUsd") && p.dex !== "md");
+    return could.reduce((s, p) => s + counted({ liquidityUsd: p.c.liquidityUsd, ...sides(p) }), 0) >= floorOf("minLiquidityUsd") ? could : [];
+  }).flatMap((p) => {
+    const at = atPrice(p.account);
+    if (!at) return [];
+    return [{ p, ...at, keys: tickArrayKeys(p.dex, p.c.pool, p.account, p.c.quote, at.root) }];
+  });
+  const spacing = new Map(wanted.flatMap((w) => w.keys.map((k) => [k, { program: w.p.account.owner, spacing: w.p.dex === "wp" ? w.p.account.data.readUInt16LE(41) : 0 }] as const)));
+  const ticks = await mainnetAccounts([...spacing.keys()], f, (a, k) => {
+    const s = spacing.get(k)!, read = readTicks(a, s.program, s.spacing);
+    if (!read) throw new UpstreamError("mainnet RPC: a tick array that cannot be read");
+    return read;
+  }, TICK_SLICE);
+  for (const { p, liquidity, root, keys } of wanted) {
+    const least = p.dex === "m2" ? rangeLiquidity(p.account, p.c.quote, root, liquidity) : lowestLiquidity(p.dex as "wp" | "rl", p.account, p.c.quote, root, liquidity, keys.flatMap((k) => ticks.get(k)!));
+    p.sideUsd = usdSide(p, least);
+  }
 }
 
 /** a name without what cannot be seen: signs that turn the reading direction round ("LOS" that shows as "SOL"), control and zero-width ones */
@@ -361,14 +396,18 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
     jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupByMint(mint, f), [])).find((t) => t.id === mint),
     pairs: await soft(mint, dexPairs(mint, f), []),
   })));
-  const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f);
-  return Promise.all(rows.map(async ({ mint, jup, pairs }): Promise<TokenFacts> => {
-    const pools = pairs.flatMap((c): PoolFact[] => {
-      const account = accounts.get(c.pool) ?? null, dex = poolDex(account, mint, QUOTES[c.quote].mint);
-      if (!dex) return [];
-      const near = quoteAtPrice(account!, c.quote);
-      return [{ dex, pool: c.pool, quote: c.quote, liquidityUsd: c.liquidityUsd, quoteSideUsd: near === null ? c.quoteSideUsd : Math.min(c.quoteSideUsd, near * c.quoteUsd), priceUsd: c.priceUsd, createdAtMs: c.createdAtMs }];
-    });
+  const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f, (a) => a);
+  const found = rows.map(({ mint, pairs }) => pairs.flatMap((c): Found[] => {
+    const account = accounts.get(c.pool) ?? null, dex = poolDex(account, mint, QUOTES[c.quote].mint);
+    return dex ? [{ c, dex, account: account!, sideUsd: usdSide({ account: account!, c }) }] : [];
+  }));
+  // a failed tick read is "cannot check now": never a refusal, and never a pass on what lies at the price alone
+  await nearPrice(found, f).catch((e) => {
+    if (!partial || !(e instanceof UpstreamError)) throw e;
+    rows.forEach((r, i) => { if (found[i]!.some((p) => atPrice(p.account))) unchecked.add(r.mint); });
+  });
+  return Promise.all(rows.map(async ({ mint, jup }, i): Promise<TokenFacts> => {
+    const pools = found[i]!.map((p): PoolFact => ({ dex: p.dex, pool: p.c.pool, quote: p.c.quote, liquidityUsd: p.c.liquidityUsd, ...sides(p), priceUsd: p.c.priceUsd, createdAtMs: p.c.createdAtMs }));
     return {
       mint, symbol: plain(jup?.symbol ?? ""), name: plain(jup?.name ?? ""), icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
       spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,

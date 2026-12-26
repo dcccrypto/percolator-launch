@@ -4,7 +4,7 @@ import { expect, it, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 const k = () => Keypair.generate().publicKey;
 const env = { cfgKey: k(), pushFeed: k(), launcher: k(), cfg: {} } as never;
-vi.mock("@/lib/engine/addons/token-launch/plans", async (o) => ({ ...(await o<object>()), tokenLaunchEnv: async () => env, rentsAhead: () => {}, planMarket: async () => ({ label: "create the market", signers: [], instructions: [] }) }));
+vi.mock("@/lib/engine/addons/token-launch/plans", async (o) => ({ ...(await o<object>()), tokenLaunchEnv: async () => env, rentsAhead: () => {}, ...Object.fromEntries(["planAccounts", "planRehearsal", "planMarket"].map((f) => [f, async () => ({ label: f, signers: [], instructions: [] })])) }));
 vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readWalletQuote: async () => 10_000_000_000n }));
 vi.mock("@/lib/feeds/client", async (o) => ({ ...(await o<object>()), readFeedAccount: () => ({ capUsd: 1_000_000_000n, limPrice: 1_000_000n }), feedIsLive: () => true }));
 vi.mock("@/lib/tx", async (o) => ({ ...(await o<object>()), prewarmTxLanding: () => {} }));

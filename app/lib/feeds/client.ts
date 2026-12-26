@@ -36,8 +36,10 @@ const flagsOf = (g: unknown): Flag[] => (Array.isArray(g) ? FLAGS.filter((f) => 
 
 /** the service was asked and could not say: the same question may be answered in a moment (not set for a deployment that has no such service, or a limit with its own time) */
 export class BusyError extends Error { override name = "BusyError"; }
+const inTime = (sec: number): string => (sec < 120 ? `${sec} seconds` : `${Math.ceil(sec / 60)} minutes`);
 const failure = (status: number, j: Record<string, unknown>): Error =>
-  new (status >= 500 && !j.off ? BusyError : Error)(status === 429 ? `${typeof j.error === "string" ? j.error : "Too many requests."} Try again in ${typeof j.retryAfterSec === "number" ? j.retryAfterSec : 60} seconds.`
+  // a 429 without a time of its own comes from the limit in front of all routes, not from a rule about feeds
+  new ((status >= 500 && !j.off) || (status === 429 && typeof j.retryAfterSec !== "number") ? BusyError : Error)(status === 429 ? `${typeof j.error === "string" ? j.error : "Too many requests."} Try again in ${inTime(typeof j.retryAfterSec === "number" ? j.retryAfterSec : 60)}.`
     : typeof j.error === "string" ? j.error : `The token service did not answer (${status}). Try again.`);
 
 export async function searchTokens(q: string, f: Fetch = fetch): Promise<TokenResult[]> {

@@ -6,9 +6,14 @@ import { pickUnitExp, type DexCode, type Flag, type QuoteCode, type Tier, FLAGS,
 
 export interface RuleConfig {
   minLiquidityUsd: number; standardLiquidityUsd: number; minAgeHours: number; newAgeHours: number; maxDisagreement: number;
-  /** the pushers drop a pool whose quote side is under this; a feed made of such pools would never get a price */
+  /** the pushers drop a pool with less than this on either side; a feed made of such pools would never get a price */
   minQuoteSideUsd: number; oiFraction: number; oiMaxUsd: number; perIpPerHour: number;
-  /** the admin key is kept above this: with less, sleeping feeds are not woken (a new feed is paid for by whoever wants it) */
+  /**
+   * From this many starts in a clock hour on, an address that has started one gets no other: a few addresses alone never use up the hour. With 25 an hour, 5 for each address
+   * and 12 here it takes 16 addresses instead of 5
+   */
+  oneEachFrom: number;
+  /** the admin key is kept above this: with less, no feed is woken or made, and a quote says so before anybody pays for one */
   minAdminLamports: number;
   /**
    * The hard limit: starts (creations and wakes) per clock hour. The chain keeps it, one ticket address each. A feed without a market is pushed for an hour after its last start, so never
@@ -24,16 +29,16 @@ export interface RuleConfig {
 export const SECOND_POOL_SHARE = 0.25;
 const BASE: RuleConfig = {
   minLiquidityUsd: 25_000, standardLiquidityUsd: 100_000, minAgeHours: 24, newAgeHours: 7 * 24, maxDisagreement: 0.02,
-  minQuoteSideUsd: 5_000, oiFraction: 0.1, oiMaxUsd: 100_000, perIpPerHour: 5, globalPerHour: 10, wakesPerHour: 5, maxFeeds: 200, minAdminLamports: 200_000_000,
+  minQuoteSideUsd: 5_000, oiFraction: 0.1, oiMaxUsd: 100_000, perIpPerHour: 5, oneEachFrom: 5, globalPerHour: 10, wakesPerHour: 5, maxFeeds: 200, minAdminLamports: 200_000_000,
 };
 export const RULES: Record<"devnet" | "mainnet", RuleConfig> = {
-  devnet: { ...BASE, globalPerHour: 25, wakesPerHour: 12 }, // launch day: at most 50 feeds without a market are awake
+  devnet: { ...BASE, globalPerHour: 25, oneEachFrom: 12, wakesPerHour: 12 }, // launch day: at most 50 feeds without a market are awake
   mainnet: { ...BASE, oiFraction: 0.05 }, // proposal; the council sets the mainnet number
 };
 /** PushFeed MAX_PRICE: a price above this many atoms is never counted on chain */
 const MAX_PRICE_ATOMS = 1e12;
 
-export interface PoolFact { dex: DexCode; pool: string; quote: QuoteCode; liquidityUsd: number; quoteSideUsd: number; priceUsd: number; createdAtMs: number | null }
+export interface PoolFact { dex: DexCode; pool: string; quote: QuoteCode; liquidityUsd: number; quoteSideUsd: number; /** the token's own side in dollars */ tokenSideUsd?: number; priceUsd: number; createdAtMs: number | null }
 export interface TokenFacts {
   mint: string; symbol: string; name: string; icon: string | null; holders: number | null;
   /** null = no SPL mint at this address on mainnet */
@@ -62,8 +67,8 @@ export function proposedSpreadBps(ageHours: number | null, daySwing: number | nu
 export const usd = (n: number): string => `$${Math.floor(n).toLocaleString("en-US")}`;
 const hours = (h: number): string => (h < 1 ? "less than an hour" : h < 2 ? "1 hour" : `${Math.floor(h)} hours`);
 
-/** what a pool's depth counts for: at most twice its SOL, USDC or USDT side (in a concentrated pool what of it lies at the price: collect.ts quoteAtPrice), so more of the token itself adds nothing */
-export const counted = (p: Pick<PoolFact, "liquidityUsd" | "quoteSideUsd">): number => Math.max(0, Math.min(p.liquidityUsd, 2 * p.quoteSideUsd));
+/** what a pool's depth counts for: at most twice its smaller side (in a concentrated pool what of it is there everywhere within 25 % of the price: depth.ts), so more of one side adds nothing */
+export const counted = (p: Pick<PoolFact, "liquidityUsd" | "quoteSideUsd" | "tokenSideUsd">): number => Math.max(0, Math.min(p.liquidityUsd, 2 * p.quoteSideUsd, 2 * (p.tokenSideUsd ?? Infinity)));
 const total = (pools: PoolFact[]): number => pools.reduce((s, p) => s + counted(p), 0);
 
 /** Meteora DLMM: the price is where one bin is, and with next to nothing in that bin anybody moves it for nothing. Whoever filled it can empty it later, and nothing that reads our prices looks into the bins */
@@ -74,8 +79,8 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   const jup = f.jupPriceUsd, priced = jup !== null && jup > 0;
   const gap = (p: PoolFact) => Math.abs(p.priceUsd - jup!) / jup!;
   const close = (p: PoolFact) => !priced || gap(p) <= cfg.maxDisagreement + 1e-9;
-  // pools with real money on the other side, deepest first; only those on the price count for the floor, the tier, the cap and the sources
-  const backed = pools.filter((p) => p.quoteSideUsd >= cfg.minQuoteSideUsd).sort((a, b) => counted(b) - counted(a));
+  // pools with real money on both sides (the price servers drop any other), deepest first; only those on the price count for the floor, the tier, the cap and the sources
+  const backed = pools.filter((p) => Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= cfg.minQuoteSideUsd).sort((a, b) => counted(b) - counted(a));
   const usable = backed.filter(close);
   const liquidityUsd = total(usable);
   // up to 2 pools, deepest first, preferring a second one on another dex: one dex failing must not take both
@@ -111,10 +116,10 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   if (!f.pools.length) { no("This token has no pool against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora, so there is no price to read."); return out; }
   if (!pools.length) { no("This token's only pools are Meteora DLMM pools. Their price can be moved for almost nothing, so a market cannot start from them yet."); return out; }
   const raw = pools.reduce((s, p) => s + p.liquidityUsd, 0), deepest = backed[0];
-  const thin = (n: number) => no(`This token's pools hold ${usd(n)}${n < raw ? " that counts (what lies at the price, at most twice their SOL, USDC or USDT side)" : ""}. A market needs at least ${usd(cfg.minLiquidityUsd)}, because a thin pool lets one person move the price.${pools.length < f.pools.length ? " Meteora DLMM pools do not count yet." : ""}`);
+  const thin = (n: number) => no(`This token's pools hold ${usd(n)}${n < raw ? " that counts (what is there on both sides near the price, at most twice the smaller side)" : ""}. A market needs at least ${usd(cfg.minLiquidityUsd)}, because a thin pool lets one person move the price.${pools.length < f.pools.length ? " Meteora DLMM pools do not count yet." : ""}`);
   if (!deepest) {
     if (raw < cfg.minLiquidityUsd) thin(total(pools));
-    else no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} of SOL, USDC or USDT at its price, so one person could set the price.`);
+    else no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} on each side (the token, and SOL, USDC or USDT) at its price and within 25% of it, so one person could set the price.`);
   } else if (!close(deepest)) no(`The deepest pool and Jupiter disagree on the price by ${(gap(deepest) * 100).toFixed(1)}%. A market needs them within ${cfg.maxDisagreement * 100}%.`);
   else if (liquidityUsd < cfg.minLiquidityUsd) thin(liquidityUsd);
   if (ageHours === null) no(`The age of this token's pools could not be read. A market needs a pool at least ${cfg.minAgeHours} hours old.`);

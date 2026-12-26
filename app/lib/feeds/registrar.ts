@@ -5,7 +5,7 @@
  *
  * WHO PAYS. The rent of a new feed comes from whoever wants it: the first answer ("unfunded") names the feed's address and the lamports, the caller's wallet sends them there
  * (the app does it in the transaction that creates the market) and asks again. The server looks at the address, never at a claim. So the admin key spends a ticket and a fee
- * per start and nothing more, and never signs a transaction somebody else built. Lamports sent to a feed that is then refused stay there and pay for the next try.
+ * per start and nothing more, and never signs a transaction somebody else built. A quote also says when nothing can be started now: nobody pays first and hears it after. Lamports sent to a feed that is then refused stay there and pay for the next try.
  * A caller names a mint and nothing else: the pools, the unit, the cap and the policy come from the server's own reads.
  */
 import { createHmac, createHash, randomInt } from "node:crypto";
@@ -47,6 +47,8 @@ export const FEED_REST_MS = 5_000;
 const HOUR = 3_600_000;
 const NOT_WORKING = "Starting price feeds is not working right now. Try again in 10 minutes.";
 const BUSY = "Many price feeds are being started right now. Try again in half a minute.";
+const MANY = "Many price feeds are being created right now, and this hour's are used up.";
+const ONE_EACH = "Many price feeds are being created right now, so each visitor can start one this hour.";
 /** with less room than two hours of starts nothing is started this long after an hour begins (see ticketFor) */
 export const TURN_MS = 30_000;
 const LOADING = "The list of price feeds is still loading. Try again in a few seconds.";
@@ -114,7 +116,7 @@ const refused = new Set<string>();
 const resting = new Map<string, number>();
 const rests = (key: string, now: number): boolean => (resting.get(key) ?? 0) > now;
 function rest(key: string, until: number, now: number): void { for (const [k, t] of resting) if (t <= now) resting.delete(k); resting.set(key, until); }
-export function resetRegistrar(): void { resting.clear(); made.length = 0; warmed.length = 0; mine.clear(); held.clear(); inflight.clear(); refused.clear(); pending = 0; rejections = 0; pausedUntil = 0; refusedUntil = 0; }
+export function resetRegistrar(): void { seenNow = null; resting.clear(); made.length = 0; warmed.length = 0; mine.clear(); held.clear(); inflight.clear(); refused.clear(); pending = 0; rejections = 0; pausedUntil = 0; refusedUntil = 0; }
 /** what this caller was charged in `list`. "unknown" (no address could be read) is not one caller: everybody would share its limit */
 const ofCaller = <T extends { ip: string }>(list: T[], ip: string): T[] => (ip === "unknown" ? [] : list.filter((x) => x.ip === ip));
 const hourOf = (at: number): number => Math.floor(at / HOUR);
@@ -153,7 +155,7 @@ function start(at: number, ip: string, feed: string, n: number): (o: Outcome, no
   const charge = { at, ip }, ticket = `${hourOf(at)}:${n}`;
   for (const k of held) if (Number(k.split(":")[0]) < hourOf(at)) held.delete(k);
   for (const [k, m] of mine) if (at - m.at >= WAKE_EVERY_MS) mine.delete(k);
-  made.push(charge); held.add(ticket); mine.set(feed, { at }); pending++;
+  made.push(charge); held.add(ticket); mine.set(feed, { at }); pending++; seenNow = null;
   return (o, now) => {
     pending--;
     if (o === "sent") { rejections = 0; refused.clear(); }
@@ -217,7 +219,7 @@ function personal(cfg: RuleConfig, ip: string, now: number): RegisterResult | nu
   while (made.length && now - made[0]!.at >= HOUR) made.shift();
   const own = ofCaller(made, ip);
   if (own.length < cfg.perIpPerHour) return null;
-  return { status: "limited", error: `You can start ${cfg.perIpPerHour} price feeds an hour. Try again later.`, retryAfterSec: Math.max(1, Math.ceil((own[0]!.at + HOUR - now) / 1000)) };
+  return { status: "limited", error: `You can start ${cfg.perIpPerHour} price feeds an hour.`, retryAfterSec: Math.max(1, Math.ceil((own[0]!.at + HOUR - now) / 1000)) };
 }
 /**
  * The ticket to start with, or why not. Reads nothing: the caller charges in the same synchronous step.
@@ -233,13 +235,48 @@ function personal(cfg: RuleConfig, ip: string, now: number): RegisterResult | nu
 function ticketFor(cfg: RuleConfig, ip: string, taken: boolean[], awake: Awake, now: number, first: number): RegisterResult | number {
   const no = personal(cfg, ip, now);
   if (no) return no;
-  const hour = hourOf(now), free = taken.flatMap((yes, n) => (yes ? [] : [n])), ours = (n: number) => held.has(`${hour}:${n}`);
-  if (free.every((n) => ours(n) || n >= first)) return { status: "limited", error: "Many price feeds are being created right now. Try again later.", retryAfterSec: Math.max(1, Math.ceil(((hour + 1) * HOUR - now) / 1000)) };
+  const hour = hourOf(now), free = taken.flatMap((yes, n) => (yes ? [] : [n])), ours = (n: number) => held.has(`${hour}:${n}`), retryAfterSec = Math.max(1, Math.ceil(((hour + 1) * HOUR - now) / 1000));
+  if (free.every((n) => ours(n) || n >= first)) return { status: "limited", error: MANY, retryAfterSec };
+  // the rest of a busy hour is for people who have not started one in it
+  const used = taken.filter((yes, n) => yes || ours(n)).length;
+  if (used >= cfg.oneEachFrom && ofCaller(made, ip).some((m) => hourOf(m.at) === hour)) return { status: "limited", error: ONE_EACH, retryAfterSec };
   if (awake.all() >= cfg.maxFeeds) return unavailable(`All ${cfg.maxFeeds} price feeds that can run at once are in use. Try again in an hour: feeds without a market stop on their own.`);
   const places = cfg.maxFeeds - awake.seen, offer = free.slice(0, places).filter((n) => !ours(n) && n < first);
   // the tickets start again every hour: starts of the last seconds before it, which a node that is behind does not show yet, took none of these. Up to an hour of them and an hour of new ones can come together
   if (places < 2 * cfg.globalPerHour && now - hour * HOUR < TURN_MS) return unavailable(BUSY);
   return offer.length ? offer[randomInt(offer.length)]! : unavailable(BUSY);
+}
+
+/** what one start takes from the admin key at most: a ticket, a wake's two marks and the fees */
+const startCost = (rentLamports: number): number => 3 * rentLamports + 10_000;
+async function affords(d: Deps, cfg: RuleConfig, rentLamports: number): Promise<boolean> {
+  if ((await d.conn.getBalance(d.admin.publicKey, "confirmed")) - startCost(rentLamports) >= cfg.minAdminLamports) return true;
+  console.error("[lean-feeds] the feed admin key is low on SOL: no feed is started");
+  return false;
+}
+const ticketsOf = (d: Deps, cfg: RuleConfig, hour: number): Promise<boolean[]> => accountsOf(d.conn, Array.from({ length: cfg.globalPerHour }, (_, n) => deriveTicket(d.admin.publicKey, d.ids.set, hour, n)));
+/** what the chain says about starting now, for quotes: many people look at tokens, so it is read once in a while */
+let seenNow: { at: number; what: Promise<{ paid: boolean; taken: boolean[]; awake: Awake }> } | null = null;
+export const QUOTE_LOOK_MS = 5_000;
+/**
+ * Said with the quote, before anybody pays: why this visitor could not have a feed started now. null = it can. "Busy, in half a minute" is no reason: the launch asks again by itself.
+ * Nothing is held for whoever asks (asking is free, so a few askers would hold everything): somebody else can still be faster.
+ */
+async function refusalNow(d: Deps, cfg: RuleConfig, ip: string, now: number, first: number): Promise<RegisterResult | null> {
+  const wait = (r: RegisterResult): RegisterResult | null => (r.status === "unavailable" && r.error === BUSY ? null : r), no = personal(cfg, ip, now);
+  if (no) return wait(no);
+  if (!seenNow || now - seenNow.at >= QUOTE_LOOK_MS || hourOf(seenNow.at) !== hourOf(now)) {
+    const look = { at: now, what: (async () => {
+      const paid = await affords(d, cfg, await d.conn.getMinimumBalanceForRentExemption(TICKET_SIZE)), taken = await ticketsOf(d, cfg, hourOf(now));
+      return { paid, taken, awake: await awakeFeeds(d, cfg, now, "") };
+    })() };
+    seenNow = look;
+    look.what.catch(() => { if (seenNow === look) seenNow = null; });
+  }
+  const { paid, taken, awake } = await seenNow.what;
+  if (!paid) return unavailable(NOT_WORKING);
+  const n = ticketFor(cfg, ip, taken, awake, now, first);
+  return typeof n === "number" ? null : wait(n);
 }
 
 /** feeds that hold a place: as the chain shows it, and with what this instance started since */
@@ -256,7 +293,8 @@ async function startFeed(d: Deps, cfg: RuleConfig, s: Start): Promise<Started> {
     if (await s.done?.(at)) return { done: true };
     if (rests(s.feed, at)) return { no: unavailable(BUSY) };
     // the tickets before the feeds: a start seen in the first is then in the second too
-    const taken = await accountsOf(conn, Array.from({ length: cfg.globalPerHour }, (_, n) => deriveTicket(admin.publicKey, ids.set, hour, n)));
+    const [taken, paid] = await Promise.all([ticketsOf(d, cfg, hour), affords(d, cfg, rentLamports)]);
+    if (!paid) return { no: unavailable(NOT_WORKING) };
     const n = ticketFor(cfg, s.ip, taken, await awakeFeeds(d, cfg, at, s.feed), at, s.first);
     if (typeof n !== "number") return { no: n };
     const { tx, signers, marks = [] } = s.build({ hour, n, rentLamports }, at), over = start(at, s.ip, s.feed, n);
@@ -317,7 +355,11 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
   };
   // the caller pays for the account: nothing is sent, or charged to anybody's limit, before the rent is there
   const missing = (await rentFor(conn, FEED_SIZE)) - (account?.lamports ?? 0);
-  if (quote) d.warm?.(event);
+  if (quote) {
+    const no = await refusalNow(d, cfg, ip, now, cfg.globalPerHour);
+    if (no) return no;
+    d.warm?.(event);
+  }
   if (quote || missing > 0) return { status: "unfunded", lamports: Math.max(0, missing), ...view(event), ...terms };
   // somebody already over a limit costs no further reads; the check that counts is the one at the charge
   const early = personal(cfg, ip, now);
@@ -368,12 +410,11 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   // creation counts as a wake, and at most one wake per feed per 5 min
   const recent = (at: number) => { const m = mine.get(e.f); return at - Math.max(m && !m.failed ? m.at : 0, rec.createdAt * 1000) < WAKE_EVERY_MS; };
   if (recent(now)) return ready;
-  if (quote) return { status: "asleep", ...view(e), ...terms };
+  if (quote) return (await refusalNow(d, cfg, ip, now, cfg.wakesPerHour)) ?? { status: "asleep", ...view(e), ...terms };
   if (!v) return unavailable("This token cannot be checked right now, so its price feed was not woken. Try again shortly.");
   if (!feedLogComplete(d.ids)) return unavailable(LOADING);
   const early = personal(cfg, ip, now);
   if (early) return early;
-  if ((await d.conn.getBalance(d.admin.publicKey, "confirmed")) < cfg.minAdminLamports) { console.error("[lean-feeds] the feed admin key is low on SOL: sleeping feeds are not woken"); return unavailable(NOT_WORKING); }
   const marksAt = (at: number) => [deriveWakeMark(d.admin.publicKey, feed, bucketOf(at)), deriveHourMark(d.admin.publicKey, feed, hourOf(at))];
   let firstInHour = true;
   // a wake costs the same as a new feed, or old mints would be a way around the limits

@@ -16,6 +16,8 @@ function tokenData(owner: Keypair["publicKey"], amount: bigint): Buffer { const 
 
 interface World { sigs?: SigInfo[] | "throw"; held?: Map<string, bigint> }
 const conn = (w: World = {}) => ({
+  // the tickets cannot be read here (fb-5-faucet-servers has them): what is tested below has to hold without them
+  getMultipleAccountsInfo: async () => { throw new Error("rpc"); }, getMinimumBalanceForRentExemption: async () => 890_880,
   getGenesisHash: async () => DEVNET_GENESIS_HASH,
   getAccountInfo: async (a: Keypair["publicKey"]) => {
     for (const [owner, amt] of w.held ?? []) { const o = new PublicKey(owner); if (a.equals(getAssociatedTokenAddressSync(mint, o))) return { data: tokenData(o, amt), owner: TOKEN_PROGRAM_ID, lamports: 1, executable: false }; }

@@ -27,9 +27,11 @@ it("a plan put together from others, or built again from its instructions, has l
   const p = plan({ ends: endPress(market) }); await expect(runPlan({ ctx: { conn: {}, lean: { isTransientError: () => false, explainError: String }, dep: {} } as never, wallet, sleep: async () => {} }, "x", async () => ({ label: "x", signers: [], instructions: p.instructions }))).rejects.toThrow(NO); expect(h.sent).toBe(0);
 });
 it("transactions signed together are looked at as well, before the wallet is asked", async () => { await expect(signTogether({ ctx: { conn: {} }, wallet } as never, [plan({ instructions: [] }), plan()])).rejects.toThrow(NO); expect(h.asked).toBe(0); });
-it("in the whole app only planEnd makes that press, and only the exit planner is told that a market may end", () => {
+it("in the whole app only the two \"End the market\" plans (seat/plans.ts: planEnd, planEndMarket) make that press, through one function that asks for the price first; only the exit planner is told that a market may end", () => {
   const files = (d: string): string[] => readdirSync(d).flatMap((n) => { const p = join(d, n); return statSync(p).isDirectory() ? (n === "node_modules" || n.startsWith(".") ? [] : files(p)) : /\.tsx?$/.test(n) ? [p] : []; });
   const all = ["lib", "components", "hooks", "app"].flatMap((d) => files(join(process.cwd(), d))), having = (r: RegExp) => all.filter((f) => r.test(readFileSync(f, "utf8"))).map((f) => f.slice(process.cwd().length + 1)).sort();
   expect(having(/\bendPress\(|new EndPress/)).toEqual(["lib/engine/addons/seat/plans.ts", "lib/engine/send.ts"]); expect(having(/mayEnd: true/)).toEqual(["lib/engine/addons/seat/plans.ts"]);
-  expect(having(/\bstartWindDown\b/)).toEqual([]); const plans = readFileSync(join(process.cwd(), "lib/engine/addons/seat/plans.ts"), "utf8"); expect(plans.match(/endPress\(/g)).toHaveLength(1); expect(plans.match(/mayEnd: true/g)).toHaveLength(1);
+  expect(having(/\bstartWindDown\b/)).toEqual(["lib/engine/addons/seat/plans.ts"]); const plans = readFileSync(join(process.cwd(), "lib/engine/addons/seat/plans.ts"), "utf8"); expect(plans.match(/endPress\(/g)).toHaveLength(1); expect(plans.match(/mayEnd: true/g)).toHaveLength(1); expect(plans.match(/startWindDown\(/g)).toHaveLength(1);
+  // both of them are inside it, after the question whether the price is really gone
+  const f = plans.slice(plans.indexOf("async function ending(")), body = f.slice(0, f.indexOf("\n}")); expect(body.indexOf("PRICE_IS_BACK")).toBeGreaterThan(0); expect(body.indexOf("startWindDown(")).toBeGreaterThan(body.indexOf("PRICE_IS_BACK")); expect(body.indexOf("endPress(")).toBeGreaterThan(body.indexOf("PRICE_IS_BACK"));
 });
