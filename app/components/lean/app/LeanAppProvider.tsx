@@ -86,9 +86,12 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   if (typeof window !== "undefined" && setVisitorReads(!wallet)) invalidateReads();
   // which numbers an amount on this page depends on (lib/feed/surfaces.ts): those keep their own read interval whatever the push feed says
   const surface = surfaceOf(usePathname());
-  const data = useLeanData(adapter, connection, wallet, undefined, surface);
+  const [holds, setHolds] = useState(true), data = useLeanData(adapter, connection, wallet, undefined, surface, holds);
   const account: LeanAccount = { ...data, wallet, quoteDecimals: info?.quoteDecimals ?? 6 };
-  const m = useMarketLimits(addons.ctx, wallet, undefined, { ticket: surface.list, maySlow: !wallet }, data.refresh);
+  const m = useMarketLimits(addons.ctx, wallet, undefined, { ticket: surface.list, maySlow: true }, data.refresh);
+  // a wallet with nothing in any market may be read slowly while the push feed is live, like a visitor's page; the list itself keeps its interval by the same rule (useMarketLimits). Known one render later
+  const has = !wallet || !m.items || listIncomplete(m.items) || m.items.some((x) => !!x.seat || !!x.position || !!x.walletUnknown); if (has !== holds) setHolds(has);
+
   const mine = useSyncExternalStore(onLaunched, justLaunched, () => NONE);
   const listed = useMemo(() => {
     const read = withStaleMarkets(m.items);

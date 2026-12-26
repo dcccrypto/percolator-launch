@@ -36,7 +36,7 @@ test("an owner's money, on the creator's page and the portfolio", async ({ page,
   // a market of one's own, with a position in it (same presses as longtail.spec.ts)
   await page.goto(`/create?mint=${TOKEN}`); await expect(id(page, "launch-terms")).toBeVisible({ timeout: 120_000 });
   await page.getByRole("button", { name: /connect/i }).last().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
-  await id(page, "lean-faucet").click(); await expect(id(page, "launch-submit")).toBeEnabled({ timeout: 60_000 });
+  await id(page, "lean-faucet").click(); await expect(id(page, "launch-submit"), "the launch button").toHaveText(/^Launch /, { timeout: 60_000 }); await expect(id(page, "launch-submit")).toBeEnabled();
   await id(page, "launch-submit").click(); await expect(page.locator('[data-testid="launch-done"], [data-testid="launch-error"]').first()).toBeVisible({ timeout: 180_000 }); expect(await said(page, "launch-error")).toBe("");
   await id(page, "launch-trade").click(); await expect(page.locator('[data-testid="seat-ticket"]:visible, [data-testid="lean-order-bar"]:visible').first()).toBeVisible({ timeout: 150_000 }); await ticket(page); // on a phone the order box is a sheet
   const market = new URL(page.url()).pathname.split("/").pop()!, own = `/my-markets/${market}`;
@@ -87,7 +87,8 @@ test("an owner's money, on the creator's page and the portfolio", async ({ page,
     await page.goto(own); await expect(page.locator('[data-testid^="lpw-full-"]').first()).toBeVisible({ timeout: 90_000 }); await page.locator('[data-testid^="lpw-full-"]').first().click(); await page.locator('[data-testid^="lpw-submit-"]').first().click();
     const r = page.locator('[data-testid^="lpw-result-"]').first(); await expect(r).toHaveAttribute("data-kind", "sent", { timeout: 90_000 });
     // never the pool of now beside a record from before the withdrawal: a dash or "…" until the record has it
-    await expect(id(page, "creator-result-net")).not.toContainText("$1,0", { timeout: 1_000 }); await expect(id(page, "creator-result-taken")).toContainText("$1,1", { timeout: 60_000 }); await expect(id(page, "creator-result-net")).not.toContainText("$1,0"); await page.waitForTimeout(4_000); await fits(page); return (await r.innerText()).replace(/\s+/g, " ");
+    await expect(id(page, "creator-result-net")).not.toContainText("$1,0", { timeout: 1_000 }); if (process.env.LEAN_E2E_NO_INDEXER === "1") await expect(id(page, "creator-pool")).toContainText("$0.00", { timeout: 60_000 }); // the record of what was taken out comes from the indexer
+    else await expect(id(page, "creator-result-taken")).toContainText("$1,1", { timeout: 60_000 }); await expect(id(page, "creator-result-net")).not.toContainText("$1,0"); await page.waitForTimeout(4_000); await fits(page); return (await r.innerText()).replace(/\s+/g, " ");
   });
   await step(page, "old addresses lead there", async () => {
     for (const [from, to] of [["/wallet", "/portfolio#wallet"], ["/stake", "/portfolio#markets"], ["/earn", "/portfolio#markets"], ["/my-markets", "/portfolio#markets"]] as const) { await page.goto(from); await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).hash, { timeout: 60_000 }).toBe(to); }

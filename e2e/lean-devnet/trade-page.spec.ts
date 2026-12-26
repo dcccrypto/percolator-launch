@@ -50,6 +50,10 @@ test("the trade page from the first look to the money out", async ({ page, conte
   await step(page, "half of it closed", async () => { const t = await close(page, 50); await expect(held(page)).toContainText(/\$(5|6)\d/, { timeout: 20_000 }); return `${t} | ${await words(held(page))}`; });
   await step(page, "all of it closed from its row", async () => { const t = await close(page); await expect(held(page)).toHaveCount(0, { timeout: 20_000 }); expect(signer.approvals - before).toBe(1); return t; });
   await step(page, "short", async () => { const t = await order(page, "short", "60"); await expect(held(page)).toHaveAttribute("data-side", "short", { timeout: 20_000 }); return `${t} | ${await words(held(page))}`; });
+  await step(page, "an order larger than the position turns it round, and says so", async () => {
+    await ticket(page, "long"); await id(page, "seat-size-input").fill("90"); await expect(id(page, "seat-flip")).toContainText(/closes your \$\d+\.\d\d short and opens a \$\d+\.\d\d long/, { timeout: 45_000 }); await expect(id(page, "seat-submit")).toHaveText(/^Flip to long .+ · \$(2|3)\d\.\d\d$/); const line = `${await words(id(page, "seat-submit"))} | ${await words(id(page, "seat-flip"))}`;
+    const t = await order(page, "long", "90"); await expect(held(page)).toHaveAttribute("data-side", "long", { timeout: 20_000 }); await expect(held(page)).toContainText(/\$(2|3)\d\./); return `${line} | ${t} | ${await words(held(page))}`;
+  });
   if (SERVERS) {
     const { execSync } = await import("node:child_process");
     try {
@@ -58,7 +62,10 @@ test("the trade page from the first look to the money out", async ({ page, conte
         await openClose(page);
         await expect(page.locator('[data-testid="seat-away"]:visible').first()).toBeVisible({ timeout: 25_000 }); await quiet(page); const a = signer.approvals; await id(page, "close-here").getByTestId("seat-ask-close").click(); await expect(page.locator('[data-testid="seat-asked"]:visible').first()).toBeVisible({ timeout: 45_000 }); expect(signer.approvals - a).toBe(1); return words(page.locator('[data-testid="seat-asked"]:visible').first());
       });
-      await step(page, "the network closes it", async () => { await expect(held(page)).toHaveCount(0, { timeout: 90_000 }); const t = await told(page, "done", /Closed/); expect(t).toContain("Close with your wallet"); return t; });
+      await step(page, "the network closes it", async () => {
+        // when no price came in time (the price servers read a public node) the page says so and offers to ask again: then a person does
+        const over = page.getByRole("button", { name: "Ask again" }).first(); let asks = 1;
+        await expect.poll(async () => { if ((await held(page).count()) === 0) return true; if (asks < 4 && (await over.isVisible().catch(() => false)) && (await over.isEnabled().catch(() => false))) { asks++; await quiet(page); await over.click(); await page.waitForTimeout(5_000); } return false; }, { timeout: 5 * 60_000, intervals: [1_000] }).toBe(true); if (asks > 1) console.log(`     asked ${asks} times: no price in time before`); const t = await told(page, "done", /Closed/); expect(t).toContain("Close with your wallet"); return t; });
     } finally { execSync(`${SERVERS} start 1 2`); }
   } else await step(page, "the short closed", () => close(page));
   await step(page, "the money out", async () => { await page.waitForTimeout(4_000); if (PHONE) await page.keyboard.press("Escape"); await money(page); await quiet(page); await expect(id(page, "seat-withdraw")).toBeEnabled({ timeout: 60_000 }); await id(page, "seat-withdraw").click(); return told(page, "done", /Withdrawn/, 60_000); });
