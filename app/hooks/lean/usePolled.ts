@@ -47,16 +47,6 @@ export interface Polled<T> extends Pick<SWRResponse<T>, "data" | "error"> {
   /** the data on screen is at least as new as this: when its read started, less `dataAgeMs`; null = no data yet. Never when the read ended: what moved while it ran may be missing */
   readAt: () => number | null;
 }
-/** the same key on screen twice (a panel and a sheet) is due for both in the same tick: one of them asks. `swrMutate` does not share a read by itself */
-const askedAt = new WeakMap<ReadBook, Map<string, number>>();
-const ASK_ONCE_MS = 100;
-function claim(book: ReadBook, id: string, t: number): boolean {
-  let m = askedAt.get(book);
-  if (!m) askedAt.set(book, (m = new Map()));
-  const had = m.get(id);
-  if (had !== undefined && t - had >= 0 && t - had < ASK_ONCE_MS) return false;
-  m.set(id, t); return true;
-}
 const active = (): boolean => (typeof document === "undefined" || document.visibilityState !== "hidden") && (typeof navigator === "undefined" || navigator.onLine !== false);
 
 /** `id`: a string of its own per key (null with a null key) */
@@ -96,7 +86,7 @@ export function usePolled<T>(key: unknown, id: string | null, fetcher: () => Pro
     const s = book.get(id), t = Date.now(), heldAt = isHeld() ? held.current.at : null;
     if (slowMs && isStretched(s, feed(), fileMs + READ_LAG_MS)) s.coveredTo = t; // looked at every second: the grace of limitOf is only for a number the feed really covered
     if (heldAt !== null && s.startedAt < heldAt && !s.inflight) book.fresh(id);
-    if ((isAskDue(s, t) || isDue(s, t, now.current.oldMs, slowMs && slowMs - fileMs, feed(), heldAt, fileMs + READ_LAG_MS)) && claim(book, id, t)) void swrMutate();
+    if (isAskDue(s, t) || isDue(s, t, now.current.oldMs, slowMs && slowMs - fileMs, feed(), heldAt, fileMs + READ_LAG_MS)) void swrMutate();
   };
   useEffect(() => { if (id === null) return; const go = () => look.current(); go(); const t = setInterval(go, DUE_TICK_MS); return () => clearInterval(t); }, [id, ticket, slowMs]);
 
