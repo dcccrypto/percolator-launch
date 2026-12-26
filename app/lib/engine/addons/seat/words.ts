@@ -67,7 +67,7 @@ export const PART_CLOSED = "A part of your position is closed, as much as this m
 /** the pool closed its part, and the owner had not asked for more */
 export const PART_ONLY = "Only a part of your position is closed. Close the rest again.";
 export const STILL_ASKED = "Nothing could fill at this price. Your close is still asked for. Try again in a few seconds.";
-/** a close by the pool that ended without a fill: the program calls it off when the pool is out of danger again */
+/** a close by the pool that ended without a fill: nobody but the pool had asked for it, so there is no price of the owner's to blame */
 export const CALLED_OFF = "The market has called its close off, and nothing was closed. Your position is unchanged.";
 /** what "finish the close" came to. `was`: the size at the press; `now`: what the chain shows after it, null: it has not shown it; `pools`: only the pool had asked for the close */
 export function closeSaid(was: bigint | undefined, now: { held: bigint; asked: boolean } | null, pools = false): { bad: boolean; text: string } {

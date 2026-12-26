@@ -16,6 +16,7 @@ import { SeatClose, SeatMoney, SeatTicket } from "@/components/lean/addons/SeatT
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { APART, FORCED, FORCED_ALL, NO_CAP, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
+import { openQty } from "@/lib/engine/addons/seat/cost";
 import { fixtureLimits } from "./limits-fixture";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey, me = k(), at = k(), P = fixtureLimits.market.markPrice;
@@ -128,6 +129,17 @@ describe("said before the press, for openings only", () => {
     expect(stops(far, aged(900n))).toBe("This market's own price was last updated 6 min ago and is too far from the token's price now. Openings wait for the next update. You can still close.");
     expect(stops(far, aged(700n))).toBe(APART); expect(stops(desk(), aged(900n))).toBeNull();
     expect(stops(desk({ lane: lane({ minUsd: 60n * U }) }))).toMatch(/smallest order/); expect(stops(desk({ view: { ...seat(), account: { ...seat().account, equity: 10n * U, capital: 10n * U } } }))).toMatch(/most you can open/);
+  });
+  it("exactly the smallest order, typed: it goes out, and is worth it at the servers' price too when that is a tenth of a percent lower; a cent less is refused", () => {
+    for (const buys of [true, false]) for (const d of [0n, 7n, 13n, 37n, 611n]) {
+      const px = P + d; show(desk({ lane: lane({ prices: [px, px, px] }) }), item(), buys); type("seat-size-input", "4.99"); expect(screen.getByTestId("seat-stop").textContent).toMatch(/smallest order here is \$5\.00/);
+      type("seat-size-input", "5"); expect(screen.queryByTestId("seat-stop")).toBeNull(); sent = []; fireEvent.click(btn("seat-submit")); expect(sent).toHaveLength(1);
+      const qty = sent[0]!.w.qty as bigint; expect((qty * ((px * 9_990n) / 10_000n)) / U).toBeGreaterThanOrEqual(5n * U); expect((qty * px) / U).toBeLessThanOrEqual(5_020_000n); cleanup(); __forgetTypedForTest();
+    }
+    // a token of 3.5 cents, as it was found: 5 dollars are 143,196,723.6 units, and the whole ones are worth $4.999999
+    expect((((5n * U * U) / 34_917n) * 34_917n) / U).toBeLessThan(5n * U); expect((openQty(5n * U, 34_917n, 5n * U) * 34_917n) / U).toBeGreaterThanOrEqual(5n * U);
+    // nobody else gets more than was typed
+    expect(openQty(20n * U, 34_917n, 5n * U)).toBe((20n * U * U) / 34_917n); expect(openQty(4n * U, 34_917n, 5n * U)).toBe((4n * U * U) / 34_917n); expect(openQty(5n * U, 34_917n, null)).toBe((5n * U * U) / 34_917n);
   });
   it("nothing can be filled: the ticket says why, also to somebody without a position", () => {
     const off = { alive: 3, away: true, prices: [], capUsd: null, minUsd: null };
