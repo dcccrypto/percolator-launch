@@ -16,7 +16,7 @@ import { useStars } from "@/hooks/lean/useStars";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { poolSide } from "../../addons/seat-ticket/pool";
 import { Chip, DataTable, Figure, IconButton, MarketImg, MarketName, PoolBar, StatusWord, marketFacts, moneyText, type Column, type SortState, type Tone } from "../../kit";
-import { fundingText, maxLevText, openInterestNotional, statusOf } from "../shared";
+import { FUNDING_SAYS, fundingText, maxLevText, openInterestNotional, statusOf } from "../shared";
 import { RowPx } from "../trade/LiveMark";
 import { EarlyRows } from "./EarlyRows";
 import { Spark } from "./Spark";
@@ -108,7 +108,7 @@ export const MarketTable: FC<{
       { id: "line", label: "Last 24h", phone: "hide", brief: true, from: "lg", cell: (r) => <Spark points={sparkOf?.(r.it)} /> },
       { id: "volume", label: "Volume 24h", testid: "lean-sort-volume", phone: "hide", brief: true, from: brief ? "lg" : undefined, sort: (r) => volumeOf(r.it), cell: (r) => <Figure testid="lean-row-volume" kind="money" short whole v={traded(r.it)} /> },
       { id: "oi", label: "Open interest", phone: "hide", from: "xl", sort: (r) => openInterestNotional(r.it), cell: (r) => <Figure kind="money" short whole v={openInterestNotional(r.it)} /> },
-      { id: "funding", label: "Funding 1h", title: "Positive: longs pay shorts", phone: "hide", from: "xl", sort: (r) => (r.it.funding.kind === "relay" ? r.it.funding.rateE6 : null), cell: (r) => <span className="fig">{fundingText(r.it, 1)}</span> },
+      { id: "funding", label: "Funding 1h", title: FUNDING_SAYS, phone: "hide", from: "xl", sort: (r) => (r.it.funding.kind === "relay" ? r.it.funding.rateE6 : null), cell: (r) => <span className="fig">{fundingText(r.it, 1)}</span> },
       { id: "pool", label: "Pool", title: "Room long and short, and the money in the pool", phone: "hide", from: "lg", sort: (r) => r.it.limitsInput?.lpEquity ?? r.it.trading?.lpEquity ?? null, cell: (r) => <Pool it={r.it} /> },
       { id: "lev", label: "Leverage", phone: "hide", brief: true, sort: (r) => (r.it.limits ? Number(r.it.limits.maxLevX100) : r.it.margins && r.it.margins.imBps > 0n ? 1e6 / Number(r.it.margins.imBps) : null), cell: (r) => <span className="fig">{maxLevText(r.it)}</span> },
       { id: "state", label: "State", phone: "hide", cell: (r) => { const s = stateOf(r.it); return <span data-testid="market-status" data-group={s.group}><StatusWord tone={s.tone} title={s.why}>{s.word}</StatusWord></span>; } },

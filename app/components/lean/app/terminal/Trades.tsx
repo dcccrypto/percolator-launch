@@ -16,6 +16,7 @@ import { openHere } from "./open-market";
 export const MINE = 100;
 const NONE: readonly string[] = [];
 const link = `rounded-[3px] hover:text-act ${ring}`;
+const NoHistory: FC = () => <p className="px-3 py-3 text-soft">There is no trade history on this network.</p>;
 const Tx: FC<{ sig: string | null }> = ({ sig }) => sig ? <a href={explorerTx(sig)} target="_blank" rel="noreferrer" aria-label="Open the transaction" className={`relative inline-flex p-1 text-soft before:absolute before:-inset-2 before:content-[''] ${link}`}><Icon name="out" size={14} /></a> : <>–</>;
 
 const Market: FC<{ address: string; named: Named }> = ({ address, named }) => <Link prefetch={false} href={`/trade/${address}`} onClick={openHere(address)} className={`font-semibold ${link}`}>{named(address).name}</Link>;
@@ -27,7 +28,7 @@ export const Trades: FC<{ trader?: string | null; market?: string | null; limit:
   // a trade stays in the list when its market is on none any more: its token still has a name and a unit
   const named = useNamed(ctx, items, trader && h.rows ? [...new Set(h.rows.map((t) => t.slab_address))] : NONE);
   const perOf = (address: string): Per => named(address).per ?? (items && !tokenMarkets ? 1n : null);
-  if (!h.enabled) return <p className="px-3 py-3 text-soft">There is no trade history on this network.</p>;
+  if (!h.enabled) return <NoHistory />;
   if (h.error && !h.rows) return <p className="px-3 py-3 text-soft">{h.error}</p>;
   const cols: Column<IndexerTrade>[] = [
     { id: "time", label: "Time", phone: "side", cell: (t) => <span title={t.created_at} className="text-soft">{ago(t.created_at)}</span> },
@@ -46,6 +47,7 @@ export const Trades: FC<{ trader?: string | null; market?: string | null; limit:
 export const Liquidations: FC<{ market?: string; testid?: string }> = ({ market, testid = "lean-liquidations" }) => {
   const l = useLiquidations({ market }), items = useLeanMarkets().items, ctx = useLeanApp().addons.ctx;
   const named = useNamed(ctx, items, !market && l.rows ? [...new Set(l.rows.flatMap((r) => r.market ?? []))] : NONE);
+  if (l.off) return <NoHistory />;
   if (l.error && !l.rows) return <p className="px-3 py-3 text-soft">{l.error}</p>;
   const cols: Column<LiquidationRow>[] = [
     { id: "time", label: "Time", cell: (r) => <span title={r.at} className="text-soft">{ago(r.at)}</span> },

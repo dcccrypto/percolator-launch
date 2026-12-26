@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
 import { MINT_SIZE, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { claim, faucetEnabled, resetFaucetLimiter, resetGlobalCap, resetIpCap } from "@/app/api/lean/faucet/core";
+import { claim, faucetEnabled, reserve, resetFaucetLimiter, resetGlobalCap, resetIpCap } from "@/app/api/lean/faucet/core";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
 
 const key = Keypair.generate(), mint = Keypair.generate().publicKey, other = Keypair.generate().publicKey;
@@ -26,6 +26,11 @@ describe("faucet: a failed read", () => {
   });
   const claimOn = (conn: object) => claim(conn as Connection, key, wallet(), mint.toBase58(), send);
 
+  it("eyes2 L9: a second claim is refused in a sentence that starts like one", async () => {
+    const w = wallet(), conn = { getGenesisHash: async () => DEVNET_GENESIS_HASH, getAccountInfo: async () => mintAccount(key.publicKey) } as unknown as Connection;
+    reserve(w, 1000);
+    expect(await claim(conn, key, w, mint.toBase58(), send, 2000)).toMatchObject({ status: 429, error: "Already claimed in the last 24 hours" });
+  });
   it("control: another token is refused for good (400)", async () => {
     expect(await claim({ getGenesisHash: async () => DEVNET_GENESIS_HASH } as unknown as Connection, key, wallet(), other.toBase58(), send)).toMatchObject({ ok: false, status: 400 });
   });

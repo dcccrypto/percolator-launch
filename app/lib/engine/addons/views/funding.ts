@@ -204,7 +204,7 @@ export function fundingLine(v: FundingView, pos?: { side: "long" | "short"; noti
   if (v.kind === "none") return v.rule;
   if (v.kind === "flat") return `${v.rule} Cap ${pctOfE6(perEightHours(v.capBps * 100n))} per 8h.`;
   if (v.kind === "unsupported") return v.rule;
-  const who = v.payer === "nobody" ? "No funding right now" : `${v.payer === "longs" ? "Longs pay shorts" : "Shorts pay longs"} ${pctOfE6(perEightHours(v.rateE6))} per 8h`;
+  const who = v.payer === "nobody" ? "No funding right now" : `${v.payer === "longs" ? "Longs" : "Shorts"} pay ${pctOfE6(perEightHours(v.rateE6))} per 8h`;
   let s = who + (v.halted ? " (price feed halted)" : "");
   const note = regimeNote(v.regime); if (note) s += `. ${note}`;
   if (pos && pos.notional > 0n) {

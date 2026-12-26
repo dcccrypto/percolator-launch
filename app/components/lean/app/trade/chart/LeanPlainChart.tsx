@@ -1,6 +1,7 @@
 "use client";
 
 /** The fallback when TradingView cannot be shown: candles, the same lines and bar sizes, nothing else. Same data source, so it can never say something different. */
+import { PHONE } from "../../terminal/kept";
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { CandlestickSeries, ColorType, createChart, createSeriesMarkers, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { useChartTheme } from "@/hooks/useChartTheme";
@@ -39,6 +40,8 @@ export const LeanPlainChart: FC<{ slab: string; mint: string | null; provider: C
       grid: { vertLines: { color: theme.gridColor }, horzLines: { color: theme.gridColor } },
       timeScale: { timeVisible: true, borderColor: theme.borderColor },
       rightPriceScale: { borderColor: theme.borderColor },
+      // the stacked layout: the wheel is the page's, not the chart's
+      ...(window.matchMedia?.(PHONE).matches ? { handleScroll: { mouseWheel: false }, handleScale: { mouseWheel: false } } : {}),
     });
     const s = chart.addSeries(CandlestickSeries, { upColor: theme.upColor, downColor: theme.downColor, borderVisible: false, wickUpColor: theme.upColor, wickDownColor: theme.downColor });
     series.current = s;

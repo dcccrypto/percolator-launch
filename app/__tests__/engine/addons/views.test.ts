@@ -114,7 +114,7 @@ describe("funding view = the e2e reference formula", () => {
     expect(fundingForPosition(v, { side: "long", notional: 1_000_000_000n })).toBe(300_000n);
     expect(fundingForPosition(v, { side: "short", notional: 1_000_000_000n })).toBe(-300_000n);
     const line = fundingLine(v, { side: "long", notional: 1_000_000_000n });
-    expect(line).toContain("Longs pay shorts 0.030% per 8h"); expect(line).toContain("you would pay ~$0.30 per 8h");
+    expect(line).toContain("Longs pay 0.030% per 8h"); expect(line).toContain("you would pay ~$0.30 per 8h");
   });
   it("premium neutral and no base: nobody pays; cap clamps; too-soon cranks send nothing", () => {
     const v0 = fundingView(relay(), mkt(), 1040n);
