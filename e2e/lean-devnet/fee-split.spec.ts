@@ -7,6 +7,7 @@ import { Keypair } from "@solana/web3.js";
 import fs from "node:fs";
 import path from "node:path";
 import { installWallet, Signer } from "./wallet";
+import { close, order, ticket } from "./trade";
 
 const OUT = process.env.LEAN_E2E_OUT!, TOKEN = process.env.LAUNCH_TOKEN!, PHONE = process.env.LONGTAIL_PHONE === "1";
 fs.mkdirSync(OUT, { recursive: true });
@@ -26,10 +27,7 @@ const id = (page: Page, x: string) => page.getByTestId(x).first();
 const said = async (page: Page, x: string) => ((await id(page, x).innerText({ timeout: 5_000 }).catch(() => "")) || "").replace(/\s+/g, " ").trim();
 const fits = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), "wider than the screen").toBeLessThanOrEqual(1);
 /** in and out again: 0.1 % on the way in, from the trader and from the pool as the other side: $0.20 in all for $100 */
-async function round(page: Page, usd: string) {
-  await expect(id(page, "seat-size-input")).toBeVisible({ timeout: 90_000 }); await id(page, "seat-size-input").fill(usd); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 60_000 }); await id(page, "seat-submit").click();
-  await expect(id(page, "seat-position")).toBeVisible({ timeout: 45_000 }); await expect(id(page, "seat-close")).toBeEnabled({ timeout: 45_000 }); await id(page, "seat-close").click(); await expect(page.getByTestId("seat-position")).toHaveCount(0, { timeout: 45_000 });
-}
+async function round(page: Page, usd: string) { await order(page, "long", usd); await close(page); }
 
 test("the creator's fees", async ({ page, context }) => {
   test.setTimeout(12 * 60_000); await installWallet(context, signer);
@@ -41,7 +39,7 @@ test("the creator's fees", async ({ page, context }) => {
     const t = (await page.getByTestId("launch-done").innerText()).replace(/\s+/g, " "); expect(t).toMatch(/\d+% of it is yours( and \d+% goes into your liquidity)?, see My markets/); return t.match(/Trading fee.{0,120}/i)?.[0];
   });
   const market = (await id(page, "launch-done").getAttribute("data-market"))!;
-  await step(page, "first trade", async () => { await id(page, "launch-trade").click(); await expect(id(page, "seat-money")).toBeVisible({ timeout: 150_000 }); await id(page, "seat-money").fill("200"); await round(page, "100"); return page.url(); });
+  await step(page, "first trade", async () => { await id(page, "launch-trade").click(); await expect(id(page, "lean-market-header")).toBeVisible({ timeout: 90_000 }); await ticket(page); await expect(id(page, "seat-money")).toBeVisible({ timeout: 150_000 }); await id(page, "seat-money").fill("200"); await round(page, "100"); return page.url(); });
   const mine = async () => { await page.goto("/my-markets"); await expect(id(page, `lean-my-market-${market}`)).toBeVisible({ timeout: 90_000 }); await expect(id(page, `earnings-${market}`)).toBeVisible({ timeout: 60_000 }); await fits(page); };
   await step(page, "fees claimed to the wallet", async () => { await mine(); await expect(id(page, `earnings-claim-${market}`)).toBeEnabled({ timeout: 30_000 }); await id(page, `earnings-claim-${market}`).click(); await expect(id(page, `earnings-said-${market}`)).toContainText("in your wallet", { timeout: 60_000 }); await expect(id(page, `earnings-claimable-${market}`)).toHaveText("$0.00", { timeout: 30_000 }); return said(page, `earnings-said-${market}`); });
 });
