@@ -6,7 +6,7 @@ import { Keypair } from "@solana/web3.js";
 import { PORTFOLIO_SIZE, companions, startWindDown } from "@percolator/lean";
 import { planLpWithdraw, readLiquidity, lockLine } from "@/lib/engine/addons/views/lp-withdraw";
 import { readLeft } from "@/lib/engine/addons/my-money";
-import { othersIn } from "@/lib/engine/addons/seat/losers";
+import { othersIn } from "./settle-first";
 import { planLeave, planOf } from "@/lib/engine/addons/seat/plans";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { refuseEnd } from "@/lib/engine/send";

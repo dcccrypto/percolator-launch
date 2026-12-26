@@ -37,8 +37,8 @@ export const FeesToLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; e: Ear
     finally { pressed.free(); setBusy(false); invalidateReads(); await Promise.all([st.mutate(), after()]).catch(() => {}); setTimeout(() => { invalidateReads(); void st.mutate(); void after().catch(() => {}); }, 1_500); } // the app's RPC repeats an answer for a second
   };
   return (
-    <div data-testid={`fees-in-${id}`} className="mt-2">
-      {!open ? <Button kind="quiet" data-testid={`fees-in-open-${id}`} icon="plus" onClick={() => setOpen(true)}>Add your fees to the liquidity</Button> : (
+    <div data-testid={`fees-in-${id}`} className="mt-1">
+      {!open ? <Button kind="quiet" className="-ml-3.5" data-testid={`fees-in-open-${id}`} icon="plus" onClick={() => setOpen(true)}>Add your fees to the liquidity</Button> : (
         <div className="flex flex-col gap-2 border-t border-line pt-2">
           <p className="flex flex-wrap items-center gap-1 text-soft">Your fees into the liquidity: it earns the spread and loses when traders win. <Help label="adding your fees to the liquidity">Filled in: what waits in the market. What was paid to your wallet before goes in too: type the amount. {beforeDepositLine}</Help></p>
           {st.data?.stays ? <p data-testid={`fees-in-shut-${id}`} className="text-soft">This market takes no more liquidity. Your fees stay yours to claim.</p> : st.error && !st.data ? <p className="text-warn">Your wallet could not be read. It retries on its own.</p> : (

@@ -23,7 +23,7 @@ import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { openTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
 import { moneyToast } from "@/components/lean/addons/money-toast";
-import { planClearRecords, planSettleOthers, withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
+import { planSettleOthers, withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { planEndMarket } from "@/lib/engine/addons/seat/plans";
 import { outcomeOf, UNCLEAR_MS, type Settle } from "@/hooks/lean/useTypedAmount";
 import { notePress } from "@/lib/obs/report/client";
@@ -58,10 +58,8 @@ export interface MarketLimitsData {
   /** one press of Withdraw (market liquidity): fresh read, test run of the exact transaction, then the wallet prompt. The answer lands in `lpResults`. */
   lpWithdraw: (a: { cfgAddress: PublicKey; amount: bigint }, settle?: Settle) => Promise<void>;
   /** "End the market": it has had no price for a day, and that keeps the liquidity in (one wallet prompt; it ends for everybody) */
-  endMarket?: (a: { market: PublicKey; dex: PublicKey }) => Promise<void>;
-  /** takes finished positions off the books, so that the liquidity comes free */
-  clearRecords?: (cfgAddress: PublicKey) => Promise<void>;
-  /** positions that others left open in a market that has ended and that keep its liquidity in */
+  endMarket?: (cfgAddress: PublicKey) => Promise<void>;
+  /** positions that others left behind and that keep the liquidity in: as many as one transaction takes */
   settleOthers?: (cfgAddress: PublicKey) => Promise<void>;
   lpResults: readonly LpResult[];
   dismissLpResult: (id: number) => void;
@@ -190,8 +188,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       }, `Closed ${percent} % of the position`, ...onPosition(cfgAddress, true, shown));
     },
     enableTrading: (a, settle) => run("enable trading", (d) => openTradingFlow(d, a), settle, "Trading is open"),
-    endMarket: (a) => run("end the market", (d) => told("End the market", "The market has ended. Now withdraw.", d, (s) => runPlan(s, "Approve it in your wallet: the market ends for everybody.", () => planEndMarket(s.ctx, { ...a, wallet: s.wallet.publicKey }))), undefined, "The market has ended. Now withdraw.").finally(() => setPressCount((n) => n + 1)),
-    clearRecords: (cfgAddress) => run("clear finished positions", (d) => told("Clear finished positions", "Cleared. Now withdraw.", d, (s) => runPlan(s, "Clearing finished positions…", () => planClearRecords(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "Cleared. Now withdraw.").finally(() => setPressCount((n) => n + 1)),
+    endMarket: (cfgAddress) => run("end the market", (d) => told("End the market", "The market has ended. Now withdraw.", d, (s) => runPlan(s, "Approve it in your wallet: the market ends for everybody.", () => planEndMarket(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "The market has ended. Now withdraw.").finally(() => setPressCount((n) => n + 1)),
     settleOthers: (cfgAddress) => run("settle open positions", (d) => told("Settle open positions", "Settled. The page shows what is left.", d, (s) => runPlan(s, "Settling what others left open…", () => planSettleOthers(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "Settled. The page shows what is left.").finally(() => setPressCount((n) => n + 1)),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a, settle) => {

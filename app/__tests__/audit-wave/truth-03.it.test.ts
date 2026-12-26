@@ -77,7 +77,7 @@ describe.skipIf(!SDK)("aw-app-truth-1225-03: LiquidityWithdrawPanel omits unsett
       fullBtnCode: res.code,
     });
     // the loss is off the balance already, and the position that a trader left behind goes with the same press (aw3-07): the number in the box is what comes out
-    expect(fullBtnAmount).toBe(lpAcct.equity); expect(st.ends).toMatchObject({ clear: true, left: 0 }); expect(st.ends.others!.length).toBeGreaterThan(0);
+    expect(fullBtnAmount).toBe(lpAcct.equity); expect(st).toMatchObject({ left: 0, by: null }); expect(st.settles).toBeGreaterThan(0);
     expect(res.ok).toBe(true); expect(w.portfolio(x.keys.lpPortfolio).capital).toBe(0n);
   }, 60_000);
 

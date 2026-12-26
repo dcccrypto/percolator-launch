@@ -17,21 +17,6 @@
  "components/lean/app/OwnerNotices.tsx": {
   "control": 1
  },
- "components/lean/app/pages/LeanMyMarkets.tsx": {
-  "control": 1,
-  "size": 6
- },
- "components/lean/app/pages/LeanPortfolio.tsx": {
-  "size": 2
- },
- "components/lean/app/pages/portfolio/History.tsx": {
-  "control": 1,
-  "size": 4
- },
- "components/lean/app/pages/portfolio/Positions.tsx": {
-  "control": 1,
-  "size": 10
- },
  "components/lean/app/shared.tsx": {
   "control": 2
  },

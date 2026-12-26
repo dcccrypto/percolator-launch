@@ -47,7 +47,7 @@ export const ToastCard: FC<{ t: ToastState; onClose?: () => void }> = ({ t, onCl
       <div className="flex items-start gap-2.5 py-2.5 pl-3 pr-1.5">
         <span className={`mt-px ${bad ? "text-short" : t.stage === "done" ? "text-long" : "text-act"}`}>{bad ? <Icon name="warn" /> : t.stage === "done" ? <Icon name="check" /> : <Spinner size={16} />}</span>
         <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold">{t.title}</div>
+          <div className={`font-semibold ${t.plain ? "[overflow-wrap:anywhere]" : "truncate"}`}>{t.title}</div>
           {t.plain && !t.text ? null : <div className="text-soft">{t.text ?? NOW[t.stage]}</div>}
           {bad && !t.plain ? <div className="mt-0.5">{t.moved === null || t.moved === undefined ? "It may still go through. Look at your position before you try again." : t.moved ? "Money moved: look at your position." : "No money moved."}{t.next ? ` ${t.next}` : ""}</div> : null}
           {t.href ? <a href={t.href} target="_blank" rel="noreferrer" className="relative text-act hover:underline before:absolute before:-inset-2 before:content-['']">View transaction</a> : null}

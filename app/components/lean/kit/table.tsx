@@ -1,7 +1,7 @@
 "use client";
 /**
  * The one table: rows of 40 px, figures on the right, every column that has a `sort` can be sorted by a press (high first, low first, the list's own order again; what is not known stays last).
- * On a phone a row is a card: `phone` says where a column goes there: "lead" top left, "side" top right, "fact" a labelled figure under them (the default), "foot" across the bottom, "hide".
+ * On a phone a row is a card: `phone` says where a column goes there: "lead" top left, "side" top right, "fact" a labelled figure under them (the default), "end" the last place on the right (a button), "foot" across the bottom, "hide".
  * A number in a cell is a Figure, which brings its own font; words stay words.
  * With `href` the whole row leads to a page, by one real link in its first cell; what can be pressed inside the row stays its own.
  */
@@ -12,7 +12,7 @@ import { Skeleton } from "./state";
 
 export interface Column<R> {
   id: string; label: ReactNode; cell: (row: R) => ReactNode; /** what it is sorted by; null = not known */ sort?: (row: R) => number | string | bigint | null | undefined;
-  align?: "left" | "right" | "center"; phone?: "lead" | "side" | "fact" | "foot" | "hide"; /** gone below this width: what few need */ from?: "lg" | "xl"; /** any CSS width */ width?: string; title?: string; testid?: string;
+  align?: "left" | "right" | "center"; phone?: "lead" | "side" | "fact" | "end" | "foot" | "hide"; /** gone below this width: what few need */ from?: "lg" | "xl"; /** any CSS width */ width?: string; title?: string; testid?: string;
 }
 export interface SortState { id: string; down: boolean }
 export const nextSortState = (cur: SortState | null, id: string): SortState | null => (cur?.id !== id ? { id, down: true } : cur.down ? { id, down: false } : null);
@@ -24,7 +24,7 @@ export function sortRows<R>(rows: readonly R[], cols: readonly Column<R>[], s: S
   return rows.map((r, i) => ({ r, i, v: by(r) })).sort((a, b) => (known(a.v) && known(b.v) ? (s.down ? -1 : 1) * order(a.v, b.v) : Number(known(b.v)) - Number(known(a.v))) || a.i - b.i).map((x) => x.r);
 }
 
-const PHONE = { lead: "max-md:order-1 max-md:justify-self-start max-md:min-w-0 max-md:max-w-full", side: "max-md:order-2 max-md:justify-self-end max-md:text-right", fact: "max-md:order-3 max-md:flex max-md:min-w-0 max-md:justify-between max-md:gap-2 max-md:before:font-sans max-md:before:tracking-normal max-md:before:text-soft max-md:before:content-[attr(data-label)]", foot: "max-md:order-4 max-md:col-span-2", hide: "max-md:hidden" } as const;
+const PHONE = { lead: "max-md:order-1 max-md:justify-self-start max-md:min-w-0 max-md:max-w-full", side: "max-md:order-2 max-md:justify-self-end max-md:text-right", fact: "max-md:order-3 max-md:flex max-md:min-w-0 max-md:justify-between max-md:gap-2 max-md:before:font-sans max-md:before:tracking-normal max-md:before:text-soft max-md:before:content-[attr(data-label)]", end: "max-md:order-4 max-md:col-start-2 max-md:justify-self-end", foot: "max-md:order-4 max-md:col-span-2", hide: "max-md:hidden" } as const;
 const FROM = { lg: "max-lg:md:hidden", xl: "max-xl:md:hidden" } as const;
 const ALIGN = { left: "md:text-left", right: "md:text-right", center: "md:text-center" } as const;
 
@@ -59,7 +59,7 @@ export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen
             <Fragment key={r === null ? n : rowKey(r)}>
             {over ? <tr role="row" className="border-t border-line max-md:block"><td role="cell" colSpan={columns.length} className="px-3 pb-1.5 pt-4 text-left text-label text-soft max-md:block">{over}</td></tr> : null}
             <tr role="row" data-testid={r === null ? undefined : rowTestid} aria-current={on || undefined} {...(r !== null ? rowProps?.(r) : {})} onClick={r !== null && onRow ? (e) => { if (!(e.target as HTMLElement).closest("a,button,input,label,summary")) onRow(r); } : undefined}
-              className={`relative border-t border-line transition-colors duration-[120ms] md:h-10 max-md:grid max-md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] max-md:items-center max-md:gap-x-6 max-md:gap-y-1 max-md:px-3 max-md:py-2.5 ${to || onRow ? "cursor-pointer hover:bg-raised" : ""} ${on ? "bg-act-soft shadow-[inset_2px_0_var(--act)]" : ""}`}>
+              className={`relative border-t border-line transition-colors duration-[120ms] md:h-10 max-md:grid max-md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] max-md:items-start max-md:gap-x-6 max-md:gap-y-1 max-md:px-3 max-md:py-2.5 ${to || onRow ? "cursor-pointer hover:bg-raised" : ""} ${on ? "bg-act-soft shadow-[inset_2px_0_var(--act)]" : ""}`}>
               {columns.map((c, i) => {
                 const p = place(c), body = r === null ? <Skeleton w={c === lead ? "9ch" : "6ch"} /> : c.cell(r);
                 return (

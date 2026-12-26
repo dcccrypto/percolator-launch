@@ -130,7 +130,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
           <Card testid="creator-move" pad className="max-lg:order-2">
             {!ended ? <Segmented label="Take out or add" value={move} onChange={setMove} options={[{ id: "out", label: "Take out", testid: "creator-move-out" }, { id: "add", label: "Add", testid: "creator-move-add" }]} /> : <h2 className="text-lead font-semibold">Take out</h2>}
             {move === "out" || ended
-              ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={cfg} wallet={wallet!} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} onEnd={lm.endMarket} onClear={lm.clearRecords} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} />
+              ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={cfg} wallet={wallet!} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} onEnd={lm.endMarket} onSettle={lm.settleOthers} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} />
               : <div className="mt-3"><AddLiquidity key={wallet!.toBase58()} ctx={ctx} wallet={wallet!} market={it.address} disabled={busy} onSent={noteSent} after={() => { void liq.mutate(); void lm.refresh(); }} /></div>}
           </Card>
         ) : <div className="max-lg:order-2">{wallet ? <Card pad testid="creator-readonly"><p className="text-soft">Only the wallet that provides this market&apos;s liquidity can move it.</p></Card> : <ConnectPrompt what="see this market's result and move your money" testid="creator-connect" />}</div>}
@@ -169,7 +169,7 @@ export default function LeanCreatorMarket() {
             <Card pad testid="creator-closed">
               <p className="text-soft">This market is closed. Liquidity left in it may still be paid: press Withdraw to find out.</p>
               <BufferPanel ctx={ctx} wallet={wallet} market={gone.market} disabled={busy} title="Loss buffer" />
-              {gone.riskCfg && gone.lpAuth?.equals(wallet) ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={gone.riskCfg} wallet={wallet} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} /> : null}
+              {gone.riskCfg && gone.lpAuth?.equals(wallet) ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={gone.riskCfg} wallet={wallet} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} onEnd={lm.endMarket} onSettle={lm.settleOthers} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} /> : null}
             </Card>
           ) : !m.items ? (m.error || m.addonsError ? <Notice tone="warn" testid="creator-error">The market could not be read. Trying again.</Notice> : <Card testid="creator-loading"><Rows n={3} /></Card>)
           : <Notice testid="creator-none" action={<ButtonLink href="/portfolio" size="s">Portfolio</ButtonLink>}>There is no market at this address.</Notice>}

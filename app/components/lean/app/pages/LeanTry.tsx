@@ -2,8 +2,8 @@
 
 /** /try: how to try the devnet app in five minutes: wallet on devnet, test funds, a first trade, what is limited today, and a way to tell us what broke. */
 import { useState } from "react";
-import { Button, ButtonLink, Segmented, TextArea } from "../../kit";
-import { Notice, PageShell, Panel } from "../ui";
+import { Button, ButtonLink, Icon, Segmented, TextArea, ring } from "../../kit";
+import { PageShell, Panel } from "../ui";
 
 type Kind = "bug" | "idea" | "other";
 const KINDS: readonly { id: Kind; label: string; testid: string }[] = [{ id: "bug", label: "A fault", testid: "lean-feedback-kind-bug" }, { id: "idea", label: "An idea", testid: "lean-feedback-kind-idea" }, { id: "other", label: "Other", testid: "lean-feedback-kind-other" }];
@@ -51,25 +51,25 @@ export default function LeanTry() {
       <Panel title="2. Get test funds" testid="lean-try-funds" right={<ButtonLink href="/faucet" kind="act" size="s">Open faucet</ButtonLink>}>
         <p className="text-soft">Connect your wallet and claim test USDC, plus a little devnet SOL for fees.</p>
       </Panel>
-      <Panel title="3. Make a trade" testid="lean-try-trade" right={<ButtonLink href="/markets" kind="act" size="s">Pick a market</ButtonLink>}>
+      <Panel title="3. Make a trade" testid="lean-try-trade" right={<ButtonLink href="/markets" size="s">Pick a market</ButtonLink>}>
         <p className="text-soft">Deposit, open a long or a short, close it, withdraw.</p>
       </Panel>
-      <Panel title="4. Launch your own market" testid="lean-try-launch" right={<ButtonLink href="/create" kind="act" size="s">Launch</ButtonLink>}>
+      <Panel title="4. Launch your own market" testid="lean-try-launch" right={<ButtonLink href="/create" size="s">Launch</ButtonLink>}>
         <p className="text-soft">Pick a token and set the dials. It opens for trading in about a minute.</p>
       </Panel>
-      <details data-testid="lean-try-limits" className="text-soft">
-        <summary className="cursor-pointer">Good to know</summary>
-        <ul className="mt-2 list-disc space-y-1 pl-5">
+      <details data-testid="lean-try-limits" className="group rounded-panel bg-panel px-3 text-soft">
+        <summary className={`flex min-h-10 cursor-pointer select-none list-none items-center gap-1.5 rounded-[3px] text-lead font-semibold text-ink hover:text-act [&::-webkit-details-marker]:hidden ${ring}`}><Icon name="right" size={14} className="transition-transform duration-[120ms] group-open:rotate-90 motion-reduce:transition-none" />Good to know</summary>
+        <ul className="list-disc space-y-1 pb-3 pl-5">
           <li>Test network only. Balances and markets can be reset without notice. Beta software, not audited.</li>
           <li>A market with no recent price pauses by itself, until a price lands.</li>
           <li>If the network is busy, wait a few seconds and press again. Your funds are not touched.</li>
-          <li>More devnet SOL: <a className="underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a></li>
+          <li>More devnet SOL: <a className="text-act hover:underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a></li>
         </ul>
       </details>
       <Panel title="Tell us what broke" testid="lean-try-feedback">
         <FeedbackBox />
       </Panel>
-      <Notice tone="info">Questions or ideas in public: <a className="underline" href="https://x.com/PercolatorTrade" target="_blank" rel="noreferrer">@PercolatorTrade</a> on X.</Notice>
+      <p className="px-3 pt-2 text-soft">Questions or ideas in public: <a className="text-act hover:underline" href="https://x.com/PercolatorTrade" target="_blank" rel="noreferrer">@PercolatorTrade</a> on X.</p>
     </PageShell>
   );
 }

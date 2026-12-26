@@ -39,7 +39,6 @@ export function LeanHome() {
     <div data-testid="lean-home" data-engine="lean" className="mx-auto flex w-full max-w-[1200px] flex-col gap-1 px-1 pb-6">
       <section className="grid items-end gap-x-8 px-3 pb-4 pt-6 sm:pt-10 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="min-w-0">
-          <p className="mb-2 text-label font-semibold uppercase tracking-[0.2em] text-act">{devnet ? "// solana devnet" : "// solana"}</p>
           <h1 className="max-w-[20ch] text-balance font-display text-3xl font-semibold text-ink sm:text-4xl lg:text-5xl lg:leading-[1.1]">
             Trade Solana tokens with leverage, or launch a market for one.
           </h1>

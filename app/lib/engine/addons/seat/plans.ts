@@ -1,19 +1,19 @@
 /** The transactions of a seat that the wallet signs: open and pay in, take out, and the close that works without price servers. Every plan reads the seat afresh, so a repeat never does a step twice. */
 import { rentFor } from "../../rent";
 import { ComputeBudgetProgram, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
-import { PORTFOLIO_SIZE, STATUS, claimResolved, claimable, createProgramAccount, marketsOf, parseMarket, parsePortfolio, resolveMarket, simulateRefresh, startWindDown, withdrawable, type Market, type Portfolio, companions, SIDE } from "@percolator/lean";
+import { PORTFOLIO_SIZE, STATUS, createProgramAccount, marketsOf, parseMarket, parsePortfolio, simulateRefresh, startWindDown, withdrawable, type Market, type Portfolio, companions, SIDE } from "@percolator/lean";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import type { AddonsContext } from "../context";
 import type { EnginePlan } from "../../types";
 import { ENGINE_TX_COMPUTE_UNITS, endPress } from "../../send";
 import { inDexOf } from "../in-dex";
-import { feedProofOf, oldPrice, planCrankRelay, planRcExit, readLimitsInput } from "../views/rc";
+import { feedProofOf, oldPrice, parseOwnedRiskCfg, planCrankRelay, planRcExit, readLimitsInput } from "../views/rc";
 import { freeOf } from "./free";
 import * as O from "./orders";
-import { keyWorks, readSeat, readSeatView } from "./read";
+import { keyWorks, poolOf, readSeat, readSeatView } from "./read";
 import { askOver, endSlots, mayAll, owesGain, ownWish, paysOut, poolAlive, type Step } from "./way-out";
-import { AT_ONCE, bookLoss, gainStuck, othersIn, takeOut, unpaid, whoOwes } from "./losers";
-import { FORCED, GAIN_COMES, GAIN_WAITS, laterEmpty, noPriceYet, NO_NEW_PRICE, NOT_IN_TIME, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
+import { FRONT, UNREAD, freeing, gainStuck, readCrowd, unpaid, wayOf, type Way } from "../held";
+import { FORCED, GAIN_COMES, NOT_NEEDED, GAIN_WAITS, laterEmpty, noPriceYet, NO_NEW_PRICE, NOT_IN_TIME, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
 import { slotsToText } from "../../slot-time";
 
 /** how long a trading key works, in slots: 7 days at 0.4 s a slot, about 4 where slots are shorter (the words say which) */
@@ -69,40 +69,10 @@ export async function planRemoveKey(a: Base & { key: PublicKey }): Promise<Engin
 
 export { inDexOf };
 
-/**
- * What anybody may send so that a market pays the gain it still owes a seat without a position. Core pays a market's gains all or not at all, out of losses that are settled, and the
- * pool's own loss is settled only when somebody touches the pool: that comes first, then whoever else has lost (losers.ts). In a market that has ended their positions go too, and once it is
- * empty the gain is claimed. `more`: that is not all of it yet, and the next press goes on.
- */
-async function releaseGain(ctx: AddonsContext, pool: O.Pool, account: PublicKey, book: Portfolio, was: ReadonlyMap<string, Market>, slot: bigint): Promise<{ ixs: TransactionInstruction[]; markets: ReadonlyMap<string, Market>; /** the gain is claimed: the account holds nothing in the market after it */ claims: boolean; /** and it is this much; null = only the program knows */ pays: bigint | null; more?: boolean; /** so much of the gain is not paid: the losers left less than the winners won */ cut?: bigint }> {
-  const nothing = { ixs: [], markets: was, claims: false, pays: 0n }, id = pool.market.toBase58(), core = pool.percolator, leg = book.legs.find((l) => l.market.equals(pool.market) && l.rawBasis === 0n && l.posPnl > 0n), first = was.get(id);
-  if (!leg || !first) return nothing;
-  const claim = claimResolved(core, { market: pool.market, portfolio: account, place: leg.index });
-  if (first.status === STATUS.RESOLVED) { const pays = claimable(first, leg.posPnl); return { ...nothing, ixs: [claim], claims: true, pays, cut: leg.posPnl - pays }; }
-  const s = await ctx.lean.client.snapshot([pool.lpPortfolio]).catch(() => null), lp = s?.portfolio(pool.lpPortfolio), held = lp?.legs.find((l) => l.market.equals(pool.market));
-  const r = lp && held ? simulateRefresh(lp, s!.markets, slot) : null, ixs: TransactionInstruction[] = r?.ok ? [O.fresh(pool, pool.lpPortfolio)] : [], m = r?.ok ? r.markets.get(id)! : first, pooled: ReadonlyMap<string, Market> = r?.ok ? new Map([...was, [id, m]]) : was;
-  // a list that cannot be read holds nothing up: what is free goes out without it
-  const others = () => othersIn(ctx, pool, account).catch(() => []);
-  if (first.status === STATUS.WINDDOWN) {
-    const out = lp && held ? takeOut(pool, { address: pool.lpPortfolio, book: lp }, s!.markets, slot) : null, steps = [...(out?.ixs ?? [])]; let now: ReadonlyMap<string, Market> = out ? new Map([...was, ...out.markets]) : was;
-    const empty = () => now.get(id)!.activeLegs === 0n, ended = () => { const m = now.get(id)!, there = m.realizedPool < m.totalPosPnl ? m.realizedPool : m.totalPosPnl; return { ixs: [...steps, resolveMarket(core, { market: pool.market }), claim], markets: was, claims: true, pays: null, cut: leg.posPnl - claimable({ resolvedNum: there, resolvedDen: m.totalPosPnl }, leg.posPnl) }; };
-    if (empty()) return ended();
-    if (unpaid(book, now, slot)) {
-      let n = 0;
-      for (const o of await others()) {
-        if (n === AT_ONCE) break; if (!o.book.legs.some((l) => l.market.equals(pool.market) && l.rawBasis > 0n)) continue;
-        const x = takeOut(pool, o, now, slot); if (x) { n++; steps.push(...x.ixs); now = x.markets; }
-      }
-      if (n) return empty() ? ended() : { ixs: steps, markets: was, claims: false, pays: 0n, more: true };
-    }
-    return steps.length ? { ixs: steps, markets: now, claims: false, pays: 0n } : nothing;
-  }
-  if (unpaid(book, pooled, slot)) {
-    const o = whoOwes(await others(), book, pooled, slot, AT_ONCE);
-    if (o.who.length) return { ixs: [...ixs, ...o.who.flatMap((x) => bookLoss(pool, x.address))], markets: o.markets, claims: false, pays: 0n, ...(unpaid(book, o.markets, slot) ? { more: true } : {}) };
-  }
-  return ixs.length ? { ixs, markets: pooled, claims: false, pays: 0n } : nothing;
-}
+/** what goes in front of a withdrawal of a gain that is still owed (held.ts). What cannot be read holds nothing up: what is free goes out without it */
+const releaseGain = async (ctx: AddonsContext, pool: O.Pool, address: PublicKey, book: Portfolio, markets: ReadonlyMap<string, Market>, slot: bigint, most = FRONT): Promise<Way | null> => {
+  const market = markets.get(pool.market.toBase58()); return market ? freeing(ctx, pool, { address, book }, { market, slot, cfg: { rcLong: 0n, rcShort: 0n } }, most) : null;
+};
 /** seconds by the program's clock until the owner's ask may be taken back; the pool's own close: PUSH_LIFE slots */
 export const DROP_AFTER = 20n;
 /** may it be taken back now? null: the chain's clock cannot be read */
@@ -133,17 +103,19 @@ export async function planLeave(a: Base & { amount?: bigint }): Promise<Leave> {
   // what is done for others in front of it must never keep a person's own money: if the chain would not take it, the withdrawal goes without
   return (await wouldLand(a.ctx, a.wallet, p.instructions).catch(() => true)) ? p : leave(a, false);
 }
-type Leave = EnginePlan & { amount: bigint; closes: boolean; claims: boolean; more: boolean; /** steps for a gain that is owed are in it */ helped: boolean; /** what of the gain the market could not pay */ cut?: bigint };
+type Leave = EnginePlan & { amount: bigint; closes: boolean; claims: boolean; /** not all of the gain is paid by it, and the next press goes on */ more: boolean; /** so many of the others are still to be settled then */ left: number; /** steps for a gain that is owed are in it */ helped: boolean; /** what of the gain the market could not pay */ cut?: bigint };
 async function leave(a: Base & { amount?: bigint }, helps: boolean): Promise<Leave> {
   const { pool, wallet } = a, ctx = inDexOf(a.ctx, pool.dex), { address, seat } = await mustSeat(a), c = ctx.lean.client;
   const [s, dex] = await Promise.all([c.snapshot([seat.portfolio]), c.getDex()]);
   const book = s.portfolio(seat.portfolio), open = book.legs.some((l) => l.rawBasis > 0n), owed = !open && owesGain(book, s.markets, s.slot);
   // an amount that is there already needs none of it
-  const help = owed && helps && (a.amount === undefined || a.amount > withdrawable(book, s.markets, s.slot).amount) ? await releaseGain(ctx, pool, seat.portfolio, book, s.markets, s.slot) : { ixs: [], markets: s.markets, claims: false, pays: 0n, more: false };
+  const way = owed && helps && (a.amount === undefined || a.amount > withdrawable(book, s.markets, s.slot).amount) ? await releaseGain(ctx, pool, seat.portfolio, book, s.markets, s.slot) : null;
+  // others are settled in it as well: what the claim brings goes out with the next press, when the chain has said how much it is
+  const claims = !!way?.claims, sure = claims && !way!.who.length, help = { ixs: way?.steps ?? [], markets: way && !claims ? new Map([...s.markets, ...way.markets]) : s.markets, claims, pays: sure ? way!.pays : 0n, more: !claims && !!way?.who.length && (way.left > 0 || way.book.legs.some((l) => l.posPnl > 0n)), left: way?.left ?? 0, cut: way?.cut ?? 0n };
   // a claim empties the account's place in the market: then there is nothing left to refresh before the money goes out
-  const free = help.claims ? { amount: book.capital + (help.pays ?? 0n) } : withdrawable(book, help.markets, s.slot), after = simulateRefresh(book, help.markets, s.slot);
+  const free = claims ? { amount: book.capital + help.pays } : withdrawable(book, help.markets, s.slot), after = simulateRefresh(book, help.markets, s.slot);
   // a gain that stays unpaid keeps the account open: Core closes only an empty one, and the money that is free does not wait for it
-  const empty = help.claims ? help.pays !== null : after.ok && !after.portfolio.legs.length && after.portfolio.capital === free.amount;
+  const empty = claims ? sure : after.ok && !after.portfolio.legs.length && after.portfolio.capital === free.amount;
   // with a position the pool wants more left behind than Core does
   const [now, rules] = open ? await Promise.all([readSeatView(ctx, pool, wallet), readLimitsInput(ctx, pool.cfg, seat.portfolio)]) : [null, null];
   const most = now && rules ? freeOf(now.account, rules.input, now.core)! : free.amount, top = most < free.amount ? most : free.amount;
@@ -155,7 +127,7 @@ async function leave(a: Base & { amount?: bigint }, helps: boolean): Promise<Lea
   if (amount > top) throw new Error("That is more than you can take out right now.");
   const dest = getAssociatedTokenAddressSync(dex.quoteMint, wallet), taken = seat.asked && !open && !held ? await dropWhenDue(a, address, seat) : null;
   return {
-    label: "withdraw", signers: [], amount, closes, claims: help.claims && help.pays === null, more: !!help.more, helped: help.ixs.length > 0, ...(help.cut ? { cut: help.cut } : {}),
+    label: "withdraw", signers: [], amount, closes, claims: claims && !sure, more: help.more, left: help.left, helped: help.ixs.length > 0, ...(help.cut ? { cut: help.cut } : {}),
     instructions: [
       ...(taken ? [taken] : []),
       ...help.ixs,
@@ -179,11 +151,10 @@ export async function planDropClose(a: Base): Promise<EnginePlan> {
   if (!seat.asked) throw new Error("There is no close to cancel: it has been filled or cancelled.");
   return { label: "cancel the close", signers: [], instructions: [await dropWhenDue(a, address, seat)] };
 }
-/** Core closes nobody while the market owes them a gain (108). Then those who owe it are refreshed first, the pool among them. null: nothing is owed */
+/** Core closes nobody while the market owes them a gain (108). Then those who owe it are refreshed first. null: nothing is owed */
 async function losersFirst(from: AddonsContext, pool: O.Pool, account: PublicKey): Promise<PublicKey[] | null> {
-  const ctx = inDexOf(from, pool.dex), s = await ctx.lean.client.snapshot([account, pool.lpPortfolio]); if (!unpaid(s.portfolio(account), s.markets, s.slot)) return null;
-  const lp = simulateRefresh(s.portfolio(pool.lpPortfolio), s.markets, s.slot), book = s.portfolio(account), pooled = lp.ok ? new Map([...s.markets, ...lp.markets]) : s.markets; if (!unpaid(book, pooled, s.slot)) return [];
-  return whoOwes(await othersIn(ctx, pool, account).catch(() => []), book, pooled, s.slot, 3).who.map((o) => o.address);
+  const ctx = inDexOf(from, pool.dex), s = await ctx.lean.client.snapshot([account]); if (!unpaid(s.portfolio(account), s.markets, s.slot)) return null;
+  return ((await releaseGain(ctx, pool, account, s.portfolio(account), s.markets, s.slot, 4))?.who ?? []).filter((k) => !k.equals(pool.lpPortfolio)).slice(0, 3); // the close brings the pool up to date in any case
 }
 /** Fills the asked close at the price the market's own feed agreed on after it. Anybody may send it; the keeper does. Where no keeper looks after the market any more, its own price is too old for Core (106): then the price update goes first. Only then, since the relay refuses it (300) on a feed that is old for it and still young enough for the close. */
 export async function planSettleClose(a: Base): Promise<EnginePlan> {
@@ -242,9 +213,14 @@ export async function planEnd(a: Base): Promise<EnginePlan> {
     return null;
   });
 }
-/** The same for the owner of the liquidity (views/lp-withdraw.ts `end`): one trader who never comes back would keep all of it in for good. Always after a whole day without a price */
-export async function planEndMarket(from: AddonsContext, a: { market: PublicKey; dex: PublicKey; wallet: PublicKey }): Promise<EnginePlan> {
-  return ending(inDexOf(from, a.dex), a.market, a.wallet, async (slots) => { if (slots <= endSlots()) throw new Error(noPriceYet(slotsToText(endSlots() + 1n - slots))); return null; });
+/** The same for the owner of the liquidity: one trader who never comes back would keep all of it in for good. Always after a whole day without a price, and only while that is what holds it back: asked again at the press, of everybody in the market */
+export async function planEndMarket(from: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan> {
+  const cfg = parseOwnedRiskCfg(from, await from.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg"), ctx = inDexOf(from, cfg.dex), pool = poolOf(ctx, a.cfgAddress, cfg, cfg.marketId);
+  return ending(ctx, cfg.market, a.wallet, async (slots) => {
+    if (slots <= endSlots()) throw new Error(noPriceYet(slotsToText(endSlots() + 1n - slots)));
+    const by = wayOf(await readCrowd(ctx, pool), pool.lpPortfolio)?.by; if (by === "unread") throw new Error(UNREAD); if (by !== "end") throw new Error(NOT_NEEDED);
+    return null;
+  });
 }
 /** `leaves`: the steps that end the market and take a position out with it; null = it only ends. `slots`: the age of its price */
 async function ending(ctx: AddonsContext, market: PublicKey, wallet: PublicKey, leaves: (slots: bigint) => Promise<EnginePlan | null>): Promise<EnginePlan> {

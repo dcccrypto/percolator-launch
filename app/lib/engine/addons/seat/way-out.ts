@@ -35,7 +35,7 @@ export interface Stand {
   /** the market is on the page's list, with others trading in it */ listed: boolean;
   position: { closeSize?: bigint } | null;
   /** a gain that the market has not paid yet */ owed: boolean;
-  /** ... and that only the end of the market can pay (losers.ts onlyEndPays) */ stuck?: boolean;
+  /** ... and that only the end of the market can pay (held.ts gainStuck) */ stuck?: boolean;
   /** nothing else is in the account */ bare?: boolean;
 }
 /** slots from the ask on. A token's feed: the keeper fills it at the first price 15 slots later, usually within 20 s; then anybody may, until PUSH_LIFE. Pyth: 12 to 20 s after the ask */
@@ -95,9 +95,10 @@ function ways(x: Stand): Omit<Ways, "endIn"> {
     if (age !== null && !droppable && !paysOut(seat, slot)) return { steps: [], wait: "ask" };
     const ends = !!x.stuck && x.status === STATUS.ACTIVE && mayEnd(x.dead, x.listed);
     // what is free goes first; with nothing else in the account there is only the gain to wait for
-    return { steps: [...(ends && x.bare ? [] : ["take" as const]), ...(ends ? ["end" as const] : [])], wait: x.owed ? "gain" : null };
+    return { steps: [...(x.stuck && x.bare && x.status === STATUS.ACTIVE ? [] : ["take" as const]), ...(ends ? ["end" as const] : [])], wait: x.owed ? "gain" : null };
   }
-  const part: Step[] = paysOut(seat, slot) ? ["part"] : [];
+  // beside a position Core pays nothing out at a price that is too old (106)
+  const part: Step[] = paysOut(seat, slot) && !(x.status === STATUS.ACTIVE && x.dead !== null) ? ["part"] : [];
   if (x.status !== STATUS.ACTIVE || nothingLeft(x.position)) return { steps: ["clear", ...part], wait: null };
   // asked once in vain: only then is the price known to be dead and not just late
   if (age === null) return { steps: ["close", ...part], wait: null };
@@ -111,7 +112,7 @@ export function owesGain(p: Portfolio, markets: HealthInput["markets"], slot: bi
   const flat = (q: Portfolio) => q.legs.some((l) => l.rawBasis === 0n && l.posPnl > 0n); if (!flat(p)) return false;
   const r = simulateRefresh(p, markets, slot); return !r.ok || flat(r.portfolio);
 }
-type Known = { seat: Stand["seat"]; portfolio: Portfolio | undefined; market: Market | undefined; markets: HealthInput["markets"]; slot: bigint | null; pyth: boolean; listed: boolean; position: Stand["position"] | undefined; /** losers.ts onlyEndPays; not looked at = no */ stuck?: boolean };
+type Known = { seat: Stand["seat"]; portfolio: Portfolio | undefined; market: Market | undefined; markets: HealthInput["markets"]; slot: bigint | null; pyth: boolean; listed: boolean; position: Stand["position"] | undefined; /** held.ts gainStuck; not looked at = no */ stuck?: boolean };
 /** that state, out of what was read. `market` missing: closed and gone, or (`known` false) only not read yet */
 export function standOf(a: Known, known = true): Stand {
   const m = a.market, old = m && m.status === STATUS.ACTIVE && a.slot !== null && a.slot > m.lastOracleSlot ? a.slot - m.lastOracleSlot : 0n;

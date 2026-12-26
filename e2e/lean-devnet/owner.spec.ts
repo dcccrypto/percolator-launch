@@ -7,7 +7,7 @@ import { Keypair } from "@solana/web3.js";
 import fs from "node:fs";
 import path from "node:path";
 import { installWallet, Signer } from "./wallet";
-import { ticket } from "./trade";
+import { quiet, ticket, told } from "./trade";
 
 const OUT = process.env.LEAN_E2E_OUT || path.join(process.cwd(), "owner-out"), TOKEN = process.env.LONGTAIL_TOKEN || "Ce2gx9KGXJ6C9Mp5b5x1sn9Mg87JwEbrQby4Zqo3pump", PHONE = process.env.LONGTAIL_PHONE === "1", LIGHT = process.env.LONGTAIL_LIGHT === "1";
 fs.mkdirSync(OUT, { recursive: true });
@@ -70,7 +70,9 @@ test("an owner's money, on the creator's page and the portfolio", async ({ page,
     const text = fs.readFileSync((await file.path())!, "utf8").split("\r\n"); expect(text[0]).toContain("time (UTC)"); expect(text.length).toBeGreaterThan(1); return `${text.length - 1} rows: ${text[1]!.slice(0, 120)}`;
   });
   await step(page, "close from the portfolio", async () => {
-    await id(page, "lean-position-close").click(); await expect(id(page, "seat-close")).toBeEnabled({ timeout: 60_000 }); await id(page, "seat-close").click(); await expect(id(page, "seat-status")).toContainText("Closed", { timeout: 60_000 }); return said(page, "seat-status");
+    await quiet(page); await id(page, "lean-position-close").click(); const box = page.getByTestId("portfolio-close"); await expect(box.getByTestId("seat-close")).toBeEnabled({ timeout: 60_000 }); await box.getByTestId("seat-close").click();
+    // the close speaks in the one toast; the box stays, now with the money that waits, until it is shut
+    const word = await told(page, "done", /[Cc]losed/, 60_000); await expect(box.getByTestId("seat-withdraw")).toBeVisible({ timeout: 30_000 }); await shot(page, "closed-box", false); await id(page, "portfolio-desk-shut").click(); await expect(box).toHaveCount(0); return word;
   });
   await step(page, "move free money", async () => {
     await page.goto("/portfolio"); await expect(id(page, "portfolio-move")).toBeVisible({ timeout: 90_000 }); await id(page, "portfolio-move").click(); await id(page, "move-money-to").click();
@@ -78,8 +80,8 @@ test("an owner's money, on the creator's page and the portfolio", async ({ page,
     const a = signer.approvals; await shot(page, "move-box", false); await id(page, "move-money-submit").click(); await expect(page.getByTestId("move-money")).toHaveCount(0, { timeout: 120_000 }); expect(signer.approvals - a).toBe(2); return `$25 into ${name}`;
   });
   await step(page, "withdraw from the portfolio", async () => {
-    await page.goto("/portfolio"); await expect(id(page, "portfolio-idle-withdraw")).toBeVisible({ timeout: 90_000 }); await id(page, "portfolio-idle-withdraw").click(); await expect(id(page, "seat-withdraw")).toBeEnabled({ timeout: 90_000 }); await id(page, "seat-withdraw").click();
-    await expect(id(page, "seat-status")).toContainText("Withdrawn", { timeout: 60_000 }); return said(page, "seat-status");
+    await page.goto("/portfolio"); await expect(id(page, "portfolio-idle-withdraw")).toBeVisible({ timeout: 90_000 }); await id(page, "portfolio-idle-withdraw").click(); await expect(id(page, "seat-withdraw")).toBeEnabled({ timeout: 90_000 }); await quiet(page); await id(page, "seat-withdraw").click();
+    return told(page, "done", "Withdrawn", 60_000);
   });
   await step(page, "take the liquidity out", async () => {
     await page.goto(own); await expect(page.locator('[data-testid^="lpw-full-"]').first()).toBeVisible({ timeout: 90_000 }); await page.locator('[data-testid^="lpw-full-"]').first().click(); await page.locator('[data-testid^="lpw-submit-"]').first().click();
