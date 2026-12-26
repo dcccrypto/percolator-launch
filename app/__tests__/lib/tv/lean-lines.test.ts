@@ -63,4 +63,17 @@ describe("a level line that cannot be moved for a moment", () => {
     lines.sync(liq(0.00334));
     expect([...alive.values()]).toEqual([0.00334]);
   });
+  it("while the bars are read again the library only lists it: no second one beside it", async () => {
+    const alive = new Set<string>(); let reading = false, n = 0;
+    const chart = {
+      createShape: () => { const id = `l${++n}`; alive.add(id); return Promise.resolve(id); },
+      getShapeById: (id: string) => { if (reading || !alive.has(id)) throw new Error("no such drawing"); return { setPoints: () => {}, setProperties: () => {} }; },
+      getAllShapes: () => [...alive].map((id) => ({ id, name: "horizontal_line" })), removeEntity: (id: string) => { alive.delete(id); },
+    };
+    const lines = new PositionLines(() => chart as never, () => 1000), entry = { entry: { price: 0.07, color: "#fff", style: 2 as const, width: 1 as const, text: "Your entry" } };
+    lines.sync(entry); await Promise.resolve();
+    reading = true; lines.sync(entry); await Promise.resolve(); reading = false; lines.sync(entry); await Promise.resolve();
+    expect([...alive]).toEqual(["l1"]);
+    alive.clear(); lines.sync(entry); await Promise.resolve(); expect([...alive]).toEqual(["l2"]); // really gone: drawn again
+  });
 });
