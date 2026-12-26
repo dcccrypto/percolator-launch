@@ -37,10 +37,10 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(({ kind, size, 
 ));
 Button.displayName = "Button";
 
-/** the same button where the press goes to another page. Another site opens in a new tab */
-export const ButtonLink: FC<{ href: string; kind?: ButtonKind; size?: ButtonSize; full?: boolean; icon?: IconName; className?: string; children: ReactNode; "data-testid"?: string; onClick?: () => void }> = ({ href, kind, size, full, icon, className = "", children, ...rest }) => {
+/** the same button where the press goes to another page. Another site opens in a new tab, unless the way leads back (`here`) */
+export const ButtonLink: FC<{ href: string; kind?: ButtonKind; size?: ButtonSize; full?: boolean; icon?: IconName; className?: string; here?: boolean; children: ReactNode; "data-testid"?: string; onClick?: () => void }> = ({ href, kind, size, full, icon, here, className = "", children, ...rest }) => {
   const cls = `${buttonCls(kind, size, full)} ${className}`, inside = <>{icon ? <Icon name={icon} size={size === "s" ? 14 : 16} /> : null}<span className="truncate">{children}</span></>;
-  return /^https?:/.test(href) ? <a data-k="button" href={href} target="_blank" rel="noreferrer" className={cls} {...rest}>{inside}</a> : <Link data-k="button" href={href} className={cls} {...rest}>{inside}</Link>;
+  return /^https?:/.test(href) ? <a data-k="button" href={href} {...(here ? {} : { target: "_blank", rel: "noopener noreferrer" })} className={cls} {...rest}>{inside}</a> : <Link data-k="button" href={href} className={cls} {...rest}>{inside}</Link>;
 };
 
 /** a button that is only a picture: `label` is what it does, for a screen reader and as its title */
