@@ -90,3 +90,22 @@ describe("F5: a small slip after the rent is paid", () => {
   });
 });
 
+describe("F6: a sleeping feed whose pools stand off the price", () => {
+  const sleeping = async () => {
+    const { mint, pools } = w.add({ pools: [{ dex: "ps", liq: 60_000 }, { dex: "rc", liq: 70_000 }, { dex: "r4", liq: 65_000 }] }); c.fund(mint); expect((await ask(mint)).status).toBe("created");
+    const logged = JSON.stringify(c.sigs.map((s) => s.memo)), own = pools.filter((p) => logged.includes(p));
+    t += 24 * HOUR; c.slot += 200_000; resetCollectCache();
+    return { mint, own, free: pools.filter((p) => !own.includes(p)) };
+  };
+  it("is not woken, and the quote says why", async () => {
+    const { mint, own, free } = await sleeping();
+    own.forEach((p) => { const x = pair(mint, p); x.priceUsd = String(Number(x.priceUsd) * 1.05); x.priceNative = String(Number(x.priceNative) * 1.05); shrink(mint, p, 0.5); }); free.forEach((p) => shrink(mint, p, 3));
+    const sent = c.sent.length;
+    for (const quote of [true, false]) { const r = await ask(mint, quote); expect(r.status === "refused" && r.reasons[0]).toMatch(/more than 2% from the token's price/); }
+    expect(c.sent).toHaveLength(sent);
+  });
+  it("on the price it is woken as before", async () => {
+    const { mint } = await sleeping(); expect((await ask(mint, true)).status).toBe("asleep"); expect((await ask(mint)).status).toBe("woken");
+  });
+});
+

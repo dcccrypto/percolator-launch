@@ -415,8 +415,18 @@ async function spreadFor(d: Deps, mint: string, v: Pick<Verdict, "ageHours" | "p
 
 const DRY = `This token's price feed was made from pools that hold less than ${usd(SERVERS_SIDE_USD)} on a side now, and a feed keeps its pools for good. The token trades in other pools, but no price can come from them, so it cannot get a new market for now.`;
 /** none of the pools that the feed was made from can give it a price: the servers drop one that has too little on a side. One that is not among the token's 30 deepest has next to nothing */
-const isDry = (e: FeedEvent, pools: TokenFacts["pools"]): boolean =>
-  !e.p.some(([, at]) => pools.some((p) => p.pool === at && Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= SERVERS_SIDE_USD));
+const isDry = (e: FeedEvent, pools: TokenFacts["pools"]): boolean => !kept(e, pools).length;
+/** the feed's pools that the servers still read */
+const kept = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] =>
+  pools.filter((p) => e.p.some(([, at]) => p.pool === at) && Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= SERVERS_SIDE_USD);
+/** the servers post nothing while those pools and Jupiter are further apart than this from each other (keeper value.ts, maxSpreadBps) */
+function isApart(e: FeedEvent, f: TokenFacts, most: number): boolean {
+  const own = kept(e, f.pools).map((p) => p.priceUsd);
+  if (!own.length || !f.jupPriceUsd) return false;
+  const all = [...own, f.jupPriceUsd].sort((a, b) => a - b), mid = (all[(all.length - 1) >> 1]! + all[all.length >> 1]!) / 2;
+  return (all.at(-1)! - all[0]!) / mid > most + 1e-9;
+}
+const APART = "The pools that this token's price feed reads are more than 2% from the token's price right now, so no price can come from them. Try again later.";
 /**
  * An existing feed: checked again before another market is built on it, with half the liquidity floor (a token near the floor must not flip between yes and no). A token
  * that collapsed since is refused; markets already on the feed keep it. A lookup that fails says nothing about the token: a feed that is running is answered. Woken if
@@ -426,8 +436,8 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   const { publishSlot } = account;
   const e = rec.event, cfg = d.cfg ?? RULES.devnet, feed = new PublicKey(e.f);
   // half the floor, and half the room above what the servers need: a token near either must not flip between yes and no
-  const kept = { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2, minQuoteSideUsd: (cfg.minQuoteSideUsd + SERVERS_SIDE_USD) / 2 };
-  const v = await collectFacts([e.m], d.fetch).then(([f]) => (f!.unchecked ? null : { ...judge(f!, kept, now), priceUsd: f!.jupPriceUsd ?? f!.pools[0]?.priceUsd ?? null, dry: isDry(e, f!.pools) })).catch(() => null);
+  const half = { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2, minQuoteSideUsd: (cfg.minQuoteSideUsd + SERVERS_SIDE_USD) / 2 };
+  const v = await collectFacts([e.m], d.fetch).then(([f]) => (f!.unchecked ? null : { ...judge(f!, half, now), priceUsd: f!.jupPriceUsd ?? f!.pools[0]?.priceUsd ?? null, dry: isDry(e, f!.pools), apart: isApart(e, f!, cfg.maxDisagreement) })).catch(() => null);
   if (v?.status === "refused") return { status: "refused", reasons: v.reasons };
   // cap from today's liquidity; if that cannot be read, from the floor of the recorded tier. Never above the cap the feed itself was given: the programs hold every market to that one
   const depth = e.t === "standard" ? cfg.standardLiquidityUsd : cfg.minLiquidityUsd, own = Number(account.capUsd / 1_000_000n);
@@ -438,6 +448,7 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   if (live) return ready;
   // whoever asks would pay, or wait three minutes, for a price that cannot come
   if (v?.dry) return { status: "refused", reasons: [DRY] };
+  if (v?.apart) return { status: "refused", reasons: [APART] };
   // creation counts as a wake, and at most one wake per feed per 5 min
   const recent = (at: number) => { const m = mine.get(e.f); return at - Math.max(m && !m.failed ? m.at : 0, rec.createdAt * 1000) < WAKE_EVERY_MS; };
   if (recent(now)) return ready;
