@@ -14,6 +14,8 @@ import { STATUS } from "@percolator/lean";
 import type { LpResult } from "@/hooks/lean/addons/useMarketLimits";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
+import { slotsToText } from "@/lib/engine/slot-time";
+import { POOL_ENDS, cutText, poolEndsIn } from "@/lib/engine/addons/seat/words";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { BusyButton, Help } from "@/components/lean/app/kit";
 import { explorerTx } from "@/components/lean/app/ui";
@@ -30,6 +32,10 @@ export interface LiquidityPanelProps {
   /** what the page says while a press runs ("Checking the withdrawal…", "Approve it in your wallet…") */
   status: string | null;
   onWithdraw: (a: { cfgAddress: PublicKey; amount: bigint }, settle?: Settle) => Promise<void>;
+  /** a market without a price that keeps the liquidity in: it ends for everybody */
+  onEnd?: (a: { market: PublicKey; dex: PublicKey }) => Promise<void>;
+  /** finished positions that still hold the liquidity: some of them are taken off the books */
+  onClear?: (cfgAddress: PublicKey) => Promise<void>;
   /** finished presses so far: a new one makes the panel read its balances again */
   pressCount: number;
   results: readonly LpResult[];
@@ -50,7 +56,7 @@ export const LpResultLine: FC<{ r: LpResult; onDismiss: (id: number) => void; la
   );
 };
 
-export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddress, wallet, busy, status, onWithdraw, pressCount, results, onDismiss }) => {
+export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddress, wallet, busy, status, onWithdraw, onEnd, onClear, pressCount, results, onDismiss }) => {
   const id = cfgAddress.toBase58().slice(0, 6);
   const amountBox = useTypedAmount(`lpw:${cfgAddress.toBase58()}`), text = amountBox.text ?? "";
   const amount = parseUnits(text, 6);
@@ -72,6 +78,14 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 {b.pendingPnl > 0n ? <span data-testid={`lpw-pending-${id}`} className="text-[var(--text-secondary)]"> (booked profit not yet paid into this account: {usdc(b.pendingPnl)}; it is not part of the balance)</span> : null}
               </p>
               <div data-testid={`lpw-lock-${id}`} data-locked={st.locked ? "1" : "0"} className="flex items-center gap-1 text-[12px] text-[var(--text-secondary)]">{said}{more ? <> <Help label="when it can be taken out">{more}</Help></> : null}</div>
+              {st.ends?.cut ? <p data-testid={`lpw-cut-${id}`} className="text-[12px] text-[var(--text-secondary)]">The gain of this liquidity is in the balance.{cutText(st.ends?.cut)}</p> : null}
+              {st.end !== undefined ? (
+                <div data-testid={`lpw-no-price-${id}`} className="flex flex-col items-start gap-2 text-[12px] text-[var(--warning)]">
+                  <p>{st.end === 0n ? POOL_ENDS : poolEndsIn(slotsToText(st.end))}</p>
+                  {st.end === 0n && onEnd ? <BusyButton size="sm" variant="secondary" className="min-h-10" data-testid={`lpw-end-${id}`} disabled={busy} onClick={() => void onEnd({ market: st.market, dex: st.cfg.dex })}>End the market</BusyButton> : null}
+                </div>
+              ) : null}
+              {st.locked && st.ends?.recordsLeft && onClear ? <BusyButton size="sm" variant="secondary" className="min-h-10 self-start" data-testid={`lpw-clear-${id}`} disabled={busy} onClick={() => void onClear(cfgAddress)}>Clear finished positions</BusyButton> : null}
               <div className="flex flex-wrap items-end gap-2">
                 <label className="text-[12px]">Amount (USDC)
                   <input data-testid={`lpw-amount-${id}`} className={field} inputMode="decimal" disabled={busy} value={text} placeholder="0.00" readOnly={amountBox.locked} onChange={(e) => amountBox.type(e.target.value)} />
