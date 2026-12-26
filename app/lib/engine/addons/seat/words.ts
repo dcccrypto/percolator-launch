@@ -97,6 +97,8 @@ export const SPOILT = "Too many of your orders failed on their own terms, so the
 export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price. What is left is yours.";
 /** beside FORCED, while the owner has not asked for all of it */
 export const FORCED_ALL = "The market may close only a part of it. If you want to be out completely, ask for all of it: it then leaves at the next agreed price.";
+/** the owner's own close, once anybody may fill it and nobody has */
+export const ASKED_YOURS = "Your close is asked, and nobody has filled it yet. Finish it yourself now, with one more confirmation in your wallet. If you wait too long, you have to ask again.";
 export const ASKED = "Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds. More than this market's liquidity can take at once goes in parts.";
 /** said on the market's page, before it happens (ops 21 and 23; op 22 is the margin line above it) */
 export const OTHERS_CLOSE = "A position under 10% margin at the market's own price is closed even if the token's price has already come back. In two more cases a position can be closed without its owner, all of it or a part: when the market's liquidity lost too much or is small for what is open (at most 10% worse than the market's price), and when one side grows to more than half of that liquidity (against the other side, within 1%). There is no fee, and what is left is the owner's.";

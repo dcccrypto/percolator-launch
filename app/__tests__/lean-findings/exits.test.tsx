@@ -157,6 +157,8 @@ describe("a close on a Pyth price can be filled from 12 to 20 s after it was ask
   it.each([[29n, false], [38n, true], [50n, true], [60n, false]])("asked %s slots ago: finish is offered %s", (age, offered) => {
     render(<SeatClose it={item({ official: true, label: "SOL", asset: "SOL" })} d={desk({ view: seatView({ side: "long", size: U, asked: true, askSlot: 1_000n - age }) })} />);
     expect(screen.queryByTestId("seat-settle") !== null).toBe(offered);
+    // nobody has filled it by then: the page does not go on saying that it closes without them
+    if (age < 55n) expect(screen.getByTestId("seat-asked").textContent).toMatch(offered ? /nobody has filled it yet\. Finish it yourself now/ : /It fills at the next price/);
   });
 });
 
