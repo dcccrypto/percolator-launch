@@ -78,3 +78,17 @@ describe("error reports are counted apart from a visitor's other calls", () => {
     expect((await call("/api/lean/tokens")).headers.get("x-ratelimit-remaining")).toBe("119");
   });
 });
+
+describe("a burst of failures is counted whole", () => {
+  it("a hundred visits refused at once are a hundred in the store", async () => {
+    vi.stubEnv("LEAN_ERROR_FALLBACK", "1"); vi.stubEnv("OBS_SINK_URL", "http://127.0.0.1:8799"); vi.stubEnv("OBS_SINK_KEY", "k");
+    const got: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_u: unknown, init: RequestInit) => { for (const e of JSON.parse(String(init.body)).events) got.push(e.visit); return new Response(null, { status: 204 }); }));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    resetServerObs();
+    for (let i = 0; i < 100; i++) noteServer({ route: "/api/rpc", status: 429, msg: "refused", visit: i.toString(16).padStart(16, "0") });
+    await flushServer();
+    expect(new Set(got).size).toBe(100);
+    vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); resetServerObs();
+  });
+});

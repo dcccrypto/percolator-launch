@@ -24,7 +24,7 @@ import { orderServersConnectSrc } from "@/lib/order-servers-csp";
 import { isBetaGateBlockedPath, isBetaGateEnabled } from "@/lib/v22/beta-gate-flag";
 import { sentryConnectSrc } from "@/lib/obs/sentry-csp";
 import { beaconConnectSrc } from "@/lib/obs/report/csp";
-import { noteServer, serverDrain, serverObsOn, visitOf } from "@/lib/obs/report/server";
+import { noteServer, visitOf } from "@/lib/obs/report/server";
 import { priceWsConnectSrc } from "@/lib/price-ws-csp";
 import { resolveServerLiveWsUrl, resolveServerPriceWsUrl } from "@/lib/price-ws-url";
 import { NextResponse } from "next/server";
@@ -599,8 +599,8 @@ export async function middleware(request: NextRequest, event?: { waitUntil(p: Pr
         reset,
       };
       console.warn("[RateLimit] Request blocked:", JSON.stringify(logContext));
-      noteServer({ route: request.nextUrl.pathname, status: 429, msg: "refused: too many requests from one address", limit: `${isRpc ? "rpc" : "api"}-${limit}-a-minute`, visit: visitOf(request.headers) });
-      if (serverObsOn()) event?.waitUntil(serverDrain());
+      const sending = noteServer({ route: request.nextUrl.pathname, status: 429, msg: "refused: too many requests from one address", limit: `${isRpc ? "rpc" : "api"}-${limit}-a-minute`, visit: visitOf(request.headers) });
+      if (sending) event?.waitUntil(sending);
 
       return new NextResponse(
         JSON.stringify({ error: "Too many requests. Please try again later." }),

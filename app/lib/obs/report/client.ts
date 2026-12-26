@@ -13,7 +13,7 @@ export const PRIMARY = "/api/lean/client-error";
 const QUEUE_KEY = "obs.queue", VISIT_KEY = "obs.visit";
 const FIRST_SEND_MS = 1_000, REPEAT_SEND_MS = 30_000, RETRY_MS = 30_000;
 const SLOW_REQUEST_MS = 8_000, HUNG_REQUEST_MS = 12_000, SLOW_PAGE_MS = 5_000, SLOW_LOAD_MS = 8_000;
-const MAX_KINDS_PER_PAGE = 150, MAX_QUEUED = 40;
+const MAX_KINDS_PER_PAGE = 150, MAX_QUEUED = 40, GIVE_UP = 50;
 
 export const obsOn = (): boolean => process.env.NEXT_PUBLIC_LEAN_ERROR_FALLBACK === "1" && typeof window !== "undefined";
 const second = (): string => process.env.NEXT_PUBLIC_OBS_BEACON_URL ?? "";
@@ -22,10 +22,10 @@ const build = (): string => process.env.NEXT_PUBLIC_SENTRY_RELEASE || process.en
 interface Entry { ev: ObsEvent; /** not yet sent */ unsent: number; sent: boolean }
 interface State {
   entries: Map<string, Entry>; recent: Array<ObsRequest & { at: number }>;
-  timer: ReturnType<typeof setTimeout> | null; due: number; visit: string; primaryDown: boolean; sending: boolean;
+  timer: ReturnType<typeof setTimeout> | null; due: number; visit: string; primaryDown: boolean; /** the last send reached neither address */ allDown: boolean; sending: boolean; failed: Map<string, number>;
   native: typeof fetch | null; installed: boolean;
 }
-const fresh = (): State => ({ entries: new Map(), recent: [], timer: null, due: 0, visit: "", primaryDown: false, sending: false, native: null, installed: false });
+const fresh = (): State => ({ entries: new Map(), recent: [], timer: null, due: 0, visit: "", primaryDown: false, allDown: false, sending: false, failed: new Map(), native: null, installed: false });
 /** one state per page, whichever chunk asks */
 const state = (): State => { const w = window as unknown as { __percObs?: State }; return (w.__percObs ??= fresh()); };
 
@@ -143,13 +143,26 @@ export async function flush(): Promise<void> {
   if (s.sending) return schedule(FIRST_SEND_MS);
   s.sending = true;
   try {
-    const kept = readQueue(); if (kept.length) writeQueue([]);
-    const b = take(), bodies = [...kept, ...(b ? split(b) : [])], failed: string[] = [];
-    for (const body of bodies) if (failed.length || !(await deliver(body))) failed.push(body);
-    if (failed.length) { writeQueue([...failed, ...readQueue()]); schedule(RETRY_MS); }
+    // written down first, taken out only when it has arrived: a page that closes mid-send loses nothing
+    const b = take();
+    if (b) writeQueue([...readQueue(), ...split(b)]);
+    let held = readQueue(); // where storage is off, this is empty and the batch goes straight out
+    if (!held.length && b) held = split(b);
+    for (const body of held) {
+      if (await deliver(body)) { s.allDown = false; s.failed.delete(body); drop(body); continue; }
+      s.allDown = true;
+      // one that is never taken must not hold up the rest for ever: to the back, and given up on after many tries
+      const times = (s.failed.get(body) ?? 0) + 1;
+      s.failed.set(body, times);
+      drop(body);
+      if (times < GIVE_UP) writeQueue([...readQueue(), body]);
+      schedule(RETRY_MS);
+      break;
+    }
     if ([...s.entries.values()].some((x) => x.unsent)) schedule(FIRST_SEND_MS);
   } catch { /* never */ } finally { s.sending = false; }
 }
+const drop = (body: string): void => { const q = readQueue(), i = q.indexOf(body); if (i >= 0) { q.splice(i, 1); writeQueue(q); } };
 
 /** the page is going away: no time to wait for an answer */
 function flushNow(): void {
@@ -157,6 +170,8 @@ function flushNow(): void {
     const s = state();
     for (let b = take(); b; b = take()) {
       for (const body of split(b)) {
+        // sendBeacon says only that it took the bytes: with both addresses gone, keep them for the next visit
+        if (s.allDown || navigator.onLine === false) { writeQueue([...readQueue(), body]); continue; }
         const to = s.primaryDown && second() ? second() : PRIMARY;
         const sent = navigator.sendBeacon?.(to, new Blob([body], { type: to === PRIMARY ? "application/json" : "text/plain" }));
         if (!sent) writeQueue([...readQueue(), body]);
@@ -215,8 +230,8 @@ function wrapWebSocket(): void {
   const Native = window.WebSocket;
   if (!Native) return;
   window.WebSocket = new Proxy(Native, {
-    construct(target, args: [string | URL, (string | string[])?]) {
-      const ws = new target(...args);
+    construct(target, args: [string | URL, (string | string[])?], made) {
+      const ws = Reflect.construct(target, args, made) as WebSocket;
       try {
         const host = new URL(String(args[0]), window.location.href).host, t0 = Date.now();
         let opened = false, closing = false;

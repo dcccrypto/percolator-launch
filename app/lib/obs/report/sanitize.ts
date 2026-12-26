@@ -29,12 +29,25 @@ export const shortAddresses = (s: string): string => s.replace(ADDRESS, (a) => `
 /** control characters that could forge a log line, colour a terminal or split a token: newlines too */
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
 const HIDDEN = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+/** RPC providers put the key in the path: the whole path goes */
+const PROVIDER = /((?:helius-rpc\.com|rpcpool\.com|alchemy\.com|alchemyapi\.io|quiknode\.pro|infura\.io|ankr\.com|triton\.one|syndica\.io|drpc\.org|blockdaemon\.com|chainstack\.com|getblock\.io)(?::\d+)?)\/[^\s"'<>)\]]+/gi;
+const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+/** lists of bytes however they are written, also when cut short: 1,2,3 · "0":65,"1":174 · <Buffer 41 ae> */
+const BYTE_LIST = /(?:(?:["']\d{1,4}["']\s*:\s*)?\b\d{1,3}\s*,\s*){15,}(?:(?:["']\d{1,4}["']\s*:\s*)?\d{1,3})?|(?:\b[0-9a-f]{2}[ ,]+){15,}[0-9a-f]{2}\b/gi;
+/** base64 of a transaction, a signed message or a key: a long run with upper, lower and a digit that no account address is */
+const RUN = /[A-Za-z0-9+/]{40,}={0,2}|[A-Za-z0-9+/]{43}=/g;
+const hideRuns = (s: string): string => s.replace(RUN, (r) => (/[A-Z]/.test(r) && /[a-z]/.test(r) && /\d/.test(r) && (r.length > 44 || /[+/=]/.test(r)) ? "[redacted]" : r));
+/** an address after a route word (/trade/<address>): shortened before the run above takes the whole path */
+const IN_PATH = /(?<=\/[a-z][a-z0-9._-]{0,40}\/)(?=[1-9A-HJ-NP-Za-km-z]*[1-9])[1-9A-HJ-NP-Za-km-z]{32,44}(?![A-Za-z0-9+=])/g;
+const short = (a: string): string => `${a.slice(0, 4)}…${a.slice(-4)}`;
+const unpercent = (s: string): string => s.replace(/(?:%[0-9A-Fa-f]{2})+/g, (m) => { try { return decodeURIComponent(m); } catch { return m; } });
 
 /** one line of safe text */
 export function cleanText(raw: unknown, max: number): string {
   if (typeof raw !== "string") return "";
-  const one = raw.slice(0, max * 8).replace(HIDDEN, "").replace(CONTROL, " ");
-  return scrubClientText(shortAddresses(one), max * 2).replace(CONTROL, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  const one = unpercent(raw.slice(0, max * 8).replace(HIDDEN, "")).replace(HIDDEN, "").replace(CONTROL, " ")
+    .replace(PROVIDER, "$1/[path]").replace(BYTE_LIST, "[redacted]").replace(UUID, "[redacted]").replace(IN_PATH, short);
+  return scrubClientText(shortAddresses(hideRuns(one)), max * 2).replace(CONTROL, " ").replace(/\s+/g, " ").trim().slice(0, max);
 }
 /** stack frames keep their line breaks */
 const cleanStack = (raw: unknown): string => (typeof raw === "string" ? raw.slice(0, 4000).split("\n").slice(0, 6).map((l) => cleanText(l, 200)).join("\n").slice(0, 700) : "");
@@ -70,8 +83,8 @@ export function cleanEvent(raw: unknown, now = Date.now()): ObsEvent | null {
   if (!msg) return null;
   const kind = (KINDS as readonly string[]).includes(r.kind as string) ? (r.kind as ObsKind) : "error";
   const level = (LEVELS as readonly string[]).includes(r.level as string) ? (r.level as ObsLevel) : "error";
-  // a sender's clock is not believed further than a day back (a queued report) or a few minutes ahead
-  const t = typeof r.t === "number" && Number.isFinite(r.t) && r.t > now - 86_400_000 && r.t < now + 300_000 ? Math.round(r.t) : now;
+  // a sender's clock is believed back as far as a report can wait (a browser's queue, the inbox while the collector is off) and a few minutes ahead
+  const t = typeof r.t === "number" && Number.isFinite(r.t) && r.t > now - 15 * 86_400_000 && r.t < now + 300_000 ? Math.round(r.t) : now;
   const out: ObsEvent = { t, kind, level, msg };
   const page = cleanPath(r.page), n = num(r.n, 100_000), stack = cleanStack(r.stack), req = cleanRequest(r.req), ms = num(r.ms, 3_600_000);
   if (page) out.page = page; if (n !== undefined && n > 1) out.n = n; if (stack) out.stack = stack; if (req) out.req = req; if (ms !== undefined) out.ms = ms;

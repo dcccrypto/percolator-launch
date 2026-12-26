@@ -24,6 +24,7 @@ export async function toSink(batch: ObsBatch, env: NodeJS.ProcessEnv = process.e
 }
 
 interface Waiting { ev: ObsEvent; n: number }
+const SEND_EVERY_MS = 5_000;
 const waiting = new Map<string, Waiting>();
 const logged = new Map<string, number>();
 let scheduled = false, lastSend = 0;
@@ -32,13 +33,15 @@ export const resetServerObs = (): void => { waiting.clear(); logged.clear(); sch
 export async function flushServer(): Promise<void> {
   scheduled = false;
   if (!sinkConfig()) return void waiting.clear(); // the log line above is all there is
-  if (!waiting.size) return;
-  const taken = [...waiting.entries()].slice(0, MAX_EVENTS);
-  for (const [k] of taken) waiting.delete(k);
   lastSend = Date.now();
-  const ok = await toSink({ v: 1, src: "server", visit: "", build: build(), browser: "", events: taken.map(([, w]) => (w.n > 1 ? { ...w.ev, n: w.n } : w.ev)) });
-  // kept for the next failure's turn, bounded
-  if (!ok) for (const [k, w] of taken) if (waiting.size < 200) waiting.set(k, { ev: w.ev, n: w.n + (waiting.get(k)?.n ?? 0) });
+  // everything that waits, a batch at a time: a burst of a hundred visitors is a hundred visitors
+  for (let left = 8; left && waiting.size; left--) {
+    const taken = [...waiting.entries()].slice(0, MAX_EVENTS);
+    for (const [k] of taken) waiting.delete(k);
+    const ok = await toSink({ v: 1, src: "server", visit: "", build: build(), browser: "", events: taken.map(([, w]) => (w.n > 1 ? { ...w.ev, n: w.n } : w.ev)) });
+    // kept for the next failure's turn, bounded
+    if (!ok) { for (const [k, w] of taken) if (waiting.size < 200) waiting.set(k, { ev: w.ev, n: w.n + (waiting.get(k)?.n ?? 0) }); return; }
+  }
 }
 
 export interface ServerEvent {
@@ -46,15 +49,16 @@ export interface ServerEvent {
   /** which limit refused it */ limit?: string; rpc?: string; ms?: number; visit?: string | null;
 }
 
-export function noteServer(e: ServerEvent): void {
+/** returns the send it started, for a runtime with its own "keep alive until" (middleware); null = nothing new to wait for */
+export function noteServer(e: ServerEvent): Promise<void> | null {
   try {
-    if (!serverObsOn()) return;
+    if (!serverObsOn()) return null;
     const ev = cleanEvent({
       t: Date.now(), kind: "server", level: e.level ?? (e.status !== undefined && e.status < 500 && e.status !== 429 ? "warn" : "error"), msg: e.msg,
       req: { path: e.route, ...(e.status !== undefined ? { status: e.status } : {}), ...(e.rpc ? { rpc: e.rpc } : {}), ...(e.ms !== undefined ? { ms: e.ms } : {}) },
       ...(e.limit ? { limit: e.limit } : {}), ...(e.visit ? { visit: e.visit } : {}),
     });
-    if (!ev) return;
+    if (!ev) return null;
     const minute = Math.floor(ev.t / 60_000), key = `${minute}|${ev.req?.path}|${ev.req?.status}|${ev.limit}|${ev.req?.rpc}|${ev.msg.replace(/\d+/g, "#")}|${ev.visit}`;
     const had = waiting.get(key);
     if (had) had.n++; else if (waiting.size < 200) waiting.set(key, { ev, n: 1 });
@@ -63,15 +67,14 @@ export function noteServer(e: ServerEvent): void {
       if (logged.size > 500) for (const [k, m] of logged) if (m < minute) logged.delete(k);
       console.warn("[obs]", JSON.stringify(ev));
     }
-    if (scheduled || !sinkConfig()) return;
+    if (scheduled || !sinkConfig()) return null;
     scheduled = true;
-    // one send a second at most, after the answer has gone out
-    const run = new Promise<void>((r) => setTimeout(r, Math.max(200, lastSend + 1_000 - Date.now()))).then(flushServer).catch(() => {});
+    // one round in five seconds at most, after the answer has gone out: a route that fails steadily must not use up the free store
+    const run = new Promise<void>((r) => setTimeout(r, Math.max(200, lastSend + SEND_EVERY_MS - Date.now()))).then(flushServer).catch(() => {});
     try { after(() => run); } catch { /* outside a request (tests, middleware): the timer still runs */ }
-  } catch { /* reporting must never break a route */ }
+    return run;
+  } catch { return null; /* reporting must never break a route */ }
 }
-/** for a runtime that has its own "keep alive until" (middleware) */
-export const serverDrain = (): Promise<void> => new Promise<void>((r) => setTimeout(r, 1_300));
 
 /** the visit that asked, when the browser said */
 export const visitOf = (h: { get(n: string): string | null }): string | null => h.get("x-visit");
