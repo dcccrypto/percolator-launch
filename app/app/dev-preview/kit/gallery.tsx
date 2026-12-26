@@ -65,7 +65,7 @@ const All: FC = () => {
       </Set>
       <Card>
         <Tabs label="Your trading" value={tab} onChange={setTab} tabs={[{ id: "p", label: "Positions", count: 2 }, { id: "t", label: "Trades" }, { id: "h", label: "Your history" }]} right={<>Open profit <Figure kind="money" v={-4_210_000n} signed /></>} />
-        <DataTable label="Markets" rows={LIST} columns={COLS} rowKey={(r) => r.name} href={() => "/markets"} chosen={(r) => r.name === "RAY"} />
+        <DataTable label="Markets" rows={LIST} columns={COLS} rowKey={(r) => r.name} href={() => "/markets"} chosen={(r) => r.name === "RAY"} before={(r, _i, sorted) => (r.name === "BONK" && !sorted ? "Launched by users" : null)} />
       </Card>
       <Card title="Table on its way, and empty"><DataTable label="Loading" rows={undefined} columns={COLS} rowKey={(r) => r.name} loading={2} /><DataTable label="Empty" rows={[]} columns={COLS} rowKey={(r) => r.name} empty={<Empty title="No open positions" action={<ButtonLink href="/markets" kind="act">Find a market</ButtonLink>}>What you hold stands here, with its profit.</Empty>} /></Card>
       <Set name="Figures">
