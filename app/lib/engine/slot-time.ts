@@ -5,7 +5,7 @@
 import type { Connection } from "@solana/web3.js";
 
 export const NOMINAL_SLOT_SECONDS = 0.4;
-let seconds = NOMINAL_SLOT_SECONDS, asked: { conn: Connection; at: number } | null = null;
+let seconds = NOMINAL_SLOT_SECONDS, asked: { conn: Connection; at: number; refused: Promise<boolean> } | null = null;
 const listeners = new Set<() => void>(), AGAIN_MS = 30 * 60_000;
 export const slotSeconds = (): number => seconds;
 export const onSlotSeconds = (f: () => void): (() => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
@@ -14,12 +14,18 @@ export function secondsOf(samples: readonly { numSlots: number; samplePeriodSecs
   const slots = samples.reduce((n, s) => n + s.numSlots, 0), secs = samples.reduce((n, s) => n + s.samplePeriodSecs, 0), v = secs / slots;
   return slots > 0 && secs / samples.length >= 10 && v >= 0.05 && v <= 5 ? Math.round(v * 1000) / 1000 : null;
 }
-/** one read per visit (again after half an hour); never throws */
-export async function learnSlotSeconds(conn: Connection, now = Date.now()): Promise<void> {
-  if (asked && asked.conn === conn && now - asked.at < AGAIN_MS) return;
-  asked = { conn, at: now };
-  const v = await conn.getRecentPerformanceSamples(5).then(secondsOf, () => null);
-  if (v !== null && v !== seconds) { seconds = v; listeners.forEach((f) => f()); }
+/**
+ * One read per visit (again after half an hour); never throws. A read that was refused is no answer: nothing is kept of it, the next call reads again, and it resolves true so that
+ * somebody can make that call.
+ */
+export function learnSlotSeconds(conn: Connection, now = Date.now()): Promise<boolean> {
+  if (asked && asked.conn === conn && now - asked.at < AGAIN_MS) return asked.refused;
+  const mine = { conn, at: now, refused: Promise.resolve(false) };
+  asked = mine;
+  mine.refused = Promise.resolve().then(() => conn.getRecentPerformanceSamples(5)).then(
+    (samples) => { const v = secondsOf(samples); if (v !== null && v !== seconds) { seconds = v; listeners.forEach((f) => f()); } return false; },
+    () => { if (asked === mine) asked = null; return true; });
+  return mine.refused;
 }
 export const __slotSecondsForTest = (v: number = NOMINAL_SLOT_SECONDS) => { seconds = v; asked = null; listeners.forEach((f) => f()); };
 

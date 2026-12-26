@@ -1,5 +1,7 @@
 import { friendlyRpcError } from "../../friendly-error";
 import { tokenPxText, tokenQty } from "../../per-token";
+import { slotsToText } from "../../slot-time";
+import { PUSH_LIFE } from "./orders";
 /** What a trader is told when an order against a pool does not fill: the program's codes 1040 to 1054 and the price servers' own (pool-order IFACE v1). */
 export const WRONG = "Something is wrong with this order. Nothing happened.";
 const BY_CODE: Record<number, string> = {
@@ -63,7 +65,7 @@ export const askSaid = (was: bigint, now: { held: bigint; asked: boolean }): { b
 /** what taking a close back came to. `now`: what the chain shows after it, null: it has not shown it. Only the owner's own wish goes: the pool's close, if there is one, stays */
 export const droppedText = (now: { held: bigint; asked: boolean } | null): string => !now ? "The close you asked for is cancelled." : now.held === 0n ? "Your position is closed already." : now.asked ? "What you asked for is cancelled. The market's own close still stands and can close your position, or a part of it, at the next price." : "The close is cancelled. Your position is unchanged.";
 /** the pool's close is still on the seat: the money is out, the empty account goes later */
-export const LATER_EMPTY = "Your money is out. The empty account can be closed in about a minute, and its deposit comes back then.";
+export const laterEmpty = (): string => `Your money is out. The empty account can be closed in about ${slotsToText(PUSH_LIFE)}, and its deposit comes back then.`;
 /** what a withdrawal came to. `claims`: a gain came into the account with it; `more`: others' losses were booked for it, and there are more */
 export const leftText = (p: { claims?: boolean; more?: boolean; amount?: bigint }): string => p.claims ? "Your gain is in your account here now. Withdraw once more." : p.more ? `${p.amount ? "Withdrawn to your wallet. " : ""}The market still owes you a gain, and part of what others owe is settled now. Withdraw once more.` : "Withdrawn to your wallet.";
 /** "finish the close" was refused by Core for want of margin (107, 108): a close pays no fee and needs none of the trader's, so it is the pool's */
