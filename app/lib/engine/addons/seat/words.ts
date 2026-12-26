@@ -39,6 +39,8 @@ export const OWED = "The market still owes you a gain. It is paid as others sett
 /** nobody has priced the market for longer than Core allows */
 /** a close that ran out stays on the seat until its owner takes it back or asks again, and the program pays nothing out before that (1042) */
 export const NOT_IN_TIME = "No price was agreed in time, so this close did not fill. Your position is unchanged.", ASK_STAYS = "Ask again, or cancel it: until then nothing can be withdrawn here.";
+/** ... and the market's own close: a price stood all along, so it is the time that ran out, not a price that was missing */
+export const POOL_NOT_IN_TIME = "The market's close ran out before it was finished, so nothing was closed. Your position is unchanged.";
 export const NO_PRICE_ENDS = "This market has had no price for a long time, so no close can fill. You can end the market: everybody in it then leaves at its last price, and you can withdraw.";
 /** ... to somebody without a position, whose gain nothing else can bring */
 export const OWED_ENDS = "The market still owes you a gain, and without a price nobody can settle what others owe. You can end the market: everybody in it then leaves at its last price, and your gain is paid as far as the losses of the others cover it.";
@@ -59,23 +61,27 @@ export const noPriceYet = (left: string): string => `No close can fill while the
 export const PRICE_IS_BACK = "This market can get a price again, so it was not ended and nothing was sent. Close your position instead: ask for the close again.";
 /** a price that is young enough to fill the asked close is not there */
 export const NO_NEW_PRICE = "No new price has come since you asked, so nothing can fill yet. Nothing was sent. Try again in a few seconds.";
+/** ... to the market's own close, which nobody asked for and which takes a price that stands */
+export const POOL_PRICE_OLD = "This market's price is too old to close at, so nothing can fill yet. Nothing was sent. Try again in a few seconds.";
 /** the wallet finished an asked close, and the program ended the ask without a fill */
 export const NOT_SEEN = "Sent and confirmed. The network has not shown your account since: look at it again in a moment.";
 export const NOT_FILLED = "The close did not fill: the token's price is too far from the market's right now. Your position is unchanged. Close it again in a moment.";
 /** more than the market's liquidity could take: the program closes what it can and keeps the rest asked for */
 export const PART_CLOSED = "A part of your position is closed, as much as this market's liquidity can take now. The rest is still asked for and goes as soon as it can.";
+/** the same where the market's close stood beside the owner's: the rest may wait for a newer price, not for liquidity */
+export const PART_CLOSED_BOTH = "A part of your position is closed, as much as could go now. The rest is still asked for and goes as soon as it can.";
 /** the pool closed its part, and the owner had not asked for more */
 export const PART_ONLY = "Only a part of your position is closed. Close the rest again.";
 export const STILL_ASKED = "Nothing could fill at this price. Your close is still asked for. Try again in a few seconds.";
 /** a close by the pool that ended without a fill: nobody but the pool had asked for it, so there is no price of the owner's to blame */
 export const CALLED_OFF = "The market has called its close off, and nothing was closed. Your position is unchanged.";
-/** what "finish the close" came to. `was`: the size at the press; `now`: what the chain shows after it, null: it has not shown it; `pools`: only the pool had asked for the close */
-export function closeSaid(was: bigint | undefined, now: { held: bigint; asked: boolean } | null, pools = false): { bad: boolean; text: string } {
+/** what "finish the close" came to. `was`: the size at the press; `now`: what the chain shows after it, null: it has not shown it; `pools`: only the pool had asked for the close; `both`: the pool and the owner had */
+export function closeSaid(was: bigint | undefined, now: { held: bigint; asked: boolean } | null, pools = false, both = false): { bad: boolean; text: string } {
   if (!now) return { bad: false, text: NOT_SEEN };
   if (now.held === 0n) return { bad: false, text: "Closed." };
   const size = (v: bigint) => (v < 0n ? -v : v), part = was !== undefined && size(now.held) < size(was);
   if (!part && !now.asked && pools) return { bad: false, text: CALLED_OFF };
-  return part ? { bad: !now.asked, text: now.asked ? PART_CLOSED : PART_ONLY } : { bad: true, text: now.asked ? STILL_ASKED : NOT_FILLED };
+  return part ? { bad: !now.asked, text: now.asked ? (both ? PART_CLOSED_BOTH : PART_CLOSED) : PART_ONLY } : { bad: true, text: now.asked ? STILL_ASKED : NOT_FILLED };
 }
 /** what became of a close that was asked, as the chain moves on; null: nothing yet. `was`: the size it was asked for. The chain may show the seat from before the ask first: the same size, nothing asked */
 export const askSaid = (was: bigint, now: { held: bigint; asked: boolean }): { bad: boolean; text: string } | null => now.held !== 0n && (now.asked || now.held === was) ? null : closeSaid(was, now);
@@ -94,7 +100,7 @@ export const NO_ROOM = "This market's liquidity cannot take your position right 
 export const OWES_MORE = "This position has lost all the money that stood behind it, so it is being closed for you and no close of yours can fill. Nothing was sent, and you owe nothing more.";
 /** the same, with a price that is young enough (plans.ts looks at that first): the wish closes only near the market's price (`near`: at most a tenth away) */
 export const TOO_FAR = "The token's price is too far from the market's right now, and your close waits until they are nearer. Nothing was sent. Try again in a moment, or cancel the close and ask for a new one.";
-export const whyNotFilled = (e: unknown, near = false): string => { const t = e instanceof Error ? e.message : String(e); return /\((107|108)\)/.test(t) ? NO_ROOM : near && /\(1052\)/.test(t) ? TOO_FAR : whyNot(e); };
+export const whyNotFilled = (e: unknown, near = false, /** only the pool had asked for the close */ pools = false): string => { const t = e instanceof Error ? e.message : String(e); if (pools && t === NOT_IN_TIME) return POOL_NOT_IN_TIME; if (pools && t === NO_NEW_PRICE) return POOL_PRICE_OLD; return /\((107|108)\)/.test(t) ? NO_ROOM : near && /\(1052\)/.test(t) ? TOO_FAR : whyNot(e); };
 /** a device was taken off the seat, and the program took the asked close back with it: it does so while no price for that close can exist yet, or when its time is over */
 export const CLOSE_GONE = "Your asked close was taken back with it: ask for it again.";
 /** a close is still asked, but there is nothing left to close */
@@ -118,7 +124,7 @@ const BY_WORD: Record<string, string> = {
 /** the servers take no more orders of this seat for an hour, a close neither (IFACE "spoil"); the wallet's way on the chain is open */
 export const SPOILT = "Too many of your orders failed on their own terms, so the price servers take no more of them for an hour. You can close with your wallet.";
 /** a close that the pool asked for (op 21) */
-export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price, unless the market calls that off first. What is left is yours.";
+export const FORCED = "This market lost too much. Your position is being closed at the token's last price, which can be about a minute old, at most 10% worse than the market's price, unless the market calls that off first. What is left is yours.";
 /** beside FORCED, while the owner has not asked for all of it */
 export const FORCED_ALL = "The market may close only a part of it. If you want to be out completely, ask for all of it: it then leaves at the next agreed price.";
 /** the owner's own close, once anybody may fill it and nobody has */

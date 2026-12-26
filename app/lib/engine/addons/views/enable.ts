@@ -230,10 +230,11 @@ export const REFILL_BUSY = "The network is busy and did not take your deposit. W
  */
 const refills = (() => {
   const mem = new Map<string, number[]>(), at = (k: string) => `percolator:refill:${k}`, box = (): Storage | null => { try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; } };
-  const get = (k: string): number[] => { const kept = box()?.getItem(at(k)); return kept ? kept.split(",").map(Number).filter(Number.isFinite) : mem.get(k) ?? []; };
+  // the browser's storage is what all tabs share: nothing there means nothing held, another tab may have taken it. This page's own copy counts only where storage could not be written
+  const get = (k: string): number[] => mem.get(k) ?? box()?.getItem(at(k))?.split(",").map(Number).filter(Number.isFinite) ?? [];
   const put = (k: string, ts: number[]) => {
-    if (ts.length) mem.set(k, ts); else mem.delete(k);
-    try { if (ts.length) box()?.setItem(at(k), ts.join(",")); else box()?.removeItem(at(k)); } catch { /* private window */ }
+    const b = box();
+    try { if (!b) throw 0; if (ts.length) b.setItem(at(k), ts.join(",")); else b.removeItem(at(k)); mem.delete(k); } catch { mem.set(k, ts); /* private window */ }
   };
   return {
     /** the newest signature that may still land */

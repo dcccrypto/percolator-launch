@@ -6,7 +6,7 @@
  */
 import { opensPosition, quoteFor } from "../views/quote";
 import { limitsView, type LimitsInput } from "../views/limits";
-import { basePrice, middle, pricesKnown } from "./servers";
+import { GAP_MAX_BPS, basePrice, middle, pricesKnown } from "./servers";
 import type { SideUse } from "./size-cost";
 
 const BPS = 10_000n, U = 1_000_000n;
@@ -54,9 +54,11 @@ export const pct = (bps: bigint): string => `${(Number(bps) / 100).toFixed(2)}%`
 export const offText = (e: Pick<Expected, "offBps">, buys: boolean): string => (e.offBps === 0n ? "the price now" : `${pct(abs(e.offBps))} ${(e.offBps > 0n) === buys ? "above" : "below"} the price now`);
 
 /** Contracts for typed dollars. The servers refuse an opening worth less than their smallest order at THEIR last price, and contracts are whole: whoever types exactly that amount gets up to 0.2 % more (a cent), or the page
- * would ask for $5 and then refuse $5 */
-export const openQty = (typed: bigint, px: bigint, minUsd: bigint | null | undefined): bigint => {
-  const q = (typed * 1_000_000n) / px, least = minUsd && typed >= minUsd ? (minUsd * 1_002_000n) / px + 1n : 0n; return q < least ? least : q;
+ * would ask for $5 and then refuse $5. `px`: the price of the order's limit; `low`: the lowest of the servers' prices. A buy's `px` can be the market's own price above theirs, so the smallest order is
+ * counted at `low`, but no further under `px` than the program lets an opening's two prices be apart */
+export const openQty = (typed: bigint, px: bigint, minUsd: bigint | null | undefined, low = px): bigint => {
+  const floor = (px * (BPS - GAP_MAX_BPS)) / BPS, at = low >= px ? px : low > floor ? low : floor;
+  const q = (typed * 1_000_000n) / px, least = minUsd && typed >= minUsd ? (minUsd * 1_002_000n) / at + 1n : 0n; return q < least ? least : q;
 };
 /** the servers close a part from a fifth of the smallest order on (each fill costs them money), and all of a position always (orders-server rules.ts `big`) */
 export const PART = 5n;

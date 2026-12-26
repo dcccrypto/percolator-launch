@@ -26,6 +26,7 @@ export const ADD_FLOOR = 10_000n;
 export const PAID_MEANWHILE = "These fees were paid to your wallet a moment before, so nothing was added. To add them, type the amount and press again.";
 export const NOT_YOURS_TO_ADD = "This market's liquidity belongs to another wallet, so nothing was sent.";
 export const NO_POOL = "This market has no liquidity now. Add some first, then your fees can go in.";
+export const NOT_WAITING = "These fees no longer wait in the market, so nothing was sent.";
 /** Launcher: nothingAccrued */
 const NOTHING_ACCRUED = 909;
 
@@ -40,7 +41,8 @@ export function addFeesProblem(st: Pick<EnableChain, "closed" | "stays" | "stage
   return null;
 }
 
-export interface AddFeesArgs { market: PublicKey; record: PublicKey; amount: bigint }
+/** `filled`: the page filled the amount in, nobody typed it: it goes only while that much still waits in the market */
+export interface AddFeesArgs { market: PublicKey; record: PublicKey; amount: bigint; filled?: boolean }
 /** what goes out: the claim only when something waits, then the deposit. Exported for the tests against the programs */
 export async function planAddFees(d: Pick<AddonFlowDeps, "ctx">, creator: PublicKey, a: AddFeesArgs, st: EnableChain, claimable: bigint): Promise<{ plan: EnginePlan; claims: boolean }> {
   const deposit = await planProvide(d.ctx, { creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.amount });
@@ -60,6 +62,7 @@ export async function addFeesFlow(d: AddonFlowDeps, a: AddFeesArgs): Promise<{ s
   if (!e || !e.creator.equals(creator)) throw new Error("This market's fees could not be read, so nothing was sent. Try again in a moment.");
   const problem = addFeesProblem(st, creator, e.claimable, a.amount);
   if (problem) throw new Error(problem);
+  if (a.filled && e.claimable < a.amount) throw new Error(NOT_WAITING); // the page's read was behind the chain: it must not come out of the wallet
   let claims = false;
   const signature = await sendDeposit(d, a.market, "Adding your fees to the liquidity…", async () => { const p = await planAddFees(d, creator, a, st, e.claimable); claims = p.claims; return p.plan; }).catch((x) => {
     if (claims && (x instanceof EngineRefusal ? x.code : errorCodeOf(x)) === NOTHING_ACCRUED) throw new Error(PAID_MEANWHILE, { cause: x });

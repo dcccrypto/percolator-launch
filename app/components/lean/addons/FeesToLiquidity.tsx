@@ -23,16 +23,17 @@ import { usd } from "@/components/lean/app/ui";
 export const FeesToLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; e: Earnings; disabled?: boolean; /** the market's price is old: said before the press */ stale?: boolean; after: () => Promise<unknown>; onSent?: (signature: string) => void }> = ({ ctx, wallet, e: fees, disabled, stale, after, onSent }) => {
   const id = fees.market.toBase58(), me = wallet.toBase58(), w = useWalletCompat();
   const [open, setOpen] = useState(() => wantsLiquidity(id)), [busy, setBusy] = useOfWallet(me, false), [said, setSaid] = useOfWallet<{ bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
-  const bind = usePress(w.publicKey?.toBase58() ?? null, id), box = useTypedAmount("fees-to-liquidity", id, true); // left empty it offers the fees, so an unclear press keeps its amount and its lock
+  const bind = usePress(w.publicKey?.toBase58() ?? null, id), box = useTypedAmount("fees-to-liquidity", id, true); // left empty it offers the fees, so an unclear press keeps its lock
   const st = useSWR(open ? ["fees-to-liquidity", id, me] : null, () => readEnableChain(ctx, fees.market, wallet), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
-  // only what waits in the market is filled in: it is read from the chain. What was paid out before is said, and goes in by typing it
-  const waits = fees.claimable >= ADD_FLOOR, text = box.text ?? (waits ? formatUnits(fees.claimable, 6, 6) : ""), amount = parseUnits(text, 6);
+  // only what waits in the market is filled in: it is read from the chain. What was paid out before is said, and goes in by typing it.
+  // The page's own amount follows the chain and is never kept as typed; after an unclear press it is not known what waits, so nothing is filled in
+  const waits = fees.claimable >= ADD_FLOOR, filled = box.text === null, text = box.text ?? (waits && !box.waiting ? formatUnits(fees.claimable, 6, 6) : ""), amount = parseUnits(text, 6);
   // an empty box still says what the chain holds against adding (closed, no liquidity, not yours)
   const problem = st.data ? addFeesProblem(st.data, wallet, fees.claimable, text === "" ? ADD_FLOOR : amount) : null;
   const add = async () => {
     if (amount === null || !pressed.take()) return;
-    setBusy(true); setSaid(null); const settle = box.sending(text), t = moneyToast("Add your fees to the liquidity");
-    try { const r = await addFeesFlow({ ctx, ...bind().deps(w, wallet), onStatus: t.step }, { market: fees.market, record: fees.record, amount }); onSent?.(r.signature); settle("landed"); t.done(`${usd(r.amount)} is in your liquidity now.`); setSaid({ bad: false, text: `${usd(r.amount)} is in your liquidity now.` }); }
+    setBusy(true); setSaid(null); const settle = box.sending(), t = moneyToast("Add your fees to the liquidity");
+    try { const r = await addFeesFlow({ ctx, ...bind().deps(w, wallet), onStatus: t.step }, { market: fees.market, record: fees.record, amount, filled }); onSent?.(r.signature); settle("landed"); t.done(`${usd(r.amount)} is in your liquidity now.`); setSaid({ bad: false, text: `${usd(r.amount)} is in your liquidity now.` }); }
     catch (x) { settle(outcomeOf(x)); setSaid({ bad: true, text: t.error(x) }); }
     finally { pressed.free(); setBusy(false); invalidateReads(); await Promise.all([st.mutate(), after()]).catch(() => {}); setTimeout(() => { invalidateReads(); void st.mutate(); void after().catch(() => {}); }, 1_500); } // the app's RPC repeats an answer for a second
   };
