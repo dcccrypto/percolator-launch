@@ -4,8 +4,7 @@
 import type { FC } from "react";
 import Link from "next/link";
 import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
-import { formatMarkPrice } from "@/lib/format";
-import { tokenQtyText } from "@/lib/engine/per-token";
+import { tokenQtyText, unitUsdText, type Per } from "@/lib/engine/per-token";
 import { DataTable, Icon, ring, type Column } from "../../kit";
 import { useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { useLiquidations, type LiquidationRow } from "../shared";
@@ -27,15 +26,15 @@ export const Trades: FC<{ trader?: string | null; market?: string | null; limit:
   const items = useLeanMarkets().items, { ctx, caps } = useLeanApp().addons, tokenMarkets = !!caps?.tokenMarkets;
   // a trade stays in the list when its market is on none any more: its token still has a name and a unit
   const named = useNamed(ctx, items, trader && h.rows ? [...new Set(h.rows.map((t) => t.slab_address))] : NONE);
-  const perOf = (address: string): bigint | null => named(address).per ?? (items && !tokenMarkets ? 1n : null);
+  const perOf = (address: string): Per => named(address).per ?? (items && !tokenMarkets ? 1n : null);
   if (!h.enabled) return <p className="px-3 py-3 text-soft">There is no trade history on this network.</p>;
   if (h.error && !h.rows) return <p className="px-3 py-3 text-soft">{h.error}</p>;
   const cols: Column<IndexerTrade>[] = [
     { id: "time", label: "Time", phone: "side", cell: (t) => <span title={t.created_at} className="text-soft">{ago(t.created_at)}</span> },
     ...(market ? [] : [{ id: "market", label: "Market", align: "left", phone: "lead", cell: (t: IndexerTrade) => <Market address={t.slab_address} named={named} /> } as Column<IndexerTrade>]),
     { id: "side", label: "Side", align: "left", ...(market ? { phone: "lead" as const } : {}), cell: (t) => <span className={t.side === "long" ? "text-long" : t.side === "short" ? "text-short" : ""}>{t.kind === "wind_down_close" ? "Closed: the market ended" : t.is_liquidation ? `Liquidated${t.side ? ` (${t.side})` : ""}` : t.side === "long" ? "Long" : t.side === "short" ? "Short" : "–"}</span> },
-    { id: "size", label: "Size", cell: (t) => <span className="fig text-cell">{t.size === null || perOf(t.slab_address) === null ? "–" : tokenQtyText(BigInt(t.size), perOf(t.slab_address)!)}</span> },
-    { id: "price", label: "Price", cell: (t) => <span className="fig text-cell">{t.price === null || perOf(t.slab_address) === null ? "–" : formatMarkPrice(t.price / Number(perOf(t.slab_address)!))}</span> },
+    { id: "size", label: "Size", cell: (t) => <span className="fig text-cell">{t.size === null ? "–" : tokenQtyText(BigInt(t.size), perOf(t.slab_address))}</span> },
+    { id: "price", label: "Price", cell: (t) => <span className="fig text-cell">{unitUsdText(t.price, perOf(t.slab_address))}</span> },
     ...(trader ? [] : [{ id: "who", label: "Trader", phone: "hide", cell: (t: IndexerTrade) => t.trader ? <Link prefetch={false} href={`/trader/${t.trader}`} className={`fig text-cell text-soft ${link}`}>{shortKey(t.trader)}</Link> : "–" } as Column<IndexerTrade>]),
     { id: "tx", label: <span className="sr-only">Transaction</span>, phone: "hide", width: "44px", cell: (t) => <Tx sig={t.tx_signature} /> },
   ];

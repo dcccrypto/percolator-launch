@@ -7,12 +7,12 @@ import { usePolled } from "@/hooks/lean/usePolled";
 import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { formatUnits } from "@/lib/engine/units";
-import { tokenLimitText, tokensPer } from "@/lib/engine/per-token";
+import { tokenLimitText, tokensPer, tokenBoxText } from "@/lib/engine/per-token";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { readMarketItems, visibleItems, feedUnchecked, listIncomplete, closedMarketsOf, uncheckedKey, type MarketItem } from "@/lib/engine/addons/views/read";
+import { asideKey, readMarketItems, visibleItems, feedUnchecked, listIncomplete, closedMarketsOf, uncheckedKey, type MarketItem } from "@/lib/engine/addons/views/read";
 import { crankRelayFlow, rcTradeFlow, closeRcPositionFlow } from "@/lib/engine/addons/views/rc";
 import { usePress } from "@/hooks/lean/usePress";
 import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
@@ -96,7 +96,7 @@ const toldOf = (items: readonly MarketItem[] | undefined, cfg: PublicKey) => { c
  * same (empty) list as the last good one would be dropped, and the page would say "You have not launched a market yet". `incomplete` and `closedKey` are hashed, so a read that
  * differs in either replaces the data (the closed-market list and the incomplete flag are carried on the `items` array itself, see read.ts).
  */
-interface MarketRead { items: MarketItem[]; incomplete: boolean; unchecked: boolean; uncheckedKey: string; closedKey: string }
+interface MarketRead { items: MarketItem[]; incomplete: boolean; unchecked: boolean; uncheckedKey: string; closedKey: string; /** markets off the list, which only their address opens (asideOf) */ asideKey: string }
 /** one toast for one press: what it is, what the wallet is asked, how it ended. The error still goes to the caller */
 async function told<D extends { onStatus?: (s: string) => void }>(title: string, done: string, d: D, fn: (d: D) => Promise<{ signature?: string }>) {
   const t = moneyToast(title);
@@ -110,7 +110,7 @@ const readAll = async (ctx: AddonsContext, owner: PublicKey | null, had: readonl
     const now = new Set(items.map((x) => x.address.toBase58())), gone = new Set(closedMarketsOf(items).map((c) => c.market.toBase58()));
     if (had.some((x) => !now.has(x.address.toBase58()) && !gone.has(x.address.toBase58()))) throw new Error("Upstream RPC request failed: the market list came back short");
   }
-  return { items, incomplete: listIncomplete(items), unchecked: !!owner && feedUnchecked(items, owner.toBase58()), uncheckedKey: uncheckedKey(items), closedKey: closedMarketsOf(items).map((c) => `${c.market.toBase58()}:${c.holds ? 1 : 0}`).join(",") };
+  return { items, incomplete: listIncomplete(items), unchecked: !!owner && feedUnchecked(items, owner.toBase58()), uncheckedKey: uncheckedKey(items), asideKey: asideKey(items), closedKey: closedMarketsOf(items).map((c) => `${c.market.toBase58()}:${c.holds ? 1 : 0}`).join(",") };
 };
 
 /** a part of the read failed and was swallowed (the page shows what could be read): such a list is read again at the old interval, never kept for the long one */
@@ -176,7 +176,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     // every order that opens anything shows its price limit first (tradeGate); one pressed without a limit was shown as a reduction, and must never open, whatever became of the position since
     trade: (cfgAddress, buys, qty, limitPx, settle) => run(buys ? "buy" : "sell", (d) => rcTradeFlow(d, { cfgAddress, buys, qty, limitPx, reduceOnly: !limitPx, listed: !!itemOf(swr.data?.items, cfgAddress)?.official, ...toldOf(swr.data?.items, cfgAddress), relayCfg: relayCfgOf(swr.data?.items, cfgAddress) }), settle,
       // an order without a limit only reduces, and the program takes what is left of the position: its size is not known here
-      (r) => { const px = (r as { limitPx?: bigint } | undefined)?.limitPx, it = itemOf(swr.data?.items, cfgAddress), per = tokensPer(it); return px ? `${[buys ? "Bought" : "Sold", formatUnits(qty * per, 6, 6), it?.asset].filter(Boolean).join(" ")} at ${tokenLimitText(px, buys, per)} or better` : "Position reduced"; }, ...onPosition(cfgAddress, !limitPx)),
+      (r) => { const px = (r as { limitPx?: bigint } | undefined)?.limitPx, it = itemOf(swr.data?.items, cfgAddress), per = tokensPer(it ?? null); return px ? `${[buys ? "Bought" : "Sold", per === null ? null : tokenBoxText(qty, per), it?.asset].filter(Boolean).join(" ")} at ${tokenLimitText(px, buys, per)} or better` : "Position reduced"; }, ...onPosition(cfgAddress, !limitPx)),
     partBusy: (cfgAddress, shown) => !!parts[`${me58}/${cfgAddress.toBase58()}`]?.includes(shown),
     closePart: (cfgAddress, shown, percent) => {
       const k = `${me58}/${cfgAddress.toBase58()}`; let read = shown;

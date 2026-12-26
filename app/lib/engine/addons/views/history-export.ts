@@ -1,4 +1,5 @@
 /** A wallet's trades: which of them a filter shows, and the same rows as a file for a spreadsheet. A number whose unit is not known is left empty, never guessed. */
+import type { Per } from "@/lib/engine/per-token";
 import { formatUnits } from "@/lib/engine/units";
 
 export interface TradeLike { slab_address: string; side: "long" | "short" | null; size: string | number | null; price: number | null; is_liquidation?: boolean; kind?: string; created_at?: string; tx_signature: string | null }
@@ -8,7 +9,7 @@ export const kindOf = (t: Pick<TradeLike, "kind" | "is_liquidation">): "liquidat
 export const shownTrades = <T extends TradeLike>(rows: readonly T[], f: { market: string | null; what: TradeWhat }): T[] =>
   rows.filter((t) => (!f.market || t.slab_address === f.market) && (f.what === "all" || (f.what === "ended" ? kindOf(t) !== null : t.side === f.what && kindOf(t) === null)));
 
-export interface TradeName { name: string; /** tokens in one unit of the market; null = not known */ per: bigint | null }
+export interface TradeName { name: string; /** tokens in one unit of the market; null = not known */ per: Per }
 /** quotes a cell, and keeps a spreadsheet from reading a token's name as a formula */
 const cell = (v: string): string => { const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v; return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe; };
 const dec = (v: number): string => (v === 0 ? "0" : v.toFixed(Math.min(18, Math.max(2, 8 - Math.floor(Math.log10(Math.abs(v)))))).replace(/\.?0+$/, ""));

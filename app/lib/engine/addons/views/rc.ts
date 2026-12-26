@@ -3,6 +3,7 @@
  * (the one controller of a market, read, crank, trade, close through the SDK's exit planner).
  * Plans return EnginePlan; flows go through runPlan (one wallet prompt per call).
  */
+import type { Per } from "@/lib/engine/per-token";
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { PublicKey, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { LeanClient, SIDE, STATUS, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, type Market, type Portfolio } from "@percolator/lean";
@@ -271,7 +272,7 @@ export async function oldPrice(ctx: AddonsContext, market: PublicKey): Promise<{
   return m.status === 0 && slots > m.maxStaleness ? { mark: m.markPrice, slots, at: `${market.toBase58()}:${m.lastOracleSlot}` } : null;
 }
 /** `told`: the page shows the old price and its age at the button (closeNote). `per`: tokens in one unit of the market, for the price in words */
-interface Told { told?: boolean; per?: bigint }
+interface Told { told?: boolean; per?: Per }
 /** the old prices that a press has named */
 const named = new Set<string>();
 /** The page did not know yet that the price is old: the first press says price and age, and sends nothing. */
@@ -450,7 +451,7 @@ export const NOTHING_TO_REDUCE = "Your position on this market has changed, so t
  * `relayCfg`: the market's FeedRelay cfg as the market list found it (null = none; omitted = scan). An order that opens or grows a position on a halted relay is
  * refused before anything is signed; the halt read runs alongside the limits read (no extra round trip) and a reduction never waits on it.
  */
-export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; /** instead of `qty`: this many % of the position as it is read at the press */ percent?: bigint; /** hears the position the order was built on */ onHeld?: (signed: bigint) => void; limitPx?: bigint; reduceOnly?: boolean; relayCfg?: PublicKey | null; told?: boolean; per?: bigint; /** one of the deployment's own markets: its terms are ours (token-costs.ts) */ listed?: boolean }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string; /** the worst price the order could take; none = it only reduced */ limitPx?: bigint }> {
+export async function rcTradeFlow(d: AddonFlowDeps, a: { cfgAddress: PublicKey; buys: boolean; qty: bigint; /** instead of `qty`: this many % of the position as it is read at the press */ percent?: bigint; /** hears the position the order was built on */ onHeld?: (signed: bigint) => void; limitPx?: bigint; reduceOnly?: boolean; relayCfg?: PublicKey | null; told?: boolean; per?: Per; /** one of the deployment's own markets: its terms are ours (token-costs.ts) */ listed?: boolean }, io: { read?: typeof readLimitsInput; plan?: typeof planRcTrade } = {}): Promise<{ signature: string; /** the worst price the order could take; none = it only reduced */ limitPx?: bigint }> {
   const owner = d.wallet.publicKey;
   // one batched read of everything the press needs (see readAhead); the flow only needs the account's ADDRESS, the position size comes from the limits read below
   const ahead = await readAhead(d.ctx, a.cfgAddress, owner, [a.relayCfg]);

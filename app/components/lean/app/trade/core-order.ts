@@ -9,7 +9,7 @@ import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { opensPosition, tradeGate, equityForOpening } from "@/lib/engine/addons/views/quote";
 import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
-import { tokenQty, tokensPer, toUnits } from "@/lib/engine/per-token";
+import { tokenQty, tokensPer, toUnits, NO_UNIT, tokenBoxText } from "@/lib/engine/per-token";
 import { maxOrderQty } from "@/lib/engine/addons/views/limits";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
@@ -36,7 +36,7 @@ export function useCoreOrder({ it, m, buys }: { it: MarketItem; m: Markets; buys
   const connected = !!a.wallet;
   const hasAccount = !!a.account;
   const busy = m.busy !== null || a.actions.busy !== null;
-  const blocked = tradeBlockReason(it.trading) ?? (marketGroup(it) === "ended" ? "This market has ended (wind-down or resolved): you cannot open here. Positions are closed by the wind-down." : null);
+  const blocked = tradeBlockReason(it.trading) ?? (marketGroup(it) === "ended" ? "This market has ended (wind-down or resolved): you cannot open here. Positions are closed by the wind-down." : null) ?? (per === null && !it.position ? NO_UNIT : null);
   const gate = tradeGate(it.limitsInput, buys, q, it.walletUnknown, !!it.riskCfg && !!it.position, !!it.halted, openBlockLine(it), it.asset ?? "", per);
   // more than this wallet can open: said before the press, in words only. The button stays on: right after a trade this read can still
   // show no position, and an order that closes it must never be held back. 1 % slack, because `max` moves a little with every price
@@ -47,8 +47,8 @@ export function useCoreOrder({ it, m, buys }: { it: MarketItem; m: Markets; buys
   const canSend = connected && hasAccount && !busy && !box.resting && !blocked && !gate.block && !!it.riskCfg && !!q && q > 0n;
   const m1 = it.markPrice;
   // USD entry is a way to type the size: the order itself is always the asset quantity
-  const flip = () => box.convert(q && q > 0n ? (inUsd ? formatUnits(tokenQty(q, per), 6, 6) : formatUnits((q * m1) / 1_000_000n, 6, 2)) : "", !inUsd);
-  const setQty = (v: bigint) => box.type(inUsd ? formatUnits((v * m1) / 1_000_000n, 6, 2) : formatUnits(tokenQty(v, per), 6, 6));
+  const flip = () => box.convert(q && q > 0n ? (inUsd ? tokenBoxText(q, per) : formatUnits((q * m1) / 1_000_000n, 6, 2)) : "", !inUsd);
+  const setQty = (v: bigint) => box.type(inUsd ? formatUnits((v * m1) / 1_000_000n, 6, 2) : tokenBoxText(v, per));
   // leverage = order value / the equity this order can use; the slider sets the size and stops where the market (or the collateral) does
   const maxNotional = max !== null ? (max * m1) / 1_000_000n : 0n;
   const levOf = (n: bigint) => (equity > 0n ? Number((n * 100n) / equity) / 100 : 0);

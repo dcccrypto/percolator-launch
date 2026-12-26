@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 /** A market that counts in 1,000 tokens (a cheap token): the ticket is typed and read in tokens at one token's price, and what is signed is the market's units. */
+import { NO_UNIT } from "@/lib/engine/per-token";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
@@ -31,6 +32,15 @@ describe("a market of 1,000 tokens a unit", () => {
     fireEvent.click(screen.getByTestId("seat-submit"));
     expect(sent[0]!.qty).toBe(2_500_000n);
     expect(Number(text("seat-worst").slice(1)) * 1e6 * 1000).toBeGreaterThanOrEqual(Number(sent[0]!.worst));
+  });
+  it("with a unit that could not be read nothing opens, in tokens or in dollars, and no price is guessed", () => {
+    acc.wallet = me; render(<SeatTicket it={{ ...item, unitExp: null } as never} d={desk()} buys setBuys={() => {}} />);
+    for (const press of [() => {}, () => fireEvent.click(screen.getByTestId("seat-size-unit"))]) {
+      press(); fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "100" } });
+      expect((screen.getByTestId("seat-submit") as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByTestId("seat-expected").textContent).not.toMatch(/\d\.\d{3}/);
+    }
+    expect(screen.getByTestId("seat-stop").textContent).toBe(NO_UNIT);
   });
   it("switching from dollars gives the size in tokens, and it signs as the same units", () => {
     acc.wallet = me; render(<SeatTicket it={item} d={desk()} buys setBuys={() => {}} />);

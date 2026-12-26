@@ -6,14 +6,14 @@ import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { closeNote } from "@/lib/engine/addons/views/market-stale";
 import { POSITION_HEALTH_HINT, healthFigures, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
-import { livePxText, tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
+import { livePxText, tokenPxText, tokenQtyText, type Per } from "@/lib/engine/per-token";
 import { liqAway } from "@/hooks/lean/addons/useLivePrice";
 import { Button, DataTable, Dialog, Figure, Help, MarketImg, MarketName, Notice, Rows, Side, StatusWord, TwoLines, moneyText, leverText, ring, type Column, type Tone } from "../../kit";
 import { SeatClose, SeatMoney } from "../../addons/SeatTicket";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { cents, pnlText, pnlTone, usedPct } from "../PositionCells";
 import { SplitLine, signedUsd } from "../SplitLine";
-import { HiddenRiskNotice, walletUnread, type PositionRow, type usePositions } from "../shared";
+import { HiddenRiskNotice, perOfRow, walletUnread, type PositionRow, type usePositions } from "../shared";
 import { openHere } from "./open-market";
 import { useOrderToast } from "./order-toast";
 
@@ -26,7 +26,7 @@ export const HealthWord: FC<{ h: LegHealth | null; testid?: string }> = ({ h, te
     <Help label="health" testid="lean-health-more" align="right">{usedPct(h)}% of your money here is needed to keep the position; at 100% it can be liquidated. {POSITION_HEALTH_HINT}<span className="fig mt-1 block">{healthFigures(h)}</span></Help></span>
 );
 /** the liquidation price and how far the price is from it */
-export function liqOf(r: PositionRow, per: bigint | null = tokensPer(r.item)): { main: string; sub: string | null; none: boolean } | null {
+export function liqOf(r: PositionRow, per: Per = perOfRow(r)): { main: string; sub: string | null; none: boolean } | null {
   const h = r.health; if (!h) return null;
   const px = r.live?.state === "live" ? r.live.px : null, c = liqPriceCell(h, per ?? 1n, px === null ? undefined : { px, away: h.liqPrice === null ? null : liqAway(h.side, h.liqPrice, px) });
   return { main: h.liqPrice === null && !h.liquidatable ? "None" : per === null ? "–" : c.main, sub: c.sub ? c.sub.replace(" from the price", " away") : null, none: h.liqPrice === null && !h.liquidatable };
@@ -51,7 +51,7 @@ export const Profit: FC<{ r: PositionRow; under?: boolean; /** say in sight, not
   if (funding && r.since && (p?.funding ?? null) === null) return <TwoLines top={top} under={<span data-testid="lean-position-before-funding">before funding</span>} />;
   return under && p ? <TwoLines top={top} under={<SplitLine p={p} testid="lean-position-split" short className="flex-nowrap! justify-end gap-x-2! text-label! max-xl:hidden" />} /> : top;
 };
-export const EntryNow: FC<{ r: PositionRow; /** under each other, in a row of the table */ stack?: boolean; per?: bigint | null }> = ({ r, stack, per = tokensPer(r.item) }) => {
+export const EntryNow: FC<{ r: PositionRow; /** under each other, in a row of the table */ stack?: boolean; per?: Per }> = ({ r, stack, per = perOfRow(r) }) => {
   if (per === null) return <>–</>; // the unit is not known: no price rather than one in the wrong unit
   return <span className={`fig text-cell ${stack ? "grid text-right" : ""}`}><span data-testid="lean-position-entry" title={r.entry === null ? "Not known here: a fill is missing in the trade history" : "What you got in at, spread and size cost in it"}>{r.entry === null ? "–" : tokenPxText(r.entry, per)}</span> <span className={stack ? "text-soft" : undefined}><span aria-hidden="true" className="text-mark">→</span><span className="sr-only"> now </span> <span data-testid="lean-position-mark" data-live={r.live?.state} title={r.item ? `On chain ${tokenPxText(r.item.markPrice, per)}: liquidations are decided on that one` : undefined} className={r.live?.state === "stopped" ? "text-warn" : undefined}>{!r.item ? "–" : r.live?.state === "live" ? livePxText(r.live.px, per) : tokenPxText(r.live?.px ?? r.item.markPrice, per)}</span></span></span>;
 };
@@ -68,7 +68,7 @@ const CloseThere: FC<{ r: PositionRow; onClose: () => void; refresh: () => Promi
 };
 
 /** the columns of a position, the same on the trade page and in the portfolio. `perOf`: how many tokens a unit is, null = not known. `more`: a column of the page's own, after the size */
-export const positionCols = ({ here, closeOf, nameOf = (r) => r.name, perOf = (r) => tokensPer(r.item), said, funding, more = [] }: { funding?: boolean; here?: string; closeOf: (r: PositionRow) => ReactNode; nameOf?: (r: PositionRow) => string; perOf?: (r: PositionRow) => bigint | null; /** under the name: flags, warnings */ said?: (r: PositionRow) => ReactNode; more?: Column<PositionRow>[] }): Column<PositionRow>[] => [
+export const positionCols = ({ here, closeOf, nameOf = (r) => r.name, perOf = (r) => perOfRow(r), said, funding, more = [] }: { funding?: boolean; here?: string; closeOf: (r: PositionRow) => ReactNode; nameOf?: (r: PositionRow) => string; perOf?: (r: PositionRow) => bigint | null; /** under the name: flags, warnings */ said?: (r: PositionRow) => ReactNode; more?: Column<PositionRow>[] }): Column<PositionRow>[] => [
   { id: "market", label: "Market", phone: "lead", sort: nameOf, cell: (r) => <div className="min-w-0"><span className="flex min-w-0 items-center gap-2 md:max-lg:grid md:max-lg:grid-cols-[20px_minmax(0,72px)] md:max-lg:gap-y-0.5"><MarketImg it={r.item ?? { label: r.name }} size={20} />{r.item && r.key !== here ? <a href={`/trade/${r.key}`} onClick={openHere(r.key)} data-testid="lean-position-name" title={nameOf(r)} className={`truncate rounded-[3px] font-semibold hover:text-act ${ring}`}><MarketName name={nameOf(r)} /></a> : <span data-testid="lean-position-name" title={nameOf(r)} className="truncate font-semibold"><MarketName name={nameOf(r)} /></span>}<span className="md:max-lg:col-start-2 md:max-lg:justify-self-start"><Side side={r.side} lever={r.leverX10 === undefined ? null : leverText(r.leverX10 / 10)} testid="lean-position-lever" /></span></span>{said?.(r)}</div> },
   { id: "size", label: "Size", phone: "side", sort: (r) => r.notional, cell: (r) => <TwoLines top={<span data-testid="lean-position-size" className="fig text-cell">{moneyText(r.notional)}</span>} under={r.size === null || perOf(r) === null ? "–" : <span className="fig">{tokenQtyText(r.size, perOf(r)!)}</span>} /> },
   ...more,

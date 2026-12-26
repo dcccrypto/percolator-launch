@@ -4,12 +4,12 @@
  */
 import type { AccountFigure, LegHealth } from "./leg-health-types";
 import { formatUnits } from "./units";
-import { tokenPxText } from "./per-token";
+import { tokenPxText, type Per } from "./per-token";
 
 const usd = (v: bigint, dec = 6): string => `$${Number(formatUnits(v < 0n ? -v : v, dec, 2)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const price = (v: bigint, dec = 6): string => { const n = Number(formatUnits(v, dec, 6)); return `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: n < 1 ? 6 : 2 })}`; };
 /** a market price as one token's price */
-const at = (v: bigint, per: bigint): string => (per === 1n ? price(v) : tokenPxText(v, per));
+const at = (v: bigint, per: Per): string => (per === 1n ? price(v) : tokenPxText(v, per));
 export const pctOfBps = (bps: bigint): string => `${(Number(bps) / 100).toFixed(bps < 100n ? 2 : 1)}%`;
 
 export const ACCOUNT_EQUITY_LABEL = "Account equity (all positions)";
@@ -46,7 +46,7 @@ const whyLiquidatable = (h: LegHealth): string =>
  * the liquidation price cell: the price, and how far it is from the mark, or from the live price when there is one. Whether it is past it is the chain's word (`h.liquidatable`).
  * `per`: tokens in one unit of the market (per-token.ts)
  */
-export function liqPriceCell(h: LegHealth, per = 1n, live?: { px: bigint; /** null = the live price is past it */ away: bigint | null }): { main: string; sub: string | null } {
+export function liqPriceCell(h: LegHealth, per: Per = 1n, live?: { px: bigint; /** null = the live price is past it */ away: bigint | null }): { main: string; sub: string | null } {
   if (h.status === "unknown") return { main: "–", sub: null };
   const main = h.liqPrice === null ? "none" : at(h.liqPrice, per);
   const sub = h.liquidatable ? "already past it" : h.liqPrice === null ? (h.side === "long" ? "your money covers all of it, down to a price of zero" : "no price in this market reaches it") : live ? (live.away === null ? "the live price is past it: can be liquidated as soon as the chain's price follows" : `${pctOfBps(live.away)} from the price`) : h.liqDistanceBps === null ? null : `${pctOfBps(h.liqDistanceBps)} from the price`;
@@ -54,7 +54,7 @@ export function liqPriceCell(h: LegHealth, per = 1n, live?: { px: bigint; /** nu
 }
 
 /** the warning for a position that is at risk while the account figure looks fine */
-export function hiddenRiskText(h: LegHealth, name: string, per = 1n): string {
+export function hiddenRiskText(h: LegHealth, name: string, per: Per = 1n): string {
   if (h.liquidatable) return `Your ${name} ${h.side} can be liquidated now. ${whyLiquidatable(h)} Add collateral or close part of it.`;
   if (h.liqDistanceBps === null || h.liqPrice === null) return `Your ${name} ${h.side} is close to liquidation.`;
   return `Your ${name} ${h.side} can be liquidated at ${at(h.liqPrice, per)}, ${pctOfBps(h.liqDistanceBps)} away.`;

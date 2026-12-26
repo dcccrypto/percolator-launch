@@ -73,10 +73,10 @@ const useInSight = (): [React.RefObject<HTMLLIElement | null>, boolean] => {
   return [at, on];
 };
 
-const Row: FC<{ it: MarketItem; name: string; here: boolean; twin: boolean; more: boolean; /** say whose market it is */ by: boolean; star: boolean; change: number | null | undefined; onStar: (k: string) => void; intent: ReturnType<typeof useMarketIntent>; onPicked?: () => void }> = memo(function Row({ it, name, here, twin, more, by, star, change, onStar, intent, onPicked }) {
+const Row: FC<{ it: MarketItem; worth?: bigint; name: string; here: boolean; twin: boolean; more: boolean; /** say whose market it is */ by: boolean; star: boolean; change: number | null | undefined; onStar: (k: string) => void; intent: ReturnType<typeof useMarketIntent>; onPicked?: () => void }> = memo(function Row({ it, worth, name, here, twin, more, by, star, change, onStar, intent, onPicked }) {
   const k = key(it), [at, seen] = useInSight(), pool = it.limitsInput?.lpEquity;
   const facts = <>Pool <span className="fig">{moneyText(pool ?? null, { whole: true, short: true })}</span>{twin && by && it.creator ? <> · by <span className="fig">{it.creator.toBase58().slice(0, 4)}</span></> : null}</>;
-  const mine = it.position ? <span className={it.position.side === "long" ? "text-long" : "text-short"}>{it.position.side === "long" ? "Long" : "Short"} <span className="fig">{moneyText(it.position.notional)}</span></span> : null;
+  const mine = it.position ? <span className={it.position.side === "long" ? "text-long" : "text-short"}>{it.position.side === "long" ? "Long" : "Short"} <span className="fig">{moneyText(worth ?? it.position.notional)}</span></span> : null;
   const note = marketGroup(it) !== "live" ? "Not trading" : openBlockLine(it) ? "Closes only" : null;
   return (
     <li ref={at} className={`group relative grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-2 px-3 ${more ? "py-1" : "py-[7px]"} transition-colors duration-[120ms] ${here ? "bg-act-soft shadow-[inset_2px_0_var(--act)]" : "hover:bg-raised"}`}>
@@ -96,7 +96,8 @@ const Row: FC<{ it: MarketItem; name: string; here: boolean; twin: boolean; more
   );
 });
 
-export const Rail: FC<{ it: MarketItem; live: readonly MarketItem[]; all: readonly MarketItem[]; wallet: PublicKey | null; nameOf: (it: MarketItem) => string; /** it hangs from a button: the box is ready to type in, and a press shuts it */ hung?: boolean; onPicked?: () => void }> = ({ it, live, all, wallet, nameOf, hung, onPicked }) => {
+export type Worth = ReadonlyMap<string, bigint>;
+export const Rail: FC<{ it: MarketItem; live: readonly MarketItem[]; all: readonly MarketItem[]; wallet: PublicKey | null; nameOf: (it: MarketItem) => string; /** what the wallet's positions are worth, by market: the figure of the positions table */ worth?: Worth; /** it hangs from a button: the box is ready to type in, and a press shuts it */ hung?: boolean; onPicked?: () => void }> = ({ it, live, all, wallet, nameOf, worth, hung, onPicked }) => {
   const [kept, setTab] = useKept("perc:rail", (t) => TABS.some((x) => x.id === t)), tab = (kept as Tab | null) ?? "hot", [find, setFind] = useState("");
   const { forMarket } = useIndexStats(), intent = useMarketIntent(), stars = useStars(), box = useRef<HTMLInputElement>(null), list = useRef<HTMLUListElement>(null), here = key(it);
   useEffect(() => { if (hung) box.current?.focus({ preventScroll: true }); }, [hung]);
@@ -123,7 +124,7 @@ export const Rail: FC<{ it: MarketItem; live: readonly MarketItem[]; all: readon
       <ul ref={list} aria-label="Markets" className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
         {shown.map((row) => "token" in row ? (
           <li key={`more-${row.token}`}><button type="button" data-testid="rail-more" onClick={() => setOpened((o) => new Set(o).add(row.token))} className={`block w-full cursor-pointer py-1 pl-11 pr-3 text-left text-label text-soft hover:bg-raised hover:text-ink max-md:min-h-10 ${ringIn}`}><span className="fig">{row.hidden}</span> more</button></li>
-        ) : <Row key={key(row.it)} it={row.it} name={nameOf(row.it)} here={key(row.it) === here} twin={row.twin} more={row.more} by={row.more || chrono} star={stars.has(key(row.it))} change={forMarket(row.it)?.change24h} onStar={stars.turn} intent={intent} onPicked={picked} />)}
+        ) : <Row key={key(row.it)} it={row.it} worth={worth?.get(key(row.it))} name={nameOf(row.it)} here={key(row.it) === here} twin={row.twin} more={row.more} by={row.more || chrono} star={stars.has(key(row.it))} change={forMarket(row.it)?.change24h} onStar={stars.turn} intent={intent} onPicked={picked} />)}
         {rows.length === 0 ? <li className="px-3 py-3 text-soft">{empty}</li> : null}
       </ul>
     </div>

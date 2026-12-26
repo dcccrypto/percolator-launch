@@ -182,7 +182,7 @@ describe("an answer is not lost, and what is not known is not said", () => {
   });
   it("the result of a position off the list is not known: a dash, or said to be left out", async () => {
     h.left = [old(key())]; show(); await waitFor(() => expect(screen.getByTestId("closed-seat")).toBeTruthy()); expect(text("lean-summary-pnl")).toBe("–"); cleanup();
-    h.items = [market("RAY", { long: true })]; show(); await waitFor(() => expect(text("portfolio-pnl-part")).toBe("listed markets only")); expect(text("lean-summary-pnl")).toBe("+$5.00");
+    h.items = [market("RAY", { long: true })]; show(); await waitFor(() => expect(text("portfolio-pnl-part")).toBe("without older markets")); expect(text("lean-summary-pnl")).toBe("+$5.00");
   });
   it("another wallet: its sum waits for its own fees, and has none of the wallet before it", async () => {
     const other = key(), a = market("RAY", { mine: true, more: { record: key() } }), b = market("WIF", { more: { record: key(), creator: other, lpAuth: other, trading: { stage: "ready", lpEquity: 1_000n * U, lpAuth: other } } }); h.items = [a, b];

@@ -31,7 +31,7 @@ export function chartMarketOf(it: MarketItem): ChartMarket {
   const ticker = it.asset ?? (it.displaySymbol ? tickerOf(it.displaySymbol, it.unitExp ?? -6) : "Market");
   const index = !it.mint && isIndexSymbol(it.asset) ? it.asset : undefined;
   // a token whose unit is not known yet gets none of our own candles: they are per market unit and could be drawn 1,000 times off
-  const per = it.mint && it.unitExp === undefined ? undefined : tokensPer(it);
+  const per = it.mint && it.unitExp === undefined ? undefined : tokensPer(it) ?? undefined;
   return { slab: it.address.toBase58(), ticker, per, ...(it.mint ? { mint: it.mint } : index ? { index } : {}) };
 }
 

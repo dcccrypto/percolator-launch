@@ -12,7 +12,7 @@ import { useLeanApp } from "../LeanAppProvider";
 import { StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useOrderedMarkets } from "../shared";
 import { Liquidations, Trades } from "../terminal/Trades";
 import { DeploymentGate, Empty, Retrying, PageShell, Panel, Stat, StatGrid, shortKey, usd } from "../ui";
-import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
+import { tokenPxText, tokenQtyText, tokensPer, type Per } from "@/lib/engine/per-token";
 import { closeLine } from "@/lib/engine/addons/seat/read";
 import { MarketImg } from "../TokenImg";
 import { DataTable, Figure, Skeleton, type Column } from "../../kit";
@@ -28,7 +28,7 @@ const pct = (v: bigint): string => `${(Number(v) / 100).toFixed(2)}%`;
 const when = (t: number): string => new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 /** price over time as a plain SVG line; needs two or more fills */
-function PriceLine({ rows, per }: { rows: IndexerTrade[]; /** tokens in one unit of the market */ per: bigint }) {
+function PriceLine({ rows, per }: { rows: IndexerTrade[]; /** tokens in one unit of the market */ per: Per }) {
   const pts = useMemo(() => rows.filter((r) => r.price !== null && r.created_at).map((r) => ({ t: Date.parse(r.created_at!), p: r.price as number })).sort((a, b) => a.t - b.t), [rows]);
   if (pts.length < 2) return <p data-testid="lean-analytics-chart-empty" className="px-4 pb-4 text-body text-soft">No line yet: it needs two trades.</p>;
   const W = 800, H = 220, PX = 8, PY = 14;

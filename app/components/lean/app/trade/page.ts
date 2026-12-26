@@ -3,7 +3,10 @@
 /** Which market the trade page is on and what is known of it: the address, the first market that trades, the side chosen, the seat, and the reads that are still on their way. Moved out of LeanTrade.tsx line by line. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, usePathname } from "next/navigation";
+import useSWR from "swr";
+import { parseMarket } from "@percolator/lean";
 import { PublicKey } from "@solana/web3.js";
+import type { AddonsContext } from "@/lib/engine/addons/context";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -44,6 +47,18 @@ function useLookFor(address: string | null, refresh: () => Promise<void>): boole
   return !!address && given !== address;
 }
 
+/** what stands at an address that no list has: nothing, a market of this exchange that is not in the list yet, or one from before. undefined = not read yet, null = it could not be read */
+export type There = "nothing" | "new" | "before";
+export async function readThere(ctx: AddonsContext, address: string): Promise<There> {
+  const a = await ctx.conn.getAccountInfo(new PublicKey(address), "confirmed"), { programs, dex } = ctx.lean.deployment;
+  if (!a || !a.owner.equals(programs.percolator)) return "nothing";
+  try { return parseMarket(Buffer.from(a.data)).dex.equals(dex) ? "new" : "before"; } catch { return "nothing"; }
+}
+function useAt(ctx: AddonsContext | null, address: string | null): There | null | undefined {
+  const r = useSWR(ctx && address ? ["market-at", address] : null, () => readThere(ctx!, address!), { revalidateOnFocus: false });
+  return r.data ?? (!ctx || r.error ? null : undefined);
+}
+
 /** an adapter that is not there this long after the page started is not coming soon */
 const UNANSWERED_MS = 2_000;
 const useAfter = (on: boolean, ms: number): boolean => {
@@ -69,11 +84,13 @@ export function useTradePage(marketProp?: string) {
   const unanswered = useAfter(!app.adapter, UNANSWERED_MS);
   const it = useMemo(() => {
     if (!m.items) return undefined;
-    if (want) return m.items.find((x) => x.address.toBase58() === want) ?? (m.isEarly ? undefined : null); // a market of one's own that is not open yet is not in the page's file
+    if (want) return m.at(want) ?? (m.isEarly ? undefined : null); // a market of one's own that is not open yet is not in the page's file
     // without an address: a market that was really read before one that is only saved
     const said = saidEarly(), read = m.isEarly ? m.ordered.filter(m.fromLive) : [], pool = read.length ? read : m.ordered;
     return pool.find((x) => x.address.toBase58() === said && tradesNow(x)) ?? opensOn(pool) ?? (m.isEarly ? undefined : null);
-  }, [m.items, m.ordered, m.isEarly, want]);
+  }, [m.items, m.ordered, m.isEarly, want]); // eslint-disable-line react-hooks/exhaustive-deps
+  // on no list and not read either: the account itself says at once whether there is a market at all
+  const there = useAt(app.addons.ctx, want && it === null ? want : null);
   // a saved copy in place of the live market, because a read was refused or not answered or the list is old: the market is shown, with no ticket (nothing is sized or signed from
   // it). A market the live list has keeps its ticket whatever else was refused. "not answered": the RPC client tries a refused read again for half a minute before there is an error
   const lookOnly = !!m.isEarly && !(!!it && m.fromLive(it)) && (!!app.error || !!m.failing || unanswered || (m.earlyAt !== undefined && Date.now() - m.earlyAt >= MAX_TOTAL_AGE_MS));
@@ -85,7 +102,7 @@ export function useTradePage(marketProp?: string) {
   // a market made a moment ago is in the list before its pool is (just-launched.ts): it is looked for until the pool is there too
   const looking = useLookFor(want && (it === null || it?.trading?.stage === "no-risk") ? want : null, m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
-  const live = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want));
+  const mine = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want)), live = it && !mine.some((x) => x.address.equals(it.address)) ? [...mine, it] : mine;
   // a market off the list has its token's name and picture here too, as on /markets, never its address. `drawn` is for pictures and names only: an order is made from the market as it was read
   const named = useNamed(app.addons.ctx, m.items, NONE), plain = (x: MarketItem) => !!x.asset || !!x.official;
   const nameOf = (x: MarketItem) => (plain(x) ? m.nameOf(x) : named(x.address.toBase58()).name);
@@ -93,5 +110,5 @@ export function useTradePage(marketProp?: string) {
   const name = it ? nameOf(it) : want ? shortKey(want) : "Trade";
   const liveOf = useLivePrices(it ? [it] : []), now = it ? liveOf(it) : undefined, title = it && now ? `${name} ${tokenPxText(now.px, tokensPer(it))} | Percolator` : null;
   useEffect(() => { if (title) document.title = title; }, [title]);
-  return { app, m, w, valid, want, unanswered, it, lookOnly, buys, setBuys, seat, row, entry, looking, live, name, nameOf, drawn, now };
+  return { app, m, w, valid, want, unanswered, it, there, lookOnly, buys, setBuys, seat, row, entry, looking, live, name, nameOf, drawn, now };
 }

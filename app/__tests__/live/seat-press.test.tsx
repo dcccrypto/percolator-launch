@@ -52,10 +52,11 @@ async function walk(o: { live: boolean; held: boolean; prices: bigint[] }) {
   await tick(700);
   if (o.live) { expect(WS.all).toHaveLength(3); await act(async () => { WS.all.forEach((s) => s.onopen!()); }); } else expect(WS.all).toHaveLength(0);
   await push();
-  // every word and every box of the order's column but what the money is worth now, which is counted at the live price
-  const note = () => { const p = id("lean-trade-side").cloneNode(true) as HTMLElement; p.querySelectorAll('[data-testid="seat-equity"], [data-testid="seat-position"]').forEach((e) => e.remove());
+  // every word and every box of the order's column but what the money and the position are worth now: counted at the live price, and the position with the very figures of the table (below)
+  const note = () => { const p = id("lean-trade-side").cloneNode(true) as HTMLElement; p.querySelectorAll('[data-testid="seat-equity"], [data-testid="seat-position"], [data-testid="seat-open-worth"], [data-testid="seat-open-gain"], [data-testid="seat-lever-held"]').forEach((e) => e.remove());
     said.push(p.textContent! + "|" + [...document.querySelectorAll("input")].map((i) => i.value).join(",") + "|" + [...document.querySelectorAll("button")].map((x) => +x.disabled).join("")); }, said: string[] = [];
   const seenLive = !!screen.queryByTestId("lean-live"), seenPnl = screen.queryByTestId("lean-position-pnl")?.textContent ?? null, worth = screen.queryByTestId("seat-equity")?.textContent ?? null;
+  if (o.held) { expect(id("seat-open-worth").textContent).toBe(id("lean-position-size").textContent); expect(id("lean-position-pnl").textContent).toContain(id("seat-open-gain").textContent!); expect(screen.getAllByText(id("seat-lever-held").textContent!, { exact: false }).length).toBeGreaterThan(1); }
   note();
   for (const buys of [true, false]) {
     fireEvent.click(id(buys ? "seat-side-long" : "seat-side-short")); await push(); note();

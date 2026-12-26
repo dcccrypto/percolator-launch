@@ -6,6 +6,7 @@
  * An order that OPENS never goes out without a limit: `tradeGate` turns every case that has no quote (no preview input, a preview that refuses, a wallet
  * position that could not be read) into a plain reason that disables Buy / Sell. Only a order that is sure to reduce goes without a limit.
  */
+import { tokenBoxText, type Per } from "@/lib/engine/per-token";
 import { previewOrder, maxOrderQty, poolRoom, type LimitsInput } from "./limits";
 import { formatUnits, parseUnits } from "../../units";
 import { slotSeconds } from "../../slot-time";
@@ -72,7 +73,7 @@ export const HALTED_LINE = "This market's price feed is halted, so new positions
  * FeedRelay halt bit) blocks every order that opens or grows a position; a reduction is never blocked by it. `openBlock` is another reason with the same
  * effect (a user market whose mark is far from its feed: user-price.ts), said in its own words.
  */
-export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false, closeOn = false, halted = false, openBlock: string | null = null, unit = "", /** tokens in one unit of the market */ per = 1n): TradeGate {
+export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, qty: bigint | null | undefined, walletUnknown = false, closeOn = false, halted = false, openBlock: string | null = null, unit = "", /** tokens in one unit of the market */ per: Per = 1n): TradeGate {
   if (walletUnknown) return { quote: null, block: NO_POSITION_READ_LINE };
   if (!input) return { quote: null, block: noPricesLine(closeOn) };
   const held = input.taker?.signed ?? 0n;
@@ -87,7 +88,7 @@ export function tradeGate(input: LimitsInput | null | undefined, buys: boolean, 
   if (v.ok) return { quote: null, block: noPricesLine(closeOn) };
   // a size that is above what this side can take: waiting does not fix it, a smaller size does (say how small)
   const max = maxOrderQty(input, { buys, equity: BIG_EQUITY });
-  if (max > 0n && qty > max) return { quote: null, block: `This order is too large: max about ${formatUnits(max * per, 6, 6)}${unit && ` ${unit}`} right now. Try a smaller size.` };
+  if (max > 0n && qty > max) return { quote: null, block: `This order is too large${per === null ? "" : `: max about ${tokenBoxText(max, per)}${unit && ` ${unit}`} right now`}. Try a smaller size.` };
   if (max === 0n && input.book && poolRoom(input.lpEquity, input.book.loss) === 0n) return { quote: null, block: poolLostLine(input.lpEquity, input.book.loss) };
   // no room at all on this side: a smaller size cannot help, waiting (open interest can drop) can
   if (max === 0n && v.code === 1024) return { quote: null, block: `No room on this side right now: ${v.reason}. A smaller size will not help; try again after the next update.` };

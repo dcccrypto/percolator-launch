@@ -6,7 +6,7 @@ import { takeEarlyOpen } from "@/lib/engine/early-paint";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { Button, Segmented, Sheet, Side, Tabs, leverText, moneyText } from "../../kit";
-import { PhoneBar, type BarProps } from "../trade/MarketBar";
+import { PhoneBar, closed, type BarProps } from "../trade/MarketBar";
 import { SizeMenu } from "../trade/chart/ChartBar";
 import type { PositionRow } from "../shared";
 import { MarketFigures } from "./InfoSheet";
@@ -53,10 +53,13 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
       {row ? <Card r={row} asked={!!d.view?.seat.asked} onClose={() => (it.bySeat ? onClose() : setOpen(true))} /> : others > 0 ? (
         <button type="button" data-toast-above data-k="others" onClick={() => setView("positions")} className="flex min-h-10 shrink-0 cursor-pointer items-center justify-between gap-3 bg-panel px-3.5 text-soft"><span>{others === 1 ? "1 position" : `${others} positions`} in other markets</span><span className="fig text-cell">{moneyText(openProfit(p.rows), { signed: true })}</span></button>
       ) : null}
-      <div data-toast-above data-testid="lean-order-bar" className="grid shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2">
+      {/* where nothing new can be opened the two colours would promise it: the box behind them has the money that lies here */}
+      {closed(it) ? (
+        <div data-toast-above data-testid="lean-order-bar" className="shrink-0 bg-panel px-3.5 py-2"><Button size="l" full data-testid="phone-closed" disabled={!d.view} onClick={() => setOpen(true)}>{d.view ? "Closes only: your money here" : "Closes only"}</Button></div>
+      ) : <div data-toast-above data-testid="lean-order-bar" className="grid shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2">
         <Button kind="long" size="l" full data-testid="phone-long" onClick={() => go(true)}>Long</Button><Button kind="short" size="l" full data-testid="phone-short" onClick={() => go(false)}>Short</Button>
-      </div>
-      <Sheet open={open} onClose={() => setOpen(false)} title={`${buys ? "Long" : "Short"} ${bar.nameOf(it)}`} keep testid="ticket-sheet"><div ref={box} className="-mx-4">{ticket}</div></Sheet>
+      </div>}
+      <Sheet open={open} onClose={() => setOpen(false)} title={closed(it) ? bar.nameOf(it) : `${buys ? "Long" : "Short"} ${bar.nameOf(it)}`} keep testid="ticket-sheet"><div ref={box} className="-mx-4">{ticket}</div></Sheet>
     </>
   );
 };
