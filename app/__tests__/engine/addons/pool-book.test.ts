@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { behind, againstTraders, holdersOf, moneyInOut, onMove, poolResult, poolWorth, EVENTS_ASKED, type PoolFill } from "@/lib/engine/addons/views/pool-book";
+import { behind, againstTraders, holdersOf, moneyInOut, onMove, paidIn, poolResult, poolWorth, EVENTS_ASKED, type PoolFill } from "@/lib/engine/addons/views/pool-book";
 import { FILLS_LIMIT } from "@/lib/engine/entry";
 
 const M = "market", u = 1_000_000n; // one unit, one dollar
@@ -66,5 +66,30 @@ describe("a record that is behind the chain", () => {
     expect(behind(events, ["a"])).toBe(false);
     expect(behind(events, ["a", "w"])).toBe(true);
     expect(behind([...events, { kind: "collateral_withdraw", subject: "pfl", amount: "1102968119", signature: "w" }], ["a", "w"])).toBe(false);
+  });
+});
+
+describe("paidIn: what traders paid into the pool, spread and size cost", () => {
+  const T = { spreadBps: 100n, kinkBps: 5_000n, utilMaxBps: 200n }, born = { kind: "market_created", subject: null, amount: null };
+  /** a fill as the indexer keeps it: `long`, `short` = what each side holds after it, `w` 0 = it only made a position smaller */
+  const f = (buys: boolean, qty: bigint, px: bigint, long: bigint, short: bigint, cap = 20n * u, w = long > short ? long : short) => ({ kind: "fill", subject: "p", amount: `${qty}`, detail: { taker_buys: buys, fill_qty: `${qty}`, exec_price_e6: `${px}`, evt_gate: { w_after: `${w}`, n_cap: `${cap}`, rc_long: `${long}`, rc_short: `${short}` } } });
+  const sum = (...oldestFirst: object[]) => paidIn([born, ...oldestFirst].reverse() as never, T), other = { kind: "unresolved_fill", subject: null, amount: null, detail: {} };
+  it("an opening pays, long or short; a big one its size cost too; a close pays nothing", () => {
+    // 1 at $100 and 1 %: $1. Then the short side, 14 of 20 = 70 %: 1 % and 0.8 %, of $1,400
+    expect(sum(f(true, u, 101n * u, u, 0n))).toBe(u); expect(sum(f(false, 14n * u, 98_200_000n, 0n, 14n * u))).toBe(25_200_000n);
+    expect(sum(f(true, u, 101n * u, u, 0n), f(false, u, 100n * u, 0n, 0n, u, 0n))).toBe(u); expect(sum()).toBe(0n);
+  });
+  it("two real ones of devnet (25 and 26 Dec): the price that is left is the market's own at that minute", () => {
+    // 59.9 % full: 1.40 %; its mark was 23.339777 to 23.339844 in those five minutes. 69.4 %: 1.78 %, mark 1.390501 to 1.391719
+    for (const [qty, px, own, cap, lo, hi] of [[u, 23_666_587n, 5_141_422n, 8_579_690n, 23_339_777n, 23_339_844n], [u, 1_415_597n, 100_086_071n, 144_150_454n, 1_390_501n, 1_391_719n]] as const) { const paid = sum(f(true, own, px, own, 0n, cap))!, mark = px - (paid * qty) / own; expect(mark).toBeGreaterThanOrEqual(lo); expect(mark).toBeLessThanOrEqual(hi); }
+  });
+  it("an order that turns a position round pays on what it opened", () => { expect(sum(f(true, u, 101n * u, u, 0n), f(false, 3n * u, 99n * u, 0n, 2n * u))).toBe(u + 2n * u); });
+  it("a close that the record does not say in full is no hindrance while the other side stands as it was; else it is not known", () => {
+    expect(sum(f(true, u, 101n * u, u, 0n), other, f(true, u, 101n * u, u, 0n))).toBe(2n * u);
+    expect(sum(f(true, 2n * u, 101n * u, 2n * u, 0n), other, f(false, 2n * u, 99n * u, u, u))).toBeNull();
+  });
+  it("never a smaller sum: a cut record, one without its beginning, a fill that says too little", () => {
+    const one = f(true, u, 101n * u, u, 0n); expect(paidIn(undefined, T)).toBeNull(); expect(paidIn([one] as never, T)).toBeNull(); expect(paidIn(Array.from({ length: EVENTS_ASKED }, () => born) as never, T)).toBeNull();
+    expect(sum(one, { ...one, detail: { ...one.detail, evt_gate: null } })).toBeNull(); expect(sum({ kind: "fill", subject: "p", amount: "1" })).toBeNull();
   });
 });

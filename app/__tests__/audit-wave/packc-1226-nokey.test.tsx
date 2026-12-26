@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /**
- * Pack C 2, decided: "Add your fees to the liquidity" is for every creator, with or without the second fee setup (singletons.launcherCfgBuffer); only the choice at launch needs it.
+ * Pack C 2, decided: "Add to liquidity" is for every creator, with or without the second fee setup (singletons.launcherCfgBuffer); the launch itself offers no choice (ONE fee split, 26 Dec).
  * The reviewer's repro (the real readMarketItems into the real My markets page), turned round.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -100,6 +100,6 @@ describe("fees into the liquidity, without the second fee setup", () => {
     expect((c.dep.launcher as { cfgBuffer?: unknown }).cfgBuffer).toBeUndefined();
     return [...document.querySelectorAll('[data-testid^="fees-in-open-"]')].map((e) => e.textContent);
   };
-  it("the creator is offered it", async () => { expect(await go("creator")).toEqual(["Add your fees to the liquidity"]); });
+  it("the creator is offered it", async () => { expect(await go("creator")).toEqual(["Add to liquidity"]); });
   it("another wallet is not", async () => { expect(await go("other")).toEqual([]); });
 });

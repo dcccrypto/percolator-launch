@@ -18,7 +18,7 @@ import { closedMarketsOf, type MarketItem } from "@/lib/engine/addons/views/read
 import { readBuffer } from "@/lib/engine/addons/buffer";
 import { sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { stageLine } from "@/lib/engine/addons/views/enable";
-import { behind, EVENTS_ASKED, holdersOf, moneyInOut, poolResult, poolWorth } from "@/lib/engine/addons/views/pool-book";
+import { behind, EVENTS_ASKED, holdersOf, moneyInOut, paidIn, poolResult, poolWorth } from "@/lib/engine/addons/views/pool-book";
 import { FILLS_LIMIT } from "@/lib/engine/entry";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
@@ -82,6 +82,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
 
   const liq = useSWR(ctx && cfg && wallet ? ["lp-liquidity", cfg.toBase58(), wallet.toBase58(), lm.pressCount] : null, () => readLiquidity(ctx!, { cfgAddress: cfg!, wallet: wallet! }), { revalidateOnFocus: false, refreshInterval: LEAN_SLOW_POLL_MS });
   const buffer = useSWR(ctx ? ["loss-buffer", id] : null, () => readBuffer(ctx!, it.address), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
+  const events = useIndexerEvents({ market: id, limit: EVENTS_ASKED }), paid = !input || !events.enabled ? null : events.rows ? paidIn(events.rows, input.cfg) : events.error ? null : undefined;
   const trades = useIndexerTrades({ market: id, limit: FILLS_LIMIT }), marks = useMarks(id);
   const earnings = useEarnings(ctx, it.record ? [it.record] : []), mine = earnings.data?.get(id), earned = mine && wallet && mine.creator.equals(wallet) ? mine : null;
   // the list names no creator for a market that is not verified; the launch record that the fees are read from does
@@ -137,6 +138,9 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
         ) : <div className="max-lg:order-2">{wallet ? <Card pad testid="creator-readonly"><p className="text-soft">Only the wallet that provides this market&apos;s liquidity can move it.</p></Card> : <ConnectPrompt what="see this market's result and move your money" testid="creator-connect" />}</div>}
         {creator && earned ? (
           <Card title="Fees" testid="creator-fees" pad className="max-lg:order-5">
+            <Facts className="mb-3">
+              <Fact label="Spread and size cost, into the pool" testid="creator-paid-in" help="What traders paid so far when they opened a position. It is in the pool already, and in the pool result.">{paid === undefined ? "…" : moneyText(paid)}</Fact>
+            </Facts>
             <MarketEarnings e={earned} c={claiming} disabled={busy} />
             <Facts className="mt-3">
               <Fact label="To you">{percentText(Number(earned.shareBps) / 100, { dp: 0 })}</Fact>

@@ -18,7 +18,6 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { choiceProblems, DEFAULT_BUFFER, offeredLiquidity, SPREAD, TOKEN_LAUNCH_SOL, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
 import { readSplits, type FeesTo } from "@/lib/engine/addons/launcher/earnings";
-import { FeeChoice } from "./FeeChoice";
 import { rememberFeesTo } from "@/lib/engine/addons/launcher/reinvest";
 import { LaunchRisk, LaunchSettings } from "./LaunchSettings";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
@@ -115,13 +114,12 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   };
   const [lpTyped, setLp] = useState<string | null>(null), lp = lpTyped ?? amount(offeredLiquidity(token?.liquidityUsd ?? null)), [buf, setBuf] = useState(amount(DEFAULT_BUFFER)), [spread, setSpread] = useState<number | null>(null), [ticked, setTicked] = useState(false);
   const [maxLev, setMaxLev] = useState<bigint | undefined>(undefined);
-  // where the creator's share of the fees goes: a choice only where this deployment has a second launcher config for it
-  const [feesTo, setFeesTo] = useState<FeesTo>("wallet");
+  // one fee split for every new market. The second launcher config is read only for a launch that was begun under it and is finished here
   const splits = useSWR(ctx.dep?.launcher ? ["fee-split", String(ctx.dep.launcher.cfg), String(ctx.dep.launcher.cfgBuffer)] : null, () => readSplits(ctx), { revalidateOnFocus: false }).data ?? null;
-  const splitFor = (to?: FeesTo) => (to === "buffer" ? splits?.buffer : splits?.wallet) ?? null, split = splitFor(feesTo), canChoose = !!splits?.buffer;
-  useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); setFeesTo("wallet"); }, [token?.mint]);
+  const splitFor = (to?: FeesTo) => (to === "buffer" ? splits?.buffer : splits?.wallet) ?? null, split = splitFor();
+  useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); }, [token?.mint]);
   const spreadBps = spread ?? terms?.spreadBps ?? Number(SPREAD.min);
-  const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }), ...(canChoose ? { feesTo } : {}) };
+  const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }) };
   const problems = choiceProblems(choices, wallet.publicKey ? usdcBalance : undefined), short = wallet.publicKey && usdcBalance !== undefined && usdcBalance !== null && usdcBalance < choices.lpAmount + choices.bufAmount;
   const flags = terms?.flags ?? token?.check.flags ?? [], mustTick = needsMintCheck(flags);
   const [sent, setSent] = useState<Launched | null>(null), [finishing, setFinishing] = useState(false);
@@ -220,8 +218,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
 
       {token && T.offer?.phase !== "refused" && (
         <>
-          <LaunchSettings terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
-            rewards={canChoose ? <FeeChoice value={feesTo} onChange={setFeesTo} wallet={splits!.wallet} buffer={splits!.buffer!} disabled={T.busy} /> : undefined} />
+          <LaunchSettings terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy} />
 
           <Card pad>
             <div className="flex flex-col gap-3">
