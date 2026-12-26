@@ -34,7 +34,7 @@ test("the pool is pulled, the price crashes, the pushers go away: openings wait 
     // the liquidity is back, and with it a price: asked again, the keepers fill it
     pool(1, 1); await page.waitForTimeout(60_000);
     const shut = async () => /Closed\./.test(await said(page, "seat-status"));
-    for (let i = 0; i < 3 && !(await shut()); i++) { const again = id(page, "seat-ask-again"); if (await again.isVisible().catch(() => false)) await again.click(); await expect.poll(async () => (await shut()) || (await again.isVisible().catch(() => false)), { timeout: 120_000, intervals: [1_000] }).toBe(true); }
+    for (let i = 0; i < 3 && !(await shut()); i++) { const again = id(page, "seat-ask-again"); if (await again.isVisible().catch(() => false)) { await again.click(); await expect(page.getByTestId("seat-ask-again")).toHaveCount(0, { timeout: 45_000 }); } await expect.poll(async () => (await shut()) || (await again.isVisible().catch(() => false)), { timeout: 120_000, intervals: [1_000] }).toBe(true); }
     expect(await shut()).toBe(true); await state("4-back-and-closed");
     await free(200_000); await id(page, "seat-size-input").fill("100"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 60_000 }); await state("4b-in-again");
     // somebody sells everything into it: a twentieth of the price
