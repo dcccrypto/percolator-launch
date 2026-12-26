@@ -238,7 +238,7 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
   const shown = !folded || open === true || off && (d.busy === "deposit" || d.busy === "withdraw") || (open === null && ((!pos && worth === 0n) || text !== ""));
   const figures = (
     <>
-      <span className="flex items-baseline gap-1.5"><span className="text-soft">{folded ? "Your money here" : "Worth now"}</span><span data-testid="seat-equity" className="fig font-medium">{usd(worth)}</span></span>
+      <span className="flex items-baseline gap-1.5 whitespace-nowrap"><span className="text-soft">{folded ? "Money here" : "Worth now"}</span><span data-testid="seat-equity" className="fig font-medium">{usd(worth)}</span></span>
       <span className="flex items-baseline gap-1.5" title={pos ? "What you can take out now. The rest stays behind your position, as much as this market asks for at its leverage limit" : undefined}><span className="text-soft">Free</span><span data-testid="seat-free" className="fig">{free === null ? "–" : usd(free)}</span></span>
     </>
   );
