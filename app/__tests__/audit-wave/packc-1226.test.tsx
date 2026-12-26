@@ -48,6 +48,14 @@ describe("1: what was added to the liquidity is the chain's to say, not a note o
   });
 });
 
+describe("A (Risk): a market whose price is old says so before the press", () => {
+  it.each([true, false])("stale %s", async (stale) => {
+    const e = earned(), id = e.market.toBase58(); rememberFeesTo(id, "liquidity");
+    render(<SWRConfig value={{ provider: () => new Map() }}><FeesToLiquidity ctx={{} as never} wallet={me} e={e} stale={stale} after={async () => {}} /></SWRConfig>); await tick(20);
+    expect(screen.queryByTestId(`fees-in-stale-${id}`)?.textContent ?? null).toBe(stale ? "This market's price is old. If it has stopped for good, money you add comes out only after the market ends." : null);
+  });
+});
+
 describe("4: a wallet window ends only the hold of its own deposit", () => {
   const unclear = () => new Error("Confirmation timeout (90s) — tx may still land. Check explorer: abc");
   /** one window: it waits until told, then signs (or is declined), then the send ends as said */

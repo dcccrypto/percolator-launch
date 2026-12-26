@@ -20,7 +20,7 @@ import { BusyButton, Help, ring } from "@/components/lean/app/kit";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { inputCls, usd } from "@/components/lean/app/ui";
 
-export const FeesToLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; e: Earnings; disabled?: boolean; after: () => Promise<unknown> }> = ({ ctx, wallet, e: fees, disabled, after }) => {
+export const FeesToLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; e: Earnings; disabled?: boolean; /** the market's price is old: said before the press */ stale?: boolean; after: () => Promise<unknown> }> = ({ ctx, wallet, e: fees, disabled, stale, after }) => {
   const id = fees.market.toBase58(), me = wallet.toBase58(), w = useWalletCompat();
   const [open, setOpen] = useState(() => wantsLiquidity(id)), [busy, setBusy] = useOfWallet(me, false), [said, setSaid] = useOfWallet<{ bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null, id), box = useTypedAmount("fees-to-liquidity", id, true); // left empty it offers the fees, so an unclear press keeps its amount and its lock
@@ -43,6 +43,7 @@ export const FeesToLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; e: Ear
           <p className="flex flex-wrap items-center gap-1">Your fees into the liquidity: it earns the spread and loses when traders win. <Help label="adding your fees to the liquidity">Filled in: what waits in the market. What was paid to your wallet before goes in too: type the amount. {beforeDepositLine}</Help></p>
           {st.data?.stays ? <p data-testid={`fees-in-shut-${id}`} className="mt-2">This market takes no more liquidity. Your fees stay yours to claim.</p> : st.error && !st.data ? <p className="mt-2 text-[var(--warning)]">Your wallet could not be read. It retries on its own.</p> : (
             <>
+            {stale && <p data-testid={`fees-in-stale-${id}`} className="mt-2 text-[var(--warning)]">This market&apos;s price is old. If it has stopped for good, money you add comes out only after the market ends.</p>}
             <p data-testid={`fees-in-paid-${id}`} className="mt-2">Paid to your wallet so far: <span className="tabular-nums">{usd(fees.claimed)}</span></p>
             {!waits && <p data-testid={`fees-in-none-${id}`} className="mt-1">Nothing waits in the market now.</p>}
             <div className="mt-2 flex flex-wrap items-center gap-2">
