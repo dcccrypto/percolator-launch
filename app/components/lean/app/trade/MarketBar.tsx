@@ -64,6 +64,8 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
       {closed(it) ? <StatusBadge it={it} /> : null}
       {/* one line: what does not fit is cut as a whole, and stands behind Info */}
       <div role="group" aria-label="Market figures" className="flex h-9 min-w-0 flex-1 flex-wrap items-center gap-x-[22px] gap-y-3 overflow-hidden">
+        {/* so that the first figure, too, goes to the next line when there is no room for it */}
+        <span aria-hidden="true" className="-mr-[22px] h-9 w-0" />
         <S label="24h" title={note ?? "The market's own price over the last 24 h"}><Figure kind="change" v={change} /></S>
         {dex !== undefined ? <S label="Volume, all DEXs" className="max-xl:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
         <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The pool takes the other side of the difference"><OpenInterest it={it} /></S>
