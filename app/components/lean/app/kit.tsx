@@ -5,7 +5,7 @@
  * Presentation only: every number comes in ready from lib/engine. Colour carries meaning: green and red for gain and loss and for long and short, purple for what can be pressed,
  * white for the figures that matter, grey for labels. Unknown is a dash, never a zero.
  */
-import { useEffect, useId, useRef, useState, type FC, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
 import Link from "next/link";
 import { Button, type ButtonProps } from "@/components/ui/Button";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -56,7 +56,7 @@ export const MarketLabel: FC<{ it: Partial<Pick<MarketItem, "mint" | "official" 
     <MarketImg it={it ?? { label: name }} size={size} />
     <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-2">
-        {href ? <Link href={href} data-testid={testid} title={name} className={`truncate rounded-sm text-[15px] font-semibold text-[var(--text)] transition-colors hover:text-[var(--accent-text)] ${ring}`}><MarketName name={name} /></Link>
+        {href ? <Link href={href} data-testid={testid} title={name} className={`-my-2.5 truncate rounded-sm py-2.5 text-[15px] font-semibold text-[var(--text)] transition-colors hover:text-[var(--accent-text)] ${ring}`}><MarketName name={name} /></Link>
           : <span data-testid={testid} title={name} className="truncate text-[15px] font-semibold text-[var(--text)]"><MarketName name={name} /></span>}
         {side}
       </div>
@@ -70,7 +70,9 @@ export const MarketLabel: FC<{ it: Partial<Pick<MarketItem, "mint" | "official" 
  * The words are in the page also while shut.
  */
 export const Help: FC<{ /** what it explains, for a screen reader */ label: string; children: ReactNode; testid?: string; /** the side of the mark the box hangs from */ align?: "left" | "right" }> = ({ label, children, testid, align = "left" }) => {
-  const [open, setOpen] = useState(false), box = useRef<HTMLSpanElement>(null), id = useId();
+  const [open, setOpen] = useState(false), box = useRef<HTMLSpanElement>(null), note = useRef<HTMLSpanElement>(null), [shift, setShift] = useState(0), id = useId();
+  // it stays on the screen wherever the mark stands
+  useLayoutEffect(() => { if (!open || !note.current) { setShift(0); return; } const r = note.current.getBoundingClientRect(), w = document.documentElement.clientWidth; setShift(r.right > w - 8 ? w - 8 - r.right : r.left < 8 ? 8 - r.left : 0); }, [open]);
   useEffect(() => {
     if (!open) return;
     const out = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); }, key = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
@@ -82,7 +84,7 @@ export const Help: FC<{ /** what it explains, for a screen reader */ label: stri
       {/* the mark is small, the place to press it is 40 px */}
       <button type="button" data-testid={testid} aria-label={`About ${label}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}
         className={`relative inline-flex h-4 !min-h-0 w-4 items-center justify-center rounded-full border border-[var(--border-hover)] text-[10px] font-semibold leading-none text-[var(--text-secondary)] transition-colors before:absolute before:-inset-3 before:content-[''] hover:border-[var(--accent-text)] hover:text-[var(--accent-text)] ${ring}`}>?</button>
-      <span id={id} role="note" hidden={!open} className={`absolute top-6 z-30 w-64 max-w-[calc(100vw-3rem)] whitespace-normal rounded-sm border border-[var(--border-hover)] bg-[var(--bg-surface)] p-3 text-left text-[12px] font-normal normal-case leading-[18px] tracking-normal text-[var(--text)] shadow-lg ${align === "right" ? "right-0" : "left-0"}`}>{children}</span>
+      <span ref={note} id={id} role="note" hidden={!open} style={shift ? { translate: `${shift}px 0` } : undefined} className={`absolute top-6 z-30 w-64 max-w-[calc(100vw-3rem)] whitespace-normal rounded-sm border border-[var(--border-hover)] bg-[var(--bg-surface)] p-3 text-left text-[12px] font-normal normal-case leading-[18px] tracking-normal text-[var(--text)] shadow-lg ${align === "right" ? "right-0" : "left-0"}`}>{children}</span>
     </span>
   );
 };

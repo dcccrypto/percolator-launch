@@ -1,0 +1,137 @@
+// @vitest-environment happy-dom
+/** The portfolio on one page: full, empty, reads refused, a market that is not listed any more, twelve positions, long names, and the older addresses. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { SWRConfig } from "swr";
+import { Keypair, PublicKey } from "@solana/web3.js";
+
+const U = 1_000_000n, key = () => Keypair.generate().publicKey, me = key();
+const h = vi.hoisted(() => ({
+  items: [] as unknown[] | undefined, balance: 0n as bigint | null, balanceError: null as string | null, left: [] as unknown[], leftUnread: 0, buffers: [] as unknown[], trades: [] as unknown[] | undefined, tradesError: null as string | null,
+  names: new Map<string, { name: string; mint: string | null }>(), noNames: false, replaced: [] as string[], desks: [] as string[], faucet: true, itemsError: null as string | null,
+}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {}, replace: (x: string) => { h.replaced.push(x); } }), usePathname: () => "/portfolio", useParams: () => ({}) }));
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.buffers, readLeft: async () => ({ left: h.left, unread: h.leftUnread }), poolsElsewhere: async () => [], readElsewhere: async () => ({ sum: 0n, unread: 0 }) }));
+vi.mock("@/lib/engine/addons/views/market-names", async (orig) => ({ ...(await orig<object>()), namesOf: async () => { if (h.noNames) throw new Error("429"); return h.names; } }));
+vi.mock("@/hooks/lean/addons/useSeat", () => ({ useSeat: (_c: unknown, it: { address: PublicKey }) => { h.desks.push(it.address.toBase58()); return { view: { account: { positions: [{}] } }, status: null }; } }));
+vi.mock("@/components/lean/addons/SeatTicket", () => ({ SeatTicket: () => null, SeatClose: () => <div data-testid="seat-close-stub" />, SeatMoney: () => <div data-testid="seat-money-stub" />, SeatStatusLine: () => null }));
+vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => null }));
+vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerTrades: () => ({ rows: h.trades, error: h.tradesError, enabled: true }), useIndexerEvents: () => ({ rows: [], error: null, enabled: true }) }));
+vi.mock("@/hooks/lean/useIndexStats", async (o) => ({ ...(await o<object>()), useIndexStats: () => ({ forMarket: () => null, volumeOf: () => null }) }));
+vi.mock("@/hooks/lean/addons/useLivePrice", async (o) => ({ ...(await o<object>()), useLivePrices: () => () => null, useLivePrice: () => null, sinceRead: () => 0n }));
+const ctx = { conn: {}, dep: { risk: { program: PublicKey.default }, feedRelay: PublicKey.default }, lean: { deployment: { dex: key(), programs: {} } } };
+vi.mock("@/components/lean/app/LeanAppProvider", () => ({
+  useLeanApp: () => ({ adapter: { seatsOnly: true }, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: { tokenMarkets: true }, ctx, error: null } }),
+  useLeanAccount: () => ({ wallet: me, account: null, tokenBalance: h.balance, error: h.balanceError, quoteDecimals: 6, actions: { busy: null, status: null, error: null }, refresh: async () => {} }),
+  useLeanMarkets: () => ({ items: h.items, error: h.itemsError, addonsError: null, busy: null, status: null, actionError: null, refresh: async () => {}, lpResults: [], pressCount: 0 }),
+  useLeanAppFaucet: () => ({ enabled: h.faucet, checked: true, busy: false, msg: null, claim: async () => {} }),
+}));
+
+import LeanPortfolio from "@/components/lean/app/pages/LeanPortfolio";
+import LeanToMyMarkets from "@/components/lean/app/pages/LeanToMyMarkets";
+import { addUp, atLeast } from "@/hooks/lean/addons/usePortfolio";
+import { nameOfRelay } from "@/lib/engine/addons/views/market-names";
+
+/** a market with the wallet's own money in it: `long`: a position of $200 at $100 */
+const market = (name: string | null, o: { long?: boolean; equity?: bigint; mine?: boolean; more?: object } = {}) => {
+  const address = key(), k = address.toBase58();
+  return {
+    address, label: name ?? `Market ${k.slice(0, 4)}…${k.slice(-4)}`, asset: name, mint: name ? key().toBase58() : undefined, markPrice: 100n * U, funding: { kind: "none" }, relayCfg: null, limits: null, limitsInput: null, riskCfg: key(), nowSlot: 1_000n, bySeat: true, status: 0,
+    creator: o.mine ? me : key(), record: null, trading: { stage: "ready", lpEquity: 1_000n * U, lpAuth: o.mine ? me : key() }, lpAuth: o.mine ? me : key(),
+    position: o.long ? { side: "long", notional: 200n * U } : null,
+    seat: o.long || o.equity ? { address: key(), seat: { seq: 1n, asked: false, forced: false, keys: [], portfolio: key() }, account: { address: key(), owner: me, equity: o.equity ?? 100n * U, capital: o.long ? 60n * U : o.equity ?? 0n, lockedMargin: 40n * U, totalMaintenanceMargin: 20n * U, totalInitialMargin: 40n * U, bookedFlat: 0n,
+      positions: o.long ? [{ marketId: name, symbol: name, side: "long", size: 2n * U, rawSize: 2n * U, closeSize: 2n * U, notional: 200n * U, unsettledPnl: 5n * U, bookedPnl: 0n, pnl: 5n * U, maintenanceMargin: 20n * U, marketAddress: k }] : [] } } : null,
+    ...o.more,
+  };
+};
+const old = (at: PublicKey) => ({ address: key(), rcfg: key(), pool: { market: at, cfg: key(), dex: key() }, worth: 90n * U, position: { side: "long", notional: 70n * U, closeSize: U }, steps: ["close", "part"], wait: null, held: U, slot: 1n });
+const show = () => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><LeanPortfolio /></SWRConfig>);
+const text = (id: string) => screen.getByTestId(id).textContent, said = () => document.body.textContent!;
+
+beforeEach(() => { Object.assign(h, { items: [], balance: 1_000n * U, balanceError: null, left: [], leftUnread: 0, buffers: [], trades: [], tradesError: null, names: new Map(), noNames: false, replaced: [], desks: [], faucet: true, itemsError: null }); window.history.replaceState(null, "", "/portfolio"); });
+afterEach(cleanup);
+
+describe("the portfolio", () => {
+  it("full: one sum of all parts, each position with name, side, size, money, profit, health and its close button, my market, history; no tabs", async () => {
+    const ray = market("RAY", { long: true }), wif = market("WIF", { mine: true });
+    h.items = [ray, wif]; h.trades = [{ slab_address: ray.address.toBase58(), side: "long", size: "2000000", price: 100, tx_signature: "s", leg_index: 0, created_at: new Date().toISOString(), is_liquidation: false }];
+    show();
+    // 1,000 in the wallet + 100 in the trade + 1,000 of liquidity
+    await waitFor(() => expect(text("portfolio-total")).toBe("$2,100.00"));
+    expect([text("portfolio-wallet"), text("lean-summary-equity"), text("portfolio-markets-worth"), text("lean-summary-pnl")]).toEqual(["$1,000.00", "$100.00", "$1,000.00", "+$5.00"]);
+    expect(screen.queryByTestId("portfolio-total-part")).toBeNull(); expect(screen.queryByRole("tab")).toBeNull();
+    const row = within(screen.getByTestId("lean-position-row"));
+    expect(row.getByTestId("lean-position-name").textContent).toBe("RAY"); expect(row.getByText("long")).toBeTruthy(); expect(row.getByTestId("lean-position-size").textContent).toBe("$200.00"); expect(row.getByTestId("lean-position-pnl").textContent).toBe("+$5.00");
+    expect(row.getByTestId("lean-position-pnl").querySelector("span")!.style.color).toBe("var(--long)"); expect(row.getByTestId("portfolio-health")).toBeTruthy();
+    expect(text(`lean-my-market-liquidity-${wif.address.toBase58()}`)).toBe("$1,000.00"); expect(screen.getAllByTestId("lean-portfolio-history-row")).toHaveLength(1);
+  });
+
+  it("close opens the trade page's own close box for that market only, under its row, and shuts again", async () => {
+    const a = market("RAY", { long: true }), b = market("WIF", { long: true }); h.items = [a, b]; show();
+    const close = await screen.findAllByTestId("lean-position-close"); expect(h.desks).toEqual([]); expect(close[1]!.getAttribute("aria-label")).toBe("Close WIF");
+    fireEvent.click(close[1]!);
+    expect(screen.getByTestId("portfolio-desk").getAttribute("data-market")).toBe(b.address.toBase58()); expect(screen.getByTestId("seat-close-stub")).toBeTruthy(); expect(new Set(h.desks)).toEqual(new Set([b.address.toBase58()])); expect(close[1]!.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByTestId("portfolio-desk-shut")); expect(screen.queryByTestId("portfolio-desk")).toBeNull();
+  });
+
+  it("empty: a block without anything takes one line or none, and says the next step", async () => {
+    h.balance = 0n; show();
+    await waitFor(() => expect(text("portfolio-total")).toBe("$0.00"));
+    expect(text("lean-no-positions")).toBe("No open positions.Trade"); expect(text("lean-my-markets-empty")).toMatch(/^You have not launched a market yet\./); expect(screen.getByTestId("portfolio-faucet").getAttribute("href")).toBe("/faucet");
+    for (const id of ["lean-positions", "lean-portfolio-history", "buffer-stakes", "closed-seats", "portfolio-split", "lean-my-markets-list"]) expect(screen.queryByTestId(id)).toBeNull();
+    expect(screen.getByTestId("lean-home-markets")).toBeTruthy();
+  });
+
+  it("reads refused: nothing is said to be zero or none, the sum says it is not whole", async () => {
+    h.items = [market("RAY", { more: { walletUnknown: true, seat: undefined } })]; h.leftUnread = 1; h.trades = undefined; h.tradesError = "x"; show();
+    await waitFor(() => expect(text("portfolio-total-part")).toMatch(/^At least/));
+    expect(text("portfolio-total")).toBe("$1,000.00"); expect(text("lean-summary-equity")).toBe("–"); expect(text("lean-summary-pnl")).toBe("–"); expect(screen.getByTestId("lean-positions-unread")).toBeTruthy(); expect(screen.queryByTestId("lean-no-positions")).toBeNull();
+    expect(screen.getByTestId("closed-seats-unread")).toBeTruthy(); expect(screen.getByTestId("lean-portfolio-history-unread")).toBeTruthy(); expect(screen.queryByTestId("lean-home-markets")).toBeNull();
+    cleanup(); h.balance = null; h.balanceError = "429"; show(); await waitFor(() => expect(text("portfolio-wallet")).toBe("–")); expect(screen.queryByTestId("portfolio-faucet")).toBeNull();
+  });
+  it("still loading: grey bars, no figure and no \"none\"", () => {
+    h.items = undefined; h.balance = null; h.trades = undefined; show();
+    for (const id of ["portfolio-total", "portfolio-wallet", "lean-summary-equity", "portfolio-markets-worth"]) expect(screen.getByTestId(id).getAttribute("aria-label")).toBe("Loading");
+    expect(said()).not.toMatch(/\$0|No open|not launched/); expect(screen.getByTestId("portfolio-positions-loading")).toBeTruthy();
+  });
+
+  it("a market that is not listed any more has its name, its place in the sum and its buttons; its address is one press away", async () => {
+    const at = key(), k = at.toBase58(); h.left = [old(at)]; h.names = new Map([[k, { name: "Fartcoin", mint: null }]]); show();
+    await waitFor(() => expect(text("closed-name")).toBe("Fartcoin"));
+    expect(said()).not.toContain(`Market ${k.slice(0, 4)}`); expect(screen.getByTestId("closed-address").getAttribute("title")).toBe(k); expect(text("lean-summary-equity")).toBe("$90.00"); expect(screen.getByTestId("closed-seat-close")).toBeTruthy(); expect(screen.queryByTestId("lean-no-positions")).toBeNull();
+  });
+  it("a name that nobody knows is said in plain words, listed or not", async () => {
+    h.noNames = true; const at = key(), it = market(null, { long: true, more: { unlisted: true } }); h.left = [old(at)]; h.items = [it]; show();
+    await waitFor(() => expect(text("closed-name")).toBe("Older market")); expect(text("lean-position-name")).toBe("Unnamed market"); expect(said()).not.toContain(it.label);
+  });
+
+  it("twelve positions and a very long name: every row is there with its own close button, and the whole name can be read", async () => {
+    const long = "SUPERLONGTOKENNAMETHATNEVERENDS"; h.items = [market(long, { long: true }), ...Array.from({ length: 11 }, (_, i) => market(`T${i}`, { long: true }))]; show();
+    await waitFor(() => expect(screen.getAllByTestId("lean-position-row")).toHaveLength(12)); expect(screen.getAllByTestId("lean-position-close")).toHaveLength(12);
+    const n = screen.getAllByTestId("lean-position-name").find((x) => x.textContent === long)!; expect(n.getAttribute("title")).toBe(long); expect(n.className).toContain("truncate"); expect(text("lean-summary-equity")).toBe("$1,200.00");
+  });
+  it("money that waits in a market without a position is shown with its way out", async () => {
+    h.items = [market("WIF", { equity: 25n * U })]; show();
+    await waitFor(() => expect(text("portfolio-idle")).toContain("$25.00")); fireEvent.click(screen.getByTestId("portfolio-idle-withdraw")); expect(screen.getByTestId("portfolio-desk")).toBeTruthy(); expect(screen.queryByTestId("lean-no-positions")).toBeNull();
+  });
+});
+
+describe("older addresses", () => {
+  it.each(["?tab=markets", "#markets"])("/portfolio%s goes to my markets", async (at) => {
+    window.history.replaceState(null, "", `/portfolio${at}`); h.items = [market("WIF", { mine: true })];
+    const to = vi.fn(); Element.prototype.scrollIntoView = function (this: Element) { to(this.id); }; show(); await waitFor(() => expect(to).toHaveBeenCalledWith("markets"));
+  });
+  it("/my-markets, /earn and /stake lead to the part about markets", () => { render(<LeanToMyMarkets />); expect(h.replaced).toEqual(["/portfolio#markets"]); expect(screen.getByTestId("lean-moved-link").closest("a")!.getAttribute("href")).toBe("/portfolio#markets"); });
+});
+
+describe("sums and names", () => {
+  it("a sum with an unknown part is unknown, one that waits waits, and what is known is a least", () => {
+    expect([addUp([1n, 2n]), addUp([1n, null]), addUp([1n, undefined, null])]).toEqual([3n, null, undefined]); expect([atLeast([1n, null, 2n]), atLeast([null, undefined])]).toEqual([3n, null]);
+  });
+  it("a relay's feed gives the token's name and picture; a feed nobody lists gives none", () => {
+    const feed = key(), relay = { sourceAccount: feed, sourceFeedId: Buffer.alloc(32, 7) } as never, f = { feed: feed.toBase58(), mint: "M", displaySymbol: "1000Fartcoin", unitExp: -9, flags: [] };
+    expect(nameOfRelay(relay, { feeds: [f] } as never, undefined)).toMatchObject({ name: "Fartcoin", mint: "M", unitExp: -9 });
+    expect(nameOfRelay(relay, { feeds: [] }, { BTC: { feedId: "0x" + "07".repeat(32) } })).toEqual({ name: "BTC", mint: null }); expect(nameOfRelay(relay, null, undefined)).toBeNull();
+  });
+});

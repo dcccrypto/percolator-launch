@@ -24,7 +24,7 @@ export function usePortfolio() {
   const app = useLeanApp(), a = useLeanAccount(), p = usePositions(), ctx = app.addons.ctx, wallet: PublicKey | null = a.wallet ?? null, w58 = wallet?.toBase58();
   const items = p.markets.items, seats = (items ?? []).flatMap((x) => (x.seat ? [{ it: x, seat: x.seat }] : []));
   const old = { ctx, wallet, items: items ?? null }, left = useLeft(old), pools = usePoolsElsewhere(old), buffers = useBuffers(ctx, wallet);
-  const mine = (items ?? []).filter((it) => isCreator(it, wallet)), run = (items ?? []).filter((it) => isLpAuth(it, wallet) && holdsLiquidity(it));
+  const mine = (items ?? []).filter((it) => isCreator(it, wallet) || isLpAuth(it, wallet)), run = (items ?? []).filter((it) => isLpAuth(it, wallet) && holdsLiquidity(it));
   const gone = wallet ? closedMarketsOf(items).filter((c) => c.creator?.equals(wallet)) : [];
   const fees = useEarnings(ctx, [...mine.flatMap((it) => (it.record ? [it.record] : [])), ...gone.flatMap((c) => (c.record ? [c.record] : []))]);
   const asks = !!ctx?.dep.risk && !!wallet, /** a read that some counted as missing is not a whole one */ whole = <T,>(r: { data?: T; error?: unknown }, sum: (d: T) => bigint, short: (d: T) => boolean): Sum => (!asks ? 0n : r.data !== undefined ? (short(r.data) ? null : sum(r.data)) : r.error ? null : undefined);

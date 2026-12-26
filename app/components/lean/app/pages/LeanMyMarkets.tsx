@@ -14,7 +14,7 @@ import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { BufferPanel, BufferStakes } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
-import { EarningsTotal, MarketEarnings, useClaim, useEarnings } from "../../addons/CreatorEarnings";
+import { CLAIM_ALL_FLOOR, EarningsTotal, MarketEarnings, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { AddressLine, Card, MarketLabel, NextStep, Rows, StatTile, ring } from "../kit";
@@ -53,7 +53,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees }: { /**
     <div data-testid={`lean-my-market-${id}`} className={block}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
         <MarketLabel it={{ ...it, mint: mint ?? it.mint }} name={name} href={`/trade/${id}`} testid={`lean-my-market-name-${id}`} size={36} side={<StatusBadge it={it} />} sub={<MarketNotes it={it} />} />
-        <div className="flex gap-2 [&_a]:pointer-coarse:min-h-10">
+        <div className="flex gap-2 max-md:[&_a]:min-h-11">
           <ButtonLink href={`/trade/${id}`} variant="secondary" size="sm"><span data-testid={`lean-my-market-trade-${id}`}>Trade</span></ButtonLink>
           <ButtonLink href={`/analytics/${id}`} variant="secondary" size="sm"><span data-testid={`lean-my-market-analytics-${id}`}>Statistics</span></ButtonLink>
         </div>
@@ -93,8 +93,8 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const ended = endedAll.filter((it) => !holdsLiquidity(it));
   const closedHolding = closedMine.filter((c) => c.holds), closedEmpty = closedMine.filter((c) => !c.holds);
   const wd: Withdraw = { ctx: app.addons.ctx, lm, busy };
-  // fees of the markets this wallet launched: an ended market can still hold some
-  const earnings = useEarnings(app.addons.ctx, [...mine.flatMap((it) => (isCreator(it, wallet) && it.record ? [it.record] : [])), ...closedMine.flatMap((c) => (c.record ? [c.record] : []))]);
+  // fees of the markets this wallet launched: an ended market can still hold some. Whose they are is what the record itself says (`earned`): a market off the list does not name its creator
+  const earnings = useEarnings(app.addons.ctx, [...mine.flatMap((it) => (it.record ? [it.record] : [])), ...closedMine.flatMap((c) => (c.record ? [c.record] : []))]);
   const claiming = useClaim(app.addons.ctx, wallet, (fresh) => (fresh ? earnings.mutate((old) => new Map([...(old ?? []), ...fresh]), { revalidate: false }) : earnings.mutate()));
   const earned = [...(earnings.data?.values() ?? [])].filter((e) => !!wallet && e.creator.equals(wallet));
   const feesOf = (market: PublicKey, /** it has a launch record of this wallet, so it can earn */ earns: boolean) => { const e = earned.find((x) => x.market.equals(market)); return e ? <MarketEarnings e={e} c={claiming} disabled={busy} /> : earns && app.addons.ctx ? <StatTile label="Earned" value={earnings.data || earnings.error ? null : undefined} /> : null; };
@@ -120,7 +120,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
           : none ? <NextStep testid="lean-my-markets-empty" action={launch(true)}>You have not launched a market yet. A launched market pays you a share of its fees.</NextStep> : (
             <Card title="My markets" count={active.length} testid="lean-my-markets-list" right={launch()}>
               {partial ? <p data-testid="lean-my-markets-incomplete" className="border-t border-[var(--border)] px-4 py-3 text-[13px] text-[var(--warning)] sm:px-5">Part of your list could not be loaded, so it may be incomplete. Trying again.</p> : null}
-              {earned.length > 1 ? <EarningsTotal list={earned} c={claiming} disabled={busy} /> : null}
+              {earned.filter((e) => e.claimable >= CLAIM_ALL_FLOOR).length > 1 || claiming.said?.of === "all" ? <EarningsTotal list={earned} c={claiming} disabled={busy} /> : null}
               {earnings.error && !earnings.data ? <p data-testid="earnings-error" className="border-t border-[var(--border)] px-4 py-3 text-[13px] text-[var(--warning)] sm:px-5">Your fees could not be read. Trying again.</p> : null}
               <div className={active.length + holding.length + closedHolding.length > 1 ? "grid gap-px xl:grid-cols-2 xl:[&>*:nth-child(even)]:border-l" : ""}>
               {active.map((it) => card(it, true))}

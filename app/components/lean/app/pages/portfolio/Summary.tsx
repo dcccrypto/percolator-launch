@@ -19,8 +19,8 @@ export const Summary: FC<{ p: Portfolio; /** this wallet has little test money, 
   const tile = "border-[var(--border)] max-lg:border-t max-lg:pt-4 lg:border-l lg:pl-6";
   return (
     <section data-testid="portfolio-summary" aria-label="What you own" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] p-4 sm:p-6">
-      <div className="grid grid-cols-2 gap-x-4 gap-y-4 lg:grid-cols-[1.5fr_1fr_1fr_1fr_1fr] lg:gap-x-6">
-        <StatTile className="max-lg:col-span-2" size="lg" label="Total value" testid="portfolio-total" value={total === undefined ? undefined : total === null ? null : usd(total)}
+      <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4 lg:grid-cols-[1.5fr_1fr_1fr_1fr_1fr] lg:gap-x-6">
+        <StatTile className="col-span-2 sm:col-span-4 lg:col-span-1" size="lg" label="Total value" testid="portfolio-total" value={total === undefined ? undefined : total === null ? null : usd(total)}
           sub={short ? <span data-testid="portfolio-total-part" className="text-[var(--warning)]">{total === null ? "Could not be read. Trying again." : "At least. Some balances could not be read; trying again."}</span> : null} />
         <StatTile className={tile} label={<><Dot i={0} />Free in wallet</>} testid="portfolio-wallet" value={text(p.inWallet)} sub={faucet ? <Link href="/faucet" data-testid="portfolio-faucet" className={`text-[var(--accent-text)] underline underline-offset-2 pointer-coarse:inline-flex pointer-coarse:min-h-10 pointer-coarse:items-center ${ring}`}>Get test USDC</Link> : null} />
         <StatTile className={tile} label={<><Dot i={1} />In trades</>} testid="lean-summary-equity" value={text(p.inTrades)} sub={p.seats.length || p.account.account ? <><span data-testid="lean-summary-collateral" className="tabular-nums">{p.spare == null ? "–" : usd(p.spare)}</span> not in use</> : null} />
