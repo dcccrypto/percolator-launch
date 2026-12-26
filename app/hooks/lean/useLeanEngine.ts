@@ -13,6 +13,7 @@ import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Connection, PublicKey } from "@solana/web3.js";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { useConnectionCompat, useWalletCompat } from "@/hooks/useWalletCompat";
 import { getEngineKind, leanRpcUrl } from "@/lib/engine/config";
 import { createEngineAdapter } from "@/lib/engine/loader";
@@ -106,7 +107,8 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   // the wallet's token balance only moves with its own actions (which refresh at once)
   const bal = usePolled<bigint | null>(["lean-balance", me], adapter ? `lean-balance:${me}` : null, async () => {
     if (!owner) return null;
-    const ata = await adapter!.quoteTokenAccount(owner);
+    // a multisig's address (off the curve) has a token account too: for reading what is in it only, what gets built to be signed is as before
+    const ata = await adapter!.quoteTokenAccount(owner).catch(async (e: unknown) => { if (PublicKey.isOnCurve(owner.toBytes())) throw e; return getAssociatedTokenAddressSync((await adapter!.info()).quoteMint, owner, true); });
     return readTokenBalance(connection, ata);
   }, LEAN_POLL_OPTS, { oldMs: refreshMs === LEAN_MARK_POLL_MS ? 30_000 : refreshMs, maySlow: idle, ticket: surface.account });
   const refresh = useCallback(async () => { invalidateReads(); await Promise.all([markets.mutate(), account.mutate(), bal.mutate()]); }, [markets, account, bal]);

@@ -22,7 +22,7 @@ import { explorerTx } from "@/components/lean/app/ui";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
 
-const field = "mt-1 block min-h-10 w-28 rounded-sm border border-[var(--border-hover)] bg-[var(--bg-elevated)] px-3 text-right text-[14px] tabular-nums text-[var(--text)]";
+const field = "mt-1 block min-h-10 w-36 rounded-sm border border-[var(--border-hover)] bg-[var(--bg-elevated)] px-3 text-right text-[14px] tabular-nums text-[var(--text)]";
 const usdc = (v: bigint) => `${formatUnits(v, 6, 6)} USDC`;
 
 export interface LiquidityPanelProps {

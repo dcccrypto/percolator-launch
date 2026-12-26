@@ -11,13 +11,15 @@ import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
 import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
 import { BoxNote } from "@/components/lean/BoxNote";
+import { BusyButton } from "@/components/lean/app/kit";
+import { useLeanAccount } from "@/components/lean/app/LeanAppProvider";
 
 const field = "min-h-10 w-28 rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
 
 /** Opens a launched market whose opening did not finish, or puts liquidity back into an empty one: one approval, resumable from where the chain is. */
 export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs, settle: Settle) => void }> = ({ item, id, busy, connected, wallet, onEnable }) => {
-  const t = item.trading!, m = item.margins;
+  const t = item.trading!, m = item.margins, account = useLeanAccount();
   const isCreator = !!wallet && !!item.creator && wallet.equals(item.creator);
   // an unclear answer keeps the amount where the program takes the opening once per market; more liquidity is a plain deposit, so there the box is emptied
   const of = item.address.toBase58(), lpBox = useTypedAmount(`open-lp:${of}`, "", t.stage !== "no-liquidity"), spreadBox = useTypedAmount(`open-spread:${of}`), levBox = useTypedAmount(`open-lev:${of}`);
@@ -40,7 +42,7 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
     if (spreadBps === null) refusals.push({ name: "spreadInvalid", text: "The spread must be a percentage with at most 2 decimals, for example 0.2." });
     if (levX100 === null) refusals.push({ name: "leverageInvalid", text: "The top leverage must be a number (up to 2 decimals)." });
     if (lpAmount !== null && spreadBps !== null && levX100 !== null) {
-      refusals.push(...validateEnable({ market: m, dials: defaultDials(m, item.creator!, { spreadBps, maxLevX100: levX100 }), lpAmount, walletBalance: 2n ** 63n }));
+      refusals.push(...validateEnable({ market: m, dials: defaultDials(m, item.creator!, { spreadBps, maxLevX100: levX100 }), lpAmount, /* a balance that could not be read is not taken for none: the program refuses what is not there */ walletBalance: account.tokenBalance ?? 2n ** 63n }));
     }
   }
   const canSend = isCreator && connected && !busy && !lpBox.resting && !!onEnable && !!m && lpAmount !== null && refusals.length === 0;
@@ -52,8 +54,8 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-[12px]">Liquidity (USDC)<input data-testid={`enable-lp-${id}`} className={field} inputMode="decimal" value={lp} readOnly={lpBox.locked} onChange={(e) => lpBox.type(e.target.value)} /></label>
-            <button data-testid={`enable-submit-${id}`} className={btn} disabled={!canSend} title={t.stage === "no-liquidity" ? "Adds your liquidity to this market." : "Adds your liquidity and opens the market."}
-              onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100!, refill: t.stage === "no-liquidity" }, lpBox.sending(lp))}>{t.stage === "no-liquidity" ? "Add liquidity" : "Finish opening"}</button>
+            <BusyButton size="sm" variant="secondary" data-testid={`enable-submit-${id}`} disabled={!canSend} busy={busy && lpBox.locked} busyText={t.stage === "no-liquidity" ? "Adding" : "Opening"} title={t.stage === "no-liquidity" ? "Adds your liquidity to this market." : "Adds your liquidity and opens the market."}
+              onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100!, refill: t.stage === "no-liquidity" }, lpBox.sending(lp))}>{t.stage === "no-liquidity" ? "Add liquidity" : "Finish opening"}</BusyButton>
           </div>
           <BoxNote boxes={[lpBox]} busy={busy} testid={`enable-wait-${id}`} />
           <p data-testid={`enable-lock-${id}`} className="text-[12px]">You cannot take liquidity out while anyone has an open position here. There is no time limit.</p>

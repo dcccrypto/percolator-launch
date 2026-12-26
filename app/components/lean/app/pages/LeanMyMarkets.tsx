@@ -60,7 +60,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, intoPoo
           <ButtonLink href={`/analytics/${id}`} variant="secondary" size="sm"><span data-testid={`lean-my-market-analytics-${id}`}>Statistics</span></ButtonLink>
         </div>
       </div>
-      {it.trading && it.trading.stage !== "ready" ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-3 text-[13px] text-[var(--warning)]">{stageLine(it.trading)}</p> : null}
+      {it.trading && it.trading.stage !== "ready" && !needsEnable ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-3 text-[13px] text-[var(--warning)]">{stageLine(it.trading)}</p> : null}
       <div className={tiles}>
         {fees}
         <StatTile label={lp ? "Your liquidity" : "Liquidity"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : free ? "Free to withdraw" : null) : null} />

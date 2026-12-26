@@ -21,6 +21,8 @@ const SHORT_TOKEN = /token refused: custom 1 \(1\)/;
 /** Core's margin and free-funds refusals (107 / 108), as the trade and withdraw flows word them */
 const NO_MARGIN = /not enough (?:margin|free funds) on one side of this trade/, NO_FREE = /^withdraw: .*\(108\)/;
 const sol = (s: string, up = false): string => { const n = Number(s) * 1e4; return ((up ? Math.ceil(n) : Math.floor(n)) / 1e4).toFixed(4); };
+/** the node's own words for a transaction it did not take, with no number of ours in them: raw JSON and a program's address */
+const RAW_FAILURE = /InstructionError|Error processing Instruction \d/;
 /** what wallets say when the person closes or refuses their window */
 const DECLINED = /^\s*(?:user rejected the request|user denied|user exited the modal before submitting|transaction (?:cancell?ed|was rejected)|rejected by user)/i;
 
@@ -36,5 +38,7 @@ export function friendlyRpcError(e: unknown): string {
   if (UNCONFIRMED.test(m)) return UNCONFIRMED_TEXT;
   // a send that may still land is never told "no money moved"
   const refusal = /may still land|did not say whether/i.test(m) ? null : programRefusal(m);
-  return refusal ?? (RATE.test(m) ? RATE_LIMITED_TEXT : m);
+  if (refusal) return refusal;
+  if (RATE.test(m)) return RATE_LIMITED_TEXT;
+  return RAW_FAILURE.test(m) && !/may still land|did not say whether/i.test(m) ? `The network did not accept this. ${NO_MONEY} Reload the page and try again.` : m;
 }
