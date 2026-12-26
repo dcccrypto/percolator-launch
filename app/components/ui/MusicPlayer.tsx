@@ -48,8 +48,11 @@ const VolDownIcon = () => (
  *  /create: the player sits at `bottom-[72px] right-3` (and `md:bottom-3`
  *  above 768px) — the same band the wizard card's own action button (CONTINUE
  *  / HOLD TO LAUNCH) scrolls into, so the two buttons became one unclickable
- *  pile. Same failure mode as /trade. */
-const HIDE_ON_MOBILE_ROUTES = ["/trade", "/stake", "/create"];
+ *  pile. Same failure mode as /trade.
+ *
+ *  /portfolio: it sat on the "Withdraw all" button. /markets, /analytics: on the
+ *  tables' last column. */
+const HIDE_ON_MOBILE_ROUTES = ["/trade", "/stake", "/create", "/portfolio", "/markets", "/analytics"];
 
 /**
  * Routes where the floating player should move to top-right instead of
@@ -60,14 +63,10 @@ const HIDE_ON_MOBILE_ROUTES = ["/trade", "/stake", "/create"];
 const MOVE_TO_TOP_ROUTES = ["/stake"];
 
 /**
- * Routes where the player must move to the bottom-LEFT at lg+ breakpoints
- * to avoid overlapping a right-side panel.
- * /trade: 3-column layout has a fixed 340px right STATS column — player at
- * bottom-right bleeds over Oracle/Stats cells and is mis-read as lw-charts
- * toolbar (GH#1662). Shift to bottom-left at ≥1024px so it sits below the
- * chart, clear of the right panel entirely.
+ * Pages full of rows and buttons: the player does not float there, it stands under the page (from lg; below that HIDE_ON_MOBILE_ROUTES hides it). Floating, it covered the
+ * right column on /trade (GH#1662) and, moved to the left, the position row.
  */
-const MOVE_TO_BOTTOM_LEFT_ROUTES_LG = ["/trade"];
+const UNDER_THE_PAGE_ROUTES = ["/trade", "/create", "/portfolio", "/markets", "/analytics"];
 
 /**
  * Match a pathname against a route prefix using exact-or-child semantics:
@@ -157,8 +156,8 @@ export function MusicPlayer() {
   /* Determine if the player should move to top-right to avoid content overlap */
   const moveToTop = MOVE_TO_TOP_ROUTES.some((r) => matchesRoute(pathname, r));
 
-  /* Determine if the player should move to bottom-left at lg+ to avoid right panel overlap */
-  const moveToBottomLeftLg = MOVE_TO_BOTTOM_LEFT_ROUTES_LG.some((r) => matchesRoute(pathname, r));
+  /* Determine if the player stands under the page instead of floating over it */
+  const underThePage = UNDER_THE_PAGE_ROUTES.some((r) => matchesRoute(pathname, r));
 
   useEffect(() => {
     if (audioRef.current) audioRef.current.volume = volume;
@@ -220,12 +219,12 @@ export function MusicPlayer() {
   return (
     <div
       ref={containerRef}
-      className={`fixed z-[90] gsap-fade${hideOnMobile ? " hidden lg:block" : ""}${
-        moveToTop
-          ? " top-[80px] right-3 sm:top-[72px] sm:right-5"
-          : moveToBottomLeftLg
-          ? " bottom-3 right-3 sm:bottom-5 sm:right-5 lg:bottom-5 lg:right-auto lg:left-5"
-          : " bottom-[72px] right-3 md:bottom-3 sm:right-5"
+      className={`gsap-fade${hideOnMobile ? " hidden lg:block" : ""}${
+        underThePage
+          ? " relative z-[1] w-fit pb-4 pl-6"
+          : moveToTop
+          ? " fixed z-[90] top-[80px] right-3 sm:top-[72px] sm:right-5"
+          : " fixed z-[90] bottom-[72px] right-3 md:bottom-3 sm:right-5"
       }`}
       style={{ opacity: 0 }}
     >

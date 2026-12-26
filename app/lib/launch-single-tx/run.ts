@@ -23,6 +23,7 @@
  *  - unknown:  the tx may have landed and the outcome could not be resolved; never re-launch.
  */
 import { errorText } from "@/lib/error-text";
+import { isBlockhashExpiredError } from "@/lib/tx";
 import { type Keypair, type PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { ed25519 } from "@noble/curves/ed25519";
 import {
@@ -243,9 +244,9 @@ export async function attemptSingleTxLaunch(i: SingleTxLaunchInput, d: SingleTxL
     if (isTxV1FormatRejection(e)) return { status: "fallback", stage: "send", reason: `the RPC refused the v1 transaction: ${msgOf(e)}` };
     // Preflight ran the signed tx and refused it: nothing was broadcast, and it is a program error.
     if (isPreflightRefusal(e)) return { status: "refused", stage: "send", reason: `the network refused the launch transaction: ${msgOf(e)}` };
-    return resolveOutcome(i, d, signature, stats, `send did not return: ${msgOf(e)}`);
+    return resolveOutcome(i, d, signature, stats, `send did not return: ${msgOf(e)}`, isBlockhashExpiredError(e));
   }
-  return resolveOutcome(i, d, signature, stats, null);
+  return resolveOutcome(i, d, signature, stats, null, false);
 }
 
 /**
@@ -254,7 +255,7 @@ export async function attemptSingleTxLaunch(i: SingleTxLaunchInput, d: SingleTxL
  * (the tx is atomic: the slab exists iff it landed). Any RPC failure that prevents a definite answer
  * ends as `unknown` (never a re-launch).
  */
-async function resolveOutcome(i: SingleTxLaunchInput, d: SingleTxLaunchDeps, signature: string, stats: SingleTxStats, sendError: string | null): Promise<SingleTxOutcome> {
+async function resolveOutcome(i: SingleTxLaunchInput, d: SingleTxLaunchDeps, signature: string, stats: SingleTxStats, sendError: string | null, refusedAsExpired: boolean): Promise<SingleTxOutcome> {
   const deadline = d.now() + (i.resolveTimeoutMs ?? 150_000);
   let rpcFailures = 0;
   for (;;) {
@@ -271,7 +272,10 @@ async function resolveOutcome(i: SingleTxLaunchInput, d: SingleTxLaunchDeps, sig
           if (again.kind === "failed") return { status: "refused", stage: "confirm", reason: `the launch transaction failed on chain (nothing was created): ${JSON.stringify(again.err)}` };
           if (again.kind === "not-found") {
             if (await d.slabExists()) return { status: "landed", signature, stats };
-            return { status: "fallback", stage: sendError ? "send" : "confirm", reason: `the single transaction expired without landing${sendError ? ` (${sendError})` : ""}` };
+            const stage = sendError ? "send" : "confirm", detail = sendError ? ` (${sendError})` : "";
+            // Only a node's own "expired" lets the batched path open the wallet by itself; anything less clear is the user's decision (lib/tx.ts notTaken).
+            if (refusedAsExpired) return { status: "fallback", stage, reason: `the single transaction expired without landing${detail}` };
+            return { status: "refused", stage, reason: `the launch transaction expired before it landed. Nothing was created: launch again${detail}` };
           }
         }
       }

@@ -6,9 +6,12 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 
 const me = Keypair.generate().publicKey, cfgA = Keypair.generate().publicKey;
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
-vi.mock("swr", () => ({ default: () => ({ data: [], error: undefined, mutate: async () => [] }) }));
+const cache = new Map();
+vi.mock("swr", () => ({ default: () => ({ data: { items: [], incomplete: false, unchecked: false, uncheckedKey: "", closedKey: "" }, error: undefined, mutate: async () => [] }), useSWRConfig: () => ({ cache }) })); // the reads' times are kept per SWR cache (usePolled)
 const press = vi.fn();
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), withdrawPress: (...a: unknown[]) => press(...a) }));
+const opening = vi.fn();
+vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), openTradingFlow: (...a: unknown[]) => opening(...a) }));
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
 
 const ctx = {} as never;
@@ -47,5 +50,33 @@ describe("lpWithdraw results", () => {
       .mockResolvedValueOnce({ kind: "failed", text: "declined", maybeSent: false }).mockResolvedValueOnce({ kind: "failed", text: "x", maybeSent: true }).mockRejectedValueOnce(new Error("boom"));
     for (let i = 0; i < 5; i++) await act(async () => { await result.current.lpWithdraw({ cfgAddress: cfgA, src: 0, amount: 5n }, (o) => heard.push(o)); });
     expect(heard).toEqual(["landed", "failed", "failed", "unknown", "unknown"]);
+  });
+});
+
+describe("a press that waits for a busy RPC", () => {
+  it("stops once the page is left: no wallet prompt later", async () => {
+    let d!: { stopped: () => boolean }, end = () => {};
+    opening.mockImplementationOnce((x) => { d = x; return new Promise<void>((r) => { end = r; }); });
+    const { result, unmount } = renderHook(() => useMarketLimits(ctx, me));
+    await act(async () => { void result.current.enableTrading({} as never); await Promise.resolve(); });
+    expect(d.stopped()).toBe(false);
+    unmount();
+    expect(d.stopped()).toBe(true);
+    end();
+  });
+});
+
+describe("the status line", () => {
+  it("a new press does not show the last action's line", async () => {
+    const { result } = renderHook(() => useMarketLimits(ctx, me));
+    opening.mockResolvedValueOnce(undefined);
+    await act(async () => { await result.current.enableTrading({} as never); });
+    expect(result.current.status).toBe("Trading is open");
+    let stop = () => {};
+    opening.mockImplementationOnce(() => new Promise<void>((res) => { stop = res; }));
+    let run!: Promise<unknown>;
+    await act(async () => { run = result.current.enableTrading({} as never) as unknown as Promise<unknown>; await Promise.resolve(); });
+    expect([result.current.busy, result.current.status]).toEqual(["enable trading", null]);
+    await act(async () => { stop(); await run; });
   });
 });

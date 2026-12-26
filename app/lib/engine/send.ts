@@ -3,18 +3,44 @@
  * handles (Privy re-signing, Lighthouse injection, blockhash expiry, ambiguous-outcome handling) apply unchanged;
  * fresh-account keypairs go in `signers`.
  */
-import type { Connection } from "@solana/web3.js";
+import type { Connection, PublicKey } from "@solana/web3.js";
 import { sendTx, type WalletLike } from "@/lib/tx";
+import { isRefusedAfterSigning } from "@/lib/error-text";
 import type { EngineAdapter, EnginePlan } from "./types";
 import { invalidateReads } from "./poll";
 
-/** Lean transactions are heavier than the wrapper's (per-leg RefreshLeg + CPI to the matcher): same ceiling the SDK uses. */
+/** The limit when the simulation gives no number (RPC busy): never the reason a transaction fails. The priority fee is charged on the limit, so it is not the normal case. */
 export const ENGINE_TX_COMPUTE_UNITS = 1_000_000;
+/** Transactions signed together with one before them cannot be simulated yet: five times the most any of them has used (22k, percolator-lean#80 and devnet). */
+export const BATCH_TX_COMPUTE_UNITS = 120_000;
+
+/**
+ * Core's StartWindDown (op 14) ends a market for everyone, for good. One press may do that: "End the market and leave" (seat/plans.ts planEnd), for the market it was pressed on, once.
+ * Its plan carries that press (`EnginePlan.ends`); a transaction with an op 14 from anywhere else is never signed.
+ * Core looks at the first byte only (what follows is ignored); another program's op 14 is something else.
+ */
+export const endsMarket = (ix: { programId: PublicKey; data: Uint8Array }): boolean => ix.data[0] === 14 && (cores.size === 0 || cores.has(ix.programId.toBase58()));
+/** Core's addresses in the deployments this page has loaded (LeanAdapter says them); while none is known every op 14 counts */
+const cores = new Set<string>();
+export const noteCore = (program: PublicKey): void => { cores.add(program.toBase58()); };
+
+/** the press that may end `market`, good for one transaction */
+export class EndPress { constructor(readonly market: PublicKey) {} }
+const pressed = new WeakSet<EndPress>();
+/** only planEnd makes one (a row in send-end.test.ts looks through the app's files for others) */
+export const endPress = (market: PublicKey): EndPress => { const p = new EndPress(market); pressed.add(p); return p; };
+/** every way to a signature asks this first: here, and launcher/open.ts for transactions signed together */
+export function refuseEnd(plan: Pick<EnginePlan, "instructions" | "ends">): void {
+  const ends = plan.instructions.filter(endsMarket); if (!ends.length) return;
+  const p = plan.ends, mine = !!p && pressed.delete(p);
+  if (!mine || ends.length !== 1 || !ends[0]!.keys[0]?.pubkey.equals(p.market)) throw new Error("This would end the market for everyone. The app does not do that here. Nothing was sent.");
+}
 
 export async function sendPlan(a: { connection: Connection; wallet: WalletLike; plan: EnginePlan; computeUnits?: number; /** extra send attempts after a failed one (sendTx re-signs on a blockhash expiry); a flow that must prompt once passes 0 */ maxRetries?: number }): Promise<string> {
+  refuseEnd(a.plan);
   invalidateReads(); // a read shared with the polls must never be older than the user's own send
   try {
-    return await sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnits: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS, ...(a.maxRetries !== undefined ? { maxRetries: a.maxRetries } : {}) });
+    return await sendTx({ connection: a.connection, wallet: a.wallet, instructions: a.plan.instructions, signers: a.plan.signers, computeUnitsFromSim: { cap: a.computeUnits ?? ENGINE_TX_COMPUTE_UNITS }, ...(a.maxRetries !== undefined ? { maxRetries: a.maxRetries } : {}) });
   } finally { invalidateReads(); }
 }
 
@@ -50,10 +76,12 @@ export class EngineRefusal extends Error {
 export async function sendWithRetry(a: {
   adapter: EngineAdapter; connection: Connection; wallet: WalletLike; plan: () => Promise<EnginePlan>;
   attempts?: number; delayMs?: number; sleep?: (ms: number) => Promise<void>; sender?: typeof sendPlan;
+  /** throws when the press is over (another wallet, another page): asked before every plan */ check?: () => void;
 }): Promise<{ signature: string; plan: EnginePlan }> {
   const n = a.attempts ?? 6, send = a.sender ?? sendPlan, sleep = a.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let last: unknown, flow = "transaction";
   for (let i = 0; i < n; i++) {
+    a.check?.();
     const plan = await a.plan();
     flow = plan.label;
     try {
@@ -61,7 +89,7 @@ export async function sendWithRetry(a: {
     } catch (e) {
       last = e;
       const code = errorCodeOf(e);
-      if (a.adapter.isTransientError(code)) { await sleep(a.delayMs ?? 1500); continue; }
+      if (a.adapter.isTransientError(code) && !isRefusedAfterSigning(e)) { await sleep(a.delayMs ?? 1500); continue; }
       throw code === null ? e : new EngineRefusal(code, a.adapter.explainError(e), flow, e);
     }
   }

@@ -5,12 +5,16 @@
  */
 import type { Connection } from "@solana/web3.js";
 import type { WalletLike } from "@/lib/tx";
+import { STOPPED, untilStopped } from "../stopped";
 import type { PublicKey } from "@solana/web3.js";
 import type { LeanAdapter } from "../lean";
+import type { Press } from "../press";
 import type { EnginePlan } from "../types";
 import { sendWithRetry, sendPlan, errorCodeOf, EngineRefusal } from "../send";
 import { addonErrorName, failingProgramOf, nameCompanionInLine } from "./errors";
 import type { AddonDeployment } from "./deployment";
+import { isBusyError } from "../friendly-error";
+import { invalidateReads } from "../poll";
 
 export interface AddonsContext { conn: Connection; lean: LeanAdapter; dep: AddonDeployment }
 
@@ -20,6 +24,33 @@ export interface AddonFlowDeps {
   onStatus?: (message: string) => void;
   sender?: typeof sendPlan;
   sleep?: (ms: number) => Promise<void>;
+  /** the user left the page, switched wallets or pressed stop: a wait must not end in a wallet prompt */
+  stopped?: () => boolean;
+  /** the press this flow was started by (lib/engine/press.ts); its wallet is `wallet` */
+  press?: Press;
+}
+
+const READ_AGAIN_MS = [1_000, 2_000, 4_000, 5_000];
+/** What a step reads BEFORE the wallet opens, asked again while the RPC is busy (12 s in all): nothing is signed yet, so nothing can happen twice. Never put a send in here. */
+export async function readAgain<T>(d: Pick<AddonFlowDeps, "onStatus" | "sleep" | "stopped">, read: () => Promise<T>): Promise<T> {
+  const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let i = 0; ; i++) {
+    try { const r = await read(); if (i) d.onStatus?.("Preparing…"); return r; } catch (e) {
+      if (i >= READ_AGAIN_MS.length || !isBusyError(e) || d.stopped?.()) throw e;
+      d.onStatus?.("The network is busy. Trying again…");
+      await sleep(READ_AGAIN_MS[i]);
+      if (d.stopped?.()) throw e;
+    }
+  }
+}
+
+/** A reading that would refuse the press is looked at once more: money that has just come in is not in an answer that the app's RPC proxy repeats for a second. */
+export async function lookTwice<T>(d: Pick<AddonFlowDeps, "onStatus" | "sleep" | "stopped">, read: () => Promise<T>, enough: (v: T) => boolean): Promise<T> {
+  const v = await readAgain(d, read);
+  if (enough(v)) return v;
+  await (d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms))))(1_500);
+  invalidateReads();
+  return readAgain(d, read);
 }
 
 /** the base adapter, but refusals from companion programs are named by their own tables */
@@ -31,11 +62,14 @@ const adapterFor = (ctx: AddonsContext) => ({
   },
 });
 
-/** plan -> send (one wallet prompt per call), re-planning on the base adapter's transient refusals; refusals become EngineRefusal(code, name) */
-export function runPlan(d: AddonFlowDeps, label: string, plan: () => Promise<EnginePlan>) {
+export { STOPPED };
+
+/** plan -> send (one wallet prompt per call), re-planning on the base adapter's transient refusals (`attempts` 1: the sender repeats by itself); refusals become EngineRefusal(code, name) */
+export function runPlan(d: AddonFlowDeps, label: string, plan: () => Promise<EnginePlan>, attempts?: number) {
   d.onStatus?.(label);
   return sendWithRetry({
-    adapter: adapterFor(d.ctx) as never, connection: d.ctx.conn, wallet: d.wallet, plan, sender: d.sender, sleep: d.sleep,
+    // a press's wallet checks itself, and says what changed
+    adapter: adapterFor(d.ctx) as never, connection: d.ctx.conn, wallet: d.press ? d.wallet : untilStopped(d.wallet, d.stopped), plan, sender: d.sender, sleep: d.sleep, attempts, check: d.press ? () => d.press!.check() : undefined,
   });
 }
 export const mergePlans = (label: string, ...ps: EnginePlan[]): EnginePlan => ({

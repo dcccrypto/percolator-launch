@@ -4,7 +4,6 @@ import type { EngineAdapter } from "../types";
 import { LeanAdapter } from "../lean";
 import { addonCapabilities, checkedAddonDeployment, loadAddonDeployment, type AddonCapabilities } from "./deployment";
 import type { AddonsContext } from "./context";
-import { stakeMarkets } from "./earn/stake";
 
 /** the quote mint could not be read (a network failure): the add-ons are NOT off, they have not loaded yet */
 export class AddonsNotLoadedError extends Error {
@@ -21,8 +20,5 @@ export async function createAddonsContext(connection: Connection, adapter: Engin
   try { quoteDecimals = (await adapter.info()).quoteDecimals; } catch (e) { throw new AddonsNotLoadedError(e); } // a failed read says nothing about the mint: the caller retries
   if (quoteDecimals !== 6) throw new Error(`The add-ons only support a quote token with 6 decimals; this deployment's has ${quoteDecimals}, so they are switched off.`);
   const ctx: AddonsContext = { conn: connection, lean: adapter, dep };
-  const caps = addonCapabilities(dep);
-  // Toly's own manifest markets already carry buffer pools: staking does not need the launcher
-  if (stakeMarkets(ctx).length > 0) caps.stake = true;
-  return { ctx, caps };
+  return { ctx, caps: addonCapabilities(dep) };
 }

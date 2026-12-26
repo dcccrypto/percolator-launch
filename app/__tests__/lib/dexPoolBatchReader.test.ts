@@ -106,6 +106,7 @@ function addRaydium(chain: FakeChain): Market {
     x = y;
     y = (x + target / x) / 2n;
   }
+  data.writeBigUInt64LE(1n, 237); // liquidity at its price
   data.writeBigUInt64LE(x & ((1n << 64n) - 1n), 253);
   data.writeBigUInt64LE(x >> 64n, 261);
   chain.accounts.set(pool, { owner: RAYDIUM_CLMM_PROGRAM_ID, data });

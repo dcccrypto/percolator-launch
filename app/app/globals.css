@@ -35,14 +35,15 @@
   --dial-readout-text: #E1E2E8;
   /* Brightened a step for legibility — the secondary/muted/dim tiers read too
      faint on --bg (labels like VOL 24H / ENTRY / LEVERAGE, nav items, axis
-     text). Contrast vs --bg: secondary 4.99->7.00, muted 2.28->4.62 (now clears
-     WCAG AA), dim 1.46->2.55. Hierarchy (text > secondary > muted > dim) and the
+     text). Contrast vs --bg: secondary 4.99->7.00, muted 2.28->6.0, dim 1.46->5.1
+     (both clear WCAG AA). Hierarchy (text > secondary > muted > dim) and the
      cool-gray hue are preserved. */
   --text-secondary: #9499B0;
-  --text-muted: #737997;
-  --text-dim: #4C5268;
+  --text-muted: #878DAA;
+  --text-dim: #7A809E; /* the faintest text still passes 4.5:1 on every surface */
 
   --long: #14F195;
+  --on-long: #04130D; /* text on a --long button */
   --short: #FF3B5C;
   --warning: #E5A100;
   --good: #14F195;
@@ -185,8 +186,8 @@
   /* Text */
   --text:           #0D0E15;
   --text-secondary: #4A4B62;
-  --text-muted:     #6A6B87; /* 4.6:1 on --bg-surface, 4.9:1 on --bg (dark: 4.6:1) */
-  --text-dim:       #9899B1; /* 2.6:1 on --bg, level with dark mode's 2.55:1 */
+  --text-muted:     #5A5B75; /* 5.9:1 on --bg-surface */
+  --text-dim:       #666782; /* 4.5:1 or more on every light surface */
 
   /* Accent subtle overlays — lighten on white bg */
   --accent-subtle:  rgba(153, 69, 255, 0.08);
@@ -206,8 +207,9 @@
      black text (black on #059669 ≈ 5.9:1), Short fills with white text
      (white on #DC2626 ≈ 4.6:1). Chart candles use the same values via
      useChartTheme's LIGHT_THEME — keep the two in sync. */
-  --long:     #059669;
-  --short:    #DC2626;
+  --long:     #046A4C; /* 4.5:1 or more as text, also on its own 16 % tint */
+  --on-long:  #FFFFFF;
+  --short:    #B91C1C;
   --good:     #059669;
   --critical: #DC2626;
   --warning:  #B45309;

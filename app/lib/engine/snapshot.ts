@@ -16,10 +16,12 @@
  * it has is older than ROLL_MS. An idle visitor costs one cached file per poll instead of 15 to 40 RPC calls a minute. It ends the moment a wallet is connected.
  */
 
+import { keepFile } from "./kept";
+
 /** the file the page asks for */
 export const SNAPSHOT_PATH = "/api/lean/snapshot";
 /** pages that read more than the market list have a file of their own, which also holds the market list */
-export const SNAPSHOT_PAGES = ["create", "earn"] as const;
+export const SNAPSHOT_PAGES = ["create"] as const;
 export type SnapshotPage = (typeof SNAPSHOT_PAGES)[number];
 export const snapshotPage = (pathname: string): SnapshotPage | null => SNAPSHOT_PAGES.find((p) => `${pathname}/`.startsWith(`/${p}/`)) ?? null;
 export const snapshotUrl = (pathname: string): string => { const p = snapshotPage(pathname); return p ? `${SNAPSHOT_PATH}?page=${p}` : SNAPSHOT_PATH; };
@@ -38,7 +40,16 @@ export interface Snapshot {
   entries: Record<string, unknown>;
   /** the RPC refused some of the page's own reads: the page asks for those itself, and a complete file is better while it is fresh enough */
   partial?: true;
+  /** the list of price feeds (GET /api/lean/feeds) of the same moment: which of the markets are token markets, and their names */
+  feeds?: Record<string, unknown>;
+  /** this device's time at which the reads were made, set on a file as it arrives (by the <head> script, or `requestFile`). The server never sends it */
+  seenAt?: number;
+  /** name and price on chain of the markets that trade, for the trade page's frame while the app starts (market-heads.ts), and the market /trade opens on. To look at only */
+  heads?: Record<string, MarketHead>;
+  first?: string;
 }
+/** n = the name as the page writes it, p = one token's price as the page writes it ("" = too old to show) */
+export interface MarketHead { n: string; p: string }
 
 const sortKeys = (v: unknown): unknown => {
   if (Array.isArray(v)) return v.map(sortKeys);
@@ -108,6 +119,24 @@ interface BootGlobal { snap?: Promise<unknown>; manifest?: Promise<unknown> }
 const BOOT = "__LEAN_BOOT__";
 const boot = (): BootGlobal | undefined => (typeof window === "undefined" ? undefined : (window as unknown as Record<string, BootGlobal | undefined>)[BOOT]);
 
+/** this device's time at which a file's reads were made */
+export const readsAt = (snap: Snapshot, now: number = Date.now()): number => Math.min(now, typeof snap.seenAt === "number" ? snap.seenAt : snap.at);
+/** the <head> script's file, however old; for the last list a page shows when nothing newer comes (look.ts) */
+export async function bootFileAnyAge(): Promise<Snapshot | null> { return parseSnapshot(await Promise.resolve(boot()?.snap).catch(() => null)); }
+/** the server's file, asked for to be LOOKED at, however old it is. null = no file */
+export async function requestFile(url: string): Promise<Snapshot | null> {
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+    const snap = r.ok ? parseSnapshot(await r.json()) : null;
+    if (!snap) return null;
+    snap.seenAt = Date.now() - Math.max(0, fileAge(r, snap));
+    keepFile(snap, snap.seenAt);
+    return snap;
+  } catch { return null; }
+}
+/** the page file the <head> script asked for, for looking at only (first-look.ts); null = none, or its reads are too old */
+export async function bootFile(): Promise<Snapshot | null> { const s = parseSnapshot(await Promise.resolve(boot()?.snap).catch(() => null)); return s && Date.now() - readsAt(s) < MAX_TOTAL_AGE_MS ? s : null; }
+
 let current: Snapshot | null = null;
 let receivedAt = 0;
 let disarmed = false;
@@ -131,11 +160,13 @@ export function setReplayEndHandler(fn: (() => void) | null): void { onEnd = fn;
 export const snapshotHits = (): number => hits;
 /** also capped by the server time of the reads: a late-loading page does not extend the file's life past MAX_TOTAL_AGE_MS */
 export const MAX_TOTAL_AGE_MS = 40_000;
-export const snapshotUsable = (now: number = Date.now()): boolean => !disarmed && !!current && now - receivedAt < MAX_AGE_MS && now - current.at < MAX_TOTAL_AGE_MS;
+export const snapshotUsable = (now: number = Date.now()): boolean => !disarmed && !!current && now - receivedAt < MAX_AGE_MS && now - readsAt(current, now) < MAX_TOTAL_AGE_MS;
 
 // ------------------------------------------------------------------------------------------------ visitors (no wallet)
 /** reads made within this time of the last file use that file */
 export const ROLL_MS = 15_000;
+/** how old the data of a visitor's read may be when the read starts: the file's own age when it was asked for, and the time that copy is used again */
+export const VISITOR_FILE_AGE_MS = MAX_TOTAL_AGE_MS + ROLL_MS;
 /** a read waits this long for the file, then asks the network */
 const ROLL_WAIT_MS = 4_000;
 /** after a failed request for the file the page uses the network for this long */
@@ -169,7 +200,8 @@ async function visitorSnapshot(): Promise<Snapshot | null> {
         const r = await fetch(url, { signal: AbortSignal.timeout(8_000) });
         const snap = r.ok ? parseSnapshot(await r.json()) : null;
         if (!snap || fileAge(r, snap) >= MAX_TOTAL_AGE_MS) { rollFailedAt = Date.now(); return null; }
-        if (visitor) roll = { snap, got: Date.now(), url, epoch };
+        keepFile(snap, now - Math.max(0, fileAge(r, snap)));
+        if (visitor) roll = { snap, got: now, url, epoch }; // from when it was ASKED for: a file that arrives slowly has aged meanwhile
         return snap;
       } catch { rollFailedAt = Date.now(); return null; } finally { rollBusy = null; }
     })();
@@ -197,7 +229,7 @@ export function armSnapshot(epoch: () => number): void {
   // the epoch is checked on every use as well (usable below), so a send that began with no gesture still ends it
   checkers.push(check);
   const p = boot()?.snap;
-  if (p) pending = p.then((j) => { const s = parseSnapshot(j); if (s && !disarmed) { current = s; receivedAt = Date.now(); setTimeout(() => { if (current === s) disarmSnapshot(true); }, MAX_AGE_MS + 50); } }).catch(() => {}).finally(() => { pending = null; });
+  if (p) pending = p.then((j) => { const s = parseSnapshot(j); if (s) setTimeout(() => keepFile(s, readsAt(s)), 0); if (s && !disarmed) { current = s; receivedAt = Date.now(); setTimeout(() => { if (current === s) disarmSnapshot(true); }, MAX_AGE_MS + 50); } }).catch(() => {}).finally(() => { pending = null; });
 }
 const checkers: (() => void)[] = [];
 
@@ -227,8 +259,17 @@ export async function takeBootManifest(): Promise<unknown | null> {
 /** a JS string literal that is also safe inside an inline <script> (no "</script>", no "<!--") */
 const js = (v: string): string => JSON.stringify(v).replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
 
+/**
+ * Part of the <head> script: writes the market's name and price into the trade page's frame (components/lean/app/trade/TradeFrame.tsx: [data-early]) when the page file arrives; the frame may
+ * come later (the HTML is streamed), so it looks again for a few seconds. Text only (textContent). A file older than a page accepts writes nothing.
+ */
+const PAINT = `b.paint=function(){var s=b.file,m=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname),h,e,i;if(!s||!s.heads||!m||!(Date.now()-(s.seenAt||s.at)<${MAX_TOTAL_AGE_MS}))return 1;`
+  + `h=s.heads[m[1]||s.first];if(!h||typeof h.n!=="string"||typeof h.p!=="string")return 1;e=document.querySelectorAll("[data-early]");for(i=0;i<e.length;i++)e[i].textContent=e[i].getAttribute("data-early")==="p"?h.p:h.n;if(e.length&&!m[1])b.said=s.first;return e.length};`
+  + `b.snap.then(function(j){var n=0;b.file=j;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()});`;
+
 /** the inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. */
 export function bootScript(manifestUrl: string | undefined): string {
   const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
-  return `try{window.${BOOT}={snap:fetch(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:"")).then(function(r){return r.ok?r.json():null}).catch(function(){return null})${m}}}catch(e){}`;
+  // a time limit: a request that never ends would hold the page's first reads back for good
+  return `try{var b=window.${BOOT}={snap:(function(u){return window.AbortSignal&&AbortSignal.timeout?fetch(u,{signal:AbortSignal.timeout(8000)}):fetch(u)})(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:"")).then(function(r){if(!r.ok)return null;var h=r.headers,d=h?Date.parse(h.get("date")):0,a=h?Number(h.get("age")||0):0;return r.json().then(function(j){if(j&&typeof j.at==="number")j.seenAt=Date.now()-Math.max(0,d?d+a*1000-j.at:Date.now()-j.at);return j})}).catch(function(){return null})${m}};${PAINT}}catch(e){}`;
 }

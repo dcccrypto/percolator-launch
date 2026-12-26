@@ -6,17 +6,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerConnection, sendAndConfirmServerTx } from "@/lib/server-rpc";
 import { getClientIp } from "@/lib/get-client-ip";
 import { claim, faucetEnabled, readFaucetKey, sameOrigin, faucetUnits } from "./core";
+import { observed } from "@/lib/obs/report/server";
 
 export const dynamic = "force-dynamic";
 let warnedNoIp = false;
 
-export async function GET(): Promise<NextResponse> {
+async function handleGet(): Promise<NextResponse> {
   const key = readFaucetKey();
   const enabled = await faucetEnabled(getServerConnection(), key);
   return NextResponse.json(enabled ? { enabled, units: faucetUnits().toString() } : { enabled }, { headers: { "Cache-Control": "no-store" } });
 }
 
-export async function POST(req: NextRequest): Promise<NextResponse> {
+async function handlePost(req: NextRequest): Promise<NextResponse> {
   const key = readFaucetKey();
   if (!key) return NextResponse.json({ error: "faucet is off" }, { status: 503 });
   if (!sameOrigin(req.headers.get("origin"), req.headers.get("referer"), req.headers.get("host"))) return NextResponse.json({ error: "forbidden" }, { status: 403 });
@@ -28,3 +29,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const r = await claim(getServerConnection(), key, body.wallet, body.mint, (c, tx, k) => sendAndConfirmServerTx(c, tx, [k]), Date.now(), { durable: true, ip: ip === "unknown" ? null : ip });
   return r.ok ? NextResponse.json({ signature: r.signature, amount: r.amount, usdc: r.usdc, solLamports: r.solLamports, ...(r.solNote ? { solNote: r.solNote } : {}) }) : NextResponse.json({ error: r.error }, { status: r.status });
 }
+
+// every refusal and failure of this route is recorded (lib/obs/report/server.ts)
+export const GET = observed("/api/lean/faucet", handleGet);
+export const POST = observed("/api/lean/faucet", handlePost);
