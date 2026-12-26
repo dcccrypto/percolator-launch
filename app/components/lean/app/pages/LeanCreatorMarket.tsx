@@ -25,7 +25,6 @@ import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { BufferBlock, BufferPanel } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel } from "../../addons/LiquidityWithdrawPanel";
 import { MarketEarnings, useClaim, useEarnings } from "../../addons/CreatorEarnings";
-import { FeesToLiquidity } from "../../addons/FeesToLiquidity";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { ButtonLink, Card, Fact, Facts, Help, MarketLabel, Notice, Page, PoolFacts, PoolMeter, Rows, Segmented, Stat, moneyText, percentText } from "../../kit";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
@@ -144,9 +143,9 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
             <MarketEarnings e={earned} c={claiming} disabled={busy} />
             <Facts className="mt-3">
               <Fact label="To you">{percentText(Number(earned.shareBps) / 100, { dp: 0 })}</Fact>
+              {earned.liquidityBps > 0n && <Fact label="Into your liquidity">{percentText(Number(earned.liquidityBps) / 100, { dp: 0 })}</Fact>}
               <Fact label="To the loss buffer">{percentText(Number(earned.bufferBps) / 100, { dp: 0 })}</Fact>
             </Facts>
-            {lp && ctx && earned.shareBps > 0n && !closesOnly && it.trading?.stage === "ready" ? <FeesToLiquidity key={wallet!.toBase58()} ctx={ctx} wallet={wallet!} e={earned} disabled={busy || claiming.busy !== null} onSent={noteSent} after={() => earnings.mutate()} /> : null}
           </Card>
         ) : null}
         {ctx ? <Card title="Loss buffer" testid="creator-buffer" pad className="max-lg:order-6"><BufferBlock ctx={ctx} wallet={creator ? wallet : null} market={it.address} balance={account.tokenBalance} />{!creator && wallet ? <BufferPanel ctx={ctx} wallet={wallet} market={it.address} disabled={busy} title="Your part" /> : null}</Card> : null}

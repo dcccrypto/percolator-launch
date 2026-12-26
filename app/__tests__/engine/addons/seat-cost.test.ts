@@ -50,7 +50,9 @@ describe("the fee is the opening's alone: the chain charges nothing for a close"
     for (const held of [5n * U, -5n * U]) for (const qty of [U, 5n * U]) expect(expectedFill(ask({ held, buys: held < 0n, qty }))).toMatchObject({ opens: false, feeBps: 0n, offBps: 0n, totalBps: 0n, usd: 0n });
   });
   it("an order that turns a position round pays on the part that opens", () => {
-    const e = expectedFill(ask({ held: -U, buys: true, qty: 4n * U }))!; expect(e.opens).toBe(true); expect(e.feeBps).toBe(7n); // 10 bps on 3 of 4
+    const e = expectedFill(ask({ held: -U, buys: true, qty: 4n * U }))!; expect(e.opens).toBe(true); expect(e.feeBps).toBe(8n); // 10 bps on 3 of 4, in whole ones
+    // the money is the program's own sum: 4 contracts $1 above the price, and 10 bps of 3 at $101 (pack C 6: shown $6.91, taken $6.94)
+    expect(e.usd).toBe(4n * U + 303_000n); expect(e.totalBps).toBe(107n);
   });
 });
 

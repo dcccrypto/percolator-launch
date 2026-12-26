@@ -18,17 +18,17 @@ const logKey = () => deriveFeedLog(c.program, c.set).toBase58();
 
 describe("creating a feed", () => {
   it("creates once, signed by the admin and the derived feed key, and lists it from the log", async () => {
-    const { mint, pools } = w.add({ symbol: "$Bonk", price: 2e-6, decimals: 5 });
+    const { mint, pools } = w.add({ symbol: "$Bonk", price: 2e-6, decimals: 5, pools: [{ liq: 90_000 }, { dex: "m2", quote: "USDC", liq: 50_000 }] });
     const r = await registerFeed(deps(), mint, "1.1.1.1");
     const feed = deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
-    expect(r).toMatchObject({ status: "created", feed, mint, symbol: "Bonk", displaySymbol: "1MBonk", unitExp: -12, tier: "standard", flags: [], oiCapUsd: 20_000, spreadBps: 100, priceUsd: 2e-6, signature: "sig0" });
+    expect(r).toMatchObject({ status: "created", feed, mint, symbol: "Bonk", displaySymbol: "1MBonk", unitExp: -12, tier: "standard", flags: [], oiCapUsd: 200, testOnly: true, spreadBps: 100, priceUsd: 2e-6, signature: "sig0" });
     expect(c.sent[0]!.signers.map((s) => s.publicKey.toBase58())).toEqual([c.admin.publicKey.toBase58(), feed]);
     const [event] = feedEventsInMemo(c.sigs[0]!.memo) as FeedEvent[];
     expect(event!.p).toEqual([["wp", pools[0], "SOL"], ["m2", pools[1], "USDC"]]);
     expect(c.accounts.get(feed)!.data.subarray(72, 104)).toEqual(policyHash(event!));
     resetFeedLog(); // another instance reads it from chain
     expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.f)).toEqual([feed]);
-    expect(await registerFeed(deps(), mint, "1.1.1.1")).toMatchObject({ status: "ready", feed, oiCapUsd: 20_000 });
+    expect(await registerFeed(deps(), mint, "1.1.1.1")).toMatchObject({ status: "ready", feed, oiCapUsd: 200 });
     expect(c.sent).toHaveLength(1);
   });
   it("offers 2 % instead of 1 % for a wild day, a young token or unknown price history, and asks for the history only when the age does not settle it", async () => {
@@ -62,7 +62,7 @@ describe("creating a feed", () => {
   });
   it("without the rent it only quotes: nothing is sent, nobody is charged, and a part of the rent is counted", async () => {
     const { mint } = w.add(), feed = deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
-    for (let i = 0; i < 20; i++) expect(await ask(deps(), mint, "a")).toMatchObject({ status: "unfunded", feed, lamports: FEED_RENT, oiCapUsd: 20_000, spreadBps: 100, unitExp: -9, priceUsd: 0.01 });
+    for (let i = 0; i < 20; i++) expect(await ask(deps(), mint, "a")).toMatchObject({ status: "unfunded", feed, lamports: FEED_RENT, oiCapUsd: 200, testOnly: true, spreadBps: 100, unitExp: -9, priceUsd: 0.01 });
     c.fund(mint, 1); // a stranger's lamport does not block it
     expect(await ask(deps(), mint, "a")).toMatchObject({ status: "unfunded", lamports: FEED_RENT - 1 });
     expect(c.sent).toHaveLength(0);
@@ -72,12 +72,12 @@ describe("creating a feed", () => {
     expect(c.spent).toBe((1 + 128) * 6_960); // the ticket
   });
   it("the feed carries the cap, and a later quote never offers more than it", async () => {
-    const { mint } = w.add({ pools: [{ liq: 50_000 }] });
+    const { mint } = w.add({ pools: [{ liq: 5_000_000 }] });
     await registerFeed(deps(), mint, "a");
-    expect(c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.data.readBigUInt64LE(528)).toBe(5_000_000_000n);
-    for (const p of w.pairs.get(mint)! as { liquidity: { usd: number; quote: number } }[]) { p.liquidity.usd = 900_000; p.liquidity.quote = 4_500; }
+    expect(c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.data.readBigUInt64LE(528)).toBe(5_500_000_000n);
+    for (const p of w.pairs.get(mint)! as { liquidity: { usd: number; base: number; quote: number } }[]) p.liquidity = { usd: 9_000_000, base: 450_000_000, quote: 45_000 };
     resetCollectCache();
-    expect(await registerFeed(deps(), mint, "a", true)).toMatchObject({ status: "ready", oiCapUsd: 5_000, spreadBps: 100 });
+    expect(await registerFeed(deps(), mint, "a", true)).toMatchObject({ status: "ready", oiCapUsd: 5_500, spreadBps: 100 });
   });
   it("a refused token stays refused when its rent was paid, and the rent waits for the next try", async () => {
     const { mint } = w.add({ pools: [{ liq: 100 }] });
@@ -94,9 +94,9 @@ describe("creating a feed", () => {
 });
 
 describe("the real transaction", () => {
-  it("fits in a packet with 2 pools, every flag and a 12 character symbol", () => {
+  it("fits in a packet with 3 pools, every flag and a 12 character symbol", () => {
     const admin = Keypair.generate(), feed = Keypair.generate(), program = Keypair.generate().publicKey, set = Keypair.generate().publicKey;
-    const event: FeedEvent = { pf: 1, op: "feed", f: feed.publicKey.toBase58(), m: key(), s: "WWWWWWWWWWWW", d: 12, u: -12, p: [["r4", key(), "USDC"], ["m2", key(), "USDT"]], t: "standard", g: [...FLAGS] };
+    const event: FeedEvent = { pf: 1, op: "feed", f: feed.publicKey.toBase58(), m: key(), s: "WWWWWWWWWWWW", d: 12, u: -12, p: [["r4", key(), "USDC"], ["m2", key(), "USDT"], ["wp", key(), "SOL"]], t: "standard", g: [...FLAGS] };
     const ticket = { hour: 999_999, n: 59, rentLamports: 897_840 };
     const tx = createFeedTx({ ticket, program, set, admin: admin.publicKey, feed, event, capUsd: 100_000_000_000n });
     tx.recentBlockhash = key();
@@ -146,12 +146,23 @@ describe("an existing feed is checked again", () => {
     const { mint } = w.add({ pools: [{ liq: 30_000 }] });
     expect((await registerFeed(deps(), mint, "a")).status).toBe("created");
     setLiquidity(mint, 13_000);
-    expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 1_300 });
+    expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 200, testOnly: true });
     setLiquidity(mint, 12_000);
     expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "refused", reasons: [expect.stringContaining("$12,000")] });
     resetCollectCache();
     const down = (async () => new Response("busy", { status: 500 })) as typeof fetch;
-    expect(await registerFeed(deps({ fetch: down }), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 2_500 });
+    expect(await registerFeed(deps({ fetch: down }), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 200, testOnly: true });
+  });
+  it("its cap is counted over its own pools, by depth and volume, and never above what the feed was given", async () => {
+    const { mint, pools } = w.add({ pools: [{ liq: 2_000_000 }] });
+    await registerFeed(deps(), mint, "a");
+    type Pair = { pairAddress: string; liquidity: { usd: number; base: number; quote: number }; volume?: { h24: number } };
+    const own = (usd: number, vol: number) => { const p = (w.pairs.get(mint) as Pair[]).find((x) => x.pairAddress === pools[0])!; p.liquidity = { usd, base: usd / 2 / 0.01, quote: usd / 2 / 100 }; p.volume = { h24: vol }; resetCollectCache(); };
+    w.add({ mint, pools: [{ liq: 9_000_000, dex: "m2" }] }); w.tokens.pop(); // a deeper pool that the feed does not read
+    const cap = async () => (await registerFeed(deps(), mint, "a", true) as { oiCapUsd: number }).oiCapUsd;
+    own(1_000_000, 0); expect(await cap()).toBe(1_100);
+    own(1_000_000, 200_000); expect(await cap()).toBe(1_200);
+    own(5_000_000, 0); expect(await cap()).toBe(2_200);
   });
 });
 
@@ -575,7 +586,7 @@ describe("warming the price servers", () => {
     return seen!;
   };
   it("only a quote for a token with no feed hands out what the feed would be made of", async () => {
-    const { mint, pools } = w.add();
+    const { mint, pools } = w.add({ pools: [{ liq: 90_000 }, { dex: "m2", quote: "USDC", liq: 50_000 }] });
     expect((await quoteOf(mint)).p.map((p) => p[1])).toEqual(pools);
     const warm = vi.fn();
     expect((await registerFeed(deps({ warm }), mint, "1.1.1.1")).status).toBe("created");

@@ -8,7 +8,9 @@ import { MODULE_INS_RECEIPT_SIZE, insCloseReceipt, poolCancelIxs, poolCloseIxs, 
 import type { EnginePlan } from "../types";
 import { rentFor } from "../rent";
 import { slotsToText } from "../slot-time";
-import type { AddonsContext } from "./context";
+import { mergePlans, type AddonsContext } from "./context";
+import { MAX_TX_BYTES, planWireSize } from "./views/enable";
+import { planPayoutFirst } from "./launcher/earnings";
 
 export type { PoolView, StakeView };
 const keys = (ctx: AddonsContext): PoolPrograms => { const d = ctx.lean.deployment; return { core: d.programs.percolator, dex: d.dex, insuranceModule: d.programs.insuranceModule }; };
@@ -37,11 +39,13 @@ export function bufferState(s: StakeView): BufferState {
 /** how long it takes from now until the money can leave */
 export const bufferWait = (s: StakeView): string => { const asked = s.pool.slot + s.pool.withdrawDelaySlots; return slotsToText((asked > s.cooldownUntil ? asked : s.cooldownUntil) - s.pool.slot); };
 
-/** more money in: into the wallet's receipt, or a new one */
+/** more money in: into the wallet's receipt, or a new one. The fees that wait in the market are paid out in front of it, to those they were earned for */
 export async function planBufferAdd(ctx: AddonsContext, a: { market: PublicKey; owner: PublicKey; amount: bigint; receipt?: PublicKey }): Promise<EnginePlan> {
   const fresh = a.receipt ? null : Keypair.generate(), { mint } = await ctx.lean.client.vaultAccounts();
-  return { label: "add to the loss buffer", signers: fresh ? [fresh] : [], instructions: await poolDepositIxs(ctx.conn, keys(ctx),
-    { market: a.market, kind: "buffer", amount: a.amount, owner: a.owner, sourceToken: getAssociatedTokenAddressSync(mint, a.owner), receipt: a.receipt ?? fresh!.publicKey }, () => rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)) };
+  const [first, add] = await Promise.all([planPayoutFirst(ctx, { market: a.market, payer: a.owner }), addTo()]), both = first ? mergePlans(add.label, first, add) : add;
+  return planWireSize(both, a.owner) <= MAX_TX_BYTES ? both : add; // three token accounts to make at the market's very first payout are too much with it: then the newcomer shares a few cents
+  async function addTo(): Promise<EnginePlan> { return { label: "add to the loss buffer", signers: fresh ? [fresh] : [], instructions: await poolDepositIxs(ctx.conn, keys(ctx),
+    { market: a.market, kind: "buffer", amount: a.amount, owner: a.owner, sourceToken: getAssociatedTokenAddressSync(mint, a.owner), receipt: a.receipt ?? fresh!.publicKey }, () => rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)) }; }
 }
 type At = { receipt: PublicKey; owner: PublicKey };
 export const planBufferAsk = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "ask for the loss buffer back", signers: [], instructions: await poolRequestIxs(ctx.conn, keys(ctx), a) });

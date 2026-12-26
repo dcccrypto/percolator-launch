@@ -202,7 +202,7 @@ describe("one order from press to end", () => {
     await expect(p).resolves.toMatchObject({ kind: "filled" }); expect(asked[0]).toBe(101); expect(asked.length).toBeLessThanOrEqual(4); expect(new Set(asked).size).toBe(asked.length);
   });
   it("a server that only claims a fill is not believed: the chain past the last slot with the number unused is 'not filled'", async () => {
-    for (const slot of ["101", "18446744073709551615"]) { const w = open(), p = run(w, { ...chain(() => 7n, () => 126), ...landed(w) }); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); }
+    for (const slot of ["101", "18446744073709551615"]) { const w = open(), p = run(w, { ...chain(() => 7n, () => 141), ...landed(w) }); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); }
   });
   it("a transaction of somebody's own that prints a fill is none, and neither is an order that is not the first instruction", async () => {
     const w = open(), done: [number, Record<string, unknown>] = [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }], other = k();
@@ -219,58 +219,58 @@ describe("one order from press to end", () => {
     w = open(); p = run(w, { ...chain(() => 8n, () => 101), ...landed(w, () => false) }); await answer(w, lie); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
   });
   it("no answer, but the chain filled it: never 'nothing happened'", async () => {
-    const w = open(), p = run(w, chain(() => 8n, () => 130)); await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
+    const w = open(), p = run(w, chain(() => 8n, () => 145)); await answer(w, [0, { t: "slot", slot: "142" }], [1, { t: "slot", slot: "142" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
   });
   it("the answer is lost but the chain names this very order: it is said as the fill it is", async () => {
-    const w = open(), c = chain(() => 8n, () => 130), stages: string[] = []; let sent = "";
+    const w = open(), c = chain(() => 8n, () => 145), stages: string[] = []; let sent = "";
     const conn = { ...c, getSignaturesForAddress: async () => [{ signature: "S", slot: 1, err: null }], getTransaction: async () => ({ meta: { err: null, logMessages: logs() },
       transaction: { message: { staticAccountKeys: [Ed25519Program.programId], compiledInstructions: [{ programIdIndex: 0, data: Buffer.concat([Buffer.alloc(112), Buffer.from(sent, "base64")]), accountKeyIndexes: [] }] } } }) };
     const p = run(w, conn, seat(), keys(key), (s) => stages.push(s.at)); await settle(); sent = String((w.last(0).orders()[0] as unknown as { order: string }).order);
-    await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]);
+    await answer(w, [0, { t: "slot", slot: "142" }], [1, { t: "slot", slot: "142" }]);
     await expect(p).resolves.toEqual({ kind: "filled", fill: { sig: "S", slot: 0n, px: 9n, qty: 5n, exit: false } }); expect(stages).toEqual(["sent", "filled", "confirmed"]);
   });
   it("no answer and the last slot is over: it says so; a network that lags behind is waited for", async () => {
-    const w = open(); let slot = 120; const p = run(w, chain(() => 7n, () => (slot += 2), 2)); await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); expect(slot).toBeGreaterThanOrEqual(126);
+    const w = open(); let slot = 135; const p = run(w, chain(() => 7n, () => (slot += 2), 2)); await answer(w, [0, { t: "slot", slot: "142" }], [1, { t: "slot", slot: "142" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); expect(slot).toBeGreaterThanOrEqual(141);
   });
   it("the chain cannot be read: unsure", async () => {
-    const w = open(), p = run(w, chain(() => 7n, () => 130, 1000)); await answer(w, [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
+    const w = open(), p = run(w, chain(() => 7n, () => 145, 1000)); await answer(w, [0, { t: "slot", slot: "142" }], [1, { t: "slot", slot: "142" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
   });
   it("another device took the number; or the last order still has it", async () => {
     // the chain shows what used it: a new key (op 12)
     const newKey = { getSignaturesForAddress: async () => [{ signature: "K", slot: 1, err: null }], getTransaction: async () => ({ meta: { err: null, logMessages: [] }, transaction: { message: { staticAccountKeys: [program, seatAt], compiledInstructions: [{ programIdIndex: 0, data: Buffer.from([12]), accountKeyIndexes: [1] }] } } }) };
-    let w = open(), p = run(w, { ...chain(() => 8n, () => 130), ...newKey }); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "number", text: codeText(1045) });
+    let w = open(), p = run(w, { ...chain(() => 8n, () => 145), ...newKey }); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "number", text: codeText(1045) });
     // the chain does not show what used it: it may have been this very order, so nobody else is named
-    w = open(); p = run(w, chain(() => 8n, () => 130)); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
+    w = open(); p = run(w, chain(() => 8n, () => 145)); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "unsure", text: UNSURE });
     // it was this very order, and the node lists it only at the third look
-    w = open(); const mine = landed(w); let looks = 0; p = run(w, { ...chain(() => 8n, () => 130), ...mine, getSignaturesForAddress: async () => (looks++ < 4 ? [] : [{ signature: "S", slot: 1, err: null }]) }); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toMatchObject({ kind: "filled", fill: { sig: "S", px: 9n, qty: 5n } });
+    w = open(); const mine = landed(w); let looks = 0; p = run(w, { ...chain(() => 8n, () => 145), ...mine, getSignaturesForAddress: async () => (looks++ < 4 ? [] : [{ signature: "S", slot: 1, err: null }]) }); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toMatchObject({ kind: "filled", fill: { sig: "S", px: 9n, qty: 5n } });
     // the chain does not show it: the order counts as running until its last slot is over
-    let slot = 100; w = open(); p = run(w, chain(() => 7n, () => (slot += 3))); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); expect(slot).toBeGreaterThan(125);
+    let slot = 100; w = open(); p = run(w, chain(() => 7n, () => (slot += 3))); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "no", code: "number" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); expect(slot).toBeGreaterThan(140);
     // and the earlier order that these servers meant fills in the meantime
     slot = 100; w = open(); p = run(w, { ...chain(() => (slot > 110 ? 8n : 7n), () => (slot += 3)), ...newKey }); await answer(w, [0, { t: "no", code: "number" }], [1, { t: "failed", error: 1045 }]); await expect(p).resolves.toMatchObject({ kind: "refused", why: "number" });
   });
   it("late, but two servers said why: that is what the trader reads", async () => {
-    const w = open(), p = run(w, chain(() => 7n, () => 130)); await answer(w, [0, { t: "failed", error: 1049 }], [1, { t: "failed", error: 1049 }], [0, { t: "slot", slot: "127" }], [1, { t: "slot", slot: "127" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "1049", text: codeText(1049) });
+    const w = open(), p = run(w, chain(() => 7n, () => 145)); await answer(w, [0, { t: "failed", error: 1049 }], [1, { t: "failed", error: 1049 }], [0, { t: "slot", slot: "142" }], [1, { t: "slot", slot: "142" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "1049", text: codeText(1049) });
   });
   it("an order lives from the slot its seat was read at when the servers' word is older", async () => {
     const w = open(); void run(w, chain(() => 7n, () => 100), { ...seat(), slot: 111n } as never); await settle();
-    expect(parseOrder(Buffer.from(String(w.last(0).orders()[0].order), "base64"))).toMatchObject({ madeSlot: 110n, lastSlot: 135n });
+    expect(parseOrder(Buffer.from(String(w.last(0).orders()[0].order), "base64"))).toMatchObject({ madeSlot: 110n, lastSlot: 150n });
   });
   it("but not from the slot of a node that is far ahead: the order would still fill when it is called over", async () => {
     const w = open(); void run(w, chain(() => 7n, () => 100), { ...seat(), slot: 112n } as never); await settle();
-    expect(parseOrder(Buffer.from(String(w.last(0).orders()[0].order), "base64"))).toMatchObject({ madeSlot: 100n, lastSlot: 125n });
+    expect(parseOrder(Buffer.from(String(w.last(0).orders()[0].order), "base64"))).toMatchObject({ madeSlot: 100n, lastSlot: 140n });
   });
-  const past: [number, Record<string, unknown>][] = [0, 1].map((i) => [i, { t: "slot", slot: "127" }]);
+  const past: [number, Record<string, unknown>][] = [0, 1].map((i) => [i, { t: "slot", slot: "142" }]);
   it("two servers refuse it and it may still fill: the reason is shown, and that it is being checked", async () => {
     const w = open(), said: Stage[] = []; let slot = 100; const p = run(w, chain(() => 7n, () => (slot += 3)), seat(), keys(key), (s) => said.push(s));
     await answer(w, [0, { t: "failed", error: 1049 }]); expect(said.map((s) => s.at)).toEqual(["sent"]); await answer(w, [2, { t: "failed", error: 1049 }]); await settle();
-    expect(said.at(-1)).toEqual({ at: "held", text: "The price passed your limit. Checking that nothing was filled, a few seconds…" }); await answer(w, ...past); await expect(p).resolves.toEqual({ kind: "refused", why: "1049", text: codeText(1049) }); expect(slot).toBeGreaterThan(125);
+    expect(said.at(-1)).toEqual({ at: "held", text: "The price passed your limit. Checking that nothing was filled, a few seconds…" }); await answer(w, ...past); await expect(p).resolves.toEqual({ kind: "refused", why: "1049", text: codeText(1049) }); expect(slot).toBeGreaterThan(140);
     for (const c of [1022, 1042, 1048, 106, 1031, 9999]) expect(heldText(codeText(c))).not.toMatch(/Nothing happened/);
     for (const c of ["old", "price", "small", "spoil", "far", "twice", "zzz"]) expect(heldText(noText(c))).not.toMatch(/Nothing happened|again/);
     // every word of the servers (orders-server/rules.ts, Code) has a sentence of its own; "failed" comes with the program's number
     for (const c of ["form", "old", "over", "long", "number", "seat", "key", "asked", "pool", "small", "price", "spoil", "busy", "far", "worst", "flat", "twice"]) expect(noText(c), c).not.toBe(REFUSED);
   });
   it("the program's refusals in plain words", async () => {
-    for (const c of [1044, 1046, 1048, 1049, 1050, 1051]) { const w = open(), p = run(w, chain(() => 7n, () => 130)); await answer(w, [2, { t: "failed", sig: "S", error: c }], [1, { t: "failed", sig: "S", error: c }], [0, { t: "failed", sig: "S", error: c }], ...past); await expect(p).resolves.toEqual({ kind: "refused", why: String(c), text: codeText(c) }); expect(codeText(c)).not.toMatch(/\d{4}/); }
+    for (const c of [1044, 1046, 1048, 1049, 1050, 1051]) { const w = open(), p = run(w, chain(() => 7n, () => 145)); await answer(w, [2, { t: "failed", sig: "S", error: c }], [1, { t: "failed", sig: "S", error: c }], [0, { t: "failed", sig: "S", error: c }], ...past); await expect(p).resolves.toEqual({ kind: "refused", why: String(c), text: codeText(c) }); expect(codeText(c)).not.toMatch(/\d{4}/); }
   });
   it("signs nothing without a key, with an ended key, with another device's key, or while a close is asked", async () => {
     const other: TradeKey = { ...key, publicKey: k() };
@@ -282,7 +282,7 @@ describe("one order from press to end", () => {
     const w = open(), s = seat(7n, { forced: true }); expect(s.seat).toMatchObject({ asked: true, forced: true }); expect(seat(7n, { asked: true }).seat.forced).toBe(false);
     await expect(run(w, chain(() => 7n, () => 100), s)).resolves.toMatchObject({ kind: "refused", why: "asked", text: FORCED });
     // but making it smaller goes to the servers
-    const w2 = open(), p = run(w2, chain(() => 7n, () => 130), s, keys(key), undefined, { reduceOnly: true });
+    const w2 = open(), p = run(w2, chain(() => 7n, () => 145), s, keys(key), undefined, { reduceOnly: true });
     await answer(w2, ...[0, 1, 2].map((i): [number, Record<string, unknown>] => [i, { t: "failed", sig: "S", error: 1046 }]), ...past); await expect(p).resolves.toMatchObject({ why: "1046" });
   });
   it("one more try only after an order that can never fill, on the same number and the same position", async () => {

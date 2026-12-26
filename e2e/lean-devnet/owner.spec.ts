@@ -65,7 +65,7 @@ test("an owner's money, on the creator's page and the portfolio", async ({ page,
   await step(page, "ask the buffer back", async () => { await id(page, "buffer-ask").click(); await expect(id(page, "buffer-row")).toHaveAttribute("data-state", "waiting", { timeout: 60_000 }); await fits(page); return said(page, "buffer-row"); });
 
   await step(page, "portfolio", async () => { await page.goto("/portfolio"); await expect(id(page, "lean-positions")).toBeVisible({ timeout: 90_000 }); await expect(id(page, "lean-position-row")).toBeVisible({ timeout: 60_000 }); await page.waitForTimeout(3_000); await fits(page); return `${await said(page, "portfolio-total")} | ${await said(page, "lean-position-row")}`; });
-  await step(page, "history as a file", async () => {
+  if (process.env.LEAN_E2E_NO_INDEXER !== "1") await step(page, "history as a file", async () => {
     await expect(id(page, "history-export")).toBeVisible({ timeout: 60_000 }); const [file] = await Promise.all([page.waitForEvent("download", { timeout: 30_000 }), id(page, "history-export").click()]);
     const text = fs.readFileSync((await file.path())!, "utf8").split("\r\n"); expect(text[0]).toContain("time (UTC)"); expect(text.length).toBeGreaterThan(1); return `${text.length - 1} rows: ${text[1]!.slice(0, 120)}`;
   });

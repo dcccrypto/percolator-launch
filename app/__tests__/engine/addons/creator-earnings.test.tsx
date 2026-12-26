@@ -15,9 +15,9 @@ vi.mock("@/lib/engine/addons/launcher/open", () => ({ canSignTogether: () => fal
 import { EarningsTotal, MarketEarnings, useClaim } from "@/components/lean/addons/CreatorEarnings";
 
 const k = () => Keypair.generate().publicKey;
-const of = (claimable: bigint, claimed: bigint): Earnings => ({ market: k(), record: k(), creator: k(), claimable, claimed, shareBps: 6_800n, bufferBps: 1_200n, buffered: 0n, bufferWaits: 0n });
-/** launched with the creator's share going into the loss buffer */
-const toBuffer = (buffered: bigint, bufferWaits: bigint): Earnings => ({ ...of(0n, 1n), shareBps: 0n, bufferBps: 8_000n, buffered, bufferWaits });
+const of = (claimable: bigint, claimed: bigint): Earnings => ({ market: k(), record: k(), creator: k(), claimable, claimed, shareBps: 6_800n, liquidityBps: 0n, intoLiquidity: 0n, liquidityWaits: 0n, bufferBps: 1_200n });
+/** a record with a part for the creator's liquidity */
+const four = (claimable: bigint, claimed: bigint, intoLiquidity: bigint, liquidityWaits: bigint): Earnings => ({ ...of(claimable, claimed), shareBps: 1_600n, liquidityBps: 4_800n, intoLiquidity, liquidityWaits, bufferBps: 1_600n });
 const ME = k();
 function Page({ list }: { list: Earnings[] }) {
   const [shown, setShown] = useState(list);
@@ -37,7 +37,7 @@ describe("creator fees on My markets", () => {
     expect(screen.getByTestId("earnings-total-claimable").textContent).toBe("$2.10");
     expect(screen.getByTestId("earnings-total-claimed").textContent).toBe("$0.67");
     expect(screen.getByTestId(`earnings-claimable-${list[0]!.market.toBase58()}`).textContent).toBe("$0.10");
-    expect(screen.getByTestId("earnings-total").textContent).toContain("68% of the trading fees is yours");
+    expect(screen.getByTestId("earnings-total").textContent).toContain("68% of the trading fees comes to your wallet by itself");
     expect(screen.getByTestId("earnings-claim-all").textContent).toContain("Claim all (2)");
   });
   it("a small amount is never shown as nothing, and nothing to claim cannot be pressed", () => {
@@ -98,14 +98,21 @@ describe("creator fees on My markets", () => {
     await waitFor(() => expect(screen.getByTestId(`earnings-said-${id(list[0]!)}`).textContent).toContain("paid to you already"));
     expect(run).not.toHaveBeenCalled();
   });
-  it("a market whose fees go to the loss buffer: what went there, that it stays so, and no Claim", () => {
-    const list = [toBuffer(4_000_000n, 500_000n)]; render(<Page list={list} />); const card = screen.getByTestId(`earnings-${id(list[0]!)}`).textContent!;
-    expect(card).toContain("Fees to the loss buffer"); expect(screen.getByTestId(`earnings-buffered-${id(list[0]!)}`).textContent).toBe("$4.00"); expect(card).toContain("$0.50 on its way");
-    expect(card).toContain("it stays so"); expect(card).toContain("Nothing is paid to you"); expect(card).toContain("goes to the protocol"); expect(screen.queryByTestId(`earnings-claim-${id(list[0]!)}`)).toBeNull();
-    expect(screen.queryByTestId("earnings-total")).toBeNull(); // nothing to claim, now or later
+  it("a market with a part for the liquidity: what was paid into it and what is on its way; without one there is no such line", () => {
+    const list = [four(100_000n, 0n, 4_000_000n, 500_000n), of(100_000n, 0n)]; render(<Page list={list} />);
+    const card = screen.getByTestId(`earnings-${id(list[0]!)}`).textContent!;
+    expect(card).toContain("Into your liquidity: $4.00, $0.50 on its way"); expect(screen.getByTestId(`earnings-liquidity-${id(list[0]!)}`).textContent).toBe("$4.00");
+    expect(screen.queryByTestId(`earnings-liquidity-${id(list[1]!)}`)).toBeNull(); expect(screen.getByTestId(`earnings-${id(list[1]!)}`).textContent).not.toContain("Into your liquidity");
+    cleanup(); const paidAll = [four(0n, 0n, 4_000_000n, 0n)]; render(<Page list={paidAll} />); expect(screen.getByTestId(`earnings-${id(paidAll[0]!)}`).textContent).not.toContain("on its way");
   });
-  it("both kinds together: the wallet's sums count only what is paid to the wallet, whichever market comes first", () => {
-    const list = [toBuffer(4_000_000n, 0n), of(2_000_000n, 1_000_000n)]; render(<Page list={list} />); const all = screen.getByTestId("earnings-total").textContent!;
-    expect(all).toContain("68% of the trading fees is yours"); expect(screen.getByTestId("earnings-total-claimed").textContent).toBe("$1.00"); expect(screen.getByTestId("earnings-total-claimable").textContent).toBe("$2.00");
+  it("the wallet's sums count only what is paid to the wallet, not what goes into the liquidity, whichever market comes first", () => {
+    for (const list of [[four(0n, 0n, 4_000_000n, 500_000n), of(2_000_000n, 1_000_000n)], [of(2_000_000n, 1_000_000n), four(0n, 0n, 4_000_000n, 500_000n)]]) {
+      render(<Page list={list} />); expect(screen.getByTestId("earnings-total").textContent).toContain("A part of the trading fees comes to your wallet");
+      expect(screen.getByTestId("earnings-total-claimed").textContent).toBe("$1.00"); expect(screen.getByTestId("earnings-total-claimable").textContent).toBe("$2.00"); cleanup();
+    }
+  });
+  it("what stands above several markets does not depend on which one comes first", () => {
+    const a = four(0n, 0n, 0n, 0n), b = of(2_000_000n, 0n), said = (list: Earnings[]) => { render(<Page list={list} />); const t = screen.getByTestId("earnings-total").textContent; cleanup(); return t; };
+    expect(said([b, a])).toBe(said([a, b]));
   });
 });

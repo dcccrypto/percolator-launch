@@ -30,7 +30,7 @@ vi.mock("@/hooks/lean/addons/useTokenLaunch", () => ({
     launch: async (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string }) => { h.launchedArgs.push({ choices, of }); },
   }),
 }));
-vi.mock("@/lib/engine/addons/launcher/earnings", () => ({ readSplits: async () => null }));
+vi.mock("@/lib/engine/addons/launcher/earnings", () => ({ readSplit: async () => null }));
 vi.mock("@/components/lean/addons/TokenPicker", () => ({
   TokenPicker: () => <div data-testid="mock-picker" />,
   TokenIcon: () => <span />,

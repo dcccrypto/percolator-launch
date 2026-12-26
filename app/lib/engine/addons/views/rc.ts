@@ -7,7 +7,6 @@ import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { STATUS, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan } from "../context";
-import { ownCfgs } from "../deployment";
 import type { EnginePlan } from "../../types";
 import { scanAccounts } from "../../scan";
 import type { FundingMarket } from "./funding";
@@ -56,17 +55,26 @@ export async function readFundingInput(ctx: AddonsContext, market: PublicKey, kn
   };
 }
 
-/** Relay op 3 (permissionless): price + premium funding CPI into Core UpdateOracle. Keeper-style: anyone may press it. Takes the relay root (6 accounts). */
+/** the pool behind a market: its RiskController config and the account of its liquidity */
+export type PoolAt = Pick<companions.poolOrders.Pool, "cfg" | "lpPortfolio">;
+const poolAt = async (ctx: AddonsContext, market: PublicKey): Promise<PoolAt | null> => { const r = await discoverRiskCfg(ctx, market); return r && { cfg: r.address, lpPortfolio: r.cfg.lpPortfolio }; };
+/**
+ * A price update of a token's market names the pool behind it: the relay holds the market's price while that pool is at its stop, and with positions in the market it refuses an update without them (984).
+ * The relay before that takes them and does not look
+ */
+const namingPool = (ix: TransactionInstruction, pool: PoolAt | null): TransactionInstruction => { if (pool) for (const pubkey of [pool.cfg, pool.lpPortfolio]) ix.keys.push({ pubkey, isSigner: false, isWritable: false }); return ix; };
+
+/** Relay op 3 (permissionless): price + premium funding CPI into Core UpdateOracle. Keeper-style: anyone may press it. Takes the relay root and, on a token's market, its pool. */
 export async function planCrankRelay(ctx: AddonsContext, a: { cfg: PublicKey }): Promise<EnginePlan> {
   const prog = ctx.dep.feedRelay;
   if (!prog) throw new Error("no FeedRelay program in this deployment");
   const c = F.parseRelayCfg(bytes(await ctx.conn.getAccountInfo(a.cfg, "confirmed"), "relay cfg"));
   if (c.mode !== 1) throw new Error("this relay does not drive a market's funding (mode 0)");
   if (c.version !== F.RELAY_VERSION) throw new Error(`this relay is version ${c.version}; only FeedRelay v${F.RELAY_VERSION} is served`);
-  const [pda] = F.deriveRelayPda(prog, a.cfg);
+  const [pda] = F.deriveRelayPda(prog, a.cfg), pool = c.sourceType === F.USER_MARKET.relay.sourceType ? await poolAt(ctx, c.market) : null;
   return {
     label: "update price and funding", signers: [],
-    instructions: [F.crank(prog, { cfg: a.cfg, market: c.market, source: c.sourceAccount, relayPda: pda, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot })],
+    instructions: [namingPool(F.crank(prog, { cfg: a.cfg, market: c.market, source: c.sourceAccount, relayPda: pda, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot }), pool)],
   };
 }
 /**
@@ -101,7 +109,7 @@ export async function discoverRiskCfg(ctx: AddonsContext, market: PublicKey, cre
   const risk = ctx.dep.risk, l = ctx.dep.launcher;
   if (!risk) return null;
   const core = { core: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex };
-  const who = creator ?? (l ? (await readMarketCreator(ctx.conn, { ...core, launcherProgram: l.program, launcherCfgs: ownCfgs(l), market }))?.creator : null);
+  const who = creator ?? (l ? (await readMarketCreator(ctx.conn, { ...core, launcherProgram: l.program, launcherCfgs: [l.cfg], market }))?.creator : null);
   return who ? readRiskCfg(ctx.conn, { ...core, riskProgram: risk.program, market, creator: who }) : null;
 }
 
@@ -173,7 +181,7 @@ async function poolKeys(ctx: AddonsContext, cfgAddress: PublicKey): Promise<{ ke
   const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(cfgAddress, "confirmed"));
   const percolator = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex;
   // a close goes without the price source: that it could not be read must not stop one
-  const [mi, feedProof] = await Promise.all([ctx.conn.getAccountInfo(cfg.market, "confirmed"), feedProofOf(ctx, cfg.market).catch(() => undefined)]), m = parseMarket(bytes(mi, "market"));
+  const [mi, feedProof] = await Promise.all([ctx.conn.getAccountInfo(cfg.market, "confirmed"), feedProofOf(ctx, cfg.market, { cfg: cfgAddress, lpPortfolio: cfg.lpPortfolio }).catch(() => undefined)]), m = parseMarket(bytes(mi, "market"));
   RC.assertCfgBound(cfg, { percolator, dex, market: cfg.market, marketId: m.marketId });
   return { cfg, m, keys: { program, cfg: cfgAddress, percolator, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rcPda: RC.deriveRcPda(program, cfgAddress)[0], feedProof } };
 }
@@ -186,7 +194,7 @@ export const __clearProofsForTest = () => proofs.clear();
  * What an order that can open has to show the RiskController: the market's relay cfg and the price account behind it (the program checks that the price is young and near the mark
  * right before the order). Undefined = the relay could not be found: only a close can go without.
  */
-export async function feedProofOf(ctx: AddonsContext, market: PublicKey): Promise<Priced | undefined> {
+export async function feedProofOf(ctx: AddonsContext, market: PublicKey, /** the market's pool; not given = it is looked up */ pool?: PoolAt): Promise<Priced | undefined> {
   const key = market.toBase58(), had = proofs.get(key);
   if (had) return had;
   const prog = ctx.dep.feedRelay;
@@ -196,7 +204,7 @@ export async function feedProofOf(ctx: AddonsContext, market: PublicKey): Promis
   const auth = parseMarket(bytes(info, "market")).oracleAuth, hit = rows.find((r) => F.deriveRelayPda(prog, r.pubkey)[0].equals(auth));
   if (!hit) return undefined;
   const cfg = F.parseRelayCfg(Buffer.from(hit.account.data)), proof: Priced = { relayCfg: hit.pubkey, feed: cfg.sourceAccount,
-    crank: F.crank(prog, { cfg: hit.pubkey, market, source: cfg.sourceAccount, relayPda: auth, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot }) };
+    crank: namingPool(F.crank(prog, { cfg: hit.pubkey, market, source: cfg.sourceAccount, relayPda: auth, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot }), pool ?? await poolAt(ctx, market)) };
   proofs.set(key, proof);
   return proof;
 }
@@ -266,24 +274,10 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
   return { label: a.qty === undefined ? "close position" : "reduce position", signers: [], instructions, steps: r.steps, rest: r.rest };
 }
 
-/** Plain names for the refusals a risk-controlled order can hit besides the RC's own table (decode only). */
-export const RC_REFUSAL_TEXT: Record<number, string> = {
-  1031: "the market's liquidity has no room for this size: try a smaller one",
-  122: "one of your positions on another market could not be brought up to date (for example its market has closed): close or settle that position first",
-  106: "oracle price too old, retry after the next price update",
-  107: "not enough margin on one side of this trade: try a smaller size or add collateral",
-  108: "not enough free funds on one side of this trade: try a smaller size or add collateral",
-  1023: "this order does not reduce your position",
-  1024: "the market has no room left on this side right now: try a smaller size",
-  1025: "this order would take your position above the market's current leverage limit: make it smaller or add collateral",
-  1026: "this market is too new for new orders: try again in a little while",
-  1027: "the price moved past your limit: try again",
-  1036: "the liquidity cannot be withdrawn, and the risk settings cannot be lowered, while traders still have open positions on this active market: try again once they have closed, or when the market winds down",
-};
 /** the same code means something else when the call is a set-up / settings change (InitRisk, SetDials): 1023 is badParams there */
 export const RC_SETUP_REFUSAL_TEXT: Record<number, string> = {
   1023: "the risk controller's settings were refused: the spread must be at least twice the market's trading fee, and the spread plus the size cost must stay below the gap between the market's initial and maintenance margin",
-  1036: RC_REFUSAL_TEXT[1036],
+  1036: "the liquidity cannot be withdrawn, and the risk settings cannot be lowered, while traders still have open positions on this active market: try again once they have closed, or when the market winds down",
 };
 /** 1023 is badParams on many paths; the spread wording is right only for InitRisk / SetDials, so other set-up steps get the generic one */
 export const RC_SETUP_OTHER_1023_TEXT = "the step was refused because a setting was not accepted";

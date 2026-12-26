@@ -24,7 +24,8 @@ const account = (mint: string) => c.accounts.get(deriveFeedKey(c.admin, c.set, m
 
 describe("4: a feed whose pools are empty", () => {
   const made = async () => {
-    const { mint, pools } = w.add({ pools: [{ dex: "ps", liq: 60_000 }, { dex: "rc", liq: 70_000, ageH: 30 }, { dex: "r4", liq: 65_000, ageH: 30 }] }); c.fund(mint);
+    // the third pool is under a quarter of the deepest: the feed does not list it
+    const { mint, pools } = w.add({ pools: [{ dex: "ps", liq: 16_000 }, { dex: "rc", liq: 70_000, ageH: 30 }, { dex: "r4", liq: 65_000, ageH: 30 }] }); c.fund(mint);
     expect((await ask(mint)).status).toBe("created"); return { mint, own: pools[0]!, theirs: pools.slice(1) };
   };
   const WHY = { status: "refused", reasons: [expect.stringMatching(/made from pools that hold less than \$5,000 on a side now, and a feed keeps its pools for good\. .*cannot get a new market for now\.$/)] };

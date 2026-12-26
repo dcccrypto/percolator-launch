@@ -8,6 +8,7 @@ import { KEEPER_DEX_TYPES, type KeeperDexType } from "@/lib/dex-type";
 import { BoundedTtlCache } from "@/lib/bounded-ttl-cache";
 import { fetchJupiterUsdPrice } from "@/lib/jupiter-price";
 import { belowLiquidityFloorReason } from "@/lib/pool-liquidity";
+import { dexFetch } from "@/lib/feeds/dex-quota";
 
 export const dynamic = "force-dynamic";
 
@@ -109,7 +110,7 @@ async function fetchDexScreenerInfo(
   onFail: () => void = () => {},
 ): Promise<{ price: number; symbol: string | null; candidates: string[]; priceByPair: Record<string, number> } | null> {
   try {
-    const resp = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${ca}`, {
+    const resp = await dexFetch(`https://api.dexscreener.com/latest/dex/tokens/${ca}`, {
       signal: AbortSignal.timeout(6000),
       headers: { "User-Agent": "percolator/1.0" },
     });

@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { _resetFeeds, _setFeedEnv, FEED_STABLE_MS, RETRY_MIN_MS, subscribeIndexerFeed, onVisibility, type FeedSource, type IndexerFeedEvent } from "@/lib/engine/indexer-feed";
-import { pollMs } from "@/hooks/lean/useIndexerFeed";
 
 class Fake implements FeedSource {
   static all: Fake[] = [];
@@ -45,5 +44,4 @@ describe("indexer feed", () => {
   it("filters are part of the connection", () => {
     subscribeIndexerFeed("http://i", () => undefined, undefined, { trader: "T" }); expect(Fake.all[0].url).toBe("http://i/lean/stream?trader=T");
   });
-  it("polls slowly only while connected", () => { expect(pollMs(true, 15_000)).toBe(60_000); expect(pollMs(false, 15_000)).toBe(15_000); });
 });

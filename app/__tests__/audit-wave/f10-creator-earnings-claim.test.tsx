@@ -28,7 +28,7 @@ import { EarningsTotal, MarketEarnings, useClaim } from "@/components/lean/addon
 import { NOTHING_TO_CLAIM } from "@/lib/engine/addons/launcher/earnings";
 
 const k = () => Keypair.generate().publicKey;
-const of = (claimable: bigint, claimed: bigint, creator = k()): Earnings => ({ market: k(), record: k(), creator, claimable, claimed, shareBps: 6_800n });
+const of = (claimable: bigint, claimed: bigint, creator = k()): Earnings => ({ market: k(), record: k(), creator, claimable, claimed, shareBps: 6_800n, bufferBps: 1_200n, liquidityBps: 0n, intoLiquidity: 0n, liquidityWaits: 0n });
 const at = (list: Earnings[], f: (e: Earnings) => Partial<Earnings> = () => ({})) => new Map(list.map((e) => [e.market.toBase58(), { ...e, ...f(e) }]));
 
 function ClaimPage({ list, wallet }: { list: Earnings[]; wallet: PublicKey }) {

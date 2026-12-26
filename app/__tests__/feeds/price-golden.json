@@ -1,0 +1,183 @@
+{
+ "rule": "cap a side, USD = min(20000, 0.0011 * min(1, feeBp / 25) * depthUsd + 0.0005 * dexVol24hUsd); depthUsd = sum over the listed pools of 2 * min(base side, quote side) within a quarter of the price; feeBp = the lowest fee of them; Meteora DLMM pools are not listed",
+ "caps": [
+  {
+   "depthUsd": 0,
+   "feeBp": 25,
+   "dexVol24hUsd": 0,
+   "capUsd": 0
+  },
+  {
+   "depthUsd": 100000,
+   "feeBp": 25,
+   "dexVol24hUsd": 0,
+   "capUsd": 110
+  },
+  {
+   "depthUsd": 100000,
+   "feeBp": 100,
+   "dexVol24hUsd": 0,
+   "capUsd": 110
+  },
+  {
+   "depthUsd": 100000,
+   "feeBp": 1,
+   "dexVol24hUsd": 0,
+   "capUsd": 4.4
+  },
+  {
+   "depthUsd": 1000000,
+   "feeBp": 25,
+   "dexVol24hUsd": 2000000,
+   "capUsd": 2100
+  },
+  {
+   "depthUsd": 1000000,
+   "feeBp": 4,
+   "dexVol24hUsd": 50000000,
+   "capUsd": 20000
+  },
+  {
+   "depthUsd": 50000000,
+   "feeBp": 25,
+   "dexVol24hUsd": 0,
+   "capUsd": 20000
+  },
+  {
+   "depthUsd": 7618,
+   "feeBp": 25,
+   "dexVol24hUsd": 120000,
+   "capUsd": 68.3798
+  }
+ ],
+ "pools": [
+  {
+   "why": "liquidity over all prices",
+   "curve": {
+    "liquidity": 50000000000,
+    "root": 0.5,
+    "now": -13864,
+    "every": 1
+   },
+   "ticks": [],
+   "a": 1000000000000,
+   "b": 1000000000000,
+   "base": 100000,
+   "quote": 25000
+  },
+  {
+   "why": "the vault holds less than the liquidity says",
+   "curve": {
+    "liquidity": 50000000000,
+    "root": 0.5,
+    "now": -13864,
+    "every": 1
+   },
+   "ticks": [],
+   "a": 1000000000,
+   "b": 1000000000000,
+   "base": 1000,
+   "quote": 25000
+  },
+  {
+   "why": "all of it within 0.5 % of the price",
+   "curve": {
+    "liquidity": 4000000000,
+    "root": 1.0012757493309794,
+    "now": 25,
+    "every": 1
+   },
+   "ticks": [
+    [
+     0,
+     4000000000
+    ],
+    [
+     50,
+     -4000000000
+    ]
+   ],
+   "a": 1000000000000,
+   "b": 1000000000000,
+   "base": 46.32363451258272,
+   "quote": 46.44190459745793
+  },
+  {
+   "why": "a thin range beside a wide one",
+   "curve": {
+    "liquidity": 6000000000,
+    "root": 1,
+    "now": 0,
+    "every": 10
+   },
+   "ticks": [
+    [
+     -30000,
+     1000000000
+    ],
+    [
+     -100,
+     5000000000
+    ],
+    [
+     100,
+     -5000000000
+    ],
+    [
+     30000,
+     -1000000000
+    ]
+   ],
+   "a": 1000000000000,
+   "b": 1000000000000,
+   "base": 1236.200595493508,
+   "quote": 1236.200595493508
+  },
+  {
+   "why": "liquidity that starts below and ends above",
+   "curve": {
+    "liquidity": 2000000000,
+    "root": 1,
+    "now": 0,
+    "every": 10
+   },
+   "ticks": [
+    [
+     -1000,
+     -7000000000
+    ],
+    [
+     -500,
+     1000000000
+    ],
+    [
+     600,
+     -500000000
+    ],
+    [
+     2000,
+     9000000000
+    ]
+   ],
+   "a": 1000000000000,
+   "b": 1000000000000,
+   "base": 1506.2493620691598,
+   "quote": 1506.2493620691598
+  },
+  {
+   "why": "a DAMM v2 range that ends 10 % above",
+   "curve": {
+    "liquidity": 3000000000,
+    "root": 1,
+    "now": 0,
+    "from": 0.5,
+    "to": 1.0488088481701516
+   },
+   "ticks": [],
+   "a": 1000000000000,
+   "b": 1000000000000,
+   "base": 1322.4260449782294,
+   "quote": 1322.4260449782294
+  }
+ ]
+}

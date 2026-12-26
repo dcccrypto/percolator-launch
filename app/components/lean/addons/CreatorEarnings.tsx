@@ -22,7 +22,7 @@ import { NOTHING_TO_CLAIM, planClaim, readEarnings, type Earnings } from "@/lib/
 import { Button, StatTile } from "@/components/lean/kit";
 import { moneyToast } from "./money-toast";
 import { usd } from "@/components/lean/app/ui";
-import { BUFFER_SHARED } from "./fee-words";
+import { pct } from "./fee-words";
 
 /** dollars with cents, and a small amount is never shown as nothing */
 export const money = (v: bigint): string => (v > 0n && v < 10_000n ? "under $0.01" : usd(v));
@@ -95,19 +95,17 @@ type Claim = ReturnType<typeof useClaim>;
 
 export const Said: FC<{ c: Claim; of: string }> = ({ c, of }) => (c.said?.of === of ? <p data-testid={`earnings-said-${of}`} className={c.said.bad ? "mt-2 text-label text-short" : "sr-only"}>{c.said.text}</p> : null);
 
-const share = (l: readonly Earnings[]) => `${l.every((e) => e.shareBps === l[0]!.shareBps) ? `${Number(l[0]!.shareBps) / 100}%` : "A part"} of the trading fees is yours. It comes to your wallet by itself once a market has collected $1; Claim pays what waits now. A market's first claim can cost about 0.002 SOL (a token account). Spread is not here: it goes straight into your liquidity.`;
+const share = (l: readonly Earnings[]) => `${l.every((e) => e.shareBps === l[0]!.shareBps) ? pct(l[0]!.shareBps) : "A part"} of the trading fees comes to your wallet by itself once a market has collected $1; Claim pays what waits now.${l.every((e) => e.liquidityBps === 0n) ? "" : ` Another ${l.every((e) => e.liquidityBps === l[0]!.liquidityBps) ? pct(l[0]!.liquidityBps) : "part"} goes into your liquidity in ${l.length === 1 || l.every((e) => e.liquidityBps > 0n) ? "the market" : "some of the markets"} with every payout.`} A market's first claim can cost about 0.002 SOL (a token account). Spread is not here: it goes straight into your liquidity.`;
 
 /** above several markets: everything that waits in them */
 export const EarningsTotal: FC<{ list: readonly Earnings[]; c: Claim; disabled?: boolean }> = ({ list, c, disabled }) => {
   if (!list.length) return null;
-  // a market whose creator's part goes into its loss buffer never pays the creator: its own block says so
-  const paid = list.filter((e) => e.shareBps > 0n), /* whole cents, as on the cards: they add up to it */ claimable = paid.reduce((s, e) => s + e.claimable - (e.claimable % 10_000n), 0n), claimed = paid.reduce((s, e) => s + e.claimed, 0n), due = paid.filter((e) => e.claimable >= CLAIM_ALL_FLOOR);
-  if (!paid.length) return null;
+  const /* whole cents, as on the cards: they add up to it */ claimable = list.reduce((s, e) => s + e.claimable - (e.claimable % 10_000n), 0n), claimed = list.reduce((s, e) => s + e.claimed, 0n), due = list.filter((e) => e.claimable >= CLAIM_ALL_FLOOR);
   return (
     <div data-testid="earnings-total" className="border-t border-line px-3 py-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap gap-x-10 gap-y-2">
-          <StatTile label="Fees to claim" testid="earnings-total-claimable" value={money(claimable)} help={share(paid)} />
+          <StatTile label="Fees to claim" testid="earnings-total-claimable" value={money(claimable)} help={share(list)} />
           <StatTile label="Paid to you so far" testid="earnings-total-claimed" value={money(claimed)} />
         </div>
         {due.length > 1 ? <Button kind="act" data-testid="earnings-claim-all" disabled={disabled || c.busy !== null} busy={c.busy === "all"} onClick={() => void c.claim("all", due)}>Claim all ({due.length})</Button> : null}
@@ -121,14 +119,10 @@ export const EarningsTotal: FC<{ list: readonly Earnings[]; c: Claim; disabled?:
 export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: boolean }> = ({ e, c, disabled }) => {
   if (!e) return null;
   const id = e.market.toBase58();
-  if (e.shareBps === 0n) return (
-    <div data-testid={`earnings-${id}`} data-to="buffer" className="min-w-0">
-      <StatTile label="Fees to the loss buffer" testid={`earnings-buffered-${id}`} value={money(e.buffered)} help={<>You chose at launch that your part of the fees goes to this market&apos;s loss buffer, and it stays so. Nothing is paid to you. {BUFFER_SHARED}</>} sub={e.ended ? <>Market ended: the fees left go to the protocol.</> : <><span className="fig text-ink">{money(e.bufferWaits)}</span> on its way</>} />
-    </div>
-  );
   return (
     <div data-testid={`earnings-${id}`} className="flex min-w-0 flex-col items-start gap-2">
       <StatTile label="Earned" value={money(e.claimable + e.claimed)} help={<><span data-testid={`earnings-claimed-${id}`}>{money(e.claimed)}</span> was paid to you so far. {share([e])}</>} sub={<><span data-testid={`earnings-claimable-${id}`} className="fig text-ink">{money(e.claimable)}</span> to claim</>} />
+      {e.liquidityBps > 0n && <p className="text-label text-soft">Into your liquidity: <span data-testid={`earnings-liquidity-${id}`} className="fig text-ink">{money(e.intoLiquidity)}</span>{e.liquidityWaits > 0n ? <>, <span className="fig text-ink">{money(e.liquidityWaits)}</span> on its way</> : null}</p>}
       <Button kind={e.claimable > 0n ? "act" : "plain"} data-testid={`earnings-claim-${id}`} disabled={disabled || c.busy !== null || e.claimable === 0n} busy={c.busy === id} onClick={() => void c.claim(id, [e])}>Claim</Button>
       <Said c={c} of={id} />
     </div>

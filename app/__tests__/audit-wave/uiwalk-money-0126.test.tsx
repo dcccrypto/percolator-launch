@@ -1,5 +1,5 @@
 // @vitest-environment node
-/** uiwalk-money-0126 4, 5, 9, 10. Presentation and one read: no money rule and nothing that is signed changes. */
+/** uiwalk-money-0126 4, 5, 10. Presentation and one read: no money rule and nothing that is signed changes. */
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { PublicKey } from "@solana/web3.js";
@@ -22,12 +22,6 @@ describe("4: a failed test run", () => {
 
 describe("5: the liquidity amount box", () => {
   it("has room for 1000.000000", () => expect(readFileSync("components/lean/addons/LiquidityWithdrawPanel.tsx", "utf8")).toContain("<Field label=\"Take out\" unit=\"USDC\" testid={`lpw-amount-")); // the kit's amount box, as wide as the panel
-});
-
-describe("9: fees into a market that takes no more", () => {
-  it("says so in one line in place of the form", () => {
-    expect(readFileSync("components/lean/addons/FeesToLiquidity.tsx", "utf8")).toContain("{st.data?.stays ? <p");
-  });
 });
 
 describe("10: a multisig wallet", () => {

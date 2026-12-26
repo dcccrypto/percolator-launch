@@ -21,6 +21,8 @@
  * Never throws: a logo is cosmetic and must never fail a market launch.
  */
 
+import { dexFetch } from "@/lib/feeds/dex-quota";
+
 /** GeckoTerminal's placeholder for tokens with no known logo. Treat as null. */
 function isPlaceholderImage(url: string | null | undefined): boolean {
   if (!url) return true;
@@ -47,7 +49,7 @@ async function fetchViaGeckoTerminal(mint: string): Promise<string | null> {
 /** Fall back to DexScreener — covers pump.fun and other community tokens. */
 async function fetchViaDexScreener(mint: string): Promise<string | null> {
   try {
-    const res = await fetch(
+    const res = await dexFetch(
       `https://api.dexscreener.com/latest/dex/tokens/${mint}`,
       { signal: AbortSignal.timeout(5000), headers: { Accept: "application/json" } },
     );

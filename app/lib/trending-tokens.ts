@@ -41,6 +41,7 @@
 import { SUPPORTED_DEX_IDS, USD_PRICEABLE_QUOTE_MINTS } from "@/lib/dex-constants";
 import { geckoFetch, getGeckoConfig } from "@/lib/gecko-fetch";
 import { isLaunchablePriceUsd } from "@/lib/launch-price-floor";
+import { dexFetch } from "@/lib/feeds/dex-quota";
 
 /** pump.fun's public coins API (keyless). Best effort — see header. */
 const PUMPFUN_COINS_URL = "https://frontend-api-v3.pump.fun/coins";
@@ -562,7 +563,7 @@ export async function fetchDexMarkets(
   await Promise.all(
     batches.map(async (batch) => {
       try {
-        const res = await fetch(`${DEXSCREENER_TOKENS_URL}/${batch.join(",")}`, {
+        const res = await dexFetch(`${DEXSCREENER_TOKENS_URL}/${batch.join(",")}`, {
           headers: { Accept: "application/json" },
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         });

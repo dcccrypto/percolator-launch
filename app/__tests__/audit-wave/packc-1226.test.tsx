@@ -1,22 +1,16 @@
 // @vitest-environment happy-dom
-/** Pack C (rw-final-appc-1226-r1, FAIL 7.4): each finding with the reviewer's repro as a row. Finding 2 is in packc-1226-nokey.test.tsx, the real programs in engine/addons/second-cfg.it.test.ts. */
+/** Pack C (rw-final-appc-1226-r1, FAIL 7.4): each finding with the reviewer's repro as a row. the real programs in engine/addons/one-split.it.test.ts. Its rows on the box "add your fees to the liquidity" (1, A) and on the fees block of a buffer market (6) went with those (one fee split, 26 Dec). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { Keypair, type Transaction } from "@solana/web3.js";
-import { SWRConfig } from "swr";
 
-const h = vi.hoisted(() => ({ wallet: {} as object, chain: null as object | null }));
+const h = vi.hoisted(() => ({ wallet: {} as object }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => h.wallet }));
-vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readEnableChain: async () => h.chain }));
 const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000_000n as bigint | null }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({ ...acc, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
-import { FeesToLiquidity } from "@/components/lean/addons/FeesToLiquidity";
-import { MarketEarnings } from "@/components/lean/addons/CreatorEarnings";
 import { LaunchRisk } from "@/components/lean/addons/LaunchSettings";
 import { SeatTicket } from "@/components/lean/addons/SeatTicket";
-import { rememberFeesTo } from "@/lib/engine/addons/launcher/reinvest";
-import type { Earnings } from "@/lib/engine/addons/launcher/earnings";
 import { REFILL_PENDING, depositDone, depositUnclear, sendDeposit } from "@/lib/engine/addons/views/enable";
 import { OLD_MS, choosePrice, usePoolPrice } from "@/lib/live/page-price";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
@@ -26,35 +20,8 @@ import { fixtureLimits } from "../engine/addons/limits-fixture";
 
 const U = 1_000_000n, key = () => Keypair.generate().publicKey, me = key();
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-beforeEach(() => { vi.useFakeTimers(); __forgetTypedForTest(); window.localStorage.clear(); h.wallet = { publicKey: me }; acc.wallet = me; h.chain = { stage: "ready", lpEquity: 1_000n * U, lpAuth: me, cfg: { lpAuth: me, lpPortfolio: key() }, walletBalance: 100n * U }; });
+beforeEach(() => { vi.useFakeTimers(); __forgetTypedForTest(); window.localStorage.clear(); h.wallet = { publicKey: me }; acc.wallet = me; });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
-const earned = (o: Partial<Earnings> = {}): Earnings => ({ market: key(), record: key(), creator: me, claimable: 5n * U, claimed: 0n, shareBps: 6_800n, bufferBps: 1_200n, buffered: 0n, bufferWaits: 0n, ...o });
-
-describe("1: what was added to the liquidity is the chain's to say, not a note of this browser", () => {
-  const box = async (e: Earnings) => {
-    const id = e.market.toBase58(); rememberFeesTo(id, "liquidity");
-    render(<SWRConfig value={{ provider: () => new Map() }}><FeesToLiquidity ctx={{} as never} wallet={me} e={e} after={async () => {}} /></SWRConfig>); await tick(20);
-    return { value: (screen.getByTestId(`fees-in-amount-${id}`) as HTMLInputElement).value, all: screen.getByTestId(`fees-in-${id}`).textContent!, none: screen.queryByTestId(`fees-in-none-${id}`) };
-  };
-  it("the note of a deposit that never landed hides nothing: the fees still wait on chain and are offered", async () => {
-    const e = earned(); window.localStorage.setItem(`percolator:fees-added:${e.market.toBase58()}:${me.toBase58()}`, `${5n * U}`);
-    const b = await box(e); expect([b.value, b.none]).toEqual(["5", null]);
-  });
-  it("a cleared browser offers nothing that is in already: nothing waits, what was paid is said", async () => {
-    const b = await box(earned({ claimable: 0n, claimed: 5n * U })); expect(b.value).toBe(""); expect(b.all).toContain("Paid to your wallet so far: $5.00"); expect(b.none!.textContent).toBe("Nothing waits in the market now.");
-  });
-  it("money of one's own put in earlier hides no later fee", async () => {
-    const e = earned({ claimable: 100n * U, claimed: 5n * U }); window.localStorage.setItem(`percolator:fees-added:${e.market.toBase58()}:${me.toBase58()}`, `${505n * U}`); expect((await box(e)).value).toBe("100");
-  });
-});
-
-describe("A (Risk): a market whose price is old says so before the press", () => {
-  it.each([true, false])("stale %s", async (stale) => {
-    const e = earned(), id = e.market.toBase58(); rememberFeesTo(id, "liquidity");
-    render(<SWRConfig value={{ provider: () => new Map() }}><FeesToLiquidity ctx={{} as never} wallet={me} e={e} stale={stale} after={async () => {}} /></SWRConfig>); await tick(20);
-    expect(screen.queryByTestId(`fees-in-stale-${id}`)?.textContent ?? null).toBe(stale ? "This market's price is old. If it has stopped for good, money you add comes out only after the market ends." : null);
-  });
-});
 
 describe("4: a wallet window ends only the hold of its own deposit", () => {
   const unclear = () => new Error("Confirmation timeout (90s) — tx may still land. Check explorer: abc");
@@ -110,12 +77,7 @@ describe("5: room to buy knows Core's own count of contracts", () => {
   });
 });
 
-describe("6 and 7: what the page says about fees and losses", () => {
-  it("an ended buffer market does not say its fees are on the way to the buffer", () => {
-    const x = earned({ claimable: 0n, shareBps: 0n, bufferBps: 8_000n, bufferWaits: 4n * U, ended: true });
-    render(<MarketEarnings e={x} c={{ claim: async () => {}, busy: null, said: null } as never} />);
-    const t = document.body.textContent!; expect(t).not.toContain("on its way"); expect(t).toContain("Market ended: the fees left go to the protocol.");
-  });
+describe("7: what the page says about losses", () => {
   it("the two loss results of the tests stand on the page, not behind Risks", () => {
     render(<LaunchRisk />); const p = screen.getByTestId("launch-loss-tests"); expect(p.closest("details")).toBeNull(); expect(p.textContent).toContain("$276"); expect(p.textContent).toContain("even $1,000 is not safe");
   });

@@ -55,7 +55,13 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
     if (query.length < 2) { setRes(null); return; }
     let alive = true; // a late answer to an older query is dropped
     let t: ReturnType<typeof setTimeout>;
-    const ask = (n: number) => searchTokens(query).then((results) => { if (alive) setRes({ q: query, results }); }, (e) => {
+    const ask = (n: number) => searchTokens(query).then((results) => {
+      if (!alive) return;
+      setRes({ q: query, results });
+      // some were not judged yet (the pool service's share of this minute was used up): asked again by itself
+      const wait = results.some((x) => x.check.later) ? SEARCH_AGAIN_MS[n] : undefined;
+      if (wait !== undefined) t = setTimeout(() => void ask(n + 1), wait);
+    }, (e) => {
       if (!alive) return;
       const wait = e instanceof BusyError ? SEARCH_AGAIN_MS[n] : undefined;
       setRes({ q: query, error: e instanceof Error ? e.message : String(e), again: wait !== undefined });
@@ -79,7 +85,7 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
       {!!res?.results?.length && (
         <ul data-testid="token-results" className="mt-2 max-h-[30rem] overflow-y-auto rounded-panel border border-line">
           {res.results.map((t) => {
-            const ok = t.check.status === "ok";
+            const ok = t.check.status === "ok", later = !!t.check.later;
             return (
               <li key={t.mint} data-testid={`token-result-${t.mint}`} data-status={t.check.status} className="flex flex-wrap items-start gap-3 border-b border-line p-3 last:border-b-0 sm:flex-nowrap">
                 <TokenIcon token={t} size={32} />
@@ -87,9 +93,9 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="max-w-full truncate text-lead font-semibold text-ink" title={t.symbol}>{t.symbol || "No name"}</span><span className="truncate text-soft">{t.name}</span><MintChip mint={t.mint} /></div>
                   <TokenFactsLine token={t} className="mt-1" />
                   {/* one sentence: the reason that matters most comes first (rules.ts) */}
-                  {!ok && <p data-testid={`token-reasons-${t.mint}`} className="mt-1 text-warn" title={t.check.reasons.join(" ")}>{t.check.reasons[0]}</p>}
+                  {!ok && <p data-testid={`token-reasons-${t.mint}`} className={`mt-1 ${later ? "text-soft" : "text-warn"}`} title={t.check.reasons.join(" ")}>{t.check.reasons[0]}</p>}
                 </div>
-                <Button kind={ok ? "act" : "plain"} data-testid={`token-pick-${t.mint}`} className={ok ? "max-sm:w-full" : "max-sm:!hidden"} disabled={!ok} onClick={() => pick(t)}>{ok ? "Pick" : "Not possible"}</Button>
+                <Button kind={ok ? "act" : "plain"} data-testid={`token-pick-${t.mint}`} className={ok ? "max-sm:w-full" : "max-sm:!hidden"} disabled={!ok} onClick={() => pick(t)}>{ok ? "Pick" : later ? "Checking" : "Not possible"}</Button>
               </li>
             );
           })}

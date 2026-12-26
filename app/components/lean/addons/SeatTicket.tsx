@@ -18,8 +18,8 @@ import { closeLine } from "@/lib/engine/addons/seat/read";
 import { offText, partTooSmall, pct, priceNow } from "@/lib/engine/addons/seat/cost";
 import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { KEY_SLOTS, loses } from "@/lib/engine/addons/seat/plans";
-import { mayFast, paysOut, poolAlive, slotHere } from "@/lib/engine/addons/seat/way-out";
-import { ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, ASK_STAYS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
+import { mayFast, paysOut, poolAlive, slotHere, ownWish } from "@/lib/engine/addons/seat/way-out";
+import { ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, POOL_NOT_IN_TIME, ASK_STAYS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { marketLeverage, roomLeft, whyNoMore } from "@/lib/engine/addons/seat/leverage";
 import { closeFacts, useSeatMoney, type CloseItem, type MoneyItem } from "./seat-ticket/close";
 import { useSeatOrder } from "./seat-ticket/order";
@@ -66,7 +66,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   return (
     <section data-testid="seat-ticket" aria-label="Order" className="flex flex-col gap-2.5 bg-panel p-3 md:rounded-panel">
       <Segmented label="Side" value={buys ? "long" : "short"} onChange={(x) => setBuys(x === "long")} options={[{ id: "long", label: "Long", tone: "long", testid: "seat-side-long", hint: "Key L", disabled: box.locked }, { id: "short", label: "Short", tone: "short", testid: "seat-side-short", hint: "Key S", disabled: box.locked }]} />
-      {view && kept?.money ? <div data-testid="seat-money-kept" style={{ minHeight: kept.money }}>{moneyRow ?? <p className="text-label text-soft">Your deposit is in.</p>}</div> : moneyRow}
+      {view && kept?.money ? <div data-testid="seat-money-kept" style={{ minHeight: kept.money }}>{moneyRow ?? (view.account.equity > 0n && <p className="text-label text-soft">Your deposit is in.</p>)}</div> : moneyRow}
 
       {connected && noSeat && (
         <div ref={moneyAt}>
@@ -191,7 +191,7 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
     if (steps.includes("again")) return (
       <div data-testid="seat-ask-over">
         <Notice tone="warn">
-          {steps.includes("end") ? NO_PRICE_ENDS : `${NOT_IN_TIME}${paysOut(s, slotHere(d.view!, d.lane.slot)) ? "" : ` ${ASK_STAYS}`}`}
+          {steps.includes("end") ? NO_PRICE_ENDS : `${ownWish(s) ? NOT_IN_TIME : POOL_NOT_IN_TIME}${paysOut(s, slotHere(d.view!, d.lane.slot)) ? "" : ` ${ASK_STAYS}`}`}
           <span className="mt-2 flex flex-wrap gap-2">
             <Button size="s" data-testid="seat-ask-again" disabled={off} busy={d.busy === "ask"} onClick={() => void d.askClose()}>Ask again</Button>
             {steps.includes("end") && <Button size="s" data-testid="seat-end" disabled={off} busy={d.busy === "end"} onClick={() => void d.end()}>End the market and leave</Button>}

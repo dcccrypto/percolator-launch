@@ -11,6 +11,8 @@ import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
 import { CAP_SHARE_BPS, CREATOR_PUSH_SHARE, MIN_BUFFER, MIN_LAUNCH_LIQUIDITY, PUSH_PAYS_SHARE, SPREAD, TOKEN_TERMS } from "@/lib/engine/addons/token-launch";
 import { launchDials, leverageFor, leverageSteps, LEVERAGE_CHOICES, openMoney, stepsUp } from "@/lib/engine/addons/token-launch/explain";
 import type { FeeSplit } from "@/lib/engine/addons/launcher/earnings";
+import { creatorBps } from "@/lib/engine/addons/launcher/split";
+import { pct } from "./fee-words";
 import { slotsToText } from "@/lib/engine/slot-time";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { FeedOffer } from "@/lib/feeds/client";
@@ -91,7 +93,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
   const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), next = steps.find((s) => s.from > lpAtoms), trades = stepsUp(lpAtoms, dials);
   const most = terms ? (terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000 : null, side = most === null ? null : Math.min(most, Number(poolRoom(lpAtoms)) / 1e6);
   const money = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split) : null;
-  const pct = (bps: bigint) => `${Number(bps) / 100}%`, yours = split ? pct(10_000n - split.protocolBps - split.bufferBps) : "…";
+  const yours = split ? pct(creatorBps(split)) : "…";
   const top = LEVERAGE_STOPS[LEVERAGE_STOPS.length - 1]!, levNow = maxLevX100 === undefined ? top : Number(maxLevX100) / 100;
   const putLev = (x: number) => setMaxLev(x >= top ? undefined : BigInt(x * 100)), putSpread = (pc: number) => setSpread(Math.round(pc * 100));
   const spreadBox = useSnapped(spreadBps / 100, "%", SPREAD_STOPS.map((b) => b / 100), putSpread), levBox = useSnapped(levNow, "×", LEVERAGE_STOPS, putLev);
@@ -119,8 +121,9 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
       </div>
 
       <dl data-testid="launch-terms" className="grid grid-cols-2 border-t border-line sm:grid-cols-3">
-        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green): a fifth of the liquidity you put in, less after a loss, and never more than the token's own pools can carry.">
+        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green). It is a fifth of the liquidity you put in, and less after a loss. It follows what the token's own pools hold and trade. The room starts small and grows by a tenth of its target each hour. On devnet $200 is open at once, for test only.">
           <dd className={big}>{side === null ? "…" : side > 0 && side < 1 ? "under $1" : dollars(side)} <span className="text-body font-normal text-soft">a side</span></dd>
+          {terms?.testOnly && side === most ? <dd data-testid="launch-test-only" className="text-label text-soft">test only</dd> : null}
           <dd aria-hidden="true" className="mt-3 grid grid-cols-2 gap-0.5">
             <span className="flex h-3 justify-end rounded-l-full bg-raised"><span className="rounded-l-full bg-short transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${width}%` }} /></span>
             <span className="flex h-3 rounded-r-full bg-raised"><span className="rounded-r-full bg-long transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${width}%` }} /></span>
@@ -129,7 +132,8 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
         <Tile label="You earn" testid="launch-earn" helpAlign="right" className="border-l border-line" help={money ? (
           <span className="block space-y-1.5">
             <span className="flex justify-between gap-3"><span>Spread {spreadBps / 100}%, into your liquidity</span><span className="whitespace-nowrap tabular-nums">+{cents(money.spread)}</span></span>
-            <span className="flex justify-between gap-3"><span>{split!.protocolBps + split!.bufferBps >= 10_000n ? "Your part of the fees: all of it goes to the loss buffer" : `Your ${yours} of the fees, paid to you`}</span><span className="whitespace-nowrap tabular-nums">+{cents(money.claim)}</span></span>
+            <span className="flex justify-between gap-3"><span>{yours} of the fees, paid to you</span><span className="whitespace-nowrap tabular-nums">+{cents(money.claim)}</span></span>
+            {split!.liquidityBps > 0n && <span className="flex justify-between gap-3"><span>{pct(split!.liquidityBps)} of the fees, into your liquidity</span><span className="whitespace-nowrap tabular-nums">+{cents(money.intoLiquidity)}</span></span>}
             <span className="flex justify-between gap-3"><span>Fee your liquidity pays as the other side</span><span className="whitespace-nowrap tabular-nums">−{cents(money.poolFee)}</span></span>
             <span className="block border-t border-line-strong pt-1.5">Before the price moves. Then the price decides: winning traders are paid from your liquidity. The trading fee is {pct(TOKEN_TERMS.tradeFeeBps)}, only on opening, and the program keeps to the split below for as long as the market lives.</span>
           </span>) : "Reading the fee split…"}>
@@ -138,9 +142,9 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
           {split && (
             <dd data-testid="launch-split" className="mt-3">
               <span aria-hidden="true" className="flex h-2 gap-0.5 overflow-hidden rounded-full">
-                <span className="bg-long" style={{ width: yours }} /><span className="bg-act" style={{ width: pct(split.bufferBps) }} /><span className="bg-mark" style={{ width: pct(split.protocolBps) }} />
+                <span className="bg-long" style={{ width: pct(split.liquidityBps + creatorBps(split)) }} /><span className="bg-act" style={{ width: pct(split.bufferBps) }} /><span className="bg-mark" style={{ width: pct(split.protocolBps) }} />
               </span>
-              <span className="mt-1 block text-label text-soft">Fees: {split.protocolBps + split.bufferBps >= 10_000n ? "" : `you ${yours}, `}buffer {pct(split.bufferBps)}, protocol {pct(split.protocolBps)}</span>
+              <span className="mt-1 block text-label text-soft">Fees: {split.liquidityBps > 0n ? `your liquidity ${pct(split.liquidityBps)}, ` : ""}you {yours}, buffer {pct(split.bufferBps)}, protocol {pct(split.protocolBps)}</span>
             </dd>
           )}
         </Tile>
@@ -162,7 +166,7 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
     <Notice tone="warn">
     <p data-testid="launch-risk" className="text-warn">You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position. One open position, however small, keeps it locked in.</p>
     {/* 34 of 75 market runs at 1 % and 29 of 75 at 2 % on young or wild tokens: lanes/economics-1225/RESULT-c30.md section 3; the same 34 and 29 on the launch controller feda1b01 */}
-    <p data-testid="launch-loss-tests" className="mt-1">In our tests the worst run lost $276 of $1,000. A thin token&apos;s price can be pushed: then even $1,000 is not safe.</p>
+    <p data-testid="launch-loss-tests" className="mt-1">In our tests with nobody pushing the price, the worst run lost $276 of $1,000. A thin token&apos;s price can be pushed: then even $1,000 is not safe.</p>
     {wild && <p data-testid="launch-wild" className="mt-1 text-warn">In 2 of 5 tests the creator lost money.</p>}
     </Notice>
     <details data-testid="launch-know" className="mt-1 text-soft">

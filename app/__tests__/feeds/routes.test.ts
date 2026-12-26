@@ -34,7 +34,7 @@ describe("routes", () => {
     const { mint } = w.add();
     const r = await post(mint);
     expect(r.status).toBe(200);
-    expect(Object.keys(await r.json()).sort()).toEqual(["displaySymbol", "feed", "flags", "mint", "oiCapUsd", "priceUsd", "signature", "spreadBps", "status", "symbol", "tier", "unitExp"]);
+    expect(Object.keys(await r.json()).sort()).toEqual(["displaySymbol", "feed", "flags", "mint", "oiCapUsd", "priceUsd", "signature", "spreadBps", "status", "symbol", "testOnly", "tier", "unitExp"]);
     const list = await (await get()).json();
     expect(list).toMatchObject({ program: h.chain.program.toBase58(), set: h.chain.set.toBase58() });
     expect(list.unread).toEqual([]);
@@ -45,7 +45,7 @@ describe("routes", () => {
     const { mint } = w.add(), r = await send({ mint }), q = await send({ mint, quote: true });
     expect([r.status, q.status]).toEqual([402, 200]);
     const body = await r.json();
-    expect(body).toMatchObject({ status: "unfunded", lamports: 4_899_840, oiCapUsd: 20_000, spreadBps: 100 });
+    expect(body).toMatchObject({ status: "unfunded", lamports: 4_899_840, oiCapUsd: 200, testOnly: true, spreadBps: 100 });
     expect(await q.json()).toEqual(body);
     expect(JSON.stringify(body)).not.toContain(JSON.stringify([...h.chain.admin.secretKey]).slice(1, 40));
     expect(h.chain.sent).toHaveLength(0);
@@ -54,7 +54,7 @@ describe("routes", () => {
     const thin = w.add({ pools: [{ liq: 100 }] });
     const r = await post(thin.mint);
     expect(r.status).toBe(422);
-    expect(await r.json()).toMatchObject({ status: "refused", reasons: [expect.stringContaining("$100")] });
+    expect(await r.json()).toMatchObject({ status: "refused", reasons: [expect.stringContaining("$100"), expect.stringContaining("is paid and stays")] }); // the helper pays the rent: the answer says so
     expect((await post(thin.mint, "http://evil.test")).status).toBe(403);
     expect((await post("nope")).status).toBe(400);
     vi.stubGlobal("fetch", async () => new Response("", { status: 500 }));

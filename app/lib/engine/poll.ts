@@ -10,8 +10,6 @@
 export const LEAN_MARK_POLL_MS = 10_000;
 export const LEAN_POLL_MS = 20_000;
 export const LEAN_SLOW_POLL_MS = 60_000;
-/** vault / tranche lists for a visitor without a wallet: nothing of theirs is on them, the numbers move slowly, and they cost 2+ reads per vault each time */
-export const LEAN_VISITOR_POLL_MS = 120_000;
 /**
  * SWR retries a failed read after 5 s, doubling without a cap or a count limit, whether or not the tab is visible: on a rate-limited RPC that is a storm of reads nobody sees.
  * Here: 5 s, 10 s, 20 s ... (cap 60 s, 5 tries), never while the tab is hidden (showing it revalidates at once).
@@ -22,14 +20,7 @@ export const leanErrorRetry = (_err: unknown, _key: string, _cfg: unknown, reval
   setTimeout(() => { if (!hidden()) void revalidate({ retryCount: o.retryCount + 1 }); }, Math.min(60_000, 1_500 * 2 ** o.retryCount));
 };
 const base = { revalidateOnFocus: true, focusThrottleInterval: 5_000, refreshWhenHidden: false, onErrorRetry: leanErrorRetry } as const;
-/** a read made once per mount (feeds, launch environment): no timer, same retry rule */
-export const LEAN_ONCE_OPTS = {
-  revalidateOnFocus: false, onErrorRetry: leanErrorRetry, refreshWhenHidden: false,
-  // after the retries above are used up (a rate-limited RPC) the read is tried again every 30 s while it has no data, so the launch form is never stuck until a reload; with data: no timer
-  refreshInterval: (latest: unknown): number => (latest === undefined ? 30_000 : 0),
-} as const;
 export const LEAN_POLL_OPTS = { ...base, refreshInterval: LEAN_POLL_MS } as const;
-export const LEAN_MARK_POLL_OPTS = { ...base, refreshInterval: LEAN_MARK_POLL_MS } as const;
 
 let epoch = 0;
 /** forget every shared read (call after a confirmed send and on a manual refresh) */

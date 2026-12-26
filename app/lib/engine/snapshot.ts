@@ -173,7 +173,6 @@ export function disarmSnapshot(refresh = false): void {
 let onEnd: (() => void) | null = null;
 /** the page's "refresh everything on screen" (SWR mutate); set once by the shared connection */
 export function setReplayEndHandler(fn: (() => void) | null): void { onEnd = fn; }
-export const snapshotHits = (): number => hits;
 /** also capped by the server time of the reads: a late-loading page does not extend the file's life past MAX_TOTAL_AGE_MS */
 export const MAX_TOTAL_AGE_MS = 40_000;
 export const snapshotUsable = (now: number = Date.now()): boolean => !disarmed && !!current && now - receivedAt < MAX_AGE_MS && now - readsAt(current, now) < MAX_TOTAL_AGE_MS;

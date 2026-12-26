@@ -22,10 +22,10 @@ const UNKNOWN_MS = 6_000;
 export const GREET_MAX = 4;
 /** a price on show is called stopped when two servers have not spoken of it for this long, or say themselves that it is this old */
 export const QUIET_MS = 4_000, PRICE_OLD_MS = 8_000;
-/** an order lives this many slots (about 6 s) */
-export const LIFE = 25n;
+/** an order lives this many slots (about 16 s; the program takes at most 50). The servers wait up to 6 s of it for a price */
+export const LIFE = 40n;
 /** an order without any answer is given up after this long when no server tells the slot either */
-const SILENT_MS = 20_000;
+const SILENT_MS = 30_000;
 const isNumber = (w: string | undefined) => w === "number" || w === "1045";
 
 interface Said { slot: bigint | null; price: bigint; capUsd: bigint; minUsd: bigint; at: number; /** how old the price was at the server when it said so; 0 = it does not say */ old: number }

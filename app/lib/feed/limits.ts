@@ -40,8 +40,6 @@ export const HOLD_SLACK_MS = 5_000;
  * rests on the same figure). It decides what the feed is trusted for (overlay, coverage); it is not added to the age the page reports.
  */
 export const READ_LAG_MS = 6_000;
-/** the chart draws the chain's mark into its last candle only if the read of the list started at most this long ago: the list's 30 s and what a ticket allows on top */
-export const CHART_MARK_MS = 30_000 + TICKET_LATE_MS;
 /** a read that leaned on a live feed gets this long after the feed went away for the read that replaces it, before the page calls it old */
 export const DROP_GRACE_MS = 20_000;
 

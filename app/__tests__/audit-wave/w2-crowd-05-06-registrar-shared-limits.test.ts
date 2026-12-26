@@ -17,12 +17,20 @@ function fakeMintAccount(): { owner: string; data: [string, "base64"] } {
   return { owner: "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", data: [b.toString("base64"), "base64"] };
 }
 
+const SETTINGS = Keypair.generate().publicKey;
+/** 25 bp, in hundredths of a basis point at byte 12 */
+function fakeSettings(): { owner: string; data: [string, "base64"] } {
+  const b = Buffer.alloc(236); b.writeBigUInt64LE(2_500n, 12);
+  return { owner: "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C", data: [b.toString("base64"), "base64"] };
+}
+
 function fakeCpmmPool(mintA: PublicKey, mintB: PublicKey): { owner: string; data: [string, "base64"] } {
   const b = Buffer.alloc(637);
   Buffer.from([247, 237, 227, 245, 215, 195, 222, 70]).copy(b, 0); // POOL_STATE
   mintA.toBuffer().copy(b, 168);
   mintB.toBuffer().copy(b, 200);
   b[329] = 0; // open
+  SETTINGS.toBuffer().copy(b, 8); // the account that states its fee
   return { owner: "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C", data: [b.toString("base64"), "base64"] };
 }
 
@@ -123,6 +131,7 @@ describe("aw2-crowd-05 & 06: Feed registrar 10-min global circuit breaker on 3 l
         const keys = body.params?.[0] ?? [];
         const value = keys.map((k) => {
           if (mints.includes(k)) return fakeMintAccount();
+          if (k === SETTINGS.toBase58()) return fakeSettings();
           for (const [m, p] of pools) if (p === k) return fakeCpmmPool(new PublicKey(m), new PublicKey(USDC_MINT));
           return null;
         });

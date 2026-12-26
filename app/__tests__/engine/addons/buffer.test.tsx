@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 /** The creator's loss buffer on My markets: what is said at each stage, and that a press sends one plan. */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -18,7 +19,7 @@ import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { addProblem, bufferState, bufferWait, planBufferTake } from "@/lib/engine/addons/buffer";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), dex = key(), U = 1_000_000n;
-const ctx = { conn: {}, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex, quoteMint: key() }, client: { vaultAccounts: async () => ({ mint: key() }) } } } as never;
+const ctx = { conn: {}, dep: {}, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex, quoteMint: key() }, client: { vaultAccounts: async () => ({ mint: key() }) } } } as never;
 /** a buffer of `worth` dollars at slot 1000, put in at slot 900 */
 const stake = (o: { worth?: bigint; delay?: bigint; cooldownUntil?: bigint; unlock?: bigint; asked?: bigint } = {}): StakeView => {
   const worth = (o.worth ?? 100n) * U, shares = 100n * U;

@@ -3,45 +3,18 @@
  * 1130-1135, feed-relay 960-981, risk-controller 1020-1039. Names come from the SDK's tables.
  *
  * A code alone can be claimed by more than one program: pass the failing program (`programId`, from the tx logs "Program <id> failed: custom
- * program error: 0x3d4") and the lookup uses only that program's own table. Without it the result says "ambiguous: a.x | b.y (980)".
+ * program error: 0x3d4") and the lookup uses only that program's own table.
  */
-import { COMPANION_ERROR_BANDS, describeCompanionError, type CompanionName } from "@percolator/lean";
+import { describeCompanionError, type CompanionName } from "@percolator/lean";
 import type { AddonDeployment } from "./deployment";
 
 export type AddonProgram = "launcher" | "relay" | "risk";
-export type AddonErrorBands = Readonly<Partial<Record<AddonProgram, { ranges: readonly (readonly [number, number])[]; names: Readonly<Record<string, number>> }>>>;
 
 /** this app's short program names <-> the SDK's companion names */
 const COMPANION_OF: Record<AddonProgram, CompanionName> = {
   launcher: "launcher", relay: "feedRelay", risk: "riskController",
 };
 const ALIAS_OF = Object.fromEntries(Object.entries(COMPANION_OF).map(([k, v]) => [v, k])) as Record<CompanionName, AddonProgram>;
-
-/** the SDK's tables (ranges + names of the vendored clients) under this app's program names */
-export const ADDON_ERROR_BANDS: AddonErrorBands = Object.fromEntries(
-  (Object.keys(COMPANION_OF) as AddonProgram[]).map((p) => [p, COMPANION_ERROR_BANDS[COMPANION_OF[p]]]),
-);
-
-const claims = (b: NonNullable<AddonErrorBands[AddonProgram]>, code: number) => b.ranges.some(([lo, hi]) => code >= lo && code <= hi);
-// 913 is both badAdapter and badRelay: the first name wins (as before)
-const nameOf = (b: NonNullable<AddonErrorBands[AddonProgram]>, code: number): string | null => Object.entries(b.names).find(([, v]) => v === code)?.[0] ?? null;
-const label = (p: string, b: NonNullable<AddonErrorBands[AddonProgram]>, code: number) => `${p}.${nameOf(b, code) ?? `unnamed(${code})`}`;
-
-/** "launcher.badAdapter (913)", "ambiguous: relay.x | risk.y (980)" when several programs claim the code and none is given, null when no program claims it */
-export function resolveAddonError(bands: AddonErrorBands, code: number, program?: AddonProgram): string | null {
-  if (program !== undefined) {
-    const b = bands[program];
-    return b && claims(b, code) ? `${label(program, b, code)} (${code})` : null;
-  }
-  const hits = (Object.entries(bands) as [AddonProgram, NonNullable<AddonErrorBands[AddonProgram]>][]).filter(([, b]) => claims(b, code));
-  if (hits.length === 0) return null;
-  if (hits.length === 1) return `${label(hits[0][0], hits[0][1], code)} (${code})`;
-  return `ambiguous: ${hits.map(([p, b]) => label(p, b, code)).join(" | ")} (${code})`;
-}
-
-export const ADDON_ERROR_MIN = 900, ADDON_ERROR_MAX = 1135;
-export const isAddonErrorCode = (c: number | null): c is number =>
-  c !== null && Object.values(ADDON_ERROR_BANDS).some((b) => !!b && claims(b, c));
 
 /** which companion a program id is, in this add-on deployment */
 export function addonForProgram(dep: AddonDeployment | null | undefined, programId: string): AddonProgram | null {
@@ -89,10 +62,6 @@ export function addonErrorName(code: number, programId?: string, dep?: AddonDepl
   return c.companion && ALIAS_OF[c.companion] ? `${ALIAS_OF[c.companion]}.${c.name} (${code})` : null;
 }
 
-/** Name the custom error in a thrown tx error, dispatching on the failing program from its logs. Null when the error carries no code. */
-export function addonErrorNameFor(e: unknown, dep: AddonDeployment | null | undefined, code: number | null = codeOf(e)): string | null {
-  return code === null ? null : addonErrorName(code, failingProgramOf(e) ?? undefined, dep);
-}
 function codeOf(e: unknown): number | null {
   const text = [(e as { message?: unknown })?.message, ...(Array.isArray((e as { logs?: unknown })?.logs) ? (e as { logs: unknown[] }).logs : [])].map(String).join("\n");
   const m = /custom program error: 0x([0-9a-f]+)/i.exec(text);

@@ -19,7 +19,8 @@ export interface UserMarket { feed: FeedInfo; program: string; relay: PublicKey 
 const SOURCE_PUSH = 4;
 /**
  * Is this record a market on one of our token feeds? The programs hold such a market to its terms (FeedRelay 982, 983), so only that the market is what those rules apply to is
- * checked here, and what the programs leave open: the fees and the smallest margin (token-costs.ts). Its price comes from the relay the record names, that relay reads a feed of OUR pusher set, and the list knows which token the
+ * checked here, and what the programs leave open: the fees and the smallest margin (token-costs.ts). The terms are looked at too: a relay that was made for a market at this key on another dex never
+ * compared ours with them. Its price comes from the relay the record names, that relay reads a feed of OUR pusher set, and the list knows which token the
  * feed is for. Anything else is a stranger's market: null.
  */
 export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, relay: Account, market: Account, onUnread?: () => void): UserMarket | null {
@@ -28,7 +29,7 @@ export function userMarketFeed(ctx: AddonsContext, rec: Rec, list: FeedList, rel
   try {
     const c = F.parseRelayCfg(Buffer.from(relay.data)), m = parseMarket(Buffer.from(market.data));
     if (c.mode !== 1 || c.sourceType !== SOURCE_PUSH || !c.market.equals(rec.market) || !c.sourceFeedId.equals(new PublicKey(list.set).toBuffer()) || c.sourceOwner.toBase58() !== list.program) return null;
-    if (!RC.isUserMarket(m) || !m.dex.equals(ctx.lean.deployment.dex) || !m.oracleAuth.equals(F.deriveRelayPda(prog, rec.adapterCfg)[0]) || marketCostsMore(m, null)) return null;
+    if (!RC.isUserMarket(m) || !F.userTermsOk(m) || !m.dex.equals(ctx.lean.deployment.dex) || !m.oracleAuth.equals(F.deriveRelayPda(prog, rec.adapterCfg)[0]) || marketCostsMore(m, null)) return null;
     const key = c.sourceAccount.toBase58(), feed = list.feeds.find((f) => f.feed === key);
     if (!feed && list.unread?.includes(key)) onUnread?.();
     return feed ? { feed, program: list.program, relay: rec.adapterCfg } : null;

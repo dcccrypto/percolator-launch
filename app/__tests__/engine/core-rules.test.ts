@@ -20,6 +20,6 @@ describe("core rules", () => {
     expect(c.POSITION_HEALTH_HINT).toContain("three fifths of its own");
     expect(c.healthFigures(leg({ basis: "account" }))).toBe("Account: $2.00 of $5.00 needed");
     expect(c.healthFigures(leg({ basis: "position" }))).toBe("Position: $2.00, minimum $5.00");
-    for (const t of [c.healthFigures(leg({ basis: "position" })), c.healthFigures(leg({ basis: "account" })), c.POSITION_HEALTH_HINT, c.LIQ_PRICE_HINT]) expect(t).not.toMatch(/on its own|one position at a time|paid out/);
+    for (const t of [c.healthFigures(leg({ basis: "position" })), c.healthFigures(leg({ basis: "account" })), c.POSITION_HEALTH_HINT]) expect(t).not.toMatch(/on its own|one position at a time|paid out/);
   });
 });

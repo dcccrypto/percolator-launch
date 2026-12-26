@@ -3,9 +3,10 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { STATUS, companions, discoverReceipts, parseInsPool, parseMarket } from "@percolator/lean";
 import nacl from "tweetnacl";
 import type { AddonsContext } from "../context";
+import { scanAccounts } from "../../scan";
+import { RECORD_MAGIC } from "../launcher/reads";
 import { LAUNCH_SOL_LAMPORTS } from "../launcher/open";
 import { marketCostsMore } from "../launcher/token-costs";
-import type { FeesTo } from "../launcher/earnings";
 import type { TokenChoices } from "./terms";
 
 const { launcher: L, feedRelay: F } = companions;
@@ -30,6 +31,21 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
   const base = { market: rec.market, maxOi: m.maxOi, relay, buffered, ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
   return ci && priced ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
 }
+/**
+ * The token launches of this wallet that the chain shows with its money in them and no price, or a price and no market opened (the caller looks at the risk controller). Read from the launcher's
+ * records, so another browser and another tab count. Before the price nothing on chain says which token a market is for: `feed` is missing then. A read that fails throws: it is not "none"
+ */
+export async function stoppedOnChain(ctx: AddonsContext, creator: PublicKey, skip: ReadonlySet<string>): Promise<TokenLaunchState[]> {
+  const l = ctx.dep.launcher!, out: TokenLaunchState[] = [];
+  for (const row of await scanAccounts(ctx.conn, l.program, [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }])) {
+    let rec: ReturnType<typeof L.parseMarketRecord>;
+    try { rec = L.parseMarketRecord(row.account.data as Buffer); } catch { continue; }
+    if (!rec.creator.equals(creator) || rec.oracleClass !== L.ORACLE_CLASS.feedRelay || !rec.cfg.equals(l.cfg) || skip.has(row.pubkey.toBase58())) continue;
+    const st = await readTokenLaunch(ctx, creator, row.pubkey);
+    if ((st.stage === "market" || st.stage === "priced") && st.buffered && !st.oldTerms) out.push(st);
+  }
+  return out;
+}
 /** has this wallet a part of the market's loss buffer? */
 async function hasBuffer(ctx: AddonsContext, owner: PublicKey, market: PublicKey): Promise<boolean> {
   const rows = (await discoverReceipts(ctx.conn, ctx.lean.deployment.programs.insuranceModule, { owner })).filter((r) => r.data.shares > 0n);
@@ -48,10 +64,9 @@ export interface PendingLaunch { record: string; market: string; mint: string; s
 export interface PendingStore { get(k: string): string | null; set(k: string, v: string): void; remove(k: string): void }
 const keyOf = (cfg: PublicKey, wallet: PublicKey) => `percolator:token-launch:v1:${cfg.toBase58()}:${wallet.toBase58()}`;
 const isPending = (x: unknown): x is PendingLaunch => { const p = x as PendingLaunch; return !!p && [p.record, p.market, p.mint].every((k) => { try { return new PublicKey(k).toBase58() === k; } catch { return false; } }) && typeof p.at === "number" && Array.isArray(p.relay) && p.relay.length === 32; };
-const isFeesTo = (x: unknown): x is FeesTo => x === "wallet" || x === "buffer" || x === "liquidity";
 /** the creator's own choices of a launch that stopped; null for one that was written down without them */
 export function choicesOf(p: Pick<PendingLaunch, "chose">): TokenChoices | null {
-  try { return p.chose ? { spreadBps: BigInt(p.chose.spreadBps), lpAmount: BigInt(p.chose.lpAmount), bufAmount: BigInt(p.chose.bufAmount), ...(p.chose.maxLevX100 ? { maxLevX100: BigInt(p.chose.maxLevX100) } : {}), ...(isFeesTo(p.chose.feesTo) ? { feesTo: p.chose.feesTo } : {}) } : null; } catch { return null; }
+  try { return p.chose ? { spreadBps: BigInt(p.chose.spreadBps), lpAmount: BigInt(p.chose.lpAmount), bufAmount: BigInt(p.chose.bufAmount), ...(p.chose.maxLevX100 ? { maxLevX100: BigInt(p.chose.maxLevX100) } : {}) } : null; } catch { return null; }
 }
 export const relaySeedOf = (k: Keypair): number[] => [...k.secretKey.subarray(0, 32)];
 export const relayOf = (p: PendingLaunch): Keypair => Keypair.fromSeed(Uint8Array.from(p.relay));

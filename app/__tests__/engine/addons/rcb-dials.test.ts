@@ -4,7 +4,8 @@ import { describe, it, expect } from "vitest";
 import { Keypair } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 import { defaultDials, validateEnable, maxTradeFeeFor } from "@/lib/engine/addons/views/enable";
-import { RC_REFUSAL_TEXT, plainRcSetupRefusal } from "@/lib/engine/addons/views/rc";
+import { plainRcSetupRefusal } from "@/lib/engine/addons/views/rc";
+import { PROGRAM_SENTENCES } from "@/lib/engine/program-errors";
 
 const creator = Keypair.generate().publicKey;
 const U = 1_000_000n;
@@ -58,8 +59,8 @@ describe("plain messages for RC refusals 1036 and 1023", () => {
     const t = plainRcSetupRefusal(1036)!;
     expect(t).toMatch(/liquidity cannot be withdrawn, and the risk settings cannot be lowered, while traders still have open positions/i); expect(t).toMatch(/\(1036\)$/);
   });
-  it("1023 in a trade stays 'does not reduce'; in set-up / settings it is the settings refusal", () => {
-    expect(RC_REFUSAL_TEXT[1023]).toMatch(/does not reduce your position/);
+  it("1023 in a trade stays 'would not make it smaller'; in set-up / settings it is the settings refusal", () => {
+    expect(PROGRAM_SENTENCES[1023]).toMatch(/would not make your position smaller/);
     const t = plainRcSetupRefusal(1023)!;
     expect(t).toMatch(/spread must be at least twice the market's trading fee/); expect(t).toMatch(/\(1023\)$/);
     expect(plainRcSetupRefusal(1036)).toMatch(/\(1036\)$/); expect(plainRcSetupRefusal(5)).toBeNull();

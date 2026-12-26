@@ -8,7 +8,7 @@ import type { AddonFlowDeps } from "@/lib/engine/addons/context";
 vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/context")>()), runPlan: vi.fn(async () => { throw new EngineRefusal(1023, "badParams", "step"); }) }));
 
 import { openTradingFlow } from "@/lib/engine/addons/views/enable";
-import { RC_REFUSAL_TEXT, plainRcSetupRefusal } from "@/lib/engine/addons/views/rc";
+import { plainRcSetupRefusal } from "@/lib/engine/addons/views/rc";
 
 const k = () => Keypair.generate().publicKey;
 const creator = k(), U = 1_000_000n;
@@ -31,6 +31,6 @@ describe("set-up refusal wording", () => {
     expect(e.name_).not.toMatch(/spread/); expect(e.name_).toMatch(/\(1023\)$/);
   });
   it("1036 text covers both the LP withdraw and a settings change", () => {
-    for (const t of [RC_REFUSAL_TEXT[1036], plainRcSetupRefusal(1036)!]) { expect(t).toMatch(/withdrawn/); expect(t).toMatch(/risk settings cannot be lowered/); }
+    const t = plainRcSetupRefusal(1036)!; expect(t).toMatch(/withdrawn/); expect(t).toMatch(/risk settings cannot be lowered/);
   });
 });

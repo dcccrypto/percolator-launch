@@ -61,7 +61,7 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   // the size starts empty: one press must not open a position nobody chose
   const size = box.text ?? "", entered = parseUnits(size, 6);
   const asTyped = entered === null ? null : inUsd ? (base > 0n ? (entered * 1_000_000n) / base : null) : toUnits(entered, per);
-  const q = inUsd && entered && asTyped && opensPosition(held, buys, asTyped) ? openQty(entered, base, d.lane.minUsd) : asTyped, notional = q ? (q * base) / 1_000_000n : null;
+  const q = inUsd && entered && asTyped && opensPosition(held, buys, asTyped) ? openQty(entered, base, d.lane.minUsd, d.lane.prices[0]) : asTyped, notional = q ? (q * base) / 1_000_000n : null;
 
   const opens = !!q && opensPosition(held, buys, q), gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(it.priceCheck === "far" && pricesKnown(d.lane.prices) ? { ...it, priceCheck: undefined } : it), it.asset ?? "", per);
   const sideOi = it.limitsInput ? (buys ? it.limitsInput.market.oiLong : it.limitsInput.market.oiShort) : 0n;

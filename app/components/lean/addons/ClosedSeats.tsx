@@ -81,10 +81,10 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
       const ends = CLOSES.has(step), p = bind(ends ? s.held : undefined);
       const { plan, signature } = await runPlan({ ctx, ...p.deps(w, wallet) }, "Waiting for your wallet…", async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(ctx, s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step]({ ctx, pool: s.pool, wallet }); });
       // the program may end an asked close without a fill, and that is no error
-      const now = step === "finish" || step === "cancel" ? await seatAfter(ctx, s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, now, s.forced && !ownWish(s)) : step === "cancel" ? { bad: false, text: droppedText(now) } : null;
+      const now = step === "finish" || step === "cancel" ? await seatAfter(ctx, s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, now, s.forced && !ownWish(s), s.forced && ownWish(s)) : step === "cancel" ? { bad: false, text: droppedText(now) } : null;
       setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : buttonOf(step, !!s.position).said, ...(BUTTON[step].said === ASKED && s.held !== undefined ? { ask: { of: s.address.toBase58(), was: s.held } } : {}) });
     }
-    catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, waitsNear(s, s.slot)) : whyNot(e) }); }
+    catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, waitsNear(s, s.slot), s.forced && !ownWish(s)) : whyNot(e) }); }
     finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate().catch(() => {}); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
   };
   const line = "flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-line px-3 py-1.5";

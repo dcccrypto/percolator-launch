@@ -12,7 +12,7 @@ import { createHmac, createHash, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Keypair, PublicKey, type Connection, type Signer, type Transaction } from "@solana/web3.js";
 import { collectFacts, daySwing, feedSymbol, type Fetch } from "./collect";
-import { judge, proposedSpreadBps, RULES, SERVERS_SIDE_USD, usd, type RuleConfig, type TokenFacts, type Verdict } from "./rules";
+import { capFor, judge, LEAST_MARKET_CAP_USD, proposedSpreadBps, RULES, SERVERS_SIDE_USD, TOO_LITTLE, usd, type RuleConfig, type TokenFacts, type Verdict } from "./rules";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
 import { rentFor } from "@/lib/engine/rent";
 import { createFeedTx, deriveCallerMark, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, warmFeedTx, type FeedRecord, type Ticket } from "./pushfeed";
@@ -45,6 +45,10 @@ export const REFUSED_PAUSE_MS = 30_000;
 /** nothing left the server for a feed: its count is given back, so this is what holds somebody who presses again and again */
 export const FEED_REST_MS = 5_000;
 const HOUR = 3_600_000;
+/** with the rent paid, the depth a new feed needs is this part of what a quote needs */
+export const PAID_SLACK = 0.9;
+/** the feed's address is the same at every try (deriveFeedKey), so what is there counts the next time */
+const paidLine = (lamports: number): string => `The price feed's rent (${(lamports / 1e9).toFixed(4)} SOL) is paid and stays at its address: it is used when the token passes and you press again.`;
 const NOT_WORKING = "Starting price feeds is not working right now. Try again in 10 minutes.";
 const BUSY = "Many price feeds are being started right now. Try again in half a minute.";
 const MANY = "Many price feeds are being created right now, and this hour's are used up.";
@@ -83,7 +87,7 @@ export interface FeedView { feed: string; mint: string; symbol: string; displayS
 export const view = (e: FeedEvent): FeedView => ({ feed: e.f, mint: e.m, symbol: e.s, displaySymbol: displaySymbol(e.s, e.u), unitExp: e.u, tier: e.t, flags: e.g });
 
 /** what the app proposes for a market on this feed: the cap (whole dollars), the spread (bps) and the token's price now (null = could not be read) */
-export interface Terms { oiCapUsd: number; spreadBps: number; priceUsd: number | null }
+export interface Terms { oiCapUsd: number; /** the test floor decided the cap, not the pools */ testOnly?: true; spreadBps: number; priceUsd: number | null }
 export type RegisterResult =
   | ({ status: "created" | "ready" | "woken"; signature?: string } & Terms & FeedView)
   /** a quote: nothing was sent. `lamports` = still to be sent to `feed` before it can be made */
@@ -109,7 +113,7 @@ const made: { at: number; ip: string; wake: boolean }[] = [];
 const mine = new Map<string, { at: number; failed?: boolean }>();
 /** tickets this instance used or is using, as "hour:n": the chain may not show them yet */
 const held = new Set<string>();
-const inflight = new Map<string, Promise<RegisterResult>>();
+const inflight = new Map<string, Promise<RegisterResult>>(), waiting = new Map<string, Promise<RegisterResult>>();
 let pending = 0, rejections = 0, pausedUntil = 0, refusedUntil = 0;
 /** feeds whose transaction was refused before it was sent, since the last one that was sent */
 const refused = new Set<string>();
@@ -117,7 +121,7 @@ const refused = new Set<string>();
 const resting = new Map<string, number>();
 const rests = (key: string, now: number): boolean => (resting.get(key) ?? 0) > now;
 function rest(key: string, until: number, now: number): void { for (const [k, t] of resting) if (t <= now) resting.delete(k); resting.set(key, until); }
-export function resetRegistrar(): void { seenNow = null; resting.clear(); made.length = 0; warmed.length = 0; mine.clear(); held.clear(); inflight.clear(); refused.clear(); pending = 0; rejections = 0; pausedUntil = 0; refusedUntil = 0; }
+export function resetRegistrar(): void { seenNow = null; resting.clear(); made.length = 0; warmed.length = 0; mine.clear(); held.clear(); inflight.clear(); waiting.clear(); refused.clear(); pending = 0; rejections = 0; pausedUntil = 0; refusedUntil = 0; }
 /** what this caller was charged in `list`. "unknown" (no address could be read) is not one caller: everybody would share its limit */
 const ofCaller = <T extends { ip: string }>(list: T[], ip: string): T[] => (ip === "unknown" ? [] : list.filter((x) => x.ip === ip));
 const hourOf = (at: number): number => Math.floor(at / HOUR);
@@ -333,11 +337,24 @@ async function startFeed(d: Deps, cfg: RuleConfig, s: Start): Promise<Started> {
 /** `quote`: only say what it would take; nothing is sent and nothing is charged */
 export async function registerFeed(d: Deps, mint: string, ip: string, quote = false): Promise<RegisterResult> {
   if (quote) return register(d, mint, ip, true);
-  // one request per mint at a time: the next one then finds the feed and reports it ready
-  while (inflight.has(mint)) await inflight.get(mint)!.catch(() => {});
-  const run = register(d, mint, ip, false);
-  inflight.set(mint, run);
-  try { return await run; } finally { inflight.delete(mint); }
+  // one run per mint at a time, and whoever comes during it shares the next one: a press never waits for more than two, however many there are
+  const run = (): Promise<RegisterResult> => {
+    const r = register(d, mint, ip, false);
+    inflight.set(mint, r);
+    r.finally(() => { if (inflight.get(mint) === r && !waiting.has(mint)) inflight.delete(mint); }).catch(() => {});
+    return r;
+  };
+  const going = inflight.get(mint);
+  if (!going) return run();
+  const next = waiting.get(mint);
+  if (!next) {
+    const mine = going.catch(() => {}).then(() => { waiting.delete(mint); return run(); });
+    waiting.set(mint, mine);
+    return mine;
+  }
+  const r = await next;
+  if (r.status === "limited") return registerFeed(d, mint, ip); // that was about the one who started it
+  return r.status === "created" || r.status === "woken" ? { ...r, status: "ready", signature: undefined } : r;
 }
 
 async function register(d: Deps, mint: string, ip: string, quote: boolean): Promise<RegisterResult> {
@@ -359,15 +376,21 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
   if (!feedLogComplete(ids)) return unavailable(LOADING);
 
   const [facts] = await collectFacts([mint], d.fetch);
-  const v = judge(facts!, cfg, now);
+  // the caller pays for the account: nothing is sent, or charged to anybody's limit, before the rent is there
+  const missing = (await rentFor(conn, FEED_SIZE)) - (account?.lamports ?? 0);
+  // somebody paid on a quote: a small slip since then does not turn the token away. The servers' own least depth stays
+  let v = judge(facts!, cfg, now);
+  if (v.status !== "ok" && missing <= 0) {
+    const slack = judge(facts!, { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd * PAID_SLACK, minQuoteSideUsd: Math.max(SERVERS_SIDE_USD, cfg.minQuoteSideUsd * PAID_SLACK) }, now);
+    if (slack.status !== "ok") return { status: "refused", reasons: [...v.reasons, paidLine(account!.lamports)] }; // said with the floor that a quote has
+    v = slack;
+  }
   if (v.status !== "ok") return { status: "refused", reasons: v.reasons };
-  const terms: Terms = { oiCapUsd: v.oiCapUsd, spreadBps: await spreadFor(d, mint, v), priceUsd: facts!.jupPriceUsd ?? v.pools[0]?.priceUsd ?? null };
+  const terms: Terms = { oiCapUsd: v.oiCapUsd, ...(v.testOnly ? { testOnly: v.testOnly } : {}), spreadBps: await spreadFor(d, mint, v), priceUsd: facts!.jupPriceUsd ?? v.pools[0]?.priceUsd ?? null };
   const event: FeedEvent = {
     pf: 1, op: "feed", f: key.publicKey.toBase58(), m: mint, s: feedSymbol(facts!.symbol, mint), d: facts!.spl!.decimals, u: v.unitExp!,
     p: v.pools.map((p) => [p.dex, p.pool, p.quote]), t: v.tier!, g: v.flags,
   };
-  // the caller pays for the account: nothing is sent, or charged to anybody's limit, before the rent is there
-  const missing = (await rentFor(conn, FEED_SIZE)) - (account?.lamports ?? 0);
   if (quote) {
     const no = await refusalNow(d, cfg, ip, now, false);
     if (no) return no;
@@ -405,8 +428,20 @@ async function spreadFor(d: Deps, mint: string, v: Pick<Verdict, "ageHours" | "p
 
 const DRY = `This token's price feed was made from pools that hold less than ${usd(SERVERS_SIDE_USD)} on a side now, and a feed keeps its pools for good. The token trades in other pools, but no price can come from them, so it cannot get a new market for now.`;
 /** none of the pools that the feed was made from can give it a price: the servers drop one that has too little on a side. One that is not among the token's 30 deepest has next to nothing */
-const isDry = (e: FeedEvent, pools: TokenFacts["pools"]): boolean =>
-  !e.p.some(([, at]) => pools.some((p) => p.pool === at && Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= SERVERS_SIDE_USD));
+const isDry = (e: FeedEvent, pools: TokenFacts["pools"]): boolean => !kept(e, pools).length;
+/** the feed's pools that the servers still read */
+const kept = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] =>
+  pools.filter((p) => e.p.some(([, at]) => p.pool === at) && Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= SERVERS_SIDE_USD);
+/** a sleeping feed is not woken while its pools and Jupiter's price are further apart than this from each other: the token may trade elsewhere by now */
+function isApart(e: FeedEvent, f: TokenFacts, most: number): boolean {
+  const own = kept(e, f.pools).map((p) => p.priceUsd);
+  if (!own.length || !f.jupPriceUsd) return false;
+  const all = [...own, f.jupPriceUsd].sort((a, b) => a - b), mid = (all[(all.length - 1) >> 1]! + all[all.length >> 1]!) / 2;
+  return (all.at(-1)! - all[0]!) / mid > most + 1e-9;
+}
+/** the pools the feed keeps for good, as far as they can be listed: what its cap is counted over */
+const listedOf = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] => pools.filter((p) => p.dex !== "md" && e.p.some(([, at]) => p.pool === at));
+const APART = "The pools that this token's price feed reads are more than 2% from the token's price right now, so no price can come from them. Try again later.";
 /**
  * An existing feed: checked again before another market is built on it, with half the liquidity floor (a token near the floor must not flip between yes and no). A token
  * that collapsed since is refused; markets already on the feed keep it. A lookup that fails says nothing about the token: a feed that is running is answered. Woken if
@@ -416,18 +451,22 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   const { publishSlot } = account;
   const e = rec.event, cfg = d.cfg ?? RULES.devnet, feed = new PublicKey(e.f);
   // half the floor, and half the room above what the servers need: a token near either must not flip between yes and no
-  const kept = { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2, minQuoteSideUsd: (cfg.minQuoteSideUsd + SERVERS_SIDE_USD) / 2 };
-  const v = await collectFacts([e.m], d.fetch).then(([f]) => (f!.unchecked ? null : { ...judge(f!, kept, now), priceUsd: f!.jupPriceUsd ?? f!.pools[0]?.priceUsd ?? null, dry: isDry(e, f!.pools) })).catch(() => null);
+  const half = { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2, minQuoteSideUsd: (cfg.minQuoteSideUsd + SERVERS_SIDE_USD) / 2 };
+  const v = await collectFacts([e.m], d.fetch).then(([f]) => (f!.unchecked ? null : { ...judge(f!, half, now), own: capFor(listedOf(e, f!.pools), cfg), priceUsd: f!.jupPriceUsd ?? f!.pools[0]?.priceUsd ?? null, dry: isDry(e, f!.pools), apart: isApart(e, f!, cfg.maxDisagreement) })).catch(() => null);
   if (v?.status === "refused") return { status: "refused", reasons: v.reasons };
-  // cap from today's liquidity; if that cannot be read, from the floor of the recorded tier. Never above the cap the feed itself was given: the programs hold every market to that one
-  const depth = e.t === "standard" ? cfg.standardLiquidityUsd : cfg.minLiquidityUsd, own = Number(account.capUsd / 1_000_000n);
+  // cap from what the feed's own pools hold and trade today; if that cannot be read, only the test floor is known. Never above the cap the feed itself was given: the programs hold every market to that one
+  const today = v ? v.own : { oiCapUsd: cfg.leastCapUsd, ...(cfg.leastCapUsd ? { testOnly: true as const } : {}) }, own = Number(account.capUsd / 1_000_000n);
   // a feed that is pushed now has the price the programs will check the cap against; an outside price is only for one that is not
   const slot = BigInt(await d.conn.getSlot("confirmed")), live = publishSlot !== 0n && slot - publishSlot <= STALE_SLOTS;
-  const terms: Terms = { oiCapUsd: Math.min(v ? v.oiCapUsd : Math.floor(Math.min(depth * cfg.oiFraction, cfg.oiMaxUsd)), own), spreadBps: await spreadFor(d, e.m, v), priceUsd: live && account.limPrice > 0n ? Number(account.limPrice) * 10 ** e.u : v?.priceUsd ?? null };
+  const terms: Terms = { oiCapUsd: Math.min(today.oiCapUsd, own), ...(today.testOnly && today.oiCapUsd <= own ? { testOnly: today.testOnly } : {}), spreadBps: await spreadFor(d, e.m, v), priceUsd: live && account.limPrice > 0n ? Number(account.limPrice) * 10 ** e.u : v?.priceUsd ?? null };
   const ready: RegisterResult = { status: "ready", ...view(e), ...terms };
-  if (live) return ready;
+  // no floor where the money is real: a cap under the smallest order's is no market
+  const short: RegisterResult | null = terms.oiCapUsd >= LEAST_MARKET_CAP_USD ? null : v ? { status: "refused", reasons: [TOO_LITTLE] } : unavailable("This token cannot be checked right now. Try again shortly.");
+  if (live) return short ?? ready;
   // whoever asks would pay, or wait three minutes, for a price that cannot come
   if (v?.dry) return { status: "refused", reasons: [DRY] };
+  if (v?.apart) return { status: "refused", reasons: [APART] };
+  if (short) return short;
   // creation counts as a wake, and at most one wake per feed per 5 min
   const recent = (at: number) => { const m = mine.get(e.f); return at - Math.max(m && !m.failed ? m.at : 0, rec.createdAt * 1000) < WAKE_EVERY_MS; };
   if (recent(now)) return ready;
