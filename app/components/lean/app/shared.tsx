@@ -8,7 +8,7 @@ import { perEightHours } from "@/lib/engine/slot-time";
 import { useMemo, type FC } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
-import { feedUnchecked, listIncomplete, marketName, type MarketItem, sameRead } from "@/lib/engine/addons/views/read";
+import { feedUnchecked, listIncomplete, marketName, type MarketItem, sameRead, asideOf } from "@/lib/engine/addons/views/read";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { pctOfE6 } from "@/lib/engine/addons/views/funding";
 import { stageLine } from "@/lib/engine/addons/views/enable";
@@ -24,6 +24,7 @@ import { useLeanAccount, useLeanApp, useLeanMarkets } from "./LeanAppProvider";
 import { offeredInOrder, openInterestNotional } from "@/lib/engine/market-heads";
 import { useIndexerEvents, useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
+import { tokensPer, type Per } from "@/lib/engine/per-token";
 
 /* ------------------------------------------------------------------ markets */
 
@@ -80,7 +81,9 @@ export function useOrderedMarkets(early = false) {
   const merged = useMemo(() => (isEarly && read.items?.length ? sameRead(read.items, [...read.items, ...read.early!.filter((x) => !live.has(x.address.toBase58()))]) : read.early), [isEarly, read.items, read.early, live]);
   const m = isEarly ? { ...read, items: merged } : read, tokenMarkets = !!app.addons.caps?.tokenMarkets || (isEarly && !!read.earlyTokenMarkets);
   const ordered = useMemo(() => offeredInOrder(m.items ?? [], { tokenMarkets, wallet, volumeOf }), [m.items, tokenMarkets, wallet, volumeOf]);
-  return { ...m, isEarly, ordered, nameOf: (it: MarketItem) => marketName(it, m.items), fromLive: (it: MarketItem) => !isEarly || live.has(it.address.toBase58()) };
+  /** a market by its address: also one that is on no list, which only its address opens */
+  const at = (k: string | null | undefined): MarketItem | undefined => m.items?.find((x) => x.address.toBase58() === k) ?? asideOf(read.items, k) ?? asideOf(read.early, k);
+  return { ...m, isEarly, ordered, at, nameOf: (it: MarketItem) => marketName(it, m.items), fromLive: (it: MarketItem) => !isEarly || live.has(it.address.toBase58()) || !!asideOf(read.items, it.address.toBase58()) };
 }
 
 /** a part of the wallet's money could not be read: a market says so itself, or the list is short of markets it may be in. Nothing is then said to be zero or none */
@@ -91,6 +94,8 @@ export const walletUnread = (items: readonly MarketItem[] | undefined, wallet: s
 
 export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null; /** average fill price, when the fills add up to the position */ entry: bigint | null; /** what it is valued at on the page: the live price, or the mark without one. To look at, never an order's input */ live: Live | null; /** profit since entry at that price */ since: { pnl: bigint; bps: bigint } | null; /** a seat's result in its parts: `since` is their net */ parts?: PnlParts | null; /** a seat's leverage, in tenths */ leverX10?: number }
 
+/** the unit of a position: its market's; null = not known */
+export const perOfRow = (r: Pick<PositionRow, "item"> | undefined): Per => (r?.item ? tokensPer(r.item) : null);
 /** the wallet's open positions: each market item that has one, with the figures of its seat */
 export function usePositions(): { rows: PositionRow[] | undefined; markets: ReturnType<typeof useOrderedMarkets>; account: ReturnType<typeof useLeanAccount> } {
   const markets = useOrderedMarkets();

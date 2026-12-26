@@ -57,5 +57,3 @@ export async function userMarketsOf<T extends { rec: Rec }>(ctx: AddonsContext, 
 export function launcherRecordRows(conn: AddonsContext["conn"], program: PublicKey) {
   return sharedRead(`${readsOf(conn)}gpa:launcher:${program.toBase58()}`, LEAN_SLOW_POLL_MS, () => scanAccounts(conn, program, [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }]));
 }
-
-type Rows = Awaited<ReturnType<typeof launcherRecordRows>>;

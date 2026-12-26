@@ -7,7 +7,7 @@ import { tokenPrice, type PriceCheck, type TokenPrice } from "./user-price";
 import { cycleConnection } from "./batch";
 import { launcherRecordRows, mayBeUserMarket, userMarketsOf } from "../launcher/reads";
 import { fundingStays, marketCostsMore } from "../launcher/token-costs";
-import { feedsFor, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
+import { feedsFor, feedUnit, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
 import { tickerOf } from "../../per-token";
 import { MIN_SPREAD_BPS } from "@/lib/feeds/rules";
 import { readsOf, sharedRead, LEAN_SLOW_POLL_MS } from "../../poll";
@@ -58,12 +58,14 @@ export interface MarketItem {
   coreState?: Market;
   /** Core market status word (0 = active, else wind-down / resolved / closed); absent = unknown, treated as active */
   status?: number;
-  /** the asset the market's price relay follows (the deployment's Pyth feed symbol, e.g. "BTC"); null = unknown feed or no relay */
+  /** the ticker of the market's token; null = not known */
   asset?: string | null;
   /** the relay (EWMA on) or, on a user token's market, its feed (at most 10 % a minute) smooths the price: the long-tail market class */
   smoothed?: boolean;
   /** a launcher market that is neither activated nor on a listed feed: shown only to a wallet with a position or liquidity in it (visibleItems) */
   unlisted?: boolean;
+  /** ... because its terms cost traders more than ours may (launcher/token-costs.ts); without it, because it could not be checked */
+  dear?: boolean;
   /** orders here are signed in the browser and filled by the price servers (lib/engine/addons/seat); absent = its pool is not there yet, and it takes no orders */
   bySeat?: true;
   /** with `bySeat`: the wallet's seat in this pool (its collateral and position here); null = none yet, undefined = could not be read */
@@ -73,7 +75,9 @@ export interface MarketItem {
   /** user-token markets: what the pushers agree on, its age and the token's cap */
   tokenPrice?: TokenPrice;
   /** user-token markets only (its relay reads a listed PushFeed feed; never "verified"): what the token is, as the feed list says */
-  displaySymbol?: string; mint?: string; tier?: Tier; flags?: Flag[]; unitExp?: number; priceSource?: string;
+  displaySymbol?: string; mint?: string; tier?: Tier; flags?: Flag[]; priceSource?: string;
+  /** how many tokens one unit of the market counts (per-token.ts), whether the market is listed or not: -6 = one; null = it could not be read, and no price, size or entry is shown */
+  unitExp: number | null;
   /** the price age of a market without a relay view, from the Core market itself (market-stale.ts) */
   oracle?: { dtSlots: bigint; maxStalenessSlots: bigint };
 }
@@ -154,8 +158,10 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     else if (a.owner.equals(ctx.dep.feedRelay!)) { try { const cfg = F.parseRelayCfg(data); if (cfg.mode === 1) relays.push({ address, cfg }); } catch { /* not a relay */ } }
   });
   const relayBy = new Map(relays.map((r) => [r.cfg.market.toBase58(), r]));
-  const feedSym = new Map(Object.entries(ctx.dep.pyth?.feeds ?? {}).map(([sym, f]) => [f.feedId.toLowerCase(), sym] as const));
-  const assetOf = (k: string): string | null => { const id = relayBy.get(k)?.cfg.sourceFeedId; try { return id ? feedSym.get(Buffer.from(id).toString("hex").toLowerCase()) ?? null : null; } catch { return null; } };
+  // which token a market is on, and in what unit it counts, is a matter of its price feed and not of whether it is listed: a market that is taken off keeps both.
+  // The relay is the one the launch record names; anybody can make another one that names the market
+  const sourceOf = (k: string) => { const rec = records.get(k)?.rec, r = rec?.adapterCfg ? relays.find((x) => x.address.equals(rec.adapterCfg) && x.cfg.market.toBase58() === k) : relayBy.get(k); return r && r.cfg.sourceType === F.USER_MARKET.relay.sourceType ? r.cfg.sourceAccount.toBase58() : null; };
+  const feedOf = (k: string) => { const at = sourceOf(k); return at ? list?.feeds.find((x) => x.feed === at) ?? null : null; };
   // the one controller a market can have: made by its creator, at the address of (market, creator). Anything else that names the market is not looked at
   const rcBy = new Map<string, PublicKey>();
   const rcParsed = new Map<string, { address: PublicKey; cfg: ReturnType<typeof RC.parseRiskCfg> }>();
@@ -171,7 +177,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   }
   const keys = [...new Set([...labels.keys(), ...relayBy.keys(), ...rcBy.keys(), ...creators.keys()])];
   // everything the per-market reads below will ask for, in one batched read
-  const want: PublicKey[] = [...keys, ...[...users.values()].map((u) => u.feed.feed)].map((k) => new PublicKey(k));
+  const want: PublicKey[] = [...keys, ...[...users.values()].map((u) => u.feed.feed), ...keys.flatMap((k) => { const at = users.has(k) || feedOf(k) ? null : sourceOf(k); return at ? [at] : []; })].map((k) => new PublicKey(k));
   for (const { address, cfg } of rcParsed.values()) {
     // again, with the market and the pool's portfolio: the scan is shared for a minute, and what a pool lost is counted from a price and a position of one moment (lossBook)
     want.push(address, cfg.lpPortfolio);
@@ -212,10 +218,11 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     const inSeat = seat?.account.positions[0]; // the seat itself says what it holds, also when the pool behind it could not be read
     const pos = inSeat ? { side: inSeat.side, notional: inSeat.notional } : null;
     // any other record that is not activated is a stranger's market (or one whose feed is not listed), even with a risk controller on it: see visibleItems
-    const r = records.get(k), u = users.get(k), user = u?.feed;
+    const r = records.get(k), u = users.get(k), user = u?.feed, token = user ?? (sym ? null : feedOf(k)), source = sourceOf(k);
     // never a bare well-known name for a user token: flagged ones, and one that reads like another market's asset, carry the mint
-    const name = user ? userLabel(tickerOf(user.displaySymbol, user.unitExp), user.mint, user.flags) : null;
-    const asset = sym ? sym.replace(/-?PERP$/i, "") || sym : name ?? assetOf(k);
+    const name = token ? userLabel(tickerOf(token.displaySymbol, token.unitExp), token.mint, token.flags) : null;
+    const unitExp = token ? token.unitExp : !source || sym ? -6 : feedUnit(await ctx.conn.getAccountInfo(new PublicKey(source), "confirmed").catch(() => null));
+    const asset = sym ? sym.replace(/-?PERP$/i, "") || sym : name;
     // the setup state matters for markets with no setup of ours to wait for only when they carry a risk cfg; a failed cfg read leaves it unknown (the chain still decides)
     const trading = sym && !rcAddr ? undefined : rcAddr && !lim ? undefined : tradingStateOf({ cfg: lim?.cfg ?? null, lpEquity: lim?.lpEquity ?? 0n, lpGain: lim?.lpGain });
     let margins: MarketMargins | undefined;
@@ -231,11 +238,12 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted,
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: rcParsed.get(k)?.cfg.lpAuth ?? null,
       position: pos, walletUnknown: seat !== undefined && seatsUnknown, ...(seat === undefined ? {} : { bySeat: true as const, ...(seatsUnknown ? {} : { seat }) }), nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, launchSlot: records.get(k)?.rec.launchSlot ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
-      ...(unlisted ? { unlisted } : {}),
+      ...(unlisted ? { unlisted, ...(dear ? { dear } : {}) } : {}),
       ...(priced ? { tokenPrice: priced, ...(priced.check ? { priceCheck: priced.check } : {}) } : {}),
-      asset, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
+      asset, unitExp, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
+      ...(token ? { displaySymbol: token.displaySymbol, mint: token.mint, tier: token.tier, flags: token.flags } : {}),
       ...(user ? {
-        displaySymbol: user.displaySymbol, mint: user.mint, tier: user.tier, flags: user.flags, unitExp: user.unitExp, priceSource: USER_PRICE_SOURCE,
+        priceSource: USER_PRICE_SOURCE,
         oracle: coreState ? { dtSlots: f.nowSlot > f.market.lastOracleSlot ? f.nowSlot - f.market.lastOracleSlot : 0n, maxStalenessSlots: f.market.maxStaleness } : undefined,
       } : {}),
     });
@@ -268,10 +276,18 @@ export function visibleItems(items: MarketItem[], owner: PublicKey | null): Mark
   const seen = items.filter((x) => !hidden(x) || !!x.position || !!x.seat || (!!owner && !!x.lpAuth?.equals(owner)));
   if (seen.length === items.length) return items;
   const out = sameRead(items, seen);
+  asideBy.set(out, [...(asideBy.get(items) ?? []), ...items.filter((x) => !seen.includes(x))]);
   const unread = items.filter((x) => x.bySeat && x.walletUnknown && !seen.includes(x)).map((x) => x.address.toBase58());
   if (unread.length) uncheckedBy.set(out, new Set([...(uncheckedBy.get(out) ?? []), ...unread]));
   return out;
 }
+/** the markets that were read and are on no list: only for whoever comes with the address of one, which must open and say that it only closes */
+const asideBy = new WeakMap<MarketItem[], MarketItem[]>();
+export const asideOf = (items: readonly MarketItem[] | undefined, market: string | null | undefined): MarketItem | undefined => (items && market ? asideBy.get(items as MarketItem[])?.find((x) => x.address.toBase58() === market) : undefined);
+/** the same markets, each as `f` makes it */
+export const mapAside = (to: MarketItem[], f: (it: MarketItem) => MarketItem): MarketItem[] => { const a = asideBy.get(to); if (a) asideBy.set(to, a.map(f)); return to; };
+/** as one string, for SWR: a read that differs only in the markets off the list */
+export const asideKey = (items: readonly MarketItem[]): string => (asideBy.get(items as MarketItem[]) ?? []).map((x) => `${x.address.toBase58()}:${x.markPrice}:${x.status}:${x.nowSlot}`).join(",");
 /** a reordered or edited copy of a list keeps what was recorded about the read it came from (both are keyed by the array itself) */
 export function sameRead(from: MarketItem[], to: MarketItem[]): MarketItem[] {
   const c = closedBy.get(from);
@@ -279,6 +295,8 @@ export function sameRead(from: MarketItem[], to: MarketItem[]): MarketItem[] {
   if (incompleteBy.has(from)) incompleteBy.add(to);
   const u = uncheckedBy.get(from);
   if (u) uncheckedBy.set(to, u);
+  const a = asideBy.get(from);
+  if (a) asideBy.set(to, a);
   return to;
 }
 export const listIncomplete = (items: readonly MarketItem[] | undefined): boolean => !!items && incompleteBy.has(items as MarketItem[]);

@@ -15,11 +15,12 @@ import { MarketNotes } from "../../addons/UserTokenNotes";
 import { BufferPanel, BufferStakes } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
 import { FeesToLiquidity } from "../../addons/FeesToLiquidity";
+import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { CLAIM_ALL_FLOOR, EarningsTotal, MarketEarnings, Said, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { AddressLine, Button, ButtonLink, Card, Icon, buttonCls, MarketLabel, NextStep, Rows, StatTile, ring } from "../../kit";
+import { AddressLine, Button, ButtonLink, Card, Help, Icon, buttonCls, MarketLabel, NextStep, Rows, StatTile, ring } from "../../kit";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { StatusBadge, isCreator, isLpAuth, openInterestNotional, useOrderedMarkets } from "../shared";
 import { ActionStatus, DeploymentGate, Notice, Retrying, usd } from "../ui";
@@ -54,7 +55,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, intoPoo
   return (
     <div data-testid={`lean-my-market-${id}`} className={block}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <MarketLabel it={{ ...it, mint: mint ?? it.mint }} name={name} href={`/trade/${id}`} testid={`lean-my-market-name-${id}`} size={24} side={<StatusBadge it={it} />} sub={<MarketNotes it={it} />} />
+        <MarketLabel it={{ ...it, mint: mint ?? it.mint }} name={name} href={`/trade/${id}`} testid={`lean-my-market-name-${id}`} size={24} side={<><StatusBadge it={it} />{openBlockLine(it) ? <Help label="why it only closes" testid={`lean-my-market-why-${id}`}>{openBlockLine(it)}</Help> : null}</>} sub={it.unlisted && !it.priceCheck ? undefined : <MarketNotes it={it} />} />
         <div className="flex gap-2">
           <ButtonLink href={`/my-markets/${id}`} size="s"><span data-testid={`lean-my-market-open-${id}`}>Manage</span></ButtonLink>
           <ButtonLink href={`/trade/${id}`} size="s"><span data-testid={`lean-my-market-trade-${id}`}>Trade</span></ButtonLink>
@@ -128,7 +129,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
         {!m.items ? ((m.error || m.addonsError) ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-my-markets-error" /> : <Card title="My markets" testid="lean-my-markets-loading"><Rows n={1} /></Card>)
           : none && partial ? <Notice tone="warn" testid="lean-my-markets-incomplete">Could not load your markets. This says nothing about what you have. Trying again.</Notice>
           : none ? <NextStep testid="lean-my-markets-empty" action={launch(true)}>You have not launched a market yet. A launched market pays you a share of its fees.</NextStep> : (
-            <Card title="My markets" count={active.length} testid="lean-my-markets-list" right={launch()}>
+            <Card title="My markets" count={active.length + holding.length + closedHolding.length} testid="lean-my-markets-list" right={launch()}>
               {partial ? <p data-testid="lean-my-markets-incomplete" className="border-t border-line px-3 py-3 text-warn">Part of your list could not be loaded, so it may be incomplete. Trying again.</p> : null}
               {earned.filter((e) => e.claimable >= CLAIM_ALL_FLOOR).length > 1 || claiming.said?.of === "all" ? <EarningsTotal list={earned} c={claiming} disabled={busy} /> : null}
               {earnings.error && !earnings.data ? <p data-testid="earnings-error" className="border-t border-line px-3 py-3 text-warn">Your fees could not be read. Trying again.</p> : null}

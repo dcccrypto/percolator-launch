@@ -101,7 +101,7 @@ const share = (l: readonly Earnings[]) => `${l.every((e) => e.shareBps === l[0]!
 export const EarningsTotal: FC<{ list: readonly Earnings[]; c: Claim; disabled?: boolean }> = ({ list, c, disabled }) => {
   if (!list.length) return null;
   // a market whose creator's part goes into its loss buffer never pays the creator: its own block says so
-  const paid = list.filter((e) => e.shareBps > 0n), claimable = paid.reduce((s, e) => s + e.claimable, 0n), claimed = paid.reduce((s, e) => s + e.claimed, 0n), due = paid.filter((e) => e.claimable >= CLAIM_ALL_FLOOR);
+  const paid = list.filter((e) => e.shareBps > 0n), /* whole cents, as on the cards: they add up to it */ claimable = paid.reduce((s, e) => s + e.claimable - (e.claimable % 10_000n), 0n), claimed = paid.reduce((s, e) => s + e.claimed, 0n), due = paid.filter((e) => e.claimable >= CLAIM_ALL_FLOOR);
   if (!paid.length) return null;
   return (
     <div data-testid="earnings-total" className="border-t border-line px-3 py-3">

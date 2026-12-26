@@ -5,7 +5,7 @@
  * Ages are counted in slots and not by this computer's clock, which may be wrong.
  */
 import type { PublicKey } from "@solana/web3.js";
-import { STATUS, companions, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
+import { STATUS, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
 import { PUSH_LIFE, type Seat } from "./orders";
 import type { HealthInput } from "../../leg-health";
 import type { SeatView } from "./read";

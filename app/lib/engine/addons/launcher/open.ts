@@ -1,7 +1,7 @@
 /**
  * Several transactions under one approval, sent one after the other: each goes out only after the one before it is confirmed, and nothing is sent after a failure.
  */
-import { PublicKey, type Transaction } from "@solana/web3.js";
+import type { Transaction } from "@solana/web3.js";
 import { broadcastSignedTx, buildBatchTx, getFreshBlockhash, getPriorityFee, isBlockhashExpiredError, presimulateOrThrow, signAllCompat, LIGHTHOUSE_PROGRAM_ID } from "@/lib/tx";
 import { isRefusedAfterSigning, markRefusedAfterSigning } from "@/lib/error-text";
 import { BATCH_TX_COMPUTE_UNITS, refuseEnd } from "../../send";

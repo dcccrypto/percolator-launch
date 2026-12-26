@@ -16,7 +16,7 @@ export const LeverSlider: FC<{ min: number; max: number; /** leverage of the siz
   const long = why(), short = shortWhy(long), below = market !== undefined && max < market - 0.05;
   // already at what the money allows: the number held, and why in a few words. With nothing held, why no order is possible is said by itself
   const full = none && min > 1, open = asked || end || (none && !full);
-  const shown = over ? <span className="text-warn">too large</span> : x !== null ? leverText(x) : held > 0 ? leverText(held) : "–";
+  const shown = over ? <span className="text-warn">too large</span> : x !== null ? leverText(x) : held > 0 ? <span data-testid="seat-lever-held">{leverText(held)}</span> : "–";
   const reason = (
     <button type="button" data-k="why" data-testid="seat-lever-why-button" aria-expanded={open} onClick={() => setAsked((v) => !v)} className={`relative cursor-pointer rounded-[3px] text-left before:absolute before:-inset-y-3 before:inset-x-0 before:content-[''] hover:text-ink ${ring}`}>
       <span className={below || none ? "text-warn" : ""}>{full && short === "add money for more" ? "all used: add money" : short ?? (none ? "No leverage right now" : "Why this maximum")}{room && !short ? ` · room ${room}` : ""}</span> <span className="underline decoration-dotted underline-offset-2">why?</span>

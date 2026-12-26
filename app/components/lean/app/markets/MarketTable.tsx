@@ -52,7 +52,7 @@ const NameCell: FC<{ line: MarketLine; brief?: boolean; intent: ReturnType<typeo
   const s = stateOf(it), { volumeOf } = useIndexStats(), v = volumeOf(it);
   // the start page says what stands behind a market; the full list also says which token it is (anyone can launch under any name)
   const pool = it.limitsInput?.lpEquity ?? it.trading?.lpEquity ?? null;
-  const facts = [brief && pool !== null ? `pool ${moneyText(pool, { whole: true, short: true })}` : null, !brief && it.mint ? `mint ${shortMint(it.mint)}` : null, it.flags?.length ? flagWords(it.flags).join(", ") : null, twin && it.creator ? `by ${it.creator.toBase58().slice(0, 4)}` : null].filter(Boolean).join(" · ");
+  const facts = [brief && pool !== null ? `pool ${moneyText(pool, { whole: true, short: true })}` : null, it.flags?.length ? flagWords(it.flags).join(", ") : null, twin && it.creator ? `by ${it.creator.toBase58().slice(0, 4)}` : null].filter(Boolean).join(" · ");
   return (
     <span className={`flex min-w-0 items-center gap-2 ${under ? "md:pl-6" : ""}`} {...intent(it)}>
       <MarketImg it={it} size={24} />
@@ -64,8 +64,9 @@ const NameCell: FC<{ line: MarketLine; brief?: boolean; intent: ReturnType<typeo
         </span>
         <span data-testid="lean-row-facts" className="truncate text-label text-soft">
           {s.word !== "Trading" ? <span className={`md:hidden ${s.tone === "warn" ? "text-warn" : ""}`}>{s.word} · </span> : null}
-          {v === null ? null : <span className="md:hidden"><span className="fig">{moneyText(v, { short: true, whole: true })}</span> vol · </span>}
-          {facts}
+          {v === null ? null : <span className="md:hidden"><span className="fig">{moneyText(v, { short: true, whole: true })}</span> vol{facts ? " · " : ""}</span>}
+          {/* a phone has no room for it: cut in the middle of a word it says nothing */}
+          {!brief && it.mint ? <span className="max-md:hidden">mint {shortMint(it.mint)}{facts ? " · " : ""}</span> : null}{facts}
         </span>
         <span className="sr-only"><MarketWarnings it={it} /></span>
       </span>
@@ -106,9 +107,9 @@ export const MarketTable: FC<{
       { id: "change", label: "24h", testid: "lean-sort-change", phone: "hide", brief: true, sort: (r) => change(r.it), cell: (r) => { const note = forMarket(r.it)?.note; return <span title={note} className={note ? "underline decoration-dotted decoration-soft underline-offset-4" : undefined}><Figure testid="lean-row-day" kind="change" v={day(r.it)} /></span>; } },
       { id: "line", label: "Last 24h", phone: "hide", brief: true, from: "lg", cell: (r) => <Spark points={sparkOf?.(r.it)} /> },
       { id: "volume", label: "Volume 24h", testid: "lean-sort-volume", phone: "hide", brief: true, from: brief ? "lg" : undefined, sort: (r) => volumeOf(r.it), cell: (r) => <Figure testid="lean-row-volume" kind="money" short whole v={traded(r.it)} /> },
-      { id: "oi", label: "Open interest", phone: "hide", from: "lg", sort: (r) => openInterestNotional(r.it), cell: (r) => <Figure kind="money" short whole v={openInterestNotional(r.it)} /> },
+      { id: "oi", label: "Open interest", phone: "hide", from: "xl", sort: (r) => openInterestNotional(r.it), cell: (r) => <Figure kind="money" short whole v={openInterestNotional(r.it)} /> },
       { id: "funding", label: "Funding 1h", title: "Positive: longs pay shorts", phone: "hide", from: "xl", sort: (r) => (r.it.funding.kind === "relay" ? r.it.funding.rateE6 : null), cell: (r) => <span className="fig">{fundingText(r.it, 1)}</span> },
-      { id: "pool", label: "Pool", title: "Room long and short, and the money in the pool", phone: "hide", from: "xl", sort: (r) => r.it.limitsInput?.lpEquity ?? r.it.trading?.lpEquity ?? null, cell: (r) => <Pool it={r.it} /> },
+      { id: "pool", label: "Pool", title: "Room long and short, and the money in the pool", phone: "hide", from: "lg", sort: (r) => r.it.limitsInput?.lpEquity ?? r.it.trading?.lpEquity ?? null, cell: (r) => <Pool it={r.it} /> },
       { id: "lev", label: "Leverage", phone: "hide", brief: true, sort: (r) => (r.it.limits ? Number(r.it.limits.maxLevX100) : r.it.margins && r.it.margins.imBps > 0n ? 1e6 / Number(r.it.margins.imBps) : null), cell: (r) => <span className="fig">{maxLevText(r.it)}</span> },
       { id: "state", label: "State", phone: "hide", cell: (r) => { const s = stateOf(r.it); return <span data-testid="market-status" data-group={s.group}><StatusWord tone={s.tone} title={s.why}>{s.word}</StatusWord></span>; } },
     ];
