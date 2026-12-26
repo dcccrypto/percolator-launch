@@ -5,8 +5,7 @@
  * box in its middle (`children`: the page's own input, so the page decides what a typed number means). The dial goes from stop to stop; a typed number may lie between two of them.
  */
 import { useRef, type FC, type PointerEvent as Press, type ReactNode } from "react";
-import { Help, labelCls, ring } from "@/components/lean/app/kit";
-import { mono } from "@/components/lean/app/ui";
+import { Button, Help, labelCls, ring } from "@/components/lean/kit";
 
 /** where `v` lies among the stops: 0 = the first, 1.5 = half way between the second and the third */
 export function placeOf(stops: readonly number[], v: number): number {
@@ -28,7 +27,7 @@ export const nearestStop = (stops: readonly number[], v: number): number => stop
 const C = 88, R = 60, FROM = 135, SWEEP = 270, /** a finger's way across all stops, px */ SWIPE = 220;
 const xy = (r: number, deg: number): [number, number] => [C + r * Math.cos((deg * Math.PI) / 180), C + r * Math.sin((deg * Math.PI) / 180)];
 const arc = (r: number, a: number, b: number): string => { const [x0, y0] = xy(r, a), [x1, y1] = xy(r, b); return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${b - a > 180 ? 1 : 0} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`; };
-const STEP = `flex h-10 w-10 max-md:h-11 max-md:w-11 items-center justify-center rounded-full border border-[var(--border-hover)] bg-[var(--bg-elevated)] text-[var(--text)] select-none touch-manipulation transition-colors hover:border-[var(--accent-text)] disabled:cursor-not-allowed disabled:opacity-35 ${ring}`;
+const STEP = "!h-10 w-10 !rounded-full !px-0 max-md:!h-11 max-md:w-11 touch-manipulation";
 
 const Sign: FC<{ plus?: boolean }> = ({ plus }) => <svg aria-hidden="true" width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round"><path d={plus ? "M3 8h10M8 3v10" : "M3 8h10"} /></svg>;
 
@@ -70,7 +69,7 @@ export const Dial: FC<DialProps> = ({ label, stops, value, onChange, say, childr
   const [hx, hy] = xy(R, now), warn = warnFrom !== undefined && warnFrom < stops[last]! ? deg(placeOf(stops, warnFrom)) : null, hot = warnFrom !== undefined && value > warnFrom;
   return (
     <div data-testid={testid} className="flex min-w-0 flex-col items-center">
-      <div className={`flex items-center gap-1.5 !text-[13px] !text-[var(--text)] ${labelCls}`}>{label}{help ? <Help label={label.toLowerCase()} align={helpAlign} testid={`${testid}-help`}>{help}</Help> : null}</div>
+      <div className={`flex items-center gap-1.5 ${labelCls} !text-body !text-ink`}>{label}{help ? <Help label={label.toLowerCase()} align={helpAlign} testid={`${testid}-help`}>{help}</Help> : null}</div>
       <div className="relative mt-1 w-full max-w-[176px]">
         <div role="slider" tabIndex={disabled ? -1 : 0} data-testid={`${testid}-knob`} aria-label={label} aria-valuemin={stops[0]} aria-valuemax={stops[last]} aria-valuenow={Math.min(stops[last]!, Math.max(stops[0]!, value))} aria-valuetext={say(value)} aria-disabled={disabled || undefined}
           onKeyDown={(e) => { const k = keys[e.key]; if (!k || disabled) return; e.preventDefault(); send(k()); }}
@@ -83,18 +82,18 @@ export const Dial: FC<DialProps> = ({ label, stops, value, onChange, say, childr
             {at > 0 && <path d={arc(R, FROM, now)} fill="none" stroke={hot ? "var(--warning)" : "var(--accent)"} strokeWidth={8} strokeLinecap="round" />}
             {stops.map((s, i) => { const [x0, y0] = xy(R - 9, deg(i)), [x1, y1] = xy(R - 14, deg(i)); return <line key={s} x1={x0} y1={y0} x2={x1} y2={y1} stroke={i <= at ? "var(--accent-text)" : "var(--border-hover)"} strokeWidth={1.5} strokeLinecap="round" />; })}
             {marks.map((m) => { const a = deg(placeOf(stops, m.at)), [x0, y0] = xy(R - 4, a), [x1, y1] = xy(R + 4, a), [tx, ty] = xy(R + 20, a); return (
-              <g key={m.text}><line x1={x0} y1={y0} x2={x1} y2={y1} stroke="var(--bg)" strokeWidth={2.5} /><text x={tx} y={ty} textAnchor="middle" dominantBaseline="central" fontSize={12} fontWeight={600} fill={value >= m.at ? "var(--text)" : "var(--text-secondary)"} style={mono}>{m.text}</text></g>); })}
+              <g key={m.text}><line x1={x0} y1={y0} x2={x1} y2={y1} stroke="var(--bg)" strokeWidth={2.5} /><text x={tx} y={ty} textAnchor="middle" dominantBaseline="central" fontSize={12} fontWeight={600} className="fig" fill={value >= m.at ? "var(--text)" : "var(--text-secondary)"}>{m.text}</text></g>); })}
             <circle cx={hx} cy={hy} r={8} fill="var(--dial-readout-text)" stroke={hot ? "var(--warning)" : "var(--accent)"} strokeWidth={3} />
           </svg>
         </div>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
           <span className="pointer-events-auto block w-[52%]">{children}</span>
-          {unit ? <span className="text-[11px] leading-3 text-[var(--text-secondary)]">{unit}</span> : null}
+          {unit ? <span className="text-label text-soft">{unit}</span> : null}
         </div>
       </div>
       <div className="-mt-5 flex gap-2">
-        <button type="button" data-testid={`${testid}-less`} aria-label={`Less: ${label}`} disabled={disabled || value <= stops[0]!} onClick={() => send(stepFrom(stops, value, -1))} className={STEP}><Sign /></button>
-        <button type="button" data-testid={`${testid}-more`} aria-label={`More: ${label}`} disabled={disabled || value >= stops[last]!} onClick={() => send(stepFrom(stops, value, 1))} className={STEP}><Sign plus /></button>
+        <Button data-testid={`${testid}-less`} aria-label={`Less: ${label}`} disabled={disabled || value <= stops[0]!} onClick={() => send(stepFrom(stops, value, -1))} className={STEP}><Sign /></Button>
+        <Button data-testid={`${testid}-more`} aria-label={`More: ${label}`} disabled={disabled || value >= stops[last]!} onClick={() => send(stepFrom(stops, value, 1))} className={STEP}><Sign plus /></Button>
       </div>
     </div>
   );

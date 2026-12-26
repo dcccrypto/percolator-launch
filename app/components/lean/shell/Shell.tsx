@@ -25,7 +25,7 @@ export const Shell: FC<{ children: ReactNode }> = ({ children }) => {
       <main className={full ? "relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden" : "flex-1"}>{children}</main>
       {full ? null : <p data-testid="lean-beta-footnote" className="px-4 pb-5 pt-1 text-label text-soft md:hidden">{RISK_TEXT()} <Link href="/earn/risk" className="text-act">Risks</Link></p>}
       <StatusLine />
-      {path === "/" ? <MusicPlayer /> : null}
+      {path === "/" ? <div className="max-md:hidden"><MusicPlayer /></div> : null /* on a phone it lay over a price of the start page */}
       <PhoneBar />
     </div>
   );
