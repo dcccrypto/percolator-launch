@@ -14,6 +14,8 @@ type Markets = ReadonlyMap<string, Market>;
 export interface Other { address: PublicKey; book: Portfolio }
 /** so many accounts are read at most, 90 at a time */
 const READ = 90, MOST = 450;
+/** so many accounts of others are settled in one transaction at most: more of them do not fit */
+export const AT_ONCE = 5;
 const money = (p: Portfolio): bigint => p.capital + p.totalLockedMm;
 
 /** everybody else with an account at this pool: in a closed dex nobody but them and the pool can hold anything in its market */

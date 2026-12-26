@@ -127,15 +127,17 @@ export async function warmFeed(d: Deps, event: FeedEvent, ip: string): Promise<b
   if (warmed.length >= WARM_PER_HOUR || ofCaller(warmed, ip).length >= WARM_PER_IP || warmed.some((w) => w.mint === event.m && now - w.at < WARM_EVERY_MS) || rests(`warm:${event.m}`, now)) return false;
   const note = { at: now, ip, mint: event.m };
   warmed.push(note); // in the same synchronous step as the check
+  /** nothing was sent: nothing is charged, but this mint waits its turn */
+  const uncharge = () => { if (warmed.includes(note)) { warmed.splice(warmed.indexOf(note), 1); rest(`warm:${event.m}`, now + WARM_EVERY_MS, now); } };
   let sending = false;
   try {
     // notes are the first thing to stop when the key runs low: wakes keep the floor to themselves
-    if ((await d.conn.getBalance(d.admin.publicKey, "confirmed")) < 2 * cfg.minAdminLamports) return false;
+    if ((await d.conn.getBalance(d.admin.publicKey, "confirmed")) < 2 * cfg.minAdminLamports) { uncharge(); return false; }
     sending = true;
     await d.send(d.conn, warmFeedTx(d.ids.program, d.ids.set, d.admin.publicKey, event), [d.admin]);
     return true;
   } catch (e) {
-    if ((!sending || failure(e) === "unsent" || failure(e) === "refused") && warmed.includes(note)) { warmed.splice(warmed.indexOf(note), 1); rest(`warm:${event.m}`, now + WARM_EVERY_MS, now); } // nothing was sent: nothing is charged, but this mint waits its turn
+    if (!sending || failure(e) === "unsent" || failure(e) === "refused") uncharge();
     console.error(`[lean-feeds] warm note failed: ${(e as Error)?.name ?? "error"}`);
     return false;
   }

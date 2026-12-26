@@ -56,6 +56,6 @@ describe.skipIf(!SDK)("a seat on controller c34", () => {
   it("and while the token's price is far from the market's, that wish waits and the page says why", async () => {
     const t = await world(), account = await sitDown(t, 500n * U, U / 10n); await t.go(planAskClose(t.base)); const own = (await t.seat()).askSlot; t.later(5n); t.mark(account); const s = await t.seat();
     t.w.warp(own + po.PUSH_DELAY - (t.w.slot as bigint)); t.w.post(t.x, (PRICE * 85n) / 100n); invalidateReads(); expect(t.w.slot).toBeLessThan(s.askSlot + po.PUSH_DELAY);
-    expect(await t.go(planSettleClose(t.base)).then(() => "filled", (e: unknown) => whyNotFilled(e, waitsNear(s)))).toBe(TOO_FAR); expect((await t.seat()).asked).toBe(true);
+    expect(await t.go(planSettleClose(t.base)).then(() => "filled", (e: unknown) => whyNotFilled(e, waitsNear(s, t.w.slot as bigint)))).toBe(TOO_FAR); expect((await t.seat()).asked).toBe(true);
   });
 });

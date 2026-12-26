@@ -76,11 +76,9 @@ describe.skipIf(!SDK)("aw-app-truth-1225-03: LiquidityWithdrawPanel omits unsett
       fullBtnExecOk: res.ok,
       fullBtnCode: res.code,
     });
-    // the loss is off the balance already; a trader's position is still open, so the program keeps the cover for it (1029, said in words before anybody signs), and never 108
-    expect(fullBtnAmount).toBe(lpAcct.equity);
-    expect(res.code).toBe(1029);
-    const less = await planLpWithdraw(ctx, { owner: x.creator.publicKey, st, amount: fullBtnAmount / 2n });
-    expect(w.send(less.instructions, [x.creator]).ok).toBe(true);
+    // the loss is off the balance already, and the position that a trader left behind goes with the same press (aw3-07): the number in the box is what comes out
+    expect(fullBtnAmount).toBe(lpAcct.equity); expect(st.ends).toMatchObject({ clear: true, left: 0 }); expect(st.ends.others!.length).toBeGreaterThan(0);
+    expect(res.ok).toBe(true); expect(w.portfolio(x.keys.lpPortfolio).capital).toBe(0n);
   }, 60_000);
 
   it("REPRO B: WINDDOWN after all traders cleared STILL fails Full balance (107) and traps LP IM because planLpWithdraw never clears LP dead leg", async () => {

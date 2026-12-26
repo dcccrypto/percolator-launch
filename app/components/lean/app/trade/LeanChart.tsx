@@ -13,6 +13,7 @@ import { isIndexSymbol } from "@/lib/engine/index/candles";
 import { tickerOf, tokenUsd, tokensPer } from "@/lib/engine/per-token";
 import { expectedFill, priceNow } from "@/lib/engine/addons/seat/cost";
 import { laneFor, pricesKnown } from "@/lib/engine/addons/seat/servers";
+import { mayFast, slotHere } from "@/lib/engine/addons/seat/way-out";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { FEED_AGE } from "@/lib/engine/addons/views/user-price";
@@ -118,7 +119,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   // what a close pays now, by the same sum the ticket's Close button uses (SeatClose)
   let close: bigint | null = null; const seat = (d?.view ?? it.seat)?.seat;
   // none while the ticket offers none: no close through the servers now, or one already asked for
-  if (it.bySeat && pos && pricesKnown(prices) && !(d && (d.byWallet || d.lane.away)) && !(seat?.asked && !seat.forced)) {
+  if (it.bySeat && pos && pricesKnown(prices) && !(d && (d.byWallet || d.lane.away)) && (!seat || mayFast(seat, d?.view ? slotHere(d.view, d.lane.slot) : null))) {
     const buys = pos.side === "short";
     close = expectedFill({ limits: it.limitsInput, prices, mark: it.markPrice, capUsd: null, held: buys ? -pos.size : pos.size, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n })?.px ?? null;
   }

@@ -67,5 +67,7 @@ describe("sources: parsing", () => {
     expect(pickPool([p("xx", "X", 9e6), p("ps", "P", 1e5), p("rl", "R", 5e5)])).toMatchObject({ pool: "R", dex: "raydium-clmm" });
     expect(pickPool([p("wp", "W", 9e6), p("ps", "P", 1e5)])).toMatchObject({ pool: "W", dex: "orca-whirlpool" }); // Whirlpool, CPMM, AMM v4 and DAMM v2 are priced too
     expect(pickPool([p("xx", "X", 9e6)])).toBeNull();
+    // a Meteora DLMM pool, however deep, only when nothing else is there: the price servers take nothing from it
+    expect(pickPool([p("md", "M", 9e6), p("ps", "P", 1e5)])?.pool).toBe("P"); expect(pickPool([p("md", "M", 9e6)])?.pool).toBe("M");
   });
 });
