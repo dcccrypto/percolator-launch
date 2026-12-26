@@ -12,14 +12,13 @@ import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
 import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { BusyButton } from "@/components/lean/app/kit";
-import { useLeanAccount } from "@/components/lean/app/LeanAppProvider";
 
 const field = "min-h-10 w-28 rounded-sm border border-[var(--border)] bg-transparent px-3 text-[13px]";
 const btn = "min-h-10 rounded-sm border border-[var(--border)] px-4 text-[13px] font-medium disabled:opacity-50";
 
 /** Opens a launched market whose opening did not finish, or puts liquidity back into an empty one: one approval, resumable from where the chain is. */
-export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs, settle: Settle) => void }> = ({ item, id, busy, connected, wallet, onEnable }) => {
-  const t = item.trading!, m = item.margins, account = useLeanAccount();
+export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs, settle: Settle) => void; /** the wallet's USDC; null or absent: not read */ walletBalance?: bigint | null }> = ({ item, id, busy, connected, wallet, onEnable, walletBalance }) => {
+  const t = item.trading!, m = item.margins;
   const isCreator = !!wallet && !!item.creator && wallet.equals(item.creator);
   // an unclear answer keeps the amount where the program takes the opening once per market; more liquidity is a plain deposit, so there the box is emptied
   const of = item.address.toBase58(), lpBox = useTypedAmount(`open-lp:${of}`, "", t.stage !== "no-liquidity"), spreadBox = useTypedAmount(`open-spread:${of}`), levBox = useTypedAmount(`open-lev:${of}`);
@@ -42,7 +41,7 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
     if (spreadBps === null) refusals.push({ name: "spreadInvalid", text: "The spread must be a percentage with at most 2 decimals, for example 0.2." });
     if (levX100 === null) refusals.push({ name: "leverageInvalid", text: "The top leverage must be a number (up to 2 decimals)." });
     if (lpAmount !== null && spreadBps !== null && levX100 !== null) {
-      refusals.push(...validateEnable({ market: m, dials: defaultDials(m, item.creator!, { spreadBps, maxLevX100: levX100 }), lpAmount, /* a balance that could not be read is not taken for none: the program refuses what is not there */ walletBalance: account.tokenBalance ?? 2n ** 63n }));
+      refusals.push(...validateEnable({ market: m, dials: defaultDials(m, item.creator!, { spreadBps, maxLevX100: levX100 }), lpAmount, /* a balance that could not be read is not taken for none: the program refuses what is not there */ walletBalance: walletBalance ?? 2n ** 63n }));
     }
   }
   const canSend = isCreator && connected && !busy && !lpBox.resting && !!onEnable && !!m && lpAmount !== null && refusals.length === 0;
