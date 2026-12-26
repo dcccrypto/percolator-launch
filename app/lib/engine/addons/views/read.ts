@@ -5,7 +5,7 @@ import { bySeat, readSeats, type SeatView } from "../seat/read";
 import { companions, parseMarket, parsePortfolio, type Market } from "@percolator/lean";
 import { tokenPrice, type PriceCheck, type TokenPrice } from "./user-price";
 import { cycleConnection } from "./batch";
-import { launcherRecordRows, mayBeUserMarket, userMarketsOf } from "../launcher/reads";
+import { isOurs, launcherRecordRows, mayBeUserMarket, ourCfgs, recordOfNow, userMarketsOf } from "../launcher/reads";
 import { fundingStays, marketCostsMore } from "../launcher/token-costs";
 import { feedsFor, feedUnit, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
 import { tickerOf } from "../../per-token";
@@ -115,14 +115,26 @@ export async function riskCfgs(ctx: AddonsContext): Promise<{ address: PublicKey
 
 /** market -> record of OUR launcher cfgs (one program-account read); `verified` = activated (those are listed markets, as are user-token markets: userMarketsOf) */
 type LaunchRecord = { creator: PublicKey; verified: boolean; record: PublicKey; rec: ReturnType<typeof L.parseMarketRecord> };
+/** the markets at these addresses now; one that is gone or no market is left out */
+async function marketsNow(ctx: AddonsContext, keys: readonly string[]): Promise<Map<string, Market>> {
+  const out = new Map<string, Market>(), core = ctx.lean.deployment.programs.percolator;
+  for (let i = 0; i < keys.length; i += 100) {
+    const part = keys.slice(i, i + 100), infos = await ctx.conn.getMultipleAccountsInfo(part.map((k) => new PublicKey(k)), "confirmed");
+    part.forEach((k, j) => { try { if (infos[j]?.owner.equals(core)) out.set(k, parseMarket(Buffer.from(infos[j]!.data))); } catch { /* closed in place */ } });
+  }
+  return out;
+}
 async function launcherCreators(ctx: AddonsContext): Promise<Map<string, LaunchRecord>> {
   const l = ctx.dep.launcher;
   const out = new Map<string, LaunchRecord>();
   if (!l) return out;
-  const rows = await launcherRecordRows(ctx.conn, l.program);
+  const [rows, cfgs] = await Promise.all([launcherRecordRows(ctx.conn, l.program), ourCfgs(ctx)]), by = new Map<string, LaunchRecord[]>();
   for (const r of rows) {
-    try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); if (rec.cfg.equals(l.cfg)) out.set(rec.market.toBase58(), { creator: rec.creator, verified: rec.verified > 0, record: r.pubkey, rec }); } catch { /* not a record */ }
+    try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); if (isOurs(cfgs, rec)) { const k = rec.market.toBase58(); by.set(k, [...(by.get(k) ?? []), { creator: rec.creator, verified: rec.verified > 0, record: r.pubkey, rec }]); } } catch { /* not a record */ }
   }
+  // two records of one address: the market was closed and made again. The number of the market that is there now says whose it is
+  const twice = [...by].filter(([, v]) => v.length > 1).map(([k]) => k), now = await marketsNow(ctx, twice);
+  for (const [k, v] of by) { const it = v.length > 1 ? recordOfNow(v, now.get(k)?.marketId ?? null) : v[0]; if (it) out.set(k, it); }
   return out;
 }
 
@@ -156,7 +168,11 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     if (ctx.dep.risk && a.owner.equals(ctx.dep.risk.program)) { if (data.length === RC_CFG_SIZE) rcs.push({ address, data, owner: a.owner }); }
     else if (a.owner.equals(ctx.dep.feedRelay!)) { try { const cfg = F.parseRelayCfg(data); if (cfg.mode === 1) relays.push({ address, cfg }); } catch { /* not a relay */ } }
   });
-  const relayBy = new Map(relays.map((r) => [r.cfg.market.toBase58(), r]));
+  // one that a market closed at this address left behind, or that a stranger made, names the market too: the launch record says which one is the market's, and without a record its oracle authority
+  const relaysOf = new Map<string, typeof relays>(); for (const r of relays) { const k = r.cfg.market.toBase58(); relaysOf.set(k, [...(relaysOf.get(k) ?? []), r]); }
+  const byRecord = (k: string) => { const r = records.get(k)?.rec; return r?.oracleClass === L.ORACLE_CLASS.feedRelay ? r.adapterCfg : null; };
+  const unsure = await marketsNow(ctx, [...relaysOf].filter(([k, v]) => v.length > 1 && !byRecord(k)).map(([k]) => k));
+  const relayBy = new Map([...relaysOf].flatMap(([k, v]) => { const named = byRecord(k), m = unsure.get(k), r = named ? v.find((x) => x.address.equals(named)) : v.length > 1 ? v.find((x) => m?.oracleAuth.equals(F.deriveRelayPda(ctx.dep.feedRelay!, x.address)[0])) : v[0]; return r ? [[k, r] as const] : []; }));
   // which token a market is on, and in what unit it counts, is a matter of its price feed and not of whether it is listed: a market that is taken off keeps both.
   // The relay is the one the launch record names; anybody can make another one that names the market
   const sourceOf = (k: string) => { const rec = records.get(k)?.rec, r = rec?.adapterCfg ? relays.find((x) => x.address.equals(rec.adapterCfg) && x.cfg.market.toBase58() === k) : relayBy.get(k); return r && r.cfg.sourceType === F.USER_MARKET.relay.sourceType ? r.cfg.sourceAccount.toBase58() : null; };

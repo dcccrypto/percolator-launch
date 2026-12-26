@@ -9,7 +9,7 @@ import { STATUS, parseInsPool, parseMarket, companions } from "@percolator/lean"
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
 import { MIN_POOL_SHARES, creatorBps, feeParts, isOurBufferPool, parseCfg, parseRecord, type LauncherCfg, type Split } from "./split";
-import { launcherRecordRows } from "./reads";
+import { isOurs, launcherRecordRows, ourCfgs, recordOfNow } from "./reads";
 
 const { launcher: L, riskController: RC } = companions;
 type Account = { owner: PublicKey; data: Uint8Array } | null | undefined;
@@ -51,13 +51,13 @@ export async function readEarnings(ctx: AddonsContext, records: readonly PublicK
     for (let i = 0; i < keys.length; i += 100) got.push(...(await ctx.conn.getMultipleAccountsInfo(keys.slice(i, i + 100), "confirmed")));
     return got;
   };
-  const infos = await read([...records]);
+  const [infos, cfgs] = await Promise.all([read([...records]), ourCfgs(ctx)]);
   const all = records.flatMap((record, i) => {
     const a = infos[i];
     if (!a || !a.owner.equals(l.program)) return [];
     try { return [{ record, r: parseRecord(Buffer.from(a.data)) }]; } catch { return []; }
   });
-  const recs = all.filter(({ r }) => r.cfg.equals(l.cfg));
+  const recs = all.filter(({ r }) => isOurs(cfgs, r));
   const [markets, pools] = await Promise.all([read(recs.map((x) => x.r.market)), read(recs.map((x) => poolKey(ctx, x.r) ?? x.r.market))]);
   const seen = markets.map((a) => { try { return a?.owner.equals(ctx.lean.deployment.programs.percolator) ? parseMarket(Buffer.from(a.data)) : null; } catch { return null; } });
   const buffers = await read(seen.map((m, i) => m?.bufferAuth ?? recs[i]!.r.market)); // no buffer named: the market itself, which is none
@@ -82,6 +82,7 @@ export function distributeIx(program: PublicKey, a: { cfg: PublicKey; record: Pu
   });
 }
 
+export const NOT_THIS_MARKET = "This market was closed, and another one was made at its address. There is nothing to claim on the old one.";
 export const NOTHING_TO_CLAIM = "There is nothing to claim on this market yet.";
 
 /**
@@ -101,6 +102,8 @@ export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; paye
   const [mi, pi] = await ctx.conn.getMultipleAccountsInfo([rec.market, ...(at ? [at] : [])], "confirmed");
   if (!mi) throw new Error("This market could not be read.");
   const m = parseMarket(Buffer.from(mi.data));
+  // another market was made at this address since: the program pays nothing on the old one's record (910)
+  if (m.marketId !== rec.marketId) throw new Error(NOT_THIS_MARKET);
   if (m.rewardAccrued === 0n) throw new Error(NOTHING_TO_CLAIM);
   const vault = await ctx.lean.client.vaultAccounts(), mint = vault.mint;
   const [splitPda] = L.deriveSplitPda(l.program, a.record);
@@ -124,8 +127,10 @@ export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; paye
  */
 export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey; payer: PublicKey }): Promise<EnginePlan | null> {
   const l = ctx.dep.launcher; if (!l) return null;
-  const row = (await launcherRecordRows(ctx.conn, l.program)).find((r) => { try { const x = L.parseMarketRecord(Buffer.from(r.account.data)); return x.market.equals(a.market) && x.cfg.equals(l.cfg); } catch { return false; } });
-  return row ? planClaim(ctx, { record: row.pubkey, payer: a.payer }).catch((e: unknown) => { if (e instanceof Error && e.message === NOTHING_TO_CLAIM) return null; throw e; }) : null;
+  const [cfgs, rows, mi] = await Promise.all([ourCfgs(ctx), launcherRecordRows(ctx.conn, l.program), ctx.conn.getAccountInfo(a.market, "confirmed")]);
+  if (!mi) return null;
+  const row = recordOfNow(rows.flatMap((r) => { try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); return rec.market.equals(a.market) && isOurs(cfgs, rec) ? [{ rec, record: r.pubkey }] : []; } catch { return []; } }), parseMarket(Buffer.from(mi.data)).marketId);
+  return row ? planClaim(ctx, { record: row.record, payer: a.payer }).catch((e: unknown) => { if (e instanceof Error && e.message === NOTHING_TO_CLAIM) return null; throw e; }) : null;
 }
 
 /** the launcher config that every new market is made under, read from the chain. The program copies its split into the market's record for good */

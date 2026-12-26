@@ -15,6 +15,7 @@ import { slotsAge } from "./market-stale";
 import { writeOff } from "./broke";
 import { formatUnits } from "../../units";
 import type { RelayCfg } from "./types";
+import { ourCfgs } from "../launcher/reads";
 
 const { feedRelay: F, riskController: RC, riskExit: RX } = companions;
 type RiskCfg = companions.riskController.RiskCfg;
@@ -23,11 +24,14 @@ export const RELAY_CFG_SIZE = F.RELAY_CFG_SIZE, RC_CFG_SIZE = RC.RC_CFG_SIZE;
 const bytes = (i: { data: Uint8Array } | null, what: string): Buffer => { if (!i) throw new Error(`${what}: account not found`); return Buffer.from(i.data); };
 
 // ------------------------------------------------------------------ FeedRelay
+/** the relay that drives a market is the one whose address signs for its oracle authority. Anybody can make another that names the market, and one of a market that was closed at this address stays on the chain */
+export const drives = (prog: PublicKey, relay: PublicKey, market: { data: Uint8Array } | null | undefined): boolean => { try { return !!market && parseMarket(Buffer.from(market.data)).oracleAuth.equals(F.deriveRelayPda(prog, relay)[0]); } catch { return false; } };
 export async function discoverRelayCfg(ctx: AddonsContext, market: PublicKey): Promise<{ address: PublicKey; cfg: RelayCfg } | null> {
   const prog = ctx.dep.feedRelay;
   if (!prog) return null;
-  const rows = await scanAccounts(ctx.conn, prog, [{ dataSize: RELAY_CFG_SIZE }, { memcmp: { offset: 232, bytes: market.toBase58() } }]);
+  const [rows, info] = await Promise.all([scanAccounts(ctx.conn, prog, [{ dataSize: RELAY_CFG_SIZE }, { memcmp: { offset: 232, bytes: market.toBase58() } }]), ctx.conn.getAccountInfo(market, "confirmed")]);
   for (const r of rows) {
+    if (!drives(prog, r.pubkey, info)) continue;
     let cfg: RelayCfg;
     try { cfg = F.parseRelayCfg(Buffer.from(r.account.data)); } catch { continue; }
     if (cfg.mode === 1 && cfg.market.equals(market)) return { address: r.pubkey, cfg };
@@ -109,7 +113,7 @@ export async function discoverRiskCfg(ctx: AddonsContext, market: PublicKey, cre
   const risk = ctx.dep.risk, l = ctx.dep.launcher;
   if (!risk) return null;
   const core = { core: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex };
-  const who = creator ?? (l ? (await readMarketCreator(ctx.conn, { ...core, launcherProgram: l.program, launcherCfgs: [l.cfg], market }))?.creator : null);
+  const who = creator ?? (l ? (await readMarketCreator(ctx.conn, { ...core, launcherProgram: l.program, launcherCfgs: [...await ourCfgs(ctx)], market }))?.creator : null);
   return who ? readRiskCfg(ctx.conn, { ...core, riskProgram: risk.program, market, creator: who }) : null;
 }
 
@@ -186,7 +190,7 @@ async function poolKeys(ctx: AddonsContext, cfgAddress: PublicKey): Promise<{ ke
   return { cfg, m, keys: { program, cfg: cfgAddress, percolator, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rcPda: RC.deriveRcPda(program, cfgAddress)[0], feedProof } };
 }
 
-/** the price accounts of a market never change once they exist; `crank` = its price update */
+/** the price accounts of a market never change once they exist, but another market can be made at its address later; `crank` = its price update */
 type Priced = companions.riskController.FeedProof & { crank: TransactionInstruction };
 const proofs = new Map<string, Priced>();
 export const __clearProofsForTest = () => proofs.clear();
@@ -195,10 +199,9 @@ export const __clearProofsForTest = () => proofs.clear();
  * right before the order). Undefined = the relay could not be found: only a close can go without.
  */
 export async function feedProofOf(ctx: AddonsContext, market: PublicKey, /** the market's pool; not given = it is looked up */ pool?: PoolAt): Promise<Priced | undefined> {
-  const key = market.toBase58(), had = proofs.get(key);
-  if (had) return had;
-  const prog = ctx.dep.feedRelay;
+  const key = market.toBase58(), had = proofs.get(key), prog = ctx.dep.feedRelay;
   if (!prog) return undefined;
+  if (had && drives(prog, had.relayCfg, await ctx.conn.getAccountInfo(market, "confirmed"))) return had;
   // the relay that drives this market: the one whose address signs for its oracle authority. Another account that only names the market is not it
   const [info, rows] = await Promise.all([ctx.conn.getAccountInfo(market, "confirmed"), scanAccounts(ctx.conn, prog, [{ dataSize: RELAY_CFG_SIZE }, { memcmp: { offset: 232, bytes: key } }])]);
   const auth = parseMarket(bytes(info, "market")).oracleAuth, hit = rows.find((r) => F.deriveRelayPda(prog, r.pubkey)[0].equals(auth));

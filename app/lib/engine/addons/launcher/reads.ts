@@ -58,3 +58,26 @@ export async function userMarketsOf<T extends { rec: Rec }>(ctx: AddonsContext, 
 export function launcherRecordRows(conn: AddonsContext["conn"], program: PublicKey) {
   return sharedRead(`${readsOf(conn)}gpa:launcher:${program.toBase58()}`, LEAN_SLOW_POLL_MS, () => scanAccounts(conn, program, [{ dataSize: L.MARKET_RECORD_SIZE }, { memcmp: { offset: 0, bytes: RECORD_MAGIC } }]));
 }
+
+const olderCfgs = new Map<string, Promise<PublicKey[]>>();
+/**
+ * Every config our markets were launched under: the one new markets get, and the ones before it. A market keeps the config it was made with, so a new one must not make the older markets strangers.
+ * An earlier config that names another dex or another Core is not ours: the manifest may still list it. What a config names never changes, so it is read once
+ */
+export async function ourCfgs(ctx: AddonsContext): Promise<readonly PublicKey[]> {
+  const l = ctx.dep.launcher; if (!l) return [];
+  if (!l.older?.length) return [l.cfg];
+  const { dex, programs } = ctx.lean.deployment, key = [l.program, dex, programs.percolator, ...l.older].map(String).join();
+  let was = olderCfgs.get(key);
+  if (!was) {
+    was = ctx.conn.getMultipleAccountsInfo(l.older, "confirmed").then((infos) => l.older!.filter((_, i) => { const a = infos[i]; if (!a || !a.owner.equals(l.program)) return false; try { const c = L.parseLauncherCfg(Buffer.from(a.data)); return c.dex.equals(dex) && c.percolator.equals(programs.percolator); } catch { return false; } }));
+    olderCfgs.set(key, was); was.catch(() => { olderCfgs.delete(key); });
+  }
+  return [l.cfg, ...await was];
+}
+/** launched by us? */
+export const isOurs = (cfgs: readonly PublicKey[], rec: { cfg: PublicKey }): boolean => cfgs.some((c) => c.equals(rec.cfg));
+/** Of the records that name one market, the one of the market that is there now: a closed market can be made again at its address, and the record of the old one stays. Without the market: the latest */
+export function recordOfNow<T extends { rec: Pick<Rec, "marketId"> }>(rows: readonly T[], marketId: bigint | null): T | undefined {
+  return marketId === null ? rows.reduce<T | undefined>((a, b) => (!a || b.rec.marketId > a.rec.marketId ? b : a), undefined) : rows.find((r) => r.rec.marketId === marketId);
+}
