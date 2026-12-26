@@ -6,7 +6,7 @@
  * With `href` the whole row leads to a page, by one real link in its first cell; what can be pressed inside the row stays its own.
  */
 import Link from "next/link";
-import { useMemo, useState, type FC, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type FC, type ReactNode } from "react";
 import { ringIn } from "./base";
 import { Skeleton } from "./state";
 
@@ -28,9 +28,10 @@ const PHONE = { lead: "max-md:order-1 max-md:justify-self-start max-md:min-w-0 m
 const FROM = { lg: "max-lg:md:hidden", xl: "max-xl:md:hidden" } as const;
 const ALIGN = { left: "md:text-left", right: "md:text-right", center: "md:text-center" } as const;
 
-export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen, sort, onSort, start = null, empty, loading = 6, foot, sticky, testid, rowTestid, rowProps, className = "" }: {
+export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen, sort, onSort, start = null, before, empty, loading = 6, foot, sticky, testid, rowTestid, rowProps, className = "" }: {
   /** undefined = on their way */ rows: readonly R[] | undefined; columns: readonly Column<R>[]; rowKey: (row: R) => string; /** what the table lists, for a screen reader */ label: string;
   href?: (row: R) => string | undefined; onRow?: (row: R) => void; chosen?: (row: R) => boolean; /** the page holds the order itself */ sort?: SortState | null; onSort?: (s: SortState | null) => void; start?: SortState | null;
+  /** a line across the whole table above this row, e.g. the name of a group; `sorted`: the reader has put the rows in another order, so groups may no longer hold */ before?: (row: R, i: number, sorted: boolean) => ReactNode;
   empty?: ReactNode; /** how many bars while it loads */ loading?: number; /** a row across the bottom */ foot?: ReactNode; /** the head stays while the rows scroll */ sticky?: boolean; testid?: string; rowTestid?: string; rowProps?: (row: R) => Record<`data-${string}`, string | undefined>; className?: string;
 }) {
   const [own, setOwn] = useState<SortState | null>(start), by = sort === undefined ? own : sort, set = (s: SortState | null) => { if (sort === undefined) setOwn(s); onSort?.(s); };
@@ -53,9 +54,11 @@ export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen
       </thead>
       <tbody role="rowgroup" className="max-md:block">
         {(list ?? Array.from({ length: loading }, () => null)).map((r, n) => {
-          const to = r !== null ? href?.(r) : undefined, on = r !== null && !!chosen?.(r);
+          const to = r !== null ? href?.(r) : undefined, on = r !== null && !!chosen?.(r), over = r !== null ? before?.(r, n, by !== null) : null;
           return (
-            <tr key={r === null ? n : rowKey(r)} role="row" data-testid={r === null ? undefined : rowTestid} aria-current={on || undefined} {...(r !== null ? rowProps?.(r) : {})} onClick={r !== null && onRow ? (e) => { if (!(e.target as HTMLElement).closest("a,button,input,label,summary")) onRow(r); } : undefined}
+            <Fragment key={r === null ? n : rowKey(r)}>
+            {over ? <tr role="row" className="border-t border-line max-md:block"><td role="cell" colSpan={columns.length} className="px-3 pb-1.5 pt-4 text-left text-label text-soft max-md:block">{over}</td></tr> : null}
+            <tr role="row" data-testid={r === null ? undefined : rowTestid} aria-current={on || undefined} {...(r !== null ? rowProps?.(r) : {})} onClick={r !== null && onRow ? (e) => { if (!(e.target as HTMLElement).closest("a,button,input,label,summary")) onRow(r); } : undefined}
               className={`relative border-t border-line transition-colors duration-[120ms] md:h-10 max-md:grid max-md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] max-md:items-center max-md:gap-x-6 max-md:gap-y-1 max-md:px-3 max-md:py-2.5 ${to || onRow ? "cursor-pointer hover:bg-raised" : ""} ${on ? "bg-act-soft shadow-[inset_2px_0_var(--act)]" : ""}`}>
               {columns.map((c, i) => {
                 const p = place(c), body = r === null ? <Skeleton w={c === lead ? "9ch" : "6ch"} /> : c.cell(r);
@@ -66,6 +69,7 @@ export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen
                 );
               })}
             </tr>
+            </Fragment>
           );
         })}
       </tbody>
