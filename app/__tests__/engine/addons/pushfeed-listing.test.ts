@@ -6,6 +6,10 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 import { AdapterOff, ADAPTER_CFG_SIZE, MktOff, MARKET_SIZE, MAGIC, deriveOracleAuth, companions } from "@percolator/lean";
 import { readMarketItems, marketName, listIncomplete, feedUnchecked, visibleItems, type MarketItem } from "@/lib/engine/addons/views/read";
+import { asideKey, asideOf } from "@/lib/engine/addons/views/read";
+import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
+import { lookOnly } from "@/lib/engine/first-look";
+import { readThere } from "@/components/lean/app/trade/page";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine } from "@/lib/engine/addons/views/price-source";
 import { listLauncherMarkets, launcherUnchecked } from "@/lib/engine/addons/launcher/reads";
@@ -197,6 +201,36 @@ describe("market list", () => {
     world({ ...terms, riskCfg: true });
     expect(await items()).toEqual([]);
     expect(await listLauncherMarkets(ctx())).toEqual([]);
+  });
+});
+
+describe("a market that is on no list keeps its token and its unit (ux-eyes: PENGU at $3.27, a thousand times too high)", () => {
+  /** every way a market is read, and what one token costs there: 23.00 a unit of a million tokens */
+  const text = (x: MarketItem) => [tokenPxText(x.markPrice, tokensPer(x)), tokenQtyText(1_000_000n, tokensPer(x)), x.unitExp, x.mint];
+  const right = ["$0.0\u20842300", "1,000,000", -12, mint];
+  const all = async () => { invalidateReads(); return readMarketItems(ctx(), null); };
+  it.each<[string, Terms]>([
+    ["listed", {}], ["listed, with its pool", { riskCfg: true, lp: true }], ["one that costs its traders more", { fee: 11n, riskCfg: true }], ["another price move", { maxMove: F.USER_MARKET.maxMoveBps + 1n, riskCfg: true }],
+    ["paused", { lastSlot: 3_000n, staleness: F.USER_MARKET.minStaleness }], ["a paused feed", { paused: true, riskCfg: true }],
+  ])("%s", async (_n, o) => { world(o); const read = await all(); expect(read).toHaveLength(1); expect(text(read[0])).toEqual(right); });
+  it("ended", async () => { const w = world({ riskCfg: true }); rows.find((r) => r.key.equals(w.market))!.data[MktOff.status] = 1; expect(text((await all())[0])).toEqual(right); });
+  it("on a feed that no list names the unit is read from the feed itself; where that cannot be read there is a dash, never a guess", async () => {
+    const feed = k(); world({ feed, riskCfg: true, fee: 11n }); rows.find((r) => r.key.equals(feed))!.data.writeInt8(-12, 38);
+    expect(text((await all())[0]).slice(0, 3)).toEqual(right.slice(0, 3));
+    rows = rows.filter((r) => !r.key.equals(feed)); forgetScans();
+    expect(text((await all())[0]).slice(0, 3)).toEqual(["–", "–", null]);
+  });
+  it("its address finds it, with the same figures, for everybody: on the list, on a copy of it and on the first look, which says nothing about a wallet", async () => {
+    const w = world({ riskCfg: true, fee: 11n }), at = w.market.toBase58(), shown = visibleItems(await all(), null);
+    expect(shown).toEqual([]); expect(asideOf(shown, at)?.unlisted).toBe(true); expect(asideKey(shown)).toContain(at);
+    for (const list of [shown, withStaleMarkets(shown), lookOnly(shown)]) expect(text(asideOf(list, at)!)).toEqual(right);
+    expect(asideOf(lookOnly(shown), at)).toMatchObject({ position: null, walletUnknown: true });
+    expect(asideOf(shown, k().toBase58())).toBeUndefined();
+    expect(openBlockLine(asideOf(shown, at)!)).toBeTruthy(); // it only closes
+  });
+  it("an address on no list is answered at once: nothing there, a market of this exchange, or one from before", async () => {
+    const now = world().market.toBase58(), was = world({ dex: k() }).market.toBase58();
+    expect(await Promise.all([k().toBase58(), feedKey.toBase58(), now, was].map((x) => readThere(ctx(), x)))).toEqual(["nothing", "nothing", "new", "before"]);
   });
 });
 
