@@ -65,7 +65,7 @@ export const Dial: FC<DialProps> = ({ label, stops, value, onChange, say, childr
   const up = () => { held.current = null; };
   const keys: Record<string, () => number> = {
     ArrowUp: () => stepFrom(stops, value, 1), ArrowRight: () => stepFrom(stops, value, 1), ArrowDown: () => stepFrom(stops, value, -1), ArrowLeft: () => stepFrom(stops, value, -1),
-    PageUp: () => stepFrom(stops, value, 3), PageDown: () => stepFrom(stops, value, -3), Home: () => stops[0]!, End: () => stops[last]!,
+    PageUp: () => stepFrom(stops, value, 3), PageDown: () => stepFrom(stops, value, -3), Home: () => Math.min(value, stops[0]!), End: () => Math.max(value, stops[last]!),
   };
   const [hx, hy] = xy(R, now), warn = warnFrom !== undefined && warnFrom < stops[last]! ? deg(placeOf(stops, warnFrom)) : null, hot = warnFrom !== undefined && value > warnFrom;
   return (
