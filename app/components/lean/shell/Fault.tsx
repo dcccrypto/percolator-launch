@@ -22,7 +22,7 @@ export const PageFault: FC<{ error: Error & { digest?: string }; reset: () => vo
   return (
     <Fault title="This page stopped" actions={<><Button kind="act" onClick={reset}>Try again</Button><ButtonLink href={back.href}>{back.label}</ButtonLink></>}>
       <p>Your money and your positions are on the chain and are not touched by this.</p>
-      <details className="mt-2"><summary className="cursor-pointer py-1 hover:text-ink">What went wrong</summary><p className="break-words text-[12px]">{error.message || "No reason was given."}{error.digest ? ` (${error.digest})` : ""}</p></details>
+      <details className="mt-2"><summary className="cursor-pointer py-1 hover:text-ink">What went wrong</summary><p className="break-words text-label">{error.message || "No reason was given."}{error.digest ? ` (${error.digest})` : ""}</p></details>
     </Fault>
   );
 };

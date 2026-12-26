@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { cohortCutoff, judgeAccessCode } from "@/lib/playground-access";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
+import { Button, ButtonLink } from "@/components/lean/kit";
 import { lockedCopy, PLAYGROUND_CHECK_SPOT_URL } from "@/lib/locked-copy";
 
 /**
@@ -26,101 +27,32 @@ export default function LockedPage() {
   const cutoff = cohortCutoff().toLocaleString("en-US");
   const copy = lockedCopy(isDevnetV22Enabled(), cutoff);
   return (
-    <div className="relative flex min-h-[100dvh] items-center justify-center px-4">
-      <div className="absolute inset-x-0 top-0 h-48 bg-grid pointer-events-none" aria-hidden="true" />
-      <section
-        aria-labelledby="locked-title"
-        className="relative w-full max-w-md border border-[var(--border)] bg-[var(--panel-bg)] px-6 py-10 text-center sm:px-10"
-      >
-        <p className="mb-6 text-[11px] font-medium uppercase tracking-[0.2em] text-[var(--text-muted)]">
-          {copy.eyebrow}
+    <div className="mx-auto flex min-h-[100dvh] w-full max-w-[460px] flex-col items-start justify-center gap-1.5 px-4 py-10">
+      <img src="/images/logo-icon.png" alt="" width={32} height={32} className="mb-2" />
+      <p className="text-label text-soft">{copy.eyebrow}</p>
+      <h1 className="font-display text-title font-medium text-ink">{copy.title}</h1>
+      <p className="text-soft">{copy.body}</p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {copy.requestAccess ? <ButtonLink kind="act" href={copy.requestAccess.href}>{copy.requestAccess.label}</ButtonLink> : null}
+        {copy.showWaitlistLinks ? <><ButtonLink here kind="act" href={CHECK_SPOT_URL}>Check my spot</ButtonLink><ButtonLink here href={WAITLIST_URL}>Join the waitlist</ButtonLink></> : null}
+      </div>
+      {copy.playgroundNote ? (
+        <p className="mt-3 text-label text-soft">
+          {copy.playgroundNote.before}
+          <a href={copy.playgroundNote.link.href} className="text-ink underline underline-offset-2">{copy.playgroundNote.link.label}</a>
+          {copy.playgroundNote.after}
         </p>
-
-        <div
-          className="mx-auto mb-6 flex h-11 w-11 items-center justify-center border border-[var(--accent)]/40 bg-[var(--accent)]/[0.06]"
-          aria-hidden="true"
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-text)" strokeWidth="1.75">
-            <rect x="5" y="11" width="14" height="9" rx="1" />
-            <path d="M8 11V8a4 4 0 0 1 8 0v3" />
-          </svg>
-        </div>
-
-        <h1
-          id="locked-title"
-          className="mb-3 text-xl font-semibold leading-snug text-[var(--text)] sm:text-2xl"
-          style={{ fontFamily: "var(--font-display)" }}
-        >
-          {copy.title}
-        </h1>
-
-        <p className="mb-8 text-[13px] leading-relaxed text-[var(--text-secondary)]">
-          {copy.body}
-        </p>
-
-        {copy.requestAccess && (
-          <div className="flex flex-col gap-3">
-            <a
-              href={copy.requestAccess.href}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="border border-[var(--accent)]/50 bg-[var(--accent)]/[0.08] px-6 py-3 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)]/[0.15]"
-            >
-              {copy.requestAccess.label}
-            </a>
+      ) : null}
+      {judgeDoorOpen ? (
+        // POST only: the judge code must never ride in a URL (history, logs, Referer). /enter refuses GET ?judge=.
+        <form method="post" action="/enter" autoComplete="off" className="mt-6 w-full border-t border-line pt-4">
+          <label htmlFor="judge-code" className="mb-1 block text-soft">Judge access code</label>
+          <div className="flex gap-2">
+            <input id="judge-code" name="judge" type="password" required autoComplete="off" className="h-10 min-w-0 flex-1 rounded-btn border border-line bg-raised px-[11px] text-body text-ink outline-none hover:border-line-strong focus:border-act" />
+            <Button type="submit" className="!h-10">Enter</Button>
           </div>
-        )}
-
-        {copy.playgroundNote && (
-          <p className="mt-6 text-[11px] leading-relaxed text-[var(--text-muted)]">
-            {copy.playgroundNote.before}
-            <a href={copy.playgroundNote.link.href} className="underline underline-offset-2 hover:text-[var(--text)]">
-              {copy.playgroundNote.link.label}
-            </a>
-            {copy.playgroundNote.after}
-          </p>
-        )}
-
-        {copy.showWaitlistLinks && (
-        <div className="flex flex-col gap-3">
-          <a
-            href={CHECK_SPOT_URL}
-            className="border border-[var(--accent)]/50 bg-[var(--accent)]/[0.08] px-6 py-3 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent)]/[0.15]"
-          >
-            Check my spot
-          </a>
-          <a
-            href={WAITLIST_URL}
-            className="border border-[var(--border)] px-6 py-3 text-xs font-medium uppercase tracking-wider text-[var(--text-secondary)] transition-colors hover:border-[var(--border-hover)] hover:text-[var(--text)]"
-          >
-            Join the waitlist
-          </a>
-        </div>
-        )}
-
-        {judgeDoorOpen && (
-          // POST only: the judge code must never ride in a URL (history, logs, Referer). /enter refuses GET ?judge=.
-          <form method="post" action="/enter" autoComplete="off" className="mt-8 flex flex-col gap-2 border-t border-[var(--border)] pt-6">
-            <label htmlFor="judge-code" className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-              Judge access code
-            </label>
-            <input
-              id="judge-code"
-              name="judge"
-              type="password"
-              required
-              autoComplete="off"
-              className="border border-[var(--border)] bg-transparent px-3 py-2 text-sm text-[var(--text)]"
-            />
-            <button
-              type="submit"
-              className="border border-[var(--border)] px-6 py-2 text-xs font-medium uppercase tracking-wider text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text)]"
-            >
-              Enter
-            </button>
-          </form>
-        )}
-      </section>
+        </form>
+      ) : null}
     </div>
   );
 }
