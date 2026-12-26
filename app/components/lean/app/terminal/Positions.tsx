@@ -32,18 +32,22 @@ export function liqOf(r: PositionRow): { main: string; sub: string | null; none:
   return { main: h.liqPrice === null && !h.liquidatable ? "None" : c.main, sub: c.sub ? c.sub.replace(" from the price", " away") : null, none: h.liqPrice === null && !h.liquidatable };
 }
 const Part: FC<{ name: string; v: bigint | null; testid: string; strong?: boolean }> = ({ name, v, testid, strong }) => <span className={`flex justify-between gap-3 ${strong ? "mt-1 border-t border-line pt-1 font-semibold" : ""}`}><span>{name}</span><span data-testid={testid} className="fig" style={{ color: v === null ? undefined : pnlTone(v) }}>{v === null ? "not known" : signedUsd(v)}</span></span>;
+/** what the profit of an open position is made of, behind a "?" */
+export const ProfitParts: FC<{ p: NonNullable<PositionRow["parts"]> }> = ({ p }) => (
+  <Help label="this profit" testid="lean-pnl-parts" align="right">
+      <Part testid="pnl-move" name={p.entryCost === null ? "Price since your fill" : "The price moved"} v={p.priceMove} />
+      {p.entryCost !== null ? <Part testid="pnl-entry" name="Spread and crowding, paid at the start" v={-p.entryCost} /> : null}
+      <Part testid="pnl-fee" name="Fee to open" v={-p.fee} /><Part testid="pnl-funding" name="Funding" v={p.funding} /><Part testid="pnl-net" name={p.funding === null ? "Before funding" : "Net"} v={p.net} strong />
+      <span className="mt-1 block text-soft">The part still open. Closing has no fee and no spread.{p.funding === null ? " Funding is in your money here; it cannot be split out in this browser." : ""}</span>
+  </Help>
+);
 /** the figure, its per cent, and its parts: under it the two that matter, all of them behind the mark */
 export const Profit: FC<{ r: PositionRow; under?: boolean }> = ({ r, under = true }) => {
   const v = r.since?.pnl ?? r.pnl, p = r.parts;
   if (v === null) return <span className="text-soft">–</span>;
   const top = <span className="inline-flex items-center gap-1.5"><span className="fig text-[0.96em]" style={{ color: pnlTone(v) }}>{cents(v) > 0n ? "+" : ""}{pnlText(v)}</span>
     {r.since ? <Figure kind="change" v={Number(r.since.bps) / 100} tone={null} className="text-soft md:max-lg:hidden" /> : <span className="text-label text-soft">unsettled</span>}
-    {p ? <Help label="this profit" testid="lean-pnl-parts" align="right">
-      <Part testid="pnl-move" name={p.entryCost === null ? "Price since your fill" : "The price moved"} v={p.priceMove} />
-      {p.entryCost !== null ? <Part testid="pnl-entry" name="Spread and crowding, paid at the start" v={-p.entryCost} /> : null}
-      <Part testid="pnl-fee" name="Fee to open" v={-p.fee} /><Part testid="pnl-funding" name="Funding" v={p.funding} /><Part testid="pnl-net" name={p.funding === null ? "Before funding" : "Net"} v={p.net} strong />
-      <span className="mt-1 block text-soft">The part still open. Closing has no fee and no spread.{p.funding === null ? " Funding is in your money here; it cannot be split out in this browser." : ""}</span>
-    </Help> : null}</span>;
+    {p ? <ProfitParts p={p} /> : null}</span>;
   return under && p ? <TwoLines top={top} under={<SplitLine p={p} testid="lean-position-split" short className="flex-nowrap! justify-end gap-x-2! text-label! max-xl:hidden" />} /> : top;
 };
 export const EntryNow: FC<{ r: PositionRow; /** under each other, in a row of the table */ stack?: boolean }> = ({ r, stack }) => {

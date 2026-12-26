@@ -21,7 +21,7 @@ describe("4: a failed test run", () => {
 });
 
 describe("5: the liquidity amount box", () => {
-  it("has room for 1000.000000", () => expect(readFileSync("components/lean/addons/LiquidityWithdrawPanel.tsx", "utf8")).toContain("w-36"));
+  it("has room for 1000.000000", () => expect(readFileSync("components/lean/addons/LiquidityWithdrawPanel.tsx", "utf8")).toContain("<Field label=\"Take out\" unit=\"USDC\" testid={`lpw-amount-")); // the kit's amount box, as wide as the panel
 });
 
 describe("9: fees into a market that takes no more", () => {
