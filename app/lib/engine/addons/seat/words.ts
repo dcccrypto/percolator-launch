@@ -64,11 +64,14 @@ export const PART_CLOSED = "A part of your position is closed, as much as this m
 /** the pool closed its part, and the owner had not asked for more */
 export const PART_ONLY = "Only a part of your position is closed. Close the rest again.";
 export const STILL_ASKED = "Nothing could fill at this price. Your close is still asked for. Try again in a few seconds.";
-/** what "finish the close" came to. `was`: the size at the press; `now`: what the chain shows after it, null: it has not shown it */
-export function closeSaid(was: bigint | undefined, now: { held: bigint; asked: boolean } | null): { bad: boolean; text: string } {
+/** a close by the pool that ended without a fill: the program calls it off when the pool is out of danger again */
+export const CALLED_OFF = "The market has called its close off, and nothing was closed. Your position is unchanged.";
+/** what "finish the close" came to. `was`: the size at the press; `now`: what the chain shows after it, null: it has not shown it; `pools`: only the pool had asked for the close */
+export function closeSaid(was: bigint | undefined, now: { held: bigint; asked: boolean } | null, pools = false): { bad: boolean; text: string } {
   if (!now) return { bad: false, text: NOT_SEEN };
   if (now.held === 0n) return { bad: false, text: "Closed." };
   const size = (v: bigint) => (v < 0n ? -v : v), part = was !== undefined && size(now.held) < size(was);
+  if (!part && !now.asked && pools) return { bad: false, text: CALLED_OFF };
   return part ? { bad: !now.asked, text: now.asked ? PART_CLOSED : PART_ONLY } : { bad: true, text: now.asked ? STILL_ASKED : NOT_FILLED };
 }
 /** what became of a close that was asked, as the chain moves on; null: nothing yet. `was`: the size it was asked for. The chain may show the seat from before the ask first: the same size, nothing asked */
@@ -112,7 +115,7 @@ const BY_WORD: Record<string, string> = {
 /** the servers take no more orders of this seat for an hour, a close neither (IFACE "spoil"); the wallet's way on the chain is open */
 export const SPOILT = "Too many of your orders failed on their own terms, so the price servers take no more of them for an hour. You can close with your wallet.";
 /** a close that the pool asked for (op 21) */
-export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price. What is left is yours.";
+export const FORCED = "This market lost too much. Your position is being closed at the token's price now, at most 10% worse than the market's price, unless the market calls that off first. What is left is yours.";
 /** beside FORCED, while the owner has not asked for all of it */
 export const FORCED_ALL = "The market may close only a part of it. If you want to be out completely, ask for all of it: it then leaves at the next agreed price.";
 /** the owner's own close, once anybody may fill it and nobody has */
