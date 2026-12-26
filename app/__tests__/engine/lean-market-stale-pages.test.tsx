@@ -36,6 +36,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => {
   const real = await orig<typeof import("@/components/lean/app/LeanAppProvider")>();
   return {
     ...real,
+    useLeanAppFaucet: () => ({ enabled: false, checked: true, busy: false, msg: null, claim: async () => {} }),
     useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
     // what the real provider hands out: the items after withStaleMarkets
     useLeanMarkets: () => ({ items: real.withStaleMarkets(state.items), busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
