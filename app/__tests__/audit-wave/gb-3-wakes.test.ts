@@ -41,6 +41,11 @@ it("another server gives the same address no second one, in the quote or the pre
   server(); expect((await Promise.all([1, 2, 3].map((i) => ask(mints[i]!, "7.7.7.7")))).filter((r) => r.status === "woken")).toHaveLength(1);
   t += HOUR; expect((await ask(mints[1]!, "6.6.6.6")).status).toBe("woken"); // the next hour
 });
+it("a node that is behind does not show the first one yet: the server that gave it knows, and sends nothing more", async () => {
+  const { mints, tick } = await sleeping(2); tick(); const before = new Map(c.accounts), now = c.conn.getMultipleAccountsInfo; expect((await ask(mints[0]!, "a")).status).toBe("woken"); let sends = 0;
+  const behind = Object.assign(Object.create(c.conn), { getMultipleAccountsInfo: async (...a: Parameters<typeof now>) => { const all = c.accounts; c.accounts = before; try { return await now(...a); } finally { c.accounts = all; } } }) as typeof c.conn;
+  const r = await registerFeed({ ...deps(), conn: behind, send: (...a) => { sends++; return c.send(...a); } }, mints[1]!, "a"); expect(r).toMatchObject(LATER); expect(sends).toBe(0);
+});
 it("who asks again for the feed they woke goes on with it: it is not a second wake", async () => {
   const { mints, tick } = await sleeping(1); tick();
   expect((await ask(mints[0]!, "a")).status).toBe("woken"); const n = c.sent.length;

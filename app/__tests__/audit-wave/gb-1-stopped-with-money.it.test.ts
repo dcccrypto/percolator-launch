@@ -81,8 +81,9 @@ describe.skipIf(!SDK)("a stopped launch that has money in it", () => {
   it("Launch on the same token makes no second market, unless its creator was told of the first", async () => {
     const { p, u, had } = await stopped(), n = p.sent.length;
     expect((await token(p, u.launch.mint)).stage).toBe(NOT_FINISHED); expect(p.sent).toHaveLength(n); expect(p.usdc()).toBe(had); expect(p.notes()).toHaveLength(1);
-    // another token, and the same one by somebody who read what the page says beside the button
+    expect((await token(p, Keypair.generate().publicKey.toBase58(), clock())).stage).toBe("ready"); expect(had - p.usdc()).toBe(LP + DEFAULT_BUFFER); // another token is another launch
+    // the same one by somebody who read what the page says beside the button
     expect((await launchTokenFlow(p.deps(clock()), { mint: u.launch.mint, symbol: "TOK", another: true, choices: { spreadBps: 150n, lpAmount: LP, bufAmount: DEFAULT_BUFFER } })).state.stage).toBe("ready");
-    expect(had - p.usdc()).toBe(LP + DEFAULT_BUFFER);
+    expect(had - p.usdc()).toBe(2n * (LP + DEFAULT_BUFFER));
   }, 60_000);
 });

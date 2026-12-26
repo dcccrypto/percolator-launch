@@ -96,7 +96,7 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   const picked = first ? (second ? [first, second] : [first]) : [];
   // A deeper pool that is off the price is a reason to refuse: the feed could be reading the wrong one. Not when the feed's own two pools, which agree with each other and with Jupiter, together
   // hold more than every pool that is off: whoever wants a pushed price in needs as much money as before, and one stranger's pool no longer stops an honest token
-  const outweighed = !!second && total(picked) > total(backed.filter((p) => !close(p)));
+  const outweighed = total(picked) > total(backed.filter((p) => !close(p)));
   // the age of the pools picked (of all of them when none can be, to say it too); Jupiter's first pool (which may be a launch curve) only when none of them is dated
   const dated = (picked.length ? picked : pools).flatMap((p) => (p.createdAtMs ? [p.createdAtMs] : []));
   const born = dated.length ? Math.min(...dated) : f.firstPoolMs;

@@ -45,7 +45,7 @@ describe("5: a deeper pool that is off the price", () => {
     const { v, at } = await verdict([...own, off(62_000, by)]); expect(v.status).toBe("ok"); expect(v.pools.map((p) => p.pool)).toEqual(at.slice(0, 2)); expect(v.liquidityUsd).toBe(110_000);
   });
   it("never a price that has less behind it than what disagrees with it", async () => {
-    expect((await verdict([...own, off(110_001)])).v.reasons[0]).toMatch(/deepest pool and Jupiter disagree/); // as much as both
+    expect((await verdict([...own, off(110_000)])).v.reasons[0]).toMatch(/deepest pool and Jupiter disagree/); // as much as both
     expect((await verdict([...own, off(62_000), off(62_000)])).v.status).toBe("refused"); // two that are off, together
     expect((await verdict([own[0]!, off(62_000)])).v.status).toBe("refused"); // one pool alone
     expect((await verdict([own[0]!, { dex: "rc", liq: 14_000 }, off(62_000)])).v.status).toBe("refused"); // a second one too small to be a source
