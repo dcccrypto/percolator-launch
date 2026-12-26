@@ -1,6 +1,6 @@
 /**
  * A first visit, counted: a new wallet from the start page to its first trade, and from the start page to its own market. Every press and typed box is counted and every step timed.
- * LONGTAIL_TOKEN = a mint a market can be launched on; LONGTAIL_PHONE=1 = phone size. Result: first-visit.json and pictures in LEAN_E2E_OUT.
+ * LONGTAIL_TOKEN = a mint a market can be launched on; LONGTAIL_PHONE=1 = phone size. LONGTAIL_SIDE=short where earlier runs filled the long side of the busiest market (the switch is then not counted). Result: first-visit.json and pictures in LEAN_E2E_OUT.
  */
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { Keypair } from "@solana/web3.js";
@@ -43,14 +43,18 @@ test("a new wallet: from the start page to its first trade", async ({ page, cont
   await expect(id(page, "seat-ticket").or(id(page, "lean-trade-side")).or(id(page, "lean-order-bar")).first()).toBeVisible({ timeout: 120_000 }); await mark(page, r, "trade page");
   await connect(page, r, "seat-ticket"); await mark(page, r, "connected");
   // on a phone the ticket stands behind Long and Short
-  if (await id(page, "lean-order-bar").isVisible() && !(await id(page, "seat-ticket").isVisible())) await press(r, id(page, "phone-long"));
+  const side = process.env.LONGTAIL_SIDE === "short" ? "short" : "long";
+  if (await id(page, "lean-order-bar").isVisible() && !(await id(page, "seat-ticket").isVisible())) await press(r, id(page, `phone-${side}`));
   const faucet = id(page, "seat-faucet").or(id(page, "lean-onboard-claim")).or(id(page, "lean-faucet")).first();
   await press(r, faucet); await expect(id(page, "seat-size-input")).toBeVisible({ timeout: 60_000 });
-  await expect(faucet).toBeHidden({ timeout: 90_000 }).catch(() => {}); await mark(page, r, "test money");
-  await type(r, id(page, "seat-size-input"), "40");
+  // the old faucet button stays on screen after its press: no waiting for it to go, the next wait is for the order button
+  await mark(page, r, "test money");
+  if (side === "short" && (await id(page, "seat-side-short").getAttribute("aria-checked")) !== "true") await id(page, "seat-side-short").click();
+  // the smallest order: a busy market of a shared chain has little room
+  await type(r, id(page, "seat-size-input"), process.env.LONGTAIL_SIZE || "5");
   await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 90_000 }); await mark(page, r, "ready to press");
   await press(r, id(page, "seat-submit"));
-  await expect(id(page, "seat-position").or(id(page, "lean-position-strip")).first()).toBeVisible({ timeout: 90_000 }); await mark(page, r, "in the trade");
+  await expect(id(page, "seat-position").or(id(page, "lean-position-strip")).or(id(page, "lean-position-row")).first()).toBeVisible({ timeout: 90_000 }); await mark(page, r, "in the trade");
   done(r, signer);
 });
 
@@ -62,7 +66,9 @@ test("a new wallet: from the start page to its own market", async ({ page, conte
   await press(r, page.getByRole("link", { name: /launch (a )?market/i }).first());
   const box = page.getByTestId("token-search").first();
   await type(r, box, TOKEN);
-  await press(r, id(page, `token-pick-${TOKEN}`));
+  // a whole address is taken as the choice by itself; a list of results asks for one press
+  await expect(id(page, `token-pick-${TOKEN}`).or(id(page, "launch-terms")).first()).toBeVisible({ timeout: 120_000 });
+  if (!(await id(page, "launch-terms").isVisible())) await press(r, id(page, `token-pick-${TOKEN}`));
   await expect(id(page, "launch-terms")).toBeVisible({ timeout: 120_000 }); await mark(page, r, "token chosen");
   await connect(page, r); await expect(id(page, "launch-submit")).toBeVisible({ timeout: 60_000 }); await mark(page, r, "connected");
   const faucet = id(page, "lean-faucet").or(id(page, "lean-onboard-claim")).first();
