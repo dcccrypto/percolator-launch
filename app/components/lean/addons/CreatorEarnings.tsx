@@ -84,7 +84,7 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
 }
 type Claim = ReturnType<typeof useClaim>;
 
-const Said: FC<{ c: Claim; of: string }> = ({ c, of }) => (c.said?.of === of ? <p data-testid={`earnings-said-${of}`} role="status" className={`mt-2 text-[12px] ${c.said.bad ? "text-[var(--short)]" : "text-[var(--long)]"}`}>{c.said.text}</p> : null);
+export const Said: FC<{ c: Claim; of: string }> = ({ c, of }) => (c.said?.of === of ? <p data-testid={`earnings-said-${of}`} role="status" className={`mt-2 text-[12px] ${c.said.bad ? "text-[var(--short)]" : "text-[var(--long)]"}`}>{c.said.text}</p> : null);
 
 const share = (e: Earnings) => `${Number(e.shareBps) / 100}% of the trading fees is yours. It comes to your wallet by itself once a market has collected $1; Claim pays what waits now. A market's first claim can cost about 0.002 SOL (a token account). Spread is not here: it goes straight into your liquidity.`;
 

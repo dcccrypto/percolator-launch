@@ -5,10 +5,12 @@
  * null and is never counted as zero: the sum of the rest is then "at least".
  */
 import type { PublicKey } from "@solana/web3.js";
-import { closedMarketsOf, holdsLiquidity } from "@/lib/engine/addons/views/read";
+import { closedMarketsOf, holdsLiquidity, type MarketItem } from "@/lib/engine/addons/views/read";
 import { useBuffers } from "@/components/lean/addons/BufferPanel";
 import { useLeft, usePoolsElsewhere } from "@/components/lean/addons/ClosedSeats";
 import { useEarnings } from "@/components/lean/addons/CreatorEarnings";
+import { freeOf, nowFreeOf } from "@/lib/engine/addons/seat/free";
+import { waysHere } from "@/lib/engine/addons/seat/way-out";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
 import { useLeanAccount, useLeanApp } from "@/components/lean/app/LeanAppProvider";
 import { isCreator, isLpAuth, usePositions, walletUnread } from "@/components/lean/app/shared";
@@ -20,6 +22,9 @@ export const addUp = (xs: readonly Sum[]): Sum => (xs.some((x) => x === undefine
 /** all that is known, while something is not: "at least" this much. null = nothing is known */
 export const atLeast = (xs: readonly Sum[]): bigint | null => { const known = xs.filter((x): x is bigint => typeof x === "bigint"); return known.length ? known.reduce((s, x) => s + x, 0n) : null; };
 
+/** what the withdrawal would pay out of a listed market's seat now (seat/free.ts); nothing while a close of one's own holds it. null = not known */
+const outOf = (it: MarketItem, seat: NonNullable<MarketItem["seat"]>): bigint | null => (waysHere(seat, it, null).steps.some((x) => x === "take" || x === "part") ? freeOf(seat.account, it.limitsInput, seat.core) : 0n);
+
 export function usePortfolio() {
   const app = useLeanApp(), a = useLeanAccount(), p = usePositions(), ctx = app.addons.ctx, wallet: PublicKey | null = a.wallet ?? null, w58 = wallet?.toBase58();
   const items = p.markets.items, seats = (items ?? []).flatMap((x) => (x.seat ? [{ it: x, seat: x.seat }] : []));
@@ -27,29 +32,32 @@ export function usePortfolio() {
   const mine = (items ?? []).filter((it) => isCreator(it, wallet) || isLpAuth(it, wallet)), run = (items ?? []).filter((it) => isLpAuth(it, wallet) && holdsLiquidity(it));
   const gone = wallet ? closedMarketsOf(items).filter((c) => c.creator?.equals(wallet)) : [];
   const fees = useEarnings(ctx, [...mine.flatMap((it) => (it.record ? [it.record] : [])), ...gone.flatMap((c) => (c.record ? [c.record] : []))]);
-  const asks = !!ctx?.dep.risk && !!wallet, /** a read that some counted as missing is not a whole one */ whole = <T,>(r: { data?: T; error?: unknown }, sum: (d: T) => bigint, short: (d: T) => boolean): Sum => (!asks ? 0n : r.data !== undefined ? (short(r.data) ? null : sum(r.data)) : r.error ? null : undefined);
+  /** the list was refused: what hangs on it is not on its way, it is not known */ const failed = (!items && !!(p.markets.error || p.markets.addonsError)) || (a.account === undefined && !!a.error), wait: Sum = failed ? null : undefined;
+  const asks = !!ctx?.dep.risk && !!wallet, /** a read that some counted as missing is not a whole one */ whole = <T,>(r: { data?: T; error?: unknown }, sum: (d: T) => bigint, short: (d: T) => boolean): Sum => (!asks ? 0n : r.data !== undefined ? (short(r.data) ? null : sum(r.data)) : r.error ? null : wait);
   const plus = (v: bigint) => (v > 0n ? v : 0n);
 
   const unread = walletUnread(items, w58), own = a.account;
   // at the same price as the rows of the positions
-  const listed: Sum = !items || own === undefined ? undefined : unread ? null : seats.reduce((s, x) => s + seatWorth(x.seat.account, p.rows?.find((r) => r.item === x.it)?.live), plus(own?.equity ?? 0n));
+  const listed: Sum = !items || own === undefined ? wait : unread ? null : seats.reduce((s, x) => s + seatWorth(x.seat.account, p.rows?.find((r) => r.item === x.it)?.live), plus(own?.equity ?? 0n));
   const unlisted = whole(left, (d) => d.left.reduce((s, x) => s + plus(x.worth), 0n), (d) => d.unread > 0);
   // what a market that could not be read holds is not known
   const lost = wallet ? closedMarketsOf(items).some((c) => c.holds && !c.earlier && !!c.lpAuth?.equals(wallet)) : false; // its account is gone: what the pool still holds only the withdrawal finds out
-  const liquidity: Sum = !items ? undefined : unread || lost || run.some((it) => !it.trading) ? null : run.reduce((s, it) => s + plus(it.trading!.lpEquity), 0n);
+  const liquidity: Sum = !items ? wait : unread || lost || run.some((it) => !it.trading) ? null : run.reduce((s, it) => s + plus(it.trading!.lpEquity), 0n);
   const elsewhere = whole(pools, (d) => d.rows.reduce((s, x) => s + plus(x.capital + (x.locked ?? 0n)), 0n), (d) => d.unread > 0);
   const buffer = !ctx ? 0n : whole(buffers, (d) => d.rows.reduce((s, x) => s + plus(x.worth), 0n), (d) => d.unread > 0);
   const hasRecords = mine.some((it) => it.record) || gone.some((c) => c.record);
-  const waiting: Sum = !items ? undefined : !hasRecords || !ctx ? 0n : fees.data ? [...fees.data.values()].reduce((s, e) => s + (wallet && e.creator.equals(wallet) ? e.claimable : 0n), 0n) : fees.error ? null : undefined;
+  // a read leaves out what it could not get (readEarnings): fees of a market of one's own that are not in the answer are not known. A closed market has none
+  const feesKnown = [...(fees.data?.values() ?? [])].reduce((s, e) => s + (wallet && e.creator.equals(wallet) ? e.claimable : 0n), 0n), feesShort = !!fees.data && [...mine.filter((it) => it.record && isCreator(it, wallet)).map((it) => it.address), ...gone.filter((c) => c.record && c.earlier).map((c) => c.market)].some((k) => !fees.data!.has(k.toBase58()));
+  const waiting: Sum = !items ? wait : !hasRecords || !ctx ? 0n : fees.data && !feesShort ? feesKnown : fees.error || (fees.data && !fees.isLoading) ? null : undefined;
 
   const inWallet: Sum = a.tokenBalance ?? (a.error ? null : undefined), inTrades = addUp([listed, unlisted]), inMarkets = addUp([liquidity, elsewhere, buffer, waiting]), parts = [inWallet, inTrades, inMarkets];
   // the figure of the rows, when it is known for every one of them
   /** the markets off the list were all read */ const leftKnown = !asks || (!!left.data && !left.data.unread), leftHeld = !!left.data?.left.some((x) => x.position), leftWaits = asks && !left.data && !left.error;
-  const known = !!p.rows && p.rows.every((r) => r.since), pnl: Sum = !p.rows ? undefined : unread ? null : !p.rows.length && leftWaits ? undefined : !p.rows.length && (leftHeld || !leftKnown) ? null : p.rows.reduce<bigint | null>((s, r) => { const v = known ? r.since!.pnl : r.pnl; return s === null || v === null ? null : s + v; }, 0n);
+  const known = !!p.rows && p.rows.every((r) => r.since), pnl: Sum = !p.rows ? wait : unread ? null : !p.rows.length && leftWaits ? undefined : !p.rows.length && (leftHeld || !leftKnown) ? null : p.rows.reduce<bigint | null>((s, r) => { const v = known ? r.since!.pnl : r.pnl; return s === null || v === null ? null : s + v; }, 0n);
   return {
-    app, account: a, positions: p, left, pools, buffers, seats, unread, inWallet, inTrades, inMarkets,
-    /** money in trades that no position uses */ spare: !items || own === undefined ? undefined : unread ? null : seats.reduce((s, x) => s + plus(x.seat.account.capital), plus(own?.capital ?? 0n)),
-    total: addUp(parts), least: atLeast([inWallet, listed, unlisted, liquidity, elsewhere, buffer, waiting]), pnl, leftKnown, /** positions that `pnl` does not know the result of */ pnlShort: !!p.rows?.length && !leftWaits && (leftHeld || !leftKnown), /** false: only what the chain has not settled yet */ sinceEntry: known,
+    app, account: a, positions: p, left, pools, buffers, seats, unread: unread || failed, inWallet, inTrades, inMarkets,
+    /** what can be taken out of trades now */ free: addUp([!items || own === undefined ? wait : unread ? null : addUp([nowFreeOf(own), ...seats.map((x) => outOf(x.it, x.seat))]), !asks ? 0n : left.data ? (left.data.unread ? null : addUp(left.data.left.map((x) => x.free ?? null))) : left.error ? null : wait]),
+    total: addUp(parts), least: atLeast([inWallet, listed, unlisted, liquidity, elsewhere, buffer, waiting ?? (feesKnown > 0n ? feesKnown : waiting)]), pnl, leftKnown, /** positions that `pnl` does not know the result of */ pnlShort: !!p.rows?.length && !leftWaits && (leftHeld || !leftKnown), /** the funding of some position is not known, so it is not in `pnl` */ beforeFunding: known && !!p.rows?.some((r) => (r.parts?.funding ?? null) === null), /** false: only what the chain has not settled yet */ sinceEntry: known,
   };
 }
 export type Portfolio = ReturnType<typeof usePortfolio>;

@@ -9,8 +9,10 @@ import type { EnginePosition } from "../types";
 import type { AddonsContext } from "./context";
 import { inDexOf } from "./in-dex";
 import { scanAccounts, scanning } from "../scan";
+import { freeOf } from "./seat/free";
 import { onPyth } from "./seat/plans";
 import { standOf, waysOut } from "./seat/way-out";
+import { readLimitsInput } from "./views/rc";
 
 const { poolOrders: PO, riskController: RC } = companions;
 type Unread = () => void;
@@ -27,7 +29,7 @@ export async function inOurMoney(ctx: AddonsContext, dexes: readonly PublicKey[]
   return (d) => !alien.has(d.toBase58());
 }
 
-export type Left = companions.poolOrders.FoundSeat & { worth: bigint; position?: Pick<EnginePosition, "side" | "notional" | "closeSize">; /** its signed size */ held?: bigint; /** when it was read */ slot: bigint } & ReturnType<typeof waysOut>;
+export type Left = companions.poolOrders.FoundSeat & { worth: bigint; position?: Pick<EnginePosition, "side" | "notional" | "closeSize">; /** its signed size */ held?: bigint; /** what a withdrawal pays out of it now; null = not known */ free?: bigint | null; /** when it was read */ slot: bigint } & ReturnType<typeof waysOut>;
 /** the seats of pools that no market on the page trades with (`shown`: their risk configs), with the steps that get the money out. One that cannot be read is left out and counted */
 export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: ReadonlySet<string>): Promise<{ left: Left[]; unread: number }> {
   let unread = 0;
@@ -40,7 +42,11 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
       const { lean } = inDexOf(ctx, s.pool.dex), [r, pyth, now] = await Promise.all([lean.client.snapshot([s.portfolio]), s.asked && onPyth(ctx, s.pool.market), s.asked ? ctx.conn.getSlot("confirmed") : 0]);
       const portfolio = r.portfolio(s.portfolio); if (!portfolio.owner.equals(s.address)) return [];
       const a = lean.accountOf(s.portfolio, portfolio, r.markets, r.slot), position = a.positions[0], slot = BigInt(now) > r.slot ? BigInt(now) : r.slot;
-      return [{ ...s, slot, worth: a.equity, position, held: !position ? 0n : position.side === "long" ? position.size : -position.size, ...waysOut(standOf({ seat: s, portfolio, markets: r.markets, market: r.markets.get(s.pool.market.toBase58()), slot, pyth, listed: false, position })) }];
+      const market = r.markets.get(s.pool.market.toBase58()), ways = waysOut(standOf({ seat: s, portfolio, markets: r.markets, market, slot, pyth, listed: false, position }));
+      // as the withdrawal works it out (plans.ts planLeave): beside a position the pool's rules say how much has to stay
+      const out = ways.steps.includes("take") || ways.steps.includes("part"), rules = out && position ? await readLimitsInput(inDexOf(ctx, s.pool.dex), s.rcfg, s.portfolio).then((x) => x.input, () => null) : null;
+      const free = !out ? 0n : market ? freeOf(a, rules, { portfolio, key: s.pool.market, market, slot: r.slot }) : position ? null : a.capital;
+      return [{ ...s, slot, worth: a.equity, position, held: !position ? 0n : position.side === "long" ? position.size : -position.size, free, ...ways }];
     } catch { unread++; return []; }
   }));
   return { left: left.flat(), unread };
@@ -83,7 +89,7 @@ export async function readElsewhere(ctx: AddonsContext, wallet: PublicKey, shown
   await Promise.all([
     readLeft(ctx, wallet, shown).then((r) => { r.left.forEach((s) => add(s.worth)); unread += r.unread; }),
     readBuffers(ctx, wallet, miss).then((r) => r.forEach((s) => { if (!s.pool.pool.dex.equals(now)) add(s.worth); })),
-    poolsElsewhere(ctx, wallet, miss).then((r) => r.forEach((p) => add(p.capital))),
+    poolsElsewhere(ctx, wallet, miss).then((r) => r.forEach((p) => add(p.capital + (p.locked ?? 0n)))),
   ].map((x) => x.catch(miss)));
   return { sum, unread };
 }

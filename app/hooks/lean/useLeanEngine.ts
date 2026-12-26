@@ -120,7 +120,8 @@ export function useLeanData(adapter: EngineAdapter | null, connection: Connectio
   // shown only under its own owner, judged by the wallet connected NOW (a wallet switched while the send confirmed must not be shown the old wallet's account; council r2 F1)
   const ownerRef = useRef(owner); ownerRef.current = owner;
   const seedAccount = useCallback((a: EngineAccount) => { if (ownerRef.current && a.owner.equals(ownerRef.current)) accountPut(a); }, [accountPut]);
-  const err = markets.error ?? account.error;
+  // a balance that was never read says why; one that is on the screen stays there
+  const err = markets.error ?? account.error ?? (bal.data === undefined ? bal.error : null);
   return { markets: markets.data, account: account.data, tokenBalance: bal.data, refresh, seedAccount, error: err ? friendlyRpcError(err) : null, idle, overdue: (t) => oldest(markets.overdue(t), account.overdue(t), bal.overdue(t)), waiting: (t) => oldest(markets.waiting(t), account.waiting(t), bal.waiting(t)) };
 }
 
