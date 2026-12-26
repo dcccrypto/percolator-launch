@@ -17,7 +17,7 @@ import { fixtureLimits } from "./addons/limits-fixture";
 const U = 1_000_000n;
 const me = Keypair.generate().publicKey;
 const state: { items: MarketItem[]; closed: ClosedMarket[]; results: LpResult[]; busy: string | null } = { items: [], closed: [], results: [], busy: null };
-const withdraw = vi.fn(async (..._a: unknown[]) => {}), dismiss = vi.fn(), endMarket = vi.fn(async (..._a: unknown[]) => {}), clearRecords = vi.fn(async (..._a: unknown[]) => {}), more: { of: object } = { of: {} }, MKT = Keypair.generate().publicKey, DEX = Keypair.generate().publicKey;
+const withdraw = vi.fn(async (..._a: unknown[]) => {}), dismiss = vi.fn(), endMarket = vi.fn(async (..._a: unknown[]) => {}), settleOthers = vi.fn(async (..._a: unknown[]) => {}), more: { of: object } = { of: {} }, MKT = Keypair.generate().publicKey, DEX = Keypair.generate().publicKey;
 const book = { capital: 0n, lockedMm: 0n, pendingPnl: 0n };
 const stState = { locked: false, status: 0, statusName: "Active" };
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/my-markets" }));
@@ -29,7 +29,7 @@ vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({
 }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: {}, error: null } }),
-  useLeanMarkets: () => ({ items: state.items, lpWithdraw: withdraw, endMarket, clearRecords, lpResults: state.results, pressCount: 0, dismissLpResult: dismiss, busy: state.busy, status: state.busy ? "Checking the withdrawal with the network…" : null, actionError: null, loaded: true, addonsError: null, error: null }),
+  useLeanMarkets: () => ({ items: state.items, lpWithdraw: withdraw, endMarket, settleOthers, lpResults: state.results, pressCount: 0, dismissLpResult: dismiss, busy: state.busy, status: state.busy ? "Checking the withdrawal with the network…" : null, actionError: null, loaded: true, addonsError: null, error: null }),
   useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null }),
 }));
 import LeanMyMarkets from "@/components/lean/app/pages/LeanMyMarkets";
@@ -43,7 +43,7 @@ const item = (trading: MarketItem["trading"], o: Partial<MarketItem> = {}): Mark
   riskCfg: cfgKey(), position: null, nowSlot: 300n, creator: me, trading, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, ...o,
 });
 const ENDED = 2; // marketGroup(): status != active -> "ended"
-beforeEach(() => { more.of = {}; endMarket.mockClear(); clearRecords.mockClear(); state.items = []; state.closed = []; state.results = []; state.busy = null; withdraw.mockClear(); dismiss.mockClear(); Object.assign(book, { capital: 1000n * U, lockedMm: 0n, pendingPnl: 0n }); Object.assign(stState, { locked: false, status: 0, statusName: "Active" }); });
+beforeEach(() => { more.of = {}; endMarket.mockClear(); settleOthers.mockClear(); state.items = []; state.closed = []; state.results = []; state.busy = null; withdraw.mockClear(); dismiss.mockClear(); Object.assign(book, { capital: 1000n * U, lockedMm: 0n, pendingPnl: 0n }); Object.assign(stState, { locked: false, status: 0, statusName: "Active" }); });
 afterEach(cleanup);
 
 describe("the panel: one row, real balance, Full balance only types, one Withdraw", () => {
@@ -103,18 +103,18 @@ describe("the panel: one row, real balance, Full balance only types, one Withdra
     const it0 = item(tr(1000n * U)); state.items = [it0]; Object.assign(stState, { locked: true }); more.of = { end: 90_000n };
     const r = render(<LeanMyMarkets />), wait = await screen.findByTestId(/^lpw-no-price-/); expect(wait.textContent).toMatch(/no price, so nobody can close.*you can end the market in about [\d.]+ h.*everybody in it then leaves at its last price/); expect(screen.queryByTestId(/^lpw-end-/)).toBeNull(); r.unmount(); cleanup();
     state.items = [item(tr(1000n * U))]; more.of = { end: 0n }; render(<LeanMyMarkets />); const b = await screen.findByTestId(/^lpw-end-/); expect(b.textContent).toBe("End the market"); expect(screen.getByTestId(/^lpw-no-price-/).textContent).toMatch(/more than a day.*everybody in it then leaves at its last price/);
-    expect(endMarket).not.toHaveBeenCalled(); fireEvent.click(b); expect(endMarket).toHaveBeenCalledTimes(1); expect(endMarket.mock.calls[0]![0]).toEqual({ market: MKT, dex: DEX }); expect(withdraw).not.toHaveBeenCalled();
+    expect(endMarket).not.toHaveBeenCalled(); fireEvent.click(b); expect(endMarket).toHaveBeenCalledTimes(1); expect(endMarket.mock.calls[0]![0]).toEqual((state.items[0] as { riskCfg: PublicKey }).riskCfg); expect(withdraw).not.toHaveBeenCalled();
   });
   it("a market with a price has no such button, and neither one waits beside another press", async () => {
-    state.items = [item(tr(1000n * U))]; const r = render(<LeanMyMarkets />); await screen.findByTestId(/^lpw-submit-/); expect(screen.queryByTestId(/^lpw-end-/)).toBeNull(); expect(screen.queryByTestId(/^lpw-clear-/)).toBeNull(); r.unmount(); cleanup();
+    state.items = [item(tr(1000n * U))]; const r = render(<LeanMyMarkets />); await screen.findByTestId(/^lpw-submit-/); expect(screen.queryByTestId(/^lpw-end-/)).toBeNull(); expect(screen.queryByTestId(/^lpw-settle-/)).toBeNull(); r.unmount(); cleanup();
     state.busy = "x"; state.items = [item(tr(1000n * U))]; more.of = { end: 0n }; render(<LeanMyMarkets />); expect(((await screen.findByTestId(/^lpw-end-/)) as HTMLButtonElement).disabled).toBe(true);
   });
-  it("finished positions that still hold the liquidity (fa-3): said, with a button that clears them", async () => {
-    const it0 = item(tr(1000n * U)); state.items = [it0]; Object.assign(stState, { locked: true }); more.of = { ends: { recordsLeft: 3, left: 0 } }; render(<LeanMyMarkets />);
-    const b = await screen.findByTestId(/^lpw-clear-/); expect(screen.getByTestId(/^lpw-lock-/).textContent).toMatch(/Nobody has a position here any more, but 8 finished ones are still on the books/); fireEvent.click(b); expect(clearRecords.mock.calls[0]![0]).toEqual(it0.riskCfg);
+  it("finished positions that still hold the liquidity (fa-3): said, with a button that settles them, and no withdrawal beside it", async () => {
+    const it0 = item(tr(1000n * U)); state.items = [it0]; Object.assign(stState, { locked: true }); more.of = { by: null, settles: 5, left: 3 }; render(<LeanMyMarkets />);
+    const b = await screen.findByTestId(/^lpw-settle-/); expect(screen.getByTestId(/^lpw-lock-/).textContent).toMatch(/Nobody has a position here any more, but 8 finished ones are still on the books/); fireEvent.click(b); expect(settleOthers.mock.calls[0]![0]).toEqual(it0.riskCfg);
   });
   it("a gain that the losers could not cover (fa-4): how much of it is missing", async () => {
-    state.items = [item(tr(1000n * U))]; more.of = { ends: { cut: 36_600_000n, left: 0 } }; render(<LeanMyMarkets />); expect((await screen.findByTestId(/^lpw-cut-/)).textContent).toMatch(/\$36\.60 less than you had won: others lost more than they had/);
+    state.items = [item(tr(1000n * U))]; more.of = { cut: 36_600_000n, left: 0 }; render(<LeanMyMarkets />); expect((await screen.findByTestId(/^lpw-cut-/)).textContent).toMatch(/\$36\.60 less than you had won: others lost more than they had/);
   });
   it("a market listed only because this wallet can withdraw from it (not its verified creator) gets no Enable box; its creator does", async () => {
     const lpOnly = item(tr(0n), { creator: null, lpAuth: me });

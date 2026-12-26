@@ -69,7 +69,7 @@ async function setupFlatWinnerWinddown() {
   // Take out all current capital (without resolving, e.g. via plain lpWithdraw or before resolve)
   const cap = w.portfolio(x.keys.lpPortfolio).capital;
   if (cap > 0n) {
-    const plainPlan = await planLpWithdraw(ctx, { owner: x.creator.publicKey, st: { ...stMid, ends: { clear: false, resolve: false, claim: null } }, amount: cap });
+    const plainPlan = await planLpWithdraw(ctx, { owner: x.creator.publicKey, st: { ...stMid, steps: [] }, amount: cap });
     w.send(plainPlan.instructions, [x.creator]).must();
   }
   invalidateReads();
@@ -99,12 +99,11 @@ describe.skipIf(!SDK)("aw2-08: WINDDOWN LP with flat winning leg (posPnl > 0, ca
     const st = await readLiquidity(ctx, { cfgAddress: x.keys.cfg, wallet: x.creator.publicKey });
     console.log("REPRO-08 (WINDDOWN flat LP winner):", {
       status: st.statusName,
-      ends: st.ends,
+      steps: st.steps.length,
       displayedCapital: st.book!.capital.toString(),
       pendingPnl: st.book!.pendingPnl.toString(),
     });
-    expect(st.ends.resolve).toBe(true);
-    expect(st.ends.claim).toBe(0);
+    expect(st.steps.map((q) => q.data[0]).slice(-2)).toEqual([16, 17]); // the market is settled and the gain claimed on the way
     // Expected: since planLpWithdraw resolves and claims in the same tx, book.capital must include the claimable payout (> 0n) so Full balance / Withdraw is NOT disabled!
     expect(st.book!.capital).toBe(300n * U);
   }, 60_000);

@@ -52,15 +52,15 @@ describe.skipIf(!SDK)("creator beside n absent winners, pool nearly used up", ()
     for (let i = 0; i < n; i++) { const k = Keypair.generate(); t.w.fund(k.publicKey); for (let q = each; q > U / 100n; q = q / 2n) { try { const acc = await sitDown({ ...t, wallet: k }, two && i % 2 ? 6_000n * U : 1_000n * U, two ? q * 2n : q, !(two && i % 2)); opened += q; crowd.push({ k, acc }); break; } catch (e) { say("open", i, q, (e as Error).message); break; } } }
     say(n, "opened", opened, "of", crowd.length, "pool", (await read()).book!.capital + (await read()).book!.lockedMm);
     t.to(top * U); const s0 = await read(); const m = RC.lpModel(t.market(), s0.cfg as any, t.w.portfolio(t.x.keys.lpPortfolio), t.x.market); say("mark", t.market().markPrice, "LP eq", m.eq, "debt", m.debt, "req", m.req, "ok", m.ok);
-    t.w.warp(230_000n); const st = await read(); say("end offered", st.end, "locked", st.locked); await t.go(planEndMarket(t.ctx, { market: st.market, dex: st.cfg.dex, wallet: a.wallet }), t.x.creator);
+    t.w.warp(230_000n); const st = await read(); say("end offered", st.end, "locked", st.locked); await t.go(planEndMarket(t.ctx, { cfgAddress: st.cfgAddress, wallet: a.wallet }), t.x.creator);
     let got = 0n; const log: string[] = [];
     await settleFirst(t.ctx, a, async (p) => { refuseEnd(p); return (deliver(t.w, [t.x.creator])(p.instructions, p.signers) as { ok: boolean }).ok; });
     for (let i = 0; i < 12; i++) { const s = await read(), all = s.book!.capital; if (!all) break; let paid = false;
-      for (const amount of [all, all / 2n, U, 10_000n, 1n]) { if (amount <= 0n) continue; const p = await planLpWithdraw(t.ctx, { owner: a.wallet, st: s, amount }); refuseEnd(p); const r = deliver(t.w, [t.x.creator])(p.instructions, p.signers) as { ok: boolean; code: unknown }; log.push(`balance ${all} left ${s.ends.left} active ${t.market().activeLegs}: ${amount} -> ${r.ok ? "PAID" : r.code}`); if (r.ok) { got += amount; paid = true; break; } }
+      for (const amount of [all, all / 2n, U, 10_000n, 1n]) { if (amount <= 0n) continue; const p = await planLpWithdraw(t.ctx, { owner: a.wallet, st: s, amount }); refuseEnd(p); const r = deliver(t.w, [t.x.creator])(p.instructions, p.signers) as { ok: boolean; code: unknown }; log.push(`balance ${all} left ${s.left} active ${t.market().activeLegs}: ${amount} -> ${r.ok ? "PAID" : r.code}`); if (r.ok) { got += amount; paid = true; break; } }
       if (!paid) { log.push(lockLine(s)); break; } t.w.warp(300n); }
     const end = await read(); say(log.join("\n   ")); say("RESULT", n, top, "got", got, "still in", end.book!.capital, "status", t.market().status);
     if (end.book!.capital > 0n) { // control: the others are taken off by somebody else first (what a trader's own page would send)
-      const { othersIn, takeOut } = await import("@/lib/engine/addons/seat/losers"); const pool = t.x.keys as any; let c = 0;
+      const { takeOut } = await import("@/lib/engine/addons/held"), { othersIn } = await import("./settle-first"); const pool = t.x.keys as any; let c = 0;
       for (const o of await othersIn(t.ctx, pool, t.x.keys.lpPortfolio)) { const x = takeOut(pool, o, new Map([[t.x.market.toBase58(), t.market()]]), t.w.slot); if (x && t.w.send(x.ixs).ok) c++; }
       const s = await read(), p = await planLpWithdraw(t.ctx, { owner: a.wallet, st: s, amount: s.book!.capital }); const r = deliver(t.w, [t.x.creator])(p.instructions, p.signers) as { ok: boolean; code: unknown }; say("CONTROL: others taken off from outside", c, "balance", s.book!.capital, r.ok ? "PAID" : r.code); }
     expect(end.book!.capital).toBe(0n);

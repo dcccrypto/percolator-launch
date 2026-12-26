@@ -6,7 +6,7 @@ import { clearDeadLeg, companions, liquidatePortfolio, simulateRefresh, startWin
 import { planBufferAdd } from "@/lib/engine/addons/buffer";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { planEndMarket } from "@/lib/engine/addons/seat/plans";
-import { planLpWithdraw, planClearRecords, readLiquidity, lockLine } from "@/lib/engine/addons/views/lp-withdraw";
+import { planLpWithdraw, readLiquidity, lockLine } from "@/lib/engine/addons/views/lp-withdraw";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { refuseEnd } from "@/lib/engine/send";
 import { invalidateReads } from "@/lib/engine/poll";
@@ -35,7 +35,7 @@ async function scene(second: "broke" | "solvent", units = 10n, cleared = false) 
   say(`${second}: op 12 on the long ${q.ok} ${q.code ?? ""}; status ${market().status}; oi ${market().oiLong}/${market().oiShort}; the short's refresh ${r.ok ? "ok" : (r as { code: number }).code}, raw ${w.portfolio(short).legs[0]?.rawBasis}, capital ${w.portfolio(short).capital}; lp legs ${w.portfolio(x.keys.lpPortfolio).legs.map((l: { rawBasis: bigint }) => l.rawBasis).join()}`);
   if (cleared) say(`a stranger clears the pool's own dead position (ops 5 and 13, anybody may): ${w.send([companions.poolOrders.fresh(x.keys, x.keys.lpPortfolio), clearDeadLeg(core, { market: x.market, portfolio: x.keys.lpPortfolio })]).ok}`);
   const at = { cfgAddress: x.keys.cfg, wallet: owner };
-  const press = async (when: string) => { invalidateReads(); const st = await readLiquidity(ctx, at), p = await planLpWithdraw(ctx, { owner, st, amount: st.book!.capital }); refuseEnd(p); const z = deliver(w, [creator])(p.instructions, p.signers) as { ok: boolean; code: unknown }; say(`${when}: locked ${st.locked} end ${st.end} positions ${st.book!.positions} steps ${st.ends.records?.length} "${lockLine(st)}" balance ${st.book!.capital} -> ${z.ok ? "PAID" : `REFUSED ${z.code}`}`); return { ok: z.ok, end: st.end }; };
+  const press = async (when: string) => { invalidateReads(); const st = await readLiquidity(ctx, at), p = await planLpWithdraw(ctx, { owner, st, amount: st.book!.capital }); refuseEnd(p); const z = deliver(w, [creator])(p.instructions, p.signers) as { ok: boolean; code: unknown }; say(`${when}: locked ${st.locked} end ${st.end} positions ${st.book!.positions} settles ${st.settles} "${lockLine(st)}" balance ${st.book!.capital} -> ${z.ok ? "PAID" : `REFUSED ${z.code}`}`); return { ok: z.ok, end: st.end }; };
   return { ...s, press, market, core, creator, short };
 }
 describe.skipIf(!SDK)("the creator's liquidity behind a position cut to nothing, then no price", () => {

@@ -7,7 +7,7 @@ import { Keypair } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ left: 5n, refuse: null as string | null, seats: [] as unknown[], scan: null as unknown[] | null, accounts: new Map<string, unknown>(), sent: [] as unknown[], dexes: [] as unknown[], slot: 7, priced: 0n, stays: false, lists: false, short: false, stuck: false, owed: false }));
 vi.mock("@percolator/lean", async (orig) => { const o = await orig<{ simulateRefresh: (...a: unknown[]) => unknown; companions: { poolOrders: object } }>(); return { ...o, simulateRefresh: (...a: unknown[]) => (h.owed ? { ok: false } : o.simulateRefresh(...a)), companions: { ...o.companions, poolOrders: { ...o.companions.poolOrders, findSeats: async () => h.scan ?? h.seats, readSeat: async (_c: unknown, p: unknown) => h.seats.find((x) => (x as { pool: unknown }).pool === p) ?? null } } }; });
 vi.mock("@/lib/engine/addons/seat/free", async (o) => { const x = await o<{ freeOf: (...a: unknown[]) => unknown }>(); return { ...x, freeOf: (...a: unknown[]) => (h.owed ? 7_000_000n : x.freeOf(...a)) }; });
-vi.mock("@/lib/engine/addons/seat/losers", async (o) => ({ ...(await o<object>()), gainStuck: async () => h.stuck }));
+vi.mock("@/lib/engine/addons/held", async (o) => ({ ...(await o<object>()), gainStuck: async () => h.stuck }));
 vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>()), listPartial: () => h.short }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 vi.mock("@/lib/engine/addons/seat/plans", () => {

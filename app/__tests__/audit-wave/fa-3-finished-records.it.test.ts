@@ -5,7 +5,7 @@ import { Keypair } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { STATUS, closeMarket, companions, liquidatePortfolio, resolveMarket, startWindDown } from "@percolator/lean";
 import { bufferState, planBufferAdd, planBufferAsk, planBufferTake, readBuffers } from "@/lib/engine/addons/buffer";
-import { lockLine, planClearRecords, planLpWithdraw, readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
+import { lockLine, planSettleOthers, planLpWithdraw, readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
 import { planClear, planLeave } from "@/lib/engine/addons/seat/plans";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { __forgetEntriesForTest } from "@/lib/engine/addons/seat/entry";
@@ -56,17 +56,17 @@ describe.skipIf(!SDK)("the creator's liquidity after the only trader went broke 
 
 describe.skipIf(!SDK)("more than one press can carry, and the bytes", () => {
   it("our own builder of the step is the program's (the SDK keeps its own to itself)", async () => {
-    const { syncRec } = await import("@/lib/engine/addons/views/lp-withdraw"), its = await import(/* @vite-ignore */ `${SDK}/src/companions/risk.ts`), k = () => Keypair.generate().publicKey, program = k(), cfg = k(), market = k(), of = k();
+    const { syncRec } = await import("@/lib/engine/addons/held"), its = await import(/* @vite-ignore */ `${SDK}/src/companions/risk.ts`), k = () => Keypair.generate().publicKey, program = k(), cfg = k(), market = k(), of = k();
     expect(JSON.stringify(syncRec({ program, cfg, market }, of))).toBe(JSON.stringify(its.syncRec(program, { cfg, takerPortfolio: of, market })));
   });
-  it("seven traders who all went broke: the page says how many, five go in one press, and the withdrawal takes the rest", async () => {
+  it("seven traders who all went broke: the page says how many, one press takes them off the books, and then the withdrawal is free", async () => {
     const t = await world(2_000n * U), me = { cfgAddress: t.x.keys.cfg, wallet: t.creator.publicKey }, accs = [];
     for (let i = 0; i < 7; i++) { const wallet = i ? Keypair.generate() : t.wallet; if (i) t.w.fund(wallet.publicKey); accs.push(await sitDown({ ...t, wallet }, 50n * U, U)); }
-    await expect(planClearRecords(t.ctx, me)).rejects.toThrow(/Nothing is left to clear/); // they have positions: nothing of theirs is touched
-    expect((await readLiquidity(t.ctx, me)).ends.records).toBeUndefined();
+    await expect(planSettleOthers(t.ctx, me)).rejects.toThrow(/Nothing is left to settle/); // they have positions: nothing of theirs is touched
+    expect(await readLiquidity(t.ctx, me)).toMatchObject({ locked: true, by: "holder", settles: 0, left: 0 });
     t.to(40n * U); for (const portfolio of accs) t.w.send([liquidatePortfolio(t.core, { dex: t.x.keys.dex, portfolio, markets: [t.x.market] })]).must(); invalidateReads();
-    const st = await readLiquidity(t.ctx, me); expect(st).toMatchObject({ locked: true, ends: { recordsLeft: 2 } }); expect(st).not.toHaveProperty("end"); expect(lockLine(st)).toMatch(/but 7 finished ones/);
-    expect(await t.go(planClearRecords(t.ctx, me), t.creator)).toBe("sent"); const now = await readLiquidity(t.ctx, me); expect(now).toMatchObject({ locked: false });
+    const st = await readLiquidity(t.ctx, me); expect(st).toMatchObject({ locked: true, by: null, left: 2 }); expect(st).not.toHaveProperty("end"); expect(lockLine(st)).toMatch(/but 7 finished ones/);
+    expect(await t.go(planSettleOthers(t.ctx, me), t.creator)).toBe("sent"); const now = await readLiquidity(t.ctx, me); expect(now).toMatchObject({ locked: false });
     expect((await t.lp()).r).toBe("sent"); invalidateReads(); expect((await readLiquidity(t.ctx, me)).recordsOpen).toBe(0n);
   }, 240_000);
   it("the other side of a broke trader was cut down to nothing (Core takes it from the winners): that is no position either, and the money of the one it belonged to stays theirs", async () => {
