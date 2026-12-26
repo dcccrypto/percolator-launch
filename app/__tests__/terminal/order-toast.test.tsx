@@ -1,0 +1,80 @@
+// @vitest-environment happy-dom
+/** one press, one toast (terminal/order-toast.ts): it goes from step to step, and says that no money moved only where the desk's words say that nothing happened */
+import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { moneyMoved, useOrderToast } from "@/components/lean/app/terminal/order-toast";
+import { Toaster, __clearToastsForTest } from "@/components/lean/kit/toast";
+import type { SeatDesk, SeatStatus } from "@/hooks/lean/addons/useSeat";
+
+afterEach(() => { cleanup(); act(() => __clearToastsForTest()); });
+
+describe("moneyMoved", () => {
+  const of = (text: string, unsure?: true) => moneyMoved({ text, unsure });
+  it("no, where the desk says nothing happened", () => {
+    for (const t of ["Nothing was sent. Try again.", "Your position is unchanged.", "You rejected the request.", "The order was refused."]) expect(of(t)).toBe(false);
+  });
+  it("yes, where the desk says money is in or a part is closed", () => {
+    expect(of("Your deposit is in, the order was refused.")).toBe(true);
+    expect(of("Part of your position is closed.")).toBe(true);
+  });
+  it("not known otherwise: an unclear answer is never called no money moved", () => {
+    expect(of("Nothing was sent.", true)).toBeNull();
+    expect(of("The answer got lost. Nothing is shown yet.")).toBeNull();
+    expect(of("It may have been filled; nothing is known.")).toBeNull();
+    expect(of("Something went wrong.")).toBeNull();
+  });
+});
+
+const Page = ({ d }: { d: SeatDesk }) => { useOrderToast(d, "RAY", () => "Long RAY · $139"); return <Toaster />; };
+const desk = (busy: string | null, status: object | null = null, mayTrade = false) => ({ busy, status: status as SeatStatus | null, mayTrade }) as unknown as SeatDesk;
+const toasts = () => screen.queryAllByTestId("order-toast"), one = () => { expect(toasts()).toHaveLength(1); return toasts()[0]!; };
+const now = () => [one().getAttribute("data-stage"), one().textContent];
+
+describe("useOrderToast", () => {
+  it("one toast through sign, sent and done", () => {
+    const r = render(<Page d={desk(null)} />); expect(toasts()).toHaveLength(0);
+    r.rerender(<Page d={desk("buy")} />);
+    expect(now()[0]).toBe("sign"); expect(now()[1]).toContain("Long RAY · $139"); expect(now()[1]).toContain("Approve in your wallet");
+    r.rerender(<Page d={desk("buy", { tone: "busy", stage: "sent", text: "Sending" })} />);
+    expect(now()[0]).toBe("sent");
+    r.rerender(<Page d={desk(null, { tone: "good", text: "Filled at $1.42.", ms: 1300 })} />);
+    expect(now()[0]).toBe("done"); expect(now()[1]).toContain("Filled at $1.42. In 1.3 s."); expect(now()[1]).toContain("Long RAY · $139");
+  });
+  it("the chain's word after the button is free again goes into the same toast, and the next press opens its own", () => {
+    const r = render(<Page d={desk(null, null, true)} />); r.rerender(<Page d={desk("buy", null, true)} />);
+    r.rerender(<Page d={desk("buy", { tone: "busy", stage: "filled", text: "A price server says it filled." }, true)} />);
+    r.rerender(<Page d={desk(null, { tone: "busy", stage: "filled", text: "A price server says it filled." }, true)} />);
+    r.rerender(<Page d={desk(null, { tone: "good", text: "Long 595 RAY at 0.068", ms: 600 }, true)} />);
+    expect(now()[1]).toContain("Long RAY · $139"); expect(now()[1]).toContain("Long 595 RAY at 0.068. In 0.6 s.");
+    // the desk says it again when the press is over: a new object with the same words
+    r.rerender(<Page d={desk(null, { tone: "good", text: "Long 595 RAY at 0.068", ms: 600 }, true)} />); expect(toasts()).toHaveLength(1);
+    r.rerender(<Page d={desk("close", null, true)} />); expect(toasts()).toHaveLength(2);
+  });
+  it("a close that is asked for ends in the toast of its press", () => {
+    const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("ask")} />);
+    r.rerender(<Page d={desk(null, { tone: "good", text: "Your close is asked.", was: 5n })} />);
+    expect(now()[0]).toBe("sent"); expect(now()[1]).toContain("Your close is asked."); // asked is not filled
+    r.rerender(<Page d={desk(null)} />); expect(now()[0]).toBe("sent"); // the chain shows the ask: the desk is quiet until it ends
+    r.rerender(<Page d={desk(null, { tone: "good", text: "Closed." })} />);
+    expect(now()[1]).toContain("Close with your wallet · RAY"); expect(now()[1]).toContain("Closed."); expect(now()[0]).toBe("done");
+  });
+  it("a browser that may trade signs nothing: its order starts as sent", () => {
+    const r = render(<Page d={desk(null, null, true)} />); r.rerender(<Page d={desk("buy", null, true)} />);
+    expect(now()[0]).toBe("sent");
+  });
+  it.each([
+    ["Nothing was sent. Try again.", undefined, "No money moved."],
+    ["Your deposit is in, the order was refused.", undefined, "Money moved: look at your position."],
+    ["The answer got lost. Look before you press again.", true, "It may still go through."],
+    ["Something went wrong.", undefined, "It may still go through."],
+  ])("a failure: %s", (text, unsure, says) => {
+    const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("buy")} />);
+    r.rerender(<Page d={desk(null, { tone: "bad", text, unsure })} />);
+    expect(now()[0]).toBe("failed"); expect(now()[1]).toContain(says);
+    if (says !== "No money moved.") expect(now()[1]).not.toContain("No money moved");
+  });
+  it("a wallet window that was shut without a word takes its toast with it", () => {
+    const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("deposit")} />); expect(one().textContent).toContain("Deposit · RAY");
+    r.rerender(<Page d={desk(null)} />); expect(toasts()).toHaveLength(0);
+  });
+});

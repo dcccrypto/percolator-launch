@@ -147,13 +147,14 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
     const bars = normalizeBars((j.candles ?? []).map((c) => ({ timeSec: Math.floor(c.timestamp / 1000), open: c.open, high: c.high, low: c.low, close: c.close, volume: Math.round(c.volume) })));
     return before === null ? bars : bars.filter((b) => b.timeSec < before);
   };
-  /** an empty answer is mostly a rate limit of the free history source: asked again before it is believed */
-  const readSure = async (res: ProviderResolution, before: number | null): Promise<ProviderBar[]> => {
+  /** resolutions whose first answer was empty, mostly a rate limit of the free history source: asked again soon, while the chart already stands at the price now */
+  const soon = new Set<ProviderResolution>();
+  /** an older page: a failed read is asked again */
+  const readSure = async (res: ProviderResolution, before: number): Promise<ProviderBar[]> => {
     for (let i = 0; ; i++) {
       try {
-        const bars = await read(res, before);
-        // only the first page: an empty OLDER page is simply the start of the token's history
-        if (bars.length || before !== null || i >= RETRY_MS.length || !historyUrl(m, res, before)) return bars;
+        // an empty older page is simply the start of the token's history
+        return await read(res, before);
       } catch (e) { if (i >= RETRY_MS.length) throw e; }
       await sleep(RETRY_MS[i]!);
     }
@@ -179,11 +180,12 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
         return { bars: older, noMoreHistory: older.length === 0, source };
       }
       // a failed history read never takes the chart (and the trader's levels on it) away
-      let bars = await readSure(res, null).catch(() => [] as ProviderBar[]);
+      let bars = await read(res, null).catch(() => [] as ProviderBar[]);
       const has = !!historyUrl(m, res, null), tail = bars.at(-1);
       refused = !!tail && !fits(tail.close);
       bare.delete(res); fromMark.delete(res); unjudged.delete(res); reloading.delete(res);
       const answered = !!tail && !refused;
+      if (has && !tail) soon.add(res); else soon.delete(res);
       if (refused) bars = [];
       if (bars.length) good.set(res, bars);
       else if (has) {
@@ -235,6 +237,8 @@ export function createLeanProvider(d: LeanProviderDeps): ChartDataProvider {
           if (bar) push(bar);
         }
       };
+      // history that was not there at first starts the chart over when it comes (poll): the trader waits for it with a chart, not before an empty box
+      if (soon.delete(res)) void (async () => { for (const ms of RETRY_MS) { await sleep(ms); if (stopped || !bare.has(res)) return; await poll(); } })();
       const timer = POLL_MS[kind] ? setInterval(() => void poll(), POLL_MS[kind]) : null;
       const follow = setInterval(() => { const at = mark(); if (!stopped && fromMark.has(res) && at !== null) push(foldPrice(current(), at, now(), res)); }, MARK_FOLLOW_MS);
       return () => { stopped = true; off(); if (timer) clearInterval(timer); clearInterval(follow); };

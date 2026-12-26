@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** never-blank-1225: a market that was really read keeps its ticket and its Close when another part of the list is refused. The saved list fills gaps; it never replaces what was read. */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent, act } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, act, within } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { SWRConfig } from "swr";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
@@ -155,14 +155,18 @@ describe("a short live list beside a fuller saved one", () => {
     h.live = [item]; h.saved = [other(1), savedCopy(), other(2)];
     await page();
     expect(screen.queryByTestId("lean-look-market")).toBeNull();
-    expect(screen.getByTestId("seat-close")).toBeTruthy();
-    expect(screen.getByTestId("lean-position-close")).toBeTruthy();
+    for (const way of ["seat-open-close", "lean-position-close"]) {
+      fireEvent.click(screen.getByTestId(way));
+      const sheet = within(screen.getByTestId("close-here"));
+      expect(sheet.getByTestId("seat-close")).toBeTruthy();
+      fireEvent.click(sheet.getByRole("button", { name: "Close" }));
+    }
   });
   it("control: her market was not read: the saved one is shown to look at, with no ticket", async () => {
     h.live = [other(1)]; h.saved = [other(1), savedCopy(), other(2)];
     await page();
     expect(screen.getByTestId("lean-look-market")).toBeTruthy();
-    expect(screen.queryByTestId("seat-close")).toBeNull();
+    for (const id of ["seat-close", "seat-open-close", "lean-position-close"]) expect(screen.queryByTestId(id)).toBeNull();
     expect(screen.queryByTestId("lean-trade-side")).toBeNull();
   });
 });

@@ -93,7 +93,7 @@ describe("P1 & P2: SeatTicket real-user failures", () => {
     fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
     const btn = screen.getByTestId("seat-submit") as HTMLButtonElement;
     expect(btn.disabled).toBe(false);
-    expect(btn.textContent).toBe("Deposit $100.00 and buy $50.00");
+    expect(btn.textContent).toBe("Deposit $100.00 and long BONK · $50.00");
   });
 
   it("REPRO (Idea #9): first-trade deposit confirmation timeout ('unknown') must lock seat-money with BoxNote warning to prevent double-deposit", async () => {

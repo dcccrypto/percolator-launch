@@ -2,15 +2,15 @@
 import { describe, expect, it } from "vitest";
 import { DARK_THEME, LIGHT_THEME } from "@/hooks/useChartTheme";
 import { tokensPer } from "@/lib/engine/per-token";
-import { CLOSE_COLOR, MARK_STALE_TEXT, MARK_TEXT, leanLines, type LeanLevels } from "@/lib/tv/lean/lines";
+import { CLOSE_COLOR, MARK_TEXT, leanLines, type LeanLevels } from "@/lib/tv/lean/lines";
 import { PositionLines } from "@/lib/tv/positionLines";
 import { ACCENT } from "@/lib/tv/theme";
 
-const none: LeanLevels = { mark: 34_600_000n, stale: false, entry: null, liq: null, close: null };
+const none: LeanLevels = { mark: 34_600_000n, entry: null, liq: null, close: null };
 
 describe("leanLines", () => {
   it("a market counting in 1,000 tokens: every level is one token's price", () => {
-    const l = leanLines({ mark: 34_600_000n, stale: false, entry: 35_000_000n, liq: 20_000_000n, close: 33_000_000n }, 1_000n, "dex", DARK_THEME);
+    const l = leanLines({ mark: 34_600_000n, entry: 35_000_000n, liq: 20_000_000n, close: 33_000_000n }, 1_000n, "dex", DARK_THEME);
     expect([l.mark!.price, l.entry!.price, l.liq!.price, l.close!.price]).toEqual([0.0346, 0.035, 0.02, 0.033]);
   });
   it("property, both ways, down to very small prices: price x tokens per unit is the signed number", () => {
@@ -18,13 +18,12 @@ describe("leanLines", () => {
     const rnd = (below: bigint) => (seed = (seed * 6_364_136_223_846_793_005n + 1n) % (1n << 64n)) % below;
     for (const unitExp of [-6, -9, -12]) for (let i = 0; i < 500; i++) {
       const per = tokensPer({ unitExp }), px = 1n + rnd(10n ** (1n + rnd(13n)));
-      const got = leanLines({ mark: px, stale: false, entry: px, liq: px, close: null }, per, "dex", DARK_THEME);
+      const got = leanLines({ mark: px, entry: px, liq: px, close: null }, per, "dex", DARK_THEME);
       for (const line of [got.mark!, got.entry!, got.liq!]) expect(BigInt(Math.round(line.price * Number(per) * 1e6))).toBe(px);
     }
   });
-  it("says Mark on the mark, and says it when the mark is not moving", () => {
+  it("no words lie on the mark: the key over the chart names it", () => {
     expect(leanLines(none, 1n, "dex", DARK_THEME).mark!.text).toBe(MARK_TEXT);
-    expect(leanLines({ ...none, stale: true }, 1n, "index", DARK_THEME).mark!.text).toBe(MARK_STALE_TEXT);
   });
   it("where the candles are the mark itself there is no second mark line", () => {
     expect(leanLines(none, 1n, "mark", DARK_THEME).mark).toBeUndefined();
