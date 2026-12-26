@@ -1,21 +1,30 @@
-# Lean beta documentation
+# Percolator on devnet: start in 5 minutes
 
-User-facing guides for the Percolator Lean beta (devnet). Written 21 Dec 2026 against percolator-lean `beta/rc-option-b` at `00cc9e17` and this repo's `feat/v22-app` at `65785b458`.
+Percolator lets you trade a token with leverage, long or short, or launch a market for a token yourself. Everything here runs on Solana devnet with test money. Test USDC has no value, and test markets can be reset at any time. This is beta software that nobody outside the project has audited.
 
-| Page | For | What it covers |
-|---|---|---|
-| [trader-guide.md](trader-guide.md) | Traders | Open and close, fees and spread, leverage, funding, liquidation, wind-down, with worked numbers |
-| [lp-guide.md](lp-guide.md) | Liquidity providers | Market liquidity and the option-B lock, BufferTranche, Earn vault, Stake, why LongTailVault is not offered |
-| [creator-guide.md](creator-guide.md) | Market creators | Launching, enabling trading, fees, price relay, what you can and cannot do |
-| [risk-disclosures.md](risk-disclosures.md) | Everyone | Every known limit, one line each, with a link to the spec |
-| [in-app-copy.md](in-app-copy.md) | App owner | Short strings for panels, tooltips and refusals that match these pages |
+## 1. Put your wallet on devnet
 
-Statements about money, protection or payouts were checked against a spec or source file by an independent review (see the PR). Where a source could not settle a point, the page says so or the point is left out; the risk page labels what is PROVEN, TESTED or ASSUMED.
+- **Phantom:** Settings, Developer Settings, Testnet Mode, Solana Devnet.
+- **Solflare:** Settings, Network, Devnet.
+- **Backpack:** Settings, Preferences, Solana, RPC Connection, Devnet.
 
-## Status of option B
+## 2. Get test funds
 
-"Option B" is the RiskController rule that locks all LP principal while any position is open (percolator-lean PR #31, branch `beta/rc-option-b`). It is the design chosen for the beta, but the PR is a draft and not merged, and devnet still runs the earlier RiskController build (v8c). Two details are still open decisions: whether wind-down should release the lock for plain LPs (it does in the PR; LongTailVault keeps its lock there), and the new rule `2 × trade fee ≤ spread`, which is a product change for every creator. Statements marked **(option B)** apply only once that build is deployed.
+Open **More**, then **Get test money** (`/faucet`), connect your wallet and press **Get free test money**. SOL, for network fees, comes only when your wallet is low on it. More devnet SOL: [faucet.solana.com](https://faucet.solana.com).
 
-## Not covered here
+## 3. Make a trade
 
-Mainnet operations, keeper and indexer running costs, and anything in a repo other than the two named above.
+1. Open **Trade** and pick a market.
+2. Choose **Long** (you gain when the price rises) or **Short** (you gain when it falls).
+3. **You put in** is the money for this one market. **Position size** is how large the position is.
+4. Press the button. The first time, your wallet asks once. That approval also lets this browser trade this market. The browser can never withdraw.
+5. To get out, press **Close**, then **Close all**. Then **Withdraw all**.
+
+## More
+
+- [Trading](trading.md)
+- [Launching a market and providing liquidity](launching.md)
+- [Risks and limits](risks.md)
+- [Trouble shooting](troubleshooting.md)
+
+Tell us what broke at the bottom of the **Try it** page (`/try`).
