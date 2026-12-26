@@ -16,7 +16,7 @@ import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { opensOn, tradesNow } from "@/lib/engine/market-heads";
-import { saidEarly } from "@/lib/engine/early-paint";
+import { earlySide, saidEarly } from "@/lib/engine/early-paint";
 import { useChoice, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { isCreator, useOrderedMarkets, usePositions } from "../shared";
@@ -96,7 +96,7 @@ export function useTradePage(marketProp?: string) {
   const lookOnly = !!m.isEarly && !(!!it && m.fromLive(it)) && (!!app.error || !!m.failing || unanswered || (m.earlyAt !== undefined && Date.now() - m.earlyAt >= MAX_TOTAL_AGE_MS));
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
-  const [side, setSide] = useChoice<"long" | "short">("order", seen ?? "", "long"), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
+  const [side, setSide] = useChoice<"long" | "short">("order", seen ?? "", earlySide() ?? "long"), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
   const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, lookOnly ? null : it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
   const row = usePositions().rows?.find((r) => r.key === it?.address.toBase58()), entry = row?.entry ?? null;
   // a market made a moment ago is in the list before its pool is (just-launched.ts): it is looked for until the pool is there too

@@ -17,7 +17,7 @@ import { errorCodeOf, sendPlan, ENGINE_TX_COMPUTE_UNITS } from "../../send";
 import { untilStopped } from "@/lib/engine/stopped";
 import { PressChanged } from "../../press";
 import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, type WalletLike } from "@/lib/tx";
-import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-raw-signer";
+import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-errors";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
 import { formatUnits } from "../../units";

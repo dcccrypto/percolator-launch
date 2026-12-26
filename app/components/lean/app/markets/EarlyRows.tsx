@@ -31,8 +31,8 @@ export const EarlyRows: FC = () => (
 
 /** the start page's list, and the whole list page, while their code is on the way */
 export const EarlyHomeList: FC = () => <div className="rounded-panel bg-panel"><EarlyRows /></div>;
-/** the list page's panel before its tabs and search: the same room is left above the rows */
-export const EarlyListPanel: FC = () => <div className="rounded-panel bg-panel"><div className="h-[38px] border-b border-line max-md:h-[138px]" /><EarlyRows /></div>;
+/** the list page's panel before its tabs and search: the same room is left above the rows. It fills the screen, so that what stands under the list is never seen to move away */
+export const EarlyListPanel: FC = () => <div className="min-h-dvh rounded-panel bg-panel"><div className="h-[38px] border-b border-line max-md:h-[138px]" /><EarlyRows /></div>;
 export const EarlyMarketsPage: FC = () => (
   <div data-engine="lean" className="mx-auto w-full max-w-[1600px] px-1 pb-6">
     <div className="min-h-16 px-3 pb-3 pt-4 max-md:min-h-[68px]"><h1 className="font-display text-title font-medium text-ink">Markets</h1></div>

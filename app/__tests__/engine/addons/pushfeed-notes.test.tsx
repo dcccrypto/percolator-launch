@@ -101,12 +101,16 @@ describe("/trade", () => {
     state.items = [mk({ priceCheck: "old", bySeat: true, seat: null })];
     render(<LeanTrade market={K(1).toBase58()} />);
     expect(screen.getByTestId("lean-price-warning").textContent).toContain("No fresh price on chain right now");
-    expect(screen.getByTestId("market-warning")).toBeTruthy();
+    expect(screen.queryByTestId("market-warning")).toBeNull(); // the line above it says it: one reason is said once
   });
   it("with price servers the ticket says it, not a line above that moves the buttons; other reasons stay above", () => {
     state.items = [mk({ priceCheck: "far", bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />); expect(screen.getByTestId("seat-ticket")).toBeTruthy();
     expect(screen.queryByTestId("lean-price-warning")).toBeNull(); expect(screen.queryByTestId("market-warning")).toBeNull(); cleanup();
     state.items = [mk({ priceCheck: "halted", bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />); expect(screen.getByTestId("lean-price-warning").textContent).toContain(RC.REFUSAL_TEXT.halted);
+  });
+  it("a second reason, not listed, gets its short word", () => {
+    state.items = [mk({ priceCheck: "halted", unlisted: true, bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />);
+    expect(screen.getByTestId("lean-price-warning").textContent).toContain(RC.REFUSAL_TEXT.halted); expect(screen.getByTestId("market-warning").textContent).toBe("Warning: not listed");
   });
   it("a market near its feed has no warning over it", () => {
     state.items = [mk({ bySeat: true, seat: null })];

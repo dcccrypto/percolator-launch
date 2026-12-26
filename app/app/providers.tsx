@@ -8,8 +8,6 @@ if (typeof globalThis.Buffer === "undefined") {
 import { FC, ReactNode } from "react";
 import { WalletProvider } from "@/components/providers/WalletProvider";
 import { ToastProvider } from "@/hooks/useToast";
-import { ToastContainer } from "@/components/ui/Toast";
-import { LotExpLoaderBridge } from "@/components/v22/LotExpLoaderBridge";
 import dynamic from "next/dynamic";
 import { ObsSelftest } from "@/components/obs/ObsSelftest";
 import { Toaster } from "@/components/lean/kit/toast";
@@ -20,6 +18,10 @@ import { isLeanEngine } from "@/lib/engine/config";
 // Lean build only: one engine adapter + add-on context shared by every page (components/lean/app). The rust build never loads the chunk.
 const LeanAppProvider = dynamic(() => import("@/components/lean/app/LeanAppProvider").then((m) => m.LeanAppProvider));
 const LEAN = isLeanEngine();
+
+// The older engine only (Lean renders its own toasts and has no lot exponents): neither the toast animation nor the SDK behind the loader is in a Lean first load.
+const ToastContainer = dynamic(() => import("@/components/ui/Toast").then((m) => m.ToastContainer));
+const LotExpLoaderBridge = dynamic(() => import("@/components/v22/LotExpLoaderBridge").then((m) => m.LotExpLoaderBridge));
 
 // Renders nothing; resumes this device's unfinished market registrations once the page has
 // loaded. Loaded after hydration so the keeper-registration client (and the SDK under it)
