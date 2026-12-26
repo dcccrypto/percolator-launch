@@ -16,12 +16,7 @@ vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await or
 /** the press that opens a market: its end is the test's */
 const open0 = vi.hoisted(() => ({ flow: null as null | (() => Promise<{ signature: string }>) }));
 vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>()), readMarketItems: async () => [], visibleItems: () => [] }));
-/** the press that puts a creator's fees into the liquidity: its end is the test's */
-const fees0 = vi.hoisted(() => ({ press: null as null | ((amount: bigint) => Promise<unknown>), chain: null as unknown }));
-vi.mock("@/lib/engine/addons/launcher/reinvest", async (o) => ({ ...(await o<object>()), addFeesFlow: (_d: unknown, a: { amount: bigint }) => fees0.press!(a.amount) }));
-vi.mock("@/lib/engine/addons/views/enable", async (o) => { const real = await o<typeof import("@/lib/engine/addons/views/enable")>(); return { ...real, openTradingFlow: async (...a: Parameters<typeof real.openTradingFlow>) => (open0.flow ? open0.flow() : real.openTradingFlow(...a)), readEnableChain: async (...a: Parameters<typeof real.readEnableChain>) => fees0.chain ?? real.readEnableChain(...a) }; });
-import { FeesToLiquidity } from "@/components/lean/addons/FeesToLiquidity";
-import { rememberFeesTo } from "@/lib/engine/addons/launcher/reinvest";
+vi.mock("@/lib/engine/addons/views/enable", async (o) => { const real = await o<typeof import("@/lib/engine/addons/views/enable")>(); return { ...real, openTradingFlow: async (...a: Parameters<typeof real.openTradingFlow>) => (open0.flow ? open0.flow() : real.openTradingFlow(...a)) }; });
 import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedOwner, REST_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
 import { STILL_OUT_TEXT } from "@/components/lean/BoxNote";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
@@ -58,14 +53,7 @@ const boxUi = (stage: "new" | "emptied") => async () => {
   return { presses, node: <EnableTradingBox item={item} id={mk} busy={false} connected wallet={me} onEnable={(a, settle) => { presses.push({ amount: a.lpAmount, settle: settle! }); }} /> };
 };
 
-const FM = k(), feesUi = async () => {
-  const presses: Press[] = [], e = { market: FM, record: k(), creator: me, claimable: 3n * U, claimed: 0n, shareBps: 6_800n, bufferBps: 1_200n, buffered: 0n, bufferWaits: 0n };
-  rememberFeesTo(FM.toBase58(), "liquidity"); fees0.chain = { stage: "ready", walletBalance: 5_000n * U, cfg: { lpAuth: me } };
-  fees0.press = (amount) => new Promise((ok, no) => { presses.push({ amount, settle: (o) => (o === "landed" ? ok({ signature: "s", amount }) : no(new Error(o === "failed" ? "User rejected the request." : "Confirmation timeout: tx may still land"))) }); });
-  return { presses, node: <FeesToLiquidity ctx={{} as never} wallet={me} e={e} after={noop} /> };
-};
 const BOXES: Box[] = [
-  { name: "a creator's fees into the liquidity", input: `fees-in-amount-${FM}`, submit: `fees-in-add-${FM}`, typed: "10", sends: 10n * U, start: "3", emptyActs: true, ui: feesUi },
   { name: "creator's liquidity out", input: `lpw-amount-${lpw}`, submit: `lpw-submit-${lpw}`, typed: "10", sends: 10n * U, ui: lpwUi },
   { name: "liquidity that opens a market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, start: "1000", emptyActs: true, ui: boxUi("new") },
   { name: "more liquidity for an emptied market", input: `enable-lp-${mk}`, submit: `enable-submit-${mk}`, typed: "2500", sends: 2500n * U, ui: boxUi("emptied") },
@@ -163,7 +151,7 @@ it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx
   expect(outside.sort()).toEqual(OTHER.sort());
 });
 const FOLLOW = ["LiquidityWithdrawPanel:lpw-amount", "BufferPanel:buffer-amount",
-  "SeatTicket:seat-money", "SeatTicket:seat-size-input", "SeatTicket:seat-amount", "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev", "FeesToLiquidity:fees-in-amount",
+  "SeatTicket:seat-money", "SeatTicket:seat-size-input", "SeatTicket:seat-amount", "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev",
   "AddLiquidity:add-liquidity-amount", "MoveMoney:move-money-amount"];
 /** the settings of a market that does not exist yet: each launch is a new market, its money goes in once, and the boxes keep what was typed when it stops (launch-token-panel.test.tsx) */
 const OTHER = ["LaunchSettings:launch-lp", "LaunchSettings:launch-buffer", "LaunchSettings:launch-spread", "LaunchSettings:launch-maxlev"];

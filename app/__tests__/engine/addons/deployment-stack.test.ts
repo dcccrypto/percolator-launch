@@ -6,7 +6,7 @@
 import { describe, it, expect } from "vitest";
 import { PublicKey } from "@solana/web3.js";
 import { deploymentFromManifest } from "@percolator/lean";
-import { ownCfgs, addonDeploymentFromManifest, addonCapabilities, isStackManifest, leanManifestFromStack } from "@/lib/engine/addons/deployment";
+import { addonDeploymentFromManifest, addonCapabilities, isStackManifest, leanManifestFromStack } from "@/lib/engine/addons/deployment";
 import journey from "../fixtures/stack-manifest.local.json";
 import rewrite from "../fixtures/stack-manifest.rewrite-local.json";
 import extras from "../fixtures/stack-manifest.local-extras-betagate.json";
@@ -66,15 +66,12 @@ describe("stack manifest (percolator-lean-stack/1)", () => {
     expect(addonCapabilities(withCfg)).toMatchObject({ leverageLimits: true, createMarket: true });
     expect([withCfg.risk?.program.toBase58(), withCfg.launcher?.program.toBase58()]).toEqual([id(1), id(3)]);
   });
-  it("a second launcher cfg is taken by its exact name only: an older cfg that the manifest keeps is not ours", () => {
+  it("only the launcher cfg of the exact name is ours: any other cfg the manifest keeps is not taken", () => {
     const id = (n: number) => new PublicKey(new Uint8Array(32).fill(n)).toBase58(), of = (more: object) => addonDeploymentFromManifest({ ...journey, singletons: { ...journey.singletons, ...more } }).launcher!;
-    const own = (more: object) => ownCfgs(of(more)).map(String), A = journey.singletons.launcherCfg;
-    expect(own({})).toEqual([A]); expect(own({ launcherCfgBuffer: null })).toEqual([A]);
-    expect(own({ launcherCfgFirst: id(7), launcherCfgDelay300: id(8) })).toEqual([A]);
-    expect(own({ launcherCfgBuffer: id(9), launcherCfgFirst: id(7) })).toEqual([A, id(9)]);
-    for (const bad of ["x", 5, A]) expect(() => of({ launcherCfgBuffer: bad })).toThrow(/launcherCfgBuffer/);
+    expect(of({}).cfg.toBase58()).toBe(journey.singletons.launcherCfg);
+    for (const more of [{ launcherCfgFirst: id(7), launcherCfgDelay300: id(8) }, { launcherCfgBuffer: id(9), launcherCfgFirst: id(7) }]) expect(of(more)).toEqual(of({}));
     const plain = (cfgBuffer?: string) => addonDeploymentFromManifest({ launcher: { program: id(1), cfg: id(2), cfgBuffer } }).launcher!;
-    expect(ownCfgs(plain(id(3))).map(String)).toEqual([id(2), id(3)]); expect(ownCfgs(plain()).map(String)).toEqual([id(2)]); expect(() => plain(id(2))).toThrow(/cfgBuffer/);
+    expect(plain(id(3))).toEqual(plain()); expect(plain(id(3)).cfg.toBase58()).toBe(id(2));
   });
   it("refuses a stack manifest of another schema, and a malformed key", () => {
     expect(() => addonDeploymentFromManifest({ ...journey, schema: "percolator-lean-stack/2" })).toThrow(/schema/);

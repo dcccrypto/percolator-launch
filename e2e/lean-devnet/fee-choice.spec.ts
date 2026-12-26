@@ -1,6 +1,6 @@
 /**
- * One fee split, pressed through: the launch page offers no choice, the finished page says the creator's part, and the fees go into the market's liquidity from My markets, once together with the claim and
- * once from the wallet after a claim. LAUNCH_TOKEN = a mint whose price feed runs.
+ * One fee split, pressed through: the launch page offers no choice, the finished page says the creator's part, and after a trade the creator claims the fees to the wallet on My markets.
+ * LAUNCH_TOKEN = a mint whose price feed runs.
  */
 import { test, expect, type Page } from "@playwright/test";
 import { Keypair } from "@solana/web3.js";
@@ -24,7 +24,6 @@ async function step(page: Page, name: string, f: () => Promise<string | void>) {
 }
 const id = (page: Page, x: string) => page.getByTestId(x).first();
 const said = async (page: Page, x: string) => ((await id(page, x).innerText({ timeout: 5_000 }).catch(() => "")) || "").replace(/\s+/g, " ").trim();
-const dollars = async (page: Page, x: string) => Number((await said(page, x)).match(/\$([\d,]+\.\d+)/)?.[1]?.replace(/,/g, "") ?? "0");
 const fits = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), "wider than the screen").toBeLessThanOrEqual(1);
 /** in and out again: 0.1 % on the way in, from the trader and from the pool as the other side: $0.20 in all for $100 */
 async function round(page: Page, usd: string) {
@@ -44,16 +43,5 @@ test("the creator's fees", async ({ page, context }) => {
   const market = (await id(page, "launch-done").getAttribute("data-market"))!;
   await step(page, "first trade", async () => { await id(page, "launch-trade").click(); await expect(id(page, "seat-money")).toBeVisible({ timeout: 150_000 }); await id(page, "seat-money").fill("200"); await round(page, "100"); return page.url(); });
   const mine = async () => { await page.goto("/my-markets"); await expect(id(page, `lean-my-market-${market}`)).toBeVisible({ timeout: 90_000 }); await expect(id(page, `earnings-${market}`)).toBeVisible({ timeout: 60_000 }); await fits(page); };
-  const trade = async () => { await page.goto(`/trade/${market}`); };
-  let first = 0;
-  const pool = () => dollars(page, `lean-my-market-liquidity-${market}`);
-  const add = async (typed?: string) => {
-    const shut = page.getByTestId(`fees-in-open-${market}`); if (await shut.count()) await shut.first().click();
-    if (typed) await id(page, `fees-in-amount-${market}`).fill(typed);
-    await expect(id(page, `fees-in-add-${market}`)).toBeEnabled({ timeout: 60_000 }); const amount = await id(page, `fees-in-amount-${market}`).inputValue(), had = signer.approvals; await id(page, `fees-in-add-${market}`).click();
-    await expect(id(page, `fees-in-said-${market}`)).toContainText("is in your liquidity now", { timeout: 60_000 }); expect(signer.approvals - had).toBe(1); return amount;
-  };
-  await step(page, "claim and add in one press", async () => { await mine(); first = await pool(); const amount = await add(); expect(Number(amount)).toBeGreaterThan(0.12); expect(Number(amount)).toBeLessThan(0.15); await expect(id(page, `earnings-claimable-${market}`)).toHaveText("$0.00", { timeout: 30_000 }); await expect(id(page, `fees-in-none-${market}`)).toBeVisible({ timeout: 30_000 }); return `$${amount}: ${await said(page, `fees-in-said-${market}`)} ${await said(page, `earnings-${market}`)}`; });
-  await step(page, "more fees, claimed to the wallet", async () => { await trade(); await round(page, "100"); await round(page, "100"); await mine(); await expect(id(page, `earnings-claim-${market}`)).toBeEnabled({ timeout: 30_000 }); await id(page, `earnings-claim-${market}`).click(); await expect(id(page, `earnings-said-${market}`)).toContainText("in your wallet", { timeout: 60_000 }); return said(page, `earnings-said-${market}`); });
-  await step(page, "added from the wallet, typed", async () => { const amount = await add("0.25"); expect(Number(amount)).toBe(0.25); await expect(id(page, `fees-in-none-${market}`)).toBeVisible({ timeout: 30_000 }); return `$${amount}; liquidity ${first} -> ${await pool()}`; });
+  await step(page, "fees claimed to the wallet", async () => { await mine(); await expect(id(page, `earnings-claim-${market}`)).toBeEnabled({ timeout: 30_000 }); await id(page, `earnings-claim-${market}`).click(); await expect(id(page, `earnings-said-${market}`)).toContainText("in your wallet", { timeout: 60_000 }); await expect(id(page, `earnings-claimable-${market}`)).toHaveText("$0.00", { timeout: 30_000 }); return said(page, `earnings-said-${market}`); });
 });

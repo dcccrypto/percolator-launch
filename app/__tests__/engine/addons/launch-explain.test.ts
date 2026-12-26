@@ -4,7 +4,7 @@ import { leverageFor, leverageSteps, launchDials, LEVERAGE_CHOICES, openMoney } 
 import { liveTarget, type LimitsInput } from "@/lib/engine/addons/views/limits";
 import { choiceProblems, choicesOf } from "@/lib/engine/addons/token-launch";
 
-const U = 1_000_000n, split = { protocolBps: 2_000n, bufferBps: 1_200n };
+const U = 1_000_000n, split = { protocolBps: 2_000n, bufferBps: 1_200n, liquidityBps: 0n };
 /** the app's copy of RiskController.liveTarget on a healthy market that has had time to rise */
 const onChain = (lpEquity: bigint, cap?: bigint) => {
   const d = launchDials(cap);
@@ -36,7 +36,10 @@ describe("leverage as the form says it", () => {
 
 describe("what one trader opening a position is worth to the creator", () => {
   it("$100 at 1% spread: $1 spread, $0.10 fee twice, $0.136 to claim", () => {
-    expect(openMoney(100n * U, 100n, split)).toEqual({ spread: U, fee: 100_000n, poolFee: 100_000n, claim: 136_000n, buffer: 24_000n, net: 1_036_000n });
+    expect(openMoney(100n * U, 100n, split)).toEqual({ spread: U, fee: 100_000n, poolFee: 100_000n, claim: 136_000n, buffer: 24_000n, intoLiquidity: 0n, net: 1_036_000n });
+  });
+  it("with a part for the liquidity, that part counts in what the creator is ahead", () => {
+    expect(openMoney(100n * U, 100n, { protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n })).toEqual({ spread: U, fee: 100_000n, poolFee: 100_000n, claim: 32_000n, buffer: 32_000n, intoLiquidity: 96_000n, net: 1_028_000n });
   });
   it("is the chain's own split of a $120 open (devnet, market 2Jki: 240000 waiting)", () => {
     const m = openMoney(120n * U, 100n, split);

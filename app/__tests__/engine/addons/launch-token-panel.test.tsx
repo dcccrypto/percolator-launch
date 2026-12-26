@@ -3,10 +3,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
-const h = vi.hoisted(() => ({ wallet: {} as object, flow: vi.fn(), unfinished: [] as unknown[], chain: null as object | null }));
+const h = vi.hoisted(() => ({ wallet: {} as object, flow: vi.fn(), unfinished: [] as unknown[], chain: null as object | null, split: null as object | null }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => h.wallet }));
 vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readEnableChain: async () => { if (!h.chain) throw new Error("not read"); return h.chain; } }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
+vi.mock("@/lib/engine/addons/launcher/earnings", async (o) => ({ ...(await o<object>()), readSplit: async () => { if (!h.split) throw new Error("not read"); return h.split; } }));
 vi.mock("@/lib/engine/addons/token-launch", async (o) => ({ ...(await o<object>()), launchTokenFlow: (...a: unknown[]) => h.flow(...a), unfinishedHere: async () => h.unfinished }));
 import { SWRConfig } from "swr";
 import { LaunchTokenPanel, type LaunchTokenPanelProps } from "@/components/lean/addons/LaunchTokenPanel";
@@ -34,7 +35,7 @@ const search = async (q: string) => { fireEvent.change(screen.getByTestId("token
 const open = async (p: Partial<LaunchTokenPanelProps> = {}) => { const r = render(<SWRConfig value={{ provider: () => new Map() }}><LaunchTokenPanel ctx={ctx} usdcBalance={5_000n * U} {...p} /></SWRConfig>); await tick(1); return r; };
 const picked = async (p: Partial<LaunchTokenPanelProps> = {}) => { const r = await open(p); await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${good}`)); await tick(50); return r; };
 const text = (id: string) => screen.queryByTestId(id)?.textContent ?? null, submit = () => screen.getByTestId("launch-submit") as HTMLButtonElement;
-beforeEach(() => { vi.useFakeTimers(); resetFeedCache(); flags = []; funded = true; searches.length = 0; offers.length = 0; h.flow.mockReset(); h.unfinished = []; h.chain = null; h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t, signAllTransactions: async (t: unknown) => t }; api.mockClear(); vi.stubGlobal("fetch", api); });
+beforeEach(() => { vi.useFakeTimers(); resetFeedCache(); flags = []; funded = true; searches.length = 0; offers.length = 0; h.flow.mockReset(); h.unfinished = []; h.chain = null; h.split = null; h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t, signAllTransactions: async (t: unknown) => t }; api.mockClear(); vi.stubGlobal("fetch", api); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("choosing a token", () => {
@@ -105,6 +106,21 @@ describe("before the press", () => {
   });
   it("no spread under 1 % can be chosen, and the server's own is the first choice", async () => { await picked(); const s = screen.getByTestId("launch-spread") as HTMLInputElement; expect(s.value).toBe("2%"); fireEvent.change(s, { target: { value: "0.2" } }); fireEvent.blur(s); expect(s.value).toBe("1%"); expect((screen.getByTestId("dial-spread-less") as HTMLButtonElement).disabled).toBe(true); });
   it("on a phone nothing asks for more than two narrow columns", async () => { const { container } = await picked(); for (const g of container.querySelectorAll<HTMLElement>(".grid")) expect(g.className).not.toMatch(/(^|\s)grid-cols-([3-9]|\[)/); });
+});
+
+describe("one fee split", () => {
+  const waits = { bufDelay: 4_500n, bufCooldown: 150n };
+  it.each([
+    ["three parts", { protocolBps: 2_000n, bufferBps: 1_200n, liquidityBps: 0n }, "Fees: you 68%, buffer 12%, protocol 20%", "68% of it is yours, see My markets"],
+    ["four parts", { protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n }, "Fees: your liquidity 48%, you 16%, buffer 16%, protocol 20%", "16% of it is yours and 48% goes into your liquidity, see My markets"],
+  ])("%s: no choice is shown and none is sent; the launch page and the finished page say the creator's part", async (_n, split, page, done) => {
+    h.split = { ...split, ...waits }; const market = key().toBase58(); let end!: (x: object) => void; h.flow.mockReturnValue(new Promise((r) => { end = r; }));
+    await picked({ ctx: { conn: { getAccountInfo: async () => null }, dep: { launcher: { cfg: key() }, pushFeed: {} } } as never });
+    expect(document.querySelector('[data-testid^="fee-choice"], [data-testid="launch-rewards"]')).toBeNull(); expect(document.body.textContent).not.toMatch(/fees go to/i); expect(text("launch-split")).toBe(page);
+    fireEvent.click(submit()); await tick(10); expect(Object.keys((h.flow.mock.calls[0]![1] as { choices: object }).choices).sort()).toEqual(["bufAmount", "lpAmount", "spreadBps"]);
+    await act(async () => { end({ market, record: key().toBase58(), state: { stage: "ready" }, signatures: [] }); await vi.advanceTimersByTimeAsync(50); });
+    expect(text("done-fee")).toContain(done);
+  });
 });
 
 describe("the press", () => {

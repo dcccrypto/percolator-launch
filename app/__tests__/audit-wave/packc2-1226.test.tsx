@@ -1,47 +1,17 @@
 // @vitest-environment happy-dom
-/** Pack C 2 (rw-final-appc-1226-r2, FAIL 7.4): each finding with the reviewer's repro as a row. */
+/** Pack C 2 (rw-final-appc-1226-r2, FAIL 7.4): each finding with the reviewer's repro as a row. Its rows on the box "add your fees to the liquidity" (2, and two of 8) went with the box (one fee split, 26 Dec). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import { Keypair, PublicKey } from "@solana/web3.js";
-import { SWRConfig } from "swr";
+import { Keypair } from "@solana/web3.js";
 
-const h = vi.hoisted(() => ({
-  wallet: {} as object, chain: null as object | null, mode: "unclear", sends: [] as { amount: bigint; filled?: boolean }[], real: false,
-  fees: null as Map<string, unknown> | null, record: null as object | null, market: null as object | null, seatNow: null as ((v: unknown) => object) | null, items: [] as unknown[],
-}));
+const h = vi.hoisted(() => ({ wallet: {} as object, seatNow: null as ((v: unknown) => object) | null }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => h.wallet, useConnectionCompat: () => ({ connection: null }) }));
-vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/my-markets" }));
-vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readEnableChain: async () => h.chain, planProvide: async () => ({ label: "add", instructions: [], signers: [] }) }));
-vi.mock("@/lib/engine/addons/launcher/earnings", async (o) => { const real = await o<typeof import("@/lib/engine/addons/launcher/earnings")>(); return { ...real, readEarnings: async (...a: Parameters<typeof real.readEarnings>) => h.fees ?? real.readEarnings(...a) }; });
-vi.mock("@/lib/engine/addons/launcher/reinvest", async (o) => {
-  const real = await o<typeof import("@/lib/engine/addons/launcher/reinvest")>();
-  return { ...real, addFeesFlow: async (...a: Parameters<typeof real.addFeesFlow>) => {
-    if (h.real) return real.addFeesFlow(...a);
-    h.sends.push({ amount: a[1].amount, filled: a[1].filled });
-    if (h.mode === "unclear") throw new Error("Confirmation timeout (90s) — tx may still land. Check explorer: abc");
-    if (h.mode === "declined") throw new Error("User rejected the request.");
-    return { signature: "s", amount: a[1].amount };
-  } };
-});
-vi.mock("@percolator/lean", async (o) => {
-  const real = await o<typeof import("@percolator/lean")>(), L = real.companions.launcher;
-  return { ...real, parseMarket: (b: Buffer) => (h.market ?? real.parseMarket(b)), companions: { ...real.companions, launcher: { ...L, parseMarketRecord: (b: Buffer) => h.record ?? L.parseMarketRecord(b) } } };
-});
 vi.mock("@/lib/engine/addons/seat/orders", async (o) => { const real = await o<typeof import("@/lib/engine/addons/seat/orders")>(); return { ...real, mayTrade: (...a: Parameters<typeof real.mayTrade>) => !!h.seatNow || real.mayTrade(...a), parseSeat: (...a: Parameters<typeof real.parseSeat>) => h.seatNow?.(a[3]) ?? real.parseSeat(...a) }; });
 const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000_000n as bigint | null }));
-vi.mock("@/components/lean/app/LeanAppProvider", () => ({
-  useLeanAccount: () => ({ ...acc, actions: { busy: null }, quoteDecimals: 6, vault: null, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }),
-  useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: {}, error: null } }),
-  useLeanMarkets: () => ({ items: h.items, lpResults: [], pressCount: 0, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
-}));
+vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({ ...acc, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
-import { FeesToLiquidity } from "@/components/lean/addons/FeesToLiquidity";
 import { LaunchRisk } from "@/components/lean/addons/LaunchSettings";
 import { SeatTicket } from "@/components/lean/addons/SeatTicket";
-import LeanMyMarkets from "@/components/lean/app/pages/LeanMyMarkets";
-import { NOT_WAITING, addFeesFlow, rememberFeesTo } from "@/lib/engine/addons/launcher/reinvest";
-import { readEarnings, type Earnings } from "@/lib/engine/addons/launcher/earnings";
-import { depositUnclear } from "@/lib/engine/addons/views/enable";
 import { openQty } from "@/lib/engine/addons/seat/cost";
 import { LIFE, Lane, type Socket } from "@/lib/engine/addons/seat/servers";
 import { seatOrder, type TradeDeps } from "@/lib/engine/addons/seat/flow";
@@ -50,56 +20,16 @@ import { usePoolPrice } from "@/lib/live/page-price";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { fixtureLimits } from "../engine/addons/limits-fixture";
 
 const U = 1_000_000n, key = () => Keypair.generate().publicKey, me = key();
 const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
-beforeEach(() => { vi.useFakeTimers(); __forgetTypedForTest(); window.localStorage.clear(); Object.assign(h, { mode: "unclear", sends: [], real: false, fees: null, record: null, market: null, seatNow: null, items: [] }); h.wallet = { publicKey: me }; acc.wallet = me; h.chain = { stage: "ready", lpEquity: 1_000n * U, lpAuth: me, cfg: { lpAuth: me, lpPortfolio: key() }, walletBalance: 100n * U }; });
+beforeEach(() => { vi.useFakeTimers(); __forgetTypedForTest(); window.localStorage.clear(); h.seatNow = null; h.wallet = { publicKey: me }; acc.wallet = me; });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
-const earned = (o: Partial<Earnings> = {}): Earnings => ({ market: key(), record: key(), creator: me, claimable: 5n * U, claimed: 0n, shareBps: 6_800n, bufferBps: 1_200n, buffered: 0n, bufferWaits: 0n, ...o });
 
 describe("1: the loss line says its condition", () => {
   it("$276 is the worst run with nobody pushing the price, in the same sentence", () => {
     render(<LaunchRisk />); expect(screen.getByTestId("launch-loss-tests").textContent).toContain("In our tests with nobody pushing the price, the worst run lost $276 of $1,000.");
-  });
-});
-
-describe("2: an amount that the page filled in never outlives what waits in the market", () => {
-  const box = async () => {
-    const e = earned(), id = e.market.toBase58(), cache = new Map(); rememberFeesTo(id, "liquidity");
-    const ui = (x: Earnings) => <SWRConfig value={{ provider: () => cache as never }}><FeesToLiquidity ctx={{} as never} wallet={me} e={x} after={async () => {}} /></SWRConfig>;
-    const r = render(ui(e)); await tick(20);
-    const input = () => screen.getByTestId(`fees-in-amount-${id}`) as HTMLInputElement, button = () => screen.getByTestId(`fees-in-add-${id}`) as HTMLButtonElement;
-    return { input, button, waits: async (v: bigint) => { r.rerender(ui({ ...e, claimable: v })); await tick(20); }, press: async () => { fireEvent.click(button()); await tick(50); } };
-  };
-  it("an add that landed with its answer lost: nothing stays filled in, nothing goes a second time", async () => {
-    const b = await box(); await b.press(); expect(b.input().value).toBe("");
-    await b.waits(0n); await tick(95_000); expect([b.input().value, b.button().disabled]).toEqual(["", true]);
-    await b.press(); expect(h.sends).toEqual([{ amount: 5n * U, filled: true }]);
-  });
-  it("an add that did not land: nothing is filled in until it is known, then what still waits", async () => {
-    const b = await box(); await b.press(); expect(b.input().value).toBe(""); await tick(95_000); expect(b.input().value).toBe("5");
-  });
-  it("declined: the page's own amount still follows the chain", async () => {
-    h.mode = "declined"; const b = await box(); await b.press(); await b.waits(7n * U); expect(b.input().value).toBe("7"); await b.waits(0n); expect(b.input().value).toBe("");
-  });
-  it.each(["declined", "unclear"])("an amount the person typed stays (%s)", async (mode) => {
-    h.mode = mode; const b = await box(); fireEvent.change(b.input(), { target: { value: "3" } }); await b.press(); await b.waits(0n); await tick(95_000);
-    expect(b.input().value).toBe("3"); expect(h.sends).toEqual([{ amount: 3n * U, filled: false }]);
-  });
-  /** the real press: the chain says `claimable` waits; the sender is the wallet's and the network's */
-  const press = (claimable: bigint, filled: boolean) => {
-    h.real = true; const market = key(); h.fees = new Map([[market.toBase58(), earned({ market, claimable })]]);
-    const d = { ctx: { conn: {}, dep: {}, lean: { isTransientError: () => false, explainError: () => "refused" } }, wallet: { publicKey: me, signTransaction: async (t: unknown) => t }, sleep: async () => {},
-      sender: async ({ wallet }: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }) => { await wallet.signTransaction({}); return "sig"; } } as never;
-    return { market, sent: addFeesFlow(d, { market, record: key(), amount: 5n * U, filled }) };
-  };
-  it("the page's amount is refused when the chain no longer holds it (the page's read was behind): it is not taken from the wallet", async () => {
-    await expect(press(0n, true).sent).rejects.toThrow(NOT_WAITING);
-  });
-  it("8: a typed amount goes from the wallet, and a confirmed add ends its own hold", async () => {
-    const p = press(0n, false); expect(await p.sent).toEqual({ signature: "sig", amount: 5n * U }); expect(depositUnclear(p.market)).toBe(false);
   });
 });
 
@@ -157,20 +87,6 @@ describe("8: guards that a row now notices", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, headers: { get: () => null }, json: async () => ({ px: 1.5, ageMs: 6_001 }) })));
     const r = renderHook(() => usePoolPrice("Mtooold")); await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); }); // no timer runs
     expect(r.result.current).toBeNull();
-  });
-  it.each([[0, false], [1, false], [2, true], [3, true]])("earnings of a market with status %i say ended %s", async (status, ended) => {
-    const program = key(), cfg = key(), market = key(), record = key(), percolator = key();
-    h.record = { cfg, market, creator: me, marketId: 1n, protocolBps: 2_000n, bufferBps: 1_200n, cumCreator: 0n, cumBuffer: 0n }; h.market = { marketId: 1n, status, rewardAccrued: 0n };
-    const ctx = { dep: { launcher: { program, cfg } }, lean: { deployment: { programs: { percolator } } }, conn: { getMultipleAccountsInfo: async (k: PublicKey[]) => k.map((x) => ({ owner: x.equals(market) ? percolator : program, data: Buffer.alloc(8) })) } };
-    expect((await readEarnings(ctx as never, [record])).get(market.toBase58())!.ended).toBe(ended);
-  });
-  it.each([["old", true], [undefined, false]] as const)("My markets, price check %s: the fees box warns %s", async (priceCheck, warns) => {
-    const relay = { mode: 1, version: 3, fundCarry: 0n, carrySign: 0, halt: 0, multBps: 10_000n, minFundDt: 0n, cumFundE6: 0n, crankCount: 0n, lastPushSlot: 0n } as never;
-    const fm = { markPrice: P, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 100n << 16n | 100n << 32n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: PREM_ZERO };
-    const it0 = item({ address: key(), funding: fundingView(relay, fm, 1040n), riskCfg: key(), creator: me, record: key(), nowSlot: 1040n, priceCheck, trading: { stage: "ready", lpAuth: me, lpEquity: 100n * U } });
-    h.items = [it0]; h.fees = new Map([[it0.address.toBase58(), earned({ market: it0.address })]]); rememberFeesTo(it0.address.toBase58(), "liquidity");
-    render(<SWRConfig value={{ provider: () => new Map() }}><LeanMyMarkets /></SWRConfig>); await tick(100);
-    expect(screen.getByTestId(`fees-in-${it0.address.toBase58()}`)).toBeTruthy(); expect(!!screen.queryByTestId(`fees-in-stale-${it0.address.toBase58()}`)).toBe(warns);
   });
 });
 

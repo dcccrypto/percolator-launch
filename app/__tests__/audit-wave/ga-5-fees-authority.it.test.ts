@@ -1,12 +1,11 @@
 // @vitest-environment node
-/** council r2 risk: a creator's fees in every state of the market, fees put into the liquidity after the price stopped, an LP authority that is not the creator, two equal and opposite absent traders, the sentence about a cut gain */
+/** council r2 risk: a creator's fees in every state of the market, the fees claimed and put into the liquidity after the price stopped, an LP authority that is not the creator, two equal and opposite absent traders, the sentence about a cut gain */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keypair, type PublicKey } from "@solana/web3.js";
 import { STATUS, companions, resolveMarket, startWindDown } from "@percolator/lean";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { planClaim, readEarnings } from "@/lib/engine/addons/launcher/earnings";
-import { addFeesProblem, planAddFees } from "@/lib/engine/addons/launcher/reinvest";
-import { readEnableChain } from "@/lib/engine/addons/views/enable";
+import { planProvide, readEnableChain } from "@/lib/engine/addons/views/enable";
 import { lockLine, planLpWithdraw, readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
 import { readPools } from "@/lib/engine/addons/my-money";
 import { planEndMarket, planLeave, planClear } from "@/lib/engine/addons/seat/plans";
@@ -47,9 +46,9 @@ describe.skipIf(!SDK)("a creator's fees", () => {
   it("into the liquidity when the price has stopped and somebody is in: is it offered, and does it come back?", async () => {
     const t = await world(), me = t.creator.publicKey; await t.other(2_000n * U, 20n * U); t.w.warp(100_000n); invalidateReads();
     const ata = getAssociatedTokenAddressSync(t.w.mint.publicKey, me), src = t.w.tokenAccount(me, 500n * U); t.w.send([createAssociatedTokenAccountIdempotentInstruction(me, ata, me, t.w.mint.publicKey), createTransferInstruction(src, ata, me, 500n * U)], [t.creator]).must();
-    const st = await readEnableChain(t.ctx, t.x.market, me), e = (await readEarnings(t.ctx, [t.x.record])).get(t.x.market.toBase58())!, problem = addFeesProblem(st, me, e.claimable, 400n * U), before = await t.read();
-    const { plan } = await planAddFees({ ctx: t.ctx }, me, { market: t.x.market, record: t.x.record, amount: 400n * U }, st, e.claimable), r = await t.go(plan, t.creator), after = await t.read();
-    say(`price ${100_000n} slots old: the page's reason against it: ${problem}; ${r}; balance ${before.book!.capital} -> ${after.book!.capital}, locked ${after.locked}, end in ${after.end}; out now: ${await t.out()}`);
+    const st = await readEnableChain(t.ctx, t.x.market, me), before = await t.read();
+    expect(await t.go(planClaim(t.ctx, { record: t.x.record, payer: me }), t.creator)).toBe("sent"); const r = await t.go(planProvide(t.ctx, { creator: me, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: 400n * U }), t.creator), after = await t.read();
+    say(`price ${100_000n} slots old: closed ${st.closed}, stays ${st.stays}; ${r}; balance ${before.book!.capital} -> ${after.book!.capital}, locked ${after.locked}, end in ${after.end}; out now: ${await t.out()}`);
     t.w.warp(130_000n); const now = await t.read(); say(`a day: end ${now.end} ${await t.go(planEndMarket(t.ctx, { cfgAddress: now.cfgAddress, wallet: me }), t.creator)}; out: ${await t.out()}`); expect((await t.read()).book!.capital).toBe(0n);
   }, 120_000);
 });

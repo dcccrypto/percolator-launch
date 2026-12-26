@@ -12,7 +12,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const knob = (id: string) => screen.getByTestId(`${id}-knob`), inputOf = (id: string) => screen.getByTestId(id) as HTMLInputElement, off = (id: string) => (screen.getByTestId(id) as HTMLButtonElement).disabled;
 /** the number drawn over the box while nobody types in it */
 const shown = (id: string) => inputOf(id).nextElementSibling!.textContent;
-const split = { protocolBps: 2_000n, bufferBps: 1_200n, bufDelay: 100n, bufCooldown: 100n } as never;
+const split = { protocolBps: 2_000n, bufferBps: 1_200n, liquidityBps: 0n, bufDelay: 100n, bufCooldown: 100n } as never;
 const terms = { spreadBps: 100, oiCapUsd: 1_000_000 } as never;
 /** the settings as the page holds them; `now()` is what a press would send */
 function open({ busy = false, depth = 50_000_000 as number | null } = {}) {
@@ -104,6 +104,11 @@ describe("the picture follows the dials", () => {
   it("the ring and a sentence warn where the liquidity is too much for the token; not known is not warned about as if it were", () => {
     open({ depth: 200_000 }); expect(screen.getByTestId("dial-liquidity-warns")).toBeTruthy(); expect(screen.queryByTestId("launch-thin")).toBeNull(); fireEvent.keyDown(knob("dial-liquidity"), { key: "End" }); expect(screen.getByTestId("launch-thin").textContent).toContain("Too much for this token"); cleanup();
     open({ depth: null }); expect(screen.queryByTestId("dial-liquidity-warns")).toBeNull();
+  });
+  it("with a part for the liquidity the page says all four, and the net counts the liquidity's part", () => {
+    render(<LaunchSettings terms={terms} depthUsd={null} lp="1000" setLp={vi.fn()} buf="200" setBuf={vi.fn()} spreadBps={100} setSpread={vi.fn()} maxLevX100={undefined} setMaxLev={vi.fn()} split={{ protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n, bufDelay: 100n, bufCooldown: 100n }} busy={false} />);
+    expect(screen.getByTestId("launch-split").textContent).toBe("Fees: your liquidity 48%, you 16%, buffer 16%, protocol 20%");
+    expect(screen.getByTestId("launch-earn-net").textContent).toBe("+$10.28"); // $10 spread + $0.32 to claim + $0.96 into the liquidity - $1 of fee the liquidity pays
   });
   it("no place for a choice of where the fees go: there is one split (decided 26 Dec)", () => {
     render(<LaunchSettings terms={terms} depthUsd={null} lp="1000" setLp={vi.fn()} buf="200" setBuf={vi.fn()} spreadBps={100} setSpread={vi.fn()} maxLevX100={undefined} setMaxLev={vi.fn()} split={split} busy={false} />);

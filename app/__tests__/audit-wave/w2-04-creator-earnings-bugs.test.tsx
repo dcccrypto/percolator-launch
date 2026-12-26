@@ -35,7 +35,7 @@ vi.mock("@/lib/engine/addons/launcher/open", async (o) => ({ ...(await o<object>
 import { EarningsTotal, MarketEarnings, useClaim } from "@/components/lean/addons/CreatorEarnings";
 
 const k = () => Keypair.generate().publicKey;
-const mk = (claimable: bigint, claimed: bigint, creator: PublicKey): Earnings => ({ market: k(), record: k(), creator, claimable, claimed, shareBps: 6_800n });
+const mk = (claimable: bigint, claimed: bigint, creator: PublicKey): Earnings => ({ market: k(), record: k(), creator, claimable, claimed, shareBps: 6_800n, bufferBps: 1_200n, liquidityBps: 0n, intoLiquidity: 0n, liquidityWaits: 0n });
 const mapOf = (list: Earnings[], f: (e: Earnings) => Partial<Earnings> = () => ({})) => new Map(list.map((e) => [e.market.toBase58(), { ...e, ...f(e) }]));
 
 function Page({ list, wallet }: { list: Earnings[]; wallet: PublicKey }) {

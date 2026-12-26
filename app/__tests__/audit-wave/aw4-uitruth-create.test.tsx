@@ -7,7 +7,7 @@ import { Dial, stepFrom } from "@/components/lean/addons/Dial";
 import { LaunchRisk, LaunchSettings, LEVERAGE_STOPS, LIQUIDITY_STOPS, SPREAD_STOPS } from "@/components/lean/addons/LaunchSettings";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
-const split = { protocolBps: 2_000n, bufferBps: 1_200n, bufDelay: 100n, bufCooldown: 100n } as never, terms = { spreadBps: 100, oiCapUsd: 1_000_000 } as never;
+const split = { protocolBps: 2_000n, bufferBps: 1_200n, liquidityBps: 0n, bufDelay: 100n, bufCooldown: 100n } as never, terms = { spreadBps: 100, oiCapUsd: 1_000_000 } as never;
 function open() {
   let now!: { spread: number; lev: bigint | undefined };
   const Page = () => {
