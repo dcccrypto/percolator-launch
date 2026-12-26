@@ -8,7 +8,7 @@ export { Button, ButtonLink, BusyButton, IconButton, buttonCls, type ButtonKind,
 export { Amount, Fact, Facts, Figure, Stat, StatTile } from "./figure";
 export { Chip, Empty, NextStep, Notice, Rows, Side, Skeleton, StatusWord } from "./state";
 export { Help } from "./help";
-export { Field, SearchField, TextField, isTyping } from "./field";
+export { Field, SearchField, TextArea, TextField, isTyping } from "./field";
 export { Quick, Segmented, Slider, Tabs, type Option } from "./choice";
 export { DataTable, TwoLines, nextSortState, sortRows, type Column, type SortState } from "./table";
 export { Dialog, Menu, Sheet, menuItemCls, type LayerProps } from "./layer";

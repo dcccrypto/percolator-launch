@@ -7,6 +7,7 @@ import { useMenuDismiss } from "@/hooks/useMenuDismiss";
 import { copyAddress } from "@/lib/copy-address";
 import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
+import { getNetwork } from "@/lib/config";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { usePrivyAvailable } from "@/hooks/usePrivySafe";
 import { useWalletAdapterAvailable } from "@/hooks/useWalletAdapterAvailable";
@@ -159,13 +160,13 @@ const ConnectButtonAdapterInner: FC = () => {
               {publicKey.toBase58()}
             </div>
             <div className="my-1 h-px bg-line" />
-            <Link
+            {getNetwork() === "mainnet" ? null : <Link
               href="/faucet"
               onClick={() => setMenuOpen(false)}
               className={menuItemCls}
             >
               Get test funds
-            </Link>
+            </Link>}
             <button
               data-k="item"
               type="button"
