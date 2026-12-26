@@ -94,7 +94,7 @@ export const LeanPlainChart: FC<{ slab: string; provider: ChartDataProvider; lin
         </div>
       </div>
       <div className="relative min-h-0 flex-1">
-        <div ref={box} className="h-[clamp(380px,56svh,620px)] w-full lg:h-full" />
+        <div ref={box} className="h-[clamp(220px,28svh,380px)] w-full md:h-[clamp(380px,56svh,620px)] lg:h-full" />
         {state !== "bars" && (
           <div role="status" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
             {state === "loading" ? "Loading price history" : state === "empty" ? "No price history yet" : "Price history could not be loaded"}
