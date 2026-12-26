@@ -38,12 +38,12 @@ describe("one press", () => {
     expect(sent[0]!.w).toMatchObject({ buys: true, qty: (100n * U * U) / P, reduceOnly: false }); expect(sent[0]!.w.worst).toBeGreaterThan(P); expect(sent[0]!.w.worst).toBeLessThan((P * 105n) / 100n); expect(sent[0]!.first).toBeUndefined();
   });
   it("the first trade brings its money and says what is allowed; not more than the wallet has", () => {
-    show(desk({ view: null, mayTrade: false })); expect(box("seat-money").value).toBe("100"); type("seat-money", "200"); type("seat-size-input", "50"); expect(btn("seat-submit").textContent).toMatch(/^Deposit \$200.* and buy/); expect(screen.getByTestId("seat-consent").textContent).toMatch(/never withdraw/);
+    show(desk({ view: null, mayTrade: false })); expect(box("seat-money").value).toBe("100"); type("seat-money", "200"); type("seat-size-input", "50"); expect(btn("seat-submit").textContent).toMatch(/^Deposit \$200.* and long NEET/); expect(screen.getByTestId("seat-consent").textContent).toMatch(/never withdraw/);
     type("seat-money", "6000"); expect(btn("seat-submit").disabled).toBe(true); expect(screen.getByTestId("seat-money-short")).toBeTruthy(); type("seat-money", "200"); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first!.amount).toBe(200n * U);
   });
   it("until this browser has looked for its key nobody is asked to allow anything, and nothing is sent", () => {
-    show(desk({ mayTrade: false, knows: false })); type("seat-size-input", "50"); expect(screen.queryByTestId("seat-consent")).toBeNull(); expect(btn("seat-submit").textContent).toMatch(/^Buy/); expect(btn("seat-submit").disabled).toBe(true);
-    cleanup(); show(desk({ mayTrade: false })); expect(screen.getByTestId("seat-consent")).toBeTruthy(); expect(btn("seat-submit").textContent).toMatch(/^Allow and buy/); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first).toEqual({ amount: 0n });
+    show(desk({ mayTrade: false, knows: false })); type("seat-size-input", "50"); expect(screen.queryByTestId("seat-consent")).toBeNull(); expect(btn("seat-submit").textContent).toMatch(/^Long NEET/); expect(btn("seat-submit").disabled).toBe(true);
+    cleanup(); show(desk({ mayTrade: false })); expect(screen.getByTestId("seat-consent")).toBeTruthy(); expect(btn("seat-submit").textContent).toMatch(/^Allow and long NEET/); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first).toEqual({ amount: 0n });
   });
 });
 
@@ -83,12 +83,12 @@ describe("what it costs is said before the press", () => {
   it("a crowded side: the dearer price before anybody types, and the order is sent with a limit beyond it", () => {
     show(desk(), crowd(17n * U)); expect(Number(text("seat-cost")!.replace(/[^0-9.]/g, ""))).toBeGreaterThan(1.5); type("seat-size-input", "100"); const about = Number(text("seat-expected")!.slice(1)); expect(about).toBeGreaterThan(101.5);
     fireEvent.click(btn("seat-submit")); expect(Number(sent[0]!.w.worst) / 1e6).toBeGreaterThan(about); cleanup(); __forgetTypedForTest();
-    show(desk(), crowd(17n * U), false); expect(text("seat-expected")).toBe("from $99.00"); expect(text("seat-off")).toBe("from −1.00%"); expect(screen.getByText("You get in at")).toBeTruthy(); // the other side is not crowded
+    show(desk(), crowd(17n * U), false); expect(text("seat-expected")).toBe("from $99.00"); expect(text("seat-off")).toBe("−1.00%"); expect(screen.getByText("You get in at")).toBeTruthy(); // the other side is not crowded
   });
   it("an order that would be refused names no price; one that closes costs no spread and no fee", () => {
     show(desk(), crowd(0n)); type("seat-size-input", "2100"); expect([text("seat-expected"), text("seat-cost")]).toEqual(["–", "–"]); cleanup(); __forgetTypedForTest();
     const view = seat({ side: "long", size: 10n * U }); show(desk({ view }), crowd(17n * U), false); type("seat-size-input", "100"); expect(screen.getByText("Cost to close")).toBeTruthy(); expect([text("seat-expected"), text("seat-cost")]).toEqual(["$100.00", "0.00% · $0.00"]);
-    expect(text("seat-close-about")).toBe("Closes at about $100.00, the price now. No spread, no fee."); expect(text("seat-close-worst")).toBe("at least $97.00");
+    expect(text("seat-close-about")).toBe("Closes at about $100.00, the price now. No spread, no fee."); expect(text("seat-close-worst")).toBe("At least $97.00");
   });
 });
 
@@ -171,11 +171,11 @@ describe("close", () => {
   });
   it("the token's pool has crashed: every number says so, and the second press agrees to that price", () => {
     const L = P / 20n, lane = { alive: 3, away: false, slot: 1000n, prices: [L, L, L], capUsd: 10_000n * U, minUsd: 5n * U }, view = seat({ side: "long", size: (100n * U * U) / P }); let dropped = 0;
-    render(<SeatClose it={item()} d={desk({ view, lane, far: null })} />); expect(btn("seat-close").textContent).toBe("Close all $5"); expect(screen.getByTestId("seat-close-worst").textContent).toMatch(/pool is 95% below the price shown/); expect(screen.queryByTestId("seat-far")).toBeNull(); cleanup();
+    render(<SeatClose it={item()} d={desk({ view, lane, far: null })} />); expect(btn("seat-close").textContent).toBe("Close all $5.00"); expect(screen.getByTestId("seat-close-worst").textContent).toMatch(/pool is 95% below the price shown/); expect(screen.queryByTestId("seat-far")).toBeNull(); cleanup();
     render(<SeatClose it={item()} d={desk({ view, lane, far: { share: 25 }, dropFar: () => { dropped++; } })} />); expect(screen.getByTestId("seat-far").textContent).toMatch(/Closing 25% now fills near .*about \$1\.2/);
     fireEvent.click(btn("seat-far-yes")); expect(closed).toEqual([[P, 25, L]]); fireEvent.click(btn("seat-far-no")); expect(dropped).toBe(1); cleanup();
     // the price has caught up in the meantime: nothing is left to ask
-    render(<SeatClose it={item()} d={desk({ view, far: { share: 25 } })} />); expect(screen.queryByTestId("seat-far")).toBeNull(); expect(btn("seat-close").textContent).toBe("Close all $100");
+    render(<SeatClose it={item()} d={desk({ view, far: { share: 25 } })} />); expect(screen.queryByTestId("seat-far")).toBeNull(); expect(btn("seat-close").textContent).toBe("Close all $100.00");
   });
 });
 void PublicKey;

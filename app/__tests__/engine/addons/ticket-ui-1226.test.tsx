@@ -72,8 +72,8 @@ describe("a working button", () => {
     const r = render(view(desk()));
     fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
     const button = () => screen.getByTestId("seat-submit") as HTMLButtonElement, pressed = button().textContent!;
-    expect(pressed).toMatch(/^Deposit \$100.* and buy \$/);
-    // the deposit has landed, the order is still out: the page would now say "Allow and buy"
+    expect(pressed).toMatch(/^Deposit \$100.* and long RAY · \$/);
+    // the deposit has landed, the order is still out: the page would now say "Allow and long"
     r.rerender(view(desk({ view: seat(), busy: "buy" })));
     expect(button().textContent).toContain(pressed);
     expect(button().textContent).toContain("Confirm in wallet");
@@ -83,6 +83,6 @@ describe("a working button", () => {
     r.rerender(view(desk({ view: seat(), busy: "buy", status: { tone: "busy", stage: "held", text: "x" } })));
     expect(button().textContent).toContain("Checking");
     expect(button().textContent).not.toContain("Filling");
-    for (const cls of ["h-auto!", "min-h-[var(--btn-h-lg)]", "whitespace-normal"]) expect(button().className).toContain(cls);
+    for (const cls of ["h-auto!", "min-h-11", "whitespace-normal"]) expect(button().className).toContain(cls);
   });
 });

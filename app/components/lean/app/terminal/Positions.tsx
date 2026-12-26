@@ -68,9 +68,9 @@ export const Positions: FC<{ p: OpenPositions; market: string; d: SeatDesk; onCl
   const busy = markets.busy !== null || account.actions.busy !== null, asked = rows?.find((r) => r.key === at);
   if (!account.wallet) return <p className="px-3 py-3 text-soft">Connect a wallet to see your positions.</p>;
   const closeOf = (r: PositionRow): ReactNode => {
-    const B = (o: { off?: boolean; busy?: boolean; run: () => void }) => <Button size="s" data-testid="lean-position-close" disabled={o.off} busy={o.busy} onClick={o.run}>Close</Button>;
-    if (r.key === market && r.item?.bySeat) return B({ off: d.busy !== null, busy: d.busy === "close", run: onClose });
-    if (r.item?.bySeat) return <Button size="s" data-testid="lean-position-manage" aria-label={`Close ${r.name}`} onClick={() => setAt(r.key)}>Close</Button>;
+    const B = (o: { off?: boolean; busy?: boolean; /** a close is asked for and not filled yet */ asked?: boolean; run: () => void }) => <Button size="s" data-testid="lean-position-close" disabled={o.off} busy={o.busy} onClick={o.run}>{o.asked ? "Closing…" : "Close"}</Button>;
+    if (r.key === market && r.item?.bySeat) return B({ off: d.busy !== null, busy: d.busy === "close", asked: d.view?.seat.asked, run: onClose });
+    if (r.item?.bySeat) return <Button size="s" data-testid="lean-position-manage" aria-label={`Close ${r.name}`} onClick={() => setAt(r.key)}>{r.item.seat?.seat.asked ? "Closing…" : "Close"}</Button>;
     if (r.item?.riskCfg) return <>{B({ off: busy, busy: markets.busy === "close position", run: () => void markets.closePosition(r.item!.riskCfg!) })}{closeNote(r.item) ? <span data-testid="lean-close-old-price" className="block whitespace-normal text-[11px] text-warn">{closeNote(r.item)}</span> : null}</>;
     if (r.core && !r.core.foreign && !r.core.noMatcher) return B({ off: busy, run: () => void account.actions.close(r.core!.marketId, r.core!.side === "long" ? r.core!.size : -r.core!.size) });
     return <span className="text-label text-soft">no close here</span>;

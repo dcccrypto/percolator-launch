@@ -12,13 +12,13 @@ import { MarketFigures } from "./InfoSheet";
 import { EntryNow, HealthWord, Positions, Profit, liqOf, openProfit, type OpenPositions } from "./Positions";
 import { Liquidations, MINE, Trades } from "./Trades";
 
-const Card: FC<{ r: PositionRow; onClose: () => void }> = ({ r, onClose }) => {
+export const Card: FC<{ r: PositionRow; /** a close is asked for and not filled yet */ asked: boolean; onClose: () => void }> = ({ r, asked, onClose }) => {
   const c = liqOf(r);
   return (
     <section data-testid="lean-position-strip" data-side={r.side} aria-label="Your position here" className="grid shrink-0 gap-[3px] bg-panel px-3.5 py-2">
       <div className="flex items-center justify-between gap-3"><span className="flex items-center gap-2"><span className="font-semibold">Your position</span><Side side={r.side} lever={r.leverX10 === undefined ? null : leverText(r.leverX10 / 10)} /></span><Profit r={r} under={false} /></div>
       <div className="flex items-center justify-between gap-3 text-soft"><span className="truncate"><span className="fig text-[0.96em]">{moneyText(r.notional)}</span> · <EntryNow r={r} /></span><HealthWord h={r.health} /></div>
-      <div className="flex items-center justify-between gap-3 text-soft"><span className="truncate">Liquidation <span className="fig text-[0.96em]">{c ? (c.none ? "none" : c.main) : "–"}</span></span><Button size="s" data-testid="lean-phone-close" onClick={onClose}>Close</Button></div>
+      <div className="flex items-center justify-between gap-3 text-soft"><span className="truncate">Liquidation <span className="fig text-[0.96em]">{c ? (c.none ? "none" : c.main) : "–"}</span></span><Button size="s" data-testid="lean-phone-close" onClick={onClose}>{asked ? "Closing…" : "Close"}</Button></div>
     </section>
   );
 };
@@ -47,7 +47,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
           </div>
         )}
       </div>
-      {row ? <Card r={row} onClose={() => (it.bySeat ? onClose() : setOpen(true))} /> : others > 0 ? (
+      {row ? <Card r={row} asked={!!d.view?.seat.asked} onClose={() => (it.bySeat ? onClose() : setOpen(true))} /> : others > 0 ? (
         <button type="button" data-k="others" onClick={() => setView("positions")} className="flex min-h-10 shrink-0 cursor-pointer items-center justify-between gap-3 bg-panel px-3.5 text-soft"><span>{others === 1 ? "1 position" : `${others} positions`} in other markets</span><span className="fig text-[0.96em]">{moneyText(openProfit(p.rows), { signed: true })}</span></button>
       ) : null}
       <div data-testid="lean-order-bar" className="grid shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2">

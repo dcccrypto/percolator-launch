@@ -120,6 +120,7 @@ describe("pages", () => {
     expect(screen.getByTestId("lean-paused").textContent).toContain("No live price");
     expect(screen.queryByTestId("lean-halted")).toBeNull();
     expect(screen.queryByTestId("lean-stale")).toBeNull();
+    fireEvent.click(screen.getByTestId("lean-market-select-open"));
     const opts = Array.from(screen.getByTestId("lean-market-select").querySelectorAll("[data-testid=lean-market-option]")).map((o) => o.getAttribute("data-value"));
     expect(new Set(opts)).toEqual(new Set([K(1).toBase58(), K(2).toBase58()]));
   });
@@ -139,6 +140,7 @@ describe("pages", () => {
     const theirs = { ...mk(5, FRESH, unset), creator: Keypair.generate().publicKey };
     state.items = [mk(1, STALE), mk(2, FRESH), mine, held, theirs];
     render(<LeanTrade market={K(2).toBase58()} />);
+    fireEvent.click(screen.getByTestId("lean-market-select-open"));
     const opts = Array.from(screen.getByTestId("lean-market-select").querySelectorAll("[data-testid=lean-market-option]")).map((o) => o.getAttribute("data-value"));
     expect(new Set(opts)).toEqual(new Set([K(2).toBase58(), K(3).toBase58(), K(4).toBase58()]));
   });

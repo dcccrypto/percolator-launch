@@ -6,7 +6,7 @@
  * so clicking "Close" in the Positions tab sends a fast-fill order that Core refuses instead of clearing the position.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { STATUS } from "@percolator/lean";
 
@@ -18,11 +18,11 @@ const h = vi.hoisted(() => ({
   clearCalls: 0,
 }));
 
-vi.mock("next/navigation", () => ({ useParams: () => ({ slab: (h.item as { address: PublicKey }).address.toBase58() }), useRouter: () => ({ push: () => {} }) }));
+vi.mock("next/navigation", () => ({ useParams: () => ({ slab: (h.item as { address: PublicKey }).address.toBase58() }), useRouter: () => ({ push: () => {} }), usePathname: () => `/trade/${(h.item as { address: PublicKey }).address.toBase58()}` }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: h.wallet }) }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
 vi.mock("@/components/lean/app/trade/LeanChart", () => ({ LeanChart: () => <div data-testid="mock-chart" /> }));
-vi.mock("@/components/lean/app/trade/MarketBar", () => ({ MarketBar: () => <div data-testid="mock-bar" /> }));
+vi.mock("@/components/lean/app/trade/MarketBar", async (o) => ({ ...(await o<object>()), MarketBar: () => <div data-testid="mock-bar" /> }));
 vi.mock("@/hooks/lean/addons/useLivePrice", async (o) => ({
   ...(await o<object>()),
   useLivePrices: () => () => ({ px: 100_000_000n, state: "live" as const }),
@@ -94,14 +94,17 @@ describe("P4: Wind-down / nothingLeft market Positions tab Close button", () => 
     // Yet PositionsTable in the Dock shows a "Close" button that calls d.close() (fast-fill, refused on wind-down)!
     const dockClose = screen.queryByTestId("lean-position-close");
     if (dockClose) fireEvent.click(dockClose);
+    // its sheet offers the same way out as the order box, and no close through the servers
+    if (dockClose) { const sheet = within(screen.getByTestId("close-here")); expect(sheet.getByTestId("seat-clear")).toBeTruthy(); expect(sheet.queryByTestId("seat-close")).toBeNull(); }
     expect(h.closeCalls).toBe(0);
   });
 
-  it("CONTROL (Idea #15): on an active (status=0) seat market with normal position, Positions tab Close button calls d.close()", () => {
+  it("CONTROL (Idea #15): on an active (status=0) seat market with normal position, Positions tab Close button opens the close sheet, and its button calls d.close()", () => {
     setup(STATUS.ACTIVE, 5n * U);
     render(<LeanTrade />);
     const dockClose = screen.getByTestId("lean-position-close");
-    fireEvent.click(dockClose);
+    fireEvent.click(dockClose); expect(h.closeCalls).toBe(0);
+    fireEvent.click(within(screen.getByTestId("close-here")).getByTestId("seat-close"));
     expect(h.closeCalls).toBe(1);
   });
 
