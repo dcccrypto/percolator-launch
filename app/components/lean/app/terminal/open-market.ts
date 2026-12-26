@@ -12,8 +12,9 @@ const decoded = (s: string): string => { try { return decodeURIComponent(s); } c
 export const marketInPath = (path: string | null | undefined): string | undefined => { const m = /^\/trade\/([^/?#]+)/.exec(path ?? ""); return m ? decoded(m[1]!) : undefined; };
 /** next/navigation follows history.pushState: usePathname has the new address at once, Back goes to the market before */
 export function openMarket(address: string): void { if (marketInPath(window.location.pathname) !== address) window.history.pushState(null, "", `/trade/${address}`); }
-/** for a link: a plain press stays on the page, a new tab or window is still the browser's */
+/** for a link: on the trade page a plain press stays on the page; a new tab or window is still the browser's, and so is the way there from any other page */
 export const openHere = (address: string, then?: () => void) => (e: MouseEvent): void => {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-  e.preventDefault(); openMarket(address); then?.();
+  if (/^\/trade(\/|$)/.test(window.location.pathname)) { e.preventDefault(); openMarket(address); }
+  then?.();
 };

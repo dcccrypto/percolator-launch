@@ -7,7 +7,8 @@ import { useParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { useLeanApp } from "../LeanAppProvider";
-import { HistoryTable, StatusBadge, useMarketNames, useOrderedMarkets } from "../shared";
+import { StatusBadge, useOrderedMarkets } from "../shared";
+import { Trades } from "../terminal/Trades";
 import { DeploymentGate, Empty, RETRYING_TEXT, PageShell, Panel, Stat, StatGrid, mono, shortKey } from "../ui";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
@@ -17,7 +18,6 @@ const fmtTime = (iso?: string) => (iso ? new Date(iso).toLocaleString() : "–")
 
 function Profile({ wallet }: { wallet: string }) {
   const t = useIndexerTrades({ trader: wallet, limit: 500 });
-  const names = useMarketNames();
   const m = useOrderedMarkets();
   const s = useMemo(() => {
     const rows = t.rows;
@@ -48,7 +48,7 @@ function Profile({ wallet }: { wallet: string }) {
         )}
         {capped ? <p className="mt-3 text-label text-soft">Based on the latest 500 trades.</p> : null}
       </Panel>
-      <HistoryTable trader={wallet} names={names} limit={50} testid="lean-trader-history" />
+      <Panel title="Trades" pad={false}><Trades trader={wallet} limit={50} testid="lean-trader-history" label="Trades of this wallet" /></Panel>
       <Panel title="Markets launched" testid="lean-trader-created" pad={false}>
         {!m.items ? <p className="px-3 pb-3 text-soft">{m.error ? RETRYING_TEXT : "Loading…"}</p> : created.length === 0 && (listIncomplete(m.items) || feedUnchecked(m.items, wallet)) ? (
           <p data-testid="lean-trader-created-unread" className="px-3 pb-3 text-soft">This wallet's markets could not be loaded right now. It retries on its own.</p>

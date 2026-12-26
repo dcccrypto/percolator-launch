@@ -12,7 +12,7 @@ import { ActionStatus, usd } from "../ui";
 import { AfterOrderLines } from "./AfterOrderLines";
 import { useCoreOrder, type Markets } from "./core-order";
 
-const line = "text-[12px] leading-4 text-warn";
+const line = "text-label text-warn";
 export const CoreTicket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boolean) => void }> = ({ it, m, buys, setBuys }) => {
   const { a, seatsOnly, box, inUsd, equity, max, noFree, size, per, q, connected, hasAccount, busy, blocked, gate, tooBig, notional, asset, feeBps, spreadBps, canSend, flip, setQty, lev, maxLev, setLev, send, held } = useCoreOrder({ it, m, buys });
   return (

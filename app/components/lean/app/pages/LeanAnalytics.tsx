@@ -9,8 +9,9 @@ import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { useLeanApp } from "../LeanAppProvider";
-import { HistoryTable, LiquidationsTable, StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useMarketNames, useOrderedMarkets } from "../shared";
-import { DeploymentGate, Empty, Retrying, Notice, PageShell, Panel, Stat, StatGrid, mono, shortKey, usd } from "../ui";
+import { StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useOrderedMarkets } from "../shared";
+import { Liquidations, Trades } from "../terminal/Trades";
+import { DeploymentGate, Empty, Retrying, PageShell, Panel, Stat, StatGrid, mono, shortKey, usd } from "../ui";
 import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { closeLine } from "@/lib/engine/addons/seat/read";
 import { MarketImg } from "../TokenImg";
@@ -51,13 +52,12 @@ function PriceLine({ rows, per }: { rows: IndexerTrade[]; /** tokens in one unit
 }
 
 function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
-  const names = useMarketNames();
   const addr = it.address.toBase58();
   const t = useIndexerTrades({ market: addr, limit: 500 });
   const day = t.rows?.filter(within24h);
   const vol = day?.reduce((s, r) => s + notionalOf(r), 0);
   const line = it.margins ? (it.bySeat ? closeLine(it.margins, !!it.limitsInput?.book) : it.margins.mmBps) : null;
-  const li = it.limitsInput?.market, lim = it.limits;
+  const lim = it.limits;
   const oiNote = (v: bigint | undefined) => (v === undefined ? "–" : usd((v * it.markPrice) / 1_000_000n, 0));
   return (
     <>
@@ -86,8 +86,8 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
       <Panel testid="lean-analytics-price" title="Price (fills)" pad={false}>
         {!t.enabled ? <p className="px-4 pb-4 text-body text-soft">No indexer is configured for this build.</p> : !t.rows ? <p className="px-4 pb-4 text-body text-soft">{t.error ?? "Loading…"}</p> : <PriceLine rows={t.rows} per={tokensPer(it)} />}
       </Panel>
-      <HistoryTable market={addr} title="Recent trades" testid="lean-analytics-history" limit={25} names={names} />
-      <LiquidationsTable market={addr} names={names} testid="lean-analytics-liquidations" />
+      <Panel title="Recent trades" pad={false}><Trades market={addr} limit={25} testid="lean-analytics-history" /></Panel>
+      <Panel title="Liquidations" pad={false}><Liquidations market={addr} testid="lean-analytics-liquidations" /></Panel>
       <p className="text-body"><Link className="underline" href={`/trade/${addr}`}>Trade {name}</Link></p>
     </>
   );
@@ -95,7 +95,6 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
 
 function Overview() {
   const m = useOrderedMarkets();
-  const names = useMarketNames();
   const t = useIndexerTrades({ limit: 1000 }, 30_000);
   const liq = useLiquidations({});
   const live = m.ordered.filter((x) => marketGroup(x) === "live");
@@ -148,7 +147,7 @@ function Overview() {
           </Panel>
         )}
       {/* every liquidation the indexer has, all markets, newest first */}
-      <LiquidationsTable names={names} />
+      <Panel title="Liquidations" pad={false}><Liquidations /></Panel>
     </>
   );
 }

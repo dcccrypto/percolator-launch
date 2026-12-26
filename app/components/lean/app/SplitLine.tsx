@@ -23,7 +23,7 @@ export function splitParts(p: PnlParts): SplitPart[] {
 export const signedUsd = (v: bigint): string => `${cents(v) > 0n ? "+" : ""}${pnlText(v)}`;
 
 export const SplitLine: FC<{ p: PnlParts; testid: string; className?: string; /** where a row has little room: the whole of it is behind the mark beside the figure */ short?: boolean }> = ({ p, testid, className = "", short }) => (
-  <div data-testid={testid} className={`flex flex-wrap gap-x-3 text-[12px] leading-[18px] text-[var(--text-secondary)] ${className}`}>
+  <div data-testid={testid} className={`flex flex-wrap gap-x-3 text-label text-[var(--text-secondary)] ${className}`}>
     {splitParts(p).map((x) => (
       <span key={x.id} className="min-w-0">{short ? x.short : x.label} <span data-testid={`${testid}-${x.id}`} className="whitespace-nowrap tabular-nums" style={{ ...mono, color: pnlTone(x.v) ?? "var(--text)" }}>{signedUsd(x.v)}</span></span>
     ))}
