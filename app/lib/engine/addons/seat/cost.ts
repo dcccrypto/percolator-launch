@@ -10,7 +10,7 @@ import { GAP_MAX_BPS, basePrice, middle, pricesKnown } from "./servers";
 import type { SideUse } from "./size-cost";
 
 const BPS = 10_000n, U = 1_000_000n;
-const abs = (x: bigint) => (x < 0n ? -x : x);
+const abs = (x: bigint) => (x < 0n ? -x : x), cdiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
 
 /** the price now: the middle one of the servers' prices; the market's own while they say nothing */
 export function priceNow(prices: readonly bigint[], mark: bigint): bigint {
@@ -44,9 +44,9 @@ export function expectedFill(a: Ask): Expected | null {
   if (px === undefined) return null;
   // of an order that turns a position round, only the part that opens pays
   const closing = (a.held > 0n && !a.buys) || (a.held < 0n && a.buys) ? (abs(a.held) < a.qty ? abs(a.held) : a.qty) : 0n;
-  const feeBps = (a.feeBps * (a.qty - closing)) / a.qty;
-  const worse = a.buys ? px - now : now - px, fee = (px * feeBps) / BPS, over = opens ? (abs(px - base) * BPS + base / 2n) / base : 0n, spread = opens ? (over < input!.cfg.spreadBps ? over : input!.cfg.spreadBps) : 0n;
-  return { px, now, offBps: (worse * BPS) / now, spreadBps: spread, crowdBps: over - spread, feeBps, totalBps: ((worse + fee) * BPS) / now, usd: ((worse + fee) * a.qty) / U, opens, use: opens ? sideUse(input, a.buys, a.qty - closing) : null };
+  const opening = a.qty - closing, feeBps = (a.feeBps * opening + a.qty / 2n) / a.qty;
+  const worse = a.buys ? px - now : now - px, /* the program's own sum, rounded up; whole basis points of the whole order would leave out some of it */ fee = cdiv(px * opening * a.feeBps, U * BPS), over = opens ? (abs(px - base) * BPS + base / 2n) / base : 0n, spread = opens ? (over < input!.cfg.spreadBps ? over : input!.cfg.spreadBps) : 0n;
+  return { px, now, offBps: (worse * BPS) / now, spreadBps: spread, crowdBps: over - spread, feeBps, totalBps: (worse * a.qty * BPS + px * opening * a.feeBps) / (now * a.qty), usd: (worse * a.qty) / U + fee, opens, use: opens ? sideUse(input, a.buys, opening) : null };
 }
 
 export const pct = (bps: bigint): string => `${(Number(bps) / 100).toFixed(2)}%`;
