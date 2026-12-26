@@ -2,7 +2,7 @@
 /** The post-build guards: check-bundle-buffer skips unless the build is Lean; check-bundle-e2e-wallet refuses the test wallet on a production build. */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -55,4 +55,18 @@ describe("check-bundle-e2e-wallet", () => {
     expect(run("check-bundle-e2e-wallet.mjs", [marked], { VERCEL_ENV: "production" }).code).toBe(1);
     expect(run("check-bundle-e2e-wallet.mjs", [clean], { VERCEL_ENV: "production" }).code).toBe(0);
   });
+});
+
+describe("check-bundle-styles", () => {
+  const theme = "@theme inline {\n  --color-soft: var(--x); /* type --text-old: 9px; */\n  --text-body: 13px;     --text-body--line-height: 18px;\n  --text-cell: 0.96em;\n  --radius-panel: 4px;\n}\nbody { font-size: 13px; }";
+  const good = ".rounded-panel{border-radius:4px}.text-body{font-size:13px;line-height:18px}.text-cell{font-size:.96em}";
+  it("a build that kept an older design's sizes is refused; the source's own passes, minified or by a variable", async () => {
+    const { missing, wanted } = await import("../../scripts/check-bundle-styles.mjs");
+    expect(wanted(theme).map((x: string[]) => x[0])).toEqual(["text-body", "text-cell", "rounded-panel"]);
+    expect(missing(theme, good)).toEqual([]);
+    expect(missing(theme, good.replace("border-radius:4px", "border-radius:var(--radius-panel)") + ":root{--radius-panel:4px}")).toEqual([]);
+    expect(missing(theme, good.replace(/\.text-body\{[^}]*\}/, ""))).toEqual([".text-body { font-size: 13px }"]);
+    expect(missing(theme, good.replace("font-size:13px", "font-size:16px"))).toEqual([".text-body { font-size: 13px }"]);
+  });
+  it("runs in the build, before anything is served", () => { expect(readFileSync(path.join(process.cwd(), "package.json"), "utf8")).toContain("next build && node scripts/check-bundle-styles.mjs"); });
 });
