@@ -70,9 +70,17 @@ export const MarketLabel: FC<{ it: Partial<Pick<MarketItem, "mint" | "official" 
  * The words are in the page also while shut.
  */
 export const Help: FC<{ /** what it explains, for a screen reader */ label: string; children: ReactNode; testid?: string; /** the side of the mark the box hangs from */ align?: "left" | "right" }> = ({ label, children, testid, align = "left" }) => {
-  const [open, setOpen] = useState(false), box = useRef<HTMLSpanElement>(null), note = useRef<HTMLSpanElement>(null), [shift, setShift] = useState(0), id = useId();
-  // it stays on the screen wherever the mark stands
-  useLayoutEffect(() => { if (!open || !note.current) { setShift(0); return; } const r = note.current.getBoundingClientRect(), w = document.documentElement.clientWidth; setShift(r.right > w - 8 ? w - 8 - r.right : r.left < 8 ? 8 - r.left : 0); }, [open]);
+  const [open, setOpen] = useState(false), box = useRef<HTMLSpanElement>(null), note = useRef<HTMLSpanElement>(null), [shift, setShift] = useState(0), [fit, setFit] = useState<{ up: boolean; max: number } | null>(null), id = useId();
+  // it stays on the screen wherever the mark stands: moved sideways, and where it would run under the bottom bar of a phone, hung on the side of the mark with more room and scrolled inside
+  useLayoutEffect(() => {
+    if (!open || !note.current || !box.current) { setShift(0); setFit(null); return; }
+    const r = note.current.getBoundingClientRect(), w = document.documentElement.clientWidth;
+    setShift(r.right > w - 8 ? w - 8 - r.right : r.left < 8 ? 8 - r.left : 0);
+    const floor = window.innerHeight - (document.querySelector<HTMLElement>('[aria-label="Bottom tab bar"]')?.offsetHeight ?? 0) - 8;
+    if (r.bottom <= floor) return;
+    const below = floor - r.top, above = box.current.getBoundingClientRect().top - 72; // 72: the header and a gap
+    setFit({ up: above > below, max: Math.max(120, above, below) });
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const out = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); }, key = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
@@ -84,7 +92,7 @@ export const Help: FC<{ /** what it explains, for a screen reader */ label: stri
       {/* the mark is small, the place to press it is 40 px */}
       <button type="button" data-testid={testid} aria-label={`About ${label}`} aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}
         className={`relative inline-flex h-4 !min-h-0 w-4 items-center justify-center rounded-full border border-[var(--border-hover)] text-[10px] font-semibold leading-none text-[var(--text-secondary)] transition-colors before:absolute before:-inset-3 before:content-[''] hover:border-[var(--accent-text)] hover:text-[var(--accent-text)] ${ring}`}>?</button>
-      <span ref={note} id={id} role="note" hidden={!open} style={shift ? { translate: `${shift}px 0` } : undefined} className={`absolute top-6 z-30 w-64 max-w-[calc(100vw-3rem)] whitespace-normal rounded-sm border border-[var(--border-hover)] bg-[var(--bg-surface)] p-3 text-left text-[12px] font-normal normal-case leading-[18px] tracking-normal text-[var(--text)] shadow-lg ${align === "right" ? "right-0" : "left-0"}`}>{children}</span>
+      <span ref={note} id={id} role="note" hidden={!open} style={{ ...(shift ? { translate: `${shift}px 0` } : {}), ...(fit ? { maxHeight: `${fit.max}px`, overflowY: "auto" } : {}) }} className={`absolute ${fit?.up ? "bottom-6" : "top-6"} z-30 w-64 max-w-[calc(100vw-3rem)] whitespace-normal rounded-sm border border-[var(--border-hover)] bg-[var(--bg-surface)] p-3 text-left text-[12px] font-normal normal-case leading-[18px] tracking-normal text-[var(--text)] shadow-lg ${align === "right" ? "right-0" : "left-0"}`}>{children}</span>
     </span>
   );
 };
@@ -109,7 +117,7 @@ export const AddressLine: FC<{ address: string; label?: string; /** without its 
 export const BusyButton: FC<Omit<ButtonProps, "loading" | "iconLeft" | "iconRight"> & { busy?: boolean; /** what it is doing, short: "Approve in wallet" */ busyText?: string }> = ({ busy = false, busyText, disabled, children, className = "", ...rest }) => (
   <Button {...rest} disabled={disabled || busy} aria-busy={busy || undefined} className={`pointer-coarse:min-h-10 aria-busy:*:text-[var(--text)] ${className}`}>
     <span className="grid min-w-0 place-items-center [&>*]:col-start-1 [&>*]:row-start-1">
-      <span className={busy ? "invisible" : undefined}>{children}</span>
+      <span className={`min-w-0 max-w-full truncate ${busy ? "invisible" : ""}`}>{children}</span>
       {busy ? (
         <span className="flex min-w-0 max-w-full items-center justify-center gap-2">
           <svg aria-hidden="true" width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" className="shrink-0 animate-spin motion-reduce:animate-none"><path d="M12 2a10 10 0 0 1 10 10" /></svg>
