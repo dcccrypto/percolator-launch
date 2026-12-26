@@ -38,7 +38,7 @@ import { trustedProxyDepth } from "@/lib/trusted-proxy-depth";
 // Two tiers: RPC proxy gets a higher limit since Solana web3.js generates many calls per page load.
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 120;         // General API endpoints
-const RPC_RATE_LIMIT_MAX = 1_800;   // /api/rpc — a wallet's pages make about 40 calls a minute, and 30 people may share one address
+const RPC_RATE_LIMIT_MAX = 1_200;   // /api/rpc — a wallet's pages make about 40 calls a minute and 30 people may share one address. The route's own limit (200 per 10 s) is this rate too
 
 // ── Upstash Redis distributed rate limiter (GH#1213) ─────────────────────────
 // Primary: Upstash Redis + @upstash/ratelimit — globally consistent across

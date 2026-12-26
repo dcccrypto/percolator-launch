@@ -279,7 +279,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
     if (!m.items) return undefined;
     if (want) return m.items.find((x) => x.address.toBase58() === want) ?? (m.isEarly ? undefined : null); // a market of one's own that is not open yet is not in the page's file
     // without an address: a market that was really read before one that is only saved
-    const said = saidEarly(), read = m.ordered.filter(m.fromLive), pool = read.length ? read : m.ordered;
+    const said = saidEarly(), read = m.isEarly ? m.ordered.filter(m.fromLive) : [], pool = read.length ? read : m.ordered;
     return pool.find((x) => x.address.toBase58() === said && tradesNow(x)) ?? opensOn(pool) ?? (m.isEarly ? undefined : null);
   }, [m.items, m.ordered, m.isEarly, want]);
   // a saved copy in place of the live market, because a read was refused or not answered or the list is old: the market is shown, with no ticket (nothing is sized or signed from

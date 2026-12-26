@@ -23,7 +23,7 @@ describe("/api/rpc with a crowd and no Redis", () => {
     for (let i = 0; i < 700; i++) expect((await call(`10.1.${i >> 8}.${i & 255}`)).status).toBe(200);
     expect((await call("192.0.2.77")).status).toBe(200);
     let last = 200;
-    for (let i = 0; i < 601; i++) last = (await call("192.0.2.88")).status;
+    for (let i = 0; i < 201; i++) last = (await call("192.0.2.88")).status;
     expect(last).toBe(429);
   });
 });
