@@ -19,12 +19,18 @@ export const BAND_BPS = 200n, NOTE_BPS = 30n, POLL_MS = 1_000;
 /** a pool price older than this is not shown */
 export const OLD_MS = 6_000;
 
-interface Poll { listeners: Set<() => void>; usd: number | null; at: number; timer: ReturnType<typeof setTimeout> | null; busy: boolean; fails: number }
+interface Poll { listeners: Set<() => void>; usd: number | null; at: number; timer: ReturnType<typeof setTimeout> | null; busy: boolean; fails: number; /** drops the price when it is OLD_MS old, whether or not an answer comes */ old?: ReturnType<typeof setTimeout> }
 const polls = new Map<string, Poll>();
 let watching = false;
 const hidden = () => typeof document !== "undefined" && document.hidden;
 
-function set(p: Poll, usd: number | null) { if (p.usd === usd) return; p.usd = usd; p.listeners.forEach((f) => f()); }
+function set(p: Poll, usd: number | null) {
+  clearTimeout(p.old);
+  // a failed or a hanging read must not keep a price on the page past its age: it goes by the clock, not by the next answer
+  if (usd !== null) p.old = setTimeout(() => set(p, null), Math.max(0, p.at + OLD_MS - Date.now()));
+  if (p.usd === usd) return;
+  p.usd = usd; p.listeners.forEach((f) => f());
+}
 async function ask(mint: string, p: Poll) {
   if (p.busy) return;
   if (p.timer) { clearTimeout(p.timer); p.timer = null; }
@@ -43,7 +49,6 @@ async function ask(mint: string, p: Poll) {
     p.fails++;
   } finally {
     p.busy = false;
-    if (p.usd !== null && Date.now() - p.at >= OLD_MS) set(p, null);
     if (!p.timer && p.listeners.size && !hidden()) p.timer = setTimeout(() => { p.timer = null; void ask(mint, p); }, Math.min(10_000, Math.max(0, POLL_MS * 2 ** Math.min(p.fails, 4) - (Date.now() - from))));
   }
 }
@@ -59,7 +64,7 @@ export function usePoolPrice(mint: string | null): number | null {
     p.listeners.add(f);
     if (!watching && typeof document !== "undefined") { watching = true; document.addEventListener("visibilitychange", seen); }
     void ask(mint, p);
-    return () => { p.listeners.delete(f); if (!p.listeners.size) { if (p.timer) clearTimeout(p.timer); p.timer = null; polls.delete(mint); } };
+    return () => { p.listeners.delete(f); if (!p.listeners.size) { if (p.timer) clearTimeout(p.timer); clearTimeout(p.old); p.timer = null; polls.delete(mint); } };
   }, [mint]);
   return useSyncExternalStore(subscribe, () => (mint ? polls.get(mint)?.usd ?? null : null), () => null);
 }

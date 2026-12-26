@@ -134,7 +134,8 @@ describe("waking", () => {
     data.writeBigUInt64LE(BigInt(c.slot - 150), 24); // pushed 150 slots ago: still being pushed
     expect(await status()).toBe("ready");
     data.writeBigUInt64LE(BigInt(c.slot - 151), 24);
-    expect(await status()).toBe("woken");
+    expect(await status()).toBe("ready"); // the same visitor woke it this hour: nothing more is to be done for it
+    expect((await registerFeed(deps(), mint, "b")).status).toBe("woken");
     expect(c.sent).toHaveLength(3);
   });
 });
@@ -327,7 +328,7 @@ describe("strangers and heavy users", () => {
     expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.m)).toEqual([mint]);
   });
   it("waking feeds counts against the same limits as creating them", async () => {
-    const cfg = { ...RULES.devnet, globalPerHour: 25, wakesPerHour: 1_000, perIpPerHour: 2 };
+    const cfg = { ...RULES.devnet, oneWakeEach: false, globalPerHour: 25, wakesPerHour: 1_000, perIpPerHour: 2 };
     const mints = await start(4, cfg);
     const as = async (m: string, ip: string) => (await registerFeed(deps({ cfg }), m, ip)).status;
     expect([await as(mints[0]!, "one"), await as(mints[1]!, "one"), await as(mints[2]!, "one"), await as(mints[2]!, "two")]).toEqual(["woken", "woken", "limited", "woken"]);

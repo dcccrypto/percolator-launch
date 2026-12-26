@@ -4,30 +4,38 @@
  */
 import type { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { writeOff } from "../views/broke";
-import { STATUS, clearDeadLeg, companions, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
+import { STATUS, clearDeadLeg, companions, parsePortfolio, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext } from "../context";
 import { scanning } from "../../scan";
 import type { Pool } from "./orders";
 
-const PO = companions.poolOrders;
+const PO = companions.poolOrders, RC = companions.riskController;
 type Markets = ReadonlyMap<string, Market>;
 export interface Other { address: PublicKey; book: Portfolio }
-/** so many accounts are read at most, 90 at a time */
-const READ = 90, MOST = 450;
+/** accounts in one request, and requests at a time */
+const READ = 100, WIDE = 4;
 /** so many accounts of others are settled in one transaction at most: more of them do not fit */
 export const AT_ONCE = 5;
 const money = (p: Portfolio): bigint => p.capital + p.totalLockedMm;
 
-/** everybody else with an account at this pool: in a closed dex nobody but them and the pool can hold anything in its market */
+/**
+ * Who has a position in this pool's market, by the pool's own records, the largest first; with the finished ones, whose position is gone (views/lp-withdraw.ts). A position needs money behind it.
+ * The list of seats is never what is counted: an empty one costs only its rent, and enough of them would hide everybody else.
+ */
+export async function holdersIn(ctx: AddonsContext, pool: Pick<Pool, "program" | "cfg">): Promise<{ record: PublicKey; of: PublicKey }[]> {
+  const rows = await scanning(ctx.conn).getProgramAccounts(pool.program, { commitment: "confirmed", filters: [{ dataSize: RC.REC_SIZE }, { memcmp: { offset: 16, bytes: pool.cfg.toBase58() } }] });
+  return rows.flatMap((r) => { const x = RC.parseTakerRec(Buffer.from(r.account.data)); return x.mag > 0n && x.cfg.equals(pool.cfg) ? [{ record: r.pubkey, of: x.portfolio, mag: x.mag }] : []; }).sort((a, b) => (a.mag < b.mag ? 1 : a.mag > b.mag ? -1 : 0));
+}
+/** what these accounts hold; null: there is no such account any more. All of them or an error: an account that could not be read is never taken for one that is not there */
+export async function booksOf(ctx: AddonsContext, pool: Pick<Pool, "percolator">, keys: readonly PublicKey[]): Promise<(Portfolio | null)[]> {
+  const parts = Array.from({ length: Math.ceil(keys.length / READ) }, (_, i) => keys.slice(i * READ, (i + 1) * READ)), out: (Portfolio | null)[][] = [];
+  for (let i = 0; i < parts.length; i += WIDE) out.push(...await Promise.all(parts.slice(i, i + WIDE).map(async (p) => (await ctx.conn.getMultipleAccountsInfo(p, "confirmed")).map((d) => { try { return d?.owner.equals(pool.percolator) ? parsePortfolio(Buffer.from(d.data)) : null; } catch { return null; /* closed, and something else of Core's was made at its address */ } }))));
+  return out.flat();
+}
+/** everybody else with a position at this pool, the largest first: in a closed dex nobody but them and the pool can hold anything in its market. An error when not all of it could be read */
 export async function othersIn(ctx: AddonsContext, pool: Pool, mine: PublicKey): Promise<Other[]> {
-  // what is no seat of this pool is left out below: seatFields looks at the owner, the size and the mark
-  const rows = await scanning(ctx.conn).getProgramAccounts(pool.program, { commitment: "confirmed", filters: [{ dataSize: PO.SEAT_SIZE }, { memcmp: { offset: 48, bytes: pool.cfg.toBase58() } }] });
-  const keys = rows.flatMap(({ account }) => { try { const s = PO.seatFields(pool.program, account); return s.rcfg.equals(pool.cfg) && !s.portfolio.equals(mine) ? [s.portfolio] : []; } catch { return []; } }).slice(0, MOST), out: Other[] = [];
-  for (let i = 0; i < keys.length; i += READ) {
-    const part = keys.slice(i, i + READ), s = await ctx.lean.client.snapshot(part).catch(() => null); // one was closed meanwhile: the others can still do
-    if (s) out.push(...part.map((address) => ({ address, book: s.portfolio(address) })));
-  }
-  return out.filter((o) => o.book.legs.some((l) => l.market.equals(pool.market)));
+  const keys = (await holdersIn(ctx, pool)).map((x) => x.of).filter((k) => !k.equals(mine)), books = await booksOf(ctx, pool, keys);
+  return keys.flatMap((address, i) => (books[i]?.legs.some((l) => l.market.equals(pool.market)) ? [{ address, book: books[i]! }] : []));
 }
 /** does the market still owe this account a gain, once it is refreshed? */
 export const unpaid = (book: Portfolio, markets: Markets, slot: bigint): boolean => { const r = simulateRefresh(book, markets, slot); return !r.ok || r.portfolio.legs.some((l) => l.posPnl > 0n); };
@@ -48,13 +56,14 @@ export function whoOwes(others: readonly Other[], book: Portfolio, markets: Mark
 export async function onlyEndPays(ctx: AddonsContext, pool: Pool, account: PublicKey, book: Portfolio, markets: Markets, slot: bigint): Promise<boolean> {
   if (!unpaid(book, markets, slot)) return false;
   const s = await ctx.lean.client.snapshot([pool.lpPortfolio]), lp = simulateRefresh(s.portfolio(pool.lpPortfolio), s.markets, slot), pooled: Markets = lp.ok ? new Map([...markets, ...lp.markets]) : markets;
-  return unpaid(book, pooled, slot) && unpaid(book, whoOwes(await othersIn(ctx, pool, account), book, pooled, slot, MOST).markets, slot);
+  if (!unpaid(book, pooled, slot)) return false; const others = await othersIn(ctx, pool, account);
+  return unpaid(book, whoOwes(others, book, pooled, slot, others.length).markets, slot);
 }
-/** `onlyEndPays` for an account in `pool`'s market, looked at only where it can be so: no position, a gain that is not paid, a price that is too old. What cannot be read now says no: the next look reads again */
-export async function gainStuck(ctx: AddonsContext, pool: Pool, account: PublicKey, book: Portfolio, markets: Markets, slot: bigint): Promise<boolean> {
+/** `onlyEndPays` for an account in `pool`'s market, looked at only where it can be so: no position, a gain that is not paid, a price that is too old. What cannot be read now says no: the next look reads again. `strict`: it is an error (a press ends the market on it) */
+export async function gainStuck(ctx: AddonsContext, pool: Pool, account: PublicKey, book: Portfolio, markets: Markets, slot: bigint, strict = false): Promise<boolean> {
   const m = markets.get(pool.market.toBase58()), leg = book.legs.find((l) => l.market.equals(pool.market));
   if (!m || !leg || leg.rawBasis > 0n || leg.posPnl <= 0n || m.status !== STATUS.ACTIVE || slot <= m.lastOracleSlot + m.maxStaleness) return false;
-  return onlyEndPays(ctx, pool, account, book, markets, slot).catch(() => false);
+  return onlyEndPays(ctx, pool, account, book, markets, slot).catch((e: unknown) => { if (strict) throw e; return false; });
 }
 /** books the loss of an account */
 export const bookLoss = (pool: Pool, address: PublicKey) => [PO.fresh(pool, address)];

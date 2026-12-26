@@ -119,6 +119,10 @@ describe("the portfolio", () => {
     expect(screen.getByTestId("closed-seats-unread")).toBeTruthy(); expect(screen.getByTestId("lean-portfolio-history-unread")).toBeTruthy(); expect(screen.queryByTestId("lean-home-markets")).toBeNull();
     cleanup(); h.balance = null; h.balanceError = "429"; show(); await waitFor(() => expect(text("portfolio-wallet")).toBe("–")); expect(screen.queryByTestId("portfolio-faucet")).toBeNull();
   });
+  it("pack C 8: money of markets outside the list that was not all read is not a sum, even when the rest was", async () => {
+    h.items = [market("RAY")]; h.leftUnread = 1; show();
+    await waitFor(() => expect(text("portfolio-total-part")).toMatch(/^At least/)); expect(text("lean-summary-equity")).toBe("–");
+  });
   it("still loading: grey bars, no figure and no \"none\"", () => {
     h.items = undefined; h.balance = null; h.trades = undefined; show();
     for (const id of ["portfolio-total", "portfolio-wallet", "lean-summary-equity", "portfolio-markets-worth"]) expect(screen.getByTestId(id).getAttribute("aria-label")).toBe("Loading");

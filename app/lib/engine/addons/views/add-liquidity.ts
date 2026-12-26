@@ -29,6 +29,6 @@ export async function addLiquidityFlow(d: AddonFlowDeps, a: { market: PublicKey;
   const problem = addLiquidityProblem(st, owner, a.amount);
   if (problem) throw new Error(problem);
   const signature = await sendDeposit(d, a.market, "Adding your liquidity…", () => planProvide(d.ctx, { creator: owner, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.amount }));
-  depositDone(a.market); // confirmed: the next press is another deposit, not this one again
+  depositDone(a.market, signature); // confirmed: the next press is another deposit, not this one again
   return { signature };
 }

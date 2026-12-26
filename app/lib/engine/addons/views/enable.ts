@@ -224,15 +224,26 @@ const nodeSaidNo = (e: unknown): boolean => { const m = e instanceof Error ? e.m
 export const REFILL_HOLD_MS = 150_000;
 export const REFILL_PENDING = "Your last deposit is not confirmed yet, so nothing more was sent. Wait a few minutes and look at the market again.";
 export const REFILL_BUSY = "The network is busy and did not take your deposit. Wait 3 minutes, then press again.";
-/** when the last deposit of a market was signed: also for another tab, and after a reload */
+/**
+ * When the deposits of a market that may still land were signed: also for another tab, and after a reload. One entry for each signature, and a send takes back only its own:
+ * a window that is declined, or refused, says nothing about the deposit another window has signed.
+ */
 const refills = (() => {
-  const mem = new Map<string, number>(), at = (k: string) => `percolator:refill:${k}`, box = (): Storage | null => { try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; } };
+  const mem = new Map<string, number[]>(), at = (k: string) => `percolator:refill:${k}`, box = (): Storage | null => { try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; } };
+  const get = (k: string): number[] => { const kept = box()?.getItem(at(k)); return kept ? kept.split(",").map(Number).filter(Number.isFinite) : mem.get(k) ?? []; };
+  const put = (k: string, ts: number[]) => {
+    if (ts.length) mem.set(k, ts); else mem.delete(k);
+    try { if (ts.length) box()?.setItem(at(k), ts.join(",")); else box()?.removeItem(at(k)); } catch { /* private window */ }
+  };
   return {
-    get: (k: string): number | undefined => { const kept = Number(box()?.getItem(at(k)) ?? NaN); return Number.isFinite(kept) ? Math.max(kept, mem.get(k) ?? kept) : mem.get(k); },
-    set: (k: string, t: number) => { mem.set(k, t); try { box()?.setItem(at(k), String(t)); } catch { /* private window */ } },
-    delete: (k: string) => { mem.delete(k); try { box()?.removeItem(at(k)); } catch { /* private window */ } },
+    /** the newest signature that may still land */
+    last: (k: string): number => Math.max(-Infinity, ...get(k)),
+    add: (k: string, t: number) => put(k, [...get(k).filter((x) => t - x < REFILL_HOLD_MS), t]),
+    remove: (k: string, t: number) => { const ts = get(k), i = ts.indexOf(t); if (i >= 0) put(k, ts.filter((_, n) => n !== i)); },
   };
 })();
+/** the holds of a confirmed send, by its signature: what `depositDone` takes back */
+const sent = new Map<string, number[]>();
 export const OPENED_BEFORE = "This market was opened before and has no liquidity now. Nothing was sent. You can add liquidity on My markets.";
 export const MARKET_CLOSED = "This market has closed, so nothing was sent. You can launch a new one.";
 export const NO_PRICE_YET = "This market has no price yet, so nothing was sent. Press Finish launch on the Create page first.";
@@ -256,23 +267,29 @@ async function withoutPrice(ctx: AddonsContext, record: PublicKey): Promise<bool
 export async function sendDeposit(d: AddonFlowDeps, market: PublicKey, label: string, plan: () => Promise<EnginePlan>): Promise<string> {
   // a plain deposit can land again and again: until the chain shows the last one, or it can no longer land, this page sends no other
   const key = market.toBase58(), now = Date.now();
-  if (now - (refills.get(key) ?? -Infinity) < REFILL_HOLD_MS) throw new Error(REFILL_PENDING);
+  if (now - refills.last(key) < REFILL_HOLD_MS) throw new Error(REFILL_PENDING);
   // the hold starts when the wallet has signed: whatever fails before that (declined, its window closed) sent nothing. A wallet that sends by itself may have sent when it fails
-  const w = d.wallet, held = <T,>(f: ((tx: Transaction) => Promise<T>) | undefined, sends: boolean) => f && (async (tx: Transaction) => {
-    try { const r = await f.call(w, tx); refills.set(key, Date.now()); return r; } catch (e) { if (sends && !isNotBroadcast(e) && atomicSendMayHaveBroadcast(e)) refills.set(key, Date.now()); throw e; }
+  const w = d.wallet, mine: number[] = [], hold = () => { const t = Date.now(); mine.push(t); refills.add(key, t); };
+  const held = <T,>(f: ((tx: Transaction) => Promise<T>) | undefined, sends: boolean) => f && (async (tx: Transaction) => {
+    try { const r = await f.call(w, tx); hold(); return r; } catch (e) { if (sends && !isNotBroadcast(e) && atomicSendMayHaveBroadcast(e)) hold(); throw e; }
   });
   const wallet = { ...w, publicKey: w.publicKey, signTransaction: held(w.signTransaction, false), signAndSendTransaction: held(w.signAndSendTransaction, true) };
   const { signature } = await runPlan({ ...d, wallet }, label, plan, 1).catch((e) => { // one signature a press: a deposit that is signed twice can go in twice
-    if (e instanceof EngineRefusal || isNotBroadcast(e) || nodeSaidNo(e)) refills.delete(key); // refused: nothing went in
+    if (e instanceof EngineRefusal || isNotBroadcast(e) || nodeSaidNo(e)) for (const t of mine) refills.remove(key, t); // refused: nothing of this send went in
     // the hold stays (a deposit could land twice, a first opening cannot), so the text says how long
     else if (isRefusedAfterSigning(e)) throw new Error(REFILL_BUSY, { cause: e });
     return plainSetupRefusal("other")(e);
   });
+  sent.set(signature, mine);
   return signature;
 }
-export const depositDone = (market: PublicKey): void => refills.delete(market.toBase58());
+/** the chain shows this send's money: its hold ends, and only its own */
+export const depositDone = (market: PublicKey, signature: string): void => {
+  for (const t of sent.get(signature) ?? []) refills.remove(market.toBase58(), t);
+  sent.delete(signature);
+};
 /** the last deposit was signed and its answer is not known: it may be in, or still land */
-export const depositUnclear = (market: PublicKey): boolean => Date.now() - (refills.get(market.toBase58()) ?? -Infinity) < REFILL_HOLD_MS;
+export const depositUnclear = (market: PublicKey): boolean => Date.now() - refills.last(market.toBase58()) < REFILL_HOLD_MS;
 
 /**
  * Open a market that exists, or (`refill`) put liquidity back into one that was emptied: one wallet prompt, decided by what the chain shows now. An open market is left alone.
@@ -297,6 +314,6 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   }
   const signature = await sendDeposit(d, a.market, "Adding your liquidity…", plan);
   const state = await waitOpen(d, a.market, read);
-  depositDone(a.market);
+  depositDone(a.market, signature);
   return { signatures: [signature], state };
 }
