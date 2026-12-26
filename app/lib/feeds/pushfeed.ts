@@ -46,7 +46,7 @@ const memoIx = (text: string): TransactionInstruction => new TransactionInstruct
  * hour one for the feed and the hour (it holds its place as long as the pushers keep it). Lamports sent there by a stranger change nothing.
  */
 export const TICKET_SIZE = 1;
-const seedAddress = (admin: PublicKey, seed: string): PublicKey =>
+export const seedAddress = (admin: PublicKey, seed: string): PublicKey =>
   new PublicKey(createHash("sha256").update(admin.toBuffer()).update(seed, "utf8").update(SystemProgram.programId.toBuffer()).digest());
 const ticketSeed = (set: PublicKey, hour: number, n: number): string => `${set.toBase58().slice(0, 8)}:${hour}:${n}`;
 const markSeed = (feed: PublicKey, bucket: number): string => `w:${feed.toBase58().slice(0, 16)}:${bucket}`;
@@ -56,7 +56,7 @@ export const deriveWakeMark = (admin: PublicKey, feed: PublicKey, bucket: number
 export const deriveHourMark = (admin: PublicKey, feed: PublicKey, hour: number): PublicKey => seedAddress(admin, hourSeed(feed, hour));
 /** `rentLamports` = the rent of TICKET_SIZE bytes */
 export interface Ticket { hour: number; n: number; rentLamports: number }
-const allocateOnce = (admin: PublicKey, seed: string, rentLamports: number): TransactionInstruction[] => {
+export const allocateOnce = (admin: PublicKey, seed: string, rentLamports: number): TransactionInstruction[] => {
   const at = seedAddress(admin, seed);
   return [
     SystemProgram.allocate({ accountPubkey: at, basePubkey: admin, seed, space: TICKET_SIZE, programId: SystemProgram.programId }),

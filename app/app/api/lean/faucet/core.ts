@@ -7,13 +7,15 @@
  * The key is never logged or returned; a bad key logs a fixed string.
  */
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, type Connection } from "@solana/web3.js";
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt } from "node:crypto";
 import { createAssociatedTokenAccountIdempotentInstruction, createMintToInstruction, createTransferCheckedInstruction, getAccount, getAssociatedTokenAddress, getMint, TokenAccountNotFoundError, TokenInvalidAccountOwnerError, TokenInvalidAccountSizeError } from "@solana/spl-token";
 import { readFileSync } from "node:fs";
 import { ServerSignatureExecutionError, ServerTxNotSentError } from "@/lib/server-rpc";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
+import { allocateOnce, isAllocated, seedAddress, TICKET_SIZE } from "@/lib/feeds/pushfeed";
 import { LEAN_GENESIS, isDevnetCluster, leanCluster, normalizeLeanCluster } from "@/lib/engine/cluster";
 import { leanDeploymentInline } from "@/lib/engine/config";
+import { normalizeAddress } from "@/lib/chart/ws-guards";
 
 export const FAUCET_ENV = "LEAN_FAUCET_KEYPAIR_FILE";
 export const FAUCET_DEFAULT_UNITS = 1_000n;
@@ -32,7 +34,7 @@ export const FAUCET_KEY_ENV = "LEAN_FAUCET_KEYPAIR";
 export const SOL_TARGET_ENV = "LEAN_FAUCET_SOL_TARGET_LAMPORTS";
 export const DEFAULT_SOL_TARGET_LAMPORTS = 250_000_000n;
 export const MAX_SOL_TARGET_LAMPORTS = 1_000_000_000n;
-/** the faucet key keeps at least this much SOL after a grant; below it the SOL part is skipped (USDC is still granted) */
+/** the faucet key keeps at least this much SOL after sending SOL; below it that part is skipped. The USDC is still granted: its fee, a new token account and the two tickets go under the floor */
 export const FAUCET_SOL_FLOOR_LAMPORTS = 50_000_000n;
 /** margin for the signature fee and a new recipient token account (rent-exempt 165 bytes), both paid by the faucet key */
 const TX_COST_MARGIN_LAMPORTS = 5_000n + 2_039_280n;
@@ -127,7 +129,7 @@ export async function faucetEnabled(conn: Connection, key: Keypair | null): Prom
 }
 
 const last = new Map<string, number>();
-export function resetFaucetLimiter(): void { last.clear(); held = 0n; gone = 0n; }
+export function resetFaucetLimiter(): void { using.clear(); last.clear(); held = 0n; gone = 0n; }
 /** reserve the wallet's slot; false when it already claimed inside the window */
 export function reserve(wallet: string, now = Date.now()): boolean {
   const t = last.get(wallet);
@@ -141,7 +143,7 @@ export function release(wallet: string): void { last.delete(wallet); }
 export const UNCONFIRMED_HOLD_MS = 600_000;
 export function hold(wallet: string, ms: number, now = Date.now()): void { last.set(wallet, now - FAUCET_WINDOW_MS + ms); }
 
-/** all wallets together: at most `max` mints per hour (a loop over fresh wallets must not drain the authority's SOL; default 60, env LEAN_FAUCET_MAX_PER_HOUR; the durable check below enforces the same number across instances) */
+/** all wallets together: at most `max` mints per hour (a loop over fresh wallets must not drain the authority's SOL; default 60, env LEAN_FAUCET_MAX_PER_HOUR; the history and the tickets below hold the same number across instances) */
 const recent: number[] = [];
 export function resetGlobalCap(): void { recent.length = 0; }
 export function globalCapOk(now = Date.now(), max = maxPerHour()): boolean {
@@ -172,7 +174,7 @@ export const maxPerHour = (env: NodeJS.ProcessEnv = process.env): number => posI
 export function ipAllowed(ip: string | null | undefined, env: NodeJS.ProcessEnv = process.env): boolean {
   if (!ip) return false;
   const raw = env.LEAN_FAUCET_IP_ALLOW?.trim(); if (!raw) return false;
-  return raw.split(",").some((x) => x.trim() === ip);
+  return raw.split(",").some((x) => x.trim() && normalizeAddress(x) === normalizeAddress(ip));
 }
 export const maxPerIpDay = (env: NodeJS.ProcessEnv = process.env): number => posInt(env.LEAN_FAUCET_MAX_PER_IP_24H, DEFAULT_MAX_PER_IP_DAY);
 
@@ -241,7 +243,35 @@ export function durableVerdict(sigs: SigInfo[], tag: string | null, nowMs: numbe
   return { ok: true };
 }
 
-/** per instance, per caller (the durable check above only sees grants that already landed, so a burst from one address would all pass it) */
+/**
+ * Tickets. The history above shows only grants that have landed; two servers with grants on their way would each count without the other's. So every grant also allocates one byte
+ * at two addresses made from the faucet key: one for the hour and a number below its limit, one for the caller, the day and a number below theirs. The System program allocates
+ * an address once, so the chain itself refuses the grant over the limit, whichever server sent it. (Clock hours and days: the history holds the sliding ones.)
+ */
+const TICKET_TRIES = 6, MAX_LOOK = 90;
+/** tickets this instance is using, and until when it remembers them: the chain may not show them yet */
+const using = new Map<string, number>();
+interface Slot { seeds: string[]; rentLamports: number }
+const allocated = async (conn: Connection, key: Keypair, seeds: string[]): Promise<boolean[]> => (await conn.getMultipleAccountsInfo(seeds.map((s) => seedAddress(key.publicKey, s)), "confirmed")).map(isAllocated);
+/** the tickets for one grant, held from here on; "hour" or "caller" = none left; null = they could not be read (the other limits still hold, as above) */
+async function takeSlot(conn: Connection, key: Keypair, tag: string | null, now: number): Promise<Slot | "hour" | "caller" | null> {
+  const max = maxPerHour(), from = max > MAX_LOOK ? randomInt(max) : 0; // a very high limit: a part of its tickets is enough to find a free one
+  const hour = Array.from({ length: Math.min(max, MAX_LOOK) }, (_, i) => `fh:${Math.floor(now / HOUR_MS)}:${(from + i) % max}`);
+  const mine = tag ? Array.from({ length: Math.min(maxPerIpDay(), 100) }, (_, i) => `fc:${tag}:${Math.floor(now / IP_WINDOW_MS)}:${i}`) : [];
+  try {
+    const [a, b, rentLamports] = await Promise.all([allocated(conn, key, hour), mine.length ? allocated(conn, key, mine) : [], conn.getMinimumBalanceForRentExemption(TICKET_SIZE)]);
+    // from here to the end in one step: no other claim can pick the same
+    for (const [s, until] of using) if (until <= now) using.delete(s);
+    const freeHour = hour.filter((s, i) => !a[i] && !using.has(s)), own = mine.find((s, i) => !b[i] && !using.has(s));
+    if (mine.length && !own) return "caller";
+    if (!freeHour.length) return "hour";
+    const seeds = [freeHour[randomInt(freeHour.length)]!, ...(own ? [own] : [])];
+    for (const s of seeds) using.set(s, now + UNCONFIRMED_HOLD_MS);
+    return { seeds, rentLamports };
+  } catch { console.error("[lean-faucet] the tickets could not be read; the other limits applied"); return null; }
+}
+
+/** per instance, per caller (the history above only sees grants that already landed, so a burst from one address would all pass it) */
 const ipHits = new Map<string, number[]>();
 export function resetIpCap(): void { ipHits.clear(); }
 export function ipCapOk(tag: string, now = Date.now(), max = maxPerIpDay()): boolean {
@@ -313,7 +343,7 @@ export async function claim(
   const w = wallet.toBase58();
   if (!reserve(w, now)) return { ok: false, status: 429, error: "already claimed in the last 24 hours" };
   const amount = faucetUnits() * 10n ** BigInt(m.decimals);
-  let built = false, giveBack = () => {}, freeSol = () => {};
+  let built = false, giveBack = () => {}, freeSol = () => {}, signature = "", solLamports = 0n; let solNote: string | undefined;
   try {
     const faucetAta = await getAssociatedTokenAddress(mint, key.publicKey);
     if (!minting) {
@@ -339,27 +369,43 @@ export async function claim(
     if (tag && !ipCapOk(tag, now)) { release(w); return { ok: false, status: 429, error: IP_REFUSED }; }
     if (!globalCapOk(now, maxPerHour())) { if (tag) ipCapBack(tag, now); release(w); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
     giveBack = () => { globalCapBack(now); if (tag) ipCapBack(tag, now); };
-    const tx = new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(key.publicKey, ata, wallet, mint));
-    if (opts.durable) tx.add(memoIx(memoFor(tag, w, now, key)));
-    tx.add(minting
-      ? createMintToInstruction(mint, ata, key.publicKey, amount)
-      : createTransferCheckedInstruction(faucetAta, mint, ata, key.publicKey, amount, m.decimals));
-    let solLamports = 0n; let solNote: string | undefined;
-    const target = solTargetLamports();
-    if (target > 0n) {
-      try {
-        const before = gone;
-        const [theirs, ours] = await Promise.all([conn.getBalance(wallet, "confirmed"), conn.getBalance(key.publicKey, "confirmed")]);
-        // decided and reserved in one step: no other claim can read in between
-        const t = solTopUp(BigInt(theirs), BigInt(ours) - held - (gone - before), target);
-        if (t.lamports > 0n) { tx.add(SystemProgram.transfer({ fromPubkey: key.publicKey, toPubkey: wallet, lamports: t.lamports })); solLamports = t.lamports; }
-        else if (t.skipped) solNote = "The faucet is low on SOL, so no SOL was sent this time.";
-      } catch { solNote = "SOL balances could not be read, so no SOL was sent this time."; }
+    for (let tries = 1; ; tries++) {
+      const slot = opts.durable ? await takeSlot(conn, key, tag, now) : null;
+      if (slot === "hour" || slot === "caller") {
+        release(w); giveBack();
+        return { ok: false, status: 429, error: slot === "caller" ? IP_REFUSED : "the faucet is busy; try again later" };
+      }
+      const tx = new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(key.publicKey, ata, wallet, mint));
+      if (opts.durable) tx.add(memoIx(memoFor(tag, w, now, key)));
+      tx.add(minting
+        ? createMintToInstruction(mint, ata, key.publicKey, amount)
+        : createTransferCheckedInstruction(faucetAta, mint, ata, key.publicKey, amount, m.decimals));
+      const ticketCost = slot ? BigInt(slot.seeds.length * slot.rentLamports) : 0n;
+      if (slot) tx.add(...slot.seeds.flatMap((s) => allocateOnce(key.publicKey, s, slot.rentLamports)));
+      solLamports = 0n; solNote = undefined;
+      const target = solTargetLamports();
+      if (target > 0n) {
+        try {
+          const before = gone;
+          const [theirs, ours] = await Promise.all([conn.getBalance(wallet, "confirmed"), conn.getBalance(key.publicKey, "confirmed")]);
+          // decided and reserved in one step: no other claim can read in between
+          const t = solTopUp(BigInt(theirs), BigInt(ours) - ticketCost - held - (gone - before), target);
+          if (t.lamports > 0n) { tx.add(SystemProgram.transfer({ fromPubkey: key.publicKey, toPubkey: wallet, lamports: t.lamports })); solLamports = t.lamports; }
+          else if (t.skipped) solNote = "The faucet is low on SOL, so no SOL was sent this time.";
+        } catch { solNote = "SOL balances could not be read, so no SOL was sent this time."; }
+      }
+      freeSol = reserveSol(solLamports + TX_COST_MARGIN_LAMPORTS + ticketCost);
+      tx.feePayer = key.publicKey;
+      built = true;
+      try { signature = await send(conn, tx, key); break; } catch (e) {
+        const nothingMade = e instanceof ServerTxNotSentError || e instanceof ServerSignatureExecutionError;
+        // another server took one of the tickets first: this grant made nothing, so it is built again on others
+        const raced = slot && nothingMade && (await allocated(conn, key, slot.seeds).then((x) => x.some(Boolean), () => false));
+        if (slot && nothingMade) for (const s of slot.seeds) using.delete(s);
+        if (!raced || tries >= TICKET_TRIES) throw e;
+        built = false; freeSol(); freeSol = () => {};
+      }
     }
-    freeSol = reserveSol(solLamports + TX_COST_MARGIN_LAMPORTS);
-    tx.feePayer = key.publicKey;
-    built = true;
-    const signature = await send(conn, tx, key);
     freeSol();
     return { ok: true, signature, amount: amount.toString(), usdc: amount.toString(), solLamports: solLamports.toString(), ...(solNote ? { solNote } : {}) };
   } catch (e) {
