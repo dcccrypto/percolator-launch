@@ -25,9 +25,11 @@ export const money = (v: bigint): string => (v > 0n && v < 10_000n ? "under $0.0
 /** a market with less than this to claim is left out of "Claim all": the network fee would be worth more on a real network */
 export const CLAIM_ALL_FLOOR = 10_000n;
 
+/** SWR's own comparison sees no difference between any two Maps, so an answer after the first would never reach the screen */
+const same = (a: unknown, b: unknown): boolean => { const text = (m: unknown) => JSON.stringify(m instanceof Map ? [...m] : m ?? null, (_, v) => (typeof v === "bigint" ? `${v}n` : v)); return a === b || text(a) === text(b); };
 export function useEarnings(ctx: AddonsContext | null, records: readonly PublicKey[]) {
   const key = records.map((r) => r.toBase58()).sort();
-  return useSWR(ctx && key.length ? ["creator-earnings", ...key] : null, () => readEarnings(ctx!, key.map((k) => new PublicKey(k))), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false, keepPreviousData: true });
+  return useSWR(ctx && key.length ? ["creator-earnings", ...key] : null, () => readEarnings(ctx!, key.map((k) => new PublicKey(k))), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false, keepPreviousData: true, compare: same });
 }
 
 /** the program said no: that is about this one market */
