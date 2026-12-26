@@ -16,7 +16,7 @@ import { opensOn, tradesNow } from "@/lib/engine/market-heads";
 import { saidEarly } from "@/lib/engine/early-paint";
 import { useChoice, useTypedOwner } from "@/hooks/lean/useTypedAmount";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
-import { isCreator, useMarketNames, useOrderedMarkets, usePositions } from "../shared";
+import { isCreator, useOrderedMarkets, usePositions } from "../shared";
 import { shortKey } from "../ui";
 import { useNamed } from "../pages/portfolio/names";
 import { marketInPath } from "../terminal/open-market";
@@ -59,7 +59,6 @@ export function useTradePage(marketProp?: string) {
   const market = marketInPath(path) ?? marketProp ?? (params?.slab ? marketInPath(`/trade/${params.slab}`) : undefined);
   const app = useLeanApp();
   const m = useOrderedMarkets(true);
-  const names = useMarketNames();
   const w = useWalletCompat();
   const valid = useMemo(() => { try { return market ? new PublicKey(market).toBase58() : null; } catch { return undefined; } }, [market]);
   // /trade without an address opens on the first market that trades now and STAYS there: the list changes its order with every trade, and a price can go quiet, but the
@@ -94,5 +93,5 @@ export function useTradePage(marketProp?: string) {
   const name = it ? nameOf(it) : want ? shortKey(want) : "Trade";
   const liveOf = useLivePrices(it ? [it] : []), now = it ? liveOf(it) : undefined, title = it && now ? `${name} ${tokenPxText(now.px, tokensPer(it))} | Percolator` : null;
   useEffect(() => { if (title) document.title = title; }, [title]);
-  return { app, m, names, w, valid, want, unanswered, it, lookOnly, buys, setBuys, seat, row, entry, looking, live, name, nameOf, drawn, now };
+  return { app, m, w, valid, want, unanswered, it, lookOnly, buys, setBuys, seat, row, entry, looking, live, name, nameOf, drawn, now };
 }

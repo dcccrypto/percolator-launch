@@ -47,7 +47,7 @@ it("the chain has it, at another price: that one is said and kept", async () => 
   const o = () => S.order as Buffer, P = K.program.toBase58(); S.fills = [];
   const tx = () => ({ meta: { err: null, logMessages: [`Program ${P} invoke [1]`, `Program log: 0xaa, 0x1, 0x${(1_010_000).toString(16)}, 0x${(5_000_000).toString(16)}, 0x0`, `Program ${P} success`] }, transaction: { message: { staticAccountKeys: [Ed25519Program.programId, K.program], compiledInstructions: [{ programIdIndex: 0, data: Buffer.concat([Buffer.alloc(112), o()]), accountKeyIndexes: [] }, { programIdIndex: 1, data: Buffer.from([14]), accountKeyIndexes: [] }] } } });
   const { r, kept } = await buy({ getAccountInfoAndContext: async () => ({ context: { slot: 1001 }, value: seatBytes(2n) }), getTransaction: async () => tx() });
-  await waitFor(() => expect(r.result.current.status).toMatchObject({ tone: "good", stage: "confirmed", text: "Long 5 BONK at 1.01" })); expect(JSON.parse(kept()!)).toMatchObject({ held: "5000000", cost: `${5_000_000 * 1_010_000}` });
+  await waitFor(() => expect(r.result.current.status).toMatchObject({ tone: "good", stage: "confirmed", text: "Long 5 BONK at $1.01" })); expect(JSON.parse(kept()!)).toMatchObject({ held: "5000000", cost: `${5_000_000 * 1_010_000}` });
   expect(S.fills).toEqual([{ px: U, qty: 5n * U }, expect.objectContaining({ px: 1_010_000n, qty: 5n * U })]);
 });
 it("the chain never had it: the position that was shown goes again, and nothing is kept", async () => {

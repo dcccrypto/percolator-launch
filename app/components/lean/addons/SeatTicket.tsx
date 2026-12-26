@@ -64,7 +64,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
         <Field id="seat-size" label="Position size" testid="seat-size-input" placeholder="0" value={size} readOnly={box.locked} onChange={box.type} room
           note={max !== null && max > 0n ? <>up to {inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}</> : undefined} onMax={max !== null && max > 0n ? () => setQty(max) : undefined} maxTestid="seat-size-max"
           unit={inUsd ? "USD" : asset} unitTestid="seat-size-unit" unitLabel={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} onUnit={() => box.convert(q && q > 0n ? (inUsd ? formatUnits(tokenQty(q, per), 6, 6) : formatUnits((q * base) / 1_000_000n, 6, 2)) : "", !inUsd)}
-          errorTestid="seat-size-other" error={typedFault(size) ?? undefined} hint={notional === null ? undefined : inUsd ? `≈ ${tokenQtyText(q, per)} ${asset}` : `≈ ${usd(nearCent(notional))}`} />
+          errorTestid="seat-size-other" error={typedFault(size) ?? undefined} hint={notional === null ? undefined : `≈ ${inUsd ? `${tokenQtyText(q, per)} ${asset}` : usd(nearCent(notional))}${adds && held !== 0n && after ? ` · ${usd(after.value)} in all` : ""}`} />
         <Quick label="A share of the largest order" disabled={!max || box.locked} items={[10n, 25n, 50n, 90n].map((p) => ({ label: `${p}%`, testid: `seat-size-pct-${p}`, say: `${p}% of the largest order`, onPick: () => { if (max) setQty((max * p) / 100n); } }))} />
       </div>
 
@@ -217,8 +217,8 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
         </Button>
       </div>
       <div className="text-right text-[12px] leading-4 text-soft">
-        {!byWallet && cost && <p data-testid="seat-close-about">Closes at about {px(cost.px)}, {offText(cost, buys)}. No spread, no fee.</p>}
-        {!byWallet && <p data-testid="seat-close-worst" className={far ? "text-warn" : undefined}>{buys ? "At most" : "At least"} {tokenLimitText(worst, buys, per)}{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
+        {!byWallet && cost && <p data-testid="seat-close-about">Closes at about {px(cost.px)}, {offText(cost, buys)}. No spread or fee to close.</p>}
+        {!byWallet && <p data-testid="seat-close-worst" className={far ? "text-warn" : undefined}>{buys ? "Never above" : "Never below"} {tokenLimitText(worst, buys, per)}{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
       </div>
       {!s.asked && noPrice}
       {d.stuck && !byWallet && !s.asked && (
@@ -244,7 +244,7 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
   const figures = (
     <>
       <span className="flex items-baseline gap-1.5 whitespace-nowrap"><span className="text-soft">{folded ? "Money here" : "Worth now"}</span><span data-testid="seat-equity" className="fig font-medium">{usd(worth)}</span></span>
-      <span className="flex items-baseline gap-1.5" title={pos ? "What you can take out now. The rest stays behind your position, as much as this market asks for at its leverage limit" : undefined}><span className="text-soft">Free</span><span data-testid="seat-free" className="fig">{free === null ? "–" : usd(free)}</span></span>
+      <span className="flex items-baseline gap-1.5" title={pos ? "What you can take out now. The rest stays behind your position, as much as this market asks for at its leverage limit" : undefined}><span data-testid="seat-free" className="fig">{free === null ? "–" : usd(free)}</span><span className="text-soft">free</span></span>
     </>
   );
   return (

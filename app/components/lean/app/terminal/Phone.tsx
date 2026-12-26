@@ -24,7 +24,7 @@ export const Card: FC<{ r: PositionRow; /** a close is asked for and not filled 
 };
 
 type View = "chart" | "pool" | "trades" | "positions";
-export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPositions; names: (address: string) => string; wallet: string | null; notices: ReactNode; chart: ReactNode; ticket: ReactNode; /** rules and limits, under the figures of the pool */ info: ReactNode; buys: boolean; setBuys: (v: boolean) => void; /** the page's sheet for the close, and whether it is open: two sheets are never over each other */ closing: boolean; onClose: () => void }> = ({ bar, it, d, p, names, wallet, notices, chart, ticket, info, buys, setBuys, closing, onClose }) => {
+export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPositions; wallet: string | null; notices: ReactNode; chart: ReactNode; ticket: ReactNode; /** rules and limits, under the figures of the pool */ info: ReactNode; buys: boolean; setBuys: (v: boolean) => void; /** the page's sheet for the close, and whether it is open: two sheets are never over each other */ closing: boolean; onClose: () => void }> = ({ bar, it, d, p, wallet, notices, chart, ticket, info, buys, setBuys, closing, onClose }) => {
   const key = it.address.toBase58(), [view, setView] = useState<View>("chart"), [whose, setWhose] = useState<"all" | "mine" | "liq">("all"), [open, setOpen] = useState(false);
   const row = p.rows?.find((r) => r.key === key), others = (p.rows?.length ?? 0) - (row ? 1 : 0), box = useRef<HTMLDivElement>(null);
   const go = (b: boolean) => { setBuys(b); setOpen(true); };
@@ -43,7 +43,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
             {view === "pool" ? <><div className="p-3"><MarketFigures it={it} /></div>{info}</>
               : view === "positions" ? <Positions p={p} market={key} d={d} onClose={onClose} />
               : <><div className="p-2"><Segmented size="s" label="Whose trades" value={whose} onChange={setWhose} options={[{ id: "all", label: "Everybody" }, ...(wallet ? [{ id: "mine" as const, label: "Yours" }] : []), { id: "liq", label: "Liquidations" }]} /></div>
-                {whose === "all" ? <Trades market={key} limit={50} names={names} testid="lean-market-trades" /> : whose === "mine" ? <Trades trader={wallet} limit={MINE} names={names} testid="lean-history" /> : <Liquidations market={key} />}</>}
+                {whose === "all" ? <Trades market={key} limit={50} testid="lean-market-trades" /> : whose === "mine" ? <Trades trader={wallet} limit={MINE} testid="lean-history" /> : <Liquidations market={key} />}</>}
           </div>
         )}
       </div>

@@ -202,6 +202,8 @@ export class PositionLines {
     try {
       shape = chart.getShapeById(live.id);
     } catch {
+      // While the bars are read again the library hands out no drawing, but still lists it: it comes back by itself, and a second one would stay beside it.
+      if (this.listed(chart, live.id)) return;
       // The drawing vanished (layout reload, "remove drawings", symbol change): draw it again now.
       if (this.lines.get(kind) !== live) return;
       this.lines.delete(kind);
@@ -217,6 +219,14 @@ export class PositionLines {
       live.spec = want;
     } catch {
       // It is there but cannot be moved now (no bars for a moment while the bar size changes): kept with its old values, the next sync moves it. Never a second one.
+    }
+  }
+
+  private listed(chart: TvChartApi, id: TvEntityId): boolean {
+    try {
+      return chart.getAllShapes().some((s) => s.id === id);
+    } catch {
+      return false;
     }
   }
 

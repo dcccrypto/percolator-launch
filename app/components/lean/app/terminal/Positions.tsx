@@ -6,7 +6,7 @@ import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { closeNote } from "@/lib/engine/addons/views/market-stale";
 import { POSITION_HEALTH_HINT, healthFigures, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
-import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
+import { livePxText, tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { liqAway } from "@/hooks/lean/addons/useLivePrice";
 import { Button, DataTable, Dialog, Figure, Help, MarketImg, MarketName, Notice, Rows, Side, StatusWord, TwoLines, moneyText, leverText, ring, type Column, type Tone } from "../../kit";
 import { SeatClose, SeatMoney } from "../../addons/SeatTicket";
@@ -48,7 +48,7 @@ export const Profit: FC<{ r: PositionRow; under?: boolean }> = ({ r, under = tru
 };
 export const EntryNow: FC<{ r: PositionRow; /** under each other, in a row of the table */ stack?: boolean }> = ({ r, stack }) => {
   const per = tokensPer(r.item);
-  return <span className={`fig text-[0.96em] ${stack ? "grid text-right" : ""}`}><span data-testid="lean-position-entry" title={r.entry === null ? "Not known here: a fill is missing in the trade history" : "What you got in at, spread and crowding in it"}>{r.entry === null ? "–" : tokenPxText(r.entry, per)}</span> <span className={stack ? "text-soft" : undefined}><span aria-hidden="true" className="text-mark">→</span><span className="sr-only"> now </span> <span data-testid="lean-position-mark" data-live={r.live?.state} title={r.item ? `On chain ${tokenPxText(r.item.markPrice, per)}: liquidations are decided on that one` : undefined} className={r.live?.state === "stopped" ? "text-warn" : undefined}>{r.item ? tokenPxText(r.live?.px ?? r.item.markPrice, per) : "–"}</span></span></span>;
+  return <span className={`fig text-[0.96em] ${stack ? "grid text-right" : ""}`}><span data-testid="lean-position-entry" title={r.entry === null ? "Not known here: a fill is missing in the trade history" : "What you got in at, spread and crowding in it"}>{r.entry === null ? "–" : tokenPxText(r.entry, per)}</span> <span className={stack ? "text-soft" : undefined}><span aria-hidden="true" className="text-mark">→</span><span className="sr-only"> now </span> <span data-testid="lean-position-mark" data-live={r.live?.state} title={r.item ? `On chain ${tokenPxText(r.item.markPrice, per)}: liquidations are decided on that one` : undefined} className={r.live?.state === "stopped" ? "text-warn" : undefined}>{!r.item ? "–" : r.live?.state === "live" ? livePxText(r.live.px, per) : tokenPxText(r.live?.px ?? r.item.markPrice, per)}</span></span></span>;
 };
 
 /** the close of a position in another market, over this page: its own desk, the same order and the same checks as on its own page */
@@ -62,14 +62,14 @@ const CloseThere: FC<{ r: PositionRow; onClose: () => void; refresh: () => Promi
   );
 };
 
-/** `onClose`: the close of the market on screen, the page's own sheet. The one of another market opens over this page, with its own desk */
-export const Positions: FC<{ p: OpenPositions; market: string; d: SeatDesk; onClose: () => void }> = ({ p, market, d, onClose }) => {
+/** `market`, `d`, `onClose`: the market on screen, its desk and the page's own sheet for the close. A position of another market, and all of them on a page without a market, closes in a sheet over the page, with its own desk */
+export const Positions: FC<{ p: OpenPositions; market?: string; d?: SeatDesk; onClose?: () => void }> = ({ p, market, d, onClose }) => {
   const { rows, markets, account } = p, [at, setAt] = useState<string | null>(null), unread = walletUnread(markets.items, account.wallet?.toBase58());
   const busy = markets.busy !== null || account.actions.busy !== null, asked = rows?.find((r) => r.key === at);
   if (!account.wallet) return <p className="px-3 py-3 text-soft">Connect a wallet to see your positions.</p>;
   const closeOf = (r: PositionRow): ReactNode => {
     const B = (o: { off?: boolean; busy?: boolean; /** a close is asked for and not filled yet */ asked?: boolean; run: () => void }) => <Button size="s" data-testid="lean-position-close" disabled={o.off} busy={o.busy} onClick={o.run}>{o.asked ? "Closing…" : "Close"}</Button>;
-    if (r.key === market && r.item?.bySeat) return B({ off: d.busy !== null, busy: d.busy === "close", asked: d.view?.seat.asked, run: onClose });
+    if (d && onClose && r.key === market && r.item?.bySeat) return B({ off: d.busy !== null, busy: d.busy === "close", asked: d.view?.seat.asked, run: onClose });
     if (r.item?.bySeat) return <Button size="s" data-testid="lean-position-manage" aria-label={`Close ${r.name}`} onClick={() => setAt(r.key)}>{r.item.seat?.seat.asked ? "Closing…" : "Close"}</Button>;
     if (r.item?.riskCfg) return <>{B({ off: busy, busy: markets.busy === "close position", run: () => void markets.closePosition(r.item!.riskCfg!) })}{closeNote(r.item) ? <span data-testid="lean-close-old-price" className="block whitespace-normal text-[11px] text-warn">{closeNote(r.item)}</span> : null}</>;
     if (r.core && !r.core.foreign && !r.core.noMatcher) return B({ off: busy, run: () => void account.actions.close(r.core!.marketId, r.core!.side === "long" ? r.core!.size : -r.core!.size) });
@@ -80,7 +80,7 @@ export const Positions: FC<{ p: OpenPositions; market: string; d: SeatDesk; onCl
     { id: "size", label: "Size", phone: "side", sort: (r) => r.notional, cell: (r) => <TwoLines top={<span className="fig text-[0.96em]">{moneyText(r.notional)}</span>} under={r.size === null ? "–" : <span className="fig">{tokenQtyText(r.size, tokensPer(r.item))}</span>} /> },
     { id: "entry", label: "Entry → now", from: "lg", cell: (r) => <EntryNow r={r} stack /> },
     { id: "profit", label: "Profit", sort: (r) => r.since?.pnl ?? null, cell: (r) => <div data-testid="lean-position-pnl"><Profit r={r} /></div> },
-    { id: "liq", label: "Liquidation", cell: (r) => { const c = liqOf(r); return <div data-testid="lean-position-liq">{!c ? "–" : c.none ? <span className="inline-flex items-center gap-1.5">None{c.sub ? <Help label="why there is no liquidation price" testid="lean-liq-why" align="right">{c.sub[0]!.toUpperCase() + c.sub.slice(1)}. This holds while your other positions stay as they are.</Help> : null}</span> : <TwoLines top={<span className="fig text-[0.96em]">{c.main}</span>} under={c.sub ? <span className="tabular-nums">{c.sub}</span> : null} />}</div>; } },
+    { id: "liq", label: "Liquidation", cell: (r) => { const c = liqOf(r); return <div data-testid="lean-position-liq">{!c ? "–" : c.none ? <span className="inline-flex items-center gap-1.5">None{c.sub ? <Help label="why there is no liquidation price" testid="lean-liq-why" align="right">{c.sub[0]!.toUpperCase() + c.sub.slice(1)}. This holds while your other positions stay as they are.</Help> : null}</span> : <TwoLines top={<span className="fig text-[0.96em]">{c.main}</span>} under={c.sub ? <span className="tabular-nums">{c.sub}</span> : null} />}{/* where the column beside it has no room */ r.health && r.health.status !== "ok" && r.health.status !== "unknown" ? <span className="text-label xl:hidden"><StatusWord tone={TONE[r.health.status]}>{statusLabel(r.health)}</StatusWord></span> : null}</div>; } },
     { id: "health", label: "Health", align: "left", from: "xl", cell: (r) => <div data-testid="lean-position-health">{r.health ? <HealthWord h={r.health} /> : r.mm === null ? "–" : <span className="text-label text-soft">needs {moneyText(r.mm)}</span>}</div> },
     { id: "close", label: <span className="sr-only">Close</span>, phone: "foot", cell: closeOf },
   ];
@@ -91,7 +91,7 @@ export const Positions: FC<{ p: OpenPositions; market: string; d: SeatDesk; onCl
       {unread ? said : null}
       {rows?.length === 0 && unread ? null : <DataTable rows={rows} columns={cols} rowKey={(r) => r.key} label="Your open positions" sticky loading={2} rowTestid="lean-position-row" chosen={(r) => r.key === market && (rows?.length ?? 0) > 1}
         rowProps={(r) => ({ "data-market": r.key, "data-side": r.side, "data-health": r.health?.status ?? "none" })} empty={<p data-testid="lean-no-positions" className="px-3 py-3 text-soft">No open positions.</p>} />}
-      {asked?.item && asked.key !== market ? <CloseThere key={asked.key} r={asked} onClose={() => setAt(null)} refresh={markets.refresh} /> : null}
+      {asked?.item ? <CloseThere key={asked.key} r={asked} onClose={() => setAt(null)} refresh={markets.refresh} /> : null}
     </div>
   );
 };
