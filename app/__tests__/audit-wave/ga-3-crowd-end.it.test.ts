@@ -1,5 +1,5 @@
 // @vitest-environment node
-/** (2: the end is offered) losers.ts othersIn reads the first 450 seats of a pool, before it looks who has a position. A stranger's empty seats (rent only, no deposit) in front: does the app still get the creator's liquidity and a winner's gain out of a market that has ended? */
+/** (2: the end is offered) The app once read only the first 450 seats of a pool, before it looked who has a position. A stranger's empty seats (rent only, no deposit) in front: does the app still get the creator's liquidity and a winner's gain out of a market that has ended? */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import nacl from "tweetnacl";
 import { Keypair } from "@solana/web3.js";
