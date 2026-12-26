@@ -5,7 +5,7 @@
  * first and later, and what the creator earns. Everything else is fixed by the programs. The numbers come from the dials the launch sends and the split on chain
  * (lib/engine/addons/token-launch/explain.ts). What explains is behind a "?"; what stands between a person and a loss stays on the page.
  */
-import { useState, type FC, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { poolRoom } from "@/lib/engine/addons/views/limits";
 import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
 import { CAP_SHARE_BPS, CREATOR_PUSH_SHARE, MIN_BUFFER, PUSH_PAYS_SHARE, SPREAD, TOKEN_TERMS } from "@/lib/engine/addons/token-launch";
@@ -49,13 +49,14 @@ const Grouped: FC<{ text: string; children: ReactNode }> = ({ text, children }) 
 );
 const dialValue = (t: string): number => Number(parseUnits(t, 6) ?? 0n) / 1e6;
 
-/** a box with a few allowed values: what is typed counts as the nearest of them at once, and the box shows that one as soon as it is left */
+/** a box with a few allowed values: what is typed counts as the nearest of them at once, and the box shows that one at once, selected, so that the next key types over it. Only "", "." and "1." stay as typed */
 function useSnapped(value: number, sign: string, stops: readonly number[], put: (v: number) => void) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null), [moved, setMoved] = useState(0), el = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => { if (moved) el.current?.select(); }, [moved]);
   return {
-    value: draft ?? `${value}${sign}`, onFocus: (e: { currentTarget: HTMLInputElement }) => e.currentTarget.select(), onClick: (e: { currentTarget: HTMLInputElement }) => e.currentTarget.select(), onBlur: () => setDraft(null),
+    ref: el, value: draft ?? `${value}${sign}`, onFocus: (e: { currentTarget: HTMLInputElement }) => e.currentTarget.select(), onClick: (e: { currentTarget: HTMLInputElement }) => e.currentTarget.select(), onBlur: () => setDraft(null),
     onKeyDown: (e: { key: string; currentTarget: HTMLInputElement }) => { if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur(); },
-    onChange: (e: { target: { value: string } }) => { const t = e.target.value.replace(",", ".").replace(/[^\d.]/g, ""), n = Number(t); setDraft(t); if (t && Number.isFinite(n)) put(nearestStop(stops, n)); },
+    onChange: (e: { target: { value: string } }) => { const t = e.target.value.replace(",", ".").replace(/[^\d.]/g, ""), n = Number(t), to = t && Number.isFinite(n) ? nearestStop(stops, n) : null; if (to === null || to === n) setDraft(t); else { setDraft(null); setMoved((x) => x + 1); } if (to !== null) put(to); },
   };
 }
 
@@ -161,9 +162,11 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
 };
 
 /** the risk in one sentence, always on the page, and all that is known about it one press away */
-export const LaunchRisk: FC = () => (
+export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean }> = ({ wild = false }) => (
   <div className="text-[13px] leading-5">
-    <p data-testid="launch-risk" className="text-[var(--warning)]">You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position: one open position, even $5, keeps it in.</p>
+    <p data-testid="launch-risk" className="text-[var(--warning)]">You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position. One open position, however small, keeps it locked in.</p>
+    {/* 34 of 75 market runs at 1 % and 29 of 75 at 2 % on young or wild tokens: lanes/economics-1225/RESULT-c30.md section 3; the same 34 and 29 on the launch controller feda1b01 */}
+    {wild && <p data-testid="launch-wild" className="mt-1 text-[var(--warning)]">In 2 of 5 tests the creator lost money.</p>}
     <details data-testid="launch-know" className="mt-1 text-[13px] text-[var(--text-secondary)]">
       <summary className="inline-flex min-h-10 cursor-pointer select-none items-center text-[var(--text)] underline decoration-[var(--border-hover)] underline-offset-4">Risks</summary>
       <ul className="max-w-[70ch] list-disc space-y-1.5 pb-2 pl-4">

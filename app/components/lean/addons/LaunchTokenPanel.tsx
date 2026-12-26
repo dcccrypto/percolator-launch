@@ -189,7 +189,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           <LaunchSettings terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy} />
 
           <section className={`${box} grid gap-x-8 gap-y-4 lg:grid-cols-[1fr_360px]`}>
-            {T.busy ? <Steps steps={steps} at={T.stage} note={note} /> : <LaunchRisk />}
+            {T.busy ? <Steps steps={steps} at={T.stage} note={note} /> : <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} />}
             <div className="flex flex-col gap-3">
               <p data-testid="launch-pay" className="flex items-baseline justify-between gap-3 text-[13px] text-[var(--text-secondary)]">You pay <span className="text-right text-[16px] font-semibold tabular-nums text-[var(--text)]">{usdc(choices.lpAmount + choices.bufAmount)} USDC <span className="text-[13px] font-normal text-[var(--text-secondary)]">+ {terms ? sol(TOKEN_LAUNCH_SOL + (terms.status === "unfunded" ? terms.lamports : 0)) : "…"}</span></span></p>
               {T.busy ? <p data-testid="launch-elapsed" className="text-[13px] tabular-nums text-[var(--text-secondary)]">Working: {elapsed} s. {T.stage === "check" || T.stage === "feed" ? "If the page closes, press Launch again: a price feed that is paid for is not paid again." : "If the page closes, come back and press Finish launch. Do not start a second one."}</p> : null}

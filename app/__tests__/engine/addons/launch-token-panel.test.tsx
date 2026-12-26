@@ -89,7 +89,11 @@ describe("before the press", () => {
     fireEvent.click(screen.getByTestId("launch-change")); await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${other}`)); await tick(50); expect((screen.getByTestId("launch-mint-tick") as HTMLInputElement).checked).toBe(false); expect(submit().disabled).toBe(true);
   });
   it("it says what the money does, that it can be lost, when it can come back; it never says that closing always works", async () => {
-    await picked(); expect(text("launch-risk")).toBe("You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position: one open position, even $5, keeps it in."); expect(text("launch-earn")).toMatch(/per \$1,000 traders open, before price moves/); const t = text("launch-know")!; expect(t).toMatch(/loses when traders win/); expect(t).toMatch(/Put in only what you can lose/); expect(t).toMatch(/take your liquidity back whenever nobody has an open position/); expect(t).not.toMatch(/always/i);
+    await picked(); expect(text("launch-risk")).toBe("You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position. One open position, however small, keeps it locked in."); expect(text("launch-earn")).toMatch(/per \$1,000 traders open, before price moves/); const t = text("launch-know")!; expect(t).toMatch(/loses when traders win/); expect(t).toMatch(/Put in only what you can lose/); expect(t).toMatch(/take your liquidity back whenever nobody has an open position/); expect(t).not.toMatch(/always/i);
+  });
+  it("the losses in the tests stand beside a token for which the server suggests the wider spread, whatever spread is chosen, and not beside an ordinary one", async () => {
+    await picked(); expect(text("launch-wild")).toBe("In 2 of 5 tests the creator lost money."); fireEvent.change(screen.getByTestId("launch-spread"), { target: { value: "1" } }); expect(text("launch-wild")).not.toBeNull(); cleanup();
+    offers.push(async () => json({ status: "exists", feed, mint: good, symbol: "BONK", displaySymbol: "1MBONK", unitExp: -12, tier: "thin", flags, oiCapUsd: 5_000, spreadBps: 100, priceUsd: 0.000023 })); await picked(); expect(submit().disabled).toBe(false); expect(text("launch-wild")).toBeNull();
   });
   it("too little USDC, or an empty buffer: named, and the button is off", async () => {
     await picked({ usdcBalance: 100n * U }); expect(text("launch-problems")).toMatch(/You need 880 USDC; this wallet has 100/); expect(submit().disabled).toBe(true); cleanup();
