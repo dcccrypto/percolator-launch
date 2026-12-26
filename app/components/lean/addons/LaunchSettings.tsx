@@ -103,7 +103,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
   return (
     <section data-testid="launch-settings" className="rounded-[4px] border border-[var(--border)] bg-[var(--panel-bg)] [&_button[aria-controls]]:!min-h-0 max-sm:[&_[role=note]]:w-56">
       <div className="grid grid-cols-2 gap-x-3 gap-y-6 px-3 py-5 sm:px-5 md:grid-cols-4">
-        <Dial testid="dial-lp" label="Liquidity" unit="USDC" stops={LIQUIDITY_STOPS} value={dialValue(lp)} disabled={busy} onChange={(v) => setLp(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`} marks={steps.slice(1).map((s) => ({ at: Number(s.from / U), text: lev(s.x100) }))} warnFrom={pays}
+        <Dial testid="dial-liquidity" label="Liquidity" unit="USDC" stops={LIQUIDITY_STOPS} value={dialValue(lp)} disabled={busy} onChange={(v) => setLp(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`} marks={steps.slice(1).map((s) => ({ at: Number(s.from / U), text: lev(s.x100) }))} warnFrom={pays}
           help={<>The other side of every trade. It earns the spread and loses when traders win. More of it lets traders hold more and, from the marks on the dial, use more leverage. {beforeDepositLine}</>}>
           <Grouped text={lp}><input data-testid="launch-lp" aria-label="Liquidity in USDC" inputMode="decimal" autoComplete="off" className={amountField(lp)} style={mono} disabled={busy} value={lp} onChange={(e) => setLp(ungrouped(e.target.value))} /></Grouped>
         </Dial>
@@ -147,7 +147,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
             </dd>
           )}
         </Tile>
-        <Tile label="Leverage" testid="launch-leverage" className="border-[var(--border)] max-sm:col-span-2 max-sm:border-t sm:border-l" help={<span data-testid="launch-ladder-why">Every market opens at {lev(dials.lLaunch)}. Each trade adds 1×, at most one step in {slotsToText(dials.epochSlots)}, up to what your liquidity allows. Without trades our keeper adds the steps, about every 15 minutes. If losses take the liquidity under a step, the leverage falls back at once.</span>}>
+        <Tile label="Leverage" testid="launch-leverage" className="border-[var(--border)] max-sm:col-span-2 max-sm:border-t sm:border-l" help={<span data-testid="launch-ladder-why">Every market opens at {lev(dials.lLaunch)}. Each trade adds 1×, at most one step in {slotsToText(dials.epochSlots)}, up to what your liquidity allows. Without trades our servers add the steps, about every 15 minutes. If losses take the liquidity under a step, the leverage falls back at once.</span>}>
           <dd><Stairs steps={steps} reach={reach} /></dd>
           <dd data-testid="launch-ladder" className="mt-2 text-[12px] leading-4 text-[var(--text)]">
             Opens at {lev(dials.lLaunch)}{trades > 0 ? `, ${lev(reach)} after ${trades} trade${trades === 1 ? "" : "s"}.` : "."}{next ? ` ${lev(next.x100)} needs ${dollars(Number(next.from / U))}.` : reach === dials.lLaunch ? " Your cap." : ""}
