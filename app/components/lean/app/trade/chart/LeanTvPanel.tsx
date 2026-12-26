@@ -70,10 +70,10 @@ export const LeanTvPanel: FC<Props> = (p) => {
         )}
       </div>
       <div className="relative min-h-0 flex-1 overflow-hidden [contain:paint]">
-        {sheet ? <div className="h-[clamp(380px,56svh,620px)] w-full" /> : (
+        {sheet ? <div className="h-[clamp(220px,28svh,380px)] w-full md:h-[clamp(380px,56svh,620px)]" /> : (
           <LeanTvChart key={`${mode}:${round}:${p.atMark}`} slab={p.slab} provider={p.provider} lines={p.lines} mode={mode} handleRef={handle} onFailure={p.onFailure}
             onReady={() => setReady(true)} onInterval={setSize} onLiqEdge={(edge, price) => setOff({ edge, price })} onDataError={(e) => setFailed(e !== null)}
-            className="h-[clamp(380px,56svh,620px)] w-full lg:h-full" />
+            className="h-[clamp(220px,28svh,380px)] w-full md:h-[clamp(380px,56svh,620px)] lg:h-full" />
         )}
         {!ready && !sheet && <div role="status" aria-label="Loading chart" className="pointer-events-none absolute inset-0 animate-pulse bg-[var(--panel-bg)]" />}
         {failed && (

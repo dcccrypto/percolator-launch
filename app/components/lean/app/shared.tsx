@@ -29,6 +29,8 @@ import { nowFreeOf } from "@/lib/engine/addons/seat/free";
 import { seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
 import { pnlParts, type PnlParts } from "@/lib/engine/addons/seat/pnl";
 import { HealthCell, LiqCell, PnlBreakdown, pnlText, pnlTone, signedPct } from "./PositionCells";
+import { SplitLine } from "./SplitLine";
+import { BusyButton } from "./kit";
 import { useEntryPrices } from "@/hooks/lean/useEntryPrices";
 import { closeNote, isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanApp, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
@@ -274,13 +276,14 @@ export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typ
 
 /** profit since entry; while the entry is not known, what the chain has not settled yet, and called that */
 const PnlCell: FC<{ r: PositionRow }> = ({ r }) => {
-  if (r.parts) return <PnlBreakdown p={r.parts} />;
+  // entry against price, said here and not behind a press
+  if (r.parts) return <><PnlBreakdown p={r.parts} /><SplitLine p={r.parts} testid="lean-position-split" className="mt-1 flex-col items-end @max-3xl:items-start" /></>;
   const v = r.since?.pnl ?? r.pnl;
   return <div style={{ ...mono, color: v === null ? undefined : pnlTone(v) }}>{v === null ? "–" : pnlText(v)}{v !== null && <div className={`text-[11px] ${r.since ? "" : "text-[var(--text-dim)]"}`}>{r.since ? signedPct(r.since.bps) : "unsettled"}</div>}</div>;
 };
 
-/** below sm each position row becomes a small card: label above value, health and liquidation price on their own lines (the table needs 760 px) */
-const mobCell = "max-sm:block max-sm:p-0! max-sm:text-left! max-sm:before:mb-0.5 max-sm:before:block max-sm:before:text-[10px] max-sm:before:uppercase max-sm:before:tracking-wide max-sm:before:text-[var(--text-dim)] max-sm:before:content-[attr(data-label)]";
+/** in a narrow place (under 768 px of its own width) each position row becomes a small card: label above value, health and liquidation price on their own lines (the table needs 760 px) */
+const mobCell = "@max-3xl:block @max-3xl:p-0! @max-3xl:text-left! @max-3xl:before:mb-0.5 @max-3xl:before:block @max-3xl:before:text-[10px] @max-3xl:before:uppercase @max-3xl:before:tracking-wide @max-3xl:before:text-[var(--text-dim)] @max-3xl:before:content-[attr(data-label)]";
 export const PositionsTable: FC<{ only?: string; /** the ticket beside it says what happened */ quiet?: boolean; /** closes the position in this market of signed orders, here on its own page */ closer?: { key: string; off: boolean; busy: boolean; run: () => void }; testid?: string; /** what an empty table says where it is not the whole answer */ none?: string }> = ({ only, quiet, closer, testid = "lean-positions", none }) => {
   const { rows, markets, account } = usePositions();
   const shown = rows?.filter((r) => !only || r.key === only);
@@ -295,37 +298,38 @@ export const PositionsTable: FC<{ only?: string; /** the ticket beside it says w
         <>
         <HiddenRiskNotice rows={shown} account={account.account} />
         {unread && unreadLine}
-        <div className="overflow-x-auto">
-          <table role="table" className="w-full sm:min-w-[760px] max-sm:block">
-            <thead className="max-sm:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`} title={PRICE_HINT}>Price</th><th className={`${thCls} text-right`} title={PNL_HEAD}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>
-            <tbody role="rowgroup" className="max-sm:block">
+        {/* by its own width, not the screen's: beside the ticket it is narrow on a wide screen too. relative: the hidden column name would else widen the page */}
+        <div className="@container relative overflow-x-auto">
+          <table role="table" className="w-full @3xl:min-w-[760px] @max-3xl:block">
+            <thead className="@max-3xl:hidden"><tr><th className={thCls}>Market</th><th className={`${thCls} text-right`}>Size</th><th className={`${thCls} text-right`} title={ENTRY_HINT}>Entry</th><th className={`${thCls} text-right`} title={PRICE_HINT}>Price</th><th className={`${thCls} text-right`} title={PNL_HEAD}>PnL</th><th className={`${thCls} text-right`} title={LIQ_PRICE_HINT}>{LIQ_PRICE_HEADER}</th><th className={thCls} title={POSITION_HEALTH_HINT}>{POSITION_HEALTH_HEADER}</th><th className={thCls}><span className="sr-only">Close</span></th></tr></thead>
+            <tbody role="rowgroup" className="@max-3xl:block">
               {shown.map((r) => {
                 const h = r.health, per = tokensPer(r.item), on = r.live?.state === "live";
                 const entryDisplay = describeEntryPrice({ entryE6: r.entry, source: r.entry === null ? "unknown" : "server", formatPrice: (v: bigint) => tokenPxText(v, per), unknownText: "–" });
                 return (
-                <tr key={r.key} role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-3 max-sm:gap-y-2 max-sm:px-4 max-sm:py-3">
+                <tr key={r.key} role="row" data-testid="lean-position-row" data-market={r.key} data-side={r.side} data-health={h?.status ?? "none"} className="border-t border-[var(--border)] @max-3xl:grid @max-3xl:grid-cols-3 @max-3xl:gap-x-3 @max-3xl:gap-y-2 @max-3xl:px-4 @max-3xl:py-3">
                   <td role="cell" data-label="Market" className={`${tdCls} ${mobCell}`}>
                     <span className="inline-flex items-center gap-1.5 align-middle"><MarketImg it={r.item ?? { label: r.name }} size={18} />{r.item ? <Link className="hover:text-[var(--accent-text)]" href={`/trade/${r.key}`}><MarketName name={r.name} /></Link> : r.name}</span>
                     <div className="text-[11px]" style={{ color: r.side === "long" ? "var(--long)" : "var(--short)" }}>{r.side}</div>
                     {r.item ? <MarketNotes it={r.item} /> : null}
                   </td>
                   <td role="cell" data-label="Size" className={`${tdCls} text-right ${mobCell}`} style={mono}>{r.size === null ? "–" : tokenQtyText(r.size, per)}<div className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">{usd(r.notional)}{r.leverX10 !== undefined && <span data-testid="lean-position-lever" title="The position's value over your money behind it in this market"> · {(r.leverX10 / 10).toFixed(1)}x</span>}</div></td>
-                  <td role="cell" data-label="Entry" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-entry" title={ENTRY_HINT}>{entryDisplay.text}{entryDisplay.known && <div className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">from trades</div>}</td>
+                  <td role="cell" data-label="Entry" className={`${tdCls} text-right ${mobCell}`} style={mono} data-testid="lean-position-entry" title={ENTRY_HINT}>{entryDisplay.text}{entryDisplay.known && <div className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">{r.parts && r.parts.entryCost !== null ? "spread is in it" : "from trades"}</div>}</td>
                   <td role="cell" data-label="Price" className={`${tdCls} text-right ${mobCell}`} style={mono} title={PRICE_HINT}><div data-testid="lean-position-mark" data-live={r.live?.state}>{r.item ? tokenPxText(r.live?.px ?? r.item.markPrice, per) : "–"}</div>{r.item && on ? <div data-testid="lean-position-chain" className="whitespace-nowrap text-[11px] text-[var(--text-dim)]">{tokenPxText(r.item.markPrice, per)} on chain</div> : r.live?.state === "stopped" ? <div data-testid="lean-position-stopped" className="text-[11px] text-[var(--warning)]">live price stopped, on chain</div> : null}</td>
-                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell} max-sm:has-[[open]]:col-span-3`} title={r.parts ? undefined : r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
+                  <td role="cell" data-label="PnL" className={`${tdCls} text-right ${mobCell} @max-3xl:has-[[open]]:col-span-3`} title={r.parts ? undefined : r.since ? PNL_HINT : UNSETTLED_HINT} data-testid="lean-position-pnl"><PnlCell r={r} /></td>
                   <td role="cell" data-label={LIQ_PRICE_HEADER} className={`${tdCls} text-right ${mobCell}`} data-testid="lean-position-liq" title={LIQ_PRICE_HINT}>
                     {h ? <LiqCell h={h} per={per} live={on ? r.live!.px : null} /> : "–"}
                   </td>
-                  <td role="cell" data-label={POSITION_HEALTH_HEADER} className={`${tdCls} ${mobCell} max-sm:col-span-2`} data-testid="lean-position-health">
+                  <td role="cell" data-label={POSITION_HEALTH_HEADER} className={`${tdCls} ${mobCell} @max-3xl:col-span-2`} data-testid="lean-position-health">
                     {h ? <HealthCell h={h} /> : r.mm === null ? "–" : <span className="text-[11px] text-[var(--text-dim)]">needs {usd(r.mm)}</span>}
                   </td>
-                  <td role="cell" className={`${tdCls} text-right ${mobCell} max-sm:col-span-1 max-sm:self-end max-sm:before:hidden`}>
+                  <td role="cell" className={`${tdCls} text-right ${mobCell} @max-3xl:col-span-1 @max-3xl:self-end @max-3xl:before:hidden`}>
                     {closer?.key === r.key ? (
-                      <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={closer.off} loading={closer.busy} onClick={closer.run}>Close</Button>
+                      <BusyButton size="sm" variant="secondary" data-testid="lean-position-close" disabled={closer.off} busy={closer.busy} onClick={closer.run}>Close</BusyButton>
                     ) : r.item?.bySeat ? (
                       <Link data-testid="lean-position-manage" className="text-[12px] underline hover:text-[var(--accent)]" href={`/trade/${r.key}`}>Close or change</Link>
                     ) : r.item?.riskCfg ? (
-                      <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} loading={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</Button>
+                      <BusyButton size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} busy={markets.busy === "close position"} onClick={() => void markets.closePosition(r.item!.riskCfg!)}>Close</BusyButton>
                     ) : r.core && !r.core.foreign && !r.core.noMatcher ? (
                       <Button size="sm" variant="secondary" data-testid="lean-position-close" disabled={busy} onClick={() => void account.actions.close(r.core!.marketId, r.core!.side === "long" ? r.core!.size : -r.core!.size)}>Close</Button>
                     ) : <span className="text-[11px] text-[var(--text-dim)]">no close here</span>}
