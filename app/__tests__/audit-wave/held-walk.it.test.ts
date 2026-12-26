@@ -15,9 +15,10 @@ import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { getTransactionDecoder } from "@solana/kit";
 import { STATUS, claimResolved, claimable, clearDeadLeg, companions, liquidatePortfolio, resolveMarket, simulateLiquidate, simulateRefresh, startWindDown, type Market, type Portfolio } from "@percolator/lean";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
+import { UNREAD, readCrowd, wayOf } from "@/lib/engine/addons/held";
 import { readBuffers, readLeft } from "@/lib/engine/addons/my-money";
 import { bufferState, planBufferAdd, planBufferAsk, planBufferTake } from "@/lib/engine/addons/buffer";
-import { planEndMarket, planOf, type planLeave } from "@/lib/engine/addons/seat/plans";
+import { NOT_NEEDED, planEndMarket, planOf, type planLeave } from "@/lib/engine/addons/seat/plans";
 import { readSeatView } from "@/lib/engine/addons/seat/read";
 import { waysHere, type Step } from "@/lib/engine/addons/seat/way-out";
 import { whyNot } from "@/lib/engine/addons/seat/words";
@@ -237,4 +238,34 @@ describe.skipIf(!SDK)("whoever is there gets everything out by what the app offe
     for (let i = 0; i < WALKS; i++) { const seed = SEED + i, r = await walk(`seed ${seed}`, sceneOf(seed), seed).catch((e: Error) => ({ bad: [`${e.message.slice(0, 300)} ${(e.stack ?? "").split("\n").slice(1, 5).join(" ").slice(0, 500)}`], count: {} as Record<string, number> })); for (const [k, n] of Object.entries(r.count)) all[k] = (all[k] ?? 0) + n; bad.push(...r.bad.map((b) => `seed ${seed}: ${b}`)); }
     say(Object.entries(all).sort().map(([k, n]) => `${String(n).padStart(5)}  ${k}`).join("\n")); expect(bad.map((b) => b.slice(0, 600)).slice(0, 20)).toEqual([]);
   }, 3_600_000);
+});
+describe.skipIf(!SDK || (!!ONLY && ONLY !== "rule"))("one line of the rule each: what it answers where only that line knows", () => {
+  const scene = (sc: Scene, n = 1) => build(sc, rng(n), true), liquidity = async (t: T) => { invalidateReads(); forgetScans(); const c = await readCrowd(t.ctx, t.pool as never); return { c, w: wayOf(c, t.pool.lpPortfolio)! }; };
+  const dead = (n: number): Scene => ({ ...plain, seats: [{ money: 400, qty: 7, long: true }, ...of(n, { money: 1_000, qty: 7 / n, long: false })], to: 35, cut: true, late: true, buffer: 2_000 });
+  it("a node that leaves the pool's records out: nobody can say, and nothing is offered on it", async () => {
+    const t = await scene(dead(2)), full = await liquidity(t); expect(full.c.allRecords).toBe(true); expect(full.c.records.length).toBeGreaterThan(0); expect(full.w.by).toBeNull(); expect(full.w.steps.length).toBeGreaterThan(0);
+    const c = t.conn as unknown as Record<string, (...a: never[]) => Promise<unknown>>, was = c.getProgramAccounts!;
+    c.getProgramAccounts = (async (...a: never[]) => ((a[0] as PublicKey).equals(t.pool.program) ? [] : was.apply(c, a))) as never;
+    const r = await liquidity(t); expect(r.c.whole).toBe(true); expect(r.c.allRecords).toBe(false); expect(r.w.by).toBe("unread"); expect(r.w.locked).toBe(true);
+    const st = await readLiquidity(t.ctx, { cfgAddress: t.pool.cfg, wallet: t.x.creator.publicKey }); expect(lpWays(st)).not.toContain("end");
+    await expect(planEndMarket(t.ctx, { cfgAddress: t.pool.cfg, wallet: t.x.creator.publicKey })).rejects.toThrow(UNREAD);
+    c.getProgramAccounts = was; await expect(planEndMarket(t.ctx, { cfgAddress: t.pool.cfg, wallet: t.x.creator.publicKey })).rejects.toThrow(NOT_NEEDED);
+  }, 600_000);
+  it("nothing is left of the position, but its owner owes more than they have: the end of the market, not a withdrawal that is refused", async () => {
+    const base = SCENES["the other side cut to nothing, its owner broke too"]!; // and a winner who has left: the pool has no gain of its own that says the same
+    const t = await scene({ ...base, seats: [...base.seats, { money: 4_000, qty: 60, long: true, later: true, here: true, out: true }], late: true }), { c, w } = await liquidity(t);
+    say(`${t.log.join(" | ")}; records ${c.records.map((r) => r.raw)}; books ${c.books.map((b) => { const l = legOf(b.book, t.x.market); return `${b.address.equals(t.pool.lpPortfolio) ? "pool" : "seat"} ${l?.sideName} ${l?.rawBasis} worth ${l ? companions.riskExit.worthOf(c.market, l) : 0n} ${simulateRefresh(b.book, new Map([[t.id, c.market]]), c.slot).ok}`; }).join(", ")}; ${w.by}`);
+    expect(legOf(c.books.find((b) => b.address.equals(t.pool.lpPortfolio))!.book, t.x.market)?.posPnl ?? 0n).toBe(0n); expect(w.by).toBe("end"); expect(w.locked).toBe(true);
+  }, 600_000);
+  for (const [n, first] of [[4, "withdraw"], [8, "settle"], [10, "settle"]] as const) it(`${n + 1} of the others with their records: what goes in front of a withdrawal fits into its transaction`, async () => {
+    const t = await scene(dead(n)), { w, c } = await liquidity(t), { w: vm, x } = t, me = x.creator as Keypair, sent: { bytes: number; ok: boolean; others: number }[] = []; expect(w.by).toBeNull(); expect(c.records.length).toBe(n + 1);
+    net.send = (ixs, signers) => {
+      const list = ixs as TransactionInstruction[], tx = new Transaction({ feePayer: me.publicKey, recentBlockhash: vm.svm.latestBlockhash() }).add(ComputeBudgetProgram.setComputeUnitLimit({ units: 1 }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1 }), ComputeBudgetProgram.requestHeapFrame({ bytes: 131_072 }), ...list);
+      let bytes = 9_999; try { bytes = 1 + 64 * (1 + signers.length) + tx.compileMessage().serialize().length; } catch { /* too long to be written */ }
+      const r = deliver(vm, [me])(ixs, signers) as { ok: boolean; code?: unknown }; sent.push({ bytes, ok: r.ok, others: t.accounts.filter((a) => list.some((q) => q.keys.some((k) => k.pubkey.equals(a)))).length }); return r;
+    };
+    const d = { ctx: t.ctx, wallet: walletOf(me.publicKey), sleep: async () => {} }, press = async () => { invalidateReads(); forgetScans(); const st = await readLiquidity(t.ctx, { cfgAddress: t.pool.cfg, wallet: me.publicKey }), step = lpWays(st)[0]; if (step === "withdraw") await withdrawPress(d, { cfgAddress: t.pool.cfg, amount: st.book!.capital }); else if (step) await runPlan(d, step, () => planSettleOthers(t.ctx, { cfgAddress: t.pool.cfg, wallet: me.publicKey })); return step; };
+    const steps: unknown[] = []; for (let i = 0; i < 6 && t.book(t.pool.lpPortfolio).capital > 0n; i++) steps.push(await press());
+    say(`${steps.join()} ${JSON.stringify(sent)}`); expect(steps[0]).toBe(first); expect(t.book(t.pool.lpPortfolio).capital).toBe(0n); expect(sent.filter((q) => q.bytes > 1_232 || !q.ok)).toEqual([]);
+  }, 600_000);
 });
