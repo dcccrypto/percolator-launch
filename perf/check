@@ -131,7 +131,7 @@ async function load(page, net, p, idleMs) {
   await page.waitForTimeout(idleMs);
   const inPage = await page.evaluate(() => ({ ...window.__perf, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1) }));
   const reqs = net.list();
-  const count = new Map(); for (const r of reqs) if (!r.cache) count.set(r.key, [...(count.get(r.key) ?? []), r.at]);
+  const count = new Map(); for (const r of reqs) if (!r.cache && r.bytes > 0) count.set(r.key, [...(count.get(r.key) ?? []), r.at]);
   // twice = the same question again within 5 s; a poll later on is not counted
   const dup = [...count].flatMap(([k, at]) => { const near = at.filter((t, i) => i && t - at[i - 1] < 5000).length; return near ? [{ what: short(k.replace(/^\S+ /, "")).slice(0, 110), extra: near }] : []; });
   const js = reqs.filter((r) => r.type === "Script");
