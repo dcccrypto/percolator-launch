@@ -40,6 +40,12 @@ describe("pieces", () => {
     const f = vi.fn(); render(<Button kind="long" why="Enter an amount" onClick={f}>Long RAY</Button>);
     const b = screen.getByRole("button") as HTMLButtonElement; fireEvent.click(b); expect(b.disabled).toBe(true); expect(b.textContent).toBe("Enter an amount"); expect(f).not.toHaveBeenCalled();
   });
+  it("an amount box shows what it is given, hands on every letter as typed, and is closed with its buttons while locked", () => {
+    const typed: string[] = [], max = vi.fn(), unit = vi.fn(), box = (locked: boolean) => <Field label="Amount" value="1." onChange={(t) => typed.push(t)} readOnly={locked} onMax={max} unit="USDC" onUnit={unit} unitLabel="Change the unit" testid="a" />;
+    const r = render(box(false)), a = screen.getByTestId("a") as HTMLInputElement; expect([a.value, a.readOnly]).toEqual(["1.", false]);
+    fireEvent.change(a, { target: { value: "1,x" } }); expect(typed).toEqual(["1,x"]); expect(a.value).toBe("1.");
+    r.rerender(box(true)); expect(a.readOnly).toBe(true); fireEvent.click(screen.getByText("Max")); fireEvent.click(screen.getByLabelText("Change the unit")); expect([max, unit].map((f) => f.mock.calls.length)).toEqual([0, 0]);
+  });
   it("a box hands on what is typed as it is, Enter does not send the form, an error is tied to it", () => {
     const f = vi.fn(), send = vi.fn((e: { preventDefault(): void }) => e.preventDefault());
     render(<form onSubmit={send}><Field label="You put in" value="1" onChange={f} error="Too much" testid="a" /></form>);
