@@ -10,41 +10,42 @@ import { formatMarkPrice } from "@/lib/format";
 import { formatUnits } from "@/lib/engine/units";
 import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
+import { Empty as KitEmpty, Notice } from "../kit/state";
+
+export { Notice };
+export { explorerAddr, explorerTx, shortKey } from "./words";
+import { explorerTx } from "./words";
 
 export const mono = { fontFamily: "var(--font-mono)" } as const;
 export const display = { fontFamily: "var(--font-display)" } as const;
 
-export const PageShell: FC<{ eyebrow?: string; title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; testid?: string; /** true: 1280 px; "full": a page of figures, as wide as the trade page */ wide?: boolean | "full" }> = ({ eyebrow, title, subtitle, actions, children, testid, wide }) => (
-  <div data-testid={testid} data-engine="lean" className="relative min-h-[calc(100dvh-48px)]">
-    <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-grid opacity-50" />
-    <div className={`relative mx-auto ${wide === "full" ? "max-w-[1440px]" : wide ? "max-w-[1280px]" : "max-w-[1100px]"} px-4 pb-12 pt-4 sm:px-6`}>
-      <div className={`${eyebrow ? "mb-6" : "mb-4"} flex flex-wrap items-end justify-between gap-4`}>
-        <div>
-          {eyebrow ? <div className="mb-2 text-[10px] font-medium uppercase tracking-[0.25em] text-[var(--accent-text)]/60">{`// ${eyebrow}`}</div> : null}
-          <h1 className="text-2xl font-medium tracking-[-0.01em] text-[var(--text)]" style={display}>{title}</h1>
-          {subtitle ? <p className="mt-2 max-w-2xl text-[13px] text-[var(--text-secondary)]">{subtitle}</p> : null}
-        </div>
-        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+export const PageShell: FC<{ /** no longer shown */ eyebrow?: string; title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; testid?: string; /** true: 1280 px; "full": a page of figures, as wide as the trade page */ wide?: boolean | "full" }> = ({ title, subtitle, actions, children, testid, wide }) => (
+  <div data-testid={testid} data-engine="lean" className={`mx-auto w-full px-3 pb-12 pt-4 sm:px-4 ${wide === "full" ? "max-w-[1600px]" : wide ? "max-w-[1280px]" : "max-w-[1100px]"}`}>
+    <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <h1 className="font-display text-title font-medium text-ink">{title}</h1>
+        {subtitle ? <p className="mt-1 max-w-2xl text-soft">{subtitle}</p> : null}
       </div>
-      <div className="flex flex-col gap-4">{children}</div>
-      <BetaFootnote />
+      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
+    <div className="flex flex-col gap-3">{children}</div>
+    <BetaFootnote />
   </div>
 );
 
 /** G2 of docs/lean-beta/in-app-copy.md, on every Lean page */
 export const BetaFootnote: FC = () => (
-  <p data-testid="lean-beta-footnote" className="mt-8 text-[11px] text-[var(--text-dim)]">
+  <p data-testid="lean-beta-footnote" className="mt-8 text-label text-soft">
     Test network, no real money. Beta, not audited: you can lose everything you put in.{" "}
     <Link href="/earn/risk" className="underline hover:text-[var(--text-secondary)]">Risks</Link>
   </p>
 );
 
 export const Panel: FC<{ title?: ReactNode; right?: ReactNode; children: ReactNode; testid?: string; className?: string; pad?: boolean }> = ({ title, right, children, testid, className = "", pad = true }) => (
-  <section data-testid={testid} className={`rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] ${pad ? "p-4" : ""} ${className}`}>
+  <section data-testid={testid} className={`rounded-panel bg-panel ${pad ? "p-3" : ""} ${className}`}>
     {title || right ? (
-      <div className={`flex items-center justify-between gap-2 ${pad ? "mb-3" : "px-4 pt-4 pb-3"}`}>
-        {title ? <h2 className="text-[11px] font-semibold uppercase tracking-[0.15em] text-[var(--text-secondary)]">{title}</h2> : <span />}
+      <div className={`flex items-center justify-between gap-2 ${pad ? "mb-2" : "px-3 pt-3 pb-2"}`}>
+        {title ? <h2 className="text-lead font-semibold text-ink">{title}</h2> : <span />}
         {right}
       </div>
     ) : null}
@@ -54,8 +55,8 @@ export const Panel: FC<{ title?: ReactNode; right?: ReactNode; children: ReactNo
 
 export const Stat: FC<{ label: ReactNode; value: ReactNode; testid?: string; tone?: "long" | "short" | "warn" | null; hint?: string }> = ({ label, value, testid, tone, hint }) => (
   <div title={hint}>
-    <dt className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-dim)]">{label}</dt>
-    <dd data-testid={testid} className="mt-1 text-[15px] tabular-nums" style={{ ...mono, color: tone === "long" ? "var(--long)" : tone === "short" ? "var(--short)" : tone === "warn" ? "var(--warning)" : "var(--text)" }}>{value}</dd>
+    <dt className="text-label text-soft">{label}</dt>
+    <dd data-testid={testid} className="fig mt-0.5 text-lead" style={{ ...mono, color: tone === "long" ? "var(--long)" : tone === "short" ? "var(--short)" : tone === "warn" ? "var(--warning)" : "var(--text)" }}>{value}</dd>
   </div>
 );
 
@@ -72,19 +73,7 @@ export const ActionStatus: FC<{ status: string | null; error: string | null; /**
     </div>
   ) : null;
 
-export const Notice: FC<{ children: ReactNode; tone?: "info" | "warn" | "error"; testid?: string }> = ({ children, tone = "info", testid }) => (
-  <div data-testid={testid} data-obs={tone === "info" ? undefined : tone} role={tone === "error" ? "alert" : "note"} className="rounded-sm border px-4 py-3 text-[13px]"
-    style={{ borderColor: tone === "warn" ? "color-mix(in srgb, var(--warning) 40%, transparent)" : tone === "error" ? "color-mix(in srgb, var(--short) 40%, transparent)" : "var(--border)", color: tone === "warn" ? "var(--warning)" : tone === "error" ? "var(--short)" : "var(--text-secondary)" }}>
-    {children}
-  </div>
-);
-
-export const Empty: FC<{ title: string; children?: ReactNode; testid?: string }> = ({ title, children, testid }) => (
-  <div data-testid={testid} className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] px-6 py-12 text-center">
-    <h3 className="text-xl font-medium tracking-tight text-[var(--text)]" style={display}>{title}</h3>
-    {children ? <div className="mt-2 text-[13px] text-[var(--text-secondary)]">{children}</div> : null}
-  </div>
-);
+export const Empty: FC<{ title: string; children?: ReactNode; testid?: string }> = (p) => <KitEmpty {...p} className="rounded-panel bg-panel" />;
 
 export const ConnectPrompt: FC<{ what: string; testid?: string }> = ({ what, testid = "lean-connect-prompt" }) => (
   <div data-testid={testid} className="flex flex-col items-center gap-3 rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] px-6 py-10 text-center">
@@ -94,7 +83,7 @@ export const ConnectPrompt: FC<{ what: string; testid?: string }> = ({ what, tes
 );
 
 export const inputCls = "min-h-[40px] w-full rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-[13px] tabular-nums text-[var(--text)] placeholder-[var(--text-dim)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]";
-export const thCls = "px-3 py-2 text-left text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-dim)]";
+export const thCls = "px-3 py-2 text-left text-label font-normal text-soft";
 export const tdCls = "px-3 py-2.5 text-[13px] tabular-nums";
 
 /** USDC atoms (6 dp) as $1,234.56 */
@@ -112,9 +101,6 @@ export function usd(v: bigint | null | undefined, dp = 2, dec = 6): string {
 export const price = (v: bigint | null | undefined): string => formatMarkPrice(v == null ? null : Number(v) / 1e6, "–");
 /** base-asset quantity in POS_SCALE (6 dp) */
 export const qty = (v: bigint | null | undefined, dp = 4): string => (v == null ? "–" : formatUnits(v < 0n ? -v : v, 6, dp));
-export const shortKey = (k: string | { toBase58(): string }, n = 4): string => { const s = typeof k === "string" ? k : k.toBase58(); return `${s.slice(0, n)}…${s.slice(-n)}`; };
-export const explorerTx = (sig: string): string => `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
-export const explorerAddr = (a: string): string => `https://explorer.solana.com/address/${a}?cluster=devnet`;
 export function ago(iso: string | undefined | null): string {
   if (!iso) return "";
   const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
