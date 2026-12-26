@@ -12,7 +12,7 @@ import { LeanHomeMarkets } from "../pages";
 const WHY = [
   { title: "Each market pays for itself", body: "A market pays only from its own money. If its losing side cannot pay, winners there may get only part of their gain." },
   { title: "Margins fixed at launch", body: "A market's margins, trading fee and spread are set at launch. How much leverage it allows and how large it can get follow its liquidity." },
-  { title: "Launch a market yourself", body: "Open a leveraged market on a Solana token that has a deep enough trading pool. No listing committee, no gatekeeper." },
+  { title: "Launch a market yourself", body: "Open a leveraged market on a Solana token with a deep enough trading pool. No listing committee, no gatekeeper." },
   { title: "Devnet, not real money", body: "This playground runs on Solana devnet with test funds. Claim test USDC from the faucet and trade freely, no risk." },
 ];
 const HOW = [
