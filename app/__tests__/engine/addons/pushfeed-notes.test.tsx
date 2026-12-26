@@ -25,7 +25,6 @@ const mk = (o: Partial<MarketItem> = {}): MarketItem => ({
 });
 const state: { items: MarketItem[] } = { items: [] };
 const params = vi.hoisted(() => ({ wallet: undefined as string | undefined }));
-const close = vi.fn(), trade = vi.fn(async () => {});
 
 vi.mock("@/components/lean/addons/SeatTicket", () => ({ SeatTicket: () => <div data-testid="seat-ticket" />, SeatMoney: () => null }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ wallet: params.wallet }), useRouter: () => ({ push: () => {} }), usePathname: () => "/markets" }));
@@ -33,14 +32,14 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => ({
   ...(await orig<typeof import("@/components/lean/app/LeanAppProvider")>()),
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
-  useLeanMarkets: () => ({ items: state.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null, closePosition: close, trade, lpResults: [], pressCount: 0 }),
+  useLeanMarkets: () => ({ items: state.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null, lpResults: [], pressCount: 0 }),
   useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }),
-  useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null, account: { address: K(30), capital: 1000n * U, lockedMargin: 0n, totalInitialMargin: 0n, equity: 1000n * U, positions: [] } }),
+  useLeanAccount: () => ({ wallet: me, quoteDecimals: 6 }),
 }));
 vi.mock("@/components/lean/app/shared", async (orig) => {
   const real = await orig<typeof import("@/components/lean/app/shared")>();
   const Stub = (id: string) => () => <div data-testid={id} />;
-  return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions"), AccountPanel: Stub("stub-account") };
+  return { ...real, HistoryTable: Stub("stub-history"), LiquidationsTable: Stub("stub-liq"), PositionsTable: Stub("stub-positions") };
 });
 
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
@@ -83,7 +82,7 @@ describe("more places that name it", () => {
 
 describe("an empty list that may be missing a market is never called empty", () => {
   // nothing is visible, and the read recorded that a market (keyed here by the wallet's own key, so the wallet pages see it too) could not be checked
-  const unread = () => visibleItems([mk({ address: me, unlisted: true, positionUnknown: true, lpAuth: null })], me);
+  const unread = () => visibleItems([mk({ address: me, unlisted: true, bySeat: true, walletUnknown: true, lpAuth: null })], me);
   it.each<[string, () => unknown, string, RegExp]>([
     ["/markets", () => render(<LeanMarkets />), "lean-markets-empty", /could not be loaded/],
     ["/trade", () => render(<LeanTrade />), "lean-trade-not-found", /could not be loaded/],
@@ -98,32 +97,23 @@ describe("an empty list that may be missing a market is never called empty", () 
 });
 
 describe("/trade", () => {
-  const open = () => screen.getByTestId("lean-open-submit") as HTMLButtonElement;
-  it("says why, names it in the header, holds Long and Short, and leaves Close on", () => {
-    state.items = [mk({ priceCheck: "far", position: { side: "long", notional: 100n * U } })];
-    render(<LeanTrade market={K(1).toBase58()} />); fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "10000" } });
-    expect(screen.getByTestId("lean-price-warning").textContent).toContain(RC.REFUSAL_TEXT.far);
-    expect(screen.getByTestId("market-warning").textContent).toContain("price is catching up");
-    expect(open().disabled).toBe(true);
-    expect(screen.getByTestId("lean-ticket-block").textContent).toContain(RC.REFUSAL_TEXT.far);
-    fireEvent.click(screen.getByTestId("lean-side-short"));
-    expect(open().disabled).toBe(true);
-    const c = screen.getByTestId("lean-close-position") as HTMLButtonElement;
-    expect(c.disabled).toBe(false);
-    fireEvent.click(c);
-    expect(close).toHaveBeenCalled();
+  it("says why over the chart and names it", () => {
+    state.items = [mk({ priceCheck: "old", bySeat: true, seat: null })];
+    render(<LeanTrade market={K(1).toBase58()} />);
+    expect(screen.getByTestId("lean-price-warning").textContent).toContain("No fresh price on chain right now");
+    expect(screen.getByTestId("market-warning")).toBeTruthy();
   });
   it("with price servers the ticket says it, not a line above that moves the buttons; other reasons stay above", () => {
     state.items = [mk({ priceCheck: "far", bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />); expect(screen.getByTestId("seat-ticket")).toBeTruthy();
     expect(screen.queryByTestId("lean-price-warning")).toBeNull(); expect(screen.queryByTestId("market-warning")).toBeNull(); cleanup();
     state.items = [mk({ priceCheck: "halted", bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />); expect(screen.getByTestId("lean-price-warning").textContent).toContain(RC.REFUSAL_TEXT.halted);
   });
-  it("a market near its feed trades as usual", () => {
-    state.items = [mk()];
-    render(<LeanTrade market={K(1).toBase58()} />); fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "10000" } });
+  it("a market near its feed has no warning over it", () => {
+    state.items = [mk({ bySeat: true, seat: null })];
+    render(<LeanTrade market={K(1).toBase58()} />);
+    expect(screen.getByTestId("seat-ticket")).toBeTruthy();
     expect(screen.queryByTestId("lean-price-warning")).toBeNull();
     expect(screen.queryByTestId("market-warning")).toBeNull();
-    expect(open().disabled).toBe(false);
   });
   it("with no market in the address it opens a normal one first", () => {
     state.items = [mk({ priceCheck: "no-price" }), mk({ address: K(2) })];
