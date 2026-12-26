@@ -13,10 +13,12 @@ export interface ClientErrorReport { kind: ClientErrorKind; message: string; sta
 
 /** a long base58 / hex / base64-ish run (addresses 32-44, signatures 64-88, keys, tokens) */
 const LONG_TOKEN = /[1-9A-HJ-NP-Za-km-z]{32,}|\b(?:0x)?[0-9a-fA-F]{32,}\b|[A-Za-z0-9_-]{40,}/g;
-/** base64 with + and / (needs all of upper, lower and a digit, so plain paths are not hit) */
-const BASE64 = /(?=[A-Za-z0-9+/]*[A-Z])(?=[A-Za-z0-9+/]*[a-z])(?=[A-Za-z0-9+/]*\d)[A-Za-z0-9+/]{44,}={0,2}/g;
+/** base64 with + and / (needs all of upper, lower and a digit, so plain paths are not hit; checked after the match, in one pass) */
+const BASE64 = /[A-Za-z0-9+/]{44,}={0,2}/g;
+const mixed = (m: string): string => (/[A-Z]/.test(m) && /[a-z]/.test(m) && /\d/.test(m) ? "[redacted]" : m);
 const JWT = /\beyJ[\w-]+\.[\w-]+\.[\w-]+/g;
-const EMAIL = /[^\s@<>()]+@[^\s@<>()]+\.[^\s@<>()]+/g;
+/** bounded on both sides: unbounded, this one rule costs the square of a long line without an "@" (a public route runs it) */
+const EMAIL = /[^\s@<>()]{1,64}@[^\s@<>()]{1,190}\.[^\s@<>()]{1,24}/g;
 const IPV4 = /\b\d{1,3}(?:\.\d{1,3}){3}\b/g;
 const IPV6 = /\b(?:[0-9a-fA-F]{1,4}:){3,7}[0-9a-fA-F]{1,4}\b|\b(?:[0-9a-fA-F]{1,4}:){1,7}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?|(?<![\w:])::[0-9a-fA-F]{1,4}\b/g;
 /** any scheme (http, wss, ...) */
@@ -57,7 +59,7 @@ export function scrubClientText(raw: unknown, max: number): string {
     .replace(IPV6, "[ip]")
     .replace(IPV4, "[ip]")
     .replace(LONG_TOKEN, "[redacted]")
-    .replace(BASE64, "[redacted]")
+    .replace(BASE64, mixed)
     .replace(/@/g, "@\u200b")
     .slice(0, max);
 }
