@@ -53,6 +53,8 @@ export interface TokenFacts {
   /** the big coin or dollar whose price this token follows (a wrapped or staked one); null or absent = none known */ follows?: string | null;
   /** a lookup about this token failed: nothing can be said about it yet */
   unchecked?: boolean;
+  /** ... and only because the server has asked enough for this minute */
+  busy?: boolean;
 }
 export interface Verdict {
   status: "ok" | "refused"; tier: Tier | null; flags: Flag[]; reasons: string[];
@@ -110,7 +112,7 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
     flags: FLAGS.filter((x) => has[x]), reasons: [], /* pools that are off the price are said for what they hold: "depth 0" would be a second, wrong reason */ liquidityUsd: liquidityUsd || total(backed), ageHours, unitExp: null, oiCapUsd: Math.floor(Math.min(liquidityUsd * cfg.oiFraction, cfg.oiMaxUsd)), pools: [],
   };
   const no = (r: string) => { out.reasons.push(r); };
-  if (f.unchecked) { out.tier = null; out.flags = []; no("This token could not be checked right now. Try again in a minute."); return out; }
+  if (f.unchecked) { out.tier = null; out.flags = []; no(f.busy ? "Checked again in a moment." : "This token could not be checked right now. Try again in a minute."); return out; }
   if (([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(f.mint)) { no("SOL, USDC and USDT are what token prices are measured in, so they cannot get a feed of this kind."); return out; }
   // LONGTAIL-LAUNCH.md: markets here are for tokens without a big-exchange feed. A wrapped or staked big coin is that coin's market again
   if (f.follows) { out.tier = null; no(f.follows === "a dollar" ? `${f.symbol} is made to stay at a dollar, so there is nothing to trade. Pick a token with a price of its own.` : `${f.symbol} follows the price of ${f.follows}, which big exchanges already trade. Markets here are for tokens that no big exchange prices yet: pick another one.`); return out; }

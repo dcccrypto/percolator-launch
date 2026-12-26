@@ -1,0 +1,70 @@
+// @vitest-environment node
+/**
+ * Review of pack B, round 3 (26 Dec): what the server does with DexScreener's allowance and with a paid-for, a sleeping and a crowded price feed.
+ * F1 the allowance (300 requests a minute for our one address) was counted by nobody: searches used it up and a launch quote failed.
+ * F2 presses for one mint waited in one line. F5 a slip of 1 % after paying the rent refused the token without a word about it. F6 a feed whose pools stand off the price was woken.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { collectFacts, resetCollectCache } from "@/lib/feeds/collect";
+import { resetFeedLog } from "@/lib/feeds/feed-log";
+import { seenPairs } from "@/lib/feeds/page-pool";
+import { deriveFeedKey, registerFeed, resetRegistrar, type Deps } from "@/lib/feeds/registrar";
+import { RULES } from "@/lib/feeds/rules";
+import { searchTokens } from "@/lib/feeds/tokens";
+import { Chain, FEED_RENT, HOUR, NOW, World, type PoolSpec } from "../feeds/world";
+
+const h = vi.hoisted(() => ({ conn: null as unknown, send: null as unknown }));
+vi.mock("@/lib/server-rpc", async (o) => ({ ...(await o<object>()), getServerConnection: () => h.conn, sendAndConfirmServerTx: (c: unknown, tx: unknown, s: unknown) => (h.send as (...a: unknown[]) => unknown)(c, tx, s) }));
+import { POST } from "@/app/api/lean/feeds/route";
+import { GET } from "@/app/api/lean/tokens/route";
+
+let w: World, c: Chain, t = NOW;
+beforeEach(() => { vi.spyOn(console, "error").mockImplementation(() => {}); resetCollectCache(); resetFeedLog(); resetRegistrar(); w = new World(); c = new Chain(); t = NOW; c.now = () => t; });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+const deps = (): Deps => ({ conn: c.conn, admin: c.admin, ids: { program: c.program, set: c.set }, send: c.send, fetch: w.fetch, now: () => t });
+const ask = (mint: string, quote = false, ip = "1.1.1.1") => registerFeed(deps(), mint, ip, quote);
+const dexAsked = () => w.requests.filter((r) => r.url.includes("api.dexscreener.com")).length;
+const many = (n: number) => { for (let i = 0; i < n; i++) for (let k = 0; k < 10; k++) w.add({ symbol: `q${String(i).padStart(3, "0")}x${k}`, pools: [{ dex: "rc", liq: 60_000 }] }); };
+const GOOD: PoolSpec[] = [{ dex: "rc", liq: 60_000 }, { dex: "r4", liq: 50_000 }];
+type Pair = { pairAddress: string; priceUsd: string; priceNative: string; liquidity: { usd: number; base: number; quote: number } };
+const pair = (mint: string, pool: string) => (w.pairs.get(mint) as Pair[]).find((x) => x.pairAddress === pool)!;
+/** what is in a pool now, as a part of what was */
+const shrink = (mint: string, pool: string, part: number) => { const p = pair(mint, pool); p.liquidity = { usd: p.liquidity.usd * part, base: p.liquidity.base * part, quote: p.liquidity.quote * part }; resetCollectCache(); };
+
+describe("F1: DexScreener's allowance", () => {
+  it("40 searches in a minute, then a creator: the quote is answered, no good token is called refused, and the service never refuses us", async () => {
+    let asked = 0, no = 0;
+    vi.stubGlobal("fetch", (async (u: string, i?: RequestInit) => { if (String(u).includes("api.dexscreener.com") && ++asked > 300) { no++; return new Response("Too Many Requests", { status: 429 }); } return w.fetch(u, i); }) as typeof fetch);
+    c.now = () => Date.now(); h.conn = c.conn; h.send = c.send;
+    for (const [k, v] of Object.entries({ TRUSTED_PROXY_DEPTH: "1", NEXT_PUBLIC_DEFAULT_NETWORK: "devnet", NEXT_PUBLIC_LEAN_CLUSTER: "devnet", LEAN_PUSHFEED_PROGRAM: c.program.toBase58(), LEAN_PUSHFEED_SET: c.set.toBase58(), LEAN_FEED_ADMIN_KEYPAIR: JSON.stringify([...c.admin.secretKey]) })) vi.stubEnv(k, v);
+    many(40);
+    const good = w.add({ symbol: "GOOD", pools: GOOD }).mint, HD = (ip: string) => ({ origin: "http://app.test", host: "app.test", "x-forwarded-for": ip, "content-type": "application/json" });
+    type Row = { check: { status: string; reasons: string[]; later?: boolean } };
+    const search = async (q: string) => ((await (await GET(new NextRequest(`http://app.test/api/lean/tokens?q=${q}`, { headers: HD("5.5.5.5") }))).json()) as { results: Row[] }).results;
+    const rows = (await Promise.all(Array.from({ length: 40 }, (_, i) => search(`q${String(i).padStart(3, "0")}x`)))).flat();
+    // every row is a good token: it is shown as good, or as one to be looked at again, never with a reason against it
+    for (const r of rows) if (r.check.status !== "ok") expect(r.check).toMatchObject({ later: true, reasons: ["Checked again in a moment."] });
+    expect(rows.filter((r) => r.check.status === "ok").length).toBeGreaterThan(100);
+    expect(asked).toBeLessThanOrEqual(200); // two thirds of the allowance, at most
+    const q = await POST(new NextRequest("http://app.test/api/lean/feeds", { method: "POST", headers: HD("9.9.9.9"), body: JSON.stringify({ mint: good, quote: true }) }));
+    expect([q.status, ((await q.json()) as { status?: string }).status]).toEqual([200, "unfunded"]);
+    expect(no).toBe(0);
+  });
+  it("launches and the page's own price share the one count, under 300; a minute later it is free again", async () => {
+    let now = NOW; vi.spyOn(Date, "now").mockImplementation(() => now);
+    const mints = Array.from({ length: 300 }, () => w.add({ pools: GOOD }).mint);
+    let ok = 0;
+    for (const m of mints) await collectFacts([m], w.fetch).then(() => ok++, () => {});
+    expect(dexAsked()).toBe(ok); expect(ok).toBeGreaterThan(200); expect(ok).toBeLessThan(300);
+    await expect(seenPairs(mints.at(-1)!, w.fetch)).rejects.toThrow(); expect(dexAsked()).toBe(ok);
+    now += 61_000; await expect(seenPairs(mints.at(-1)!, w.fetch)).resolves.toHaveLength(2);
+  });
+  it("the same search within a minute costs DexScreener nothing", async () => {
+    let now = NOW; vi.spyOn(Date, "now").mockImplementation(() => now);
+    many(1);
+    await searchTokens("q000x", RULES.devnet, w.fetch, now); const n = dexAsked();
+    now += 45_000; await searchTokens("q000x", RULES.devnet, w.fetch, now); expect(dexAsked()).toBe(n);
+  });
+});
+

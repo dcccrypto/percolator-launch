@@ -12,6 +12,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { MAX_BYTES, poolDex, quoteAtPrice, type Fetch } from "./collect";
 import { counted } from "./rules";
+import { dexFetch } from "./dex-quota";
 import { QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
 
 export const PAGE_RULE = { minDepthUsd: 25_000, minShareOfDeepest: 0.1, maxOff: 0.02, /** another pool takes over only with this many times the current one's trades */ stick: 1.5 } as const;
@@ -39,7 +40,7 @@ const KEY = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 /** the token's pairs against SOL, USDC or USDT, the deepest first (at most 20 go to the chain) */
 export async function seenPairs(mint: string, f: Fetch = fetch): Promise<PairSeen[]> {
-  const res = await f(DEXSCREENER + mint, { signal: AbortSignal.timeout(5_000), cache: "no-store" });
+  const res = await dexFetch(DEXSCREENER + mint, { signal: AbortSignal.timeout(5_000), cache: "no-store" }, f);
   if (!res.ok) throw new Error(`dexscreener: status ${res.status}`);
   const text = await res.text();
   if (text.length > MAX_BYTES) throw new Error("dexscreener: answer too large");

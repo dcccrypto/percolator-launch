@@ -25,7 +25,7 @@ function resultOf(t: TokenFacts, cfg: RuleConfig, now: number) {
   return {
     mint: t.mint, symbol: t.symbol, name: t.name, icon: t.icon, decimals: t.spl?.decimals ?? null, priceUsd: t.jupPriceUsd,
     liquidityUsd: Math.floor(v.liquidityUsd), holders: t.holders, topHoldersPct: t.topHoldersPct ?? null, pools: (v.pools ?? []).map((p) => `${POOL_NAMES[p.dex]} ${p.quote}`), ageHours: v.ageHours === null ? null : Math.floor(v.ageHours),
-    check: { status: v.status, tier: v.tier, oiCapUsd: v.oiCapUsd, flags: v.flags, reasons: v.reasons },
+    check: { status: v.status, tier: v.tier, oiCapUsd: v.oiCapUsd, flags: v.flags, reasons: v.reasons, ...(t.busy ? { later: true } : {}) },
   };
 }
 

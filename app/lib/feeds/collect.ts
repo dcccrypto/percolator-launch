@@ -5,6 +5,7 @@
  * used for up to 2 min. One Jupiter call per search: its rows carry the price, and copied names are found in one list of all verified tokens, read once an hour.
  */
 import { PublicKey } from "@solana/web3.js";
+import { DexBusyError, dexFetch, resetDexQuota, type DexShare } from "./dex-quota";
 import { displaySymbol, pickUnitExp, QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
 import { counted, RULES, SERVERS_SIDE_USD, type PoolFact, type TokenFacts } from "./rules";
 import { lowestLiquidity, rangeLiquidity, readTicks, tickArrayKeys, TICK_SLICE } from "./depth";
@@ -16,6 +17,8 @@ export const MAX_BYTES = 3_000_000;
 /** each wait is drawn a little shorter or longer: servers that were refused in the same moment (the pictures of a whole list) must not all come back in the same moment */
 const RETRY_429_MS = [1_200, 2_500], spread = (ms: number): number => ms * (0.7 + 0.6 * Math.random());
 export const CACHE_MS = 30_000;
+/** searches and lists take an answer this old: DexScreener's allowance is small (dex-quota.ts) */
+export const SEARCH_CACHE_MS = 60_000;
 /** a failed refresh answers with the last good value up to this age */
 export const STALE_MS = 120_000;
 /** the verified list: about 5 MB for 4,000 tokens, of which only mint and the names it shows are kept */
@@ -69,14 +72,14 @@ export const SLICE = 2_048;
 
 export type Fetch = typeof fetch;
 /** an outside service did not answer usefully: "cannot check now", never a refusal */
-export class UpstreamError extends Error { override name = "UpstreamError"; }
+export class UpstreamError extends Error { override name = "UpstreamError"; /** nothing was asked: our own allowance for the service is used up for now */ busy?: boolean; }
 /** for a log: which service answered with which status. Any other error only by its name: its message can quote a request header */
 export const failedName = (e: unknown): string => (e instanceof UpstreamError && /^[a-z0-9.-]+: status \d{3}$/.test(e.message) ? e.message : e instanceof Error ? e.name : "error");
 
 interface Entry { at: number; value: Promise<unknown>; good?: { at: number; value: unknown } }
 /** what anybody can fill with words of their own, the few lists that everybody needs, and the pictures (a mint each, asked without limit by lists): no one of them pushes out another */
 const searches = new Map<string, Entry>(), lists = new Map<string, Entry>(), pictures = new Map<string, Entry>(), LISTS = new Set(["verified", "jup:trending"]);
-export function resetCollectCache(): void { searches.clear(); lists.clear(); pictures.clear(); pictureSentAt = 0; }
+export function resetCollectCache(): void { searches.clear(); lists.clear(); pictures.clear(); pictureSentAt = 0; resetDexQuota(); }
 function cached<T>(key: string, load: () => Promise<T>, ttl = CACHE_MS, stale = 0): Promise<T> {
   const cache = LISTS.has(key) ? lists : key.startsWith("pic:") ? pictures : searches, hit = cache.get(key), now = Date.now();
   if (hit && now - hit.at < ttl) return hit.value as Promise<T>;
@@ -117,7 +120,9 @@ async function getJson(url: string, f: Fetch, init?: RequestInit, maxBytes = MAX
     }
     return JSON.parse(Buffer.concat(parts).toString("utf8"));
   } catch (e) {
-    throw new UpstreamError(`${host}: ${e instanceof Error ? e.message.slice(0, 80) : "failed"}`);
+    const out = new UpstreamError(`${host}: ${e instanceof Error ? e.message.slice(0, 80) : "failed"}`);
+    if (e instanceof DexBusyError) out.busy = true;
+    throw out;
   }
 }
 
@@ -143,7 +148,7 @@ export const jupSearch = (query: string, f: Fetch = fetch): Promise<JupToken[]> 
   const rows = await jupAsk(query, f);
   if (rows.length <= 20) for (const t of rows) void cached(`jup:m:${t.id}`, async () => [t], CACHE_MS, STALE_MS); // the pictures of what was found are asked for next, each by its mint
   return rows;
-}, CACHE_MS, STALE_MS);
+}, SEARCH_CACHE_MS, STALE_MS);
 /** the tokens traded most today (Jupiter), the same rows as a search */
 export const jupTrending = (f: Fetch = fetch): Promise<JupToken[]> => cached("jup:trending", () => jupRows("toptrending/24h?limit=50", f), CACHE_MS, STALE_MS);
 const jupAsk = (query: string, f: Fetch): Promise<JupToken[]> => jupRows(`search?query=${encodeURIComponent(query)}`, f);
@@ -209,9 +214,9 @@ function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
 interface Candidate { pool: string; quote: QuoteCode; /** dollars for one SOL, USDC or USDT */ quoteUsd: number; liquidityUsd: number; priceUsd: number; quoteSideUsd: number; tokenSideUsd: number; createdAtMs: number | null }
 const quoteOf = (mint: string): QuoteCode | undefined => (Object.keys(QUOTES) as QuoteCode[]).find((q) => QUOTES[q].mint === mint);
 
-function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
+function dexPairs(mint: string, f: Fetch, share: DexShare): Promise<Candidate[]> {
   return cached(`ds:${mint}`, async () => {
-    const raw = await getJson(DEXSCREENER + mint, f);
+    const raw = await getJson(DEXSCREENER + mint, (url, init) => dexFetch(String(url), init, f, share));
     if (!Array.isArray(raw)) throw new UpstreamError("api.dexscreener.com: unexpected answer");
     return raw.map(obj).flatMap((p): Candidate[] => {
       const base = obj(p.baseToken).address, quoteAddr = obj(p.quoteToken).address, liq = obj(p.liquidity);
@@ -226,7 +231,7 @@ function dexPairs(mint: string, f: Fetch): Promise<Candidate[]> {
       if (!liquidityUsd || liquidityUsd <= 0 || !priceUsd || !quoteUsd) return [];
       return [{ pool: p.pairAddress as string, quote, quoteUsd, liquidityUsd, priceUsd, quoteSideUsd: (finite(flipped ? liq.base : liq.quote) ?? 0) * quoteUsd, tokenSideUsd: (finite(flipped ? liq.quote : liq.base) ?? 0) * priceUsd, createdAtMs: finite(p.pairCreatedAt) }];
     }).sort((a, b) => counted(b) - counted(a)).slice(0, POOLS_CHECKED);
-  }, CACHE_MS, STALE_MS);
+  }, share === "launch" ? CACHE_MS : SEARCH_CACHE_MS, STALE_MS);
 }
 
 export interface Account { owner: string; data: Buffer }
@@ -389,12 +394,12 @@ export const daySwing = (pool: string, mint: string, f: Fetch = fetch, now = Dat
  */
 export async function collectFacts(mints: string[], f: Fetch = fetch, known: JupToken[] = [], partial = false): Promise<TokenFacts[]> {
   // `partial` (search only): one token whose own lookups fail is reported "could not be checked" instead of failing the whole list
-  const unchecked = new Set<string>();
-  const soft = <T>(mint: string, p: Promise<T>, fallback: T): Promise<T> => (partial ? p.catch((e) => { if (!(e instanceof UpstreamError)) throw e; unchecked.add(mint); return fallback; }) : p);
+  const unchecked = new Set<string>(), busy = new Set<string>();
+  const soft = <T>(mint: string, p: Promise<T>, fallback: T): Promise<T> => (partial ? p.catch((e) => { if (!(e instanceof UpstreamError)) throw e; unchecked.add(mint); if (e.busy) busy.add(mint); return fallback; }) : p);
   const rows = await Promise.all(mints.map(async (mint) => ({
     mint,
     jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupByMint(mint, f), [])).find((t) => t.id === mint),
-    pairs: await soft(mint, dexPairs(mint, f), []),
+    pairs: await soft(mint, dexPairs(mint, f, partial ? "other" : "launch"), []),
   })));
   const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f, (a) => a);
   const found = rows.map(({ mint, pairs }) => pairs.flatMap((c): Found[] => {
@@ -412,7 +417,7 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
       mint, symbol: plain(jup?.symbol ?? ""), name: plain(jup?.name ?? ""), icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
       spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,
       verified: jup?.isVerified ?? false, topHoldersPct: jup?.topHoldersPct ?? null, follows: jup?.follows ?? null, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
-      unchecked: unchecked.has(mint), // after the lookups above: properties are evaluated in order
+      busy: busy.has(mint), unchecked: unchecked.has(mint), // after the lookups above: properties are evaluated in order
     };
   }));
 }
