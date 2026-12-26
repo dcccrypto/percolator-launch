@@ -2,7 +2,7 @@
 
 /** One wallet in one pool with price servers: its seat, the line to the servers, this browser's trading key, and every action. */
 import { outcomeOf, type Settle } from "@/hooks/lean/useTypedAmount";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useId } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import useSWR from "swr";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
@@ -28,6 +28,7 @@ import { tokensPer } from "@/lib/engine/per-token";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { costBlock } from "@/lib/engine/addons/launcher/token-costs";
 import { usePress } from "@/hooks/lean/usePress";
+import { endAway } from "@/lib/engine/press-end";
 import { PressChanged, positionChanged, sameSize, type Press } from "@/lib/engine/press";
 import { notePress } from "@/lib/obs/report/client";
 import { txFailure } from "@/lib/obs/report/press";
@@ -36,8 +37,9 @@ let store: KeyStore | null = null;
 const keysOf = () => (store ??= browserKeys());
 const idle: LaneState = { alive: 0, away: false, slot: null, prices: [], capUsd: null, minUsd: null };
 
-export type SeatStatus = { tone: "busy" | "good" | "bad"; text: string; stage?: Stage["at"]; ms?: number; /** the transaction behind it */ tx?: string; /** the order's number was already used when it got there */ used?: true; /** the answer got lost: it may have happened */ unsure?: true; /** a close was asked, for this signed size */ was?: bigint };
+export type SeatStatus = { tone: "busy" | "good" | "bad"; text: string; stage?: Stage["at"]; ms?: number; /** the transaction behind it */ tx?: string; /** the order's number was already used when it got there */ used?: true; /** the answer got lost: it may have happened */ unsure?: true; /** false: this press ended before the wallet was asked and before an order went out, whatever its words say */ moved?: false; /** it is about a press made on a page that is gone, whose toast has said it already */ told?: true; /** a close was asked, for this signed size */ was?: bigint };
 export interface SeatDesk {
+  /** the wallet and market this desk is about, and which desk it is: a row and the order box can both have one for the same market */ of?: string | null;
   /** undefined = loading; null = no seat yet */ view: SeatView | null | undefined;
   readError: string | null;
   lane: LaneState;
@@ -108,11 +110,14 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   useEffect(() => { let on = true; setKey(undefined); if (at58) void keysOf().get(at58).then((k) => { if (on) setKey(k); }); return () => { on = false; }; }, [at58]);
   const mayTrade = !!view && keyWorks(view.seat, key?.publicKey, slotOf(view, state.slot));
 
-  const [busyAt, setBusyAt] = useState<ReadonlyMap<string, string>>(new Map()), [status, setStatus] = useState<SeatStatus | null>(null), [far, setFar] = useState<SeatDesk["far"]>(null), [byWallet, setByWallet] = useState(false), [stuck, setStuck] = useState(false);
+  const [busyAt, setBusyAt] = useState<ReadonlyMap<string, string>>(new Map()), [status_, setStatus_] = useState<{ of: string | null; s: SeatStatus | null }>({ of: null, s: null }), [far, setFar] = useState<SeatDesk["far"]>(null), [byWallet, setByWallet] = useState(false), [stuck, setStuck] = useState(false);
   // one press at a time for each wallet and market: one that still waits somewhere else holds up nothing here
   const gates = useRef(new Map<string, Gate>()), presser = useRef<string | null>(null), me58 = me?.toBase58() ?? null;
   // `here`: the wallet and market of this render are still on the screen; only then does a press that was made on them speak to the page or write into it
   const mine = me58 && at58 ? `${me58}/${at58}` : null, here = () => mine !== null && presser.current === mine;
+  const id = useId(), of = mine && `${mine}/${id}`;
+  // a status belongs to the wallet and market it was said about: on another one it is gone with the same drawing, not with the one after
+  const status = status_.of === mine ? status_.s : null, setStatus = (s: SeatStatus | null | ((was: SeatStatus | null) => SeatStatus | null), about = mine) => setStatus_((was) => { const old = was.of === about ? was.s : null, now = typeof s === "function" ? s(old) : s; return was.of === about && old === now ? was : { of: about, s: now }; });
   const gate = (): Gate => { const k = mine ?? "", g = gates.current.get(k) ?? { inflight: false, landed: false, run: Promise.resolve() }; gates.current.set(k, g); return g; };
   const busy = mine ? busyAt.get(mine) ?? null : null, setBusy = (name: string | null) => setBusyAt((was) => { if (!mine) return was; const now = new Map(was); if (name) now.set(mine, name); else now.delete(mine); return now; });
   useEffect(() => { presser.current = mine; setStatus(null); setFar(null); setByWallet(false); setStuck(false); return () => { presser.current = null; }; }, [mine]);
@@ -126,7 +131,11 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const [moneyPress, setMoneyPress] = useState(false);
   /** this press's deposit landed: a refusal after it says so */
   const paid = useRef(false);
+  /** the presses that have asked the wallet or sent an order: only the others can say for sure that no money moved */
+  const out = useRef(new WeakSet<Press>());
   const say = (s: SeatStatus | null) => { if (here()) setStatus(s); };
+  /** the last word of a press, on the page it was made on or to whoever still shows it. true = its page is gone and it was told there */
+  const last = (s: SeatStatus): boolean => { if (here()) { setStatus(s); return false; } return !!of && endAway(of, s); };
 
   const act = useCallback(async (name: string, f: (p: Press) => Promise<SeatStatus>, done?: Settle, /** it only makes a position smaller */ follows?: boolean): Promise<boolean> => {
     const p = press(shown(), follows); // at the click, before anything is awaited
@@ -140,15 +149,17 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     try {
       if (!pools.current.has(cfg58!)) { const { pool: p } = await readPool(ctx, cfg); pools.current.set(cfg58!, p); }
       p.check(); // an earlier press may have been waited for
-      const s = await f(p); say(s); done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed");
+      const s = await f(p); last(s); done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed");
       if (s.tone !== "good") notePress({ action: `seat:${name}`, msg: s.text, ...refusal.current, level: s.unsure ? "error" : "warn" });
       return s.tone === "good"; }
     // what stopped a press is said even on the page that was gone to
-    catch (e) { const s: SeatStatus = { tone: "bad", text: paid.current && !(e instanceof PressChanged) ? `Your deposit is in. ${whyNot(e)}` : whyNot(e) }; if (e instanceof PressChanged) setStatus(s); else say(s); done?.(outcomeOf(e)); const x = txFailure(e); if (x) notePress({ ...x, action: `seat:${name}`, msg: s.text }); return false; }
+    catch (e) { const s: SeatStatus = { tone: "bad", text: paid.current && !(e instanceof PressChanged) ? `Your deposit is in. ${whyNot(e)}` : whyNot(e), ...(out.current.has(p) ? {} : { moved: false as const }) }; const told = last(s); if (e instanceof PressChanged && !here()) setStatus(told ? { ...s, told: true } : s, presser.current); done?.(outcomeOf(e)); const x = txFailure(e); if (x) notePress({ ...x, action: `seat:${name}`, msg: s.text }); return false; }
     finally { g.inflight = false; if (!g.landed) setBusy(null); over(); invalidateReads(); await Promise.all([read.mutate(), after()]).catch(() => {}); }
   }, [ctx, cfg58, me58, at58, wallet, read, after, view]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const sendTx = async <P extends EnginePlan>(p: Press, label: string, plan: () => Promise<P>) => { const r = await runPlan({ ctx: ctx!, ...p.deps(wallet, me!), onStatus: (text) => say({ tone: "busy", text }) }, label, plan); return { plan: r.plan as P, signature: r.signature }; };
+  /** the wallet, which notes that this press has asked it */
+  const watched = (p: Press): typeof wallet => { const note = <A extends unknown[], R>(f: ((...a: A) => R) | undefined) => f && ((...a: A): R => { out.current.add(p); return f(...a); }); return { ...wallet, signTransaction: note(wallet.signTransaction), signAndSendTransaction: note(wallet.signAndSendTransaction) }; };
+  const sendTx = async <P extends EnginePlan>(p: Press, label: string, plan: () => Promise<P>) => { const r = await runPlan({ ctx: ctx!, ...p.deps(watched(p), me!), onStatus: (text) => say({ tone: "busy", text }) }, label, plan); return { plan: r.plan as P, signature: r.signature }; };
   const send = async <P extends EnginePlan>(p: Press, label: string, plan: () => Promise<P>) => (await sendTx(p, label, plan)).plan;
   const base = () => ({ ctx: ctx!, pool: pools.current.get(cfg58!)!, wallet: me! });
   /** the wallet's one approval: seat, key and money. The key is kept before the wallet opens, so an answer that gets lost does not lose the key */
@@ -179,6 +190,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     clock.mark("read");
     const t = clock.from(), t0 = Date.now(), asset = it?.asset ?? "", per = tokensPer(it); let ms: number | undefined, told = false; const before = bookOf(at58!);
     const good = (f: Fill): SeatStatus => ({ tone: "good", stage: "confirmed", text: filledText(f, w.buys, asset, per), tx: f.sig, ...(ms !== undefined ? { ms } : {}) });
+    out.current.add(p);
     const end = await seatOrder({ ...base(), lane: lane!, keys: keysOf(), check: p.check }, v, w, (s) => {
       if (s.at === "filling" && s.sig) refusal.current.sig = s.sig;
       if (s.at === "held") return say({ tone: "busy", stage: "held", text: s.text });
@@ -226,7 +238,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   };
 
   return {
-    view, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, knows: key !== undefined, myKey: key?.publicKey ?? null, busy, status: noted ? null : status, moneyPress,
+    of, view, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, knows: key !== undefined, myKey: key?.publicKey ?? null, busy, status: noted ? null : status, moneyPress,
     enter: (amount, allow, done) => act("deposit", async (p) => { await pay(p, amount, allow); return { tone: "good", text: amount > 0n ? "Your money is in." : "This browser may trade now." }; }, done),
     trade: (w, first, done) => { let told = false; const cash: Settle = (o) => { if (!told) { told = true; first?.done?.(o); } }; const clock = new OrderClock(); return act(w.reduceOnly ? "close" : w.buys ? "buy" : "sell", async (p) => {
       if (!lane || lane.state(cfg!).away) return { tone: "bad", text: awayText(lane?.state(cfg!).unknown, !!view?.account.positions.length) };

@@ -37,14 +37,14 @@ import { Button, ButtonLink, Fact, Facts, Field, Icon, Notice, Help, PoolFacts, 
 export type ShownRow = Pick<PositionRow, "side" | "notional" | "since" | "pnl" | "leverX10">;
 export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** the money already here, between the side and the size */ money?: ReactNode; /** what became of a press is said in a toast by the page (terminal/order-toast.ts): not a second time here */ quiet?: boolean; /** told what the button said when it was pressed */ onSend?: (words: string) => void; /** opens the close, which has a sheet of its own: the box then only says that there is a position */ onClose?: () => void }> = ({ it, row, d, buys, setBuys, money: moneyRow, quiet: silent, onSend, onClose }) => {
   const o = useSeatOrder({ it, d, buys });
-  const { a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, start, money, short, max, size, q, notional, range, lever, adds, added, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, asText, setQty, choose, moneyBox, liq, go, sending, said, closing, lost, verb } = o;
+  const { a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, start, money, short, max, size, q, notional, range, lever, adds, added, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, asText, setQty, choose, moneyBox, liq, go, sending, said, closing, lost, flip, press: named } = o;
   const [l, s] = [poolSide(it, d.lane, true), poolSide(it, d.lane, false)];
   // the first press also lets this browser trade here: said in the button ("Deposit … and long") and in the line above it; that another device loses its place stays in sight
   const asks = view !== undefined && d.knows && !d.mayTrade && !away, consent = <span data-testid="seat-consent">{CONSENT}</span>;
   // a first order takes the money box and the consent line away, both above the button: from the press on they keep their room, so the button stays under the finger
   const moneyAt = useRef<HTMLDivElement>(null), consentAt = useRef<HTMLDivElement>(null), of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, [kept_, setKept] = useState<{ of: string; money?: number; consent?: number } | null>(null), kept = kept_?.of === of ? kept_ : null;
   const keep = () => setKept({ of, money: moneyAt.current?.offsetHeight ?? kept?.money, consent: consentAt.current?.offsetHeight ?? kept?.consent });
-  const press = () => { keep(); onSend?.(`${verb} ${asset}${notional ? ` · ${usd(nearCent(notional))}` : ""}`); send(); };
+  const press = () => { keep(); onSend?.(named); send(); };
   // a wallet that does not say its network shows it by the way it refuses
   const { networkWarning, reportTxError, clearNetworkWarning } = useWalletNetworkGuard(), tone = d.status?.tone, told = d.status?.text;
   useEffect(() => { if (tone === "bad" && told) reportTxError(told); else if (tone === "good") clearNetworkWarning(); }, [tone, told, reportTxError, clearNetworkWarning]);
@@ -94,7 +94,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
       {/* always there, so that the button stays where it is when the box empties */}
       <Facts boxed>
         <Fact label={closing ? "You get out at" : "You get in at"} testid="seat-expected" sub={cost ? <span data-testid="seat-off" title={`${offText(cost, buys)}. The price can move until it fills`} className={cost.offBps !== 0n && !closing ? "text-warn" : undefined}>{cost.offBps === 0n ? "" : cost.offBps > 0n === buys ? "+" : "−"}{pct(cost.offBps < 0n ? -cost.offBps : cost.offBps)}</span> : undefined}>{cost ? <>{from}{px(cost.px)}</> : "–"}</Fact>
-        <Fact label={closing ? "Cost to close" : "Cost to open"} testid="seat-cost">{cost ? <><span className="text-soft">{from}{pct(cost.totalBps)}</span>{q ? <><span className="text-soft"> · </span>{usd(cost.usd)}</> : null}</> : "–"}</Fact>
+        <Fact label={closing ? "Cost to close" : flip ? "Cost of this order" : "Cost to open"} testid="seat-cost">{cost ? <><span className="text-soft">{from}{pct(cost.totalBps)}</span>{q ? <><span className="text-soft"> · </span>{usd(cost.usd)}</> : null}</> : "–"}</Fact>
         {lost && <Fact label={liq === "none" ? "Liquidation price" : "Liquidation at"} testid="seat-liq">{adds && held !== 0n && liq !== null && pos?.health ? `${pos.health.liqPrice === null ? "none" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "none" : px(liq)}</Fact>}
         <div className="flex items-center justify-end gap-1 text-label text-soft"><span data-testid="seat-cost-parts" className="tabular-nums">{cost ? <>spread {(Number(cost.spreadBps) / 100).toFixed(2)}% + <span className={cost.crowdBps > 0n ? "text-warn" : undefined}>size cost {(Number(cost.crowdBps) / 100).toFixed(2)}%</span> + fee {pct(cost.feeBps)}</> : "–"}</span>{cost ? <Help label={SIZE_COST} testid="seat-size-cost-more" align="right">{sizeHelp}</Help> : null}</div>
       </Facts>
@@ -105,6 +105,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
             : kept?.consent && d.mayTrade ? <p data-testid="seat-consent-kept" className="text-label text-soft" style={{ minHeight: kept.consent }}>This browser can trade this market now. It can never withdraw.</p> : null}
           {/* it may grow with its words; being busy changes neither (kit) */}
           <Button kind={buys ? "long" : "short"} size="l" full data-testid="seat-submit" className="h-auto! min-h-11 scroll-mb-20 whitespace-normal py-2 [&_.truncate]:whitespace-normal" disabled={!canSend} why={canSend || sending ? null : why} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : d.mayTrade ? "Sending" : "Confirm in wallet"} onClick={press}>{sending ? said.current : go}</Button>
+          {flip && !stop && <p data-testid="seat-flip" className="mt-1.5 text-label text-warn">{flip}</p>}
           <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
           {/* below the button: it comes and goes with the price, and must not move it under a finger */}
           {stop && !(it.walletUnknown && view === undefined && !late) && <p data-testid="seat-stop" className="mt-1.5 text-label text-warn">{stopSaid(stop, inUsd && max !== null && max > 0n ? usd((max * base) / 1_000_000n) : null)}</p>}
@@ -123,7 +124,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
           {lost && <Fact label="Money behind it" testid="seat-margin">{after ? usd(after.left) : "–"}</Fact>}
           {room !== null && <Fact label={buys ? "Room to buy" : "Room to sell"} testid="seat-room">{usd(room, 0)}</Fact>}
         </Facts>
-        <p className="leading-4">A price worse than the first line is refused: nothing happens, and it costs nothing. The spread and the size cost pay whoever funds this market; closing pays neither.</p>
+        <p className="leading-4">A price worse than the first line is refused: nothing happens, and it costs nothing. The spread and the size cost pay whoever funds this market; {flip ? "an order that only closes pays neither, this one pays them on all of it." : "closing pays neither."}</p>
       </details>
 
       <div className="border-t border-line pt-2.5">

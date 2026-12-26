@@ -8,6 +8,7 @@ import { Connection, Keypair } from "@solana/web3.js";
 import fs from "node:fs";
 import path from "node:path";
 import { installWallet, Signer } from "./wallet";
+import { ticket } from "./trade";
 
 const OUT = process.env.LEAN_E2E_OUT || path.join(process.cwd(), "fill-out"), PHONE = process.env.LONGTAIL_PHONE === "1", RPC = process.env.LONGTAIL_RPC || "http://127.0.0.1:24700", w = PHONE ? 390 : 1440;
 fs.mkdirSync(OUT, { recursive: true });
@@ -32,7 +33,7 @@ const watch = (page: Page) => page.evaluate(() => {
     const box = (document.querySelector('[data-testid="seat-size-input"]') as HTMLInputElement | null)?.value;
     // the position and the money are there; the entry price follows once the chain has said it (a price server's word is not enough for that)
     if (!g.__first && row && t("lean-position-row") !== was && t("seat-free") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "")) g.__first = Date.now();
-    if (row && t("lean-position-row") !== was && cells.every((c) => c !== "" && !c.startsWith("–")) && t("seat-free") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "") && t("seat-status") !== line) { g.__seen = { at: Date.now(), first: g.__first, row: t("lean-position-row"), money: t("seat-free"), line: t("seat-status"), box, tx: (s?.querySelector("a") as HTMLAnchorElement | null)?.href ?? "" }; return; }
+    if (row && t("lean-position-row") !== was && cells.every((c) => c !== "" && !c.startsWith("–")) && t("seat-free") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "") && t("seat-status") !== line) { g.__seen = { at: Date.now(), first: g.__first, row: t("lean-position-row"), money: t("seat-free"), line: t("seat-status"), box, tx: ([...document.querySelectorAll('[data-testid="order-toast"] a[href*="tx/"]')].at(-1) as HTMLAnchorElement | undefined)?.href ?? "" }; return; }
     requestAnimationFrame(look);
   };
   requestAnimationFrame(look);
@@ -80,9 +81,9 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
   try {
   const market = process.env.LONGTAIL_MARKET;
   if (market) await page.goto(`/trade/${market}`); else { await page.goto("/markets"); await id(page, "lean-market-row").click(); }
-  await expect(id(page, "seat-ticket")).toBeVisible({ timeout: 90_000 });
-  await page.getByRole("button", { name: /connect/i }).last().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
-  await id(page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(page, "seat-money")).not.toHaveValue("0", { timeout: 60_000 });
+  await expect(id(page, "lean-market-header")).toBeVisible({ timeout: 90_000 });
+  await page.getByRole("button", { name: /connect/i }).first().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
+  await ticket(page); await id(page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(page, "seat-money")).not.toHaveValue("0", { timeout: 60_000 });
 
   const ready = async (usd: string) => { await id(page, "seat-size-input").fill(usd); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); };
   const timed = async (what: string, press: () => Promise<void>) => {

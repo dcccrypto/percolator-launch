@@ -105,7 +105,8 @@ describe("over the page", () => {
     act(() => t.sent("sig")); act(() => t.done("Filled at 1.4156 in 1.3 s")); expect(screen.getAllByTestId("order-toast")).toHaveLength(1); expect(screen.getByRole("link").getAttribute("href")).toBe("https://x/sig");
     act(() => { vi.advanceTimersByTime(6_100); }); expect(screen.queryByTestId("order-toast")).toBeNull();
     act(() => { orderToast("Short RAY").fail("The price moved.", { moved: false }); }); act(() => { vi.advanceTimersByTime(60_000); }); expect(screen.getByRole("alert").textContent).toContain("No money moved.");
-    act(() => { orderToast("Long ZEC").fail("No answer.", { moved: null }); }); expect(screen.getAllByRole("alert")[1].textContent).toContain("It may still go through");
+    act(() => { orderToast("Long ZEC").fail("No answer.", { moved: null }); }); // the refusal in which nothing moved is over with the next press
+    expect(screen.getAllByRole("alert").map((x) => x.textContent)).toEqual([expect.stringContaining("It may still go through")]); act(() => { orderToast("Long ZEC"); }); expect(screen.getByRole("alert").textContent).toContain("It may still go through");
   });
   it("on a phone it stands over the order buttons, and at the top while a sheet is open", () => {
     vi.useFakeTimers(); vi.stubGlobal("innerWidth", 390); vi.stubGlobal("innerHeight", 844);
