@@ -13,7 +13,7 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useIndexerEvents, useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { limitsView, withCap } from "@/lib/engine/addons/views/limits";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
-import { readLiquidity, lockLine } from "@/lib/engine/addons/views/lp-withdraw";
+import { readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
 import { closedMarketsOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { readBuffer } from "@/lib/engine/addons/buffer";
 import { stageLine } from "@/lib/engine/addons/views/enable";
@@ -26,7 +26,7 @@ import { LiquidityWithdrawPanel } from "../../addons/LiquidityWithdrawPanel";
 import { MarketEarnings, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import { FeesToLiquidity } from "../../addons/FeesToLiquidity";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
-import { ButtonLink, Card, Fact, Facts, MarketLabel, Notice, Page, PoolFacts, PoolMeter, Rows, Segmented, Stat, moneyText, percentText } from "../../kit";
+import { ButtonLink, Card, Fact, Facts, Help, MarketLabel, Notice, Page, PoolFacts, PoolMeter, Rows, Segmented, Stat, moneyText, percentText } from "../../kit";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { StatusBadge, isCreator, isLpAuth, useOrderedMarkets } from "../shared";
 import { ConnectPrompt, DeploymentGate } from "../ui";
@@ -53,12 +53,12 @@ const Result: FC<{ worth: bigint | null | undefined; lpPortfolio: string | null;
     <Card title="Your liquidity" testid="creator-result" pad className="max-lg:order-3">
       <div className="flex flex-wrap gap-x-10 gap-y-3">
         <Stat label="Net, with your fees"><span data-testid="creator-result-net" className={`fig text-price font-semibold ${toneOf(net) === "long" ? "text-long" : toneOf(net) === "short" ? "text-short" : ""}`}>{signed(net)}</span></Stat>
-        <Stat label="In the pool now"><span data-testid="creator-result-worth" className="fig text-xl font-medium">{money(worth)}</span></Stat>
+        <Stat label={<span className="flex items-center gap-1">Worth now <Help label="what it is worth now">The pool, and also what open positions owe it at this price and is not paid in yet.</Help></span>}><span data-testid="creator-result-worth" className="fig text-xl font-medium">{money(worth)}</span></Stat>
       </div>
       <Facts className="mt-3">
         <Fact label="You put in" testid="creator-result-put">{money(io === undefined ? undefined : io?.put ?? null)}</Fact>
         <Fact label="Taken out" testid="creator-result-taken">{money(io === undefined ? undefined : io?.taken ?? null)}</Fact>
-        <Fact label="Pool result" tone={toneOf(result)} testid="creator-result-pool" help="In the pool now, plus what you took out, less what you put in: what traders' wins and losses and the spread did to it.">{signed(result)}</Fact>
+        <Fact label="Pool result" tone={toneOf(result)} testid="creator-result-pool" help="Worth now, plus what you took out, less what you put in: what traders' wins and losses and the spread did to it.">{signed(result)}</Fact>
         <Fact label="Fees to you" testid="creator-result-fees" help="Your part of the trading fees: paid and waiting.">{money(fees)}</Fact>
       </Facts>
       {chart}
@@ -69,7 +69,7 @@ const Result: FC<{ worth: bigint | null | undefined; lpPortfolio: string | null;
 /** the market as it runs: everything on the page that needs its live figures */
 const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = ({ it, name, wallet }) => {
   const app = useLeanApp(), lm = useLeanMarkets(), account = useLeanAccount(), ctx = app.addons.ctx;
-  const id = it.address.toBase58(), per = tokensPer(it), mark = it.markPrice, lp = !!wallet && isLpAuth(it, wallet), creator = !!wallet && isCreator(it, wallet), busy = lm.busy !== null || account.actions.busy !== null;
+  const id = it.address.toBase58(), per = tokensPer(it), mark = it.markPrice, lp = !!wallet && isLpAuth(it, wallet), busy = lm.busy !== null || account.actions.busy !== null;
   const input = it.limitsInput ? withCap(it.limitsInput, it.tokenPrice) : null, view = input ? limitsView(input) : it.limits;
   const ended = it.status !== undefined && it.status !== STATUS.ACTIVE, closesOnly = ended || !!it.halted || !!openBlockLine(it);
   const cfg = it.riskCfg, lpPortfolio = it.limitsInput?.cfg.lpPortfolio.toBase58() ?? null;
@@ -78,17 +78,19 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   const buffer = useSWR(ctx ? ["loss-buffer", id] : null, () => readBuffer(ctx!, it.address), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
   const trades = useIndexerTrades({ market: id, limit: FILLS_LIMIT }), marks = useMarks(id);
   const earnings = useEarnings(ctx, it.record ? [it.record] : []), mine = earnings.data?.get(id), earned = mine && wallet && mine.creator.equals(wallet) ? mine : null;
+  // the list names no creator for a market that is not verified; the launch record that the fees are read from does
+  const creator = !!wallet && (isCreator(it, wallet) || !!earned);
   const claiming = useClaim(ctx, wallet, (fresh) => (fresh ? earnings.mutate((old) => new Map([...(old ?? []), ...fresh]), { revalidate: false }) : earnings.mutate()));
 
   const worth = liq.data?.book ? poolWorth(liq.data.book) : liq.error ? null : liq.data ? null : !wallet || !cfg ? null : undefined;
-  const fees = !it.record || !creator ? 0n : earned ? earned.claimable + earned.claimed : earnings.data || earnings.error ? null : undefined;
+  const fees = !it.record || !wallet ? 0n : earned ? earned.claimable + earned.claimed : mine ? 0n : earnings.data || earnings.error ? null : undefined;
   const lpSigned = input?.lpSigned ?? null, held = view ? { long: view.usersLong, short: view.usersShort } : null;
   const line = lpPortfolio ? poolLine(trades.rows, id, marks.data, { at: Date.now(), px: mark }) : null;
   const holders = held ? holdersOf(trades.rows, id, mark, held) : null;
   const room = (units: bigint | undefined) => (view === null || view === undefined ? null : closesOnly ? 0n : worthOf(units!, mark));
   const crowd = view ? (view.utilBuyBps >= view.utilSellBps ? { side: "long" as const, bps: view.utilBuyBps } : { side: "short" as const, bps: view.utilSellBps }) : null;
   const [move, setMove] = useState<"out" | "add">("out");
-  const needsEnable = !!it.trading && it.trading.stage !== "ready" && !ended && creator;
+  const needsEnable = !!it.trading && it.trading.stage !== "ready" && !ended && !!wallet && isCreator(it, wallet);
 
   return (
     <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:content-start lg:items-start">
@@ -135,9 +137,8 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
         ) : null}
         {ctx ? <Card title="Loss buffer" testid="creator-buffer" pad className="max-lg:order-6"><BufferBlock ctx={ctx} wallet={creator ? wallet : null} market={it.address} balance={account.tokenBalance} />{!creator && wallet ? <BufferPanel ctx={ctx} wallet={wallet} market={it.address} disabled={busy} title="Your part" /> : null}</Card> : null}
         <Card title="When it ends" testid="creator-ends" pad className="max-lg:order-7">
-          <p className="text-soft">{ended ? "This market has ended or is ending. Positions are settled at its last price, and what is left in the pool is yours to take out."
-            : "It cannot be ended by hand while it has a price. It ends when a trader owes more than the loss buffer can pay, or, after a day without a price, when somebody ends it. Then everybody leaves at its last price."}</p>
-          {!ended && liq.data?.locked ? <p className="mt-1 text-soft">{lockLine(liq.data)}</p> : null}
+          {ended ? <p className="text-soft">It has ended or is ending: positions settle at its last price, and what is left in the pool is yours to take out.</p>
+            : <p className="flex items-center gap-1 text-soft">You cannot end it while it has a price. <Help label="when a market ends" align="right">It ends when a trader owes more than the loss buffer can pay, or, after a day without a price, when somebody ends it. Then everybody leaves at its last price.</Help></p>}
         </Card>
       </div>
     </div>
