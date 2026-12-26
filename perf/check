@@ -1,0 +1,253 @@
+#!/usr/bin/env node
+// Measures the speed budget in a real browser. Read only: the wallet used here cannot sign.
+//   perf/check [URL]                 quick: list and trade, desktop and 4G phone, first and return visit (under 2 min). Exit 1 = over budget.
+//   perf/check URL --full [--runs 3] every page, with and without a wallet, medians
+//   --json FILE  keeps the raw loads        --pages /a,/b   --no-wallet   --market ADDRESS
+// Needs playwright (PERF_PLAYWRIGHT=path of the package, PERF_CHROMIUM=browser binary when the default is not installed).
+"use strict";
+const path = require("path"), fs = require("fs"), os = require("os"), { createRequire } = require("module");
+
+const argv = process.argv.slice(2);
+const flag = (n) => argv.includes(n);
+const opt = (n, d) => { const i = argv.indexOf(n); return i >= 0 ? argv[i + 1] : d; };
+const BASE = (argv.find((a) => /^https?:\/\//.test(a)) ?? "http://localhost:3000").replace(/\/$/, "");
+const FULL = flag("--full"), RUNS = Number(opt("--runs", FULL ? 3 : 1));
+const BUDGET = { listReturn: 1000, listFirst: 2000, press: 100, switch: 300, tick: 250, cls: 0.05, dup: 0 };
+
+function playwright() {
+  const tries = [process.env.PERF_PLAYWRIGHT, "playwright", "@playwright/test"].filter(Boolean);
+  const from = createRequire(path.join(__dirname, "../app/package.json"));
+  for (const t of tries) { try { return from(t); } catch { /* next */ } }
+  throw new Error("playwright not found: set PERF_PLAYWRIGHT");
+}
+
+// A Wallet Standard wallet that only says who it is. Every signing call throws.
+const WALLET = ({ pk }) => {
+  const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  let n = 0n; for (const c of pk) n = n * 58n + BigInt(B58.indexOf(c));
+  const publicKey = new Uint8Array(32); for (let i = 31; i >= 0; i--) { publicKey[i] = Number(n & 255n); n >>= 8n; }
+  const no = async () => { throw new Error("read only"); };
+  const account = { address: pk, publicKey, chains: ["solana:devnet"], features: ["solana:signTransaction", "solana:signMessage"] };
+  let on = false;
+  const wallet = {
+    version: "1.0.0", name: "Perf Wallet", chains: ["solana:devnet"],
+    icon: "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'),
+    get accounts() { return on ? [account] : []; },
+    features: {
+      "standard:connect": { version: "1.0.0", connect: async () => { on = true; return { accounts: [account] }; } },
+      "standard:disconnect": { version: "1.0.0", disconnect: async () => { on = false; } },
+      "standard:events": { version: "1.0.0", on: () => () => {} },
+      "solana:signTransaction": { version: "1.0.0", supportedTransactionVersions: ["legacy", 0], signTransaction: no },
+      "solana:signMessage": { version: "1.0.0", signMessage: no },
+    },
+  };
+  const register = (api) => api.register(wallet);
+  try { window.dispatchEvent(new CustomEvent("wallet-standard:register-wallet", { detail: register })); } catch { /* not yet */ }
+  window.addEventListener("wallet-standard:app-ready", (e) => register(e.detail));
+  try { localStorage.setItem("walletName", JSON.stringify("Perf Wallet")); } catch { /* sandboxed frame */ }
+};
+
+// In the page: when each thing is first on screen, layout shift, long tasks, event-to-paint times, changes of the price.
+const PROBE = () => {
+  if (window.top !== window) return;
+  const P = (window.__perf = { marks: {}, cls: 0, shifts: [], long: [], events: [], tick: [], msgAt: 0 });
+  const watch = (type, f, extra) => { try { new PerformanceObserver((l) => l.getEntries().forEach(f)).observe({ type, buffered: true, ...extra }); } catch { /* not supported */ } };
+  watch("layout-shift", (e) => { if (!e.hadRecentInput) { P.cls += e.value; if (e.value > 0.01) P.shifts.push([Math.round(e.startTime), +e.value.toFixed(3), (e.sources || []).slice(0, 2).map((s) => s.node && ((s.node.dataset && s.node.dataset.testid) || s.node.nodeName + "." + String(s.node.className).slice(0, 40))).join(" ")]); } });
+  watch("longtask", (e) => P.long.push([Math.round(e.startTime), Math.round(e.duration)]));
+  watch("event", (e) => { if (e.name === "click" || e.name === "pointerup" || e.name === "keydown") P.events.push(Math.round(e.duration)); }, { durationThreshold: 16 });
+  const WS = window.WebSocket;
+  window.WebSocket = class extends WS { constructor(...a) { super(...a); this.addEventListener("message", () => { P.msgAt = performance.now(); }); } };
+  const shown = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.top < innerHeight; };
+  const first = (sel, ok) => [...document.querySelectorAll(sel)].find((e) => shown(e) && (!ok || ok(e)));
+  const priced = (e) => /\$\s?\d/.test(e.textContent);
+  const chart = () => {
+    if (first("canvas", (c) => c.getBoundingClientRect().width > 200)) return true;
+    return [...document.querySelectorAll("iframe")].some((f) => { try { return shown(f) && !!f.contentDocument.querySelector("canvas"); } catch { return false; } });
+  };
+  const seen = () => {
+    const t = Math.round(performance.now()), set = (k, v) => { if (v && P.marks[k] === undefined) P.marks[k] = t; };
+    set("list", [...document.querySelectorAll('[data-testid="lean-market-row"]')].some((e) => e.getBoundingClientRect().height > 0));
+    set("price", first('[data-testid="lean-mark"]', priced) || first('[data-testid="lean-market-row"]', priced));
+    set("header", first('[data-testid="lean-market-header"]', priced));
+    set("ticket", first('[data-testid="lean-ticket"], [data-testid="lean-order-bar"]'));
+    set("chart", chart());
+    set("main", first("main h1, main h2, h1"));
+  };
+  let last = "";
+  const prices = () => {
+    const el = first('[data-testid="lean-mark"]'); const now = el ? el.textContent : "";
+    if (now && last && now !== last && P.msgAt) P.tick.push(Math.round(performance.now() - P.msgAt));
+    last = now;
+  };
+  new MutationObserver(prices).observe(document, { subtree: true, childList: true, characterData: true });
+  setInterval(seen, 50);
+};
+
+const DEVICES = {
+  desktop: { viewport: { width: 1440, height: 900 } },
+  // Chrome DevTools "Fast 4G" and a processor four times slower
+  phone4g: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, slow: { cpu: 4, latency: 165, down: (9e6 * 0.9) / 8, up: (1.5e6 * 0.9) / 8 } },
+};
+
+const median = (a) => { const s = a.filter((x) => typeof x === "number").sort((x, y) => x - y); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
+const short = (u) => u.replace(BASE, "").replace(/^https:\/\//, "").slice(0, 120);
+
+async function watchNet(page, device) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Network.enable");
+  if (device.slow) {
+    await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: device.slow.latency, downloadThroughput: device.slow.down, uploadThroughput: device.slow.up });
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: device.slow.cpu });
+  }
+  const reqs = new Map(); let t0 = null;
+  cdp.on("Network.requestWillBeSent", (e) => {
+    if (e.request.url.startsWith("data:") || e.request.url.startsWith("blob:")) return;
+    if (t0 === null) t0 = e.timestamp;
+    let body = e.request.postData ?? "", rpc = "";
+    if (body.includes('"jsonrpc"')) {
+      try { const j = JSON.parse(body), a = [].concat(j); rpc = a.map((x) => x.method).join("+"); body = JSON.stringify(a.map((x) => [x.method, x.params])); } catch { /* as it is */ }
+    }
+    reqs.set(e.requestId, { url: e.request.url, method: e.request.method, type: e.type, rpc, key: `${e.request.method} ${e.request.url} ${body}`, at: Math.round((e.timestamp - t0) * 1000), ms: null, bytes: 0, status: 0, cache: false });
+  });
+  cdp.on("Network.responseReceived", (e) => { const r = reqs.get(e.requestId); if (r) { r.status = e.response.status; r.cache = !!(e.response.fromDiskCache || e.response.fromPrefetchCache); r.cdn = e.response.headers["x-vercel-cache"] || ""; } });
+  cdp.on("Network.requestServedFromCache", (e) => { const r = reqs.get(e.requestId); if (r) r.cache = true; });
+  const done = (e) => { const r = reqs.get(e.requestId); if (r) { r.ms = Math.round((e.timestamp - t0) * 1000) - r.at; r.bytes = e.encodedDataLength || 0; } };
+  cdp.on("Network.loadingFinished", done);
+  cdp.on("Network.loadingFailed", (e) => { done(e); const r = reqs.get(e.requestId); if (r) r.status = r.status || -1; });
+  const sockets = [];
+  cdp.on("Network.webSocketCreated", (e) => sockets.push(short(e.url)));
+  return { list: () => [...reqs.values()], sockets, reset: () => { reqs.clear(); sockets.length = 0; t0 = null; }, stop: () => cdp.detach() };
+}
+
+/** what a page has to show before it counts as loaded */
+const NEEDS = { "/": ["list"], "/markets": ["list", "price"], "/trade": ["header", "price", "chart"], "/portfolio": ["main"], "/create": ["main"] };
+const kind = (p) => (p.startsWith("/trade") ? "/trade" : p);
+
+async function load(page, net, p, idleMs) {
+  net.reset();
+  await page.goto(BASE + p, { waitUntil: "commit", timeout: 45_000 });
+  const need = NEEDS[kind(p)] ?? ["main"];
+  await page.waitForFunction((n) => window.__perf && n.every((k) => window.__perf.marks[k] !== undefined), need, { timeout: 25_000, polling: 100 }).catch(() => {});
+  await page.waitForTimeout(idleMs);
+  const inPage = await page.evaluate(() => ({ ...window.__perf, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1) }));
+  const reqs = net.list();
+  const count = new Map(); for (const r of reqs) if (!r.cache) count.set(r.key, [...(count.get(r.key) ?? []), r.at]);
+  // twice = the same question again within 5 s; a poll later on is not counted
+  const dup = [...count].flatMap(([k, at]) => { const near = at.filter((t, i) => i && t - at[i - 1] < 5000).length; return near ? [{ what: short(k.replace(/^\S+ /, "")).slice(0, 110), extra: near }] : []; });
+  const js = reqs.filter((r) => r.type === "Script");
+  return {
+    fcp: inPage.fcp, ...inPage.marks, cls: +inPage.cls.toFixed(3), shifts: inPage.shifts,
+    longN: inPage.long.length, longMs: inPage.long.reduce((s, x) => s + x[1], 0), longMax: Math.max(0, ...inPage.long.map((x) => x[1])),
+    jsKB: Math.round(js.reduce((s, r) => s + r.bytes, 0) / 1024), jsN: js.length, kB: Math.round(reqs.reduce((s, r) => s + r.bytes, 0) / 1024),
+    reqN: reqs.length, rpcN: reqs.filter((r) => r.rpc).length, dupN: dup.reduce((s, d) => s + d.extra, 0), dup, sockets: [...net.sockets], tickSeen: inPage.tick,
+    reqs: reqs.map((r) => ({ u: short(r.url), m: r.method, rpc: r.rpc, t: r.type, at: r.at, ms: r.ms, b: r.bytes, s: r.status, c: r.cache ? 1 : 0, cdn: r.cdn || "" })),
+  };
+}
+
+const paint = (page) => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+
+/** a press on the trade page to the next picture with its answer, and the change to another market */
+async function presses(page) {
+  const out = {};
+  const before = await page.evaluate(() => (window.__perf.events.length = 0));
+  const side = page.locator('[data-testid="lean-trade-side"] button, button[data-testid="lean-trade-side"]').nth(1);
+  if (await side.isVisible().catch(() => false)) {
+    await side.click({ timeout: 4000 }).catch(() => {});
+    await paint(page); await page.waitForTimeout(200);
+    // the browser reports only events of 16 ms and more: none reported = one frame
+    out.press = await page.evaluate((b) => Math.max(16, ...window.__perf.events.slice(b)), before);
+  }
+  const open = page.locator('[data-testid="lean-market-select-open"], [data-testid="lean-market-select"]').first();
+  if (await open.isVisible().catch(() => false)) {
+    await open.click({ timeout: 4000 }).catch(() => {});
+    const here = page.url().split("/").pop();
+    const opt = page.locator(`[data-testid="lean-market-option"]:not([data-value="${here}"])`).first();
+    if (await opt.isVisible().catch(() => false)) {
+      await opt.hover().catch(() => {});
+      await page.waitForTimeout(250); // a finger or a mouse rests on the row before it presses: what is fetched then counts
+      const was = await page.evaluate(() => document.querySelector('[data-testid="lean-market-header"]')?.textContent.slice(0, 40) ?? "");
+      await page.evaluate((w) => {
+        window.__sw = null;
+        const t0 = performance.now();
+        const look = () => {
+          const h = document.querySelector('[data-testid="lean-market-header"]');
+          if (h && h.textContent.slice(0, 40) !== w && /\$\s?\d/.test(h.textContent) && document.querySelector('[data-testid="lean-ticket"], [data-testid="lean-order-bar"]')) window.__sw = Math.round(performance.now() - t0);
+          else if (performance.now() - t0 < 10_000) requestAnimationFrame(look);
+        };
+        look();
+      }, was);
+      await opt.click({ timeout: 4000 }).catch(() => {});
+      await page.waitForFunction(() => window.__sw !== null, null, { timeout: 11_000 }).catch(() => {});
+      out.switch = await page.evaluate(() => window.__sw);
+    }
+  }
+  return out;
+}
+
+async function main() {
+  const { chromium } = playwright();
+  const browser = await chromium.launch(process.env.PERF_CHROMIUM ? { executablePath: process.env.PERF_CHROMIUM } : {});
+  const started = Date.now(), rows = [];
+  const pk = opt("--pubkey", "FbTbDeGWQpjrEqJdqoBHX3sTWHoAmU2xywD7wyxH6WC7");
+  let market = opt("--market");
+  if (!market) {
+    const p = await browser.newPage();
+    await p.goto(`${BASE}/markets`, { waitUntil: "domcontentloaded" });
+    const row = p.locator('[data-testid="lean-market-row"][data-group="live"]').first();
+    await row.waitFor({ timeout: 30_000 }).catch(() => {});
+    market = await row.getAttribute("data-market", { timeout: 1000 }).catch(() => null);
+    await p.context().close();
+    if (!market) throw new Error("no live market on /markets: give --market");
+  }
+  const trade = `/trade/${market}`;
+  const pages = opt("--pages") ? opt("--pages").split(",").map((p) => (p === "/trade" ? trade : p)) : FULL ? ["/", "/markets", trade, "/portfolio", "/create"] : ["/markets", trade];
+  const wallets = FULL && !flag("--no-wallet") ? [false, true] : [false];
+  for (let run = 1; run <= RUNS; run++) for (const [dn, device] of Object.entries(DEVICES)) for (const wallet of wallets) {
+    for (const p of pages) {
+      const { slow, ...ctxOpts } = device;
+      const ctx = await browser.newContext(ctxOpts);
+      await ctx.addInitScript("globalThis.__name = globalThis.__name || ((f) => f);");
+      await ctx.addInitScript(PROBE);
+      if (wallet) await ctx.addInitScript(WALLET, { pk });
+      const page = await ctx.newPage(), net = await watchNet(page, device);
+      for (const visit of ["first", "return"]) {
+        try {
+          const m = await load(page, net, p, FULL ? 5000 : 1500);
+          if (kind(p) === "/trade" && visit === "return") Object.assign(m, await presses(page));
+          if (wallet) m.connected = await page.evaluate(() => !/connect wallet/i.test(document.querySelector("header")?.innerText ?? ""));
+          rows.push({ run, device: dn, wallet, visit, page: kind(p), load: os.loadavg()[0], ...m });
+        } catch (e) { rows.push({ run, device: dn, wallet, visit, page: kind(p), error: String(e).slice(0, 200) }); }
+        if (flag("--verbose")) { const r = rows.at(-1); console.error(`${run} ${dn} ${wallet ? "wallet" : "visitor"} ${visit} ${r.page} fcp=${r.fcp} list=${r.list} price=${r.price} chart=${r.chart} ${r.error ?? ""}`); }
+      }
+      await ctx.close();
+    }
+  }
+  await browser.close();
+  if (opt("--json")) fs.writeFileSync(opt("--json"), JSON.stringify({ base: BASE, at: new Date().toISOString(), market, runs: RUNS, rows }));
+  report(rows, (Date.now() - started) / 1000);
+}
+
+function report(rows, secs) {
+  const keys = [...new Set(rows.map((r) => [r.page, r.device, r.wallet, r.visit].join("|")))];
+  const cols = ["fcp", "list", "header", "price", "chart", "press", "switch", "cls", "longMs", "longMax", "jsKB", "reqN", "rpcN", "dupN", "kB"];
+  console.log(`\n${BASE}  ${new Date().toISOString().slice(0, 16)}Z  medians of ${RUNS}, ms unless named  (load ${os.loadavg()[0].toFixed(0)}, ${secs.toFixed(0)} s)`);
+  console.log(`| page | device | wallet | visit | ${cols.join(" | ")} |\n|${"---|".repeat(cols.length + 4)}`);
+  const over = [];
+  for (const k of keys) {
+    const g = rows.filter((r) => [r.page, r.device, r.wallet, r.visit].join("|") === k), [p, d, w, v] = k.split("|");
+    const med = Object.fromEntries(cols.map((c) => [c, median(g.map((r) => r[c]))]));
+    console.log(`| ${p} | ${d} | ${w === "true" ? "yes" : "no"} | ${v} | ${cols.map((c) => med[c] ?? "–").join(" | ")} |`);
+    const bad = (name, val, max) => { if (val !== null && val > max) over.push(`${name} ${val} > ${max}  (${p} ${d}${w === "true" ? " wallet" : ""} ${v})`); };
+    if (p === "/markets" || p === "/") bad("list visible", med.list, v === "first" ? BUDGET.listFirst : BUDGET.listReturn);
+    if ((p === "/markets" || p === "/") && med.list === null) over.push(`list never shown (${p} ${d} ${v})`);
+    bad("press to answer", med.press, BUDGET.press); bad("market change", med.switch, BUDGET.switch); bad("layout shift", med.cls, BUDGET.cls); bad("requests made twice", med.dupN, BUDGET.dup);
+    if (g.some((r) => r.error)) over.push(`load failed (${k}): ${g.find((r) => r.error).error}`);
+  }
+  const tick = median(rows.flatMap((r) => r.tickSeen ?? []));
+  if (tick !== null) { console.log(`\nprice: last pushed message to changed figure, median ${tick} ms`); if (tick > BUDGET.tick) over.push(`price to screen ${tick} > ${BUDGET.tick}`); }
+  console.log(over.length ? `\nOVER BUDGET (${over.length}):\n  ${over.join("\n  ")}` : "\nIN BUDGET");
+  process.exitCode = over.length ? 1 : 0;
+}
+
+if (flag("--report")) { const d = JSON.parse(fs.readFileSync(opt("--report"), "utf8")); report(d.rows, 0); }
+else main().catch((e) => { console.error(e); process.exit(2); });
