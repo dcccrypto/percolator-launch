@@ -27,3 +27,10 @@ describe("a device clock two hours slow", () => {
     expect(snapshotUsable()).toBe(true);
   });
 });
+
+it("the <head> script's request has a time limit: a connection that stalls does not hold the first reads for good", () => {
+  const fetch = vi.fn((_url: string, _init?: RequestInit) => new Promise<Response>(() => {}));
+  vi.stubGlobal("fetch", fetch);
+  new Function(bootScript(undefined))();
+  expect(fetch.mock.calls[0]![1]?.signal).toBeInstanceOf(AbortSignal);
+});
