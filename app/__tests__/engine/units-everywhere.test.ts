@@ -29,7 +29,6 @@ const SAY: Record<string, (px: bigint, q: bigint, per: Per) => string> = {
   "a filled order": (px, q, per) => filledText({ px, qty: q, exit: false }, true, "PENGU", per),
   "a close by the margin": (px, q, per) => underText({ broke: false, px, qty: q }, 1_000n, per, "PENGU"),
   "a forced close": (px, q, per) => underText({ broke: false, forced: true, px, qty: q }, 1_000n, per, "PENGU"),
-  "an old price": (px, _q, per) => oldPriceLine(px, 900n, per),
   "lines on the chart": (px, _q, per) => JSON.stringify(leanLines({ mark: px, entry: px, liq: px, close: px }, per, "mark", theme)),
   "fills on the chart": (px, q, per) => JSON.stringify(fillMarks([{ tx_signature: "s", leg_index: 0, side: "long", size: q.toString(), price: Number(px) / 1e6, created_at: at, is_liquidation: false, kind: "trade" }] as never, per, theme)),
 };

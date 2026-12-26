@@ -287,7 +287,7 @@ describe("sums and names", () => {
   });
   it("a relay's feed gives the token's name and picture; a feed nobody lists gives none", () => {
     const feed = key(), relay = { sourceAccount: feed, sourceFeedId: Buffer.alloc(32, 7) } as never, f = { feed: feed.toBase58(), mint: "M", displaySymbol: "1000Fartcoin", unitExp: -9, flags: [] };
-    expect(nameOfRelay(relay, { feeds: [f] } as never, undefined)).toMatchObject({ name: "Fartcoin", mint: "M", unitExp: -9 });
-    expect(nameOfRelay(relay, { feeds: [] }, { BTC: { feedId: "0x" + "07".repeat(32) } })).toEqual({ name: "BTC", mint: null }); expect(nameOfRelay(relay, null, undefined)).toBeNull();
+    expect(nameOfRelay(relay, { feeds: [f] } as never)).toMatchObject({ name: "Fartcoin", mint: "M", unitExp: -9 });
+    expect(nameOfRelay(relay, { feeds: [] })).toBeNull(); expect(nameOfRelay(relay, null)).toBeNull();
   });
 });
