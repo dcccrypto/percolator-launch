@@ -32,8 +32,9 @@ export default function GlobalError({
         <h2 className="mb-2 text-2xl font-bold text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>
           something went wrong
         </h2>
+        {/* never error.message: it is a developer's text. The console and the error report have it */}
         <p className="mb-1 text-sm text-[var(--text-secondary)]">
-          {error.message || "An unexpected error occurred."}
+          This page hit an error. Try again, or go home. If you had just sent a transaction, check your portfolio before repeating it.
         </p>
         {error.digest && (
           <p className="mb-4 font-mono text-xs text-[var(--text-dim)]">
