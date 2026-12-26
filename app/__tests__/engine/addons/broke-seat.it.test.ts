@@ -90,7 +90,7 @@ describe.skipIf(!SDK)("a gain that lies beside the capital", () => {
   for (const resolved of [false, true]) it(`of the pool, whose capital is out already, in a market that ${resolved ? "is settled" : "is ending"}: its owner still finds it`, async () => {
     const t = await world(), account = await sitDown(t, 1_000n * U, 20n * U); t.to(85n * U); t.end(); t.w.send([...t.out(account), ...t.out(t.x.keys.lpPortfolio)]).must(); invalidateReads();
     const a = { cfgAddress: t.x.keys.cfg, wallet: t.x.creator.publicKey }, st = await readLiquidity(t.ctx, a), mine = async () => (await readMarketItems(t.ctx, a.wallet)).find((m) => m.address.equals(t.x.market))!;
-    await t.go(planLpWithdraw(t.ctx, { owner: a.wallet, st: { ...st, ends: { clear: false, resolve: false, claim: null } }, amount: t.w.portfolio(t.x.keys.lpPortfolio).capital }), t.x.creator);
+    await t.go(planLpWithdraw(t.ctx, { owner: a.wallet, st: { ...st, steps: [] }, amount: t.w.portfolio(t.x.keys.lpPortfolio).capital }), t.x.creator);
     if (resolved) t.w.send([resolveMarket(t.core, { market: t.x.market })]).must(); invalidateReads();
     expect(t.w.portfolio(t.x.keys.lpPortfolio).capital).toBe(0n); expect(holdsLiquidity(await mine())).toBe(true);
     const now = await readLiquidity(t.ctx, a); expect(now.book!.capital).toBe(300n * U); await t.go(planLpWithdraw(t.ctx, { owner: a.wallet, st: now, amount: 300n * U }), t.x.creator); expect(holdsLiquidity(await mine())).toBe(false);

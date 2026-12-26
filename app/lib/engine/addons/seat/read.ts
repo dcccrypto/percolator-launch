@@ -4,7 +4,7 @@ import { companions, parseMarket, parsePortfolio, type Market, type Portfolio } 
 import type { AddonsContext } from "../context";
 import type { EngineAccount } from "../../types";
 import { heldOf } from "./entry";
-import { gainStuck } from "./losers";
+import { gainStuck } from "../held";
 import { SEAT_SIZE, deriveSeat, mayTrade, parseSeat, type Pool, type Seat } from "./orders";
 
 const RC = companions.riskController;
@@ -13,7 +13,7 @@ export interface SeatView {
   address: PublicKey; seat: Seat; account: EngineAccount;
   /** ms, when this read was started; `slot`: what the chain's answer is of. Of two reads with one order number the later one counts (live.ts) */ at?: number; slot?: bigint;
   /** what `account` was worked out from */ core?: { portfolio: Portfolio; /** the market's address and state */ key: PublicKey; market: Market; slot: bigint };
-  /** a gain that only the end of the market can pay (losers.ts gainStuck) */ stuck?: true;
+  /** a gain that only the end of the market can pay (held.ts gainStuck) */ stuck?: true;
   /** worked out from a fill (after-fill.ts); the chain's own state has not been read yet */ ahead?: true;
 }
 

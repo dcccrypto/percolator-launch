@@ -27,11 +27,11 @@ describe.skipIf(!SDK)("the creator's liquidity in the earlier dex, traders who s
     const go = async (plan: Promise<EnginePlan>) => { const p = await plan; refuseEnd(p); const r = deliver(w, [creator])(p.instructions, p.signers) as { ok: boolean; code: unknown }; invalidateReads(); return r.ok ? "PAID" : `refused ${r.code}`; };
     invalidateReads(); const found = await poolsElsewhere(now, me); log.push(`found in the earlier dex: ${found.length}`);
     const read = async () => { invalidateReads(); return readLiquidity(now, { cfgAddress: found[0]!.cfg, wallet: me }); };
-    const s0 = await read(); expect(s0.end).toBe(0n); log.push(`end the market: ${await go(planEndMarket(now, { market: s0.market, dex: s0.cfg.dex, wallet: me }))}`);
+    const s0 = await read(); expect(s0.end).toBe(0n); log.push(`end the market: ${await go(planEndMarket(now, { cfgAddress: s0.cfgAddress, wallet: me }))}`);
     const press = async (amount: bigint) => { const st = await read(); return go(planLpWithdraw(now, { owner: me, st, amount })); };
     await settleFirst(now, { cfgAddress: found[0]!.cfg, wallet: me }, async (p) => (await go(Promise.resolve(p))) === "PAID");
     let st = await read(); log.push(`"${lockLine(st)}"`, `all ${exactUsdc(st.book!.capital)}: ${await press(st.book!.capital)}`);
-    if ((await read()).book!.capital) { log.push(`$100: ${await press(100n * U)}`); for (const day of [1n, 30n]) { w.warp(day * 216_000n); st = await read(); log.push(`day ${day}: "${lockLine(st)}" steps for others ${st.ends.others?.length ?? 0}, positions ${market().activeLegs}; all ${exactUsdc(st.book!.capital)}: ${await press(st.book!.capital)}`); }
+    if ((await read()).book!.capital) { log.push(`$100: ${await press(100n * U)}`); for (const day of [1n, 30n]) { w.warp(day * 216_000n); st = await read(); log.push(`day ${day}: "${lockLine(st)}" others settled with it ${st.settles}, positions ${market().activeLegs}; all ${exactUsdc(st.book!.capital)}: ${await press(st.book!.capital)}`); }
       for (let part = (await read()).book!.capital / 2n; part >= U; part /= 2n) while ((await press(part)) === "PAID"); }
     const kept = (await read()).book!.capital; say(`\nRESULT earlier dex, ${n} absent: KEPT IN ${exactUsdc(kept)}\n  ${log.join("\n  ")}`); expect(kept).toBe(0n);
   }, 240_000);

@@ -47,7 +47,7 @@ async function world() {
     return { all, kind: r.kind as string, text: "text" in r ? r.text : "", line: lockLine(st), end: st.end };
   };
   /** the creator's press of "End the market" on the same panel */
-  const endIt = async () => { invalidateReads(); net.send = deliver(w, [creator]); try { await runPlan({ ctx, wallet: walletOf(creator.publicKey), sleep: async () => {} }, "x", () => planEndMarket(ctx, { market: x.market, dex: x.keys.dex, wallet: creator.publicKey })); return "sent"; } catch (e) { return whyNot(e); } };
+  const endIt = async () => { invalidateReads(); net.send = deliver(w, [creator]); try { await runPlan({ ctx, wallet: walletOf(creator.publicKey), sleep: async () => {} }, "x", () => planEndMarket(ctx, { cfgAddress: x.keys.cfg, wallet: creator.publicKey })); return "sent"; } catch (e) { return whyNot(e); } };
   const press = async (who: Keypair, step: Step) => { invalidateReads(); net.send = deliver(w, [who]); try { await runPlan({ ctx, wallet: walletOf(who.publicKey), sleep: async () => {} }, "x", () => planOf[step]({ ctx, pool: x.keys, wallet: who.publicKey })); return "sent"; } catch (e) { return whyNot(e); } };
   const list = async (who: PublicKey) => { invalidateReads(); return (await readLeft(ctx, who, new Set())).left[0]; };
   const page = async (who: PublicKey) => { invalidateReads(); return waysHere((await readSeatView(ctx, x.keys, who))!, { address: x.market, coreState: market() }, w.slot); };
