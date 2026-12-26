@@ -20,6 +20,7 @@ import { limitsOfSeat } from "@/lib/engine/addons/views/rc";
 import { bookOf, closedUnder, heldOf, noteFill, wasCut, type Closed } from "@/lib/engine/addons/seat/entry";
 import { ownWish, slotHere, waitsNear } from "@/lib/engine/addons/seat/way-out";
 import { planAskClose, planDropClose, planEnter, planLeave, planOf, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
+import { dropDeposit, keepDeposit } from "@/lib/engine/addons/seat/deposit-note";
 import { closeFrom, laneFor, middle, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { chainMayClose, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
@@ -144,6 +145,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     if (!ctx || !at || !cfg) { setStatus({ tone: "bad", text: "This market is still loading. Press again in a moment." }); done?.("failed"); return false; }
     const g = gate();
     while (g.inflight) { if (!g.landed) { done?.("failed"); return false; } setBusy(name); await g.run; }
+    if (mine) dropDeposit(mine); // what an earlier load of the page left undone is not said over a new press
     let over = () => {}; g.run = new Promise<void>((r) => { over = r; });
     g.inflight = true; g.landed = false; setBusy(name); say(null);
     try {
@@ -247,7 +249,9 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       if (!w.reduceOnly && it?.unlisted) return { tone: "bad", text: openBlockLine({ unlisted: true, dear: it.dear })! };
       // the money and the order have their own answers: a deposit that landed stays in when the order after it is refused
       if (!first) return quickFill(p, () => w, clock, done);
-      const v = await pay(p, first.amount, true).then((x) => { cash("landed"); return x; }, (e) => { cash(outcomeOf(e)); throw e; });
+      if (mine) keepDeposit(mine, { buys: w.buys, amount: first.amount, capital: view?.account.capital ?? 0n, seq: view?.seat.seq ?? 0n });
+      const v = await pay(p, first.amount, true).then((x) => { cash("landed"); return x; }, (e) => { const o = outcomeOf(e); if (mine && o !== "unknown") dropDeposit(mine); cash(o); throw e; });
+      if (mine) dropDeposit(mine); // from here on the order goes out
       // the deposit is in: an order that is now stopped says so
       paid.current = true;
       return fill(p, v, w, clock.again(), done).catch((e) => { if (e instanceof PressChanged) throw new PressChanged(`Your deposit is in; no order was sent. ${e.message.replace(" Nothing more was sent.", "")}`); throw e; });

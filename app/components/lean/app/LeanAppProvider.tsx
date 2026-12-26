@@ -6,6 +6,7 @@
  * span every panel.
  */
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react";
+import { useSWRConfig } from "swr";
 import { usePathname } from "next/navigation";
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { useWatchWallet } from "@/hooks/lean/usePress";
@@ -19,7 +20,7 @@ import type { EngineAdapter, EngineInfo } from "@/lib/engine/types";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { AddonCapabilities } from "@/lib/engine/addons/deployment";
 import { setVisitorReads } from "@/lib/engine/snapshot";
-import { invalidateReads } from "@/lib/engine/poll";
+import { invalidateReads, onSent } from "@/lib/engine/poll";
 import { lookOnly, startLook } from "@/lib/engine/first-look";
 import { useLook } from "@/hooks/lean/useLook";
 import { justLaunched, missingLaunched, notReady, onLaunched } from "@/lib/engine/addons/launcher/just-launched";
@@ -75,6 +76,8 @@ export function withStaleMarkets(items: MarketItem[] | undefined): MarketItem[] 
 
 if (typeof window !== "undefined" && process.env.NODE_ENV !== "test") void startLook();
 const NONE: readonly MarketItem[] = [];
+/** the reads of a wallet's money that otherwise wait for up to a minute */
+const MONEY_READS = new Set(["lp-liquidity", "loss-buffer", "loss-buffers", "creator-earnings", "creator-add", "lean-wallet-sol"]);
 export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const { adapter, info, error, connection } = useLeanAdapter();
   const addons = useAddons(adapter, connection);
@@ -101,6 +104,9 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   // the creator of a new market waits on this page: the list is read every 30 s and its scan every 60 s, so until the market is there and can be traded it is asked for again every 5 s
   const soon = !!m.items && notReady(m.items, mine, wallet), again = useRef(m.refresh); again.current = m.refresh;
   useEffect(() => { if (!soon) return; const t = setInterval(() => { if (!document.hidden) void again.current(); }, 5_000); return () => clearInterval(t); }, [soon]);
+  // the user's own transaction is in: every figure of their money on this page is read again (poll.ts noteSent)
+  const { mutate: readAgain } = useSWRConfig(), all = useRef(data.refresh); all.current = data.refresh;
+  useEffect(() => onSent(() => { void readAgain((k) => Array.isArray(k) && MONEY_READS.has(k[0] as string)); void again.current(); void all.current(); }), [readAgain]);
   const live = useSyncExternalStore(onLive, liveSeats, liveSeats), items = useMemo(() => withLiveSeats(listed, wallet, live), [listed, wallet, live]);
   useSeatEntries(addons.ctx?.conn, addons.ctx?.dep.risk?.program, items);
   useSlotSeconds(addons.ctx?.conn);
