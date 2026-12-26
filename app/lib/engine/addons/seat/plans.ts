@@ -10,6 +10,7 @@ import { feedProofOf, oldPrice, parseOwnedRiskCfg, planCrankRelay, planRcExit, r
 import { freeOf } from "./free";
 import * as O from "./orders";
 import { keyWorks, poolOf, readSeat, readSeatView } from "./read";
+import { askWorst } from "./flow";
 import { askOver, endSlots, mayAll, owesGain, ownWish, paysOut, poolAlive, type Step } from "./way-out";
 import { FRONT, UNREAD, freeing, gainStuck, readCrowd, unpaid, wayOf, type Way } from "../held";
 import { FORCED, GAIN_COMES, NOT_NEEDED, GAIN_WAITS, laterEmpty, noPriceYet, NO_NEW_PRICE, NOT_IN_TIME, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
@@ -135,11 +136,20 @@ async function leave(a: Base & { amount?: bigint }, helps: boolean): Promise<Lea
   };
 }
 
-/** The wish to close, on the chain. Without `worst`: at whatever the price is. One that ran out is taken back in the same transaction. While the pool closes the position: the same wish beside that, for all of it. */
+/** The limit of an asked close where the page has shown none: from the market's own price and the feed's, of now. The program takes a wish without a limit and then fills it at ANY price, so none leaves here without one */
+async function limitNow(a: Base, account: PublicKey): Promise<bigint> {
+  const proof = await feedProofOf(a.ctx, a.pool.market, a.pool).catch(() => undefined), [pi, mi, fi] = await a.ctx.conn.getMultipleAccountsInfo([account, a.pool.market, ...(proof ? [proof.feed] : [])], "confirmed");
+  const leg = pi && parsePortfolio(Buffer.from(pi.data)).legs.find((x) => x.market.equals(a.pool.market) && x.rawBasis > 0n), feed = fi?.data.length === companions.pushFeed.FEED_SIZE ? companions.pushFeed.parseFeed(Buffer.from(fi.data)) : null;
+  if (pi && !leg) throw new Error("You have no position here.");
+  const worst = leg && mi ? askWorst([parseMarket(Buffer.from(mi.data)).markPrice, feed?.price], leg.side !== SIDE.LONG) : null;
+  if (worst === null) throw new Error("This market's price could not be read. Nothing was sent. Try again in a moment.");
+  return worst;
+}
+/** The wish to close, on the chain. `worst`: the limit the page has shown. One that ran out is taken back in the same transaction. While the pool closes the position: the same wish beside that, for all of it. */
 export async function planAskClose(a: Base & { worst?: bigint }): Promise<EnginePlan> {
   const { address, seat } = await mustSeat(a), now = seat.asked ? BigInt(await a.ctx.conn.getSlot("confirmed")) : 0n, over = seat.asked && askOver(seat, now), all = !over && mayAll(seat, now);
   if (seat.asked && !over && !all) throw new Error(ownWish(seat) ? "You asked for a close already." : FORCED);
-  return { label: "ask for a close", signers: [], instructions: [...(over ? [await dropWhenDue(a, address, seat)] : []), O.askClose(a.pool, { seat: address, signer: a.wallet, qty: O.ALL, worst: a.worst })] };
+  return { label: "ask for a close", signers: [], instructions: [...(over ? [await dropWhenDue(a, address, seat)] : []), O.askClose(a.pool, { seat: address, signer: a.wallet, qty: O.ALL, worst: a.worst && a.worst > 0n ? a.worst : await limitNow(a, seat.portfolio) })] };
 }
 export async function planDropClose(a: Base): Promise<EnginePlan> {
   const { address, seat } = await mustSeat(a);

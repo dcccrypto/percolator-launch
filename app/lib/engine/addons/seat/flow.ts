@@ -124,4 +124,9 @@ export const closeShare = (p: { side: "long" | "short"; size: bigint }, share: 2
 
 export const EXIT_TOLERANCE_BPS = 300n;
 /** the worst price of a close: 3 % past the price now. Never 0, which the servers refuse */
-export const exitWorst = (base: bigint, buys: boolean): bigint => { const p = buys ? (base * (10_000n + EXIT_TOLERANCE_BPS) + 9_999n) / 10_000n : (base * (10_000n - EXIT_TOLERANCE_BPS)) / 10_000n; return p > 0n ? p : 1n; };
+export const exitWorst = (base: bigint, buys: boolean): bigint => past(base, buys, EXIT_TOLERANCE_BPS);
+const past = (base: bigint, buys: boolean, bps: bigint): bigint => { const p = buys ? (base * (10_000n + bps) + 9_999n) / 10_000n : (base * (10_000n - bps)) / 10_000n; return p > 0n ? p : 1n; };
+/** A close that the wallet asks the network for fills some seconds later, at a price nobody has seen yet, so it has more room than one the servers fill at once: as much as the program gives its own closes */
+export const ASK_TOLERANCE_BPS = 1_000n;
+/** its worst price: that far past the worst of what is known now. The market's own price can be behind the token's, and a limit from it alone would refuse every fill. Null: no price is known */
+export const askWorst = (known: readonly (bigint | null | undefined)[], buys: boolean): bigint | null => { const v = known.filter((p): p is bigint => !!p && p > 0n); return v.length ? past(v.reduce((a, b) => ((buys ? b > a : b < a) ? b : a)), buys, ASK_TOLERANCE_BPS) : null; };

@@ -18,7 +18,7 @@ import { planOf } from "@/lib/engine/addons/seat/plans";
 import { heldOf } from "@/lib/engine/addons/seat/entry";
 import { readSeatView, seatAfter } from "@/lib/engine/addons/seat/read";
 import { ownWish, waitsNear, type Step } from "@/lib/engine/addons/seat/way-out";
-import { ASKED, askSaid, closeSaid, droppedText, NO_PRICE_ENDS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
+import { ASK_LIMIT, ASKED, askSaid, closeSaid, droppedText, NO_PRICE_ENDS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { slotsToText } from "@/lib/engine/slot-time";
 import Link from "next/link";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
@@ -62,7 +62,7 @@ export const useLeft = (p: Of) => useMoney("closed-seats", p, readLeft);
 
 /** rows of the positions block; nothing while there are none */
 export const ClosedSeats: FC<Of & { /** what the market is called; without it, plain words */ named?: (market: string) => { name: string; mint: string | null } }> = ({ ctx, wallet, items, named = () => ({ name: NAMELESS, mint: null }) }) => {
-  const w = useWalletCompat(), me = wallet?.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string; /** a close was asked: of which seat and size */ ask?: { of: string; was: bigint } } | null>(me, null), pressed = useOnePress(me);
+  const w = useWalletCompat(), me = wallet?.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string; /** a close was asked: of which seat and size, and whether the chain has shown it since */ ask?: { of: string; was: bigint; seen?: true } } | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null);
   const r = useLeft({ ctx, wallet, items });
   const rows = r.data?.left ?? [], closing = rows.some((s) => s.wait === "fill" || s.wait === "ask");
@@ -70,7 +70,8 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
   const again = r.mutate;
   useEffect(() => { if (!closing) return; const t = setInterval(() => { invalidateReads(); void again(); }, LOOK_MS); return () => clearInterval(t); }, [closing, again]);
   // what was said about an asked close stands until the chain shows what became of it
-  const ask = said?.ask, its = ask && r.data?.left.find((s) => s.address.toBase58() === ask.of), over = ask && its?.held !== undefined ? askSaid(ask.was, { held: its.held, asked: its.asked }) : null, overText = over?.text;
+  const ask = said?.ask, its = ask && r.data?.left.find((s) => s.address.toBase58() === ask.of), over = ask && its?.held !== undefined ? askSaid(ask.was, { held: its.held, asked: its.asked }, ask.seen) : null, noted = !!ask && !ask.seen && !!its?.asked && !over, overText = over?.text;
+  useEffect(() => { if (noted && said?.ask) setSaid({ ...said, ask: { ...said.ask, seen: true } }); }, [noted]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (overText) setSaid({ bad: over!.bad, text: overText }); }, [overText]); // eslint-disable-line react-hooks/exhaustive-deps
   const unread = r.data ? r.data.unread : r.error ? 1 : 0;
   if (!ctx || !wallet || (!rows.length && !unread && !said)) return null;
@@ -104,6 +105,7 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
             {s.steps.map(button)}
           </span>
         </span>
+        {s.steps.some((x) => BUTTON[x].said === ASKED) && <p data-testid="closed-seat-limit" className="w-full text-label text-soft">{ASK_LIMIT}</p>}
         {why && <p data-testid="closed-seat-why" className="w-full text-label text-soft">{why}</p>}
       </div>
     );
