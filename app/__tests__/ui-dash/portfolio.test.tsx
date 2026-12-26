@@ -71,12 +71,12 @@ describe("the portfolio", () => {
     expect([text("portfolio-wallet"), text("lean-summary-equity"), text("portfolio-markets-worth"), text("lean-summary-pnl")]).toEqual(["$1,000.00", "$100.00", "$1,000.00", "+$5.00"]);
     expect(screen.queryByTestId("portfolio-total-part")).toBeNull(); expect(screen.queryByRole("tab")).toBeNull();
     const row = within(screen.getByTestId("lean-position-row"));
-    expect(row.getByTestId("lean-position-name").textContent).toBe("RAY"); expect(row.getByText("long")).toBeTruthy(); expect(row.getByTestId("lean-position-size").textContent).toBe("$200.00"); expect(row.getByTestId("lean-position-pnl").textContent).toBe("+$5.00");
-    expect(row.getByTestId("lean-position-pnl").querySelector("span")!.style.color).toBe("var(--long)"); expect(row.getByTestId("portfolio-health")).toBeTruthy();
+    expect(row.getByTestId("lean-position-name").textContent).toBe("RAY"); expect(row.getByText("long")).toBeTruthy(); expect(row.getByTestId("lean-position-size").textContent).toBe("$200.00"); expect(row.getByTestId("lean-position-pnl").textContent).toBe("+$5.00unsettled"); expect(row.getByTestId("lean-position-money").textContent).toBe("$100.00");
+    expect(row.getByTestId("lean-position-pnl").querySelector<HTMLElement>(".fig")!.style.color).toBe("var(--long)"); expect(row.getByTestId("lean-position-health").textContent).toBe("needs $20.00"); expect(row.getByTestId("lean-position-liq")).toBeTruthy();
     expect(text(`lean-my-market-liquidity-${wif.address.toBase58()}`)).toBe("$1,000.00"); expect(screen.getAllByTestId("lean-portfolio-history-row")).toHaveLength(1);
   });
 
-  it("close opens the trade page's own close box for that market only, under its row, and shuts again", async () => {
+  it("close opens the trade page's own close box for that market only, over the page, and shuts again", async () => {
     const a = market("RAY", { long: true }), b = market("WIF", { long: true }); h.items = [a, b]; show();
     const close = await screen.findAllByTestId("lean-position-close"); expect(h.desks).toEqual([]); expect(close[1]!.getAttribute("aria-label")).toBe("Close WIF");
     fireEvent.click(close[1]!);
@@ -268,7 +268,7 @@ describe("what the page says is true (aw4-dashtruth-0126)", () => {
   });
 
   it("the profit says when funding is not in it", async () => {
-    const m = market("RAY", { long: true }); h.items = [m]; h.entry = 90n * U; h.live = { state: "live", px: 100n * U }; show(); await waitFor(() => expect(text("lean-position-before-funding")).toBe("before funding")); expect(screen.getByTestId("lean-position-pnl").parentElement!.textContent).toMatch(/%before funding$/);
+    const m = market("RAY", { long: true }); h.items = [m]; h.entry = 90n * U; h.live = { state: "live", px: 100n * U }; show(); await waitFor(() => expect(text("lean-position-before-funding")).toBe("before funding")); expect(text("lean-position-pnl")).toMatch(/before funding$/);
   });
   it("the loss buffer says how long it takes to leave, without a press", async () => {
     const at = key(); h.items = [market("RAY", { mine: true, more: { address: at } })]; h.buffers = [{ address: key(), worth: 5n * U, request: null, cooldownUntil: 0n, receipt: { shares: 1n }, pool: { market: at, pool: { dex: key() }, slot: 100n, withdrawDelaySlots: 1_500n } }]; show();

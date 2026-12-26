@@ -54,21 +54,21 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   const history = trades.enabled && (!trades.rows || trades.rows.length > 0);
   const fresh = !!items && !p.unread && !!p.positions.rows && !p.positions.rows.length && p.leftKnown && !p.left.data?.left.length && !history && !items.some((it) => isCreator(it, w) || isLpAuth(it, w)) && !gone.length && p.positions.markets.ordered.some((it) => marketGroup(it) === "live");
   /** as many trades as are about as high as the positions beside them */
-  const lines = (p.positions.rows?.length ?? 0) + (p.left.data?.left.length ?? 0), beside = Math.min(8, Math.max(4, Math.ceil((lines * 84 + 40) / 60)));
+  const lines = (p.positions.rows?.length ?? 0) + (p.left.data?.left.length ?? 0), beside = Math.min(8, Math.max(4, Math.ceil((lines * 44 + 40) / 46)));
   // the keyboard goes as the eye does: beside the positions History comes right after them, on a narrow page last. The keys let the two swap without being made anew
   const past = history ? <History key="history" trader={wallet} named={named} first={beside} className="xl:col-start-2 xl:row-start-1" /> : null;
   const mine = (
-    <div key="markets" className={`flex min-w-0 flex-col gap-4 ${history ? "xl:col-span-2" : ""}`}>
+    <div key="markets" className={`flex min-w-0 flex-col gap-1 ${history ? "xl:col-span-2" : ""}`}>
       <LeanMyMarkets named={named} />
-      {fresh ? <section aria-labelledby="top-markets"><div className="mb-2 flex items-center justify-between"><h2 id="top-markets" className="text-[15px] font-semibold">Markets</h2><Link href="/markets" className="text-[13px] text-[var(--accent-text)] underline underline-offset-2">All markets</Link></div><LeanHomeMarkets /></section> : null}
+      {fresh ? <section aria-labelledby="top-markets"><div className="flex min-h-10 items-center justify-between px-3"><h2 id="top-markets" className="text-lead font-semibold">Markets</h2><Link href="/markets" className="text-act hover:underline">All markets</Link></div><LeanHomeMarkets /></section> : null}
     </div>
   );
   return (
     <>
       {a.error && !a.account ? <Notice testid="lean-portfolio-error">Your balances could not be read. Trying again.</Notice> : null}
       <Summary p={p} faucet={faucet.enabled && p.inWallet != null && p.inWallet < LITTLE} />
-      <div className={`grid items-start gap-4 ${history ? "xl:grid-cols-[minmax(0,1fr)_380px]" : ""}`}>
-        <div className="flex min-w-0 flex-col gap-4 empty:hidden">
+      <div className={`grid items-start gap-1 ${history ? "xl:grid-cols-[minmax(0,1fr)_380px]" : ""}`}>
+        <div className="flex min-w-0 flex-col gap-1 empty:hidden">
           <Positions p={p} named={named} poolsShown={(k) => gone.some((c) => c.holds && c.market.toBase58() === k)} />
           {older ? <AccountPanel /> : null}
         </div>
@@ -88,7 +88,7 @@ function Page() {
     <PageShell testid="lean-portfolio-page" title="Portfolio" wide="full">
       <DeploymentGate error={p.app.error} ready={!!p.app.adapter}>
         {/* as tall as the screen from the start: what arrives later then pushes nothing that is in sight */}
-        {!wallet ? <ConnectPrompt what="see your portfolio" testid="lean-portfolio-connect" /> : <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-4"><Body p={p} wallet={wallet} /></div>}
+        {!wallet ? <ConnectPrompt what="see your portfolio" testid="lean-portfolio-connect" /> : <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1"><Body p={p} wallet={wallet} /></div>}
       </DeploymentGate>
     </PageShell>
   );

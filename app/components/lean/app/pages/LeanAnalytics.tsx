@@ -162,14 +162,14 @@ export default function LeanAnalytics({ market: marketProp }: { market?: string 
   const it = useMemo(() => (valid && m.items ? m.items.find((x) => x.address.toBase58() === valid) ?? null : undefined), [valid, m.items]);
   const name = it ? m.nameOf(it) : valid ? shortKey(valid) : "All markets";
   return (
-    <PageShell wide testid="lean-analytics-page" eyebrow="ANALYTICS" title={valid ? <>{name}<span className="font-normal"> analytics</span></> : "Analytics"}
-      subtitle={valid ? <Link className="underline" href="/analytics">All markets</Link> : "What is held and traded in all markets now, and in the last 24 hours."}>
+    <PageShell wide testid="lean-analytics-page" title={valid ? <>{name}<span className="font-normal"> analytics</span></> : "Analytics"}
+      subtitle={valid ? <Link className="text-act hover:underline" href="/analytics">All markets</Link> : "What is held and traded in all markets now, and in the last 24 hours."}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
-        {valid === undefined ? <Empty testid="lean-analytics-bad-address" title="That is not a market address."><Link className="underline" href="/analytics">All markets</Link></Empty>
+        {valid === undefined ? <Empty testid="lean-analytics-bad-address" title="That is not a market address."><Link className="text-act hover:underline" href="/analytics">All markets</Link></Empty>
           : valid === null ? <Overview />
           : it === undefined ? <div data-testid="lean-analytics-loading"><Skeleton className="h-64 w-full" /></div>
-          : it === null ? <Empty testid="lean-analytics-not-found" title="There is no market at this address."><Link className="underline" href="/analytics">All markets</Link></Empty>
-          : <><MarketNotes it={it} /><MarketAnalytics it={it} name={name} /></>}
+          : it === null ? <Empty testid="lean-analytics-not-found" title="There is no market at this address."><Link className="text-act hover:underline" href="/analytics">All markets</Link></Empty>
+          : <><div className="px-3 pb-1 empty:hidden"><MarketNotes it={it} /></div><MarketAnalytics it={it} name={name} /></>}
       </DeploymentGate>
     </PageShell>
   );

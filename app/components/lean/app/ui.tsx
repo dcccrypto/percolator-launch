@@ -9,6 +9,7 @@ import { formatMarkPrice } from "@/lib/format";
 import { formatUnits } from "@/lib/engine/units";
 import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
+import { Page } from "../kit/card";
 import { Empty as KitEmpty, Notice } from "../kit/state";
 
 export { Notice };
@@ -18,18 +19,8 @@ import { explorerTx } from "./words";
 export const mono = { fontFamily: "var(--font-mono)" } as const;
 export const display = { fontFamily: "var(--font-display)" } as const;
 
-export const PageShell: FC<{ /** no longer shown */ eyebrow?: string; title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; testid?: string; /** true: 1280 px; "full": a page of figures, as wide as the trade page */ wide?: boolean | "full" }> = ({ title, subtitle, actions, children, testid, wide }) => (
-  <div data-testid={testid} data-engine="lean" className={`mx-auto w-full px-3 pb-6 pt-4 sm:px-4 ${wide === "full" ? "max-w-[1600px]" : wide ? "max-w-[1280px]" : "max-w-[1100px]"}`}>
-    <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 className="font-display text-title font-medium text-ink">{title}</h1>
-        {subtitle ? <p className="mt-1 max-w-2xl text-soft">{subtitle}</p> : null}
-      </div>
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
-    </div>
-    <div className="flex flex-col gap-3">{children}</div>
-  </div>
-);
+export const PageShell: FC<{ title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; testid?: string; /** "full": a page of figures, as wide as the trade page */ wide?: boolean | "full" }> = ({ subtitle, wide, ...p }) =>
+  <Page {...p} sub={subtitle} width={wide === "full" ? "full" : "page"} />;
 
 export const Panel: FC<{ title?: ReactNode; right?: ReactNode; children: ReactNode; testid?: string; className?: string; pad?: boolean }> = ({ title, right, children, testid, className = "", pad = true }) => (
   <section data-testid={testid} className={`rounded-panel bg-panel ${pad ? "p-3" : ""} ${className}`}>
@@ -66,8 +57,8 @@ export const ActionStatus: FC<{ status: string | null; error: string | null; /**
 export const Empty: FC<{ title: string; children?: ReactNode; testid?: string }> = (p) => <KitEmpty {...p} className="rounded-panel bg-panel" />;
 
 export const ConnectPrompt: FC<{ what: string; testid?: string }> = ({ what, testid = "lean-connect-prompt" }) => (
-  <div data-testid={testid} className="flex flex-col items-center gap-3 rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] px-6 py-10 text-center">
-    <p className="text-body text-[var(--text-secondary)]">Connect a wallet to {what}.</p>
+  <div data-testid={testid} className="flex flex-col items-center gap-3 rounded-panel bg-panel px-6 py-10 text-center">
+    <p className="text-soft">Connect a wallet to {what}.</p>
     <ConnectButton />
   </div>
 );
@@ -103,7 +94,7 @@ export const LoadingBox: FC<{ what?: string }> = ({ what = "Loading…" }) => {
   return (
     <>
       {slow && <Notice testid="lean-loading-slow">The network is busy. Still trying.</Notice>}
-      <div data-testid="lean-loading" role="status" className={`${slow ? "mt-3 " : ""}grid h-40 place-items-center rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] text-body text-[var(--text-secondary)]`}><span className="animate-pulse motion-reduce:animate-none">{what}</span></div>
+      <div data-testid="lean-loading" role="status" className={`${slow ? "mt-3 " : ""}grid h-40 place-items-center rounded-panel bg-panel text-soft`}><span className="animate-pulse motion-reduce:animate-none">{what}</span></div>
     </>
   );
 };
@@ -128,7 +119,7 @@ export const LookNote: FC<{ m: { isEarly?: boolean; earlyAt?: number | undefined
   const age = now - m.earlyAt;
   if (!m.failing && age < MAX_TOTAL_AGE_MS) return null;
   // no role="status": the age changes every second and a screen reader would read it out every second
-  return <div data-testid="lean-updating" className="rounded-sm border border-[var(--border)] px-3 py-1.5 text-label text-[var(--text-secondary)]">Updating. Prices from {spanWords(age)} ago.</div>;
+  return <div data-testid="lean-updating" className="rounded-panel bg-panel px-3 py-1.5 text-label text-soft">Updating. Prices from {spanWords(age)} ago.</div>;
 };
 
 /** shown by every Lean page while the deployment manifest loads or when it fails */
