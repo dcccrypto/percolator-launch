@@ -104,7 +104,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   return (
     <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:content-start lg:items-start">
       <div className={col}>
-        {it.trading && it.trading.stage !== "ready" ? <div className="max-lg:order-1"><Notice tone="warn" testid="creator-stage">{stageLine(it.trading)}</Notice>{needsEnable && lm.enableTrading ? <EnableTradingBox item={it} id={id} busy={busy} connected wallet={wallet!} onEnable={(...a) => void lm.enableTrading!(...a)} walletBalance={account.tokenBalance} /> : null}</div> : null}
+        {it.trading && it.trading.stage !== "ready" ? <div data-testid="creator-stage" className="max-lg:order-1">{needsEnable && lm.enableTrading ? <EnableTradingBox item={it} id={id} busy={busy} connected wallet={wallet!} onEnable={(...a) => void lm.enableTrading!(...a)} walletBalance={account.tokenBalance} /> : <Notice tone="warn">{stageLine(it.trading)}</Notice>}</div> : null}
         <Card testid="creator-pool" pad className="max-lg:order-1">
           <PoolMeter size="l" title="Pool" pool={input ? input.lpEquity : null} longUsed={held ? worthOf(held.long, mark) : null} longRoom={room(view?.roomBuy)} shortUsed={held ? worthOf(held.short, mark) : null} shortRoom={room(view?.roomSell)}>
             <PoolFacts spread={view ? percentText(Number(view.spreadBps) / 100) : null} crowding={crowd ? percentText(Number(crowd.bps) / 100) : null} crowdingSide={crowd && crowd.bps > 0n ? crowd.side : null} costs={!!crowd && crowd.bps > 0n} buffer={buffer.data ? buffer.data.money : null} />
