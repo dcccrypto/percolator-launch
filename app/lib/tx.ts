@@ -7,28 +7,18 @@ import { MAX_TX_COMPUTE_UNITS, signedComputeUnitLimit, type CuSizing } from "@/l
 import bs58 from "bs58";
 import type { PublicKey, Signer } from "@solana/web3.js";
 import { getNetwork } from "@/lib/config";
-import { connectionSelfHealDeps, describeRepair, isSelfHealEnabled, planSelfHeal } from "@/lib/self-heal";
 import { finalTxWireSize, PACKET_DATA_SIZE } from "@/lib/limits/resolved-topup";
-import {
-  connectionVaultLpRepairDeps,
-  isVaultLpSelfHealEnabled,
-  planVaultLpRepair,
-  type VaultLpRepairResult,
-} from "@/lib/limits/vault-lp-repair";
-import {
-  connectionSeniorDrawRepairDeps,
-  planSeniorDrawRepair,
-  type SeniorDrawRepairResult,
-} from "@/lib/limits/senior-draw-repair";
+// The self-heal, repair and v2.2 tail modules (and the SDK under them) are loaded by sendTx only in the branch that uses them, before anything is signed.
+import type { VaultLpRepairResult } from "@/lib/limits/vault-lp-repair";
+import type { SeniorDrawRepairResult } from "@/lib/limits/senior-draw-repair";
 import type { AccountMeta } from "@solana/web3.js";
-import { isRateLimitText } from "@/lib/errorMessages";
+import { isRateLimitText } from "@/lib/rate-limit-text";
 import { WRAPPER_ERR } from "@/lib/wrapper-errors";
 import { resolveDevnetProgramIds } from "@/lib/program-ids";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
-import { withMarketTailsV22 } from "@/lib/v22/market-tails";
 import type { SelfHealResult } from "@/lib/self-heal";
 import { readU64LE } from "@/lib/u64le";
-import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-raw-signer";
+import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-errors";
 import { noteTxFailure } from "@/lib/obs/report/press";
 
 /**
@@ -965,8 +955,14 @@ async function sendTxRun({
   // Devnet v2.2 (flag-gated, no-op and no RPC otherwise): append the bond-tranche / insurance-units account the wrapper
   // requires on tags 78 / 97 / 102 / 103 and 9 / 56 / 57 / 41 / 101 once the market has them (lib/v22/market-tails.ts).
   const instructions = isDevnetV22Enabled()
-    ? await withMarketTailsV22(connection, new PublicKeyCtor(resolveDevnetProgramIds().wrapper), instructionsIn)
+    ? await (await import("@/lib/v22/market-tails")).withMarketTailsV22(connection, new PublicKeyCtor(resolveDevnetProgramIds().wrapper), instructionsIn)
     : instructionsIn;
+  // Loaded here, before the first attempt: a chunk that fails to load fails the send with nothing signed, never between two attempts.
+  const selfHealLib = selfHeal ? await import("@/lib/self-heal") : null;
+  const repairLibs =
+    vaultLpRepair && !skipPreflight
+      ? await Promise.all([import("@/lib/limits/vault-lp-repair"), import("@/lib/limits/senior-draw-repair")])
+      : null;
   void checkClockDrift(connection).catch(() => {});
   const driftWarning = getClockDriftWarning();
   if (driftWarning) {
@@ -990,10 +986,10 @@ async function sendTxRun({
   // each retry (security review 2026-09-29, LOW). Attempt 0's plan starts
   // before the first blockhash fetch so the market read overlaps it.
   const feePayer = wallet.publicKey;
-  const selfHealOn = !!selfHeal && isSelfHealEnabled() && !skipPreflight;
+  const selfHealOn = !!selfHealLib && selfHealLib.isSelfHealEnabled() && !skipPreflight;
   const planHeal = (): Promise<SelfHealResult | null> =>
-    selfHeal && selfHealOn
-      ? planSelfHeal(
+    selfHeal && selfHealLib && selfHealOn
+      ? selfHealLib.planSelfHeal(
           {
             programId: selfHeal.programId,
             market: selfHeal.market,
@@ -1001,7 +997,7 @@ async function sendTxRun({
             computeUnits,
             catchUp: selfHeal.catchUp ? { cranker: feePayer, portfolio: selfHeal.catchUp.portfolio, oracleTail: selfHeal.catchUp.oracleTail } : undefined,
           },
-          connectionSelfHealDeps(connection, selfHeal.market, feePayer),
+          selfHealLib.connectionSelfHealDeps(connection, selfHeal.market, feePayer),
         )
       : Promise.resolve(null);
   let selfHealPromise: Promise<SelfHealResult | null> = planHeal();
@@ -1035,11 +1031,12 @@ async function sendTxRun({
           if (fits && heal.outcome === "repaired") {
             healedInstructions = heal.instructions;
             healedComputeUnits = heal.computeUnits;
-            console.info(`[self-heal] prepended ${heal.repairs.map(describeRepair).join(", ")}`);
+            console.info(`[self-heal] prepended ${heal.repairs.map(selfHealLib!.describeRepair).join(", ")}`);
           }
         }
       }
-      if (vaultLpRepair && !skipPreflight && isVaultLpSelfHealEnabled()) {
+      if (vaultLpRepair && !skipPreflight && repairLibs && repairLibs[0].isVaultLpSelfHealEnabled()) {
+        const [{ planVaultLpRepair, connectionVaultLpRepairDeps }, { planSeniorDrawRepair, connectionSeniorDrawRepairDeps }] = repairLibs;
         // Planned from the (P0b-healed) list on EVERY attempt, like P0b: a crank someone
         // else landed meanwhile makes the valuation current and the repair is dropped.
         if (!selfHealOn) {

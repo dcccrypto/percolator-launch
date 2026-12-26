@@ -1,6 +1,5 @@
 import "@/lib/polyfills";
 import { AutoSignIn } from "@/components/wallet/AutoSignIn";
-import { ConnectionBar } from "@/components/layout/ConnectionBar";
 import type { Metadata } from "next";
 import localFont from "next/font/local";
 import Script from "next/script";
@@ -9,15 +8,18 @@ import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/eng
 import { bootScript } from "@/lib/engine/snapshot";
 import "./globals.css";
 import { Providers } from "./providers";
-import { Header } from "@/components/layout/Header";
-import { Footer } from "@/components/layout/Footer";
-import { MobileBottomNav } from "@/components/layout/MobileBottomNav";
-import { TickerBanner } from "@/components/layout/TickerBanner";
-import { WalletChrome } from "@/components/layout/WalletChrome";
-import { MusicPlayer } from "@/components/ui/MusicPlayer";
-import { MainnetBetaBanner } from "@/components/layout/MainnetBetaBanner";
-import { MaintenanceBanner } from "@/components/layout/MaintenanceBanner";
-import { BetaGateBanner } from "@/components/beta/BetaGateBanner";
+import {
+  BetaGateBanner,
+  ConnectionBar,
+  Footer,
+  Header,
+  MainnetBetaBanner,
+  MaintenanceBanner,
+  MobileBottomNav,
+  MusicPlayer,
+  TickerBanner,
+  WalletChrome,
+} from "@/components/layout/LegacyChrome";
 import dynamic from "next/dynamic";
 import { ChromeGate } from "@/components/layout/ChromeGate";
 import { JsonLd } from "@/components/seo/JsonLd";

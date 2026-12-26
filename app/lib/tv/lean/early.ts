@@ -5,9 +5,9 @@
  * Candles only: nothing an order is sized or priced from passes through here.
  */
 import { isIndexSymbol } from "@/lib/engine/index/candles";
-import { tickerOf } from "@/lib/engine/per-token";
+import { tickerOf, tokensPer } from "@/lib/engine/per-token";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { historyUrl, type ChartMarket } from "./provider";
+import { historyUrl, ownHistoryUrl, type ChartMarket } from "./provider";
 import { DEFAULT_INTERVAL } from "../widgetOptions";
 import type { ProviderResolution } from "../data/provider";
 
@@ -30,7 +30,9 @@ export function chartMarketOf(it: MarketItem): ChartMarket {
   // the page's own name for the market: the token's ticker without the unit, a flagged look-alike with its mint in it
   const ticker = it.asset ?? (it.displaySymbol ? tickerOf(it.displaySymbol, it.unitExp ?? -6) : "Market");
   const index = !it.mint && isIndexSymbol(it.asset) ? it.asset : undefined;
-  return { slab: it.address.toBase58(), ticker, ...(it.mint ? { mint: it.mint } : index ? { index } : {}) };
+  // a token whose unit is not known yet gets none of our own candles: they are per market unit and could be drawn 1,000 times off
+  const per = it.mint && it.unitExp === undefined ? undefined : tokensPer(it) ?? undefined;
+  return { slab: it.address.toBase58(), ticker, per, ...(it.mint ? { mint: it.mint } : index ? { index } : {}) };
 }
 
 const RESOLUTIONS: readonly string[] = ["1", "5", "15", "60", "240", "1D"];
@@ -42,11 +44,12 @@ export function openingResolution(): ProviderResolution {
 
 /** asks for the first page of a market's history. A second call while the first is young does nothing */
 export function prefetchHistory(m: ChartMarket, res: ProviderResolution = openingResolution(), now = Date.now()): void {
-  const url = historyUrl(m, res, null);
-  if (!url || typeof window === "undefined") return;
-  const had = early.get(url);
-  if (had && now - had.at < EARLY_MS) return;
-  ask(url, now).catch(() => {});
+  if (typeof window === "undefined") return;
+  for (const url of [historyUrl(m, res, null), ownHistoryUrl(m, res, null)]) {
+    if (!url) continue;
+    const had = early.get(url);
+    if (!had || now - had.at >= EARLY_MS) ask(url, now).catch(() => {});
+  }
 }
 
 /** the fetch of the chart and of the bar above it: one request between them for the same bars, also the one asked for before either was there */

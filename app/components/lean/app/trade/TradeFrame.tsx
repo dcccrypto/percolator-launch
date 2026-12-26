@@ -2,14 +2,25 @@
 
 /**
  * The trade page before its code is there: the bar and the boxes where the real ones will be. The <head> script writes the market's name and its price on chain into the bar as soon as the
- * page file has arrived (lib/engine/snapshot.ts), so there is a price to read in the first half second. It is in every page's first code, so it takes nothing of the engine with it.
+ * page's small file has arrived (lib/engine/snapshot.ts), so there is a price to read, a line to see and a side to press before the code is there. It is in every page's first code, so it takes nothing of the engine with it.
  */
 import type { FC } from "react";
 import { paintEarly } from "@/lib/engine/early-paint";
+import { Button } from "../../kit/button";
 
 /** React leaves what the script wrote alone (the inner HTML never changes), and a frame drawn anew asks for it again before it is shown */
-const Early: FC<{ what: "n" | "p"; className: string }> = ({ what, className }) => (
-  <span ref={paintEarly} data-early={what} data-testid={what === "n" ? "lean-early-name" : "lean-early-price"} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: "" }} className={className}  />
+const Early: FC<{ what: "n" | "p" | "c" | "q" | "l"; testid?: string; className: string }> = ({ what, testid, className }) => (
+  <span ref={paintEarly} data-early={what} data-testid={testid} suppressHydrationWarning dangerouslySetInnerHTML={{ __html: "" }} className={className}  />
+);
+/** Long and Short, pressable at once: the <head> script keeps the choice and the page takes it over. Nothing is ordered from here */
+const Side: FC<{ side: "long" | "short" }> = ({ side }) => (
+  <Button kind={side} size="l" full data-early-side={side} data-testid={`lean-early-${side}`} aria-pressed="false" suppressHydrationWarning className="aria-pressed:ring-2 aria-pressed:ring-ink">{side === "long" ? "Long" : "Short"}</Button>
+);
+/** our own 24 h price line: points from the page's small file */
+const Line: FC = () => (
+  <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true" data-testid="lean-early-line" suppressHydrationWarning className="invisible absolute inset-x-3 bottom-8 top-4 h-[calc(100%-48px)] w-[calc(100%-24px)] text-soft data-[painted]:visible">
+    <polyline ref={paintEarly} data-early="line" points="" suppressHydrationWarning fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
+  </svg>
 );
 
 /** the page fills what the shell gives it (components/lean/shell/Shell: `main` is `relative` and as high as the window leaves). 4 px between everything */
@@ -20,14 +31,23 @@ export const TradeFrame: FC = () => (
   <div data-testid="lean-trade-loading" aria-busy="true" className="grid min-h-0 flex-1 gap-1 max-md:flex max-md:flex-col max-md:gap-0.5 md:grid-cols-[minmax(0,1fr)_316px] min-[90rem]:grid-cols-[232px_minmax(0,1fr)_316px]">
     <div className={`${box} hidden pt-[52px] min-[90rem]:block`}>{Array.from({ length: 9 }, (_, i) => <div key={i} className="flex h-12 items-center gap-2 px-3"><i className={`${bar} size-6 rounded-full!`} /><i className={`${bar} h-3 w-20`} /><i className={`${bar} ml-auto h-3 w-12`} /></div>)}</div>
     <div className="flex min-h-0 flex-1 flex-col gap-1 max-md:gap-0.5">
-      <div className={`${box} flex h-[52px] shrink-0 items-center gap-[22px] px-3 max-md:h-[62px] max-md:px-3.5`}>
-        <span className="flex items-center gap-[9px]"><i aria-hidden="true" className={`${bar} size-6 shrink-0 rounded-full!`} /><Early what="n" className="min-w-10 max-w-[34vw] truncate font-display text-market font-semibold text-ink md:max-w-[220px]" /></span>
-        <Early what="p" className="fig min-h-6 text-price font-semibold text-soft max-md:ml-auto" />
+      <div className={`${box} flex h-[52px] shrink-0 items-center gap-[22px] px-3 max-md:h-[62px] max-md:gap-3 max-md:px-3.5`}>
+        <span className="flex items-center gap-[9px]"><i aria-hidden="true" className={`${bar} size-6 shrink-0 rounded-full!`} /><Early what="n" testid="lean-early-name" className="min-w-10 max-w-[34vw] truncate font-display text-market font-semibold text-ink md:max-w-[220px]" /></span>
+        <span className="flex min-w-0 items-baseline gap-2 max-md:ml-auto max-md:flex-col max-md:items-end max-md:gap-0">
+          <Early what="p" testid="lean-early-price" className="fig min-h-6 text-price font-semibold text-ink data-[old]:text-soft" />
+          <span className="flex gap-2 text-label"><Early what="c" className="fig data-[dir=down]:text-short data-[dir=up]:text-long" /><Early what="q" className="text-warn" /></span>
+        </span>
       </div>
-      <div className={`${box} min-h-0 flex-1`} />
-      <div className={`${box} h-[208px] shrink-0 max-md:h-[60px]`} />
+      <div className={`${box} relative min-h-0 flex-1`}><Line /><span className="absolute bottom-2 left-3 hidden text-label text-soft [svg[data-painted]~&]:block">24 h, our own record. The chart is loading.</span></div>
+      <div className={`${box} h-[208px] shrink-0 max-md:hidden`} />
+      <div className="grid h-[60px] shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2 md:hidden"><Side side="long" /><Side side="short" /></div>
     </div>
-    <div className={`${box} hidden flex-col gap-2.5 p-3 md:flex`}><i className={`${bar} h-10`} /><i className={`${bar} h-16`} /><i className={`${bar} h-20`} /><i className={`${bar} h-11`} /></div>
+    <div className={`${box} hidden flex-col gap-2.5 p-3 md:flex`}>
+      <div className="grid h-10 shrink-0 grid-cols-2 gap-1"><Side side="long" /><Side side="short" /></div>
+      <div className="flex h-16 flex-col justify-center gap-1 rounded-btn bg-raised px-3"><span className="text-label text-soft">Size</span><i className={`${bar} h-4 w-24`} /></div>
+      <div className="flex h-20 flex-col justify-center gap-1 px-1 text-soft"><span>Leverage up to <Early what="l" className="fig text-ink" /></span><i className={`${bar} h-3 w-full`} /></div>
+      <i className={`${bar} h-11`} />
+    </div>
   </div>
 );
 /** the same while the page's own code is on its way */
