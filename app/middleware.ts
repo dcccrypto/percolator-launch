@@ -129,7 +129,7 @@ const sharedRateLimitMap = new Map<string, { count: number; resetAt: number }>()
 const SHARED_RATE_LIMIT_MAX = 3_000;
 const chartRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const CHART_RATE_LIMIT_MAX = 600;
-const SHARED_READS = new Set(["/api/lean/snapshot", "/api/lean/index-stats", "/api/lean/qualifying", "/api/lean/feeds", "/api/incident", "/api/live-config"]);
+const SHARED_READS = new Set(["/api/lean/snapshot", "/api/lean/index-stats", "/api/lean/qualifying", "/api/lean/feeds", "/api/incident", "/api/live-config", "/api/live-price"]);
 type OwnCount = "icon" | "shared" | "chart";
 const OWN_COUNTS = { icon: { map: iconRateLimitMap, max: ICON_RATE_LIMIT_MAX }, shared: { map: sharedRateLimitMap, max: SHARED_RATE_LIMIT_MAX }, chart: { map: chartRateLimitMap, max: CHART_RATE_LIMIT_MAX } } as const;
 

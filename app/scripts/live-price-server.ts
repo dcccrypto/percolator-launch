@@ -16,8 +16,8 @@ import { startLiveServer, parseSources } from "../lib/live/server";
 import { dexOf } from "../lib/live/relay";
 import { ADAPTERS, startExchange, type Sym } from "../lib/live/sources/exchange";
 import { startPyth } from "../lib/live/sources/pyth";
-import { PoolSource, pickPool, type PoolDex } from "../lib/live/sources/pool";
-import { collectFacts } from "../lib/feeds/collect";
+import { PoolSource, DEX_OF_CODE, type PoolDex } from "../lib/live/sources/pool";
+import { PageReader } from "../lib/feeds/page-read";
 
 const env = process.env, log = (s: string) => console.log(`${new Date().toISOString()} ${s}`);
 const sources = parseSources(env.LIVE_SOURCES);
@@ -25,7 +25,8 @@ const poolsOn = (env.LIVE_POOLS ?? "on") !== "off";
 const poolRpc = env.LIVE_POOL_RPC_URL || "https://api.mainnet-beta.solana.com";
 const poolWs = env.LIVE_POOL_WS_URL || undefined; // undefined: web3.js derives wss:// from the http URL
 const conn = poolsOn ? new Connection(poolRpc, { commitment: "confirmed", wsEndpoint: poolWs }) : null;
-const resolveCache = new Map<string, { at: number; v: { pool: string; dex: PoolDex } | null }>();
+/** which pool: the same rule as the page's own read (lib/feeds/page-pool.ts) */
+const choose = new PageReader({ rpcUrl: poolRpc, maxTokens: 500, newPerMin: 120 });
 
 async function main(): Promise<void> {
 const server = await startLiveServer({
@@ -40,16 +41,8 @@ const server = await startLiveServer({
     hub, conn, maxPools: Number(env.LIVE_MAX_POOLS ?? 40), log,
     solUsdE6: () => { const c = hub.current("SOL"); return c ? BigInt(Math.round(c.price * 1e6)) : undefined; },
     resolve: async (mint) => {
-      const hit = resolveCache.get(mint);
-      if (hit && Date.now() - hit.at < (hit.v ? 600_000 : 60_000)) return hit.v;
-      // pool discovery only: DexScreener's pair list, each pool checked on chain. A stub token row keeps Jupiter's (rate-limited) search out of the live path; what a token is allowed to trade is decided elsewhere
-      const stub = { id: mint, symbol: "", name: "", icon: null, decimals: 0, holderCount: null, topHoldersPct: null, isVerified: true, firstPoolMs: null, usdPrice: null };
-      const [f] = await collectFacts([mint], fetch, [stub], true);
-      const p = f ? pickPool(f.pools) : null;
-      const v = p ? { pool: p.pool, dex: p.dex } : null;
-      if (resolveCache.size >= 500) resolveCache.delete(resolveCache.keys().next().value as string); // bounded: a visitor can name any mint
-      resolveCache.set(mint, { at: Date.now(), v });
-      return v;
+      const p = await choose.poolOf(mint);
+      return p ? { pool: p.pool, dex: DEX_OF_CODE[p.dex] as PoolDex } : null;
     },
   }) : null),
   startSources: (hub) => {
