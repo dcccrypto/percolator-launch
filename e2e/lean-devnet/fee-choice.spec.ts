@@ -60,6 +60,7 @@ test(`the creator's fees: ${TO}`, async ({ page, context }) => {
     let first = 0;
     const pool = () => dollars(page, `lean-my-market-liquidity-${market}`);
     const add = async (typed?: string) => {
+      const shut = page.getByTestId(`fees-in-open-${market}`); if (TO === "plain") await expect(shut).toBeVisible({ timeout: 30_000 }); if (await shut.count()) await shut.click(); // open by itself only for somebody who chose it at the launch
       if (typed) await id(page, `fees-in-amount-${market}`).fill(typed);
       await expect(id(page, `fees-in-add-${market}`)).toBeEnabled({ timeout: 60_000 }); const amount = await id(page, `fees-in-amount-${market}`).inputValue(), had = signer.approvals; await id(page, `fees-in-add-${market}`).click();
       await expect(id(page, `fees-in-said-${market}`)).toContainText("is in your liquidity now", { timeout: 60_000 }); expect(signer.approvals - had).toBe(1); return amount;
