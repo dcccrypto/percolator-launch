@@ -103,7 +103,7 @@ describe("/trade", () => {
     state.items = [mk({ priceCheck: "far", position: { side: "long", notional: 100n * U } })];
     render(<LeanTrade market={K(1).toBase58()} />); fireEvent.change(screen.getByTestId("lean-size-input"), { target: { value: "10000" } });
     expect(screen.getByTestId("lean-price-warning").textContent).toContain(RC.REFUSAL_TEXT.far);
-    expect(screen.getByTestId("market-warning").textContent).toContain("price is catching up");
+    expect(screen.queryByTestId("market-warning")).toBeNull(); // the line above it says it: one reason is said once
     expect(open().disabled).toBe(true);
     expect(screen.getByTestId("lean-ticket-block").textContent).toContain(RC.REFUSAL_TEXT.far);
     fireEvent.click(screen.getByTestId("lean-side-short"));
@@ -117,6 +117,10 @@ describe("/trade", () => {
     state.items = [mk({ priceCheck: "far", bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />); expect(screen.getByTestId("seat-ticket")).toBeTruthy();
     expect(screen.queryByTestId("lean-price-warning")).toBeNull(); expect(screen.queryByTestId("market-warning")).toBeNull(); cleanup();
     state.items = [mk({ priceCheck: "halted", bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />); expect(screen.getByTestId("lean-price-warning").textContent).toContain(RC.REFUSAL_TEXT.halted);
+  });
+  it("a second reason, not listed, gets its short word", () => {
+    state.items = [mk({ priceCheck: "halted", unlisted: true })]; render(<LeanTrade market={K(1).toBase58()} />);
+    expect(screen.getByTestId("lean-price-warning").textContent).toContain(RC.REFUSAL_TEXT.halted); expect(screen.getByTestId("market-warning").textContent).toBe("Warning: not listed");
   });
   it("a market near its feed trades as usual", () => {
     state.items = [mk()];
