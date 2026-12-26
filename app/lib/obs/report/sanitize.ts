@@ -71,7 +71,8 @@ function cleanRequest(raw: unknown): ObsRequest | undefined {
   const r = raw as Record<string, unknown>, path = cleanPath(r.path);
   if (!path) return undefined;
   const out: ObsRequest = { path };
-  const method = word(r.method, 8), status = num(r.status, 999), ms = num(r.ms, 3_600_000), rpc = word(r.rpc, 80);
+  // an HTTP status, or a socket close code (1006)
+  const method = word(r.method, 8), status = num(r.status, 4999), ms = num(r.ms, 3_600_000), rpc = word(r.rpc, 80);
   if (method) out.method = method; if (status !== undefined) out.status = status; if (ms !== undefined) out.ms = ms; if (rpc) out.rpc = rpc;
   return out;
 }

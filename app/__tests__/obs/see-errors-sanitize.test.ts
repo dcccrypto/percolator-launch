@@ -26,7 +26,8 @@ describe("nothing private is kept", () => {
   it("an event keeps only its named fields; unknown kinds, huge numbers and a false signature do not pass", () => {
     const e = cleanEvent({ msg: "x", kind: "rm -rf", level: "panic", ip: "203.0.113.9", cookie: "c", n: 1e12, t: 5, sig: "not a signature", visit: "../../etc", req: { path: `/api/a/${ADDR}`, status: 4_000_000, headers: { a: 1 } } }, NOW)!;
     expect(Object.keys(e).sort()).toEqual(["kind", "level", "msg", "n", "req", "t"]);
-    expect(e).toMatchObject({ kind: "error", level: "error", n: 100_000, t: NOW, req: { path: "/api/a/2m4o…GHWR", status: 999 } });
+    expect(e).toMatchObject({ kind: "error", level: "error", n: 100_000, t: NOW, req: { path: "/api/a/2m4o…GHWR", status: 4999 } });
+    expect(cleanEvent({ msg: "could not connect", kind: "ws", req: { path: "x.example", status: 1006 } }, NOW)!.req!.status).toBe(1006);
     expect(cleanEvent({ msg: "x", sig: SIG }, NOW)!.sig).toBe(SIG);
   });
   it("a batch is bounded and must be one", () => {
