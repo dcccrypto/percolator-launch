@@ -5,6 +5,7 @@
  * `previewOrder` calls a covered reduction "exit" because the program's own gate never refuses it. Core can still refuse one (106 old price, 107 / 108 when the
  * liquidity cannot take the position over): the panel says so.
  */
+import type { Per } from "@/lib/engine/per-token";
 import { slotsToText } from "@/lib/engine/slot-time";
 import { companions } from "@percolator/lean";
 
@@ -230,15 +231,15 @@ export const unitsText = (atoms: bigint): string => (atoms >= 1_000_000n ? (Numb
 export const EXIT_WINDOW_TEXT = `${RX.EXIT_WINDOW_TEXT.replace(", trade peer-to-peer, or use wind-down.", " or trade peer-to-peer.")} While there is no fresh price, the pool may take only a part of it, or none.`;
 
 /** plain wording lines for the panel */
-export function limitsLines(v: LimitsView, mark: bigint, /** tokens in one unit of the market */ per = 1n, asset = "units"): string[] {
+export function limitsLines(v: LimitsView, mark: bigint, /** tokens in one unit of the market */ per: Per = 1n, asset = "units"): string[] {
   const out = [`Up to ${xs(v.maxLevX100)} on this market right now (market maximum ${xs(v.marketMaxX100)}).`];
   if (v.maxLevX100 < v.targetX100) out.push(`The limit rises by 1x each epoch towards ${xs(v.targetX100)} as liquidity grows.`);
   out.push(`Room left: ${usd((v.roomBuy * mark) / 1_000_000n)} to buy, ${usd((v.roomSell * mark) / 1_000_000n)} to sell (market capacity ${usd(v.capacityNotional)}).`);
   if (v.ageGateSlotsLeft > 0n) out.push(`New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`);
   out.push(EXIT_WINDOW_TEXT);
   if (v.lpLock === false) out.push("The liquidity provider's cover is thin right now: new orders may be refused until it recovers.");
-  if (v.alwaysExitUnits > 0n) out.push(`Your position here: up to ${unitsText(v.alwaysExitUnits * per)} ${asset} close at the market's price, without a spread.`);
-  if (v.handoffUnits > 0n) out.push(`${unitsText(v.handoffUnits * per)} ${asset} of your position were opened elsewhere: closing them here may be refused while the market is full.`);
+  if (v.alwaysExitUnits > 0n && per !== null) out.push(`Your position here: up to ${unitsText(v.alwaysExitUnits * per)} ${asset} close at the market's price, without a spread.`);
+  if (v.handoffUnits > 0n && per !== null) out.push(`${unitsText(v.handoffUnits * per)} ${asset} of your position were opened elsewhere: closing them here may be refused while the market is full.`);
   if (v.utilBuyBps > 0n || v.utilSellBps > 0n) out.push(`Size cost now: from ${Number(v.utilBuyBps) / 100}% on buys, from ${Number(v.utilSellBps) / 100}% on sells.`);
   return out;
 }

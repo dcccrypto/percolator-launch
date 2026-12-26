@@ -9,7 +9,7 @@ import dynamic from "next/dynamic";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { useChartTheme } from "@/hooks/useChartTheme";
 import { chartQueryParam } from "@/lib/chart-engine";
-import { tokenUsd, tokensPer } from "@/lib/engine/per-token";
+import { tokenUsd, tokensPer, type Per } from "@/lib/engine/per-token";
 import { expectedFill, priceNow } from "@/lib/engine/addons/seat/cost";
 import { laneFor, pricesKnown } from "@/lib/engine/addons/seat/servers";
 import { mayFast, slotHere } from "@/lib/engine/addons/seat/way-out";
@@ -54,7 +54,7 @@ function useAfterNumbers(): boolean {
 }
 
 /** The live price, atoms per market unit, into the chart's feed: the price servers' own (what the ticket calls "Price now"), else the feed account's while it is fresh. */
-function useLivePrices(it: MarketItem, feed: PriceFeed, per: bigint, intoCandles: boolean): readonly bigint[] {
+function useLivePrices(it: MarketItem, feed: PriceFeed, per: Per, intoCandles: boolean): readonly bigint[] {
   const urls = useLeanApp().addons.ctx?.dep.orderServers, cfg = it.bySeat ? it.riskCfg : undefined, cfg58 = cfg?.toBase58() ?? null;
   const [prices, setPrices] = useState<readonly bigint[]>([]);
   const served = useRef(false);

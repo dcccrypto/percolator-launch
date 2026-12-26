@@ -6,7 +6,7 @@
 import { Connection } from "@solana/web3.js";
 import { createEngineAdapter } from "./loader";
 import { createAddonsContext } from "./addons/loader";
-import { listIncomplete, readMarketItems, sameRead, visibleItems, type MarketItem } from "./addons/views/read";
+import { listIncomplete, mapAside, readMarketItems, sameRead, visibleItems, type MarketItem } from "./addons/views/read";
 import { bootFile, readsAt, replayFetch, type Snapshot } from "./snapshot";
 import { dropReads, ownReads } from "./poll";
 import { keepFile } from "./kept";
@@ -17,7 +17,8 @@ export function fileConnection(snap: Snapshot): Connection {
   return ownReads(new Connection("https://page-file.invalid", { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: replayFetch(none, () => snap, () => true) as never }), snap.feeds ?? null);
 }
 /** a list to look at: it says nothing about the wallet, and nothing can be sent on it */
-export const lookOnly = (items: MarketItem[]): MarketItem[] => sameRead(items, items.map(({ seat: _seat, ...it }) => ({ ...it, position: null, walletUnknown: true })));
+const bare = ({ seat: _seat, ...it }: MarketItem): MarketItem => ({ ...it, position: null, walletUnknown: true });
+export const lookOnly = (items: MarketItem[]): MarketItem[] => mapAside(sameRead(items, items.map(bare)), bare);
 export interface Looked { items: MarketItem[]; /** the deployment has token markets (which changes the order and what is listed) */ tokenMarkets: boolean }
 /** the market list as one file says it; null = the file does not hold the whole list */
 export async function lookAtFile(snap: Snapshot, manifest?: unknown): Promise<Looked | null> {

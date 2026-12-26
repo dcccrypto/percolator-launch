@@ -96,7 +96,7 @@ describe("pages", () => {
     state.items = [mk(1, STALE), mk(2, FRESH), mk(3, FRESH, unset)];
     render(<LeanMarkets />);
     expect(screen.getByTestId("lean-markets-filter-live").textContent).toContain("Trading 1");
-    expect(screen.getByTestId("lean-markets-filter-paused").textContent).toContain("Paused 1");
+    expect(screen.getByTestId("lean-markets-filter-paused").textContent).toContain("Closes only 1");
     expect(screen.getAllByTestId("lean-market-row").map((r) => r.getAttribute("data-market"))).toEqual([K(2).toBase58()]);
     fireEvent.click(screen.getByTestId("lean-markets-filter-paused"));
     expect(screen.getAllByTestId("lean-market-row").map((r) => r.getAttribute("data-market"))).toEqual([K(1).toBase58()]);
@@ -165,10 +165,17 @@ describe("pages", () => {
     state.items = [mk(1, STALE), mk(2, FRESH), held];
     const a = render(<LeanMarkets />);
     expect(screen.getByTestId("lean-markets-filter-live").textContent).toContain("Trading 2");
-    expect(screen.getByTestId("lean-markets-filter-paused").textContent).toContain("Paused 1");
+    expect(screen.getByTestId("lean-markets-filter-paused").textContent).toContain("Closes only 1");
     a.unmount();
     render(<LeanHomeMarkets />);
     expect(screen.getAllByTestId("lean-market-row").map((r) => r.getAttribute("data-market"))).toEqual([K(4).toBase58(), K(2).toBase58()]);
+  });
+  it("a market that only closes is not counted as trading, held or not; with nothing that trades the page opens on all of them", () => {
+    state.items = [{ ...mk(1, FRESH), unlisted: true, position: { side: "long" as const, notional: 5n * U } }, { ...mk(2, FRESH), halted: true }];
+    render(<LeanMarkets />);
+    expect(screen.getByTestId("lean-markets-filter-live").textContent).toBe("Trading 0");
+    expect(screen.getByTestId("lean-markets-filter-paused").textContent).toBe("Closes only 2");
+    expect(screen.getAllByTestId("lean-market-row")).toHaveLength(2);
   });
   it("/trade with no market in the address opens on one with a live price", () => {
     state.items = [mk(1, STALE), mk(2, FRESH)];

@@ -111,7 +111,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
           <PoolMeter size="l" title="Pool" pool={input ? input.lpEquity : null} longUsed={held ? worthOf(held.long, mark) : null} longRoom={room(view?.roomBuy)} shortUsed={held ? worthOf(held.short, mark) : null} shortRoom={room(view?.roomSell)}>
             <PoolFacts spread={view ? percentText(Number(view.spreadBps) / 100) : null} sizeCost={crowd ? percentText(Number(crowd.bps) / 100) : null} sizeSide={crowd && crowd.bps > 0n ? crowd.side : null} sizeHelp={sizeCostHelp({ terms: input?.cfg })} costs={!!crowd && crowd.bps > 0n} buffer={buffer.data ? buffer.data.money : null} />
           </PoolMeter>
-          {closesOnly && !ended ? <p className="mt-2 text-warn">No new positions now: traders can only close.</p> : null}
+          {closesOnly && !ended ? <p className="mt-2 text-warn">{openBlockLine(it) ?? "No new positions now: traders can only close."}</p> : null}
           {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={input ? input.lpEquity : null} /></div> : null}
         </Card>
         {lp ? <Result sent={sent} pool={input ? input.lpEquity : null} worth={worth} lpPortfolio={lpPortfolio} fees={fees} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}

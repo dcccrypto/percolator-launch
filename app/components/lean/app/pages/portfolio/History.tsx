@@ -5,8 +5,7 @@ import { useState, type FC } from "react";
 import Link from "next/link";
 import { tradeRowsOf, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { indexerUrl } from "@/lib/engine/indexer-url";
-import { formatMarkPrice } from "@/lib/format";
-import { tokenQtyText } from "@/lib/engine/per-token";
+import { tokenQtyText, unitUsdText } from "@/lib/engine/per-token";
 import { shownTrades, tradesCsv, type TradeWhat } from "@/lib/engine/addons/views/history-export";
 import { Button, Card, MarketLabel, Menu, MenuItem, Rows, Segmented, Side, ring, say } from "../../../kit";
 import { ago, explorerTx } from "../../ui";
@@ -70,7 +69,7 @@ export const History: FC<{ trader: string; named: Named; /** how many are shown 
                 <div className="fig shrink-0 text-right">
                   <div className="text-cell">{worth(t)}</div>
                   {/* the token count and price need the market's unit: without it no number rather than one in the wrong unit */}
-                  <div className="text-label text-soft">{n.per === null || t.size === null || t.price === null ? "–" : `${tokenQtyText(BigInt(t.size), n.per)}`}{n.per === null || t.size === null || t.price === null ? null : <span className="max-[359px]:hidden"> at {formatMarkPrice(t.price / Number(n.per))}</span>}</div>
+                  <div className="text-label text-soft">{n.per === null || t.size === null || t.price === null ? "–" : `${tokenQtyText(BigInt(t.size), n.per)}`}{n.per === null || t.size === null || t.price === null ? null : <span className="max-[359px]:hidden"> at {unitUsdText(t.price, n.per)}</span>}</div>
                 </div>
               </li>
             );

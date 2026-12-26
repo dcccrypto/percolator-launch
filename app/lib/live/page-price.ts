@@ -13,7 +13,7 @@ import { useLivePrice, type Live } from "@/hooks/lean/addons/useLivePrice";
 import { sharedLiveClient, useLiveMark } from "@/hooks/useLiveMark";
 import { POOL_RULE } from "@/lib/live/protocol";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { tokenUsd, tokensPer } from "@/lib/engine/per-token";
+import { tokenUsd, tokensPer, type Per } from "@/lib/engine/per-token";
 
 export const BAND_BPS = 200n, NOTE_BPS = 30n, POLL_MS = 1_000;
 /** a pool price older than this is not shown */
@@ -80,10 +80,10 @@ export interface PagePrice {
 }
 
 /** the choice itself, alone so that it can be tested against a pool that somebody pushes */
-export function choosePrice(servers: Live, poolUsd: number | null, per: bigint): PagePrice {
+export function choosePrice(servers: Live, poolUsd: number | null, per: Per): PagePrice {
   const as = (from: PagePrice["from"]): PagePrice => ({ px: servers.px, state: servers.state, from, fills: null });
   if (servers.state !== "live") return as("chain");
-  if (poolUsd === null || !(poolUsd > 0) || servers.px <= 0n) return as("servers");
+  if (per === null || poolUsd === null || !(poolUsd > 0) || servers.px <= 0n) return as("servers");
   const n = Math.round(poolUsd * Number(per) * 1e6);
   if (!Number.isSafeInteger(n) || n <= 0) return as("servers");
   const px = BigInt(n), off = px > servers.px ? px - servers.px : servers.px - px;
@@ -97,7 +97,7 @@ export function usePagePrice(it: MarketItem): PagePrice {
   const stream = useLiveMark({ mint: it.mint, unitExp: it.unitExp }, tokenUsd(it.markPrice, per), { active: !!mint });
   // a server that does not say it follows the page's pool rule may price a token from a quiet or a different pool: its token prices are not shown
   const ruled = useSyncExternalStore(useCallback((f: () => void) => sharedLiveClient().onServer(f), []), () => sharedLiveClient().poolRule >= POOL_RULE, () => false);
-  const streamed = ruled && stream.live !== null ? stream.live / Number(per) : null;
+  const streamed = ruled && per !== null && stream.live !== null ? stream.live / Number(per) : null;
   // the stream first, a read a second while it has nothing, the price servers' number when neither has one: the same 2 % and 0.3 % for all three (choosePrice)
   const polled = usePoolPrice(streamed === null ? mint : null);
   return choosePrice(servers, streamed ?? polled, per);

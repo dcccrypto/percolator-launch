@@ -3,7 +3,7 @@
  * The candles are the DEX (or index) price, so the mark is always a line of its own with its name on it and a colour no candle has.
  */
 import type { ChartTheme } from "@/hooks/useChartTheme";
-import { tokenUsd } from "@/lib/engine/per-token";
+import { tokenUsd, type Per } from "@/lib/engine/per-token";
 import type { DesiredLines } from "../positionLines";
 import { ACCENT } from "../theme";
 import type { CandleKind } from "./provider";
@@ -24,7 +24,7 @@ export const CLOSE_SHOWN_BPS = 20n;
 /** no words on the line, also while the mark stands still (the key says that): the price line of the last candle runs through them when the two are close. The key above the chart and the purple tag on the axis name it */
 export const MARK_TEXT = "";
 
-export function leanLines(v: LeanLevels, per: bigint, kind: CandleKind, theme: ChartTheme): DesiredLines {
+export function leanLines(v: LeanLevels, per: Per, kind: CandleKind, theme: ChartTheme): DesiredLines {
   const out: DesiredLines = {};
   const at = (px: bigint | null) => (px !== null && px > 0n ? tokenUsd(px, per) : null);
   const mark = at(v.mark), entry = at(v.entry), liq = at(v.liq), close = at(v.close);

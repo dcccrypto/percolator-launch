@@ -4,8 +4,7 @@
 import type { FC } from "react";
 import { MintChip } from "../../addons/TokenPicker";
 import { flagWords } from "@/lib/feeds/client";
-import { formatMarkPrice } from "@/lib/format";
-import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
+import { tokenPxText, tokensPer, usdPxText } from "@/lib/engine/per-token";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { AddressLine, Fact, Facts, Sheet, moneyText } from "../../kit";
 import { maxLevText, volumeText, type useOrderedMarkets } from "../shared";
@@ -17,8 +16,8 @@ export const MarketFigures: FC<{ it: MarketItem }> = ({ it }) => {
   return (
     <Facts boxed>
       <Fact label="Mark, on chain" help="Positions are valued and liquidated at it. It follows the live price in steps, so a short spike cannot close yours.">{tokenPxText(it.markPrice, per)}</Fact>
-      <Fact label="24h high" testid="lean-high">{s?.high24h ? formatMarkPrice(s.high24h) : "–"}</Fact>
-      <Fact label="24h low" testid="lean-low">{s?.low24h ? formatMarkPrice(s.low24h) : "–"}</Fact>
+      <Fact label="24h high" testid="lean-high">{s?.high24h ? usdPxText(s.high24h) : "–"}</Fact>
+      <Fact label="24h low" testid="lean-low">{s?.low24h ? usdPxText(s.low24h) : "–"}</Fact>
       {dex !== undefined ? <Fact label="Volume, all DEXs" help="Traded in the token's own pools in the last 24 hours, not on this market.">{volumeText(dex)}</Fact> : null}
       <Fact label="Volume here, 24h">{volumeText(own)}</Fact>
       <Fact label="Open interest" sub="long / short"><OpenInterest it={it} /></Fact>

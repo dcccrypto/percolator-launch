@@ -8,7 +8,7 @@ let seed = 1n;
 const rnd = (below: bigint): bigint => { seed = (seed * 6_364_136_223_846_793_005n + 1_442_695_040_888_963_407n) % (1n << 64n); return (seed >> 8n) % below; };
 /** "$1,234.5600" as a whole number at `decimals` */
 const read = (text: string, decimals: number): bigint => {
-  const [w, f = ""] = text.replace(/[$,]/g, "").split(".");
+  const [w, f = ""] = text.replace(/0\.0([₀-₉]+)/, (_, n: string) => `0.${"0".repeat(Number([...n].map((c) => "₀₁₂₃₄₅₆₇₈₉".indexOf(c)).join("")))}`).replace(/[$,]/g, "").split(".");
   expect(f.length).toBeLessThanOrEqual(decimals);
   return BigInt(w!) * 10n ** BigInt(decimals) + BigInt(f.padEnd(decimals, "0") || "0");
 };
@@ -20,7 +20,7 @@ describe("tickers", () => {
   });
   it("tokens per unit", () => {
     expect(UNIT_EXPS.map((u) => tokensPer({ unitExp: u }))).toEqual([1n, 1_000n, 1_000_000n]);
-    expect(tokensPer({})).toBe(1n); expect(tokensPer(null)).toBe(1n);
+    expect(tokensPer({})).toBe(1n); expect(tokensPer(null)).toBeNull(); expect(tokensPer({ unitExp: null })).toBeNull(); // not known is never "one"
   });
 });
 
@@ -42,8 +42,8 @@ describe("sizes", () => {
 describe("prices", () => {
   it("one token's price, also very small", () => {
     expect(tokenPxText(69_620_000n, 1_000n)).toBe("$0.06962");
-    expect(tokenPxText(23_410_000n, 1_000_000n)).toBe("$0.00002341");
-    expect(tokenPxText(100_000n, 1_000_000n)).toBe("$0.0000001");
+    expect(tokenPxText(23_410_000n, 1_000_000n)).toBe("$0.0₄2341");
+    expect(tokenPxText(100_000n, 1_000_000n)).toBe("$0.0₆1");
   });
   it("a limit is never shown stricter than what is signed: a buy's up, a sell's down, within the shown digits", () => {
     for (const per of [1n, 1_000n, 1_000_000n]) for (let i = 0; i < 2_000; i++) {

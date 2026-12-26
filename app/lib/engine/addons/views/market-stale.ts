@@ -6,7 +6,7 @@
  */
 import type { MarketItem } from "./read";
 import { slotsToSecs } from "@/lib/engine/slot-time";
-import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
+import { tokenPxText, tokensPer, type Per } from "@/lib/engine/per-token";
 
 
 type Aged = Pick<MarketItem, "funding" | "status" | "oracle">;
@@ -25,7 +25,7 @@ export function slotsAge(slots: bigint): string {
 }
 
 /** `per`: tokens in one unit of the market, when the caller knows it */
-export const oldPriceLine = (mark: bigint, slots: bigint, per?: bigint): string => `The last price${per ? `, ${tokenPxText(mark, per)},` : ""} is ${slotsAge(slots)} old. A close is based on it, unless a newer one lands first.`;
+export const oldPriceLine = (mark: bigint, slots: bigint, per?: Per): string => `The last price${per ? `, ${tokenPxText(mark, per)},` : ""} is ${slotsAge(slots)} old. A close is based on it, unless a newer one lands first.`;
 /** what stands at a Close button while the price is old, else null */
 export const closeNote = (it: Pick<MarketItem, "funding" | "status" | "oracle" | "markPrice" | "unitExp"> | undefined): string | null =>
   it && isMarketStale(it) ? oldPriceLine(it.markPrice, (it.funding.kind === "relay" ? it.funding : it.oracle!).dtSlots, tokensPer(it)) : null;
