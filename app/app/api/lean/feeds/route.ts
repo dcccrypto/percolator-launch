@@ -3,7 +3,7 @@
  *      `unread` = addresses of feeds that exist and that no memo read so far explains: a market on one of them may be a listed one;
  *      503 { incomplete: true } until the log was read to its end once. `off: true` with an empty list without the program and set, and off devnet. It needs
  *      no admin key: without one nothing new can be made, but markets on existing feeds must stay visible to the people in them.
- * POST /api/lean/feeds { mint, quote? } -> created | ready | woken (200), unfunded (402: send `lamports` to `feed`, then ask again), refused (422), limited (429), unavailable (503).
+ * POST /api/lean/feeds { mint, quote? } -> created | ready | woken (200), unfunded (402: send `lamports` to `feed`, then ask again), refused (422), limited (429), full (409: the price servers have no place for one more token), unavailable (503).
  *      `quote: true` sends nothing and answers ready | asleep | unfunded with 200. No wallet signature: the server signs, and it takes nothing from the caller but the mint.
  */
 import { after, NextRequest, NextResponse } from "next/server";
@@ -13,6 +13,7 @@ import { clusterAllowsFaucet, clusterSeen, clusterSeenOnce, NO_NETWORK, sameOrig
 import { isMint } from "@/lib/feeds/collect";
 import { feedListJson } from "@/lib/feeds/list-json";
 import { NOT_HERE, readAdmin, readIds, registerFeed, WARM_ENV, warmFeed, type Deps } from "@/lib/feeds/registrar";
+import { placesNow } from "@/lib/feeds/places";
 import { observed } from "@/lib/obs/report/server";
 
 export const dynamic = "force-dynamic";
@@ -47,13 +48,14 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
   try {
     const conn = getServerConnection(), seen = await clusterSeen(conn); // this one signs: looked at afresh
     if (seen !== "devnet") return fail(503, { error: seen === "other" ? NOT_HERE : NO_NETWORK });
-    const ip = getClientIp(req), deps: Deps = { conn, admin, ids, send: (c, tx, s) => sendAndConfirmServerTx(c, tx, s, { skipPreflight: false }) };
+    const ip = getClientIp(req), deps: Deps = { conn, admin, ids, send: (c, tx, s) => sendAndConfirmServerTx(c, tx, s, { skipPreflight: false }), places: () => placesNow() };
     // after the answer, so the quote is no slower
     if (process.env[WARM_ENV] === "1") deps.warm = (event) => after(() => warmFeed(deps, event, ip));
     const r = await registerFeed(deps, mint, ip, quote);
     if (r.status === "refused") return fail(422, r);
     if (r.status === "unfunded" && !quote) return fail(402, { ...r });
     if (r.status === "limited") return fail(429, { error: r.error, retryAfterSec: r.retryAfterSec });
+    if (r.status === "full") return fail(409, { error: r.error, full: true });
     if (r.status === "unavailable") return fail(503, { error: r.error });
     return NextResponse.json(r, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {

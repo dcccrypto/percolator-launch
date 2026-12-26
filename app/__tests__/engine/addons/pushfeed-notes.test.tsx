@@ -63,6 +63,10 @@ describe("lists", () => {
     both(screen.getByTestId("lean-market-row"));
     expect(screen.getByTestId("market-status").textContent).toBe("Closes only");
   });
+  it.each(["old", "no-price"] as const)("a market whose price stopped (%s) reads Paused: closing needs a price too", (priceCheck) => {
+    state.items = [mk({ priceCheck })]; render(<LeanMarkets />);
+    expect(screen.getByTestId("market-status").textContent).toBe("Paused");
+  });
   it("My markets card", () => { render(<LeanMyMarkets />); both(screen.getByTestId(`lean-my-market-${K(1).toBase58()}`)); });
   it("Portfolio, markets you launched", () => { render(<LeanPortfolio />); both(screen.getByTestId(`lean-my-market-${K(1).toBase58()}`)); });
   it("the home list keeps it out while a normal market can be shown", () => {

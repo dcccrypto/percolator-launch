@@ -26,7 +26,7 @@ const status = async (...a: Parameters<typeof ask>) => (await ask(...a)).status;
 const feedOf = (mint: string) => one.deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58();
 const pushed = (mint: string, slot = c.slot) => c.accounts.get(feedOf(mint))!.data.writeBigUInt64LE(BigInt(slot), 24);
 const list = async (i: Instance) => (await i.log.readFeedLog(c.conn, ids(), 0, t)).map((f) => f.event.m);
-const rules = (o: Partial<RuleConfig>): RuleConfig => ({ ...RULES.devnet, perIpPerHour: 100, globalPerHour: 25, wakesPerHour: 1_000, ...o }) // wakes and new feeds alike, unless a test says otherwise;
+const rules = (o: Partial<RuleConfig>): RuleConfig => ({ ...RULES.devnet, maxAccounts: 10_000, perIpPerHour: 100, globalPerHour: 25, wakesPerHour: 1_000, ...o }) // wakes and new feeds alike, unless a test says otherwise;
 /** feeds made in earlier hours, never pushed: asleep */
 const asleep = async (n: number) => { const out: string[] = []; for (let i = 0; i < n; i++) { const { mint } = w.add(); out.push(mint); expect(await status(one, mint, rules({}))).toBe("created"); t += HOUR; } return out; };
 
@@ -106,7 +106,7 @@ describe("several servers at the same moment", () => {
   });
   it("the launch numbers: at most 50 feeds without a market awake, and never more than the pushers take", () => {
     expect(2 * RULES.devnet.globalPerHour).toBeLessThanOrEqual(50);
-    expect(2 * RULES.devnet.globalPerHour).toBeLessThanOrEqual(RULES.devnet.maxFeeds); expect(RULES.devnet.maxFeeds).toBe(200);
+    expect(2 * RULES.devnet.globalPerHour).toBeLessThanOrEqual(RULES.devnet.maxFeeds); expect([RULES.devnet.maxFeeds, RULES.devnet.maxAccounts]).toEqual([60, 98]);
   });
   it("losing a ticket to another server is not a failure of the chain: the next one is tried", async () => {
     const two = await instance(), cfg = rules({ globalPerHour: 2 });
@@ -132,9 +132,9 @@ describe("several servers at the same moment", () => {
     await new Promise((r) => setTimeout(r, 5));
     expect(await status(two, w.add().mint, cfg)).toBe("created");
     open();
-    expect(await slow).toMatchObject({ status: "unavailable", error: expect.stringContaining("All 1 price feeds") });
+    expect(await slow).toMatchObject({ status: "full", error: expect.stringContaining("No room for new tokens now") });
   });
-  it.each([["place", { maxFeeds: 1 }, "unavailable"], ["ticket", { globalPerHour: 1 }, "limited"]] as const)("a start whose send is still under way holds its %s", async (_n, limit, answer) => {
+  it.each([["place", { maxFeeds: 1 }, "full"], ["ticket", { globalPerHour: 1 }, "limited"]] as const)("a start whose send is still under way holds its %s", async (_n, limit, answer) => {
     let land!: () => void; const gate = new Promise<void>((r) => { land = r; }), cfg = rules(limit);
     const send = async (...a: Parameters<Chain["send"]>) => { await gate; return c.send(...a); };
     const first = ask(one, w.add().mint, cfg, { send });
@@ -252,15 +252,15 @@ describe("what holds a place", () => {
     for (let i = 0; i < 4; i++) { const { mint } = w.add(); m.push(mint); expect(await status(one, mint, cfg)).toBe("created"); }
     t += 2 * HOUR; for (const x of m) pushed(x);
     c.slot += 151;
-    expect(await status(one, w.add().mint, cfg)).toBe("unavailable");
-    expect(await status(await instance(), w.add().mint, cfg)).toBe("unavailable");
+    expect(await status(one, w.add().mint, cfg)).toBe("full");
+    expect(await status(await instance(), w.add().mint, cfg)).toBe("full");
     c.slot += 9_000; // an hour without any pusher: whoever comes back first gets a place
     expect(await status(one, w.add().mint, cfg)).toBe("created");
   });
   it("with no pusher running, new feeds hold their places for the hour the pushers would keep them", async () => {
     const cfg = rules({ maxFeeds: 3 });
     for (let i = 0; i < 3; i++) { expect(await status(one, w.add().mint, cfg)).toBe("created"); t += 10 * 60_000; }
-    expect(await status(await instance(), w.add().mint, cfg)).toBe("unavailable");
+    expect(await status(await instance(), w.add().mint, cfg)).toBe("full");
     t += 30 * 60_000; // the first one is an hour old now
     expect(await status(one, w.add().mint, cfg)).toBe("created");
   });
@@ -281,7 +281,7 @@ describe("what holds a place", () => {
     for (let i = 0; i < 3; i++) expect(await status(one, w.add().mint, cfg)).toBe("created");
     expect(await list(two)).toHaveLength(3);
     c.conn.getProgramAccounts = (async () => []) as never;
-    expect(await status(two, w.add().mint, cfg)).toBe("unavailable");
+    expect(await status(two, w.add().mint, cfg)).toBe("full");
     expect(c.sent).toHaveLength(3);
   });
   it("three missing answers within a second do not free the places of new feeds", async () => {
@@ -289,7 +289,7 @@ describe("what holds a place", () => {
     for (let i = 0; i < 4; i++) { const { mint } = w.add(); feeds.add(feedOf(mint)); expect(await status(one, mint, cfg)).toBe("created"); }
     c.conn.getProgramAccounts = (async () => []) as never; // a node that is behind
     c.conn.getMultipleAccountsInfo = (async (ks: { toBase58(): string }[]) => (await many.call(c.conn, ks as never)).map((a, i) => (feeds.has(ks[i]!.toBase58()) ? null : a))) as never;
-    for (let i = 0; i < 5; i++) { t += 300; expect(await status(one, w.add().mint, cfg)).toBe("unavailable"); }
+    for (let i = 0; i < 5; i++) { t += 300; expect(await status(one, w.add().mint, cfg)).toBe("full"); }
     c.conn.getProgramAccounts = scan; c.conn.getMultipleAccountsInfo = many;
     expect(c.sent).toHaveLength(4);
   });
@@ -327,7 +327,7 @@ describe("tickets", () => {
     c.conn.getMultipleAccountsInfo = (async (ks: { toBase58(): string }[]) => (await many.call(c.conn, ks as never)).map((x, i) => (x?.data.length === 1 && !tickets.has(ks[i]!.toBase58()) ? null : x))) as never;
     expect(await status(one, a!, cfg)).toBe("woken");
     expect(await status(one, b!, cfg)).toBe("woken");
-    expect(await status(one, d!, cfg)).toBe("unavailable");
+    expect(await status(one, d!, cfg)).toBe("full");
   });
   it("a start with an unknown end can be tried again in the next hour, also when it has the last place", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -335,7 +335,7 @@ describe("tickets", () => {
     t += 54 * 60_000; c.fail = new Error("timeout"); // 12:59
     expect(await status(one, mint, cfg)).toBe("unavailable");
     c.fail = null; t += 2 * 60_000;
-    expect(await status(one, w.add().mint, cfg)).toBe("unavailable"); // it may still land: nobody else gets the place
+    expect(await status(one, w.add().mint, cfg)).toBe("full"); // it may still land: nobody else gets the place
     expect(await status(one, mint, cfg)).toBe("created");
   });
   it("a rejected start gives its ticket back; one with an unknown end keeps it", async () => {

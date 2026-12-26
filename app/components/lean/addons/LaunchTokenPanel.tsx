@@ -150,7 +150,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const lowSol = !!owner && lamports !== undefined && lamports < needLamports;
   /** why the button is off, said in it; what turns it off is `canLaunch` alone */
   const why = canLaunch || T.busy ? null
-    : T.offer?.phase === "failed" ? "The check did not finish"
+    : T.offer?.phase === "failed" ? (T.offer.full ? "No room for new tokens now" : "The check did not finish")
     : T.offer?.phase !== "ready" ? "Checking the token"
     : short ? `Not enough test USDC: $${usdc(choices.lpAmount + choices.bufAmount)} needed`
     : problems.length ? "Change the amounts"

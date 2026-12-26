@@ -67,6 +67,11 @@ describe("choosing a token", () => {
 });
 
 describe("what the server offers for it", () => {
+  it("no room at the price servers: the page says so and the button is off, before anything is paid", async () => {
+    offers.push(async () => json({ error: "No room for new tokens now: every place is taken.", full: true }, 409)); await picked();
+    expect(text("launch-offer-failed")).toContain("No room for new tokens now: every place is taken."); expect(submit().disabled).toBe(true); expect(submit().textContent).toContain("No room for new tokens now");
+    const before = api.mock.calls.length; await tick(60_000); expect(api.mock.calls.length).toBe(before); expect(h.flow).not.toHaveBeenCalled();
+  });
   it("terms and what every step costs; a feed that is not there yet costs its rent and one approval more", async () => {
     await picked(); expect(text("launch-cap")).toContain("$136 a side"); // a fifth of the $680 that go in; with much more the depth of the token's own pools counts
     fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "50000" } }); expect(text("launch-cap")).toContain("$4,500 a side"); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "1000" } }); expect(text("launch-ladder")).toContain("Opens at 2×. 3× needs $5,000."); expect(text("launch-step-feed") ?? screen.getByTestId("launch-panel").textContent).toContain("running already"); expect(text("launch-approvals")).toBe("1 wallet approval"); expect(submit().disabled).toBe(false); cleanup();
