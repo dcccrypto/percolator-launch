@@ -13,7 +13,7 @@ vi.mock("@/lib/engine/addons/launcher/earnings", async (o) => ({ ...(await o<obj
 vi.mock("@/lib/engine/addons/launcher/reinvest", async (o) => ({ ...(await o<object>()), addFeesFlow: (...a: unknown[]) => h.add(...a) }));
 import { LaunchTokenPanel } from "@/components/lean/addons/LaunchTokenPanel";
 import { FeesToLiquidity } from "@/components/lean/addons/FeesToLiquidity";
-import { offeredFees, rememberFeesTo, wantsLiquidity } from "@/lib/engine/addons/launcher/reinvest";
+import { rememberFeesTo, wantsLiquidity } from "@/lib/engine/addons/launcher/reinvest";
 import type { Earnings } from "@/lib/engine/addons/launcher/earnings";
 import { U } from "@/lib/engine/addons/token-launch";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
@@ -59,21 +59,21 @@ describe("fees into the liquidity, on My markets", () => {
   const e = (claimable: bigint, claimed: bigint): Earnings => ({ market: key(), record: key(), creator: me, claimable, claimed, shareBps: 6_800n, bufferBps: 1_200n, buffered: 0n, bufferWaits: 0n });
   const state = (o: object = {}) => ({ stage: "ready", lpEquity: 1_000n * U, lpAuth: me, cfg: { lpAuth: me, lpPortfolio: key() }, walletBalance: 100n * U, ...o });
   const show = async (x: Earnings) => { render(<SWRConfig value={{ provider: () => new Map() }}><FeesToLiquidity ctx={ctx} wallet={me} e={x} after={async () => {}} /></SWRConfig>); await tick(10); };
-  it("open at once where that was the choice, else one press away; the amount is what was paid and what waits", async () => {
+  it("open at once where that was the choice, else one press away; the amount filled in is what waits, and what was paid is said", async () => {
     const x = e(500_000n, 3_250_000n), id = x.market.toBase58(); h.chain = state(); await show(x); expect(screen.queryByTestId(`fees-in-add-${id}`)).toBeNull(); fireEvent.click(screen.getByTestId(`fees-in-open-${id}`)); await tick(10);
-    expect((screen.getByTestId(`fees-in-amount-${id}`) as HTMLInputElement).value).toBe("3.75"); expect(text(`fees-in-${id}`)).toContain("all of it stays in"); cleanup(); rememberFeesTo(id, "liquidity"); await show(x); expect(screen.getByTestId(`fees-in-add-${id}`)).toBeTruthy();
+    expect((screen.getByTestId(`fees-in-amount-${id}`) as HTMLInputElement).value).toBe("0.5"); expect(text(`fees-in-paid-${id}`)).toBe("Paid to your wallet so far: $3.25"); expect(text(`fees-in-${id}`)).toContain("all of it stays in"); cleanup(); rememberFeesTo(id, "liquidity"); await show(x); expect(screen.getByTestId(`fees-in-add-${id}`)).toBeTruthy();
   });
   it("one press sends the amount on screen once, and says what went in", async () => {
     const x = e(500_000n, 0n), id = x.market.toBase58(); rememberFeesTo(id, "liquidity"); h.chain = state(); h.add.mockImplementation(async (_d: unknown, a: { amount: bigint }) => ({ signature: "s", amount: a.amount })); await show(x);
     const b = screen.getByTestId(`fees-in-add-${id}`); fireEvent.click(b); fireEvent.click(b); await tick(50); expect(h.add).toHaveBeenCalledTimes(1); expect(h.add.mock.calls[0]![1]).toMatchObject({ market: x.market, record: x.record, amount: 500_000n }); expect(text(`fees-in-said-${id}`)).toBe("$0.50 is in your liquidity now."); await tick(2_000);
   });
   it("nothing to add, too much, a market that is over: words, and no press", async () => {
-    const none = e(0n, 0n); rememberFeesTo(none.market.toBase58(), "liquidity"); h.chain = state(); await show(none); expect(text(`fees-in-none-${none.market.toBase58()}`)).toBe("Nothing to add yet."); cleanup();
+    const none = e(0n, 0n); rememberFeesTo(none.market.toBase58(), "liquidity"); h.chain = state(); await show(none); expect(text(`fees-in-none-${none.market.toBase58()}`)).toBe("Nothing waits in the market now."); expect((screen.getByTestId(`fees-in-add-${none.market.toBase58()}`) as HTMLButtonElement).disabled).toBe(true); cleanup();
     const x = e(U, 0n), id = x.market.toBase58(), off = () => (screen.getByTestId(`fees-in-add-${id}`) as HTMLButtonElement).disabled; rememberFeesTo(id, "liquidity"); await show(x); expect(off()).toBe(false); fireEvent.change(screen.getByTestId(`fees-in-amount-${id}`), { target: { value: "101.01" } }); await tick(1); expect(off()).toBe(true); expect(text(`fees-in-problem-${id}`)).toContain("Your wallet has 101"); cleanup(); __forgetTypedForTest();
     h.chain = state({ closed: true }); await show(x); expect(off()).toBe(true); expect(h.add).not.toHaveBeenCalled();
   });
-  it("never more than the wallet has with the fees, and never what was added before", () => {
-    expect(offeredFees({ claimable: 2n * U, claimed: 10n * U }, 0n, 100n * U)).toBe(12n * U); expect(offeredFees({ claimable: 2n * U, claimed: 10n * U }, 10n * U, 100n * U)).toBe(2n * U);
-    expect(offeredFees({ claimable: 2n * U, claimed: 10n * U }, 0n, 3n * U)).toBe(5n * U); expect(offeredFees({ claimable: 0n, claimed: 10n * U }, 11n * U, 100n * U)).toBe(0n);
+  it("money of one's own goes in by typing it, up to what the wallet has with the fees", async () => {
+    const x = e(0n, 10n * U), id = x.market.toBase58(); rememberFeesTo(id, "liquidity"); h.chain = state(); h.add.mockImplementation(async (_d: unknown, a: { amount: bigint }) => ({ signature: "s", amount: a.amount })); await show(x);
+    fireEvent.change(screen.getByTestId(`fees-in-amount-${id}`), { target: { value: "10" } }); await tick(1); fireEvent.click(screen.getByTestId(`fees-in-add-${id}`)); await tick(50); expect(h.add.mock.calls[0]![1]).toMatchObject({ amount: 10n * U }); await tick(2_000);
   });
 });

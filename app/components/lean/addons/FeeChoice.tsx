@@ -14,7 +14,7 @@ const yours = (s: FeeSplit) => pct(10_000n - s.protocolBps - s.bufferBps);
 const LABEL: Record<FeesTo, string> = { wallet: "My wallet", buffer: "Loss buffer", liquidity: "Liquidity" };
 const ORDER: readonly FeesTo[] = ["wallet", "buffer", "liquidity"];
 /** true of every loss buffer, and what somebody who gives their fees to one must know */
-export const BUFFER_SHARED = "Everyone with money in the loss buffer shares it by the size of their part, and losses of traders are paid from it first. When the buffer is empty or the market has ended, this money goes to the protocol instead.";
+export const BUFFER_SHARED = "Everyone with money in the loss buffer shares it by the size of their part, and losses of traders are paid from it first. Once the market has ended, this money goes to the protocol instead.";
 
 /** the finished page: one line under the trading fee */
 export const feesToLine = (to: FeesTo | undefined, split: FeeSplit): string =>

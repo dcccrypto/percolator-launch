@@ -9,9 +9,9 @@ import { launchTokenFlow, pendingLaunches } from "@/lib/engine/addons/token-laun
 import { DEFAULT_BUFFER } from "@/lib/engine/addons/token-launch/terms";
 import { memoryLaunchStore } from "@/lib/engine/addons/launcher/store";
 import { NO_CHOICE, launchCfg, planClaim, readEarnings, readSplits, type FeesTo } from "@/lib/engine/addons/launcher/earnings";
-import { PAID_MEANWHILE, addFeesFlow, addedBefore, offeredFees } from "@/lib/engine/addons/launcher/reinvest";
+import { PAID_MEANWHILE, addFeesFlow } from "@/lib/engine/addons/launcher/reinvest";
 import { readMarketItems } from "@/lib/engine/addons/views/read";
-import { REFILL_PENDING, readEnableChain } from "@/lib/engine/addons/views/enable";
+import { REFILL_HOLD_MS, REFILL_PENDING, readEnableChain } from "@/lib/engine/addons/views/enable";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { SDK, U, realWorld, sitDown, type RealWorld } from "./real-world";
 /* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world has no types here */
@@ -98,28 +98,39 @@ describe.skipIf(!SDK)("the creator's share of the fees, on the real programs", (
     expect(h.usdc()).toBe(5_000n * U); expect(h.sizes).toEqual([]);
   }, 120_000);
 
-  it("'add to liquidity': one signature claims and deposits; to the atom, and the next offer is what is new", async () => {
+  it("'add to liquidity': one signature claims and deposits; to the atom, and nothing waits after it", async () => {
     const h = await stage(), { market, record, y } = await h.trade(await h.launch("liquidity")), id = market.toBase58(), lp = () => parsePortfolio(h.w.data(y.keys.lpPortfolio)).capital, n = h.sizes.length;
-    const e = (await readEarnings(h.ctx, [record])).get(id)!, amount = offeredFees(e, addedBefore(id, h.me.toBase58()), h.usdc()), had = h.usdc(), in_ = lp(); expect(amount).toBe(e.claimable); expect(amount).toBeGreaterThan(10_000n);
+    const e = (await readEarnings(h.ctx, [record])).get(id)!, amount = e.claimable, had = h.usdc(), in_ = lp(); expect(amount).toBeGreaterThan(10_000n);
     await addFeesFlow(h.deps(), { market, record, amount });
     expect(h.sizes.length - n).toBe(1); expect(h.sizes.at(-1)!).toBeLessThanOrEqual(1_232 - 60); expect(lp() - in_).toBe(amount); expect(h.usdc()).toBe(had);
-    const now = (await readEarnings(h.ctx, [record])).get(id)!; expect([now.claimable, now.claimed]).toEqual([0n, amount]); expect(offeredFees(now, addedBefore(id, h.me.toBase58()), h.usdc())).toBe(0n);
+    const now = (await readEarnings(h.ctx, [record])).get(id)!; expect([now.claimable, now.claimed]).toEqual([0n, amount]);
   }, 120_000);
 
-  it("the keeper pays a moment before: nothing is added, the words say press again, and that press adds it from the wallet", async () => {
+  it("the keeper pays a moment before: nothing is added, the words say so, and typed it goes in from the wallet", async () => {
     const h = await stage(), { market, record, y } = await h.trade(await h.launch("liquidity")), id = market.toBase58(), lp = () => parsePortfolio(h.w.data(y.keys.lpPortfolio)).capital, had = h.usdc(), in_ = lp();
     const e = (await readEarnings(h.ctx, [record])).get(id)!; h.before.push(await keeperPays(h, record));
     await expect(addFeesFlow(h.deps(), { market, record, amount: e.claimable })).rejects.toThrow(PAID_MEANWHILE); expect([lp() - in_, h.usdc() - had]).toEqual([0n, e.claimable]);
-    const now = (await readEarnings(h.ctx, [record])).get(id)!, amount = offeredFees(now, addedBefore(id, h.me.toBase58()), h.usdc()); expect(amount).toBe(e.claimable);
+    const amount = e.claimable; expect((await readEarnings(h.ctx, [record])).get(id)!.claimable).toBe(0n);
     await addFeesFlow(h.deps(), { market, record, amount }); expect([lp() - in_, h.usdc() - had]).toEqual([amount, 0n]);
   }, 120_000);
 
-  it("a deposit that is in, but whose answer never came: no other one goes out, and its fees are not offered again", async () => {
+  it("a deposit that is in, but whose answer never came: no other one goes out, and the chain no longer shows them as waiting", async () => {
     const h = await stage(), { market, record, y } = await h.trade(await h.launch("liquidity")), id = market.toBase58(), lp = () => parsePortfolio(h.w.data(y.keys.lpPortfolio)).capital, in_ = lp(), n = h.sizes.length;
     const amount = (await readEarnings(h.ctx, [record])).get(id)!.claimable; h.after.push(() => { throw new Error("Confirmation timeout (90s) — tx may still land. Check explorer: abc"); });
     await expect(addFeesFlow(h.deps(), { market, record, amount })).rejects.toThrow(/may still land/); expect(lp() - in_).toBe(amount);
     await expect(addFeesFlow(h.deps(), { market, record, amount })).rejects.toThrow(REFILL_PENDING); expect([h.sizes.length - n, lp() - in_]).toEqual([1, amount]);
-    expect(offeredFees((await readEarnings(h.ctx, [record])).get(id)!, addedBefore(id, h.me.toBase58()), h.usdc())).toBe(0n);
+    expect((await readEarnings(h.ctx, [record])).get(id)!.claimable).toBe(0n);
+  }, 120_000);
+
+  it("pack C 1: a deposit that never landed leaves the fees waiting, and they go in once it can no longer land", async () => {
+    const h = await stage(), { market, record, y } = await h.trade(await h.launch("liquidity")), id = market.toBase58(), lp = () => parsePortfolio(h.w.data(y.keys.lpPortfolio)).capital, in_ = lp(), amount = (await readEarnings(h.ctx, [record])).get(id)!.claimable;
+    const lost = { ...h.deps(), sender: (async ({ wallet, plan }: Any) => { await wallet.signTransaction(new Transaction({ feePayer: h.me, recentBlockhash: h.w.svm.latestBlockhash() }).add(...plan.instructions)); throw new Error("Confirmation timeout (90s) — tx may still land. Check explorer: abc"); }) as never };
+    await expect(addFeesFlow(lost, { market, record, amount })).rejects.toThrow(/may still land/); await expect(addFeesFlow(h.deps(), { market, record, amount })).rejects.toThrow(REFILL_PENDING);
+    vi.useFakeTimers({ now: Date.now() + REFILL_HOLD_MS + 1, toFake: ["Date"] });
+    try {
+      expect([(await readEarnings(h.ctx, [record])).get(id)!.claimable, lp() - in_]).toEqual([amount, 0n]);
+      await addFeesFlow(h.deps(), { market, record, amount }); expect(lp() - in_).toBe(amount);
+    } finally { vi.useRealTimers(); }
   }, 120_000);
 
   it("more than the wallet has with the fees, less than a cent, or another wallet's market: refused before the wallet opens", async () => {
