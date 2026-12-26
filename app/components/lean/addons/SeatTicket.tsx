@@ -37,7 +37,10 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   const [l, s] = [poolSide(it, d.lane, true), poolSide(it, d.lane, false)];
   // the first press also lets this browser trade here: said in the button ("Deposit … and long") and in the line above it; that another device loses its place stays in sight
   const asks = view !== undefined && d.knows && !d.mayTrade && !away, consent = <span data-testid="seat-consent">{CONSENT}</span>;
-  const press = () => { onSend?.(`${verb} ${asset}${notional ? ` · ${usd(nearCent(notional))}` : ""}`); send(); };
+  // a first order takes the money box and the consent line away, both above the button: from the press on they keep their room, so the button stays under the finger
+  const moneyAt = useRef<HTMLDivElement>(null), consentAt = useRef<HTMLDivElement>(null), of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, [kept_, setKept] = useState<{ of: string; money?: number; consent?: number } | null>(null), kept = kept_?.of === of ? kept_ : null;
+  const keep = () => setKept({ of, money: moneyAt.current?.offsetHeight ?? kept?.money, consent: consentAt.current?.offsetHeight ?? kept?.consent });
+  const press = () => { keep(); onSend?.(`${verb} ${asset}${notional ? ` · ${usd(nearCent(notional))}` : ""}`); send(); };
   // a wallet that does not say its network shows it by the way it refuses
   const { networkWarning, reportTxError, clearNetworkWarning } = useWalletNetworkGuard(), tone = d.status?.tone, told = d.status?.text;
   useEffect(() => { if (tone === "bad" && told) reportTxError(told); else if (tone === "good") clearNetworkWarning(); }, [tone, told, reportTxError, clearNetworkWarning]);
@@ -46,10 +49,10 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
   return (
     <section data-testid="seat-ticket" aria-label="Order" className="flex flex-col gap-2.5 bg-panel p-3 md:rounded-panel">
       <Segmented label="Side" value={buys ? "long" : "short"} onChange={(x) => setBuys(x === "long")} options={[{ id: "long", label: "Long", tone: "long", testid: "seat-side-long", hint: "Key L", disabled: box.locked }, { id: "short", label: "Short", tone: "short", testid: "seat-side-short", hint: "Key S", disabled: box.locked }]} />
-      {moneyRow}
+      {view && kept?.money ? <div data-testid="seat-money-kept" style={{ minHeight: kept.money }}>{moneyRow ?? <p className="text-label text-soft">Your deposit is in.</p>}</div> : moneyRow}
 
       {connected && noSeat && (
-        <div>
+        <div ref={moneyAt}>
           <Field id="seat-money" aria-label="You put in" label="You put in" testid="seat-money" unit="USDC" note={`Wallet ${a.tokenBalance == null ? "…" : usd(a.tokenBalance)}`} value={money ?? formatUnits(start, 6, 2)} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={walletMoney > 0n ? () => moneyBox.type(formatUnits(walletMoney, 6, 2)) : undefined} maxTestid="seat-money-max"
             error={typedFault(money) ?? (short ? `You only have ${usd(walletMoney)} in your wallet.` : undefined)} errorTestid="seat-money-short" />
           {faucet.enabled && (walletMoney === 0n || !!faucet.msg) && a.tokenBalance != null && (
@@ -81,8 +84,8 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
 
       {!connected ? <div className="[&_button]:w-full"><ConnectButton /></div> : (
         <div>
-          {asks ? <p className="mb-2 text-label text-soft">{noSeat ? "" : "Asks your wallet once. "}{consent}</p> : null}
-          {asks ? <Loses d={d} /> : null}
+          {asks ? <div ref={consentAt} className="flow-root"><p className="mb-2 text-label text-soft">{noSeat ? "" : "Asks your wallet once. "}{consent}</p><Loses d={d} /></div>
+            : kept?.consent && d.mayTrade ? <p data-testid="seat-consent-kept" className="text-label text-soft" style={{ minHeight: kept.consent }}>This browser can trade this market now. It can never withdraw.</p> : null}
           {/* it may grow with its words; being busy changes neither (kit) */}
           <Button kind={buys ? "long" : "short"} size="l" full data-testid="seat-submit" className="h-auto! min-h-11 scroll-mb-20 whitespace-normal py-2 [&_.truncate]:whitespace-normal" disabled={!canSend} why={canSend || sending ? null : why} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : d.mayTrade ? "Sending" : "Confirm in wallet"} onClick={press}>{sending ? said.current : go}</Button>
           <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />

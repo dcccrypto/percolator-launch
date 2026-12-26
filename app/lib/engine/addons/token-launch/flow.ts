@@ -32,7 +32,7 @@ export interface TokenLaunchDeps extends OpenDeps {
   onFeed?: (r: FeedRead | null) => void;
   now?: () => number;
 }
-export interface TokenLaunchArgs { mint: string; symbol: string; choices: TokenChoices; /** finish this one instead of making a new market */ resume?: PublicKey }
+export interface TokenLaunchArgs { mint: string; symbol: string; choices: TokenChoices; /** finish this one instead of making a new market */ resume?: PublicKey; /** the creator was told of the one that is not open yet and wants another market all the same */ another?: boolean }
 export interface TokenLaunchResult { market: string; record: string; state: TradingState; signatures: string[] }
 
 /** how long the page waits for the server, and for a first price, before it stops with a launch that can be finished later */
@@ -57,6 +57,14 @@ export const BUFFER_SPOILT = "Somebody else put money into this market's loss bu
 export const ELSEWHERE = "This launch was started in another browser and stopped before the market had a price. Finish it there, or launch again here: only the rent of its accounts is spent, none of your USDC.";
 export const ELSEWHERE_BUFFERED = "This launch was started in another browser and stopped before the market had a price. Finish it there, or launch again here: your loss buffer is still in it, ask for it back in your portfolio.";
 const STOPPED = "Stopped. The price feed is paid for: press Launch to go on.";
+/** the same two, without what they say to somebody who has no market yet */
+const SHORT: Record<string, string> = { [PRICE_LATE]: "The price servers have not agreed on a price for this token yet.", [STOPPED]: "Stopped." };
+export const GO_ON_MADE = "The accounts of your market are there, and none of your USDC went in. Press Finish launch later to go on with them.";
+export const GO_ON_BUFFERED = "Your market is there, with your loss buffer in it. Press Finish launch later to go on with it. Do not launch again: that makes a second market and pays again.";
+export const GO_ON_MARKET = "Your market is there. Press Finish launch later to go on with it. Do not launch again: that makes a second market and pays again.";
+export const REFUSED_MADE = "None of your USDC went into this launch: only the rent of its accounts is spent.";
+export const REFUSED_BUFFERED = "Your loss buffer is still in this launch's market: ask for it back in your portfolio. If the token passes again, Finish launch goes on.";
+export const NOT_FINISHED = "You have a market on this token that is not open yet, and your money is in it. Press Finish launch to go on with it. Nothing new was sent.";
 /** the refusals a creator can meet in the price step, in plain words */
 const PLAIN: Record<number, string> = {
   983: ROSE, 300: PRICE_GONE, 965: PRICE_GONE, 301: "The price servers disagree by too much right now. Nothing more was sent. Press Finish launch again in a minute.",
@@ -84,10 +92,25 @@ async function endOf(d: Pick<TokenLaunchDeps, "ctx" | "store">, creator: PublicK
 export const forgetLaunch = (d: Pick<TokenLaunchDeps, "ctx" | "store"> & { creator: PublicKey }, record: string): void => dropPending(d.store, d.ctx.dep.launcher!.cfg, d.creator, record);
 
 const receiptOf = (p: PendingLaunch | null | undefined): PublicKey | undefined => (p ? keysOf(p)?.receipt.publicKey : undefined);
+/**
+ * The feed step of a launch that is on the chain already. Whatever stops it there (price servers that are silent, a full hour, a token that no longer passes), the sentence says what is on
+ * the chain and how it goes on, never what somebody without a market would do: a second launch pays everything again.
+ * `asks` = only the server is asked in it, so every error is its answer; otherwise the wallet's own no and a transaction that failed are said as everywhere.
+ */
+async function goingOn<T>(st: TokenLaunchState, asks: boolean, f: () => Promise<T>): Promise<T> {
+  try { return await f(); } catch (e) {
+    if (st.stage === "none" || !(e instanceof Error)) throw e;
+    const made = st.stage === "made";
+    if (e instanceof TokenRefused) throw new TokenRefused([...e.reasons, ...(made ? [REFUSED_MADE] : st.buffered ? [REFUSED_BUFFERED] : [])]);
+    if (!asks && !(e instanceof LaunchPaused)) throw e;
+    throw new LaunchPaused(`${SHORT[e.message] ?? e.message} ${made ? GO_ON_MADE : st.buffered ? GO_ON_BUFFERED : GO_ON_MARKET}`, { cause: e });
+  }
+}
+
 /** did a first transaction whose fate is unknown land? "gone" only when the chain is past the last block that could include it and the record is still not there */
-async function settle(d: TokenLaunchDeps, p: PendingLaunch): Promise<"landed" | "gone" | "unknown"> {
-  const height = await d.ctx.conn.getBlockHeight("finalized");
-  if ((await readTokenLaunch(d.ctx, d.wallet.publicKey, new PublicKey(p.record), receiptOf(p))).stage !== "none") return "landed";
+async function settle(d: TokenLaunchDeps, p: PendingLaunch): Promise<TokenLaunchState | "gone" | "unknown"> {
+  const height = await d.ctx.conn.getBlockHeight("finalized"), st = await readTokenLaunch(d.ctx, d.wallet.publicKey, new PublicKey(p.record), receiptOf(p));
+  if (st.stage !== "none") return st;
   return height > (await endOf(d, d.wallet.publicKey, p)) ? "gone" : "unknown";
 }
 
@@ -127,7 +150,7 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
         // any block hash it was signed with ends no later than one read now
         const until = await conn.getLatestBlockhash("confirmed").then((b) => b.lastValidBlockHeight, () => null);
         keepPending(d.store, bookOf(d), creator, { ...note, until });
-        if ((await settle(d, { ...note, until }).catch(() => "unknown")) !== "landed") throw new LaunchPaused(UNKNOWN_FIRST, { cause: e });
+        if (typeof (await settle(d, { ...note, until }).catch(() => "unknown")) === "string") throw new LaunchPaused(UNKNOWN_FIRST, { cause: e });
       } else {
         // "the network did not take it" is a node's word after the wallet has signed: the note, and the only keys to the accounts in it, stays until the chain is past the last block that could take it in
         if (isRefusedAfterSigning(e)) { keepPending(d.store, bookOf(d), creator, { ...note, until: await lastBlock(conn).catch(() => null) }); throw e; }
@@ -278,11 +301,15 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const chosen = { spreadBps: a.choices.spreadBps, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: a.choices.maxLevX100 }) };
   const openPlan = (market: PublicKey, rec: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, chosen), lpAmount: a.choices.lpAmount });
   if (first || st.stage === "made") {
-    if (first) for (const p of pendingLaunches(d.store, bookOf(d), creator)) if ((await settle(d, p)) === "unknown") throw new LaunchPaused(UNKNOWN_FIRST);
-    const quote = offer(await (early?.quote ?? d.feed(a.mint, true))), need = (first ? TOKEN_LAUNCH_SOL : 0) + (quote.status === "unfunded" ? quote.lamports : 0);
+    if (first) for (const p of pendingLaunches(d.store, bookOf(d), creator)) {
+      const was = await settle(d, p); if (was === "unknown") throw new LaunchPaused(UNKNOWN_FIRST);
+      // money of theirs is in a market on this very token: a second one is made only by somebody who was told (another tab, or a list that is not read yet, tells nobody)
+      if (typeof was === "object" && !a.another && p.mint === a.mint && was.buffered && !was.oldTerms && was.stage !== "closed" && !(was.stage === "priced" && (await readEnableChain(ctx, was.market!, creator)).stage !== "no-risk")) throw new LaunchPaused(NOT_FINISHED);
+    }
+    const before = st, quote = await goingOn(before, true, async () => offer(await (early?.quote ?? d.feed(a.mint, true)))), need = (first ? TOKEN_LAUNCH_SOL : 0) + (quote.status === "unfunded" ? quote.lamports : 0);
     if (sol < need) throw new Error(`Launching takes about ${(need / 1e9).toFixed(3)} SOL for the new accounts; this wallet holds ${(sol / 1e9).toFixed(3)}.`);
     on("feed");
-    const { offer: o, read } = await readyFeed(d, env, a.mint, quote, signatures), cap = BigInt(o.oiCapUsd) * U;
+    const { offer: o, read } = await goingOn(before, false, () => readyFeed(d, env, a.mint, quote, signatures)), cap = BigInt(o.oiCapUsd) * U;
     on("market");
     const made = await createMarket(d, env, a, new PublicKey(o.feed), maxOiFor(cap < read.capUsd ? cap : read.capUsd, read.limPrice), openPlan, first ? null : relay);
     ({ record, relay, batch } = made); signatures.push(...made.signatures);
@@ -299,7 +326,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     let step: Promise<{ signature: string }>, openAt = batch ? batch.plans.length - 1 : 1;
     if (batch) { on("price"); step = sendStep(d, batch, openAt - 1, label).then((signature) => ({ signature })); }
     else {
-      const o = offer(await d.feed(a.mint, true)), { offer: got, read } = await readyFeed(d, env, a.mint, o, signatures), feed = new PublicKey(got.feed);
+      const o = await goingOn(st, true, async () => offer(await d.feed(a.mint, true))), { offer: got, read } = await goingOn(st, false, () => readyFeed(d, env, a.mint, o, signatures)), feed = new PublicKey(got.feed);
       if (!capFits(st.maxOi!, read.limPrice, read.capUsd)) throw new Error(buffered ? ROSE_BUFFERED : ROSE);
       on("price");
       const sender: AddonFlowDeps["sender"] = canSignTogether(d.wallet) ? async (x) => signAndSendFirst(d, [await readAgain(d, () => openPlan(market, record!))], (b) => { batch = b; })(x) : d.sender;

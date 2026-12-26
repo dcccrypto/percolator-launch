@@ -5,6 +5,7 @@ import { Keypair, Transaction, ComputeBudgetProgram } from "@solana/web3.js";
 import { STATUS, companions, startWindDown, liquidatePortfolio, simulateRefresh, type Portfolio } from "@percolator/lean";
 import nacl from "tweetnacl";
 import { planOf, planAskClose, planSettleClose, planLeave, planClear, planEnd } from "@/lib/engine/addons/seat/plans";
+import { GAIN_COMES } from "@/lib/engine/addons/seat/words";
 import { readSeatView } from "@/lib/engine/addons/seat/read";
 import { waysHere, type Step } from "@/lib/engine/addons/seat/way-out";
 import { readLeft } from "@/lib/engine/addons/my-money";
@@ -29,10 +30,10 @@ async function world() {
   const ways = async () => waysHere((await view())!, { address: x.market, coreState: market() }, w.slot);
   const list = async () => { invalidateReads(); return (await readLeft(ctx, me, new Set())).left[0]!; };
   const order = async (who: Keypair, account: { toBase58(): string }, buys: boolean, qty: bigint, reduceOnly: boolean) => { const v = (await PO.readSeat(s.conn, x.keys, who.publicKey))!, o = { seat: v.address, seq: v.seq, qty, worst: buys ? desk.price * 2n : desk.price / 2n, buys, reduceOnly, madeSlot: w.slot as bigint, lastSlot: (w.slot as bigint) + 40n }, b = PO.orderMessage(o); return desk.fill({ order: b.toString("base64"), sig: Buffer.from(nacl.sign.detached(b, who.secretKey)).toString("base64"), key: who.publicKey.toBase58(), portfolio: account.toBase58() }); };
-  const leave = async (o: { n?: number; warp?: bigint; useList?: boolean } = {}) => { const log: string[] = []; let got = 0n;
+  const leave = async (o: { n?: number; warp?: bigint; useList?: boolean } = {}) => { const log: string[] = []; let got = 0n, cut = 0n;
     for (let i = 0; i < (o.n ?? 12) && seated(); i++) { invalidateReads(); const x = o.useList ? await list() : await ways(); log.push(`[${x.steps.join(",")}|${x.wait}${x.endIn ? `|end in ${x.endIn}` : ""}]`);
-      const step: Step | undefined = x.steps.includes("end") ? "end" : x.steps[0]; if (step) { try { const p = await go(planOf[step](base)); const a = (p as { amount?: bigint }).amount; if (a) got += a; log.push(`${step} ok${a !== undefined ? ` ${a}` : ""}`); } catch (e) { log.push(`${step}: ${(e as Error).message.slice(0, 90)}`); } }
-      w.warp(o.warp ?? 30_000n); } return { got, log }; };
+      const step: Step | undefined = x.steps.includes("end") ? "end" : x.steps[0]; if (step) { try { const p = await go(planOf[step](base)); const a = (p as { amount?: bigint }).amount; if (a) got += a; cut += (p as { cut?: bigint }).cut ?? 0n; log.push(`${step} ok${a !== undefined ? ` ${a}` : ""}`); } catch (e) { log.push(`${step}: ${(e as Error).message.slice(0, 90)}`); } }
+      w.warp(o.warp ?? 30_000n); } return { got, cut, log }; };
   return { ...s, me, base, core, market, to, go, view, seated, ways, list, order, leave, size, units };
 }
 type T = Awaited<ReturnType<typeof world>>;
@@ -51,6 +52,15 @@ describe.skipIf(!SDK)("a gain of somebody without a position, beside a bankrupt 
     expect(t.market().status).toBe(STATUS.RESOLVED);
     expect({ seated: t.seated() }).toEqual({ seated: false });
     expect(a.got).toBeGreaterThan(1_000n * U); // before: $540.10, and the gain locked until somebody else ended the market
+  }, 240_000);
+  it("what the market cannot pay of that gain is told with the withdrawal, to the cent", async () => {
+    const t = await world(), { mine } = await setUp(t); await t.order(t.wallet, mine, true, PO.ALL, true); const due = (await t.view())!.account.equity; gone(t); const a = await t.leave();
+    expect(t.seated()).toBe(false); expect(a.cut).toBeGreaterThan(10n * U); const off = due - a.got - a.cut; expect(off < 0n ? -off : off).toBeLessThan(U / 100n);
+  }, 240_000);
+  it("a gain that a solvent loser owes: the market is not ended for it, however long the price is gone", async () => {
+    const t = await world(), rival = Keypair.generate(); t.w.fund(rival.publicKey); await sitDown({ ...t, wallet: rival }, 550n * U, 10n * U); const mine = await sitDown(t, 550n * U, 9n * U, false); t.to(70n * U);
+    expect((await t.order(t.wallet, mine, true, PO.ALL, true)).ok).toBe(true); expect((t.w.portfolio(mine) as Portfolio).legs.length).toBeGreaterThan(0); gone(t);
+    await expect(planEnd(t.base)).rejects.toThrow(GAIN_COMES); expect(t.market().status).toBe(STATUS.ACTIVE);
   }, 240_000);
   it("control: the same with the position still open: 'end' is offered and all comes out", async () => {
     const t = await world(); await setUp(t); gone(t); const a = await t.leave({ useList: true, warp: 200n }); console.log("control:", a.log.join("\n  "), a.got, t.seated(), t.market().status);

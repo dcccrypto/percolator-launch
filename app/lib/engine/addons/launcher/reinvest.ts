@@ -1,12 +1,13 @@
 /**
  * A creator's fees into the liquidity of their own market: one transaction that sends out what waits in the market (Launcher `Distribute`, to the creator's wallet) and deposits the amount from that wallet.
- * All or nothing. The keeper pays creators from $1 by itself, so most of the money is in the wallet already: the amount is what the market has paid and holds for them, less what was added from here before.
+ * All or nothing. The box offers what waits in the market, which is read from the chain: a deposit that landed took it out, one that did not left it there, so nothing has to be remembered here.
+ * The keeper pays creators from $1 by itself; what is in the wallet already goes in by typing an amount.
  */
 import type { PublicKey } from "@solana/web3.js";
 import { mergePlans, EngineRefusal, readAgain, type AddonFlowDeps } from "../context";
 import type { EnginePlan } from "../../types";
 import { errorCodeOf } from "../../send";
-import { MARKET_CLOSED, depositDone, planProvide, planWireSize, readEnableChain, sendDeposit, MAX_TX_BYTES, depositUnclear, REFILL_PENDING, type EnableChain } from "../views/enable";
+import { MARKET_CLOSED, depositDone, planProvide, planWireSize, readEnableChain, sendDeposit, MAX_TX_BYTES, type EnableChain } from "../views/enable";
 import { FUNDING_STAYS } from "./token-costs";
 import { formatUnits } from "../../units";
 import { planClaim, readEarnings, type Earnings, type FeesTo } from "./earnings";
@@ -15,23 +16,14 @@ const box = (): Storage | null => { try { return typeof window === "undefined" ?
 const mem = new Map<string, string>();
 const get = (k: string): string | null => { try { return box()?.getItem(k) ?? mem.get(k) ?? null; } catch { return mem.get(k) ?? null; } };
 const put = (k: string, v: string) => { mem.set(k, v); try { box()?.setItem(k, v); } catch { /* private window */ } };
-const toKey = (market: string) => `percolator:fees-to:${market}`, addedKey = (market: string, wallet: string) => `percolator:fees-added:${market}:${wallet}`;
+const toKey = (market: string) => `percolator:fees-to:${market}`;
 /** what the creator chose at launch. Only this browser knows "liquidity"; a market whose fees go to the buffer says so on chain */
 export const rememberFeesTo = (market: string, to: FeesTo): void => put(toKey(market), to);
 export const wantsLiquidity = (market: string): boolean => get(toKey(market)) === "liquidity";
-/** what this browser has added so far, quote atoms */
-export const addedBefore = (market: string, wallet: string): bigint => { const v = get(addedKey(market, wallet)); return v && /^\d{1,20}$/.test(v) ? BigInt(v) : 0n; };
-
 /** less than a cent is not worth a transaction */
 export const ADD_FLOOR = 10_000n;
-const min = (a: bigint, b: bigint) => (a < b ? a : b);
-/** the amount offered: fees paid and waiting that were not added from here yet, and never more than the wallet has with the claim */
-export const offeredFees = (e: Pick<Earnings, "claimable" | "claimed">, added: bigint, walletBalance: bigint): bigint => {
-  const left = e.claimed + e.claimable - added;
-  return left <= 0n ? 0n : min(left, walletBalance + e.claimable);
-};
 
-export const PAID_MEANWHILE = "These fees were paid to your wallet a moment before, so nothing was added. Press again to add them.";
+export const PAID_MEANWHILE = "These fees were paid to your wallet a moment before, so nothing was added. To add them, type the amount and press again.";
 export const NOT_YOURS_TO_ADD = "This market's liquidity belongs to another wallet, so nothing was sent.";
 export const NO_POOL = "This market has no liquidity now. Add some first, then your fees can go in.";
 /** Launcher: nothingAccrued */
@@ -69,15 +61,10 @@ export async function addFeesFlow(d: AddonFlowDeps, a: AddFeesArgs): Promise<{ s
   const problem = addFeesProblem(st, creator, e.claimable, a.amount);
   if (problem) throw new Error(problem);
   let claims = false;
-  const k = [a.market.toBase58(), creator.toBase58()] as const, noteAdded = () => put(addedKey(...k), `${addedBefore(...k) + a.amount}`);
-  if (depositUnclear(a.market)) throw new Error(REFILL_PENDING);
   const signature = await sendDeposit(d, a.market, "Adding your fees to the liquidity…", async () => { const p = await planAddFees(d, creator, a, st, e.claimable); claims = p.claims; return p.plan; }).catch((x) => {
     if (claims && (x instanceof EngineRefusal ? x.code : errorCodeOf(x)) === NOTHING_ACCRUED) throw new Error(PAID_MEANWHILE, { cause: x });
-    // it may be in: counted as added, so that the page never offers the same fees twice
-    if (depositUnclear(a.market)) noteAdded();
     throw x;
   });
-  depositDone(a.market); // it is confirmed: the next press is another deposit, not this one again
-  noteAdded();
+  depositDone(a.market, signature); // it is confirmed: the next press is another deposit, not this one again
   return { signature, amount: a.amount };
 }

@@ -6,7 +6,7 @@ import { pickUnitExp, type DexCode, type Flag, type QuoteCode, type Tier, FLAGS,
 
 export interface RuleConfig {
   minLiquidityUsd: number; standardLiquidityUsd: number; minAgeHours: number; newAgeHours: number; maxDisagreement: number;
-  /** the pushers drop a pool with less than this on either side; a feed made of such pools would never get a price */
+  /** a feed is made only from pools with this much on either side: a little above SERVERS_SIDE_USD, so that a small slip after somebody has paid does not leave the feed without a price */
   minQuoteSideUsd: number; oiFraction: number; oiMaxUsd: number; perIpPerHour: number;
   /**
    * From this many starts in a clock hour on, an address that has started one gets no other: a few addresses alone never use up the hour. With 25 an hour, 5 for each address
@@ -22,14 +22,18 @@ export interface RuleConfig {
   globalPerHour: number;
   /** how many of them a wake can get. Waking an old feed is free for whoever asks, a new feed is not: so wakes alone never use up the hour */
   wakesPerHour: number;
+  /** and each address gets one of them an hour, from the first one on. The chain keeps that too (deriveCallerMark), so a second server gives no second one */
+  oneWakeEach: boolean;
   /** what the pushers can take (USER_FEEDS_MAX; they push feeds with a market first and stop there). Here it only gives an early answer when they are full: it is counted from reads that can be seconds old */
   maxFeeds: number;
 }
+/** the price servers drop a pool with less than this on either side (percolator-oracle-keeper, user pools) */
+export const SERVERS_SIDE_USD = 5_000;
 /** a second pool is a source only with at least this share of the first one's depth: a small pool that drifts would stop the feed */
 export const SECOND_POOL_SHARE = 0.25;
 const BASE: RuleConfig = {
   minLiquidityUsd: 25_000, standardLiquidityUsd: 100_000, minAgeHours: 24, newAgeHours: 7 * 24, maxDisagreement: 0.02,
-  minQuoteSideUsd: 5_000, oiFraction: 0.1, oiMaxUsd: 100_000, perIpPerHour: 5, oneEachFrom: 5, globalPerHour: 10, wakesPerHour: 5, maxFeeds: 200, minAdminLamports: 200_000_000,
+  minQuoteSideUsd: 5_500, oiFraction: 0.1, oiMaxUsd: 100_000, perIpPerHour: 5, oneEachFrom: 5, globalPerHour: 10, wakesPerHour: 5, oneWakeEach: true, maxFeeds: 200, minAdminLamports: 200_000_000,
 };
 export const RULES: Record<"devnet" | "mainnet", RuleConfig> = {
   devnet: { ...BASE, globalPerHour: 25, oneEachFrom: 12, wakesPerHour: 12 }, // launch day: at most 50 feeds without a market are awake
@@ -90,6 +94,9 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   const others = first ? usable.slice(1).filter((p) => counted(p) >= SECOND_POOL_SHARE * counted(first) && agree(first, p)) : [];
   const second = others.find((p) => p.dex !== first!.dex) ?? others[0];
   const picked = first ? (second ? [first, second] : [first]) : [];
+  // A deeper pool that is off the price is a reason to refuse: the feed could be reading the wrong one. Not when the feed's own two pools, which agree with each other and with Jupiter, together
+  // hold more than every pool that is off: whoever wants a pushed price in needs as much money as before, and one stranger's pool no longer stops an honest token
+  const outweighed = total(picked) > total(backed.filter((p) => !close(p)));
   // the age of the pools picked (of all of them when none can be, to say it too); Jupiter's first pool (which may be a launch curve) only when none of them is dated
   const dated = (picked.length ? picked : pools).flatMap((p) => (p.createdAtMs ? [p.createdAtMs] : []));
   const born = dated.length ? Math.min(...dated) : f.firstPoolMs;
@@ -120,7 +127,7 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   if (!deepest) {
     if (raw < cfg.minLiquidityUsd) thin(total(pools));
     else no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} on each side (the token, and SOL, USDC or USDT) at its price and within 25% of it, so one person could set the price.`);
-  } else if (!close(deepest)) no(`The deepest pool and Jupiter disagree on the price by ${(gap(deepest) * 100).toFixed(1)}%. A market needs them within ${cfg.maxDisagreement * 100}%.`);
+  } else if (!close(deepest) && !outweighed) no(`The deepest pool and Jupiter disagree on the price by ${(gap(deepest) * 100).toFixed(1)}%. A market needs them within ${cfg.maxDisagreement * 100}%.`);
   else if (liquidityUsd < cfg.minLiquidityUsd) thin(liquidityUsd);
   if (ageHours === null) no(`The age of this token's pools could not be read. A market needs a pool at least ${cfg.minAgeHours} hours old.`);
   else if (ageHours < cfg.minAgeHours) no(`This token's oldest pool is ${hours(ageHours)} old. A market needs at least ${cfg.minAgeHours} hours of trading first.`);

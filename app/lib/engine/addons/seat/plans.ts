@@ -11,9 +11,9 @@ import { feedProofOf, oldPrice, planCrankRelay, planRcExit, readLimitsInput } fr
 import { freeOf } from "./free";
 import * as O from "./orders";
 import { keyWorks, readSeat, readSeatView } from "./read";
-import { askOver, endSlots, mayAll, owesGain, ownWish, paysOut, poolAlive, priceFrom, type Step } from "./way-out";
+import { askOver, endSlots, mayAll, owesGain, ownWish, paysOut, poolAlive, type Step } from "./way-out";
 import { AT_ONCE, bookLoss, gainStuck, othersIn, takeOut, unpaid, whoOwes } from "./losers";
-import { FORCED, GAIN_COMES, GAIN_WAITS, laterEmpty, noPriceYet, NO_NEW_PRICE, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
+import { FORCED, GAIN_COMES, GAIN_WAITS, laterEmpty, noPriceYet, NO_NEW_PRICE, NOT_IN_TIME, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
 import { slotsToText } from "../../slot-time";
 
 /** how long a trading key works, in slots: 7 days at 0.4 s a slot, about 4 where slots are shorter (the words say which) */
@@ -192,11 +192,12 @@ export async function planSettleClose(a: Base): Promise<EnginePlan> {
   const proof = await feedProofOf(ctx, pool.market);
   if (typeof proof !== "object") throw new Error("This market's price source could not be read. Try again in a moment.");
   const [{ value: infos, context }, old] = await Promise.all([ctx.conn.getMultipleAccountsInfoAndContext([seat.portfolio, pool.lpPortfolio, proof.feed, pool.market], "confirmed"), proof.crank ? oldPrice(ctx, pool.market) : null]);
-  // a token's feed: only a price that is younger than the ask by PUSH_DELAY slots, and not itself PUSH_AGE old (FORCE_AGE for the pool's own close), fills it. Without one the wallet is not asked to sign what would be refused
-  const feed = proof.crank && infos[2]?.data.length === companions.pushFeed.FEED_SIZE ? companions.pushFeed.parseFeed(Buffer.from(infos[2].data)) : null, { PUSH_DELAY, PUSH_AGE, FORCE_AGE } = companions.poolOrders;
-  const slot = BigInt(context.slot), asked = priceFrom(seat, slot), forPool = !!feed && poolAlive(seat, slot) && feed.publishSlot >= seat.askSlot + PUSH_DELAY, aged = !!feed && feed.publishSlot + PUSH_AGE < slot;
+  // a token's feed: the owner's wish is filled by a price made PUSH_DELAY slots after it and at most PUSH_AGE old, the pool's own close at once by any price that is not older than PUSH_LIFE (c38). Without one the wallet is not asked to sign what would be refused
+  const feed = proof.crank && infos[2]?.data.length === companions.pushFeed.FEED_SIZE ? companions.pushFeed.parseFeed(Buffer.from(infos[2].data)) : null, { PUSH_DELAY, PUSH_AGE, PUSH_LIFE } = companions.poolOrders;
+  const slot = BigInt(context.slot), forPool = poolAlive(seat, slot), late = !!feed && feed.publishSlot + (forPool && !old ? PUSH_LIFE : PUSH_AGE) < slot;
   // the price update (`old`) takes no price older than PUSH_AGE, whoever asked
-  if (feed && (feed.publishSlot < asked + PUSH_DELAY || (aged && (!forPool || !!old || feed.publishSlot + FORCE_AGE < slot)))) throw new Error(NO_NEW_PRICE);
+  if (feed && askOver(seat, slot)) throw new Error(NOT_IN_TIME);
+  if (feed && (late || (!forPool && feed.publishSlot < seat.ownSlot + PUSH_DELAY))) throw new Error(NO_NEW_PRICE);
   // at a price that is young, an account that owes more than it has is refused (107), and that is not the pool's lack of money: it is closed by the keepers, who need nothing from its owner
   const own = !old && infos[0] && infos[3] ? simulateRefresh(parsePortfolio(Buffer.from(infos[0].data)), new Map([[pool.market.toBase58(), parseMarket(Buffer.from(infos[3].data))]]), BigInt(context.slot)) : null;
   if (own && !own.ok && own.code === 107) throw new Error(OWES_MORE);
@@ -237,7 +238,7 @@ export async function planEnd(a: Base): Promise<EnginePlan> {
   return ending(ctx, a.pool.market, a.wallet, async () => {
     const s = await ctx.lean.client.snapshot([seat.portfolio]), book = s.portfolio(seat.portfolio);
     if (book.legs.some((l) => l.market.equals(a.pool.market) && l.rawBasis > 0n)) return { ...(await planRcExit(ctx, { owner: a.wallet, account: seat.portfolio, cfgAddress: a.pool.cfg, mayEnd: true })), label: "end the market and leave" };
-    if (!(await gainStuck(ctx, a.pool, seat.portfolio, book, s.markets, s.slot))) throw new Error(GAIN_COMES);
+    if (!(await gainStuck(ctx, a.pool, seat.portfolio, book, s.markets, s.slot, true))) throw new Error(GAIN_COMES);
     return null;
   });
 }

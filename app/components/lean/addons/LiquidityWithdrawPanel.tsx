@@ -35,6 +35,8 @@ export interface LiquidityPanelProps {
   onEnd?: (a: { market: PublicKey; dex: PublicKey }) => Promise<void>;
   /** finished positions that still hold the liquidity: some of them are taken off the books */
   onClear?: (cfgAddress: PublicKey) => Promise<void>;
+  /** positions that others left open in a market that has ended: some of them are settled */
+  onSettle?: (cfgAddress: PublicKey) => Promise<void>;
   /** finished presses so far: a new one makes the panel read its balances again */
   pressCount: number;
   results: readonly LpResult[];
@@ -55,7 +57,7 @@ export const LpResultLine: FC<{ r: LpResult; onDismiss: (id: number) => void; la
   );
 };
 
-export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddress, wallet, busy, status, onWithdraw, onEnd, onClear, pressCount, results, onDismiss }) => {
+export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddress, wallet, busy, status, onWithdraw, onEnd, onClear, onSettle, pressCount, results, onDismiss }) => {
   const id = cfgAddress.toBase58().slice(0, 6);
   const amountBox = useTypedAmount(`lpw:${cfgAddress.toBase58()}`), text = amountBox.text ?? "";
   const amount = parseUnits(text, 6);
@@ -85,6 +87,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 </div>
               ) : null}
               {st.locked && st.ends?.recordsLeft && onClear ? <Button className="self-start" data-testid={`lpw-clear-${id}`} disabled={busy} onClick={() => void onClear(cfgAddress)}>Clear finished positions</Button> : null}
+              {st.ends?.left && st.ends.settles && onSettle ? <Button className="self-start" data-testid={`lpw-settle-${id}`} disabled={busy} onClick={() => void onSettle(cfgAddress)}>Settle open positions</Button> : null}
               <Field label="Take out" unit="USDC" testid={`lpw-amount-${id}`} disabled={busy} value={text} readOnly={amountBox.locked} onChange={amountBox.type}
                 onMax={b.capital > 0n ? () => amountBox.type(exactUsdc(b.capital)) : undefined} maxTestid={`lpw-full-${id}`} error={text.trim() !== "" && amount === null ? "Amount must be a number of USDC (up to 6 decimals)." : undefined} />
               <p className="text-label text-soft">One approval; it is in your wallet in seconds.</p>

@@ -159,6 +159,12 @@ describe("the press", () => {
     const record = key().toBase58(), market = key().toBase58(); h.unfinished = [{ launch: { record, market, mint: good, symbol: "BONK" }, state: {}, unsure: false }]; h.flow.mockReturnValue(new Promise(() => {}));
     await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); expect(screen.getAllByTestId("launch-finish")).toHaveLength(1); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect((h.flow.mock.calls[0]![1] as { resume: { toBase58(): string } }).resume.toBase58()).toBe(record);
   });
+  it("while one is finished, no sentence sends its creator to Launch; a second market on the token goes out only as one its creator was told of", async () => {
+    h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: { buffered: true }, unsure: false }]; h.flow.mockReturnValue(new Promise(() => {}));
+    await picked(); expect(text("launch-second")).toMatch(/makes a second market and pays again/); fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[0]![1]).toMatchObject({ another: true }); expect(text("launch-elapsed")).toMatch(/press Launch again/); cleanup();
+    await picked(); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(h.flow.mock.calls[1]![1]).not.toHaveProperty("another"); expect(text("launch-elapsed")).toMatch(/press Finish launch\. Do not start a second one/); cleanup();
+    h.unfinished = []; await picked(); fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[2]![1]).not.toHaveProperty("another");
+  });
   it("one whose first transaction may still land says that it is not known", async () => { h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: {}, unsure: true }]; await open(); await tick(20); expect(screen.getByTestId("launch-panel").textContent).toMatch(/not known yet whether it reached the network/); });
   it("without a wallet there is a connect button and no launch", async () => { h.wallet = { publicKey: null }; await picked({ usdcBalance: undefined }); expect(screen.queryByTestId("launch-submit")).toBeNull(); expect(screen.getByText("Connect")).toBeTruthy(); });
 });

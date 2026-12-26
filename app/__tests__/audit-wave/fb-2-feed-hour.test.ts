@@ -53,7 +53,7 @@ describe("the new feeds of an hour", () => {
 });
 
 describe("the admin key's floor", () => {
-  const cost = 3 * (TICKET_SIZE + 128) * 6_960 + 10_000;
+  const cost = 4 * (TICKET_SIZE + 128) * 6_960 + 10_000;
   it("a key that would fall under it makes nothing, and the quote says so instead of asking for the rent", async () => {
     c.balance = D.minAdminLamports + cost - 1;
     const mint = fresh(), says = { status: "unavailable", error: expect.stringContaining("not working right now") };

@@ -302,7 +302,7 @@ export function visibleItems(items: MarketItem[], owner: PublicKey | null): Mark
   const seen = items.filter((x) => !hidden(x) || !!x.position || !!x.held || !!x.seat || (!!owner && !!x.lpAuth?.equals(owner)));
   if (seen.length === items.length) return items;
   const out = sameRead(items, seen);
-  const unread = items.filter((x) => x.positionUnknown && !seen.includes(x)).map((x) => x.address.toBase58());
+  const unread = items.filter((x) => (x.positionUnknown || (x.bySeat && x.walletUnknown)) && !seen.includes(x)).map((x) => x.address.toBase58());
   if (unread.length) uncheckedBy.set(out, new Set([...(uncheckedBy.get(out) ?? []), ...unread]));
   return out;
 }

@@ -10,13 +10,13 @@ import { STATUS } from "@percolator/lean";
 import { lpLockedByRecords } from "@/lib/engine/addons/views/lp-withdraw";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { closedMarketsOf, feedUnchecked, listIncomplete, holdsLiquidity, type ClosedMarket, type MarketItem } from "@/lib/engine/addons/views/read";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { BufferPanel, BufferStakes } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
 import { FeesToLiquidity } from "../../addons/FeesToLiquidity";
+import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { CLAIM_ALL_FLOOR, EarningsTotal, MarketEarnings, Said, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -31,7 +31,7 @@ type Wallet = NonNullable<ReturnType<typeof useWalletCompat>["publicKey"]>;
 /** what the withdraw panel needs from the page (null ctx = nothing to withdraw with yet) */
 type Withdraw = { ctx: AddonsContext | null; lm: MarketLimitsData; busy: boolean };
 const WithdrawPanel = ({ w, cfg, wallet }: { w: Withdraw; cfg: ClosedMarket["riskCfg"]; wallet: Wallet }) =>
-  w.ctx && cfg ? <LiquidityWithdrawPanel ctx={w.ctx} cfgAddress={cfg} wallet={wallet} busy={w.busy} status={w.lm.status} onWithdraw={w.lm.lpWithdraw} onEnd={w.lm.endMarket} onClear={w.lm.clearRecords} pressCount={w.lm.pressCount} results={w.lm.lpResults} onDismiss={w.lm.dismissLpResult} /> : null;
+  w.ctx && cfg ? <LiquidityWithdrawPanel ctx={w.ctx} cfgAddress={cfg} wallet={wallet} busy={w.busy} status={w.lm.status} onWithdraw={w.lm.lpWithdraw} onEnd={w.lm.endMarket} onClear={w.lm.clearRecords} onSettle={w.lm.settleOthers} pressCount={w.lm.pressCount} results={w.lm.lpResults} onDismiss={w.lm.dismissLpResult} /> : null;
 
 const block = "border-t border-[var(--border)] px-4 py-4 sm:px-5", tiles = "mt-4 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4";
 
@@ -102,8 +102,8 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const earned = [...(earnings.data?.values() ?? [])].filter((e) => !!wallet && e.creator.equals(wallet));
   const feesOf = (market: PublicKey, /** it has a launch record of this wallet, so it can earn */ earns: boolean) => { const e = earned.find((x) => x.market.equals(market)); return e ? <MarketEarnings e={e} c={claiming} disabled={busy} /> : earns && app.addons.ctx ? <StatTile label="Earned" value={earnings.data || earnings.error ? null : undefined} /> : null; };
   // a creator's fees into the liquidity: only where there is some that this wallet can take out again, and where the fees are paid to it
-  const intoPool = (it: MarketItem) => { const e = earned.find((x) => x.market.equals(it.address)); return e && e.shareBps > 0n && wallet && app.addons.ctx && marketGroup(it) !== "ended" && it.trading?.stage === "ready" && !it.halted && !openBlockLine(it) && isLpAuth(it, wallet)
-    ? <FeesToLiquidity key={wallet.toBase58()} ctx={app.addons.ctx} wallet={wallet} e={e} disabled={busy || claiming.busy !== null} after={() => earnings.mutate()} /> : null; };
+  const intoPool = (it: MarketItem) => { const e = earned.find((x) => x.market.equals(it.address)); return e && e.shareBps > 0n && wallet && app.addons.ctx && marketGroup(it) !== "ended" && it.trading?.stage === "ready" && isLpAuth(it, wallet)
+    ? <FeesToLiquidity key={wallet.toBase58()} ctx={app.addons.ctx} wallet={wallet} e={e} stale={isMarketStale(it) || it.priceCheck === "old"} disabled={busy || claiming.busy !== null} after={() => earnings.mutate()} /> : null; };
   // fees that wait are money too, and the answer of a claim is read on the card it was pressed on
   const holds = (it: MarketItem) => { const k = it.address.toBase58(); return holdsLiquidity(it) || earned.some((e) => e.market.equals(it.address) && e.claimable > 0n) || claiming.busy === k || claiming.said?.of === k; };
   const holding = endedAll.filter(holds), ended = endedAll.filter((it) => !holds(it));

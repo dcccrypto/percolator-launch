@@ -123,7 +123,7 @@ export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: 
   const id = e.market.toBase58();
   if (e.shareBps === 0n) return (
     <div data-testid={`earnings-${id}`} data-to="buffer" className="min-w-0">
-      <StatTile label="Fees to the loss buffer" testid={`earnings-buffered-${id}`} value={money(e.buffered)} help={<>You chose at launch that your part of the fees goes to this market&apos;s loss buffer, and it stays so. Nothing is paid to you. {BUFFER_SHARED}</>} sub={<><span className="fig text-ink">{money(e.bufferWaits)}</span> on its way</>} />
+      <StatTile label="Fees to the loss buffer" testid={`earnings-buffered-${id}`} value={money(e.buffered)} help={<>You chose at launch that your part of the fees goes to this market&apos;s loss buffer, and it stays so. Nothing is paid to you. {BUFFER_SHARED}</>} sub={e.ended ? <>Market ended: the fees left go to the protocol.</> : <><span className="fig text-ink">{money(e.bufferWaits)}</span> on its way</>} />
     </div>
   );
   return (

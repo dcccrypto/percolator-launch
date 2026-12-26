@@ -5,7 +5,7 @@
  */
 import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { parseMarket, companions } from "@percolator/lean";
+import { STATUS, parseMarket, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
 import { ownCfgs } from "../deployment";
@@ -28,6 +28,8 @@ export interface Earnings {
   shareBps: bigint;
   /** the loss buffer's share, bps; what it was paid so far, and what waits for it, quote atoms */
   bufferBps: bigint; buffered: bigint; bufferWaits: bigint;
+  /** the market has ended: a payout gives the loss buffer's part to the protocol */
+  ended?: boolean;
 }
 
 /** the earnings of the markets behind `records`, keyed by market. A record or market that cannot be read is left out: it is "not known", never zero */
@@ -58,7 +60,7 @@ export async function readEarnings(ctx: AddonsContext, records: readonly PublicK
       const m = parseMarket(Buffer.from(a.data));
       if (m.marketId !== r.marketId) return; // another market was made at the address since
       const shareBps = BPS - r.protocolBps - r.bufferBps; // at 0 the rounding still leaves an atom or two of a payout: that is no money to claim
-      out.set(r.market.toBase58(), { market: r.market, record, creator: r.creator, claimable: shareBps > 0n ? creatorPart(m.rewardAccrued, r.protocolBps, r.bufferBps) : 0n, claimed: r.cumCreator, shareBps, bufferBps: r.bufferBps, buffered: r.cumBuffer, bufferWaits: (m.rewardAccrued * r.bufferBps) / BPS });
+      out.set(r.market.toBase58(), { market: r.market, record, creator: r.creator, claimable: shareBps > 0n ? creatorPart(m.rewardAccrued, r.protocolBps, r.bufferBps) : 0n, claimed: r.cumCreator, shareBps, bufferBps: r.bufferBps, buffered: r.cumBuffer, bufferWaits: (m.rewardAccrued * r.bufferBps) / BPS, ended: m.status === STATUS.RESOLVED || m.status === STATUS.TOMBSTONED });
     } catch { /* not a market */ }
   });
   return out;
