@@ -351,12 +351,12 @@ async function lookCloser(tokens: Found[][], f: Fetch): Promise<void> {
 const plain = (s: string): string => s.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Variation_Selector}]/gu, "").trim();
 /** the symbol as a feed event may carry it */
 export const feedSymbol = (symbol: string, mint: string): string => symbol.normalize("NFKC").replace(/[^A-Za-z0-9]/g, "").slice(0, 12) || mint.slice(0, 4);
-/** letters that read like Latin ones: Cyrillic, Greek, small capitals and strokes (NFKC leaves those), Cherokee, Lisu. Capitals only where the script has both cases */
+/** letters that read like Latin ones: Cyrillic, Greek, small capitals and strokes (NFKC leaves those), Cherokee, Lisu, Canadian syllabics ("ᗷOᑎK"). Capitals only where the script has both cases */
 const LOOKALIKE = new Map<string, string>(Object.entries({
-  A: "\u0410\u0391\u1d00\u13aa\ua4ee", B: "\u0412\u0392\u0299\u13f4\ua4d0\u2c82", C: "\u0421\u03f9\u1d04\u13df\ua4da\u2ca4", D: "\u0500\u1d05\u0110\u13a0\ua4d3", E: "\u0415\u0395\u1d07\u13ac\ua4f0\u2c88", F: "\ua730\ua4dd", G: "\u0262\u13c0\ua4d6",
-  H: "\u041d\u0397\u029c\u0126\u13bb\ua4e7\u2c8e", I: "\u0406\u04c0\u0399\u026a\u0131\ua4f2", J: "\u0408\u1d0a\u13ab\ua4d9", K: "\u041a\u039a\u1d0b\u13e6\ua4d7\u2c94", L: "\u029f\u0141\u13de\ua4e1\u053c", M: "\u041c\u039c\u1d0d\u13b7\ua4df\u2c98",
-  N: "\u039d\u0274\ua4e0\u2c9a", O: "\u041e\u039f\u1d0f\u00d8\ua4f3\u0555\u2c9e", P: "\u0420\u03a1\u1d18\u13e2\ua4d1\u2ca2", Q: "\u051a", R: "\u0280\u13a1\ua4e3", S: "\u0405\ua731\u13da\ua4e2\u054f", T: "\u0422\u03a4\u1d1b\u0166\u13a2\ua4d4\u2ca6", U: "\u03c5\u1d1c\ua4f4\u054d",
-  V: "\u03bd\u0474\u1d20\u13d9\ua4e6", W: "\u051c\u1d21\u13b3\ua4ea", X: "\u0425\u03a7\ua4eb", Y: "\u0423\u03a5\u04ae\u028f\u13a9\ua4ec", Z: "\u0396\u1d22\u13c3\ua4dc",
+  A: "\u0410\u0391\u1d00\u13aa\ua4ee\u15e9\u15c5", B: "\u0412\u0392\u0299\u13f4\ua4d0\u2c82\u15f7", C: "\u0421\u03f9\u1d04\u13df\ua4da\u2ca4\u1455", D: "\u0500\u1d05\u0110\u13a0\ua4d3\u15ea\u15de", E: "\u0415\u0395\u1d07\u13ac\ua4f0\u2c88\u15f4", F: "\ua730\ua4dd\u15b4", G: "\u0262\u13c0\ua4d6",
+  H: "\u041d\u0397\u029c\u0126\u13bb\ua4e7\u2c8e\u157c", I: "\u0406\u04c0\u0399\u026a\u0131\ua4f2", J: "\u0408\u1d0a\u13ab\ua4d9\u148d", K: "\u041a\u039a\u1d0b\u13e6\ua4d7\u2c94", L: "\u029f\u0141\u13de\ua4e1\u053c\u14aa", M: "\u041c\u039c\u1d0d\u13b7\ua4df\u2c98\u15f0",
+  N: "\u039d\u0274\ua4e0\u2c9a\u144e", O: "\u041e\u039f\u1d0f\u00d8\ua4f3\u0555\u2c9e", P: "\u0420\u03a1\u1d18\u13e2\ua4d1\u2ca2\u146d", Q: "\u051a", R: "\u0280\u13a1\ua4e3\u1587", S: "\u0405\ua731\u13da\ua4e2\u054f", T: "\u0422\u03a4\u1d1b\u0166\u13a2\ua4d4\u2ca6", U: "\u03c5\u1d1c\ua4f4\u054d\u144c",
+  V: "\u03bd\u0474\u1d20\u13d9\ua4e6\u142f", W: "\u051c\u1d21\u13b3\ua4ea\u15ef", X: "\u0425\u03a7\ua4eb\u166d", Y: "\u0423\u03a5\u04ae\u028f\u13a9\ua4ec", Z: "\u0396\u1d22\u13c3\ua4dc",
 }).flatMap(([latin, like]) => [...like].map((c): [string, string] => [c, latin])));
 /** by the letter itself first: the capital of a small Greek nu or upsilon reads like another letter than the small one */
 const latin = (c: string): string | undefined => LOOKALIKE.get(c) ?? LOOKALIKE.get(c.toUpperCase());
