@@ -8,7 +8,7 @@
 import { useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { poolRoom } from "@/lib/engine/addons/views/limits";
 import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
-import { CAP_SHARE_BPS, CREATOR_PUSH_SHARE, MIN_BUFFER, PUSH_PAYS_SHARE, SPREAD, TOKEN_TERMS } from "@/lib/engine/addons/token-launch";
+import { CAP_SHARE_BPS, CREATOR_PUSH_SHARE, MIN_BUFFER, MIN_LAUNCH_LIQUIDITY, PUSH_PAYS_SHARE, SPREAD, TOKEN_TERMS } from "@/lib/engine/addons/token-launch";
 import { launchDials, leverageFor, leverageSteps, LEVERAGE_CHOICES, openMoney, stepsUp } from "@/lib/engine/addons/token-launch/explain";
 import type { FeeSplit } from "@/lib/engine/addons/launcher/earnings";
 import { slotsToText } from "@/lib/engine/slot-time";
@@ -31,7 +31,7 @@ const lev = (x100: bigint) => `${Number(x100) / 100}×`;
 export const EXAMPLE_OPEN = 1_000n * U;
 
 /** where the dials stop. The two amounts can be typed to the cent and beyond the last stop; spread and leverage take only these values */
-export const LIQUIDITY_STOPS = [100, 200, 300, 500, 700, 1_000, 1_500, 2_000, 3_000, 5_000, 7_500, 10_000, 15_000, 20_000, 30_000, 50_000, 75_000, 100_000];
+export const LIQUIDITY_STOPS = [Number(MIN_LAUNCH_LIQUIDITY / U), 200, 300, 500, 700, 1_000, 1_500, 2_000, 3_000, 5_000, 7_500, 10_000, 15_000, 20_000, 30_000, 50_000, 75_000, 100_000];
 export const BUFFER_STOPS = [Number(MIN_BUFFER / U), 100, 150, 200, 300, 500, 750, 1_000, 2_000, 3_000, 5_000, 10_000];
 export const SPREAD_STOPS = [100, 150, 200, 250, 300].filter((b) => b >= Number(SPREAD.min) && b <= Number(SPREAD.max));
 /** 2x to 5x in whole steps; the last one is the automatic market */

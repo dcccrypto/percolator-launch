@@ -193,8 +193,8 @@ describe("the browser's Back button during a launch", () => {
     fireEvent.click(screen.getByTestId("launch-again")); await tick(20);
     expect(back).not.toHaveBeenCalled(); back.mockRestore();
   });
-  it("offers 1,000 dollars, less where that is much for the token's pools, never less than the program takes", () => {
-    expect([null, NaN, 5e6, 116_280, 116_000, 50_000, 7_000, 100, 0].map((d) => Number(offeredLiquidity(d)) / 1e6)).toEqual([1000, 1000, 1000, 1000, 990, 430, 60, 1, 1]);
+  it("offers 1,000 dollars, less where that is much for the token's pools, never less than a launch needs", () => {
+    expect([null, NaN, 5e6, 116_280, 116_000, 50_000, 7_000, 100, 0].map((d) => Number(offeredLiquidity(d)) / 1e6)).toEqual([1000, 1000, 1000, 1000, 990, 430, 100, 100, 100]);
   });
   it("warns when the liquidity is large for the token's pools, where somebody can gain by pushing its price", async () => {
     await picked(); const put = (v: string) => fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: v } });
