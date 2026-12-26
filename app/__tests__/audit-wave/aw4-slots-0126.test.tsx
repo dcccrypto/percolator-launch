@@ -59,17 +59,10 @@ describe.each([216, 239, 400])("-01 at %i ms a slot, a close is offered when the
   beforeEach(() => __slotSecondsForTest(ms / 1000));
   const asked = 10_000n;
   /** `secs` after the ask */
-  const after = (secs: number, o: Partial<Stand> = {}) => waysOut({ seat: { asked: true, forced: false, askSlot: asked, ownSlot: asked, askQty: 1_000_000n }, slot: asked + BigInt(Math.floor((secs * 1000) / ms)), pyth: true, status: STATUS.ACTIVE, dead: null, listed: true, position: { closeSize: 1_000_000n }, owed: false, ...o }).steps;
-  it("Pyth: finished from 12 s to 20 s, not offered before, not given up inside", () => {
-    for (const s of [8, 11.5]) expect([s, after(s).includes("finish")]).toEqual([s, false]);
-    for (const s of [13, 15, 19.5]) expect([s, after(s).includes("finish"), after(s).includes("again"), after(s).includes("cancel")]).toEqual([s, true, false, false]);
-    expect(after(23)).toContain("again");
-  });
+  const after = (secs: number, o: Partial<Stand> = {}) => waysOut({ seat: { asked: true, forced: false, askSlot: asked, ownSlot: asked, askQty: 1_000_000n }, slot: asked + BigInt(Math.floor((secs * 1000) / ms)), status: STATUS.ACTIVE, dead: null, listed: true, position: { closeSize: 1_000_000n }, owed: false, ...o }).steps;
   it("taken back only after the 20 s of the program's clock, with room for a clock that is behind", () => {
-    for (const pyth of [true, false]) {
-      expect(after(29, { pyth })).not.toContain("cancel");
-      expect(after(31, { pyth })).toContain("cancel");
-    }
+    expect(after(29)).not.toContain("cancel");
+    expect(after(31)).toContain("cancel");
     // nothing left to close: the money waits for the same moment ("from half a minute after you asked")
     expect(after(29, { position: null })).toEqual([]);
     expect(after(31, { position: null })).toEqual(["take"]);

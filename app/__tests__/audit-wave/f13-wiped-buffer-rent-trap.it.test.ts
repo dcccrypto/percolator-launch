@@ -22,7 +22,7 @@ async function wipedBufferFixture() {
   const addPlan = await planBufferAdd(s.ctx, { market: x.market, owner: saver.publicKey, amount: 10n * U });
   w.send(addPlan.instructions, [saver, ...addPlan.signers]).must();
   const receiptAddr = (await readBuffers(s.ctx, saver.publicKey))[0]!.address;
-  const askPlan = await planBufferAsk(s.ctx, { receipt: receiptAddr, owner: saver.publicKey, dex: x.keys.dex });
+  const askPlan = await planBufferAsk(s.ctx, { receipt: receiptAddr, owner: saver.publicKey });
   w.send(askPlan.instructions, [saver]).must();
   w.warp(5_000n);
   w.tick(x, desk.price);

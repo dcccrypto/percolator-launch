@@ -34,13 +34,13 @@ const rng = (seed: number) => {
   return { int: (n: number) => Math.floor(f() * n), chance: (p: number) => f() < p, pick: <T,>(l: readonly T[]): T => l[Math.floor(f() * l.length)]! };
 };
 
-async function world(kind: "user" | "verified") { const s = await realWorld(kind, PRICE); vi.spyOn(Date, "now").mockImplementation(() => Number(s.w.time) * 1000); return s; }
+async function world() { const s = await realWorld("user", PRICE); vi.spyOn(Date, "now").mockImplementation(() => Number(s.w.time) * 1000); return s; }
 type W = Awaited<ReturnType<typeof world>>;
 const legOf = (p: Portfolio, market: PublicKey) => p.legs.find((l) => l.market.toBase58() === market.toBase58());
 
 async function walk(seed: number) {
-  const R = rng(seed), kind = R.chance(0.7) ? "user" as const : "verified" as const; __clearProofsForTest(); invalidateReads();
-  const s: W = await world(kind), { w, x, wallet, desk, conn, ctx } = s, log: string[] = [`seed ${seed} ${kind}`], money = BigInt(R.pick([100, 100, 1_000, 5_000])) * U, me = wallet.publicKey, core = w.programs.percolator;
+  const R = rng(seed); __clearProofsForTest(); invalidateReads();
+  const s: W = await world(), { w, x, wallet, desk, conn, ctx } = s, log: string[] = [`seed ${seed}`], money = BigInt(R.pick([100, 100, 1_000, 5_000])) * U, me = wallet.publicKey, core = w.programs.percolator;
   const account = Keypair.generate(), src = w.tokenAccount(me, money), pool = x.keys;
   w.send([...po.newSeatIxs(pool, { wallet: me, portfolio: account.publicKey }), ...(await w.client.deposit({ portfolio: account.publicKey, depositor: me, sourceToken: src, amount: money }))], [wallet, account]).must();
   const book = (): Portfolio => w.portfolio(account.publicKey), leg = () => legOf(book(), x.market), size = () => leg()?.rawBasis ?? 0n;
@@ -71,7 +71,7 @@ async function walk(seed: number) {
     up: () => move(true, 1 + R.int(20)), down: () => move(false, 1 + R.int(20)), rest: () => { for (let i = R.int(40); i > 0; i--) tick(); },
     ask: async () => { const v = await seat(); if ((v.asked && !(v.forced && v.askQty === 0n)) || !size() || status() !== 0) return "-"; return w.send([po.askClose(pool, { seat: v.address, signer: me, qty: po.ALL })], [wallet]).ok; },
     // the pool itself asks for the close of a winner, after it lost a lot
-    force: async () => { const v = await seat(); if (v.forced || !size() || kind !== "user" || status() !== 0) return "-"; const b = w.data(pool.cfg); b.writeBigUInt64LE(20_000n * U, 392); w.setData(pool.cfg, pool.program, b); tick(); const r = w.send([po.closeWinner(pool, { seat: v.address, portfolio: account.publicKey })]); forced ||= r.ok; return r.ok; },
+    force: async () => { const v = await seat(); if (v.forced || !size() || status() !== 0) return "-"; const b = w.data(pool.cfg); b.writeBigUInt64LE(20_000n * U, 392); w.setData(pool.cfg, pool.program, b); tick(); const r = w.send([po.closeWinner(pool, { seat: v.address, portfolio: account.publicKey })]); forced ||= r.ok; return r.ok; },
     against,
     // somebody owes more than they have, and nobody has closed them yet: the person themselves, or the one on the other side
     broke: () => {
@@ -102,7 +102,7 @@ async function walk(seed: number) {
     // whoever keeps the price young also closes who owes more than they have: until then their loss is not booked and nobody's gain is paid. The page leaves that to the keeper while the market trades (views/broke.ts)
     if (status() === 0 && feed && w.exists(theirs.publicKey) && legOf(w.portfolio(theirs.publicKey), x.market) && w.send([liquidatePortfolio(core, { dex: pool.dex, portfolio: theirs.publicKey, markets: [x.market] })]).ok) log.push("the other one liquidated");
     // a stranger who marks the seat for the pool again and again: the owner's own wish has to survive it (council rw-closed-1225-r1, N1)
-    if (foe && kind === "user" && status() === 0) { const b = w.data(pool.cfg); b.writeBigUInt64LE(20_000n * U, 392); w.setData(pool.cfg, pool.program, b); if (w.send([po.closeWinner(pool, { seat: v.address, portfolio: account.publicKey })]).ok) log.push("marked by a stranger"); }
+    if (foe && status() === 0) { const b = w.data(pool.cfg); b.writeBigUInt64LE(20_000n * U, 392); w.setData(pool.cfg, pool.program, b); if (w.send([po.closeWinner(pool, { seat: v.address, portfolio: account.publicKey })]).ok) log.push("marked by a stranger"); }
     if (!helper) return;
     if (status() === 0 && v.asked && feed) w.send([po.fresh(pool, account.publicKey), po.fresh(pool, pool.lpPortfolio), po.settleClose(pool, { seat: v.address, portfolio: account.publicKey, relayCfg: x.relayCfg, price: x.source })]);
     if (status() === 1) { sweep(); w.send([resolveMarket(core, { market: x.market })]); }
@@ -118,7 +118,7 @@ async function walk(seed: number) {
   for (let i = 0; !gone && i < 400 && w.slot < end; i++) {
     invalidateReads(); let steps: Step[], wait: string | null, endIn: bigint | undefined;
     const here = w.exists(x.market) && (via === "both" ? R.chance(0.5) : via === "page");
-    if (here) { const v = (await readSeatView(ctx, pool, me))!; worth = v.account.equity; if (nothingLeft(v.account.positions[0])) met.add("nothing left of it"); ({ steps, wait, endIn } = waysHere(v, { address: x.market, coreState: market(), official: kind === "verified" }, null)); }
+    if (here) { const v = (await readSeatView(ctx, pool, me))!; worth = v.account.equity; if (nothingLeft(v.account.positions[0])) met.add("nothing left of it"); ({ steps, wait, endIn } = waysHere(v, { address: x.market, coreState: market() }, null)); }
     else { const { left, unread } = await readLeft(ctx, me, new Set()); if (unread) throw new Error(`${log.join(" | ")}: could not be read`); worth = left[0]!.worth; ({ steps, wait } = left[0]!); }
     if (wait === "gain") met.add("a gain not paid yet"); if (wait === "ask") met.add("a close asked, nothing to close");
     // mostly the first button, sometimes another one
@@ -139,7 +139,7 @@ async function walk(seed: number) {
     else if (!feed || status() !== 0) { w.warp(BigInt(R.pick([5, 40, 200]))); } else for (let i = 1 + R.int(6); i > 0; i--) tick();
     if (R.chance(0.5)) await others();
   }
-  return { seed, kind, gone, worth, before, met: [...met], used: [...used], refused, log, left: gone ? 0n : book().capital };
+  return { seed, gone, worth, before, met: [...met], used: [...used], refused, log, left: gone ? 0n : book().capital };
 }
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -154,8 +154,8 @@ describe.skipIf(!SDK)("everybody gets out by what the page offers", () => {
       const rent = !r.gone && r.worth <= 0n && r.left === 0n && r.before.status === 0 && r.met.includes("broke") && r.met.includes("cut"); add(r.gone ? "out" : rent ? "only the rent left behind" : "STUCK"); add(`status ${r.before.status}`); if (r.before.open) add("with a position"); if (r.before.asked) add(r.before.open ? "a close asked" : "asked and flat"); r.met.forEach((m) => add(`met ${m}`));
       r.used.forEach((u) => add(`step ${u}`)); r.refused.forEach((u) => add(`said ${u.slice(0, 110)}`));
       const line = `${r.gone ? "out" : `STUCK, left ${r.left}, worth ${r.worth}`}: ${r.log.join(" | ")}`; say(line); if (!r.gone && !rent) bad.push(line);
-      // a button that is offered is not one that the program refuses. Only a Pyth price can be the wrong one: the program takes the first after 12 s and no other. And there the pool can be owed a gain that nobody has paid in yet (108: "try again in a moment", and it goes). And a pool without money takes over nothing (107)
-      const no = r.refused.filter((u) => /REFUSED/.test(u) && !(r.kind === "verified" && /^finish: REFUSED (1052|108)/.test(u)) && !(r.met.includes("against") && /^finish: REFUSED 107/.test(u))); if (no.length) bad.push(`${no[0]} in ${line}`);
+      // a button that is offered is not one that the program refuses. And a pool without money takes over nothing (107)
+      const no = r.refused.filter((u) => /REFUSED/.test(u) && !(r.met.includes("against") && /^finish: REFUSED 107/.test(u))); if (no.length) bad.push(`${no[0]} in ${line}`);
     }
     say(Object.entries(count).sort().map(([k, n]) => `${String(n).padStart(5)}  ${k}`).join("\n"));
     expect(bad.map((b) => b.slice(0, 1_200)).slice(0, 12)).toEqual([]);

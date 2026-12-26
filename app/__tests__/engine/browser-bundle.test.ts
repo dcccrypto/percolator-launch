@@ -83,10 +83,10 @@ describe("browser bundle of @percolator/lean", () => {
     b.writeBigUInt64LE(0x0102030405060708n, 8);
     expect(b.readBigUInt64LE(8)).toBe(0x0102030405060708n);
   });
-  it("the app's own engine / add-on modules are in the bundle (launcher plans, RC + FeedRelay views, errors, deployment, LeanAdapter)", () => {
+  it("the app's own engine / add-on modules are in the bundle (token launch plans, RC + FeedRelay views, errors, deployment, LeanAdapter)", () => {
     const m = module_exports;
     for (const k of ["plans", "rc", "funding", "errors", "deployment"]) expect(typeof m[k], k).toBe("object");
-    expect(typeof m.plans.buildLaunchPlans).toBe("function");
+    expect(typeof m.plans.tokenLaunchEnv).toBe("function");
     expect(typeof m.rc.planRcExit).toBe("function");
     expect(typeof m.LeanAdapter).toBe("function");
   });

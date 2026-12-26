@@ -75,35 +75,28 @@ describe("usePolled", () => {
   });
 });
 
-describe("the account on a display page", () => {
-  const me = Keypair.generate().publicKey, mkt = Keypair.generate().publicKey.toBase58(), DISPLAY = { list: false, account: false };
-  const acct = (held: boolean, equity = 5n) => ({ address: me, owner: me, equity, capital: 5n, lockedMargin: 0n, totalInitialMargin: held ? 1n : 0n, positions: held ? [{ marketId: "m", marketAddress: mkt }] : [] });
-  const start = (find: () => unknown, surface = DISPLAY) => {
-    const calls = { list: 0, account: 0, bal: 0 };
-    const adapter = { getMarkets: async () => { calls.list++; return []; }, findAccount: async () => { calls.account++; return find(); }, quoteTokenAccount: async () => me } as never;
+describe("the wallet's reads on a display page", () => {
+  const me = Keypair.generate().publicKey, DISPLAY = { list: false, account: false };
+  const start = (owner: typeof me | null, surface = DISPLAY) => {
+    const calls = { list: 0, bal: 0 };
+    const adapter = { getMarkets: async () => { calls.list++; return []; }, quoteTokenAccount: async () => me } as never;
     const conn = { getTokenAccountBalance: async () => { calls.bal++; return { value: { amount: "1" } }; } } as never;
     process.env.NEXT_PUBLIC_LEAN_INDEXER_URL = "http://idx.test";
-    return { calls, h: renderHook(() => useLeanData(adapter, conn, me, undefined, surface), { wrapper: wrap }) };
+    return { calls, h: renderHook(() => useLeanData(adapter, conn, owner, undefined, surface), { wrapper: wrap }) };
   };
-  const count = async (c: { list: number; account: number; bal: number }, ms: number) => { const a = { ...c }; await run(ms); return { list: c.list - a.list, account: c.account - a.account, bal: c.bal - a.bal }; };
-  it("idle wallet: at most the safety reads; the same wallet on a ticket page: the old intervals", async () => {
-    const a = start(() => acct(false)); await act(async () => { await vi.advanceTimersByTimeAsync(500); }); await run(40_000);
-    expect(await count(a.calls, 240_000)).toEqual({ list: 0, account: 0, bal: 0 }); a.h.unmount(); _resetStore(); _resetFeeds();
-    const b = start(() => acct(false), { list: true, account: true }); await act(async () => { await vi.advanceTimersByTimeAsync(500); }); await run(40_000);
-    const n = await count(b.calls, 240_000); expect(n.list).toBeGreaterThanOrEqual(23); expect(n.account).toBeGreaterThanOrEqual(23); expect(n.bal).toBeGreaterThanOrEqual(7);
-  });
-  it("a wallet with a position keeps every interval, and a pushed mark of that market reads the account again (throttled); one of another market does not", async () => {
-    const { calls } = start(() => acct(true)); await act(async () => { await vi.advanceTimersByTimeAsync(500); }); await run(40_000);
-    const n = await count(calls, 240_000); expect(n.list).toBeGreaterThanOrEqual(23); expect(n.account).toBeGreaterThanOrEqual(23);
-    const push = (market: string, v: number) => applyFeedEvent({ kind: "marks", asOf: Date.now(), marks: [{ market, markE6: String(v), ageMs: 1 }] });
-    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); }); let c = calls.account;
-    await act(async () => { push("other", 5); await vi.advanceTimersByTimeAsync(100); }); expect(calls.account).toBe(c);
-    await act(async () => { push(mkt, 5); await vi.advanceTimersByTimeAsync(100); }); expect(calls.account).toBe(c + 1); c = calls.account;
-    await act(async () => { for (let i = 0; i < 20; i++) push(mkt, 10 + i); await vi.advanceTimersByTimeAsync(100); }); expect(calls.account).toBe(c);
+  const count = async (c: { list: number; bal: number }, ms: number) => { const a = { ...c }; await run(ms); return { list: c.list - a.list, bal: c.bal - a.bal }; };
+  const open = async () => { await act(async () => { await vi.advanceTimersByTimeAsync(500); }); await run(40_000); };
+  it("a visitor: at most the safety reads; a connected wallet there, or on a ticket page: the old intervals", async () => {
+    const a = start(null); await open();
+    const v = await count(a.calls, 240_000); expect(v.list).toBeLessThanOrEqual(2); /* the safety interval less the age of the file a visitor reads from; the old 30 s would be 8 */ a.h.unmount(); _resetStore(); _resetFeeds();
+    for (const surface of [DISPLAY, { list: true, account: true }]) {
+      const b = start(me, surface); await open();
+      const n = await count(b.calls, 240_000); expect(n.list).toBeGreaterThanOrEqual(23); expect(n.bal).toBeGreaterThanOrEqual(7); b.h.unmount(); _resetStore(); _resetFeeds();
+    }
   });
   it("the wallet's own pushed trade reads the chain at once and twice more", async () => {
-    const { calls } = start(() => acct(false)); await act(async () => { await vi.advanceTimersByTimeAsync(500); }); await run(40_000);
-    const c = calls.account; await act(async () => { applyFeedEvent({ kind: "trade", row: { trader: me.toBase58() } }); await vi.advanceTimersByTimeAsync(100); }); expect(calls.account).toBe(c + 1);
-    await act(async () => { beat(); await vi.advanceTimersByTimeAsync(6_500); }); expect(calls.account).toBe(c + 3);
+    const { calls } = start(me); await open();
+    const c = { ...calls }; await act(async () => { applyFeedEvent({ kind: "trade", row: { trader: me.toBase58() } }); await vi.advanceTimersByTimeAsync(100); }); expect(calls).toEqual({ list: c.list + 1, bal: c.bal + 1 });
+    await act(async () => { beat(); await vi.advanceTimersByTimeAsync(6_500); }); expect([calls.list >= c.list + 3, calls.bal >= c.bal + 3]).toEqual([true, true]);
   });
 });

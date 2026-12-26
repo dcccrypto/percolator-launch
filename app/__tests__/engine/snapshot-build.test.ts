@@ -11,7 +11,7 @@ vi.mock("@/lib/engine/addons/views/read", async () => {
   const { sharedRead } = await vi.importActual<typeof import("@/lib/engine/poll")>("@/lib/engine/poll");
   return { listIncomplete: () => false, readMarketItems: async (ctx: { conn: Connection }) => { await rentFor(ctx.conn, 272); return sharedRead("gpa:test", 60_000, () => ctx.conn.getProgramAccounts(PROG)); } };
 });
-vi.mock("@/lib/engine/addons/launcher", () => ({ listLauncherMarkets: (ctx: { conn: Connection }) => ctx.conn.getAccountInfo(PROG), launchEnv: async () => {}, listKnownFeeds: () => [], readFeedState: async () => {} }));
+vi.mock("@/lib/engine/addons/token-launch", () => ({ tokenLaunchEnv: (ctx: { conn: Connection }) => ctx.conn.getAccountInfo(PROG) }));
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
 import { mergeAccountReads, retryRefusedReads } from "@/lib/engine/snapshot-fetch";
 

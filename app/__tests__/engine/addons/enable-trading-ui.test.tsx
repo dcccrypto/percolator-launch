@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-/** /trade x "Enable trading": state line, Long / Short off with the reason until trading is on, the creator's form, named refusals before a prompt. */
+/** /trade x "Enable trading": state line, no order box, with the reason, until trading is on, the creator's form, named refusals before a prompt. */
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
@@ -9,12 +9,13 @@ vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../h
 vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
 vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../helpers/trade-page")).chart());
 vi.mock("@/hooks/lean/useIndexStats", async (orig) => (await import("../helpers/trade-page")).indexStats(orig));
+vi.mock("@/hooks/lean/addons/useSeat", async (orig) => (await import("../helpers/trade-page")).seat(orig));
 vi.mock("next/navigation", async () => (await import("../helpers/trade-page")).navigation());
 vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helpers/trade-page")).shared(orig));
 
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
-import { renderTrade, byId, side, typeSize } from "../helpers/trade-page";
+import { renderTrade, byId, typeSize } from "../helpers/trade-page";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
@@ -36,27 +37,27 @@ const item = (s: Parameters<typeof stage>[0], o: Partial<MarketItem> = {}): Mark
 import { fixtureLimits } from "./limits-fixture";
 const show = (it: MarketItem, wallet: PublicKey | null, data: Record<string, unknown> = {}) => renderTrade(it, { wallet, data, LeanTrade });
 const done = () => { cleanup(); __forgetTypedForTest(); };
-const off = () => { for (const buys of [true, false]) { side(buys); expect(byId("lean-open-submit")).toBeDisabled(); } };
 
 afterEach(() => done());
 
 describe("Enable trading on /trade", () => {
-  it("not set up: the state line, the order button off with the reason, no Close without a position, no wallet needed to read it", async () => {
+  it("not set up: the state line, the reason in place of the order box, no Close without a position, no wallet needed to read it", async () => {
     await show(item("no-risk"), null);
     expect(byId(`enable-state-${id}`).textContent).toBe("Not open yet");
     expect(byId(`enable-${id}`).getAttribute("data-stage")).toBe("no-risk");
-    expect(screen.queryByTestId("lean-open-submit")).toBeNull();
-    expect(screen.queryByTestId("lean-close-position")).toBeNull();
+    expect(screen.queryByTestId("seat-submit")).toBeNull();
+    expect(screen.queryByTestId("seat-close")).toBeNull();
     expect(byId("lean-ticket-blocked").textContent).toMatch(/This market is not open for trading yet/);
   });
-  it.each(["no-risk", "no-liquidity"] as const)("stage %s: Long / Short stay off even with a wallet connected", async (s) => {
-    await show(item(s), creator); typeSize("1");
-    off();
+  it.each(["no-risk", "no-liquidity"] as const)("stage %s: no order can be made even with a wallet connected, and the reason stands there", async (s) => {
+    await show(item(s), creator);
+    expect(byId("lean-ticket-blocked").textContent).toMatch(s === "no-risk" ? /not open for trading yet/ : /liquidity/i);
+    expect(screen.queryByTestId("seat-submit")).toBeNull();
     expect(byId(`enable-${id}`).getAttribute("data-stage")).toBe(s);
   });
-  it("ready: Long / Short on, no blocked line, no form", async () => {
-    await show(item("ready"), creator); typeSize("1");
-    expect(byId("lean-open-submit")).toBeEnabled();
+  it("ready: the order box, no blocked line, no form", async () => {
+    await show(item("ready", { bySeat: true, status: 0 }), creator); typeSize("10");
+    expect(byId("seat-submit")).toBeEnabled();
     expect(screen.queryByTestId("lean-ticket-blocked")).toBeNull();
     expect(screen.queryByTestId(`enable-${id}`)).toBeNull();
   });
@@ -66,8 +67,8 @@ describe("Enable trading on /trade", () => {
     expect(screen.queryByTestId(`enable-submit-${id}`)).toBeNull();
   });
   it("a market without a setup state (base deployment market) is not blocked", async () => {
-    await show({ ...item("ready"), trading: undefined, creator: null }, creator); typeSize("1");
-    expect(byId("lean-open-submit")).toBeEnabled();
+    await show({ ...item("ready", { bySeat: true, status: 0 }), trading: undefined, creator: null }, creator); typeSize("10");
+    expect(byId("seat-submit")).toBeEnabled();
     expect(screen.queryByTestId(`enable-${id}`)).toBeNull();
   });
   it("another wallet sees who can enable it, and no form", async () => {

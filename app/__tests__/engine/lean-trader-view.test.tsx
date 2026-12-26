@@ -11,26 +11,25 @@ const item = (o: Partial<MarketItem> = {}): MarketItem => ({
   address: addr, label: "BTC", asset: "BTC", markPrice: 110n * U, status: 0, riskCfg: PublicKey.default, relayCfg: null, limits: null, position: { side: "long", notional: 220n * U }, nowSlot: 1n,
   funding: { kind: "none", rule: "" }, limitsInput: { ...fixtureLimits, market: { ...fixtureLimits.market, markPrice: 110n * U } }, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, ...o,
 } as MarketItem);
-const st = vi.hoisted(() => ({ items: [] as unknown[], entry: null as bigint | null, leg: {} as Record<string, unknown>, me: { wallet: null as unknown }, stats: {} as Record<string, number>, volume: {} as Record<string, number | null> }));
+const st = vi.hoisted(() => ({ items: [] as unknown[], entry: null as bigint | null, me: { wallet: null as unknown }, stats: {} as Record<string, number>, volume: {} as Record<string, number | null> }));
 const legOf = (o = {}) => ({ marketId: "BTC", symbol: "BTC", side: "long", size: 2n * U, rawSize: 2n * U, notional: 220n * U, unsettledPnl: 1n * U, bookedPnl: 0n, pnl: 1n * U, maintenanceMargin: 11n * U, marketAddress: addr.toBase58(), ...o });
 vi.mock("next/navigation", () => ({ useRouter: () => ({ prefetch: () => {}, push: () => {} }), useParams: () => ({}), usePathname: () => "/markets" }));
 vi.mock("next/link", () => ({ default: ({ children, ...p }: { children: React.ReactNode; href: string }) => <a {...p}>{children}</a> }));
-vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => st.entry }));
+vi.mock("@/lib/engine/addons/seat/entry", async (o) => ({ ...(await o<object>()), seatEntry: () => st.entry, seatBook: () => null }));
 vi.mock("@/hooks/lean/useLeanIndexer", () => ({ useIndexerEvents: () => ({ rows: [], error: null, enabled: true }), useIndexerTrades: () => ({ rows: [], error: null, enabled: true }) }));
 vi.mock("@/hooks/lean/useIndexStats", () => ({ markUsd: (it: { markPrice: bigint }) => Number(it.markPrice) / 1e6, useIndexStats: () => ({ forMarket: (it: MarketItem) => (it.label in st.stats ? { change24h: st.stats[it.label] } : null), volumeOf: (it: MarketItem) => st.volume[it.label] ?? null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, error: null, addons: {} }), useLeanAppFaucet: () => ({ enabled: false }),
   useLeanMarkets: () => ({ items: st.items, busy: null, status: null, actionError: null, closePosition: vi.fn() }),
-  useLeanAccount: () => ({ wallet: st.me.wallet, account: { equity: 500n * U, capital: 480n * U, positions: st.leg.size ? [st.leg] : [] }, actions: { busy: null }, quoteDecimals: 6 }),
+  useLeanAccount: () => ({ wallet: st.me.wallet, quoteDecimals: 6 }),
 }));
 import { usePositions } from "@/components/lean/app/shared";
 import { PositionsTable } from "./helpers/positions";
 import { Card } from "@/components/lean/app/terminal/Phone";
-import { AfterOrderLines } from "@/components/lean/app/trade/AfterOrderLines";
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
 
 const text = (id: string) => screen.getByTestId(id).textContent;
-const setup = (o: { entry?: number; leg?: object } = {}) => { st.me.wallet = Keypair.generate().publicKey; st.items = [item()]; st.leg = legOf(o.leg); st.entry = o.entry ? BigInt(o.entry) * U : null; };
+const setup = (o: { entry?: number; leg?: object } = {}) => { st.me.wallet = Keypair.generate().publicKey; const leg = legOf(o.leg); st.items = [item({ seat: { address: addr, seat: { seq: 1n, asked: false }, account: { equity: 500n * U, capital: 480n * U, positions: [leg] }, slot: 1n } as unknown as MarketItem["seat"] })]; st.entry = o.entry ? BigInt(o.entry) * U : null; };
 afterEach(() => { cleanup(); st.stats = {}; st.volume = {}; });
 
 describe("position row", () => {
@@ -57,18 +56,6 @@ describe("phone position card", () => {
     expect(text("lean-phone-close")).toBe("Close"); fireEvent.click(screen.getByTestId("lean-phone-close")); expect(onClose).toHaveBeenCalledOnce();
   });
   it("a close that is asked for and not filled yet is said on the card", () => { setup({ entry: 100 }); render(<Cards asked onClose={() => {}} />); expect(text("lean-phone-close")).toBe("Closing…"); });
-});
-
-describe("order lines", () => {
-  const flat = item({ position: null, limitsInput: { ...fixtureLimits, taker: undefined } });
-  it("cost and liquidation price; only the cost without an account or with a position elsewhere; nothing without a quote", () => {
-    const acct = (positions: unknown[]) => ({ equity: 100n * U, positions }) as never;
-    const { rerender } = render(<AfterOrderLines it={flat} account={acct([])} buys qty={2n * U} px={111n * U} />);
-    expect(text("lean-after-cost")).toContain("≈ $2.22"); expect(text("lean-after-liq")).toMatch(/\$\d+\.\d\d/);
-    for (const a of [null, acct([{ marketAddress: "elsewhere" }])]) { rerender(<AfterOrderLines it={flat} account={a} buys qty={2n * U} px={111n * U} />); expect(screen.queryByTestId("lean-after-liq")).toBeNull(); expect(screen.getByTestId("lean-after-cost")).toBeTruthy(); }
-    rerender(<AfterOrderLines it={item({ limitsInput: { ...fixtureLimits, taker: { signed: 5n * U, recSigned: 5n * U } } })} account={acct([])} buys={false} qty={2n * U} px={109n * U} />); expect(screen.queryByTestId("lean-after-cost")).toBeNull(); // only reduces
-    rerender(<AfterOrderLines it={flat} account={acct([])} buys qty={2n * U} px={undefined} />); expect(screen.queryByTestId("lean-after-cost")).toBeNull();
-  });
 });
 
 describe("market list", () => {

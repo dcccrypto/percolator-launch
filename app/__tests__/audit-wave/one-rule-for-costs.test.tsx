@@ -26,7 +26,7 @@ import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 
 import { COSTS_MORE, POOL_COSTS, TOKEN_COSTS, costBlock, marketCostsMore, spreadProblem } from "@/lib/engine/addons/launcher/token-costs";
-import { DEFAULT_LAUNCH, FUNDING_CFG } from "@/lib/engine/addons/launcher/plans";
+import { FUNDING_CFG } from "@/lib/engine/addons/launcher/plans";
 import { defaultDials, validateEnable } from "@/lib/engine/addons/views/enable";
 import { TOKEN_TERMS } from "@/lib/engine/addons/token-launch";
 
@@ -68,10 +68,9 @@ describe("one rule for what a token's market may cost", () => {
     expect(marketCostsMore(TERMS, { spreadBps: POOL_COSTS.spreadBps, utilMaxBps: 201n })).toBe(true);
   });
 
-  it("each term of the market counts, and what this app makes on a listed feed is inside all of them", () => {
+  it("each term of the market counts", () => {
     for (const key of Object.keys(TOKEN_COSTS) as (keyof typeof TOKEN_COSTS)[]) expect(marketCostsMore({ ...TERMS, [key]: TERMS[key] + 1n }, null), key).toBe(true);
     expect(marketCostsMore({ ...TERMS, fundingCfg: FUNDING_CFG + (1n << 32n) }, null)).toBe(true);
-    expect(marketCostsMore({ ...DEFAULT_LAUNCH, fundingCfg: FUNDING_CFG }, POOL)).toBe(false);
   });
 
   it("an order needs terms that were read, all of them; our own markets need none", () => {

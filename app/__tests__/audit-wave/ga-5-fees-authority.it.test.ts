@@ -7,7 +7,6 @@ import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstru
 import { planClaim, readEarnings } from "@/lib/engine/addons/launcher/earnings";
 import { planProvide, readEnableChain } from "@/lib/engine/addons/views/enable";
 import { lockLine, planLpWithdraw, readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
-import { readPools } from "@/lib/engine/addons/my-money";
 import { planEndMarket, planLeave, planClear } from "@/lib/engine/addons/seat/plans";
 import { leftText } from "@/lib/engine/addons/seat/words";
 import { __forgetEntriesForTest } from "@/lib/engine/addons/seat/entry";
@@ -57,8 +56,7 @@ describe.skipIf(!SDK)("the liquidity of a wallet that is not the creator", () =>
   it("found, ended, paid to that wallet; the creator is refused", async () => {
     const t = await world(), boss = Keypair.generate(); t.w.fund(boss.publicKey); await t.other(2_000n * U, 20n * U);
     const d = Buffer.from(t.w.data(t.x.keys.cfg)); boss.publicKey.toBuffer().copy(d, 168); t.w.setData(t.x.keys.cfg, t.x.keys.program, d); invalidateReads(); t.w.warp(217_000n);
-    const mine = await readPools(t.ctx, boss.publicKey), theirs = await readPools(t.ctx, t.creator.publicKey); say(`found for the authority ${mine.length} (${mine[0]?.capital}), for the creator ${theirs.length}`);
-    const s = await t.read(boss.publicKey); expect(s.end).toBe(0n); expect(await t.go(planEndMarket(t.ctx, { cfgAddress: s.cfgAddress, wallet: boss.publicKey }), boss)).toBe("sent");
+    const s = await t.read(boss.publicKey), theirs = await t.read(t.creator.publicKey); say(`the authority reads ${s.book?.capital}, locked by ${s.by}`); expect(s.lpAuth.equals(boss.publicKey)).toBe(true); expect(theirs.lpAuth.equals(t.creator.publicKey)).toBe(false); expect(s.book!.capital).toBeGreaterThan(0n); expect(s.end).toBe(0n); expect(await t.go(planEndMarket(t.ctx, { cfgAddress: s.cfgAddress, wallet: boss.publicKey }), boss)).toBe("sent");
     say(`the creator: ${await t.out(t.creator)}`); const all = (await t.read(boss.publicKey)).book!.capital, r = await t.out(boss); say(`the authority: ${r}, received ${t.usdc(boss.publicKey)}`); expect(t.usdc(boss.publicKey)).toBe(all);
   }, 120_000);
 });

@@ -1,18 +1,19 @@
 // @vitest-environment happy-dom
 /** /trade renders the funding and leverage numbers (fixture data, no validator). */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import { render, screen, cleanup } from "@testing-library/react";
 import { PublicKey } from "@solana/web3.js";
 
 vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../helpers/trade-page")).provider());
 vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
 vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../helpers/trade-page")).chart());
 vi.mock("@/hooks/lean/useIndexStats", async (orig) => (await import("../helpers/trade-page")).indexStats(orig));
+vi.mock("@/hooks/lean/addons/useSeat", async (orig) => (await import("../helpers/trade-page")).seat(orig));
 vi.mock("next/navigation", async () => (await import("../helpers/trade-page")).navigation());
 vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helpers/trade-page")).shared(orig));
 
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-import { renderTrade, byId, side, typeSize, someone } from "../helpers/trade-page";
+import { renderTrade, byId, someone } from "../helpers/trade-page";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { limitsView, type LimitsInput } from "@/lib/engine/addons/views/limits";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -33,9 +34,7 @@ const item = (o: Partial<MarketItem>): MarketItem => ({
   address: new PublicKey("11111111111111111111111111111112"), label: "Test market", markPrice: 100n * U, funding: fundingView(relay, fm, 1040n), relayCfg: k,
   limits: limitsView(input), limitsInput: input, riskCfg: k, position: { side: "long", notional: 1_000n * U }, nowSlot: 300n, ...o,
 });
-import { quoteFor } from "@/lib/engine/addons/views/quote";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
-import { ended } from "../ended";
 const show = (it: MarketItem, data: Record<string, unknown> = {}, wallet = someone()) => renderTrade(it, { wallet, data, LeanTrade });
 const done = () => { cleanup(); __forgetTypedForTest(); };
 
@@ -72,22 +71,10 @@ describe("/trade market figures (fixture data)", () => {
     expect(byId("lean-funding-line").textContent).toMatch(/no funding/);
     done();
   });
-  it("wires an actual RC trade and a close-position action to buttons; the exit-window text is shown; there is no Close without a position", async () => {
-    const trade = ended(), closePosition = vi.fn(async () => {});
-    const open = { ...input, cfg: { ...cfg, minAgeSlots: 0n } }; // the shared fixture is inside the age gate (opens refused): Long / Short are then blocked, see r2-followup
-    await show(item({ limitsInput: open, limits: null }), { trade, closePosition });
+  it("the exit-window text is shown; there is no Close without a position", async () => {
+    await show(item({ bySeat: true, status: 0, position: null, margins: { imBps: 500n, mmBps: 250n, tradeFeeBps: 10n } }));
     expect(byId("lean-market-info").textContent).toContain("close your whole position");
-    typeSize("2.5");
-    fireEvent.click(byId("lean-open-submit"));
-    expect(trade).toHaveBeenCalledWith(k, true, 2_500_000n, quoteFor(open, true, 2_500_000n)!.limitPx, expect.any(Function));
-    side(false); typeSize("2.5");
-    fireEvent.click(byId("lean-open-submit"));
-    expect(trade).toHaveBeenLastCalledWith(k, false, 2_500_000n, quoteFor(open, false, 2_500_000n)!.limitPx, expect.any(Function));
-    fireEvent.click(byId("lean-close-position"));
-    expect(closePosition).toHaveBeenCalledWith(k);
-    done();
-    await show(item({ position: null }));
-    expect(screen.queryByTestId("lean-close-position")).toBeNull();
+    expect(screen.queryByTestId("seat-close")).toBeNull();
     done();
   });
 });

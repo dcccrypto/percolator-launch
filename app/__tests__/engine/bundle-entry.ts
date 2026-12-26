@@ -1,6 +1,6 @@
 // Entry of __tests__/engine/browser-bundle.test.ts: the engine / add-on code the Lean pages ship to the browser.
 import * as lean from "@percolator/lean";
-import * as plans from "@/lib/engine/addons/launcher/plans";
+import * as plans from "@/lib/engine/addons/token-launch/plans";
 import * as rc from "@/lib/engine/addons/views/rc";
 import * as funding from "@/lib/engine/addons/views/funding";
 import * as errors from "@/lib/engine/addons/errors";

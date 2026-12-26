@@ -1,19 +1,14 @@
 // @vitest-environment happy-dom
-/** Review round 4 on #4051 (N1..N3 + the limitPx 0n guard): per-case no-prices line, launcher re-check at two commitments and after a wait, 0n limit. No validator. */
+/** Review round 4 on #4051 (N1): the per-case no-prices line. No validator. */
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { companions } from "@percolator/lean";
 import { tradeGate, noPricesLine, NO_PRICES_LINE, NO_PRICES_LINE_CLOSE_ON } from "@/lib/engine/addons/views/quote";
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
-import { renderTrade, byId, someone } from "../helpers/trade-page";
+import { renderTrade, byId, someone, page, seatDesk } from "../helpers/trade-page";
 import { limitsView } from "@/lib/engine/addons/views/limits";
 import { fundingView } from "@/lib/engine/addons/views/funding";
-import { rcTradeFlow } from "@/lib/engine/addons/views/rc";
-import { launchMarketFlow } from "@/lib/engine/addons/launcher/flows";
-import { newLaunchSession, DEFAULT_LAUNCH } from "@/lib/engine/addons/launcher/plans";
-import { memoryLaunchStore } from "@/lib/engine/addons/launcher/store";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import { fixtureLimits } from "./limits-fixture";
@@ -22,13 +17,10 @@ vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../h
 vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
 vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../helpers/trade-page")).chart());
 vi.mock("@/hooks/lean/useIndexStats", async (orig) => (await import("../helpers/trade-page")).indexStats(orig));
+vi.mock("@/hooks/lean/addons/useSeat", async (orig) => (await import("../helpers/trade-page")).seat(orig));
 vi.mock("next/navigation", async () => (await import("../helpers/trade-page")).navigation());
 vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helpers/trade-page")).shared(orig));
-vi.mock("@/lib/engine/addons/launcher/plans", async (orig) => {
-  const m = await orig<typeof import("@/lib/engine/addons/launcher/plans")>();
-  return { ...m, launchEnv: async () => ({ launcher: (globalThis as never as { __L: PublicKey }).__L, cfgKey: (globalThis as never as { __C: PublicKey }).__C }), buildLaunchPlans: () => [{ label: "create", instructions: [], signers: [] }, { label: "init", instructions: [], signers: [] }] };
-});
-afterEach(() => { cleanup(); });
+afterEach(() => { cleanup(); page.desk = {}; });
 const U = 1_000_000n;
 const k = () => Keypair.generate().publicKey;
 
@@ -42,53 +34,17 @@ describe("N1: the no-prices line says what is true about Close", () => {
   const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: 0n as never };
   const item = (o: Partial<MarketItem>): MarketItem => ({
     address: new PublicKey("11111111111111111111111111111112"), label: "Test", markPrice: 100n * U, funding: fundingView(null as unknown as RelayCfg, fm as never, 1040n), relayCfg: null,
-    limits: limitsView(fixtureLimits), limitsInput: fixtureLimits, riskCfg: k(), position: null, nowSlot: 300n, ...o,
+    limits: limitsView(fixtureLimits), limitsInput: fixtureLimits, riskCfg: k(), position: null, nowSlot: 300n, bySeat: true, status: 0, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n }, ...o,
   });
   it("ticket: with a position Close is on and the line says so; without one there is no Close and the line says so", async () => {
-    await renderTrade(item({ limitsInput: null, limits: null, position: { side: "long", notional: 1n } }), { wallet: someone(), LeanTrade });
-    expect(byId("lean-close-position")).toBeEnabled();
-    expect(byId("lean-ticket-block").textContent).toBe(NO_PRICES_LINE_CLOSE_ON);
-    cleanup(); __forgetTypedForTest();
-    await renderTrade(item({ limitsInput: null, limits: null, position: null }), { wallet: someone(), LeanTrade });
-    expect(screen.queryByTestId("lean-close-position")).toBeNull();
-    expect(byId("lean-ticket-block").textContent).toBe(NO_PRICES_LINE);
-  });
-});
-
-describe("N2: the launcher re-checks the record at processed and confirmed and once more after a wait", () => {
-  const launcher = k(), cfgKey = k(), creator = k();
-  (globalThis as never as { __L: PublicKey }).__L = launcher; (globalThis as never as { __C: PublicKey }).__C = cfgKey;
-  const inputs = { feed: { label: "BTC", symbol: "BTC", feed: k(), feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 }, feedPrice: 100_000_000n, ...DEFAULT_LAUNCH };
-  const mkRec = (market: PublicKey, c: PublicKey) => { const b = Buffer.alloc(companions.launcher.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); b[5] = 0; market.toBuffer().copy(b, 40); c.toBuffer().copy(b, 72); return { owner: launcher, data: b }; };
-  const inUse = () => Object.assign(new Error("Transaction simulation failed"), { logs: ["Allocate: account Address { address: X, base: None } already in use"] });
-  it("the first re-check (both commitments) misses, the read after the wait sees our record: step 2 goes out, one wait", async () => {
-    const store = memoryLaunchStore(), s = newLaunchSession(inputs as never, creator);
-    const seen: string[] = [], waits: number[] = []; let sends = 0, phase = 0;
-    const conn = { getAccountInfo: async (_k: unknown, c: string) => { seen.push(c); return phase === 1 ? mkRec(s.market.publicKey, creator) : null; } };
-    const sender = async () => { if (++sends === 1) { phase = 0; throw inUse(); } return { signature: "s2" }; };
-    const ctx = { conn, lean: { isTransientError: () => false, explainError: () => "x" }, dep: {} };
-    const sleep = async (ms: number) => { waits.push(ms); phase = 1; };
-    const r = await launchMarketFlow({ ctx: ctx as never, wallet: { publicKey: creator } as never, sender: sender as never, sleep }, inputs as never, s, store);
-    expect(seen).toEqual(["confirmed", "processed", "confirmed", "processed"]); // resume read, then the re-check
-
-    expect(waits).toEqual([1500]);
-    expect(sends).toBe(2); expect(r.session.done).toEqual([true, true]);
-  });
-  it("a record that is not ours after the wait too: the session is dropped (no extra wait forever)", async () => {
-    const store = memoryLaunchStore(), waits: number[] = [];
-    const conn = { getAccountInfo: async () => ({ owner: k(), data: Buffer.alloc(0) }) };
-    const ctx = { conn, lean: { isTransientError: () => false, explainError: () => "x" }, dep: {} };
-    await expect(launchMarketFlow({ ctx: ctx as never, wallet: { publicKey: creator } as never, sender: (async () => { throw inUse(); }) as never, sleep: async (ms: number) => { waits.push(ms); } }, inputs as never, undefined, store)).rejects.toThrow(/already|in use|start/i);
-    expect(waits).toEqual([1500]);
-  });
-});
-
-describe("hardening: a passed limitPx of 0n is never sent as 'no limit' on an opening order", () => {
-  it("falls back to the derived limit", async () => {
-    const sent: Array<bigint | undefined> = [];
-    const d = { ctx: { lean: { findAccount: async () => ({ address: k() }), isTransientError: () => false, explainError: () => "x" }, dep: {} } as never, wallet: { publicKey: k() } as never, sender: (async () => ({ signature: "s" })) as never, sleep: async () => {} };
-    const io = { read: (async () => ({ input: fixtureLimits, marketAddress: k() })) as never, plan: (async (_c: unknown, p: { limitPx?: bigint }) => { sent.push(p.limitPx); return { label: "x", signers: [], instructions: [] }; }) as never };
-    await rcTradeFlow(d as never, { cfgAddress: k(), buys: true, qty: U, limitPx: 0n }, io);
-    expect(sent[0]).toBeGreaterThan(0n);
+    const view = seatDesk().view;
+    page.desk = { view: { ...view, account: { ...view.account, positions: [{ side: "long", size: U, closeSize: U, notional: 100n * U, pnl: 0n }] } } };
+    await renderTrade(item({ limitsInput: null, limits: null }), { wallet: someone(), LeanTrade });
+    expect(byId("seat-open-close")).toBeEnabled();
+    expect(byId("seat-stop").textContent).toBe(NO_PRICES_LINE_CLOSE_ON);
+    cleanup(); __forgetTypedForTest(); page.desk = {};
+    await renderTrade(item({ limitsInput: null, limits: null }), { wallet: someone(), LeanTrade });
+    expect(screen.queryByTestId("seat-open-close")).toBeNull();
+    expect(byId("seat-stop").textContent).toBe(NO_PRICES_LINE);
   });
 });

@@ -15,8 +15,6 @@ vi.mock("@/lib/config", async (orig) => ({ ...(await orig<object>()), getConfig:
 import { withTransientRetry } from "@/lib/errorMessages";
 import { sendWithRetry } from "@/lib/engine/send";
 import { signAndSendFirst } from "@/lib/engine/addons/launcher/open";
-import { retryOnStaleFeed } from "@/lib/engine/addons/launcher/flows";
-import { retryReduceOnStale } from "@/lib/engine/addons/views/rc";
 import { markRefusedAfterSigning } from "@/lib/error-text";
 import { isPortfolioIdRace } from "@/lib/first-trade";
 import { sendWithUtilFeeRetry } from "@/lib/limits/trade-fee-resolve";
@@ -76,9 +74,8 @@ const SENDERS: Record<string, (n: Net) => Promise<unknown>> = {
   "earn, harvest first (sendWithHarvestOn84)": (n) => sendWithHarvestOn84({ build: async () => [ix()], send: () => plain(n)(), isHarvestPendingRefusal: failedWith(84) }),
   "earn, program upgraded (sendWithUpgradeRetry)": (n) => sendWithUpgradeRetry(() => plain(n)(), failedWith(91)),
   "Lean trade, deposit, withdraw, earn (sendWithRetry)": (n) => sendWithRetry({ adapter: engine, connection: n.conn, wallet: n.wallet, plan, sleep }),
-  "Lean close and reduce (retryReduceOnStale)": (n) => retryReduceOnStale(true, () => sendWithRetry({ adapter: { ...(engine as object), isTransientError: () => false } as never, connection: n.conn, wallet: n.wallet, plan, sleep }), async () => {}),
-  "Lean launch, two approvals (signAndSendFirst in retryOnStaleFeed)": (n) =>
-    retryOnStaleFeed(() => signAndSendFirst(launchDeps(n), [{ label: "open", instructions: [ix()], signers: [] }], () => {})({ connection: n.conn, wallet: n.wallet, plan: { label: "price", instructions: [ix()], signers: [] } } as never), undefined, { sleep, cancelled: () => false }),
+  "Lean launch, two approvals (signAndSendFirst)": (n) =>
+    signAndSendFirst(launchDeps(n), [{ label: "open", instructions: [ix()], signers: [] }], () => {})({ connection: n.conn, wallet: n.wallet, plan: { label: "price", instructions: [ix()], signers: [] } } as never),
   "orders of 3+ legs (sendLegGroups in the ticket's loop)": (n) => withTransientRetry(() => sendLegGroups({ legs: [1, 2, 3], buildGroupIxs: () => [ix()] }, {
     simulate: async () => ({ err: null, logs: [], consumed: 5_000, simulated: true }) as never, refusal: () => new Error("refused"),
     buildTx: (instructions, computeUnits) => buildBatchTx({ instructions, computeUnits, priorityFeeMicroLamports: 1, blockhash: Keypair.generate().publicKey.toBase58(), feePayer: n.kp.publicKey }),
@@ -147,7 +144,7 @@ describe.each(Object.entries(SENDERS))("%s", (_name, send) => {
 describe("what still repeats by itself: a definite refusal of the first post, nothing re-sent", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
-  it.each(["sendTx", "ticket and close (withTransientRetry)", "Lean trade, deposit, withdraw, earn (sendWithRetry)", "Lean launch, two approvals (signAndSendFirst in retryOnStaleFeed)"])("%s: an expired transaction is signed once more", async (name) => {
+  it.each(["sendTx", "ticket and close (withTransientRetry)", "Lean trade, deposit, withdraw, earn (sendWithRetry)", "Lean launch, two approvals (signAndSendFirst)"])("%s: an expired transaction is signed once more", async (name) => {
     const n = network([EXPIRED], "never seen", false);
     expect((await run(SENDERS[name], n)).error).toBeUndefined();
     expect(n.opened).toBe(2);

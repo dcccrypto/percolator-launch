@@ -1,5 +1,5 @@
 // @vitest-environment node
-/** No press in this app ends a market. On an old price the pool still takes back what it sold, at the last price; what cannot go that way waits for a price. The real exit planner on account bytes. */
+/** No press in this app ends a market: on an old price the exit waits for a price. The real exit planner on account bytes. */
 import { describe, it, expect, beforeEach } from "vitest";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, TransactionInstruction } from "@solana/web3.js";
 import { MktOff, PflOff, LegOff, companions } from "@percolator/lean";
@@ -7,11 +7,10 @@ import { rcCfgBytes, portfolioBytes, marketBytes } from "./rc-bytes";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { sendPlan, noteCore } from "@/lib/engine/send";
 import { planRcExit, NoPriceError, clearWaitsLine } from "@/lib/engine/addons/views/rc";
-import { EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 
 const k = () => Keypair.generate().publicKey, U = 1_000_000n, RC = companions.riskController;
 const P = { percolator: k(), dex: k(), market: k(), lp: k(), rcProg: k() }, cfg = k(), owner = k(), account = k(), rec = RC.deriveTakerRec(P.rcProg, cfg, account)[0];
-const LONG = 1, SHORT = 2, TRADE = 1, LIMIT = 200n, LAST = 1_000n;
+const LONG = 1, SHORT = 2, LIMIT = 200n, LAST = 1_000n;
 
 /** the holder is long `mine`, `covered` of it bought from the pool; the pool holds `pool` on `poolSide` */
 let w: { mine: bigint; covered: bigint; pool: bigint; poolSide: number; age: bigint; /** the holder's leg after auto-deleveraging: nothing to trade, `loss` USDC atoms unpaid beyond the collateral */ dead?: { loss: bigint; buffer: bigint; status?: number } }, sent: { program: string; op: number }[][];
@@ -43,32 +42,18 @@ const ctx = () => ({
 const press = async (qty?: bigint) => {
   const plan = await planRcExit(ctx(), { owner, account, cfgAddress: cfg, qty });
   sent.push(plan.instructions.map((i) => ({ program: i.programId.equals(P.rcProg) ? "pool" : "core", op: i.data[0]! })));
-  if (sent.at(-1)!.some((i) => i.program === "pool" && i.op === TRADE)) { const q = [w.mine, w.covered, w.pool].reduce((x, y) => (x < y ? x : y)); w = { ...w, mine: w.mine - q, covered: w.covered - q, pool: w.pool - q }; } else w.mine = 0n;
   return plan;
 };
 const said = (p: Promise<unknown>) => p.then(() => "sent", (e: Error) => e.message);
-const order = [[{ program: "pool", op: TRADE }]];
 beforeEach(() => { sent = []; w = { mine: 5n * U, covered: 5n * U, pool: 6n * U, poolSide: SHORT, age: 5_000n }; });
 
 describe("closing on a price that is too old", () => {
-  it("what was bought from the pool goes back to it", async () => {
-    await press(); expect(sent).toEqual(order); expect(w.mine).toBe(0n);
-    expect(EXIT_WINDOW_TEXT).not.toMatch(/all of this needs a (fresh|recent) price|wind-down/i);
-  });
-  it("the pool can take a part: that part goes, the rest waits for a price", async () => {
-    w.pool = 3n * U;
-    expect((await press()).rest).toBe(2n * U);
-    expect(sent).toEqual(order); expect(w.mine).toBe(2n * U);
-    expect(await said(press())).toBe("Your position cannot be closed now: the market's price is 33 min old, and the pool does not take it at that price. Nothing was sent and your position is unchanged. Try again when a new price arrives.");
-    expect(sent).toEqual(order);
-  });
   for (const [name, now] of [["the pool is on the same side", { poolSide: LONG }], ["the pool holds nothing", { pool: 0n }], ["none of it was bought from the pool", { covered: 0n }]] as const) it(`${name}: nothing is sent, however often it is pressed`, async () => {
     w = { ...w, ...now };
     for (let i = 0; i < 3; i++) expect(await said(press())).toBe("Your position cannot be closed now: the market's price is 33 min old, and the pool does not take it at that price. Nothing was sent and your position is unchanged. Try again when a new price arrives.");
     await expect(press()).rejects.toBeInstanceOf(NoPriceError);
     await expect(press(U)).rejects.toBeInstanceOf(NoPriceError); // the client's own words for a part offer to end the market
     expect(sent).toEqual([]);
-    w = { ...w, covered: 5n * U, pool: 6n * U, poolSide: SHORT }; await press(); expect(sent).toEqual(order);
   });
 });
 

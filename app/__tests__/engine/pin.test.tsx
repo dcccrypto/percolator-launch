@@ -11,7 +11,7 @@ import { LEAN_GENESIS } from "@/lib/engine/cluster";
 import { __setEngineForTest } from "@/lib/engine/config";
 import { createEngineAdapter, leanManifestOf } from "@/lib/engine/loader";
 import { loadAddonDeployment } from "@/lib/engine/addons/deployment";
-import { manifestAccountRoles } from "@/lib/engine/pin";
+import { assertAccountPin, manifestAccountRoles } from "@/lib/engine/pin";
 
 afterEach(() => { __setEngineForTest(null); vi.unstubAllEnvs(); });
 
@@ -128,19 +128,19 @@ describe("round 2: account-level ids (F1), pyth feeds (F2), pin.programs keys (F
   const marketRoles = (m: any) => Object.fromEntries(Object.entries(m.markets.SOL).filter(([k]) => /^(market|adapterCfg|rewardCfg|insPool|bufPool)$/.test(k)).map(([k, v]) => [`markets.SOL.${k}`, v as string]));
   it("F1: mainnet refuses a flat manifest's market account ids unless pin.accounts names them equal", async () => {
     __setEngineForTest("lean"); setCluster("mainnet-beta");
-    const ok = conn(LEAN_GENESIS["mainnet-beta"]), m = await flat();
+    const m = await flat(), check = () => assertAccountPin(leanManifestOf(m), "mainnet-beta");
     const base = JSON.parse(await pinOf(MAIN())); delete base.accounts;
     const pin = (accounts?: Record<string, string>) => vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ ...base, accounts }));
     pin();
-    await expect(createEngineAdapter(ok, m)).rejects.toThrow(/does not pin it under "accounts"/);
+    expect(check).toThrow(/does not pin it under "accounts"/);
     const accounts = { ...marketRoles(m), ...makerRoles(m) };
     pin(accounts);
-    expect((await createEngineAdapter(ok, m)).kind).toBe("lean");
+    expect(check).not.toThrow();
     pin({ ...accounts, "markets.SOL.bufPool": rnd() });
-    await expect(createEngineAdapter(ok, m)).rejects.toThrow(/markets\.SOL\.bufPool .* is not the pinned one/);
+    expect(check).toThrow(/markets\.SOL\.bufPool .* is not the pinned one/);
     const partial = { ...accounts } as Record<string, string>; delete partial["markets.SOL.market"];
     pin(partial);
-    await expect(createEngineAdapter(ok, m)).rejects.toThrow(/markets\.SOL\.market/);
+    expect(check).toThrow(/markets\.SOL\.market/);
   });
   it("F1: mainnet refuses a maker (the account and quote settings every trade goes against) that is not pinned equal", async () => {
     __setEngineForTest("lean"); setCluster("mainnet-beta");
@@ -151,12 +151,12 @@ describe("round 2: account-level ids (F1), pyth feeds (F2), pin.programs keys (F
       await expect(createEngineAdapter(ok, m), role).rejects.toThrow(/is not the pinned one/);
     }
   });
-  it("F1: a devnet flat manifest builds without a pin, and an account pin is enforced when set", async () => {
+  it("F1: a devnet flat manifest needs no pin, and an account pin is enforced when set", async () => {
     __setEngineForTest("lean"); setCluster("devnet");
-    const ok = conn(LEAN_GENESIS.devnet), m = { ...(await flat()), cluster: "devnet", network: "devnet", genesisHash: LEAN_GENESIS.devnet } as any;
-    expect((await createEngineAdapter(ok, m)).kind).toBe("lean");
+    const m = { ...(await flat()), cluster: "devnet", network: "devnet", genesisHash: LEAN_GENESIS.devnet } as any, check = () => assertAccountPin(leanManifestOf(m), "devnet");
+    expect(check).not.toThrow();
     vi.stubEnv("NEXT_PUBLIC_LEAN_PIN", JSON.stringify({ accounts: { "markets.SOL.market": rnd() } }));
-    await expect(createEngineAdapter(ok, m)).rejects.toThrow(/markets\.SOL\.market .* is not the pinned one/);
+    expect(check).toThrow(/markets\.SOL\.market .* is not the pinned one/);
   });
   const feedMain = () => { const m = MAIN(); const f = m.pythFeeds.SOL; return { m, pda: f.pda as string, feedId: f.feedId as string }; };
   const fullAddons = async (m: any) => {

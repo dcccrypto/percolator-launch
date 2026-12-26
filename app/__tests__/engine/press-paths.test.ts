@@ -47,7 +47,7 @@ describe("every signing path uses the press", () => {
   // the Lean folders, and any other page, component or hook that reaches into the engine
   const ui = [...walk("hooks/lean"), ...walk("components/lean"), ...["app", "components", "hooks"].flatMap(walk).filter((f) => !/^(hooks|components)\/lean\//.test(f) && /from "@\/lib\/engine\//.test(code(f)))];
   it("finds the flows and the pages that start them", () => {
-    for (const n of ["rcTradeFlow", "closeRcPositionFlow", "withdrawPress", "openTradingFlow", "launchTokenFlow", "depositFlow", "closeFlow", "seatOrder", "crankRelayFlow"]) expect(FLOWS).toContain(n);
+    for (const n of ["withdrawPress", "openTradingFlow", "launchTokenFlow", "seatOrder", "crankRelayFlow"]) expect(FLOWS).toContain(n);
     expect(ui.filter((f) => FLOWS.some((n) => new RegExp(`(?<![\\w.])${n}\\(`).test(code(f)))).length).toBeGreaterThanOrEqual(6);
   });
   it.each(ui)("%s", (file) => expect(uiFaults(code(file))).toEqual([]));
@@ -61,7 +61,7 @@ describe("every signing path uses the press", () => {
   });
   it("would catch a new path that goes round it", () => {
     expect(uiFaults(`await runPlan({ ctx, wallet: { ...w, publicKey: wallet } }, "x", plan);`)).toHaveLength(2);
-    expect(uiFaults(`await depositFlow({ adapter, connection, wallet }, amount);`)).toHaveLength(1);
+    expect(uiFaults(`await openTradingFlow({ adapter, connection, wallet }, amount);`)).toHaveLength(1);
     expect(uiFaults(`const t = await wallet.signTransaction(tx);`)).toHaveLength(1);
     expect(uiFaults(`await runPlan({ ctx, ...press().deps(w, owner) }, "x", plan);`)).toEqual([]);
   });
