@@ -52,7 +52,7 @@ const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they sta
         {it.funding.kind === "relay" && it.funding.dtSlots > 750n && !(it.bySeat && !away) && <Notice tone="warn" testid="lean-stale">Price last updated about {slotsAge(it.funding.dtSlots)} ago. The mark and funding are not moving.</Notice>}
       </>}
     {openBlockLine(noted(it)) && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
-    {flags && it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="px-1.5 text-[12px] text-warn">This token: {flagWords(it.flags).join(", ")}</p> : null}
+    {flags && it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="px-1.5 text-label text-warn">This token: {flagWords(it.flags).join(", ")}</p> : null}
     {/* "not listed" is said by the line above; the short word under it would say it again */}
     {noted(it).unlisted && !noted(it).priceCheck ? null : <MarketWarnings it={noted(it)} />}
   </div>

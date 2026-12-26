@@ -27,7 +27,7 @@ export const LeverSlider: FC<{ min: number; max: number; /** leverage of the siz
     <div data-testid="seat-lever-block">
       {none ? <><div className="flex items-baseline justify-between gap-2"><span className="text-soft">Leverage</span><span data-testid="seat-lever-now" className="fig text-lead font-medium">{shown}</span></div><div className="text-label text-soft">{reason}</div></>
         : <Slider id="seat-lever" label="Leverage" testid="seat-lever" shownTestid="seat-lever-now" title="The position's value divided by your money behind it in this market" min={min} max={Math.max(max, below ? market! : max)} room={max} value={at} disabled={disabled} text={x === null ? "no size yet" : leverText(x)} shown={shown} onChange={onPick} from={end || asked ? reason : null} to={most} />}
-      {open ? <p data-testid="seat-lever-why" className="mt-1 text-[12px] leading-4 text-soft">{long}</p> : null}
+      {open ? <p data-testid="seat-lever-why" className="mt-1 text-label text-soft">{long}</p> : null}
     </div>
   );
 };

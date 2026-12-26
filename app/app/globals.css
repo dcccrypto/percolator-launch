@@ -263,6 +263,7 @@ html {
   /* type: size / line. Weights 400, 500, 600 */
   --text-label: 11.5px;  --text-label--line-height: 15px;
   --text-body: 13px;     --text-body--line-height: 18px;
+  --text-cell: 0.96em;   /* a figure in a line of words: its digits are wider than the letters beside them */
   --text-lead: 15px;     --text-lead--line-height: 20px;
   --text-market: 17px;   --text-market--line-height: 22px;
   --text-price: 21px;    --text-price--line-height: 24px;

@@ -12,7 +12,7 @@ import { ActionStatus, usd } from "../ui";
 import { AfterOrderLines } from "./AfterOrderLines";
 import { useCoreOrder, type Markets } from "./core-order";
 
-const line = "text-[12px] leading-4 text-warn";
+const line = "text-label text-warn";
 export const CoreTicket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys: (v: boolean) => void }> = ({ it, m, buys, setBuys }) => {
   const { a, seatsOnly, box, inUsd, equity, max, noFree, size, per, q, connected, hasAccount, busy, blocked, gate, tooBig, notional, asset, feeBps, spreadBps, canSend, flip, setQty, lev, maxLev, setLev, send, held } = useCoreOrder({ it, m, buys });
   return (
@@ -26,7 +26,7 @@ export const CoreTicket: FC<{ it: MarketItem; m: Markets; buys: boolean; setBuys
         <Quick label="A share of the largest order" disabled={!max || box.locked} items={[10n, 25n, 50n, 90n].map((p) => ({ label: `${p}%`, testid: `lean-size-pct-${p}`, say: `${p}% of the largest order`, onPick: () => { if (max) setQty((max * p) / 100n); } }))} />
       </div>
       <Slider id="lean-leverage" label="Leverage" testid="lean-leverage-slider" shownTestid="lean-leverage" title="Order value divided by the money it can use" min={0} max={maxLev || 1} value={Math.min(lev, maxLev || 1)} disabled={maxLev <= 0 || box.locked} text={leverText(lev)} onChange={setLev}
-        shown={<>{equity > 0n ? (lev > 100 ? ">100×" : leverText(lev)) : "–"} <span className="text-soft">/ {maxLevText(it).replace("x", "×")}</span></>} />
+        shown={<>{equity > 0n ? (lev > 100 ? ">100×" : leverText(lev)) : "–"} <span className="text-soft">/ {maxLevText(it)}</span></>} />
       <Facts boxed>
         <Fact label="You get in at" testid={gate.quote ? "lean-quote" : undefined}>{gate.quote ? <>{tokenPxText(gate.quote.px, per)} <span className="text-soft">/ {tokenLimitText(gate.quote.limitPx, buys, per)}</span></> : "–"}</Fact>
         {feeBps !== undefined && spreadBps !== undefined && <Fact label="Fee / spread" testid="lean-cost-line">{(Number(feeBps) / 100).toFixed(2)}% / {(Number(spreadBps) / 100).toFixed(2)}%</Fact>}

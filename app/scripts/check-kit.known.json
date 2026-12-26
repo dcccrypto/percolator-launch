@@ -1,7 +1,4 @@
 {
- "components/lean/addons/ClosedSeats.tsx": {
-  "size": 8
- },
  "components/lean/addons/LaunchSettings.tsx": {
   "control": 4
  },
@@ -9,12 +6,10 @@
   "control": 1
  },
  "components/lean/addons/LeverSlider.tsx": {
-  "control": 1,
-  "size": 1
+  "control": 1
  },
  "components/lean/addons/SeatTicket.tsx": {
-  "control": 1,
-  "size": 15
+  "control": 1
  },
  "components/lean/app/markets/MarketTable.tsx": {
   "control": 1
@@ -29,9 +24,6 @@
  "components/lean/app/pages/LeanPortfolio.tsx": {
   "size": 2
  },
- "components/lean/app/pages/LeanTrade.tsx": {
-  "size": 1
- },
  "components/lean/app/pages/portfolio/History.tsx": {
   "control": 1,
   "size": 4
@@ -40,32 +32,14 @@
   "control": 1,
   "size": 10
  },
- "components/lean/app/PositionCells.tsx": {
-  "size": 9
- },
  "components/lean/app/shared.tsx": {
-  "control": 4,
-  "size": 10
- },
- "components/lean/app/SplitLine.tsx": {
-  "size": 1
- },
- "components/lean/app/terminal/InfoSheet.tsx": {
-  "size": 1
+  "control": 2
  },
  "components/lean/app/terminal/Phone.tsx": {
-  "control": 1,
-  "size": 3
- },
- "components/lean/app/terminal/Positions.tsx": {
-  "size": 5
+  "control": 1
  },
  "components/lean/app/terminal/Rail.tsx": {
-  "control": 2,
-  "size": 2
- },
- "components/lean/app/terminal/Trades.tsx": {
-  "size": 4
+  "control": 2
  },
  "components/lean/app/TokenImg.tsx": {
   "size": 1
@@ -74,27 +48,13 @@
   "control": 4
  },
  "components/lean/app/trade/chart/ChartKey.tsx": {
-  "control": 1,
-  "size": 2
- },
- "components/lean/app/trade/CoreTicket.tsx": {
-  "size": 1
- },
- "components/lean/app/trade/LeanChart.tsx": {
-  "size": 1
- },
- "components/lean/app/trade/LookMarket.tsx": {
-  "size": 3
+  "control": 1
  },
  "components/lean/app/trade/MarketBar.tsx": {
   "control": 1
  },
- "components/lean/app/trade/MarketInfo.tsx": {
-  "size": 2
- },
  "components/lean/app/ui.tsx": {
-  "code": 1,
-  "size": 5
+  "code": 1
  },
  "components/lean/shell/TopBar.tsx": {
   "control": 2

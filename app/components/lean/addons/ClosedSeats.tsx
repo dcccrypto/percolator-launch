@@ -102,7 +102,7 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
   };
   const line = "flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-[var(--border)] px-4 py-3 sm:px-5";
   const label = (market: PublicKey, side?: ReactNode) => { const k = market.toBase58(), n = named(k); return <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} testid="closed-name" side={side} sub={<>Not listed any more · <AddressLine bare address={k} label="address" testid="closed-address" /></>} />; };
-  const sum = (what: string, v: bigint, testid: string) => <span className="text-[12px] text-[var(--text-secondary)]">{what} <span data-testid={testid} className="text-[14px] tabular-nums text-[var(--text)]" style={mono}>{usd(v)}</span></span>;
+  const sum = (what: string, v: bigint, testid: string) => <span className="text-label text-[var(--text-secondary)]">{what} <span data-testid={testid} className="text-body tabular-nums text-[var(--text)]" style={mono}>{usd(v)}</span></span>;
   const row = (s: Left) => {
     const id = s.address.toBase58(), closes = (step: Step) => CLOSES.has(step);
     const button = (step: Step, i: number) => <BusyButton key={step} size="sm" variant={i === 0 && !closes(step) ? "primary" : "secondary"} data-testid={`closed-seat-${BUTTON[step].id}`} disabled={busy !== null} busy={busy === id} onClick={() => void act(s, step)}>{buttonOf(step, !!s.position).label}</BusyButton>, why = whyOf(s);
@@ -110,14 +110,14 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
       <div key={id} data-testid="closed-seat" data-market={s.pool.market.toBase58()} className={line}>
         {label(s.pool.market, s.position ? <Side side={s.position.side} /> : null)}
         <span className="flex flex-wrap items-center gap-x-6 gap-y-3">
-          {s.position ? <span className="text-[12px] text-[var(--text-secondary)]">Size <span data-testid="closed-seat-position" data-side={s.position.side} className="text-[14px] tabular-nums text-[var(--text)]" style={mono}><span className="sr-only">{s.position.side} </span>{usd(s.position.notional)}</span></span> : null}
+          {s.position ? <span className="text-label text-[var(--text-secondary)]">Size <span data-testid="closed-seat-position" data-side={s.position.side} className="text-body tabular-nums text-[var(--text)]" style={mono}><span className="sr-only">{s.position.side} </span>{usd(s.position.notional)}</span></span> : null}
           {sum("Your money", s.worth > 0n ? s.worth : 0n, "closed-seat-worth")}
           <span className="flex flex-wrap gap-2">
             {(s.wait === "fill" || s.wait === "ask") && !s.steps.includes("finish") && <BusyButton size="sm" variant="secondary" data-testid="closed-seat-closing" disabled>{s.wait === "fill" ? "Closing…" : "A moment…"}</BusyButton>}
             {s.steps.map(button)}
           </span>
         </span>
-        {why && <p data-testid="closed-seat-why" className="w-full text-[12px] text-[var(--text-secondary)]">{why}</p>}
+        {why && <p data-testid="closed-seat-why" className="w-full text-label text-[var(--text-secondary)]">{why}</p>}
       </div>
     );
   };
@@ -127,11 +127,11 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
       {mine.map((p) => (
         <div key={p.cfg.toBase58()} data-testid="closed-pool" data-market={p.market.toBase58()} className={line}>
           {label(p.market)}
-          <span className="flex flex-wrap items-center gap-4">{sum("Your liquidity", p.capital + (p.locked ?? 0n), "closed-pool-worth")}<Link className="text-[13px] underline underline-offset-2" href="/portfolio#markets">Withdraw</Link></span>
+          <span className="flex flex-wrap items-center gap-4">{sum("Your liquidity", p.capital + (p.locked ?? 0n), "closed-pool-worth")}<Link className="text-body underline underline-offset-2" href="/portfolio#markets">Withdraw</Link></span>
         </div>
       ))}
-      {unread > 0 && <p data-testid="closed-seats-unread" className="border-t border-[var(--border)] px-4 py-3 text-[12px] text-[var(--warning)] sm:px-5">{unread === 1 ? "One account" : `${unread} accounts`} of yours could not be read. Trying again.</p>}
-      {said && <p data-testid="closed-seats-said" role="status" className={`border-t border-[var(--border)] px-4 py-3 text-[13px] sm:px-5 ${said.bad ? "text-[var(--short)]" : "text-[var(--long)]"}`}>{said.text}</p>}
+      {unread > 0 && <p data-testid="closed-seats-unread" className="border-t border-[var(--border)] px-4 py-3 text-label text-[var(--warning)] sm:px-5">{unread === 1 ? "One account" : `${unread} accounts`} of yours could not be read. Trying again.</p>}
+      {said && <p data-testid="closed-seats-said" role="status" className={`border-t border-[var(--border)] px-4 py-3 text-body sm:px-5 ${said.bad ? "text-[var(--short)]" : "text-[var(--long)]"}`}>{said.text}</p>}
     </div>
   );
 };

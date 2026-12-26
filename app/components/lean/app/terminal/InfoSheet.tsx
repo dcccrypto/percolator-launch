@@ -24,7 +24,7 @@ export const MarketFigures: FC<{ it: MarketItem }> = ({ it }) => {
       <Fact label="Open interest" sub="long / short"><OpenInterest it={it} /></Fact>
       <Fact label="Funding 1h" help="Paid all the time between longs and shorts, so that the price stays near the token's."><Funding it={it} /></Fact>
       <Fact label="Funding 8h" testid="lean-funding-8h"><Funding it={it} hours={8} /></Fact>
-      <Fact label="Highest leverage" help="Grows with the liquidity behind this market.">{maxLevText(it).replace("x", "×")}</Fact>
+      <Fact label="Highest leverage" help="Grows with the liquidity behind this market.">{maxLevText(it)}</Fact>
       <Fact label="Pool">{moneyText(it.limitsInput?.lpEquity ?? null)}</Fact>
       <Fact label="Loss buffer" help="Money that pays first when a trader loses more than they put in.">{moneyText(it.coreState?.buffer ?? null)}</Fact>
     </Facts>
@@ -34,7 +34,7 @@ export const InfoSheet: FC<{ open: boolean; onClose: () => void; it: MarketItem;
   <Sheet open={open} onClose={onClose} title={name} keep testid="lean-market-more-panel" width={420}>
     <MarketFigures it={it} />
     <div className="mt-3 flex flex-col gap-2">
-      {it.mint ? <div data-testid="lean-token-line" className="flex flex-wrap items-center gap-2 text-[12px] text-soft">Token <MintChip mint={it.mint} />{it.flags?.length ? <span>{flagWords(it.flags).join(", ")}</span> : null}</div> : null}
+      {it.mint ? <div data-testid="lean-token-line" className="flex flex-wrap items-center gap-2 text-label text-soft">Token <MintChip mint={it.mint} />{it.flags?.length ? <span>{flagWords(it.flags).join(", ")}</span> : null}</div> : null}
       <AddressLine address={it.address.toBase58()} />
     </div>
     {bare ? null : <div className="-mx-4 mt-3 border-t border-line"><MarketInfo it={it} m={m} /></div>}

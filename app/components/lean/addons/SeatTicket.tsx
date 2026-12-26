@@ -53,7 +53,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
           <Field id="seat-money" aria-label="You put in" label="You put in" testid="seat-money" unit="USDC" note={`Wallet ${a.tokenBalance == null ? "…" : usd(a.tokenBalance)}`} value={money ?? formatUnits(start, 6, 2)} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={walletMoney > 0n ? () => moneyBox.type(formatUnits(walletMoney, 6, 2)) : undefined} maxTestid="seat-money-max"
             error={typedFault(money) ?? (short ? `You only have ${usd(walletMoney)} in your wallet.` : undefined)} errorTestid="seat-money-short" />
           {faucet.enabled && (walletMoney === 0n || !!faucet.msg) && a.tokenBalance != null && (
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px] text-soft">
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-label text-soft">
               <Button size="s" kind="act" data-testid="seat-faucet" busy={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>{faucet.msg}
             </div>
           )}
@@ -87,7 +87,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
           <Button kind={buys ? "long" : "short"} size="l" full data-testid="seat-submit" className="h-auto! min-h-11 scroll-mb-20 whitespace-normal py-2 [&_.truncate]:whitespace-normal" disabled={!canSend} why={canSend || sending ? null : why} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : d.mayTrade ? "Sending" : "Confirm in wallet"} onClick={press}>{sending ? said.current : go}</Button>
           <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
           {/* below the button: it comes and goes with the price, and must not move it under a finger */}
-          {stop && !(it.walletUnknown && view === undefined && !late) && <p data-testid="seat-stop" className="mt-1.5 text-[12px] leading-4 text-warn">{stopSaid(stop, inUsd && max !== null && max > 0n ? usd((max * base) / 1_000_000n) : null)}</p>}
+          {stop && !(it.walletUnknown && view === undefined && !late) && <p data-testid="seat-stop" className="mt-1.5 text-label text-warn">{stopSaid(stop, inUsd && max !== null && max > 0n ? usd((max * base) / 1_000_000n) : null)}</p>}
           {networkWarning && <p data-testid="seat-wrong-network" role="alert" className="mt-1.5 text-label text-warn">{networkWarning}</p>}
         </div>
       )}
@@ -95,7 +95,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
       {d.under && (!pos || d.under.two || d.under.forced) && <Notice tone="warn" testid="seat-under">{underText(d.under, it.margins ? closeLine(it.margins, !!it.limitsInput?.book) : null, per, asset)} <a className="underline" href={explorerTx(d.under.sig)} target="_blank" rel="noreferrer">View</a></Notice>}
       {d.status && (silent ? <div hidden data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage}>{d.status.text}</div> /* read by the journeys (e2e); people and screen readers have the toast */ : <SeatStatusLine d={d} />)}
 
-      <details className="group text-[12px] text-soft" data-testid="seat-more">
+      <details className="group text-label text-soft" data-testid="seat-more">
         <summary className={`flex min-h-7 cursor-pointer select-none list-none items-center gap-1 rounded-[3px] hover:text-ink pointer-coarse:min-h-10 [&::-webkit-details-marker]:hidden ${ring}`}><Icon name="right" size={12} className="transition-transform duration-[120ms] group-open:rotate-90" />More about this order</summary>
         <Facts className="py-1">
           <Fact label={buys ? "You pay at most" : "You get at least"} testid="seat-worst">{q && !gate.block ? tokenLimitText(worst, buys, per) : "–"}</Fact>
@@ -116,7 +116,7 @@ export const SeatTicket: FC<{ it: MarketItem; d: SeatDesk; buys: boolean; setBuy
 };
 
 export const SeatStatusLine: FC<{ d: Pick<SeatDesk, "status"> }> = ({ d }) => d.status ? (
-  <div data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage} role="status" aria-live="polite" className={`rounded-btn border px-3 py-2 text-[12px] leading-4 ${d.status.tone === "bad" ? "border-short/40 text-short" : d.status.tone === "good" ? "border-line text-long" : "border-line text-soft"}`}>
+  <div data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage} role="status" aria-live="polite" className={`rounded-btn border px-3 py-2 text-label ${d.status.tone === "bad" ? "border-short/40 text-short" : d.status.tone === "good" ? "border-line text-long" : "border-line text-soft"}`}>
     {d.status.text}{d.status.tx ? <> · <a data-testid="seat-status-tx" className="underline" href={explorerTx(d.status.tx)} target="_blank" rel="noreferrer">View</a></> : null}
     {d.status.stage === "filled" || d.status.stage === "confirmed" ? <span data-testid="seat-status-sure" className="mt-0.5 block text-soft">{d.status.stage === "confirmed" ? "confirmed" : "answered"}{d.status.ms !== undefined ? ` in ${(d.status.ms / 1000).toFixed(1)} s` : ""}</span> : null}
   </div>
@@ -163,7 +163,7 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
       <Notice tone="warn">{ended ? ENDED : NOTHING_LEFT}<Button size="s" className="mt-2" data-testid="seat-clear" disabled={d.busy !== null} busy={d.busy === "clear"} onClick={() => void d.clear()}>{ended ? "Take it out" : "Clear it away"}</Button></Notice>
     </div>
   );
-  const noPrice = endIn !== undefined && <p data-testid="seat-end-in" className="mt-2 text-[12px] leading-4 text-warn">{noPriceYet(slotsToText(endIn))}</p>;
+  const noPrice = endIn !== undefined && <p data-testid="seat-end-in" className="mt-2 text-label text-warn">{noPriceYet(slotsToText(endIn))}</p>;
   let asked: ReactNode = null;
   if (s.asked) {
     if (steps.includes("again")) return (
@@ -206,7 +206,7 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
             <span>Your <span className={`font-semibold ${pos.side === "long" ? "text-long" : "text-short"}`}>{pos.side}</span></span>
             {entry !== null && <span>got in at <span data-testid="seat-entry" className="fig text-ink">{px(entry)}</span></span>}
           </div>
-          {comes !== null && <p data-testid="seat-close-result" className="fig mt-0.5 text-right text-lead font-medium"><span className="font-sans text-[12px] font-normal tracking-normal text-soft">All of it: about </span><span style={{ color: pnlTone(comes) }}>{pnlText(comes)}</span><span className="font-sans text-[12px] font-normal tracking-normal text-soft"> {so!.funding === null ? "before funding" : "net"}</span></p>}
+          {comes !== null && <p data-testid="seat-close-result" className="fig mt-0.5 text-right text-lead font-medium"><span className="font-sans text-label font-normal tracking-normal text-soft">All of it: about </span><span style={{ color: pnlTone(comes) }}>{pnlText(comes)}</span><span className="font-sans text-label font-normal tracking-normal text-soft"> {so!.funding === null ? "before funding" : "net"}</span></p>}
           {at && <SplitLine p={at} testid="seat-split" className="mt-0.5 justify-end" />}
         </div>
       )}
@@ -216,13 +216,13 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
           {byWallet ? "Close with your wallet" : `Close all ${usd(worth(100), worth(100) < 1_000_000_000n ? 2 : 0)}`}
         </Button>
       </div>
-      <div className="text-right text-[12px] leading-4 text-soft">
+      <div className="text-right text-label text-soft">
         {!byWallet && cost && <p data-testid="seat-close-about">Closes at about {px(cost.px)}, {offText(cost, buys)}. No spread or fee to close.</p>}
         {!byWallet && <p data-testid="seat-close-worst" className={far ? "text-warn" : undefined}>{buys ? "Never above" : "Never below"} {tokenLimitText(worst, buys, per)}{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
       </div>
       {!s.asked && noPrice}
       {d.stuck && !byWallet && !s.asked && (
-        <div data-testid="seat-stuck" className="text-[12px] leading-4 text-soft">
+        <div data-testid="seat-stuck" className="text-label text-soft">
           The price servers did not close it. Your wallet can ask the network instead: it closes all of it at the next agreed price, usually in 10 to 20 seconds.
           <div><Button size="s" className="mt-2" data-testid="seat-ask-close" disabled={off} busy={d.busy === "ask"} onClick={() => void d.askClose()}>Close with your wallet</Button></div>
         </div>
@@ -232,7 +232,7 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
 };
 
 /** four devices may trade at most: a fifth takes the place of the one that ends first, and says so before it is signed */
-const Loses: FC<{ d: SeatDesk }> = ({ d }) => { const k = d.view ? loses(d.view.seat, d.myKey) : null; return k ? <span data-testid="seat-loses" className="mb-2 block text-[12px] leading-4 text-warn">Four devices may trade already, so {shortKey(k)} loses its place.</span> : null; };
+const Loses: FC<{ d: SeatDesk }> = ({ d }) => { const k = d.view ? loses(d.view.seat, d.myKey) : null; return k ? <span data-testid="seat-loses" className="mb-2 block text-label text-warn">Four devices may trade already, so {shortKey(k)} loses its place.</span> : null; };
 
 /** the money in this market: in, out, and which devices may trade with it. `folded`: one line in the order box, that opens */
 export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what the money is worth is counted at it */ live?: Live; folded?: boolean }> = ({ d, it, live, folded }) => {
@@ -258,13 +258,13 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
           <Button full data-testid="seat-deposit" disabled={still || !amount || over} busy={d.busy === "deposit"} busyLabel="Depositing" onClick={() => amount && void d.enter(amount, d.knows && !d.mayTrade, box.sending())}>Deposit</Button>
           <Button full data-testid="seat-withdraw" disabled={still || /* the program pays nothing out while a close is open (1042) */ !out || /* all of the money is behind the position */ (!!pos && free === 0n) || (text.trim() !== "" && (!amount || tooMuch))} busy={d.busy === "withdraw"} busyLabel="Withdrawing" onClick={() => void d.leave(text.trim() ? amount ?? undefined : undefined, box.sending())}>{text.trim() ? "Withdraw" : pos ? "Withdraw free" : "Withdraw all"}</Button>
         </div>
-        {d.knows && !d.mayTrade && !!amount && !over && <p data-testid="seat-deposit-allows" className="mt-1.5 text-[12px] leading-4 text-soft">A deposit also allows this browser to trade here for about {slotsToText(KEY_SLOTS)}.<Loses d={d} /></p>}
+        {d.knows && !d.mayTrade && !!amount && !over && <p data-testid="seat-deposit-allows" className="mt-1.5 text-label text-soft">A deposit also allows this browser to trade here for about {slotsToText(KEY_SLOTS)}.<Loses d={d} /></p>}
         <BoxNote boxes={[box]} busy={off} testid="seat-money-wait" />
-        {!paysOut(v.seat, slotHere(v, d.lane.slot)) && <p data-testid="seat-money-closing" className="mt-1.5 text-[12px] leading-4 text-soft">{pos ? "You can withdraw once the close is done." : ASKED_FLAT}</p>}
-        {wait === "gain" && <p data-testid="seat-money-owed" className="mt-1.5 text-[12px] leading-4 text-soft">{ends ? OWED_ENDS : endIn !== undefined ? `${OWED_NO_PRICE} ${endsIn(slotsToText(endIn))}` : OWED}</p>}
+        {!paysOut(v.seat, slotHere(v, d.lane.slot)) && <p data-testid="seat-money-closing" className="mt-1.5 text-label text-soft">{pos ? "You can withdraw once the close is done." : ASKED_FLAT}</p>}
+        {wait === "gain" && <p data-testid="seat-money-owed" className="mt-1.5 text-label text-soft">{ends ? OWED_ENDS : endIn !== undefined ? `${OWED_NO_PRICE} ${endsIn(slotsToText(endIn))}` : OWED}</p>}
         {ends && <Button size="s" className="mt-2" data-testid="seat-end" disabled={off} busy={d.busy === "end"} onClick={() => void d.end()}>End the market</Button>}
-        {pos && tooMuch && <p data-testid="seat-money-free" className="mt-1.5 text-[12px] leading-4 text-warn">At most {usd(free!)} can be taken out while your position is open.</p>}
-        <details className="mt-1.5 text-[12px] text-soft" data-testid="seat-devices">
+        {pos && tooMuch && <p data-testid="seat-money-free" className="mt-1.5 text-label text-warn">At most {usd(free!)} can be taken out while your position is open.</p>}
+        <details className="mt-1.5 text-label text-soft" data-testid="seat-devices">
           <summary className={`min-h-6 cursor-pointer select-none rounded-[3px] hover:text-ink pointer-coarse:min-h-10 ${ring}`}>Devices that may trade ({v.seat.keys.length})</summary>
           <ul className="mt-1 space-y-1">
             {v.seat.keys.map((k) => {
