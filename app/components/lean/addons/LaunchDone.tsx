@@ -12,6 +12,7 @@ import { readEnableChain } from "@/lib/engine/addons/views/enable";
 import type { FeeSplit } from "@/lib/engine/addons/launcher/earnings";
 import { CAP_SHARE_BPS, TOKEN_TERMS, type TokenChoices } from "@/lib/engine/addons/token-launch";
 import { LEVERAGE_CHOICES, launchDials, leverageFor, leverageSteps } from "@/lib/engine/addons/token-launch/explain";
+import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { formatUnits } from "@/lib/engine/units";
 import { shortMint, type TokenResult } from "@/lib/feeds/client";
 import { explorerAddr } from "@/components/lean/app/ui";
@@ -44,7 +45,7 @@ export interface LaunchDoneProps { ctx: AddonsContext; market: string; creator: 
 export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched: l, split, onAgain }) => {
   // the market as the chain has it. Until it is read, what was just sent; nothing is made up for a launch whose numbers are not known here
   const at = creator ? new PublicKey(market) : null;
-  const now = useSWR(creator ? ["launched-state", market, creator.toBase58()] : null, () => readEnableChain(ctx, at!, creator!), { revalidateOnFocus: false }).data;
+  const now = useSWR(creator ? ["launched-state", market, creator.toBase58()] : null, () => readEnableChain(ctx, at!, creator!), { revalidateOnFocus: false, /** the leverage climbs in the first minutes: looked at again until it is up */ refreshInterval: (d) => (d?.cfg && d.cfg.ceilX100 < leverageFor(d.lpEquity, d.cfg) ? LEAN_SLOW_POLL_MS : 0) }).data;
   const held = useSWR(creator ? ["launched-buffer", market] : null, () => ctx.conn.getAccountInfo(at!, "confirmed").then((i) => (i ? parseMarket(Buffer.from(i.data)).buffer : null)), { revalidateOnFocus: false }).data;
   const cfg = now?.cfg ?? null, sent = l.exact ? l.choices : null;
   const liquidity = now?.stage === "ready" ? now.lpEquity : sent?.lpAmount ?? null;

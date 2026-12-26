@@ -127,7 +127,7 @@ it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx
 const FOLLOW = ["shared:lean-deposit-input", "shared:lean-withdraw-input", "LeanTrade:lean-size-input", "LiquidityWithdrawPanel:lpw-amount", "BufferPanel:buffer-amount",
   "SeatTicket:seat-money", "SeatTicket:seat-size-input", "SeatTicket:seat-amount", "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev"];
 /** the settings of a market that does not exist yet: each launch is a new market, its money goes in once, and the boxes keep what was typed when it stops (launch-token-panel.test.tsx) */
-const OTHER = ["LaunchSettings:launch-lp", "LaunchSettings:launch-buffer"];
+const OTHER = ["LaunchSettings:launch-lp", "LaunchSettings:launch-buffer", "LaunchSettings:launch-spread", "LaunchSettings:launch-maxlev"];
 
 describe("the choice that goes with an amount (Long or Short, the share class)", () => {
   const both = (of: string) => ({ box: useTypedAmount("x", of), side: useChoice<"long" | "short">("x", of, "long") });

@@ -68,7 +68,7 @@ describe("choosing a token", () => {
 describe("what the server offers for it", () => {
   it("terms and what every step costs; a feed that is not there yet costs its rent and one approval more", async () => {
     await picked(); expect(text("launch-cap")).toContain("$136 a side"); // a fifth of the $680 that go in; with much more the depth of the token's own pools counts
-    fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "50000" } }); expect(text("launch-cap")).toContain("$4,500 a side"); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "1000" } }); expect(text("launch-leverage")).toContain("2× at first"); expect(text("launch-step-feed") ?? screen.getByTestId("launch-panel").textContent).toContain("running already"); expect(text("launch-approvals")).toBe("1 wallet approval"); expect(submit().disabled).toBe(false); cleanup();
+    fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "50000" } }); expect(text("launch-cap")).toContain("$4,500 a side"); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "1000" } }); expect(text("launch-ladder")).toContain("Opens at 2×. 3× needs $5,000."); expect(text("launch-step-feed") ?? screen.getByTestId("launch-panel").textContent).toContain("running already"); expect(text("launch-approvals")).toBe("1 wallet approval"); expect(submit().disabled).toBe(false); cleanup();
     funded = false; await picked(); expect(screen.getByTestId("launch-panel").textContent).toContain("0.005 SOL"); expect(text("launch-approvals")).toBe("2 wallet approvals"); cleanup();
     h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t }; await picked(); expect(text("launch-approvals")).toBe("4 wallet approvals");
   });
@@ -89,23 +89,23 @@ describe("before the press", () => {
     fireEvent.click(screen.getByTestId("launch-change")); await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${other}`)); await tick(50); expect((screen.getByTestId("launch-mint-tick") as HTMLInputElement).checked).toBe(false); expect(submit().disabled).toBe(true);
   });
   it("it says what the money does, that it can be lost, when it can come back; it never says that closing always works", async () => {
-    await picked(); const t = text("launch-know")!; expect(t).toMatch(/loses when traders win/); expect(t).toMatch(/Put in only what you can lose/); expect(t).toMatch(/take your liquidity back whenever nobody has an open position/); expect(t).not.toMatch(/always/i);
+    await picked(); expect(text("launch-risk")).toBe("You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position."); const t = text("launch-know")!; expect(t).toMatch(/loses when traders win/); expect(t).toMatch(/Put in only what you can lose/); expect(t).toMatch(/take your liquidity back whenever nobody has an open position/); expect(t).not.toMatch(/always/i);
   });
   it("too little USDC, or an empty buffer: named, and the button is off", async () => {
     await picked({ usdcBalance: 100n * U }); expect(text("launch-problems")).toMatch(/You need 880 USDC; this wallet has 100/); expect(submit().disabled).toBe(true); cleanup();
     await picked(); fireEvent.change(screen.getByTestId("launch-buffer"), { target: { value: "0" } }); expect(text("launch-problems")).toMatch(/loss buffer/); expect(submit().disabled).toBe(true);
   });
-  it("no spread under 1 % can be chosen, and the server's own is the first choice", async () => { await picked(); const s = screen.getByTestId("launch-spread") as HTMLSelectElement; expect(s.value).toBe("200"); expect([...s.options].every((o) => Number(o.value) >= 100)).toBe(true); });
+  it("no spread under 1 % can be chosen, and the server's own is the first choice", async () => { await picked(); const s = screen.getByTestId("launch-spread") as HTMLInputElement; expect(s.value).toBe("2%"); fireEvent.change(s, { target: { value: "0.2" } }); fireEvent.blur(s); expect(s.value).toBe("1%"); expect((screen.getByTestId("dial-spread-less") as HTMLButtonElement).disabled).toBe(true); });
   it("on a phone nothing asks for more than two narrow columns", async () => { const { container } = await picked(); for (const g of container.querySelectorAll<HTMLElement>(".grid")) expect(g.className).not.toMatch(/(^|\s)grid-cols-([3-9]|\[)/); });
 });
 
 describe("the press", () => {
   it("the highest leverage and the spread the creator picks are what the launch sends; the earnings example follows the spread", async () => {
     h.flow.mockReturnValue(new Promise(() => {})); await picked({ usdcBalance: 10_000n * U });
-    expect(text("launch-ladder")).toContain("3× from $5,000, 5× from $20,000");
-    fireEvent.change(screen.getByTestId("launch-maxlev"), { target: { value: "300" } }); expect(text("launch-ladder")).toContain("3× from $5,000."); expect(text("launch-ladder")).not.toContain("5×");
-    fireEvent.click(screen.getByTestId("launch-lp-5000")); expect(text("launch-leverage")).toContain("2× at first"); expect(text("launch-ladder")).toContain("can rise to 3×, one step at a time");
-    fireEvent.change(screen.getByTestId("launch-spread"), { target: { value: "150" } });
+    expect(text("launch-stairs")).toContain("3×$5,0005×$20,000");
+    fireEvent.change(screen.getByTestId("launch-maxlev"), { target: { value: "3" } }); expect(text("launch-stairs")).toContain("3×$5,000"); expect(text("launch-stairs")).not.toContain("5×");
+    fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "5000" } }); expect(text("launch-ladder")).toBe("Opens at 2×, 3× after 1 trade.");
+    fireEvent.change(screen.getByTestId("launch-spread"), { target: { value: "1.5" } });
     fireEvent.click(submit()); await tick(20);
     expect((h.flow.mock.calls[0]![1] as { choices: object }).choices).toEqual({ spreadBps: 150n, lpAmount: 5_000n * U, bufAmount: 200n * U, maxLevX100: 300n });
   });
@@ -119,14 +119,13 @@ describe("the press", () => {
     expect(text("done-spread")).toContain("2%"); expect(text("done-fee")).toContain("0.1%");
     expect((screen.getByTestId("done-link") as HTMLInputElement).value.endsWith(`/trade/${market}`)).toBe(true);
   });
-  it("before a token is picked the page says what is needed and earned, offers tokens that qualify, and Back returns to it", async () => {
+  it("before a token is picked the page says which tokens qualify, offers tokens that qualify, and Back returns to it", async () => {
     window.history.replaceState(null, "", "/create");
     const usual = api.getMockImplementation()!;
     api.mockImplementation(async (url: string, init?: RequestInit) => (url === "/api/lean/qualifying" ? json({ results: [token(other, "BONK2", "ok"), token(good, "BONK", "ok")] }) : usual(url, init)));
     try {
       await open({ marketsOn: (m) => (m === good ? [{ address: feed, name: "BONK" }] : []), latest: [{ market: feed, mint: null, symbol: "WIF", liquidity: 5_000n * U, age: 100n }] }); await tick(50);
       expect(text("start-rules")).toContain("At least $25,000"); expect(text("start-rules")).toContain("24 hours");
-      expect(text("start-needs")).toContain("at least $50"); expect(text("start-earn")).toContain("when traders win, your liquidity pays");
       expect(text("start-latest")).toContain("WIF"); expect(screen.queryByTestId(`start-token-${good}`)).toBeNull(); // it has a market already
       fireEvent.click(screen.getByTestId(`start-token-${other}`)); await tick(50);
       expect(window.location.search).toBe(`?mint=${other}`); expect(screen.getByTestId("launch-token").textContent).toContain("BONK2"); expect(screen.queryByTestId("create-start")).toBeNull();
@@ -193,7 +192,7 @@ describe("the browser's Back button during a launch", () => {
     await picked(); const put = (v: string) => fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: v } });
     expect((screen.getByTestId("launch-lp") as HTMLInputElement).value).toBe("680"); // the pools hold $80,000: up to $688
     put("688"); expect(screen.queryByTestId("launch-thin")).toBeNull();
-    put("689"); expect(text("launch-thin")).toBe("With this much behind this token, somebody who pushes its price in the DEX can earn from your liquidity: its pools hold $80,000. Up to about $688 that does not pay for a stranger; the coin's own creator can do it from about $168.");
+    put("689"); expect(text("launch-thin")).toBe("Too much for this token: above $688 a stranger can push its price in the DEX and earn from your liquidity, the coin's own creator from $168.");
     expect(text("launch-worst")).toContain("with nobody pushing the token");
   });
 });

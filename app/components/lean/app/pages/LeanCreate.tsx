@@ -2,12 +2,12 @@
 
 /** /create on the Lean engine: launch a market on any token (LaunchTokenPanel), with the wallet's USDC, the faucet and the wallet's markets that are not open yet. `?mint=` looks a token up at once. */
 import { useSearchParams } from "next/navigation";
-import { Button } from "@/components/ui/Button";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { LaunchTokenPanel } from "../../addons/LaunchTokenPanel";
 import { useLeanAccount, useLeanApp, useLeanAppFaucet } from "../LeanAppProvider";
 import { isCreator, useOrderedMarkets } from "../shared";
+import { BusyButton } from "../kit";
 import { DeploymentGate, Notice, PageShell } from "../ui";
 
 export default function LeanCreate() {
@@ -27,13 +27,13 @@ export default function LeanCreate() {
     .map((it) => ({ market: it.address.toBase58(), mint: it.mint ?? null, symbol: m.nameOf(it), liquidity: it.trading ? it.trading.lpEquity : null, age: it.nowSlot > it.launchSlot! ? it.nowSlot - it.launchSlot! : null }));
   const marketsOn = (x: string) => m.ordered.filter((it) => it.mint === x && marketGroup(it) === "live").map((it) => ({ address: it.address.toBase58(), name: m.nameOf(it) }));
   const testUsdc = faucet.enabled ? (
-    <span className="flex items-center gap-2 text-[12px]">
-      <Button size="sm" variant="glow" data-testid="lean-faucet" loading={faucet.busy} disabled={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>
+    <span className="flex flex-col gap-2 text-[13px]">
+      <BusyButton variant="secondary" fullWidth data-testid="lean-faucet" busy={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</BusyButton>
       {faucet.msg && <span data-testid="lean-faucet-msg">{faucet.msg}</span>}
     </span>
   ) : undefined;
   return (
-    <PageShell testid="lean-create-page" eyebrow="LAUNCH" title={<><span className="font-normal">Launch a </span>Market</>} subtitle="A perpetual market on a Solana token, set up by you: pick the token, choose your money, press once.">
+    <PageShell testid="lean-create-page" eyebrow="LAUNCH" title={<span className="text-[32px] leading-10 sm:text-[40px] sm:leading-[48px]"><span className="font-normal">Launch a </span>Market</span>}>
       <DeploymentGate error={app.error} ready={!!app.adapter && app.addons.loaded}>
         {!ctx || !caps?.tokenMarkets ? <Notice tone="warn" testid="lean-create-unavailable">Launching a market is not available right now.</Notice> : (
           <LaunchTokenPanel ctx={ctx} mint={mint} marketsOn={marketsOn} unopened={unopened} latest={latest} usdcBalance={wallet ? a.tokenBalance : undefined} faucet={testUsdc} onOpened={() => { void m.refresh(); void a.refresh(); }} />
