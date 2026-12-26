@@ -2,9 +2,10 @@
 /** The markets move to another dex (NEXT_PUBLIC_LEAN_MOVED). What of a wallet's money in the earlier dex does the app still find? */
 import { expect, it } from "vitest";
 import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
-import { INS_POOL_SIZE, MAGIC, MODULE_INS_RECEIPT_SIZE, MktOff, DEX_SIZE, DexOff, deriveInsPool, parseDex, companions } from "@percolator/lean";
+import { INS_POOL_SIZE, MAGIC, MODULE_INS_RECEIPT_SIZE, MktOff, DEX_SIZE, DexOff, PflOff, deriveInsPool, parseDex, companions } from "@percolator/lean";
 import * as SDK from "@percolator/lean";
 import { readBuffers } from "@/lib/engine/addons/buffer";
+import { readElsewhere } from "@/lib/engine/addons/my-money";
 import { readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
 import { rcCfgBytes, marketBytes, portfolioBytes } from "./rc-bytes";
 
@@ -45,4 +46,11 @@ it("a buffer in a dex of somebody's own token is not money: it is left out, and 
   const theirs = k(), now = k(), c = chain(theirs), d = Buffer.alloc(DEX_SIZE); d.writeUInt32LE(MAGIC.DEX, 0); k().toBuffer().copy(d, DexOff.quoteMint); c.accounts.set(theirs.toBase58(), { owner: core, data: d }); let unread = 0;
   expect(parseDex(d).quoteMint.equals(quoteMint)).toBe(false); expect(await readBuffers(ctxOf(c.conn, now), owner, () => { unread++; })).toEqual([]); expect(unread).toBe(0);
   quoteMint.toBuffer().copy(d, DexOff.quoteMint); expect(await readBuffers(ctxOf(c.conn, now), owner)).toHaveLength(1);
+});
+it("INVARIANT: the sum on the market list counts a pool in an earlier dex with what its open positions hold, as the portfolio does", async () => {
+  const earlier = k(), now = k(), market = k(), lp = k(), cfg = k(), quote = Buffer.alloc(DEX_SIZE), data = rcCfgBytes({ percolator: core, dex: earlier, market, lpPortfolio: lp, lpAuth: owner });
+  quote.writeUInt32LE(MAGIC.DEX, 0); quoteMint.toBuffer().copy(quote, DexOff.quoteMint); const book = portfolioBytes({ dex: earlier, owner: k(), capital: 500n * U }); book.writeBigUInt64LE(30n * U, PflOff.totalLockedMm);
+  const rows = new Map([[cfg.toBase58(), { owner: risk, data }], [lp.toBase58(), { owner: core, data: book }], [earlier.toBase58(), { owner: core, data: quote }]]), get = (x: PublicKey) => { const a = rows.get(x.toBase58()); return a ? { ...a, lamports: 1, executable: false } : null; };
+  const conn = { getAccountInfo: async (x: PublicKey) => get(x), getMultipleAccountsInfo: async (l: PublicKey[]) => l.map(get), getProgramAccounts: async (p: PublicKey) => (p.equals(risk) ? [{ pubkey: cfg, account: get(cfg) }] : []), rpcEndpoint: "x" };
+  expect((await readElsewhere(ctxOf(conn, now), owner, new Set())).sum).toBe(530n * U);
 });
