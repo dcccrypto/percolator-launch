@@ -44,7 +44,7 @@ describe("the stops", () => {
 describe("typing", () => {
   it("the amounts take any number, also with commas, and it is sent exactly", () => {
     const now = open(); fireEvent.change(inputOf("launch-lp"), { target: { value: "1234.56" } }); expect(shown("launch-lp")).toBe("1,234.56"); expect(now().lpAmount).toBe(1_234_560_000n);
-    fireEvent.change(inputOf("launch-lp"), { target: { value: "$250,000" } }); expect([inputOf("launch-lp").value, shown("launch-lp")]).toEqual(["250000", "250,000"]); expect(now().lpAmount).toBe(250_000n * U); expect(knob("dial-lp").getAttribute("aria-valuenow")).toBe("100000"); expect(off("dial-lp-more")).toBe(true);
+    fireEvent.change(inputOf("launch-lp"), { target: { value: "$250,000" } }); expect([inputOf("launch-lp").value, shown("launch-lp")]).toEqual(["250000", "250,000"]); expect(now().lpAmount).toBe(250_000n * U); expect(knob("dial-liquidity").getAttribute("aria-valuenow")).toBe("100000"); expect(off("dial-liquidity-more")).toBe(true);
     fireEvent.change(inputOf("launch-buffer"), { target: { value: "75.5" } }); expect(now().bufAmount).toBe(75_500_000n);
   });
   it("going into a box does not change what is in it, so that what was selected is typed over and not added to", () => { open(); const b = inputOf("launch-lp"); expect(b.value).toBe("1000"); fireEvent.focus(b); expect(b.value).toBe("1000"); fireEvent.blur(b); expect(b.value).toBe("1000"); expect(shown("launch-lp")).toBe("1,000"); });
@@ -62,12 +62,12 @@ describe("typing", () => {
 
 describe("turning", () => {
   it("the mouse takes the knob to the place under it, and only while it is held", () => {
-    const now = open(), k = sized(knob("dial-lp")), n = LIQUIDITY_STOPS.length - 1; fireEvent.pointerMove(k, { ...mouse, ...at(1) }); expect(now().lpAmount).toBe(1_000n * U);
+    const now = open(), k = sized(knob("dial-liquidity")), n = LIQUIDITY_STOPS.length - 1; fireEvent.pointerMove(k, { ...mouse, ...at(1) }); expect(now().lpAmount).toBe(1_000n * U);
     fireEvent.pointerDown(k, { ...mouse, ...at(9 / n) }); expect(now().lpAmount).toBe(5_000n * U); expect(shown("launch-lp")).toBe("5,000"); fireEvent.pointerMove(k, { ...mouse, ...at(13 / n) }); expect(now().lpAmount).toBe(20_000n * U);
     fireEvent.pointerUp(k, mouse); fireEvent.pointerMove(k, { ...mouse, ...at(0) }); expect(now().lpAmount).toBe(20_000n * U);
   });
   it("through the gap at the bottom it does not jump from the most to the least", () => {
-    const now = open(), k = sized(knob("dial-lp")); fireEvent.pointerDown(k, { ...mouse, ...at(0.97) }); fireEvent.pointerMove(k, { ...mouse, ...at(1.04) }); fireEvent.pointerMove(k, { ...mouse, ...at(1.3) }); fireEvent.pointerMove(k, { ...mouse, ...at(0.02) }); expect(now().lpAmount).toBe(100_000n * U);
+    const now = open(), k = sized(knob("dial-liquidity")); fireEvent.pointerDown(k, { ...mouse, ...at(0.97) }); fireEvent.pointerMove(k, { ...mouse, ...at(1.04) }); fireEvent.pointerMove(k, { ...mouse, ...at(1.3) }); fireEvent.pointerMove(k, { ...mouse, ...at(0.02) }); expect(now().lpAmount).toBe(100_000n * U);
   });
   it("a finger moves it from side to side; a tap changes nothing, and up and down is the page's", () => {
     const now = open(), k = sized(knob("dial-spread")); expect(k.style.touchAction).toBe("pan-y");
@@ -83,12 +83,12 @@ describe("turning", () => {
 
 describe("the keyboard", () => {
   it("arrows, page keys, Home and End; it says its value in words", () => {
-    const now = open(), k = knob("dial-lp"), press = (key: string) => { fireEvent.keyDown(k, { key }); return now().lpAmount / U; }; expect(k.getAttribute("role")).toBe("slider"); expect(k.tabIndex).toBe(0); expect(k.getAttribute("aria-valuetext")).toBe("1,000 USDC");
+    const now = open(), k = knob("dial-liquidity"), press = (key: string) => { fireEvent.keyDown(k, { key }); return now().lpAmount / U; }; expect(k.getAttribute("role")).toBe("slider"); expect(k.tabIndex).toBe(0); expect(k.getAttribute("aria-valuetext")).toBe("1,000 USDC");
     expect([press("ArrowUp"), press("ArrowRight"), press("ArrowDown"), press("PageUp"), press("PageDown"), press("Home"), press("ArrowLeft"), press("End"), press("ArrowUp")]).toEqual([1_500n, 2_000n, 1_500n, 5_000n, 1_500n, 100n, 100n, 100_000n, 100_000n]);
     expect(press("a")).toBe(100_000n);
   });
   it("while a launch runs nothing moves", () => {
-    const now = open({ busy: true }), k = sized(knob("dial-lp")), before = now(); fireEvent.keyDown(k, { key: "End" }); fireEvent.pointerDown(k, { ...mouse, ...at(1) }); expect(now()).toEqual(before); expect(k.tabIndex).toBe(-1); expect([off("dial-lp-less"), off("dial-lp-more"), inputOf("launch-lp").disabled, inputOf("launch-spread").disabled]).toEqual([true, true, true, true]);
+    const now = open({ busy: true }), k = sized(knob("dial-liquidity")), before = now(); fireEvent.keyDown(k, { key: "End" }); fireEvent.pointerDown(k, { ...mouse, ...at(1) }); expect(now()).toEqual(before); expect(k.tabIndex).toBe(-1); expect([off("dial-liquidity-less"), off("dial-liquidity-more"), inputOf("launch-lp").disabled, inputOf("launch-spread").disabled]).toEqual([true, true, true, true]);
   });
   it("a value outside the stops is told as the end it lies beyond", () => { const change = vi.fn(); render(<Dial testid="d" label="X" stops={[1, 2, 3]} value={9} onChange={change} say={(v) => `${v}`}>9</Dial>); expect(knob("d").getAttribute("aria-valuenow")).toBe("3"); fireEvent.keyDown(knob("d"), { key: "ArrowDown" }); expect(change).toHaveBeenCalledWith(2); });
 });
@@ -101,8 +101,8 @@ describe("the picture follows the dials", () => {
     fireEvent.keyDown(knob("dial-lev"), { key: "Home" }); expect(text("launch-ladder")).toBe("Opens at 2×. Your cap."); fireEvent.keyDown(knob("dial-spread"), { key: "ArrowUp" }); expect(text("launch-earn-net")).toBe("+$15.36");
   });
   it("the ring and a sentence warn where the liquidity is too much for the token; not known is not warned about as if it were", () => {
-    open({ depth: 200_000 }); expect(screen.getByTestId("dial-lp-warns")).toBeTruthy(); expect(screen.queryByTestId("launch-thin")).toBeNull(); fireEvent.keyDown(knob("dial-lp"), { key: "End" }); expect(screen.getByTestId("launch-thin").textContent).toContain("Too much for this token"); cleanup();
-    open({ depth: null }); expect(screen.queryByTestId("dial-lp-warns")).toBeNull();
+    open({ depth: 200_000 }); expect(screen.getByTestId("dial-liquidity-warns")).toBeTruthy(); expect(screen.queryByTestId("launch-thin")).toBeNull(); fireEvent.keyDown(knob("dial-liquidity"), { key: "End" }); expect(screen.getByTestId("launch-thin").textContent).toContain("Too much for this token"); cleanup();
+    open({ depth: null }); expect(screen.queryByTestId("dial-liquidity-warns")).toBeNull();
   });
   it("the place for the rewards choice is there only when something is put into it", () => {
     const put = (rewards?: ReactNode) => render(<LaunchSettings terms={terms} depthUsd={null} lp="1000" setLp={vi.fn()} buf="200" setBuf={vi.fn()} spreadBps={100} setSpread={vi.fn()} maxLevX100={undefined} setMaxLev={vi.fn()} split={split} busy={false} rewards={rewards} />);
