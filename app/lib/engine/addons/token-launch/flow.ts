@@ -185,7 +185,7 @@ export async function waitForPrice(d: Pick<TokenLaunchDeps, "ctx" | "sleep" | "s
 const once = <T>(first: Promise<T> | undefined, read: () => Promise<T>) => { let f = first; return () => { const x = f; f = undefined; return x ?? read(); }; };
 const plain = (e: unknown, buffered: boolean): never => { if (e instanceof BufferSpoilt) throw new Error(BUFFER_SPOILT, { cause: e }); throw e instanceof EngineRefusal && e.code !== null && PLAIN[e.code] ? new LaunchPaused(buffered && e.code === 983 ? ROSE_BUFFERED : PLAIN[e.code], { cause: e }) : e; };
 
-const ASK_AGAIN_MS = 2_000, ASK_OLD_MS = 6_000, LOOK_MS = 1_000;
+const ASK_AGAIN_MS = 2_000, ASK_OLD_MS = 6_000, LOOK_MS = 1_000, LOOK_SERVER_MS = 10_000;
 export const ASKED_ELSEWHERE = "Your wallet asks for this in another window of this browser. Answer it there.";
 /**
  * The rent of the price feed, paid once. Two notes say where it stands, for another tab and after a reload: while the wallet asks, a word that has to be repeated and is old after some
@@ -202,11 +202,19 @@ async function payRent(d: TokenLaunchDeps, mint: string, feed: PublicKey, lampor
     let o: FeedOffer; try { o = offer(await d.feed(mint, true)); } catch (e) { if (e instanceof BusyError) return false; throw e; }
     return o.status !== "unfunded" || o.lamports <= 0;
   };
-  for (let waited = false; ; waited = true) {
-    if (waited && (await there())) return;
-    height = await conn.getBlockHeight("finalized"); const asked = askingRent(d.store, feed), until = rentUntil(d.store, feed);
-    if (until !== null && height <= until) return;
-    if (asked === null || now() - asked > ASK_OLD_MS) { keepAsking(d.store, feed, now()); break; } // at once: another tab may be here at this very moment
+  /** what the notes say: it is paid, or another tab's wallet asks. null = free to pay */
+  const taken = (): "paid" | "asked" | null => { const until = rentUntil(d.store, feed), asked = askingRent(d.store, feed); return until !== null && height <= until ? "paid" : asked !== null && now() - asked <= ASK_OLD_MS ? "asked" : null; };
+  for (let looked: number | null = null; ;) {
+    height = await conn.getBlockHeight("finalized"); let is = taken();
+    // the notes are free to read, the server is not: it is asked before paying after a wait, and once in a while in it (then an answer that says nothing does not end the wait)
+    if (looked !== null && (is === null || (is === "asked" && now() - looked >= LOOK_SERVER_MS))) {
+      looked = now();
+      if (await there().catch((e) => { if (is === "asked" && !(e instanceof TokenRefused)) return false; throw e; })) return;
+      is = taken(); // another tab that waited too may have been faster
+    }
+    if (is === "paid") return;
+    if (is === null) { keepAsking(d.store, feed, now()); break; } // at once: another tab may be here at this very moment
+    looked ??= now();
     if (d.stopped?.()) throw new LaunchPaused(STOPPED);
     d.onStatus?.(ASKED_ELSEWHERE);
     await sleepOf(d)(LOOK_MS);

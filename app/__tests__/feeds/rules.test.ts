@@ -66,6 +66,12 @@ describe("token rules", () => {
     expect(at(9e-9).reasons[0]).toMatch(/too small/);
     expect(at(2_000_000).reasons[0]).toMatch(/more than a market can price/);
   });
+  it("the token's side too: the price servers drop a pool with less than $5,000 on either side, so it is no source here", () => {
+    const good = pool({ liquidityUsd: 60_000, quoteSideUsd: 30_000, tokenSideUsd: 30_000 }), empty = pool({ dex: "rc", quote: "USDC", liquidityUsd: 40_000, quoteSideUsd: 36_000, tokenSideUsd: 4_999 });
+    expect(run({ pools: [good, empty] }).pools.map((p) => p.pool)).toEqual([good.pool]);
+    expect(run({ pools: [good, { ...empty, tokenSideUsd: 7_600 }] }).pools).toHaveLength(2);
+    expect(run({ pools: [{ ...empty, liquidityUsd: 400_000 }] }).reasons[0]).toMatch(/at least \$5,000 on each side/);
+  });
   it("quote side: pools under $5,000 are not used, and a token with only those is refused", () => {
     expect(run({ pools: [pool({ quoteSideUsd: 4_999 })] }).reasons[0]).toMatch(/at least \$5,000/);
     expect(run({ pools: [1, 2, 3].map(() => pool({ quoteSideUsd: 5_000 })) }).status).toBe("ok"); // $10,000 counts from each

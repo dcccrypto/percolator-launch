@@ -9,7 +9,7 @@ vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>(
 vi.mock("@/lib/feeds/client", async (o) => ({ ...(await o<object>()), readFeedAccount: () => ({ capUsd: 1_000_000_000n, limPrice: 1_000_000n }), feedIsLive: () => true }));
 vi.mock("@/lib/tx", async (o) => ({ ...(await o<object>()), prewarmTxLanding: () => {} }));
 import { launchTokenFlow } from "@/lib/engine/addons/token-launch/flow";
-import { rentUntil } from "@/lib/engine/addons/token-launch/state";
+import { keepAsking, rentUntil } from "@/lib/engine/addons/token-launch/state";
 import { BusyError } from "@/lib/feeds/client";
 import { DEFAULT_BUFFER, DEFAULT_LIQUIDITY } from "@/lib/engine/addons/token-launch/terms";
 
@@ -63,4 +63,17 @@ it("a server that does not answer at that moment does not stop a payment that is
   const h = town(); let asked = 0;
   await h.press("a", { before: () => { h.at.says = () => { if (!asked++) throw new BusyError("busy"); return undefined as never; }; } }).done;
   expect(h.paid).toEqual(["a"]); expect(asked).toBeGreaterThan(1);
+});
+it("a tab that waits a minute for another one asks the server seldom, and an answer that says nothing (too many requests) does not end its wait", async () => {
+  const h = town(), store = h.browser(); let asked = 0; keepAsking(store, h.feedKey, 0);
+  h.at.says = () => { asked++; if (h.at.clock > 500 && h.at.clock < 60_000) throw new Error("Too many requests. Please try again later."); return undefined as never; };
+  // the other tab's wallet stays open for a minute; then that tab has paid and has the feed
+  const b = h.press("b", { store, sleep: async (ms) => { await h.wait(ms); if (h.at.clock < 60_000) keepAsking(store, h.feedKey, h.at.clock); else h.at.made = true; } });
+  expect(await b.done).toMatch(/reject/i); // at the market step
+  expect(h.paid).toEqual([]); expect(h.at.clock).toBeGreaterThanOrEqual(60_000); expect(asked).toBeLessThanOrEqual(9); // the quote, 6 in the minute, one before it would pay, and the start
+});
+it("two tabs that both waited for a third do not both go", async () => {
+  const h = town(), store = h.browser(); keepAsking(store, h.feedKey, 0); // a window that was closed: its note is old after some seconds
+  await Promise.all([h.press("b", { store, thinks: 1_000 }).done, h.press("c", { store, thinks: 1_000 }).done]);
+  expect(h.paid).toHaveLength(1);
 });

@@ -4,7 +4,7 @@ import zlib from "node:zlib";
 import { beforeEach, describe, expect, it } from "vitest";
 import { PublicKey } from "@solana/web3.js";
 import { collectFacts, resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
-import { judge, RULES } from "@/lib/feeds/rules";
+import { counted, judge, RULES } from "@/lib/feeds/rules";
 import { QUOTES } from "@/lib/feeds/user-policy";
 import { key, NOW, poolData, programOf, put128, World } from "./world";
 import real from "./depth-real.json";
@@ -26,10 +26,10 @@ function realWorld(sym: Sym): { w: World; mint: string } {
 
 describe("real mainnet pools", () => {
   it("CASHCAT: $3,809 of the token is in the pool, so $7,618 counts and not $25,259", async () => {
-    const { w, mint } = realWorld("CASHCAT"), { v } = await run(w, mint);
+    const { w, mint } = realWorld("CASHCAT"), { facts, v } = await run(w, mint);
     expect(v.status).toBe("refused");
-    expect(Math.round(v.liquidityUsd)).toBe(7_618);
-    expect(v.reasons.join(" ")).toMatch(/hold \$7,618 that counts/);
+    expect(Math.round(counted(facts.pools[0]!))).toBe(7_618);
+    expect(v.reasons.join(" ")).toMatch(/No pool holds at least \$5,000 on each side/);
   });
   it("nOPAL: a pool 1 % wide holds nothing 25 % away, so nothing counts", async () => {
     const { w, mint } = realWorld("nOPAL"), { facts, v } = await run(w, mint);
