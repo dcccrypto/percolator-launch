@@ -14,5 +14,5 @@ export function isClosedDex(manifest: unknown, d: Pick<LeanDeployment, "dex" | "
   const id = isStackManifest(manifest) ? (manifest as { programs?: { risk_controller?: { id?: unknown } } }).programs?.risk_controller?.id : undefined;
   return typeof id === "string" && closedDexOf(new PublicKey(id), d.programs.percolator, d.quoteMint).equals(d.dex);
 }
-/** what a deposit into an account of the wallet's own is answered with, before anything is sent */
-export const SEATS_ONLY = "Here every market holds its own money. Open a market and deposit there.";
+/** a deployment with an open dex: wallets could have accounts of their own there, in several markets, and this app knows nothing of them. It does not start on one */
+export const NOT_CLOSED = "This deployment is not one that this app can run on: its markets are not in a closed dex.";

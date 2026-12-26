@@ -1,23 +1,23 @@
 "use client";
 
 /** The strip over the chart: which market, its price, and the few figures that matter. What there is no room for, and all the rest, stands behind "Info". */
+import type { Worth } from "../terminal/Rail";
 import { useRef, useState, type FC, type ReactNode } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { flagWords } from "@/lib/feeds/client";
-import { formatMarkPrice } from "@/lib/format";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { useTokenDay } from "@/hooks/lean/useTokenDay";
 import { useLivePrice } from "@/hooks/lean/addons/useLivePrice";
 import { PagePrice } from "@/lib/live/PagePrice";
-import { tokenPxText, tokenUsd, tokensPer } from "@/lib/engine/per-token";
+import { tokenPxText, tokenUsd, tokensPer, usdPxText } from "@/lib/engine/per-token";
 import { Chip, Figure, Icon, IconButton, MarketImg, MarketName, Menu, Sheet, Stat, moneyText, ring } from "../../kit";
 import { StatusBadge, fundingText, maxLevText, openInterestSides, volumeText } from "../shared";
 import { Rail, StarButton } from "../terminal/Rail";
 
-export interface BarProps { it: MarketItem; /** the markets that trade */ list: MarketItem[]; /** every market, for the search */ all?: MarketItem[]; wallet?: PublicKey | null; nameOf: (it: MarketItem) => string; onInfo?: () => void }
+export interface BarProps { it: MarketItem; /** the markets that trade */ list: MarketItem[]; /** every market, for the search */ all?: MarketItem[]; wallet?: PublicKey | null; nameOf: (it: MarketItem) => string; worth?: Worth; onInfo?: () => void }
 /** the day of a market and what its token does elsewhere */
 export function useMarketDay(it: MarketItem) {
   const { forMarket, volumeOf } = useIndexStats(), day = useTokenDay(it), s = it.mint ? day ?? forMarket(it) : forMarket(it);
@@ -30,18 +30,18 @@ export function useMarketDay(it: MarketItem) {
 export const Funding: FC<{ it: MarketItem; hours?: 1 | 8 }> = ({ it, hours = 1 }) => { const t = fundingText(it, hours); return <>{/^[+-]/.test(t) ? <><span className="font-sans">{t[0] === "+" ? "longs" : "shorts"} pay</span> {t.slice(1)}</> : t}</>; };
 const side = (v: bigint): string => (v === 0n ? "$0" : moneyText(v, { whole: true }));
 export const OpenInterest: FC<{ it: MarketItem }> = ({ it }) => { const oi = openInterestSides(it); return oi === null ? <>–</> : <><span className="text-long">L {side(oi.long)}</span> / <span className="text-short">S {side(oi.short)}</span></>; };
-const S: FC<{ label: string; title?: string; testid?: string; children: ReactNode }> = ({ label, title, testid, children }) => <div title={title}><Stat label={label} testid={testid}>{children}</Stat></div>;
+const S: FC<{ label: string; title?: string; testid?: string; className?: string; children: ReactNode }> = ({ label, title, testid, className, children }) => <div title={title} className={className}><Stat label={label} testid={testid}>{children}</Stat></div>;
 
 /** the market's name opens the list: beside the chart it stands there anyway, and the press goes to its search */
-export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | "nameOf"> & { phone?: boolean; beside?: boolean }> = ({ it, list, all, wallet = null, nameOf, phone, beside }) => {
+export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | "nameOf" | "worth"> & { phone?: boolean; beside?: boolean }> = ({ it, list, all, wallet = null, nameOf, worth, phone, beside }) => {
   const [open, setOpen] = useState(false), name = nameOf(it), at = useRef<HTMLButtonElement>(null);
-  const rail = (shut: () => void) => <Rail it={it} live={list} all={all ?? list} wallet={wallet} nameOf={nameOf} hung onPicked={() => { shut(); at.current?.focus({ preventScroll: true }); }} />;
+  const rail = (shut: () => void) => <Rail it={it} live={list} all={all ?? list} wallet={wallet} nameOf={nameOf} worth={worth} hung onPicked={() => { shut(); at.current?.focus({ preventScroll: true }); }} />;
   const face = (o: boolean, press: Record<string, unknown>) => (
     <button ref={at} data-k="market" type="button" data-testid="lean-market-select-open" title={name} {...press} className={`flex min-w-0 cursor-pointer items-center gap-[9px] rounded-btn py-1 pr-1 text-left ${ring}`}>
       <MarketImg it={it} size={phone ? 30 : 24} />
       <span className="truncate font-display text-market font-semibold max-md:max-w-[34vw] md:max-w-[220px]"><MarketName name={name} /></span>
       <Chip soft tone="act" title="The highest leverage of this market"><span className="fig">{maxLevText(it)}</span></Chip>
-      <Icon name="down" size={14} className={`text-soft transition-transform duration-[120ms] ${o ? "rotate-180" : ""}`} />
+      {beside ? null : <Icon name="down" size={14} className={`text-soft transition-transform duration-[120ms] ${o ? "rotate-180" : ""}`} />}
     </button>
   );
   return (
@@ -53,24 +53,27 @@ export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | 
   );
 };
 
-const closed = (it: MarketItem) => marketGroup(it) !== "live" || it.halted || !!openBlockLine(it);
-export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ beside?: boolean }> = ({ it, list, all, wallet, nameOf, onInfo, beside }) => {
+/** nothing new can be opened here now */
+export const closed = (it: MarketItem) => marketGroup(it) !== "live" || it.halted || !!openBlockLine(it);
+export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ beside?: boolean }> = ({ it, list, all, wallet, nameOf, worth, onInfo, beside }) => {
   const { change, note, index, own, dex } = useMarketDay(it), live = useLivePrice(it), on = live.state === "live", name = nameOf(it);
   return (
     <div data-testid="lean-market-header" className="relative z-20 flex h-[52px] shrink-0 items-center gap-[22px] rounded-panel bg-panel px-3">
-      <div className="flex min-w-0 shrink-0 items-center gap-1"><MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} beside={beside} /><StarButton market={it.address.toBase58()} name={name} />{it.mint && it.flags?.length ? <span data-testid="lean-token-flags" className="ml-1 max-w-[180px] truncate" title="Read from the token itself"><Chip soft tone="warn">{flagWords(it.flags).join(", ")}</Chip></span> : null}</div>
+      <div className="flex min-w-0 shrink-0 items-center gap-1"><MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} worth={worth} beside={beside} /><StarButton market={it.address.toBase58()} name={name} />{it.mint && it.flags?.length ? <span data-testid="lean-token-flags" className="ml-1 max-w-[180px] truncate" title="Read from the token itself"><Chip soft tone="warn">{flagWords(it.flags).join(", ")}</Chip></span> : null}</div>
       <PagePrice it={it} className="text-price tracking-[-0.04em]" />
       {closed(it) ? <StatusBadge it={it} /> : null}
       {/* one line: what does not fit is cut as a whole, and stands behind Info */}
       <div role="group" aria-label="Market figures" className="flex h-9 min-w-0 flex-1 flex-wrap items-center gap-x-[22px] gap-y-3 overflow-hidden">
+        {/* so that the first figure, too, goes to the next line when there is no room for it */}
+        <span aria-hidden="true" className="-mr-[22px] h-9 w-0" />
         <S label="24h" title={note ?? "The market's own price over the last 24 h"}><Figure kind="change" v={change} /></S>
-        {dex !== undefined ? <S label="Volume, all DEXs" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
+        {dex !== undefined ? <S label="Volume, all DEXs" className="max-xl:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
         <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The pool takes the other side of the difference"><OpenInterest it={it} /></S>
         <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds. With a plus longs pay shorts, with a minus shorts pay longs">{fundingText(it, 1)}</S>
         <S label="Pool" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
         {live.state === "none" ? null : <S label="Mark" testid="lean-chain-mark" title="The price on chain: positions are valued and liquidated at it. It follows the live price in steps">{tokenPxText(it.markPrice, tokensPer(it))}</S>}
         {/* a token's live price comes from these same pools: the figure would stand here twice */}
-        {it.mint && on ? null : <S label="Index" testid="lean-index" title={it.mint ? "Price in the token's own pools" : "The price on public exchanges"}>{index ? formatMarkPrice(index) : "–"}</S>}
+        {it.mint && on ? null : <S label="Index" testid="lean-index" title={it.mint ? "Price in the token's own pools" : "The price on public exchanges"}>{index ? usdPxText(index) : "–"}</S>}
         {it.mint && own === null ? null : <S label="Volume here" testid="lean-volume" title="Traded on this market in the last 24 hours">{volumeText(own)}</S>}
       </div>
       {onInfo ? <IconButton icon="list" label="Info: rules, limits and addresses of this market" data-testid="lean-market-more" onClick={onInfo} /> : null}
@@ -79,12 +82,12 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
 };
 
 /** the same on a phone: two lines, the price on the right */
-export const PhoneBar: FC<BarProps> = ({ it, list, all, wallet, nameOf }) => {
+export const PhoneBar: FC<BarProps> = ({ it, list, all, wallet, nameOf, worth }) => {
   const { change } = useMarketDay(it);
   return (
     <div data-testid="lean-market-header" className="flex h-[62px] shrink-0 items-center gap-2.5 bg-panel px-3.5">
       <div className="min-w-0 flex-1">
-        <MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} phone />
+        <MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} worth={worth} phone />
         <div className="-mt-1.5 truncate pl-[39px] text-label text-soft">{closed(it) ? <StatusBadge it={it} /> : <>Pool <span data-testid="lean-pool" className="fig">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</span> · {/^[+-]/.test(fundingText(it, 1)) ? <><span data-testid="lean-funding" className="fig"><Funding it={it} /></span>/h</> : <>Funding <span data-testid="lean-funding" className="fig">{fundingText(it, 1)}</span></>}</>}</div>
       </div>
       <div className="shrink-0 text-right"><PagePrice it={it} className="text-price tracking-[-0.04em]" align="right" /><Figure kind="change" v={change} className="text-label" /></div>

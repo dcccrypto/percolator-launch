@@ -1,39 +1,30 @@
 "use client";
 
 /**
- * Building blocks shared by the Lean pages: market list rows, the trading-account panel (faucet, deposit, withdraw), the positions table and the
+ * Building blocks shared by the Lean pages: market list rows, the positions and the
  * trade-history table. Every number comes from lib/engine (adapter reads, add-on views) or the indexer; nothing here builds an instruction.
  */
 import { perEightHours } from "@/lib/engine/slot-time";
 import { useMemo, type FC } from "react";
 import type { PublicKey } from "@solana/web3.js";
-import { parseUnits } from "@/lib/engine/units";
-import { foreignMarketLabel } from "@/lib/engine/lean";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
-import { feedUnchecked, listIncomplete, marketName, type MarketItem, sameRead } from "@/lib/engine/addons/views/read";
+import { feedUnchecked, listIncomplete, marketName, type MarketItem, sameRead, asideOf } from "@/lib/engine/addons/views/read";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { pctOfE6 } from "@/lib/engine/addons/views/funding";
 import { stageLine } from "@/lib/engine/addons/views/enable";
 import type { EnginePosition } from "@/lib/engine/types";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
-import { ACCOUNT_EQUITY_HINT, ACCOUNT_EQUITY_LABEL, ACCOUNT_MM_HINT, ACCOUNT_MM_LABEL, hiddenRiskText } from "@/lib/engine/leg-health-copy";
 import { sinceEntry } from "@/lib/engine/entry";
 import { sinceRead, useLivePrices, type Live } from "@/hooks/lean/addons/useLivePrice";
-import { nowFreeOf } from "@/lib/engine/addons/seat/free";
 import { seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
 import { pnlParts, type PnlParts } from "@/lib/engine/addons/seat/pnl";
 import { pnlText, pnlTone } from "./PositionCells";
-import { BusyButton } from "./kit";
-import { useEntryPrices } from "@/hooks/lean/useEntryPrices";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
-import { useLeanAccount, useLeanApp, useLeanAppFaucet, useLeanMarkets } from "./LeanAppProvider";
+import { useLeanAccount, useLeanApp, useLeanMarkets } from "./LeanAppProvider";
 import { offeredInOrder, openInterestNotional } from "@/lib/engine/market-heads";
 import { useIndexerEvents, useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
-import { ActionStatus, ConnectPrompt, Notice, Panel, Stat, StatGrid, inputCls, shortKey, usd } from "./ui";
-import { tokensPer } from "@/lib/engine/per-token";
-import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
-import { BoxNote } from "@/components/lean/BoxNote";
+import { tokensPer, type Per } from "@/lib/engine/per-token";
 
 /* ------------------------------------------------------------------ markets */
 
@@ -90,129 +81,49 @@ export function useOrderedMarkets(early = false) {
   const merged = useMemo(() => (isEarly && read.items?.length ? sameRead(read.items, [...read.items, ...read.early!.filter((x) => !live.has(x.address.toBase58()))]) : read.early), [isEarly, read.items, read.early, live]);
   const m = isEarly ? { ...read, items: merged } : read, tokenMarkets = !!app.addons.caps?.tokenMarkets || (isEarly && !!read.earlyTokenMarkets);
   const ordered = useMemo(() => offeredInOrder(m.items ?? [], { tokenMarkets, wallet, volumeOf }), [m.items, tokenMarkets, wallet, volumeOf]);
-  return { ...m, isEarly, ordered, nameOf: (it: MarketItem) => marketName(it, m.items), fromLive: (it: MarketItem) => !isEarly || live.has(it.address.toBase58()) };
+  /** a market by its address: also one that is on no list, which only its address opens */
+  const at = (k: string | null | undefined): MarketItem | undefined => m.items?.find((x) => x.address.toBase58() === k) ?? asideOf(read.items, k) ?? asideOf(read.early, k);
+  return { ...m, isEarly, ordered, at, nameOf: (it: MarketItem) => marketName(it, m.items), fromLive: (it: MarketItem) => !isEarly || live.has(it.address.toBase58()) || !!asideOf(read.items, it.address.toBase58()) };
 }
 
 /** a part of the wallet's money could not be read: a market says so itself, or the list is short of markets it may be in. Nothing is then said to be zero or none */
 export const walletUnread = (items: readonly MarketItem[] | undefined, wallet: string | null | undefined, only?: string): boolean =>
   !!items && (items.some((x) => x.walletUnknown && (!only || x.address.toBase58() === only)) || (!!wallet && (listIncomplete(items) || feedUnchecked(items, only ?? wallet))));
 
-/* ------------------------------------------------------------------ account */
-
-/** wallet balance, collateral, equity; faucet; deposit and withdraw. `compact` = the trade page's side panel */
-/** 1,250 USDC = half the test grant (LEAN_FAUCET_USDC_UNITS 2500) */
-const FAUCET_OFFER_BELOW = 1_250_000_000n;
-export const AccountPanel: FC<{ compact?: boolean }> = ({ compact }) => {
-  const a = useLeanAccount();
-  const marketsBusy = useLeanMarkets().busy !== null;
-  const faucet = useLeanAppFaucet();
-  const depBox = useTypedAmount("deposit"), wdBox = useTypedAmount("withdraw", "", true), dep = depBox.text ?? "", wd = wdBox.text ?? "";
-  if (useLeanApp().adapter?.seatsOnly) return null; // no account of the wallet's own: each market holds its money (SeatMoney, SeatsPanel)
-  if (!a.wallet) return <Panel title="Trading account" testid="lean-account"><ConnectPrompt what="deposit and trade" /></Panel>;
-  const deposit = parseUnits(dep, a.quoteDecimals), withdraw = parseUnits(wd, a.quoteDecimals);
-  const short = deposit !== null && a.tokenBalance != null && deposit > a.tokenBalance;
-  // one wallet action at a time across panels: a trade pending in the ticket also holds deposit / withdraw
-  const busy = a.actions.busy !== null || marketsBusy;
-  const acct = a.account;
-  const free = acct ? acct.capital : null;
-  // equity counts too: a gain of a closed position is settled first and can then be taken out
-  const most = !acct ? 0n : acct.equity > acct.capital ? acct.equity : acct.capital, over = withdraw !== null && !!acct && withdraw > most;
-  // what can leave now, by the last read: open positions keep their initial margin, and a gain that is not booked yet does not leave. The button stays on: the read may be late
-  const nowFree = nowFreeOf(acct), tooMuch = withdraw !== null && !!acct && withdraw > nowFree;
-  return (
-    <Panel title="Trading account" testid="lean-account">
-      <StatGrid cols={compact ? 2 : 4}>
-        <Stat label="Wallet USDC" testid="lean-wallet-balance" value={a.tokenBalance == null ? "…" : usd(a.tokenBalance)} />
-        <Stat label="Collateral" testid="lean-capital" value={acct === undefined ? "…" : acct ? usd(acct.capital) : "no account yet"} hint="Free collateral in your trading account" />
-        <Stat label={ACCOUNT_EQUITY_LABEL} testid="lean-equity" value={acct ? usd(acct.equity) : "–"} hint={ACCOUNT_EQUITY_HINT} />
-        <Stat label={ACCOUNT_MM_LABEL} testid="lean-mm" value={acct ? usd(acct.totalMaintenanceMargin) : "–"} hint={ACCOUNT_MM_HINT} />
-      </StatGrid>
-      {/* the faucet refuses a wallet that already holds half a grant: no button for it then */}
-      {faucet.enabled && (!!faucet.msg || a.tokenBalance == null || a.tokenBalance < FAUCET_OFFER_BELOW) && (
-        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-sm border border-dashed border-[var(--border)] px-3 py-2">
-          <span className="text-label text-[var(--text-secondary)]">Devnet test funds:</span>
-          <BusyButton size="sm" variant="glow" data-testid="lean-faucet" busy={faucet.busy} disabled={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</BusyButton>
-          {faucet.msg && <span data-testid="lean-faucet-msg" className="text-label text-[var(--text-secondary)]">{faucet.msg}</span>}
-        </div>
-      )}
-      <div className={`mt-4 grid gap-3 ${compact ? "" : "md:grid-cols-2"}`}>
-        <div className="flex gap-2">
-          <input data-testid="lean-deposit-input" className={inputCls} inputMode="decimal" aria-label="Deposit (USDC)" placeholder="USDC" value={dep} readOnly={depBox.locked} onChange={(e) => depBox.type(e.target.value)} />
-          <BusyButton size="md" variant="primary" data-testid="lean-deposit-submit" disabled={depBox.resting || busy || acct === undefined || !deposit || deposit <= 0n || short} busy={a.actions.busy === "deposit"}
-            onClick={() => deposit && void a.actions.deposit(deposit, depBox.sending())}>Deposit</BusyButton>
-        </div>
-        <div className="flex gap-2">
-          <input data-testid="lean-withdraw-input" className={inputCls} inputMode="decimal" aria-label="Withdraw (USDC)" title="Any amount that leaves your account above initial margin. Leave empty to withdraw everything free." placeholder={free != null && free > 0n ? `max ${usd(free)}` : "USDC"} value={wd} readOnly={wdBox.locked} onChange={(e) => wdBox.type(e.target.value)} />
-          <BusyButton size="md" variant="secondary" data-testid="lean-withdraw-submit" disabled={busy || wdBox.resting || !acct || over || (wd.trim() === "" ? acct.capital <= 0n && acct.equity <= 0n : !withdraw)} busy={a.actions.busy === "withdraw"}
-            onClick={() => void a.actions.withdraw(wd.trim() ? (withdraw ?? undefined) : undefined, wdBox.sending())}>{wd.trim() ? "Withdraw" : "Withdraw all"}</BusyButton>
-        </div>
-      </div>
-      {(over || tooMuch) && <p data-testid="lean-withdraw-over" role="status" className="mt-2 text-label text-[var(--warning)]">{acct && acct.positions.length > 0 ? `About ${usd(nowFree)} can leave now. Your open positions keep the rest.` : `You can withdraw up to ${usd(nowFree)}.`}</p>}
-      {short && <p data-testid="lean-deposit-short" role="status" className="mt-2 text-label text-[var(--warning)]">You only have {usd(a.tokenBalance ?? 0n)} in your wallet.</p>}
-      <BoxNote boxes={[depBox, wdBox]} busy={busy} testid="lean-withdraw-wait" />
-      <div className="mt-3"><ActionStatus status={a.actions.status} error={a.actions.error} testid="lean-status" /></div>
-    </Panel>
-  );
-};
-
 /* ------------------------------------------------------------------ positions */
 
 export interface PositionRow { key: string; item: MarketItem | null; name: string; side: "long" | "short"; size: bigint | null; notional: bigint; pnl: bigint | null; mm: bigint | null; core: EnginePosition | null; health: LegHealth | null; /** average fill price, when the fills add up to the position */ entry: bigint | null; /** what it is valued at on the page: the live price, or the mark without one. To look at, never an order's input */ live: Live | null; /** profit since entry at that price */ since: { pnl: bigint; bps: bigint } | null; /** a seat's result in its parts: `since` is their net */ parts?: PnlParts | null; /** a seat's leverage, in tenths */ leverX10?: number }
 
-/** the wallet's open positions: each market item that has one (with PnL from the trading account's leg when it is found) */
+/** the unit of a position: its market's; null = not known */
+export const perOfRow = (r: Pick<PositionRow, "item"> | undefined): Per => (r?.item ? tokensPer(r.item) : null);
+/** the wallet's open positions: each market item that has one, with the figures of its seat */
 export function usePositions(): { rows: PositionRow[] | undefined; markets: ReturnType<typeof useOrderedMarkets>; account: ReturnType<typeof useLeanAccount> } {
   const markets = useOrderedMarkets();
   const account = useLeanAccount();
-  const entryPrice = useEntryPrices(useLeanApp().connection, account.wallet?.toBase58() ?? null, account.account);
   const liveOf = useLivePrices(useMemo(() => (markets.items ?? []).filter((it) => !!it.position), [markets.items]));
   const rows = useMemo(() => {
-    if (!markets.items || account.account === undefined) return undefined;
-    const legs = account.account?.positions ?? [];
-    const used = new Set<EnginePosition>();
+    if (!markets.items) return undefined;
     const out: PositionRow[] = [];
-    const entryOf = (l: EnginePosition | null, live: Live | null, it?: MarketItem): Pick<PositionRow, "entry" | "since" | "parts" | "live"> => {
-      const held = !l ? 0n : l.side === "long" ? l.size : -l.size, entry = it?.seat ? seatEntry(it.seat) : l?.marketAddress ? entryPrice(l.marketAddress) : null;
+    const entryOf = (l: EnginePosition | null, live: Live | null, it: MarketItem): Pick<PositionRow, "entry" | "since" | "parts" | "live"> => {
+      const held = !l ? 0n : l.side === "long" ? l.size : -l.size, entry = it.seat ? seatEntry(it.seat) : null;
       // a list read carries the market apart from the seat; without the market's fee there are no parts to show
-      const book = l && it?.seat && it.margins ? seatBook(it.seat) : null, parts = book && live ? pnlParts(book, it!.seat!.core?.market ?? it!.coreState, it!.markPrice, it!.margins!.tradeFeeBps, live.state === "live" ? live.px : null) : null;
+      const book = l && it.seat && it.margins ? seatBook(it.seat) : null, parts = book && live ? pnlParts(book, it!.seat!.core?.market ?? it!.coreState, it!.markPrice, it!.margins!.tradeFeeBps, live.state === "live" ? live.px : null) : null;
       if (parts) return { entry, live, parts, since: { pnl: parts.net, bps: parts.paid > 0n ? (parts.net * 10_000n) / parts.paid : 0n } };
       return { entry, live, since: entry !== null && live !== null ? sinceEntry(held, entry, live.px) : null };
     };
     for (const it of markets.items) {
       if (!it.position) continue;
-      const leg = it.bySeat ? it.seat?.account.positions[0] ?? null : legs.find((l) => l.marketId === foreignMarketLabel(it.address) || l.marketId === it.label) ?? null;
-      if (leg) used.add(leg);
-      const live = liveOf(it), gain = sinceRead(leg, live), money = it.bySeat && it.seat ? it.seat.account.equity + gain : undefined, worth = leg ? leg.notional + (leg.side === "long" ? gain : -gain) : it.position.notional;
+      const leg = it.seat?.account.positions[0] ?? null;
+      const live = liveOf(it), gain = sinceRead(leg, live), money = it.seat ? it.seat.account.equity + gain : undefined, worth = leg ? leg.notional + (leg.side === "long" ? gain : -gain) : it.position.notional;
       out.push({ ...(money !== undefined && money > 0n ? { leverX10: Number((worth * 10n + money / 2n) / money) } : {}), key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: worth, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null, ...entryOf(leg, live, it) });
     }
-    // the account shows a position the market list does not (its read of this wallet failed or is older): the market is still known, so it can be closed there
-    for (const l of legs) if (!used.has(l)) {
-      const item = markets.items.find((x) => x.address.toBase58() === l.marketAddress) ?? null;
-      out.push({ key: item ? l.marketAddress! : l.marketId, item, name: item ? markets.nameOf(item) : l.symbol, side: l.side, size: l.size, notional: l.notional, pnl: l.pnl, mm: l.maintenanceMargin, core: l, health: l.health ?? null, ...entryOf(l, item ? liveOf(item) : null) });
-    }
     return out;
-  }, [markets.items, account.account, markets, entryPrice, liveOf]);
+  }, [markets.items, markets, liveOf]);
   return { rows, markets, account };
 }
 
 export { pnlText, pnlTone };
 
-
-/** the positions that are at risk while the account figure looks fine, in plain words (one line each) */
-export const HiddenRiskNotice: FC<{ rows: PositionRow[]; account: ReturnType<typeof useLeanAccount>["account"] }> = ({ rows, account }) => {
-  const hidden = account?.health?.hidden ?? [];
-  if (!account?.health || hidden.length === 0) return null;
-  const nameOf = (h: LegHealth) => rows.find((r) => r.health === h || r.core?.marketAddress === h.market)?.name ?? shortKey(h.market);
-  const perOf = (h: LegHealth) => tokensPer(rows.find((r) => r.health === h || r.core?.marketAddress === h.market)?.item);
-  const worst = hidden.some((h) => h.liquidatable);
-  return (
-    <div data-testid="lean-hidden-risk" data-level={worst ? "now" : "near"} className="px-4 pb-3">
-      <Notice tone={worst ? "error" : "warn"}>
-        <strong>{worst ? "A position can be liquidated even though your account looks fine." : "One position is closer to liquidation than your account total shows."}</strong>
-        <ul className="mt-1 list-disc space-y-1 pl-5">{hidden.map((h) => <li key={h.legIndex} data-testid="lean-hidden-risk-line">{hiddenRiskText(h, nameOf(h), perOf(h))}</li>)}</ul>
-      </Notice>
-    </div>
-  );
-};
 
 /* ------------------------------------------------------------------ history */
 

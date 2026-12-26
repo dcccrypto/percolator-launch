@@ -4,8 +4,8 @@
  * Small layout pieces for the Lean pages, in the app's existing design language (dark terminal look: `// EYEBROW`, display-font title,
  * hairline borders, mono numbers, `--long` / `--short` colours, the shared Button). No new tokens: everything reads globals.css.
  */
+import { tokenPxText } from "@/lib/engine/per-token";
 import { useEffect, useState, type FC, type ReactNode } from "react";
-import { formatMarkPrice } from "@/lib/format";
 import { formatUnits } from "@/lib/engine/units";
 import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
@@ -63,8 +63,6 @@ export const ConnectPrompt: FC<{ what: string; testid?: string }> = ({ what, tes
   </div>
 );
 
-export const inputCls = "min-h-[40px] w-full rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-body tabular-nums text-[var(--text)] placeholder-[var(--text-dim)] focus:border-[var(--accent)] focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]";
-
 /** USDC atoms (6 dp) as $1,234.56 */
 export function usd(v: bigint | null | undefined, dp = 2, dec = 6): string {
   if (v == null) return "–";
@@ -77,7 +75,7 @@ export function usd(v: bigint | null | undefined, dp = 2, dec = 6): string {
 }
 /** a price in quote atoms per base unit (6 dp) */
 /** a market price: as many digits as it takes to tell two of them apart (a token can cost $0.000004) */
-export const price = (v: bigint | null | undefined): string => formatMarkPrice(v == null ? null : Number(v) / 1e6, "–");
+export const price = (v: bigint | null | undefined): string => tokenPxText(v, 1n);
 /** base-asset quantity in POS_SCALE (6 dp) */
 export const qty = (v: bigint | null | undefined, dp = 4): string => (v == null ? "–" : formatUnits(v < 0n ? -v : v, 6, dp));
 export function ago(iso: string | undefined | null): string {

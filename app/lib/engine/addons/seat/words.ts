@@ -1,6 +1,6 @@
 import { friendlyRpcError } from "../../friendly-error";
 import { programCodeOf, programSentence } from "../../program-errors";
-import { tokenPxText, tokenQty } from "../../per-token";
+import { tokenFillText, tokenPxText, type Per } from "../../per-token";
 import { slotsToText } from "../../slot-time";
 import { PUSH_LIFE } from "./orders";
 /** What a trader is told when an order against a pool does not fill: the program's codes 1040 to 1054 and the price servers' own (pool-order IFACE v1). */
@@ -134,9 +134,9 @@ export const ASKED = "Your close is asked. It fills at the next price that is ag
 export const OTHERS_CLOSE = "A position under 10% margin at the market's own price is closed even if the token's price has already come back. In two more cases a position can be closed without its owner, all of it or a part: when the market's liquidity lost too much or is small for what is open (at most 10% worse than the market's price), and when one side grows to more than half of that liquidity (against the other side, within 1%). There is no fee, and what is left is the owner's.";
 export const CLOSING = "You can close at any time, without a spread or a fee. When the price is old or has just jumped, it can take a few minutes, and closing all of it works sooner than a part.";
 /** the seat fell under its margin and somebody had it closed (op 22), one side was too large and two seats were closed against each other (op 23), or the pool lost too much and closed it (op 21). `line`: bps */
-export const underText = (u: { broke: boolean; two?: boolean; forced?: boolean; px: bigint; qty?: bigint }, line: bigint | null, per = 1n, asset = ""): string =>
-  u.forced ? `This market lost too much, so ${n6(tokenQty(u.qty ?? 0n, per), 6)}${asset ? ` ${asset}` : ""} of your position was closed at ${tokenPxText(u.px, per)}, without a fee. What is left is yours.`
-  : u.two ? `One side of this market grew to more than half of its liquidity. So ${n6(tokenQty(u.qty ?? 0n, per), 6)}${asset ? ` ${asset}` : ""} of your position was closed against a trader of the other side, at ${tokenPxText(u.px, per)} and without a fee.`
+export const underText = (u: { broke: boolean; two?: boolean; forced?: boolean; px: bigint; qty?: bigint }, line: bigint | null, per: Per = 1n, asset = ""): string =>
+  u.forced ? `This market lost too much, so ${tokenFillText(u.qty ?? 0n, per)}${asset ? ` ${asset}` : ""} of your position was closed at ${tokenPxText(u.px, per)}, without a fee. What is left is yours.`
+  : u.two ? `One side of this market grew to more than half of its liquidity. So ${tokenFillText(u.qty ?? 0n, per)}${asset ? ` ${asset}` : ""} of your position was closed against a trader of the other side, at ${tokenPxText(u.px, per)} and without a fee.`
   : u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${tokenPxText(u.px, per)}. What is left is yours.`;
 export const codeText = (code: number): string => BY_CODE[code] ?? programSentence(code);
 /** a refusal of the pool's own program in plain words: "finish the close: risk.notYet (1052)" */
@@ -172,7 +172,6 @@ export const AGAIN = "That was too slow and nothing filled. Sending it once more
 export const SENT_FILLED = "A price server says it filled. Checking the price on the chain…";
 export const LATE = "Nothing happened: no price server filled the order in time. Try again.";
 
-const n6 = (v: bigint, d: number) => (Number(v) / 1e6).toLocaleString("en-US", { maximumSignificantDigits: d });
 /** "Long 0.02 BTC at $49,476.49"; an order that made the position smaller: "Closed 0.02 BTC at …" */
 /** `per`: the size and the price are said per token, whatever the market counts in */
-export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }, buys: boolean, asset: string, per = 1n) => `${f.exit ? "Closed" : buys ? "Long" : "Short"} ${n6(tokenQty(f.qty, per), 6)}${asset ? ` ${asset}` : ""} at ${tokenPxText(f.px, per)}`;
+export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }, buys: boolean, asset: string, per: Per = 1n) => `${f.exit ? "Closed" : buys ? "Long" : "Short"} ${tokenFillText(f.qty, per)}${asset ? ` ${asset}` : ""} at ${tokenPxText(f.px, per)}`;

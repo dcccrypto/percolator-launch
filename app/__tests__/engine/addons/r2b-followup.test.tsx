@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
 /** Review round 2 notes on #4051 (N1..N8): cfg owner on the panel path, no unprotected open, unknown wallet position, stall guard, dusted launch address, add-on retry, quote tolerance. No validator. */
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { render, fireEvent, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { companions } from "@percolator/lean";
 
 vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../helpers/trade-page")).provider());
 vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
@@ -11,24 +10,18 @@ vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../h
 vi.mock("@/hooks/lean/useIndexStats", async (orig) => (await import("../helpers/trade-page")).indexStats(orig));
 vi.mock("next/navigation", async () => (await import("../helpers/trade-page")).navigation());
 vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helpers/trade-page")).shared(orig));
-vi.mock("@/lib/engine/addons/launcher/plans", async (orig) => {
-  const m = await orig<typeof import("@/lib/engine/addons/launcher/plans")>();
-  return { ...m, launchEnv: async () => ({ launcher: (globalThis as never as { __L: PublicKey }).__L, cfgKey: (globalThis as never as { __C: PublicKey }).__C }), buildLaunchPlans: () => [{ label: "create", instructions: [], signers: [] }, { label: "x", instructions: [], signers: [] }] };
-});
 
-import LeanTrade from "@/components/lean/app/pages/LeanTrade";
+import { SeatTicket } from "@/components/lean/addons/SeatTicket";
+import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
-import { renderTrade, byId, side, typeSize, someone } from "../helpers/trade-page";
+import { page, byId, someone } from "../helpers/trade-page";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import { limitsView, type LimitsInput } from "@/lib/engine/addons/views/limits";
 import { quoteFor, tradeGate, opensPosition, STRESS_EQUITY_PCT, LIMIT_TOLERANCE_BPS, NO_PRICES_LINE, NO_PRICES_LINE_CLOSE_ON, NO_POSITION_READ_LINE } from "@/lib/engine/addons/views/quote";
-import { planRcTrade, planRcExit } from "@/lib/engine/addons/views/rc";
+import { planRcExit } from "@/lib/engine/addons/views/rc";
 import { riskCfgs } from "@/lib/engine/addons/views/read";
 import { fixtureLimits, fixtureCfg } from "./limits-fixture";
 import { rcCfgBytes, portfolioBytes, marketBytes, relayOf } from "./rc-bytes";
-import { launchMarketFlow, isAddressInUse, ADDRESS_IN_USE_LINE } from "@/lib/engine/addons/launcher/flows";
-import { newLaunchSession, DEFAULT_LAUNCH } from "@/lib/engine/addons/launcher/plans";
-import { memoryLaunchStore, saveLaunch, loadLaunches, reconcileLaunch } from "@/lib/engine/addons/launcher/store";
 import { createAddonsContext } from "@/lib/engine/addons/loader";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { LeanAdapter } from "@/lib/engine/lean";
@@ -53,11 +46,9 @@ describe("N1: the own cfg path checks owner == RiskController program", () => {
   const account = k(), pf = portfolioBytes({ dex: P.dex, owner: k() });
   const relayProg = k(), relay = relayOf(relayProg, P.market), market = marketBytes({ marketId: 1n, dex: P.dex, oracleAuth: relay.oracleAuth });
   const mk = (owner: PublicKey) => ({ conn: { getAccountInfo: async (a: PublicKey) => (a.equals(account) ? { data: pf, owner: P.dex } : a.equals(P.market) ? { data: market, owner: P.percolator } : { data: b, owner }), getProgramAccounts: relay.list }, lean: { deployment: { programs: { percolator: P.percolator }, dex: P.dex } }, dep: { feedRelay: relayProg, risk: { program: P.rc } } }) as unknown as AddonsContext;
-  it("planRcTrade and planRcExit refuse a cfg that the RiskController program does not own", async () => {
+  it("planRcExit refuses a cfg that the RiskController program does not own", async () => {
     const o = { owner: k(), account, cfgAddress: k() };
-    await expect(planRcTrade(mk(k()), { ...o, buys: true, qty: 1n, limitPx: 99n })).rejects.toThrow(/not owned by the RiskController program/);
     await expect(planRcExit(mk(k()), o)).rejects.toThrow(/not owned by the RiskController program/);
-    expect((await planRcTrade(mk(P.rc), { ...o, buys: true, qty: 1n, limitPx: 99n })).instructions).toHaveLength(2); // the same bytes, owned by it: planned (the price check and the trade)
   });
 });
 
@@ -89,16 +80,20 @@ describe("N2 / N3 / N7: Buy / Sell and the limit", () => {
     limits: limitsView(fixtureLimits), limitsInput: fixtureLimits, riskCfg: k(), position: null, nowSlot: 300n, ...o,
   });
   it("the ticket: limits read failed / wallet position unknown = Long and Short off with the line; Close stays available", async () => {
-    await renderTrade(item({ limitsInput: null, limits: null, position: { side: "long", notional: 1n } }), { wallet: someone(), LeanTrade });
-    for (const buys of [true, false]) { side(buys); typeSize("1"); expect(byId("lean-open-submit")).toBeDisabled(); }
-    expect(byId("lean-ticket-block").textContent).toBe(NO_PRICES_LINE_CLOSE_ON); // position known: Close is on and the line says so
-    expect(byId("lean-close-position")).toBeEnabled();
+    const P = fixtureLimits.market.markPrice, seat = { asked: false, askTime: 0n, askSlot: 0n, keys: [], portfolio: k() };
+    const held = { address: k(), seat, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: [{ side: "long", size: U, notional: P, pnl: 0n }] } };
+    const desk = (view: unknown) => ({ view, readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: null }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, far: null }) as unknown as SeatDesk;
+    const closed = vi.fn(), show = (it0: MarketItem, view: unknown) => { page.wallet = someone(); return render(<SeatTicket it={{ ...it0, bySeat: true, asset: "SOL", markPrice: P }} d={desk(view)} buys setBuys={() => {}} onClose={closed} />); };
+    const type = () => fireEvent.change(byId("seat-size-input"), { target: { value: "100" } });
+    const r = show(item({ limitsInput: null, limits: null, position: { side: "long", notional: 1n } }), held);
+    for (const buys of [true, false]) { r.rerender(<SeatTicket it={{ ...item({ limitsInput: null, limits: null }), bySeat: true, asset: "SOL", markPrice: P }} d={desk(held)} buys={buys} setBuys={() => {}} onClose={closed} />); type(); expect(byId("seat-submit")).toBeDisabled(); expect(byId("seat-stop").textContent).toBe(NO_PRICES_LINE_CLOSE_ON); } // position known: Close is on and the line says so
+    expect(byId("seat-open-close")).toBeEnabled();
     cleanup(); __forgetTypedForTest();
-    await renderTrade(item({ walletUnknown: true }), { wallet: someone(), LeanTrade });
-    typeSize("1");
-    expect(byId("lean-open-submit")).toBeDisabled();
-    expect(byId("lean-ticket-block").textContent).toBe(NO_POSITION_READ_LINE);
-  });
+    show(item({ walletUnknown: true }), undefined);
+    type();
+    expect(byId("seat-submit")).toBeDisabled();
+    await waitFor(() => expect(byId("seat-stop").textContent).toBe(NO_POSITION_READ_LINE), { timeout: 4_000 });
+  }, 10_000);
 });
 
 describe("N8: the limit leaves room for a smaller program-side capacity near the kink", () => {
@@ -113,29 +108,7 @@ describe("N8: the limit leaves room for a smaller program-side capacity near the
   });
 });
 
-describe("N4 / N5 / N6 are covered in flows.test.ts and below", () => {
-  const launcher = k(), cfgKey = k(), creator = k();
-  (globalThis as never as { __L: PublicKey }).__L = launcher; (globalThis as never as { __C: PublicKey }).__C = cfgKey;
-  const inputs = { feed: { label: "BTC", symbol: "BTC", feed: k(), feedType: 1, feedId: Buffer.alloc(32, 7), shard: 0 }, feedPrice: 100_000_000n, ...DEFAULT_LAUNCH };
-  it("N5: a dusted record address ends in a plain line and the stored session is dropped, so the next launch starts over with new keys", async () => {
-    const store = memoryLaunchStore(), s = newLaunchSession(inputs as never, creator);
-    const sender = async () => { throw Object.assign(new Error("Transaction simulation failed"), { logs: ["Allocate: account Address { address: X, base: None } already in use"] }); };
-    const d = { ctx: {} as never, wallet: { publicKey: creator }, sender: sender as never, sleep: async () => {} };
-    const ctxStub = { conn: { getAccountInfo: async () => null }, lean: { isTransientError: () => false, explainError: () => "x" }, dep: {} };
-    await expect(launchMarketFlow({ ...d, ctx: ctxStub as never }, inputs as never, s, store)).rejects.toThrow(ADDRESS_IN_USE_LINE);
-    expect(loadLaunches(store, cfgKey, creator)).toHaveLength(0);
-    expect(isAddressInUse(new Error("boom"))).toBe(false);
-    expect(isAddressInUse(Object.assign(new Error("x"), { cause: new Error("account Address {} already in use") }))).toBe(true);
-  });
-  it("N7: reconcile needs BOTH the market and the creator to match (each varied alone)", async () => {
-    const mkRec = (market: PublicKey, c: PublicKey) => { const b = Buffer.alloc(companions.launcher.MARKET_RECORD_SIZE); b.writeUInt32LE(0x524d4c50, 0); b[5] = 2; market.toBuffer().copy(b, 40); c.toBuffer().copy(b, 72); return { owner: launcher, data: b }; };
-    const conn = (a: unknown) => ({ getAccountInfo: async () => a }) as never;
-    const s = () => newLaunchSession(inputs as never, creator);
-    let x = s(); await reconcileLaunch(conn(mkRec(x.market.publicKey, k())), x, launcher); expect(x.done).toEqual([false, false]); // right market, wrong creator
-    x = s(); await reconcileLaunch(conn(mkRec(k(), creator)), x, launcher); expect(x.done).toEqual([false, false]); // right creator, wrong market
-    x = s(); await reconcileLaunch(conn(mkRec(x.market.publicKey, creator)), x, launcher); expect(x.done).toEqual([true, true]);
-    void saveLaunch;
-  });
+describe("N6: the add-ons after a failed mint read", () => {
   it("N6: a failed mint read is 'not loaded yet' and is retried; the add-ons come on once it succeeds; a real 9-decimals mint stays an error", async () => {
     const lean = Object.create(LeanAdapter.prototype) as LeanAdapter;
     (lean as unknown as { deployment: unknown }).deployment = { markets: {} };

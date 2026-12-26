@@ -19,7 +19,6 @@ import { PressChanged } from "../../press";
 import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, type WalletLike } from "@/lib/tx";
 import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-raw-signer";
 import { invalidateReads } from "../../poll";
-import { inDexOf } from "../in-dex";
 import type { EnginePlan } from "../../types";
 import { formatUnits } from "../../units";
 import { parseOwnedRiskCfg } from "./rc";
@@ -65,18 +64,18 @@ async function endOf(ctx: AddonsContext, m: Market): Promise<bigint | undefined>
   return dead > endSlots() ? 0n : endSlots() + 1n - dead;
 }
 
-/** `ctx`: any dex of our programs; the pool's own is taken from its cfg, so liquidity from before the markets moved comes out like any other. Read the cfg, the market, the liquidity, the wallet's USDC account and the wallet's own (SOL) account in ONE batch. Call `invalidateReads()` first when the answer must be newer than the page's shared reads. */
+/** Read the cfg, the market, the liquidity, the wallet's USDC account and the wallet's own (SOL) account in ONE batch. Call `invalidateReads()` first when the answer must be newer than the page's shared reads. */
 export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<LiquidityState> {
   const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg");
   const p = ctx.lean.deployment.programs.percolator;
-  RC.assertCfgBound(cfg, { percolator: p, dex: cfg.dex, market: cfg.market, marketId: cfg.marketId });
+  RC.assertCfgBound(cfg, { percolator: p, dex: ctx.lean.deployment.dex, market: cfg.market, marketId: cfg.marketId });
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.wallet);
   const [mktInfo, lpInfo, destInfo] = await ctx.conn.getMultipleAccountsInfo([cfg.market, cfg.lpPortfolio, dest], "confirmed");
   let market: Market | null = null;
   if (mktInfo && mktInfo.owner.equals(p)) { try { market = parseMarket(Buffer.from(mktInfo.data)); } catch { market = null; } if (market && market.marketId !== cfg.marketId) market = null; } // only lamports at the address, or closed in place (magic gone), or another market opened there later: not this pool's market
   const pf = lpInfo ? parsePortfolio(Buffer.from(lpInfo.data)) : null, asks = !!market && !!pf && pf.legs.every((l) => l.market.equals(cfg.market) && l.marketId === cfg.marketId) && (pf.legs.length > 0 || lpLockedByRecords(cfg, market.status) || (market.status === STATUS.WINDDOWN && market.activeLegs > 0n));
   // who cannot be read holds nothing up: what is free goes out without them, and the page says that it does not know
-  const there = inDexOf(ctx, cfg.dex), way = asks ? await freeing(there, poolOf(there, a.cfgAddress, cfg, cfg.marketId), { address: cfg.lpPortfolio, book: pf! }, { market: market!, slot: market!.lastOracleSlot, cfg }) : null, by = way?.by ?? null;
+  const way = asks ? await freeing(ctx, poolOf(ctx, a.cfgAddress, cfg, cfg.marketId), { address: cfg.lpPortfolio, book: pf! }, { market: market!, slot: market!.lastOracleSlot, cfg }) : null, by = way?.by ?? null;
   // the balance is what the withdrawal finds: its own steps bring the account up to date, so a loss that is not settled yet is off it already, and a gain that is claimed on the way is in it
   const now = way?.book ?? pf, status = market ? market.status : null, end = market && by === "end" ? await endOf(ctx, market).catch(() => undefined) : undefined;
   return {
@@ -99,8 +98,7 @@ export const lpWays = (st: Pick<LiquidityState, "locked" | "left" | "end" | "boo
  */
 /** a reason the plan cannot be built that the app itself established (not a network failure): its words are shown as they are */
 export class PlanRefusal extends Error {}
-export async function planLpWithdraw(from: AddonsContext, a: { owner: PublicKey; st: LiquidityState; amount: bigint }): Promise<EnginePlan> {
-  const ctx = inDexOf(from, a.st.cfg.dex);
+export async function planLpWithdraw(ctx: AddonsContext, a: { owner: PublicKey; st: LiquidityState; amount: bigint }): Promise<EnginePlan> {
   const prog = ctx.dep.risk?.program;
   if (!prog) throw new PlanRefusal("This deployment has no risk controller program.");
   const { st } = a, cfg = st.cfg, book = st.book;
@@ -123,8 +121,8 @@ export async function planLpWithdraw(from: AddonsContext, a: { owner: PublicKey;
 }
 
 /** more positions that others left open than fit in front of a withdrawal: as many as fit, on their own. Beside a withdrawal that is refused they would not be settled either */
-export async function planSettleOthers(from: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan & { settles: number; left: number }> {
-  const cfg = parseOwnedRiskCfg(from, await from.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg"), ctx = inDexOf(from, cfg.dex), pool = poolOf(ctx, a.cfgAddress, cfg, cfg.marketId), w = wayOf(await readCrowd(ctx, pool), pool.lpPortfolio, ALONE);
+export async function planSettleOthers(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan & { settles: number; left: number }> {
+  const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg"), pool = poolOf(ctx, a.cfgAddress, cfg, cfg.marketId), w = wayOf(await readCrowd(ctx, pool), pool.lpPortfolio, ALONE);
   if (!w?.others.length) throw new PlanRefusal("Nothing is left to settle. Withdraw now.");
   return { label: "settle what others left open", signers: [], instructions: w.others, settles: w.who.length, left: w.left };
 }

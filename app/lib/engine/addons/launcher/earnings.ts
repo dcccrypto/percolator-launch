@@ -9,8 +9,6 @@ import { STATUS, parseMarket, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
 import { ownCfgs } from "../deployment";
-import { inDexOf } from "../in-dex";
-import { inOurMoney } from "../my-money";
 
 const { launcher: L } = companions;
 const BPS = 10_000n;
@@ -47,11 +45,7 @@ export async function readEarnings(ctx: AddonsContext, records: readonly PublicK
     if (!a || !a.owner.equals(l.program)) return [];
     try { return [{ record, r: L.parseMarketRecord(Buffer.from(a.data)) }]; } catch { return []; }
   });
-  // a market from before a move was launched under another config of the same program: its fees are the creator's all the same, when they are in our money
-  const own = (k: PublicKey) => ownCfgs(l).some((c) => c.equals(k));
-  const cfgs = [...new Map(all.filter((x) => !own(x.r.cfg)).map((x) => [x.r.cfg.toBase58(), x.r.cfg])).values()], found = cfgs.length ? await read(cfgs) : [], dexOf = new Map<string, PublicKey>();
-  cfgs.forEach((k, i) => { const a = found[i]; try { const c = a?.owner.equals(l.program) ? L.parseLauncherCfg(Buffer.from(a.data)) : null; if (c?.percolator.equals(ctx.lean.deployment.programs.percolator)) dexOf.set(k.toBase58(), c.dex); } catch { /* not a config */ } });
-  const ours = await inOurMoney(ctx, [...dexOf.values()]), recs = all.filter(({ r }) => { const d = dexOf.get(r.cfg.toBase58()); return own(r.cfg) || (!!d && ours(d)); });
+  const recs = all.filter(({ r }) => ownCfgs(l).some((c) => c.equals(r.cfg)));
   const markets = await read(recs.map((x) => x.r.market));
   recs.forEach(({ record, r }, i) => {
     const a = markets[i];
@@ -82,16 +76,15 @@ export const NOTHING_TO_CLAIM = "There is nothing to claim on this market yet.";
  * One claim. `payer` signs and pays the network fee; the money goes to the accounts of the recorded creator, the protocol and the market's loss buffer, whoever presses.
  * A token account that does not exist yet is made first (the payer pays its rent, once).
  */
-export async function planClaim(from: AddonsContext, a: { record: PublicKey; payer: PublicKey }): Promise<EnginePlan> {
-  const l = from.dep.launcher;
+export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; payer: PublicKey }): Promise<EnginePlan> {
+  const l = ctx.dep.launcher;
   if (!l) throw new Error("Claiming is not available here.");
-  const NOT_READ = "This market's launch record could not be read.", [ri, own] = await from.conn.getMultipleAccountsInfo([a.record, l.cfg], "confirmed");
+  const NOT_READ = "This market's launch record could not be read.", ri = await ctx.conn.getAccountInfo(a.record, "confirmed");
   if (!ri || !ri.owner.equals(l.program)) throw new Error(NOT_READ);
-  const rec = L.parseMarketRecord(Buffer.from(ri.data)), ci = rec.cfg.equals(l.cfg) ? own : await from.conn.getAccountInfo(rec.cfg, "confirmed");
+  const rec = L.parseMarketRecord(Buffer.from(ri.data)), ci = await ctx.conn.getAccountInfo(rec.cfg, "confirmed");
   if (!ci || !ci.owner.equals(l.program)) throw new Error(NOT_READ);
   const cfg = L.parseLauncherCfg(Buffer.from(ci.data));
-  if (!cfg.percolator.equals(from.lean.deployment.programs.percolator) || !(await inOurMoney(from, [cfg.dex]))(cfg.dex)) throw new Error("This market was not launched here.");
-  const ctx = rec.cfg.equals(l.cfg) ? from : inDexOf(from, cfg.dex);
+  if (!cfg.percolator.equals(ctx.lean.deployment.programs.percolator) || !cfg.dex.equals(ctx.lean.deployment.dex)) throw new Error("This market was not launched here.");
   const mi = await ctx.conn.getAccountInfo(rec.market, "confirmed");
   if (!mi) throw new Error("This market could not be read.");
   const m = parseMarket(Buffer.from(mi.data));

@@ -75,7 +75,7 @@ const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly
 /** the market as it runs: everything on the page that needs its live figures */
 const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = ({ it, name, wallet }) => {
   const app = useLeanApp(), lm = useLeanMarkets(), account = useLeanAccount(), ctx = app.addons.ctx;
-  const id = it.address.toBase58(), per = tokensPer(it), mark = it.markPrice, lp = !!wallet && isLpAuth(it, wallet), busy = lm.busy !== null || account.actions.busy !== null;
+  const id = it.address.toBase58(), per = tokensPer(it), mark = it.markPrice, lp = !!wallet && isLpAuth(it, wallet), busy = lm.busy !== null;
   const input = it.limitsInput ? withCap(it.limitsInput, it.tokenPrice) : null, view = input ? limitsView(input) : it.limits;
   const ended = it.status !== undefined && it.status !== STATUS.ACTIVE, closesOnly = ended || !!it.halted || !!openBlockLine(it);
   const cfg = it.riskCfg, lpPortfolio = it.limitsInput?.cfg.lpPortfolio.toBase58() ?? null;
@@ -111,7 +111,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
           <PoolMeter size="l" title="Pool" pool={input ? input.lpEquity : null} longUsed={held ? worthOf(held.long, mark) : null} longRoom={room(view?.roomBuy)} shortUsed={held ? worthOf(held.short, mark) : null} shortRoom={room(view?.roomSell)}>
             <PoolFacts spread={view ? percentText(Number(view.spreadBps) / 100) : null} sizeCost={crowd ? percentText(Number(crowd.bps) / 100) : null} sizeSide={crowd && crowd.bps > 0n ? crowd.side : null} sizeHelp={sizeCostHelp({ terms: input?.cfg })} costs={!!crowd && crowd.bps > 0n} buffer={buffer.data ? buffer.data.money : null} />
           </PoolMeter>
-          {closesOnly && !ended ? <p className="mt-2 text-warn">No new positions now: traders can only close.</p> : null}
+          {closesOnly && !ended ? <p className="mt-2 text-warn">{openBlockLine(it) ?? "No new positions now: traders can only close."}</p> : null}
           {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={input ? input.lpEquity : null} /></div> : null}
         </Card>
         {lp ? <Result sent={sent} pool={input ? input.lpEquity : null} worth={worth} lpPortfolio={lpPortfolio} fees={fees} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
@@ -164,7 +164,7 @@ export default function LeanCreatorMarket() {
   const app = useLeanApp(), w = useWalletCompat(), m = useOrderedMarkets(), lm = useLeanMarkets(), account = useLeanAccount();
   const wallet = w.publicKey ?? null, it = m.items?.find((x) => x.address.toBase58() === id), gone = it ? undefined : closedMarketsOf(m.items).find((c) => c.market.toBase58() === id);
   const n = useNamed(app.addons.ctx, m.items, key && m.items ? [id] : [])(id);
-  const busy = lm.busy !== null || account.actions.busy !== null, ctx = app.addons.ctx;
+  const busy = lm.busy !== null, ctx = app.addons.ctx;
   return (
     <Page testid="creator-page" title={it || gone ? <MarketLabel it={{ ...it, mint: n.mint ?? it?.mint }} name={n.name} size={32} text="l" side={it ? <StatusBadge it={it} /> : null} sub={it ? <span className="fig">{tokenPxText(it.markPrice, tokensPer(it))}</span> : "Closed"} /> : "Your market"}
       actions={it ? <><ButtonLink href={`/trade/${id}`}>Trade</ButtonLink><ButtonLink href={`/analytics/${id}`} kind="quiet">Statistics</ButtonLink></> : undefined}>

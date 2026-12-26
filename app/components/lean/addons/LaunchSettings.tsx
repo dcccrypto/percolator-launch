@@ -112,8 +112,8 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
           help={<>What a trader pays on top of the price when they open, never when they close. It goes into your liquidity. Wider earns more per trade and may draw fewer traders. {terms ? `We suggest ${terms.spreadBps / 100}% for this token` : `We suggest ${WILD_SPREAD_BPS / 100}% for wild tokens`}: {WILD_SPREAD_BPS / 100}% is for one under 7 days old, or whose price swung more than {WILD_DAY_SWING * 100}% in a day. It protects you only partly against people who see the token&apos;s pools move first. Cannot be changed later.</>}>
           <input data-testid="launch-spread" aria-label="Spread in percent" inputMode="decimal" autoComplete="off" className={`${field} text-ink`} disabled={busy} {...spreadBox} />
         </Dial>
-        <Dial testid="dial-lev" helpAlign="right" label="Top leverage" stops={LEVERAGE_STOPS} value={levNow} disabled={busy} onChange={putLev} say={(v) => `at most ${v} times`}
-          help={<>The market never goes above this. Lower means traders can win and lose less against your liquidity. {top}× is the most there is: a position needs {Number(TOKEN_TERMS.imBps) / 100}% of its size as margin. Set at launch.</>}>
+        <Dial testid="dial-lev" helpAlign="right" label="Leverage cap" marks={[{ at: Number(dials.lLaunch) / 100, text: "opens" }]} stops={LEVERAGE_STOPS} value={levNow} disabled={busy} onChange={putLev} say={(v) => `at most ${v} times`}
+          help={<>The market never goes above this. It opens at {lev(dials.lLaunch)} and rises with trades and liquidity. Lower means traders can win and lose less against your liquidity. {top}× is the most there is: a position needs {Number(TOKEN_TERMS.imBps) / 100}% of its size as margin. Set at launch.</>}>
           <input data-testid="launch-maxlev" aria-label="Highest leverage" inputMode="numeric" autoComplete="off" className={`${field} text-ink`} disabled={busy} {...levBox} />
         </Dial>
       </div>

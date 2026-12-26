@@ -6,7 +6,6 @@ import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, ge
 import type { AddonsContext } from "../context";
 import type { EnginePlan } from "../../types";
 import { ENGINE_TX_COMPUTE_UNITS, endPress } from "../../send";
-import { inDexOf } from "../in-dex";
 import { feedProofOf, oldPrice, parseOwnedRiskCfg, planCrankRelay, planRcExit, readLimitsInput } from "../views/rc";
 import { freeOf } from "./free";
 import * as O from "./orders";
@@ -67,8 +66,6 @@ export async function planRemoveKey(a: Base & { key: PublicKey }): Promise<Engin
   return { label: "remove a device", signers: [], instructions: [O.setKey(a.pool, { wallet: a.wallet, place: k.place })] };
 }
 
-export { inDexOf };
-
 /** what goes in front of a withdrawal of a gain that is still owed (held.ts). What cannot be read holds nothing up: what is free goes out without it */
 const releaseGain = async (ctx: AddonsContext, pool: O.Pool, address: PublicKey, book: Portfolio, markets: ReadonlyMap<string, Market>, slot: bigint, most = FRONT): Promise<Way | null> => {
   const market = markets.get(pool.market.toBase58()); return market ? freeing(ctx, pool, { address, book }, { market, slot, cfg: { rcLong: 0n, rcShort: 0n } }, most) : null;
@@ -105,7 +102,7 @@ export async function planLeave(a: Base & { amount?: bigint }): Promise<Leave> {
 }
 type Leave = EnginePlan & { amount: bigint; closes: boolean; claims: boolean; /** not all of the gain is paid by it, and the next press goes on */ more: boolean; /** so many of the others are still to be settled then */ left: number; /** steps for a gain that is owed are in it */ helped: boolean; /** what of the gain the market could not pay */ cut?: bigint };
 async function leave(a: Base & { amount?: bigint }, helps: boolean): Promise<Leave> {
-  const { pool, wallet } = a, ctx = inDexOf(a.ctx, pool.dex), { address, seat } = await mustSeat(a), c = ctx.lean.client;
+  const { ctx, pool, wallet } = a, { address, seat } = await mustSeat(a), c = ctx.lean.client;
   const [s, dex] = await Promise.all([c.snapshot([seat.portfolio]), c.getDex()]);
   const book = s.portfolio(seat.portfolio), open = book.legs.some((l) => l.rawBasis > 0n), owed = !open && owesGain(book, s.markets, s.slot);
   // an amount that is there already needs none of it
@@ -138,11 +135,9 @@ async function leave(a: Base & { amount?: bigint }, helps: boolean): Promise<Lea
   };
 }
 
-/** is this market's price one of Pyth's (and not a token feed of ours)? Not known = no */
-export const onPyth = async (ctx: AddonsContext, market: PublicKey): Promise<boolean> => { const p = await feedProofOf(ctx, market).catch(() => undefined); return !!p && !p.crank; };
 /** The wish to close, on the chain. Without `worst`: at whatever the price is. One that ran out is taken back in the same transaction. While the pool closes the position: the same wish beside that, for all of it. */
 export async function planAskClose(a: Base & { worst?: bigint }): Promise<EnginePlan> {
-  const { address, seat } = await mustSeat(a), now = seat.asked ? BigInt(await a.ctx.conn.getSlot("confirmed")) : 0n, over = seat.asked && askOver(seat, now, await onPyth(a.ctx, a.pool.market)), all = !over && mayAll(seat, now);
+  const { address, seat } = await mustSeat(a), now = seat.asked ? BigInt(await a.ctx.conn.getSlot("confirmed")) : 0n, over = seat.asked && askOver(seat, now), all = !over && mayAll(seat, now);
   if (seat.asked && !over && !all) throw new Error(ownWish(seat) ? "You asked for a close already." : FORCED);
   return { label: "ask for a close", signers: [], instructions: [...(over ? [await dropWhenDue(a, address, seat)] : []), O.askClose(a.pool, { seat: address, signer: a.wallet, qty: O.ALL, worst: a.worst })] };
 }
@@ -152,8 +147,8 @@ export async function planDropClose(a: Base): Promise<EnginePlan> {
   return { label: "cancel the close", signers: [], instructions: [await dropWhenDue(a, address, seat)] };
 }
 /** Core closes nobody while the market owes them a gain (108). Then those who owe it are refreshed first. null: nothing is owed */
-async function losersFirst(from: AddonsContext, pool: O.Pool, account: PublicKey): Promise<PublicKey[] | null> {
-  const ctx = inDexOf(from, pool.dex), s = await ctx.lean.client.snapshot([account]); if (!unpaid(s.portfolio(account), s.markets, s.slot)) return null;
+async function losersFirst(ctx: AddonsContext, pool: O.Pool, account: PublicKey): Promise<PublicKey[] | null> {
+  const s = await ctx.lean.client.snapshot([account]); if (!unpaid(s.portfolio(account), s.markets, s.slot)) return null;
   return ((await releaseGain(ctx, pool, account, s.portfolio(account), s.markets, s.slot, 4))?.who ?? []).filter((k) => !k.equals(pool.lpPortfolio)).slice(0, 3); // the close brings the pool up to date in any case
 }
 /** Fills the asked close at the price the market's own feed agreed on after it. Anybody may send it; the keeper does. Where no keeper looks after the market any more, its own price is too old for Core (106): then the price update goes first. Only then, since the relay refuses it (300) on a feed that is old for it and still young enough for the close. */
@@ -161,12 +156,11 @@ export async function planSettleClose(a: Base): Promise<EnginePlan> {
   const { ctx, pool } = a, { address, seat } = await mustSeat(a);
   if (!seat.asked) throw new Error("There is no close to finish: it has been filled or cancelled.");
   const proof = await feedProofOf(ctx, pool.market);
-  if (typeof proof !== "object") throw new Error("This market's price source could not be read. Try again in a moment.");
-  const [{ value: infos, context }, old] = await Promise.all([ctx.conn.getMultipleAccountsInfoAndContext([seat.portfolio, pool.lpPortfolio, proof.feed, pool.market], "confirmed"), proof.crank ? oldPrice(ctx, pool.market) : null]);
+  if (!proof) throw new Error("This market's price source could not be read. Try again in a moment.");
+  const [{ value: infos, context }, old] = await Promise.all([ctx.conn.getMultipleAccountsInfoAndContext([seat.portfolio, pool.lpPortfolio, proof.feed, pool.market], "confirmed"), oldPrice(ctx, pool.market)]);
   // a token's feed: the owner's wish is filled by a price made PUSH_DELAY slots after it and at most PUSH_AGE old, the pool's own close at once by any price that is not older than PUSH_LIFE (c38). Without one the wallet is not asked to sign what would be refused
-  const feed = proof.crank && infos[2]?.data.length === companions.pushFeed.FEED_SIZE ? companions.pushFeed.parseFeed(Buffer.from(infos[2].data)) : null, { PUSH_DELAY, PUSH_AGE, PUSH_LIFE } = companions.poolOrders;
-  const slot = BigInt(context.slot), forPool = poolAlive(seat, slot), late = !!feed && feed.publishSlot + (forPool && !old ? PUSH_LIFE : PUSH_AGE) < slot;
-  // the price update (`old`) takes no price older than PUSH_AGE, whoever asked
+  const feed = infos[2]?.data.length === companions.pushFeed.FEED_SIZE ? companions.pushFeed.parseFeed(Buffer.from(infos[2].data)) : null, { PUSH_DELAY, PUSH_AGE, PUSH_LIFE } = companions.poolOrders;
+  const slot = BigInt(context.slot), forPool = poolAlive(seat, slot), late = !!feed && feed.publishSlot + (forPool ? PUSH_LIFE : PUSH_AGE) < slot;
   if (feed && askOver(seat, slot)) throw new Error(NOT_IN_TIME);
   if (feed && (late || (!forPool && feed.publishSlot < seat.ownSlot + PUSH_DELAY))) throw new Error(NO_NEW_PRICE);
   // at a price that is young, an account that owes more than it has is refused (107), and that is not the pool's lack of money: it is closed by the keepers, who need nothing from its owner
@@ -177,12 +171,12 @@ export async function planSettleClose(a: Base): Promise<EnginePlan> {
   // trader's good (it goes towards `limPrice`, which follows the feed's price). What the relay would refuse is left out
   const mark = infos[3] ? parseMarket(Buffer.from(infos[3].data)).markPrice : 0n, leg = infos[0] ? parsePortfolio(Buffer.from(infos[0].data)).legs.find((x) => x.market.equals(pool.market)) : undefined, long = leg?.side === SIDE.LONG;
   const helps = !!feed && !!leg && [feed.price, feed.limPrice].every((x) => (long ? x > mark : x < mark));
-  const step = proof.crank && !old && helps && (first?.length ?? 0) < 2 && (await wouldLand(ctx, a.wallet, [proof.crank]).catch(() => false));
-  return { label: "finish the close", signers: [], instructions: [...(proof.crank && (old || step) ? [proof.crank] : []), ...(first ? [...first, ...fresh.reverse()] : fresh).map((k) => O.fresh(pool, k)), O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
+  const step = !old && helps && (first?.length ?? 0) < 2 && (await wouldLand(ctx, a.wallet, [proof.crank]).catch(() => false));
+  return { label: "finish the close", signers: [], instructions: [...(old || step ? [proof.crank] : []), ...(first ? [...first, ...fresh.reverse()] : fresh).map((k) => O.fresh(pool, k)), O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
 }
 /** A position that no order can end (way-out.ts "clear"): Core's own clearing does. It never ends a market */
 export async function planClear(a: Base): Promise<EnginePlan> {
-  const { seat } = await mustSeat(a), p = await planRcExit(inDexOf(a.ctx, a.pool.dex), { owner: a.wallet, account: seat.portfolio, cfgAddress: a.pool.cfg });
+  const { seat } = await mustSeat(a), p = await planRcExit(a.ctx, { owner: a.wallet, account: seat.portfolio, cfgAddress: a.pool.cfg });
   return { ...p, label: "clear the position away" };
 }
 /** Would the chain take these steps as they are, unsigned? */
@@ -205,7 +199,7 @@ async function priceComes(ctx: AddonsContext, market: PublicKey, wallet: PublicK
  * Core itself has to call the price too old, and no new one can be had: all of it asked at the press.
  */
 export async function planEnd(a: Base): Promise<EnginePlan> {
-  const ctx = inDexOf(a.ctx, a.pool.dex), { seat } = await mustSeat(a);
+  const { ctx } = a, { seat } = await mustSeat(a);
   return ending(ctx, a.pool.market, a.wallet, async () => {
     const s = await ctx.lean.client.snapshot([seat.portfolio]), book = s.portfolio(seat.portfolio);
     if (book.legs.some((l) => l.market.equals(a.pool.market) && l.rawBasis > 0n)) return { ...(await planRcExit(ctx, { owner: a.wallet, account: seat.portfolio, cfgAddress: a.pool.cfg, mayEnd: true })), label: "end the market and leave" };
@@ -214,8 +208,8 @@ export async function planEnd(a: Base): Promise<EnginePlan> {
   });
 }
 /** The same for the owner of the liquidity: one trader who never comes back would keep all of it in for good. Always after a whole day without a price, and only while that is what holds it back: asked again at the press, of everybody in the market */
-export async function planEndMarket(from: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan> {
-  const cfg = parseOwnedRiskCfg(from, await from.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg"), ctx = inDexOf(from, cfg.dex), pool = poolOf(ctx, a.cfgAddress, cfg, cfg.marketId);
+export async function planEndMarket(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan> {
+  const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg"), pool = poolOf(ctx, a.cfgAddress, cfg, cfg.marketId);
   return ending(ctx, cfg.market, a.wallet, async (slots) => {
     if (slots <= endSlots()) throw new Error(noPriceYet(slotsToText(endSlots() + 1n - slots)));
     const by = wayOf(await readCrowd(ctx, pool), pool.lpPortfolio)?.by; if (by === "unread") throw new Error(UNREAD); if (by !== "end") throw new Error(NOT_NEEDED);

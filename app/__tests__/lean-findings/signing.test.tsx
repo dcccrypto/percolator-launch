@@ -84,7 +84,6 @@ vi.mock("@/lib/engine/addons/seat/servers", async (orig) => ({
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { useWatchWallet } from "@/hooks/lean/usePress";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
-import { useLeanActions } from "@/hooks/lean/useLeanEngine";
 import { withdrawPress } from "@/lib/engine/addons/views/lp-withdraw";
 
 function makeSeatView(cfg: PublicKey, owner: PublicKey, seq: bigint, size: bigint): SeatView {
@@ -263,32 +262,21 @@ describe("what is signed differs from what was shown", () => {
     expect(result.current.status?.text).toMatch(/it is smaller now/);
   });
 
-  it("useLeanActions.deposit must NOT prompt Wallet A after user switched to Wallet B while findAccount was pending", async () => {
-    wState.pk = walletA;
-    let releaseFind!: (acc: unknown) => void;
-    const adapter = {
-      findAccount: vi.fn(() => new Promise((r) => { releaseFind = r; })),
-      quoteTokenAccount: async () => Keypair.generate().publicKey,
-      planDeposit: async () => ({ label: "deposit", instructions: [], signers: [] }),
-      isTransientError: () => false,
-      explainError: (e: unknown) => String(e),
-      describeError: () => "",
-    } as never;
-    const conn = {} as never;
+  it("a deposit must NOT prompt Wallet A after user switched to Wallet B while it was being planned", async () => {
+    let releasePlan!: (p: unknown) => void;
+    seatMocks.planEnter.mockImplementation(() => new Promise((r) => { releasePlan = r; }));
+    seatMocks.readSeatView.mockResolvedValue(makeSeatView(cfgA, walletA, 1n, 0n));
+    const { result, rerender } = renderHook(() => useSeat(makeCtx(), { riskCfg: cfgA, bySeat: true as const, limitsInput: TERMS, seat: null, asset: "TOKA" }, async () => {}));
+    let pending!: Promise<boolean>;
+    act(() => { pending = result.current.enter(50n * U, false); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    expect(seatMocks.planEnter).toHaveBeenCalledTimes(1);
 
-    const { result, rerender } = renderHook(() => useLeanActions(adapter, conn, async () => {}));
-    let pending!: Promise<void>;
-    act(() => { pending = result.current.deposit(50n * U); });
-    await act(async () => { await Promise.resolve(); });
-
-    // Switch wallet A -> B while findAccount is in flight
+    // Switch wallet A -> B while the plan is in flight
     wState.pk = walletB;
     rerender();
 
-    await act(async () => {
-      releaseFind({ address: Keypair.generate().publicKey, owner: walletA, capital: 0n, positions: [] });
-      await pending;
-    });
+    await act(async () => { releasePlan({ label: "deposit", instructions: [], signers: [] }); await pending; });
 
     // Expected: wallet A's signTransaction must NOT be called after switching to wallet B!
     expect(wState.signTransaction).not.toHaveBeenCalled();
@@ -321,15 +309,11 @@ describe("what is signed differs from what was shown", () => {
       sent();
       return "sig";
     });
-    const adapter = {
-      findAccount: async () => ({ address: Keypair.generate().publicKey, owner: walletA, capital: 0n, positions: [] }),
-      quoteTokenAccount: async () => Keypair.generate().publicKey,
-      planDeposit: async () => ({ label: "deposit", instructions: [], signers: [] }),
-      isTransientError: () => false, explainError: (e: unknown) => String(e), describeError: () => "",
-    } as never;
-    const { result, rerender } = renderHook(() => useLeanActions(adapter, {} as never, async () => {}));
-    let pending!: Promise<void>;
-    await act(async () => { pending = result.current.deposit(50n * U); await new Promise((r) => setTimeout(r, 10)); });
+    seatMocks.planEnter.mockResolvedValue({ label: "deposit", instructions: [], signers: [] });
+    seatMocks.readSeatView.mockResolvedValue(makeSeatView(cfgA, walletA, 1n, 0n));
+    const { result, rerender } = renderHook(() => useSeat(makeCtx(), { riskCfg: cfgA, bySeat: true as const, limitsInput: TERMS, seat: null, asset: "TOKA" }, async () => {}));
+    let pending!: Promise<boolean>;
+    await act(async () => { pending = result.current.enter(50n * U, false); await new Promise((r) => setTimeout(r, 10)); });
     wState.pk = walletB;
     rerender(); // while the wallet is still open
     await act(async () => { approve(); await pending; });

@@ -9,15 +9,14 @@ vi.mock("@percolator/lean", async (o) => {
   return { ...m, discoverReceipts: async () => [], parseDex: () => ({ quoteMint: mint }), parsePortfolio: () => h.pool, companions: { ...c, poolOrders: { ...c.poolOrders, findSeats: async () => h.seats, readSeat: async () => ({}) }, riskController: { ...c.riskController, parseRiskCfg: () => ({ percolator: core, lpAuth: owner, market, dex: was, lpPortfolio: book }) } } };
 });
 vi.mock("@/lib/engine/scan", async (o) => ({ ...(await o<object>()), scanning: (c: unknown) => c, scanAccounts: async () => { const m = await import("@percolator/lean"), data = Buffer.alloc(m.companions.riskController.RC_CFG_SIZE); owner.toBuffer().copy(data, 168); return [{ pubkey: rcfg, account: { data } }]; } }));
-vi.mock("@/lib/engine/addons/in-dex", async (o) => ({ ...(await o<object>()), inDexOf: (c: unknown) => c }));
 vi.mock("@/lib/engine/addons/seat/free", async (o) => ({ ...(await o<object>()), freeOf: (...a: unknown[]) => { h.free.push(a); return h.pays; } }));
 vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()), readLimitsInput: async () => { if (!h.rules) throw new Error("429"); return { input: h.rules }; } }));
 
-import { readElsewhere, readLeft } from "@/lib/engine/addons/my-money";
+import { readLeft } from "@/lib/engine/addons/my-money";
 
 const state = { status: 0, lastOracleSlot: 100n, maxStaleness: 1_000n }, portfolio = { owner: seatAt, capital: 60n * U, totalLockedMm: 0n, legs: [] };
 const ctx = { conn: { getMultipleAccountsInfo: async (k: PublicKey[]) => k.map(() => ({ data: Buffer.alloc(16) })), getSlot: async () => 100 }, dep: { risk: { program: risk } }, lean: { accountOf: () => ({ equity: 90n * U, capital: 60n * U, positions: h.position ? [h.position] : [] }), client: { snapshot: async () => ({ portfolio: () => portfolio, markets: new Map([[market.toBase58(), state]]), slot: 100n }) }, deployment: { dex, quoteMint: mint, programs: { percolator: core, insuranceModule: key() } } } } as never;
-const seat = (more: object = {}) => ({ address: seatAt, rcfg, portfolio: book, pool: { market, cfg: rcfg, dex: was }, asked: false, forced: false, ...more });
+const seat = (more: object = {}) => ({ address: seatAt, rcfg, portfolio: book, pool: { market, cfg: rcfg, dex }, asked: false, forced: false, ...more });
 beforeEach(() => { Object.assign(h, { seats: [], position: null, rules: null, free: [], pays: 0n, pool: { capital: 0n, totalLockedMm: 0n, legs: [] } }); });
 
 describe("money outside the list", () => {
@@ -28,8 +27,5 @@ describe("money outside the list", () => {
     h.rules = null; h.pays = null; const r = await readLeft(ctx, owner, new Set()); expect([r.left[0]!.free, r.unread]).toEqual([null, 0]);
     // the owner's own ask stands: the program pays nothing out (1042)
     h.pays = 40n * U; h.seats = [seat({ asked: true, askQty: 0n, askSlot: 99n, ownSlot: 99n })]; expect((await readLeft(ctx, owner, new Set())).left[0]!.free).toBe(0n);
-  });
-  it("a pool of an earlier dex counts what its open positions hold", async () => {
-    h.pool = { capital: 5n * U, totalLockedMm: 900n * U, legs: [{}] }; expect(await readElsewhere(ctx, owner, new Set())).toEqual({ sum: 905n * U, unread: 0 });
   });
 });

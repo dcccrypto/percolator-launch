@@ -29,7 +29,6 @@ export const LEAN_ONCE_OPTS = {
   refreshInterval: (latest: unknown): number => (latest === undefined ? 30_000 : 0),
 } as const;
 export const LEAN_POLL_OPTS = { ...base, refreshInterval: LEAN_POLL_MS } as const;
-export const LEAN_SLOW_POLL_OPTS = { ...base, refreshInterval: LEAN_SLOW_POLL_MS } as const;
 export const LEAN_MARK_POLL_OPTS = { ...base, refreshInterval: LEAN_MARK_POLL_MS } as const;
 
 let epoch = 0;

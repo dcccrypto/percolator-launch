@@ -16,7 +16,7 @@ export function noteLaunched(a: Launched, now = Date.now()): void {
   const item: MarketItem = {
     address: a.market, label: a.label, asset: a.asset, markPrice: a.price, margins: a.margins, creator: a.creator, record: a.record,
     funding: { kind: "none", rule: "" }, relayCfg: null, limits: null, limitsInput: null, riskCfg: null, position: null, nowSlot: 0n,
-    trading: { stage: "no-risk", lpEquity: 0n, lpAuth: null },
+    unitExp: null, trading: { stage: "no-risk", lpEquity: 0n, lpAuth: null },
   };
   fresh = [...fresh.filter((x) => now - x.at < KEEP_MS && !x.item.address.equals(a.market)), { at: now, item }];
   snapshot = fresh.map((x) => x.item);

@@ -2,7 +2,7 @@
 import { Keypair, Transaction, type Connection, type PublicKey, type TransactionInstruction, type VersionedTransaction } from "@solana/web3.js";
 import { getTransactionDecoder } from "@solana/kit";
 import { deploymentFromManifest, companions } from "@percolator/lean";
-import { LeanAdapter, memoryHints } from "@/lib/engine/lean";
+import { LeanAdapter } from "@/lib/engine/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 /* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world is not in its package, so it has no types here */
 type Any = any;
@@ -22,15 +22,11 @@ export async function realWorld(kind: "user" | "verified" = "user", price = 100n
   for (let i = 0; i < 5; i++) w.tick(x, price);
   const desk: Any = new OrderDesk(w, x); desk.price = price;
   const conn = desk.node(Object.assign(w.connection(), { getSignatureStatus: async () => ({ value: { slot: Number(w.slot) } }), simulateTransaction: simulate(w) })) as Connection;
-  const deployment = deploymentFromManifest(stackManifest(w, { COIN: x })), lean = new LeanAdapter(conn, deployment, memoryHints());
+  const deployment = deploymentFromManifest(stackManifest(w, { COIN: x })), lean = new LeanAdapter(conn, deployment);
   const ctx = { conn, lean, dep: { risk: { program: w.addons.riskController }, feedRelay: w.addons.feedRelay, launcher: { program: w.addons.launcher, cfg: w.lcfg.publicKey }, orderServers: desk.urls } } as unknown as AddonsContext;
   return { w, x, wallet, desk, conn, ctx, kind };
 }
 export type RealWorld = Awaited<ReturnType<typeof realWorld>>;
-/** the page as it is after the markets have moved: another dex and another launcher config, the same programs and the same money */
-export const movedOn = (ctx: AddonsContext): AddonsContext => {
-  const d = ctx.lean.deployment; return { ...ctx, lean: new LeanAdapter(ctx.conn, { ...d, dex: Keypair.generate().publicKey, markets: {} }, memoryHints()), dep: { ...ctx.dep, launcher: { ...ctx.dep.launcher!, cfg: Keypair.generate().publicKey } } } as AddonsContext;
-};
 export const walletOf = (k: PublicKey) => ({ publicKey: k, signTransaction: async (t: Any) => t }) as Any;
 /** what lib/tx's sendTx stands for: the instructions go to the programs, signed by whoever they name of `keys` */
 export const deliver = (w: Any, keys: readonly Keypair[], refused?: (code: unknown) => void) => (ixs: unknown[], signers: unknown[]) => {

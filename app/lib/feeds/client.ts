@@ -130,6 +130,13 @@ export const FEED_MAX_AGE_SLOTS = 150n, FEED_MAX_CONF_BPS = 200n;
 export const PUSHERS = 3, QUORUM = 2;
 
 export interface FeedRead { /** what the pushers agreed on */ price: bigint; conf: bigint; publishSlot: bigint; paused: boolean; /** the price a market follows: at most 10 % a minute behind `price`; 0 = none yet */ limPrice: bigint; /** the most open interest in which new positions are taken, quote atoms */ capUsd: bigint; /** pushers with a post younger than the market's max age */ reported: number }
+/** the unit a feed counts in, out of its account (-6, -9 or -12): also for a feed that no list names. null = not known */
+export function feedUnit(a: { data: Uint8Array } | null | undefined): number | null {
+  const b = a ? Buffer.from(a.data) : null;
+  if (!b || b.length !== FEED_SIZE || b.toString("ascii", 0, 4) !== "PFR2" || b.toString("ascii", 32, 36) !== "PFDA") return null;
+  const u = b.readInt8(38);
+  return u === -6 || u === -9 || u === -12 ? u : null;
+}
 /** null: not (yet) a PushFeed feed account */
 export function readFeedAccount(data: Uint8Array, nowSlot: bigint): FeedRead | null {
   if (data.length !== FEED_SIZE) return null;

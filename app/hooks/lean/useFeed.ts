@@ -6,9 +6,9 @@
  */
 import { useEffect, useRef } from "react";
 import { openFeed } from "@/lib/feed/connection";
-import { getFeed, onFeedReset, onFeedRow, subscribeFeed, type TradeRow } from "@/lib/feed/store";
+import { onFeedReset, onFeedRow, type TradeRow } from "@/lib/feed/store";
 import { want } from "@/lib/feed/wants";
-import { HELD_MARK_GAP_MS, OWN_EVENT_AGAIN_MS, OWN_EVENT_MIN_GAP_MS } from "@/lib/feed/limits";
+import { OWN_EVENT_AGAIN_MS, OWN_EVENT_MIN_GAP_MS } from "@/lib/feed/limits";
 
 function useOpen(): void { useEffect(() => openFeed(), []); }
 
@@ -49,18 +49,4 @@ export function useFeedOwnKick(trader: string | null | undefined, kick: () => vo
     const off2 = onFeedReset(k.go);
     return () => { off1(); off2(); k.stop(); again.forEach(clearTimeout); };
   }, [me]);
-}
-/** `kick` runs when the pushed mark of one of these markets changes (the wallet holds a position there), at most once per HELD_MARK_GAP_MS */
-export function useFeedMarkKick(markets: readonly string[], kick: () => void): void {
-  useOpen();
-  const fn = useRef(kick); fn.current = kick;
-  const set = [...new Set(markets)].sort().join(",");
-  useEffect(() => {
-    if (!set) return;
-    const keys = set.split(","), sig = () => keys.map((m) => getFeed().marks.get(m)?.markE6 ?? "").join(",");
-    const k = throttled(HELD_MARK_GAP_MS, () => fn.current());
-    let was = sig();
-    const off = subscribeFeed(() => { const s = sig(); if (s === was) return; was = s; k.go(); });
-    return () => { off(); k.stop(); };
-  }, [set]);
 }

@@ -15,11 +15,12 @@ import { MarketNotes } from "../../addons/UserTokenNotes";
 import { BufferPanel, BufferStakes } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel, LpResultLine } from "../../addons/LiquidityWithdrawPanel";
 import { FeesToLiquidity } from "../../addons/FeesToLiquidity";
+import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { CLAIM_ALL_FLOOR, EarningsTotal, MarketEarnings, Said, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { AddressLine, Button, ButtonLink, Card, Icon, buttonCls, MarketLabel, NextStep, Rows, StatTile, ring } from "../../kit";
+import { AddressLine, Button, ButtonLink, Card, Help, Icon, buttonCls, MarketLabel, NextStep, Rows, StatTile, ring } from "../../kit";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { StatusBadge, isCreator, isLpAuth, openInterestNotional, useOrderedMarkets } from "../shared";
 import { ActionStatus, DeploymentGate, Notice, Retrying, usd } from "../ui";
@@ -35,13 +36,13 @@ const WithdrawPanel = ({ w, cfg, wallet }: { w: Withdraw; cfg: ClosedMarket["ris
 const block = "border-t border-line p-3", tiles = "mt-3 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4";
 
 /** a market whose account is gone (closed): the network may still pay what the settlement accounts and the LP hold; the test run before sending says whether it does */
-function ClosedMarketCard({ c, wallet, w, fees, named }: { c: ClosedMarket; wallet: Wallet; w: Withdraw; fees?: ReactNode; named: Named }) {
+function ClosedMarketCard({ c, wallet, w, named }: { c: ClosedMarket; wallet: Wallet; w: Withdraw; named: Named }) {
   const id = c.market.toBase58(), n = named(id);
   return (
     <div data-testid={`lean-my-closed-${id}`} className={block}>
-      <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} sub={<>{c.earlier ? "Not listed any more" : "Closed"} · <AddressLine bare address={id} label="address" /></>} />
-      {c.earlier ? null : <p className="mt-2">It was not found on the network any more. Liquidity left in it may still be paid: press Withdraw to find out.</p>}
-      <div className={tiles}>{fees}{w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={c.market} disabled={w.busy} /> : null}
+      <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} sub={<>Closed · <AddressLine bare address={id} label="address" /></>} />
+      <p className="mt-2">It was not found on the network any more. Liquidity left in it may still be paid: press Withdraw to find out.</p>
+      <div className={tiles}>{w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={c.market} disabled={w.busy} /> : null}
         {c.lpAuth && c.lpAuth.equals(wallet) ? <div className="col-span-2 [&>div]:mt-0"><WithdrawPanel w={w} cfg={c.riskCfg} wallet={wallet} /></div> : null}</div>
     </div>
   );
@@ -54,7 +55,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, intoPoo
   return (
     <div data-testid={`lean-my-market-${id}`} className={block}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
-        <MarketLabel it={{ ...it, mint: mint ?? it.mint }} name={name} href={`/trade/${id}`} testid={`lean-my-market-name-${id}`} size={24} side={<StatusBadge it={it} />} sub={<MarketNotes it={it} />} />
+        <MarketLabel it={{ ...it, mint: mint ?? it.mint }} name={name} href={`/trade/${id}`} testid={`lean-my-market-name-${id}`} size={24} side={<><StatusBadge it={it} />{openBlockLine(it) ? <Help label="why it only closes" testid={`lean-my-market-why-${id}`}>{openBlockLine(it)}</Help> : null}</>} sub={it.unlisted && !it.priceCheck ? undefined : <MarketNotes it={it} />} />
         <div className="flex gap-2">
           <ButtonLink href={`/my-markets/${id}`} size="s"><span data-testid={`lean-my-market-open-${id}`}>Manage</span></ButtonLink>
           <ButtonLink href={`/trade/${id}`} size="s"><span data-testid={`lean-my-market-trade-${id}`}>Trade</span></ButtonLink>
@@ -82,7 +83,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, intoPoo
 
 export default function LeanMyMarkets({ named }: { /** what the page calls a market, listed or not */ named?: Named }) {
   const app = useLeanApp(), w = useWalletCompat(), m = useOrderedMarkets(), lm = useLeanMarkets();
-  const account = useLeanAccount(), accountBusy = account.actions.busy !== null, busy = lm.busy !== null || accountBusy;
+  const account = useLeanAccount(), busy = lm.busy !== null;
   const [showEnded, setShowEnded] = useState(false);
   const wallet = w.publicKey ?? null;
   const called: Named = named ?? ((k) => { const it = m.items?.find((x) => x.address.toBase58() === k); return it ? { name: m.nameOf(it), mint: it.mint ?? null, listed: true, per: tokensPer(it) } : { name: NAMELESS, mint: null, listed: false, per: null }; });
@@ -95,8 +96,8 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const endedAll = mine.filter((it) => marketGroup(it) === "ended");
   const closedHolding = closedMine.filter((c) => c.holds), closedEmpty = closedMine.filter((c) => !c.holds);
   const wd: Withdraw = { ctx: app.addons.ctx, lm, busy };
-  // fees of the markets this wallet launched: an ended market can still hold some. Whose they are is what the record itself says (`earned`): a market off the list does not name its creator
-  const earnings = useEarnings(app.addons.ctx, [...mine.flatMap((it) => (it.record ? [it.record] : [])), ...closedMine.flatMap((c) => (c.record ? [c.record] : []))]);
+  // fees of the markets this wallet launched: an ended market can still hold some. Whose they are is what the record itself says (`earned`)
+  const earnings = useEarnings(app.addons.ctx, mine.flatMap((it) => (it.record ? [it.record] : [])));
   const claiming = useClaim(app.addons.ctx, wallet, (fresh) => (fresh ? earnings.mutate((old) => new Map([...(old ?? []), ...fresh]), { revalidate: false }) : earnings.mutate()));
   const earned = [...(earnings.data?.values() ?? [])].filter((e) => !!wallet && e.creator.equals(wallet));
   const feesOf = (market: PublicKey, /** it has a launch record of this wallet, so it can earn */ earns: boolean) => { const e = earned.find((x) => x.market.equals(market)); return e ? <MarketEarnings e={e} c={claiming} disabled={busy} /> : earns && app.addons.ctx ? <StatTile label="Earned" value={earnings.data || earnings.error ? null : undefined} /> : null; };
@@ -128,14 +129,14 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
         {!m.items ? ((m.error || m.addonsError) ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-my-markets-error" /> : <Card title="My markets" testid="lean-my-markets-loading"><Rows n={1} /></Card>)
           : none && partial ? <Notice tone="warn" testid="lean-my-markets-incomplete">Could not load your markets. This says nothing about what you have. Trying again.</Notice>
           : none ? <NextStep testid="lean-my-markets-empty" action={launch(true)}>You have not launched a market yet. A launched market pays you a share of its fees.</NextStep> : (
-            <Card title="My markets" count={active.length} testid="lean-my-markets-list" right={launch()}>
+            <Card title="My markets" count={active.length + holding.length + closedHolding.length} testid="lean-my-markets-list" right={launch()}>
               {partial ? <p data-testid="lean-my-markets-incomplete" className="border-t border-line px-3 py-3 text-warn">Part of your list could not be loaded, so it may be incomplete. Trying again.</p> : null}
               {earned.filter((e) => e.claimable >= CLAIM_ALL_FLOOR).length > 1 || claiming.said?.of === "all" ? <EarningsTotal list={earned} c={claiming} disabled={busy} /> : null}
               {earnings.error && !earnings.data ? <p data-testid="earnings-error" className="border-t border-line px-3 py-3 text-warn">Your fees could not be read. Trying again.</p> : null}
               <div className={active.length + holding.length + closedHolding.length > 1 ? "grid gap-px xl:grid-cols-2 xl:[&>*:nth-child(even)]:border-l" : ""}>
               {active.map((it) => card(it, true))}
               {holding.map((it) => card(it))}
-              {closedHolding.map((c) => <ClosedMarketCard key={c.market.toBase58()} c={c} wallet={wallet} w={wd} fees={earned.some((e) => e.market.equals(c.market) && e.claimable + e.claimed > 0n) ? feesOf(c.market, true) : null} named={called} />)}
+              {closedHolding.map((c) => <ClosedMarketCard key={c.market.toBase58()} c={c} wallet={wallet} w={wd} named={called} />)}
               </div>
               {folded > 0 ? (
                 <div data-testid="lean-my-markets-ended">

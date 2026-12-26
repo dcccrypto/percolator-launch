@@ -17,8 +17,8 @@ import { useNamed } from "./pages/portfolio/names";
 
 const Bell: FC = () => {
   const app = useLeanApp(), wallet = useLeanAccount().wallet!, p = usePositions(), ctx = app.addons.ctx, items = p.markets.items;
-  const mine = (items ?? []).filter((it) => isCreator(it, wallet) || isLpAuth(it, wallet)), gone = closedMarketsOf(items).filter((c) => c.creator?.equals(wallet));
-  const buffers = useBuffers(ctx, wallet), fees = useEarnings(ctx, [...mine.flatMap((it) => (it.record ? [it.record] : [])), ...gone.flatMap((c) => (c.record ? [c.record] : []))]);
+  const mine = (items ?? []).filter((it) => isCreator(it, wallet) || isLpAuth(it, wallet));
+  const buffers = useBuffers(ctx, wallet), fees = useEarnings(ctx, mine.flatMap((it) => (it.record ? [it.record] : [])));
   const earned = [...(fees.data?.values() ?? [])].filter((e) => e.creator.equals(wallet));
   const named = useNamed(ctx, items, [...(buffers.data?.rows ?? []).map((x) => x.pool.market.toBase58()), ...earned.map((e) => e.market.toBase58())]);
   const list = ownerNotices({

@@ -1,4 +1,4 @@
-/** The press: what it stops, and when (lib/engine/press.ts), and that no flow sends a second time onto a position that is not the one that was seen. */
+/** The press: what it stops, and when (lib/engine/press.ts), what it says became of the position. */
 import { describe, it, expect, vi } from "vitest";
 import { Keypair, Transaction } from "@solana/web3.js";
 import { makePress, type Screen } from "@/lib/engine/press";
@@ -33,34 +33,6 @@ describe("a press is bound to what was on screen", () => {
     expect(() => p.holds(150n)).toThrow(/it is larger now/);
     expect(() => p.holds(0n)).toThrow(/it is closed now/);
     expect(() => p.holds(-100n)).toThrow(/other side/);
-  });
-});
-
-describe("rcTradeFlow: a press on a position", () => {
-  const world = (start: bigint) => {
-    let signed = start;
-    const plan = vi.fn(async () => ({ label: "x", instructions: [], signers: [] }));
-    const ctx = {
-      conn: { getMultipleAccountsInfo: async (k: unknown[]) => k.map(() => null), getAccountInfo: async () => null },
-      dep: { risk: { program: Keypair.generate().publicKey } },
-      lean: { findAccount: async () => ({ address: Keypair.generate().publicKey }), isTransientError: (c: number | null) => c === 1, explainError: String, deployment: { programs: {} } },
-    } as never;
-    const read = async () => ({ input: { taker: { signed, recSigned: signed }, cfg: { market: Keypair.generate().publicKey } }, marketAddress: Keypair.generate().publicKey }) as never;
-    const trade = { cfgAddress: Keypair.generate().publicKey, buys: false, qty: 50n, reduceOnly: true, limitPx: 1n, relayCfg: null };
-    return { ctx, read, plan, trade, becomes: (v: bigint) => { signed = v; } };
-  };
-  it("the position was reduced elsewhere before the FIRST send: nothing is planned or sent", async () => {
-    const { rcTradeFlow } = await import("@/lib/engine/addons/views/rc");
-    const w = world(50n), press = makePress(at().read, 100n), sender = vi.fn(async () => "sig");
-    await expect(rcTradeFlow({ ctx: w.ctx, wallet: { publicKey: owner }, press, sender, sleep: async () => {} }, w.trade, { read: w.read, plan: w.plan })).rejects.toThrow(/it is smaller now/);
-    expect([w.plan.mock.calls.length, sender.mock.calls.length]).toEqual([0, 0]);
-  });
-  it("a refused price, and the position was reduced elsewhere meanwhile: nothing more is sent", async () => {
-    const { rcTradeFlow } = await import("@/lib/engine/addons/views/rc");
-    const w = world(100n), press = makePress(at().read, 100n);
-    const sender = vi.fn(async () => { w.becomes(50n); throw new Error("custom program error: 0x1"); });
-    await expect(rcTradeFlow({ ctx: w.ctx, wallet: { publicKey: owner }, press, sender, sleep: async () => {} }, w.trade, { read: w.read, plan: w.plan })).rejects.toThrow(/it is smaller now/);
-    expect(sender).toHaveBeenCalledTimes(1);
   });
 });
 

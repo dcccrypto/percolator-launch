@@ -10,6 +10,7 @@
  * Re-render scope: a component that calls this re-renders only when ITS snapshot changes (price at most every 100 ms on desktop, 200 ms on a phone; status changes; the stale age once a second).
  * Use it in a small leaf (a price span), not in a page.
  */
+import { countZeros, tokensPer } from "@/lib/engine/per-token";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { getLiveClient, OFF_STATE, type LiveState } from "@/lib/live/client";
 import { DIFF_BPS, isMajorKey, liveKeyOf } from "@/lib/live/protocol";
@@ -54,13 +55,13 @@ export interface LiveMark {
 
 const fmt = (p: number): string => (p >= 1000 ? p.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : p >= 1 ? p.toFixed(3) : p.toPrecision(4));
 /** fixed decimals per size, so the digits do not change width while the price ticks */
-export const formatLive = (p: number): string => (p >= 1000 ? `$${p.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : p >= 1 ? `$${p.toFixed(4)}` : `$${p.toPrecision(5)}`);
+export const formatLive = (p: number): string => (p >= 1000 ? `$${p.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : p >= 1 ? `$${p.toFixed(4)}` : countZeros(`$${p.toPrecision(5)}`));
 
-export function describeLive(s: LiveState, chain: number): LiveMark {
+export function describeLive(s: LiveState, chain: number, /** tokens in one unit of the market */ per = 1): LiveMark {
   const live = s.status === "live" ? s.price : null;
   const gap = live !== null && chain > 0 ? Math.abs(live / chain - 1) * 10_000 : 0;
   const differs = live !== null && gap > DIFF_BPS;
-  const note = s.status === "stale" ? `live paused${s.ageSec !== null ? ` ${s.ageSec}s` : ""}, trades at ${fmt(chain)}` : differs ? `live ${fmt(live!)}, trades at ${fmt(chain)}` : null;
+  const note = s.status === "stale" ? `live paused${s.ageSec !== null ? ` ${s.ageSec}s` : ""}, trades at ${fmt(chain / per)}` : differs ? `live ${fmt(live! / per)}, trades at ${fmt(chain / per)}` : null;
   return { shown: live ?? chain, live, chain, status: s.status, ageSec: s.ageSec, differs, note };
 }
 
@@ -71,7 +72,8 @@ export function useLiveMark(m: { asset?: string | null; mint?: string | null; un
   const subscribe = useCallback((cb: () => void) => (key ? getLiveClient(liveUrl).subscribe(key, cb) : () => {}), [key]);
   const get = useCallback((): LiveState => (key ? getLiveClient(liveUrl).getSnapshot(key) : OFF_STATE), [key]);
   const s = useSyncExternalStore(subscribe, get, () => OFF_STATE);
-  return useMemo(() => describeLive(s, chainUsd), [s, chainUsd]);
+  const per = Number(tokensPer(m) ?? NaN);
+  return useMemo(() => describeLive(s, chainUsd, per), [s, chainUsd, per]);
 }
 
 /** imperative feed for the chart: calls `on` with every new snapshot of `key`; returns the unsubscribe. No React state involved. */

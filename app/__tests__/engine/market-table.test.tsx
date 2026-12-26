@@ -20,7 +20,7 @@ afterEach(() => { cleanup(); day.change = 1.5; day.volume = 1234; });
 describe("the table of markets", () => {
   it("sorts by the price of one token, as it is shown, not by the contract's (aw3-08)", () => {
     const bonk = item("BONK", 20_000n, { unitExp: -9 }), wif = item("WIF", 10_000n, { unitExp: 0 }), sol = item("SOL", 150_000_000n, { unitExp: 0 });
-    expect(tokensPer(bonk)).toBe(1000n); expect(tokenPxText(bonk.markPrice, tokensPer(bonk))).toMatch(/^\$0\.0000/); // its contract's figure is above WIF's
+    expect(tokensPer(bonk)).toBe(1000n); expect(tokenPxText(bonk.markPrice, tokensPer(bonk))).toMatch(/^\$0\.0₄/); // its contract's figure is above WIF's
     table([bonk, wif, sol], { sort: { id: "price", down: true } }); expect(names()).toEqual(["SOL", "WIF", "BONK"]);
     cleanup(); table([sol, bonk, wif], { sort: { id: "price", down: false } }); expect(names()).toEqual(["BONK", "WIF", "SOL"]);
   });

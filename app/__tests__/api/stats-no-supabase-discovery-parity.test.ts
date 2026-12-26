@@ -138,7 +138,7 @@ describe("/api/stats without Supabase counts what /markets lists (v2.2 preview 2
     expect(stats.activeTotal).not.toBe(mocks.discovered.length);
   });
 
-  it("open interest is the chain-read OI of the listed markets only (not zeroed by the placeholder account count)", async () => {
+  it("open interest is the chain-read OI of the without older markets (not zeroed by the placeholder account count)", async () => {
     // 1 long + 1 short contract (Q 1e6 each) at $2 mark on every market: $4 per market.
     const oi = new Map<string, { totalLongOiQ: bigint; totalShortOiQ: bigint; insuranceBalance: bigint }>();
     for (const m of mocks.discovered as Array<{ slabAddress: PublicKey }>) {

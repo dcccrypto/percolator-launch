@@ -13,15 +13,17 @@ const h0 = vi.hoisted(() => ({ send: false }));
 vi.mock("@/lib/engine/send", async (orig) => { const real = await orig<typeof import("@/lib/engine/send")>(); return { ...real, sendWithRetry: async (x: Parameters<typeof real.sendWithRetry>[0]) => (h0.send ? { signature: "s", attempts: 1, plan: await x.plan() } : real.sendWithRetry(x)) }; });
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: w0.me, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), readLiquidity: async () => LIQ }));
+/** the press that opens a market: its end is the test's */
+const open0 = vi.hoisted(() => ({ flow: null as null | (() => Promise<{ signature: string }>) }));
+vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>()), readMarketItems: async () => [], visibleItems: () => [] }));
 /** the press that puts a creator's fees into the liquidity: its end is the test's */
 const fees0 = vi.hoisted(() => ({ press: null as null | ((amount: bigint) => Promise<unknown>), chain: null as unknown }));
 vi.mock("@/lib/engine/addons/launcher/reinvest", async (o) => ({ ...(await o<object>()), addFeesFlow: (_d: unknown, a: { amount: bigint }) => fees0.press!(a.amount) }));
-vi.mock("@/lib/engine/addons/views/enable", async (o) => { const real = await o<typeof import("@/lib/engine/addons/views/enable")>(); return { ...real, readEnableChain: async (...a: Parameters<typeof real.readEnableChain>) => fees0.chain ?? real.readEnableChain(...a) }; });
+vi.mock("@/lib/engine/addons/views/enable", async (o) => { const real = await o<typeof import("@/lib/engine/addons/views/enable")>(); return { ...real, openTradingFlow: async (...a: Parameters<typeof real.openTradingFlow>) => (open0.flow ? open0.flow() : real.openTradingFlow(...a)), readEnableChain: async (...a: Parameters<typeof real.readEnableChain>) => fees0.chain ?? real.readEnableChain(...a) }; });
 import { FeesToLiquidity } from "@/components/lean/addons/FeesToLiquidity";
 import { rememberFeesTo } from "@/lib/engine/addons/launcher/reinvest";
-import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedOwner, REST_MS, UNCLEAR_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
+import { __forgetTypedForTest, outcomeOf, useChoice, useTypedAmount, useTypedOwner, REST_MS, UNCLEAR_TEXT, type Outcome, type Settle } from "@/hooks/lean/useTypedAmount";
 import { STILL_OUT_TEXT } from "@/components/lean/BoxNote";
-import { useLeanActions } from "@/hooks/lean/useLeanEngine";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
 import { rateLimitRetryFetch } from "@/lib/engine/rpc";
 import { LiquidityWithdrawPanel } from "@/components/lean/addons/LiquidityWithdrawPanel";
@@ -30,11 +32,13 @@ import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { fixtureLimits } from "./addons/limits-fixture";
 const k = () => Keypair.generate().publicKey;
+/** how long an unclear answer keeps a box locked (useTypedAmount) */
+const UNCLEAR_MS = 90_000;
 
 const LIQ = { status: 2, statusName: "Resolved", recordsOpen: 0n, locked: false, destExists: true, book: { capital: 100_000_000n, lockedMm: 0n, pendingPnl: 0n, positions: 0 } };
 const me = Keypair.generate().publicKey, U = 1_000_000n, noop = async () => {};
 beforeEach(() => { w0.me = me; });
-afterEach(() => { cleanup(); __forgetTypedForTest(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); __forgetTypedForTest(); open0.flow = null; vi.useRealTimers(); });
 
 type Press = { amount: bigint | undefined; settle: Settle };
 type Box = { name: string; input: string; submit: string; typed: string; sends: bigint; /** what the box shows when nothing is typed */ start?: string; /** an empty box does something: withdraw all, mint without funds */ emptyActs?: boolean; /** its action runs in the app's shared provider, which shows it on every page */ shared?: boolean; ui: () => Promise<{ node: React.ReactElement; presses: Press[] }> };
@@ -158,7 +162,7 @@ it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx
   expect(found.sort()).toEqual(FOLLOW.sort());
   expect(outside.sort()).toEqual(OTHER.sort());
 });
-const FOLLOW = ["shared:lean-deposit-input", "shared:lean-withdraw-input", "CoreTicket:lean-size-input", "LiquidityWithdrawPanel:lpw-amount", "BufferPanel:buffer-amount",
+const FOLLOW = ["LiquidityWithdrawPanel:lpw-amount", "BufferPanel:buffer-amount",
   "SeatTicket:seat-money", "SeatTicket:seat-size-input", "SeatTicket:seat-amount", "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev", "FeesToLiquidity:fees-in-amount",
   "AddLiquidity:add-liquidity-amount", "MoveMoney:move-money-amount"];
 /** the settings of a market that does not exist yet: each launch is a new market, its money goes in once, and the boxes keep what was typed when it stops (launch-token-panel.test.tsx) */
@@ -202,24 +206,23 @@ describe("the choice that goes with an amount (Long or Short, the share class)",
 });
 
 describe("an action tells the box how its press ended, before the page is read again", () => {
-  /** a deposit that fails with `message`, or goes through; `ms` = how long the first read takes */
-  const chain = (message: string | null, ms = 0) => ({ describeError: () => "", findAccount: vi.fn(async () => { await new Promise((r) => setTimeout(r, ms)); if (message) throw new Error(message); return { address: k(), positions: [] }; }),
-    getAccount: async () => ({ address: k(), positions: [] }), quoteTokenAccount: async () => k(), planDeposit: async () => ({ label: "d", instructions: [], signers: [] }) });
+  /** an action that fails with `message`, or goes through; `ms` = how long it takes */
+  const flow = (message: string | null, ms = 0) => vi.fn(async () => { await new Promise((r) => setTimeout(r, ms)); if (message) throw new Error(message); return { signature: "s" }; });
   it.each([["landed", null], ["failed", "User rejected the request."], ["failed", "429 Too Many Requests"], ["unknown", "Confirmation timeout (90s) — tx may still land. Check explorer: abc"], ["unknown", "The step was sent but the network has not shown it yet. Press Finish opening again in a moment: it continues where it stopped."]] as [Outcome, string | null][])("%s (%s)", async (want, message) => {
-    h0.send = true;
-    const heard: string[] = [], refresh = vi.fn(async () => { heard.push("refresh"); }), adapter = chain(message);
-    const { result } = renderHook(() => useLeanActions(adapter as never, {} as never, refresh));
-    await act(async () => { await result.current.deposit(1n, (o) => heard.push(o)); });
+    const heard: string[] = [], after = vi.fn(async () => { heard.push("refresh"); });
+    open0.flow = flow(message);
+    const { result } = renderHook(() => useMarketLimits({} as never, me, undefined, undefined, after));
+    await act(async () => { await result.current.enableTrading({} as never, (o) => heard.push(o)); });
     expect(heard).toEqual([want, "refresh"]);
   });
   it.each(["a second action while one is running", "no wallet"])("%s: not started, and the box hears 'failed' (else its lock would stay shut)", async (why) => {
-    h0.send = true;
-    const heard: string[] = [], adapter = chain(null, 20);
+    const heard: string[] = [];
+    open0.flow = flow(null, 20);
     if (why === "no wallet") w0.me = null;
-    const { result } = renderHook(() => ({ b: useLeanActions(adapter as never, {} as never, noop), c: useMarketLimits(null, me) }));
-    await act(async () => { const { b, c } = result.current; if (why !== "no wallet") void b.deposit(1n); await b.deposit(1n, (o) => heard.push(o));
-      if (why === "no wallet") { await c.trade(k(), true, 1n, undefined, (o) => heard.push(o)); await c.lpWithdraw({ cfgAddress: k(), amount: 1n } as never, (o) => heard.push(o)); } await flush(30); });
-    expect(heard).toEqual(why === "no wallet" ? ["failed", "failed", "failed"] : ["failed"]); expect(adapter.findAccount).toHaveBeenCalledTimes(why === "no wallet" ? 0 : 1);
+    const { result } = renderHook(() => useMarketLimits({} as never, me));
+    await act(async () => { const c = result.current, first = why === "no wallet" ? null : c.enableTrading({} as never);
+      await c.enableTrading({} as never, (o) => heard.push(o)); await c.lpWithdraw({ cfgAddress: k(), amount: 1n }, (o) => heard.push(o)); await first; await flush(30); });
+    expect(heard).toEqual(["failed", "failed"]); expect(open0.flow).toHaveBeenCalledTimes(why === "no wallet" ? 0 : 1);
   });
 });
 

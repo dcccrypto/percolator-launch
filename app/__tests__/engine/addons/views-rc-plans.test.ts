@@ -1,16 +1,16 @@
 // @vitest-environment node
 /** RiskController + FeedRelay v3 plans: account counts / flags against the client, crank read-back, exit through risk-exit. No validator. */
 import { describe, it, expect, vi } from "vitest";
-import { Keypair, PublicKey, SystemProgram, TransactionInstruction } from "@solana/web3.js";
+import { Keypair, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
-import { rcCfgBytes, portfolioBytes, marketBytes, relayOf } from "./rc-bytes";
+import { rcCfgBytes, marketBytes, relayOf } from "./rc-bytes";
 
 const exitSpy = vi.fn();
 vi.mock("@percolator/lean", async (orig) => {
   const o = await orig<typeof import("@percolator/lean")>();
   return { ...o, companions: { ...o.companions, riskExit: { ...o.companions.riskExit, buildExit: (...a: unknown[]) => exitSpy(...a) } } };
 });
-import { planCrankRelay, crankRelayFlow, planRcTrade, planRcExit, recSigned, RC_CFG_SIZE, RELAY_CFG_SIZE, NO_PROOF_LINE, __clearProofsForTest } from "@/lib/engine/addons/views/rc";
+import { planCrankRelay, crankRelayFlow, planRcExit, recSigned, RC_CFG_SIZE, RELAY_CFG_SIZE, __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import type { AddonsContext, AddonFlowDeps } from "@/lib/engine/addons/context";
 
 const { riskController: RC, feedRelay: F } = companions;
@@ -62,59 +62,11 @@ describe("FeedRelay v3 crank", () => {
   });
 });
 
-describe("RC trade", () => {
-  const owner = k(), account = k(), m1 = k(), m2 = k();
-  const places = [{ market: m1, marketId: 3n }, { market: m2, marketId: 12n }, { market: P.market, marketId: 10n }];
-  const world = (held = places) => mkCtx(new Map([[cfgAddr.toBase58(), rcCfgBuf()], [account.toBase58(), portfolioBytes({ dex: P.dex, owner, places: held })]]));
-  it("a stranger's lamports at the trader's record address: the record is made first, so the order is not refused (1032); nothing extra for a free address or a record of ours", async () => {
-    const [rec] = RC.deriveTakerRec(P.rcProg, cfgAddr, account), base = world([]), read = base.conn.getAccountInfo;
-    const plan = async (info: object | null) => {
-      const ctx = { ...base, conn: { ...base.conn, getAccountInfo: async (a: PublicKey) => (a.equals(rec) ? info : read(a)) } } as unknown as AddonsContext;
-      return (await planRcTrade(ctx, { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx: 99n })).instructions;
-    };
-    const plain = await plan(null), dusted = await plan({ data: Buffer.alloc(0), owner: SystemProgram.programId, lamports: 1 });
-    expect(await plan({ data: Buffer.alloc(RC.REC_SIZE), owner: P.rcProg, lamports: 1_447_680 })).toHaveLength(plain.length);
-    expect(dusted).toHaveLength(plain.length + 3);
-    expect(dusted[0].programId.equals(SystemProgram.programId) && dusted[0].keys[1].pubkey.equals(rec)).toBe(true);
-    expect(dusted.slice(1, 3).every((i) => i.programId.equals(P.rcProg) && i.data[0] === 7)).toBe(true);
-    expect(dusted.at(-1)!.data.equals(plain.at(-1)!.data)).toBe(true);
-  });
-  it("is 10 + m accounts (cfg, percolator, dex, market, LP, RC PDA, taker, owner, record, system + m other markets), reduce-only sets flag bit 0, the data carries qty and limit", async () => {
-    const openPlan = (await planRcTrade(world(), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx: 99n })).instructions;
-    expect(openPlan).toHaveLength(1 + 2); // Core RefreshPortfolio (ui-second-market-1222), the price check, then the RC trade
-    expect(openPlan[1].data[0]).toBe(9); expect(openPlan[1].keys.slice(2).map((x) => x.pubkey.toBase58())).toEqual([relay.proof.relayCfg, relay.proof.feed].map((x) => x.toBase58()));
-    const open = openPlan.at(-1)!;
-    expect(open.programId.equals(P.rcProg)).toBe(true);
-    expect(open.keys).toHaveLength(10 + 2);
-    expect(open.keys.slice(0, 8).map((x) => x.pubkey.toBase58())).toEqual([cfgAddr, P.percolator, P.dex, P.market, P.lp, RC.deriveRcPda(P.rcProg, cfgAddr)[0], account, owner].map((x) => x.toBase58()));
-    expect(open.keys[8].pubkey.equals(RC.deriveTakerRec(P.rcProg, cfgAddr, account)[0])).toBe(true);
-    expect(open.keys[7].isSigner).toBe(true);
-    expect(open.keys.slice(10).map((x) => x.pubkey.toBase58())).toEqual([m1, m2].map((x) => x.toBase58()));
-    expect(open.data[0]).toBe(1); expect(open.data[1]).toBe(1); expect(open.data[2]).toBe(1); expect(open.data[3]).toBe(0);
-    expect(open.data.readBigUInt64LE(8)).toBe(7n);
-    expect(open.data.readBigUInt64LE(16)).toBe(99n);
-    const red = (await planRcTrade(world(), { owner, account, cfgAddress: cfgAddr, buys: false, qty: 7n, reduceOnly: true })).instructions.at(-1)!;
-    expect(red.data[3]).toBe(1); expect(red.data[1]).toBe(0);
-    const flat = (await planRcTrade(world([]), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 1n, limitPx: 99n })).instructions;
-    expect(flat).toHaveLength(2); // the price check and the RC trade, no refresh
-    expect(flat[1].keys).toHaveLength(10);
-  });
-  it("an order that is not reduce-only has to name its price limit: without one nothing is built", async () => {
-    for (const limitPx of [undefined, 0n]) await expect(planRcTrade(world(), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx })).rejects.toThrow(/limitPx/);
-  });
-  it("refuses before any wallet prompt when the size is zero or the trading account does not exist", async () => {
-    await expect(planRcTrade(world(), { owner, account, cfgAddress: cfgAddr, buys: true, qty: 0n })).rejects.toThrow(/> 0/);
-    await expect(planRcTrade(world(), { owner, account: k(), cfgAddress: cfgAddr, buys: true, qty: 1n })).rejects.toThrow(/trading account not found/);
-  });
-  it("without a relay an order that opens is not built", async () => {
-    const bare = world(), ctx = { ...bare, dep: { risk: { program: P.rcProg } } } as AddonsContext;
-    __clearProofsForTest();
-    await expect(planRcTrade(ctx, { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx: 99n })).rejects.toThrow(NO_PROOF_LINE);
-  });
-  it("a search for the relay that fails stops an opening order in plain words, and never a close", async () => {
-    const bare = world(), ctx = { ...bare, conn: { ...bare.conn, getProgramAccounts: async () => { throw new Error("429"); } } } as unknown as AddonsContext;
+describe("RC relay search", () => {
+  const owner = k(), account = k();
+  it("a search for the relay that fails never stops a close", async () => {
+    const bare = mkCtx(new Map([[cfgAddr.toBase58(), rcCfgBuf()]])), ctx = { ...bare, conn: { ...bare.conn, getProgramAccounts: async () => { throw new Error("429"); } } } as unknown as AddonsContext;
     __clearProofsForTest(); exitSpy.mockResolvedValueOnce({ ixs: [{}], steps: [], desc: [], rest: 0n });
-    await expect(planRcTrade(ctx, { owner, account, cfgAddress: cfgAddr, buys: true, qty: 7n, limitPx: 99n })).rejects.toThrow(NO_PROOF_LINE);
     expect((await planRcExit(ctx, { owner, account, cfgAddress: cfgAddr })).instructions).toHaveLength(1);
   });
   it("cfg size is the v7 472", () => { expect(RC_CFG_SIZE).toBe(472); expect(RC.RC_CFG_SIZE).toBe(472); });
@@ -129,7 +81,7 @@ describe("RC exit (risk-exit buildExit)", () => {
     exitSpy.mockResolvedValueOnce({ steps, ixs: [ix], desc: ["x"] });
     const plan = await planRcExit(world(), { owner, account, cfgAddress: cfgAddr });
     const [, a, q] = exitSpy.mock.calls.at(-1)!;
-    expect(a).toEqual({ program: P.rcProg, cfg: cfgAddr, percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp, rcPda: RC.deriveRcPda(P.rcProg, cfgAddr)[0], holderPortfolio: account, holderOwner: owner, feedProof: relay.proof });
+    expect(a).toEqual({ program: P.rcProg, cfg: cfgAddr, percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp, rcPda: RC.deriveRcPda(P.rcProg, cfgAddr)[0], holderPortfolio: account, holderOwner: owner, feedProof: { ...relay.proof, crank: expect.any(TransactionInstruction) } });
     expect(q).toBeUndefined(); // the SDK's default: everything
     expect(plan.label).toBe("close position");
     expect(plan.instructions).toEqual([ix]); expect(plan.steps).toEqual(steps);

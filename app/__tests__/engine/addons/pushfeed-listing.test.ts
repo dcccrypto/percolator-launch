@@ -6,9 +6,12 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
 import { AdapterOff, ADAPTER_CFG_SIZE, MktOff, MARKET_SIZE, MAGIC, deriveOracleAuth, companions } from "@percolator/lean";
 import { readMarketItems, marketName, listIncomplete, feedUnchecked, visibleItems, type MarketItem } from "@/lib/engine/addons/views/read";
+import { asideKey, asideOf } from "@/lib/engine/addons/views/read";
+import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
+import { lookOnly } from "@/lib/engine/first-look";
+import { readThere } from "@/components/lean/app/trade/page";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine } from "@/lib/engine/addons/views/price-source";
-import { listLauncherMarkets, launcherUnchecked } from "@/lib/engine/addons/launcher/reads";
 import { uncheckedKey } from "@/lib/engine/addons/views/read";
 import { OLD_PRICE_LINE, openBlockLine, marketWarnings } from "@/lib/engine/addons/views/user-price";
 import { tradeGate } from "@/lib/engine/addons/views/quote";
@@ -20,6 +23,10 @@ import { invalidateReads } from "@/lib/engine/poll";
 import { resetFeedCache, FEED_SIZE } from "@/lib/feeds/client";
 import { withStaleMarkets } from "@/components/lean/app/LeanAppProvider";
 import type { AddonsContext } from "@/lib/engine/addons/context";
+
+/** what the wallet's seats are read as; unset = the real read of the chain above, which has none */
+const seatsAre = vi.hoisted(() => ({ read: null as null | (() => Promise<Map<string, unknown>>) }));
+vi.mock("@/lib/engine/addons/seat/read", async (o) => { const real = await o<typeof import("@/lib/engine/addons/seat/read")>(); return { ...real, readSeats: (...a: Parameters<typeof real.readSeats>) => (seatsAre.read ? seatsAre.read() : real.readSeats(...a)) }; });
 
 const { launcher: L, riskController: RC, feedRelay: F } = companions;
 const k = () => Keypair.generate().publicKey;
@@ -76,17 +83,16 @@ const world = (o: Terms = {}) => {
   return { market, record, cfg };
 };
 const info = (r?: Row) => (r ? { data: r.data, owner: r.owner, executable: false, lamports: 1 } : null);
-type Wallet = { address: PublicKey; positions: { marketId: string; marketAddress?: string; side: "long"; notional: bigint }[] } | null;
 /** left out of every list, as some nodes do; a read by address has them */
 let cut: PublicKey[] = [];
-const ctx = (findAccount: () => Promise<Wallet> = async () => null) => {
+const ctx = () => {
   const get = (a: PublicKey) => info(rows.find((r) => r.key.equals(a)));
   const conn = {
     getAccountInfo: async (a: PublicKey) => get(a), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(get), getSlot: async () => 5_000,
     getProgramAccounts: async (p: PublicKey, o: { filters?: { dataSize?: number; memcmp?: { offset: number; bytes: string } }[] } = {}) => rows.filter((r) => !cut.some((x) => x.equals(r.key)) && r.owner.equals(p) && (o.filters ?? []).every((f) =>
       (f.dataSize === undefined || r.data.length === f.dataSize) && (!f.memcmp || r.data.subarray(f.memcmp.offset, f.memcmp.offset + bs58.decode(f.memcmp.bytes).length).equals(Buffer.from(bs58.decode(f.memcmp.bytes)))))).map((r) => ({ pubkey: r.key, account: info(r)! })),
   };
-  const lean = { deployment: { programs: { percolator: P.percolator, oracleAdapter: P.oracleAdapter }, dex: P.dex, quoteMint: P.quote }, getMarkets: async () => [], findAccount };
+  const lean = { deployment: { programs: { percolator: P.percolator, oracleAdapter: P.oracleAdapter }, dex: P.dex, quoteMint: P.quote }, getMarkets: async () => [] };
   return { conn, lean, dep: { feedRelay: P.relay, risk: { program: P.rc }, launcher: { program: P.launcher, cfg: P.cfg } } } as unknown as AddonsContext;
 };
 const api = vi.fn();
@@ -94,7 +100,7 @@ const up = () => api.mockImplementation(async () => new Response(JSON.stringify(
 const down = () => api.mockRejectedValue(new Error("ECONNREFUSED"));
 /** the list as the markets' creator is shown it: a market that is not open yet is nobody else's business (visibleItems). The creator is not the cfg's liquidity wallet here, so an unlisted market stays hidden */
 const items = async () => { invalidateReads(); return visibleItems(await readMarketItems(ctx(), null), P.creator); };
-beforeEach(() => { rows = []; cut = []; forgetScans(); resetFeedCache(); api.mockReset(); up(); vi.stubGlobal("fetch", api); });
+beforeEach(() => { rows = []; cut = []; seatsAre.read = null; forgetScans(); resetFeedCache(); api.mockReset(); up(); vi.stubGlobal("fetch", api); });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("market list", () => {
@@ -196,31 +202,36 @@ describe("market list", () => {
   ])("a market on a listed feed with %s is not listed", async (_n, terms) => {
     world({ ...terms, riskCfg: true });
     expect(await items()).toEqual([]);
-    expect(await listLauncherMarkets(ctx())).toEqual([]);
   });
 });
 
-describe("launcher list", () => {
-  it("costs the same few requests however many markets there are, each on a feed of its own", async () => {
-    const cost = async (n: number) => {
-      rows = []; for (let i = 0; i < n; i++) world({ feed: k() });
-      invalidateReads(); resetFeedCache(); forgetScans();
-      const c = ctx(), conn = c.conn as unknown as Record<string, (...a: unknown[]) => unknown>; let calls = 0;
-      for (const m of ["getAccountInfo", "getMultipleAccountsInfo"]) { const real = conn[m]!; conn[m] = (...a) => { calls++; return real(...a); }; }
-      await listLauncherMarkets(c); return calls;
-    };
-    const few = await cost(2);
-    expect(await cost(12)).toBe(few); expect(few).toBeLessThanOrEqual(5);
+describe("a market that is on no list keeps its token and its unit (ux-eyes: PENGU at $3.27, a thousand times too high)", () => {
+  /** every way a market is read, and what one token costs there: 23.00 a unit of a million tokens */
+  const text = (x: MarketItem) => [tokenPxText(x.markPrice, tokensPer(x)), tokenQtyText(1_000_000n, tokensPer(x)), x.unitExp, x.mint];
+  const right = ["$0.0\u208423", "1,000,000", -12, mint];
+  const all = async () => { invalidateReads(); return readMarketItems(ctx(), null); };
+  it.each<[string, Terms]>([
+    ["listed", {}], ["listed, with its pool", { riskCfg: true, lp: true }], ["one that costs its traders more", { fee: 11n, riskCfg: true }], ["another price move", { maxMove: F.USER_MARKET.maxMoveBps + 1n, riskCfg: true }],
+    ["paused", { lastSlot: 3_000n, staleness: F.USER_MARKET.minStaleness }], ["a paused feed", { paused: true, riskCfg: true }],
+  ])("%s", async (_n, o) => { world(o); const read = await all(); expect(read).toHaveLength(1); expect(text(read[0])).toEqual(right); });
+  it("ended", async () => { const w = world({ riskCfg: true }); rows.find((r) => r.key.equals(w.market))!.data[MktOff.status] = 1; expect(text((await all())[0])).toEqual(right); });
+  it("on a feed that no list names the unit is read from the feed itself; where that cannot be read there is a dash, never a guess", async () => {
+    const feed = k(); world({ feed, riskCfg: true, fee: 11n }); rows.find((r) => r.key.equals(feed))!.data.writeInt8(-12, 38);
+    expect(text((await all())[0]).slice(0, 3)).toEqual(right.slice(0, 3));
+    rows = rows.filter((r) => !r.key.equals(feed)); forgetScans();
+    expect(text((await all())[0]).slice(0, 3)).toEqual(["–", "–", null]);
   });
-  it("shows the user market as a user token, not as verified", async () => {
-    const w = world();
-    invalidateReads();
-    const [m] = await listLauncherMarkets(ctx());
-    expect(m.market.equals(w.market)).toBe(true);
-    expect(m).toMatchObject({ verified: false, feedLabel: `BONK (${mint.slice(0, 4)}) price feed` });
-    expect(m.user?.mint).toBe(mint);
-    down(); resetFeedCache(); invalidateReads();
-    expect(await listLauncherMarkets(ctx())).toEqual([]);
+  it("its address finds it, with the same figures, for everybody: on the list, on a copy of it and on the first look, which says nothing about a wallet", async () => {
+    const w = world({ riskCfg: true, fee: 11n }), at = w.market.toBase58(), shown = visibleItems(await all(), null);
+    expect(shown).toEqual([]); expect(asideOf(shown, at)?.unlisted).toBe(true); expect(asideKey(shown)).toContain(at);
+    for (const list of [shown, withStaleMarkets(shown), lookOnly(shown)]) expect(text(asideOf(list, at)!)).toEqual(right);
+    expect(asideOf(lookOnly(shown), at)).toMatchObject({ position: null, walletUnknown: true });
+    expect(asideOf(shown, k().toBase58())).toBeUndefined();
+    expect(openBlockLine(asideOf(shown, at)!)).toBeTruthy(); // it only closes
+  });
+  it("an address on no list is answered at once: nothing there, a market of this exchange, or one from before", async () => {
+    const now = world().market.toBase58(), was = world({ dex: k() }).market.toBase58();
+    expect(await Promise.all([k().toBase58(), feedKey.toBase58(), now, was].map((x) => readThere(ctx(), x)))).toEqual(["nothing", "nothing", "new", "before"]);
   });
 });
 
@@ -279,7 +290,6 @@ describe("the terms of a user market", () => {
   ])("a market with %s is not listed", async (_n, terms) => {
     world({ ...terms, riskCfg: true });
     expect(await items()).toEqual([]);
-    expect(await listLauncherMarkets(ctx())).toEqual([]);
   });
   it.each<[string, Terms]>([
     ["the lowest bounds", { im: F.USER_MARKET.minImBps, mm: F.USER_MARKET.minMmBps, staleness: F.USER_MARKET.minStaleness }],
@@ -300,36 +310,26 @@ describe("the terms of a user market", () => {
 });
 
 describe("a failed wallet read never hides a market as not yours", () => {
-  const account: Wallet = { address: k(), positions: [] };
-  const read = async (findAccount: () => Promise<Wallet>) => { invalidateReads(); const owner = P.pushfeed; return visibleItems(await readMarketItems(ctx(findAccount), owner), owner); };
-  const failed = async (): Promise<Wallet> => { throw new Error("429 Too Many Requests"); };
-  it("the trading account cannot be looked up: the unlisted market is said as unchecked", async () => {
-    const w = world({ feed: k(), riskCfg: true });
-    const list = await read(failed);
+  const read = async () => { invalidateReads(); const owner = P.pushfeed; return visibleItems(await readMarketItems(ctx(), owner), owner); };
+  it("the seat cannot be read: the unlisted market is said as unchecked", async () => {
+    const w = world({ feed: k(), riskCfg: true }); seatsAre.read = async () => { throw new Error("429 Too Many Requests"); };
+    const list = await read();
     expect(list).toEqual([]);
     expect(feedUnchecked(list, w.market.toBase58())).toBe(true);
     expect(feedUnchecked(withStaleMarkets(list), w.market.toBase58())).toBe(true); // the provider's copy keeps it
     expect(uncheckedKey(list)).toBe(w.market.toBase58());
   });
-  it("the taker record cannot be read: the same", async () => {
-    const w = world({ feed: k(), riskCfg: true }); // the LP portfolio of this cfg is not there: the limits read fails
-    const list = await read(async () => account);
-    expect(feedUnchecked(list, w.market.toBase58())).toBe(true);
-  });
-  it("the account cannot be looked up and the market has no risk controller: still said as unchecked", async () => {
-    const w = world({ feed: k() });
-    expect(feedUnchecked(await read(failed), w.market.toBase58())).toBe(true);
-  });
-  it("a wallet known to be flat, or none connected: hidden, and nothing is unchecked", async () => {
+  it("a wallet known to have no seat, or none connected: hidden, and nothing is unchecked", async () => {
     const w = world({ feed: k(), riskCfg: true, lp: true });
-    for (const list of [await read(async () => account), await read(async () => null), await items()]) {
+    for (const list of [await read(), await items()]) {
       expect(list).toEqual([]);
       expect(feedUnchecked(list, w.market.toBase58())).toBe(false);
     }
   });
-  it.each([true, false])("a leg on it in the wallet's account (risk controller %s): shown, and no more can be opened", async (riskCfg) => {
-    const w = world({ feed: k(), riskCfg });
-    const list = await read(async () => ({ address: k(), positions: [{ marketId: "x", marketAddress: w.market.toBase58(), side: "long", notional: 1n }] }));
+  it("a position in the wallet's seat on it: shown, and no more can be opened", async () => {
+    const w = world({ feed: k(), riskCfg: true }), rc = RC.deriveRiskCfg(P.rc, w.market, P.creator)[0].toBase58();
+    seatsAre.read = async () => new Map([[rc, { seat: { portfolio: k() }, account: { positions: [{ side: "long", notional: 1n }] } }]]);
+    const list = await read();
     expect(list.map((x) => x.address.toBase58())).toEqual([w.market.toBase58()]);
     expect(openBlockLine(list[0])).toMatch(/not listed.*Opening is paused/);
   });
@@ -339,19 +339,15 @@ describe("an older copy of the feed list", () => {
   it("a market whose feed is not in it could not be checked; one that is stays listed", async () => {
     const old = world();
     expect(await items()).toHaveLength(1);
-    expect(await listLauncherMarkets(ctx())).toHaveLength(1);
     const fresh = world({ feed: k() }); // its feed was made after the copy
     vi.useFakeTimers({ now: Date.now() + 60_000 }); down();
     try {
       const list = await items();
       expect(list.map((i) => i.address.toBase58())).toEqual([old.market.toBase58()]);
       expect([fresh.market, P.creator, old.market].map((x) => feedUnchecked(list, x.toBase58()))).toEqual([true, true, false]);
-      invalidateReads();
-      const table = await listLauncherMarkets(ctx());
-      expect([table.length, launcherUnchecked(table)]).toEqual([1, true]);
     } finally { vi.useRealTimers(); }
-    resetFeedCache(); up(); invalidateReads();
-    expect(launcherUnchecked(await listLauncherMarkets(ctx()))).toBe(false);
+    resetFeedCache(); up();
+    expect(feedUnchecked(await items(), P.creator.toBase58())).toBe(false);
   });
 });
 
@@ -362,8 +358,6 @@ describe("a feed the server cannot say anything about yet", () => {
     const list = await items();
     expect(list.map((i) => i.address.toBase58())).toEqual([old.market.toBase58()]);
     expect([waiting.market, P.creator, stranger.market, old.market].map((x) => feedUnchecked(list, x.toBase58()))).toEqual([true, true, false, false]);
-    invalidateReads();
-    expect(launcherUnchecked(await listLauncherMarkets(ctx()))).toBe(true);
   });
   it("also when no feed at all is explained", async () => {
     const feed = k(), waiting = world({ feed });
