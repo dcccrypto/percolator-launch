@@ -29,7 +29,6 @@
   --accent-text: #AD62FF;
 
   --cyan: #14F195;
-  --cyan-muted: rgba(20,241,149,0.08);
 
   --text: #E8E9F0;
   --text-secondary: #9CA1B8;
@@ -48,24 +47,18 @@
   --short-hover: #FF7088;
   --on-short: #1B0308;
   --warning: #E5A100;
-  --good: #14F195;
-  --critical: #FF4D6A;
 }
 
 :root {
   /* the frame: what a page may subtract from the window. The bars themselves are in the flow (components/lean/shell) */
   --shell-top: 48px;
   --shell-line: 26px;
-  --shell-tabs: 56px;
 
   /* Timing */
   --timing-fast: 150ms;
-  --timing-normal: 300ms;
-  --timing-slow: 500ms;
 
   /* HUD Lines */
   --hud-line: rgba(153,69,255,0.20);
-  --hud-line-hover: rgba(153,69,255,0.45);
 
   /* ─── Elevation / Shadow Scale — neutral depth, no color halo ─── */
   --shadow-none: none;
@@ -90,10 +83,6 @@
      (looser leading + less negative tracking reads better once the type
      is this large relative to the column). */
   --fs-display: clamp(2.25rem, 6vw + 1rem, 3.5rem); --lh-display: 1.05; --ls-display: -0.02em;
-  --fs-h1:      2.25rem;   --lh-h1:      1.15; --ls-h1:      -0.02em;
-  --fs-h2:      1.5rem;    --lh-h2:      1.25; --ls-h2:      -0.01em;
-  --fs-body:    0.875rem;  --lh-body:    1.5;  --ls-body:    0em;
-  --fs-label:   0.6875rem; --lh-label:   1.3;  --ls-label:   0.08em;
 
   /* ─── Button Tokens ─── */
 
@@ -110,17 +99,14 @@
   --btn-h-sm:    32px;
   --btn-px-sm:   12px;
   --btn-fs-sm:   13px;
-  --btn-icon-sm: 14px;
 
   --btn-h-md:    40px;
   --btn-px-md:   16px;
   --btn-fs-md:   13px;
-  --btn-icon-md: 16px;
 
   --btn-h-lg:    48px;
   --btn-px-lg:   24px;
   --btn-fs-lg:   15px;
-  --btn-icon-lg: 18px;
 
   /* The older pages' buttons in the look of the kit's (components/lean/kit/button.tsx): the same roles, so both themes follow by themselves */
   --btn-primary-bg:           var(--act);
@@ -194,7 +180,6 @@
   --accent-subtle:  rgba(153, 69, 255, 0.08);
   --accent-text: var(--act);
   --hud-line:       rgba(153, 69, 255, 0.15);
-  --hud-line-hover: rgba(153, 69, 255, 0.35);
 
   /* The dark theme's neons collapse on white. These read as TEXT on every light surface, also on their own 12 % tint, and carry white on a filled button. */
   --long:       #046A4C;
@@ -203,11 +188,8 @@
   --short:       #B91C1C;
   --short-hover: #961414;
   --on-short:    #FFFFFF;
-  --good:     #046A4C;
-  --critical: #B91C1C;
   --warning:  #8F4A05;
   --cyan:     #0F766E;
-  --cyan-muted: rgba(5, 150, 105, 0.10);
 
   /* Elevation — lighter neutral shadows read correctly on a white surface */
   --shadow-xs: 0 1px 2px rgba(13, 14, 21, 0.06);
@@ -236,24 +218,6 @@ html {
   --color-accent: var(--accent);
 
   /* ─── Semantic Theme Colors ─── */
-  --color-theme-bg: var(--bg);
-  --color-theme-bg-secondary: var(--bg-surface);
-  --color-theme-card: var(--bg-elevated);
-  --color-theme-card-hover: var(--bg-surface);
-  --color-theme-input: var(--bg-surface);
-  --color-theme-border: var(--border);
-  --color-theme-border-strong: var(--border-hover);
-  --color-theme-text: var(--text);
-  --color-theme-text-secondary: var(--text-secondary);
-  --color-theme-text-muted: var(--text-muted);
-  --color-theme-text-placeholder: var(--text-dim);
-  --color-theme-accent: var(--accent);
-  --color-theme-accent-hover: var(--accent-muted);
-  --color-theme-green: var(--long);
-  --color-theme-red: var(--short);
-  --color-theme-nav-bg: var(--bg);
-  --color-theme-nav-text: var(--text);
-  --color-theme-panel: var(--panel-bg);
 
   --font-sans: var(--font-geist), system-ui, sans-serif; /* words */
   --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace; /* figures only */
@@ -262,10 +226,6 @@ html {
   /* Custom Animations & Keyframes for Tailwind v4 */
   --animate-shimmer-sweep: shimmer-sweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   --animate-fade-in: fade-in 0.4s ease-out both;
-  --animate-fade-in-up: fade-in-up 0.6s cubic-bezier(0.16, 1, 0.3, 1) both;
-  --animate-float: float 5s ease-in-out infinite;
-  --animate-scale-in: scale-in 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) 0.2s both;
-  --animate-flow-line: flow-line 3s linear infinite;
 
   @keyframes shimmer-sweep {
     0% { transform: translateX(-100%); }
@@ -275,24 +235,7 @@ html {
     from { opacity: 0; }
     to { opacity: 1; }
   }
-  @keyframes fade-in-up {
-    from { opacity: 0; transform: translateY(24px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-  @keyframes float {
-    0%, 100% { transform: translateY(0px); }
-    50% { transform: translateY(-6px); }
-  }
-  @keyframes scale-in {
-    0% { transform: scale(0); opacity: 0; }
-    50% { transform: scale(1.1); }
-    100% { transform: scale(1); opacity: 1; }
-  }
-  @keyframes flow-line {
-    0% { background-position: -30% 0; }
-    100% { background-position: 130% 0; }
-  }
-}
+        }
 
 /* Short names of the tokens. "inline": the utility reads the token where it stands, so a part of a page can carry the other theme (data-theme on any element). */
 @theme inline {
