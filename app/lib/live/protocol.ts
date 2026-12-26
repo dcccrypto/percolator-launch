@@ -5,7 +5,7 @@
  * (see lib/live/README.md and __tests__/lib/live-money-isolation.test.ts, which fails if a money file imports this folder).
  *
  * Browser -> server   {"t":"sub","k":["BTC","mint:<mint>"]}      the full set wanted now (idempotent; [] = pause, used by a hidden tab)
- * Server -> browser   {"t":"hello","now":ms,"v":1}
+ * Server -> browser   {"t":"hello","now":ms,"v":1,"rule":1?,"feed":bool?}   rule: its pool prices follow the page's pool rule (lib/feeds/page-pool.ts); the page shows no token price of a server without it. feed: it relays the indexer
  *                     {"t":"px","d":[[key, price, ageMs, source], ...]}   a price that changed; ageMs = how old the source's event was when sent
  *                     {"t":"hb","d":{key: aliveAgeMs}}                     every HB_MS: ms since this key's source was last heard alive (-1 = never)
  *                     {"t":"err","r":"reason"}
@@ -14,6 +14,8 @@
 export const PROTOCOL_VERSION = 1;
 /** a stream that has not been heard alive for this long is grey and the page uses the chain's price. Grey shows within 2 s: this plus the client's 100 ms check and 100 ms paint. Sources are pinged every 500 ms, so a healthy one is never older than about 700 ms */
 export const STALE_MS = 1_200;
+/** the pool rule a server says it follows (hello) */
+export const POOL_RULE = 1;
 /** the server's frame to every client, even when nothing moved: this is what tells a quiet market from a dead stream */
 export const HB_MS = 400;
 /** the server sends at most one update per key per this many ms (the browser then paints at most this often) */
@@ -67,7 +69,7 @@ export type ServerMsg =
   | { t: "mk"; d: FeedMarkRow[] }
   | { t: "tr"; k: "trade" | "market"; d: Record<string, unknown> }
   | { t: "rs" }
-  | { t: "hello"; now: number; v: number }
+  | { t: "hello"; now: number; v: number; rule?: number; feed?: boolean }
   | { t: "px"; d: [string, number, number, string][] }
   | { t: "hb"; d: Record<string, number> }
   | { t: "err"; r: string };
@@ -88,7 +90,7 @@ export function parseServerMsg(raw: string): ServerMsg | null {
   try { j = JSON.parse(raw); } catch { return null; }
   if (!j || typeof j !== "object") return null;
   const m = j as Record<string, unknown>;
-  if (m.t === "hello" && typeof m.now === "number") return { t: "hello", now: m.now, v: Number(m.v) || 0 };
+  if (m.t === "hello" && typeof m.now === "number") return { t: "hello", now: m.now, v: Number(m.v) || 0, ...(Number(m.rule) > 0 ? { rule: Number(m.rule) } : {}), ...(typeof m.feed === "boolean" ? { feed: m.feed } : {}) };
   if (m.t === "px" && Array.isArray(m.d)) {
     const d = m.d.filter((r): r is [string, number, number, string] => Array.isArray(r) && typeof r[0] === "string" && typeof r[1] === "number" && Number.isFinite(r[1]) && r[1] > 0 && typeof r[2] === "number" && Number.isFinite(r[2]) && r[2] >= 0);
     return { t: "px", d: d.map((r) => [r[0], r[1], r[2], String(r[3] ?? "")] as [string, number, number, string]) };

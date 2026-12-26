@@ -89,7 +89,7 @@ export async function readElsewhere(ctx: AddonsContext, wallet: PublicKey, shown
   await Promise.all([
     readLeft(ctx, wallet, shown).then((r) => { r.left.forEach((s) => add(s.worth)); unread += r.unread; }),
     readBuffers(ctx, wallet, miss).then((r) => r.forEach((s) => { if (!s.pool.pool.dex.equals(now)) add(s.worth); })),
-    poolsElsewhere(ctx, wallet, miss).then((r) => r.forEach((p) => add(p.capital + (p.locked ?? 0n)))),
+    poolsElsewhere(ctx, wallet, miss).then((r) => r.forEach((p) => add(p.capital + (p.locked ?? 0n)))), // as the portfolio counts it: what open positions hold is still the wallet's
   ].map((x) => x.catch(miss)));
   return { sum, unread };
 }

@@ -11,7 +11,7 @@ import { FLUSH_MS, MAX_KEYS_PER_CLIENT, STALE_MS, type ServerMsg } from "./proto
 interface SrcState { price: number | null; eventAt: number; aliveAt: number }
 interface KeyState { order: string[]; src: Map<string, SrcState>; published: { src: string; price: number; eventAt: number } | null; dirty: boolean }
 export interface HubClient { id: number; send: (frame: string) => boolean; keys: Set<string> }
-export interface HubOptions { now?: () => number; staleMs?: number; maxKeysPerClient?: number }
+export interface HubOptions { now?: () => number; staleMs?: number; maxKeysPerClient?: number; /** what this server offers, told to every client (protocol.ts hello) */ offers?: { rule?: number; feed?: boolean } }
 
 export class PriceHub {
   private keys = new Map<string, KeyState>();
@@ -20,9 +20,10 @@ export class PriceHub {
   private staleMs: number;
   private maxKeys: number;
   private nextId = 1;
+  private offers: { rule?: number; feed?: boolean };
   stats = { px: 0, hb: 0, bytes: 0, dropped: 0, switches: 0 };
 
-  constructor(o: HubOptions = {}) { this.now = o.now ?? Date.now; this.staleMs = o.staleMs ?? STALE_MS; this.maxKeys = o.maxKeysPerClient ?? MAX_KEYS_PER_CLIENT; }
+  constructor(o: HubOptions = {}) { this.offers = o.offers ?? {}; this.now = o.now ?? Date.now; this.staleMs = o.staleMs ?? STALE_MS; this.maxKeys = o.maxKeysPerClient ?? MAX_KEYS_PER_CLIENT; }
 
   /** the sources a key may use, best first */
   setOrder(key: string, order: string[]): void { this.state(key).order = [...order]; this.state(key).dirty = true; }
@@ -85,7 +86,7 @@ export class PriceHub {
   addClient(send: (frame: string) => boolean): HubClient {
     const c: HubClient = { id: this.nextId++, send, keys: new Set() };
     this.clients.add(c);
-    this.out(c, { t: "hello", now: this.now(), v: 1 });
+    this.out(c, { t: "hello", now: this.now(), v: 1, ...this.offers });
     return c;
   }
   removeClient(c: HubClient): void { this.clients.delete(c); }
