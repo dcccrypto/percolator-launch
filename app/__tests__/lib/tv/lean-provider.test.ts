@@ -1,6 +1,6 @@
 /** The Lean chart's bars: the DEX (or index) price per token, a forming bar at the live price, no step or hole after a pause, and never another unit's history. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MARK_FOLLOW_MS, PAUSE_SECS, POLL_MS, PriceFeed, axisDecimals, createLeanProvider, foldPrice, historyFits, historyUrl, mergeBar, type ChartMarket, type LeanProviderDeps } from "@/lib/tv/lean/provider";
+import { MARK_FOLLOW_MS, PAUSE_SECS, POLL_MS, PriceFeed, RETRY_MS, axisDecimals, createLeanProvider, foldPrice, historyFits, historyUrl, mergeBar, type ChartMarket, type LeanProviderDeps } from "@/lib/tv/lean/provider";
 import type { ProviderBar } from "@/lib/tv/data/provider";
 
 const PENGU: ChartMarket = { slab: "S", ticker: "PENGU", mint: "M1" };
@@ -85,10 +85,18 @@ describe("a history that is not this market's is not drawn", () => {
 });
 
 describe("an empty answer of the free history source", () => {
-  it("is asked again before it is believed", async () => {
-    const { provider, urls } = make({ pages: [[], [], [candle(1800, 0.0346)]] });
-    expect((await provider.getBars(first)).bars).toHaveLength(1);
-    expect(urls).toHaveLength(3);
+  it("does not hold the chart back: it stands at the price now, the history is asked again soon, and starts the chart over when it comes", async () => {
+    const waited: number[] = [], { provider, feed, urls } = make({ pages: [[], [], [candle(900, 0.0345), candle(1800, 0.0346)]], sleep: async (ms) => { waited.push(ms); } });
+    feed.set(0.0346);
+    const page = await provider.getBars(first); expect(page.bars).toHaveLength(1); expect(urls).toHaveLength(1); expect(waited).toEqual([]);
+    const onReset = vi.fn(), off = provider.subscribeBars("S", "15", { onBar: vi.fn(), onReset }, page.bars[0]!, "dex");
+    await vi.waitFor(() => expect(onReset).toHaveBeenCalledTimes(1)); expect(waited).toEqual(RETRY_MS);
+    expect((await provider.getBars(first)).bars).toHaveLength(2); off();
+  });
+  it("is not asked again for a chart that is gone", async () => {
+    let go = () => {}; const { provider, feed, urls } = make({ pages: [[]], sleep: () => new Promise<void>((r) => { go = r; }) }); feed.set(0.0346);
+    const page = await provider.getBars(first); provider.subscribeBars("S", "15", { onBar: vi.fn() }, page.bars[0]!, "dex")(); go(); await Promise.resolve(); await Promise.resolve();
+    expect(urls).toHaveLength(1);
   });
   it("with no history at all, the chart starts at the price now", async () => {
     const { provider, feed } = make({ pages: [[]] });
