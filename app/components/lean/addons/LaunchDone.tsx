@@ -5,7 +5,7 @@ import { FC, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { PublicKey } from "@solana/web3.js";
 import { parseMarket } from "@percolator/lean";
-import { Button, ButtonLink } from "@/components/ui/Button";
+import { Button, ButtonLink, Card, Fact, Facts, IconButton, StatusWord, TextField, buttonCls } from "@/components/lean/kit";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { poolRoom } from "@/lib/engine/addons/views/limits";
 import { readEnableChain } from "@/lib/engine/addons/views/enable";
@@ -18,27 +18,23 @@ import { shortMint, type TokenResult } from "@/lib/feeds/client";
 import { explorerAddr } from "@/components/lean/app/ui";
 import { MintChip, TokenIcon } from "./TokenPicker";
 import { feesToLine } from "./FeeChoice";
-import { box, cap, dollars } from "./LaunchSettings";
+import { dollars } from "./LaunchSettings";
 
 const U = 1_000_000n;
 const money = (a: bigint) => `$${Number(formatUnits(a, 6, 2)).toLocaleString("en-US")}`;
 const lev = (x100: bigint) => `${Number(x100) / 100}×`;
-const small = "min-h-8 rounded-[2px] border border-[var(--border)] px-2 text-[12px]";
 
 /** what was sent: the token as picked (or only its name, for a launch finished later) and the creator's choices */
 export interface Launched { mint: string; symbol: string; token: TokenResult | null; choices: TokenChoices; /** false = a launch finished without the creator's own numbers at hand: only the chain says what the market got */ exact: boolean; /** most per side the token's own pools allow, dollars; null = not known */ oiCapUsd: number | null }
 
-const Cell: FC<{ k: string; testid: string; children: ReactNode; sub?: ReactNode }> = ({ k, testid, children, sub }) => (
-  <div data-testid={testid} className="min-w-0 rounded-[2px] border border-[var(--border)] p-3">
-    <dt className="text-[10px] uppercase tracking-[0.12em] text-[var(--text-secondary)]">{k}</dt>
-    <dd className="mt-1 text-[16px] tabular-nums text-[var(--text)]">{children}</dd>
-    {sub ? <dd className="mt-0.5 text-[11px] text-[var(--text-secondary)]">{sub}</dd> : null}
-  </div>
+/** one fact, with the testid on the whole line: the figure and what is said under it */
+const Line: FC<{ k: string; testid: string; children: ReactNode; sub?: ReactNode }> = ({ k, testid, children, sub }) => (
+  <div data-testid={testid} className="min-w-0"><Fact label={k}>{children}</Fact>{sub ? <p className="text-right text-label text-soft">{sub}</p> : null}</div>
 );
 
-const Copy: FC<{ text: string; label: string; testid: string; className?: string; children?: ReactNode }> = ({ text, label, testid, className = small, children = "Copy" }) => {
+const useCopy = (text: string): [boolean, () => void] => {
   const [done, setDone] = useState(false);
-  return <button type="button" data-testid={testid} aria-label={label} className={className} onClick={() => void navigator.clipboard?.writeText(text).then(() => setDone(true), () => {})}>{done ? "Copied" : children}</button>;
+  return [done, () => void navigator.clipboard?.writeText(text).then(() => setDone(true), () => {})];
 };
 
 export interface LaunchDoneProps { ctx: AddonsContext; market: string; creator: PublicKey | null; launched: Launched; split: FeeSplit | null; onAgain: () => void }
@@ -63,50 +59,48 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
   const side = room === null || l.oiCapUsd === null ? room : Math.min((l.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000, room);
   const link = `${typeof window === "undefined" ? "" : window.location.origin}/trade/${market}`;
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+  const [linkCopied, copyLink] = useCopy(link), [marketCopied, copyMarket] = useCopy(market);
+  const post = `https://x.com/intent/post?text=${encodeURIComponent(`My ${l.symbol} market is open on Percolator (devnet, test money)`)}&url=${encodeURIComponent(link)}`;
   return (
-    <div data-testid="launch-done" data-market={market} className="flex flex-col gap-4">
-      <section className={box}>
-        <div className="flex flex-wrap items-center gap-3">
-          <TokenIcon token={l.token ?? { symbol: l.symbol }} size={48} />
+    <div data-testid="launch-done" data-market={market} className="flex flex-col gap-1">
+      <Card pad>
+        <div className="flex items-center gap-3">
+          <TokenIcon token={l.token ?? { symbol: l.symbol }} size={40} />
           <div className="min-w-0">
-            <p className="text-[11px] uppercase tracking-[0.16em] text-[var(--long)]">✓ Open for trading</p>
-            <h2 className="truncate text-[22px] font-medium text-[var(--text)]" style={{ fontFamily: "var(--font-display)" }}>Your {l.symbol} market is open</h2>
-            {l.token?.name ? <p className="truncate text-[13px] text-[var(--text-secondary)]">{l.token.name}</p> : null}
+            <h2 className="truncate font-display text-title font-medium text-ink">Your {l.symbol} market is open</h2>
+            <p className="flex min-w-0 items-center gap-2"><StatusWord>Open for trading</StatusWord>{l.token?.name ? <span className="truncate text-soft">{l.token.name}</span> : null}</p>
           </div>
-          <ButtonLink href={`/trade/${market}`} variant="primary" className="ml-auto"><span data-testid="launch-trade">Trade it</span></ButtonLink>
         </div>
-        <dl className="mt-4 space-y-2 text-[12px] text-[var(--text-secondary)]">
+        <ButtonLink href={`/trade/${market}`} kind="act" size="l" full className="mt-3"><span data-testid="launch-trade">Trade it</span></ButtonLink>
+        <h3 className="mb-1 mt-4 text-lead font-semibold text-ink">Share it</h3>
+        <p className="mb-2 text-soft">You earn when people trade it.</p>
+        <TextField testid="done-link" readOnly aria-label="Link to your market" value={link} onChange={() => {}} onFocus={(e) => e.currentTarget.select()} />
+        <div className="mt-2 grid auto-cols-fr grid-flow-col gap-2">
+          <Button size="l" full data-testid="done-link-copy" aria-label="Copy the link to your market" onClick={copyLink}>{linkCopied ? "Copied" : "Copy link"}</Button>
+          <a data-k="button" data-testid="done-share-x" className={buttonCls("plain", "l", true)} href={post} target="_blank" rel="noopener noreferrer">Post on X</a>
+          {canShare ? <Button size="l" full data-testid="done-share" onClick={() => void navigator.share({ title: `${l.symbol} market on Percolator`, url: link }).catch(() => {})}>Share</Button> : null}
+        </div>
+      </Card>
+
+      <Card title="Your market now" pad>
+        <Facts>
+          <Line k="Your liquidity" testid="done-liquidity">{liquidity === null ? "…" : money(liquidity)}</Line>
+          <Line k="Loss buffer" testid="done-buffer" sub={held === undefined || held === null ? "your deposit" : "in the market now"}>{buffer === null ? "…" : money(buffer)}</Line>
+          <Line k="Traders can hold" testid="done-size">{side === null ? "…" : `${dollars(side)} a side`}</Line>
+          <Line k="Leverage now" testid="done-leverage" sub={levSub}>{leverage === null ? "…" : lev(leverage)}</Line>
+          <Line k="Spread" testid="done-spread" sub="paid on opening, into your liquidity">{spreadBps === null ? "…" : `${Number(spreadBps) / 100}%`}</Line>
+          <Line k="Trading fee" testid="done-fee" sub={split && sent ? feesToLine(sent.feesTo, split) : "your share: see My markets"}>{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Line>
+        </Facts>
+        <dl className="mt-3 border-t border-line pt-2 text-soft">
           <div data-testid="done-mint" className="flex flex-wrap items-center justify-between gap-2"><dt>Token mint</dt><dd><MintChip mint={l.mint} /></dd></div>
           <div data-testid="done-market" className="flex flex-wrap items-center justify-between gap-2"><dt>Market address</dt>
-            <dd className="inline-flex items-center gap-1.5"><span className="font-mono" title={market}>{shortMint(market)}</span><Copy text={market} label={`Copy the market address ${market}`} testid="done-market-copy" /><a className="underline" href={explorerAddr(market)} target="_blank" rel="noopener noreferrer">Explorer</a></dd></div>
+            <dd className="inline-flex items-center gap-1.5"><span className="fig" title={market}>{shortMint(market)}</span><IconButton icon={marketCopied ? "check" : "copy"} label={`Copy the market address ${market}`} data-testid="done-market-copy" onClick={copyMarket} /><a className="underline" href={explorerAddr(market)} target="_blank" rel="noopener noreferrer">Explorer</a></dd></div>
         </dl>
-      </section>
+      </Card>
 
-      <section className={box}>
-        <h3 className={cap}>Your market now</h3>
-        <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-          <Cell k="Your liquidity" testid="done-liquidity">{liquidity === null ? "…" : money(liquidity)}</Cell>
-          <Cell k="Loss buffer" testid="done-buffer" sub={held === undefined || held === null ? "your deposit" : "in the market now"}>{buffer === null ? "…" : money(buffer)}</Cell>
-          <Cell k="Traders can hold" testid="done-size">{side === null ? "…" : `${dollars(side)} a side`}</Cell>
-          <Cell k="Leverage now" testid="done-leverage" sub={levSub}>{leverage === null ? "…" : lev(leverage)}</Cell>
-          <Cell k="Spread" testid="done-spread" sub="paid on opening, into your liquidity">{spreadBps === null ? "…" : `${Number(spreadBps) / 100}%`}</Cell>
-          <Cell k="Trading fee" testid="done-fee" sub={split && sent ? feesToLine(sent.feesTo, split) : "your share: see My markets"}>{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Cell>
-        </dl>
-      </section>
-
-      <section className={box}>
-        <h3 className={cap}>Bring traders</h3>
-        <p className="mt-2 text-[12px] text-[var(--text-secondary)]">You earn when people trade it. Send them this link.</p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <input data-testid="done-link" readOnly aria-label="Link to your market" value={link} onFocus={(e) => e.currentTarget.select()} className="min-h-10 min-w-0 flex-1 rounded-[2px] border border-[var(--border)] bg-[var(--bg-elevated)] px-3 text-[12px] text-[var(--text)]" />
-          <Copy text={link} label="Copy the link to your market" testid="done-link-copy" className="min-h-10 rounded-[2px] border border-[var(--accent)]/50 px-3 text-[12px] text-[var(--text)]">Copy link</Copy>
-          {canShare ? <button type="button" data-testid="done-share" className="min-h-10 rounded-[2px] border border-[var(--border)] px-3 text-[12px] text-[var(--text)]" onClick={() => void navigator.share({ title: `${l.symbol} market on Percolator`, url: link }).catch(() => {})}>Share</button> : null}
-        </div>
-      </section>
-
-      <div className="flex flex-wrap gap-2">
-        <ButtonLink href="/my-markets" variant="secondary"><span data-testid="done-my-markets">My markets: fees and liquidity</span></ButtonLink>
-        <Button variant="secondary" data-testid="launch-again" onClick={onAgain}>Launch another</Button>
+      <div className="flex flex-wrap gap-2 pt-1">
+        <ButtonLink href="/my-markets"><span data-testid="done-my-markets">My markets: fees and liquidity</span></ButtonLink>
+        <Button data-testid="launch-again" onClick={onAgain}>Launch another</Button>
       </div>
     </div>
   );

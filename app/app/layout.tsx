@@ -40,6 +40,12 @@ const geist = localFont({ src: "./fonts/Geist-Variable.woff2", variable: "--font
 const jetbrainsMono = localFont({ src: "./fonts/JetBrainsMono-VF.woff2", variable: "--font-jetbrains-mono", weight: "100 800", style: "normal", display: "swap" });
 const outfit = localFont({ src: "./fonts/Outfit-VF.woff2", variable: "--font-outfit", weight: "100 900", style: "normal", display: "swap" });
 
+// what a shared link says; the Lean build says what its own start page and sharing picture say
+const lean = isLeanEngine();
+const LEAN_LINE = "Trade Solana tokens with leverage, or launch a market for one. Devnet, test money.";
+const shareTitle = lean ? "Percolator: trade Solana tokens with leverage" : "Percolator - Permissionless Perps on Solana";
+const shareLine = lean ? LEAN_LINE : "Launch and trade perpetual futures for any Solana token.";
+
 export const metadata: Metadata = {
   // Canonical host is percolator.trade — percolatorlaunch.com 301s to it.
   // metadataBase MUST be the live host so og:image / twitter:image resolve to a
@@ -49,10 +55,10 @@ export const metadata: Metadata = {
   // `default` is the home-page title; `template` appends " | Percolator" to any
   // bare title set by a child route segment (see lib/seo.ts → pageMetadata).
   title: {
-    default: "Percolator | Permissionless Perpetual Markets on Solana",
+    default: lean ? "Percolator | Trade Solana tokens with leverage" : "Percolator | Permissionless Perpetual Markets on Solana",
     template: "%s | Percolator",
   },
-  description: "Launch and trade perpetual futures for any Solana token. Fully on-chain, permissionless, transparent.",
+  description: lean ? LEAN_LINE : "Launch and trade perpetual futures for any Solana token. Fully on-chain, permissionless, transparent.",
   keywords: ["Solana", "perpetual futures", "DeFi", "trading", "perps", "on-chain"],
   applicationName: "Percolator",
   alternates: { canonical: "/" },
@@ -63,16 +69,16 @@ export const metadata: Metadata = {
   openGraph: {
     url: "https://percolator.trade",
     siteName: "Percolator",
-    title: "Percolator - Permissionless Perps on Solana",
-    description: "Launch and trade perpetual futures for any Solana token.",
+    title: shareTitle,
+    description: shareLine,
     type: "website",
     locale: "en_US",
   },
   twitter: {
     card: "summary_large_image",
     site: "@PercolatorTrade",
-    title: "Percolator - Permissionless Perps on Solana",
-    description: "Launch and trade perpetual futures for any Solana token.",
+    title: shareTitle,
+    description: shareLine,
   },
   robots: {
     index: true,

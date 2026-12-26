@@ -29,6 +29,7 @@ import { useTradePage } from "../trade/page";
 import { TERMINAL, TradeFrame } from "../trade/TradeFrame";
 import { DeploymentGate, Retrying } from "../ui";
 import { setShellStatus } from "../../shell/status";
+import { Onboard } from "../start/Onboard";
 
 /** a market that is not in the list yet is looked for: trade/page.ts */
 export { LOOK_EVERY_MS, LOOK_TRIES } from "../trade/page";
@@ -90,6 +91,8 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
   const ticket = (
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">
+      {/* the one step between this wallet and an order, with its button: nothing when nothing is missing */}
+      {w.publicKey ? <Onboard /> : null}
       {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} onClose={close} />
         : <><CoreTicket it={it} m={m} buys={buys} setBuys={setBuys} />{w.publicKey && <AccountPanel compact />}</>}
     </div>

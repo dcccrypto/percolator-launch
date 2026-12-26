@@ -1,20 +1,22 @@
 "use client";
 
-/** /markets on the Lean engine: every market of this deployment (launcher markets), tradable ones first; search; one row = one link to /trade/<market>. */
-import { Fragment, useMemo, useState, useSyncExternalStore } from "react";
-import { Button, ButtonLink } from "@/components/ui/Button";
+/** /markets on the Lean engine: every market of this deployment in one table. Hot, new, gainers, yours, starred; search; what does not trade stands behind its own filter. */
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
 import { justLaunched, onLaunched, withOwnNew } from "@/lib/engine/addons/launcher/just-launched";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { foldSameToken } from "@/lib/engine/addons/views/same-token";
-import { EarlierMoney } from "../../addons/ClosedSeats";
-import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
-import { MarketRow, isCreator, useOrderedMarkets } from "../shared";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
-import { SortHeader, sortMarkets, type Sort } from "../markets/SortHeader";
+import { useStars } from "@/hooks/lean/useStars";
+import { EarlierMoney } from "../../addons/ClosedSeats";
+import { ButtonLink, Empty, Page, SearchField, Segmented, Tabs, type Option, type SortState } from "../../kit";
+import { MarketTable, type MarketLine } from "../markets/MarketTable";
+import { Onboard } from "../start/Onboard";
+import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
+import { isCreator, isLpAuth, useOrderedMarkets } from "../shared";
 import { useNamed } from "./portfolio/names";
-import { DeploymentGate, Empty, LoadingBox, LookNote, PageShell, Retrying, inputCls } from "../ui";
+import { DeploymentGate, LoadingBox, LookNote, Retrying } from "../ui";
 
 /** the page's own grouping: "Trading" = open for new positions now; "Paused" = listed as trading but no live price, so opens are refused (closes work); one you hold a position in stays under Trading */
 type PageGroup = MarketGroup | "paused";
@@ -22,8 +24,15 @@ export const pageGroup = (it: Parameters<typeof marketGroup>[0]): PageGroup => {
 const FILTERS: { key: PageGroup | "all"; label: string }[] = [
   { key: "live", label: "Trading" }, { key: "paused", label: "Paused" }, { key: "pending", label: "Setting up" }, { key: "ended", label: "Ended" }, { key: "all", label: "All" },
 ];
-
+type Tab = "hot" | "new" | "gainers" | "yours" | "stars";
+const TABS: readonly Option<Tab>[] = [
+  { id: "hot", label: "Hot", hint: "The most traded first", testid: "lean-markets-tab-hot" }, { id: "new", label: "New", hint: "The youngest first", testid: "lean-markets-tab-new" },
+  { id: "gainers", label: "Gainers", hint: "The biggest rise in 24 hours first", testid: "lean-markets-tab-gainers" }, { id: "yours", label: "Yours", hint: "Where you have a position or money, and what you launched", testid: "lean-markets-tab-yours" },
+  { id: "stars", label: "★ Starred", testid: "lean-markets-tab-stars" },
+];
 const NONE: ReturnType<typeof justLaunched> = [];
+/** enough waiting rows to fill a screen: what stands under the list does not jump when the list arrives */
+const SKELETON_ROWS = 14;
 
 export default function LeanMarkets() {
   const app = useLeanApp();
@@ -31,7 +40,10 @@ export default function LeanMarkets() {
   // a market off the list has its token's name and picture too, never its address
   const plain = (it: MarketItem) => !!it.asset || !!it.official, m = { ...read, nameOf: (it: MarketItem) => (plain(it) ? read.nameOf(it) : named(it.address.toBase58()).name) }, drawn = (it: MarketItem) => (plain(it) ? it : { ...it, mint: it.mint ?? named(it.address.toBase58()).mint ?? undefined });
   const [q, setQ] = useState("");
+  const [tab, setTab] = useState<Tab>("hot");
   const [filter, setFilter] = useState<PageGroup | "all">("live");
+  const [sort, setSort] = useState<SortState | null>(null);
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
   const counts = useMemo(() => {
     const c: Record<PageGroup, number> = { live: 0, paused: 0, pending: 0, ended: 0 };
     for (const it of m.ordered) c[pageGroup(it)]++;
@@ -39,63 +51,73 @@ export default function LeanMarkets() {
   }, [m.ordered]);
   const { wallet } = useLeanAccount();
   const mine = useSyncExternalStore(onLaunched, justLaunched, () => NONE);
+  const stars = useStars(), { forMarket } = useIndexStats();
+  const own = tab === "yours" || tab === "stars";
   const shown = useMemo(() => {
-    const s = q.trim().toLowerCase(), tab = m.ordered.filter((it) => filter === "all" || pageGroup(it) === filter);
-    return (filter === "live" ? withOwnNew(m.ordered, tab, mine, wallet) : tab).filter((it) => (!s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s) || !!it.mint?.toLowerCase().includes(s)));
-  }, [m, q, filter, mine, wallet]);
-  // a market still being opened concerns its creator only; everybody else finds it under All
-  const filters = FILTERS.filter((f) => f.key !== "pending" || m.ordered.some((it) => pageGroup(it) === "pending" && isCreator(it, wallet)));
-  const [sort, setSort] = useState<Sort | null>(null);
-  const { forMarket, volumeOf } = useIndexStats();
-  const rows = useMemo(() => sortMarkets(shown, sort, { change: (it) => forMarket(it)?.change24h ?? null, volume: volumeOf }), [shown, sort, forMarket, volumeOf]);
-  const tokens = useMemo(() => foldSameToken(rows, (it) => !!it.position || isCreator(it, wallet), pageGroup), [rows, wallet]);
-  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+    const s = q.trim().toLowerCase();
+    let list: readonly MarketItem[];
+    if (tab === "yours") list = m.ordered.filter((it) => !!it.position || isCreator(it, wallet) || isLpAuth(it, wallet) || (it.seat?.account.equity ?? 0n) > 0n);
+    else if (tab === "stars") list = m.ordered.filter((it) => stars.has(it.address.toBase58()));
+    else {
+      list = m.ordered.filter((it) => filter === "all" || pageGroup(it) === filter);
+      if (filter === "live") list = withOwnNew(m.ordered, [...list], mine, wallet);
+      if (tab === "new") list = [...list].sort((a, b) => Number((b.launchSlot ?? -1n) - (a.launchSlot ?? -1n)));
+      if (tab === "gainers") list = [...list].sort((a, b) => (forMarket(b)?.change24h ?? -Infinity) - (forMarket(a)?.change24h ?? -Infinity));
+    }
+    return list.filter((it) => !s || m.nameOf(it).toLowerCase().includes(s) || it.address.toBase58().toLowerCase().includes(s) || !!it.mint?.toLowerCase().includes(s));
+  }, [m, q, tab, filter, mine, wallet, stars, forMarket]);
+  const lines = useMemo<MarketLine[]>(() => {
+    const names = new Map<string, number>(); for (const it of shown) { const n = m.nameOf(it); names.set(n, (names.get(n) ?? 0) + 1); }
+    const line = (it: MarketItem, more: Partial<MarketLine> = {}): MarketLine => ({ it: drawn(it), name: m.nameOf(it), twin: (names.get(m.nameOf(it)) ?? 0) > 1, ...more });
+    return foldSameToken(shown, (it) => !!it.position || isCreator(it, wallet), pageGroup).flatMap(({ it, more }) => {
+      const k = it.address.toBase58(), open = unfolded.has(k);
+      const toggle = () => setUnfolded((s) => { const n = new Set(s); if (!n.delete(k)) n.add(k); return n; });
+      return [line(it, more.length ? { more: more.length, open, onMore: toggle } : {}), ...(open ? more.map((x) => line(x, { under: true, twin: true })) : [])];
+    });
+  }, [shown, m, wallet, unfolded]);
   const loading = !m.items && !m.error && !m.addonsError;
   // an empty list from a read that failed says nothing about what there is
   const unread = !!m.failing || !!m.error || !!m.addonsError || (!!m.items && listPartial(m.items));
+  // a market still being opened concerns its creator only; everybody else finds it under All. A state no market is in is not offered
+  const filters = FILTERS.filter((f) => f.key === "all" || f.key === "live" || f.key === filter || (counts[f.key] > 0 && (f.key !== "pending" || m.ordered.some((it) => pageGroup(it) === "pending" && isCreator(it, wallet)))));
+  // the deployment's own markets stand first; the line says where the ones anybody launched begin
+  const before = (line: MarketLine) => (tab === "hot" && !sort && !q && !line.it.official && lines[lines.indexOf(line) - 1]?.it.official ? <span data-testid="lean-markets-users">Launched by users</span> : null);
+  const emptyWords = q ? "No market matches." : tab === "yours" ? (wallet ? "Nothing yet. A market you trade, fund or launch stands here." : "Connect a wallet to see your markets.") : tab === "stars" ? "No star yet. Press the star beside a market." : null;
 
   return (
-    <PageShell testid="lean-markets-page" title="Markets" wide
-      actions={<ButtonLink href="/create" variant="secondary" size="sm" className="pointer-coarse:min-h-10">Launch a market</ButtonLink>}>
+    <Page testid="lean-markets-page" title="Markets" width="full" actions={<ButtonLink href="/create" kind="act" data-testid="lean-markets-launch">Launch a market</ButtonLink>}>
       {/* the last known list stays on screen while the page's own reads are refused (useLook): only with no list at all is there nothing but the line and the skeleton */}
       <DeploymentGate error={m.isEarly ? null : app.error} ready={!!app.adapter || m.isEarly} loading={<LoadingBox what="Loading markets…" />}>
         <LookNote m={m} />
         <EarlierMoney ctx={app.addons.ctx} wallet={wallet ?? null} items={m.items ?? null} />
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <input data-testid="lean-markets-search" className={`${inputCls} sm:flex-1`} aria-label="Search a market or address" placeholder="Search a name or address" value={q} onChange={(e) => setQ(e.target.value)} />
-          <div className="flex gap-1 rounded-sm border border-[var(--border)] bg-[var(--bg-elevated)] p-1" role="group" aria-label="Market state">
-            {filters.map((f) => (
-              <button key={f.key} data-testid={`lean-markets-filter-${f.key}`} aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}
-                className={`rounded-sm px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] ${filter === f.key ? "bg-[var(--accent)]/15 text-[var(--accent-text)]" : "text-[var(--text-secondary)] hover:text-[var(--text)]"}`}>
-                {f.label}{f.key !== "all" ? ` ${counts[f.key]}` : ""}
-              </button>
-            ))}
+        {wallet ? <Onboard /> : null}
+        <div className="rounded-panel bg-panel">
+          <div className="md:flex md:items-stretch">
+            <Tabs tabs={TABS} value={tab} onChange={setTab} label="Which markets" className="min-w-0 flex-1" />
+            {/* beside the tabs, on a phone under them: the state that is shown, and the search */}
+            <div className="flex gap-2 p-2 max-md:flex-col-reverse md:items-center md:border-b md:border-line md:py-0">
+              {own ? null : (
+                <Segmented size="s" label="Market state" value={filter} onChange={setFilter}
+                  options={filters.map((f) => ({ id: f.key, testid: `lean-markets-filter-${f.key}`, label: f.key === "all" ? f.label : `${f.label} ${counts[f.key]}` }))} />
+              )}
+              <SearchField hotkey testid="lean-markets-search" label="Search a name or address" placeholder="Search" value={q} onChange={setQ} className="w-full md:w-60" />
+            </div>
           </div>
+          {(m.error || m.addonsError) && !m.items ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-markets-error" /> : null}
+          {m.items && lines.length === 0 ? (
+            m.ordered.length > 0
+              ? <Empty testid="lean-markets-empty" title={emptyWords ?? "Nothing here."} />
+              : unread ? <Empty testid="lean-markets-empty" title="Markets could not be loaded right now. The page keeps trying." />
+                : <Empty testid="lean-markets-empty" mascot title="No markets yet. Launch the first one." action={<ButtonLink href="/create" kind="act">Launch a market</ButtonLink>}>It takes about a minute, and you earn from every trade.</Empty>
+          ) : (
+            <div data-testid={loading ? "lean-markets-loading" : undefined}>
+              <MarketTable testid={loading ? undefined : "lean-markets-table"} label="Markets" lines={loading ? undefined : lines} loading={SKELETON_ROWS} sort={sort} onSort={setSort} before={before} />
+            </div>
+          )}
         </div>
-        {(m.error || m.addonsError) && !m.items ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-markets-error" /> : null}
-        {loading ? (
-          <div data-testid="lean-markets-loading" className="space-y-2"><p role="status" className="text-[13px] text-[var(--text-secondary)]">Loading markets…</p>{[0, 1, 2, 3].map((i) => <div key={i} className="h-[52px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" />)}</div>
-        ) : m.items && shown.length === 0 ? (
-          <Empty testid="lean-markets-empty" title={m.ordered.length > 0 ? "Nothing here." : unread ? "Markets could not be loaded right now. The page keeps trying." : "No markets yet. Launch the first one."}>
-            {m.ordered.length > 0 ? "Try a different search or filter." : unread ? null : <span className="flex flex-col items-center gap-3"><span>It takes about a minute, and you earn from every trade.</span><ButtonLink href="/create" variant="primary" size="sm">Launch a market</ButtonLink></span>}
-          </Empty>
-        ) : m.items ? (
-          <div data-testid="lean-markets-table" className="rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]">
-            <SortHeader sort={sort} onSort={setSort} />
-            {tokens.map(({ it, more }, i) => { const open = unfolded.has(it.address.toBase58()); return (
-              <Fragment key={it.address.toBase58()}>
-                {!sort && !it.official && tokens[i - 1]?.it.official && <div data-testid="lean-markets-users" className="border-t border-[var(--border)] bg-[var(--bg-elevated)] px-4 py-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[var(--text-secondary)]">Launched by users</div>}
-                <MarketRow it={drawn(it)} name={m.nameOf(it)} />
-                {more.length > 0 && <button type="button" data-testid="lean-markets-more" aria-expanded={open} onClick={() => setUnfolded((s) => { const n = new Set(s), k = it.address.toBase58(); if (!n.delete(k)) n.add(k); return n; })}
-                  className="block w-full border-t border-[var(--border)]/40 px-4 py-2 text-left text-[11px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text)] pointer-coarse:min-h-11">{open ? "Hide" : "Show"} {more.length} more {more.length === 1 ? "market" : "markets"} on this token, with less liquidity</button>}
-                {open && more.map((x) => <MarketRow key={x.address.toBase58()} it={drawn(x)} name={m.nameOf(x)} />)}
-              </Fragment>
-            ); })}
-          </div>
-        ) : null}
-        {filter === "paused" && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="text-[11px] text-[var(--text-secondary)]">These have no live price right now. Trading resumes when one lands.</p> : null}
-        {m.ordered.some((it) => it.mint) ? <p className="text-label text-[var(--text-secondary)]">Anyone can launch a market. Check the mint, not the name.</p> : null}
+        {filter === "paused" && !own && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="px-3 pt-1 text-label text-soft">These have no live price right now. Trading resumes when one lands.</p> : null}
+        {m.ordered.some((it) => it.mint) ? <p className="px-3 pt-1 text-label text-soft">Anyone can launch a market. Check the mint, not the name.</p> : null}
       </DeploymentGate>
-    </PageShell>
+    </Page>
   );
 }

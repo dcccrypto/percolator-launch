@@ -7,7 +7,7 @@
 import type { FC } from "react";
 import type { FeeSplit, FeesTo } from "@/lib/engine/addons/launcher/earnings";
 import { slotsToText } from "@/lib/engine/slot-time";
-import { Help, labelCls, ring } from "@/components/lean/app/kit";
+import { Help, Segmented, labelCls } from "@/components/lean/kit";
 
 const pct = (bps: bigint) => `${Number(bps) / 100}%`;
 const yours = (s: FeeSplit) => pct(10_000n - s.protocolBps - s.bufferBps);
@@ -23,7 +23,7 @@ export const feesToLine = (to: FeesTo | undefined, split: FeeSplit): string =>
 export const FeeChoice: FC<{ value: FeesTo; onChange: (v: FeesTo) => void; /** the split of each kind of market, from the chain */ wallet: FeeSplit; buffer: FeeSplit; disabled?: boolean }> = ({ value, onChange, wallet, buffer, disabled }) => (
   <fieldset data-testid="fee-choice" data-value={value} disabled={disabled} className="min-w-0">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <span className={`flex items-center gap-1.5 ${labelCls}`} id="fee-choice-label">Your fees go to
+      <span className={`flex items-center gap-1.5 ${labelCls}`}>Your fees go to
         <Help label="where your share of the fees goes" testid="fee-choice-help">
           <span className="block space-y-1.5">
             <span className="block"><b>My wallet</b>: {yours(wallet)} of every trading fee is yours, paid by itself from $1.</span>
@@ -32,15 +32,9 @@ export const FeeChoice: FC<{ value: FeesTo; onChange: (v: FeesTo) => void; /** t
           </span>
         </Help>
       </span>
-      <span role="radiogroup" aria-labelledby="fee-choice-label" className="inline-flex flex-wrap rounded-[2px] border border-[var(--border)]">
-        {ORDER.map((k) => (
-          <label key={k} className={`relative flex min-h-10 cursor-pointer items-center px-3 text-[13px] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[var(--accent-text)] ${ring} ${value === k ? "bg-[var(--btn-primary-bg)] font-semibold text-[var(--btn-primary-text)]" : "text-[var(--text)]"} ${disabled ? "cursor-not-allowed opacity-60" : ""}`}>
-            <input type="radio" name="fees-to" data-testid={`fee-choice-${k}`} className="sr-only" checked={value === k} onChange={() => onChange(k)} />{LABEL[k]}
-          </label>
-        ))}
-      </span>
+      <Segmented label="Your fees go to" value={value} onChange={onChange} options={ORDER.map((k) => ({ id: k, label: LABEL[k], testid: `fee-choice-${k}` }))} />
       {/* giving money away for good is said on the page, not behind a mark */}
-      {value !== "wallet" && <span data-testid="fee-choice-said" role="status" className={`text-[13px] leading-5 ${value === "buffer" ? "text-[var(--warning)]" : "text-[var(--text-secondary)]"}`}>{value === "buffer" ? "No trading fees are paid to you. The spread still goes into your liquidity. Cannot be changed later." : "Paid to your wallet. You add it on My markets."}</span>}
+      {value !== "wallet" && <span data-testid="fee-choice-said" role="status" className={value === "buffer" ? "text-warn" : "text-soft"}>{value === "buffer" ? "No trading fees are paid to you. The spread still goes into your liquidity. Cannot be changed later." : "Paid to your wallet. You add it on My markets."}</span>}
     </div>
   </fieldset>
 );
