@@ -245,10 +245,10 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
     return `closed; equity ${await text(page, "lean-equity")}`;
   });
 
-  await step(page, "earn is not offered: /earn leads to My markets", async () => {
+  await step(page, "earn is not offered: /earn leads to the markets on the portfolio", async () => {
     await go("/earn");
-    await page.waitForURL(/\/my-markets/, { timeout: 60_000 });
-    return "redirected to /my-markets";
+    await page.waitForURL(/\/portfolio#markets/, { timeout: 60_000 });
+    return "redirected to /portfolio#markets";
   });
 
   // ui-lp-exit-min-1222: the money the creator put into the new market comes back out through the app. Nobody holds a position there any more, so nothing holds it back.
@@ -256,6 +256,7 @@ test("Lean devnet journey, fresh wallet", async ({ browser, baseURL }) => {
   if (!SKIP_CREATE && created) {
     await step(page, "market liquidity: take part out, then the rest", async () => {
       await go("/my-markets");
+      await page.locator("summary", { hasText: "Withdraw liquidity" }).first().click({ timeout: 240_000 });
       const first = page.locator('[data-testid^="lpw-row-"]').first();
       await first.waitFor({ timeout: 240_000 });
       const id = ((await first.getAttribute("data-testid")) ?? "").replace("lpw-row-", "");

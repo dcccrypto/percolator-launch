@@ -82,7 +82,13 @@ describe("the portfolio", () => {
     await waitFor(() => expect(text("portfolio-total")).toBe("$0.00"));
     expect(text("lean-no-positions")).toBe("No open positions.Trade"); expect(text("lean-my-markets-empty")).toMatch(/^You have not launched a market yet\./); expect(screen.getByTestId("portfolio-faucet").getAttribute("href")).toBe("/faucet");
     for (const id of ["lean-positions", "lean-portfolio-history", "buffer-stakes", "closed-seats", "portfolio-split", "lean-my-markets-list"]) expect(screen.queryByTestId(id)).toBeNull();
-    expect(screen.getByTestId("lean-home-markets")).toBeTruthy();
+    // no market trades: "launch the first one" is not said twice
+    expect(screen.queryByTestId("lean-home-markets")).toBeNull();
+  });
+
+  it("a new wallet sees the markets that trade", async () => {
+    h.balance = 0n; h.items = [market("RAY")]; show();
+    expect(await screen.findByTestId("lean-home-markets")).toBeTruthy(); expect(screen.getByTestId("lean-no-positions")).toBeTruthy();
   });
 
   it("reads refused: nothing is said to be zero or none, the sum says it is not whole", async () => {

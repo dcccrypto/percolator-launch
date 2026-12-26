@@ -8,6 +8,7 @@ import { useEffect, useRef, type FC } from "react";
 import Link from "next/link";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { usePortfolio, type Portfolio } from "@/hooks/lean/addons/usePortfolio";
+import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { closedMarketsOf } from "@/lib/engine/addons/views/read";
 import { useLeanAppFaucet } from "../LeanAppProvider";
 import { AccountPanel, isCreator, isLpAuth } from "../shared";
@@ -44,7 +45,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   // an account of its own for all markets: only deployments from before each market held its own money
   const older = !!items && (!(p.app.adapter?.seatsOnly || items.some((x) => x.bySeat)) || !!a.account);
   const history = trades.enabled && (!trades.rows || trades.rows.length > 0);
-  const fresh = !!items && !p.unread && !!p.positions.rows && !p.positions.rows.length && !p.left.data?.left.length && !history && !items.some((it) => isCreator(it, w) || isLpAuth(it, w)) && !gone.length;
+  const fresh = !!items && !p.unread && !!p.positions.rows && !p.positions.rows.length && !p.left.data?.left.length && !history && !items.some((it) => isCreator(it, w) || isLpAuth(it, w)) && !gone.length && p.positions.markets.ordered.some((it) => marketGroup(it) === "live");
   /** as many trades as are about as high as the positions beside them */
   const lines = (p.positions.rows?.length ?? 0) + (p.left.data?.left.length ?? 0), beside = Math.min(8, Math.max(4, Math.ceil((lines * 84 + 40) / 60)));
   return (

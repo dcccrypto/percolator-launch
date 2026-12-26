@@ -206,7 +206,7 @@ export const Header: FC = () => {
           <nav className="hidden items-center gap-0.5 lg:flex" aria-label="Main navigation">
             {!isWaitlistHost && (
               <>
-                {/* Trade — filled primary CTA into the markets browser (was
+                {/* Trade — bright label, filled only when you are there (a fill on every page read as "you are on Trade"). Leads into the markets browser (was
                     /trade, which auto-redirected into one default market;
                     users expect it to land on the full markets list). Stays
                     highlighted across the whole trade flow: the browser
@@ -218,7 +218,7 @@ export const Header: FC = () => {
                   className={`flex min-h-8 items-center rounded-sm px-3 text-[13px] font-semibold text-[var(--text)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] ${
                     pathname.startsWith("/markets") || pathname.startsWith("/trade")
                       ? "bg-[var(--accent)]/25"
-                      : "bg-[var(--accent)]/15 hover:bg-[var(--accent)]/25"
+                      : "hover:bg-[var(--accent)]/15"
                   }`}
                 >
                   Trade

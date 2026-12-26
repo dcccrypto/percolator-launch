@@ -28,6 +28,6 @@ test("a launch whose page is closed, finished later", async ({ context }) => {
   await expect(b.locator('[data-testid="launch-done"], [data-testid="launch-error"]').first()).toBeVisible({ timeout: 120_000 }); await b.screenshot({ path: path.join(OUT, "end.png"), fullPage: true });
   expect(await b.getByTestId("launch-error").count()).toBe(0);
   console.log(`OK   finished; ${signer.approvals - had} more wallet windows; ${(await b.getByTestId("launch-done").innerText()).replace(/\s+/g, " ").slice(0, 200)}`);
-  await b.goto("/portfolio"); await b.waitForTimeout(6_000); console.log(`MONEY ${(await b.locator("main").innerText()).replace(/\s+/g, " ").match(/In your wallet: \$[\d,.]+/)?.[0]}`);
+  await b.goto("/portfolio"); await b.waitForTimeout(6_000); console.log(`MONEY ${(await b.locator("main").innerText()).replace(/\s+/g, " ").match(/Free in wallet \$[\d,.]+/)?.[0]}`);
   await b.goto("/my-markets"); await b.waitForTimeout(8_000); console.log(`MARKETS ${await b.locator('[data-testid^="lpw-full-"]').count()}`);
 });
