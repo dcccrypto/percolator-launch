@@ -12,6 +12,8 @@ const facts = (o: Partial<TokenFacts> = {}): TokenFacts => ({
   pools: [pool()], jupPriceUsd: 0.01, firstPoolMs: null, verified: true, copycat: false, ...o,
 });
 const run = (o: Partial<TokenFacts> = {}, cluster: "devnet" | "mainnet" = "devnet") => judge(facts(o), RULES[cluster], NOW);
+/** as if a new feed could read three pools: the choice of the third stays under test while it is switched off (mostPools) */
+const three = (pools: PoolFact[]) => judge(facts({ pools }), { ...RULES.devnet, mostPools: 3 }, NOW).pools;
 
 describe("token rules", () => {
   it("accepts a deep old token with no flags", () => {
@@ -89,7 +91,7 @@ describe("token rules", () => {
   });
   it("lists pools deepest first, preferring another dex", () => {
     const [a, b, c] = [pool({ liquidityUsd: 90_000 }), pool({ liquidityUsd: 80_000 }), pool({ liquidityUsd: 40_000, dex: "m2" })];
-    expect(run({ pools: [c, b, a] }).pools).toEqual([a, c, b]);
+    expect(three([c, b, a])).toEqual([a, c, b]); expect(run({ pools: [c, b, a] }).pools).toEqual([a, c]);
     expect(run({ pools: [b, a] }).pools).toEqual([a, b]);
   });
   it("flags, sorted", () => {
@@ -163,7 +165,7 @@ describe("the second pool", () => {
     expect(run({ pools: [first, other(22_499)] }).pools).toEqual([first]);
     expect(run({ pools: [first, same, other(10_000)] }).pools).toEqual([first, same]);
     const m2 = other(30_000);
-    expect(run({ pools: [first, same, m2] }).pools).toEqual([first, m2, same]);
+    expect(three([first, same, m2])).toEqual([first, m2, same]); expect(run({ pools: [first, same, m2] }).pools).toEqual([first, m2]);
   });
 });
 

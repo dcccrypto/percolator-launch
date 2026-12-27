@@ -74,7 +74,7 @@ describe("counted here, without their word", () => {
   const start = async (pools: object[] | undefined, cfg = RULES.devnet) => { const { mint } = w.add(pools ? { pools } : {}); h.chain.fund(mint); return (await registerFeed({ conn: h.chain.conn, admin: h.chain.admin, ids: { program: h.chain.program, set: h.chain.set }, send: h.chain.send, fetch: w.fetch, cfg, now: () => t }, mint, `ip${visitor++}`)).status; };
   it("tokens whose pools need many accounts fill the servers long before the number of tokens does", async () => {
     const dear = () => [0, 1, 2].map(() => ({ dex: "ps", liq: 150_000 }));
-    const cfg = { ...RULES.devnet, maxAccounts: 30 }, got: string[] = [];
+    const cfg = { ...RULES.devnet, maxAccounts: 30, mostPools: 3 as const }, got: string[] = [];
     for (let i = 0; i < 5; i++) { got.push(await start(dear(), cfg)); }
     expect(got).toEqual(["created", "created", "created", "full", "full"]); // 9 accounts each, 30 in all
   });

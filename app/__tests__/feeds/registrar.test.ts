@@ -649,7 +649,7 @@ describe("who owns the pools (owners.ts)", () => {
     expect((await registerFeed(deps(at(0.46, 0.19)), mint, "a")).status).toBe("created");
   });
   describe("a feed that exists", () => {
-    const made = async (pools: Parameters<World["add"]>[0]) => { const t0 = w.add(pools); expect((await registerFeed(deps(), t0.mint, "a")).status).toBe("created"); return t0; };
+    const made = async (pools: Parameters<World["add"]>[0], mostPools: 2 | 3 = 2) => { const t0 = w.add(pools); expect((await registerFeed(deps({ cfg: { ...RULES.devnet, mostPools } }), t0.mint, "a")).status).toBe("created"); return t0; };
     /** pushed now, at the price of its pools */
     const push = (mint: string) => { const a = c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!, unit = 0.01 / 1e-9; a.data.writeBigUInt64LE(BigInt(c.slot), 24); a.data.writeBigUInt64LE(BigInt(Math.round(unit)), 8); a.data.writeBigUInt64LE(BigInt(Math.round(unit)), 512); };
     it("no new market when its pool can be emptied; a pool between the two lines keeps its yes", async () => {
@@ -663,7 +663,7 @@ describe("who owns the pools (owners.ts)", () => {
     });
     it("two pools: one that can be emptied is one too many. Three: two good ones are enough", async () => {
       const two = await made({ pools: [{ liq: 90_000 }, { dex: "m2", liq: 80_000 }] }); expect((await registerFeed(deps({ owners: owners({ [two.pools[0]!]: good, [two.pools[1]!]: bad }) }), two.mint, "a", true)).status).toBe("refused");
-      const three = await made({ pools: [{ liq: 90_000 }, { dex: "m2", liq: 80_000 }, { dex: "rc", liq: 70_000 }] }), is = (...s: Stays[]) => deps({ owners: owners(Object.fromEntries(three.pools.map((p, i) => [p, s[i]!]))) });
+      const three = await made({ pools: [{ liq: 90_000 }, { dex: "m2", liq: 80_000 }, { dex: "rc", liq: 70_000 }] }, 3), is = (...s: Stays[]) => deps({ owners: owners(Object.fromEntries(three.pools.map((p, i) => [p, s[i]!]))) });
       expect((await registerFeed(is(good, good, bad), three.mint, "a", true)).status).toBe("ready"); expect((await registerFeed(is(good, bad, bad), three.mint, "a", true)).status).toBe("refused");
     });
     it("a running feed is not waved through when the owners cannot be read", async () => {

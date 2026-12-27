@@ -30,6 +30,8 @@ export interface RuleConfig {
   maxAccounts: number;
   /** a pool counts only when this part of what it holds near its price stays when its largest owner leaves, and this one when the three largest do (owners.ts). Both, or the pool can be emptied */
   stayOne: number; stayThree: number;
+  /** a new feed reads so many pools at most. Two until it is settled what one person can do to a feed of three whose deep pool was left behind (council on percolator-oracle-keeper#621, N1) */
+  mostPools: 2 | 3;
 }
 /** how much of a pool stays without its largest owner, and without the three largest (0 to 1). Burnt and locked for good: always there */
 export interface Stays { one: number; three: number }
@@ -47,7 +49,7 @@ export const SECOND_POOL_AGE = 0.5;
 const BASE: RuleConfig = {
   minLiquidityUsd: 25_000, standardLiquidityUsd: 100_000, minAgeHours: 24, newAgeHours: 7 * 24, maxDisagreement: 0.02,
   minQuoteSideUsd: 5_500, leastCapUsd: 0, perIpPerHour: 5, oneEachFrom: 5, globalPerHour: 10, wakesPerHour: 5, oneWakeEach: true, maxFeeds: 100, maxAccounts: 300, minAdminLamports: 200_000_000,
-  stayOne: 0.5, stayThree: 0.2,
+  stayOne: 0.5, stayThree: 0.2, mostPools: 2,
 };
 export const RULES: Record<"devnet" | "mainnet", RuleConfig> = {
   devnet: { ...BASE, leastCapUsd: 200, globalPerHour: 25, oneEachFrom: 12, wakesPerHour: 12 }, // launch day: at most 50 feeds without a market are awake
@@ -154,14 +156,14 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   const onPrice = (p: PoolFact) => !!ref && agree(ref, p);
   const onIt = aged.filter(onPrice), usable = onIt.filter((p) => !canBeEmptied(p, cfg, cfg.minLiquidityUsd));
   const liquidityUsd = total(usable);
-  // the listed pools. The servers want two to agree all the time, and take the middle one of three: so three when there are three, and one deep pool rather than two
+  // the listed pools. The servers want two to agree all the time, and take the middle one of three: so three when there are three (and `mostPools` allows it), and one deep pool rather than two
   const listable = usable.filter((p) => p.feeBp !== null), first = listable[0];
   // two pools on opposite sides of the reference are not a pair
   const ageOf = (p: PoolFact) => (p.createdAtMs === null ? 0 : (nowMs - p.createdAtMs) / 3_600_000), deep = first ? listable.filter((p) => counted(p) >= SECOND_POOL_SHARE * counted(first) && agree(first, p)) : [];
   const settled = Math.min(cfg.newAgeHours, SECOND_POOL_AGE * Math.max(0, ...deep.map(ageOf))), others = deep.filter((p) => p !== first && ageOf(p) >= settled);
   const second = others.find((p) => p.dex !== first!.dex) ?? others[0];
   // Of three the servers take the middle price, so two pools of one stranger would decide it. They count only with at least as much money as the first pool: then it is no cheaper than pushing that one
-  const rest = others.filter((p) => p !== second && counted(p) + counted(second!) >= counted(first!)), third = rest.find((p) => p.dex !== first!.dex && p.dex !== second!.dex) ?? rest[0];
+  const rest = others.filter((p) => p !== second && counted(p) + counted(second!) >= counted(first!)), third = cfg.mostPools < 3 ? undefined : rest.find((p) => p.dex !== first!.dex && p.dex !== second!.dex) ?? rest[0];
   const off = total(backed.filter((p) => !onPrice(p)));
   // alone only if it passes by itself what two would have to: old enough, and more than every pool that is off the price
   const alone = !!first && counted(first) >= cfg.standardLiquidityUsd && counted(first) > off && old(first);
