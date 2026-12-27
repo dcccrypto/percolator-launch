@@ -90,6 +90,29 @@ describe("what the server offers for it", () => {
 });
 
 describe("before the press", () => {
+  // F35 (David, 26 Dec: "need to check off that it's unverified, however nothing tells you to do that")
+  it("an unverified token needs no tick: the word and the whole address stand in view, and the button is on", async () => {
+    flags = ["new", "unverified"]; await picked();
+    expect(screen.queryByTestId("launch-mint-tick")).toBeNull(); const said = screen.getByTestId("launch-flags");
+    expect(said.textContent).toContain("unverified"); expect(said.textContent).toContain(good); expect(said.closest("details")).toBeNull();
+    expect(submit().disabled).toBe(false); expect(submit().textContent).toBe("Launch BONK"); expect(text("launch-problems")).toBeNull();
+  });
+  it("only a copied name keeps a tick, and the button says so", async () => {
+    flags = ["copycat", "unverified"]; await picked();
+    expect(screen.getByTestId("launch-mint-tick")).toBeTruthy(); expect(submit().disabled).toBe(true); expect(submit().textContent).toBe("Copied name: tick the check");
+    fireEvent.click(screen.getByTestId("launch-mint-tick")); expect(submit().disabled).toBe(false); expect(submit().textContent).toBe("Launch BONK");
+  });
+  // F36: whatever turns the button off stands in it
+  it.each([
+    ["the check is not answered yet", async () => { offers.push(() => new Promise<Response>(() => {})); await picked(); }, "Checking the token"],
+    ["the check failed", async () => { offers.push(async () => json({ error: "You can start 5 price feeds an hour.", retryAfterSec: 90 }, 429)); await picked(); }, "The check did not finish"],
+    ["no room for new tokens", async () => { offers.push(async () => json({ error: "No room for new tokens now.", full: true }, 409)); await picked(); }, "No room for new tokens now"],
+    ["too little USDC", async () => { await picked({ usdcBalance: 100n * U }); }, "Not enough test USDC: $880 needed"],
+    ["an amount that cannot be", async () => { await picked(); fireEvent.change(screen.getByTestId("launch-buffer"), { target: { value: "0" } }); }, "Change the amounts"],
+    ["a copied name", async () => { flags = ["copycat"]; await picked(); }, "Copied name: tick the check"],
+  ])("the button is off and names why: %s", async (_, arrange, why) => {
+    await arrange(); expect(submit().disabled).toBe(true); expect(submit().textContent).toBe(why);
+  });
   it("a flagged token that is not ticked says that this is why the button is off", async () => {
     flags = ["copycat"]; await picked(); expect(submit().disabled).toBe(true); expect(text("launch-problems")).toBe("Tick the token address check above before launching.");
     fireEvent.click(screen.getByTestId("launch-mint-tick")); expect(text("launch-problems")).toBeNull(); expect(submit().disabled).toBe(false);
