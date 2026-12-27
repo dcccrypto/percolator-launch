@@ -12,11 +12,12 @@ export const MAX_QUERY = 64;
 export async function searchTokens(q: string, cfg: RuleConfig, f: Fetch = fetch, now = Date.now(), who?: string) {
   const query = q.trim().slice(0, MAX_QUERY);
   if (!query) return [];
+  const by = who ? { share: "rest" as const, who, pasted: true } : undefined;
   // a pasted address is no search by word. When this minute's searches are used up, a verified token is still found by its very name
-  const found = isMint(query) ? await jupByMints([query], f) : await jupSearch(query, f, who).catch(async (e: unknown) => {
+  const found = isMint(query) ? await jupByMints([query], f, by) : await jupSearch(query, f, who).catch(async (e: unknown) => {
     const known = e instanceof UpstreamError && e.busy ? await knownByName(query, f).catch(() => []) : [];
     if (!known.length) throw e;
-    return jupByMints(known.slice(0, MAX_RESULTS), f);
+    return jupByMints(known.slice(0, MAX_RESULTS), f, by);
   });
   // verified first (stable: Jupiter's own ranking inside each group); a mint is an exact question, so it is answered even when Jupiter does not know it
   const ranked = [...found].sort((a, b) => Number(b.isVerified) - Number(a.isVerified));

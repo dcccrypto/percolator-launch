@@ -22,8 +22,9 @@ import { BufferSpoilt, planAccounts, planFeedRent, planMarket, planPrice, planRe
 import type { Transaction } from "@solana/web3.js";
 import { atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast, prewarmTxLanding } from "@/lib/tx";
 import { isRefusedAfterSigning } from "@/lib/error-text";
+import { launchSol, rentPerByte, solUp } from "./cost";
 import { capFits, choiceProblems, maxOiFor, TOKEN_TERMS, U, type TokenChoices } from "./terms";
-import { askingRent, claimLaunch, dropPending, hasBuffer, dropRent, keepAsking, keepPending, keepRent, keysOf, launchKeys, rentUntil, pendingLaunches, readTokenLaunch, stoppedOnChain, relayOf, relaySeedOf, TOKEN_LAUNCH_SOL, type LaunchKeys, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
+import { askingRent, claimLaunch, dropPending, hasBuffer, dropRent, isFresh, keepAsking, keepPending, keepRent, keysOf, launchKeys, rentUntil, pendingLaunches, readTokenLaunch, stoppedOnChain, relayOf, relaySeedOf, type LaunchKeys, type PendingLaunch, type PendingStore, type TokenLaunchState } from "./state";
 
 export type TokenStage = "check" | "feed" | "market" | "price" | "open" | "ready";
 export interface TokenLaunchDeps extends OpenDeps {
@@ -261,8 +262,9 @@ export const ASKED_ELSEWHERE = "Your wallet asks for this in another window of t
  * A payment that may still land is not sent again: the server looks at the feed's address until the rent is there.
  * Somebody else may launch the same token, or another tab may have finished while this one slept: the server is asked again after every wait and, with a wallet that signs before
  * it sends, between the signature and the sending. What is signed is then thrown away.
+ * Returns whether this press has sent it, also when it is not known yet if it landed.
  */
-async function payRent(d: TokenLaunchDeps, mint: string, feed: PublicKey, lamports: number, signatures: string[]): Promise<void> {
+async function payRent(d: TokenLaunchDeps, mint: string, feed: PublicKey, lamports: number, signatures: string[]): Promise<boolean> {
   const now = d.now ?? Date.now, { conn } = d.ctx;
   let height = 0;
   /** the rent is there now, or the feed itself. A server that does not answer says nothing; one that refuses stops the payment */
@@ -271,16 +273,16 @@ async function payRent(d: TokenLaunchDeps, mint: string, feed: PublicKey, lampor
     return o.status !== "unfunded" || o.lamports <= 0;
   };
   /** what the notes say: it is paid, or another tab's wallet asks. null = free to pay */
-  const taken = (): "paid" | "asked" | null => { const until = rentUntil(d.store, feed), asked = askingRent(d.store, feed); return until !== null && height <= until ? "paid" : asked !== null && now() - asked <= ASK_OLD_MS ? "asked" : null; };
+  const taken = (): "paid" | "asked" | null => { const until = rentUntil(d.store, feed), asked = askingRent(d.store, feed); return until !== null && height <= until ? "paid" : asked !== null && isFresh(asked, now(), ASK_OLD_MS) ? "asked" : null; };
   for (let looked: number | null = null; ;) {
     height = await conn.getBlockHeight("finalized"); let is = taken();
     // the notes are free to read, the server is not: it is asked before paying after a wait, and once in a while in it (then an answer that says nothing does not end the wait)
     if (looked !== null && (is === null || (is === "asked" && now() - looked >= LOOK_SERVER_MS))) {
       looked = now();
-      if (await there().catch((e) => { if (is === "asked" && !(e instanceof TokenRefused)) return false; throw e; })) return;
+      if (await there().catch((e) => { if (is === "asked" && !(e instanceof TokenRefused)) return false; throw e; })) return false;
       is = taken(); // another tab that waited too may have been faster
     }
-    if (is === "paid") return;
+    if (is === "paid") return false;
     if (is === null) { keepAsking(d.store, feed, now()); break; } // at once: another tab may be here at this very moment
     looked ??= now();
     if (d.stopped?.()) throw new LaunchPaused(STOPPED);
@@ -298,8 +300,9 @@ async function payRent(d: TokenLaunchDeps, mint: string, feed: PublicKey, lampor
   });
   const wallet = { ...w, publicKey: w.publicKey, ...(w.signTransaction ? { signTransaction: marks(w.signTransaction, false) } : {}), ...(w.signAndSendTransaction ? { signAndSendTransaction: marks(w.signAndSendTransaction, true) } : {}) } as typeof w;
   try { signatures.push((await runPlan({ ...d, wallet }, "Paying for the price feed…", async () => planFeedRent(w.publicKey, feed, lamports))).signature); }
-  catch (e) { if (paidMeanwhile) { over = true; dropRent(d.store, feed); return; } if (!mayStillLand(e)) { over = true; dropRent(d.store, feed); throw e; } await signed(); }
+  catch (e) { if (paidMeanwhile) { over = true; dropRent(d.store, feed); return false; } if (!mayStillLand(e)) { over = true; dropRent(d.store, feed); throw e; } await signed(); }
   finally { over = true; clearInterval(beat); }
+  return true;
 }
 
 /** What the server asks for a feed account is what the network asks for one, or less when something is there already. The address and the amount are both the server's word, and the wallet signs a plain transfer: more than twice that rent is never signed. Twice, because this page may not have been able to read the network's rate and then counts with a lower one */
@@ -308,11 +311,12 @@ async function notTooMuch(d: TokenLaunchDeps, lamports: number): Promise<void> {
 }
 export const RENT_TOO_MUCH = "The token service asks for more than a price feed costs. Nothing was sent. Reload the page and try again later.";
 /** a running feed for this token, with a price a market can start on. Pays the rent when `o` says it is missing. `there`: the market is made already, its cap with it, so a feed that runs is all it needs: the server is not asked for the token once more */
-async function readyFeed(d: TokenLaunchDeps, env: TokenLaunchEnv, mint: string, o: FeedOffer, signatures: string[], there = false): Promise<{ offer: FeedOffer; read: FeedRead }> {
-  if (o.status === "unfunded" && o.lamports > 0) { await notTooMuch(d, o.lamports); await payRent(d, mint, new PublicKey(o.feed), o.lamports, signatures); }
+async function readyFeed(d: TokenLaunchDeps, env: TokenLaunchEnv, mint: string, o: FeedOffer, signatures: string[], there = false): Promise<{ offer: FeedOffer; read: FeedRead; /** this press has sent the feed's rent */ paid: boolean }> {
+  let paid = false;
+  if (o.status === "unfunded" && o.lamports > 0) { await notTooMuch(d, o.lamports); paid = await payRent(d, mint, new PublicKey(o.feed), o.lamports, signatures); }
   const got = there && o.status === "ready" ? o : await startFeed(d, mint, o.status === "unfunded"); dropRent(d.store, new PublicKey(got.feed));
   rentsAhead(d.ctx); // while the price is on its way
-  return { offer: got, read: await waitForPrice(d, new PublicKey(got.feed), env.pushFeed) };
+  return { offer: got, read: await waitForPrice(d, new PublicKey(got.feed), env.pushFeed), paid };
 }
 
 export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): Promise<TokenLaunchResult> {
@@ -344,26 +348,28 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
 
   // the money check comes before the first approval: a market nobody can open is worse than none
   const first = st.stage === "none", problems = (usdc: bigint) => choiceProblems(a.choices, usdc, !!st.buffered, !first);
-  const [usdc, sol] = await lookTwice(d, once(early?.money, money), ([u, s]) => !problems(u).length && !(first && s < TOKEN_LAUNCH_SOL));
+  const { needs } = launchSol(await rentPerByte(ctx.conn), st.stage), tooLittle = (need: number, has: number) => new Error(`Launching takes about ${solUp(need)} for the new accounts; this wallet holds ${(Math.floor(has / 1e6) / 1e3).toFixed(3)}.`);
+  const [usdc, sol] = await lookTwice(d, once(early?.money, money), ([u, s]) => !problems(u).length && s >= needs);
   const bad = problems(usdc);
   if (bad.length) throw new Error(bad.join(" "));
+  if (!first && sol < needs) throw tooLittle(needs, sol);
 
   const margins = { imBps: TOKEN_TERMS.imBps, mmBps: TOKEN_TERMS.mmBps, tradeFeeBps: TOKEN_TERMS.tradeFeeBps, maxMoveBps: TOKEN_TERMS.maxMoveBps };
   const chosen = { spreadBps: a.choices.spreadBps, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: a.choices.maxLevX100 }) };
   const openPlan = (market: PublicKey, rec: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, chosen), lpAmount: a.choices.lpAmount });
   if (first || st.stage === "made") {
     if (first) await noneStopped(d, a);
-    const before = st, quote = await goingOn(before, true, async () => offer(await (early?.quote ?? d.feed(a.mint, true)))), need = (first ? TOKEN_LAUNCH_SOL : 0) + (quote.status === "unfunded" ? quote.lamports : 0);
-    if (sol < need) throw new Error(`Launching takes about ${(need / 1e9).toFixed(3)} SOL for the new accounts; this wallet holds ${(sol / 1e9).toFixed(3)}.`);
+    const before = st, quote = await goingOn(before, true, async () => offer(await (early?.quote ?? d.feed(a.mint, true)))), need = needs + (quote.status === "unfunded" ? quote.lamports : 0);
+    if (sol < need) throw tooLittle(need, sol);
     // said before the rent is paid, and looked at again after the wait for the price: another tab or browser may have been at it meanwhile
     const mine = first ? await noneStoppedThere(d, a, new PublicKey(quote.feed), false) : undefined;
     on("feed");
-    const { offer: o, read } = await goingOn(before, false, () => readyFeed(d, env, a.mint, quote, signatures)), cap = BigInt(o.oiCapUsd) * U;
+    const { offer: o, read, paid } = await goingOn(before, false, () => readyFeed(d, env, a.mint, quote, signatures)), cap = BigInt(o.oiCapUsd) * U;
     const free = first ? await claimLaunch(d.store, creator, a.mint, d.now ?? Date.now, sleepOf(d)) : () => {};
     if (!free) throw new LaunchPaused(OTHER_TAB);
     let made: Made;
     try {
-      if (first) { await noneStopped(d, a, signatures.length > 0); await noneStoppedThere(d, a, new PublicKey(o.feed), signatures.length > 0, mine); }
+      if (first) { await noneStopped(d, a, paid); await noneStoppedThere(d, a, new PublicKey(o.feed), paid, mine); }
       on("market");
       made = await createMarket(d, env, a, new PublicKey(o.feed), maxOiFor(cap < read.capUsd ? cap : read.capUsd, read.limPrice), openPlan, first ? null : relay);
     } finally { free(); }

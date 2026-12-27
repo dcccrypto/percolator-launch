@@ -61,10 +61,10 @@ describe("F1: what a stranger sends does not stop a creator", () => {
     expect([(await ask(run.mint, "198.51.100.9")).status, (await ask(run.mint, "198.51.100.9", false)).status]).toEqual(["ready", "ready"]);
   });
   it("hundreds of addresses together: a token whose feed runs needs no service at all, one that was quoted goes on, and a new one is told to try again", async () => {
-    const run = await made(GOOD), quoted = w.add({ pools: GOOD }).mint; pushed(run.mint, 0.0123, 700); expect((await ask(quoted, "198.51.100.8")).status).toBe("unfunded"); later(BUSY_STALE_MS - 60_000);
+    const run = await made(GOOD), quoted = w.add({ pools: GOOD }).mint; pushed(run.mint, 0.0102, 700); expect((await ask(quoted, "198.51.100.8")).status).toBe("unfunded"); later(BUSY_STALE_MS - 60_000);
     const flood = async () => { for (let i = 0; i < 200; i++) await Promise.allSettled([ask(key(), HIM(i)), ask(key(), HIM(i))]); for (let i = 0; i < 200; i++) await dexFetch("https://x.test", undefined, (async () => new Response("[]")) as typeof fetch, "launch", HIM(i)).catch(() => {}); };
     await flood();
-    for (const quote of [true, false]) { const r = await ask(run.mint, "198.51.100.9", quote); expect(r).toMatchObject({ status: "ready" }); expect(r.priceUsd).toBeCloseTo(0.0123, 6); } // its own price and its own cap, from the chain
+    for (const quote of [true, false]) { const r = await ask(run.mint, "198.51.100.9", quote); expect(r).toMatchObject({ status: "ready" }); expect(r.priceUsd).toBeCloseTo(0.0102, 6); } // its own price and its own cap, from the chain
     expect((await ask(quoted, "198.51.100.8")).status).toBe("unfunded");
     c.fund(quoted); expect((await ask(quoted, "198.51.100.8", false)).status).toBe("created");
     expect((await ask(w.add().mint, "198.51.100.9")).status).toMatch(/busy/);
