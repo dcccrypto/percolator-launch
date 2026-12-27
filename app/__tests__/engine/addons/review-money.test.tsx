@@ -33,7 +33,7 @@ describe("turning a position round", () => {
     show(desk({ view: view({ side: "long", size: U }) }), item(), false);
     expect(screen.queryByTestId("seat-lever")).toBeNull(); // closing has no leverage
     // a size nobody could carry is answered with the most that goes: exactly that is typed then
-    set("seat-size-input", "9000"); expect(text("seat-stop")).toMatch(/most you can open now is about/); set("seat-size-input", /about \$([\d,.]+)\./.exec(text("seat-stop")!)![1]!.replace(/,/g, "")); fireEvent.click(el("seat-submit"));
+    set("seat-size-input", "9000"); expect(text("seat-stop")).toMatch(/^This order is too large: up to \$/); set("seat-size-input", /up to \$([\d,.]+) right now\./.exec(text("seat-stop")!)![1]!.replace(/,/g, "")); fireEvent.click(el("seat-submit"));
     const { qty } = sent[0]!, px = (P * 9_900n) / 10_000n, opened = qty - U;
     expect(opened).toBeGreaterThan(U);
     const left = 100n * U - (opened * px * 10n) / (U * 10_000n) - (qty * (P - px)) / U;
@@ -82,8 +82,8 @@ describe("nothing unknown is shown as nothing", () => {
     show(); set("seat-money", "4"); expect(text("seat-stop")).toBe("The smallest order here is $5.00. Put in a little more."); expect(el("seat-submit").disabled).toBe(true); cleanup(); __forgetTypedForTest();
     // the only size that is still typed: on the other side of a position. A little past the most is stopped
     show(desk({ view: view({ side: "long", size: U }) }), item(), false); set("seat-size-input", "9000");
-    const max = Number(/about \$([\d,.]+)\./.exec(text("seat-stop")!)![1]!.replace(/,/g, ""));
-    set("seat-size-input", (max * 1.009).toFixed(2)); expect(text("seat-stop")).toMatch(/most you can open/); expect(el("seat-submit").disabled).toBe(true);
+    const max = Number(/up to \$([\d,.]+) right now\./.exec(text("seat-stop")!)![1]!.replace(/,/g, ""));
+    set("seat-size-input", (max * 1.009).toFixed(2)); expect(text("seat-stop")).toMatch(/^This order is too large: up to \$/); expect(el("seat-submit").disabled).toBe(true);
   });
   it("a size below one token keeps its digits", () => { expect([tokenQtyText(50n, 1n), tokenQtyText(1_234_567n, 1n)]).toEqual(["0.00005", "1.2345"]); });
 });
