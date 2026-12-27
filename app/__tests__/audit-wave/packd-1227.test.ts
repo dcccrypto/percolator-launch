@@ -50,6 +50,11 @@ describe("a pay-out whose answer got lost", () => {
     // all of it is closed by now
     expect(wentOut(one, at(3_500, 0, 80))).toBe(0n); expect(wentOut(one, at(2_250, 0, 80))).toBe(1_250n * U);
   });
+  it("a close costs up to 3 %: the part that this page has closed counts at the price it was filled at, so a pay-out smaller than that cost is not taken for gone", () => {
+    const book = { ...at(2_000, 100), filled: { qty: 7n * U, value: 700n * U * U } }, sold = (qty: number, px: bigint) => ({ qty: 7n * U + BigInt(qty) * U, value: 700n * U * U + BigInt(qty) * U * px }), small = [{ amount: 200n * U, book }], now = { equity: 1_775n * U, held: 50n * U, mark: 99n * U, filled: sold(50, 96_500_000n) };
+    expect(wentOut(small, now)).toBe(0n); expect(wentOut(small, { ...now, equity: 1_575n * U })).toBe(200n * U);
+    const short = [{ amount: 200n * U, book: { ...at(2_000, -100) } }], bought = { equity: 1_775n * U, held: -50n * U, mark: 101n * U, filled: { qty: -50n * U, value: -50n * U * 103_500_000n } }; expect(wentOut(short, bought)).toBe(0n); expect(wentOut(short, { ...bought, equity: 1_575n * U })).toBe(200n * U);
+  });
   it("two of them: each is told apart", () => {
     const first = { amount: 1_250n * U, book: at(5_000) }; expect(wentOut([first, { amount: 937n * U, book: at(3_750, 56) }], at(2_813, 42))).toBe(2_187n * U); expect(wentOut([first, { amount: 937n * U, book: at(3_750, 56) }], at(3_750, 42))).toBe(1_250n * U);
     expect(wentOut([first, { amount: 1_250n * U, book: at(5_000, 56) }], at(3_750, 42))).toBe(1_250n * U); expect(wentOut([first, { amount: 1_250n * U, book: at(5_000, 56) }], at(5_000, 42))).toBe(0n);

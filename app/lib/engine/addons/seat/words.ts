@@ -124,6 +124,7 @@ export const partStays = (amount?: bigint): string => amount ? `The part is clos
 /** the pay-out of a part that was not sent, since a later close took its place: said with what became of that one */
 export const earlierStays = (amount: bigint): string => `The part you closed before is closed, and its ${usdText(amount)} stands behind what is still open. To take it out, press Add money on this market's page, type the amount and press Send.`;
 /** the same, when the wallet has just asked for the rest: nothing is paid out until that is over */
+export const earlierLost = (amount: bigint): string => `The part you closed before is closed. Whether its ${usdText(amount)} went to your wallet is not known, because the answer got lost: what is not in your wallet is still in your account here.`;
 export const EARLIER_WAITS = "The money of the part you closed before can go to your wallet once the rest is closed, or once you cancel it.";
 /** "finish the close" filled a part, and the rest is still asked for: the program pays nothing out until that is over (1042) */
 export const PART_WAITS = "The money of that part can go to your wallet once the rest is closed, or once you cancel it.";
@@ -153,6 +154,7 @@ const BY_WORD: Record<string, string> = {
   over: BY_CODE[1046], long: WRONG, number: BY_CODE[1045], key: BY_CODE[1044], asked: BY_CODE[1042],
   far: BY_CODE[1050], worst: BY_CODE[1049],
   busy: "The price servers are busy. Nothing happened. Press again in a moment.",
+  /* the page's own word */ wait: "Your last order here can still fill for a few seconds, so nothing new was sent. Look at your position, then press again.",
   small: "This order is too small for the price servers. Nothing happened. Try a larger size. A full close can be any size.",
   price: "There is no live price right now. Nothing happened. Try again in a moment.",
   twice: "Two orders went out at once, from another tab or device, and this one did nothing. Look at your position and try again.",

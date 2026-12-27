@@ -15,6 +15,9 @@ vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o<object>(
 vi.mock("@/lib/engine/addons/seat/flow", async (o) => ({ ...(await o<object>()), seatOrder: (...a: unknown[]) => m.seatOrder(...a) }));
 vi.mock("@/lib/engine/addons/seat/plans", async (o) => ({ ...(await o<object>()), planLeave: (...a: unknown[]) => m.planLeave(...a), planEnter: (...a: unknown[]) => m.planEnter(...a), planSettleClose: (...a: unknown[]) => m.planSettleClose(...a) }));
 /** what the page works out from the fill (after-fill.ts, on real state in packc5-1227.it): the position as it is then */
+/** what the page asks of a pay-out whose answer got lost */
+const asked: PaidFrom[][] = [];
+vi.mock("@/lib/engine/addons/seat/payout", async (o) => { const real = await o<typeof import("@/lib/engine/addons/seat/payout")>(); return { ...real, wentOut: (...a: Parameters<typeof real.wentOut>) => { asked.push([a[0][0]!.book, a[1]]); return real.wentOut(...a); } }; });
 vi.mock("@/lib/engine/addons/seat/after-fill", async (o) => ({ ...(await o<object>()), afterFill: (_: unknown, v: { seat: { seq: bigint } }) => (m.ahead ? { ...(m.ahead as () => object)(), ahead: true, seat: { ...v.seat, seq: v.seat.seq + 1n } } : null) }));
 vi.mock("@/lib/engine/addons/seat/keys", async (o) => ({ ...(await o<object>()), browserKeys: () => ({ get: async () => KEY, put: async () => {}, make: async () => KEY, drop: async () => {} }) }));
 const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000_000n }));
@@ -24,7 +27,8 @@ import { SeatTicket } from "@/components/lean/addons/SeatTicket";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
-import { ASKED, EARLIER_WAITS, KEPT, KEPT_OPEN, STAYS_BEHIND, earlierStays, partStays } from "@/lib/engine/addons/seat/words";
+import type { PaidFrom } from "@/lib/engine/addons/seat/payout";
+import { ASKED, EARLIER_WAITS, KEPT, KEPT_OPEN, STAYS_BEHIND, earlierLost, earlierStays, partStays } from "@/lib/engine/addons/seat/words";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { fixtureLimits as F } from "../engine/addons/limits-fixture";
 
@@ -85,6 +89,17 @@ describe("the rest of a position while the pay-out of a part is out", () => {
     fills({ size: 75n * U }); await act(async () => { void r.result.current.close(P, 25); }); for (let i = 0; i < 60; i++) await act(async () => { await settle(10); });
     fills({ size: 56_250_000n }); await act(async () => { void r.result.current.close(P, 25); }); await act(async () => { await settle(600); }); go(); await act(async () => { await settle(1_500); });
     expect(paid).toEqual([9_375n * U]); expect(r.result.current.status?.text).toBe(landed ? "$9,375.00 went to your wallet." : `$9,375.00 went to your wallet. ${earlierStays(12_500n * U)}`); expect(r.result.current.busy).toBeNull();
+    // it is told at which prices this page has closed what, before and after
+    const [book, now] = asked.at(-1)!; expect(now.filled!.qty - book.filled!.qty).toBe(18_750_000n); expect(now.filled!.value - book.filled!.value).toBe(18_750_000n * P);
+  });
+  // outside attack of 27 Dec, P1: $12,500 was in the wallet, and the page said that it stands behind the position
+  it.each([["a close that is refused", false], ["a close that is asked on the chain", true]])("the first pay-out's answer got lost, then %s: nobody is told that this money is still here, nor that it went", async (_, ask) => {
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); let go = () => {}; const held = new Promise<void>((ok) => { go = ok; }); let n = 0;
+    m.runPlan.mockImplementation(async (d: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }, _: string, plan: () => Promise<{ amount: bigint }>) => { if (n++) { chain = { ...chain, asked: true }; return { signature: "ask", plan: {} }; } const p = await plan(); await d.wallet.signTransaction({}); chain = { ...chain, equity: chain.equity - p.amount }; await held; throw new Error("Confirmation timeout: the transaction may still land."); });
+    fills({ size: 75n * U }); await act(async () => { void r.result.current.close(P, 25); }); for (let i = 0; i < 60; i++) await act(async () => { await settle(10); });
+    const busy = "The price servers are busy."; m.seatOrder.mockImplementation(async () => ({ kind: "refused", why: "busy", text: busy })); await act(async () => { await r.result.current.close(P, 25); }); expect(r.result.current.status!.text).toBe(busy); go(); await act(async () => { await settle(300); });
+    await act(async () => { await (ask ? r.result.current.askClose(P) : r.result.current.close(P, 25)); }); expect(r.result.current.status!.text).toBe(`${ask ? ASKED : busy} ${earlierLost(12_500n * U)}`); expect(earlierLost(12_500n * U)).not.toMatch(/stands behind/);
+    if (!ask) { await act(async () => { await r.result.current.close(P, 25); }); expect(r.result.current.status!.text).toBe(busy); } // once
   });
   it("a close is asked for while the first pay-out is signed and not confirmed: its money is not named as waiting here", async () => {
     const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); let go = () => {}; const held = new Promise<void>((ok) => { go = ok; }); let n = 0;

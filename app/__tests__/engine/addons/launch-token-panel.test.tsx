@@ -279,6 +279,15 @@ describe("the press", () => {
     await open(); await search("bonk"); expect((screen.getByTestId(`token-pick-${good}`) as HTMLButtonElement).disabled).toBe(false); expect(screen.getByTestId(`token-result-${good}`).textContent).toMatch(/Not checked yet/);
     await tick(SEARCH_AGAIN_MS[0]! + 100); expect(screen.getByTestId(`token-result-${good}`).textContent).not.toMatch(/Not checked yet/); expect(screen.getByTestId(`token-pick-${good}`).textContent).toBe("Pick");
   });
+  // outside attack of 27 Dec: both could be pressed without these words in view
+  it.each([["it is not known whether its first step arrived", true], ["its accounts are there", false]])("a launch that is not finished (%s): beside Finish launch stand the vault, the insurance, the setup that does not come back, and what can become of the vault", async (_, unsure) => {
+    h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK", chose: { spreadBps: "150", lpAmount: "2500000000", bufAmount: "100000000" } }, state: { buffered: false }, unsure }]; await open(); await tick(20); const said = screen.getByTestId("launch-panel").querySelector('[data-testid^="launch-unfinished-"]')!.textContent!;
+    for (const x of [/2,500 USDC vault/, /100 USDC insurance/, /up to \d+\.\d+ SOL setup, not returned/, /more if its price feed has stopped/, /Traders can win all of your vault\./, /keeps it locked in/]) expect(said).toMatch(x); expect(/not known yet/.test(said)).toBe(unsure);
+  });
+  it("the same for one that another browser started", async () => {
+    const u = { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }; await open({ unopened: [u] }); await tick(20); const said = screen.getByTestId(`launch-unfinished-${u.record}`).textContent!;
+    for (const x of [/USDC vault/, /up to \d+\.\d+ SOL setup, not returned\./, /Traders can win all of your vault\./]) expect(said).toMatch(x);
+  });
   it("one whose first transaction may still land says that it is not known", async () => { h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: {}, unsure: true }]; await open(); await tick(20); expect(screen.getByTestId("launch-panel").textContent).toMatch(/not known yet whether the first step arrived\. There is no market yet\./); cleanup();
     await picked(); expect(text("launch-second")).toBe("Your earlier launch may still arrive: see above. Launching here may make a second market and pay again."); });
   it("without a wallet there is a connect button and no launch", async () => { h.wallet = { publicKey: null }; await picked({ usdcBalance: undefined }); expect(screen.queryByTestId("launch-submit")).toBeNull(); expect(screen.getByText("Connect")).toBeTruthy(); });

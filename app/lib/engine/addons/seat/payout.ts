@@ -19,14 +19,17 @@ export function payOut(was: bigint, after: Pick<SeatView, "account" | "core" | "
   return out > 0n ? out - (out % CENT) : 0n;
 }
 
-/** an account as it was read: its money, what it holds (+ long) and the market's price then */
-export interface PaidFrom { equity: bigint; held: bigint; mark: bigint }
+/** contracts that this page's orders have taken off the position so far (+ sold, - bought), and the sum of each times its price */
+export interface Filled { qty: bigint; value: bigint }
+/** an account as it was read: its money, what it holds (+ long), the market's price then, and what had been filled by then */
+export interface PaidFrom { equity: bigint; held: bigint; mark: bigint; filled?: Filled }
 /**
  * Of pay-outs whose answer got lost (`book`: the account as each was made from), oldest first: what is gone from the account by now. A price that moved in between has changed the money too, and is taken off;
- * what is missing then is the pay-out, or it is not. Asked right after the next close: all that was held then went with the price up to there, also the part that is closed by now.
+ * what is missing then is the pay-out, or it is not. Asked right after the next close: what is still held went with the market's price up to there, and what is closed by now up to the price it was filled at (a close may cost up to 3 %).
+ * What was closed without this page knowing the price, by the wallet, counts at the market's.
  */
 export function wentOut(lost: readonly { amount: bigint; book: PaidFrom }[], now: PaidFrom): bigint {
   let gone = 0n;
-  for (const { amount, book } of [...lost].reverse()) { const moved = now.mark && book.mark ? (book.held * (now.mark - book.mark)) / 1_000_000n : 0n; if (now.equity < book.equity + moved - gone - amount / 2n) gone += amount; }
+  for (const { amount, book } of [...lost].reverse()) { const qty = (now.filled?.qty ?? 0n) - (book.filled?.qty ?? 0n), value = (now.filled?.value ?? 0n) - (book.filled?.value ?? 0n), moved = now.mark && book.mark ? ((book.held - qty) * (now.mark - book.mark) + value - qty * book.mark) / 1_000_000n : 0n; if (now.equity < book.equity + moved - gone - amount / 2n) gone += amount; }
   return gone;
 }

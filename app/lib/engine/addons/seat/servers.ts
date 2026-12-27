@@ -29,13 +29,15 @@ export const QUIET_MS = 4_000, PRICE_OLD_MS = 12_000;
 export const LIFE = 40n;
 /** an order without any answer is given up after this long when no server tells the slot either */
 const SILENT_MS = 30_000;
+/** two servers said "never" for different reasons: so long the third may still say which of the two it is */
+const THIRD_MS = 400;
 const isNumber = (w: string | undefined) => w === "number" || w === "1045";
 
 interface Said { slot: bigint | null; price: bigint; capUsd: bigint; minUsd: bigint; at: number; /** how old the price was at the server when it said so; 0 = it does not say */ old: number }
 interface Line { url: string; ws: Socket | null; up: boolean; downAt: number; tries: number; slot: bigint | null; slotAt: number; pools: Map<string, Said>; /** when it last answered a greeting with "I do not serve that pool" (it does not say which) */ unknownAt: number }
 /** `held`: two servers refuse it with this word, but it may still fill */
 type Hear = (s: "sent" | "filling" | "held", sig?: string, steps?: unknown) => void;
-type Running = { /** `<id>/<first 8 bytes of the signature>`: a refused number is used again, and a late answer to the order before must not end this one */ job: string; no: Map<number, string>; /** the servers that said "never": they have not signed it and will not */ never: Set<number>; last: bigint; stage?: Hear; end: (o: Outcome) => void };
+type Running = { /** `<id>/<first 8 bytes of the signature>`: a refused number is used again, and a late answer to the order before must not end this one */ job: string; no: Map<number, string>; /** the servers that said "never": they have not signed it and will not */ never: Set<number>; /** one says that it has sent it, so that two have signed */ sent?: boolean; last: bigint; stage?: Hear; end: (o: Outcome) => void };
 
 const big = (v: unknown): bigint | null => { try { return typeof v === "string" && /^\d{1,20}$/.test(v) ? BigInt(v) : typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null; } catch { return null; } };
 const sorted = (v: bigint[]) => v.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -120,13 +122,14 @@ export class Lane {
     if (x.t === "no" && x.id === "" && x.code === "pool") l.unknownAt = this.now();
     const r = typeof x.id === "string" ? this.running.get(x.id) : undefined;
     if (r && (x.job === undefined || x.job === r.job)) {
-      if (x.t === "sent") r.stage?.("filling", typeof x.sig === "string" ? x.sig : undefined, x.steps);
+      if (x.t === "sent") { r.sent = true; r.stage?.("filling", typeof x.sig === "string" ? x.sig : undefined, x.steps); }
       else if (x.t === "done") { const px = big(x.px), qty = big(x.qty); if (typeof x.sig === "string" && px !== null && qty !== null) r.end({ kind: "filled", fill: { sig: x.sig, slot: slot ?? 0n, px, qty, exit: x.exit === true } }); }
-      // any two signatures fill an order, and a server can refuse after it has signed: only three times "never" ends it early. Else the chain has to be past its last slot (flow.ts)
+      // a fill needs two signatures of three, and a server can refuse after it has signed. "never" is: not signed and never will be. Two of them leave one signature at most, so nothing can fill, whatever the third says or when it is
+      // down; not when one says that it was sent, because then somebody is wrong. Else the chain has to be past its last slot (flow.ts)
       else if (x.t === "no" || x.t === "failed") {
         r.no.set(from, String(x.t === "no" ? x.code : x.error)); if (x.t === "no" && x.never === true && x.job === r.job) r.never.add(from); else r.never.delete(from); const words = [...r.no.values()], why = shared(words);
         if (words.filter(isNumber).length >= NEED) r.end({ kind: "refused", why: "number", text: noText("number") });
-        else if (r.never.size === this.lines.length) r.end({ kind: "refused", why: why ?? "none", text: whyText(why) });
+        else if (r.never.size >= NEED && !r.sent) { const id = x.id as string, end = () => { const w = shared([...r.no.values()]); r.end({ kind: "refused", why: w ?? "none", text: whyText(w) }); }; if (why || r.no.size === this.lines.length) end(); else setTimeout(() => { if (this.running.get(id) === r && r.never.size >= NEED && !r.sent) end(); }, THIRD_MS); }
         else if (why) r.stage?.("held", why);
       }
     }
@@ -167,7 +170,7 @@ export class Lane {
     return { alive, away: unknown || this.lines.length - down < NEED, ...(unknown ? { unknown } : {}), slot: this.slot(), prices: this.pricesNow(pool), capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
   }
 
-  /** Signs and sends one order; ends when it filled, when all three servers say that they never signed it and never will, or when it can no longer land. */
+  /** Signs and sends one order; ends when it filled, when two of the three servers say that they never signed it and never will, or when it can no longer land. */
   async send(d: Desk & { portfolio: PublicKey }, o: Order, key: TradeKey, stage?: Hear): Promise<Outcome> {
     const id = `${o.seat.toBase58()}/${o.seq}`;
     if (this.running.has(id)) return { kind: "refused", why: "number", text: noText("number") };

@@ -18,6 +18,10 @@ export type End = { kind: "filled"; fill: Fill } | { kind: "refused"; why: strin
 
 /** reads of the seat, 400 ms apart, while an order may still fill: longer than it lives (LIFE), also where slots are slow */
 const LOOKS = 50;
+/** an order that two servers will never sign can not fill: the look at the seat after it takes no longer than this */
+const LOOK_MS = 2_000;
+/** the last order with this number can still fill for more slots than the servers take one ahead: so often, 400 ms apart, the next one waits for them */
+const WAITS = 6;
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /**
@@ -49,7 +53,15 @@ const endsOf = (l: Lane) => { let m = ends.get(l); if (!m) ends.set(l, (m = new 
 export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat; /** when it was read */ slot?: bigint }, w: Wish, stage?: (s: Stage) => void): Promise<End> {
   const desk = { pool: d.pool.cfg, seat: seat.address, portfolio: seat.seat.portfolio };
   // the later of the servers' slot and the one the seat was read at: an old one would shorten the order's life. A node that is far ahead of two servers is wrong, and with its slot the order could still fill when this page says that it is over
-  const key = await d.keys.get(seat.address.toBase58()), said = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed")), own = seat.slot ?? 0n, id = seat.address.toBase58(), before = endsOf(d.lane).get(id), first = before?.seq === seat.seat.seq ? before.last + 1n : 0n, now = own > said && own <= said + FRESH_SLOTS ? own : said, slot = first > now ? first : now;
+  const key = await d.keys.get(seat.address.toBase58()), own = seat.slot ?? 0n, id = seat.address.toBase58(), before = endsOf(d.lane).get(id);
+  let said = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed"));
+  const nowIs = () => (own > said && own <= said + FRESH_SLOTS ? own : said);
+  // an order that ends later than any that a server takes now was signed with a wrong slot, and no server has signed it
+  const first = before?.seq === seat.seat.seq && before.last <= nowIs() + FRESH_SLOTS + LIFE ? before.last + 1n : 0n;
+  // a server takes an order at most FRESH_SLOTS before its first slot: one that is further ahead would only be refused, and the next one would begin later still
+  for (let i = 0; first > said + FRESH_SLOTS && i < WAITS; i++) { await (d.sleep ?? wait)(400); said = d.lane.slot() ?? said; }
+  if (first > said + FRESH_SLOTS) return { kind: "refused", why: "wait", text: noText("wait") };
+  const now = nowIs(), slot = first > now ? first : now;
   // while the pool closes a seat, its owner may still make the position smaller, at the servers' price and at once
   if (seat.seat.asked && !(w.reduceOnly && mayFast(seat.seat, slot))) return { kind: "refused", why: "asked", text: poolAlive(seat.seat, slot) ? FORCED : noText("asked") };
   if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };
@@ -57,7 +69,7 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   let named: string | undefined;
   d.check?.();
   const out = await d.lane.send(desk, o, key, (s, sig, steps) => { if (s === "held") { stage?.({ at: "held", text: heldText(whyText(sig)) }); return; } named = sig ?? named; stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}), ...(steps ? { steps } : {}) }); });
-  // refused by all three before any of them signed it: nothing of it is left, and the next one, a close too, goes at once
+  // refused for good (two will never sign it): the next one, a close too, goes at once, with the same number. Should one of the two be wrong, at most one of both orders fills
   const unsigned = out.kind === "refused" && out.why !== "number";
   if (out.kind !== "away" && !unsigned && o.lastSlot >= first) endsOf(d.lane).set(id, { seq: o.seq, last: o.lastSlot });
   if (out.kind === "away") return { kind: "refused", why: "away", text: SERVERS_AWAY };
@@ -80,10 +92,10 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
     stage?.({ at: "confirmed", fill });
     return { kind: "filled", fill };
   }
-  // "nothing happened" is said only when it is so: all three servers say never, or the chain is past its last slot. "The number is used" says neither: the chain has to show it
+  // "nothing happened" is said only when it is so: two servers say never, or the chain is past its last slot. "The number is used" says neither: the chain has to show it
   const open = out.kind === "late" || out.why === "number";
-  const s = await seatFrom(d, seat.address, open ? o.lastSlot + 1n : 0n, slot, used, open ? LOOKS : 5);
-  if (!s) return { kind: "unsure", text: UNSURE };
+  const look = seatFrom(d, seat.address, open ? o.lastSlot + 1n : 0n, slot, used, open ? LOOKS : 5), s = await (open ? look : Promise.race([look, wait(LOOK_MS).then(() => null)]));
+  if (!s) return open ? { kind: "unsure", text: UNSURE } : out; // a node that is slow or gone changes nothing about an order that can not fill
   if (used(s)) {
     // the answer was lost, not the order: the chain knows at which price it filled. That something else used the number is said only when the chain shows what
     let f: Awaited<ReturnType<typeof whoUsed>> = null;

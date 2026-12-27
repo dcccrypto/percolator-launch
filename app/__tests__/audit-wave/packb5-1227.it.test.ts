@@ -99,6 +99,11 @@ describe.skipIf(!SDK)("pack B, round 5", () => {
     const p = await people(), mint = MINT(); stopAt(p, 1); await launch(p, mint); const resume = new PublicKey((await p.left())[0]!.launch.record); alive(p); expect(await launch(p, mint, clock())).toBe("ready"); const had = p.usdc();
     alive(p); expect(await launch(p, mint, clock(), { resume })).toBe(SECOND_BY_FINISH); expect(p.usdc()).toBe(had); expect(markets(p)).toBe(1); alive(p); expect(await launch(p, mint, clock(), { resume, another: true })).toBe("ready"); expect(markets(p)).toBe(2);
   }, 110_000);
+  // outside attack of 27 Dec: the yes to a second market went past the launch with the money in, and a third one was opened
+  it("a market is open, another launch of the token has its money in, a third has only its accounts: finishing that one names the one with the money, however often it is pressed", async () => {
+    const p = await people(), mint = MINT(); expect(await launch(p, mint)).toBe("ready"); alive(p); stopAt(p, 2); await launch(p, mint, clock(), { another: true }); const a = (await p.left())[0]!.launch.record; alive(p); stopAt(p, 1); await launch(p, mint, clock(), { another: true });
+    const b = (await p.left()).find((x) => x.launch.record !== a)!, had = p.usdc(), made = markets(p); expect(b.state.stage).toBe("made"); for (let i = 0; i < 2; i++) { alive(p); expect(await launch(p, mint, clock(), { resume: new PublicKey(b.launch.record) })).toBe(OTHER_FIRST); } expect(p.usdc()).toBe(had); expect(markets(p)).toBe(made);
+  }, 110_000);
   it("stopped while another tab's wallet is asked for the rent: a finish is not told to press Launch", async () => {
     const p = await people(), mint = MINT(), c = clock(); stopAt(p, 1); await launch(p, mint, c); const resume = new PublicKey((await p.left())[0]!.launch.record), good = await p.deps().feed(); keepAsking(p.store, new PublicKey(good.feed), c.now()); alive(p);
     expect(await launch(p, mint, { ...c, stopped: () => true, feed: async () => ({ ...good, status: "unfunded", lamports: 500_000 }) }, { resume })).toBe(`Stopped. ${GO_ON_MADE}`);
