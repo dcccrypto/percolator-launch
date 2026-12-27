@@ -63,16 +63,16 @@ describe("P1 & P2: SeatTicket real-user failures", () => {
     const deadAddr = Keypair.generate().publicKey;
     // status=2 (RESOLVED) -> ended market
     render(<SeatTicket it={mkItem(deadAddr, { status: 2 })} d={mkDesk()} buys={true} setBuys={() => {}} />);
-    const { result } = renderHook(() => useTypedOwner("order"));
+    const { result } = renderHook(() => useTypedOwner("seat-first", "order"));
     // User never typed anything; /trade should NOT be pinned to this ended market
     expect(result.current).toBeNull();
   });
 
-  it("CONTROL (Idea #14): when the user actually types an amount on a market, useTypedOwner('order') returns that market", () => {
+  it("CONTROL (Idea #14): when the user actually types an amount on a market, the page stays on that market", () => {
     const liveAddr = Keypair.generate().publicKey;
     render(<SeatTicket it={mkItem(liveAddr)} d={mkDesk()} buys={true} setBuys={() => {}} />);
     fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "25" } });
-    const { result } = renderHook(() => useTypedOwner("order"));
+    const { result } = renderHook(() => useTypedOwner("seat-first", "order")); // as in trade/page.ts
     expect(result.current).toBe(liveAddr.toBase58());
   });
 

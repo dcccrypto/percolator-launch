@@ -9,7 +9,7 @@ import { say } from "../../kit/toast";
 
 export const lostOrderText = (amount: bigint, buys: boolean, /** beside a position */ holds = false): [string, string] => [
   "The order was not sent.",
-  `The page was loaded again before the order went out, so nothing was opened. ${amount > 0n ? `${moneyText(amount)}: ${holds ? MONEY_BEHIND : MONEY_WAITS}` : `Press ${buys ? "Long" : "Short"} to send it.`}`];
+  `The page was loaded again before the order went out, so nothing was opened. ${amount > 0n ? (holds ? MONEY_BEHIND : MONEY_WAITS).replace("Your money", `Your ${moneyText(amount)}`) : `Press ${buys ? "Long" : "Short"} to send it.`}`];
 
 export function useLostOrder(d: Pick<SeatDesk, "of" | "view" | "mayTrade" | "knows">): void {
   const of = d.of?.split("/").slice(0, 2).join("/") ?? null, v = d.view, capital = v?.account.capital, seq = v?.seat.seq;
