@@ -11,7 +11,7 @@ import { RULES } from "@/lib/feeds/rules";
 import { slotsToText } from "@/lib/engine/slot-time";
 import { TrendingTokens } from "./TrendingTokens";
 import { TokenImg } from "@/components/lean/app/TokenImg";
-import { IconButton, ring } from "@/components/lean/kit";
+import { Icon, ring } from "@/components/lean/kit";
 import { dollars } from "./LaunchSettings";
 
 const U = 1_000_000;
@@ -25,8 +25,8 @@ export const CreateStart: FC<CreateStartProps> = ({ onPick, hasMarket, latest })
   return (
     <div data-testid="create-start" className="flex flex-col gap-1">
       <TrendingTokens compact most={4} hasMarket={hasMarket} action={(t) => (
-        /* the whole row presses it */
-        <IconButton icon="right" data-testid={`start-token-${t.mint}`} onClick={() => onPick(t)} title={t.mint} label={`Pick ${t.symbol}`} className="after:absolute after:inset-0" />
+        /* the whole row presses it: no `relative` here (IconButton has it), or the press would be the arrow alone */
+        <button type="button" data-k="icon" data-testid={`start-token-${t.mint}`} onClick={() => onPick(t)} title={t.mint} aria-label={`Pick ${t.symbol}`} className={`inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-btn text-soft after:absolute after:inset-0 ${ring}`}><Icon name="right" /></button>
       )} />
       <details data-testid="start-details" className="rounded-panel bg-panel px-3 text-soft sm:px-5">
         <summary className="flex min-h-11 cursor-pointer select-none items-center justify-center text-ink underline decoration-line-strong underline-offset-4">Details</summary>

@@ -46,7 +46,7 @@ export class LaunchPaused extends Error { override name = "LaunchPaused"; }
 export class TokenRefused extends Error { override name = "TokenRefused"; constructor(readonly reasons: string[]) { super(reasons.join(" ")); } }
 
 export const UNKNOWN_FIRST = "Your last launch may still arrive. Wait a minute, then press again.";
-export const UNKNOWN_MARKET = "Your market may still arrive. Wait a minute, then press Finish launch: nothing goes in twice.";
+export const UNKNOWN_MARKET = "It may still arrive. Wait a minute, press Finish launch. Nothing pays twice.";
 export const endedLine = (): string => `This market ended before it opened: without a price it can be closed after about ${slotsToText(TOKEN_TERMS.maxStaleness)}. None of your USDC is in it. You can launch a new one.`;
 /** started before the terms of a new market changed (its funding would never fade): finished, it would be in no list and take no order */
 export const OLD_TERMS = "Older terms: this launch cannot be finished. No USDC went in. You can launch a new one.";

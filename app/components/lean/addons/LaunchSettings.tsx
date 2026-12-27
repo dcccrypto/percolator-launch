@@ -186,7 +186,7 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
         <Notice tone="warn" className="mt-3">
           <p data-testid="launch-risk" className="text-warn">Traders can win all of your vault. One open position, however small, keeps it locked in.</p>
           {/* 34 of 75 market runs at 1 % and 29 of 75 at 2 % on young or wild tokens: lanes/economics-1225/RESULT-c30.md section 3; the same 34 and 29 on the launch controller feda1b01 */}
-          <p data-testid="launch-loss-tests" className="mt-1">Worst test, price not pushed: lost $276 of $1,000. Pushed, even $1,000 is not safe.</p>
+          <p data-testid="launch-loss-tests" className="mt-1">Worst test, price not pushed: lost $276 of $1,000. Price pushed: even $1,000 is not safe.</p>
           {wild && <p data-testid="launch-wild" className="mt-1 text-warn">In 2 of 5 tests the creator lost money.</p>}
         </Notice>
       )}

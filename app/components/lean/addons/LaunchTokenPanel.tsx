@@ -232,16 +232,18 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
               <div data-testid="launch-terms">
                 <Facts boxed testid="launch-pay">
                   <Fact label="You pay" /* what the press asks the wallet to have: a launch spends less, and what is not spent stays there */ sub={<>{`+ ${terms ? `up to ${sol(needLamports)}` : "…"}`} setup, not returned</>}>{usdc(choices.lpAmount + choices.bufAmount)} USDC</Fact>
-                  <Fact label="Insurance fund">{usdc(choices.bufAmount)} USDC</Fact>
+                  {/* the dial is put away while a launch runs: the vault is said here then */}
+                  {T.busy && <Fact label="Vault">{usdc(choices.lpAmount)} USDC</Fact>}
+                  <Fact label="Incl. insurance" sub="can be lost">{usdc(choices.bufAmount)} USDC</Fact>
                 </Facts>
               </div>
               {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</p> : null}
               {!T.busy && T.offer?.phase === "ready" && reasons.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-warn">{reasons.map((p) => <li key={p}>{p}</li>)}</ul>}
-              {!T.busy && openAlready && <p data-testid="launch-second" className="text-warn">Launching here makes a second market and pays again.</p>}
+              {!T.busy && openAlready && <p data-testid="launch-second" className="text-warn">Launching here makes a second market and pays again. Finish launch is above.</p>}
               {!wallet.publicKey ? (
                 <div className="flex flex-col [&_button]:min-h-11 [&_button]:w-full"><ConnectButton /></div>
               ) : <Button data-testid="launch-submit" kind="act" size="l" full disabled={!canLaunch} why={why} busy={T.busy} busyText="Launching" onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol}</Button>}
-              {!T.busy && lowSol && <p data-testid="launch-low-sol" className="text-warn">Not enough SOL for setup.</p>}
+              {!T.busy && lowSol && <p data-testid="launch-low-sol" className="text-warn">Not enough devnet SOL for setup.</p>}
               {!T.busy && (short || lowSol) ? faucet : null}
               {T.error && <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words ${T.paused ? "text-warn" : "text-short"}`}>{T.error}</p>}
             </div>

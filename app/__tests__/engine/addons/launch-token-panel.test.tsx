@@ -140,18 +140,22 @@ describe("before paying, in view without opening anything (create-text-1227)", (
   const inView = (id: string) => { const el = screen.getByTestId(id); expect(el.closest("details:not([open])")).toBeNull(); expect(el.closest(".hidden")).toBeNull(); return el.textContent!; };
   it("what it costs in all, that the setup SOL does not come back, what goes into the vault, what can be lost", async () => {
     funded = false; await picked();
-    expect(inView("launch-pay")).toMatch(/You pay880 USDC\+ up to [\d.]+ SOL setup, not returned/); expect(inView("launch-pay")).toContain("Insurance fund200 USDC");
+    expect(inView("launch-pay")).toMatch(/You pay880 USDC\+ up to [\d.]+ SOL setup, not returned/); expect(inView("launch-pay")).toContain("Incl. insurance200 USDCcan be lost");
     expect(inView("dial-liquidity")).toContain("Vault"); expect((screen.getByTestId("launch-lp") as HTMLInputElement).value).toBe("680");
     expect(inView("launch-risk")).toMatch(/keeps it locked in/); expect(inView("launch-loss-tests")).toContain("$276");
   });
   it("with no wallet and the check not answered yet, the page says it is checking", async () => {
     h.wallet = { publicKey: null }; offers.push(() => new Promise<Response>(() => {})); await picked({ usdcBalance: undefined }); expect(inView("launch-asking")).toBe("Checking the token…");
   });
+  it("while it runs, the vault is still said (its dial is put away)", async () => {
+    h.flow.mockReturnValue(new Promise(() => {})); await picked(); fireEvent.click(submit()); await tick(20); expect(inView("launch-pay")).toContain("Vault680 USDC");
+  });
   it("one input; the other settings, the steps, the facts and the risks are behind one Details", async () => {
     await picked(); const details = screen.getByTestId("launch-know") as HTMLDetailsElement;
     expect(document.querySelectorAll('[data-testid="launch-panel"] details')).toHaveLength(1); expect(details.open).toBe(false);
     for (const id of ["dial-buffer", "dial-spread", "dial-lev", "launch-what", "launch-steps", "launch-why", `token-facts-${good}`]) expect(details.contains(screen.getByTestId(id))).toBe(true);
     for (const id of ["dial-liquidity", "launch-risk", "launch-pay", "launch-submit"]) expect(details.contains(screen.getByTestId(id))).toBe(false);
+    expect(text(`token-facts-${good}`)).toBe("Pool $80,000Age 4 daysHolders 1,234Top 10 hold 31%Price from Raydium SOL");
   });
 });
 
@@ -213,7 +217,7 @@ describe("the press", () => {
       await open(); await tick(50);
       expect(text("start-qualifying")).toContain("Trending");
       expect(text(`trending-${other}`)).toContain("$0.0₄2300"); expect(text(`trending-${other}`)).toContain("-4.20%"); expect(text(`trending-${other}`)).toContain("$80K");
-      expect(text(`trending-${good}`)).not.toMatch(/[$%–]|in pools/); cleanup();
+      expect(text(`trending-${good}`)).not.toMatch(/[$%–]|pool/); cleanup();
       results = []; await open(); await tick(50); expect(screen.queryByTestId("start-qualifying")).toBeNull();
     } finally { api.mockImplementation(usual); }
   });
