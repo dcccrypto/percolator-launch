@@ -83,12 +83,11 @@ describe("eyes2", () => {
     cleanup(); render(<OwnerNotices />); await new Promise((r) => setTimeout(r, 50)); expect(calls().join()).not.toContain(words);
   });
 
-  it("L2: more than is free: the reason under Withdraw is the withdrawal's", () => {
-    m.wallet = me;
-    render(<SeatMoney d={desk({ view: seat() })} it={item()} />);
-    fireEvent.change(screen.getByTestId("seat-amount"), { target: { value: "600" } });
-    expect((screen.getByTestId("seat-withdraw") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId("seat-money-free").textContent).toBe("At most $500.00 can be taken out.");
+  it("L2: more than can go: the button that sends it says the most; without a position there is no box, one press sends all of it", () => {
+    m.wallet = me; const button = () => screen.getByTestId("seat-withdraw") as HTMLButtonElement;
+    const r = render(<SeatMoney d={desk({ view: seat({ size: U, side: "long" }) })} it={item()} />); fireEvent.click(screen.getByTestId("seat-money-open")); const most = screen.getByTestId("seat-free").textContent!; expect(most).toMatch(/^\$\d+\.\d\d$/);
+    fireEvent.change(screen.getByTestId("seat-amount"), { target: { value: "600" } }); expect(button().disabled).toBe(true); expect(button().textContent).toBe(`At most ${most}`);
+    r.unmount(); render(<SeatMoney d={desk({ view: seat() })} it={item()} />); expect(screen.queryByTestId("seat-amount")).toBeNull(); expect(button().textContent).toBe("Send to wallet"); expect(button().disabled).toBe(false);
   });
 
   it("L3: a smaller order against a short is called a close", () => {
