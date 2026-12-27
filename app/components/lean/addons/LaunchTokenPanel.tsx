@@ -120,7 +120,9 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const spreadBps = spread ?? terms?.spreadBps ?? Number(SPREAD.min);
   const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }) };
   const problems = choiceProblems(choices, wallet.publicKey ? usdcBalance : undefined), short = wallet.publicKey && usdcBalance !== undefined && usdcBalance !== null && usdcBalance < choices.lpAmount + choices.bufAmount;
-  const flags = terms?.flags ?? token?.check.flags ?? [], mustTick = needsMintCheck(flags);
+  const flags = terms?.flags ?? token?.check.flags ?? [];
+  /** a tick is asked only where the name copies a known token; an unverified one is said to be so, with its whole address (F35) */
+  const mustTick = flags.includes("copycat"), asked = mustTick && T.offer?.phase === "ready";
   const [sent, setSent] = useState<Launched | null>(null), [finishing, setFinishing] = useState(false);
   /** a press: what goes out is kept for the page that follows it */
   const press = (c: TokenChoices, of: { mint: string; symbol: string; resume?: string }, exact = true) => {
@@ -154,7 +156,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     : T.offer?.phase !== "ready" ? "Checking the token"
     : short ? `Not enough test USDC: $${usdc(choices.lpAmount + choices.bufAmount)} needed`
     : problems.length ? "Change the amounts"
-    : mustTick && !ticked ? "Tick the token check" : null;
+    : mustTick && !ticked ? "Copied name: tick the check" : null;
 
   /** the tick is at the top of the page: named here too, with where it is */
   const reasons = wallet.publicKey && mustTick && !ticked ? [...problems, "Tick the token address check above before launching."] : problems;
@@ -206,9 +208,10 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           {T.offer?.phase === "refused" && <div data-testid="launch-refused" role="alert" className="mt-2 text-warn">{T.offer.reasons.map((r) => <p key={r}>{r}</p>)}</div>}
           {T.offer?.phase === "failed" && <p data-testid="launch-offer-failed" role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-warn">{T.offer.problem} <Button onClick={T.askAgain}>Try again</Button></p>}
           {there.length > 0 && !T.busy && <p data-testid="launch-exists" className="mt-2 text-ink">There is a {token.symbol} market already: <Link className="text-act underline" href={`/trade/${there[0].address}`}>trade {there[0].name}</Link>. You can still launch your own.</p>}
-          {mustTick && T.offer?.phase === "ready" && (
+          {needsMintCheck(flags) && !asked && <p data-testid="launch-flags" className="mt-2 text-warn">This token is {flagWords(flags).join(", ")}. Its address: <span className="break-all text-ink">{token.mint}</span></p>}
+          {asked && (
             <label className="mt-2 flex min-h-10 items-start gap-2"><input data-testid="launch-mint-tick" type="checkbox" className="mt-0.5 size-4 shrink-0 accent-act" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
-              <span>This token is {flagWords(flags).join(", ")}. I checked that this is the one I mean: <span className="break-all">{token.mint}</span></span></label>
+              <span>This token is {flagWords(flags).join(", ")}: its name copies a known token. I checked that this is the one I mean: <span className="break-all">{token.mint}</span></span></label>
           )}
         </Card>
       )}
