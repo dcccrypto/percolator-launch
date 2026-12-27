@@ -182,8 +182,8 @@ export async function planSettleClose(a: Base): Promise<EnginePlan> {
   // trader's good (it goes towards `limPrice`, which follows the feed's price). What the relay would refuse is left out, and so is the step while the pool's own close stands: that one is the pool's, and its price is not moved to the trader's side
   const mark = infos[3] ? parseMarket(Buffer.from(infos[3].data)).markPrice : 0n, leg = infos[0] ? parsePortfolio(Buffer.from(infos[0].data)).legs.find((x) => x.market.equals(pool.market)) : undefined, long = leg?.side === SIDE.LONG;
   const helps = !!feed && !!leg && [feed.price, feed.limPrice].every((x) => (long ? x > mark : x < mark));
-  const step = !old && helps && !forPool && (first?.length ?? 0) < 2 && (await wouldLand(ctx, a.wallet, [proof.crank]).catch(() => false));
-  return { label: "finish the close", signers: [], instructions: [...(old || step ? [proof.crank] : []), ...(first ? [...first, ...fresh.reverse()] : fresh).map((k) => O.fresh(pool, k)), O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
+  const step = !old && helps && !forPool && (first?.length ?? 0) < 2 && (await wouldLand(ctx, a.wallet, proof.crank).catch(() => false));
+  return { label: "finish the close", signers: [], instructions: [...(old || step ? proof.crank : []), ...(first ? [...first, ...fresh.reverse()] : fresh).map((k) => O.fresh(pool, k)), O.settleClose(pool, { seat: address, portfolio: seat.portfolio, relayCfg: proof.relayCfg, price: proof.feed })] };
 }
 /** A position that no order can end (way-out.ts "clear"): Core's own clearing does. It never ends a market */
 export async function planClear(a: Base): Promise<EnginePlan> {

@@ -64,9 +64,14 @@ export type PoolAt = Pick<companions.poolOrders.Pool, "cfg" | "lpPortfolio">;
 const poolAt = async (ctx: AddonsContext, market: PublicKey): Promise<PoolAt | null> => { const r = await discoverRiskCfg(ctx, market); return r && { cfg: r.address, lpPortfolio: r.cfg.lpPortfolio }; };
 /**
  * A price update of a token's market names the pool behind it: the relay holds the market's price while that pool is at its stop, and with positions in the market it refuses an update without them (984).
- * The relay before that takes them and does not look
+ * On a token's market the look at the pool goes right before it, in the same transaction (c51): somebody can make the pool smaller straight in Core, and until the loss up to then is written down the
+ * market's price stands still both ways.
  */
-const namingPool = (ix: TransactionInstruction, pool: PoolAt | null): TransactionInstruction => { if (pool) for (const pubkey of [pool.cfg, pool.lpPortfolio]) ix.keys.push({ pubkey, isSigner: false, isWritable: false }); return ix; };
+const priceUpdate = (ctx: AddonsContext, relayCfg: PublicKey, c: { sourceType: number; market: PublicKey; sourceAccount: PublicKey }, relayPda: PublicKey, pool: PoolAt | null): TransactionInstruction[] => {
+  const crank = F.crank(ctx.dep.feedRelay!, { cfg: relayCfg, market: c.market, source: c.sourceAccount, relayPda, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot });
+  if (!pool) return [crank]; for (const pubkey of [pool.cfg, pool.lpPortfolio]) crank.keys.push({ pubkey, isSigner: false, isWritable: false });
+  return c.sourceType === F.USER_MARKET.relay.sourceType && ctx.dep.risk ? [companions.poolOrders.look({ program: ctx.dep.risk.program, market: c.market, cfg: pool.cfg, lpPortfolio: pool.lpPortfolio } as companions.poolOrders.Pool), crank] : [crank];
+};
 
 /** Relay op 3 (permissionless): price + premium funding CPI into Core UpdateOracle. Keeper-style: anyone may press it. Takes the relay root and, on a token's market, its pool. */
 export async function planCrankRelay(ctx: AddonsContext, a: { cfg: PublicKey }): Promise<EnginePlan> {
@@ -78,7 +83,7 @@ export async function planCrankRelay(ctx: AddonsContext, a: { cfg: PublicKey }):
   const [pda] = F.deriveRelayPda(prog, a.cfg), pool = c.sourceType === F.USER_MARKET.relay.sourceType ? await poolAt(ctx, c.market) : null;
   return {
     label: "update price and funding", signers: [],
-    instructions: [namingPool(F.crank(prog, { cfg: a.cfg, market: c.market, source: c.sourceAccount, relayPda: pda, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot }), pool)],
+    instructions: priceUpdate(ctx, a.cfg, c, pda, pool),
   };
 }
 /**
@@ -158,7 +163,9 @@ export function limitsFrom(ctx: AddonsContext, a: { cfg: RiskCfg; cfgBytes: Uint
   const lpGain = !!leg && (leg.posPnl > 0n || (leg.rawBasis > 0n && sideK > leg.entryK));
   // gains that the market still owes the pool count before winners are closed (the program's G-2)
   const owed = lp.legs.find((l) => l.rawBasis > 0n && l.market.equals(cfg.market))?.posPnl ?? 0n;
-  const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot, equity: lpEquity, owed, position: lpSigned }) : null;
+  // the programs count what the pool holds rounded down (`contractsOf`); what this page counts against a limit is rounded up
+  const units = leg && leg.sideName !== "flat" ? leg.rawBasis : 0n, poolHeld = !units ? 0n : leg!.sideName === "short" ? -companions.poolOrders.contractsOf(units, m.oiShort, m.rawBasisShort) : companions.poolOrders.contractsOf(units, m.oiLong, m.rawBasisLong);
+  const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot, equity: lpEquity, owed, position: poolHeld }) : null;
   return {
     cfg, nowSlot: slot, lpEquity, lpGain, lpSigned, taker, lpLock, ...(book ? { book: { loss: book.loss, closeWinners: book.closeWinners } } : {}),
     market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, tradeFeeBps: m.tradeFeeBps, liqFeeBps: m.liqFeeBps, fundingCfg: m.fundingCfg, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort },
@@ -190,8 +197,8 @@ async function poolKeys(ctx: AddonsContext, cfgAddress: PublicKey): Promise<{ ke
   return { cfg, m, keys: { program, cfg: cfgAddress, percolator, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rcPda: RC.deriveRcPda(program, cfgAddress)[0], feedProof } };
 }
 
-/** the price accounts of a market never change once they exist, but another market can be made at its address later; `crank` = its price update */
-type Priced = companions.riskController.FeedProof & { crank: TransactionInstruction };
+/** the price accounts of a market never change once they exist, but another market can be made at its address later; `crank` = its price update, with the look at the pool before it */
+type Priced = companions.riskController.FeedProof & { crank: TransactionInstruction[] };
 const proofs = new Map<string, Priced>();
 export const __clearProofsForTest = () => proofs.clear();
 /**
@@ -207,7 +214,7 @@ export async function feedProofOf(ctx: AddonsContext, market: PublicKey, /** the
   const auth = parseMarket(bytes(info, "market")).oracleAuth, hit = rows.find((r) => F.deriveRelayPda(prog, r.pubkey)[0].equals(auth));
   if (!hit) return undefined;
   const cfg = F.parseRelayCfg(Buffer.from(hit.account.data)), proof: Priced = { relayCfg: hit.pubkey, feed: cfg.sourceAccount,
-    crank: namingPool(F.crank(prog, { cfg: hit.pubkey, market, source: cfg.sourceAccount, relayPda: auth, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot }), pool ?? await poolAt(ctx, market)) };
+    crank: priceUpdate(ctx, hit.pubkey, { sourceType: cfg.sourceType, market, sourceAccount: cfg.sourceAccount }, auth, pool ?? await poolAt(ctx, market)) };
   proofs.set(key, proof);
   return proof;
 }
