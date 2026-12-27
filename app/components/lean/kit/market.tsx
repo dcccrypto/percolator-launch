@@ -8,7 +8,7 @@ import { explorerAddr, shortKey } from "../app/words";
 import { ring } from "./base";
 
 export { MarketImg, MarketName, TokenImg, marketFacts };
-const TEXT = { s: "text-body", m: "text-lead", l: "font-display text-market" } as const;
+const TEXT = { s: "text-body", m: "text-lead", l: "text-market" } as const;
 /** picture and name, and what is said beside it. `href` makes the name the link to its page */
 export const MarketLabel: FC<{ it: Partial<Pick<MarketItem, "mint" | "official" | "asset" | "label">> | null | undefined; name: string; href?: string; size?: number; /** s in a table, m in a list, l over a chart */ text?: keyof typeof TEXT; /** beside the name */ side?: ReactNode; /** under it */ sub?: ReactNode; testid?: string }> = ({ it, name, href, size = 24, text = "m", side, sub, testid }) => {
   const cls = `truncate font-semibold text-ink ${TEXT[text]}`;

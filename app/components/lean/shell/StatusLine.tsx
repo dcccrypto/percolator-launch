@@ -17,7 +17,7 @@ const link = `rounded-[2px] hover:text-ink ${ring}`;
 export const StatusLine: FC = () => {
   const s = useShellStatus(), failing = useSyncExternalStore(rpcHealth.subscribe, rpcHealth.getSnapshot, rpcHealth.getServerSnapshot), w = statusWords(s, failing);
   return (
-    <footer data-testid="status-line" className="sticky bottom-0 z-40 flex h-[26px] shrink-0 items-center gap-[18px] whitespace-nowrap border-t border-page bg-panel px-3 text-label text-soft max-md:hidden">
+    <footer data-testid="status-line" className="sticky bottom-0 z-40 flex h-[26px] shrink-0 items-center gap-[18px] whitespace-nowrap border-t border-line bg-page px-4 text-label text-soft max-md:hidden">
       <StatusWord testid="shell-status" tone={w.tone}><span className="text-soft">{w.text}</span></StatusWord>
       <span className="flex-1" />
       <span data-testid="shell-risk" className="truncate">{RISK_TEXT()}</span>
@@ -32,9 +32,9 @@ export const PhoneBar: FC = () => {
   const path = usePathname();
   if (useSiteOnly()) return null;
   return (
-    <nav aria-label="Bottom tab bar" className="sticky bottom-0 z-40 shrink-0 border-t border-page bg-panel pb-[env(safe-area-inset-bottom)] md:hidden">
+    <nav aria-label="Bottom tab bar" className="sticky bottom-0 z-40 shrink-0 border-t border-line bg-page pb-[env(safe-area-inset-bottom)] md:hidden">
       <div className="grid h-14 auto-cols-fr grid-flow-col">
-        {open(PHONE).map((p) => { const on = isAt(path, p.on); return <Link key={p.href} href={p.href} aria-current={on ? "page" : undefined} className={`flex flex-col items-center justify-center gap-0.5 text-label ${on ? "font-semibold text-act" : "text-soft active:text-ink"} ${ringIn}`}><Icon name={p.icon} size={18} />{p.label}</Link>; })}
+        {open(PHONE).map((p) => { const on = isAt(path, p.on); return <Link key={p.href} href={p.href} aria-current={on ? "page" : undefined} className={`flex flex-col items-center justify-center gap-0.5 text-label ${on ? "font-semibold text-ink shadow-[inset_0_2px_var(--text)]" : "text-soft active:text-ink"} ${ringIn}`}><Icon name={p.icon} size={18} />{p.label}</Link>; })}
       </div>
     </nav>
   );

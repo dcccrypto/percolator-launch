@@ -1,6 +1,6 @@
 "use client";
 /**
- * The pool meter: how much room each side of a market has now. One bar for all the pool can stand behind: long from the left, short from the right, bright what is taken, pale what is free.
+ * The pool meter: how much room each side of a market has now. One bar for all the pool can stand behind: long from the left, short from the right, bright what is taken, pale what is free. The edge between the sides has a mark, the zero of the ruler.
  * What is not known is grey and a dash. Never computes a limit: the page hands in what the program allows.
  */
 import type { FC, ReactNode } from "react";
@@ -24,8 +24,8 @@ export const PoolBar: FC<PoolFigures & { h?: number; className?: string }> = ({ 
   const parts = poolParts(p), wait = p.longRoom === undefined;
   const words = parts ? `Long ${moneyText(p.longUsed)} taken, room ${moneyText(p.longRoom)}. Short ${moneyText(p.shortUsed)} taken, room ${moneyText(p.shortRoom)}.` : wait ? "Loading" : "Room not known";
   return (
-    <span role="img" aria-label={words} title={parts ? words : undefined} style={{ height: h }} className={`flex w-full gap-0.5 ${className}`}>
-      {parts ? parts.map((w, i) => (w > 0 ? <span key={i} style={{ width: `${w}%` }} className={`rounded-[2px] transition-[width] duration-200 ${["bg-long", "bg-long/25", "bg-short/25", "bg-short"][i]} ${i === 2 ? "ml-0.5" : ""}`} /> : null)) : <span className={`w-full rounded-[2px] bg-line ${wait ? "animate-pulse motion-reduce:animate-none" : ""}`} />}
+    <span role="img" aria-label={words} title={parts ? words : undefined} style={{ height: h }} className={`flex w-full ${className}`}>
+      {parts ? parts.map((w, i) => (w > 0 ? <span key={i} style={{ width: `${w}%` }} className={`transition-[width] duration-200 ${["bg-long", "bg-long/25", "bg-short/25", "bg-short"][i]} ${i === 2 ? "border-l border-ink" : ""}`} /> : null)) : <span className={`w-full bg-line ${wait ? "animate-pulse motion-reduce:animate-none" : ""}`} />}
     </span>
   );
 };

@@ -13,7 +13,7 @@ export interface ChartTheme {
   volDownColor: string;
   /** Neutral overlay-line color (the Mark price line before any tick). */
   neutralLine: string;
-  /** Entry price overlay line — cyan family, per-theme so it stays legible. */
+  /** The entry line: purple, as everything that is the user's. */
   entryLine: string;
   /** The live (unsmoothed) DEX price line drawn next to the smoothed Mark. */
   liveLine: string;
@@ -22,31 +22,31 @@ export interface ChartTheme {
 /* A canvas cannot read CSS variables, so the values of globals.css stand here again: bg is --panel-bg, up and down
    are --long and --short. __tests__/unit/perc8181-chart-light-mode.test.ts holds the two together. */
 export const DARK_THEME: ChartTheme = {
-  bg: "#0E0F16",
+  bg: "#131216",
   textColor: "rgba(255,255,255,0.60)",
   gridColor: "rgba(255,255,255,0.05)",
-  borderColor: "#1D2030",
-  upColor: "#14F195",
-  downColor: "#FF4D6A",
-  volUpColor: "rgba(20,241,149,0.6)",
-  volDownColor: "rgba(255,77,106,0.6)",
+  borderColor: "#2A2830",
+  upColor: "#3ED598",
+  downColor: "#FF6B72",
+  volUpColor: "rgba(62,213,152,0.45)",
+  volDownColor: "rgba(255,107,114,0.45)",
   neutralLine: "rgba(255,255,255,0.6)",
-  entryLine: "#E8E9F0",
-  liveLine: "#c084fc",
+  entryLine: "#A679FF",
+  liveLine: "#A5A0B0",
 };
 
 export const LIGHT_THEME: ChartTheme = {
-  bg: "#FFFFFF",
+  bg: "#FAF9FC",
   textColor: "rgba(13,14,21,0.65)",
   gridColor: "rgba(13,14,21,0.05)",
-  borderColor: "#DCDCE8",
-  upColor: "#046A4C",
-  downColor: "#B91C1C",
-  volUpColor: "rgba(4,106,76,0.5)",
-  volDownColor: "rgba(185,28,28,0.5)",
+  borderColor: "#DDD9E5",
+  upColor: "#066F47",
+  downColor: "#C01F2E",
+  volUpColor: "rgba(6,111,71,0.4)",
+  volDownColor: "rgba(192,31,46,0.4)",
   neutralLine: "rgba(13,14,21,0.55)",
-  entryLine: "#0D0E15",
-  liveLine: "#7430C4",
+  entryLine: "#6A2FD6",
+  liveLine: "#5D566E",
 };
 
 function getThemeFromDOM(): "dark" | "light" {

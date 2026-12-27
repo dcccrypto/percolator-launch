@@ -23,17 +23,17 @@ const Line: FC = () => (
   </svg>
 );
 
-/** the page fills what the shell gives it (components/lean/shell/Shell: `main` is `relative` and as high as the window leaves). 4 px between everything.
+/** the page fills what the shell gives it (components/lean/shell/Shell: `main` is `relative` and as high as the window leaves). A line between everything.
  *  On a short stacked window (200 % zoom) the chart gives way, down to 340 px in all, so that Long and Short stay above the fold */
-export const TERMINAL = "absolute inset-0 flex min-h-[560px] flex-col p-1 max-md:min-h-[min(440px,max(340px,100%))] max-md:gap-0.5 max-md:p-0";
-const box = "bg-panel md:rounded-panel", bar = "animate-pulse rounded-[3px] bg-line motion-reduce:animate-none";
+export const TERMINAL = "absolute inset-0 flex min-h-[560px] flex-col max-md:min-h-[min(440px,max(340px,100%))]";
+const box = "bg-panel", bar = "animate-pulse rounded-[3px] bg-line motion-reduce:animate-none";
 /** every box where it will be, at its size: nothing moves when the page comes */
 export const TradeFrame: FC = () => (
-  <div data-testid="lean-trade-loading" aria-busy="true" className="grid min-h-0 flex-1 gap-1 max-md:flex max-md:flex-col max-md:gap-0.5 md:grid-cols-[minmax(0,1fr)_316px] min-[90rem]:grid-cols-[232px_minmax(0,1fr)_316px]">
+  <div data-testid="lean-trade-loading" aria-busy="true" className="grid min-h-0 flex-1 gap-px bg-line max-md:flex max-md:flex-col md:grid-cols-[minmax(0,1fr)_308px] min-[90rem]:grid-cols-[216px_minmax(0,1fr)_308px]">
     <div className={`${box} hidden pt-[52px] min-[90rem]:block`}>{Array.from({ length: 9 }, (_, i) => <div key={i} className="flex h-12 items-center gap-2 px-3"><i className={`${bar} size-6 rounded-full!`} /><i className={`${bar} h-3 w-20`} /><i className={`${bar} ml-auto h-3 w-12`} /></div>)}</div>
-    <div className="flex min-h-0 flex-1 flex-col gap-1 max-md:gap-0.5">
+    <div className="flex min-h-0 flex-1 flex-col gap-px">
       <div className={`${box} flex h-[52px] shrink-0 items-center gap-[22px] px-3 max-md:h-[62px] max-md:gap-3 max-md:px-3.5`}>
-        <span className="flex items-center gap-[9px]"><i aria-hidden="true" className={`${bar} size-6 shrink-0 rounded-full!`} /><Early what="n" testid="lean-early-name" className="min-w-10 max-w-[34vw] truncate font-display text-market font-semibold text-ink md:max-w-[220px]" /></span>
+        <span className="flex items-center gap-[9px]"><i aria-hidden="true" className={`${bar} size-6 shrink-0 rounded-full!`} /><Early what="n" testid="lean-early-name" className="min-w-10 max-w-[34vw] truncate text-market font-semibold text-ink md:max-w-[220px]" /></span>
         <span className="flex min-w-0 items-baseline gap-2 max-md:ml-auto max-md:flex-col max-md:items-end max-md:gap-0">
           <Early what="p" testid="lean-early-price" className="fig min-h-6 text-price font-semibold text-ink data-[old]:text-soft" />
           <span className="flex gap-2 text-label"><Early what="c" className="fig data-[dir=down]:text-short data-[dir=up]:text-long" /><Early what="q" className="text-warn" /></span>
@@ -41,10 +41,10 @@ export const TradeFrame: FC = () => (
       </div>
       <div className={`${box} relative min-h-0 flex-1`}><Line /><span className="absolute bottom-2 left-3 hidden text-label text-soft [svg[data-painted]~&]:block">24 h, our own record. The chart is loading.</span></div>
       <div className={`${box} h-[208px] shrink-0 max-md:hidden`} />
-      <div className="grid h-[60px] shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2 md:hidden"><Side side="long" /><Side side="short" /></div>
+      <div className="grid h-[66px] shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2 md:hidden"><Side side="long" /><Side side="short" /></div>
     </div>
     <div className={`${box} hidden flex-col gap-2.5 p-3 md:flex`}>
-      <div className="grid h-10 shrink-0 grid-cols-2 gap-1"><Side side="long" /><Side side="short" /></div>
+      <div className="grid h-11 shrink-0 grid-cols-2 [&>*]:h-11 [&>*]:rounded-none"><Side side="long" /><Side side="short" /></div>
       <div className="flex h-16 flex-col justify-center gap-1 rounded-btn bg-raised px-3"><span className="text-label text-soft">Size</span><i className={`${bar} h-4 w-24`} /></div>
       <div className="flex h-20 flex-col justify-center gap-1 px-1 text-soft"><span>Leverage up to <Early what="l" className="fig text-ink" /></span><i className={`${bar} h-3 w-full`} /></div>
       <i className={`${bar} h-11`} />

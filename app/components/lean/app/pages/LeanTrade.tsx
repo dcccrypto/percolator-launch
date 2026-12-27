@@ -101,24 +101,24 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
       {/* the one step between this wallet and an order, with its button: nothing when nothing is missing */}
       {w.publicKey ? <Onboard /> : null}
       {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} onClose={close} row={mineHere} elsewhere={other ? <button type="button" data-testid="seat-elsewhere" className="cursor-pointer underline" onClick={() => openMarket(other.address.toBase58())}>{nameOf(other)} has room for a {buys ? "long" : "short"}</button> : null} />
-        : <section data-testid="lean-ticket" aria-label="Order" className="bg-panel p-3 md:rounded-panel"><p data-testid="lean-ticket-blocked" className="text-label text-warn">{tradeBlockReason(it.trading) ?? "This market takes no orders."}</p></section>}
+        : <section data-testid="lean-ticket" aria-label="Order" className="bg-panel p-3"><p data-testid="lean-ticket-blocked" className="text-label text-warn">{tradeBlockReason(it.trading) ?? "This market takes no orders."}</p></section>}
     </div>
   );
   const sheet = <Dialog open={closing} onClose={() => setClosing(false)} title={`Close ${name}`} testid="close-here">{closing ? (seat.view?.account.positions[0] ? <SeatClose it={it} d={seat} /> : <p className="text-soft">This position is closed.</p>) : null}</Dialog>;
   const chart = <LeanChart it={it} d={seat} entry={entry} />;
   if (phone) return <><Phone key={key} bar={bar} it={it} d={seat} p={positions} wallet={wallet} notices={notices} chart={chart} ticket={ticket} info={rules} buys={buys} setBuys={setBuys} closing={closing} onClose={close} />{sheet}</>;
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_316px] gap-1 min-[90rem]:grid-cols-[232px_minmax(0,1fr)_316px]">
-      {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden rounded-panel bg-panel"><Rail it={shown.it} live={shown.live} all={shown.all} wallet={w.publicKey ?? null} nameOf={nameOf} worth={worth} /></aside> : null}
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_308px] gap-px bg-line min-[90rem]:grid-cols-[216px_minmax(0,1fr)_308px]">
+      {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden bg-panel"><Rail it={shown.it} live={shown.live} all={shown.all} wallet={w.publicKey ?? null} nameOf={nameOf} worth={worth} /></aside> : null}
       <div ref={middle} className="flex min-h-0 min-w-0 flex-col">
         <MarketBar {...bar} beside={wide} onInfo={() => setInfo(true)} />
-        <div className="h-1 shrink-0" />
+        <div className="h-px shrink-0" />
         {notices}
         <div className="min-h-[200px] flex-1">{chart}</div>
         {dock.handle}
         <div style={{ height: dock.height }} className="min-h-0 max-h-[calc(100%-300px)] shrink-0"><Dock key={settingUp ? key : "dock"} it={it} d={seat} p={positions} wallet={wallet} onClose={close} info={settingUp ? rules : undefined} /></div>
       </div>
-      <div className="min-h-0 overflow-y-auto overscroll-contain rounded-panel bg-panel [scrollbar-width:thin]">{ticket}</div>
+      <div className="min-h-0 overflow-y-auto overscroll-contain bg-panel [scrollbar-width:thin]">{ticket}</div>
       <InfoSheet open={info} onClose={() => setInfo(false)} it={it} name={name} m={m} bare={settingUp} />
       {sheet}
     </div>

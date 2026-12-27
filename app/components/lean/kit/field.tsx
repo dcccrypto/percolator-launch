@@ -16,18 +16,18 @@ export const Field = forwardRef<HTMLInputElement, Rest & {
 }>(({ label, value, onChange, unit, onUnit, unitLabel, note, onMax, maxLabel = "Max", maxTestid, error, hint, room, testid, unitTestid, errorTestid, className = "", id, readOnly, disabled, ...rest }, ref) => {
   const own = useId(), at = id ?? own, line = error || hint || room;
   return (
-    <div className={`rounded-btn border bg-raised px-[11px] py-2 transition-colors duration-[120ms] ${error ? "border-short" : "border-line focus-within:border-act hover:border-line-strong focus-within:hover:border-act"} ${disabled ? "opacity-60" : ""} ${className}`}>
+    <div className={`${disabled ? "opacity-60" : ""} ${className}`}>
       <div className="flex items-baseline justify-between gap-3 text-soft">
         <label htmlFor={at} className="shrink-0">{label}</label>
         {note || onMax ? <span className="flex min-w-0 items-baseline gap-2">{note ? <span className="fig truncate text-cell">{note}</span> : null}{onMax ? <button data-k="max" type="button" data-testid={maxTestid} disabled={disabled || readOnly} onClick={onMax} className={`relative cursor-pointer rounded-[3px] font-medium text-act before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:text-act-hover disabled:text-soft ${ringIn}`}>{maxLabel}</button> : null}</span> : null}
       </div>
-      <div className="flex items-baseline gap-2">
+      <div className={`flex items-baseline gap-2 border-b-2 pb-1 transition-colors duration-[120ms] ${error ? "border-short" : "border-line focus-within:border-act hover:border-line-strong focus-within:hover:border-act"}`}>
         {/* no type: the older pages' glow is on type="text" */}
         <input inputMode="decimal" autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="done" placeholder="0.00" onKeyDown={quiet} {...rest} ref={ref} id={at} data-testid={testid} value={value} readOnly={readOnly} disabled={disabled} onChange={(e) => onChange(e.target.value)}
-          aria-invalid={error ? true : undefined} aria-describedby={line ? `${at}-l` : undefined} className="fig min-w-0 flex-1 bg-transparent text-xl font-medium text-ink outline-none placeholder:text-mark" />
-        {onUnit ? <button data-k="unit" type="button" data-testid={unitTestid} aria-label={unitLabel} disabled={disabled || readOnly} onClick={onUnit} className={`relative flex shrink-0 cursor-pointer items-center gap-1 rounded-[3px] text-soft before:absolute before:-inset-2 before:content-[''] hover:text-ink disabled:cursor-not-allowed ${ringIn}`}>{unit}<Icon name="swap" size={12} className="text-act" /></button> : unit ? <span className="shrink-0 text-soft">{unit}</span> : null}
+          aria-invalid={error ? true : undefined} aria-describedby={line ? `${at}-l` : undefined} className={`fig min-w-0 flex-1 bg-transparent font-medium tracking-[-0.02em] text-ink outline-none placeholder:text-mark ${value.length > 10 ? "text-price" : "text-amount"}`} />
+        {onUnit ? <button data-k="unit" type="button" data-testid={unitTestid} aria-label={unitLabel} disabled={disabled || readOnly} onClick={onUnit} className={`relative flex shrink-0 cursor-pointer items-center gap-1 rounded-[3px] text-soft before:absolute before:-inset-2 before:content-[''] hover:text-ink disabled:cursor-not-allowed ${ringIn}`}>{unit}<Icon name="swap" size={12} className="text-act" /></button> : unit ? <span className="shrink-0 text-lead text-soft">{unit}</span> : null}
       </div>
-      {line ? <div id={`${at}-l`} data-testid={errorTestid} role={error ? "alert" : undefined} className={`min-h-[18px] text-[12px] ${error ? "truncate text-short" : "text-soft"}`}>{error || hint}</div> : null}
+      {line ? <div id={`${at}-l`} data-testid={errorTestid} role={error ? "alert" : undefined} className={`mt-1 min-h-[18px] text-[12px] ${error ? "truncate text-short" : "text-soft"}`}>{error || hint}</div> : null}
     </div>
   );
 });

@@ -33,7 +33,7 @@ import { ChartPicture } from "./chart/ChartPicture";
 import { MINE } from "../terminal/Trades";
 
 /** the chart's frame at its full size, with the row over it already in its place */
-const Skeleton: FC<{ mint?: string | null }> = ({ mint = null }) => <div data-testid="chart-skeleton" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel md:rounded-panel"><div className="h-[35px] shrink-0 border-b border-line max-md:h-7 max-md:border-0" /><div className="relative min-h-0 flex-1"><ChartPicture mint={mint} /></div></div>;
+const Skeleton: FC<{ mint?: string | null }> = ({ mint = null }) => <div data-testid="chart-skeleton" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel"><div className="h-[35px] shrink-0 border-b border-line max-md:h-7 max-md:border-0" /><div className="relative min-h-0 flex-1"><ChartPicture mint={mint} /></div></div>;
 const tvPanel = () => import("./chart/LeanTvPanel"), plainChart = () => import("./chart/LeanPlainChart");
 const TvPanel = dynamic(() => tvPanel().then((m) => m.LeanTvPanel), { ssr: false, loading: () => <Skeleton /> });
 const PlainChart = dynamic(() => plainChart().then((m) => m.LeanPlainChart), { ssr: false, loading: () => <Skeleton /> });

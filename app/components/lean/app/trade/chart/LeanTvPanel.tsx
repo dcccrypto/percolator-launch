@@ -54,7 +54,7 @@ export const LeanTvPanel: FC<Props> = (p) => {
   useEffect(() => { if (ready) handle.current?.setResolution(size); }, [ready, size]);
   const close = () => { setFull(false); setRound((r) => r + 1); }, edge = <LiqEdgeChip edge={off.edge} price={off.price} />;
   return (
-    <div data-testid="lean-chart" data-engine="tv" className="relative flex h-full min-h-0 flex-col overflow-hidden bg-panel md:rounded-panel">
+    <div data-testid="lean-chart" data-engine="tv" className="relative flex h-full min-h-0 flex-col overflow-hidden bg-panel">
       <ChartBar head={p.head} edge={edge} ready={ready} onIndicators={() => handle.current?.indicators()} onFull={() => setFull(true)} />
       {mode === "compact" ? <div className="flex h-7 shrink-0 items-center justify-between gap-2 px-3">{p.head}<span className="flex items-center gap-2">{edge}<IconButton icon="out" size="s" label="Full-screen chart with drawing tools and indicators" data-testid="chart-expand" onClick={() => setFull(true)} /></span></div> : null}
       <div className="relative min-h-0 flex-1 overflow-hidden [contain:paint]">

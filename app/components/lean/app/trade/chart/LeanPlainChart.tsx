@@ -96,7 +96,7 @@ export const LeanPlainChart: FC<{ slab: string; mint: string | null; provider: C
   }, [liq, made]);
 
   return (
-    <div data-testid="lean-chart" data-engine="plain" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel md:rounded-panel">
+    <div data-testid="lean-chart" data-engine="plain" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel">
       <ChartBar head={head} edge={<LiqEdgeChip edge={edge} price={liq} />} />
       <div className="flex h-7 shrink-0 items-center justify-between gap-2 px-3 md:hidden">{head}<LiqEdgeChip edge={edge} price={liq} /></div>
       <div className="relative min-h-0 flex-1">

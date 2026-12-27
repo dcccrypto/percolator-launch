@@ -34,13 +34,8 @@ import { BuildTag } from "@/components/v22/BuildTag";
 // The Lean app's own frame. Its code is not in the first load of a build of the older engine.
 const Shell = dynamic(() => import("@/components/lean/shell/Shell").then((m) => m.Shell));
 
-// Three families, self-hosted (next/font/local, OFL: app/fonts/OFL-*.txt), one variable WOFF2 each. No fetch of Google Fonts at build or run time.
-//   Geist           --font-sans     words
-//   JetBrains Mono  --font-mono     figures
-//   Outfit          --font-display  the name, market names, page titles
+// One family, Geist, self-hosted (next/font/local, OFL: app/fonts/OFL-Geist.txt): words and figures, the digits of one width. No fetch of Google Fonts at build or run time.
 const geist = localFont({ src: "./fonts/Geist-Variable.woff2", variable: "--font-geist", weight: "100 900", style: "normal", display: "swap" });
-const jetbrainsMono = localFont({ src: "./fonts/JetBrainsMono-VF.woff2", variable: "--font-jetbrains-mono", weight: "100 800", style: "normal", display: "swap" });
-const outfit = localFont({ src: "./fonts/Outfit-VF.woff2", variable: "--font-outfit", weight: "100 900", style: "normal", display: "swap" });
 
 // what a shared link says; the Lean build says what its own start page and sharing picture say
 const lean = isLeanEngine();
@@ -96,7 +91,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" suppressHydrationWarning data-scroll-behavior="smooth" className={`${geist.variable} ${jetbrainsMono.variable} ${outfit.variable}`}>
+    <html lang="en" suppressHydrationWarning data-scroll-behavior="smooth" className={`${geist.variable}`}>
       <head>
         {/* suppressHydrationWarning: browsers blank the nonce content attribute after
             parsing (nonce hiding), so React's hydration diff always sees nonce="" vs

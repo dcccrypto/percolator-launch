@@ -1,55 +1,67 @@
 @import "tailwindcss";
 
 /*
- * Tokens of the design direction of 26 Dec 2026. Pages use the short utilities made from them in "@theme inline" below (bg-panel, text-soft, border-line, text-act …), never a hex value.
- *   --bg page · --panel-bg a panel on it · --bg-surface raised: a box, a chosen tab · --border line · --border-hover strong line
+ * Tokens of the design language "The scale" (27 Dec 2026). Pages use the short utilities made from them in "@theme inline" below (bg-panel, text-soft, border-line, text-act …), never a hex value.
+ *   --bg page · --panel-bg the same ground (areas are parted by a line, not by a box) · --bg-surface raised: a chosen part, a row under the pointer · --border line · --border-hover strong line
  *   --text figures and names · --text-secondary labels · --text-muted / --text-dim marks only, not words
- *   --act purple: what is chosen, and actions that are neither long nor short · --long / --short green and red: side, gain and loss, always with a sign or a word · --warning look here before you lose money
+ *   --act purple is the user: their entry, their money on the ruler, focus, an action that is neither long nor short · --long / --short green and red: side, gain and loss, always with a sign or a word · --warning look here before you lose money
  */
 [data-theme="dark"],
 :root {
   color-scheme: dark;
-  --bg: #08080D;
-  --bg-elevated: #12131C;
-  --bg-surface: #151722;
-  --panel-bg: #0E0F16;
-  --border: #1D2030;
-  --border-subtle: #161825;
-  --border-hover: #2F3449;
-  --track: #262A3D;
+  --bg: #131216;
+  --bg-elevated: #1C1A21;
+  --bg-surface: #1C1A21;
+  --panel-bg: #131216;
+  --border: #2A2830;
+  --border-subtle: #232029;
+  --border-hover: #46424F;
+  --track: #35323D;
 
-  --act: #AD62FF;
-  --act-hover: #BE80FF;
-  --act-soft: #1C1330;
-  --on-act: #0B0614;
+  --act: #A679FF;
+  --act-hover: #B790FF;
+  --act-soft: #241C38;
+  --on-act: #120A22;
   /* the names the older pages use */
-  --accent: #9945FF;
-  --accent-muted: #7B38CC;
-  --accent-subtle: rgba(153,69,255,0.06);
-  --accent-text: #AD62FF;
+  --accent: #A679FF;
+  --accent-muted: #7E55D8;
+  --accent-subtle: rgba(166,121,255,0.06);
+  --accent-text: #A679FF;
 
-  --cyan: #14F195;
+  --cyan: #3ED598;
 
-  --text: #E8E9F0;
-  --text-secondary: #9CA1B8;
-  --text-muted: #8B90AA;
-  --text-dim: #7F85A1; /* the faintest still passes 4.5:1 on every surface */
+  --text: #F3F1F7;
+  --text-secondary: #A5A0B0;
+  --text-muted: #9C97A8;
+  --text-dim: #908B9D; /* the faintest still passes 4.5:1 on every surface */
 
   /* RotaryDial LCD stays dark in both themes, so its foreground must not
      inherit --text, which intentionally becomes near-black in light mode. */
-  --dial-readout-bg: #07080D;
-  --dial-readout-text: #E1E2E8;
+  --dial-readout-bg: #131216;
+  --dial-readout-text: #F3F1F7;
 
-  --long: #14F195;
-  --long-hover: #4DF5B0;
-  --on-long: #04130D; /* text on a --long button */
-  --short: #FF4D6A;
-  --short-hover: #FF7088;
-  --on-short: #1B0308;
-  --warning: #E5A100;
+  --long: #3ED598;
+  --long-hover: #62E0AD;
+  --on-long: #04170E; /* text on a --long button */
+  --short: #FF6B72;
+  --short-hover: #FF878D;
+  --on-short: #240306;
+  --warning: #F0B04A;
+
+  /* the ruler (components/lean/scale): the opposite of the ground, so what stands on it has colours of its own */
+  --rule: #E6E2EF;
+  --rule-far: #D6D0E3;
+  --rule-ink: #17141F;
+  --rule-soft: #5D566E;
+  --rule-you: #6A2FD6;
+  --rule-long: #057048;
+  --rule-short: #B81C2B;
 }
 
 :root {
+  /* the older pages name these fonts in style attributes: there is one family now */
+  --font-jetbrains-mono: var(--font-geist);
+  --font-outfit: var(--font-geist);
   /* the frame: what a page may subtract from the window. The bars themselves are in the flow (components/lean/shell) */
   --shell-top: 48px;
   --shell-line: 26px;
@@ -58,7 +70,7 @@
   --timing-fast: 150ms;
 
   /* HUD Lines */
-  --hud-line: rgba(153,69,255,0.20);
+  --hud-line: color-mix(in srgb, var(--act) 20%, transparent);
 
   /* ─── Elevation / Shadow Scale — neutral depth, no color halo ─── */
   --shadow-none: none;
@@ -159,37 +171,45 @@
 /* ─── Light Mode Overrides ─── */
 [data-theme="light"] {
   color-scheme: light;
-  --bg:           #EDEDF3;
+  --bg:           #FAF9FC;
   --bg-elevated:  #FFFFFF;
-  --bg-surface:   #F3F3F8;
-  --panel-bg:     #FFFFFF;
-  --border:        #DCDCE8;
-  --border-subtle: #E8E8F0;
-  --border-hover:  #B9B9CC;
-  --track:         #D3D3E0;
+  --bg-surface:   #F0EEF5;
+  --panel-bg:     #FAF9FC;
+  --border:        #DDD9E5;
+  --border-subtle: #E9E6F0;
+  --border-hover:  #A9A2B8;
+  --track:         #D5D0DF;
 
-  --text:           #0D0E15;
-  --text-secondary: #4A4B62;
-  --text-muted:     #505168;
-  --text-dim:       #595A71;
+  --text:           #17141F;
+  --text-secondary: #5D566E;
+  --text-muted:     #625B73;
+  --text-dim:       #676078;
 
-  --act:       #7430C4;
-  --act-hover: #5F22A8;
-  --act-soft:  #F0E6FC;
+  --act:       #6A2FD6;
+  --act-hover: #5823B8;
+  --act-soft:  #EDE5FB;
   --on-act:    #FFFFFF;
-  --accent-subtle:  rgba(153, 69, 255, 0.08);
+  --accent-subtle:  rgba(106,47,214,0.08);
   --accent-text: var(--act);
-  --hud-line:       rgba(153, 69, 255, 0.15);
+  --hud-line:       rgba(106,47,214,0.15);
 
-  /* The dark theme's neons collapse on white. These read as TEXT on every light surface, also on their own 12 % tint, and carry white on a filled button. */
-  --long:       #046A4C;
-  --long-hover: #03543C;
+  /* The dark theme's green and red are too light for white. These read as TEXT on every light surface, also on their own 12 % tint, and carry white on a filled button. */
+  --long:       #066F47;
+  --long-hover: #055738;
   --on-long:    #FFFFFF;
-  --short:       #B91C1C;
-  --short-hover: #961414;
+  --short:       #C01F2E;
+  --short-hover: #9D1724;
   --on-short:    #FFFFFF;
-  --warning:  #8F4A05;
-  --cyan:     #0F766E;
+  --warning:  #8A5200;
+  --cyan:     #066F47;
+
+  --rule: #1B1822;
+  --rule-far: #27232F;
+  --rule-ink: #F3F1F7;
+  --rule-soft: #A9A2B8;
+  --rule-you: #B690FF;
+  --rule-long: #3ED598;
+  --rule-short: #FF7C83;
 
   /* Elevation — lighter neutral shadows read correctly on a white surface */
   --shadow-xs: 0 1px 2px rgba(13, 14, 21, 0.06);
@@ -226,8 +246,8 @@ html {
   /* ─── Semantic Theme Colors ─── */
 
   --font-sans: var(--font-geist), system-ui, sans-serif; /* words */
-  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace; /* figures only */
-  --font-display: var(--font-outfit), system-ui, sans-serif; /* the name, market names, page titles */
+  --font-mono: var(--font-geist), system-ui, sans-serif; /* one family: a figure is a word whose digits have one width */
+  --font-display: var(--font-geist), system-ui, sans-serif;
 
   /* Custom Animations & Keyframes for Tailwind v4 */
   --animate-shimmer-sweep: shimmer-sweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
@@ -265,25 +285,31 @@ html {
   --color-short-hover: var(--short-hover);
   --color-on-short: var(--on-short);
   --color-warn: var(--warning);
+  --color-rule: var(--rule);
+  --color-rule-far: var(--rule-far);
+  --color-rule-ink: var(--rule-ink);
+  --color-rule-soft: var(--rule-soft);
+  --color-rule-you: var(--rule-you);
+  --color-rule-long: var(--rule-long);
+  --color-rule-short: var(--rule-short);
 
   /* type: size / line. Weights 400, 500, 600 */
   --text-label: 11.5px;  --text-label--line-height: 15px;
   --text-body: 13px;     --text-body--line-height: 18px;
-  --text-cell: 0.96em;   /* a figure in a line of words: its digits are wider than the letters beside them */
+  --text-cell: 1em;      /* a figure in a line of words */
   --text-lead: 15px;     --text-lead--line-height: 20px;
-  --text-market: 17px;   --text-market--line-height: 22px;
-  --text-price: 21px;    --text-price--line-height: 24px;
-  --text-title: 24px;    --text-title--line-height: 30px;
+  --text-market: 22px;   --text-market--line-height: 26px;
+  --text-price: 24px;    --text-price--line-height: 25px;
+  --text-title: 30px;    --text-title--line-height: 34px;
+  --text-amount: 34px;   --text-amount--line-height: 42px;
 
   --radius-panel: 4px;
   --radius-btn: 5px;
 }
 
-/* a figure: digits of one width, in the figure font */
+/* a figure: digits of one width */
 @utility fig {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
 }
 
 body {
@@ -311,25 +337,32 @@ body {
 /* the slider: chosen · what goes now · the rest, up to the limit. --at and --room are set by the component */
 /* the line of open positions under the header: its room is there as soon as this browser knows that there are some (shell/held.ts), and has no height without them */
 .k-positions { height: 0; overflow: hidden; }
-html[data-held] .k-positions { height: 33px; border-bottom: 1px solid var(--color-page, var(--bg)); }
+html[data-held] .k-positions { height: 33px; border-bottom: 1px solid var(--border); }
 
 input[type="range"].k-slider {
   height: 40px;
   margin-block: -8px;
   touch-action: pan-y;
-  background: linear-gradient(90deg, var(--act) var(--at), var(--track) var(--at) var(--room), var(--border-subtle) var(--room)) center / 100% 4px no-repeat;
+  background: linear-gradient(90deg, var(--text) var(--at), var(--border-hover) var(--at) var(--room), var(--border) var(--room)) center / 100% 2px no-repeat;
 }
 input[type="range"].k-slider.k-slider::-webkit-slider-thumb {
-  width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 4px solid var(--act); box-shadow: none; transition: none;
+  width: 4px; height: 18px; border-radius: 0; background: var(--text); border: 0; box-shadow: none; transition: none;
 }
 input[type="range"].k-slider.k-slider::-moz-range-thumb {
-  width: 16px; height: 16px; box-sizing: border-box; border-radius: 50%; background: #fff; border: 4px solid var(--act); box-shadow: none;
+  width: 4px; height: 18px; border-radius: 0; background: var(--text); border: 0; box-shadow: none;
 }
 input[type="range"].k-slider.k-slider::-moz-range-track { background: transparent; }
-input[type="range"].k-slider:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--act); outline-offset: 2px; }
-input[type="range"].k-slider:focus-visible::-moz-range-thumb { outline: 2px solid var(--act); outline-offset: 2px; }
+input[type="range"].k-slider:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--act); outline-offset: 3px; }
+input[type="range"].k-slider:focus-visible::-moz-range-thumb { outline: 2px solid var(--act); outline-offset: 3px; }
 input[type="range"].k-slider:disabled { cursor: not-allowed; }
-input[type="range"].k-slider:disabled::-webkit-slider-thumb { border-color: var(--border-hover); background: var(--bg-surface); }
+input[type="range"].k-slider:disabled::-webkit-slider-thumb { background: var(--border-hover); }
+
+/* the ruler past the liquidation */
+.k-dead { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--rule-short) 26%, transparent) 0 3px, transparent 3px 8px); }
+
+/* work is on its way: ticks run along the lower edge of the button (scale/BusyTicks) */
+@keyframes k-ticks { to { background-position-x: 8px; } }
+.k-ticks { height: 4px; background: repeating-linear-gradient(90deg, currentColor 0 2px, transparent 2px 8px) 0 0 / 8px 4px; animation: k-ticks 400ms linear infinite; }
 
 /* ─── Tabular Numbers — enforce on all numeric displays ─── */
 [style*="font-family: var(--font-jetbrains-mono)"],
@@ -454,8 +487,8 @@ input[type="range"].k-slider:disabled::-webkit-slider-thumb { border-color: var(
   position: absolute;
   inset: 0;
   background-image:
-    linear-gradient(rgba(153, 69, 255, 0.12) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(153, 69, 255, 0.12) 1px, transparent 1px);
+    linear-gradient(color-mix(in srgb, var(--act) 12%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--act) 12%, transparent) 1px, transparent 1px);
   background-size: 80px 80px;
   mask-image: radial-gradient(ellipse 100% 90% at 50% 0%, black 30%, transparent 80%);
   -webkit-mask-image: radial-gradient(ellipse 100% 90% at 50% 0%, black 30%, transparent 80%);
@@ -524,7 +557,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 input[type="range"]::-webkit-slider-thumb:hover {
   background: var(--accent);
-  box-shadow: 0 0 8px rgba(153, 69, 255, 0.4);
+  
 }
 input[type="range"]::-moz-range-thumb {
   width: 14px;
@@ -537,7 +570,7 @@ input[type="range"]::-moz-range-thumb {
 }
 input[type="range"]::-moz-range-thumb:hover {
   background: var(--accent);
-  box-shadow: 0 0 8px rgba(153, 69, 255, 0.4);
+  
 }
 input[type="range"]::-moz-range-track {
   height: 2px;
@@ -546,7 +579,7 @@ input[type="range"]::-moz-range-track {
 }
 input[type="range"]:focus-visible::-webkit-slider-thumb {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(153, 69, 255, 0.2);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--act) 20%, transparent);
 }
 
 /* ─── Leverage slider (trade terminal OrderTicket) ───
@@ -575,7 +608,7 @@ input[type="range"].leverage-slider::-webkit-slider-thumb {
 }
 input[type="range"].leverage-slider::-webkit-slider-thumb:hover {
   background: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent), 0 0 10px rgba(153, 69, 255, 0.45);
+  box-shadow: 0 0 0 1px var(--accent);
 }
 input[type="range"].leverage-slider::-moz-range-thumb {
   width: 13px;
@@ -595,10 +628,10 @@ input[type="range"].leverage-slider::-moz-range-track {
    `input[type="range"]:focus-visible::-webkit-slider-thumb` rule further up
    this file, so Tab-focusing the slider produced no visible ring at all. */
 input[type="range"].leverage-slider:focus-visible::-webkit-slider-thumb {
-  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px rgba(153, 69, 255, 0.35);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in srgb, var(--act) 35%, transparent);
 }
 input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
-  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px rgba(153, 69, 255, 0.35);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px color-mix(in srgb, var(--act) 35%, transparent);
 }
 
 /* ─── Scrollbar: thin and quiet ─── */
@@ -606,7 +639,7 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
 
 /* ─── Selection ─── */
 ::selection {
-  background: rgba(153,69,255,0.2);
+  background: color-mix(in srgb, var(--act) 20%, transparent);
   color: var(--text);
 }
 
@@ -806,8 +839,8 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
   input[type="email"]:focus-visible,
   textarea:focus-visible,
   select:focus-visible {
-    border-color: rgba(153, 69, 255, 0.5) !important;
-    box-shadow: 0 0 0 2px rgba(153, 69, 255, 0.15) !important;
+    border-color: color-mix(in srgb, var(--act) 50%, transparent) !important;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--act) 15%, transparent) !important;
     outline: none !important;
   }
 }

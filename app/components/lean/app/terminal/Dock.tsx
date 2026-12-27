@@ -29,7 +29,7 @@ export const Dock: FC<{ it: MarketItem; d: SeatDesk; p: OpenPositions; wallet: s
     info: () => info,
   };
   return (
-    <section id="lean-dock" data-testid="lean-dock" aria-label="Positions and trades" className="flex h-full min-h-0 flex-col overflow-hidden rounded-panel bg-panel">
+    <section id="lean-dock" data-testid="lean-dock" aria-label="Positions and trades" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel">
       <Tabs tabs={tabs} value={cur} onChange={setTab} label="Positions and trades" panel={`lean-panel-${cur}`} right={count ? <><span className="max-lg:sr-only">Open profit </span><Figure kind="money" signed v={sum} testid="lean-open-profit" /></> : undefined} />
       {tabs.map((t) => <div key={t.id} role="tabpanel" id={`lean-panel-${t.id}`} hidden={cur !== t.id} className="min-h-0 flex-1 overflow-auto overscroll-contain [scrollbar-width:thin]">{body[t.id]()}</div>)}
     </section>
@@ -48,6 +48,6 @@ export function useDockHeight(box: RefObject<HTMLElement | null>): { height: num
   const up = () => { from.current = null; setDrag(false); };
   return { height, handle: (
     <div role="separator" tabIndex={0} aria-orientation="horizontal" aria-label="Height of the panel under the chart" aria-valuenow={height} aria-valuemin={LEAST} data-testid="dock-handle" title="Draw to change the height. Press twice to go back" onKeyDown={key} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={() => set(null)}
-      className={`relative z-10 h-1 shrink-0 cursor-row-resize touch-none rounded-full outline-none transition-colors duration-[120ms] before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] hover:bg-act focus-visible:bg-act ${drag ? "bg-act" : ""}`} />
+      className={`relative z-10 h-px shrink-0 cursor-row-resize touch-none outline-none transition-colors duration-[120ms] before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[''] hover:bg-act focus-visible:bg-act ${drag ? "bg-act" : ""}`} />
   ) };
 }
