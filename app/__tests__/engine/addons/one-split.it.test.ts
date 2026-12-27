@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
  * The one split of the trading fee on the REAL programs: what the page says waits is what a claim pays, to all four, and whoever puts money into a loss buffer gets nothing of what was earned before them.
- *   SDKDIR=<sdk with the next launcher client> ELF=<its programs> FEE_PARTS=4 bash scripts/real.sh ...   the split of four parts; without FEE_PARTS the older one of three
+ * Both splits run: the one of four parts, which every launch gets now, and the older one of three, which markets made before still have.
  */
 import { describe, expect, it } from "vitest";
 import { Keypair, type TransactionInstruction } from "@solana/web3.js";
@@ -13,10 +13,9 @@ import { forgetScans } from "@/lib/engine/scan";
 import { invalidateReads } from "@/lib/engine/poll";
 import { SDK, U, deliver, realWorld, sitDown } from "./real-world";
 
-const FOUR = process.env.FEE_PARTS === "4";
 describe.skipIf(!SDK)("the split of the trading fee", () => {
-  it("a claim pays what the page says; a deposit into the buffer comes after a payout", async () => {
-    const s = await realWorld("user", 100n * U, 50_000n * U), { w, x, ctx } = s, creator = x.creator as Keypair, at = (k: Keypair) => getAssociatedTokenAddressSync(w.mint.publicKey, k.publicKey), of = (k: Keypair): bigint => (w.exists(at(k)) ? w.tokens(at(k)) : 0n);
+  it.each([["four parts", true], ["three parts", false]] as const)("a claim pays what the page says; a deposit into the buffer comes after a payout (%s)", async (_name, FOUR) => {
+    const s = await realWorld("user", 100n * U, 50_000n * U, FOUR ? 4 : 3), { w, x, ctx } = s, creator = x.creator as Keypair, at = (k: Keypair) => getAssociatedTokenAddressSync(w.mint.publicKey, k.publicKey), of = (k: Keypair): bigint => (w.exists(at(k)) ? w.tokens(at(k)) : 0n);
     const fresh = () => { invalidateReads(); forgetScans(); }, waits = (): bigint => w.market(x.market).rewardAccrued, pool = () => w.portfolio(x.keys.lpPortfolio).capital as bigint, buffer = () => w.market(x.market).buffer as bigint;
     const read = async () => { fresh(); return (await readEarnings(ctx, [x.record])).get(x.market.toBase58())!; };
     const send = (list: TransactionInstruction[], keys: Keypair[]) => { const r = deliver(w, keys)(list, []) as { ok: boolean; code?: unknown }; expect(r.ok, `code ${r.code}`).toBe(true); };

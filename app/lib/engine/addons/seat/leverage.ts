@@ -22,22 +22,20 @@ export interface Lever {
 export interface Opening { /** fee and distance from the mark, quote atoms */ cost: bigint; /** money left behind the position */ left: bigint; /** the whole position at the mark */ value: bigint; /** value / left, x100 */ levX100: bigint }
 
 const signed = (l: Lever) => (l.turns ? (l.buys ? -l.turns : l.turns) : l.buys ? l.held : -l.held);
-const priced = (l: Lever): LimitsInput => pricedInput(l.limits, l.base, l.capUsd, signed(l))!;
+const priced = (l: Lever): LimitsInput => ({ ...pricedInput(l.limits, l.base, l.capUsd, signed(l))!, mark: l.mark });
 
 /** an order that opens `qty` contracts (after closing `turns`): what it leaves behind; null = the program would refuse it. `keep`: held back from the money and the room for a price that moves */
 export function opening(l: Lever, qty: bigint, keep = HEADROOM_BPS): Opening | null {
   if (qty <= 0n || l.money <= 0n || l.mark <= 0n || l.base <= 0n || (l.room !== undefined && qty > l.room)) return null;
   const total = (l.turns ?? 0n) + qty, input = priced(l), at = previewOrder(input, { buys: l.buys, qty: total, equity: HUGE });
   if (!at.ok) return null;
-  // the program counts the room at the mark, and the price used here can be the lower of the two
-  const dear = max(l.mark, l.base);
-  if (!previewOrder(pricedInput(l.limits, dear, l.capUsd, signed(l))!, { buys: l.buys, qty: total + (qty * keep) / BPS, equity: HUGE }).ok) return null;
+  // the program counts the room at the mark (`priced`); a price that moves takes a little of it
+  if (!previewOrder(input, { buys: l.buys, qty: total + (qty * keep) / BPS, equity: HUGE }).ok) return null;
   const px = at.execPrice, gap = l.buys ? px - l.mark : l.mark - px;
   const cost = cdiv(qty * px * l.feeBps, U * BPS) + (gap > 0n ? cdiv(total * gap, U) : 0n), left = l.money - cost;
   if (left <= 0n) return null;
-  // margin is counted at the mark; previewOrder counts it at `base`, which for a sell can be the lower of the two
-  const spare = (left * (BPS - keep)) / BPS, equity = l.mark > l.base ? (spare * l.base) / l.mark : spare;
-  if (!previewOrder(input, { buys: l.buys, qty: total, equity }).ok) return null;
+  // the margin is counted at the mark too, at the rate of a side as full as it is there: at the lower price of a sell the side would look emptier and the rate lower than the program's
+  if (!previewOrder(input, { buys: l.buys, qty: total, equity: (left * (BPS - keep)) / BPS }).ok) return null;
   const value = cdiv((l.held + qty) * l.mark, U);
   return { cost, left, value, levX100: (value * 100n) / left };
 }

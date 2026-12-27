@@ -62,8 +62,8 @@ export function capLine(p: Pick<TokenPrice, "capUsd"> | undefined, mark: bigint,
 }
 
 /** the feed and the settings were read, and they cost traders more than the markets of this app may */
-export const DEAR_BLOCK_LINE = "This market is not listed: its terms can cost traders more than this app allows. You cannot open here. Closing and withdrawing work.";
-export const UNLISTED_BLOCK_LINE = "This market is not listed: its settings or its price feed could not be checked. Opening is paused. This does not stop closing or withdrawing.";
+export const DEAR_BLOCK_LINE = "This market is not listed: its terms can cost traders more than this app allows. You cannot open here. You can always close and send your money to your wallet.";
+export const UNLISTED_BLOCK_LINE = "This market is not listed: its settings or its price feed could not be checked. Opening is paused. You can always close and send your money to your wallet.";
 const SHORT: Record<PriceCheck, string> = { far: "price is catching up", old: "no fresh price", "no-price": "no price", halted: "paused", cap: "full", ended: "ending", asleep: "price is waking up" };
 
 /** The price on chain is old. The price servers may still have one, and then a close fills at once; with the token's pools drained nobody has, and nothing fills. The SDK's "You can close, not open" is not true then */
