@@ -120,7 +120,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         <Fact label={closing ? "Cost to close" : flip ? "Cost of this order" : "Cost to open"} testid="seat-cost">{cost ? <><span className="text-soft">{from}{pct(cost.totalBps)}</span>{q ? <><span className="text-soft"> · </span>{usd(cost.usd)}</> : null}</> : "–"}</Fact>
         {lost && <Fact label={liq === "none" ? "Liquidation price" : "Liquidation at"} testid="seat-liq">{adds && held !== 0n && liq !== null && pos?.health ? `${pos.health.liqPrice === null ? "none" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "none" : px(liq)}</Fact>}
         {/* what the wallet will show, to the cent: the fees are inside the amount, the SOL is on top of it and comes back */}
-        {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={paying > 0n && !short ? "fees included" : undefined}>{uses > 0n && !short ? usd(paying) : "–"}</Fact> : null}
+        {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={paying > 0n && !short && q ? "fees included" : undefined}>{uses > 0n && !short && q ? usd(paying) : "–"}</Fact> : null}
         {closing && gets !== null ? <Fact label="You get about" testid="seat-gets" sub="in your wallet">{usd(gets.out)}</Fact> : null}
         {closing && gets && gets.owed >= 10_000n ? <div data-testid="seat-gets-owed" className="text-right text-label text-soft">{owedText(gets.owed)}</div> : null}
         {adds && noSeat && connected ? <div data-testid="seat-rent" className="text-right text-label text-soft">and about {ACCOUNT_SOL} SOL, most of it comes back</div> : null}

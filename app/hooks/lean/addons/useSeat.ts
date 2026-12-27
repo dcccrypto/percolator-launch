@@ -157,7 +157,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const markWaits = (on: boolean) => setWaitsAt((was) => { if (!mine || was.has(mine) === on) return was; const now = new Set(was); if (on) now.add(mine); else now.delete(mine); return now; });
   /** what an earlier part left behind, once */
   /** the account as a read shows it */
-  const paidFrom = (v: SeatView): PaidFrom => ({ equity: v.account.equity, held: heldOf(v), notional: v.account.positions[0]?.notional ?? 0n });
+  const paidFrom = (v: SeatView): PaidFrom => ({ equity: v.account.equity, held: heldOf(v), mark: v.core?.market.markPrice ?? 0n });
   const earlier = (s: string): string => { const g = gate(); if (g.sent && g.sent !== g.run) return s; const left = g.left ?? 0n; g.left = undefined; return left > 0n ? `${s} ${earlierStays(left)}` : s; };
   /** money of parts closed before that a close pressed now leaves behind */
   const closedBefore = (): bigint => { const g = mine ? gates.current.get(mine) : undefined; return (g?.left ?? 0n) + (g?.waits?.amount ?? 0n); };

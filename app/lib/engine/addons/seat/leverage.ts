@@ -17,7 +17,7 @@ export const HEADROOM_BPS = 50n;
 export interface Lever {
   limits: LimitsInput; /** the market's own price */ mark: bigint; /** the worse of the servers' prices and the mark (seat/servers basePrice) */ base: bigint; capUsd: bigint | null | undefined;
   /** contracts already held on the SAME side as the order (0 for none) */ held: bigint; buys: boolean; /** money in this market that the program counts */ money: bigint; /** a gain that is owed on top of it: it carries no order, but it stands behind the position all the same */ owed?: bigint; feeBps: bigint;
-  /** contracts held on the OTHER side, which the order closes before it opens */ turns?: bigint; /** contracts Core still lets this side grow by (its own limit, `maxOi`) */ room?: bigint;
+  /** contracts held on the OTHER side, which the order closes before it opens */ turns?: bigint; /** contracts Core still lets this order open (its own limit, `maxOi`; seat-ticket/pool.ts coreLeft) */ room?: bigint;
 }
 export interface Opening { /** fee and distance from the mark, quote atoms */ cost: bigint; /** money left behind the position */ left: bigint; /** the whole position at the mark */ value: bigint; /** value / left, x100 */ levX100: bigint }
 
@@ -117,9 +117,9 @@ export function moneyToFill(whole: (part: bigint) => Lever, qty: bigint, most: b
   return hi * 10_000n < most ? hi * 10_000n : null;
 }
 
-/** what this side can still take, USDC atoms, when that is what holds the largest order back (`most`); null when it is the money or the leverage limit */
-export function roomLeft(l: Lever, most: bigint): bigint | null {
-  const next = most + max(most / 100n, 1n), turns = l.turns ?? 0n, core = l.room !== undefined && next > l.room;
+/** what this side can still take, USDC atoms, when that is what holds the largest order back (`most`); null when it is the money or the leverage limit. `fewest`: contracts of the smallest order, a step below it is none */
+export function roomLeft(l: Lever, most: bigint, fewest = 0n): bigint | null {
+  const next = max(most + max(most / 100n, 1n), fewest), turns = l.turns ?? 0n, core = l.room !== undefined && next > l.room;
   if (!core && previewOrder(priced(l), { buys: l.buys, qty: turns + next, equity: HUGE }).ok) return null;
   const v = limitsView(priced(l));
   if (v.ageGateSlotsLeft > 0n) return null;
@@ -128,21 +128,22 @@ export function roomLeft(l: Lever, most: bigint): bigint | null {
 }
 
 /**
- * Why the slider stops where it does, in one or two plain sentences. `most` = the largest order for this money. Says what would have to change for more.
+ * Why the slider stops where it does, in one or two plain sentences. `most` = the largest order for this money. Says what would have to change for more. `fewest`: contracts of the smallest order; a
+ * side with room for less than that is full
  */
-export function whyNoMore(l: Lever, most: bigint): string {
+export function whyNoMore(l: Lever, most: bigint, fewest = 0n): string {
   const input = priced(l), v = limitsView(input), c = input.cfg, m = input.market;
   // what refuses a step beyond what is held back (HEADROOM_BPS), money aside
-  const turns = l.turns ?? 0n, next = most + max(most / 100n, 1n), side = previewOrder(input, { buys: l.buys, qty: turns + next, equity: HUGE });
-  const room = roomLeft(l, most), pool = l.buys ? v.roomBuy : v.roomSell;
+  const turns = l.turns ?? 0n, next = max(most + max(most / 100n, 1n), fewest), side = previewOrder(input, { buys: l.buys, qty: turns + next, equity: HUGE });
+  const room = roomLeft(l, most, fewest), full = room !== null && (room < U || room < (fewest * l.mark) / U), pool = l.buys ? v.roomBuy : v.roomSell;
   if (!side.ok && v.ageGateSlotsLeft > 0n) return `New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`;
   if (room !== null) {
     // Core's own limit for a side, set at launch, holds it back: neither a larger vault nor deeper pools raise it
-    if (l.room !== undefined && l.room < pool) return room < U ? "This side of the market is full right now. More room opens only when others close." : `This market can only take about ${dollars(room)} more on this side right now. Its limit for each side was fixed at launch, so there is more room only when others close.`;
+    if (l.room !== undefined && l.room < pool) return full ? "This side of the market is full right now. More room opens only when others close." : `This market can only take about ${dollars(room)} more on this side right now. Its limit for each side was fixed at launch, so there is more room only when others close.`;
     // the price servers' limit follows the token's own pools and starts small on a new market (a tenth of its target an hour): more liquidity here would not raise it
     const free = l.capUsd == null ? null : limitsView(priced({ ...l, limits: { ...l.limits, capUsd: undefined }, capUsd: undefined })), young = free !== null && (l.buys ? free.roomBuy : free.roomSell) > pool;
-    if (young) return room < U ? "This side of the market is full right now. More room opens as others close. The limit follows the token's own pools, and on a new market it grows each hour." : `This market can only take about ${dollars(room)} more on this side right now. The limit follows the token's own pools, and on a new market it grows each hour.`;
-    return room < U ? "This side of the market is full right now. More room opens as others close or as the vault grows." : `This market can only take about ${dollars(room)} more on this side right now. It takes more as the vault grows.`;
+    if (young) return full ? "This side of the market is full right now. More room opens as others close. The limit follows the token's own pools, and on a new market it grows each hour." : `This market can only take about ${dollars(room)} more on this side right now. The limit follows the token's own pools, and on a new market it grows each hour.`;
+    return full ? "This side of the market is full right now. More room opens as others close or as the vault grows." : `This market can only take about ${dollars(room)} more on this side right now. It takes more as the vault grows.`;
   }
   if (most === 0n) return l.held > 0n ? "Your position already uses all the leverage your money allows. Add money to make it larger." : turns > 0n ? "After closing, there is too little money to open the other side. Add more." : "This is too little money for any position here. Add more.";
   // the margin refuses it: the market's limit, or more because the order is large for the pool (with what the side already holds)

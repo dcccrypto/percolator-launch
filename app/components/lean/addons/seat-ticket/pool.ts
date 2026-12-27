@@ -4,13 +4,13 @@
 import type { LaneState } from "@/lib/engine/addons/seat/servers";
 import { basePrice } from "@/lib/engine/addons/seat/servers";
 import { pricedInput } from "@/lib/engine/addons/seat/cost";
-import { limitsView } from "@/lib/engine/addons/views/limits";
+import { limitsView, sideLeft } from "@/lib/engine/addons/views/limits";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { tradesNow } from "@/lib/engine/market-heads";
 
-type Core = Pick<MarketItem, "coreState">;
-/** contracts that Core still lets a side of this market grow by: its own cap, fixed at launch. Null = not read, or none */
-export function coreLeft({ coreState: c }: Core, buys: boolean): bigint | null { if (!c || c.maxOi <= 0n) return null; const n = c.maxOi - (buys ? c.oiLong : c.oiShort); return n > 0n ? n : 0n; }
+type Core = Pick<MarketItem, "coreState"> & Partial<Pick<MarketItem, "limitsInput">>;
+/** contracts that Core still lets somebody open on a side of this market, once `turns` held on the other side are closed: its own cap, fixed at launch. Null = not read, or none */
+export const coreLeft = ({ coreState: c, limitsInput: i }: Core, buys: boolean, turns = 0n): bigint | null => (!c || c.maxOi <= 0n ? null : sideLeft(c.maxOi, { market: c, lpSigned: i?.lpSigned ?? 0n }, buys, turns));
 /** the pool's room on both sides (`limitsView`) as far as the market's own cap goes: what a page without an order box says can still be opened */
 export function withinCore<T extends { roomBuy: bigint; roomSell: bigint }>(v: T, it: Core): T {
   const least = (room: bigint, buys: boolean) => { const c = coreLeft(it, buys); return c !== null && c < room ? c : room; };

@@ -111,7 +111,7 @@ export const nEffOf = (c: RiskCfg, n: bigint, price: bigint, now: bigint): bigin
   return min(max(scaled, fl), n);
 };
 
-export function usersOi(i: LimitsInput) {
+export function usersOi(i: Pick<LimitsInput, "lpSigned"> & { market: Pick<LimitsMarket, "oiLong" | "oiShort"> }) {
   const lpLong = i.lpSigned > 0n, lpMag = babs(i.lpSigned);
   const side = (oi: bigint, isLongSide: boolean) => (lpMag !== 0n && lpLong === isLongSide ? (oi >= lpMag ? oi - lpMag : 0n) : oi);
   return { usersLong: side(i.market.oiLong, true), usersShort: side(i.market.oiShort, false), lpMag, lpLong };
@@ -146,15 +146,17 @@ const capUnits = (i: Most): bigint | null => { const p = i.mark ?? i.market.mark
 export const sideMost = (i: Most): bigint => { const n = poolMost(i), c = capUnits(i); return c === null ? n : min(n, c); };
 
 /**
- * Contracts that a taker may still open on one side before the signed limit refuses, once `turns` that it holds on the other side are closed; null = no such limit. The program counts a side whole
- * after the fill: what traders hold and what the pool holds. An order takes from the pool's part first, so a side where the pool holds more than the limit takes no order at all, however small.
+ * Contracts that a taker may still open on one side before a limit of `c` contracts for each side refuses, once `turns` that it holds on the other side are closed. Core's own limit (`maxOi`) and the signed
+ * one are both counted so: a side whole after the fill, what traders hold and what the pool holds. An order takes from the pool's part first, so a side where the pool holds more than the limit takes no
+ * order at all, however small, and one that the pool fills to the limit takes as much as the pool has there.
  */
-export function capLeft(i: LimitsInput, buys: boolean, turns = 0n): bigint | null {
-  const c = capUnits(i); if (c === null) return null;
+export function sideLeft(c: bigint, i: Pick<LimitsInput, "lpSigned"> & { market: Pick<LimitsMarket, "oiLong" | "oiShort"> }, buys: boolean, turns = 0n): bigint {
   const u = usersOi(i), mine = buys ? u.usersLong : u.usersShort, other = buys ? u.usersShort : u.usersLong, /* the pool's part, + on the side of the order */ pool = buys ? i.lpSigned : -i.lpSigned;
   if (mine + max(pool - turns, 0n) > c || other - turns + max(turns - pool, 0n) > c) return 0n;
   return max(0n, min(c - mine, c - other + pool));
 }
+/** by the signed limit; null = there is none */
+export const capLeft = (i: LimitsInput, buys: boolean, turns = 0n): bigint | null => { const c = capUnits(i); return c === null ? null : sideLeft(c, i, buys, turns); };
 
 export function limitsView(i: LimitsInput): LimitsView {
   const c = i.cfg, m = i.market, now = i.nowSlot;

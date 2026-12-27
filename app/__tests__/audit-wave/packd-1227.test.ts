@@ -40,11 +40,15 @@ describe("the margin rate on a side that is nearly full for the token's limit", 
   });
 });
 describe("a pay-out whose answer got lost", () => {
-  const at = (equity: number, held = 75, mark = 100) => ({ equity: BigInt(equity) * U, held: BigInt(held) * U, notional: BigInt(Math.abs(held) * mark) * U }), one = [{ amount: 1_250n * U, book: at(5_000) }];
+  const at = (equity: number, held = 75, mark = 100) => ({ equity: BigInt(equity) * U, held: BigInt(held) * U, mark: BigInt(mark) * U }), one = [{ amount: 1_250n * U, book: at(5_000) }];
   it("the account says whether it went out, whatever the price did in between", () => {
     expect(wentOut(one, at(3_750, 56))).toBe(1_250n * U); expect(wentOut(one, at(5_000, 56))).toBe(0n);
-    // 56 long, the price 20 lower: $1,120 are lost by the position; 56 short: won
-    expect(wentOut(one, at(3_880, 56, 80))).toBe(0n); expect(wentOut(one, at(2_630, 56, 80))).toBe(1_250n * U); const short = [{ amount: 1_250n * U, book: at(5_000, -75) }]; expect(wentOut(short, at(4_870, -56, 80))).toBe(1_250n * U); expect(wentOut(short, at(6_120, -56, 80))).toBe(0n);
+    // 75 long, the price 20 lower and then a part closed: $1,500 are lost by all of the 75; 75 short: won
+    expect(wentOut(one, at(3_500, 56, 80))).toBe(0n); expect(wentOut(one, at(2_250, 56, 80))).toBe(1_250n * U); const short = [{ amount: 1_250n * U, book: at(5_000, -75) }]; expect(wentOut(short, at(5_250, -56, 80))).toBe(1_250n * U); expect(wentOut(short, at(6_500, -56, 80))).toBe(0n);
+    // a small pay-out beside a move that costs more than it: half of 100 short was closed after the move
+    const thin = [{ amount: 17n * U, book: at(243, -100, 107) }]; expect(wentOut(thin, at(243 - 300, -50, 110))).toBe(0n); expect(wentOut(thin, at(243 - 300 - 17, -50, 110))).toBe(17n * U);
+    // all of it is closed by now
+    expect(wentOut(one, at(3_500, 0, 80))).toBe(0n); expect(wentOut(one, at(2_250, 0, 80))).toBe(1_250n * U);
   });
   it("two of them: each is told apart", () => {
     const first = { amount: 1_250n * U, book: at(5_000) }; expect(wentOut([first, { amount: 937n * U, book: at(3_750, 56) }], at(2_813, 42))).toBe(2_187n * U); expect(wentOut([first, { amount: 937n * U, book: at(3_750, 56) }], at(3_750, 42))).toBe(1_250n * U);
