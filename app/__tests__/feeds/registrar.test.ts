@@ -142,7 +142,7 @@ describe("waking", () => {
 
 describe("an existing feed is checked again", () => {
   const setLiquidity = (mint: string, usd: number) => { for (const p of w.pairs.get(mint)! as { liquidity: { usd: number } }[]) p.liquidity.usd = usd; resetCollectCache(); };
-  it("near the floor it stays usable; a collapsed token is refused; a failed lookup answers the feed", async () => {
+  it("near the floor it stays usable; a collapsed token is refused; a failed lookup answers a quote on the feed, and a launch waits", async () => {
     const { mint } = w.add({ pools: [{ liq: 30_000 }] });
     expect((await registerFeed(deps(), mint, "a")).status).toBe("created");
     setLiquidity(mint, 13_000);
@@ -151,7 +151,8 @@ describe("an existing feed is checked again", () => {
     expect(await registerFeed(deps(), mint, "a")).toMatchObject({ status: "refused", reasons: [expect.stringContaining("$12,000")] });
     resetCollectCache();
     const down = (async () => new Response("busy", { status: 500 })) as typeof fetch;
-    expect(await registerFeed(deps({ fetch: down }), mint, "a")).toMatchObject({ status: "ready", oiCapUsd: 200, testOnly: true });
+    expect(await registerFeed(deps({ fetch: down }), mint, "a", true)).toMatchObject({ status: "ready", oiCapUsd: 200, testOnly: true });
+    expect(await registerFeed(deps({ fetch: down }), mint, "a")).toMatchObject({ status: "unavailable", error: expect.stringContaining("cannot be checked right now") });
   });
   it("its cap is counted over its own pools, by depth and volume, and never above what the feed was given", async () => {
     const { mint, pools } = w.add({ pools: [{ liq: 2_000_000 }] });

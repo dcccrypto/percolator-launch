@@ -5,7 +5,8 @@ import { SOL_MINT, USDC_MINT, USDT_MINT, type DexCode } from "./user-policy";
 
 const POOL_NAMES: Record<DexCode, string> = { wp: "Orca", rc: "Raydium", r4: "Raydium", rl: "Raydium", ps: "PumpSwap", md: "Meteora", m2: "Meteora" };
 
-export const MAX_RESULTS = 10;
+/** each one costs a request of the caller's share (dex-quota.ts): with six a person can search a dozen times a minute. Whoever wants one further down pastes its address */
+export const MAX_RESULTS = 6;
 export const MAX_QUERY = 64;
 
 export async function searchTokens(q: string, cfg: RuleConfig, f: Fetch = fetch, now = Date.now(), who?: string) {

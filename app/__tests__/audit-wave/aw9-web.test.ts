@@ -28,6 +28,10 @@ describe("the token service's allowance", () => {
     const [hers] = await searchTokens("alice", cfg, w.fetch, NOW, "198.51.100.9");
     expect(hers).toMatchObject({ mint: mine, check: { status: "ok" } }); expect(hers!.check.later).toBeUndefined();
   });
+  it("a person who searches a dozen times in a minute gets every answer (aw13-app-1227)", async () => {
+    for (let n = 0; n < 12; n++) for (let i = 0; i < 10; i++) w.add({ symbol: `N${String.fromCharCode(65 + n)}${i}` });
+    for (let n = 0; n < 12; n++) { const got = await searchTokens(`n${String.fromCharCode(97 + n)}`, cfg, w.fetch, NOW, "203.0.113.50"); expect(got.length).toBeGreaterThan(4); expect(got.filter((x) => x.check.later)).toEqual([]); }
+  });
   it("asking for a quote is free: a stranger's quotes stop neither other people's quotes nor a launch whose rent is paid", async () => {
     const asked = await Promise.allSettled(Array.from({ length: 93 }, () => ask(w.add().mint, "203.0.113.50")));
     expect(asked.filter((x) => x.status === "fulfilled").length).toBe(DEX_PARTS.asked.caller);

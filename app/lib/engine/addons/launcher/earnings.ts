@@ -133,13 +133,13 @@ export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey
   return row ? planClaim(ctx, { record: row.record, payer: a.payer }).catch((e: unknown) => { if (e instanceof Error && e.message === NOTHING_TO_CLAIM) return null; throw e; }) : null;
 }
 
-/** the launcher config that every new market is made under, read from the chain. The program copies its split into the market's record for good */
-export async function launchCfg(ctx: AddonsContext): Promise<{ key: PublicKey; cfg: LauncherCfg }> {
+/** the launcher config that every new market is made under, or `of`, the one a market's record names, read from the chain. The program copies its split into the market's record for good */
+export async function launchCfg(ctx: AddonsContext, of?: PublicKey): Promise<{ key: PublicKey; cfg: LauncherCfg }> {
   const l = ctx.dep.launcher;
   if (!l) throw new Error("no launcher is configured for this deployment");
-  const a = await ctx.conn.getAccountInfo(l.cfg, "confirmed");
+  const key = of ?? l.cfg, a = await ctx.conn.getAccountInfo(key, "confirmed");
   if (!a || !a.owner.equals(l.program)) throw new Error("the launcher config account is missing or not owned by the launcher program");
-  return { key: l.cfg, cfg: parseCfg(Buffer.from(a.data)) };
+  return { key, cfg: parseCfg(Buffer.from(a.data)) };
 }
 
 export interface FeeSplit extends Split { /** how long after asking the loss buffer can leave, slots */ bufDelay: bigint; bufCooldown: bigint }
