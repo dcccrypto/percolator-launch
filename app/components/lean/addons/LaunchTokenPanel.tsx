@@ -139,7 +139,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   // what "Finish launch" sends: the creator's own numbers, with less liquidity when the wallet has less by now; where this browser does not have them, the widest spread and the lowest leverage cap, which protect the liquidity most
   const toFinish = (u: { chose?: TokenChoices | null; buffered?: boolean }): TokenChoices => u.chose ? { ...u.chose, lpAmount: atMost(u.chose.lpAmount, u.buffered ? 0n : u.chose.bufAmount) } : { ...choices, lpAmount: atMost(choices.lpAmount, u.buffered ? 0n : choices.bufAmount), spreadBps: BigInt(WILD_SPREAD_BPS), maxLevX100: choices.maxLevX100 ?? LEVERAGE_CHOICES[0]! };
   const leverageWords = (x?: bigint) => x === undefined ? "leverage automatic" : `leverage up to ${Number(x) / 100}×`;
-  const openAlready = !!token && half.some((u) => u.mint === token.mint);
+  const openAlready = !!token && half.some((u) => u.mint === token.mint), /** one of them is there for certain */ sureHalf = !!token && half.some((u) => u.mint === token.mint && !u.unsure);
   /** the last press said what the chain shows and that pressing again is the yes */
   const told = !!T.error && [OPEN_ELSEWHERE, OPEN_UNTOLD].some((x) => T.error!.startsWith(x));
   const newFeed = terms?.status === "unfunded", together = !!wallet.signAllTransactions, approvals = (newFeed ? 1 : 0) + (together ? 1 : 4);
@@ -163,7 +163,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
 
   const elapsed = useElapsed(T.busy);
   const note = !T.busy ? null
-    : T.stage === "feed" ? (T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers ready, ${QUORUM} needed. Up to a minute.` : T.status ?? "Asking for the price feed…")
+    : T.stage === "feed" ? (T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers ready, ${QUORUM} needed. Usually a minute.` : T.status ?? "Asking for the price feed…")
     : T.status ?? "Approve in your wallet.";
   const steps: Step[] = [
     { key: "feed", text: `Price feed for ${symbol}`, cost: !terms ? "–" : newFeed ? sol(terms.lamports) : "running already" },
@@ -229,17 +229,18 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           <Card pad>
             <div className="flex flex-col gap-3">
               {T.busy && <Steps steps={steps} at={T.stage} note={note} />}
-              <div data-testid="launch-terms">
+              {/* what is finished is another launch, with amounts of its own: these are not they */}
+              {T.busy && finishing ? <p data-testid="launch-finishing" className="text-ink">Finishing {sent?.symbol}{sent ? `: ${usdc(sent.choices.lpAmount)} USDC into its vault` : ""}.</p> : <div data-testid="launch-terms">
                 <Facts boxed testid="launch-pay">
                   <Fact label="You pay" /* what the press asks the wallet to have: a launch spends less, and what is not spent stays there */ sub={<>{`+ ${terms ? `up to ${sol(needLamports)}` : "…"}`} setup, not returned</>}>{usdc(choices.lpAmount + choices.bufAmount)} USDC</Fact>
                   {/* the dial is put away while a launch runs: the vault is said here then */}
                   {T.busy && <Fact label="Vault">{usdc(choices.lpAmount)} USDC</Fact>}
                   <Fact label="Incl. insurance" sub="can be lost">{usdc(choices.bufAmount)} USDC</Fact>
                 </Facts>
-              </div>
+              </div>}
               {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</p> : null}
               {!T.busy && T.offer?.phase === "ready" && reasons.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-warn">{reasons.map((p) => <li key={p}>{p}</li>)}</ul>}
-              {!T.busy && openAlready && <p data-testid="launch-second" className="text-warn">Launching here makes a second market and pays again. Finish launch is above.</p>}
+              {!T.busy && openAlready && <p data-testid="launch-second" className="text-warn">{sureHalf ? "Launching here makes a second market and pays again. Finish launch is above." : "Your earlier launch may still arrive: see above."}</p>}
               {!wallet.publicKey ? (
                 <div className="flex flex-col [&_button]:min-h-11 [&_button]:w-full"><ConnectButton /></div>
               ) : <Button data-testid="launch-submit" kind="act" size="l" full disabled={!canLaunch} why={why} busy={T.busy} busyText="Launching" onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol}</Button>}
