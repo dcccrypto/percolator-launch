@@ -24,7 +24,7 @@ Check the mint address, not the name.
 
 A market opens at 2×. With $5,000 of liquidity it can reach 3×, with $20,000 it can reach 5×. It gets there one step at a time.
 
-You also pay SOL for the accounts, and once per token for its price feed. The page shows the total before you press **Launch**. Treat that SOL as spent: it does not come back to you.
+You also pay SOL for the accounts, and once per token for its price feed. The page shows the total before you press **Launch**. Treat that SOL as spent: the app has no way to give it back.
 
 ## If a launch stops half way
 
