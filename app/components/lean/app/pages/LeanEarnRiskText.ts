@@ -14,6 +14,7 @@ export const RISK_SECTIONS: { title: string; items: string[] }[] = [
   { title: "Prices", items: [
     "The price of a token comes from its own trading pools: two of three price servers have to agree on it. A market follows its feed only a small step at a time, so in a fast move its price lags behind.",
     "A token with thin pools can be moved by one large trade, and the market follows.",
+    "Nothing but a token's own pools is asked for its price. When a token has one deep pool and that pool is old or pushed off at the moment of a launch, the market starts at that wrong price.",
     "If a feed stops, new positions are blocked. Anyone can then wind the market down, and its positions settle at the last price.",
   ] },
   { title: "Markets made by users", items: [
