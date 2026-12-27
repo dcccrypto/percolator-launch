@@ -7,8 +7,9 @@ import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { companions, parseInsPool } from "@percolator/lean";
 import { launchTokenFlow, pendingLaunches, unfinishedHere } from "@/lib/engine/addons/token-launch";
-import { OPEN_ELSEWHERE, OTHER_TAB, TAKEN, byFinish, UNKNOWN_FIRST, endedLine } from "@/lib/engine/addons/token-launch/flow";
+import { GO_ON_MADE, OPEN_ELSEWHERE, OTHER_FIRST, OTHER_TAB, SECOND_BY_FINISH, TAKEN, byFinish, UNKNOWN_FIRST, endedLine } from "@/lib/engine/addons/token-launch/flow";
 import { tokenLaunchEnv } from "@/lib/engine/addons/token-launch/plans";
+import { keepAsking } from "@/lib/engine/addons/token-launch/state";
 import { memoryLaunchStore } from "@/lib/engine/addons/launcher/store";
 import { DEFAULT_BUFFER, U as TU } from "@/lib/engine/addons/token-launch/terms";
 import { invalidateReads } from "@/lib/engine/poll";
@@ -88,5 +89,18 @@ describe.skipIf(!SDK)("pack B, round 5", () => {
   it("the other browser's one is of the same token, its price is set: the first press says so by the button's own name, the next one is the yes", async () => {
     const p = await people(), mint = MINT(); stopAt(p, 3); await launch(p, mint, { store: memoryLaunchStore() }); stopAt(p, 1); await launch(p, mint, clock(), { another: true }); const u = (await p.left())[0]!, resume = new PublicKey(u.launch.record); expect(u.state.stage).toBe("made");
     alive(p); const said = await launch(p, mint, clock(), { resume }); expect(said).toBe(byFinish(OPEN_ELSEWHERE)); expect(said).toMatch(/press Finish launch again\.$/); alive(p); expect(await launch(p, mint, clock(), { resume, another: true })).toBe("ready");
+  }, 110_000);
+  it("this browser has another one of the same token with the money in: it is said which one goes first, and it does", async () => {
+    const p = await people(), mint = MINT(); stopAt(p, 1); await launch(p, mint); const a = (await p.left())[0]!.launch.record; stopAt(p, 2); await launch(p, mint, clock(), { another: true });
+    alive(p); expect(await launch(p, mint, clock(), { resume: new PublicKey(a) })).toBe(OTHER_FIRST); const b = (await p.left()).find((x) => x.launch.record !== a)!.launch.record;
+    alive(p); expect(await launch(p, mint, clock(), { resume: new PublicKey(b) })).toBe("ready"); expect(markets(p)).toBe(1);
+  }, 110_000);
+  it("the token has been opened since: the finish of the older one, with its accounts only, is no second market without a word", async () => {
+    const p = await people(), mint = MINT(); stopAt(p, 1); await launch(p, mint); const resume = new PublicKey((await p.left())[0]!.launch.record); alive(p); expect(await launch(p, mint, clock())).toBe("ready"); const had = p.usdc();
+    alive(p); expect(await launch(p, mint, clock(), { resume })).toBe(SECOND_BY_FINISH); expect(p.usdc()).toBe(had); expect(markets(p)).toBe(1); alive(p); expect(await launch(p, mint, clock(), { resume, another: true })).toBe("ready"); expect(markets(p)).toBe(2);
+  }, 110_000);
+  it("stopped while another tab's wallet is asked for the rent: a finish is not told to press Launch", async () => {
+    const p = await people(), mint = MINT(), c = clock(); stopAt(p, 1); await launch(p, mint, c); const resume = new PublicKey((await p.left())[0]!.launch.record), good = await p.deps().feed(); keepAsking(p.store, new PublicKey(good.feed), c.now()); alive(p);
+    expect(await launch(p, mint, { ...c, stopped: () => true, feed: async () => ({ ...good, status: "unfunded", lamports: 500_000 }) }, { resume })).toBe(`Stopped. ${GO_ON_MADE}`);
   }, 110_000);
 });

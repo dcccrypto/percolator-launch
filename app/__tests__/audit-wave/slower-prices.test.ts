@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { Keypair } from "@solana/web3.js";
 import { Lane, PRICE_OLD_MS, QUIET_MS, type Socket } from "@/lib/engine/addons/seat/servers";
 import { largestOpen, roomLeft, whyNoMore, type Lever } from "@/lib/engine/addons/seat/leverage";
-import { capLine } from "@/lib/engine/addons/views/user-price";
 import type { LimitsInput } from "@/lib/engine/addons/views/limits";
 import { fixtureLimits } from "../engine/addons/limits-fixture";
 
@@ -34,7 +33,4 @@ describe("room that grows with the market's age", () => {
     for (const capUsd of [null, 1_000_000n * U]) { const l = lever({ capUsd }); expect(whyNoMore(l, largestOpen(l))).toMatch(/It takes more as the vault grows\.$/); }
   });
   it("control: the market's own cap stops it, below the servers' limit", () => { const l = lever({ capUsd: 200n * U, room: 100_000n }); expect(whyNoMore(l, largestOpen(l))).toMatch(/Its limit for each side was fixed at launch, so there is more room only when others close\.$/); });
-  it("an order over the servers' limit is told that a new market starts small", () => {
-    expect(capLine({ capUsd: 200n * U }, U, 200n * U, 80n * U)).toContain("starts small on a new market"); expect(capLine({ capUsd: 200n * U }, U, 150n * U, 80n * U)).toContain("starts small on a new market");
-  });
 });

@@ -19,6 +19,9 @@ describe("the room under the signed limit", () => {
       expect(takes(left + 1n), `seed ${seed}: one more than ${left}`).toBe(false); if (left > 0n) expect(takes(left), `seed ${seed}: ${left}`).toBe(true);
     }
   });
+  it("the other side alone is over the limit (a liquidation has cut this one): nothing opens, the program asks both", () => {
+    const i = market(4n * U, 4n * U, 100n * U, 1_000n * U), cut = { ...i, market: { ...i.market, oiShort: 11n * U } }; expect([capLeft(i, true), capLeft(cut, true)]).toEqual([6n * U, 0n]);
+  });
   it("no limit, no word of it", () => { expect(capLeft(market(5n * U, 0n, 100n * U), true)).toBeNull(); });
   it("the pool holds $207 of a side that may hold $200: neither side takes anything, however small, and the reason is the token's limit, not the vault", () => {
     const i = market(1_900_000n, 0n, 109n * U, 200n * U), v = limitsView(i); expect([v.roomBuy, v.roomSell]).toEqual([0n, 0n]); expect(previewOrder(i, { buys: false, qty: 1n, equity: 10n ** 30n })).toMatchObject({ ok: false, code: 1024 });

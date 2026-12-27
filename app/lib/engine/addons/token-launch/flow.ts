@@ -46,7 +46,7 @@ export class LaunchPaused extends Error { override name = "LaunchPaused"; }
 export class TokenRefused extends Error { override name = "TokenRefused"; constructor(readonly reasons: string[]) { super(reasons.join(" ")); } }
 
 export const UNKNOWN_FIRST = "Your last launch may still arrive. Wait a minute, then press again.";
-export const UNKNOWN_MARKET = "Your market may still arrive. Wait a minute, press Finish launch. Nothing pays twice.";
+export const UNKNOWN_MARKET = "Your market may still arrive. Wait a minute, press Finish launch. Nothing is paid twice.";
 export const endedLine = (): string => `This market ended before it opened: without a price it can be closed after about ${slotsToText(TOKEN_TERMS.maxStaleness)}. None of your USDC is in it. You can launch a new one.`;
 /** started before the terms of a new market changed (its funding would never fade): finished, it would be in no list and take no order */
 export const OLD_TERMS = "Older terms: this launch cannot be finished. No USDC went in. You can launch a new one.";
@@ -64,15 +64,19 @@ export const BUFFER_MADE = "Somebody made this insurance account first. No USDC 
 export const BUFFER_SPOILT = "Somebody put money in this insurance fund first, so it could never earn fees. No USDC was sent; only rent is spent. Launch again: the price feed is paid.";
 export const ELSEWHERE = "Started in another browser, stopped before a price. Finish it there, or launch again here: only rent is lost, no USDC.";
 export const ELSEWHERE_BUFFERED = "Started in another browser, stopped before a price. Finish it there, or launch again here and withdraw your insurance stake in your portfolio.";
-const STOPPED = "Stopped. The price feed is paid: press Launch to go on.";
-/** the same two, without what they say to somebody who has no market yet */
-const SHORT: Record<string, string> = { [PRICE_LATE]: "No agreed price yet.", [STOPPED]: "Stopped." };
+const STOPPED = "Stopped. The price feed is paid: press Launch to go on.", STOPPED_ASKED = "Stopped. Press Launch to go on.";
+/** the same three, without what they say to somebody who has no market yet */
+const SHORT: Record<string, string> = { [PRICE_LATE]: "No agreed price yet.", [STOPPED]: "Stopped.", [STOPPED_ASKED]: "Stopped." };
 export const GO_ON_MADE = "Accounts made, no USDC in. Press Finish launch later.";
 export const GO_ON_BUFFERED = "Your market and insurance stake are there. Press Finish launch later. Launching again makes a second market and pays again.";
 export const GO_ON_MARKET = "Your market is there. Press Finish launch later. Launching again makes a second market and pays again.";
 export const REFUSED_MADE = "None of your USDC went into this launch: only the rent of its accounts is spent.";
 export const REFUSED_BUFFERED = "Your stake is still in the insurance fund of this launch's market: withdraw it in your portfolio. If the token passes again, Finish launch goes on.";
 export const NOT_FINISHED = "You have a market on this token that is not open yet, and your money is in it. Press Finish launch to go on with it. Nothing new was sent.";
+/** the same to somebody who pressed Finish launch on another one of this token: both have a button of that name */
+export const OTHER_FIRST = "Your other launch of this token has your money in it. Finish that one first, or withdraw its stake in your portfolio. Nothing new was sent.";
+/** a launch that has only its accounts, and the token's market was opened meanwhile */
+export const SECOND_BY_FINISH = "You have an open market on this token. Finishing makes a second one and pays again. For that, press Finish launch again.";
 /** the same, found on the chain and not among this browser's notes: there is no Finish launch here, and the next press is the yes (LaunchTokenPanel) */
 export const OPEN_ELSEWHERE = "You have an unopened market on this token, with your money in it, from another browser. Finish it there, or withdraw your stake in your portfolio. For a second one, press Launch again.";
 export const OPEN_UNTOLD = "You have an unopened market with your money in it, maybe on this token. Finish it where you started, or withdraw your stake in your portfolio. To launch anyway, press Launch again.";
@@ -80,6 +84,8 @@ export const JUST_OPENED = "Your market on this token just opened elsewhere. No 
 export const UNCHECKED = "Your other markets could not be checked, so no market was paid for. Press Launch again.";
 /** the same said to somebody who pressed Finish launch: that is the button to press again */
 export const byFinish = (text: string): string => text.replace("press Launch again", "press Finish launch again").replace("Press Launch again", "Press Finish launch again");
+/** after one of these the next Finish launch of the same launch is the yes (LaunchTokenPanel) */
+export const FINISH_AGAIN = (): string[] => [byFinish(OPEN_ELSEWHERE), byFinish(JUST_OPENED), SECOND_BY_FINISH];
 /** the refusals a creator can meet in the price step, in plain words */
 const PLAIN: Record<number, string> = {
   983: ROSE, 300: PRICE_GONE, 965: PRICE_GONE, 301: "The price servers disagree by too much right now. Nothing more was sent. Press Finish launch again in a minute.",
@@ -132,11 +138,11 @@ async function settle(d: TokenLaunchDeps, p: PendingLaunch): Promise<TokenLaunch
 }
 
 /** no launch in this browser's notes is in the way. Money of theirs is in a market on this very token: a second one is made only by somebody who was told (another tab, or a list that is not read yet, tells nobody) */
-async function noneStopped(d: TokenLaunchDeps, a: TokenLaunchArgs, /** this press has sent the feed's rent */ paid = false): Promise<void> {
-  const creator = d.wallet.publicKey, rent = paid ? RENT_IN : "";
+async function noneStopped(d: TokenLaunchDeps, a: TokenLaunchArgs, /** this press has sent the feed's rent */ paid = false, finish = false): Promise<void> {
+  const creator = d.wallet.publicKey, rent = paid ? RENT_IN : "", says = finish ? OTHER_FIRST : NOT_FINISHED;
   for (const p of await notesOf(d, creator)) {
     const was = await settle(d, p); if (was === "unknown") throw new LaunchPaused(UNKNOWN_FIRST + rent);
-    if (typeof was === "object" && !a.another && p.mint === a.mint && was.buffered && !was.taken && !was.oldTerms && was.stage !== "closed" && !(was.stage === "priced" && (await readEnableChain(d.ctx, was.market!, creator)).stage !== "no-risk")) throw new LaunchPaused(paid ? NOT_FINISHED.replace("Nothing new was sent.", "No second market was paid for.") + rent : NOT_FINISHED);
+    if (typeof was === "object" && !a.another && p.mint === a.mint && was.buffered && !was.taken && !was.oldTerms && was.stage !== "closed" && !(was.stage === "priced" && (await readEnableChain(d.ctx, was.market!, creator)).stage !== "no-risk")) throw new LaunchPaused(paid ? says.replace("Nothing new was sent.", "No second market was paid for.") + rent : says);
   }
 }
 /** the same from the chain, for what the notes of this browser do not know. `finish`: the press goes on with a launch whose accounts are there. What cannot be shown to be of this token does not stop that one: it would at every press, and the way on would be to pay the accounts again. `feed`: this token's. `paid`: this press has sent the feed's rent. Returns this wallet's open markets on the token; `before`: those at the press, and one that is new since then came from another tab, whose press was the same wish */
@@ -154,6 +160,7 @@ async function noneStoppedThere(d: TokenLaunchDeps, a: TokenLaunchArgs, feed: Pu
         if ((await readEnableChain(d.ctx, st.market!, creator)).stage !== "no-risk") open.add(st.market!.toBase58()); else if (!known && await hasBuffer(d.ctx, creator, st.market!)) throw new LaunchPaused(say(OPEN_ELSEWHERE) + rent);
       }
     }
+    if (finish && !before && open.size) throw new LaunchPaused(SECOND_BY_FINISH);
     if (before && [...open].some((m) => !before.has(m))) throw new LaunchPaused(say(JUST_OPENED) + rent);
   } catch (e) {
     if (e instanceof LaunchPaused) throw e;
@@ -288,7 +295,7 @@ async function payRent(d: TokenLaunchDeps, mint: string, feed: PublicKey, lampor
     if (is === "paid") return false;
     if (is === null) { keepAsking(d.store, feed, now()); break; } // at once: another tab may be here at this very moment
     looked ??= now();
-    if (d.stopped?.()) throw new LaunchPaused("Stopped. Press Launch to go on."); // another tab's wallet is still asked for the rent: nothing is paid
+    if (d.stopped?.()) throw new LaunchPaused(STOPPED_ASKED); // another tab's wallet is still asked for the rent: nothing is paid
     d.onStatus?.(ASKED_ELSEWHERE);
     await sleepOf(d)(LOOK_MS);
   }
@@ -373,7 +380,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     if (!free) throw new LaunchPaused(OTHER_TAB);
     let made: Made;
     try {
-      await noneStopped(d, a, paid); await noneStoppedThere(d, a, new PublicKey(o.feed), paid, !first, mine);
+      await noneStopped(d, a, paid, !first); await noneStoppedThere(d, a, new PublicKey(o.feed), paid, !first, mine);
       on("market");
       made = await createMarket(d, env, a, new PublicKey(o.feed), maxOiFor(cap < read.capUsd ? cap : read.capUsd, read.limPrice), openPlan, first ? null : relay)
         .catch((e: unknown) => { throw paid && e instanceof LaunchPaused && e.message === UNKNOWN_FIRST ? new LaunchPaused(UNKNOWN_FIRST + RENT_IN, { cause: e }) : e; });

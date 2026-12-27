@@ -74,10 +74,10 @@ it.skipIf(!process.env.LEAN_SDK).each(SEEDS.flatMap((s, i) => [[s, POOLS[i % 3]!
 }, 240_000);
 
 
-import { capLine } from "@/lib/engine/addons/views/user-price";
+import { capLeft } from "@/lib/engine/addons/views/limits";
 /** what the box offers of a side held by the token's own limit is counted at the market's price, by the program and by the page, also while the servers stand above it */
 it.skipIf(!process.env.LEAN_SDK).each([0n, 40n, 60n, 80n, 95n])("the token's limit of $200 a side, servers %i bps above the market: the largest order that is offered fills, and the page says nothing against it", async (g) => {
   const s = await world(100n * U, 10_000n * U), a = await s.trader(); s.desk.capUsd = 200n * U; await a.put(500n * U); const mark = s.mark(), now = mark + (mark * g) / 10_000n; s.desk.price = now;
   const v = (await a.view())!, k = s.w.market(s.x.market), base = basePrice([now, now, now], mark, true), l = { limits: (await a.limits())!, mark, base, capUsd: 200n * U, held: 0n, buys: true, feeBps: 10n, money: v.account.equity, room: k.maxOi - k.oiLong }, most = largestPart(l, 500n * U);
-  expect(most).toBeGreaterThan(U); expect(capLine({ capUsd: 200n * U }, mark, 0n, most)).toBeNull(); expect(await a.order(most, true)).toMatchObject({ ok: true });
+  expect(most).toBeGreaterThan(U); expect(capLeft({ ...l.limits, capUsd: 200n * U }, true)).toBeGreaterThanOrEqual(most); expect(await a.order(most, true)).toMatchObject({ ok: true });
 }, 60_000);
