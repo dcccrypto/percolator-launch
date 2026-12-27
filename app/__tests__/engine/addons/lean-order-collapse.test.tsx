@@ -4,7 +4,7 @@ import { describe, it, expect } from "vitest";
 import { PublicKey } from "@solana/web3.js";
 
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
-import { limitsView, maxOrderQty, type LimitsInput, type RiskCfg } from "@/lib/engine/addons/views/limits";
+import { limitsView, maxOrderQty, previewOrder, type LimitsInput, type RiskCfg } from "@/lib/engine/addons/views/limits";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import { tradeGate } from "@/lib/engine/addons/views/quote";
@@ -33,6 +33,12 @@ describe("order size (F2)", () => {
     expect(g.block).toContain(`too large: max about ${formatUnits(max, 6, 6)}`);
     expect(g.block).not.toMatch(/wait for the next update/);
     expect(tradeGate(input, true, max).block).toBeNull();
+  });
+  it("a position that is turned round: the most is what it closes and a whole side behind it, and one more is refused", () => {
+    for (const buys of [true, false]) {
+      const has = 25n * U, i = { ...input, capUsd: 3_000n * U, cfg: { ...input.cfg, rcLong: buys ? 0n : has, rcShort: buys ? has : 0n }, lpSigned: buys ? has : -has, market: { ...input.market, oiLong: has, oiShort: has }, taker: { signed: buys ? -has : has, recSigned: buys ? -has : has } } as LimitsInput;
+      const max = maxOrderQty(i, { buys, equity: 10n ** 30n }); expect(max).toBe(55n * U); expect([previewOrder(i, { buys, qty: max, equity: 10n ** 30n }).ok, previewOrder(i, { buys, qty: max + 1n, equity: 10n ** 30n }).ok]).toEqual([true, false]);
+    }
   });
   it("no room at all on a side (capacity 0): says so and does not tell the user to try a smaller size", () => {
     const g = tradeGate({ ...input, lpEquity: 0n }, true, U);

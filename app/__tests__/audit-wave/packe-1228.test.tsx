@@ -34,3 +34,12 @@ describe("four guards that no row noticed on 27 Dec", () => {
   it("C-174: this side whole is over the limit, the other is not: nothing opens", () => expect(sideLeft(10n * U, side(13n, 9n, 5n), true)).toBe(0n));
   it("C-175: the other side whole is over the limit, this one is not: nothing opens", () => expect(sideLeft(10n * U, side(6n, 11n, 5n), true)).toBe(0n));
 });
+describe("a visitor without a wallet: the seat is not known (undefined)", () => {
+  it.each(["100", "0.01", "6", "250000", "1e9", "x"])("types %s, moves the leverage, takes the other side and a market with little room: the page stays, and nothing can be sent", (typed) => {
+    acc.wallet = null; acc.tokenBalance = null as never; const seen = { ...desk, view: undefined, mayTrade: false, knows: false } as unknown as SeatDesk;
+    for (const buys of [true, false]) for (const o of [{}, { limitsInput: { ...limits, lpEquity: 60n * U } }, { limitsInput: null }, { margins: null }] as object[]) for (const lane of [seen.lane, { ...seen.lane, prices: [] }, { ...seen.lane, prices: [P] }, { ...seen.lane, capUsd: 0n }, { ...seen.lane, away: true, alive: 0, prices: [], slot: null, capUsd: null, minUsd: null }] as SeatDesk["lane"][]) {
+      render(<SeatTicket it={item(o)} d={{ ...seen, lane }} buys={buys} setBuys={() => {}} />); set("seat-money", typed); const lever = screen.queryByTestId("seat-lever"); if (lever) fireEvent.change(lever, { target: { value: "3" } });
+      expect((screen.getByTestId("seat-money") as HTMLInputElement).value).toBe(typed); cleanup(); __forgetTypedForTest();
+    }
+  });
+});

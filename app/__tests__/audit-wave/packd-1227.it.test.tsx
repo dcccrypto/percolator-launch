@@ -71,6 +71,29 @@ it.skipIf(!SDK).each([[197n, "150"], [196n, "40"], [199n, "8"]] as const)("other
   const s = await scene(CAP), t = await s.trader(); await t.put(U); await fill(s, true, usd * U); const r = await ask(s, t, true, type, CAP); expect(r).toMatchObject({ offer: null, sends: false, fills: false, code: 1051, why: "No room right now" }); expect(r.stop).toMatch(/^This side of the market is full right now\. More room opens as others close\. The limit follows/);
 }, 90_000);
 
+/** a position that is turned round with far too much: what the sentence names, in dollars or in tokens, and what the box and the programs say to that figure and to 3 % more */
+async function turned(s: W, t: T, cap: bigint, tokens: boolean) {
+  const v = (await t.view())!, held = heldOf(v), buys = held < 0n, k = s.w.market(s.x.market), L = { ...(await t.limits()), capUsd: cap } as any, S = s.desk.price;
+  const item = { address: s.x.market, label: "T", asset: "T", unitExp: 0, markPrice: k.markPrice, limitsInput: L, limits: limitsView(L), coreState: k, margins: { imBps: k.imBps, mmBps: k.mmBps, tradeFeeBps: k.tradeFeeBps }, position: null, status: 0, funding: { kind: "none" }, trading: { stage: "ready" } } as never;
+  const d = { view: v, readError: null, lane: { alive: 3, away: false, slot: s.w.slot, prices: [S, S, S], capUsd: cap, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, trade: async () => true } as never;
+  acc.wallet = t.me; acc.tokenBalance = t.has(); const h = renderHook(() => useSeatOrder({ it: item, d, buys })), now = () => h.result.current;
+  if (tokens) act(() => now().swap()); act(() => now().typeSize("90000")); const said = now().stop ?? "", why = now().why, sent0 = now().canSend;
+  const named = /^This order is too large: up to \$?([\d.,]+)(?: T)? right now\.$/.exec(said)?.[1]?.replace(/,/g, "") ?? null; if (named) act(() => now().typeSize(named));
+  const { canSend, stop, q, inUsd } = now(); cleanup(); __forgetTypedForTest(); const over = named ? await t.order((q! * 103n) / 100n, buys) : null, r = canSend ? await t.order(q!, buys) : null;
+  const least = named || canSend ? null : await t.order((5_050_000n * U) / S + 1n + abs(held), buys); // no figure: is there really nothing to open?
+  return { least: least?.ok ?? null, said, why, sent0, inUsd, named: named !== null, stop, sends: canSend, over: over?.ok ?? null, fills: r?.ok ?? false, code: r?.code ?? 0, q, held };
+}
+// council D of 27 Dec, round 7, 1: pool, what others hold on the side that opens, the own position and its leverage, the signed limit
+it.skipIf(!SDK).each([[1_000n, 140, 25, 1.7, 100_000n], [2_500n, 0, 100, 1.2, 100_000n], [20_000n, 0, 150, 1, 200n], [20_000n, 0, 190, 1, 200n], [20_000n, 120, 60, 1, 200n]] as const)("a position turned round, pool $%i, others $%i, own $%i at %dx, limit $%i: the most that is named is one count, the box takes it and the programs fill it, and not 3 % more", async (pool, others, own, lev, capUsd) => {
+  for (const [long, tokens] of [[false, false], [true, true], [true, false], [false, true]] as const) {
+    const cap = capUsd * U, s = await scene(cap, pool), t = await s.trader(); await t.put(BigInt(Math.floor((own / lev + 1.5) * 1e6))); expect(await t.order((BigInt(own) * U * U) / s.mark(), long)).toMatchObject({ ok: true }); if (others) await fill(s, !long, BigInt(others) * U);
+    expect(await turned(s, t, cap, tokens), `long ${long} tokens ${tokens}`).toMatchObject({ named: true, why: "Too large right now", sent0: false, inUsd: !tokens, stop: null, sends: true, over: false, fills: true });
+  }
+}, 180_000);
+it.skipIf(!SDK).each([[199n, 300], [197n, 0]] as const)("a position turned round, others hold $%i of the other side's 200, the price up %i bps: no room for the smallest order there, so no figure is named and the sentence says that the side is full", async (usd, move) => {
+  const s = await scene(CAP), t = await s.trader(); await t.put(80n * U); expect(await t.order((60n * U * U) / s.mark(), false)).toMatchObject({ ok: true }); await fill(s, true, usd * U); up(s, move); const r = await turned(s, t, CAP, false); expect(r).toMatchObject({ named: false, sent0: false }); expect(r.said).toMatch(/^This side of the market is full right now\./);
+}, 60_000);
+
 // ---- by dice
 const rnd = (seed: number) => { let x = seed * 2654435761 >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; }; };
 const SEEDS = Number(process.env.DICE ?? 24), FROM = Number(process.env.DICE_FROM ?? 1);
@@ -96,3 +119,22 @@ it.skipIf(!SDK)(`${SEEDS} markets by dice, both sides filled anyhow, the price a
   }
   process.env.DICE && console.log(JSON.stringify(seen)); expect(bad).toEqual([]); if (SEEDS >= 24) { expect(seen.offers).toBeGreaterThan(2); expect(seen.adds).toBeGreaterThan(2); expect(seen.turns).toBeGreaterThan(1); expect(seen.full).toBeGreaterThan(2); }
 }, 600_000);
+const TURNS = Number(process.env.TURNS ?? 12);
+it.skipIf(!SDK)(`${TURNS} positions turned round by dice, long and short, small and large money, any limit, both sides filled anyhow: a figure that is named is taken and filled, 3 % more is refused, and without a figure nothing opens`, async () => {
+  const bad: string[] = [], seen = { named: 0, none: 0, long: 0, tokens: 0, limit: 0, pool: 0, core: 0 };
+  for (let seed = FROM; seed < FROM + TURNS; seed++) {
+    const r = rnd(seed + 50_000), pick = <X,>(a: readonly X[]) => a[Math.floor(r() * a.length)]!; let step = "";
+    try {
+      const what = pick(["limit", "pool", "core"] as const), pool = what === "pool" ? pick([1_000n, 2_500n]) : 20_000n, side = what === "pool" ? pool : pick([200n, 500n, 900n]), cap = (what === "limit" ? side : 100_000n) * U, s = await scene(cap, pool), units = (usd: number) => (BigInt(Math.floor(usd * 1e6)) * U) / s.mark();
+      if (what === "core") setMax(s, units(Number(side)));
+      const long = r() < 0.5, tokens = r() < 0.5, own = Math.max(6, Math.min(Number(side), 900) * (0.05 + 0.8 * r()) * (what === "pool" ? 0.4 : 1)), lev = pick([0.2, 1, 1.4, 2]), t = await s.trader(); await t.put(BigInt(Math.floor((own / lev + 1.5) * 1e6)));
+      const o = await t.order(units(own), long); if (!o.ok) { step = `own no ${o.code}`; continue; }
+      for (const [b, f] of [[true, pick([0, 0, 0.3, 0.7, 0.995])], [false, pick([0, 0, 0.3, 0.7, 0.995])]] as const) { const usd = Number(side) * f; if (usd < 6) continue; const x = await s.trader(); await x.put(BigInt(Math.floor(3e6 * usd))); const y = await x.order(units(usd), b); step += `${b ? "L" : "S"}${f}${y.ok ? "" : " no"} `; }
+      up(s, pick([0, 0, 40, -40, 300, -300]));
+      const v = await t.view(); if (!v || v.account.equity <= 0n || heldOf(v) === 0n) continue; const x = await turned(s, t, cap, tokens); seen[what]++; if (long) seen.long++; if (tokens) seen.tokens++; if (x.named) seen.named++; else seen.none++;
+      const at = `seed ${seed} ${what} ${side} pool ${pool} own ${own.toFixed(0)} at ${lev} long ${long} tokens ${tokens} [${step}]: "${x.said}" then "${x.stop}" q ${x.q}`;
+      if (x.sent0) bad.push(`${at} TOOK 90,000`); if (x.named && (!x.sends || !x.fills)) bad.push(`${at} NAMED, sends ${x.sends} fills ${x.fills} ${x.code}`); if (x.over) bad.push(`${at} 3 % MORE FILLS`); if (x.least) bad.push(`${at} NO FIGURE, SMALLEST FILLS`);
+    } catch (e) { bad.push(`seed ${seed} [${step}] threw ${(e as Error).message}`); }
+  }
+  process.env.TURNS && console.log(JSON.stringify(seen)); expect(bad).toEqual([]); if (TURNS >= 12) expect(seen.named).toBeGreaterThan(5);
+}, 900_000);
