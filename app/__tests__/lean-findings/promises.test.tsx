@@ -56,11 +56,17 @@ describe("takes more than shown / false program promises", () => {
     const shownInput = (screen.getByTestId("seat-money") as HTMLInputElement).value;
     expect(shownInput).toBe("12.34");
 
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "10" } });
+    expect(screen.getByTestId("seat-pays").textContent).toContain("$12.34");
     fireEvent.click(screen.getByTestId("seat-submit"));
 
     // Expected: signed deposit amount <= 12.34 USDC (12_340_000n) as shown in the input box — NOT 12_349_999n!
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.amount).toBeLessThanOrEqual(12_340_000n);
+    expect(sent[0]!.amount).toBe(12_340_000n);
+
+    // and typed past the cent: still whole cents, never rounded up
+    cleanup(); __forgetTypedForTest(); render(<SeatTicket it={it0} d={d} buys={true} setBuys={() => {}} />);
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "12.349999" } });
+    fireEvent.click(screen.getByTestId("seat-submit"));
+    expect(sent[1]!.amount).toBe(12_340_000n);
   });
 });

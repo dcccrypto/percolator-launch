@@ -11,7 +11,7 @@ vi.mock("@/lib/engine/addons/held", async (o) => ({ ...(await o<object>()), gain
 vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>()), listPartial: () => h.short }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 vi.mock("@/lib/engine/addons/seat/plans", () => {
-  const p = (label: string) => async (a: { pool: unknown }) => { h.sent.push(label === "take" || label === "part" ? a.pool : label); return { label, instructions: [], signers: [] }; };
+  const p = (label: string) => async (a: { pool: unknown }) => { h.sent.push(label === "take" || label === "part" ? a.pool : label); return { label, instructions: [], signers: [], ...(label === "take" ? { amount: 42_000_000n, closes: true } : {}) }; };
   return { onPyth: async () => false, planOf: Object.fromEntries(["close", "again", "all", "finish", "cancel", "clear", "end", "take", "part"].map((x) => [x, p(x)])) };
 });
 vi.mock("@/lib/engine/addons/seat/read", async (orig) => ({ ...(await orig<object>()), seatAfter: async () => ({ held: h.stays ? h.left : 0n, asked: h.stays && h.left < 5n }), readSeatView: async () => ({ account: { positions: h.owed ? [] : [{ side: "long", size: 5n }] } }) }));
@@ -34,17 +34,17 @@ it("shows only what no market on the page holds, and takes it out", async () => 
   const listed = add(5n), gone = add(42n); show([{ riskCfg: listed.rcfg }, { riskCfg: null }]);
   await waitFor(() => expect(screen.getAllByTestId("closed-seat")).toHaveLength(1));
   expect(screen.getByTestId("closed-seat-worth").textContent).toBe("$42.00"); fireEvent.click(screen.getByTestId("closed-seat-take"));
-  await waitFor(() => expect(screen.getByTestId("closed-seats-said").textContent).toMatch(/Withdrawn/)); expect(h.sent).toEqual([gone.pool]);
+  await waitFor(() => expect(screen.getByTestId("closed-seats-said").textContent).toBe("$42.00 went to your wallet.")); expect(h.sent).toEqual([gone.pool]);
 });
 it("nothing before the markets are read, nothing when all is listed", async () => {
   const s = add(5n), a = show(null); await new Promise((r) => setTimeout(r, 30)); expect(a.container.textContent).toBe(""); cleanup();
   const b = show([{ riskCfg: s.rcfg }]); await new Promise((r) => setTimeout(r, 30)); expect(b.container.textContent).toBe("");
 });
 it("one that cannot be read is said, and does not hide the others", async () => {
-  add(new Error("x")); add(7n, 1); show([]); await waitFor(() => expect(screen.getByTestId("closed-seats-unread").textContent).toMatch(/^One account/)); expect(screen.getByTestId("closed-seat-take").textContent).toBe("Withdraw free");
+  add(new Error("x")); add(7n, 1); show([]); await waitFor(() => expect(screen.getByTestId("closed-seats-unread").textContent).toMatch(/^One account/)); expect(screen.getByTestId("closed-seat-take").textContent).toBe("Send what is free to wallet");
 });
 
-it("a position there is closed first: asked, waited for, finished by the wallet when nobody does it, and asked again when that ran out; then withdrawn", async () => {
+it("a position there is closed first: asked, waited for, finished by the wallet when nobody does it, and asked again when that ran out; then sent to the wallet", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     const s = add(7n, 1), said = () => screen.getByTestId("closed-seats-said").textContent, later = async (slots: number) => { h.slot += slots; h.priced = BigInt(h.slot); await vi.advanceTimersByTimeAsync(4_000); };
@@ -59,7 +59,7 @@ it("a position there is closed first: asked, waited for, finished by the wallet 
     await later(20); expect(screen.getByTestId("closed-seat-cancel")).toBeTruthy(); expect(screen.queryByTestId("closed-seat-close")).toBeNull();
     await later(80); expect(screen.queryByTestId("closed-seat-end")).toBeNull(); fireEvent.click(screen.getByTestId("closed-seat-close")); await vi.advanceTimersByTimeAsync(10); expect(h.sent).toEqual(["close", "finish", "finish", "finish", "again"]);
     patch(s, { positions: [], status: undefined }); s.asked = false;
-    await later(1); await vi.advanceTimersByTimeAsync(30_000); expect(screen.queryByTestId("closed-seat-close")).toBeNull(); expect(screen.getByTestId("closed-seat-take").textContent).toBe("Withdraw all");
+    await later(1); await vi.advanceTimersByTimeAsync(30_000); expect(screen.queryByTestId("closed-seat-close")).toBeNull(); expect(screen.getByTestId("closed-seat-take").textContent).toBe("Send to wallet");
     fireEvent.click(screen.getByTestId("closed-seat-take")); await vi.advanceTimersByTimeAsync(10); expect(h.sent.at(-1)).toBe(s.pool);
   } finally { vi.useRealTimers(); }
 });
@@ -104,8 +104,8 @@ it("the list was short at first and whole at the next look: the seat is read aga
 });
 it("a gain that only the end can pay (fa-2): the button says what it does to the market, and the line says why", async () => {
   const s = add(7n), of = h.accounts.get(s.portfolio.toBase58()) as object; h.stuck = true; h.priced = -5_000n; h.accounts.set(s.portfolio.toBase58(), { ...of, status: 0, capital: 7n * U }); h.owed = true; show([]);
-  const b = await screen.findByTestId("closed-seat-end"); expect(b.textContent).toBe("End the market"); expect(screen.getByTestId("closed-seat-why").textContent).toMatch(/still owes you a gain.*You can end the market: everybody in it then leaves at its last price/); expect(screen.getByTestId("closed-seat-take").textContent).toBe("Withdraw all");
-  fireEvent.click(b); await waitFor(() => expect(h.sent).toEqual(["end"])); await waitFor(() => expect(screen.getByTestId("closed-seats-said").textContent).toBe("The market has ended. Now withdraw.")); cleanup();
+  const b = await screen.findByTestId("closed-seat-end"); expect(b.textContent).toBe("End the market"); expect(screen.getByTestId("closed-seat-why").textContent).toMatch(/still owes you a gain.*You can end the market: everybody in it then leaves at its last price/); expect(screen.getByTestId("closed-seat-take").textContent).toBe("Send to wallet");
+  fireEvent.click(b); await waitFor(() => expect(h.sent).toEqual(["end"])); await waitFor(() => expect(screen.getByTestId("closed-seats-said").textContent).toBe("The market has ended. Now send your money to your wallet.")); cleanup();
 });
 
 it("money that could not be looked for is said, never shown as none", async () => {

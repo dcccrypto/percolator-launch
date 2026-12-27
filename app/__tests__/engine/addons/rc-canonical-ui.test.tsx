@@ -13,7 +13,7 @@ vi.mock("next/navigation", async () => (await import("../helpers/trade-page")).n
 vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helpers/trade-page")).shared(orig));
 
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-import { renderTrade, byId, typeSize, someone, page } from "../helpers/trade-page";
+import { renderTrade, byId, someone, page } from "../helpers/trade-page";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
@@ -33,7 +33,7 @@ describe("/trade: orders go to the item's risk controller", () => {
   it("the order box trades through the item's cfg", async () => {
     const trade = vi.fn(async () => true); page.desk = { trade };
     await renderTrade(item({ bySeat: true, status: 0, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n } }), { wallet: someone(), LeanTrade });
-    typeSize("10");
+    fireEvent.change(byId("seat-money"), { target: { value: "10" } });
     fireEvent.click(byId("seat-submit"));
     expect(trade).toHaveBeenCalledTimes(1);
     expect(page.of?.riskCfg).toBe(canonical);

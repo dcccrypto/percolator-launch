@@ -67,18 +67,20 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); _resetFeeds(); _resetStore(); delete process.env.NEXT_PUBLIC_LEAN_INDEXER_URL; });
 
 describe("R1 the pushed mark must not decide a signed amount", () => {
+  const amounts: (bigint | undefined)[] = [];
   const press = (pushed: bigint | null) => {
     __forgetTypedForTest(); // the box keeps what was typed until the order before it is answered
     render(<LeanAppProvider><LeanTrade market={addr.toBase58()} /></LeanAppProvider>);
     if (pushed) act(() => { setConnected(true); beat(); push(pushed); });
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "10" } }); // the box starts in dollars
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "10" } }); // $10 at 1x
     fireEvent.click(screen.getByTestId("seat-submit"));
-    const c = h.trade.mock.calls[0]; cleanup(); return c?.[0]?.qty as bigint;
+    const c = h.trade.mock.calls[0]; amounts.push(c?.[1]?.amount); cleanup(); return c?.[0]?.qty as bigint;
   };
   it("a $10 order signs the same quantity with and without a hostile pushed mark", () => {
     const quietQty = press(null); h.trade.mockClear(); _resetStore();
     const liveQty = press(1n * U); // chain 100, pushed 1
-    expect(quietQty).toBe(100_000n);
+    expect(quietQty).toBe(99_700n); // $10 at 1x and the chain's $100: the 0.2 % spread and the 0.1 % fee are inside it
+    expect(amounts).toEqual([undefined, undefined]); // money that waits in the seat is used first: the wallet is asked for nothing, both times
     expect(liveQty).toBe(quietQty);
   });
 });

@@ -34,7 +34,7 @@ const leg = { marketId: "x", side: "long", size: 1n * U, notional: P, pnl: 0n, m
 const view = (held: boolean) => ({ address: at, seat: { asked: false, askTime: 0n, askSlot: 0n, keys: [], portfolio: at }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: held ? [leg] : [] } });
 let sent: unknown[][];
 const desk = (held: boolean, prices: bigint[]) => ({ view: view(held), readError: null, lane: { alive: 3, away: false, slot: 1000n, prices, capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, far: null, dropFar: () => {},
-  trade: async (w: unknown) => { sent.push(["trade", w]); return true; }, close: async (...a: unknown[]) => { sent.push(["close", ...a]); return true; }, enter: async (a: bigint) => { sent.push(["enter", a]); return true; }, leave: async (a: bigint) => { sent.push(["leave", a]); return true; },
+  trade: async (w: unknown, cash?: { amount: bigint }) => { sent.push(["trade", w, cash?.amount]); return true; }, close: async (...a: unknown[]) => { sent.push(["close", ...a]); return true; }, enter: async (a: bigint) => { sent.push(["enter", a]); return true; }, leave: async (a: bigint) => { sent.push(["leave", a]); return true; },
   askClose: async () => true, removeKey: async () => true, settleClose: async () => true, dropClose: async () => true, clear: async () => true });
 const market = (held: boolean) => ({ address: at, label: "BONK", asset: "1000BONK", displaySymbol: "1000BONK", mint: MINT, unitExp: -9, markPrice: P, bySeat: true, seat: view(held), limitsInput: fixtureLimits, limits: limitsView(fixtureLimits), margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n },
   riskCfg: Keypair.generate().publicKey, relayCfg: null, position: held ? { side: "long", notional: P } : null, status: 0, funding: { kind: "none", rule: "" }, trading: tradingStateOf({ cfg: { rxLong: me, rxShort: me, lpAuth: me }, lpEquity: 1000n * U, rx: { long: RX_DEPOSIT, short: RX_DEPOSIT } } as never), nowSlot: 1000n, oracle: { dtSlots: 1n, maxStalenessSlots: 1000n } }) as unknown as MarketItem;
@@ -60,16 +60,18 @@ async function walk(o: { live: boolean; held: boolean; prices: bigint[] }) {
   note();
   for (const buys of [true, false]) {
     fireEvent.click(id(buys ? "seat-side-long" : "seat-side-short")); await push(); note();
-    for (const c of o.held && !buys ? ["seat-share-25", "seat-share-75", "seat-size-max", "seat-size-unit", "seat-size-max", "seat-size-unit"] : ["seat-money-pct-25", "2", "seat-money-pct-75", "seat-size-max", "seat-size-unit", "seat-size-max", "seat-size-unit", "1.5", "seat-money-max"]) {
+    const closes = o.held && !buys; // the other side of a position: a size; else an amount of money and a leverage
+    for (const c of closes ? ["seat-share-25", "seat-share-75", "seat-size-max", "seat-size-unit", "seat-size-max", "seat-size-unit"] : ["seat-money-pct-25", "2", "seat-money-pct-75", "1.5", "seat-money-max"]) {
       if (/^[\d.]+$/.test(c)) fireEvent.change(id("seat-lever"), { target: { value: c } }); else fireEvent.click(id(c)); await push(); note();
     }
-    fireEvent.change(id("seat-size-input"), { target: { value: "100" } }); await push(); note();
+    fireEvent.change(id(closes ? "seat-size-input" : "seat-money"), { target: { value: "100" } }); await push(); note();
     expect(id("seat-submit").disabled).toBe(false); fireEvent.click(id("seat-submit")); await push(); note();
     __forgetTypedForTest(); r.rerender(ui(String(buys))); await push();
   }
   // the close sheet, from the order box's line and then from the table
   if (o.held) {
-    for (const c of ["seat-open-close", "seat-close-25", "seat-close-50", "seat-close"]) fireEvent.click(id(c));
+    fireEvent.click(id("seat-open-close"));
+    for (const share of [25, 50, 100]) { const n = sent.length; fireEvent.click(id(`seat-close-${share}`)); expect(sent).toHaveLength(n); fireEvent.click(id("seat-close")); } // choosing sends nothing
     fireEvent.click(within(screen.getByTestId("close-here")).getByRole("button", { name: "Close" }));
     for (const c of ["lean-position-close", "seat-close"]) fireEvent.click(id(c));
   }
@@ -85,7 +87,7 @@ describe("a hostile live price reaches the eye and nothing else", () => {
       const quiet = await walk({ live: false, held, prices: [...prices] }), live = await walk({ live: true, held, prices: [...prices] });
       expect([quiet.seenLive, live.seenLive]).toEqual([false, true]); // it did arrive
       expect(live.worth === quiet.worth).toBe(!held); if (held) expect(live.seenPnl).not.toBe(quiet.seenPnl);
-      expect(quiet.sent.filter((x) => x[0] === "trade")).toHaveLength(2); if (held) expect(quiet.sent.filter((x) => x[0] === "close")).toHaveLength(4);
+      expect(quiet.sent.filter((x) => x[0] === "trade")).toHaveLength(2); if (held) expect(quiet.sent.filter((x) => x[0] === "close").map((x) => x[2])).toEqual([25, 50, 100, 100]);
       expect(live.sent).toEqual(quiet.sent); expect(live.said).toEqual(quiet.said);
     });
 });
