@@ -45,6 +45,8 @@ describe("the token service's allowance", () => {
   it("a launch without the rent is a question like a quote: saying it is no quote opens nothing", async () => {
     await Promise.allSettled(Array.from({ length: 40 }, () => ask(w.add().mint, "203.0.113.50", false)));
     expect(w.requests.filter((r) => r.url.includes("dexscreener"))).toHaveLength(DEX_PARTS.asked.caller);
+    // and it takes them from what quotes have, never from what is kept for launches whose rent is paid
+    expect(new Set((globalThis as { __dexSent?: { share: string }[] }).__dexSent!.map((x) => x.share).filter((x) => !x.startsWith("mint:")))).toEqual(new Set(["asked"]));
   });
   it("the parts leave something for paid launches, and callers without an address are not one caller", async () => {
     expect(DEX_PARTS.other.all + DEX_PARTS.asked.all).toBeLessThanOrEqual(240);
