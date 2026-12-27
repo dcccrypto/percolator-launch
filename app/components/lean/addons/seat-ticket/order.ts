@@ -71,7 +71,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const bet: Omit<Lever, "money"> | null = it.limitsInput && it.margins && base > 0n ? { limits: it.limitsInput, mark: it.markPrice, base, capUsd, held: adds ? holds : 0n, turns, buys, feeBps: it.margins.tradeFeeBps, ...(room_ !== null ? { room: room_ } : {}) } : null;
   /** less than this is no order: what money carries below it is nothing */
   const fewest = lane.minUsd || 10_000n, /** the money that the leverage is said for while nobody has chosen any: so little that the room of a side is not what ends it */ some = fewest * 2n > 10_000_000n ? fewest * 2n : 10_000_000n,
-    /** the smallest order in contracts, as the box makes it */ fewestQ = base > 0n ? openQty(fewest, base, lane.minUsd, lane.prices[0]) : 0n;
+    /** the smallest order in contracts, as the box makes it */ fewestQ = base > 0n ? openQty(fewest, base, lane.minUsd, lane.prices[0]) : 0n, /** and with what is held back for a moving price: a side with less room than this is full */ stepQ = fewestQ + fewestQ / 100n;
   /** what the wallet has to add for `m`, to the last digit that was typed; the market with that money in it, as the program will count it; and what `m` carries there */
   const addOf = (m: bigint) => (m > freeHere ? m - cents(freeHere) : 0n), whole = (m: bigint): Lever => ({ ...bet!, money: counted + addOf(m), owed });
   const reach = (m: bigint) => { const l = whole(m), most = largestPart(l, m); const none = most < fewestQ, top = none ? null : partOpening(l, m, most); return { most: none ? 0n : most, max: top ? tenths(top.levX100) : 0, /** what ends it, also below the smallest order */ ends: most }; };
@@ -109,7 +109,8 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   // money that is chosen has to carry the size by itself; a size without it only has to be one the program takes
   const after = adds && chosen !== null ? part : part ?? all;
   const over = opens && added > 0n && (lever ? !after : max !== null && max > 0n && q! * 100n > max * 101n);
-  const tooBig = over && max !== null && max > 0n ? `The most you can open ${adds && chosen ? `with ${usd(chosen)}` : "now"} is about ${inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}.` : null;
+  /** turned round, and nothing of the other side can be had: `max` is only what the order closes */
+  const onlyCloses = turns > 0n && max === turns, tooBig = over && max !== null && max > 0n && !onlyCloses ? `The most you can open ${adds && chosen ? `with ${usd(chosen)}` : "now"} is about ${inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}.` : null;
   // the side has room for less than the amount: the rest of the money would leave the wallet and buy nothing. `fits` is the least money that makes the order the room takes
   const fits = adds && chosen !== null && bet && range && range.most > 0n && range.max < 1 && roomLeft(whole(chosen), range.most) !== null ? safe(() => moneyToFill(whole, range.most, chosen)) : null;
   const tooMuch = fits !== null && fits < chosen! ? `There is room for less than that here. Put in ${usd(fits)} or less.` : null;
@@ -118,7 +119,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const waits = !opens ? null : capUsd === 0n ? NO_CAP : it.limits && tooFarApart(lane.prices, it.markPrice, it.limits.spreadBps) ? (it.funding.kind === "relay" && it.funding.dtSlots > MARK_OLD_SLOTS ? markOld(slotsAge(it.funding.dtSlots)) : APART) : null;
   // with a position the line beside Close says it
   const away = d.lane.away, down = away && held === 0n ? awayText(d.lane.unknown, false) : null;
-  const nothing = makesNone && !!lane.minUsd && chosen! < lane.minUsd ? `The smallest order here is ${usd(lane.minUsd)}. Put in a little more.` : (makesNone || (added > 0n && opens)) && !!lever && max === 0n ? whyNoMore(lever, 0n, fewestQ) : null;
+  const nothing = makesNone && !!lane.minUsd && chosen! < lane.minUsd ? `The smallest order here is ${usd(lane.minUsd)}. Put in a little more.` : (makesNone || (added > 0n && opens)) && !!lever && (max === 0n || (over && onlyCloses)) ? whyNoMore(lever, 0n, stepQ) : null;
   const noFee = opens && !it.margins ? "Loading this market's fee, wait a few seconds." : null;
   // a wallet that has been read and pays nothing in: the button would only be grey
   const empty = connected && noSeat && balance != null && !!q && adds && !(paying > 0n) ? (walletMoney === 0n ? "Your wallet has no test USDC yet." : "Choose how much you put in.") : null;
@@ -162,6 +163,6 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
     : stop === tooMuch ? "More than there is room for" : stop === tooBig ? adds && chosen ? "Too large for this money" : "More than your money can carry" : stop === nothing ? (SMALLEST.test(stop) ? `Smallest order ${usd(lane.minUsd!)}` : POOR.test(stop) ? "More money needed" : "No room right now") : stop === noFee ? "Loading the fee" : stop === empty ? (walletMoney === 0n ? "No test USDC in your wallet" : "Enter an amount") : stop === waits ? "Waiting for the price" : TOO_LARGE.test(stop) ? "Too large right now" : "Not possible right now";
   const said = useRef(go); if (!sending) said.current = go;
   const closing = !!cost && !cost.opens, lost = !!lever && (adds || added > 0n);
-  return { a, faucet, connected, late, comes, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, usable, freeHere, counted, chosen, uses, paying, short, adds, behind, turns, was, room, bet, lever, range, reach, x, max, size, q, notional, added, all, after, over, gate, stop, worst, cost, from, busy, away, canSend, send, typeSize, setLever, swap, takeShare, isAll, moneyBox, liq, flip, press, go, why, sending, said, closing, lost, shown };
+  return { stepQ, a, faucet, connected, late, comes, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, usable, freeHere, counted, chosen, uses, paying, short, adds, behind, turns, was, room, bet, lever, range, reach, x, max, size, q, notional, added, all, after, over, gate, stop, worst, cost, from, busy, away, canSend, send, typeSize, setLever, swap, takeShare, isAll, moneyBox, liq, flip, press, go, why, sending, said, closing, lost, shown };
 }
 export type SeatOrder = ReturnType<typeof useSeatOrder>;

@@ -44,7 +44,7 @@ const ACCOUNT_SOL = rentSol(SEAT_SIZE, PORTFOLIO_SIZE, 80).toFixed(3);
 export type ShownRow = Pick<PositionRow, "side" | "notional" | "since" | "pnl" | "leverX10">;
 export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** the money already here, between the side and the size */ money?: ReactNode; /** this side is full: where the same token still has room */ elsewhere?: ReactNode; /** what became of a press is said in a toast by the page (terminal/order-toast.ts): not a second time here */ quiet?: boolean; /** told what the button said when it was pressed */ onSend?: (words: string) => void; /** opens the close, which has a sheet of its own: the box then only says that there is a position */ onClose?: () => void }> = ({ it, row, d, buys, setBuys, money: moneyRow, quiet: silent, onSend, onClose, elsewhere }) => {
   const o = useSeatOrder({ it, d, buys });
-  const { a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, chosen, paying, short, max, size, q, notional, range, x, bet, lever, adds, added, turns, was, all, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, typeSize, setLever, swap, takeShare, moneyBox, liq, go, sending, said, closing, lost, flip, press: named, shown, reach } = o;
+  const { stepQ, a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, chosen, paying, short, max, size, q, notional, range, x, bet, lever, adds, added, turns, was, all, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, typeSize, setLever, swap, takeShare, moneyBox, liq, go, sending, said, closing, lost, flip, press: named, shown, reach } = o;
   const [l, s] = [poolSide(it, d.lane, true), poolSide(it, d.lane, false)];
   // the first press also lets this browser send orders here: said under "More about this order". That another device loses its place for it stays in sight
   const asks = view !== undefined && d.knows && !d.mayTrade && !away, uses = shown?.uses ?? 0n;
@@ -60,8 +60,8 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
     if (!bet || !range) return "";
     // what ends it below the smallest order: the room of the side, or else that this money carries nothing more
     const l = { ...bet, money: lever?.money ?? 10_000_000n };
-    if (range.most === 0n && roomLeft(l, range.ends) === null) return whyNoMore(l, 0n);
-    const said = whyNoMore(l, range.ends); return q ? said : said.replace(/^With this order the side is large/, "This side is already large");
+    if (range.most === 0n && roomLeft(l, range.ends, stepQ) === null) return whyNoMore(l, 0n, stepQ);
+    const said = whyNoMore(l, range.ends, stepQ); return q ? said : said.replace(/^With this order the side is large/, "This side is already large");
   }, noLever = (() => {
     if (!bet || !range || !adds || range.max > 1) return null;
     // held back by the room of this side: less money would be at a higher leverage. How high is asked for that money, since a large order needs more behind it than the market's own limit

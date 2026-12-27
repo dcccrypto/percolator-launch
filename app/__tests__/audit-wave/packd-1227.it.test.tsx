@@ -51,7 +51,7 @@ it.skipIf(!SDK).each([[812n, 0], [420n, -600], [416n, -1200]] as const)("$%i beh
   expect(((s.w.market(s.x.market) as any).oiLong * s.mark()) / U).toBeGreaterThan(880n * U);
 }, 90_000);
 
-it.skipIf(!SDK).each([true, false])("others have left $4.9 to $5.6 of the $200: what is offered is an order the box takes and the programs fill, or nothing is offered (long: %s)", async (buys) => {
+it.skipIf(!SDK).each([true, false])("others have left 4.9 to 5.6 dollars of the 200: what is offered is an order the box takes and the programs fill, or nothing is offered (long: %s)", async (buys) => {
   const off: string[] = []; let offers = 0;
   for (const left of [490n, 501n, 505n, 508n, 512n, 520n, 540n, 560n]) {
     const s = await scene(CAP), b = await s.trader(); await b.put(U); await fill(s, buys, CAP - left * 10_000n); const r = await ask(s, b, buys, "1000", CAP); if (r.offer) offers++;
@@ -62,12 +62,12 @@ it.skipIf(!SDK).each([true, false])("others have left $4.9 to $5.6 of the $200: 
 
 /** the limit that Core keeps for a side, fixed at launch: written before anybody trades */
 const setMax = (s: W, v: bigint) => { const a = s.w.svm.getAccount(s.x.market.toBase58()), b = Buffer.from(a.data), old = s.w.market(s.x.market).maxOi; let at = 0; while (b.readBigUInt64LE(at) !== old) at += 8; b.writeBigUInt64LE(v, at); s.w.svm.setAccount({ address: a.address, programAddress: a.programAddress, data: b, executable: false, lamports: a.lamports, space: BigInt(b.length) }); };
-it.skipIf(!SDK).each([true, false])("the market's own limit of $600 a side, others hold all of it on one side: the other side takes the pool's part, theirs is full (long: %s)", async (buys) => {
+it.skipIf(!SDK).each([true, false])("the market's own limit of 600 dollars a side, others hold all of it on one side: the other side takes the pool's part, theirs is full (long: %s)", async (buys) => {
   const big = 100_000n * U, one = async (side: boolean) => { const s = await scene(big, 20_000n); setMax(s, 6n * U); const t = await s.trader(); await t.put(U); await fill(s, !buys, 600n * U); return ask(s, t, side, "300", big); };
   const free = await one(buys); expect(free).toMatchObject({ room: 600n * U, stop: null, sends: true, fills: true });
   const full = await one(!buys); expect(full).toMatchObject({ room: 0n, offer: null, sends: false, fills: false, code: 114 }); expect(full.stop).toBe("This side of the market is full right now. More room opens only when others close.");
 }, 90_000);
-it.skipIf(!SDK).each([[197n, "150"], [196n, "40"], [199n, "8"]] as const)("others hold $%i of the $200, $%s typed: no room for the smallest order is a full side, not too little money", async (usd, type) => {
+it.skipIf(!SDK).each([[197n, "150"], [196n, "40"], [199n, "8"]] as const)("others hold %i of the 200 dollars, %s typed: no room for the smallest order is a full side, not too little money", async (usd, type) => {
   const s = await scene(CAP), t = await s.trader(); await t.put(U); await fill(s, true, usd * U); const r = await ask(s, t, true, type, CAP); expect(r).toMatchObject({ offer: null, sends: false, fills: false, code: 1051, why: "No room right now" }); expect(r.stop).toMatch(/^This side of the market is full right now\. More room opens as others close\. The limit follows/);
 }, 90_000);
 
