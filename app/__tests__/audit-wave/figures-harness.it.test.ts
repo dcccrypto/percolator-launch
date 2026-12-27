@@ -35,7 +35,7 @@ import { limitsView } from "@/lib/engine/addons/views/limits";
 import { fundingView } from "@/lib/engine/addons/views/funding";
 import { moneyInOut, paidIn, poolResult, poolWorth } from "@/lib/engine/addons/views/pool-book";
 import { planClaim, readEarnings } from "@/lib/engine/addons/launcher/earnings";
-import { LAUNCH_SOL_LAMPORTS } from "@/lib/engine/addons/launcher/open";
+import { launchSol } from "@/lib/engine/addons/token-launch/cost";
 import { planLpWithdraw, readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
 import { bufferState, planBufferAdd, planBufferAsk, planBufferTake } from "@/lib/engine/addons/buffer";
 import { liqPriceCell } from "@/lib/engine/leg-health-copy";
@@ -1086,13 +1086,13 @@ describe("aw18-figures-1227 unified real-program figure harness", () => {
     {
       countCheck("c8-rent-figures");
       const realLaunchSol = rentSol(L.MARKET_RECORD_SIZE, 424, 128, 168, F.RELAY_CFG_SIZE, RC.RC_CFG_SIZE, PORTFOLIO_SIZE);
-      const saidLaunchSol = LAUNCH_SOL_LAMPORTS / 1e9;
-      if (realLaunchSol - saidLaunchSol > 0.001) {
+      const takes = launchSol(), saidLaunchSol = (takes.market + takes.price + takes.open) / 1e9;
+      if (realLaunchSol > saidLaunchSol || rentSol(F.RELAY_CFG_SIZE) > takes.price / 1e9 || takes.needs / 1e9 < saidLaunchSol || saidLaunchSol - realLaunchSol > 0.003) {
         record({
-          id: "NEW-LAUNCH-SOL-UNDER", page: "LaunchTokenPanel", check: "LAUNCH_SOL_LAMPORTS ('+ up to 0.015 SOL' & 'Set its price: only its fee')",
-          known: false, impact: "worry", fn: "LAUNCH_SOL_LAMPORTS (lib/engine/addons/launcher/open.ts:87) + LaunchTokenPanel.tsx:161,221",
+          id: "NEW-LAUNCH-SOL-UNDER", page: "LaunchTokenPanel", check: "what a launch takes in SOL, in all and for each step",
+          known: false, impact: "worry", fn: "launchSol (token-launch/cost.ts)",
           state: "new user market creates 7 accounts (record 272B, market 424B, receipt 128B, bufPool 168B, relay 352B, rcCfg 472B, lpPortfolio 904B) at 5080 lamports/byte",
-          said: `${saidLaunchSol.toFixed(4)} SOL (and Step 3 'Set its price' says 'only its fee')`,
+          said: `${saidLaunchSol.toFixed(4)} SOL, step 3 ${(takes.price / 1e9).toFixed(4)}`,
           real: `${realLaunchSol.toFixed(4)} SOL rent alone (+ tx fees; Step 3 RelayCfg alone is ${rentSol(F.RELAY_CFG_SIZE).toFixed(4)} SOL)`,
           diff: `+${(realLaunchSol - saidLaunchSol).toFixed(4)} SOL understated`, tolerance: "0.001 SOL",
         });
