@@ -86,6 +86,13 @@ describe("3: a look that fails is no yes", () => {
   it.each([25, 45, 200])("%s addresses use up everybody's: the look at a running feed has requests of its own", async (n) => {
     const mint = await bad(); await junk(n, 4); expect((await ask(mint, "5.5.5.5", false)).status).toBe("refused"); later(130_000); pushed(mint, 0.01); await junk(n, 4); expect((await ask(mint, HIM(1), false)).status).not.toBe("ready");
   });
+  it("the turns at the token service are used up, by pasted addresses and looks at other running feeds: the look waits for its turn and still refuses", async () => {
+    clocks(true); resetCollectCache(); const start = async <T,>(p: Promise<T>) => { await vi.advanceTimersByTimeAsync(100); return p; };
+    const others: string[] = []; for (let i = 0; i < 4; i++) others.push((await start(made(GOOD))).mint); const mint = await start(bad()); for (const m of others) pushed(m, 0.01); resetCollectCache(FACTS_AT_ONCE);
+    for (let i = 0; i < 20; i++) { void searchTokens(key(), RULES.devnet, f, Date.now(), HIM(i)).catch(() => {}); await vi.advanceTimersByTimeAsync(20); }
+    for (const m of others) { void ask(m, "7.7.7.7"); await vi.advanceTimersByTimeAsync(20); }
+    let said = ""; void ask(mint, "5.5.5.5", false).then((r) => { said = r.status; }); await vi.advanceTimersByTimeAsync(10_000); expect(said).toBe("refused");
+  });
   it("what the last look refused stays refused for some minutes when the next ones fail", async () => {
     const mint = await bad(); expect((await ask(mint, "5.5.5.5", false)).status).toBe("refused"); later(150_000); f = down; expect((await ask(mint, "6.6.6.6", false)).status).toBe("refused");
   });
@@ -99,7 +106,7 @@ describe("4: how old a second source has to be", () => {
   const pool = (n: string, dex: string, usd: number, ageH: number) => ({ dex, pool: n, quote: "SOL", liquidityUsd: usd, quoteSideUsd: usd / 2, tokenSideUsd: usd / 2, priceUsd: 0.01, createdAtMs: NOW - ageH * HOUR, feeBp: 25, vol24hUsd: 0 }) as PoolFact;
   const picked = (pools: PoolFact[]) => { const v = judge({ mint: key(), symbol: "T", name: "T", icon: null, holders: 1, spl: { decimals: 6, mintable: false, freezable: false }, pools, jupPriceUsd: 0.01, firstPoolMs: null, verified: true, copycat: false } as TokenFacts, RULES.devnet, NOW); expect(v.status).toBe("ok"); return v.pools.map((p) => p.pool); };
   const honest = [1, 2, 3, 4, 5].map((i) => pool(`honest${i}`, "ps", 60_000, 1_000));
-  it.each([[61_000, 15_300], [59_000, 15_300], [100_000, 25_000], [200_000, 59_000]])("five old pools of $60,000 and a stranger's $%s and $%s, a day old: never two of his", (a, b) => {
+  it.each([[61_000, 15_300], [59_000, 15_300], [100_000, 25_000], [200_000, 59_000]])("five old pools of 60,000 dollars and a stranger's %s and %s, a day old: never two of his", (a, b) => {
     expect(picked([...honest, pool("HIS1", "rc", a, 25), pool("HIS2", "r4", b, 25)]).filter((x) => x.startsWith("HIS")).length).toBeLessThan(2);
   });
   it("a young token keeps all its sources, also beside a small old pool that could be none", () => {

@@ -463,8 +463,11 @@ const listedOf = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"]
 const APART = "The pools that this token's price feed reads are more than 2% from the token's price in its other pools, or from each other, right now, so a market would start at the wrong one. Try again later.";
 /** a running feed's price that is this far from the token's own pools is not one to start a market at. More than the 2% between pools: what the pools say here can be a minute old, and a token moves */
 export const FEED_OFF = 0.05;
-/** a token whose feed runs is not held up by the token services: this long, then what our own price servers wrote on the chain is the answer */
-export const LIVE_WAIT_MS = 3_000;
+/**
+ * a token whose feed runs is not held up by the token services: this long, then what our own price servers wrote on the chain is the answer. Longer than a look ever waits for its turn (collect.ts
+ * FACTS_PACE_MS), or whoever uses the turns up would make every look too late
+ */
+export const LIVE_WAIT_MS = 6_000;
 /** The last look at a feed refused it: for this long a look that fails does not turn that into a yes. By the feed's address, so there are never more than there are feeds */
 export const REFUSED_KEPT_MS = 5 * 60_000;
 const refusals = new Map<string, { until: number; reasons: string[] }>();
