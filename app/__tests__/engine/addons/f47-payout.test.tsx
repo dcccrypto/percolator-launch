@@ -18,6 +18,8 @@ vi.mock("@/lib/engine/addons/seat/plans", async (o) => ({ ...(await o<object>())
 vi.mock("@/lib/engine/addons/seat/keys", async (o) => ({ ...(await o<object>()), browserKeys: () => ({ get: async () => KEY, put: async () => {}, make: async () => KEY, drop: async () => {} }) }));
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
+import { payOut } from "@/lib/engine/addons/seat/payout";
+import { freeOf } from "@/lib/engine/addons/seat/free";
 import { MONEY_BEHIND, MONEY_WAITS, STAYS_HERE } from "@/lib/engine/addons/seat/words";
 import { fixtureLimits } from "./limits-fixture";
 
@@ -100,4 +102,16 @@ describe("the money went in and the order after it did not fill", () => {
   };
   it("nothing held: the page never says that nothing happened, but that the money waits", async () => { const s = await refused(0n); expect(s.tone).toBe("bad"); expect(s.text).toBe(`The price moved past your limit. ${MONEY_WAITS}`); });
   it("beside a position: it stands behind that, and no next order uses it", async () => { expect((await refused(10n * U)).text).toBe(`The price moved past your limit. ${MONEY_BEHIND}`); });
+});
+
+describe("how much of a part goes out", () => {
+  const after = (equity: bigint, size: bigint) => ({ account: { equity, capital: equity, lockedMargin: 0n, positions: [{ side: "long", size, notional: (size * P) / U, pnl: 0n }] } }) as never;
+  it("its share, or what the program lets go when that is less; whole cents, never more", () => {
+    let byShare = 0, byProgram = 0; const was = 10n * U; for (const left of [1n, 3n, 5n, 7n, 9n]) for (let i = 1n; i <= 40n; i++) {
+      const size = left * U, v = after((size * P * i) / (U * 20n) + 12_345n, size), free = freeOf((v as { account: never }).account, fixtureLimits as never, undefined as never)!, out = payOut(was, v, fixtureLimits as never)!, share = ((v as { account: { equity: bigint } }).account.equity * (was - size)) / was;
+      expect(out).toBeLessThanOrEqual(free > 0n ? free : 0n); expect(out).toBeLessThanOrEqual(share); expect(out % 10_000n).toBe(0n); const most = free < share ? free : share; expect((most > 0n ? most : 0n) - out).toBeLessThan(10_000n); if (out > 0n) { if (free < share) byProgram++; else byShare++; }
+    }
+    expect(byShare).toBeGreaterThan(20); expect(byProgram).toBeGreaterThan(10);
+  });
+  it("nothing closed, or more open than before: nothing", () => { expect([payOut(U, after(100n * U, U), fixtureLimits as never), payOut(U, after(100n * U, 2n * U), fixtureLimits as never)]).toEqual([0n, 0n]); });
 });
