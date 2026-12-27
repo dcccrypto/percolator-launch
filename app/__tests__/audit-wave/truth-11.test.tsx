@@ -68,12 +68,12 @@ function makeSeat(opts: { capital: bigint; equity: bigint; mark: bigint; live: b
 afterEach(cleanup);
 
 describe("aw-app-truth-1225-11: SeatMoney zero-free button, SeatClose 2% gap amount, and -0.00% sign", () => {
-  it("REPRO: SeatMoney enables 'Withdraw free' at $0.00 free, SeatClose shows mark $100 instead of live $98, and offBps=0 shows '−0.00%'", () => {
+  it("REPRO: SeatMoney offers to send money at $0.00 free, SeatClose shows mark $100 instead of live $98, and offBps=0 shows '−0.00%'", () => {
     // 1) Free === 0n (capital $10 + locked $10 = $20 == 20% IM on $100 position)
     const zeroFree = makeSeat({ capital: 10n * U, equity: 20n * U, mark: 100n * U, live: 98n * U, size: 1n * U });
     render(<><SeatMoney d={zeroFree.d} it={zeroFree.it} /><SeatClose d={zeroFree.d} it={zeroFree.it} /></>);
-    const freeText = screen.getByTestId("seat-free").textContent;
-    const withdrawBtn = screen.getByTestId("seat-withdraw") as HTMLButtonElement;
+    const freeText = screen.queryByTestId("seat-free");
+    const withdrawBtn = screen.queryByTestId("seat-withdraw");
     const closeBtnText = screen.getByTestId("seat-close").textContent;
     const closeAboutText = screen.getByTestId("seat-close-about").textContent;
     cleanup();
@@ -85,9 +85,10 @@ describe("aw-app-truth-1225-11: SeatMoney zero-free button, SeatClose 2% gap amo
     render(<SeatTicket it={even.it} d={even.d} buys={false} setBuys={vi.fn()} />);
     const offDisplay = screen.getByTestId("seat-off").textContent;
 
-    console.log("REPRO-11:", { freeText, withdrawDisabled: withdrawBtn.disabled, closeBtnText, closeAboutText, offDisplay });
-    expect(freeText).toBe("$0.00");
-    expect(withdrawBtn.disabled).toBe(true);
+    console.log("REPRO-11:", { freeText, withdrawBtn, closeBtnText, closeAboutText, offDisplay });
+    // nothing is free: no figure and no button that could only fail
+    expect(freeText).toBeNull();
+    expect(withdrawBtn).toBeNull();
     expect(closeBtnText).toContain("$98");
     expect(offDisplay).not.toMatch(/[+−]0\.00%/);
   });

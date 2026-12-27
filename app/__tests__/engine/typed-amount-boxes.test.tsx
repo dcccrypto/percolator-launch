@@ -118,7 +118,7 @@ const kitBoxes = (src: string) => [...src.matchAll(/<(?:Text)?Field\b/g)].map((m
   for (; i < src.length; i++) { if (src[i] === "{") deep++; else if (src[i] === "}") deep--; else if (src[i] === ">" && deep === 0) break; }
   return src.slice(m.index!, i + 1);
 }).filter((x) => /^<Field\b/.test(x) || isAmount(x));
-const kitFollows = (x: string) => /\breadOnly=\{\w*[bB]ox\.locked\}/.test(x) && /\bonChange=\{(?:\w*[bB]ox\.type|\((\w+)\) => \w*[bB]ox\.type\(\1\))\}/.test(x);
+const kitFollows = (x: string) => /\breadOnly=\{\w*[bB]ox\.locked\}/.test(x) && /\bonChange=\{(?:\w*[bB]ox\.type|typeSize|\((\w+)\) => \w*[bB]ox\.type\(\1\))\}/.test(x);
 it("the scan sees the kit's amount box too", () => {
   const seen = (x: string) => kitBoxes(x).map(kitFollows);
   expect(seen('<Field label={<b>Amount</b>} value={v} onChange={setV} />')).toEqual([false]);
@@ -147,12 +147,14 @@ it("a new amount box must be in this list (or in lean-typed-amount-kept.test.tsx
     (follows(m[0]) ? found : outside).push(name);
   } };
   walk(root);
+  // the size box of an order that closes types through `typeSize`: it forgets that "All" was pressed and hands the text to the box, nothing else
+  expect(fs.readFileSync(path.join(root, "addons", "seat-ticket", "order.ts"), "utf8")).toContain("const typeSize = (text: string) => { setAllOf(null); box.type(text); }");
   expect(found.sort()).toEqual(FOLLOW.sort());
   expect(outside.sort()).toEqual(OTHER.sort());
 });
 const FOLLOW = ["LiquidityWithdrawPanel:lpw-amount", "BufferPanel:buffer-amount",
   "SeatTicket:seat-money", "SeatTicket:seat-size-input", "SeatTicket:seat-amount", "MarketLimitsPanel:enable-lp", "MarketLimitsPanel:enable-spread", "MarketLimitsPanel:enable-lev",
-  "AddLiquidity:add-liquidity-amount", "MoveMoney:move-money-amount"];
+  "AddLiquidity:add-liquidity-amount"];
 /** the settings of a market that does not exist yet: each launch is a new market, its money goes in once, and the boxes keep what was typed when it stops (launch-token-panel.test.tsx) */
 const OTHER = ["LaunchSettings:launch-lp", "LaunchSettings:launch-buffer", "LaunchSettings:launch-spread", "LaunchSettings:launch-maxlev"];
 

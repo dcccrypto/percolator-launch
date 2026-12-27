@@ -77,10 +77,10 @@ describe("the page is loaded again between the deposit and its order", () => {
     render(<Desk />, { wrapper: wrap }); await screen.findByText("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); }); return document.body.textContent!;
   };
   it("the deposit is in: said, with what to do", async () => {
-    const text = await again({ capital: 600n }); expect(text).toContain("Your deposit is in. The order was not sent."); expect(text).toContain("Your $100.00 are in this market: press Long to send the order, or withdraw."); expect(sessionStorage.length).toBe(0);
+    const text = await again({ capital: 600n }); expect(text).toContain("The order was not sent.The page was loaded again before the order went out, so nothing was opened."); expect(text).toContain("Your $100.00 is in this market and waits for you: the next order uses it first, or send it to your wallet."); expect(text).not.toMatch(/deposit|withdraw/i); expect(sessionStorage.length).toBe(0);
   });
   // the program numbers a new seat from its opening slot times 2^16, never from 0 (read on the chain: 150,076 -> 9,835,380,736)
-  it("the first trade here: the deposit opened the seat, and that is said too", async () => { expect(await again({ capital: 100n, seq: 9_835_380_736n, first: true })).toContain("Your deposit is in. The order was not sent."); expect(sessionStorage.length).toBe(0); });
+  it("the first trade here: the deposit opened the seat, and that is said too", async () => { expect(await again({ capital: 100n, seq: 9_835_380_736n, first: true })).toContain("The order was not sent.The page was loaded again before the order went out, so nothing was opened. Your $100.00 is in this market and waits for you"); expect(sessionStorage.length).toBe(0); });
   it("the first trade here, and its order went out: nothing is said", async () => { expect(await again({ capital: 100n, seq: 9_835_380_737n, first: true })).toBe("read"); expect(sessionStorage.length).toBe(0); });
   it("the order did go out: nothing is said", async () => { expect(await again({ capital: 590n, seq: 2n })).toBe("read"); expect(sessionStorage.length).toBe(0); });
   it("the deposit is not there yet: nothing is said, and the note waits", async () => { expect(await again({ capital: 500n })).toBe("read"); expect(sessionStorage.length).toBe(1); });

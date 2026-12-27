@@ -90,13 +90,13 @@ describe("a press whose market has left the screen ends in its own toast", () =>
     const ui = (x: typeof t.itemA | null) => <SWRConfig value={{ provider: () => new Map() }}>{x && <Page it={x} />}<Toaster /></SWRConfig>;
     const r = render(ui(t.itemA)); await waitFor(() => expect(desk.view).toBeTruthy());
     mockState.runPlan.mockImplementationOnce(({ press, onStatus }: { press: { check(): void }; onStatus(s: string): void }) => new Promise((res, rej) => { onStatus("Waiting for your wallet…"); finish = (e) => { try { if (e) throw e; press.check(); res({ signature: "sigA", plan: { label: "deposit", closes: false } }); } catch (x) { rej(x); } }; }));
-    let one!: Promise<boolean>; act(() => { one = desk.enter(U1, false); }); await waitFor(() => expect(toasts()).toEqual([["sign", expect.stringMatching(/^Deposit · AAA.*Waiting for your wallet/)]]));
+    let one!: Promise<boolean>; act(() => { one = desk.enter(U1, false); }); await waitFor(() => expect(toasts()).toEqual([["sign", expect.stringMatching(/^Add money · AAA.*Waiting for your wallet/)]]));
     return { show: async (x: "A" | "B" | null) => { r.rerender(ui(x === "A" ? t.itemA : x === "B" ? t.itemB : null)); await act(async () => { await new Promise((y) => setTimeout(y, 20)); }); }, finish: async (e?: Error) => { await act(async () => { finish(e); await one; await new Promise((y) => setTimeout(y, 20)); }); }, desk: () => desk };
   };
   it("another market: one toast, still under its own name, and it says that nothing was sent", async () => {
-    const p = await go(); await p.show("B"); expect(toasts()).toEqual([["sign", expect.stringContaining("Deposit · AAA")]]); expect(p.desk().status).toBeNull();
-    await p.finish(); expect(toasts()).toEqual([["failed", expect.stringMatching(/^Deposit · AAA.*after you pressed.*No money moved\./)]]);
+    const p = await go(); await p.show("B"); expect(toasts()).toEqual([["sign", expect.stringContaining("Add money · AAA")]]); expect(p.desk().status).toBeNull();
+    await p.finish(); expect(toasts()).toEqual([["failed", expect.stringMatching(/^Add money · AAA.*after you pressed.*No money moved\./)]]);
   });
-  it("and back again before the wallet answers: the same toast", async () => { const p = await go(); await p.show("B"); await p.show("A"); expect(toasts()).toHaveLength(1); await p.finish(new Error("User rejected the request.")); expect(toasts()).toEqual([["failed", expect.stringMatching(/^Deposit · AAA.*declined/)]]); });
-  it("the whole page gone: the same", async () => { const p = await go(); await p.show(null); expect(toasts()).toHaveLength(1); await p.finish(new Error("User rejected the request.")); expect(toasts()).toEqual([["failed", expect.stringMatching(/^Deposit · AAA.*declined.*No money moved/)]]); });
+  it("and back again before the wallet answers: the same toast", async () => { const p = await go(); await p.show("B"); await p.show("A"); expect(toasts()).toHaveLength(1); await p.finish(new Error("User rejected the request.")); expect(toasts()).toEqual([["failed", expect.stringMatching(/^Add money · AAA.*declined/)]]); });
+  it("the whole page gone: the same", async () => { const p = await go(); await p.show(null); expect(toasts()).toHaveLength(1); await p.finish(new Error("User rejected the request.")); expect(toasts()).toEqual([["failed", expect.stringMatching(/^Add money · AAA.*declined.*No money moved/)]]); });
 });

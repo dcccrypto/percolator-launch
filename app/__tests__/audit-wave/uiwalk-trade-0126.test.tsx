@@ -18,6 +18,7 @@ vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <butt
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { SeatMoney, SeatTicket } from "@/components/lean/addons/SeatTicket";
 import { typedFault } from "@/components/lean/addons/seat-ticket/typed";
+import { CONSENT } from "@/lib/engine/addons/seat/words";
 import { SplitLine } from "@/components/lean/app/SplitLine";
 import { DeploymentGate } from "@/components/lean/app/ui";
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
@@ -33,7 +34,7 @@ const item = (o: object = {}) => ({ address: at, label: "RAY", asset: "RAY", mar
 const seat = (size = 0n) => ({ address: at, seat: { asked: false, askTime: 0n, askSlot: 990n, ownSlot: 990n, askQty: 1n << 63n, keys: [], portfolio: at, seq: 3n }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: size ? 100n * U : 0n, positions: size ? [{ side: "long", size, notional: (size * P) / U, pendingFunding: 0n, market: at }] : [] } });
 const desk = (o: object = {}) => ({ view: null, readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: false, knows: true, myKey: null, busy: null, status: null, far: null, stuck: false, under: null,
   trade: async () => true, enter: async () => true, leave: async () => true, close: async () => true, askClose: async () => true, removeKey: async () => true, settleClose: async () => true, dropClose: async () => true, clear: async () => true, end: async () => true, dropFar: () => {}, ...o }) as unknown as SeatDesk;
-const ticket = (d: SeatDesk) => <SeatTicket it={item()} d={d} buys setBuys={() => {}} />;
+const ticket = (d: SeatDesk, buys = true) => <SeatTicket it={item()} d={d} buys={buys} setBuys={() => {}} />;
 const type = (id: string, value: string) => fireEvent.change(screen.getByTestId(id), { target: { value } });
 const text = (id: string) => screen.getByTestId(id).textContent;
 
@@ -67,7 +68,7 @@ describe("5 and words 2: a list that is on its way, and one that could not be re
 describe("6: what stops an order, and what a money press says", () => {
   it("the reason sits between the button and the close buttons", () => {
     render(ticket(desk({ view: seat(10n * U), mayTrade: true })));
-    type("seat-size-input", "1");
+    type("seat-money", "1");
     const a = screen.getByTestId("seat-submit"), why = screen.getByTestId("seat-stop"), close = screen.getByTestId("seat-close");
     expect(a.compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(why.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -81,13 +82,15 @@ describe("6: what stops an order, and what a money press says", () => {
     render(ticket(desk({ view: seat(), status: { tone: "bad", text: "No." } })));
     expect(screen.getByTestId("seat-status").hidden).toBe(false);
   });
-  it("a working Deposit says what it does, to a screen reader where its words have no room", () => {
-    render(<SeatMoney d={desk({ view: seat(), busy: "deposit" })} it={item()} />);
-    expect(text("seat-deposit")).toContain("Depositing");
+  it("a working 'Add money' says what it waits for, also to a screen reader", () => {
+    render(<SeatMoney d={desk({ view: seat(10n * U), busy: "deposit" })} it={item()} />);
+    expect(text("seat-deposit")).toContain("Confirm in wallet");
   });
-  it("what this browser is allowed to do stands in sight before the first press", () => {
+  it("what this browser is allowed to do is said under 'More about this order' before the first press", () => {
     render(ticket(desk()));
-    expect(text("seat-consent")).toContain("It can never withdraw");
+    expect(text("seat-consent")).toBe(CONSENT);
+    expect(CONSENT).toContain("It can never take money out");
+    expect(screen.getByTestId("seat-consent").closest("details")).toBe(screen.getByTestId("seat-more"));
     expect(screen.getByTestId("seat-consent").closest('[role="tooltip"],[hidden]')).toBeNull();
   });
 });
@@ -96,18 +99,23 @@ describe("8: a box that holds no amount says why", () => {
   it.each([["-10", "above zero"], ["1e9", "digits"], ["abc", "digits"], ["1,5", "dot"], ["0.0000001", "6 digits"]])("%s", (typed, word) => {
     expect(typedFault(typed)).toContain(word);
     render(ticket(desk()));
-    type("seat-size-input", typed); type("seat-money", typed);
-    expect(text("seat-size-other")).toContain(word);
+    type("seat-money", typed);
     expect(text("seat-money-short")).toContain(word);
     expect((screen.getByTestId("seat-submit") as HTMLButtonElement).disabled).toBe(true);
     cleanup(); __forgetTypedForTest();
-    render(<SeatMoney d={desk({ view: seat() })} it={item()} />);
+    // the size box stands on the other side of a position
+    render(ticket(desk({ view: seat(10n * U), mayTrade: true }), false));
+    type("seat-size-input", typed);
+    expect(text("seat-size-other")).toContain(word);
+    expect((screen.getByTestId("seat-submit") as HTMLButtonElement).disabled).toBe(true);
+    cleanup(); __forgetTypedForTest();
+    render(<SeatMoney d={desk({ view: seat(10n * U) })} it={item()} />);
     type("seat-amount", typed);
     expect(text("seat-money-panel")).toContain(word);
   });
   it("an amount, or nothing, says nothing", () => { for (const t of ["", "5", "0.5", ".5"]) expect(typedFault(t)).toBeNull(); });
   it("$50 typed reads $50 on the button", () => {
-    render(ticket(desk({ view: seat(), mayTrade: true })));
+    render(ticket(desk({ view: seat(10n * U), mayTrade: true }), false));
     type("seat-size-input", "50");
     expect(text("seat-submit")).toContain("$50.00");
   });

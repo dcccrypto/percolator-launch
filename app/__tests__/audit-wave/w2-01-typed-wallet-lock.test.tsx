@@ -8,7 +8,7 @@
  *    readOnly, displays Wallet A's "Your last request may still go through" warning, and disables
  *    Wallet B's `seat-submit` button for 90s.
  *  - (B) When Wallet A has an order press in flight (`box.sending()`), switching to Wallet B on the
- *    same market leaves Wallet B's size input, side buttons, and `seat-submit` disabled even though
+ *    same market leaves Wallet B's amount box, side buttons, and `seat-submit` disabled even though
  *    `useSeat` split `busy`/`gates` per wallet (`press-02` fix).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -95,7 +95,7 @@ describe("aw2-01: SeatTicket useTypedAmount locks Wallet B after Wallet A's uncl
       return false;
     });
     const { rerender } = render(<SeatTicket it={it} d={mkDesk({ noSeat: true, trade: tradeA })} buys={true} setBuys={() => {}} />);
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "50" } });
     await act(async () => { fireEvent.click(screen.getByTestId("seat-submit")); });
     expect(tradeA).toHaveBeenCalledTimes(1);
 
@@ -116,7 +116,7 @@ describe("aw2-01: SeatTicket useTypedAmount locks Wallet B after Wallet A's uncl
       return false;
     });
     const { rerender } = render(<SeatTicket it={it} d={mkDesk({ noSeat: true, trade: tradeA })} buys={true} setBuys={() => {}} />);
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "50" } });
     await act(async () => { fireEvent.click(screen.getByTestId("seat-submit")); });
     expect(tradeA).toHaveBeenCalledTimes(1);
 
@@ -124,7 +124,7 @@ describe("aw2-01: SeatTicket useTypedAmount locks Wallet B after Wallet A's uncl
     state.wallet = wB;
     const tradeB = vi.fn(async () => true);
     rerender(<SeatTicket it={it} d={mkDesk({ noSeat: true, trade: tradeB })} buys={true} setBuys={() => {}} />);
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "50" } });
 
     // Wallet B never sent any deposit — it must NOT be locked by Wallet A's 90s wait!
     expect((screen.getByTestId("seat-money") as HTMLInputElement).readOnly).toBe(false);
@@ -132,13 +132,13 @@ describe("aw2-01: SeatTicket useTypedAmount locks Wallet B after Wallet A's uncl
     expect((screen.getByTestId("seat-submit") as HTMLButtonElement).disabled).toBe(false);
   });
 
-  it("repro B: Wallet A has an order in flight -> switching to Wallet B on the same market freezes Wallet B's size input, side buttons, and submit", async () => {
+  it("repro B: Wallet A has an order in flight -> switching to Wallet B on the same market freezes Wallet B's amount box, side buttons, and submit", async () => {
     const mkt = k(), wA = k(), wB = k(), it = mkItem(mkt);
     state.wallet = wA;
     let finishA!: () => void;
     const tradeA = vi.fn((_w: any, _first?: any, done?: Settle) => new Promise<boolean>((res) => { finishA = () => { done?.("failed"); res(false); }; }));
     const { rerender } = render(<SeatTicket it={it} d={mkDesk({ noSeat: false, trade: tradeA })} buys={true} setBuys={() => {}} />);
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "50" } });
     act(() => { fireEvent.click(screen.getByTestId("seat-submit")); });
     expect(tradeA).toHaveBeenCalledTimes(1);
 
@@ -147,9 +147,9 @@ describe("aw2-01: SeatTicket useTypedAmount locks Wallet B after Wallet A's uncl
     const tradeB = vi.fn(async () => true);
     rerender(<SeatTicket it={it} d={mkDesk({ noSeat: false, trade: tradeB })} buys={true} setBuys={() => {}} />);
 
-    expect((screen.getByTestId("seat-size-input") as HTMLInputElement).value).toBe(""); // an empty box of its own, not the amount of the other one
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
-    const lockedInput = (screen.getByTestId("seat-size-input") as HTMLInputElement).readOnly;
+    expect((screen.getByTestId("seat-money") as HTMLInputElement).value).toBe(""); // an empty box of its own, not the amount of the other one
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "50" } });
+    const lockedInput = (screen.getByTestId("seat-money") as HTMLInputElement).readOnly;
     const disabledSubmit = (screen.getByTestId("seat-submit") as HTMLButtonElement).disabled;
     const disabledSide = (screen.getByTestId("seat-side-short") as HTMLButtonElement).disabled;
     act(() => finishA());
