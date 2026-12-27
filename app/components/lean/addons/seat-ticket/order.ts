@@ -136,7 +136,7 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   const send = () => {
     if (!canSend || !q) return;
     // what the wallet adds is an amount of its own, with an answer of its own. Money that is here already moves nowhere: its box is empty again when the order is through, and is never locked for it
-    const w = { buys, qty: q, worst, reduceOnly: !opens }, cash = paying > 0n ? { amount: paying, of: uses_, done: cashBox.sending(formatUnits(uses_, 6, 2)) } : d.mayTrade ? undefined : { amount: 0n };
+    const w = { buys, qty: q, worst, reduceOnly: !opens }, cash = paying > 0n ? { amount: paying, of: uses_, done: cashBox.sending(formatUnits(uses_, 6, 2)) } : d.mayTrade ? undefined : { amount: 0n, ...(adds ? { of: uses_ } : {}) };
     const size_ = box.sending(), mine = !cash?.done && adds && money ? cashBox.sending() : undefined;
     setAllOf(null); // a number typed after this press means itself
     void d.trade(w, cash, mine ? (o) => { size_(o); mine(o === "unknown" ? "landed" : o); } : size_);

@@ -9,7 +9,7 @@ import { ENGINE_TX_COMPUTE_UNITS, endPress } from "../../send";
 import { feedProofOf, oldPrice, parseOwnedRiskCfg, planCrankRelay, planRcExit, readLimitsInput } from "../views/rc";
 import { freeOf } from "./free";
 import * as O from "./orders";
-import { keyWorks, poolOf, readSeat, readSeatView } from "./read";
+import { keyWorks, poolOf, readSeat, readSeatView, type SeatView } from "./read";
 import { askWorst } from "./flow";
 import { heldOf } from "./entry";
 import { sameSize } from "../../press";
@@ -120,8 +120,10 @@ async function leave(a: Base & { amount?: bigint; held?: bigint }, helps: boolea
   // a gain that stays unpaid keeps the account open: Core closes only an empty one, and the money that is free does not wait for it
   const empty = claims ? sure : after.ok && !after.portfolio.legs.length && after.portfolio.capital === free.amount;
   // with a position the pool wants more left behind than Core does
-  const [now, rules] = open ? await Promise.all([readSeatView(ctx, pool, wallet), readLimitsInput(ctx, pool.cfg, seat.portfolio)]) : [null, null];
-  if (a.held !== undefined && now && !sameSize(heldOf(now), a.held)) throw new Error(NOT_AS_SHOWN);
+  const isNot = (v: SeatView | null) => a.held !== undefined && !!v && !sameSize(heldOf(v), a.held);
+  let [now, rules] = open ? await Promise.all([readSeatView(ctx, pool, wallet), readLimitsInput(ctx, pool.cfg, seat.portfolio)]) : [null, null];
+  for (let i = 0; i < 4 && isNot(now); i++) { await new Promise((r) => setTimeout(r, 400)); [now, rules] = await Promise.all([readSeatView(ctx, pool, wallet), readLimitsInput(ctx, pool.cfg, seat.portfolio)]); }
+  if (isNot(now)) throw new Error(NOT_AS_SHOWN);
   const most = now && rules ? freeOf(now.account, rules.input, now.core)! : free.amount, top = most < free.amount ? most : free.amount;
   // the pool's close is on it and still young: the money goes, the account can only be closed later (1042)
   const held = seat.forced && paysOut(seat, s.slot) && !askOver(seat, s.slot);
