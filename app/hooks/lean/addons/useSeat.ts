@@ -176,7 +176,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     try {
       if (!pools.current.has(cfg58!)) { const { pool: p } = await readPool(ctx, cfg); pools.current.set(cfg58!, p); }
       p.check(); // an earlier press may have been waited for
-      const r = await f(p), s = r.tone === "bad" && CLOSES.has(name) ? { ...r, text: earlier(r.text) } : r; if (!passed.current.has(p) || !g.inflight) last(s); done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed");
+      const r = await f(p), s = r.tone === "bad" && CLOSES.has(name) ? { ...r, text: earlier(r.text) } : r; if (!passed.current.has(p)) last(s); else if (!g.inflight && here()) setStatus((was) => (was?.tone === "bad" ? was : s)); /* a close that failed after it keeps the last word */ done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed");
       if (s.tone !== "good") notePress({ action: `seat:${name}`, msg: s.text, ...refusal.current, level: s.unsure ? "error" : "warn" });
       return s.tone === "good"; }
     // what stopped a press is said even on the page that was gone to

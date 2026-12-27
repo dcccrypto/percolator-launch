@@ -98,7 +98,7 @@ export const KEPT = "Somebody had put a little money into your account here mean
 /** the same when the chain gave another reason than money in it */
 export const KEPT_OPEN = "Your account here changed meanwhile, so it stays open. Press Send to wallet once more to close it and get its SOL back.";
 /** the wallet is asked a second time */
-export const ALONE = "This market or your account in it changed meanwhile. Confirm once more: this sends the money alone";
+export const ALONE = "This market or your account in it changed meanwhile. Confirm once more";
 /** the same money alone, while the market still owes a gain */
 export const KEPT_GAIN = "The gain that this market owes you is still to come, so your account here stays open. Press Send to wallet once more for it.";
 /** what a withdrawal came to. `claims`: a gain came into the account with it; `more`: others' losses were booked for it, and there are more */

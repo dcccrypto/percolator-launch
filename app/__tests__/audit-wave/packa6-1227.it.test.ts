@@ -9,7 +9,8 @@ import nacl from "tweetnacl";
 import { readSeatView } from "@/lib/engine/addons/seat/read";
 import { sendLeave } from "@/lib/engine/addons/seat/send-leave";
 import { runPlan } from "@/lib/engine/addons/context";
-import { whyNot } from "@/lib/engine/addons/seat/words";
+import { leftText, whyNot } from "@/lib/engine/addons/seat/words";
+import { markRefusedAfterSigning } from "@/lib/error-text";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { invalidateReads } from "@/lib/engine/poll";
 import { SDK, U, deliver, realWorld, sitDown } from "../engine/addons/real-world";
@@ -25,9 +26,9 @@ async function scene(n: number, fall: bigint) {
   const r = await close(wallet, mine, true); expect(r.ok).toBe(true); w.warp(5n); w.post(x, desk.price); w.crank(x); invalidateReads();
   const dex = await ctx.lean.client.getDex(), ata = getAssociatedTokenAddressSync(dex.quoteMint, me); w.send([createAssociatedTokenAccountIdempotentInstruction(me, ata, me, dex.quoteMint)], [wallet]).must();
   const p = w.portfolio(mine) as Portfolio; expect(p.legs.some((l) => l.posPnl > 0n) || p.capital > 0n).toBe(true);
-  const press = async (inWindow: () => Promise<unknown>) => { const codes: unknown[] = [], sizes: number[] = []; const sender = async ({ plan }: any) => { sizes.push(plan.instructions.length); await inWindow(); const r = deliver(w, [wallet])(plan.instructions, plan.signers) as any; invalidateReads(); codes.push(r.ok ? "ok" : r.code); if (!r.ok) throw new Error(`custom program error: 0x${Number(r.code).toString(16)}`); return "sig"; };
+  const press = async (inWindow: () => Promise<unknown>, /** what the chain says to the n-th one instead of taking it */ refuse: (n: number) => Error | null = () => null) => { const codes: unknown[] = [], sizes: number[] = []; const sender = async ({ plan }: any) => { sizes.push(plan.instructions.length); await inWindow(); const no = refuse(sizes.length); if (no) { codes.push("no"); throw no; } const r = deliver(w, [wallet])(plan.instructions, plan.signers) as any; invalidateReads(); codes.push(r.ok ? "ok" : r.code); if (!r.ok) throw new Error(`custom program error: 0x${Number(r.code).toString(16)}`); return "sig"; };
     const was = w.tokens(ata) as bigint; let said = "", plan: any; try { plan = await sendLeave({ ctx, pool: x.keys, wallet: me, held: 0n }, async (pl) => { let q: any; await runPlan({ ctx, wallet: { publicKey: me } as never, sender, sleep: async () => {} } as never, "x", async () => (q = await pl())); return q; }); } catch (e) { said = whyNot(e); }
-    return { codes, sizes, got: (w.tokens(ata) as bigint) - was, said, closes: plan?.closes, kept: plan?.kept }; };
+    return { codes, sizes, got: (w.tokens(ata) as bigint) - was, said, closes: plan?.closes, kept: plan?.kept, text: plan ? leftText(plan) : "" }; };
   const tick = async (bps: bigint) => { const c = market().markPrice as bigint, nx = c + (c * bps) / 10_000n; w.warp(8n); w.post(x, nx); w.crank(x); desk.price = nx; invalidateReads(); return market().markPrice as bigint; };
   const fresh = (acc: any) => { const r = w.send([PO.fresh(x.keys, acc)]); invalidateReads(); return r.ok; };
   return { ...s, tick, fresh, market, to, others, close, press, mine, me, view: () => readSeatView(ctx, x.keys, me) };
@@ -68,4 +69,28 @@ describe.skipIf(!SDK)("money without a position and a gain that is owed", () => 
     const first = await t.press(atom); all += first.got; expect(first.codes.length).toBeLessThanOrEqual(3); expect(first.got).toBeGreaterThan(540n * U); let more = 0;
     for (; more < 3 && all < 587n * U; more++) { const r = await t.press(atom); all += r.got; expect(r.got).toBeGreaterThan(10n * U); } expect(all).toBeGreaterThan(587n * U); expect(more).toBeLessThanOrEqual(ended ? 2 : 0);
   }, 200_000);
+});
+/** The attack on this repair itself (27 Dec, 15:26Z): the second press, when nothing but the gain is left, and what has nothing to do with a gain */
+describe.skipIf(!SDK)("what the chain refuses once or always, by what is in the withdrawal", () => {
+  const no = (code: number) => new Error(`custom program error: 0x${code.toString(16)}`), calm = async () => {};
+  /** the own money is out, the gain is owed, and the one who owes it has been settled: the market can pay */
+  const second = async () => { const t = await scene(1, 80n * U), first = await t.press(calm, (n) => (n === 1 ? no(108) : null)); expect(first).toMatchObject({ codes: ["no", "ok"], kept: "gain", said: "" }); expect(t.fresh(t.others[0]!.acc)).toBe(true); return t; };
+  /** the gain has been paid into the account: only money is there */
+  const flat = async () => { const t = await scene(1, 80n * U), owed = () => (t.w.portfolio(t.mine) as Portfolio).legs.some((l) => l.posPnl > 0n); for (let k = 0; k < 6 && owed(); k++) { t.fresh(t.others[0]!.acc); t.fresh(t.mine); } expect(owed()).toBe(false); return t; };
+  it.each([108, 122, 106, 119])("the gain alone is left, refused once with %i: it comes with the same press, and the account closes where nobody put money into it", async (code) => {
+    const t = await second(), r = await t.press(calm, (n) => (n === 1 ? no(code) : null)); expect(r.codes).toEqual(["no", "ok"]); expect(r.got).toBeGreaterThan(30n * U); expect(r.said).toBe("");
+    expect(!!(await t.view())).toBe(code === 119); expect(r.text).not.toContain("changed meanwhile");
+  }, 120_000);
+  it.each([108, 122, 106])("the gain alone is left, refused always with %i: three windows at most, and a sentence that is so", async (code) => {
+    const t = await second(), r = await t.press(calm, () => no(code)); expect(r.codes.length).toBeLessThanOrEqual(3); expect(r.got).toBe(0n); expect(r.said).not.toBe(""); expect(await t.view()).toBeTruthy();
+  }, 120_000);
+  it.each([106, 126])("no gain at all, a price that was too old for a moment (%i): the same goes out again, and the account closes", async (code) => {
+    const t = await flat(), r = await t.press(calm, (n) => (n === 1 ? no(code) : null)); expect(r).toMatchObject({ codes: ["no", "ok"], closes: true, said: "" }); expect(r.kept).toBeUndefined(); expect(await t.view()).toBeNull();
+  }, 120_000);
+  it.each([106, 126])("no gain at all, and the price stays too old (%i): six windows as with every press, no second round", async (code) => {
+    const t = await flat(), r = await t.press(calm, () => no(code)); expect(r.codes).toHaveLength(6); expect(r.said).not.toBe("");
+  }, 120_000);
+  it.each([108, 119, 122])("signed bytes that went out more than once and were refused then (%i): the wallet is not opened again", async (code) => {
+    const t = await scene(1, 80n * U), r = await t.press(calm, () => markRefusedAfterSigning(no(code))); expect(r.codes).toEqual(["no"]); expect(r.got).toBe(0n); expect(r.said).not.toBe("");
+  }, 120_000);
 });

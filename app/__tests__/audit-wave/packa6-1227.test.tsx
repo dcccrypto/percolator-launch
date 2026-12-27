@@ -78,6 +78,13 @@ describe("the rest of a position while the pay-out of a part is out", () => {
     expect(m.seatOrder).toHaveBeenCalledTimes(2); expect(words.at(-1)).toContain("still confirming"); expect(words.some((t) => /stands behind/.test(t))).toBe(false);
     go(); await act(async () => { await settle(1_500); }); expect(paid).toEqual([12_500n * U, 9_375n * U]); expect(r.result.current.status?.text).toBe("$9,375.00 went to your wallet."); expect(r.result.current.busy).toBeNull();
   });
+  it("the rest is refused while the first pay-out is not confirmed yet: when that one lands, the refusal keeps the last word", async () => {
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); let go = () => {}; const held = new Promise<void>((ok) => { go = ok; });
+    m.runPlan.mockImplementation(async (d: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }, _: string, plan: () => Promise<{ amount: bigint }>) => { const p = await plan(); await d.wallet.signTransaction({}); await held; return { signature: "out", plan: p }; });
+    fills({ size: 75n * U }); await act(async () => { void r.result.current.close(P, 25); }); for (let i = 0; i < 60; i++) await act(async () => { await settle(10); });
+    m.seatOrder.mockImplementation(async () => ({ kind: "refused", why: "limit", text: "Price moved past your limit." })); await act(async () => { void r.result.current.close(P, 100); await settle(600); });
+    const red = r.result.current.status; expect(red).toMatchObject({ tone: "bad", text: expect.stringContaining("Price moved past your limit.") }); go(); await act(async () => { await settle(600); }); expect(r.result.current.status).toEqual(red); expect(r.result.current.busy).toBeNull(); expect(chain.size).toBe(75n * U);
+  });
   it("a close that comes later is not held up by a pay-out that is long over", async () => { const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); for (const left of [75n, 50n, 0n]) { fills({ size: left * U }); await act(async () => { await r.result.current.close(P, left ? 25 : 100); }); } expect(chain.size).toBe(0n); expect(r.result.current.outWaits).toBeFalsy(); });
 });
 describe("an order on money that is here already, without a window of the wallet (pack C, round 4, 4)", () => {

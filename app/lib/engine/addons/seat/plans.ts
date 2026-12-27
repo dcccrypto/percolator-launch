@@ -130,7 +130,7 @@ async function leave(a: Base & { amount?: bigint; stays?: boolean; own?: boolean
   // the pool's close is on it and still young: the money goes, the account can only be closed later (1042)
   const held = seat.forced && paysOut(seat, s.slot) && !askOver(seat, s.slot);
   const mine = alone && book.capital > 0n && book.capital < top; // what is owed and unpaid is not in `capital`
-  const amount = a.amount ?? (mine ? book.capital : top), all = a.amount === undefined && !open && empty && !held, closes = all && !((a.stays || a.own) && amount > 0n);
+  const amount = a.amount ?? (mine ? book.capital : top), all = a.amount === undefined && !open && empty && !held, closes = all && !((a.stays || alone) && amount > 0n);
   if (held && amount <= 0n && !help.claims && !help.more && !open) throw new Error(laterEmpty());
   if (amount <= 0n && !closes && !help.claims && !help.more) throw new Error(!open ? GAIN_WAITS : [...s.markets.values()].some((m) => m.status === STATUS.ACTIVE && s.slot > m.lastOracleSlot + m.maxStaleness) ? "No money can go out while this market's price is too old: with a position open, the program first needs a fresh price." : "No money can go out right now: all of it stands behind your position.");
   if (amount > top) throw new Error(TOO_MUCH_NOW);

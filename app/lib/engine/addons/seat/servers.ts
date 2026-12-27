@@ -137,7 +137,7 @@ export class Lane {
   /** the slot that at least two servers have reached */
   slot(): bigint | null { const v = sorted(this.lines.flatMap((l) => (l.up && l.slot !== null && this.now() - l.slotAt < PRICE_LIVES_MS ? [l.slot] : []))); return v.length >= NEED ? v[v.length - NEED] : null; }
   /** how long a server's word on a pool counts: longer when many pools are asked for in turn */
-  private quiet(): number { return Math.max(QUIET_MS, 3 * Math.ceil(this.shown.size / GREET_MAX) * HELLO_MS); }
+  private quiet(): number { return Math.max(QUIET_MS, 3 * Math.ceil(this.shown.size / Math.max(1, GREET_MAX - this.desks.size)) * HELLO_MS); }
   /**
    * What the price servers say a pool's price is now, in rising order: the ONE reading that the number on the page, the chart, the ticket and the limit of a signed order come from. A word counts
    * while it and the price in it are young and another server says nearly the same; fewer than two such words are no price.
@@ -150,7 +150,7 @@ export class Lane {
   }
   /** The price for the eye: the middle one of those. "stopped" as soon as there is none. With so many pools in sight that each has its turn more seldom, the word on one may be older by as much: a price is not called stopped because of how many positions somebody has. No order reads it: `state` keeps the limit */
   live(pool: PublicKey): { px: bigint | null; state: "live" | "wait" | "stopped" | "none" } {
-    const k = pool.toBase58(), t = this.now(), v = this.pricesNow(pool, Math.max(0, this.quiet() / 3 - QUIET_MS));
+    const k = pool.toBase58(), t = this.now(), v = this.pricesNow(pool, this.held(k) ? 0 : Math.max(0, this.quiet() / 3 - QUIET_MS));
     if (v.length) return { px: middle(v), state: "live" };
     if (t - (this.shown.get(k)?.since ?? t) < this.quiet() && !this.lines.some((l) => l.pools.has(k))) return { px: null, state: "wait" };
     // two servers are there and none has ever named this pool: it is not one of theirs
