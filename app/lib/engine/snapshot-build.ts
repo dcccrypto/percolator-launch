@@ -9,7 +9,7 @@ import { createAddonsContext } from "./addons/loader";
 import { readMarketItems, listIncomplete } from "./addons/views/read";
 import { recordingFetch, replayFetch, MAX_SNAPSHOT_BYTES, type Snapshot, type SnapshotPage } from "./snapshot";
 import { aheadFetch, mergeAccountReads, retryRefusedReads } from "./snapshot-fetch";
-import { invalidateReads, ownReads } from "./poll";
+import { dropReads, invalidateReads, ownReads } from "./poll";
 import { resetRentCache } from "./rent";
 import { marketHeads } from "./market-heads";
 import type { AddonsContext } from "./addons/context";
@@ -40,6 +40,7 @@ export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => ty
   });
   ahead?.start(connected.rpcEndpoint, (a.ahead ?? []).filter((k) => a.base?.entries[k] === undefined));
   const feeds = await reading ?? null, conn = ownReads(connected, feeds);
+  try {
   tell("feeds");
   const adapter = await createEngineAdapter(conn, a.manifest);
   await adapter.info(); // the mint read the page makes first
@@ -55,4 +56,5 @@ export async function buildSnapshot(a: { connect: (wrap: (f: typeof fetch) => ty
   const snap: Snapshot = { v: 1, at, entries, ...(lost ? { partial: true as const } : {}), ...(feeds ? { feeds } : {}), ...heads };
   if (JSON.stringify(snap).length > MAX_SNAPSHOT_BYTES) throw new Error("snapshot too large");
   return snap;
+  } finally { dropReads(conn); } // this file's scans: without it a server keeps those of every file it ever built
 }

@@ -35,7 +35,7 @@ export interface GeckoConfig {
  * CoinGecko on-chain API (higher quota); unset/blank -> the free keyless endpoint,
  * exactly the previous behaviour. `COINGECKO_API_TIER` = "pro" selects the Pro
  * host/header; anything else (default) is "demo". Read per call so env changes and
- * tests apply without a module reload.
+ * tests apply without a module reload. With a Demo key geckoFetch still asks the open address first.
  */
 export function getGeckoConfig(env: Record<string, string | undefined> = process.env): GeckoConfig {
   const key = (env.COINGECKO_API_KEY ?? "").trim();
@@ -50,6 +50,13 @@ export const GECKO_ATTEMPTS = 3; // 1 initial + 2 retries
 export const GECKO_ATTEMPT_TIMEOUT_MS = 5_000;
 export const GECKO_MAX_BACKOFF_MS = 1_500;
 export const GECKO_DEADLINE_MS = 9_000;
+
+/** the open address first, and the key only when that refuses: a Demo key has 10,000 calls a month, and ten charts left open all day are 14,400 */
+const FREE_TRY_MS = 4_000;
+const refused = (r: Response | null): boolean => !r || r.status === 429 || r.status === 403 || r.status >= 500;
+async function askOnce(url: string, headers: Record<string, string>, ms: number): Promise<Response | null> {
+  try { return await fetch(url, { headers, signal: AbortSignal.timeout(ms) }); } catch { return null; }
+}
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -79,7 +86,11 @@ export function geckoBackoffMs(
  * null on a network/timeout error with no attempts left. Never throws.
  */
 export async function geckoFetch(url: string, opts: { attempts?: number } = {}): Promise<Response | null> {
-  const headers = { ...GECKO_HEADERS, ...getGeckoConfig().authHeaders };
+  const g = getGeckoConfig(), headers = { ...GECKO_HEADERS, ...g.authHeaders };
+  if (g.base === GECKO_DEMO_BASE && url.startsWith(`${g.base}/`)) {
+    const free = await askOnce(GECKO_FREE_BASE + url.slice(g.base.length), GECKO_HEADERS, FREE_TRY_MS);
+    return refused(free) ? askOnce(url, headers, GECKO_DEADLINE_MS - FREE_TRY_MS) : free;
+  }
   const startedAt = Date.now();
   // `attempts: 1` is for background backfill: a 429 must not be retried into the shared IP's limit.
   const attempts = Math.max(1, Math.min(opts.attempts ?? GECKO_ATTEMPTS, GECKO_ATTEMPTS));
