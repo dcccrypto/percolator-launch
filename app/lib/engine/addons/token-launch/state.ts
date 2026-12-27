@@ -28,7 +28,7 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
   const buffered = priced || (receipt ? !!got && got.owner.equals(ctx.lean.deployment.programs.insuranceModule) && got.data.some((b) => b !== 0) : await hasBuffer(ctx, creator, rec.market));
   // its own receipt is there and empty, or gone although the price, which comes later, is there: the stake was withdrawn, as the page advises for a launch that is not to go on
   const taken = !!receipt && buffered && (got ? sharesOf(got.data) === 0n : priced);
-  if (!m || ended) return { stage: "closed", market: rec.market, buffered: taken ? await hasBuffer(ctx, creator, rec.market) : buffered };
+  if (!m || ended) return { stage: "closed", market: rec.market, buffered: receipt && !taken ? buffered : await hasBuffer(ctx, creator, rec.market) };
   const base = { market: rec.market, cfg: rec.cfg, maxOi: m.maxOi, relay, buffered, ...(taken ? { taken } : {}), ...(receipt && got && asksOut(got.data) ? { leaving: true } : {}), ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
   return ci && priced ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
 }

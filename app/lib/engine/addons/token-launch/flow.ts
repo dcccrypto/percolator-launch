@@ -363,14 +363,14 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     const before = st, quote = await goingOn(before, true, async () => offer(await (early?.quote ?? d.feed(a.mint, true)))), need = needs + (quote.status === "unfunded" ? quote.lamports : 0);
     if (sol < need) throw tooLittle(need, sol);
     // said before the rent is paid, and looked at again after the wait for the price: another tab or browser may have been at it meanwhile
-    const mine = first ? await noneStoppedThere(d, a, new PublicKey(quote.feed), false) : undefined;
+    const mine = await noneStoppedThere(d, a, new PublicKey(quote.feed), false);
     on("feed");
     const { offer: o, read, paid } = await goingOn(before, false, () => readyFeed(d, env, a.mint, quote, signatures)), cap = BigInt(o.oiCapUsd) * U;
     const free = await claimLaunch(d.store, creator, a.mint, d.now ?? Date.now, sleepOf(d));
     if (!free) throw new LaunchPaused(OTHER_TAB);
     let made: Made;
     try {
-      await noneStopped(d, a, paid); if (first) { await noneStoppedThere(d, a, new PublicKey(o.feed), paid, mine); }
+      await noneStopped(d, a, paid); await noneStoppedThere(d, a, new PublicKey(o.feed), paid, mine);
       on("market");
       made = await createMarket(d, env, a, new PublicKey(o.feed), maxOiFor(cap < read.capUsd ? cap : read.capUsd, read.limPrice), openPlan, first ? null : relay)
         .catch((e: unknown) => { throw paid && e instanceof LaunchPaused && e.message === UNKNOWN_FIRST ? new LaunchPaused(UNKNOWN_FIRST + RENT_IN, { cause: e }) : e; });

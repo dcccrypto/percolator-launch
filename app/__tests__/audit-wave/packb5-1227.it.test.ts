@@ -64,6 +64,11 @@ describe.skipIf(!SDK)("pack B, round 5", () => {
     p.hooks.before = async (l) => { if (l === STEPS[1]) { p.hooks.before = undefined; b = await launch(p, mint, c); } };
     const a = await launch(p, mint, c, { resume: new PublicKey(u.launch.record) }); expect(a).toBe("ready"); expect(b).toBe(OTHER_TAB); expect(markets(p)).toBe(1);
   }, 110_000);
+  it("6: the tab that finishes waits for its price, and another launches and opens the token meanwhile: one market", async () => {
+    const p = await people(), mint = MINT(), c = clock(); stopAt(p, 1); await launch(p, mint, c); const u = (await p.left())[0]!, good = await p.deps().feed(); let calls = 0, b = "";
+    const feed = async () => { if (++calls === 2) b = await launch(p, mint, c); return good; };
+    const a = await launch(p, mint, { ...c, feed }, { resume: new PublicKey(u.launch.record) }); expect(calls).toBeGreaterThan(1); expect(b).toBe("ready"); expect(a).not.toBe("ready"); expect(markets(p)).toBe(1);
+  }, 110_000);
   it("7: the rent was paid in this press, and the launch's own fate is not known: both are said", async () => {
     const p = await people(), good = await p.deps().feed(); let paid = false; const base = p.deps().sender;
     const feed = async () => paid ? good : { ...good, status: "unfunded", lamports: 500_000 };

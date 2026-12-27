@@ -56,17 +56,28 @@ const windows = (answers: (n: number, plan: { closes: boolean }) => void) => { l
 
 
 type At = "read" | "sign" | "confirm" | "none";
-const scene = async (stuck: At) => {
-  const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); let go = () => {}; const held = new Promise<void>((ok) => { go = ok; }); let n = 0; const paid: bigint[] = [];
+const scene = async (stuck: At, equity = 50_000n * U, ahead = true) => {
+  const r = await start({ size: 100n * U, equity, seq: 1n }); if (!ahead) m.ahead = null; let go = () => {}; const held = new Promise<void>((ok) => { go = ok; }); let n = 0; const paid: bigint[] = [];
   m.wallet = { ...(m.wallet as object), signTransaction: async () => { if (n++ === 0 && stuck === "sign") await held; return {}; } }; r.rerender(); let sends = 0;
   m.runPlan.mockImplementation(async (d: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }, _: string, plan: () => Promise<{ amount: bigint }>) => { const p = await plan(); await d.wallet.signTransaction({}); if (sends++ === 0 && stuck === "confirm") await held; paid.push(p.amount); return { signature: "out", plan: p }; });
-  if (stuck === "read") { const real = m.readSeatView.getMockImplementation()!; let slow = true; m.readSeatView.mockImplementation(async (...a: unknown[]) => { const v = await real(...a); if (slow && m.seatOrder.mock.calls.length === 1) { await held; slow = false; } return v; }); }
-  fills({ size: 75n * U }); await act(async () => { void r.result.current.close(P, 25); await settle(600); });
+  if (stuck === "read") { const real = m.readSeatView.getMockImplementation()!; let slow = true; m.readSeatView.mockImplementation(async (...a: unknown[]) => { const v = await real(...a); await settle(60); if (slow && r.result.current.busy === "withdraw") { await held; slow = false; } return v; }); }
+  fills({ size: 75n * U }); await act(async () => { void r.result.current.close(P, 25); }); for (let i = 0; i < 60; i++) await act(async () => { await settle(10); });
+  if (stuck === "read") expect(r.result.current.busy).toBe("withdraw");
   const before = m.seatOrder.mock.calls.length; fills({ size: 0n }); await act(async () => { void r.result.current.close(P, 100); await settle(600); if (stuck === "read") { go(); await settle(1_200); } });
   const orders = m.seatOrder.mock.calls.length - before; go(); await act(async () => { await settle(200); }); return { orders, open: chain.size, paid, busy: r.result.current.busy, said: r.result.current.status?.text };
 };
 describe("the rest of a position while the pay-out of a part is out", () => {
   it.each<At>(["none", "sign", "confirm", "read"])("stuck at: %s", async (at_) => { const x = await scene(at_); expect(x).toMatchObject({ orders: 1, open: 0n, busy: null }); expect(x.paid.length).toBe(at_ === "none" || at_ === "confirm" ? 2 : 1); });
+  it("the same when nothing of the part can go out: all of it stands behind the rest", async () => { m.rules = { ...F, cfg: { ...F.cfg, ceilX100: 100n, lLaunch: 100n } }; expect(await scene("read", 100n * U)).toMatchObject({ orders: 1, open: 0n, busy: null }); });
+  it("the same when the page could not work the fill out", async () => { expect(await scene("read", 50_000n * U, false)).toMatchObject({ orders: 1, open: 0n, busy: null }); });
+  it.each([true, false])("the first pay-out is signed and on chain already (%s), its confirmation comes late, a second part is closed: its share is reckoned after the first, and no word says that money is here which is on its way", async (landed) => {
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); let go = () => {}; const held = new Promise<void>((ok) => { go = ok; }), paid: bigint[] = [], words: string[] = []; let n = 0;
+    m.runPlan.mockImplementation(async (d: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }, _: string, plan: () => Promise<{ amount: bigint }>) => { const p = await plan(); await d.wallet.signTransaction({}); const first = n++ === 0; if (first && !landed) await held; chain = { ...chain, equity: chain.equity - p.amount }; if (first && landed) await held; paid.push(p.amount); return { signature: "out", plan: p }; });
+    fills({ size: 75n * U }); await act(async () => { void r.result.current.close(P, 25); }); for (let i = 0; i < 60; i++) await act(async () => { await settle(10); });
+    fills({ size: 56_250_000n }); await act(async () => { void r.result.current.close(P, 25); }); for (let i = 0; i < 150; i++) { await act(async () => { await settle(10); }); words.push(r.result.current.status?.text ?? ""); }
+    expect(m.seatOrder).toHaveBeenCalledTimes(2); expect(words.at(-1)).toContain("still confirming"); expect(words.some((t) => /stands behind/.test(t))).toBe(false);
+    go(); await act(async () => { await settle(1_500); }); expect(paid).toEqual([12_500n * U, 9_375n * U]); expect(r.result.current.status?.text).toBe("$9,375.00 went to your wallet."); expect(r.result.current.busy).toBeNull();
+  });
   it("a close that comes later is not held up by a pay-out that is long over", async () => { const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); for (const left of [75n, 50n, 0n]) { fills({ size: left * U }); await act(async () => { await r.result.current.close(P, left ? 25 : 100); }); } expect(chain.size).toBe(0n); expect(r.result.current.outWaits).toBeFalsy(); });
 });
 describe("an order on money that is here already, without a window of the wallet (pack C, round 4, 4)", () => {

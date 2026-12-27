@@ -53,7 +53,7 @@ const desk = (o: object = {}, px = P) => ({ of: "w/m/1", view: null, readError: 
 
 const settle = (ms = 400) => new Promise((x) => setTimeout(x, ms)), lacks = (code: number) => new Error(`custom program error: 0x${code.toString(16)}`);
 /** the wallet and the chain, as runPlan sees them: every call is one window */
-const windows = (answers: (n: number, plan: { closes: boolean }) => void) => { let n = 0; m.planLeave.mockImplementation(async (a: { amount?: bigint; stays?: boolean }) => ({ closes: a.amount === undefined && !a.stays, amount: a.amount ?? chain.equity, ...(a.stays ? { kept: true } : {}) })); m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<{ closes: boolean }>) => { const p = await plan(); answers(++n, p); return { signature: "out", plan: p }; }); return () => n; };
+const windows = (answers: (n: number, plan: { closes: boolean }) => void) => { let n = 0; m.planLeave.mockImplementation(async (a: { amount?: bigint; stays?: boolean; own?: boolean }) => ({ closes: a.amount === undefined && !a.stays && !a.own, amount: a.amount ?? chain.equity, ...(a.stays || a.own ? { kept: true } : {}) })); m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<{ closes: boolean }>) => { const p = await plan(); answers(++n, p); return { signature: "out", plan: p }; }); return () => n; };
 
 const sellPart = (left: bigint) => fills({ size: left });
 /** a sender like lib/tx.ts: the wallet signs, then it goes out; `again`: so many signatures come back too old and are asked for once more */

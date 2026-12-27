@@ -472,7 +472,7 @@ export const LIVE_WAIT_MS = 6_000;
 export const REFUSED_KEPT_MS = 5 * 60_000;
 const refusals = new Map<string, { until: number; reasons: string[] }>();
 const OWN_BUSY = "You have looked at many tokens in the last minute, so this one cannot be checked now. Try again in a minute.";
-/** as old may the pools' prices be that a running feed's price is refused by */
+/** as old may the look at the pools be that a running feed is refused by */
 const AT_ONCE_MS = 5_000;
 type Look = ReturnType<typeof judge> & { no: string[] | null; own: ReturnType<typeof capFor>; priceUsd: number | null };
 const OFF = "This token's price feed is more than 5% from the price in its pools right now, so a market would start at the wrong one. Try again in a few minutes.";
@@ -498,8 +498,8 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
     // whoever asks would pay, or wait three minutes, for a price that cannot come; and a feed that runs is at whatever price its pools have: a market would start at that one
     const no = v.status === "refused" ? v.reasons : isDry(e, pools) ? [DRY] : isEmpty(e, pools) && !live ? [EMPTY] : !says && isApart(e, f!, half, now) ? [APART] : Math.min(own.oiCapUsd, most) < LEAST_MARKET_CAP_USD ? [TOO_LITTLE]
       : says && price && apart(chainPrice, price, FEED_OFF) ? [OFF] : null;
-    // the feed's price is of this second, and what the pools were at a minute ago says nothing against it: they are looked at once more, now
-    if (no?.[0] === OFF && ttl === undefined) return look(AT_ONCE_MS);
+    // the feed's price is of this second, and what the pools were at a minute ago says nothing against it: before a running feed is refused they are looked at once more, now
+    if (says && no && ttl === undefined) return look(AT_ONCE_MS);
     if (no) refusals.set(e.f, { until: now + REFUSED_KEPT_MS, reasons: no }); else refusals.delete(e.f); // also when nobody waits for this answer any more
     return { ...v, no, own, priceUsd: listedOf(e, pools)[0]?.priceUsd ?? f!.jupPriceUsd ?? null };
   });

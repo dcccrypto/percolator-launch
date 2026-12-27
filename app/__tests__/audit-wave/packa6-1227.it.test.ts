@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keypair } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { companions, simulateRefresh, type Portfolio } from "@percolator/lean";
+import { companions, simulateRefresh, startWindDown, type Portfolio } from "@percolator/lean";
 import nacl from "tweetnacl";
 import { readSeatView } from "@/lib/engine/addons/seat/read";
 import { sendLeave } from "@/lib/engine/addons/seat/send-leave";
@@ -60,4 +60,11 @@ describe.skipIf(!SDK)("money without a position and a gain that is owed", () => 
     expect(first.codes.length).toBeLessThanOrEqual(2); expect(first.got).toBeGreaterThan(500n * U); expect(first.said).toBe(""); all += first.got;
     for (let k = 0; k < 4 && (await t.view()); k++) { const r = await t.press(async () => {}); expect(r.codes.at(-1)).toBe("ok"); all += r.got; } expect(all).toBeGreaterThan(560n * U);
   }, 120_000);
+  it.each([false, true])("an atom of a stranger in every window (the market ended meanwhile: %s): the first press brings the own money AND the gain, or a later one does; none brings only his atoms", async (ended) => {
+    const t = await scene(1, 80n * U), who = Keypair.generate(); t.w.fund(who.publicKey); const his = t.w.tokenAccount(who.publicKey, U); let all = 0n;
+    const atom = async () => { const v = await t.view(); if (!v) return; t.w.send(await t.ctx.lean.client.deposit({ portfolio: v.seat.portfolio, depositor: who.publicKey, sourceToken: his, amount: 1n }), [who]); invalidateReads(); };
+    if (ended) { t.w.warp((t.market().maxStaleness as bigint) + 250_000n); invalidateReads(); t.w.send([startWindDown(t.w.programs.percolator, { market: t.x.market })]); t.w.warp(300_000n); invalidateReads(); }
+    const first = await t.press(atom); all += first.got; expect(first.codes.length).toBeLessThanOrEqual(3); expect(first.got).toBeGreaterThan(540n * U); let more = 0;
+    for (; more < 3 && all < 587n * U; more++) { const r = await t.press(atom); all += r.got; expect(r.got).toBeGreaterThan(10n * U); } expect(all).toBeGreaterThan(587n * U); expect(more).toBeLessThanOrEqual(ended ? 2 : 0);
+  }, 200_000);
 });

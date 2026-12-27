@@ -86,25 +86,20 @@ interface Entry { at: number; value: Promise<unknown>; good?: { at: number; valu
 const searches = new Map<string, Entry>(), tokens = new Map<string, Entry>(), lists = new Map<string, Entry>(), pictures = new Map<string, Entry>(), LISTS = new Set(["verified", "jup:trending"]);
 /** for tests. Their clock stands still, and the pace of the lookups would wait for it: it is on only where `atOnce` is given */
 export function resetCollectCache(atOnce = Infinity): void { searches.clear(); tokens.clear(); lists.clear(); pictures.clear(); pictureSentAt = 0; factsSent = { left: atOnce, at: 0 }; resetDexQuota(); }
-function cached<T>(key: string, load: () => Promise<T>, ttl = CACHE_MS, stale = 0, busy = stale && BUSY_STALE_MS, /** whoever else asks may still get the last good answer */ keep = false): Promise<T> {
+/** What was loaded less than `ttl` ago, or one load for all who ask meanwhile. When that fails, each of them takes the last good answer by an age of its own (`stale`; `busy`: our allowance is used up): what one may still use is too old for another */
+function cached<T>(key: string, load: () => Promise<T>, ttl = CACHE_MS, stale = 0, busy = stale && BUSY_STALE_MS): Promise<T> {
   const cache = LISTS.has(key) ? lists : key.startsWith("pic:") ? pictures : /^(ds|jup:m):/.test(key) ? tokens : searches, hit = cache.get(key), now = Date.now();
-  if (hit && now - hit.at < ttl) return hit.value as Promise<T>;
+  const orOld = (value: Promise<T>, good: Entry["good"]): Promise<T> => value.catch((e: unknown) => { if (good && e instanceof UpstreamError && now - good.at < (e.busy ? busy : stale)) return good.value as T; throw e; });
+  if (hit && now - hit.at < ttl) return orOld(hit.value as Promise<T>, hit.good);
   const good = hit?.good, entry: Entry = { at: now, value: Promise.resolve(), good };
-  const value = load().then(
-    (v) => { entry.good = { at: now, value: v }; return v; },
-    (e) => {
-      const old = !!good && now - good.at < (e instanceof UpstreamError && e.busy ? busy : stale);
-      if (cache.get(key) === entry) { if (old || (keep && good)) entry.at = 0; else cache.delete(key); } // ask again next time
-      if (old && e instanceof UpstreamError) return good!.value as T;
-      throw e;
-    });
+  const value = load().then((v) => { entry.good = { at: now, value: v }; return v; }, (e) => { if (cache.get(key) === entry) { if (good && now - good.at < Math.max(stale, busy, BUSY_STALE_MS)) entry.at = 0; else cache.delete(key); } throw e; }); // ask again next time
   entry.value = value;
   value.catch(() => {});
   cache.delete(key);
   cache.set(key, entry);
   if (cache === tokens) for (const [k, e] of cache) { if (e === entry || now - (e.good?.at ?? e.at) < BUSY_STALE_MS) break; cache.delete(k); } // too old to be an answer
   if (cache.size > (cache === tokens ? TOKENS_MAX : CACHE_MAX)) cache.delete(cache.keys().next().value!);
-  return value;
+  return orOld(value, good);
 }
 
 /** bounded JSON over fetch. The thrown message names only the host: an RPC url may carry a key. */
@@ -271,7 +266,7 @@ function dexPairs(mint: string, f: Fetch, share: DexShare, who?: string, now = f
       if (!liquidityUsd || liquidityUsd <= 0 || !priceUsd || !quoteUsd) return [];
       return [{ pool: p.pairAddress as string, quote, quoteUsd, liquidityUsd, priceUsd, quoteSideUsd: (finite(flipped ? liq.base : liq.quote) ?? 0) * quoteUsd, tokenSideUsd: (finite(flipped ? liq.quote : liq.base) ?? 0) * priceUsd, createdAtMs: finite(p.pairCreatedAt), vol24hUsd: Math.max(0, finite(obj(p.volume).h24) ?? 0) }];
     }).sort((a, b) => counted(b) - counted(a)).slice(0, POOLS_CHECKED);
-  }, ttl ?? (share === "launch" ? CACHE_MS : share === "asked" ? SEARCH_CACHE_MS : LIST_CACHE_MS), now ? 0 : STALE_MS, now ? 0 : BUSY_STALE_MS, now);
+  }, ttl ?? (share === "launch" ? CACHE_MS : share === "asked" ? SEARCH_CACHE_MS : LIST_CACHE_MS), now ? 0 : STALE_MS, now ? 0 : BUSY_STALE_MS);
 }
 
 export interface Account { owner: string; data: Buffer }
