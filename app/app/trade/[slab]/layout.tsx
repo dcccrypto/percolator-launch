@@ -27,7 +27,7 @@ export async function generateMetadata({
   const title = sym ? `${sym}${perp()} Perpetual Futures` : "Perpetual Futures Market";
   const priceStr = market?.price ? ` Mark price ${formatUsd(market.price)}.` : "";
   const description = sym
-    ? `Trade ${sym} perpetual futures on Percolator — on-chain, permissionless, and self-custodial.${priceStr} Live funding, deep liquidity, no signup, on Solana.`
+    ? `Trade ${sym} perpetual futures on Percolator — on-chain, permissionless, and self-custodial.${priceStr} Live funding, no signup, on Solana.`
     : "Trade on-chain perpetual futures on Percolator — permissionless and self-custodial, on Solana.";
   const ogTitle = `${title} | ${SITE_NAME}`;
 

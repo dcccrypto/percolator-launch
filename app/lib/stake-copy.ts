@@ -102,7 +102,7 @@ export function stakeCoverageCopy(): { title: string; items: { label: string; de
         title: "If the pool admin moves stake into insurance",
         items: [
           { label: "Liquidation Shortfall", description: "Moved stake can cover losses when liquidations don't fully cover a position" },
-          { label: "Socialized Loss Buffer", description: "Absorbs bad debt before it reaches the market's liquidity and Earn deposits" },
+          { label: "Covers Shared Losses", description: "Absorbs bad debt before it reaches the market's liquidity and Earn deposits" },
           { label: "Protocol Solvency", description: "Pre-funds the market's insurance fund via an admin flush" },
         ],
       };

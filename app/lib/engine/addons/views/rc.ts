@@ -223,7 +223,7 @@ const UNCHANGED_LINE = "Your position is unchanged.";
 /** The price is too old and the pool does not take the position at it. The client's planner would end the market here, for everybody; this app never does: the holder waits for a price. */
 export class NoPriceError extends Error {
   constructor(readonly slots: bigint | null = null) {
-    super(`Your position cannot be closed now: the market's price is ${slots === null ? "too" : slotsAge(slots)} old, and the pool does not take it at that price. Nothing was sent and your position is unchanged. Try again when a new price arrives.`);
+    super(`Your position cannot be closed now: the market's price is ${slots === null ? "too" : slotsAge(slots)} old, and the vault does not take it at that price. Nothing was sent and your position is unchanged. Try again when a new price arrives.`);
     this.name = "NoPriceError";
   }
 }
@@ -280,7 +280,7 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
 /** the same code means something else when the call is a set-up / settings change (InitRisk, SetDials): 1023 is badParams there */
 export const RC_SETUP_REFUSAL_TEXT: Record<number, string> = {
   1023: "the risk controller's settings were refused: the spread must be at least twice the market's trading fee, and the spread plus the size cost must stay below the gap between the market's initial and maintenance margin",
-  1036: "the liquidity cannot be withdrawn, and the risk settings cannot be lowered, while traders still have open positions on this active market: try again once they have closed, or when the market winds down",
+  1036: "the vault cannot be withdrawn from, and the risk settings cannot be lowered, while traders still have open positions on this active market: try again once they have closed, or when the market winds down",
 };
 /** 1023 is badParams on many paths; the spread wording is right only for InitRisk / SetDials, so other set-up steps get the generic one */
 export const RC_SETUP_OTHER_1023_TEXT = "the step was refused because a setting was not accepted";

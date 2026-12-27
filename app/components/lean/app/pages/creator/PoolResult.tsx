@@ -46,17 +46,17 @@ export const poolLine = (fills: Parameters<typeof againstTraders>[0], market: st
 /** "if RAY goes up 10 %, the pool loses about $14" for both directions; `lpSigned` units held by the pool */
 export const PriceRisk: FC<{ name: string; lpSigned: bigint; mark: bigint; worth: bigint | null }> = ({ name, lpSigned, mark, worth }) => {
   if (mark <= 0n) return null;
-  if (lpSigned === 0n) return <p data-testid="pool-risk" data-even="1" className="text-soft">Longs and shorts are even: a price move costs the pool nothing now.</p>;
+  if (lpSigned === 0n) return <p data-testid="pool-risk" data-even="1" className="text-soft">Longs and shorts are even: a price move costs the vault nothing now.</p>;
   const rows = [10n, -10n].map((pct) => ({ pct, v: onMove(lpSigned, mark, pct) }));
   return (
     <div data-testid="pool-risk" className="flex flex-col gap-1">
       {rows.map(({ pct, v }) => (
         <p key={String(pct)} className="flex flex-wrap items-baseline justify-between gap-x-4">
           <span>If {name} goes {pct > 0n ? "up" : "down"} 10 %</span>
-          <span>the pool {v < 0n ? "loses" : "makes"} about <span data-testid={`pool-risk-${pct > 0n ? "up" : "down"}`} className={`fig text-lead font-semibold ${v < 0n ? "text-short" : "text-long"}`}>{moneyText(v < 0n ? -v : v)}</span></span>
+          <span>the vault {v < 0n ? "loses" : "makes"} about <span data-testid={`pool-risk-${pct > 0n ? "up" : "down"}`} className={`fig text-lead font-semibold ${v < 0n ? "text-short" : "text-long"}`}>{moneyText(v < 0n ? -v : v)}</span></span>
         </p>
       ))}
-      {worth !== null && rows.some(({ v }) => -v > worth) ? <p className="text-warn">That is more than the pool holds: the loss buffer would pay the rest.</p> : null}
+      {worth !== null && rows.some(({ v }) => -v > worth) ? <p className="text-warn">That is more than the vault holds: the insurance fund would pay the rest.</p> : null}
     </div>
   );
 };
@@ -72,7 +72,7 @@ export const Holders: FC<{ rows: Holder[]; tokens: (units: bigint) => string; pr
     } },
     { id: "pnl", label: "Their profit", align: "right", phone: "fact", cell: (h): ReactNode => <span className={`fig ${h.pnl === null ? "" : sideOf(h.pnl)}`}>{signed(h.pnl)}</span> },
   ];
-  return <DataTable label="Who holds a position against the pool" rowTestid="pool-holder" rows={rows.map((h, i) => ({ ...h, n: i + 1 }))} rowKey={(h) => h.trader} columns={columns} />;
+  return <DataTable label="Who holds a position against the vault" rowTestid="pool-holder" rows={rows.map((h, i) => ({ ...h, n: i + 1 }))} rowKey={(h) => h.trader} columns={columns} />;
 };
 
-export const HelpOnLine: FC = () => <Help label="against traders">What traders&apos; fills have made at each price, turned round: up is money the pool won from them. Fees and funding are not in it.</Help>;
+export const HelpOnLine: FC = () => <Help label="against traders">What traders&apos; fills have made at each price, turned round: up is money the vault won from them. Fees and funding are not in it.</Help>;

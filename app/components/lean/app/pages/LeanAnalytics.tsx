@@ -68,8 +68,8 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
         <StatGrid cols={4}>
           <Stat label="Mark" testid="lean-analytics-mark" value={<MarkPx it={it} />} />
           <Stat label="Funding 8h" testid="lean-analytics-funding" value={fundingText(it)} hint={FUNDING_SAYS} />
-          <Stat label="Open interest long" testid="lean-analytics-oi-long" value={lim ? `${tokenQtyText(lim.usersLong, tokensPer(it), 3)} ${unit} (${oiNote(lim.usersLong)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
-          <Stat label="Open interest short" testid="lean-analytics-oi-short" value={lim ? `${tokenQtyText(lim.usersShort, tokensPer(it), 3)} ${unit} (${oiNote(lim.usersShort)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
+          <Stat label="Open interest long" testid="lean-analytics-oi-long" value={lim ? `${tokenQtyText(lim.usersLong, tokensPer(it), 3)} ${unit} (${oiNote(lim.usersLong)})` : "–"} hint="What traders hold. The market's vault takes the other side of the difference" />
+          <Stat label="Open interest short" testid="lean-analytics-oi-short" value={lim ? `${tokenQtyText(lim.usersShort, tokensPer(it), 3)} ${unit} (${oiNote(lim.usersShort)})` : "–"} hint="What traders hold. The market's vault takes the other side of the difference" />
           <Stat label="Max leverage" testid="lean-analytics-maxlev" value={maxLevText(it)} />
           <Stat label="Your money: to open / to keep" testid="lean-analytics-margins" value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"} />
           <Stat label="Trade fee" testid="lean-analytics-fee" value={it.margins ? pct(it.margins.tradeFeeBps) : "–"} />

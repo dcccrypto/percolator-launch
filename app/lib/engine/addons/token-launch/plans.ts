@@ -77,7 +77,7 @@ function launchIx(env: TokenLaunchEnv, a: Omit<MarketPlanArgs, "bufAmount">): Tr
 export async function planMarket(ctx: AddonsContext, env: TokenLaunchEnv, a: MarketPlanArgs): Promise<EnginePlan> {
   const { record, market, receipt } = a.keys, mkt = market.publicKey;
   return {
-    label: "create the market and its loss buffer", signers: [record, market, receipt], created: mkt,
+    label: "create the market and its insurance fund", signers: [record, market, receipt], created: mkt,
     instructions: [launchIx(env, a), initPoolIx(env, a.creator, mkt), depositIx(env, { creator: a.creator, market: mkt, receipt: receipt.publicKey, amount: a.bufAmount, minShares: leastShares(null, a.bufAmount) })],
   };
 }
@@ -110,7 +110,7 @@ export class BufferSpoilt extends Error { override name = "BufferSpoilt"; }
 export function leastShares(now: BufferNow | null, amount: bigint): bigint {
   if (!now || now.shares === 0n) return amount - DEAD_SHARES;
   const got = now.worth > 0n ? (amount * now.shares) / now.worth : 0n;
-  if (got === 0n || got + now.shares < EARNING_SHARES) throw new BufferSpoilt("the market's loss buffer was made by somebody else and would earn no fees");
+  if (got === 0n || got + now.shares < EARNING_SHARES) throw new BufferSpoilt("the market's insurance fund was made by somebody else and would earn no fees");
   return (got * 99n) / 100n; // the market is not open: only another deposit can come between
 }
 
@@ -119,7 +119,7 @@ export async function planPrice(ctx: AddonsContext, env: TokenLaunchEnv, a: Pric
   const relay = a.relay.publicKey, [oracleAuth, pdaBump] = F.deriveRelayPda(env.feedRelay, relay), receipt = a.bufAmount === undefined ? null : Keypair.generate();
   const [need, had, made, recRent] = await Promise.all([rentFor(ctx.conn, F.RELAY_CFG_SIZE), ctx.conn.getAccountInfo(relay, "confirmed"), ...(receipt ? [readBuffer(ctx, env, a.market), rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)] as const : [null, 0] as const)]);
   return {
-    label: receipt ? "set its price and loss buffer" : "set its price", signers: [a.relay, ...(receipt ? [receipt] : [])], created: relay,
+    label: receipt ? "set its price and insurance fund" : "set its price", signers: [a.relay, ...(receipt ? [receipt] : [])], created: relay,
     instructions: [
       ...allocateAt({ payer: a.creator, at: relay, space: F.RELAY_CFG_SIZE, owner: env.feedRelay, lamports: Math.max(0, need - (had?.lamports ?? 0)) }),
       // the guardian is the registrar: a creator who could halt the price of their own market is refused (982)

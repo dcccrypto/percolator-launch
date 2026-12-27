@@ -37,7 +37,7 @@ export function poolOf(ctx: AddonsContext, address: PublicKey, cfg: RiskCfg, /**
 }
 export async function readPool(ctx: AddonsContext, address: PublicKey): Promise<{ pool: Pool; cfg: RiskCfg }> {
   const i = await ctx.conn.getAccountInfo(address, "confirmed");
-  if (!i || !i.owner.equals(ctx.dep.risk!.program)) throw new Error("This market has no pool yet.");
+  if (!i || !i.owner.equals(ctx.dep.risk!.program)) throw new Error("This market has no vault yet.");
   const cfg = RC.parseRiskCfg(Buffer.from(i.data));
   // a closed market can be opened again at its address: the pool of the old one stays on the chain and is not used
   const m = await ctx.conn.getAccountInfo(cfg.market, "confirmed");

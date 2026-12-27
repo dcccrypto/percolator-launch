@@ -70,8 +70,8 @@ export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmoun
   const out: EnableRefusal[] = [], d = a.dials, m = a.market, r = (name: string, text: string) => out.push({ name, text });
   if (!(m.imBps > 0n && m.imBps <= 10_000n)) { r("marketMarginRange", "This market's initial margin is outside 0-100%, so a risk controller cannot be set up for it."); return out; }
   const lTier = lTierOf(m.imBps);
-  if (!RC.tieOk(d.lambdaBps, m.imBps, m.tradeFeeBps)) r("lambdaTie", "The liquidity scale is too large for this market's margin and fee (it must stay within the market's margin plus fee).");
-  if (d.lambdaBps < 1n) r("lambdaRange", "The liquidity scale must be at least 1.");
+  if (!RC.tieOk(d.lambdaBps, m.imBps, m.tradeFeeBps)) r("lambdaTie", "The vault's scale is too large for this market's margin and fee (it must stay within the market's margin plus fee).");
+  if (d.lambdaBps < 1n) r("lambdaRange", "The vault's scale must be at least 1.");
   if (d.kinkBps >= 10_000n) r("kinkRange", "The size cost must start below 100% of a side's room.");
   if (d.utilMaxBps > 2000n) r("utilRange", "The size cost can be at most 20%.");
   if (m.imBps <= m.mmBps) r("marginOrder", "This market's initial margin must be above its maintenance margin.");
@@ -86,9 +86,9 @@ export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmoun
   if (d.lev[2] > lTier) r("leverageAboveMarketLimit", `The top leverage (${Number(d.lev[2]) / 100}x) is above what this market's margin allows (${Number(lTier) / 100}x).`);
   if (!(d.epochSlots >= 1n && d.epochSlots <= 216_000n) || d.venueMode > 1 || d.attMaxTier > 3) r("epochRange", "The leverage epoch must be between 1 and 216,000 slots.");
   if (d.padBps !== undefined && d.padBps !== 0n && (d.padBps < RC.PAD_MIN || d.padBps > RC.PAD_MAX)) r("padRange", `The stress pad must be between ${RC.PAD_MIN} and ${RC.PAD_MAX} bps.`);
-  if (d.lpAuth.equals(PublicKey.default)) r("lpAuthZero", "The LP authority must be a real wallet: with none, the liquidity could never be withdrawn.");
-  if (a.lpAmount <= 0n) r("lpAmountZero", "Choose how much liquidity to provide: it must be above zero.");
-  else if (a.lpAmount < MIN_LIQUIDITY) r("lpAmountLow", `Add at least ${usdc(MIN_LIQUIDITY)} of liquidity.`);
+  if (d.lpAuth.equals(PublicKey.default)) r("lpAuthZero", "The LP authority must be a real wallet: with none, the vault could never be withdrawn.");
+  if (a.lpAmount <= 0n) r("lpAmountZero", "Choose how much to put in your vault: it must be above zero.");
+  else if (a.lpAmount < MIN_LIQUIDITY) r("lpAmountLow", `Add at least ${usdc(MIN_LIQUIDITY)} to the vault.`);
   else if (a.walletBalance < a.lpAmount) r("walletBalanceLow", `Providing ${usdc(a.lpAmount)} needs that much in this wallet; it holds ${usdc(a.walletBalance)}.`);
   return out;
 }
@@ -109,12 +109,12 @@ export const MIN_LIQUIDITY = 1_000_000n; // 1 USDC
 export const tradingStateOf = (a: { cfg: Pick<RiskCfg, "lpAuth"> | null; lpEquity: bigint; lpGain?: boolean }): TradingState =>
   !a.cfg ? { stage: "no-risk", lpEquity: 0n, lpAuth: null } : { stage: a.lpEquity >= MIN_LIQUIDITY ? "ready" : "no-liquidity", lpEquity: a.lpEquity, ...(a.lpGain ? { lpGain: true } : {}), lpAuth: a.cfg.lpAuth };
 /** why Buy / Sell are off (null = on). `undefined` = a market that has no setup of ours to wait for (base deployment markets). */
-export const tradeBlockReason = (t: TradingState | null | undefined): string | null => (!t || t.stage === "ready" ? null : t.stage === "no-risk" ? "This market is not open for trading yet." : "This market has no liquidity right now.");
+export const tradeBlockReason = (t: TradingState | null | undefined): string | null => (!t || t.stage === "ready" ? null : t.stage === "no-risk" ? "This market is not open for trading yet." : "This market's vault is empty right now.");
 export const stageLine = (t: TradingState): string => {
   switch (t.stage) {
     case "no-risk": return "Not open yet";
-    case "no-liquidity": return "No liquidity: add some to open it again";
-    case "ready": return `Open. Liquidity ${usdc(t.lpEquity)}`;
+    case "no-liquidity": return "Empty vault: add to it to open the market again";
+    case "ready": return `Open. Vault ${usdc(t.lpEquity)}`;
   }
 };
 
@@ -144,7 +144,7 @@ export async function planOpen(ctx: AddonsContext, a: { creator: PublicKey; mark
 
 /** more liquidity for a market whose controller exists */
 export const planProvide = async (ctx: AddonsContext, a: { creator: PublicKey; lpPortfolio: PublicKey; lpAmount: bigint }): Promise<EnginePlan> =>
-  ({ label: "add liquidity", signers: [], instructions: await depositIxs(ctx, a.creator, a.lpPortfolio, a.lpAmount) });
+  ({ label: "add to your vault", signers: [], instructions: await depositIxs(ctx, a.creator, a.lpPortfolio, a.lpAmount) });
 
 /** the wire size of a signed transaction carrying `plan` (what sendTx builds: heap frame + CU limit + CU price in front, one signature per signer + the fee payer); Infinity = far over the packet */
 export function planWireSize(plan: EnginePlan, feePayer: PublicKey): number {
@@ -175,7 +175,7 @@ export const readWalletQuote = (ctx: AddonsContext, wallet: PublicKey): Promise<
     if (/could not find account|account \w+ not found/i.test(e instanceof Error ? e.message : String(e))) return 0n;
     throw e;
   });
-export const LP_NOT_SHOWN = "The network has not shown this market's liquidity yet, so nothing was sent. Try again in a moment.";
+export const LP_NOT_SHOWN = "The network has not shown this market's vault yet, so nothing was sent. Try again in a moment.";
 export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<EnableChain> {
   const [mi, found, bal] = await Promise.all([
     ctx.conn.getAccountInfo(market, "confirmed"), discoverRiskCfg(ctx, market, wallet), // the opening wallet is the creator: its controller is at a known address
@@ -245,7 +245,7 @@ const refills = (() => {
 })();
 /** the holds of a confirmed send, by its signature: what `depositDone` takes back */
 const sent = new Map<string, number[]>();
-export const OPENED_BEFORE = "This market was opened before and has no liquidity now. Nothing was sent. You can add liquidity on My markets.";
+export const OPENED_BEFORE = "This market was opened before and has an empty vault now. Nothing was sent. You can add to your vault on your portfolio.";
 export const MARKET_CLOSED = "This market has closed, so nothing was sent. You can launch a new one.";
 export const NO_PRICE_YET = "This market has no price yet, so nothing was sent. Press Finish launch on the Create page first.";
 export const MARKET_NOT_SHOWN = "The network has not shown this market yet, so nothing was sent. Try again in a moment.";
@@ -302,7 +302,7 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   if (st.closed) throw new Error(MARKET_CLOSED);
   if (st.stays && st.stage !== "ready") throw new Error(FUNDING_STAYS); // neither opened nor filled up again
   if (st.stage === "ready") return { signatures: [], state: st };
-  if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) throw new Error(`This market's liquidity belongs to another wallet (${st.cfg.lpAuth.toBase58().slice(0, 6)}…), so this app will not add any.`);
+  if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) throw new Error(`This market's vault belongs to another wallet (${st.cfg.lpAuth.toBase58().slice(0, 6)}…), so this app will not add any.`);
   if (st.cfg && !a.refill) throw new Error(OPENED_BEFORE);
   if (!st.cfg && a.record && !deps.priced && await readAgain(d, () => withoutPrice(d.ctx, a.record!))) throw new Error(NO_PRICE_YET);
   const dials = defaultDials(st.market, a.creator, a), bad = validateEnable({ market: st.market, dials, lpAmount: a.lpAmount, walletBalance: st.walletBalance });
@@ -313,7 +313,7 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
     const { signature } = await runPlan(d, "Opening the market…", plan).catch(plainSetupRefusal("init-risk"));
     return { signatures: [signature], state: await waitOpen(d, a.market, read) };
   }
-  const signature = await sendDeposit(d, a.market, "Adding your liquidity…", plan);
+  const signature = await sendDeposit(d, a.market, "Adding to your vault…", plan);
   const state = await waitOpen(d, a.market, read);
   depositDone(a.market, signature);
   return { signatures: [signature], state };

@@ -207,7 +207,7 @@ export function previewOrder(i: LimitsInput, o: { buys: boolean; qty: bigint; eq
   }
   const active = m.status === STATUS_ACTIVE;
   const wb = wOf(i.lpSigned > 0n, babs(i.lpSigned), c.rcLong, c.rcShort), wa = wOf(lpAfter > 0n, babs(lpAfter), rcL, rcS);
-  if (!(wa <= wb || (unc === 0n && active && wa <= n0))) return { ok: false, code: 1031, reason: unc > 0n ? "this position was opened elsewhere: handing it to the liquidity provider is not allowed right now" : "the liquidity provider has no room for this size" };
+  if (!(wa <= wb || (unc === 0n && active && wa <= n0))) return { ok: false, code: 1031, reason: unc > 0n ? "this position was opened elsewhere: handing it to the vault is not allowed right now" : "the vault has no room for this size" };
   return { ok: true, kind: opening > 0n ? "open" : "exit", levNeededX100: o.equity > 0n ? (cdiv(taM * mark, 1_000_000n) * 100n) / o.equity : 0n, imrBps: imr, execPrice: px };
 }
 
@@ -228,16 +228,16 @@ export const xs = (x100: bigint) => `${x100 / 100n}${x100 % 100n ? `.${(x100 % 1
 export const unitsText = (atoms: bigint): string => (atoms >= 1_000_000n ? (Number(atoms) / 1e6).toFixed(2) : (Number(atoms) / 1e6).toFixed(6).replace(/\.?0+$/, ""));
 
 /** the client's own promise, without the wind-down it ends with: this app offers none */
-export const EXIT_WINDOW_TEXT = `${RX.EXIT_WINDOW_TEXT.replace(", trade peer-to-peer, or use wind-down.", " or trade peer-to-peer.")} While there is no fresh price, the pool may take only a part of it, or none.`;
+export const EXIT_WINDOW_TEXT = `${RX.EXIT_WINDOW_TEXT.replace(", trade peer-to-peer, or use wind-down.", " or trade peer-to-peer.")} While there is no fresh price, the vault may take only a part of it, or none.`;
 
 /** plain wording lines for the panel */
 export function limitsLines(v: LimitsView, mark: bigint, /** tokens in one unit of the market */ per: Per = 1n, asset = "units"): string[] {
   const out = [`Up to ${xs(v.maxLevX100)} on this market right now (market maximum ${xs(v.marketMaxX100)}).`];
-  if (v.maxLevX100 < v.targetX100) out.push(`The limit rises by 1x each epoch towards ${xs(v.targetX100)} as liquidity grows.`);
+  if (v.maxLevX100 < v.targetX100) out.push(`The limit rises by 1x each epoch towards ${xs(v.targetX100)} as the vault grows.`);
   out.push(`Room left: ${usd((v.roomBuy * mark) / 1_000_000n)} to buy, ${usd((v.roomSell * mark) / 1_000_000n)} to sell (market capacity ${usd(v.capacityNotional)}).`);
   if (v.ageGateSlotsLeft > 0n) out.push(`New positions open in about ${slotsToText(v.ageGateSlotsLeft)}.`);
   out.push(EXIT_WINDOW_TEXT);
-  if (v.lpLock === false) out.push("The liquidity provider's cover is thin right now: new orders may be refused until it recovers.");
+  if (v.lpLock === false) out.push("The vault's cover is thin right now: new orders may be refused until it recovers.");
   if (v.alwaysExitUnits > 0n && per !== null) out.push(`Your position here: up to ${unitsText(v.alwaysExitUnits * per)} ${asset} close at the market's price, without a spread.`);
   if (v.handoffUnits > 0n && per !== null) out.push(`${unitsText(v.handoffUnits * per)} ${asset} of your position were opened elsewhere: closing them here may be refused while the market is full.`);
   if (v.utilBuyBps > 0n || v.utilSellBps > 0n) out.push(`Size cost now: from ${Number(v.utilBuyBps) / 100}% on buys, from ${Number(v.utilSellBps) / 100}% on sells.`);

@@ -8,7 +8,7 @@ import { FUNDING_STAYS } from "../launcher/token-costs";
 import { MARKET_CLOSED, MIN_LIQUIDITY, depositDone, planProvide, readEnableChain, sendDeposit, type EnableChain } from "./enable";
 import { formatUnits } from "../../units";
 
-export const NOT_YOURS = "This market's liquidity belongs to another wallet, so nothing was sent.";
+export const NOT_YOURS = "This market's vault belongs to another wallet, so nothing was sent.";
 export const NOT_OPENED = "This market was never opened, so nothing was sent. Finish its launch first.";
 
 /** why this amount cannot go in; null = it can */
@@ -28,7 +28,7 @@ export async function addLiquidityFlow(d: AddonFlowDeps, a: { market: PublicKey;
   const owner = d.wallet.publicKey, st = await readAgain(d, () => read(d.ctx, a.market, owner));
   const problem = addLiquidityProblem(st, owner, a.amount);
   if (problem) throw new Error(problem);
-  const signature = await sendDeposit(d, a.market, "Adding your liquidity…", () => planProvide(d.ctx, { creator: owner, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.amount }));
+  const signature = await sendDeposit(d, a.market, "Adding to your vault…", () => planProvide(d.ctx, { creator: owner, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.amount }));
   depositDone(a.market, signature); // confirmed: the next press is another deposit, not this one again
   return { signature };
 }
