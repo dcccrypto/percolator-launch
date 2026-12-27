@@ -73,6 +73,12 @@ describe("5: the smallest buy is worth the smallest order at the servers' price 
 });
 
 describe("7: the deposit is only said to be in while it is", () => {
+  it("the room stays, the words go: what stood above the button at the press keeps its height when the deposit is in", () => {
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(128); const room = () => screen.getByTestId("seat-money-room");
+    const r = render(ticket(desk({ view: null, mayTrade: false }))); type("50"); expect(room().style.minHeight).toBe(""); expect(room().contains(screen.getByTestId("seat-money"))).toBe(true); expect(room().contains(screen.getByTestId("seat-lever-block"))).toBe(true);
+    fireEvent.click(screen.getByTestId("seat-submit")); r.rerender(ticket(desk())); expect(room().style.minHeight).toBe("128px"); r.rerender(ticket(desk({ view: view(0n) }))); expect(room().style.minHeight).toBe("128px");
+    vi.restoreAllMocks();
+  });
   it("the box of the money stays where it is, and nothing says that a deposit is in", () => {
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(128);
     const r = render(ticket(desk({ view: null, mayTrade: false }))); type("50"); fireEvent.click(screen.getByTestId("seat-submit"));
