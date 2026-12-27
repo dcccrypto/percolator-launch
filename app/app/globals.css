@@ -868,9 +868,9 @@ input[type="range"].leverage-slider:focus-visible::-moz-range-thumb {
   input:not(
       [type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="button"],
       [type="submit"], [type="reset"], [type="image"], [type="hidden"], [type="color"]
-    ):not([class*="text-lg"], [class*="text-xl"], [class*="text-2xl"], [class*="text-3xl"], [class*="text-4xl"]),
-  select:not([class*="text-lg"], [class*="text-xl"], [class*="text-2xl"], [class*="text-3xl"], [class*="text-4xl"]),
-  textarea:not([class*="text-lg"], [class*="text-xl"], [class*="text-2xl"], [class*="text-3xl"], [class*="text-4xl"]) {
+    ):not([class*="text-lg"], [class*="text-xl"], [class*="text-2xl"], [class*="text-3xl"], [class*="text-4xl"], [class*="text-amount"], [class*="text-price"]),
+  select:not([class*="text-lg"], [class*="text-xl"], [class*="text-2xl"], [class*="text-3xl"], [class*="text-4xl"], [class*="text-amount"], [class*="text-price"]),
+  textarea:not([class*="text-lg"], [class*="text-xl"], [class*="text-2xl"], [class*="text-3xl"], [class*="text-4xl"], [class*="text-amount"], [class*="text-price"]) {
     font-size: 16px;
   }
 }

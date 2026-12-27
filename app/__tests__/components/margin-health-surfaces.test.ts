@@ -71,6 +71,10 @@ const EXEMPT: Record<string, string> = {
     "The perp-standard chart's Liq line: a LINE drawn only when a real price exists (usePositionLinePrices -> null for the covered case; setLine removes the line for null/<=0), same premise as the TradingChart exemption. It renders no '—'/'∞' text for describeLiqPrice to explain.",
   "components/lean/app/trade/LeanChart.tsx":
     "Lean trade page's chart: hands the PER-POSITION price of lib/engine/leg-health.ts (same figure and reason as components/lean/app/terminal/Positions.tsx) to lib/tv/lean/lines.ts, which draws a line only for a real price, so no line and no '—'/'∞' text. The positions table below the chart carries the words.",
+  "components/lean/scale/PriceRuler.tsx":
+    "Lean price ruler: draws a flag at a price it is handed together with its text by the page (the PER-POSITION figure of SeatTicket / terminal/Positions.tsx, exempt below for that reason); no price, no flag, so there is no '—'/'∞' to explain. It works nothing out.",
+  "components/lean/scale/RangeRow.tsx":
+    "Lean position row as a distance: the same PER-POSITION figure as terminal/Positions.tsx, drawn as a mark and said in words (none / not known) for a screen reader. It works nothing out.",
   "components/lean/addons/SeatTicket.tsx":
     "Lean engine order ticket: the same per-position rule as terminal/Positions.tsx (each market holds its own money for a wallet; lib/engine/after-order.ts works the price out), so describeLiqPrice's cross-account tooltip would be false. A covered position reads 'none: your money covers it'; the dash is only shown while no order can be priced.",
   "components/lean/app/terminal/Positions.tsx":

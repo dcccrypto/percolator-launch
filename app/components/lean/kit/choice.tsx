@@ -19,7 +19,7 @@ export function Segmented<T extends string>({ options, value, onChange, label, s
       {options.map((o, i) => {
         const on = o.id === value;
         return <button key={o.id} data-k="segment" type="button" role="radio" aria-checked={on} title={o.hint} disabled={o.disabled} data-testid={o.testid} tabIndex={on || (value === null && i === 0) ? 0 : -1} onClick={() => { if (!on) onChange(o.id); }}
-          className={`relative cursor-pointer truncate rounded-panel px-2 font-medium transition-colors duration-[120ms] before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] disabled:cursor-not-allowed ${o.tone ? "h-11 rounded-none! text-lead font-semibold disabled:text-mark" : `disabled:opacity-50 ${size === "s" ? "h-7 text-[12px]" : "h-[34px] text-body font-semibold"}`} ${on ? (o.tone === "long" ? "bg-long text-on-long" : o.tone === "short" ? "bg-short text-on-short" : "bg-track text-ink") : "text-soft hover:text-ink"} ${ringIn}`}>{o.label}</button>;
+          className={`relative cursor-pointer truncate rounded-panel px-2 font-medium transition-colors duration-[120ms] before:absolute before:inset-x-0 before:-inset-y-1 before:content-[''] disabled:cursor-not-allowed ${o.tone ? "h-11 rounded-none! text-lead font-semibold" : `disabled:opacity-50 ${size === "s" ? "h-7 text-[12px]" : "h-[34px] text-body font-semibold"}`} ${on ? (o.tone === "long" ? "bg-long text-on-long" : o.tone === "short" ? "bg-short text-on-short" : "bg-track text-ink") : "text-soft enabled:hover:text-ink"} ${ringIn}`}>{o.label}</button>;
       })}
     </div>
   );
