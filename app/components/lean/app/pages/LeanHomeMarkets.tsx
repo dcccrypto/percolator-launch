@@ -10,12 +10,13 @@ import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { ButtonLink, Empty } from "../../kit";
 import { MarketTable } from "../markets/MarketTable";
 import { OnboardConnected } from "../start/Onboard";
+import { TrendingTokens } from "../../addons/TrendingTokens";
 
 /** bars alone for this long at most: after it the wait is also said */
 const SAY_AFTER_MS = 2_000;
 const ROWS = 8;
 
-/** `onboard`: the start page also says the one step between this wallet and a trade */
+/** `onboard`: the start page also says the one step between this wallet and a trade, and under the list what could have a market */
 export default function LeanHomeMarkets({ onboard }: { onboard?: boolean }) {
   const m = useOrderedMarkets(true);
   const [waited, setWaited] = useState(false);
@@ -38,6 +39,12 @@ export default function LeanHomeMarkets({ onboard }: { onboard?: boolean }) {
           <Empty testid="lean-home-markets-empty" mascot title="No market is trading yet." action={<ButtonLink href="/create" kind="act">Launch the first one</ButtonLink>} />
         ) : <MarketTable brief label="Live markets" lines={top.map((it) => ({ it, name: m.nameOf(it) }))} />}
       </div>
+      {/* once the list is there: a token that has a market is not offered (F38) */}
+      {onboard && m.items ? (
+        <TrendingTokens hasMarket={(mint) => m.items!.some((it) => it.mint === mint)} action={(t) => (
+          <ButtonLink href={`/create?mint=${t.mint}`} size="s" data-testid={`start-token-${t.mint}`} aria-label={`Launch ${t.symbol}`} className="after:absolute after:inset-0">Launch</ButtonLink>
+        )} />
+      ) : null}
     </>
   );
 }
