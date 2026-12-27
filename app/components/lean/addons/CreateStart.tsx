@@ -30,7 +30,7 @@ export const CreateStart: FC<CreateStartProps> = ({ onPick, hasMarket, latest })
             <span className="block">At least {dollars(rules.minLiquidityUsd)} in pools against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora (DLMM pools do not count).</span>
             <span className="block">At least {dollars(rules.minQuoteSideUsd)} of SOL or USDC on the other side of one pool.</span>
             <span className="block">Trading for {rules.minAgeHours} hours or more.</span>
-            <span className="block">The pool&apos;s price is within {rules.maxDisagreement * 100}% of the token&apos;s market price.</span>
+            <span className="block">The price is read from the token&apos;s own pools; two are read together only within {rules.maxDisagreement * 100}% of each other.</span>
             <span className="block">Unverified tokens: nobody can mint more or freeze holders.</span>
           </span>
         </Help>
