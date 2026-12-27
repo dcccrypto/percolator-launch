@@ -46,7 +46,7 @@ describe("one press", () => {
   });
   it("until this browser has looked for its key nobody is asked to allow anything, and nothing is sent", () => {
     show(desk({ mayTrade: false, knows: false })); type("seat-money", "50"); expect(screen.queryByTestId("seat-consent")).toBeNull(); expect(btn("seat-submit").textContent).toMatch(/^Buy \$\d+\.\d\d NEET/); expect(btn("seat-submit").disabled).toBe(true); fireEvent.click(btn("seat-submit")); expect(sent).toEqual([]);
-    cleanup(); __forgetTypedForTest(); show(desk({ mayTrade: false })); expect(screen.getByTestId("seat-consent")).toBeTruthy(); type("seat-money", "50"); expect(btn("seat-submit").textContent).toMatch(/^Buy \$\d+\.\d\d NEET/); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first).toEqual({ amount: 0n });
+    cleanup(); __forgetTypedForTest(); show(desk({ mayTrade: false })); expect(screen.getByTestId("seat-consent")).toBeTruthy(); type("seat-money", "50"); expect(btn("seat-submit").textContent).toMatch(/^Buy \$\d+\.\d\d NEET/); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first).toEqual({ amount: 0n, of: 50n * U });
   });
 });
 
