@@ -44,3 +44,10 @@ export async function close(page: Page, share?: 25 | 50): Promise<string> {
   await quiet(page); await openClose(page); await page.getByTestId("close-here").getByTestId(share ? `seat-close-${share}` : "seat-close").click({ timeout: 45_000 });
   return told(page, "done", /[Cc]losed/);
 }
+
+/** Test money, and only then the button: right after connecting the page does not know the balance yet, the button is on, and it goes off when the 0 arrives. A press in that moment does nothing */
+export async function funded(page: Page): Promise<void> {
+  const sent = page.waitForResponse((r) => r.url().includes("/api/lean/faucet") && r.request().method() === "POST", { timeout: 60_000 });
+  await page.getByTestId("lean-faucet").first().click(); await sent;
+  await expect(page.getByTestId("launch-problems")).toHaveCount(0, { timeout: 60_000 }); await expect(page.getByTestId("launch-submit").first()).toHaveText(/^Launch /, { timeout: 60_000 }); await expect(page.getByTestId("launch-submit").first()).toBeEnabled();
+}

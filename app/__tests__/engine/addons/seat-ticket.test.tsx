@@ -191,6 +191,11 @@ describe("close", () => {
     render(<SeatClose it={item()} d={{ ...at(40, true), byWallet: true }} />); expect(screen.queryByTestId("seat-ask-close")).toBeNull(); expect(screen.getByTestId("seat-asked")).toBeTruthy(); cleanup();
     render(<SeatClose it={item()} d={at(22, false)} />); expect(screen.queryByTestId("seat-drop")).toBeNull(); cleanup(); render(<SeatClose it={item()} d={at(31, false)} />); expect(screen.getByTestId("seat-drop")).toBeTruthy();
   });
+  it("a close on the seat, also the pool's that ran out, stops every opening: the button says why, and what ran out can be cancelled right there (percolator-lean#105)", () => {
+    const at = (age: bigint) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, forced: true, askQty: 0n, askSlot: 1000n - age, ownSlot: 1000n - age } } }); };
+    show(at(200n)); expect(btn("seat-submit").disabled).toBe(true); expect(btn("seat-submit").textContent).toBe("Cancel the close first"); expect(btn("seat-drop").disabled).toBe(false); cleanup();
+    show(at(20n)); expect(btn("seat-submit").disabled).toBe(true); expect(btn("seat-submit").textContent).toBe("A close is still asked"); expect(screen.queryByTestId("seat-drop")).toBeNull();
+  });
   it("the pool closes it, and not all of it was asked for: the owner can ask for the rest, with and without price servers; after that it only waits", () => {
     const at = (askQty: bigint) => { const v = seat({ side: "long", size: U, asked: true }); return desk({ view: { ...v, seat: { ...v.seat, forced: true, askSlot: 995n, ownSlot: 995n, askQty } } }); };
     for (const byWallet of [false, true]) { closed.length = 0; render(<SeatClose it={item()} d={{ ...at(0n), byWallet }} />); expect(screen.getByTestId("seat-asked").textContent).toContain(FORCED_ALL); fireEvent.click(btn("seat-ask-all")); expect(closed).toEqual([["ask"]]); cleanup(); }

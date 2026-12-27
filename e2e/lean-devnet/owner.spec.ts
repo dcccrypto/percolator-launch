@@ -7,7 +7,7 @@ import { Keypair } from "@solana/web3.js";
 import fs from "node:fs";
 import path from "node:path";
 import { installWallet, Signer } from "./wallet";
-import { quiet, ticket, told } from "./trade";
+import { funded, quiet, ticket, told } from "./trade";
 
 const OUT = process.env.LEAN_E2E_OUT || path.join(process.cwd(), "owner-out"), TOKEN = process.env.LONGTAIL_TOKEN || "Ce2gx9KGXJ6C9Mp5b5x1sn9Mg87JwEbrQby4Zqo3pump", PHONE = process.env.LONGTAIL_PHONE === "1", LIGHT = process.env.LONGTAIL_LIGHT === "1";
 fs.mkdirSync(OUT, { recursive: true });
@@ -36,7 +36,7 @@ test("an owner's money, on the creator's page and the portfolio", async ({ page,
   // a market of one's own, with a position in it (same presses as longtail.spec.ts)
   await page.goto(`/create?mint=${TOKEN}`); await expect(id(page, "launch-terms")).toBeVisible({ timeout: 120_000 });
   await page.getByRole("button", { name: /connect/i }).last().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
-  await id(page, "lean-faucet").click(); await expect(id(page, "launch-submit"), "the launch button").toHaveText(/^Launch /, { timeout: 60_000 }); await expect(id(page, "launch-submit")).toBeEnabled();
+  await funded(page);
   await id(page, "launch-submit").click(); await expect(page.locator('[data-testid="launch-done"], [data-testid="launch-error"]').first()).toBeVisible({ timeout: 180_000 }); expect(await said(page, "launch-error")).toBe("");
   await id(page, "launch-trade").click(); await expect(page.locator('[data-testid="seat-ticket"]:visible, [data-testid="lean-order-bar"]:visible').first()).toBeVisible({ timeout: 150_000 }); await ticket(page); // on a phone the order box is a sheet
   const market = new URL(page.url()).pathname.split("/").pop()!, own = `/my-markets/${market}`;

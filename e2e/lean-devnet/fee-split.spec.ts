@@ -7,7 +7,7 @@ import { Keypair } from "@solana/web3.js";
 import fs from "node:fs";
 import path from "node:path";
 import { installWallet, Signer } from "./wallet";
-import { close, order, ticket } from "./trade";
+import { close, funded, order, ticket } from "./trade";
 
 const OUT = process.env.LEAN_E2E_OUT!, TOKEN = process.env.LAUNCH_TOKEN!, PHONE = process.env.LONGTAIL_PHONE === "1";
 fs.mkdirSync(OUT, { recursive: true });
@@ -32,7 +32,7 @@ async function round(page: Page, usd: string) { await order(page, "long", usd); 
 test("the creator's fees", async ({ page, context }) => {
   test.setTimeout(12 * 60_000); await installWallet(context, signer);
   await context.addInitScript(() => { try { localStorage.setItem("walletName", localStorage.getItem("walletName") ?? JSON.stringify("Journey Wallet")); } catch { /* no storage on this page */ } });
-  await step(page, "launch page", async () => { await page.goto(`/create?mint=${TOKEN}`); await expect(id(page, "launch-submit")).toBeVisible({ timeout: 90_000 }); await id(page, "lean-faucet").click(); await expect(id(page, "launch-submit")).toBeEnabled({ timeout: 60_000 }); await fits(page); });
+  await step(page, "launch page", async () => { await page.goto(`/create?mint=${TOKEN}`); await expect(id(page, "launch-submit")).toBeVisible({ timeout: 90_000 }); await funded(page); await fits(page); });
   await step(page, "no choice is offered", async () => { await page.waitForTimeout(3_000); await expect(page.locator('[data-testid^="fee-choice"], [data-testid="launch-rewards"]')).toHaveCount(0); });
   await step(page, "launch", async () => {
     await id(page, "launch-submit").click(); await expect(page.locator('[data-testid="launch-done"], [data-testid="launch-error"]').first()).toBeVisible({ timeout: 150_000 }); expect(await said(page, "launch-error")).toBe("");
