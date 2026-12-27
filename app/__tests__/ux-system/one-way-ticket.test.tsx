@@ -189,7 +189,7 @@ describe("F40: no leverage now, said before anything is typed", () => {
   // the local chain, 27 Dec: a pool of $1,012 and $199 of room said "With $106.66 of your money it is 2×", and with $100 the slider ended at 1.4×
   it("the leverage that less money would get is what that money then gets", () => {
     show(desk({ lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 200n * U, minUsd: 5n * U } }), item({ limitsInput: limitsOf(200n) })); set("seat-money", "625"); const said = text("seat-lever-none")!; expect(said).toMatch(/can only take about \$(19\d|200) more/);
-    const [, less, to] = /With \$([\d.]+) of your money it is ([\d.]+)×\.$/.exec(said)!; set("seat-money", less!); expect(text("seat-lever-max")).toBe(`${to}× now · market 2×`);
+    const [, less, to] = /With \$([\d.]+) of your money it is ([\d.]+)×\.$/.exec(said)!; set("seat-money", less!); expect([to, text("seat-lever-max")]).toEqual(["2", "market 2×"]); // all that the market gives, so "now" is not said beside it
   });
   it("money that adds nothing to a position any more: the reason, an empty size and the button say so, and no most of $0.00", () => {
     show(desk({ view: view({ side: "long", size: 4_850_000n }) })); set("seat-money", "0.4");
