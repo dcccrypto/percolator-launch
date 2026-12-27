@@ -16,9 +16,9 @@ Open **More**, then **Get test money** (`/faucet`), connect your wallet and pres
 
 1. Open **Trade** and pick a market.
 2. Choose **Long** (you gain when the price rises) or **Short** (you gain when it falls).
-3. **You put in** is the money for this one market. **Position size** is how large the position is.
-4. Press the button. The first time, your wallet asks once. That approval also lets this browser trade this market. The browser can never withdraw.
-5. To get out, press **Close**, then **Close all**. Then **Withdraw all**.
+3. Type an **Amount**. That is what leaves your wallet for this trade, fees included, plus a little SOL, most of which comes back. Choose the leverage.
+4. Press the button. Your wallet asks you to confirm. The first approval also lets this browser send orders in this market. It can never take money out: only your wallet can.
+5. To get out, press **Close**, then **Close all**. Your wallet asks once more, to send you the money.
 
 ## More
 

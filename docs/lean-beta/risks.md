@@ -8,18 +8,18 @@ The figures on this page come from our own tests. They are measurements, not lim
 
 A market follows the price of the token's own pools. Whoever pays can move that price, and in a thin token it is cheap. The market cannot tell a push from any other move.
 
-**If the vault (liquidity) is yours, you can lose a part of it to a pushed price:**
+**If the vault is yours, you can lose a part of it to a pushed price:**
 
-- Someone who can move the price can win about a tenth of the liquidity, and about a tenth more each day. Here a day is 216,000 slots, about 14 hours on devnet now.
-- In a quick run they won about a sixth (up to 17.8 %). In longer runs they won up to 23.7 % in 17 hours, 29.5 % in 36 hours and 35.9 % in 52 hours. No upper limit is proved.
-- **Somebody who has a token's whole price for a day or more can take 30 to 36 % of the liquidity.**
-- A service of ours closes winning positions when the liquidity has lost too much. The market's price waits for those closes. If the service is slow or away, nobody can open meanwhile, and a trader on the losing side may be unable to close.
+- Someone who can move the price can win about a tenth of the vault, and about a tenth more each day. Here a day is 216,000 slots, about 14 hours on devnet now.
+- In a quick run they won about a sixth (up to 18.1 %). In longer runs they won up to 23.5 % in 17 hours, 28.3 % in 34 hours, 30.3 % in 31 hours while nobody looked, and 35.2 % in 51 hours. No upper limit is proved.
+- **Somebody who has a token's whole price for a day or more can take 30 to 36 % of the vault.**
+- A service of ours closes winning positions when the vault has lost too much. The market's price waits for those closes: nobody can open meanwhile, and a trader on the losing side cannot close while the price is more than 10 % away. In our tests with the service working, the longest wait was under two minutes. Without it the wait lasts as long as the closes take, and after some closes made outside the app the price stands until somebody looks.
 
-With a single move, one side full and that service working: a rise of 10 % cost the liquidity 2 %, a rise of 50 % cost 10 %, and a fall to zero cost 20 %. A rise of 100 times cost about 17 %, because winning positions are closed on the way.
+With a single move, one side full and that service working: a rise of 10 % cost the vault 2 %, a rise of 50 % cost 10 %, and a fall to zero cost 20 %. A rise of 100 times cost about 17 %, because winning positions are closed on the way.
 
 ## A position can be closed early
 
-This applies to winners too. When the liquidity has lost more than a fifth of what is left, or holds a position worth more than half of its money, positions against it can be closed at once. The price is at most 10 % worse than the market's. When one side grows past half of the liquidity, the part above can be closed against the other side, at most 1 % from the market's price.
+This applies to winners too. When the vault has lost more than a fifth of what is left, or holds a position worth more than half of its money, positions against it can be closed at once. The price is at most 10 % worse than the market's. When one side grows past half of the vault, the part above can be closed against the other side, at most 1 % from the market's price.
 
 Under the margin line you can lose everything left, if the token's price is far on the other side of the market's price at that moment.
 
@@ -37,7 +37,7 @@ Adding a new device does not cancel orders that your wallet or another allowed d
 
 ## Gains are not promised
 
-A market pays only from its own money. A gain waits until the losing side has paid, and it cannot be withdrawn until then. The losers may not be able to pay in full.
+A market pays only from its own money. A gain waits until the losing side has paid, and it cannot go to your wallet until then. The losers may not be able to pay in full.
 
 When a market's insurance fund runs out, the market closes and everyone is settled. What a stake in it can lose is in [staking in the insurance fund](launching.md#staking-in-the-insurance-fund).
 
