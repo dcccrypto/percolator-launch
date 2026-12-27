@@ -8,7 +8,7 @@ Most refusals say what to do.
 | "Your wallet has no test USDC yet." | Open **More**, then **Get test money** |
 | The faucet says no | A wallet that still holds half a grant cannot claim again. There are also daily and hourly limits |
 | "The price passed your limit." / "Too slow." | Nothing happened. Press again |
-| "The token's last trade and its pool are too far apart right now." | Opening waits. Closing still works |
+| "This market's price is still catching up with the token's pools." | Opening waits. Closing still works |
 | "This market's own price was last updated … ago." | Opening waits for the next price |
 | "This market is full." | Try a smaller size |
 | "Too much leverage for this market." | Deposit more, or a smaller size |
@@ -23,6 +23,8 @@ Most refusals say what to do.
 | "Several of your orders failed on their own terms." | You can open new positions again tomorrow. Closing still works |
 | "This market has ended." | Take your position out at the last price, then withdraw |
 | "Your … market is not open yet." | Press **Finish launch**. See [launching](launching.md#if-a-launch-stops-half-way) |
+| "Your close ended without a fill" | The price moved past your limit. Your position is unchanged. Ask again |
+| "This buffer cannot take that amount now." | The vault may be nearly emptied. See [staking in a vault](launching.md#staking-in-a-vault) |
 | Liquidity cannot be withdrawn | Someone still has an open position. See [launching](launching.md#taking-your-money-out) |
 
 If something else breaks, tell us at the bottom of the **Try it** page (`/try`). Never send anyone your wallet's secret phrase.

@@ -1,4 +1,4 @@
-# Launching a market and providing liquidity
+# Launching, liquidity and vaults
 
 A market has one source of liquidity: the person who launches it. **Your liquidity is the other side of every trade.** You earn the spread and fees, and you lose when traders win. You can lose all of it. Read [risks and limits](risks.md) first.
 
@@ -18,7 +18,7 @@ Check the mint address, not the name.
 | Choice | Range | What it does |
 |---|---|---|
 | **Liquidity** | at least 100 USDC; the app offers up to 1,000, less for a thin token | More lets traders hold more and, from $5,000, use more leverage |
-| **Loss buffer** | at least 50 USDC, 200 offered | Pays first when a trader owes more than they have |
+| **Vault** (the page may still say **Loss buffer**) | at least 50 USDC, 200 offered | Your stake in the market's [vault](#staking-in-a-vault) |
 | **Spread** | 1 % to 3 % | Traders pay it on opening. It goes into your liquidity. **Cannot be changed later** |
 | **Leverage cap** | 2× to 5× | The market never goes above this |
 
@@ -33,7 +33,7 @@ Come back to **Launch** and press **Finish launch**. Do not start a second one. 
 ## What you earn
 
 - **Spread:** into your liquidity.
-- **Trading fees:** today 68 % to you, 12 % to the market's loss buffer, 20 % to the protocol. **This split is due to change** so that a part goes into your liquidity. The launch page shows the split your market will get under **You earn**, and a market keeps the split it was made with.
+- **Trading fees:** today 68 % to you, 12 % to the market's vault, 20 % to the protocol. **This split is due to change** so that a part goes into your liquidity. The launch page shows the split your market will get under **You earn**, and a market keeps the split it was made with.
 - Your liquidity is the other side of each trade, so it pays the 0.1 % fee too.
 
 Your own part of the fees is sent to your wallet once a market has collected $1. On **My markets** (under **Portfolio**) you can press **Claim** at any time.
@@ -42,8 +42,22 @@ Your own part of the fees is sent to your wallet once a market has collected $1.
 
 **Liquidity:** on **My markets**, **Withdraw liquidity**. You can take it out only while nobody has an open position on the market. While anyone does, all of it stays in, **with no time limit**. One tiny position is enough, and you cannot close it for them. Records left by finished positions can hold it a few minutes longer. If the market has had no price for more than a day, you can end it there: everyone leaves at its last price.
 
-**Loss buffer:** ask for it back. It can leave 4,500 slots (roughly 18 to 30 minutes) after you ask. Until you take it out it still pays losses.
+**Vault:** your stake leaves like anyone's, see below.
 
-## Adding to another market's loss buffer
+## Staking in a vault
 
-Anyone can, under **Loss buffer** on the market's page. The buffer gets a part of the fees, and a crash can take all of it.
+Each market has a vault. It pays first when a trader owes more than they have, and it earns a part of the market's trading fees. Anyone can stake test USDC in it, from $1, on the market's page under **Vault** (the app may still say **Loss buffer**). A **Vaults** page in the menu, with every market's vault, is planned for launch.
+
+**What it earns:** today 12 % of the market's trading fees, shared by everyone in the vault. A market keeps the split it was made with. Nothing is promised: with no trading there are no fees. A vault of a market that has ended, or one with almost nothing in it, gets no share.
+
+**What it can lose:** all of it. A crash can take the whole vault. How much survives depends on a service that closes broke accounts within seconds. We run one; nothing on chain makes sure of it. If the vault runs out, the market closes.
+
+**Waiting time:** press **Ask back**. You can take it out 4,500 slots (roughly 18 to 30 minutes) later.
+
+- Until you take it out, it still pays losses.
+- What it gains after you ask is not paid with it. To keep the gain, press **Keep it in** and ask again later.
+- A request does not run out. Someone who has waited can leave at any moment, also just before a loss they see coming. That loss then falls on those who stayed.
+
+**A late staker can take a part of fees that wait.** Fees collect in the market until someone sends them on, and anyone can do that. Whoever is in the vault at that moment gets a part. So someone can stake while fees wait, send them on, ask back at once, and leave after the waiting time with a part of fees that built up before they came. A loss during that wait would hit them too.
+
+**A nearly emptied vault may refuse deposits.** After very large losses the app may say it cannot take your amount. Such a vault can also earn nothing until much more money is in it.

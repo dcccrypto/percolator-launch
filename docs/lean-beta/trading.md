@@ -38,7 +38,7 @@ Room is limited. Each side of a market can be worth at most a fifth of the liqui
 
 Press **Close**, then **Close all**, or **25%** / **50%** for a part (small parts are not offered). If the token's own pool is far from the price on the page, the app shows you what a close pays now and asks again.
 
-**If fast trading is down**, press **Close with your wallet**. The wallet asks the network instead, and the close usually fills in 10 to 20 seconds. You can cancel it after 20 seconds. You cannot open a position while fast trading is down.
+**If fast trading is down**, press **Close with your wallet**. The wallet asks the network instead, and the close usually fills in 10 to 20 seconds. It fills at the next price, at most 10 % worse than the price when you ask; past that nothing is closed and you can ask again. You can cancel it after 20 seconds. You cannot open a position while fast trading is down.
 
 A close can also have to wait: see [risks and limits](risks.md#a-close-can-wait).
 

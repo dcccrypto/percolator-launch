@@ -24,6 +24,7 @@ Open **More**, then **Get test money** (`/faucet`), connect your wallet and pres
 
 - [Trading](trading.md)
 - [Launching a market and providing liquidity](launching.md)
+- [Staking in a vault](launching.md#staking-in-a-vault)
 - [Risks and limits](risks.md)
 - [Trouble shooting](troubleshooting.md)
 

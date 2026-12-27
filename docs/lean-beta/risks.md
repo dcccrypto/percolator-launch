@@ -10,9 +10,10 @@ A market follows the price of the token's own pools. Whoever pays can move that 
 
 **If you provide liquidity, you can lose a part of it to a pushed price:**
 
-- Someone who can move the price can win about a tenth of the liquidity, and about a tenth more each day.
-- In one long run they won about a sixth. Holding both sides they won more: at a price move of 1,000 times, 22.7 % when our service checked the market every 5 slots and 38.6 % when it checked every 50. No upper limit is proved.
-- These figures need a service that keeps checking the market. We run one. **If nobody checks for more than 75 slots, again and again, all of the liquidity can be lost.**
+- Someone who can move the price can win about a tenth of the liquidity, and about a tenth more each day. Here a day is 216,000 slots, about 14 hours on devnet now.
+- In a quick run they won about a sixth (up to 17.8 %). In longer runs they won up to 23.7 % in 17 hours, 29.5 % in 36 hours and 35.9 % in 52 hours. No upper limit is proved.
+- **Somebody who has a token's whole price for a day or more can take 30 to 36 % of the liquidity.**
+- A service of ours closes winning positions when the liquidity has lost too much. The market's price waits for those closes. If the service is slow or away, nobody can open meanwhile, and a trader on the losing side may be unable to close.
 
 With a single move, one side full and that service working: a rise of 10 % cost the liquidity 2 %, a rise of 50 % cost 10 %, and a fall to zero cost 20 %. A rise of 100 times cost about 17 %, because winning positions are closed on the way.
 
@@ -28,13 +29,17 @@ Under the margin line you can lose everything left, if the token's price is far 
 - The market's price moves at most 10 % in 150 slots (roughly 36 to 60 seconds).
 - **After a jump of more than 1 %, opening waits.**
 - **If fast trading is down**, you can close with your wallet, but that still needs prices to arrive.
-- **If no price arrives for 4,500 slots** (roughly 18 to 30 minutes), anyone can end the market. Everyone then leaves at the last price. It cannot be undone.
+- **If no price arrives for 9,000 slots** (over half an hour, on a token market launched now), anyone can end the market. Everyone then leaves at the last price. It cannot be undone.
+
+## Devices and orders
+
+Adding a new device does not cancel orders that your wallet or another allowed device has already signed. Orders signed by a device you have removed are refused.
 
 ## Gains are not promised
 
 A market pays only from its own money. A gain waits until the losing side has paid, and it cannot be withdrawn until then. The losers may not be able to pay in full.
 
-When the loss buffer runs out, the market closes and everyone is settled.
+When a market's vault runs out, the market closes and everyone is settled. What staking in a vault can lose is in [staking in a vault](launching.md#staking-in-a-vault).
 
 ## Who can change things
 
