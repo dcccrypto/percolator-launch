@@ -185,6 +185,19 @@ describe("the press", () => {
       expect(screen.queryByTestId("launch-token")).toBeNull(); expect(screen.getByTestId("create-start")).toBeTruthy();
     } finally { api.mockImplementation(usual); window.history.replaceState(null, "", "/"); }
   });
+  // F34 (David, 26 Dec: "maybe we have trending tokens section here")
+  it("trending tokens without a market: logo, price, 24 h change and money in pools; what is not known is not shown, and with nothing to show there is no block", async () => {
+    const usual = api.getMockImplementation()!, moved = { ...token(other, "BONK2", "ok"), change24h: -4.2 }, quiet = { ...token(good, "BONK", "ok"), priceUsd: null, liquidityUsd: null };
+    let results: object[] = [moved, quiet];
+    api.mockImplementation(async (url: string, init?: RequestInit) => (url === "/api/lean/qualifying" ? json({ results }) : usual(url, init)));
+    try {
+      await open(); await tick(50);
+      expect(text("start-qualifying")).toContain("Trending tokens without a market");
+      expect(text(`trending-${other}`)).toContain("$0.0₄2300"); expect(text(`trending-${other}`)).toContain("-4.20%"); expect(text(`trending-${other}`)).toContain("$80K");
+      expect(text(`trending-${good}`)).not.toMatch(/[$%–]|in pools/); cleanup();
+      results = []; await open(); await tick(50); expect(screen.queryByTestId("start-qualifying")).toBeNull();
+    } finally { api.mockImplementation(usual); }
+  });
   it("every wallet prompt is named with its reason before the press, and a running launch shows its clock", async () => {
     funded = false; await picked(); expect(screen.getByTestId("launch-why").querySelectorAll("li")).toHaveLength(2); expect(text("launch-why")).toContain("Pay for BONK's price feed"); expect(text("launch-why")).toContain("four transactions"); cleanup();
     funded = true; h.flow.mockReturnValue(new Promise(() => {})); await picked(); expect(screen.getByTestId("launch-why").querySelectorAll("li")).toHaveLength(1);

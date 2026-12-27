@@ -40,6 +40,7 @@ export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = 
   const found = (await jupTrending(f)).filter((t) => !([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(t.id)).slice(0, QUALIFY_CHECKED);
   if (!found.length) return [];
   const facts = await collectFacts(found.map((t) => t.id), f, found, true);
-  const passed = facts.map((t) => resultOf(t, cfg, now)).filter((r) => r.check.status === "ok").slice(0, QUALIFY_KEPT);
+  const passed = facts.map((t) => resultOf(t, cfg, now)).filter((r) => r.check.status === "ok").slice(0, QUALIFY_KEPT)
+    .map((r) => ({ ...r, change24h: found.find((t) => t.id === r.mint)?.change24h ?? null }));
   return facts.some((t) => t.unchecked) ? Object.defineProperty(passed, "partial", { value: true }) : passed;
 }
