@@ -47,7 +47,7 @@ When a market's insurance fund runs out, the market closes and everyone is settl
 ## Who can change things
 
 - The programs can be upgraded. The project holds the upgrade keys, so it can change the rules, and could lock or take the money the programs hold.
-- Prices come from the project's own servers. Whoever takes over their keys can sign false prices. Positions could then be closed, and vaults could lose money, at prices that are not the market's.
+- Prices come from our price service and stop while it is away.
 - The protocol can halt a market's price. New positions then stop.
 - Anyone can launch a market. Check the mint address.
 
