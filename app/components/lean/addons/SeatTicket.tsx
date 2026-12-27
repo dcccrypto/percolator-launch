@@ -44,9 +44,9 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   const [l, s] = [poolSide(it, d.lane, true), poolSide(it, d.lane, false)];
   // the first press also lets this browser trade here: said in the button ("Deposit … and long") and in the line above it; that another device loses its place stays in sight
   const asks = view !== undefined && d.knows && !d.mayTrade && !away, consent = <span data-testid="seat-consent">{CONSENT}</span>;
-  // a first order takes the consent line away, above the button: from the press on it keeps its room, so the button stays under the finger
-  const consentAt = useRef<HTMLDivElement>(null), of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, [kept_, setKept] = useState<{ of: string; consent?: number } | null>(null), kept = kept_?.of === of ? kept_ : null;
-  const keep = () => setKept({ of, consent: consentAt.current?.offsetHeight ?? kept?.consent });
+  // a first order takes lines away above the button (the consent, the word of the faucet, the reason at the leverage): from the press on they keep their room, so the button stays under the finger
+  const moneyAt = useRef<HTMLDivElement>(null), consentAt = useRef<HTMLDivElement>(null), of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, [kept_, setKept] = useState<{ of: string; money?: number; consent?: number } | null>(null), kept = kept_?.of === of ? kept_ : null;
+  const keep = () => setKept({ of, money: moneyAt.current?.offsetHeight ?? kept?.money, consent: consentAt.current?.offsetHeight ?? kept?.consent });
   const press = () => { keep(); onSend?.(named); send(); };
   // a wallet that does not say its network shows it by the way it refuses
   const { networkWarning, reportTxError, clearNetworkWarning } = useWalletNetworkGuard(), tone = d.status?.tone, told = d.status?.text;
@@ -83,7 +83,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   return (
     <section data-testid="seat-ticket" aria-label="Order" className="flex flex-col gap-2.5 bg-panel p-3 md:rounded-panel">
       <Segmented label="Side" value={buys ? "long" : "short"} onChange={(x) => setBuys(x === "long")} options={[{ id: "long", label: "Long", tone: "long", testid: "seat-side-long", hint: "Key L", disabled: box.locked }, { id: "short", label: "Short", tone: "short", testid: "seat-side-short", hint: "Key S", disabled: box.locked }]} />
-      {adds ? (
+      {adds ? <div ref={moneyAt} data-testid="seat-money-room" className="flex flex-col gap-2.5" style={kept?.money ? { minHeight: kept.money } : undefined}>
         <div className="flex flex-col gap-1.5">
           <Field id="seat-money" label="How much of your money" testid="seat-money" unit="USDC" placeholder="0" room note={connected ? (a.tokenBalance == null && noSeat ? "…" : usd(moneyBox.usable)) : undefined} value={moneyBox.text !== "" && !sending ? moneyBox.text : shown ? formatUnits(shown.uses, 6, 2) : moneyBox.text} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={moneyBox.usable > 0n ? () => moneyBox.type(formatUnits(moneyBox.usable, 6, 2)) : undefined} maxTestid="seat-money-max"
             error={typedFault(moneyBox.text) ?? (short ? `You have ${usd(moneyBox.usable)} to use.` : undefined)} errorTestid={short || typedFault(moneyBox.text) ? "seat-money-short" : "seat-money-from"} hint={!connected ? undefined : shown && shown.uses > 0n && !noSeat ? (paying > 0n && paying < shown.uses ? `${usd(shown.uses - paying)} from here, ${usd(paying)} from your wallet` : paying > 0n ? "From your wallet" : "From your money here") : moneyBox.freeHere > 0n ? `${usd(moneyBox.freeHere)} here, ${usd(walletMoney)} in your wallet` : a.tokenBalance == null ? undefined : `${usd(walletMoney)} in your wallet`} />
@@ -95,9 +95,8 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
             </div>
           )}
         </div>
-      ) : null}
-
-      {adds && range ? <LeverSlider label={held !== 0n ? "Leverage of what you add" : undefined} max={range.max} chosen={x} now={shown?.lev ?? null} over={over} disabled={box.locked} market={market ?? undefined} why={atEnd} none={noLever} onPick={setLever} /> : null}
+        {range ? <LeverSlider label={held !== 0n ? "Leverage of what you add" : undefined} max={range.max} chosen={x} now={shown?.lev ?? null} over={over} disabled={box.locked} market={market ?? undefined} why={atEnd} none={noLever} onPick={setLever} /> : null}
+      </div> : null}
 
       <div className="flex flex-col gap-1.5">
         <Field id="seat-size" label={adds ? "Position size" : `How much of your ${was}`} testid="seat-size-input" placeholder="0" value={size} readOnly={box.locked} onChange={box.type} room
