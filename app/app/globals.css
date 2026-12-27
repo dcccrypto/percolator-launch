@@ -309,6 +309,10 @@ body {
 @utility k-pop { animation: k-pop 200ms cubic-bezier(0.2, 0, 0, 1); }
 
 /* the slider: chosen · what goes now · the rest, up to the limit. --at and --room are set by the component */
+/* the line of open positions under the header: its room is there as soon as this browser knows that there are some (shell/held.ts), and has no height without them */
+.k-positions { height: 0; overflow: hidden; }
+html[data-held] .k-positions { height: 33px; border-bottom: 1px solid var(--color-page, var(--bg)); }
+
 input[type="range"].k-slider {
   height: 40px;
   margin-block: -8px;

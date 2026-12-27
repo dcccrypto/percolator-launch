@@ -292,10 +292,14 @@ const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;var r=b.list&&b.l
   + `b.go=function(){var n=0;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()};b.snap.then(function(j){b.file=j;b.go()});`
   + `if(b.rows)b.rows.then(function(j){b.list=j;b.go()});if(b.head)b.head.then(function(j){b.head=j;b.go()});`;
 
+/** this browser's wallet had open positions the last time (components/lean/shell/held.ts): the room for their bar is there from the first picture */
+export const HELD_KEY = "lean-held", HELD_ATTR = "data-held";
+const HELD = `try{if(localStorage.getItem(${js(HELD_KEY)}))document.documentElement.setAttribute(${js(HELD_ATTR)},"")}catch(e){}`;
+
 /** the inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. */
 export function bootScript(manifestUrl: string | undefined): string {
   const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
   // a time limit: a request that never ends would hold the page's first reads back for good
-  return `try{var g=function(u){return(window.AbortSignal&&AbortSignal.timeout?fetch(u,{signal:AbortSignal.timeout(8000)}):fetch(u)).then(function(r){if(!r.ok)return null;var h=r.headers,d=h?Date.parse(h.get("date")):0,a=h?Number(h.get("age")||0):0;return r.json().then(function(j){if(j&&typeof j.at==="number")j.seenAt=Date.now()-Math.max(0,d?d+a*1000-j.at:Date.now()-j.at);return j})}).catch(function(){return null})};`
+  return `${HELD}try{var g=function(u){return(window.AbortSignal&&AbortSignal.timeout?fetch(u,{signal:AbortSignal.timeout(8000)}):fetch(u)).then(function(r){if(!r.ok)return null;var h=r.headers,d=h?Date.parse(h.get("date")):0,a=h?Number(h.get("age")||0):0;return r.json().then(function(j){if(j&&typeof j.at==="number")j.seenAt=Date.now()-Math.max(0,d?d+a*1000-j.at:Date.now()-j.at);return j})}).catch(function(){return null})};`
     + `var t=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);var b=window.${BOOT}={head:t?g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||"")):0,rows:/^\\/(markets\\/?)?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?rows=1")}):0,snap:g(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:""))${m}};${PAINT}}catch(e){}`;
 }
