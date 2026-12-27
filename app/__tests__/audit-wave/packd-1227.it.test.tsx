@@ -51,6 +51,15 @@ it.skipIf(!SDK).each([[812n, 0], [420n, -600], [416n, -1200]] as const)("$%i beh
   expect(((s.w.market(s.x.market) as any).oiLong * s.mark()) / U).toBeGreaterThan(880n * U);
 }, 90_000);
 
+it.skipIf(!SDK).each([true, false])("others have left $4.9 to $5.6 of the $200: what is offered is an order the box takes and the programs fill, or nothing is offered (long: %s)", async (buys) => {
+  const off: string[] = []; let offers = 0;
+  for (const left of [490n, 501n, 505n, 508n, 512n, 520n, 540n, 560n]) {
+    const s = await scene(CAP), b = await s.trader(); await b.put(U); await fill(s, buys, CAP - left * 10_000n); const r = await ask(s, b, buys, "1000", CAP); if (r.offer) offers++;
+    if (r.sends !== r.fills || (r.offer && !r.sends) || (!r.offer && !r.stop)) off.push(`$${Number(left) / 100}: offer ${r.offer} stop "${r.stop}" sends ${r.sends} fills ${r.fills} ${r.code}`);
+  }
+  expect(off).toEqual([]); expect(offers).toBeGreaterThan(2);
+}, 90_000);
+
 // ---- by dice
 const rnd = (seed: number) => { let x = seed * 2654435761 >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; }; };
 const SEEDS = Number(process.env.DICE ?? 24), FROM = Number(process.env.DICE_FROM ?? 1);

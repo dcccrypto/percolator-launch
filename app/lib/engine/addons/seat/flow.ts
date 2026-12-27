@@ -38,11 +38,18 @@ async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, from: bi
   return null;
 }
 
+/**
+ * For each line to the servers, by seat: the last slot of an order from this page that a server may have signed and that has not used its number. Two orders with one number must not share a slot: the servers refuse the second one, and
+ * with a shared slot the first could be called off for nothing. Kept here and not only taken from the read of the seat, which can come out of the proxy a second old.
+ */
+const ends = new WeakMap<Lane, Map<string, { seq: bigint; last: bigint }>>();
+const endsOf = (l: Lane) => { let m = ends.get(l); if (!m) ends.set(l, (m = new Map())); return m; };
+
 /** `seat`: as last read. Its number must be the current one: a stale one is refused by the servers and by the program, never filled twice. */
 export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat; /** when it was read */ slot?: bigint }, w: Wish, stage?: (s: Stage) => void): Promise<End> {
   const desk = { pool: d.pool.cfg, seat: seat.address, portfolio: seat.seat.portfolio };
   // the later of the servers' slot and the one the seat was read at: an old one would shorten the order's life. A node that is far ahead of two servers is wrong, and with its slot the order could still fill when this page says that it is over
-  const key = await d.keys.get(seat.address.toBase58()), said = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed")), own = (seat.slot ?? 0n) - 1n, slot = own > said && own <= said + FRESH_SLOTS ? own : said;
+  const key = await d.keys.get(seat.address.toBase58()), said = d.lane.slot() ?? BigInt(await d.ctx.conn.getSlot("processed")), own = seat.slot ?? 0n, id = seat.address.toBase58(), before = endsOf(d.lane).get(id), first = before?.seq === seat.seat.seq ? before.last + 1n : 0n, now = own > said && own <= said + FRESH_SLOTS ? own : said, slot = first > now ? first : now;
   // while the pool closes a seat, its owner may still make the position smaller, at the servers' price and at once
   if (seat.seat.asked && !(w.reduceOnly && mayFast(seat.seat, slot))) return { kind: "refused", why: "asked", text: poolAlive(seat.seat, slot) ? FORCED : noText("asked") };
   if (!key || !mayTrade(seat.seat, key.publicKey, slot)) return { kind: "refused", why: "key", text: noText("key") };
@@ -50,6 +57,9 @@ export async function seatOrder(d: TradeDeps, seat: { address: PublicKey; seat: 
   let named: string | undefined;
   d.check?.();
   const out = await d.lane.send(desk, o, key, (s, sig, steps) => { if (s === "held") { stage?.({ at: "held", text: heldText(whyText(sig)) }); return; } named = sig ?? named; stage?.(s === "sent" ? { at: "sent" } : { at: "filling", ...(sig ? { sig } : {}), ...(steps ? { steps } : {}) }); });
+  // refused by all three before any of them signed it: nothing of it is left, and the next one, a close too, goes at once
+  const unsigned = out.kind === "refused" && out.why !== "number";
+  if (out.kind !== "away" && !unsigned && o.lastSlot >= first) endsOf(d.lane).set(id, { seq: o.seq, last: o.lastSlot });
   if (out.kind === "away") return { kind: "refused", why: "away", text: SERVERS_AWAY };
   const used = (s: Seat) => s.seq > o.seq;
   if (out.kind === "filled") {
@@ -103,8 +113,8 @@ export async function quickly<S extends { seat: { seq: bigint } }, R extends { u
 
 /** the ends that mean "too late": the chain is past the order's last slot and its number is still free, so that order can never fill. It is signed once more, with the same number: at most one of the two fills */
 const TOO_LATE = new Set(["1046", "over", "late"]);
-/** the refusals of a close that say something about the order itself: the price passed its own limit, the number was used by another one, a close is asked already, the browser may not trade. "You have no position" is the servers' word only: the chain knows */
-const OWN = new Set(["worst", "1049", "number", "1045", "twice", "asked", "1042", "key", "1044", /* a wish on the chain has the same limit */ "130"]);
+/** the refusals of a close that say something about the order itself: the price passed its own limit, the number was used by another one, a close is asked already, the browser may not trade. "You have no position" is the servers' word only: the chain knows. Nor "twice": one bad server that sends old orders again can bring that about for every close */
+const OWN = new Set(["worst", "1049", "number", "1045", "asked", "1042", "key", "1044", /* a wish on the chain has the same limit */ "130"]);
 /** the servers did not take a close, and not for a reason of its own: the chain takes it at the next agreed price (askClose), whatever keeps the servers from it */
 export const chainMayClose = (end: End): boolean => end.kind === "refused" && !OWN.has(end.why);
 /** the seat to sign the second try on; null = there is none to make. `same`: is it still what the trader pressed for? */

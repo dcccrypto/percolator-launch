@@ -154,8 +154,8 @@ describe("the line to the price servers", () => {
 
 it("a refused close may be asked on the chain, unless the reason is its own, or holds there too", () => {
   const no = (why: string) => chainMayClose({ kind: "refused", why, text: "" });
-  expect(["none", "price", "old", "busy", "spoil", "pool", "flat", "far", "106", "107", "late"].every(no)).toBe(true);
-  expect(["worst", "1049", "number", "1045", "twice", "asked", "1042", "key", "1044", "130"].some(no)).toBe(false);
+  expect(["none", "price", "old", "busy", "spoil", "pool", "flat", "far", /* one bad server can bring it about for every close */ "twice", "106", "107", "late"].every(no)).toBe(true);
+  expect(["worst", "1049", "number", "1045", "asked", "1042", "key", "1044", "130"].some(no)).toBe(false);
   expect(codeText(130)).toMatch(/still catching up/);
 });
 describe("the price a trader is shown", () => {
@@ -252,11 +252,24 @@ describe("one order from press to end", () => {
     const w = open(), p = run(w, chain(() => 7n, () => 145)); await answer(w, [0, { t: "failed", error: 1049 }], [1, { t: "failed", error: 1049 }], [0, { t: "slot", slot: "142" }], [1, { t: "slot", slot: "142" }]); await expect(p).resolves.toEqual({ kind: "refused", why: "1049", text: codeText(1049) });
   });
   it("an order lives from the slot its seat was read at when the servers' word is older", async () => {
-    const w = open(); void run(w, chain(() => 7n, () => 100), { ...seat(), slot: 111n } as never); await settle();
+    const w = open(); void run(w, chain(() => 7n, () => 100), { ...seat(), slot: 110n } as never); await settle();
     expect(parseOrder(Buffer.from(String(w.last(0).orders()[0].order), "base64"))).toMatchObject({ madeSlot: 110n, lastSlot: 150n });
   });
+  it("an order that ended without a fill and the next one with its number share no slot: that begins one after the last slot of the first, also on a read of the seat that is too old, or far ahead of the servers", async () => {
+    const made = (w: ReturnType<typeof open>, n: number) => parseOrder(Buffer.from(String(w.last(0).orders()[n].order), "base64"));
+    for (const at of [undefined, 120n, 141n, 142n, 400n]) {
+      const w = open(), first = run(w, chain(() => 7n, () => 145)); await answer(w, [0, { t: "slot", slot: "142" }], [1, { t: "slot", slot: "142" }]); await expect(first).resolves.toMatchObject({ why: "late" }); expect(made(w, 0)).toMatchObject({ madeSlot: 100n, lastSlot: 140n });
+      await answer(w, [0, { t: "slot", slot: "139" }], [1, { t: "slot", slot: "139" }]); void run(w, chain(() => 7n, () => 145), { ...seat(), ...(at ? { slot: at } : {}) } as never); await settle(); expect(made(w, 1)!.madeSlot, String(at)).toBeGreaterThan(140n); expect(made(w, 1)!.madeSlot).toBeLessThanOrEqual(142n);
+    }
+    // the seat was read in the slot after the last one, by another tab: not a slot less
+    const w = open(); void run(w, chain(() => 7n, () => 100), { ...seat(), slot: 101n } as never); await settle(); expect(made(w, 0)!.madeSlot).toBe(101n);
+  });
+  it("all three servers refused it before any of them signed: the next one goes at once, a close must not wait for slots in which nothing can fill", async () => {
+    const w = open(), first = run(w, chain(() => 7n, () => 101)), no = { t: "no", code: "price", never: true }; await settle(); for (const i of [0, 1, 2]) w.last(i).say({ ...no, ...jobOf(w.last(i)) }); await expect(first).resolves.toMatchObject({ why: "price" });
+    void run(w, chain(() => 7n, () => 101)); await settle(); expect(parseOrder(Buffer.from(String(w.last(0).orders()[1].order), "base64"))!.madeSlot).toBeLessThan(110n);
+  });
   it("but not from the slot of a node that is far ahead: the order would still fill when it is called over", async () => {
-    const w = open(); void run(w, chain(() => 7n, () => 100), { ...seat(), slot: 112n } as never); await settle();
+    const w = open(); void run(w, chain(() => 7n, () => 100), { ...seat(), slot: 111n } as never); await settle();
     expect(parseOrder(Buffer.from(String(w.last(0).orders()[0].order), "base64"))).toMatchObject({ madeSlot: 100n, lastSlot: 140n });
   });
   const past: [number, Record<string, unknown>][] = [0, 1].map((i) => [i, { t: "slot", slot: "142" }]);
