@@ -93,6 +93,9 @@ describe("F39: money, then leverage, and the size comes out", () => {
   it("more than there is: said at the box, and nothing goes out", () => {
     show(); set("seat-money", "6000"); expect(text("seat-money-short")).toBe("You have $5,100.00 to use."); expect(el("seat-submit").disabled).toBe(true); press("seat-submit"); expect(sent).toEqual([]);
   });
+  it("a wallet that was not read yet is asked for nothing", () => {
+    acc.tokenBalance = null; show(desk({ view: null, mayTrade: false })); set("seat-money", "100"); expect(el("seat-submit").disabled).toBe(true); expect(text("seat-submit")).toContain("Reading your wallet"); press("seat-submit"); expect(sent).toEqual([]);
+  });
   it("money that stands behind a position is not offered again", () => {
     const v = view({ side: "long", size: 3n * U }), free = freeOf(v.account as never, limitsOf(500n) as never, undefined as never)!; acc.tokenBalance = 0n; expect(free).toBeLessThan(100n * U);
     show(desk({ view: v })); press("seat-money-max"); expect(Math.abs(Number(el("seat-money").value) - Number(free) / 1e6)).toBeLessThan(0.011);

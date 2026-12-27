@@ -83,7 +83,7 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
     return usable > 0n && need > usable ? usable : need;
   });
   const uses = chosen ?? asked_, uses_ = uses ?? 0n;
-  const paying = adds && connected ? addOf(uses_) : 0n, short = adds && connected && a.tokenBalance != null && paying > walletMoney;
+  const paying = adds && connected ? addOf(uses_) : 0n, short = adds && connected && a.tokenBalance != null && paying > walletMoney, /* the wallet is asked for money before it was read */ unread = paying > 0n && a.tokenBalance == null;
   const behind = counted + (adds ? addOf(uses_) : 0n), equity = noSeat ? behind : equityForOpening((view?.account.equity ?? 0n) + paying, settled + paying, 0n, held !== 0n);
   const lever: Lever | null = bet && behind > 0n ? { ...bet, money: behind } : null;
   // the slider's end: for the money in use, or, while there is none, for a little of it
@@ -124,7 +124,7 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   const least = base > 0n ? ((d.lane.minUsd || 1_000_000n) * 1_000_000n) / base + 1n : 0n;
   const cost = (q && gate.block) || (!it.margins && (opens || !q)) ? null : expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd, held, buys, qty: q ? q : least, feeBps: it.margins?.tradeFeeBps ?? 0n }), from = q ? "" : "from ";
   const busy = d.busy !== null, asked = !!view?.seat.asked;
-  const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !badMoney && !box.resting && !(adds && cashBox.resting) && !stop && !away && !asked && !!q && q > 0n && !short && (noSeat ? paying > 0n : equity > 0n || !opens);
+  const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !badMoney && !box.resting && !(adds && cashBox.resting) && !stop && !away && !asked && !!q && q > 0n && !short && !unread && (noSeat ? paying > 0n : equity > 0n || !opens);
   const send = () => {
     if (!canSend || !q) return;
     // what the wallet adds is an amount of its own, with an answer of its own. Money that is here already moves nowhere: its box is empty again when the order is through, and is never locked for it
@@ -161,7 +161,7 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   const go = noSeat || paying > 0n ? `Deposit ${paying > 0n ? `${usd(paying)} ` : ""}and ${verb.toLowerCase()} ${what}` : d.mayTrade || !view || !d.knows ? press : `Allow and ${press[0]!.toLowerCase()}${press.slice(1)}`;
   // why it cannot be pressed, short enough to stand in it; the whole sentence (`stop`) stands under it
   // the program opens nothing on a seat with a close on it, also when that one ran out (1042): the way on stands beside the position, as "Cancel the close"
-  const why = sending_(d) || !connected ? null : asked ? (pos && askOver(view!.seat, slotHere(view!, d.lane.slot)) ? "Cancel the close first" : "A close is still asked") : !q ? (typedFault(size) || badMoney ? "Not a number" : "Enter an amount") : badMoney ? "Not a number" : short ? "Not enough in your wallet" : !stop ? null : stop === ended ? "This market has ended" : stop === down ? "Fast trading is down" : stop === small ? (opens ? `Smallest order ${usd(d.lane.minUsd!)}` : "That part is too small")
+  const why = sending_(d) || !connected ? null : asked ? (pos && askOver(view!.seat, slotHere(view!, d.lane.slot)) ? "Cancel the close first" : "A close is still asked") : !q ? (typedFault(size) || badMoney ? "Not a number" : "Enter an amount") : badMoney ? "Not a number" : short ? "Not enough in your wallet" : unread ? "Reading your wallet" : !stop ? null : stop === ended ? "This market has ended" : stop === down ? "Fast trading is down" : stop === small ? (opens ? `Smallest order ${usd(d.lane.minUsd!)}` : "That part is too small")
     : stop === cap ? (room !== null && room > 0n ? `No room: ${usd(room, 0)} left` : "No room on this side") : stop === tooBig ? adds && chosen ? "Too large for this money" : "More than your money can carry" : stop === nothing ? "No room right now" : stop === noFee ? "Loading the fee" : stop === empty ? (walletMoney === 0n ? "No test USDC in your wallet" : "Choose how much goes in") : stop === waits ? "Waiting for the price" : TOO_LARGE.test(stop) ? "Too large right now" : "Not possible right now";
   const sending = sending_(d), said = useRef(go);
   if (!sending) { said.current = go; held_.current = mineNow; }
