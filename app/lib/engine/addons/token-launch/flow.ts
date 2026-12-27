@@ -142,7 +142,7 @@ async function noneStopped(d: TokenLaunchDeps, a: TokenLaunchArgs, /** this pres
   const creator = d.wallet.publicKey, rent = paid ? RENT_IN : "", says = finish ? OTHER_FIRST : NOT_FINISHED;
   for (const p of await notesOf(d, creator)) {
     const was = await settle(d, p); if (was === "unknown") throw new LaunchPaused(UNKNOWN_FIRST + rent);
-    if (typeof was === "object" && !a.another && p.mint === a.mint && was.buffered && !was.taken && !was.oldTerms && was.stage !== "closed" && !(was.stage === "priced" && (await readEnableChain(d.ctx, was.market!, creator)).stage !== "no-risk")) throw new LaunchPaused(paid ? says.replace("Nothing new was sent.", "No second market was paid for.") + rent : says);
+    if (typeof was === "object" && (!a.another || finish) && p.mint === a.mint && was.buffered && !was.taken && !was.oldTerms && was.stage !== "closed" && !(was.stage === "priced" && (await readEnableChain(d.ctx, was.market!, creator)).stage !== "no-risk")) throw new LaunchPaused(paid ? says.replace("Nothing new was sent.", "No second market was paid for.") + rent : says);
   }
 }
 /** the same from the chain, for what the notes of this browser do not know. `finish`: the press goes on with a launch whose accounts are there. What cannot be shown to be of this token does not stop that one: it would at every press, and the way on would be to pay the accounts again. `feed`: this token's. `paid`: this press has sent the feed's rent. Returns this wallet's open markets on the token; `before`: those at the press, and one that is new since then came from another tab, whose press was the same wish */
@@ -369,7 +369,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const chosen = { spreadBps: a.choices.spreadBps, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: a.choices.maxLevX100 }) };
   const openPlan = (market: PublicKey, rec: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, chosen), lpAmount: a.choices.lpAmount });
   if (first || st.stage === "made") {
-    await noneStopped(d, a, false, !first); // also before a yes to a second market is asked for: that yes is not about this one
+    await noneStopped(d, a, false, !first); // also before a yes to a second market is asked for. A Finish that was given that yes is stopped by it all the same: another tab may have put the money in since
     const before = st, quote = await goingOn(before, true, async () => offer(await (early?.quote ?? d.feed(a.mint, true)))), need = needs + (quote.status === "unfunded" ? quote.lamports : 0);
     if (sol < need) throw tooLittle(need, sol);
     // said before the rent is paid, and looked at again after the wait for the price: another tab or browser may have been at it meanwhile

@@ -143,8 +143,7 @@ describe("Idea #8: Single malicious price server vs 2 honest servers", () => {
     const orderPromise = seatOrder(deps, { address: seatPk, seat: seatData, slot: 100n }, { buys: true, qty: 1_000_000n, worst: 11_000_000n }, (st) => stages.push(st.at));
 
     // Wait a microtask for lane.send to dispatch
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 12; i++) await Promise.resolve();
 
     // Server 0 (malicious) immediately sends a forged { t: "done" } BEFORE honest servers 1 & 2 reply "number" (stale seq)
     sockets[0]!.emit({ t: "done", id, sig: "FakeSig1111111111111111111111111111111111111", slot: "101", px: "10000000", qty: "1000000" });
@@ -192,8 +191,7 @@ describe("Idea #8: Single malicious price server vs 2 honest servers", () => {
     const deps: TradeDeps = { ctx: { conn } as unknown as TradeDeps["ctx"], pool, wallet: walletPk, lane, keys, sleep: async () => {} };
     const id = `${seatPk.toBase58()}/5`;
     const orderPromise = seatOrder(deps, { address: seatPk, seat: seatData, slot: 100n }, { buys: true, qty: 1_000_000n, worst: 11_000_000n }, (st) => stages.push(st.at));
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 12; i++) await Promise.resolve();
 
     sockets[1]!.emit({ t: "no", id, code: "number", never: true });
     sockets[2]!.emit({ t: "no", id, code: "number", never: true });

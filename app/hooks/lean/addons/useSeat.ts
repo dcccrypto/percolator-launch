@@ -14,7 +14,8 @@ import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { browserKeys, type KeyStore, type TradeKey } from "@/lib/engine/addons/seat/keys";
 import { ALL, deriveSeat, type Pool } from "@/lib/engine/addons/seat/orders";
-import { keyWorks, slotOf, poolOf, readPool, readSeatView, seatAfter, type PoolRead, type SeatView } from "@/lib/engine/addons/seat/read";
+import { within } from "@/lib/engine/within";
+import { keyWorks, slotOf, poolOf, readPool, readSeatView as readSeat, seatAfter, type PoolRead, type SeatView } from "@/lib/engine/addons/seat/read";
 import { afterFill, missing, owedAfter } from "@/lib/engine/addons/seat/after-fill";
 import { countedOf } from "@/lib/engine/addons/seat/free";
 import { LEAST_OUT, payOut, wentOut, type Filled, type PaidFrom } from "@/lib/engine/addons/seat/payout";
@@ -77,6 +78,9 @@ export interface SeatDesk {
   /** ends a market without a price for everybody, and leaves it (plans.ts planEnd) */ end: () => Promise<boolean>;
 }
 
+/** a node can take a question and never answer it: then it is asked again, and no press waits for the first one */
+const READ_MS = 6_000, readSeatView = (...a: Parameters<typeof readSeat>): ReturnType<typeof readSeat> => within(readSeat(...a), READ_MS);
+const slotOfSent = (c: AddonsContext, sig: string): Promise<number | undefined> => within(c.conn.getSignatureStatus(sig), READ_MS).then((r) => r.value?.slot, () => undefined);
 /** the press that a wallet has going in a market. `landed`: its order is filled on chain and only the reads after it are missing: the next press waits for those instead of being lost */
 interface Gate { inflight: boolean; landed: boolean; run: Promise<unknown>; /** presses so far: what follows one of them (a pay-out after its close) stops when another has been made since */ n: number; /** the pay-out of a part, while the wallet's window stands open for it: a close of the rest does not wait for that, and takes its place */ waits?: Out; /** the money of parts whose pay-out lost its place that way and was not sent: said with what became of the close that took it */ left?: bigint; /** those of them that were signed and whose answer got lost, with the account as they were made from */ lost?: { amount: bigint; book: PaidFrom }[]; /** what the orders of this page have closed here so far */ filled?: Filled; /** the pay-out of a part that the wallet has signed, until its fate is known: a close waits for none of it, but the next pay-out is reckoned after it */ sent?: Promise<unknown>; /** of the last press: the seat's number after its fill, and its transaction */ seq?: bigint; sig?: string }
 
@@ -176,7 +180,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     while (g.inflight) { if (g.waits && CLOSES.has(name)) { passed.current.add(g.waits.p); g.left = (g.left ?? 0n) + g.waits.amount; g.waits = undefined; markWaits(false); break; } if (!g.landed) { done?.("failed"); return false; } setBusy(name); await g.run; }
     if (mine) dropDeposit(mine); // what an earlier load of the page left undone is not said over a new press
     let over = () => {}; const run = g.run = new Promise<void>((r) => { over = r; });
-    g.inflight = true; g.landed = false; const turn = ++g.n; g.seq = g.sig = undefined; if (!CLOSES.has(name)) g.left = undefined; /* money that comes or goes on its own press makes the account from before no measure */ if (name === "deposit") g.lost = undefined; setBusy(name); say(null);
+    g.inflight = true; g.landed = false; const turn = ++g.n; g.seq = g.sig = undefined; if (!CLOSES.has(name)) g.left = undefined; /* and any other order or money makes the account from before no measure. A pay-out keeps it for its own step */ if (!CLOSES.has(name) && name !== "withdraw") g.lost = undefined; setBusy(name); say(null);
     try {
       if (!pools.current.has(cfg58!)) { const { pool: p } = await readPool(ctx, cfg); pools.current.set(cfg58!, p); }
       p.check(); // an earlier press may have been waited for
@@ -206,7 +210,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     let v: SeatView;
     for (let i = 0; ; i++) {
       if (i) await new Promise((r) => setTimeout(r, 400));
-      const slot = await ctx!.conn.getSignatureStatus(signature).then((r) => r.value?.slot, () => undefined), stop = !!slot || i === 9; if (!stop && !view) continue;
+      const slot = await slotOfSent(ctx!, signature), stop = !!slot || i === 9; if (!stop && !view) continue;
       v = await freshSeat(slot ? BigInt(slot) : undefined); if (stop || !view || amount === 0n || !missing(view, v, amount)) break;
     }
     if (here()) await read.mutate(v, { revalidate: false }); // it writes to the seat on the screen
@@ -230,7 +234,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const nowIs = (v: SeatView | null) => { if (place) tellSeat(place, v); return read.mutate(v, { revalidate: false }); };
   /** after money went out: the page has the chain's state from that very slot before the next press, which would otherwise count on money that has left, or on an account that is closed */
   const seenOut = async (signature: string) => {
-    const slot = await ctx!.conn.getSignatureStatus(signature).then((r) => r.value?.slot, () => undefined); if (!slot) return;
+    const slot = await slotOfSent(ctx!, signature); if (!slot) return;
     for (let i = 0; i < 10; i++) {
       if (i) await new Promise((r) => setTimeout(r, 400));
       const v = await readSeatView(ctx!, pools.current.get(cfg58!)!, me!, BigInt(slot), hearPool).catch(() => undefined); if (v === undefined) continue;
@@ -320,7 +324,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       let v: SeatView | null = null, none = 0, rules = latest.current?.limitsInput; // the fill moves the pool's rules too: those of the same answer count
       const hear = (r: PoolRead) => { hearPool(r); rules = limitsOfSeat(ctx!, r) ?? rules; };
       // the chain's own state after the fill, never the one that the page worked out by itself. A close that the wallet sent leaves the seat's number as it was: there the slot of its transaction says it
-      const slot = seq === undefined && sig ? await ctx!.conn.getSignatureStatus(sig).then((r) => r.value?.slot, () => undefined) : undefined;
+      const slot = seq === undefined && sig ? await slotOfSent(ctx!, sig) : undefined;
       for (let i = 0; i < 15 && !v; i++) {
         if (i) await new Promise((r) => setTimeout(r, 400));
         const x = await readSeatView(ctx!, base().pool, me!, slot ? BigInt(slot) : undefined, hear).catch(() => undefined);

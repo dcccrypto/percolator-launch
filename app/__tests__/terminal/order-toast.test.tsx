@@ -59,6 +59,10 @@ describe("useOrderToast", () => {
     r.rerender(<Page d={desk(null, { tone: "good", text: "Closed." })} />);
     expect(now()[1]).toContain("Close with your wallet · RAY"); expect(now()[1]).toContain("Closed."); expect(now()[0]).toBe("done");
   });
+  it("the chain shows the ask before the page has said that it was asked: the end still bears the name of its press", () => {
+    const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("ask")} />); r.rerender(<Page d={desk(null)} />); r.rerender(<Page d={desk(null, { tone: "good", text: "Closed." })} />);
+    const last = toasts().at(-1)!.textContent ?? ""; expect(last).toContain("Close with your wallet · RAY"); expect(last).not.toContain("Your order");
+  });
   it("the long words about an asked close stand beside the close: the toast has one line", () => {
     const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("ask")} />); r.rerender(<Page d={desk(null, { tone: "good", text: ASKED, was: 5n })} />);
     expect(now()[1]).toContain("Asked. It fills at the next price, usually in 10 to 20 seconds."); expect(now()[1]).not.toContain("goes in parts");

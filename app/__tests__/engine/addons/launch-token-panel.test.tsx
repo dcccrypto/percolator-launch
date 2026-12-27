@@ -286,7 +286,7 @@ describe("the press", () => {
   });
   it("the same for one that another browser started", async () => {
     const u = { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }; await open({ unopened: [u] }); await tick(20); const said = screen.getByTestId(`launch-unfinished-${u.record}`).textContent!;
-    for (const x of [/USDC vault/, /up to \d+\.\d+ SOL setup, not returned\./, /Traders can win all of your vault\./]) expect(said).toMatch(x);
+    for (const x of [/USDC vault/, /up to \d+\.\d+ SOL setup, not returned, and more if its price feed has stopped\./, /Traders can win all of your vault\./]) expect(said).toMatch(x);
   });
   it("one whose first transaction may still land says that it is not known", async () => { h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: {}, unsure: true }]; await open(); await tick(20); expect(screen.getByTestId("launch-panel").textContent).toMatch(/not known yet whether the first step arrived\. There is no market yet\./); cleanup();
     await picked(); expect(text("launch-second")).toBe("Your earlier launch may still arrive: see above. Launching here may make a second market and pay again."); });

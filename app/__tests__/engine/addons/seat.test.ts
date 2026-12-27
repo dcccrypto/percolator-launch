@@ -300,6 +300,26 @@ describe("one order from press to end", () => {
     const w = world(); w.lane.open(desk); w.up(0, 1, 2); const far = { ...chain(() => 7n, () => 100, 1000), getSlot: async () => 5_000 }, first = run(w, far); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }]); await first; expect(orderAt(w, 0).lastSlot).toBe(5_040n);
     tellSlot(w, 110); void run(w, chain(() => 7n, () => 110)); await settle(); expect(orderAt(w, 1).madeSlot).toBe(110n);
   });
+  const real = (w: ReturnType<typeof world>, conn: unknown, wish = {}) => seatOrder({ ctx: { conn } as never, pool, wallet: wallet.publicKey, lane: w.lane, keys: keys(key) }, seat(), { buys: true, qty: 5n, worst: 10n, ...wish }), nothing = () => new Promise<never>(() => {});
+  it("two desks of one page, the order box and the row of the position: the second order goes out when the first is over, and nobody waits for an order that was never sent", async () => {
+    const w = open(); tellSlot(w, 100); const first = real(w, chain(() => 7n, () => 100)); await settle(); let end: unknown; void real(w, chain(() => 7n, () => 100), { buys: false, reduceOnly: true }).then((x) => { end = x; }); await settle(); expect(w.last(0).orders().length).toBe(1);
+    never(w, 0, 1, 2); await expect(first).resolves.toMatchObject({ kind: "refused", why: "price" }); await settle(); expect(w.last(0).orders().length).toBe(2); expect(orderAt(w, 1)).toMatchObject({ reduceOnly: true, madeSlot: 100n }); never(w, 0, 1); await vi.advanceTimersByTimeAsync(0); expect(end).toMatchObject({ kind: "refused", why: "price" });
+    // the first may still fill: the second begins after its last slot, and is not refused for it
+    const v = open(); let slot = 100; tellSlot(v, slot); const c = chain(() => 7n, () => slot), one = real(v, c); await settle(); void real(v, c); const clock = setInterval(() => tellSlot(v, ++slot), 400); await vi.advanceTimersByTimeAsync(20_000); clearInterval(clock); await expect(one).resolves.toMatchObject({ why: "late" }); expect(orderAt(v, 1).madeSlot).toBeGreaterThan(140n);
+  });
+  it.each([["never answers", nothing], ["fails after 36 s each time", () => new Promise((_, no) => { setTimeout(() => no(new Error("fetch failed")), 36_000); })]] as const)("a node that %s holds no press up for good: the page says that the answer got lost, and the next press goes", async (_, read) => {
+    const w = open(); tellSlot(w, 100); let end: unknown; void real(w, { getSlot: async () => 100, getAccountInfoAndContext: read }).then((x) => { end = x; }); await settle(); tellSlot(w, 142); await vi.advanceTimersByTimeAsync(33_000); expect(end).toEqual({ kind: "unsure", text: UNSURE }); tellSlot(w, 180);
+    void real(w, chain(() => 7n, () => 142)); await settle(); expect(w.last(0).orders().length).toBe(2);
+    // nobody tells the slot, and the node does not either
+    const v = world(); v.lane.open(desk); v.up(0, 1, 2); let no: unknown; void real(v, { getSlot: read }).catch((x: Error) => { no = x.message; }); await vi.advanceTimersByTimeAsync(4_100); expect(no).toMatch(/did not answer in time/); expect(v.last(0).orders()).toEqual([]);
+  });
+  it.each([["never answers", nothing], ["knows no transaction", async () => []]] as const)("refused for good while the seat's number was used by something else, and the history %s: it is said as that, within three seconds", async (_, history) => {
+    const w = open(); tellSlot(w, 100); let end: unknown; void real(w, { ...chain(() => 8n, () => 101), getSignaturesForAddress: history, getTransaction: async () => null }).then((x) => { end = x; }); await settle(); never(w, 0, 1); await vi.advanceTimersByTimeAsync(3_000); expect(end).toEqual({ kind: "refused", why: "number", text: codeText(1045) });
+  });
+  it("no server tells the slot and the node is behind: the order before is not forgotten for that", async () => {
+    const w = open(); tellSlot(w, 100); const first = run(w, chain(() => 7n, () => 145, 1000)); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }]); await first; await vi.advanceTimersByTimeAsync(10_001); expect(w.lane.slot()).toBeNull();
+    await expect(run(w, { ...chain(() => 7n, () => 89), getSlot: async () => 89 })).resolves.toMatchObject({ why: "wait" }); expect(w.last(0).orders().length).toBe(1);
+  });
   it("but not from the slot of a node that is far ahead: the order would still fill when it is called over", async () => {
     const w = open(); void run(w, chain(() => 7n, () => 100), { ...seat(), slot: 111n } as never); await settle();
     expect(parseOrder(Buffer.from(String(w.last(0).orders()[0].order), "base64"))).toMatchObject({ madeSlot: 100n, lastSlot: 140n });
