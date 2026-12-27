@@ -38,7 +38,7 @@ export interface LimitsInput {
   book?: { loss: bigint; closeWinners: boolean };
   /** the market's own price, when `market.markPrice` is the one an order starts from (cost.ts pricedInput): the program fills from that one and counts the room of the pool and the margin at its own */
   mark?: bigint;
-  /** most open interest of a side in quote atoms (how deep the token's own pools are); the smaller of the two limits counts, also for the crowd fee */
+  /** most open interest of a side in quote atoms (how deep the token's own pools are). After an opening the program asks it of BOTH sides, the pool's part counted (PoolOrders `capGate`), and the crowd fee counts from the smaller of the two limits; the margin rate counts from the pool's own one */
   capUsd?: bigint;
   /** the wallet's position on this market (signed POS_SCALE units) and its coverage record (what it opened THROUGH the RC and still holds, signed) */
   taker?: { signed: bigint; recSigned: bigint };
@@ -134,22 +134,39 @@ export const withCap = (i: LimitsInput, p: { price: bigint; capUsd: bigint } | n
 
 /** what a side of such a pool may be worth, quote atoms (RiskController `bookRoom`): a fifth of a pool that lost nothing */
 export const poolRoom = (equity: bigint, loss = 0n): bigint => 2n * max(0n, equity / 10n - loss);
-/** most contracts a side may hold (RiskController `sideMost`). Whoever moves a thin token's price can win from its pool, so such a pool lets a side be worth twice what is left of a tenth of it. */
-export const sideMost = (i: Pick<LimitsInput, "cfg" | "lpEquity" | "book" | "market" | "capUsd" | "mark">): bigint => {
-  const p = i.mark ?? i.market.markPrice, n = i.book ? nCap(poolRoom(i.lpEquity, i.book.loss), min(i.cfg.lambdaBps, BPS), p) : nCap(i.lpEquity, i.cfg.lambdaBps, p);
-  return i.capUsd === undefined || p === 0n ? n : min(n, (i.capUsd * 1_000_000n) / p);
+type Most = Pick<LimitsInput, "cfg" | "lpEquity" | "book" | "market" | "capUsd" | "mark">;
+/** most contracts a side may hold by the pool alone (RiskController `sideMost`). Whoever moves a thin token's price can win from its pool, so such a pool lets a side be worth twice what is left of a tenth of it. */
+export const poolMost = (i: Most): bigint => {
+  const p = i.mark ?? i.market.markPrice;
+  return i.book ? nCap(poolRoom(i.lpEquity, i.book.loss), min(i.cfg.lambdaBps, BPS), p) : nCap(i.lpEquity, i.cfg.lambdaBps, p);
 };
+/** the signed limit in contracts (PoolOrders `capUnits`); null = there is none */
+const capUnits = (i: Most): bigint | null => { const p = i.mark ?? i.market.markPrice; return i.capUsd === undefined || p === 0n ? null : (i.capUsd * 1_000_000n) / p; };
+/** the smaller of the two */
+export const sideMost = (i: Most): bigint => { const n = poolMost(i), c = capUnits(i); return c === null ? n : min(n, c); };
+
+/**
+ * Contracts that a taker may still open on one side before the signed limit refuses, once `turns` that it holds on the other side are closed; null = no such limit. The program counts a side whole
+ * after the fill: what traders hold and what the pool holds. An order takes from the pool's part first, so a side where the pool holds more than the limit takes no order at all, however small.
+ */
+export function capLeft(i: LimitsInput, buys: boolean, turns = 0n): bigint | null {
+  const c = capUnits(i); if (c === null) return null;
+  const u = usersOi(i), mine = buys ? u.usersLong : u.usersShort, other = buys ? u.usersShort : u.usersLong, /* the pool's part, + on the side of the order */ pool = buys ? i.lpSigned : -i.lpSigned;
+  if (mine + max(pool - turns, 0n) > c || other - turns + max(turns - pool, 0n) > c) return 0n;
+  return max(0n, min(c - mine, c - other + pool));
+}
 
 export function limitsView(i: LimitsInput): LimitsView {
   const c = i.cfg, m = i.market, now = i.nowSlot;
   const lt = liveTarget(i), lev = levInForce(c, lt.target, now);
-  const own = i.mark ?? m.markPrice, n0 = sideMost(i), n = nEffOf(c, n0, own, now);
+  const own = i.mark ?? m.markPrice, n0 = poolMost(i), nPool = nEffOf(c, n0, own, now), cap = capUnits(i), n = cap === null ? nPool : min(nPool, cap);
   const u = usersOi(i);
   const uf = (users: bigint) => utilFee(users, n, c.kinkBps, c.utilMaxBps);
   const opensAt = c.t0Slot + c.minAgeSlots;
   const s = i.lpSigned, w = wOf(s > 0n, babs(s), c.rcLong, c.rcShort);
   // an open by a flat taker: a buy of q moves W to max(s + rcL, rcS - s + q), a sell of q to max(s + rcL + q, rcS - s) (first term unchanged: room counts from the other one)
-  const wRoomBuy = n > c.rcShort - s ? n - (c.rcShort - s) : 0n, wRoomSell = n > s + c.rcLong ? n - (s + c.rcLong) : 0n;
+  const wRoomBuy = n0 > c.rcShort - s ? n0 - (c.rcShort - s) : 0n, wRoomSell = n0 > s + c.rcLong ? n0 - (s + c.rcLong) : 0n;
+  const least = (a: bigint, b: bigint | null) => (b === null ? a : min(a, b));
   const tb = i.taker?.signed ?? 0n, rec = i.taker?.recSigned ?? 0n;
   const cover = tb !== 0n && rec !== 0n && (tb > 0n) === (rec > 0n) ? min(babs(tb), babs(rec)) : 0n;
   return {
@@ -157,7 +174,7 @@ export function limitsView(i: LimitsInput): LimitsView {
     baseImrBps: baseImr(m.imBps, lev),
     capacityUnits: n, capacityNotional: (n * own) / 1_000_000n,
     usersLong: u.usersLong, usersShort: u.usersShort,
-    roomBuy: min(n > u.usersLong ? n - u.usersLong : 0n, wRoomBuy), roomSell: min(n > u.usersShort ? n - u.usersShort : 0n, wRoomSell),
+    roomBuy: least(min(n > u.usersLong ? n - u.usersLong : 0n, wRoomBuy), capLeft(i, true)), roomSell: least(min(n > u.usersShort ? n - u.usersShort : 0n, wRoomSell), capLeft(i, false)),
     utilBuyBps: uf(u.usersLong), utilSellBps: uf(u.usersShort),
     opensAtSlot: opensAt, ageGateSlotsLeft: opensAt > now ? opensAt - now : 0n,
     reportFresh: reportFresh(c, now), venueMode: c.venueMode, attestedMaxTier: c.attMaxTier, spreadBps: c.spreadBps,
@@ -176,7 +193,7 @@ export type OrderVerdict =
  */
 export function previewOrder(i: LimitsInput, o: { buys: boolean; qty: bigint; equity: bigint }): OrderVerdict {
   const c = i.cfg, m = i.market, now = i.nowSlot, v = limitsView(i), mark = m.markPrice, own = i.mark ?? mark;
-  const n0 = sideMost(i), u = usersOi(i);
+  const n0 = poolMost(i), /* what the margin rate counts from: the signed limit is not in it */ nPool = nEffOf(c, n0, own, now), u = usersOi(i);
   const tb = i.taker?.signed ?? 0n, rec = i.taker?.recSigned ?? 0n;
   const ta = tb + (o.buys ? o.qty : -o.qty), lpAfter = i.lpSigned + (o.buys ? -o.qty : o.qty);
   const tbM = babs(tb), tbL = tb > 0n, taM = babs(ta), taL = ta > 0n, rM = babs(rec), rL = rec > 0n;
@@ -195,11 +212,12 @@ export function previewOrder(i: LimitsInput, o: { buys: boolean; qty: bigint; eq
   if (opening > 0n) {
     if (now < c.t0Slot + c.minAgeSlots) return { ok: false, code: 1026, reason: "new positions are not open yet on this market" };
     const n = v.capacityUnits, usersSide = (taL ? u.usersLong : u.usersShort) + opening; // users OI on the taker's side after the fill (LP leg excluded)
-    if (n === 0n || usersSide > n) return { ok: false, code: 1024, reason: "market capacity is full" };
+    const left = capLeft(i, taL, same ? 0n : tbM);
+    if (n === 0n || usersSide > n || (left !== null && opening > left)) return { ok: false, code: 1024, reason: "market capacity is full" };
     const lt = liveTarget(i), l = levInForce(c, lt.target, now), base = baseImr(m.imBps, l);
     const lb = i.lpSigned, mid = tbM !== 0n && taL === tbL && taM <= tbM ? lb + tb - ta : tbM !== 0n && taL !== tbL ? lb + tb : lb;
     const crowd = babs(lpAfter) > babs(mid);
-    imr = crowd ? dynImr(usersSide, n, base, c.kinkBps) : base;
+    imr = crowd ? dynImr(usersSide, nPool, base, c.kinkBps) : base;
     // only the part that opens pays for the crowd: its rate is spread over the whole order and rounded up (RiskController `quoteFee`); the spread is paid on all of it
     const uf = cdiv(utilFee(usersSide, n, c.kinkBps, c.utilMaxBps) * opening, o.qty);
     const px0 = o.buys ? cdiv(mark * (BPS + c.spreadBps + uf), BPS) : (mark * (BPS - c.spreadBps - uf)) / BPS;

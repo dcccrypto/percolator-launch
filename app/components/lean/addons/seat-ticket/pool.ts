@@ -3,6 +3,8 @@
 /** What the pool has given to each side of a market and what is left, in USDC: the same sums the order box stops at (order.ts `room`), for both sides at once. Pure. */
 import type { LaneState } from "@/lib/engine/addons/seat/servers";
 import { basePrice } from "@/lib/engine/addons/seat/servers";
+import { pricedInput } from "@/lib/engine/addons/seat/cost";
+import { limitsView } from "@/lib/engine/addons/views/limits";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { tradesNow } from "@/lib/engine/market-heads";
 
@@ -16,16 +18,11 @@ export function withinCore<T extends { roomBuy: bigint; roomSell: bigint }>(v: T
 }
 
 export interface PoolSide { used: bigint | null; room: bigint | null }
-export function poolSide(it: Pick<MarketItem, "limits" | "limitsInput" | "markPrice" | "tokenPrice" | "coreState">, lane: Pick<LaneState, "prices" | "capUsd">, buys: boolean): PoolSide {
-  if (!it.limits || !it.limitsInput) return { used: null, room: null };
-  const base = basePrice(lane.prices, it.markPrice, buys), cap = lane.capUsd ?? it.tokenPrice?.capUsd;
-  const users = (buys ? it.limits.usersLong : it.limits.usersShort) ?? (buys ? it.limitsInput.market.oiLong : it.limitsInput.market.oiShort);
-  const used = (users * it.markPrice) / 1_000_000n, /* as the program counts it: at the market's own price */ free = ((buys ? it.limits.roomBuy : it.limits.roomSell) * base) / 1_000_000n;
-  // the smaller of what the pool can take and what the token's own pools allow
-  const under = cap == null ? null : cap > used ? cap - used : 0n;
-  // and Core's own count of contracts a side, fixed at launch
-  const count = coreLeft(it, buys), left = count === null ? null : (count * base) / 1_000_000n;
-  return { used, room: [under, left].reduce<bigint>((a, b) => (b !== null && b < a ? b : a), free) };
+/** All of it is counted as the programs count, at the market's own price: `limitsView` knows the pool's own limit and the signed one, which looks at both sides whole */
+export function poolSide(it: Pick<MarketItem, "limitsInput" | "markPrice" | "tokenPrice" | "coreState">, lane: Pick<LaneState, "prices" | "capUsd">, buys: boolean): PoolSide {
+  const cap = lane.capUsd ?? it.tokenPrice?.capUsd, input = pricedInput(it.limitsInput, basePrice(lane.prices, it.markPrice, buys), cap, 0n); if (!input) return { used: null, room: null };
+  const v = limitsView(input), worth = (n: bigint) => (n * it.markPrice) / 1_000_000n, pool = cap === 0n ? 0n : buys ? v.roomBuy : v.roomSell, /* Core's own count of contracts a side, fixed at launch */ core = coreLeft(it, buys);
+  return { used: worth(buys ? v.usersLong : v.usersShort), room: worth(core !== null && core < pool ? core : pool) };
 }
 
 /** less than the smallest order: nobody can open here */

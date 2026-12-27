@@ -16,7 +16,7 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { choiceProblems, DEFAULT_BUFFER, offeredLiquidity, SPREAD, launchSol, rentPerByte, solUp as sol, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
-import { OPEN_ELSEWHERE, OPEN_UNTOLD } from "@/lib/engine/addons/token-launch/flow";
+import { OPEN_ELSEWHERE, OPEN_UNTOLD, byFinish } from "@/lib/engine/addons/token-launch/flow";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
 import { readSplit } from "@/lib/engine/addons/launcher/earnings";
 import { LaunchSettings } from "./LaunchSettings";
@@ -129,7 +129,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     setSent({ mint: of.mint, symbol: of.symbol, token: picked, choices: c, exact, oiCapUsd: picked ? terms?.oiCapUsd ?? null : null, testOnly: !!picked && !!terms?.testOnly });
     setFinishing(!!of.resume);
     // "another": the page says beside the button that there is one that is not open, and what a second one costs
-    void T.launch(c, { ...of, another: !of.resume && (openAlready || told) });
+    void T.launch(c, { ...of, another: of.resume ? toldFinish : openAlready || told });
   };
   const symbol = token?.symbol || "this token", there = token && marketsOn ? marketsOn(token.mint) : [];
   // the ones this browser started, then those the chain shows; the same market once
@@ -141,7 +141,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const leverageWords = (x?: bigint) => x === undefined ? "leverage automatic" : `leverage up to ${Number(x) / 100}×`;
   const openAlready = !!token && half.some((u) => u.mint === token.mint), /** one of them is there for certain */ sureHalf = !!token && half.some((u) => u.mint === token.mint && !u.unsure);
   /** the last press said what the chain shows and that pressing again is the yes */
-  const told = !!T.error && [OPEN_ELSEWHERE, OPEN_UNTOLD].some((x) => T.error!.startsWith(x));
+  const told = !!T.error && [OPEN_ELSEWHERE, OPEN_UNTOLD].some((x) => T.error!.startsWith(x)), toldFinish = !!T.error?.startsWith(byFinish(OPEN_ELSEWHERE));
   const newFeed = terms?.status === "unfunded", together = !!wallet.signAllTransactions, approvals = (newFeed ? 1 : 0) + (together ? 1 : 4);
   const canLaunch = !!wallet.publicKey && !!token && T.offer?.phase === "ready" && problems.length === 0 && (!mustTick || ticked) && !T.busy;
 

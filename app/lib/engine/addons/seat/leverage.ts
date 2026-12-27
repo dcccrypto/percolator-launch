@@ -104,6 +104,19 @@ export function moneyFor(l: Lever, qty: bigint, lever: number): bigint | null {
   return cdiv(m, 10_000n) * 10_000n;
 }
 
+/**
+ * The least money, up to the next cent, that makes an order of `qty`: what the box offers when a side has room for less than the amount. At 1x it is the order and its costs (`moneyFor`), unless
+ * money also has to go behind a position that is held already. `whole`: the market with a part of the money in it. Null = not less than `most`.
+ */
+export function moneyToFill(whole: (part: bigint) => Lever, qty: bigint, most: bigint): bigint | null {
+  const at1 = moneyFor({ ...whole(most), money: 0n }, qty, 1), /* what is held back for a moving price is less than this */ enough = qty - qty / 100n, does = (m: bigint) => partOpening(whole(m), m, enough) !== null;
+  if (at1 === null || at1 >= most) return null;
+  if (does(at1)) return at1;
+  let lo = at1 / 10_000n, hi = most / 10_000n;
+  while (lo + 1n < hi) { const mid = (lo + hi) / 2n; if (does(mid * 10_000n)) hi = mid; else lo = mid; }
+  return hi * 10_000n < most ? hi * 10_000n : null;
+}
+
 /** what this side can still take, USDC atoms, when that is what holds the largest order back (`most`); null when it is the money or the leverage limit */
 export function roomLeft(l: Lever, most: bigint): bigint | null {
   const next = most + max(most / 100n, 1n), turns = l.turns ?? 0n, core = l.room !== undefined && next > l.room;
@@ -127,7 +140,7 @@ export function whyNoMore(l: Lever, most: bigint): string {
     // Core's own limit for a side, set at launch, holds it back: neither a larger vault nor deeper pools raise it
     if (l.room !== undefined && l.room < pool) return room < U ? "This side of the market is full right now. More room opens only when others close." : `This market can only take about ${dollars(room)} more on this side right now. Its limit for each side was fixed at launch, so there is more room only when others close.`;
     // the price servers' limit follows the token's own pools and starts small on a new market (a tenth of its target an hour): more liquidity here would not raise it
-    const free = l.capUsd == null ? null : limitsView(priced({ ...l, capUsd: undefined })), young = free !== null && (l.buys ? free.roomBuy : free.roomSell) > pool;
+    const free = l.capUsd == null ? null : limitsView(priced({ ...l, limits: { ...l.limits, capUsd: undefined }, capUsd: undefined })), young = free !== null && (l.buys ? free.roomBuy : free.roomSell) > pool;
     if (young) return room < U ? "This side of the market is full right now. More room opens as others close. The limit follows the token's own pools, and on a new market it grows each hour." : `This market can only take about ${dollars(room)} more on this side right now. The limit follows the token's own pools, and on a new market it grows each hour.`;
     return room < U ? "This side of the market is full right now. More room opens as others close or as the vault grows." : `This market can only take about ${dollars(room)} more on this side right now. It takes more as the vault grows.`;
   }

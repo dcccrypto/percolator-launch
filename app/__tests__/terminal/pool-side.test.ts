@@ -17,14 +17,16 @@ const item = (o: object = {}) => ({ address: at, label: "NEET", asset: "NEET", m
 const desk = (lane: object = {}) => ({ view: null, readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 100_000n * U, minUsd: 5n * U, ...lane }, mayTrade: true, knows: true, myKey: null, busy: null, status: null }) as unknown as SeatDesk;
 afterEach(() => { cleanup(); __forgetTypedForTest(); });
 
-const limits = (o: object) => ({ spreadBps: 100n, roomBuy: 30n * U, roomSell: 70n * U, ...o });
+/** traders hold `long` and `short` contracts here, the pool the difference */
+const holds = (long: bigint, short: bigint) => ({ limitsInput: { ...fixtureLimits, lpSigned: (short - long) * U, cfg: { ...fixtureLimits.cfg, rcLong: long * U, rcShort: short * U }, market: { ...fixtureLimits.market, oiLong: (long > short ? long : short) * U, oiShort: (long > short ? long : short) * U } } });
 const CASES: [string, object, object][] = [
-  ["the pool is the smaller", {}, {}],
-  ["the token's cap is the smaller, and a side has users", { limits: limits({ usersLong: 40n * U, usersShort: 10n * U }) }, { capUsd: 5_000n * U }],
-  ["the cap is used up", { limits: limits({ usersLong: 90n * U, usersShort: 90n * U }) }, { capUsd: 1_000n * U }],
-  ["no cap in the lane: the token's own", { tokenPrice: { capUsd: 2_000n * U, price: P, ageSlots: 1n } }, { capUsd: undefined }],
+  ["the pool is the smaller", holds(60n, 10n), {}],
+  ["the token's cap is the smaller, and a side has users", holds(40n, 10n), { capUsd: 5_000n * U }],
+  ["the cap is used up", holds(10n, 10n), { capUsd: 1_000n * U }],
+  ["the pool holds more of a side than the cap, traders nothing: no order fits there", holds(11n, 0n), { capUsd: 1_000n * U }],
+  ["no cap in the lane: the token's own", { ...holds(5n, 0n), tokenPrice: { capUsd: 2_000n * U, price: P, ageSlots: 1n } }, { capUsd: undefined }],
   ["no cap anywhere", {}, { capUsd: undefined }],
-  ["the servers' prices are off the mark", { limits: limits({ usersLong: 5n * U, usersShort: 5n * U }) }, { prices: [P * 2n, P * 2n, P * 2n], capUsd: 3_000n * U }],
+  ["the servers' prices are off the mark", holds(5n, 5n), { prices: [P * 2n, P * 2n, P * 2n], capUsd: 3_000n * U }],
   ["the market's figures are not read", { limits: null, limitsInput: null }, { capUsd: undefined }],
 ];
 
@@ -38,7 +40,7 @@ describe("poolSide().room is the order box's room", () => {
     }
   });
   it("the cases are not all one figure: the sides differ, and the cap can take the room to nothing", () => {
-    expect(poolSide(item(), desk().lane, true).room).not.toBe(poolSide(item(), desk().lane, false).room);
-    expect(poolSide(item(CASES[2]![1]), desk(CASES[2]![2]).lane, true).room).toBe(0n);
+    const room = (i: number) => [true, false].map((buys) => Number(poolSide(item(CASES[i]![1]), desk(CASES[i]![2]).lane, buys).room! / U));
+    expect([0, 1, 2, 3, 6].map(room)).toEqual([[4_000, 9_000], [1_000, 4_000], [0, 0], [0, 0], [2_500, 2_500]]);
   });
 });

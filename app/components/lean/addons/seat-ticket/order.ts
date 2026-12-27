@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { TOO_LARGE, nearCent, typedFault } from "./typed";
 import { equityForOpening, HALTED_LINE, opensPosition, tradeGate } from "@/lib/engine/addons/views/quote";
-import { maxOrderQty } from "@/lib/engine/addons/views/limits";
+import { capLeft, maxOrderQty } from "@/lib/engine/addons/views/limits";
 import { capLine, openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { isMarketStale, slotsAge } from "@/lib/engine/addons/views/market-stale";
@@ -25,9 +25,10 @@ import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { askOver, slotHere } from "@/lib/engine/addons/seat/way-out";
 import { PART, expectedFill, openQty, partTooSmall, pricedInput } from "@/lib/engine/addons/seat/cost";
 import { APART, MARK_OLD_SLOTS, markOld, markStopped, NO_CAP, awayText } from "@/lib/engine/addons/seat/words";
-import { largestOpen, largestPart, moneyFor, opening, partOpening, qtyForPart, roomLeft, tenths, whyNoMore, type Lever } from "@/lib/engine/addons/seat/leverage";
+import { largestOpen, largestPart, moneyToFill, opening, partOpening, qtyForPart, roomLeft, tenths, whyNoMore, type Lever } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
 import { tokenPxText, tokenQty, tokenQtyText, tokensPer, toUnits, NO_UNIT, tokenBoxText } from "@/lib/engine/per-token";
+import { poolSide } from "./pool";
 import { useLeanAccount, useLeanAppFaucet } from "@/components/lean/app/LeanAppProvider";
 import { usd } from "@/components/lean/app/ui";
 
@@ -98,15 +99,10 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
 
   /** an amount that makes no order: why is said, and never only that something has to be typed */
   const makesNone = adds && chosen !== null && !q, opens = (!!q && opensPosition(held, buys, q)) || makesNone, gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(it.priceCheck === "far" && pricesKnown(lane.prices) ? { ...it, priceCheck: undefined } : it), it.asset ?? "", per);
-  const sideOi = it.limitsInput ? (buys ? it.limitsInput.market.oiLong : it.limitsInput.market.oiShort) : 0n;
-  // the smaller of what the pool can take and what the token's own pools allow
-  const free = it.limits ? ((buys ? it.limits.roomBuy : it.limits.roomSell) * base) / 1_000_000n : null, usedUsd = ((it.limits ? (buys ? it.limits.usersLong : it.limits.usersShort) ?? sideOi : sideOi) * it.markPrice) / 1_000_000n, under = capUsd == null ? null : capUsd > usedUsd ? capUsd - usedUsd : 0n;
-  // and Core's own count of contracts a side, fixed at launch: the same one the slider and the stop line read
-  const coreLeft = room_ === undefined || !core || core.maxOi <= 0n ? null : ((room_ > 0n ? room_ : 0n) * base) / 1_000_000n;
-  const room = [free, under, coreLeft].reduce<bigint | null>((a, b) => (a === null || (b !== null && b < a) ? b : a), null);
-  const users = it.limits ? (buys ? it.limits.usersLong : it.limits.usersShort) ?? sideOi : sideOi;
-  // the program counts all of a side after the fill, at the market's own price and never at the servers' (the slider and the offer of less money read the same, seat/leverage.ts): what the pool holds on this side is closed by the order, not added to
-  const cap = opens && q ? capLine(capUsd == null ? undefined : { capUsd }, it.markPrice, users > sideOi - q ? users : sideOi - q, added) : null;
+  // what is free on this side for somebody who holds nothing here: the figure beside "Vault" (seat-ticket/pool.ts)
+  const room = poolSide(it, lane, buys).room;
+  // the signed limit on the order itself, what it closes first counted: the sum the offer, the slider and `tradeGate` stop at too (`capLeft`). Here it only gets its words
+  const left = input && capUsd != null ? capLeft(input, buys, turns) : null, cap = opens && q && left !== null && added > left ? capLine({ capUsd: capUsd! }, it.markPrice, (capUsd! * 1_000_000n) / it.markPrice - left, added) : null;
   const small = opens && notional !== null && !!lane.minUsd && notional < lane.minUsd ? `The smallest order here is ${usd(lane.minUsd)}.${adds ? " Put in a little more." : ""}`
     : !opens && !!q && q < (held < 0n ? -held : held) && partTooSmall(notional, lane.minUsd) ? `The smallest part you can close is ${usd(lane.minUsd! / PART)}. All of it can always be closed.` : null;
   // with the market's figures, the exact question is whether the program takes it at this price
@@ -115,8 +111,8 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const after = adds && chosen !== null ? part : part ?? all;
   const over = opens && added > 0n && (lever ? !after : max !== null && max > 0n && q! * 100n > max * 101n);
   const tooBig = over && max !== null && max > 0n ? `The most you can open ${adds && chosen ? `with ${usd(chosen)}` : "now"} is about ${inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}.` : null;
-  // the side has room for less than the amount: the rest of the money would leave the wallet and buy nothing. `fits` is the amount that the room takes at 1x, its costs in it
-  const fits = adds && chosen !== null && bet && range && range.most > 0n && range.max < 1 && roomLeft(whole(chosen), range.most) !== null ? safe(() => moneyFor({ ...bet, money: 0n }, range.most, 1)) : null;
+  // the side has room for less than the amount: the rest of the money would leave the wallet and buy nothing. `fits` is the least money that makes the order the room takes
+  const fits = adds && chosen !== null && bet && range && range.most > 0n && range.max < 1 && roomLeft(whole(chosen), range.most) !== null ? safe(() => moneyToFill(whole, range.most, chosen)) : null;
   const tooMuch = fits !== null && fits < chosen! ? `There is room for less than that here. Put in ${usd(fits)} or less.` : null;
   const ended = marketGroup(it) === "ended" ? "This market has ended: you cannot open here." : null;
   // both are answers the program or the servers would give anyway: said before the press, for openings only

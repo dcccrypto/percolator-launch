@@ -18,3 +18,15 @@ export function payOut(was: bigint, after: Pick<SeatView, "account" | "core" | "
   const part = ((after.account.equity - parts) * (was - p.size)) / was, out = part < free ? part : free;
   return out > 0n ? out - (out % CENT) : 0n;
 }
+
+/** an account as it was read: its money, what it holds (+ long) and what that is worth */
+export interface PaidFrom { equity: bigint; held: bigint; notional: bigint }
+/**
+ * Of pay-outs whose answer got lost (`book`: the account as each was made from), oldest first: what is gone from the account by now. A price that moved in between has changed the money too, and is taken off;
+ * what is missing then is the pay-out, or it is not.
+ */
+export function wentOut(lost: readonly { amount: bigint; book: PaidFrom }[], now: PaidFrom): bigint {
+  const U = 1_000_000n, abs = (x: bigint) => (x < 0n ? -x : x), mark = (b: PaidFrom) => (b.held === 0n ? 0n : (b.notional * U) / abs(b.held)); let gone = 0n;
+  for (const { amount, book } of [...lost].reverse()) { const moved = mark(now) && mark(book) ? (now.held * (mark(now) - mark(book))) / U : 0n; if (now.equity < book.equity + moved - gone - amount / 2n) gone += amount; }
+  return gone;
+}

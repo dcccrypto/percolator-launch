@@ -10,7 +10,7 @@ import { readSeatView } from "@/lib/engine/addons/seat/read";
 import { planLeave } from "@/lib/engine/addons/seat/plans";
 import { sendLeave } from "@/lib/engine/addons/seat/send-leave";
 import { runPlan } from "@/lib/engine/addons/context";
-import { OUT_ALREADY, leftText, whyNot } from "@/lib/engine/addons/seat/words";
+import { GAIN_WAITS, KEPT_GAIN, OUT_ALREADY, leftText, whyNot } from "@/lib/engine/addons/seat/words";
 import { markRefusedAfterSigning } from "@/lib/error-text";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { invalidateReads } from "@/lib/engine/poll";
@@ -75,7 +75,7 @@ describe.skipIf(!SDK)("money without a position and a gain that is owed", () => 
 describe.skipIf(!SDK)("what the chain refuses once or always, by what is in the withdrawal", () => {
   const no = (code: number) => new Error(`custom program error: 0x${code.toString(16)}`), calm = async () => {};
   /** the own money is out, the gain is owed, and the one who owes it has been settled: the market can pay */
-  const second = async () => { const t = await scene(1, 80n * U), first = await t.press(calm, (n) => (n === 1 ? no(108) : null)); expect(first).toMatchObject({ codes: ["no", "ok"], kept: "gain", said: "" }); expect(t.fresh(t.others[0]!.acc)).toBe(true); return t; };
+  const second = async () => { const t = await scene(1, 80n * U), first = await t.press(calm, (n) => (n === 1 ? no(108) : null)); expect(first).toMatchObject({ codes: ["no", "ok"], kept: "gain", said: "" }); expect(first.text).toContain(KEPT_GAIN); expect(t.fresh(t.others[0]!.acc)).toBe(true); return t; };
   /** the gain has been paid into the account: only money is there */
   const flat = async () => { const t = await scene(1, 80n * U), owed = () => (t.w.portfolio(t.mine) as Portfolio).legs.some((l) => l.posPnl > 0n); for (let k = 0; k < 6 && owed(); k++) { t.fresh(t.others[0]!.acc); t.fresh(t.mine); } expect(owed()).toBe(false); return t; };
   it.each([108, 122, 106, 119])("the gain alone is left, refused once with %i: it comes with the same press, and the account closes where nobody put money into it", async (code) => {
@@ -83,7 +83,19 @@ describe.skipIf(!SDK)("what the chain refuses once or always, by what is in the 
     expect(!!(await t.view())).toBe(code === 119); expect(r.text).not.toContain("changed meanwhile");
   }, 120_000);
   it.each([108, 122, 106])("the gain alone is left, refused always with %i: three windows at most, and a sentence that is so", async (code) => {
-    const t = await second(), r = await t.press(calm, () => no(code)); expect(r.codes.length).toBeLessThanOrEqual(3); expect(r.got).toBe(0n); expect(r.said).not.toBe(""); expect(await t.view()).toBeTruthy();
+    const t = await second(), r = await t.press(calm, () => no(code)); expect(r.codes.length).toBeLessThanOrEqual(3); expect(r.got).toBe(0n); expect(r.said).toBe(GAIN_WAITS); expect(await t.view()).toBeTruthy();
+  }, 120_000);
+  const pay = async (t: Awaited<ReturnType<typeof second>>, amount: bigint) => { const v = (await t.view())!, dex = await t.ctx.lean.client.getDex(); t.w.send(await t.ctx.lean.client.deposit({ portfolio: v.seat.portfolio, depositor: t.me, sourceToken: getAssociatedTokenAddressSync(dex.quoteMint, t.me), amount }), [t.wallet]); invalidateReads(); };
+  // council D of 27 Dec, 7: goal 1's exception, both sides of its line. The gain here is $40
+  it.each([[100_000n, 0n], [5n * U, 5n * U]] as const)("%i atoms of own money beside a gain of $40 that is refused every time: %i come", async (own, comes) => {
+    const t = await scene(1, 80n * U); await t.press(calm, (n) => (n === 1 ? no(108) : null)); await pay(t, own); const r = await t.press(calm, (n) => (n === 1 || !comes ? no(108) : null));
+    expect(r.got).toBe(comes); expect(r.codes).toEqual(comes ? ["no", "ok"] : ["no", "no", "no"]); if (!comes) expect(r.said).toBe(GAIN_WAITS);
+  }, 120_000);
+  // council D, 4: 119, 108, 122 and then all of it. Nobody can spoil a fourth one: with the gain paid nothing is left that others can change
+  it("a stranger's atom, the gain taken by others, then the gain paid in the window of the own money alone: four windows, and all of it is out", async () => {
+    const t = await scene(1, 80n * U), who = Keypair.generate(); t.w.fund(who.publicKey); const his = t.w.tokenAccount(who.publicKey, U), owed = () => (t.w.portfolio(t.mine) as Portfolio).legs.length > 0; let n = 0;
+    const r = await t.press(async () => { n++; const v = await t.view(); if (v) t.w.send(await t.ctx.lean.client.deposit({ portfolio: v.seat.portfolio, depositor: who.publicKey, sourceToken: his, amount: 1n }), [who]); if (n === 3) for (let k = 0; k < 6 && owed(); k++) { t.fresh(t.others[0]!.acc); t.fresh(t.x.keys.lpPortfolio); t.fresh(t.mine); } invalidateReads(); }, (i) => (i === 2 ? no(108) : null));
+    expect(r.codes).toEqual([119, "no", 122, "ok"]); expect(r.got).toBeGreaterThan(580n * U); expect(r.said).toBe("");
   }, 120_000);
   it.each([106, 126])("no gain at all, a price that was too old for a moment (%i): the same goes out again, and the account closes", async (code) => {
     const t = await flat(), r = await t.press(calm, (n) => (n === 1 ? no(code) : null)); expect(r).toMatchObject({ codes: ["no", "ok"], closes: true, said: "" }); expect(r.kept).toBeUndefined(); expect(await t.view()).toBeNull();

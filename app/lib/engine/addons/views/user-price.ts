@@ -52,12 +52,12 @@ export function priceAgeText(p: Pick<TokenPrice, "ageSlots">): string {
 const usd0 = (atoms: bigint) => `$${Number(formatUnits(atoms, 6, 0)).toLocaleString("en-US")}`;
 /** Room for new positions on one side before the token's cap, quote atoms. The market's own limit (contracts) may be lower: the order preview knows that one */
 export const capRoom = (p: Pick<TokenPrice, "capUsd">, mark: bigint, sideOi: bigint): bigint => { const used = (sideOi * mark + 999_999n) / 1_000_000n; return p.capUsd > used ? p.capUsd - used : 0n; };
-/** an order that would take a side above the token's cap, in words; null = it fits */
+/** an order that would take a side above the token's cap, in words; null = it fits. `sideOi`: contracts of the limit that are used (`capLeft` knows how the program counts them) */
 export function capLine(p: Pick<TokenPrice, "capUsd"> | undefined, mark: bigint, sideOi: bigint, qty: bigint): string | null {
   if (!p) return null;
   const room = capRoom(p, mark, sideOi);
   if ((qty * mark) / 1_000_000n <= room) return null;
-  return room === 0n ? `This side of the market is full: ${usd0(p.capUsd)} of positions. The limit follows the token's own pools and starts small on a new market. You can close, or take the other side.`
+  return room === 0n ? `This side of the market is full: ${usd0(p.capUsd)} of positions. The limit follows the token's own pools and starts small on a new market. More room opens as others close.`
     : `Only ${usd0(room)} of the ${usd0(p.capUsd)} limit on this side is free. The limit follows the token's own pools and starts small on a new market. Try a smaller size.`;
 }
 

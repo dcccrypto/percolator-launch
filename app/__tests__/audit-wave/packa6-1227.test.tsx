@@ -78,6 +78,20 @@ describe("the rest of a position while the pay-out of a part is out", () => {
     expect(m.seatOrder).toHaveBeenCalledTimes(2); expect(words.at(-1)).toContain("still confirming"); expect(words.some((t) => /stands behind/.test(t))).toBe(false);
     go(); await act(async () => { await settle(1_500); }); expect(paid).toEqual([12_500n * U, 9_375n * U]); expect(r.result.current.status?.text).toBe("$9,375.00 went to your wallet."); expect(r.result.current.busy).toBeNull();
   });
+  // council D of 27 Dec, 6: $12,500 is in the wallet and only the answer got lost
+  it.each([true, false])("the first pay-out's answer gets lost while a second part is closed (it is on chain: %s): the second share is reckoned from what is there, and only money that is there is named", async (landed) => {
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); let go = () => {}; const held = new Promise<void>((ok) => { go = ok; }), paid: bigint[] = []; let n = 0;
+    m.runPlan.mockImplementation(async (d: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }, _: string, plan: () => Promise<{ amount: bigint }>) => { const p = await plan(); await d.wallet.signTransaction({}); const first = n++ === 0; if (!first || landed) chain = { ...chain, equity: chain.equity - p.amount }; if (first) { await held; throw new Error("Confirmation timeout: the transaction may still land."); } paid.push(p.amount); return { signature: "out", plan: p }; });
+    fills({ size: 75n * U }); await act(async () => { void r.result.current.close(P, 25); }); for (let i = 0; i < 60; i++) await act(async () => { await settle(10); });
+    fills({ size: 56_250_000n }); await act(async () => { void r.result.current.close(P, 25); }); await act(async () => { await settle(600); }); go(); await act(async () => { await settle(1_500); });
+    expect(paid).toEqual([9_375n * U]); expect(r.result.current.status?.text).toBe(landed ? "$9,375.00 went to your wallet." : `$9,375.00 went to your wallet. ${earlierStays(12_500n * U)}`); expect(r.result.current.busy).toBeNull();
+  });
+  it("a close is asked for while the first pay-out is signed and not confirmed: its money is not named as waiting here", async () => {
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); let go = () => {}; const held = new Promise<void>((ok) => { go = ok; }); let n = 0;
+    m.runPlan.mockImplementation(async (d: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }, _: string, plan: () => Promise<{ amount: bigint }>) => { if (n++) { chain = { ...chain, asked: true }; return { signature: "ask", plan: {} }; } const p = await plan(); await d.wallet.signTransaction({}); await held; return { signature: "out", plan: p }; });
+    fills({ size: 75n * U }); await act(async () => { void r.result.current.close(P, 25); }); for (let i = 0; i < 60; i++) await act(async () => { await settle(10); });
+    await act(async () => { await r.result.current.askClose(P); }); await act(async () => { await settle(50); }); /* the page says the ask itself; a status beside it would only name the money */ expect(r.result.current.view!.seat.asked).toBe(true); expect(r.result.current.status).toBeNull(); go(); await act(async () => { await settle(300); });
+  });
   it("the rest is refused while the first pay-out is not confirmed yet: when that one lands, the refusal keeps the last word", async () => {
     const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); let go = () => {}; const held = new Promise<void>((ok) => { go = ok; });
     m.runPlan.mockImplementation(async (d: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }, _: string, plan: () => Promise<{ amount: bigint }>) => { const p = await plan(); await d.wallet.signTransaction({}); await held; return { signature: "out", plan: p }; });

@@ -7,7 +7,7 @@ import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { companions, parseInsPool } from "@percolator/lean";
 import { launchTokenFlow, pendingLaunches, unfinishedHere } from "@/lib/engine/addons/token-launch";
-import { OTHER_TAB, TAKEN, UNKNOWN_FIRST, endedLine } from "@/lib/engine/addons/token-launch/flow";
+import { OPEN_ELSEWHERE, OTHER_TAB, TAKEN, byFinish, UNKNOWN_FIRST, endedLine } from "@/lib/engine/addons/token-launch/flow";
 import { tokenLaunchEnv } from "@/lib/engine/addons/token-launch/plans";
 import { memoryLaunchStore } from "@/lib/engine/addons/launcher/store";
 import { DEFAULT_BUFFER, U as TU } from "@/lib/engine/addons/token-launch/terms";
@@ -73,11 +73,20 @@ describe.skipIf(!SDK)("pack B, round 5", () => {
     const p = await people(), good = await p.deps().feed(); let paid = false; const base = p.deps().sender;
     const feed = async () => paid ? good : { ...good, status: "unfunded", lamports: 500_000 };
     const sender = async (q: Any) => { if (q.plan.label === "pay for the price feed") { paid = true; return "sig"; } if (q.plan.label === STEPS[0]) throw new Error("Confirmation timeout: the transaction may still land."); return base(q); };
-    const said = await launch(p, MINT(), { feed, sender }); expect(said).toBe(`${UNKNOWN_FIRST} The price feed's rent is paid and stays paid.`); expect(said).not.toMatch(/nothing new was sent/i);
+    const said = await launch(p, MINT(), { feed, sender }); expect(said).toBe(`${UNKNOWN_FIRST} The price feed's rent is paid.`); expect(said).not.toMatch(/nothing new was sent/i);
   }, 60_000);
   it("7: stake withdrawn and the market ended meanwhile: no stake of this wallet is named", async () => {
     const p = await people(), mint = MINT(); stopAt(p, 3); await launch(p, mint); const u = (await p.left())[0]!, mk = new PublicKey(u.launch.market); await takeBack(p, u.launch.market); const env = await tokenLaunchEnv(p.c);
     p.w.warp((p.w.market(mk).maxStaleness as bigint) + 10n); p.w.send([startWindDown(env.percolator, { market: mk })]).must();
     expect((await p.press({ resume: u.launch.record, deps: clock() })).stage).toBe(endedLine()); expect((await mineOf(p, u.launch.market))?.receipt?.shares ?? 0n).toBe(0n);
+  }, 110_000);
+  // council D of 27 Dec, 3: the launch in the other browser has its stake in and no price, so nobody can say of which token it is
+  it("a launch with only its accounts is finished by the next press, also while another browser has one of another token with its stake in", async () => {
+    const p = await people(), mint = MINT(); stopAt(p, 2); await launch(p, MINT(), { store: memoryLaunchStore() }); stopAt(p, 1); await launch(p, mint, clock(), { another: true }); const u = (await p.left())[0]!; expect(u.state.stage).toBe("made");
+    alive(p); expect(await launch(p, mint, clock(), { resume: new PublicKey(u.launch.record) })).toBe("ready");
+  }, 110_000);
+  it("the other browser's one is of the same token, its price is set: the first press says so by the button's own name, the next one is the yes", async () => {
+    const p = await people(), mint = MINT(); stopAt(p, 3); await launch(p, mint, { store: memoryLaunchStore() }); stopAt(p, 1); await launch(p, mint, clock(), { another: true }); const u = (await p.left())[0]!, resume = new PublicKey(u.launch.record); expect(u.state.stage).toBe("made");
+    alive(p); const said = await launch(p, mint, clock(), { resume }); expect(said).toBe(byFinish(OPEN_ELSEWHERE)); expect(said).toMatch(/press Finish launch again\.$/); alive(p); expect(await launch(p, mint, clock(), { resume, another: true })).toBe("ready");
   }, 110_000);
 });
