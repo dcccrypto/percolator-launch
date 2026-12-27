@@ -35,6 +35,12 @@ export function moneyInOut(events: readonly MoneyEvent[] | undefined, lpPortfoli
   return put > 0n ? { put, taken } : null;
 }
 
+/**
+ * What the trading fees gave whoever owns a market's vault: `toYou`, paid to the creator and waiting to be claimed; `toVault`, what waits to go into the vault with the next payout. The part that has
+ * gone in is in the vault's own balance (and `moneyInOut` does not take it for money put in), so the two never count the same fee, before a payout or after it
+ */
+export const feesOf = (e: { claimable: bigint; claimed: bigint; liquidityWaits: bigint }): { toYou: bigint; toVault: bigint } => ({ toYou: e.claimable + e.claimed, toVault: e.liquidityWaits });
+
 /** the liquidity account as it stands after settling: its balance, the margin held for its position, and booked profit that is not paid into it yet */
 export const poolWorth = (book: { capital: bigint; lockedMm: bigint; pendingPnl: bigint }): bigint => book.capital + book.lockedMm + book.pendingPnl;
 /** what the liquidity made or lost since it was put in: what is there now, plus what was taken out, less what was put in */

@@ -9,5 +9,5 @@ export const cents = (v: bigint): bigint => (v > -10_000n && v < 10_000n ? 0n : 
 export const pnlText = (v: bigint): string => usd(cents(v));
 export const pnlTone = (v: bigint): string | undefined => { const c = cents(v); return c === 0n ? undefined : c > 0n ? "var(--long)" : "var(--short)"; };
 
-/** how much of the money the position must keep: at 100% it can be liquidated */
-export const usedPct = (h: Pick<LegHealth, "equity" | "maintenance" | "liquidatable">): number => (h.liquidatable || h.equity <= 0n ? 100 : Math.min(100, Number((h.maintenance * 100n + h.equity - 1n) / h.equity)));
+/** how much of the money the position must keep: at 100% it can be liquidated, so one that cannot be yet never reads 100 */
+export const usedPct = (h: Pick<LegHealth, "equity" | "maintenance" | "liquidatable">): number => (h.liquidatable || h.equity <= 0n ? 100 : Math.min(99, Number((h.maintenance * 100n + h.equity - 1n) / h.equity)));

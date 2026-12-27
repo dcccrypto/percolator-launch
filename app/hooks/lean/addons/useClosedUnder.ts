@@ -7,10 +7,9 @@
 import { useCallback, useState } from "react";
 import useSWR from "swr";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { closeLineOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { closedUnder, heldOf, wasCut, type Closed } from "@/lib/engine/addons/seat/entry";
 import { ordered } from "@/lib/engine/addons/seat/deposit-note";
-import { closeLine } from "@/lib/engine/addons/seat/read";
 import { underText } from "@/lib/engine/addons/seat/words";
 import type { Per } from "@/lib/engine/per-token";
 
@@ -43,4 +42,4 @@ export function useReadCloses(): [(sig: string) => boolean, (sig: string) => voi
 }
 
 /** the order box's sentence for it */
-export const underLine = (it: MarketItem, u: Closed, per: Per): string => underText(u, it.margins ? closeLine(it.margins, !!it.limitsInput?.book) : null, per, it.asset ?? "units");
+export const underLine = (it: MarketItem, u: Closed, per: Per): string => underText(u, closeLineOf({ ...it, bySeat: true }), per, it.asset ?? "units");

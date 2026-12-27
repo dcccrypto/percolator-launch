@@ -14,7 +14,7 @@ import type { AddonsContext, AddonFlowDeps } from "../context";
 import { readAgain, runPlan, EngineRefusal } from "../context";
 import { plainRcSetupRefusal } from "./rc";
 import type { EnginePlan } from "../../types";
-import { discoverRiskCfg, RC_CFG_SIZE } from "./rc";
+import { discoverRiskCfg, RC_CFG_SIZE, vaultNow } from "./rc";
 import { rentFor } from "../../rent";
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { atomicSendMayHaveBroadcast, isNotBroadcast } from "@/lib/tx";
@@ -97,7 +97,7 @@ export function validateEnable(a: { market: MarketMargins; dials: Dials; lpAmoun
 export type TradingStage = "no-risk" | "no-liquidity" | "ready";
 export interface TradingState {
   stage: TradingStage;
-  /** LP portfolio equity (capital + locked margin), quote atoms */
+  /** the vault's money once it is settled (rc.ts vaultNow), quote atoms */
   lpEquity: bigint;
   /** the market owes the LP a gain on top of it: money of the LP also with an equity of 0 */
   lpGain?: boolean;
@@ -183,7 +183,7 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
   ]);
   if (!mi) throw new Error("market account not found");
   const m = parseMarket(Buffer.from(mi.data)), margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, maxMoveBps: m.maxMoveBps };
-  const li = found ? await ctx.conn.getAccountInfo(found.cfg.lpPortfolio, "confirmed") : null, lp = li ? parsePortfolio(Buffer.from(li.data)) : null;
+  const li = found ? await ctx.conn.getAccountInfo(found.cfg.lpPortfolio, "confirmed") : null, lp = li ? vaultNow(m, market, parsePortfolio(Buffer.from(li.data))) : null;
   // the controller and its funded LP account appear in one transaction: one without the other is a late answer, not an empty market
   if (found && !lp) throw new Error(LP_NOT_SHOWN);
   return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), closed: m.status !== STATUS.ACTIVE, ...(fundingStays(m) ? { stays: true } : {}), cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };

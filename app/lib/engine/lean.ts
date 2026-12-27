@@ -8,7 +8,7 @@ import { noteCore } from "./send";
 import { PublicKey, type Connection } from "@solana/web3.js";
 import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
 import {
-  LeanClient, deploymentFromManifest, legCloseCapU64, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, SIDE,
+  LeanClient, deploymentFromManifest, legCloseCapU64, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, claimable, SIDE, STATUS as CORE,
   type LeanProgramKind, type LeanDeployment, type Market, type Portfolio,
 } from "@percolator/lean";
 import { portfolioHealth, type HealthInput } from "./leg-health";
@@ -35,6 +35,9 @@ export const leanDeploymentOf = (manifest: unknown): AppDeployment => deployment
 export const LEAN_TRANSIENT_ERRORS: readonly number[] = [126, 106, 122];
 
 const STATUS: EngineMarket["status"][] = ["active", "winddown", "resolved", "tombstoned"];
+
+/** what a gain that is not paid out yet is worth: the whole of it while the market runs or winds down, what a claim pays once it is settled, nothing after that. As the SDK's own health counts it */
+const gainNow = (m: Market | undefined, face: bigint): bigint => (!m || face <= 0n || m.status <= CORE.WINDDOWN ? face : m.status === CORE.RESOLVED ? claimable(m, face) : 0n);
 
 /** label of a market that is not one of the deployment's symbols (a launcher market): the same short form the market card shows */
 export const foreignMarketLabel = (market: PublicKey): string => { const a = market.toBase58(); return `Market ${a.slice(0, 4)}…${a.slice(-4)}`; };
@@ -83,13 +86,13 @@ export class LeanAdapter implements EngineAdapter {
     const positions: EnginePosition[] = [];
     let bookedFlat = 0n;
     for (const l of p.legs) {
-      if (l.side === SIDE.FLAT || l.rawBasis === 0n) { bookedFlat += l.posPnl; continue; }
+      if (l.side === SIDE.FLAT || l.rawBasis === 0n) { bookedFlat += gainNow(markets.get(l.market.toBase58()), l.posPnl); continue; }
       const key = l.market.toBase58(), m = markets.get(key)!, sym = this.client.symbolOf(l.market, m.marketId), long = l.side === SIDE.LONG;
       const pnl = unsettledPnl(m, l), label = sym ?? foreignMarketLabel(l.market);
       positions.push({
         marketId: label, symbol: label, side: long ? "long" : "short", size: legEffQty(m, l), rawSize: l.rawBasis,
         closeSize: legCloseCapU64(l.rawBasis, long ? m.oiLong : m.oiShort, long ? m.rawBasisLong : m.rawBasisShort),
-        notional: legNotional(m, l), unsettledPnl: pnl, bookedPnl: l.posPnl, pnl: pnl + l.posPnl, maintenanceMargin: l.cachedMm, marketAddress: key,
+        notional: legNotional(m, l), unsettledPnl: pnl, bookedPnl: l.posPnl, pnl: gainNow(m, pnl + l.posPnl), maintenanceMargin: l.cachedMm, marketAddress: key,
         health: health?.out.legs.find((h) => h.market === key), ...(sym ? {} : { foreign: true }), ...(this.deployment.programs.propAmm ? {} : { noMatcher: true }),
       });
     }

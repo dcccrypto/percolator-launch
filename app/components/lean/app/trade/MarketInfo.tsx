@@ -12,10 +12,9 @@ import { limitsLines, limitsView, withCap, xs, EXIT_WINDOW_TEXT } from "@/lib/en
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
 import { marketLeverage } from "@/lib/engine/addons/seat/leverage";
 import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
-import { closeLine } from "@/lib/engine/addons/seat/read";
 import { CLOSING, OTHERS_CLOSE } from "@/lib/engine/addons/seat/words";
 import { tokenQtyText, tokensPer } from "@/lib/engine/per-token";
-import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { closeLineOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { BufferAdd } from "../../addons/BufferPanel";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
@@ -40,7 +39,8 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
   const mine = !!w.publicKey && !!it.creator && w.publicKey.equals(it.creator);
   const worth = (units: bigint) => usd((units * it.markPrice) / 1_000_000n, 0);
   const lever = input ? marketLeverage(input) : null;
-  const line = it.margins ? (it.bySeat ? closeLine(it.margins, !!input?.book) : it.margins.mmBps) : null;
+  const line = closeLineOf(it);
+  /** what an opening needs at the leverage in force (the program refuses less, 1025), and a market whose vault is not read says nothing */ const open = limits?.baseImrBps ?? (it.bySeat ? null : it.margins?.imBps ?? null);
   const fee = it.margins?.tradeFeeBps, spread = limits?.spreadBps, forced = it.coreState?.liqFeeBps;
   return (
     <div data-testid="lean-market-info" className="p-4 text-body">
@@ -72,7 +72,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
         <summary className={`min-h-7 cursor-pointer select-none rounded-[3px] pt-1.5 hover:text-ink pointer-coarse:min-h-10 ${ring}`}>Rules and price source</summary>
         <Facts className="py-1">
           <Fact label="Open interest, long / short" help="What traders hold, in tokens. The vault takes the other side of the difference.">{limits ? `${tokenQtyText(limits.usersLong, per, 3)} / ${tokenQtyText(limits.usersShort, per, 3)}` : "–"}</Fact>
-          <Fact label="Margin to open / to keep" help="What a position needs when it is opened, and what it needs to stay open.">{it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"}</Fact>
+          <Fact label="Margin to open / to keep" help="What a position needs when it is opened, more on a crowded side, and what it needs to stay open.">{it.margins ? `${open === null ? "–" : pct(open)} / ${pct(line!)}` : "–"}</Fact>
         </Facts>
         {limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(limits, it.markPrice, per, it.asset ?? "units").map((l) => (input?.book && l === EXIT_WINDOW_TEXT ? CLOSING : l)).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{it.bySeat ? CLOSING : EXIT_WINDOW_TEXT}</p>}
         {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3">{priceSourceLine(it)}</p>}

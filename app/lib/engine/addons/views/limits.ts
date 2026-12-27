@@ -27,7 +27,7 @@ export interface LimitsMarket {
 export interface LimitsInput {
   cfg: RiskCfg;
   market: LimitsMarket;
-  /** LP portfolio equity as Core counts it: capital + totalLockedMm */
+  /** the vault's money as the next fill counts it: capital + totalLockedMm after the refresh in front of it (rc.ts vaultNow) */
   lpEquity: bigint;
   /** the market owes the pool a gain, which is not in `lpEquity` */
   lpGain?: boolean;
