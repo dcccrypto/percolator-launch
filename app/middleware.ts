@@ -30,8 +30,8 @@ import { priceWsConnectSrc } from "@/lib/price-ws-csp";
 import { resolveServerLiveWsUrl, resolveServerPriceWsUrl } from "@/lib/price-ws-url";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { Redis } from "@upstash/redis";
 import { Ratelimit } from "@upstash/ratelimit";
+import { askStore, limitStore, STORE_TIMEOUT_MS } from "@/lib/limit-store";
 import { BLOCKED_SLAB_ADDRESSES } from "@/lib/blocklist-edge";
 import { parseBlocklist, isIpBlocked } from "@/lib/ip-blocklist";
 import { gateDecision, LOCKED_PATH, SESSION_COOKIE } from "@/lib/playground-gate";
@@ -87,18 +87,20 @@ function getUpstashLimiters(): { general: Ratelimit | null; rpc: Ratelimit | nul
   }
 
   try {
-    const redis = new Redis({ url, token });
+    const redis = limitStore(url, token);
     _generalLimiter = new Ratelimit({
       redis,
       limiter: Ratelimit.slidingWindow(RATE_LIMIT_MAX, "60 s"),
       prefix: "rl:api",
       analytics: false,
+      timeout: STORE_TIMEOUT_MS,
     });
     _rpcLimiter = new Ratelimit({
       redis,
       limiter: Ratelimit.slidingWindow(RPC_RATE_LIMIT_MAX, "60 s"),
       prefix: "rl:rpc",
       analytics: false,
+      timeout: STORE_TIMEOUT_MS,
     });
   } catch (err) {
     // Redis init error — fall through to in-memory
@@ -184,7 +186,7 @@ async function getRateLimit(
 
   if (limiter) {
     try {
-      const { success, remaining, reset } = await limiter.limit(ip);
+      const { success, remaining, reset } = await askStore(() => limiter.limit(ip));
       // FIX(GH#1245): use `success` (the boolean Upstash provides) to drive
       // the allow/block decision — NOT `remaining`.  When success=true and
       // remaining=0 (the last allowed request), the old code returned

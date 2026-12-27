@@ -3,7 +3,8 @@
  * Logic + contract: lib/playground-enter.ts. Ops: docs/PLAYGROUND-ACCESS.md.
  */
 import { NextResponse, type NextRequest } from "next/server";
-import { Redis } from "@upstash/redis";
+import type { Redis } from "@upstash/redis";
+import { limitStore } from "@/lib/limit-store";
 import {
   SESSION_COOKIE,
   SESSION_COOKIE_OPTIONS,
@@ -22,7 +23,7 @@ function getRedis(): Redis | null {
   const url = process.env.UPSTASH_REDIS_REST_URL;
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
   try {
-    redis = url && token ? new Redis({ url, token }) : null;
+    redis = url && token ? limitStore(url, token) : null;
   } catch {
     redis = null;
   }

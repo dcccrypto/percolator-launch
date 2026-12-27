@@ -7,9 +7,12 @@ import { getServerConnection, sendAndConfirmServerTx } from "@/lib/server-rpc";
 import { getClientIp } from "@/lib/get-client-ip";
 import { claim, faucetEnabled, readFaucetKey, sameOrigin, faucetUnits } from "./core";
 import { observed } from "@/lib/obs/report/server";
+import { createUpstashRateLimiter } from "@/lib/upstash-rate-limit";
 
 export const dynamic = "force-dynamic";
 let warnedNoIp = false;
+// this faucet's own limits are counted on chain (core.ts). This one is for the shared store: while it is away, every faucet is closed
+const storeLimit = createUpstashRateLimiter({ limit: 60, windowMs: 60_000, prefix: "rl:lean-faucet", closedWhenAway: true });
 
 async function handleGet(): Promise<NextResponse> {
   const key = readFaucetKey();
@@ -26,6 +29,8 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
   if (typeof body.wallet !== "string" || typeof body.mint !== "string") return NextResponse.json({ error: "wallet and mint are required" }, { status: 400 });
   const ip = getClientIp(req);
   if (ip === "unknown" && !warnedNoIp) { warnedNoIp = true; console.warn("[lean-faucet] no client address (TRUSTED_PROXY_DEPTH?): the per-address limit is off"); } // "unknown" when no trusted proxy header is present: then there is no per-address limit (never one shared bucket for everybody)
+  const open = await storeLimit.check(ip === "unknown" ? body.wallet : ip); // never one shared bucket for everybody
+  if (!open.allowed) return NextResponse.json({ error: "The faucet is closed for a moment; try again shortly" }, { status: 429, headers: { "Retry-After": String(open.retryAfterSecs) } });
   const r = await claim(getServerConnection(), key, body.wallet, body.mint, (c, tx, k) => sendAndConfirmServerTx(c, tx, [k]), Date.now(), { durable: true, ip: ip === "unknown" ? null : ip });
   return r.ok ? NextResponse.json({ signature: r.signature, amount: r.amount, usdc: r.usdc, solLamports: r.solLamports, ...(r.solNote ? { solNote: r.solNote } : {}) }) : NextResponse.json({ error: r.error }, { status: r.status });
 }
