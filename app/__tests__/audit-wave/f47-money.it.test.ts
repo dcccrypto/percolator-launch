@@ -77,6 +77,8 @@ describe.skipIf(!SDK)("F47: from wallet to wallet on the real programs", () => {
     expect((await planLeave(t.base)).amount, "without the page's word for the position the program lets a part of it go").toBeGreaterThan(50n * U);
     await expect(planLeave({ ...t.base, held: 0n })).rejects.toThrow(NOT_AS_SHOWN); await expect(planLeave({ ...t.base, held: 3n * U })).rejects.toThrow(NOT_AS_SHOWN); await expect(planLeave({ ...t.base, held: -4n * U })).rejects.toThrow(NOT_AS_SHOWN);
     expect(t.has()).toBe(has); expect(levOf((await t.view())!)).toBe(lev); expect((await planLeave({ ...t.base, held: 4n * U })).amount).toBeGreaterThan(50n * U);
+    // and the other way round: the page still shows a position that is closed by now
+    await t.order(po.ALL, false, true); await expect(planLeave({ ...t.base, held: 4n * U })).rejects.toThrow(NOT_AS_SHOWN); expect(t.has()).toBe(has); expect((await planLeave({ ...t.base, held: 0n })).closes).toBe(true);
   });
   it("closed by somebody else: the money waits, and one signature brings all of it", async () => {
     const t = await world(); await t.put(500n * U); await t.order(4n * U, true); const v = (await t.view())!, seat = v.address;
