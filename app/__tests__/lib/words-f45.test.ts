@@ -69,4 +69,10 @@ describe("the insurance fund and the vault, by their names", () => {
     expect(w.filter((t) => BUFFER.test(t))).toEqual(["Your loss buffer", "Add to the buffer"]);
     expect(w.filter((t) => FUND_AS_VAULT.test(t))).toEqual(["Stake in …'s vault", "The vault takes no new stake"]);
   });
+  /** F47 (Khubair, 27 Dec): a trader sees no deposit and no withdrawal: one amount goes in, a close pays to the wallet. The vault and the Stake page keep both words */
+  it("nothing a trader reads says deposit, withdraw or market account", () => {
+    const TRADER = /^(components\/lean\/addons\/(SeatTicket|LeverSlider|ClosedSeats|lever-words|seat-ticket\/)|components\/lean\/app\/(terminal|trade)\/|components\/lean\/app\/pages\/(portfolio\/Positions|LeanTry)|lib\/engine\/addons\/seat\/|hooks\/lean\/addons\/useSeat)/;
+    const among = all.filter((w) => TRADER.test(w.at) && !/\byour vault\b/.test(w.text)); // said to the owner of a vault expect(new Set(among.map((w) => w.at)).size).toBeGreaterThan(20);
+    expect(hits(/(^|[\s"'(])([Dd]eposit(s|ed|ing)?|[Ww]ithdr(aw|awn|awal|awals|ew))\b.*\s|\s.*\b([Dd]eposit|[Ww]ithdraw)|market account|^(Deposit|Withdraw)$/, among)).toEqual([]);
+  });
 });
