@@ -11,7 +11,7 @@ import { readU64LE } from "@/lib/u64le";
 /** `held`: signed contracts; `cost`: sum of size x price of what is open; `seq`: the seat's number after the last fill.
  *  `mark`, `k`: the same sums of the market's price and of the side's running counter (price moves and funding) at each fill, for the split of the result (pnl.ts); only known for fills of this browser */
 export interface Lots { held: bigint; cost: bigint; mark?: bigint; k?: bigint }
-export interface Book extends Lots { seq: bigint }
+export interface Book extends Lots { seq: bigint; /** the seat's trading keys at that number (`keysIn`); not there: not known */ keys?: string }
 export interface SideFill { buys: boolean; qty: bigint; px: bigint; /** the market's price when it was signed, and the counter of the side held afterwards */ mark?: bigint; k?: bigint }
 const abs = (x: bigint) => (x < 0n ? -x : x);
 
@@ -34,10 +34,10 @@ export function addFill(b: Lots, f: SideFill): Lots {
 const books = new Map<string, Book | null>(), keyOf = (seat: string) => `percolator:seat-entry:${seat}`;
 const store = (): Storage | null => { try { return typeof window !== "undefined" ? window.localStorage : null; } catch { return null; } };
 export function bookOf(seat: string): Book | null {
-  if (!books.has(seat)) { let b: Book | null = null; try { const j = JSON.parse(store()?.getItem(keyOf(seat)) ?? "null") as Record<string, string> | null; if (j) b = { seq: BigInt(j.seq), held: BigInt(j.held), cost: BigInt(j.cost), ...(j.mark && j.k ? { mark: BigInt(j.mark), k: BigInt(j.k) } : {}) }; } catch { b = null; } books.set(seat, b); }
+  if (!books.has(seat)) { let b: Book | null = null; try { const j = JSON.parse(store()?.getItem(keyOf(seat)) ?? "null") as Record<string, string> | null; if (j) b = { seq: BigInt(j.seq), held: BigInt(j.held), cost: BigInt(j.cost), ...(j.mark && j.k ? { mark: BigInt(j.mark), k: BigInt(j.k) } : {}), ...(typeof j.keys === "string" ? { keys: j.keys } : {}) }; } catch { b = null; } books.set(seat, b); }
   return books.get(seat)!;
 }
-export function put(seat: string, b: Book | null) { books.set(seat, b); try { if (!b) store()?.removeItem(keyOf(seat)); else store()?.setItem(keyOf(seat), JSON.stringify({ seq: `${b.seq}`, held: `${b.held}`, cost: `${b.cost}`, ...(b.mark !== undefined && b.k !== undefined ? { mark: `${b.mark}`, k: `${b.k}` } : {}) })); } catch { /* private window: this page still knows */ } }
+export function put(seat: string, b: Book | null) { books.set(seat, b); try { if (!b) store()?.removeItem(keyOf(seat)); else store()?.setItem(keyOf(seat), JSON.stringify({ seq: `${b.seq}`, held: `${b.held}`, cost: `${b.cost}`, ...(b.mark !== undefined && b.k !== undefined ? { mark: `${b.mark}`, k: `${b.k}` } : {}), ...(b.keys !== undefined ? { keys: b.keys } : {}) })); } catch { /* private window: this page still knows */ } }
 export const __forgetEntriesForTest = (seat?: string) => { if (seat) { books.delete(seat); unpriced.delete(seat); } else { books.clear(); unpriced.clear(); } };
 
 export const heldOf = (v: Pick<SeatView, "account">): bigint => { const p = v.account.positions[0]; return !p ? 0n : p.side === "long" ? p.size : -p.size; };
@@ -48,11 +48,17 @@ export function wasCut(v: Pick<SeatView, "address" | "seat" | "account">): boole
   if (held !== 0n && b && b.seq === v.seat.seq && b.held > 0n === held > 0n && abs(b.held) > abs(held)) cuts.add(key);
   return cuts.has(key);
 }
-/** does the book describe this very state? A number one further with the same size is a key that was changed or a close that was asked: every fill changes the size */
+const keysIn = (v: Pick<SeatView, "seat">): string => (v.seat.keys ?? []).map((k) => `${k.place}:${k.key.toBase58()}:${k.end}`).join();
+/**
+ * Does the book describe this very state? The same size one number further can be a fill: a part that somebody else closed takes no number (ops 16 and 23), and bought back it is one number and the
+ * old size at another average. It was none when the seat shows what the number went to: another key (op 12), or the owner's own open wish to close (op 15), which stops every order that opens.
+ * Else `lookBack` tells.
+ */
 function fits(b: Book | null, v: Pick<SeatView, "address" | "seat" | "account">): b is Book {
   if (!b || b.held !== heldOf(v)) return false;
-  if (v.seat.seq === b.seq + 1n) put(v.address.toBase58(), { ...b, seq: v.seat.seq });
-  return v.seat.seq === b.seq || v.seat.seq === b.seq + 1n;
+  if (v.seat.seq === b.seq) return true;
+  if (v.seat.seq !== b.seq + 1n || !((v.seat.asked && !v.seat.forced) || (b.keys !== undefined && b.keys !== keysIn(v)))) return false;
+  put(v.address.toBase58(), { ...b, seq: v.seat.seq, keys: keysIn(v) }); return true;
 }
 /** the average price of the open position, 6 decimals; null = not known */
 export function seatEntry(v: Pick<SeatView, "address" | "seat" | "account">): bigint | null {
@@ -70,7 +76,7 @@ export function seatBook(v: Pick<SeatView, "address" | "seat" | "account"> & Par
   if (late && !v.ahead && v.core && v.at !== undefined && v.seat.seq >= late.seq) {
     unpriced.delete(at);
     const b = bookOf(at);
-    if (v.seat.seq === late.seq && b?.seq === late.seq && b.held === held && held !== 0n && v.at - late.sent <= MARK_AFTER_FILL_MS) put(at, { seq: b.seq, ...addFill(late.was, { ...late.f, ...marketOf(v.core.market, held) }) });
+    if (v.seat.seq === late.seq && b?.seq === late.seq && b.held === held && held !== 0n && v.at - late.sent <= MARK_AFTER_FILL_MS) put(at, { seq: b.seq, keys: b.keys, ...addFill(late.was, { ...late.f, ...marketOf(v.core.market, held) }) });
   }
   const b = bookOf(at);
   return held !== 0n && fits(b, v) ? b : null;
@@ -81,7 +87,7 @@ export function noteFill(v: Pick<SeatView, "address" | "seat" | "account" | "cor
   if (held !== 0n && !fits(b, v)) return; // what was open before is not known here: nor is the average after it
   const m = v.at !== undefined && sent - v.at > MARK_AT_FILL_MS ? undefined : v.core?.market, after = held + (f.buys ? f.qty : -f.qty), was: Lots = held === 0n ? { held, cost: 0n } : b!, id = v.address.toBase58();
   if (m) unpriced.delete(id); else unpriced.set(id, { seq: v.seat.seq + 1n, was, f, sent });
-  put(id, { seq: v.seat.seq + 1n, ...addFill(was, { ...f, ...(m ? marketOf(m, after) : {}) }) });
+  put(id, { seq: v.seat.seq + 1n, keys: keysIn(v), ...addFill(was, { ...f, ...(m ? marketOf(m, after) : {}) }) });
 }
 
 /** a close that this seat's owner did not send */
@@ -210,10 +216,12 @@ export async function whoUsed(conn: Pick<Connection, "getTransaction" | "getSign
 /**
  * Adds up a position from the seat's own transactions, newest first, back to where it was opened. False = not found within LOOK_BACK, or something is missing: a node lists a new
  * transaction late, and older fills could add up to the same size at another price. The seat's number tells: from the newest fill listed to now every number must be accounted for.
+ * When that fill is older than this browser's book of the same size, nothing was filled since: the book stays, with what only this browser knows, and however long the history is.
  */
 export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSignaturesForAddress">, program: PublicKey, v: Pick<SeatView, "address" | "seat" | "account" | "slot">): Promise<boolean> {
   const now = heldOf(v); let held = now, left = v.seat.seq; const fills: SideFill[] = [];
   if (now === 0n || fits(bookOf(v.address.toBase58()), v)) return true;
+  const known = bookOf(v.address.toBase58());
   /** the newest change of the position was a close against another seat or one that was settled on chain. Whose it was says `closedUnder`; without this mark nobody would ask it, for the book is right again after this */
   let cut = wasCut(v);
   const list = (await conn.getSignaturesForAddress(v.address, { limit: LOOK_BACK }, "confirmed")).filter((s) => !s.err);
@@ -227,6 +235,7 @@ export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSig
         left -= BigInt(f.others); continue;
       }
       if (f.seq + 1n !== left) return false;
+      if (!fills.length && known?.held === now && left <= known.seq) { put(v.address.toBase58(), { ...known, seq: v.seat.seq, keys: keysIn(v) }); return true; }
       left = f.seq;
       const buys = f.buys ?? held < 0n; // a settled close was against the position, so before it there was more of it
       fills.push({ buys, qty: f.qty, px: f.px }); held -= buys ? f.qty : -f.qty;
@@ -235,6 +244,6 @@ export async function lookBack(conn: Pick<Connection, "getTransaction" | "getSig
   if (held !== 0n) return false;
   const b = fills.reverse().reduce(addFill, { held: 0n, cost: 0n });
   if (b.held !== now) return false;
-  put(v.address.toBase58(), { seq: v.seat.seq, ...b }); if (cut) cuts.add(cutKey(v));
+  put(v.address.toBase58(), { seq: v.seat.seq, keys: keysIn(v), ...b }); if (cut) cuts.add(cutKey(v));
   return true;
 }
