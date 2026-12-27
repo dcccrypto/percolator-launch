@@ -69,3 +69,8 @@ describe("the rest of a position while the pay-out of a part is out", () => {
   it.each<At>(["none", "sign", "confirm", "read"])("stuck at: %s", async (at_) => { const x = await scene(at_); expect(x).toMatchObject({ orders: 1, open: 0n, busy: null }); expect(x.paid.length).toBe(at_ === "none" || at_ === "confirm" ? 2 : 1); });
   it("a close that comes later is not held up by a pay-out that is long over", async () => { const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); for (const left of [75n, 50n, 0n]) { fills({ size: left * U }); await act(async () => { await r.result.current.close(P, left ? 25 : 100); }); } expect(chain.size).toBe(0n); expect(r.result.current.outWaits).toBeFalsy(); });
 });
+describe("an order on money that is here already, without a window of the wallet (pack C, round 4, 4)", () => {
+  const open = (r: { result: { current: SeatDesk } }) => act(async () => { await r.result.current.trade({ buys: true, qty: 10n * U, worst: 2n * P, reduceOnly: false, of: 1_000n * U }); });
+  it("the money left from another tab a moment ago: no order goes out", async () => { const r = await start({ size: 0n, equity: 1_000n * U, seq: 1n }); fills({ size: 10n * U }); chain = { ...chain, equity: 50n * U }; await open(r); expect(m.seatOrder).not.toHaveBeenCalled(); expect(r.result.current.status?.text).toContain("Less of your money here counts for an order than when you pressed"); });
+  it("the money is there: it goes out", async () => { const r = await start({ size: 0n, equity: 1_000n * U, seq: 1n }); fills({ size: 10n * U }); await open(r); expect(m.seatOrder).toHaveBeenCalledTimes(1); });
+});
