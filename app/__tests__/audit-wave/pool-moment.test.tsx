@@ -10,6 +10,7 @@ describe("the pool's figure", () => {
     const show = page({ worth: undefined, pool: 1103n }); expect(show({ worth: 1103n, pool: 1103n })).toBe(1103n);
     expect(show({ worth: 1053n, pool: 1103n })).toBe(1053n); expect(show({ worth: 1053n, pool: 1053n })).toBe(1053n);
     expect(show({ worth: 1153n, pool: 1053n })).toBe(1153n); // the same for money that goes in
+    expect(show({ worth: 1153n, pool: 1153n })).toBe(1153n); expect(show({ worth: undefined, pool: 1153n })).toBe(1153n); expect(show({ worth: 1103n, pool: 1153n })).toBe(1103n); // as the page has it: the new read starts with nothing
   });
   it("what open positions owe the pool stays in it: the list's figure counts again once the list is newer", () => {
     const show = page({ worth: undefined, pool: 1110n }); expect(show({ worth: 1100n, pool: 1110n })).toBe(1110n); // the first look: both are as they are

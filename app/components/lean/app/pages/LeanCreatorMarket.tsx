@@ -48,8 +48,9 @@ const col = "flex min-w-0 flex-col gap-1 max-lg:contents";
  * counts the money that has left, and the difference is no money "not paid in yet". The balance stands in for it
  */
 export function useSameMoment(worth: bigint | null | undefined, pool: bigint | null): bigint | null {
-  const last = useRef<{ worth: typeof worth; /** what the list said when the balance moved */ then?: bigint | null }>({ worth });
-  if (last.current.worth !== worth) last.current = { worth, ...(typeof last.current.worth === "bigint" && typeof worth === "bigint" ? { then: pool } : {}) };
+  // a read that is on its way says nothing (undefined): the balance before it is still the last one known
+  const last = useRef<{ worth?: bigint; /** what the list said when the balance moved */ then?: bigint | null }>({});
+  if (typeof worth === "bigint" && last.current.worth !== worth) last.current = { worth, ...(last.current.worth === undefined ? {} : { then: pool }) };
   return typeof worth === "bigint" && last.current.then !== undefined && last.current.then === pool ? worth : pool;
 }
 
