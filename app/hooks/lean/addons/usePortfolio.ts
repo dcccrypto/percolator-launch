@@ -58,7 +58,7 @@ export function usePortfolio() {
   const known = !!p.rows && p.rows.every((r) => r.since), pnl: Sum = !p.rows ? wait : unread ? null : !p.rows.length && leftWaits ? undefined : !p.rows.length && (leftHeld || !leftKnown) ? null : p.rows.reduce<bigint | null>((s, r) => { const v = known ? r.since!.pnl : r.pnl; return s === null || v === null ? null : s + v; }, 0n);
   return {
     app, account: a, positions: p, left, buffers, seats, unread: unread || failed, inWallet, inTrades, inMarkets,
-    /** what can be taken out of trades now */ free: addUp([!items ? wait : unread ? null : addUp(seats.map((x) => wholeCents(outOf(x.it, x.seat)))), !asks ? 0n : left.data ? (left.data.unread ? null : addUp(left.data.left.map((x) => wholeCents(x.free ?? null)))) : left.error ? null : wait]),
+    /** what waits to go to the wallet: in markets without a position. What a position does not need leaves when it closes */ waits: addUp([!items ? wait : unread ? null : addUp(seats.filter((x) => !x.seat.account.positions.length).map((x) => wholeCents(outOf(x.it, x.seat)))), !asks ? 0n : left.data ? (left.data.unread ? null : addUp(left.data.left.filter((x) => !x.position).map((x) => wholeCents(x.free ?? null)))) : left.error ? null : wait]),
     total: addUp(parts), least: atLeast([inWallet, listed, unlisted, liquidity, buffer, waiting ?? (feesKnown > 0n ? feesKnown : waiting)]), pnl, leftKnown, /** positions that `pnl` does not know the result of */ pnlShort: !!p.rows?.length && !leftWaits && (leftHeld || !leftKnown), /** the funding of some position is not known, so it is not in `pnl` */ beforeFunding: known && !!p.rows?.some((r) => (r.parts?.funding ?? null) === null), /** false: only what the chain has not settled yet */ sinceEntry: known,
   };
 }

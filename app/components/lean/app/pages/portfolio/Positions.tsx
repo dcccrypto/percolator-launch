@@ -15,6 +15,7 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { tokenPxText, type Per } from "@/lib/engine/per-token";
 import { SeatClose, SeatMoney, SeatStatusLine } from "../../../addons/SeatTicket";
 import { ClosedSeats } from "../../../addons/ClosedSeats";
+import { money } from "../../../addons/CreatorEarnings";
 import { MarketWarnings } from "../../../addons/UserTokenNotes";
 import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, MarketLabel, NextStep, Rows } from "../../../kit";
 import { perOfRow, type PositionRow } from "../../shared";
@@ -64,7 +65,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
   // a market off the list leaves it with the last money (views/read.ts visibleItems): the one whose box is open is kept until the box is shut
   const kept = useRef<{ it: MarketItem; as: ReturnType<Named> } | null>(null), here = open === null ? null : (markets.items ?? []).find((it) => it.address.toBase58() === open); kept.current = open === null ? null : here ? { it: here, as: named(open) } : kept.current;
   const off = open !== null && !here && kept.current && !rows?.some((r) => r.key === open) ? [{ it: kept.current.it, worth: null }] : [];
-  const idle: { it: MarketItem; worth: bigint | null }[] = [...(markets.items ?? []).flatMap((it) => { const worth = it.seat ? seatWorth(it.seat.account) : 0n; return !it.position && !rows?.some((r) => r.item === it) && (worth > 0n || open === it.address.toBase58()) ? [{ it, worth }] : []; }), ...off];
+  const idle: { it: MarketItem; worth: bigint | null }[] = [...(markets.items ?? []).flatMap((it) => { const worth = it.seat ? seatWorth(it.seat.account) : 0n; return !it.position && !rows?.some((r) => r.item === it) && (worth > 0n || open === it.address.toBase58()) ? [{ it, worth: worth || null }] : []; }), ...off];
   const none = !!rows && p.leftKnown && !rows.length && !idle.length && !left.length;
   const unread = p.unread && <p data-testid="lean-positions-unread" className="border-t border-line px-3 py-3 text-warn">{rows?.length ? "Some of your positions" : "Your positions"} could not be read. Trying again.</p>;
   const [send, setSend] = useState(false), toggle = (k: string, from: HTMLElement, pay = false) => { opener.current = from; setSend(pay); setOpen((x) => (x === k ? null : k)); };
@@ -95,7 +96,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
               {idle.map(({ it, worth }) => { const k = it.address.toBase58(), n = worth === null && kept.current ? kept.current.as : named(k), name = n.name; return (
                 <li key={k} data-testid="portfolio-idle" data-market={k} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-3 py-1.5">
                   <MarketLabel text="s" size={20} it={{ ...it, mint: n.mint ?? it.mint }} name={name} href={`/trade/${k}`} sub={<>{worth === null ? null : "Waiting for you"}{name === UNNAMED ? <>{worth === null ? null : " · "}<AddressLine bare address={k} label="address" /></> : null}</>} />
-                  {worth === null ? null : <span className="flex items-center gap-2"><span className="fig text-cell">{usd(worth)}</span><Button size="s" aria-label={`Send the money in ${name} to your wallet`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={(e) => toggle(k, e.currentTarget, true)}>Send to wallet</Button></span>}
+                  {worth === null ? null : <span className="flex items-center gap-2"><span className="fig text-cell">{money(worth)}</span><Button size="s" aria-label={`Send the money in ${name} to your wallet`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={(e) => toggle(k, e.currentTarget, true)}>Send to wallet</Button></span>}
                 </li>
               ); })}
             </ul>

@@ -201,20 +201,20 @@ describe("what the page says is true (aw4-dashtruth-0126)", () => {
   const seated = (account: object, o: object = {}, seat: object = {}) => { const m = market("RAY", { long: true, more: { limitsInput: limits(), ...o } }); return { ...m, seat: { ...m.seat!, ...seat, account: { ...m.seat!.account, ...account } } }; };
   const fee = (m: { address: PublicKey; record?: unknown }, claimable: bigint, claimed = 0n) => [m.address.toBase58(), { market: m.address, record: m.record, creator: me, claimable, claimed, shareBps: 5_000n }] as const;
 
-  it("01 free to withdraw is what the withdrawal pays: nothing behind a full position or a loss, all of a settled gain, and markets off the list count", async () => {
-    const pos = market("X", { long: true }).seat!.account.positions[0]!;
-    // $500 at 5x on $100: capital $50, and all of it has to stay
-    h.items = [seated({ capital: 50n * U, lockedMargin: 50n * U, equity: 100n * U, positions: [{ ...pos, size: 5n * U, notional: 500n * U }] })]; show();
-    await waitFor(() => expect(text("lean-summary-equity")).toBe("$100.00")); expect(text("lean-summary-collateral")).toBe("$0.00"); expect(said()).toMatch(/free to withdraw/); expect(said()).not.toMatch(/not in use/); cleanup();
-    // a loss that is not settled: $60 of capital, $50 of worth
-    h.items = [seated({ capital: 60n * U, lockedMargin: 40n * U, equity: 50n * U, positions: [{ ...pos, size: 4n * U, notional: 400n * U }] })]; show(); await waitFor(() => expect(text("lean-summary-collateral")).toBe("$0.00")); cleanup();
-    // a small position: $20 of margin at 5x with 1% on top stays
-    h.items = [seated({ capital: 90n * U, lockedMargin: 10n * U, equity: 100n * U, positions: [{ ...pos, size: U, notional: 100n * U }] })]; show(); await waitFor(() => expect(text("lean-summary-collateral")).toBe("$79.80")); cleanup();
+  it("01 what waits is the money of markets without a position, all of a settled gain and of markets off the list; what stands behind a position is not called free, nothing there can send it", async () => {
+    const pos = market("X", { long: true }).seat!.account.positions[0]!, none = async (worth: string) => { await waitFor(() => expect(text("lean-summary-equity")).toBe(worth)); expect(screen.queryByTestId("lean-summary-waits")).toBeNull(); expect(said()).not.toMatch(/free to withdraw|not in use/); cleanup(); };
+    h.items = [seated({ capital: 90n * U, lockedMargin: 10n * U, equity: 100n * U, positions: [{ ...pos, size: U, notional: 100n * U }] })]; show(); await none("$100.00");
     const at = key(); h.items = [{ ...seated({ capital: 0n, lockedMargin: 0n, equity: 300n * U, positions: [] }, { status: STATUS.RESOLVED, position: null }, { core: { key: at, slot: 1_000n, market: { status: STATUS.RESOLVED, resolvedNum: 1n, resolvedDen: 1n }, portfolio: { capital: 0n, totalLockedMm: 0n, legs: [{ market: at, posPnl: 300n * U }] } } }) }];
-    h.left = [{ ...old(key()), free: 7n * U }]; show(); await waitFor(() => expect(text("lean-summary-collateral")).toBe("$307.00")); cleanup();
-    // the pool's rules were not read, or a market off the list does not say: not known
-    h.items = [seated({}, { limitsInput: null })]; h.left = []; show(); await waitFor(() => expect(text("lean-summary-equity")).toBe("$100.00")); expect(text("lean-summary-collateral")).toBe("–"); cleanup();
-    h.items = []; h.left = [{ ...old(key()), free: null }]; show(); await waitFor(() => expect(text("lean-summary-equity")).toBe("$90.00")); expect(text("lean-summary-collateral")).toBe("–");
+    h.left = [{ ...old(key()), position: undefined, free: 7n * U }]; show(); await waitFor(() => expect(text("lean-summary-waits")).toBe("$307.00")); expect(said()).toMatch(/\$307\.00 waiting for you/); cleanup();
+    // a market off the list that still has a position, or does not say: no figure
+    h.items = []; h.left = [{ ...old(key()), free: 7n * U }]; show(); await none("$90.00");
+    h.left = [{ ...old(key()), position: undefined, free: null }]; show(); await none("$90.00");
+  });
+  it("01 a market just emptied is not said to have $0.00 waiting while its box is open, and under a cent is said as that", async () => {
+    const m = market("WIF", { equity: 25n * U }); h.items = [m]; const r = render(page()); fireEvent.click(await screen.findByTestId("portfolio-idle-withdraw"));
+    h.items = [{ ...m, seat: { ...m.seat!, account: { ...m.seat!.account, capital: 0n, equity: 0n } } }]; r.rerender(page());
+    await waitFor(() => expect(screen.queryByTestId("portfolio-idle-withdraw")).toBeNull()); expect(text("portfolio-idle")).not.toMatch(/Waiting for you|\$/); expect(screen.getByTestId("portfolio-desk")).toBeTruthy(); cleanup();
+    h.items = [market("WIF", { equity: 4_000n })]; show(); await waitFor(() => expect(text("portfolio-idle")).toContain("under $0.01"));
   });
 
   it("02 liquidity is only called free in a market that runs, whose records were read", async () => {
