@@ -4,7 +4,7 @@
  * /my-markets/<market>: one market for the person whose money is its pool. The pool meter, what the liquidity made, who is on the other side, what a price move would do, the fees,
  * the loss buffer, and taking out and adding. There is no staking for others: only the creator provides liquidity and loss buffer.
  */
-import { useEffect, useState, type FC, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import useSWR from "swr";
 import { useParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
@@ -42,6 +42,16 @@ const toneOf = (v: bigint | null | undefined) => (typeof v !== "bigint" || v ===
 
 /** the two columns of the page; on a phone one, with what is pressed second */
 const col = "flex min-w-0 flex-col gap-1 max-lg:contents";
+
+/**
+ * The list's figure for the pool, while it is of the same moment as the pool's own balance. After a deposit or a withdrawal the balance is read at once and the list some seconds later: until then the list still
+ * counts the money that has left, and the difference is no money "not paid in yet". The balance stands in for it
+ */
+export function useSameMoment(worth: bigint | null | undefined, pool: bigint | null): bigint | null {
+  const last = useRef<{ worth: typeof worth; /** what the list said when the balance moved */ then?: bigint | null }>({ worth });
+  if (last.current.worth !== worth) last.current = { worth, ...(typeof last.current.worth === "bigint" && typeof worth === "bigint" ? { then: pool } : {}) };
+  return typeof worth === "bigint" && last.current.then !== undefined && last.current.then === pool ? worth : pool;
+}
 
 /** what the liquidity made: from the chain's own record of what went in and came out, and the fees beside it */
 const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; fees: bigint | null | undefined; chart: ReactNode }> = ({ sent, pool, worth, lpPortfolio, fees, chart }) => {
@@ -91,6 +101,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
 
   const worth = liq.data?.book ? poolWorth(liq.data.book) : liq.error ? null : liq.data ? null : !wallet || !cfg ? null : undefined;
   const fees = !it.record || !wallet ? 0n : earned ? earned.claimable + earned.claimed : mine ? 0n : earnings.data || earnings.error ? null : undefined;
+  const pool = useSameMoment(worth, input ? input.lpEquity : null);
   const lpSigned = input?.lpSigned ?? null, held = view ? { long: view.usersLong, short: view.usersShort } : null;
   const line = lpPortfolio ? poolLine(trades.rows, id, marks.data, { at: Date.now(), px: mark }) : null;
   const holders = held ? holdersOf(trades.rows, id, mark, held) : null;
@@ -108,13 +119,13 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
       <div className={col}>
         {it.trading && it.trading.stage !== "ready" ? <div data-testid="creator-stage" className="max-lg:order-1">{needsEnable && lm.enableTrading ? <EnableTradingBox item={it} id={id} busy={busy} connected wallet={wallet!} onEnable={(...a) => void lm.enableTrading!(...a)} walletBalance={account.tokenBalance} /> : <Notice tone="warn">{stageLine(it.trading)}</Notice>}</div> : null}
         <Card testid="creator-pool" pad className="max-lg:order-1">
-          <PoolMeter size="l" title="Pool" pool={input ? input.lpEquity : null} longUsed={held ? worthOf(held.long, mark) : null} longRoom={room(view?.roomBuy)} shortUsed={held ? worthOf(held.short, mark) : null} shortRoom={room(view?.roomSell)}>
+          <PoolMeter size="l" title="Pool" pool={pool} longUsed={held ? worthOf(held.long, mark) : null} longRoom={room(view?.roomBuy)} shortUsed={held ? worthOf(held.short, mark) : null} shortRoom={room(view?.roomSell)}>
             <PoolFacts spread={view ? percentText(Number(view.spreadBps) / 100) : null} sizeCost={crowd ? percentText(Number(crowd.bps) / 100) : null} sizeSide={crowd && crowd.bps > 0n ? crowd.side : null} sizeHelp={sizeCostHelp({ terms: input?.cfg })} costs={!!crowd && crowd.bps > 0n} buffer={buffer.data ? buffer.data.money : null} />
           </PoolMeter>
           {closesOnly && !ended ? <p className="mt-2 text-warn">{openBlockLine(it) ?? "No new positions now: traders can only close."}</p> : null}
-          {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={input ? input.lpEquity : null} /></div> : null}
+          {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={pool} /></div> : null}
         </Card>
-        {lp ? <Result sent={sent} pool={input ? input.lpEquity : null} worth={worth} lpPortfolio={lpPortfolio} fees={fees} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
+        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} fees={fees} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
         <Card title="Against the pool" testid="creator-against" className="max-lg:order-4">
           <div className="px-3 pb-2">
             <Facts>
