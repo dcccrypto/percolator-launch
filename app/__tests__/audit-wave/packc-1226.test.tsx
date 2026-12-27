@@ -84,16 +84,16 @@ describe("7: what the page says about losses", () => {
 });
 
 describe("8: the button does not move at the first trade", () => {
-  it("what stood above it (money box, consent line) keeps its room once the deposit is in", () => {
+  it("what stood above it keeps its room once the deposit is in: the money box is still there, the consent line leaves its room", () => {
     const tall = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(128);
-    const r = render(ticket(desk({ view: null, mayTrade: false }))); type("seat-size-input", "50"); expect(screen.queryByTestId("seat-money-kept")).toBeNull();
+    const r = render(ticket(desk({ view: null, mayTrade: false }))); type("seat-size-input", "50");
     fireEvent.click(screen.getByTestId("seat-submit")); r.rerender(ticket(desk()));
-    expect(screen.queryByTestId("seat-money")).toBeNull(); expect(screen.getByTestId("seat-money-kept").style.minHeight).toBe("128px");
+    expect(screen.getByTestId("seat-money")).toBeTruthy();
     expect(screen.queryByTestId("seat-consent")).toBeNull(); expect(screen.getByTestId("seat-consent-kept").style.minHeight).toBe("128px");
     tall.mockRestore();
   });
   it("a ticket that never had them keeps no room", () => {
     render(ticket(desk())); type("seat-size-input", "50"); fireEvent.click(screen.getByTestId("seat-submit"));
-    expect(screen.queryByTestId("seat-money-kept")).toBeNull(); expect(screen.queryByTestId("seat-consent-kept")).toBeNull();
+    expect(screen.queryByTestId("seat-consent-kept")).toBeNull();
   });
 });

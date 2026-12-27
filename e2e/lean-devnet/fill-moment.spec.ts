@@ -85,7 +85,7 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
   if (market) await page.goto(`/trade/${market}`); else { await page.goto("/markets"); await id(page, "lean-market-row").click(); }
   await expect(id(page, "lean-market-header")).toBeVisible({ timeout: 90_000 });
   await page.getByRole("button", { name: /connect/i }).first().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
-  await ticket(page); await id(page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(page, "seat-money")).not.toHaveValue("0", { timeout: 60_000 });
+  await ticket(page); await id(page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(page, "seat-money-max")).toBeVisible({ timeout: 60_000 });
 
   const ready = async (usd: string) => { await ticket(page); await id(page, "seat-size-input").fill(usd); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); };
   const timed = async (what: string, press: () => Promise<void>) => {

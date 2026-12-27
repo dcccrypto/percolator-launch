@@ -41,7 +41,7 @@ describe("one press", () => {
     expect(sent[0]!.w).toMatchObject({ buys: true, qty: (100n * U * U) / P, reduceOnly: false }); expect(sent[0]!.w.worst).toBeGreaterThan(P); expect(sent[0]!.w.worst).toBeLessThan((P * 105n) / 100n); expect(sent[0]!.first).toBeUndefined();
   });
   it("the first trade brings its money and says what is allowed; not more than the wallet has", () => {
-    show(desk({ view: null, mayTrade: false })); expect(box("seat-money").value).toBe("100"); type("seat-money", "200"); type("seat-size-input", "50"); expect(btn("seat-submit").textContent).toMatch(/^Deposit \$200.* and long NEET/); expect(screen.getByTestId("seat-consent").textContent).toMatch(/never withdraw/);
+    show(desk({ view: null, mayTrade: false })); expect(box("seat-money").value).toBe(""); type("seat-money", "200"); type("seat-size-input", "50"); expect(btn("seat-submit").textContent).toMatch(/^Deposit \$200.* and long NEET/); expect(screen.getByTestId("seat-consent").textContent).toMatch(/never withdraw/);
     type("seat-money", "6000"); expect(btn("seat-submit").disabled).toBe(true); expect(screen.getByTestId("seat-money-short")).toBeTruthy(); type("seat-money", "200"); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first!.amount).toBe(200n * U);
   });
   it("until this browser has looked for its key nobody is asked to allow anything, and nothing is sent", () => {
@@ -134,7 +134,8 @@ describe("said before the press, for openings only", () => {
     const aged = (dtSlots: bigint) => item({ funding: { kind: "relay", dtSlots } }), far = desk({ lane: lane({ prices: [off, off, off] }) });
     expect(stops(far, aged(900n))).toBe("This market's own price was last updated 6 min ago and is too far from the token's price now. Openings wait for the next update. You can still close.");
     expect(stops(far, aged(700n))).toBe(APART); expect(stops(desk(), aged(900n))).toBeNull();
-    expect(stops(desk({ lane: lane({ minUsd: 60n * U }) }))).toMatch(/smallest order/); expect(stops(desk({ view: { ...seat(), account: { ...seat().account, equity: 10n * U, capital: 10n * U } } }))).toMatch(/most you can open/);
+    expect(stops(desk({ lane: lane({ minUsd: 60n * U }) }))).toMatch(/smallest order/); const little = desk({ view: { ...seat(), account: { ...seat().account, equity: 10n * U, capital: 10n * U } } });
+    expect(stops(little)).toBeNull(); /* the wallet brings the rest */ acc.tokenBalance = 0n; expect(stops(little)).toMatch(/most you can open/);
   });
   it("exactly the smallest order, typed: it goes out, and is worth it at the servers' price too when that is a tenth of a percent lower; a cent less is refused", () => {
     for (const buys of [true, false]) for (const d of [0n, 7n, 13n, 37n, 611n]) {

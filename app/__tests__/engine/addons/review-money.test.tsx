@@ -22,7 +22,9 @@ const view = (o: { side?: "long" | "short"; size?: bigint; money?: bigint } = {}
 const desk = (o: object = {}, prices = [P, P, P], capUsd = 10_000n * U) => ({ view: view(), readError: null, lane: { alive: 3, away: false, slot: 1000n, prices, capUsd, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, trade: async (w: { qty: bigint; buys: boolean }) => { sent.push(w); return true; }, close: async () => true, ...o }) as unknown as SeatDesk;
 const show = (d = desk(), it0 = item(), buys = true) => render(<SeatTicket it={it0} d={d} buys={buys} setBuys={() => {}} />);
 const el = (id: string) => screen.getByTestId(id) as HTMLInputElement, text = (id: string) => screen.queryByTestId(id)?.textContent ?? null;
-const press = () => { fireEvent.click(el("seat-size-max")); fireEvent.click(el("seat-submit")); return sent[0]!; };
+const set = (id: string, value: string) => fireEvent.change(el(id), { target: { value } });
+/** all that is here chosen, then the largest order it carries */
+const press = (money: string) => { set("seat-money", money); fireEvent.click(el("seat-size-max")); fireEvent.click(el("seat-submit")); return sent[0]!; };
 beforeEach(() => { sent = []; acc.wallet = Keypair.generate().publicKey; acc.tokenBalance = 5_000n * U; });
 afterEach(() => { cleanup(); __forgetTypedForTest(); });
 
@@ -30,11 +32,13 @@ describe("turning a position round", () => {
   it("the most offered is one the program takes: the close is paid at its price, the new side needs its margin; the figures are shown", () => {
     show(desk({ view: view({ side: "long", size: U }) }), item(), false);
     expect(screen.queryByTestId("seat-lever")).toBeNull(); // closing has no leverage
-    const { qty } = press(), px = (P * 9_900n) / 10_000n, opened = qty - U;
+    // a size nobody could carry is answered with the most that goes: exactly that is typed then
+    set("seat-size-input", "9000"); expect(text("seat-stop")).toMatch(/most you can open now is about/); set("seat-size-input", /about \$([\d,.]+)\./.exec(text("seat-stop")!)![1]!.replace(/,/g, "")); fireEvent.click(el("seat-submit"));
+    const { qty } = sent[0]!, px = (P * 9_900n) / 10_000n, opened = qty - U;
     expect(opened).toBeGreaterThan(U);
     const left = 100n * U - (opened * px * 10n) / (U * 10_000n) - (qty * (P - px)) / U;
     expect(left).toBeGreaterThanOrEqual((opened * P) / U / 5n);
-    expect(el("seat-lever")).toBeTruthy(); expect(text("seat-margin")).toMatch(/\$\d/); expect(text("seat-liq")).not.toBe("–"); expect(text("seat-stop")).toBeNull();
+    expect(document.body.textContent).toMatch(/opens a \$[\d,.]+ short at [45](\.\d)?×\./); expect(text("seat-margin")).toMatch(/\$\d/); expect(text("seat-liq")).not.toBe("–"); expect(text("seat-stop")).toBeNull();
   });
 });
 
@@ -56,12 +60,12 @@ describe("the room is the program's: all of a side after the fill, at the mark",
   it("servers below the mark, a sell at the cap: no more than the cap at the mark", () => {
     const low = (P * 9_910n) / 10_000n;
     show(desk({ view: view({ money: 1_000n * U }) }, [low, low, low], 500n * U), item(), false);
-    const { qty } = press(); expect((qty * P) / U).toBeLessThanOrEqual(500n * U); expect((qty * P) / U).toBeGreaterThan(490n * U);
+    const { qty } = press("1000"); expect((qty * P) / U).toBeLessThanOrEqual(500n * U); expect((qty * P) / U).toBeGreaterThan(490n * U);
   });
   it("what the pool itself holds on that side does not take up the room: the order closes it", () => {
     const pool = { ...limits, lpSigned: 5n * U, market: { ...limits.market, oiLong: 5n * U, oiShort: 5n * U }, cfg: { ...limits.cfg, rcShort: 5n * U } };
     show(desk({ view: view({ money: 1_000n * U }) }, [P, P, P], 1_000n * U), item({ limitsInput: pool }));
-    const { qty } = press(); expect((qty * P) / U).toBeGreaterThan(990n * U); expect(text("seat-stop")).toBeNull();
+    const { qty } = press("1000"); expect((qty * P) / U).toBeGreaterThan(990n * U); expect(text("seat-stop")).toBeNull();
   });
 });
 
@@ -72,7 +76,7 @@ describe("nothing unknown is shown as nothing", () => {
     expect(text("seat-stop")).toBe("Loading this market's fee, wait a few seconds."); expect(el("seat-submit").disabled).toBe(true);
   });
   it("an order the program would refuse is stopped, not sent with dashes", () => {
-    show(); fireEvent.click(el("seat-size-max")); const max = Number(el("seat-size-input").value);
+    show(); set("seat-money", "100"); fireEvent.click(el("seat-size-max")); const max = Number(el("seat-size-input").value);
     fireEvent.change(el("seat-size-input"), { target: { value: String((max * 1.009).toFixed(2)) } });
     expect(text("seat-stop")).toMatch(/most you can open/); expect(el("seat-submit").disabled).toBe(true);
   });

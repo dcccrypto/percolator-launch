@@ -50,7 +50,7 @@ describe("truth-06: an order that turns the position round, in the order box", (
   it("control: 8 closed and 11 opened is over the cap", () => { const r = flip("19"); expect(r.off).toBe(true); expect(r.why).toMatch(/limit on this side|full|too large/); });
   // ux-eyes2-1226, 26 Dec: long $75, "Short PENGU · $100.00" left short $25, the spread was paid on all of it, and the page said "closing pays neither"
   it("it says that it closes first, what is left, and that the spread is paid on all of it; the button names what is left", () => {
-    flip("12"); expect(said("seat-flip")).toBe("This closes your $800.00 long and opens a $400.00 short. The spread is paid on all $1,200.00. Close the long first and you pay it only on the short.");
+    flip("12"); expect(said("seat-flip")).toBe("This closes your $800.00 long and opens a $400.00 short at 0.4×. The spread is paid on all $1,200.00. Close the long first and you pay it only on the short.");
     expect(said("seat-submit")).toBe("Flip to short BONK · $400.00"); expect(said("seat-more")).not.toContain("closing pays neither"); expect(said("seat-more")).toContain("this one pays them on all of it");
     cleanup(); flip("12", { mayTrade: false }); expect(said("seat-submit")).toBe("Allow and flip to short BONK · $400.00");
   });

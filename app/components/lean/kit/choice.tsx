@@ -52,13 +52,13 @@ export const Quick: FC<{ items: readonly { label: ReactNode; onPick: () => void;
  * A point on a line, for leverage. The line has a second mark: `room` is where it ends for now (what the pool can take), `max` where the market ends. It can be drawn to `room` and not past it.
  * `text` is the value in words, for a screen reader.
  */
-export const Slider: FC<Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "value" | "min" | "max" | "step"> & { label: ReactNode; value: number; min: number; max: number; room?: number; step?: number; onChange: (v: number) => void; text?: string; /** the figure on the right of the label */ shown?: ReactNode; /** the two ends, under the line */ from?: ReactNode; to?: ReactNode; testid?: string; shownTestid?: string }> = ({ label, value, min, max, room, step = 0.1, onChange, text, shown, from, to, testid, shownTestid, id, disabled, className = "", ...rest }) => {
+export const Slider: FC<Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "value" | "min" | "max" | "step"> & { label: ReactNode; value: number; min: number; max: number; room?: number; step?: number; onChange: (v: number) => void; text?: string; /** the figure on the right of the label */ shown?: ReactNode; /** the two ends, under the line */ from?: ReactNode; to?: ReactNode; testid?: string; shownTestid?: string; /** its name and figure stand over it already: the label is for screen readers only */ bare?: boolean }> = ({ label, value, min, max, room, step = 0.1, onChange, text, shown, from, to, testid, shownTestid, bare, id, disabled, className = "", ...rest }) => {
   const own = useId(), at = id ?? own, box = useRef<HTMLInputElement>(null), end = Math.max(min, Math.min(room ?? max, max)), v = Math.min(end, Math.max(min, value));
   // the middle of the thumb, not the edge of the line: it is 16 px wide and stays inside
   const share = (x: number) => (max > min ? (x - min) / (max - min) : 1), pos = (x: number) => `calc(${(share(x) * 100).toFixed(2)}% + ${(8 - 16 * share(x)).toFixed(2)}px)`;
   return (
     <div className={className}>
-      <div className="flex items-baseline justify-between gap-2"><label htmlFor={at} className="text-soft">{label}</label>{shown !== undefined ? <output data-testid={shownTestid} htmlFor={at} className="fig text-lead font-medium">{shown}</output> : null}</div>
+      <div className={bare ? "sr-only" : "flex items-baseline justify-between gap-2"}><label htmlFor={at} className="text-soft">{label}</label>{shown !== undefined ? <output data-testid={shownTestid} htmlFor={at} className="fig text-lead font-medium">{shown}</output> : null}</div>
       <input {...rest} ref={box} id={at} data-testid={testid} type="range" min={min} max={max} step={step} value={v} disabled={disabled || end <= min} aria-valuetext={text} aria-valuemax={end}
         onChange={(e) => { const x = Math.min(end, Number(e.target.value)); if (box.current && Number(e.target.value) > end) box.current.value = String(end); onChange(x); }}
         className="k-slider block w-full cursor-pointer" style={{ "--at": pos(v), "--room": pos(end) } as CSSProperties} />

@@ -31,7 +31,7 @@ afterEach(() => { cleanup(); __forgetTypedForTest(); });
 
 describe("01: the liquidation price is called that", () => {
   it("4x long with $100: 'Liquidation at', and nowhere that everything is lost there", () => {
-    show(); fireEvent.change(el("seat-lever"), { target: { value: "4" } });
+    show(); fireEvent.change(el("seat-money"), { target: { value: "100" } }); fireEvent.change(el("seat-lever"), { target: { value: "4" } });
     expect(rowName("seat-liq")).toBe("Liquidation at");
     expect(screen.getByTestId("seat-ticket").textContent).not.toMatch(/lose everything/i);
     // why: at that price the account still holds the maintenance margin, about a third of the money put in
@@ -50,7 +50,7 @@ describe("04: how far the fill is from the price now stands beside 'You get in a
   it("long: above, on the page from the start, and it is the distance of the price shown from the price now", () => {
     show();
     for (const start of [true, false]) {
-      if (!start) fireEvent.change(el("seat-lever"), { target: { value: "4" } });
+      if (!start) { fireEvent.change(el("seat-money"), { target: { value: "100" } }); fireEvent.change(el("seat-lever"), { target: { value: "4" } }); }
       expect(visible(screen.getByTestId("seat-off"))).toBe(true);
       expect(rowName("seat-off")).toBe("You get in at");
       expect(screen.getByTestId("seat-off").closest("dd")).toBe(screen.getByTestId("seat-expected").closest("dd"));

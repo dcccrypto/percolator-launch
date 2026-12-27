@@ -20,3 +20,9 @@ export function shortWhy(long: string): string | null {
   for (const [re, say] of SHORT) { const m = re.exec(long); if (m) return say(m); }
   return null;
 }
+
+/** F40: a market that allows no leverage now says it in one sentence, with the true reason (seat/leverage.ts) and what would change it. `less`: with this much of the money it would be `to` */
+export function noLeverage(why: string, o: { less?: string; to?: string } = {}): string {
+  const first = why.charAt(0).toLowerCase() + why.slice(1);
+  return `No leverage here right now: ${first.replace(/\b(\d+(?:\.\d+)?)x\b/g, "$1×")}${o.less && o.to ? ` With ${o.less} of your money it is ${o.to}.` : ""}`;
+}

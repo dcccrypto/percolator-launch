@@ -76,6 +76,35 @@ export function qtyForLever(l: Lever, lever: number, most: bigint): bigint {
 
 const dollars = (atoms: bigint) => `$${(atoms / U).toLocaleString("en-US")}`;
 
+/**
+ * A part of the money and the order that it carries: "$50 of my money at 2x". `l` is the whole of it, as the program counts it (all the money here, what is held already); the order has to pass
+ * there as before, and its own value may be no larger than the leverage in force allows for the part. All of the money with nothing held is the whole itself: the same figures to the atom.
+ */
+export function partOpening(l: Lever, part: bigint, qty: bigint, keep = HEADROOM_BPS): Opening | null {
+  const all = opening(l, qty, keep); if (!all || (l.held === 0n && part >= l.money)) return all;
+  const left = part - all.cost; if (left <= 0n) return null;
+  const at = previewOrder(priced(l), { buys: l.buys, qty: (l.turns ?? 0n) + qty, equity: HUGE }), value = cdiv(qty * l.mark, U);
+  return at.ok && cdiv(value * at.imrBps, BPS) <= (left * (BPS - keep)) / BPS ? { cost: all.cost, left, value, levX100: (value * 100n) / left } : null;
+}
+/** the largest order that a part of the money carries */
+export function largestPart(l: Lever, part: bigint): bigint {
+  let lo = 0n, hi = largestOpen(l); if (part <= 0n) return 0n; if (l.held === 0n && part >= l.money) return hi;
+  while (lo < hi) { const mid = (lo + hi + 1n) / 2n; if (partOpening(l, part, mid)) lo = mid; else hi = mid - 1n; }
+  return lo;
+}
+/** the order that is `lever` times a part of the money; never more than the largest */
+export function qtyForPart(l: Lever, part: bigint, lever: number, most: bigint): bigint {
+  const want = BigInt(Math.round(lever * 100)); let lo = 0n, hi = most;
+  while (lo < hi) { const mid = (lo + hi) / 2n, at = mid > 0n ? partOpening(l, part, mid) : null; if (mid === 0n || (at !== null && at.levX100 < want)) lo = mid + 1n; else hi = mid; }
+  return lo;
+}
+/** the other way round: how much money an order of this size asks for at `lever`, its costs in it, up to the next cent; null = the market does not take the order at all */
+export function moneyFor(l: Lever, qty: bigint, lever: number): bigint | null {
+  const at = opening({ ...l, money: HUGE }, qty, 0n); if (!at || lever <= 0) return null;
+  const m = at.cost + cdiv(cdiv(qty * l.mark, U) * 100n, BigInt(Math.max(1, Math.round(lever * 100))));
+  return cdiv(m, 10_000n) * 10_000n;
+}
+
 /** what this side can still take, USDC atoms, when that is what holds the largest order back (`most`); null when it is the money or the leverage limit */
 export function roomLeft(l: Lever, most: bigint): bigint | null {
   const next = most + max(most / 100n, 1n), turns = l.turns ?? 0n, core = l.room !== undefined && next > l.room;
