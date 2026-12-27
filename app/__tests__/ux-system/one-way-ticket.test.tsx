@@ -113,6 +113,9 @@ describe("F40: no leverage now, said before anything is typed", () => {
   it("one sentence at the slider's place, with the reason and what would change it", () => {
     const said = none({}); expect(said).toMatch(/^No leverage here right now: .{20,}\.$/); expect(said).toMatch(/liquidity|1× at a time|recovers/); expect(said).not.toMatch(/\bx\b|\d[xX]\b/);
   });
+  it("a full side: the same place says that, once", () => {
+    expect(none({ coreState: { maxOi: 800_000n, oiLong: 800_000n, oiShort: 0n } }, limitsOf(500n))).toBe("No leverage here right now: this side of the market is full. More room opens as others close or as liquidity grows.");
+  });
   it("a market with leverage has the slider and not the sentence", () => { show(); expect(screen.queryByTestId("seat-lever-none")).toBeNull(); expect(el("seat-lever").max).toBe("5"); });
   it("only this much money is too much for the room: the sentence says what less of it would get", () => {
     show(desk(), item({ coreState: { maxOi: 800_000n, oiLong: 0n, oiShort: 0n } })); set("seat-money", "100"); expect(text("seat-lever-none")).toMatch(/^No leverage here right now: this market can only take about \$80 more .* With \$1[67]\.\d\d of your money it is 5×\.$/);
