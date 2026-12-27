@@ -402,7 +402,7 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
     v = slack;
   }
   if (v.status !== "ok") return { status: "refused", reasons: v.reasons };
-  const terms: Terms = { oiCapUsd: v.oiCapUsd, ...(v.testOnly ? { testOnly: v.testOnly } : {}), spreadBps: await spreadFor(d, mint, v), priceUsd: facts!.jupPriceUsd ?? v.pools[0]?.priceUsd ?? null };
+  const terms: Terms = { oiCapUsd: v.oiCapUsd, ...(v.testOnly ? { testOnly: v.testOnly } : {}), spreadBps: await spreadFor(d, mint, v), priceUsd: v.pools[0]?.priceUsd ?? null };
   const event: FeedEvent = {
     pf: 1, op: "feed", f: key.publicKey.toBase58(), m: mint, s: feedSymbol(facts!.symbol, mint), d: facts!.spl!.decimals, u: v.unitExp!,
     p: v.pools.map((p) => [p.dex, p.pool, p.quote]), t: v.tier!, g: v.flags,
@@ -448,16 +448,14 @@ const isDry = (e: FeedEvent, pools: TokenFacts["pools"]): boolean => !kept(e, po
 /** the feed's pools that hold enough on both sides */
 const kept = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] =>
   pools.filter((p) => e.p.some(([, at]) => p.pool === at) && Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= SERVERS_SIDE_USD);
-/** a sleeping feed is not woken while its pools and Jupiter's price are further apart than this from each other: the token may trade elsewhere by now */
+/** a sleeping feed is not woken while the two pools it reads are further apart than this: the price servers would post nothing (of three they take the middle one) */
 function isApart(e: FeedEvent, f: TokenFacts, most: number): boolean {
-  const own = kept(e, f.pools).map((p) => p.priceUsd);
-  if (!own.length || !f.jupPriceUsd) return false;
-  const all = [...own, f.jupPriceUsd].sort((a, b) => a - b), mid = (all[(all.length - 1) >> 1]! + all[all.length >> 1]!) / 2;
-  return (all.at(-1)! - all[0]!) / mid > most + 1e-9;
+  const own = f.pools.filter((p) => e.p.some(([, at]) => p.pool === at)).map((p) => p.priceUsd);
+  return own.length === 2 && Math.abs(own[0]! - own[1]!) > (most * (own[0]! + own[1]!)) / 2 + 1e-12 * own[0]!;
 }
 /** the pools the feed keeps for good, as far as they can be listed: what its cap is counted over */
 const listedOf = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] => pools.filter((p) => p.dex !== "md" && e.p.some(([, at]) => p.pool === at));
-const APART = "The pools that this token's price feed reads are more than 2% from the token's price elsewhere right now, so a market would start at the wrong one. Try again later.";
+const APART = "The two pools that this token's price feed reads are more than 2% apart right now, so there is no price to start a market at. Try again later.";
 /**
  * An existing feed: checked again before another market is built on it, with half the liquidity floor (a token near the floor must not flip between yes and no). A token
  * that collapsed since is refused; markets already on the feed keep it. A lookup that fails says nothing about the token: a quote on a running feed is answered with the test floor.

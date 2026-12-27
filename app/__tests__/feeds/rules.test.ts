@@ -47,16 +47,27 @@ describe("token rules", () => {
     // a launch curve's date does not stand in for the age of the pools the price is read from
     expect(run({ pools: [pool({ createdAtMs: NOW - HOUR })], firstPoolMs: NOW - 100 * HOUR }).status).toBe("refused");
   });
-  it("price: none refused; 2% apart passes, more refused", () => {
-    expect(run({ jupPriceUsd: null }).reasons[0]).toMatch(/no price/);
-    expect(run({ pools: [pool({ priceUsd: 0.0102 })] }).status).toBe("ok");
-    expect(run({ pools: [pool({ priceUsd: 0.0098 })] }).status).toBe("ok");
-    expect(run({ pools: [pool({ priceUsd: 0.01021 })] }).reasons[0]).toMatch(/disagree on the price by 2\.1%/);
-    expect(run({ pools: [pool({ priceUsd: 0.01021 })] }).liquidityUsd).toBeGreaterThan(0); // its depth is said as it is
-    // the deepest pool is the one that must agree; a shallow outlier is only left out
-    const v = run({ pools: [pool(), pool({ liquidityUsd: 30_000, priceUsd: 0.02, dex: "m2" })] });
-    expect(v.status).toBe("ok");
-    expect(v.pools).toHaveLength(1);
+  // F37 (David, 26 Dec: "the deepest pool and Jupiter disagree on the price by 2.6%" on many tokens): the token's own pools decide, as for the price servers
+  it("price: Jupiter's number stops nothing and changes nothing", () => {
+    const at = (jupPriceUsd: number | null) => run({ jupPriceUsd, pools: [pool({ pool: "one" })] });
+    expect(at(0.01)).toMatchObject({ status: "ok", reasons: [], liquidityUsd: 150_000 });
+    for (const jup of [null, 0.01 * 1.026, 0.01 / 1.026, 0.02, 3e-9]) expect(at(jup)).toEqual(at(0.01));
+  });
+  it("price: of two pools that disagree the deeper one is read; the other is left out and counts for nothing, whatever Jupiter says", () => {
+    for (const jupPriceUsd of [0.01, 0.013]) {
+      const v = run({ jupPriceUsd, pools: [pool({ pool: "deep" }), pool({ pool: "pushed", dex: "m2", liquidityUsd: 90_000, priceUsd: 0.013 })] });
+      expect(v).toMatchObject({ status: "ok", liquidityUsd: 150_000 }); expect(v.pools.map((p) => p.pool)).toEqual(["deep"]);
+    }
+  });
+  it("price: two pools that agree and hold more together than a deeper one that does not: theirs is read", () => {
+    const v = run({ jupPriceUsd: 0.013, pools: [pool({ pool: "pushed", liquidityUsd: 100_000, priceUsd: 0.013 }), pool({ pool: "a", liquidityUsd: 80_000 }), pool({ pool: "b", dex: "m2", liquidityUsd: 70_000 })] });
+    expect(v).toMatchObject({ status: "ok", liquidityUsd: 150_000 }); expect(v.pools.map((p) => p.pool)).toEqual(["a", "b"]);
+  });
+  it("price: a deeper pool that is off, with as much behind it as a market would read: refused, in the pools' own words", () => {
+    const young = pool({ pool: "young", liquidityUsd: 160_000, priceUsd: 0.0103, createdAtMs: NOW - HOUR });
+    const v = run({ jupPriceUsd: 0.0103, pools: [young, pool({ pool: "old" })] });
+    expect(v.reasons).toEqual([expect.stringMatching(/^The deepest pool's price is 3\.0% away from the pools a market would read/)]);
+    expect(v.reasons[0]).not.toMatch(/Jupiter/);
   });
   it("unit: the smallest that keeps 100,000 atoms; too cheap or too dear refused", () => {
     const at = (p: number) => run({ jupPriceUsd: p, pools: [pool({ priceUsd: p })] });
