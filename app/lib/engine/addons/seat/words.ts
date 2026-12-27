@@ -98,16 +98,18 @@ export const KEPT = "Somebody had put a little money into your account here mean
 /** the same when the chain gave another reason than money in it */
 export const KEPT_OPEN = "Your account here changed meanwhile, so it stays open. Press Send to wallet once more to close it and get its SOL back.";
 /** the wallet is asked a second time */
-export const ALONE = "Your account here changed meanwhile and could not be closed. Confirm once more: this sends the money alone";
+export const ALONE = "This market or your account in it changed meanwhile. Confirm once more: this sends the money alone";
+/** the same money alone, while the market still owes a gain */
+export const KEPT_GAIN = "The gain that this market owes you is still to come, so your account here stays open. Press Send to wallet once more for it.";
 /** what a withdrawal came to. `claims`: a gain came into the account with it; `more`: others' losses were booked for it, and there are more */
 /** a market that ended shares out what the losers left: with somebody broke in it that is less than the gains */
 export const cutText = (cut: bigint | undefined): string => (cut && cut >= 10_000n ? ` It is ${usdText(cut)} less than you had won: others lost more than they had.` : "");
 const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-export const leftText = (p: { claims?: boolean; more?: boolean; left?: number; amount?: bigint; cut?: bigint; kept?: boolean | "changed" }): string => {
+export const leftText = (p: { claims?: boolean; more?: boolean; left?: number; amount?: bigint; cut?: bigint; kept?: boolean | "changed" | "gain" }): string => {
   const out = !p.amount || p.amount <= 0n ? "" : p.amount < 10_000n ? "Less than a cent went to your wallet." : `${usdText(p.amount)} went to your wallet.`;
   if (p.claims) return `${out ? `${out} ` : ""}Your gain is in your account here now.${cutText(p.cut)} Press Send to wallet once more.`;
   if (p.more) return `${out ? `${out} ` : ""}The market still owes you a gain, and part of what others owe is settled now. ${p.left ? `${p.left} of them ${p.left === 1 ? "is" : "are"} left: press Send to wallet again.` : "Press Send to wallet once more."}`;
-  return `${out || "Your account here is closed, and what it held in SOL is back in your wallet."}${cutText(p.cut)}${p.kept && out ? ` ${p.kept === "changed" ? KEPT_OPEN : KEPT}` : ""}`;
+  return `${out || "Your account here is closed, and what it held in SOL is back in your wallet."}${cutText(p.cut)}${p.kept && out ? ` ${p.kept === "gain" ? KEPT_GAIN : p.kept === "changed" ? KEPT_OPEN : KEPT}` : ""}`;
 };
 /** the money went in and the order after it did not fill: what to do with it. `why`: the reason, whose "nothing happened" is about the order alone */
 export const orderNot = (why: string, /** there is a position: the money stands behind it then, and the next order takes none of it */ holds = false): string => `${why.replace(/\s*(?:Nothing happened|No money moved|Nothing was sent)[^.]*\./g, "").trim()} ${holds ? MONEY_BEHIND : MONEY_WAITS}`.trim();

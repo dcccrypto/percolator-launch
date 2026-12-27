@@ -18,9 +18,9 @@ export function withinCore<T extends { roomBuy: bigint; roomSell: bigint }>(v: T
 export interface PoolSide { used: bigint | null; room: bigint | null }
 export function poolSide(it: Pick<MarketItem, "limits" | "limitsInput" | "markPrice" | "tokenPrice" | "coreState">, lane: Pick<LaneState, "prices" | "capUsd">, buys: boolean): PoolSide {
   if (!it.limits || !it.limitsInput) return { used: null, room: null };
-  const base = basePrice(lane.prices, it.markPrice, buys), dear = base > it.markPrice ? base : it.markPrice, cap = lane.capUsd ?? it.tokenPrice?.capUsd;
+  const base = basePrice(lane.prices, it.markPrice, buys), cap = lane.capUsd ?? it.tokenPrice?.capUsd;
   const users = (buys ? it.limits.usersLong : it.limits.usersShort) ?? (buys ? it.limitsInput.market.oiLong : it.limitsInput.market.oiShort);
-  const used = (users * dear) / 1_000_000n, free = ((buys ? it.limits.roomBuy : it.limits.roomSell) * base) / 1_000_000n;
+  const used = (users * it.markPrice) / 1_000_000n, /* as the program counts it: at the market's own price */ free = ((buys ? it.limits.roomBuy : it.limits.roomSell) * base) / 1_000_000n;
   // the smaller of what the pool can take and what the token's own pools allow
   const under = cap == null ? null : cap > used ? cap - used : 0n;
   // and Core's own count of contracts a side, fixed at launch

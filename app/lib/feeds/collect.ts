@@ -86,7 +86,7 @@ interface Entry { at: number; value: Promise<unknown>; good?: { at: number; valu
 const searches = new Map<string, Entry>(), tokens = new Map<string, Entry>(), lists = new Map<string, Entry>(), pictures = new Map<string, Entry>(), LISTS = new Set(["verified", "jup:trending"]);
 /** for tests. Their clock stands still, and the pace of the lookups would wait for it: it is on only where `atOnce` is given */
 export function resetCollectCache(atOnce = Infinity): void { searches.clear(); tokens.clear(); lists.clear(); pictures.clear(); pictureSentAt = 0; factsSent = { left: atOnce, at: 0 }; resetDexQuota(); }
-function cached<T>(key: string, load: () => Promise<T>, ttl = CACHE_MS, stale = 0, busy = stale && BUSY_STALE_MS): Promise<T> {
+function cached<T>(key: string, load: () => Promise<T>, ttl = CACHE_MS, stale = 0, busy = stale && BUSY_STALE_MS, /** whoever else asks may still get the last good answer */ keep = false): Promise<T> {
   const cache = LISTS.has(key) ? lists : key.startsWith("pic:") ? pictures : /^(ds|jup:m):/.test(key) ? tokens : searches, hit = cache.get(key), now = Date.now();
   if (hit && now - hit.at < ttl) return hit.value as Promise<T>;
   const good = hit?.good, entry: Entry = { at: now, value: Promise.resolve(), good };
@@ -94,7 +94,7 @@ function cached<T>(key: string, load: () => Promise<T>, ttl = CACHE_MS, stale = 
     (v) => { entry.good = { at: now, value: v }; return v; },
     (e) => {
       const old = !!good && now - good.at < (e instanceof UpstreamError && e.busy ? busy : stale);
-      if (cache.get(key) === entry) { if (old) entry.at = 0; else cache.delete(key); } // ask again next time
+      if (cache.get(key) === entry) { if (old || (keep && good)) entry.at = 0; else cache.delete(key); } // ask again next time
       if (old && e instanceof UpstreamError) return good!.value as T;
       throw e;
     });
@@ -102,7 +102,7 @@ function cached<T>(key: string, load: () => Promise<T>, ttl = CACHE_MS, stale = 
   value.catch(() => {});
   cache.delete(key);
   cache.set(key, entry);
-  if (cache === tokens) for (const [k, e] of cache) { if (now - (e.good?.at ?? e.at) < BUSY_STALE_MS) break; cache.delete(k); } // too old to be an answer
+  if (cache === tokens) for (const [k, e] of cache) { if (e === entry || now - (e.good?.at ?? e.at) < BUSY_STALE_MS) break; cache.delete(k); } // too old to be an answer
   if (cache.size > (cache === tokens ? TOKENS_MAX : CACHE_MAX)) cache.delete(cache.keys().next().value!);
   return value;
 }
@@ -253,7 +253,8 @@ function verifiedSymbols(f: Fetch): Promise<Map<string, string[]>> {
 interface Candidate { pool: string; quote: QuoteCode; /** dollars for one SOL, USDC or USDT */ quoteUsd: number; liquidityUsd: number; priceUsd: number; quoteSideUsd: number; tokenSideUsd: number; createdAtMs: number | null; vol24hUsd: number }
 const quoteOf = (mint: string): QuoteCode | undefined => (Object.keys(QUOTES) as QuoteCode[]).find((q) => QUOTES[q].mint === mint);
 
-function dexPairs(mint: string, f: Fetch, share: DexShare, who?: string, now = false): Promise<Candidate[]> {
+/** `now`: the token's feed runs. Its price is of this second, so an old answer is none here: held against it, a move of the token would read as a wrong price. `ttl`: how old an answer may be then */
+function dexPairs(mint: string, f: Fetch, share: DexShare, who?: string, now = false, ttl?: number): Promise<Candidate[]> {
   return cached(`ds:${mint}`, async () => {
     const raw = await getJson(DEXSCREENER + mint, (url, init) => dexFetch(String(url), init, f, share, who).catch((e) => { if (now && e instanceof DexBusyError && !e.own) return dexFetch(String(url), init, f, "running", who); throw e; }));
     if (!Array.isArray(raw)) throw new UpstreamError("api.dexscreener.com: unexpected answer");
@@ -270,7 +271,7 @@ function dexPairs(mint: string, f: Fetch, share: DexShare, who?: string, now = f
       if (!liquidityUsd || liquidityUsd <= 0 || !priceUsd || !quoteUsd) return [];
       return [{ pool: p.pairAddress as string, quote, quoteUsd, liquidityUsd, priceUsd, quoteSideUsd: (finite(flipped ? liq.base : liq.quote) ?? 0) * quoteUsd, tokenSideUsd: (finite(flipped ? liq.quote : liq.base) ?? 0) * priceUsd, createdAtMs: finite(p.pairCreatedAt), vol24hUsd: Math.max(0, finite(obj(p.volume).h24) ?? 0) }];
     }).sort((a, b) => counted(b) - counted(a)).slice(0, POOLS_CHECKED);
-  }, share === "launch" ? CACHE_MS : share === "asked" ? SEARCH_CACHE_MS : LIST_CACHE_MS, STALE_MS, now ? STALE_MS : BUSY_STALE_MS);
+  }, ttl ?? (share === "launch" ? CACHE_MS : share === "asked" ? SEARCH_CACHE_MS : LIST_CACHE_MS), now ? 0 : STALE_MS, now ? 0 : BUSY_STALE_MS, now);
 }
 
 export interface Account { owner: string; data: Buffer }
@@ -434,14 +435,14 @@ export const daySwing = (pool: string, mint: string, f: Fetch = fetch, now = Dat
  * Facts for several mints at once (one RPC batch). `known` = the Jupiter rows already searched for; a mint missing from them is looked
  * up by itself. Throws UpstreamError when a service fails: a token is never judged on half the facts.
  */
-export async function collectFacts(mints: string[], f: Fetch = fetch, known: JupToken[] = [], partial = false, /** whose question it is, and which part of the token service's allowance it uses */ by: { who?: string; share?: DexShare; /** its feed runs: the chain has a newer word on it than a kept answer */ now?: boolean } = {}): Promise<TokenFacts[]> {
+export async function collectFacts(mints: string[], f: Fetch = fetch, known: JupToken[] = [], partial = false, /** whose question it is, and which part of the token service's allowance it uses */ by: { who?: string; share?: DexShare; /** its feed runs: the chain has a newer word on it than a kept answer */ now?: boolean; /** the pools' prices may be this old at most (ms) */ ttl?: number } = {}): Promise<TokenFacts[]> {
   // `partial` (search only): one token whose own lookups fail is reported "could not be checked" instead of failing the whole list
   const unchecked = new Set<string>(), busy = new Set<string>();
   const soft = <T>(mint: string, p: Promise<T>, fallback: T): Promise<T> => (partial ? p.catch((e) => { if (!(e instanceof UpstreamError)) throw e; unchecked.add(mint); if (e.busy) busy.add(mint); return fallback; }) : p);
   const rows = await Promise.all(mints.map(async (mint) => ({
     mint,
     // the pools first: what that service's allowance turns away takes no place in the line for the names
-    pairs: await soft(mint, dexPairs(mint, f, by.share ?? (partial ? "other" : "asked"), by.who, by.now), []),
+    pairs: await soft(mint, dexPairs(mint, f, by.share ?? (partial ? "other" : "asked"), by.who, by.now, by.ttl), []),
     jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupByMint(mint, f, { share: by.now || by.share === "launch" || !by.who ? "first" : "rest", who: by.who }), [])).find((t) => t.id === mint),
   })));
   const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f, (a) => a);

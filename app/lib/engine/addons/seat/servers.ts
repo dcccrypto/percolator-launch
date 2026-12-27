@@ -19,7 +19,7 @@ export const AWAY_MS = 3_000, HELLO_MS = 1_000, PRICE_LIVES_MS = 10_000, NEED = 
 /** a server that did not know a pool is asked again every HELLO_MS; its last answer counts this long */
 const UNKNOWN_MS = 6_000;
 /** pools greeted at most per HELLO_MS. A server takes 10 messages a second from one page, orders included: greetings must never be why an order is told "busy" */
-export const GREET_MAX = 4;
+export const GREET_MAX = 6;
 /**
  * A price on show is called stopped when two servers have not spoken of it for this long, or say themselves that it is this old. The servers look at a token's pools each 3 s and date a look 3.6 s back
  * (whoever came before that is served by it), so a good price is 3.6 to 7.5 s old; at 12 s, where they stop using it themselves, one look has failed and the next too
@@ -142,15 +142,15 @@ export class Lane {
    * What the price servers say a pool's price is now, in rising order: the ONE reading that the number on the page, the chart, the ticket and the limit of a signed order come from. A word counts
    * while it and the price in it are young and another server says nearly the same; fewer than two such words are no price.
    */
-  pricesNow(pool: PublicKey): bigint[] {
+  pricesNow(pool: PublicKey, /** for the eye alone: so much older may it be */ more = 0): bigint[] {
     // a seat's pool is asked for at every turn, however many pools are only shown: nothing is stretched for it. What is stretched is how long a word may stand, never how old its price may be
     const k = pool.toBase58(), t = this.now(), quiet = this.held(k) ? QUIET_MS : this.quiet();
-    const v = agreed(sorted(this.lines.flatMap((l) => { const s = l.up ? l.pools.get(k) : undefined; return s && s.price > 0n && s.old < PRICE_OLD_MS && t - s.at < quiet && s.old + (t - s.at) < PRICE_OLD_MS ? [s.price] : []; })));
+    const v = agreed(sorted(this.lines.flatMap((l) => { const s = l.up ? l.pools.get(k) : undefined; return s && s.price > 0n && s.old < PRICE_OLD_MS && t - s.at < quiet && s.old + (t - s.at) < PRICE_OLD_MS + more ? [s.price] : []; })));
     return v.length >= NEED ? v : [];
   }
-  /** the price for the eye: the middle one of those. "stopped" as soon as there is none */
+  /** The price for the eye: the middle one of those. "stopped" as soon as there is none. With so many pools in sight that each has its turn more seldom, the word on one may be older by as much: a price is not called stopped because of how many positions somebody has. No order reads it: `state` keeps the limit */
   live(pool: PublicKey): { px: bigint | null; state: "live" | "wait" | "stopped" | "none" } {
-    const k = pool.toBase58(), t = this.now(), v = this.pricesNow(pool);
+    const k = pool.toBase58(), t = this.now(), v = this.pricesNow(pool, Math.max(0, this.quiet() / 3 - QUIET_MS));
     if (v.length) return { px: middle(v), state: "live" };
     if (t - (this.shown.get(k)?.since ?? t) < this.quiet() && !this.lines.some((l) => l.pools.has(k))) return { px: null, state: "wait" };
     // two servers are there and none has ever named this pool: it is not one of theirs

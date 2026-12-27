@@ -39,6 +39,7 @@ const sending_ = (d: SeatDesk): boolean => d.busy === "buy" || d.busy === "sell"
 export interface SeatOrderInput { it: MarketItem; d: SeatDesk; buys: boolean }
 export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const a = useLeanAccount(), faucet = useLeanAppFaucet(), connected = !!a.wallet;
+  const closes = useRef(false); useEffect(() => { if (!d.busy) closes.current = false; }, [d.busy]);
   // the wallet's part of a page that just opened is on its way: that is worth a line only when it takes long
   const [late, setLate] = useState(false); useEffect(() => { const t = setTimeout(() => setLate(true), 3_000); return () => clearTimeout(t); }, []);
   const box = useTypedAmount("order", itNow.address.toBase58()), /* a deposit that may still land keeps its amount and stays locked */ cashBox = useTypedAmount("seat-first", itNow.address.toBase58(), true), money = cashBox.text;
@@ -46,7 +47,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   useEffect(() => { if (box.text === null && !box.usd) box.convert("", true); }, [itNow.address.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
   // from the press on everything here is said for the moment of the press: half way the money is in the market and out of the wallet, and the price goes on. The order that is being signed is the
   // one of the press, so no figure beside it may move. Of this market and wallet only: another one starts with its own
-  const sending = sending_(d), now_ = { of: `${itNow.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, view: d.view, wallet: a.tokenBalance, it: itNow, lane: d.lane, comes: d.comes }, press_ = useRef(now_); if (!sending || press_.current.of !== now_.of) press_.current = now_;
+  const /** this box's own order is out, also one that only closes */ sending = sending_(d) || (d.busy === "close" && closes.current), now_ = { of: `${itNow.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, view: d.view, wallet: a.tokenBalance, it: itNow, lane: d.lane, comes: d.comes }, press_ = useRef(now_); if (!sending || press_.current.of !== now_.of) press_.current = now_;
   const { view, wallet: balance, it, lane, comes } = press_.current;
   // sizes are typed and read in tokens; `q` and every price below stay in the market's units, which is what is signed
   const per = tokensPer(it), px = (v: bigint) => tokenPxText(v, per);
@@ -99,13 +100,13 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const makesNone = adds && chosen !== null && !q, opens = (!!q && opensPosition(held, buys, q)) || makesNone, gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(it.priceCheck === "far" && pricesKnown(lane.prices) ? { ...it, priceCheck: undefined } : it), it.asset ?? "", per);
   const sideOi = it.limitsInput ? (buys ? it.limitsInput.market.oiLong : it.limitsInput.market.oiShort) : 0n;
   // the smaller of what the pool can take and what the token's own pools allow
-  const free = it.limits ? ((buys ? it.limits.roomBuy : it.limits.roomSell) * base) / 1_000_000n : null, usedUsd = ((it.limits ? (buys ? it.limits.usersLong : it.limits.usersShort) ?? sideOi : sideOi) * (base > it.markPrice ? base : it.markPrice)) / 1_000_000n, under = capUsd == null ? null : capUsd > usedUsd ? capUsd - usedUsd : 0n;
+  const free = it.limits ? ((buys ? it.limits.roomBuy : it.limits.roomSell) * base) / 1_000_000n : null, usedUsd = ((it.limits ? (buys ? it.limits.usersLong : it.limits.usersShort) ?? sideOi : sideOi) * it.markPrice) / 1_000_000n, under = capUsd == null ? null : capUsd > usedUsd ? capUsd - usedUsd : 0n;
   // and Core's own count of contracts a side, fixed at launch: the same one the slider and the stop line read
   const coreLeft = room_ === undefined || !core || core.maxOi <= 0n ? null : ((room_ > 0n ? room_ : 0n) * base) / 1_000_000n;
   const room = [free, under, coreLeft].reduce<bigint | null>((a, b) => (a === null || (b !== null && b < a) ? b : a), null);
-  const users = it.limits ? (buys ? it.limits.usersLong : it.limits.usersShort) ?? sideOi : sideOi, dear = base > it.markPrice ? base : it.markPrice;
-  // the program counts all of a side after the fill, at the mark: what the pool holds on this side is closed by the order, not added to
-  const cap = opens && q ? capLine(capUsd == null ? undefined : { capUsd }, dear, users > sideOi - q ? users : sideOi - q, added) : null;
+  const users = it.limits ? (buys ? it.limits.usersLong : it.limits.usersShort) ?? sideOi : sideOi;
+  // the program counts all of a side after the fill, at the market's own price and never at the servers' (the slider and the offer of less money read the same, seat/leverage.ts): what the pool holds on this side is closed by the order, not added to
+  const cap = opens && q ? capLine(capUsd == null ? undefined : { capUsd }, it.markPrice, users > sideOi - q ? users : sideOi - q, added) : null;
   const small = opens && notional !== null && !!lane.minUsd && notional < lane.minUsd ? `The smallest order here is ${usd(lane.minUsd)}.${adds ? " Put in a little more." : ""}`
     : !opens && !!q && q < (held < 0n ? -held : held) && partTooSmall(notional, lane.minUsd) ? `The smallest part you can close is ${usd(lane.minUsd! / PART)}. All of it can always be closed.` : null;
   // with the market's figures, the exact question is whether the program takes it at this price
@@ -140,6 +141,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
     const w = { buys, qty: q, worst, reduceOnly: !opens, ...(adds ? { of: behind } : {}) }, cash = paying > 0n ? { amount: paying, of: behind, done: cashBox.sending(formatUnits(uses_, 6, 2)) } : d.mayTrade ? undefined : { amount: 0n, ...(adds ? { of: behind } : {}) };
     const size_ = box.sending(), mine = !cash?.done && adds && money ? cashBox.sending() : undefined;
     setAllOf(null); // a number typed after this press means itself
+    closes.current = !opens;
     void d.trade(w, cash, mine ? (o) => { size_(o); mine(o === "unknown" ? "landed" : o); } : size_);
   };
   const typeSize = (text: string) => { setAllOf(null); box.type(text); }, setLever = (to: number) => setLev({ at: here, x: to });

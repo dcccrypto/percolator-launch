@@ -1,0 +1,78 @@
+// @vitest-environment node
+import { startWindDown } from "@percolator/lean";
+/** Pack B, round 5, 5 to 7 (27 Dec), on the real programs: a stake that was withdrawn and put in again by Finish is in the market, and no sentence says otherwise; a tab that finishes a launch and one that starts
+ *  the same token make one market; what is said when a launch's fate is not known, and when its market ended, is true. */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
+import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { companions, parseInsPool } from "@percolator/lean";
+import { launchTokenFlow, pendingLaunches, unfinishedHere } from "@/lib/engine/addons/token-launch";
+import { OTHER_TAB, TAKEN, UNKNOWN_FIRST, endedLine } from "@/lib/engine/addons/token-launch/flow";
+import { tokenLaunchEnv } from "@/lib/engine/addons/token-launch/plans";
+import { memoryLaunchStore } from "@/lib/engine/addons/launcher/store";
+import { DEFAULT_BUFFER, U as TU } from "@/lib/engine/addons/token-launch/terms";
+import { invalidateReads } from "@/lib/engine/poll";
+import { SDK, U, realWorld } from "../engine/addons/real-world";
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world has no types here */
+type Any = any;
+const { launcher: L } = companions, STEPS = ["make the market's accounts", "create the market and its insurance fund", "set its price", "open the market"], HAS = 5_000n * U, LP = 1_000n * TU;
+const people = async () => {
+  const s = await realWorld(), { w, x, conn, ctx } = s, creator = Keypair.generate(), mint = ctx.lean.deployment.quoteMint; w.fund(creator.publicKey);
+  const ata = getAssociatedTokenAddressSync(mint, creator.publicKey); w.send([createAssociatedTokenAccountIdempotentInstruction(creator.publicKey, ata, creator.publicKey, mint), createTransferInstruction(w.tokenAccount(creator.publicKey, HAS), ata, creator.publicKey, HAS)], [creator]).must();
+  const sent: string[] = [];
+  const full = Object.assign(Object.create(conn), { getBalance: async () => 5_000_000_000, getTokenAccountBalance: async () => ({ value: { amount: `${w.tokens(ata)}` } }), getBlockHeight: async () => Number(w.slot),
+    getLatestBlockhash: async () => ({ blockhash: w.svm.latestBlockhash(), lastValidBlockHeight: Number(w.slot) + 150 }), getRecentPrioritizationFees: async () => [{ prioritizationFee: 1000 }] });
+  const c = { ...ctx, conn: full, dep: { ...ctx.dep, pushFeed: { program: w.addons.pushFeed, set: w.set.publicKey, registrar: w.registrar.publicKey } } } as Any, env = await tokenLaunchEnv(c);
+  /** a transaction as it is, signed by `by`; the program's number when it is refused */
+  const put = (ixs: Transaction["instructions"], by: Keypair[]): string => { w.svm.expireBlockhash?.(); const t = new Transaction({ feePayer: by[0]!.publicKey, recentBlockhash: w.svm.latestBlockhash() }).add(...ixs); t.sign(...by); const r = w.sendSigned(t); return r.ok ? "ok" : `refused ${r.code ?? /InstructionError\(\d+, (\w+)/.exec(r.logs)?.[1]}`; };
+  const feed = { status: "ready" as const, feed: x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, priceUsd: null, flags: [] };
+  const store = memoryLaunchStore(), hooks: { before?: (label: string) => void | Promise<void>; after?: (label: string) => void | Promise<void> } = {};
+  const sender = async ({ plan }: Any) => { await hooks.before?.(plan.label); const r = put(plan.instructions, [creator, ...plan.signers]); if (r !== "ok") throw new Error(`Transaction failed: {"InstructionError":[0,{"Custom":${r.split(" ")[1]}}]}`); sent.push(plan.label); invalidateReads(); await hooks.after?.(plan.label); return `sig${sent.length}`; };
+  const deps = (o: object = {}) => ({ ctx: c, wallet: { publicKey: creator.publicKey, signTransaction: async (t: Transaction) => t }, store, feed: async () => feed, sender, sleep: async () => {}, ...o }) as Any;
+  const args = (resume?: string) => ({ mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", choices: { spreadBps: 150n, lpAmount: LP, bufAmount: DEFAULT_BUFFER }, ...(resume ? { resume: new PublicKey(resume) } : {}) });
+  const press = (o: { resume?: string; deps?: object } = {}) => { invalidateReads(); return launchTokenFlow(deps(o.deps), args(o.resume)).then((r) => ({ stage: r.state.stage as string, market: new PublicKey(r.market), record: r.record }), (e: Error) => ({ stage: e.message, market: null, record: null })); };
+  const pool = (market: PublicKey) => L.deriveBufferPool(env.insuranceModule, market, env.cfg.bufCooldown, env.cfg.bufDelay)[0], shares = (market: PublicKey) => parseInsPool(w.data(pool(market))).totalShares;
+  const notes = () => pendingLaunches(store, c.dep.launcher.cfg, creator.publicKey), left = () => { invalidateReads(); return unfinishedHere({ ctx: c, store, creator: creator.publicKey }); };
+  return { w, x, c, creator, sent, store, hooks, deps, press, shares, notes, left, usdc: () => w.tokens(ata) as bigint };
+};
+type P = Awaited<ReturnType<typeof people>>;
+afterEach(() => { invalidateReads(); });
+const stopAt = (p: P, i: number, why = "User rejected the request.") => { p.hooks.before = (l) => { if (l === STEPS[i]) { p.hooks.before = undefined; throw new Error(why); } }; };
+const clock = () => { let t = 1_000_000; return { now: () => t, sleep: async (ms: number) => { t += ms; } }; };
+const alive = (p: P) => { for (let i = 0; i < 6; i++) p.w.tick(p.x, 100n * U + 37n); invalidateReads(); };
+import * as BUF from "@/lib/engine/addons/buffer";
+const MINT = () => Keypair.generate().publicKey.toBase58();
+const launch = (p: P, mint: string, o: object = {}, extra: object = {}) => { invalidateReads(); return launchTokenFlow(p.deps({ ...clock(), ...o }), { mint, symbol: "TOK", choices: { spreadBps: 150n, lpAmount: LP, bufAmount: DEFAULT_BUFFER }, ...extra }).then((r) => r.state.stage as string, (e: Error) => e.message); };
+const markets = (p: P) => p.sent.filter((x) => x === STEPS[1]).length;
+const { readBuffers, planBufferAsk, planBufferTake } = BUF;
+const mineOf = async (p: P, market: string) => { invalidateReads(); return (await readBuffers(p.c, p.creator.publicKey)).find((b: Any) => b.pool.market.toBase58() === market) as Any; };
+const takeBack = async (p: P, market: string) => {
+  const s = await mineOf(p, market), at = { receipt: s.address, owner: p.creator.publicKey } as Any;
+  const send = async (pl: Any) => { p.w.svm.expireBlockhash?.(); const t = new Transaction({ feePayer: p.creator.publicKey, recentBlockhash: p.w.svm.latestBlockhash() }).add(...pl.instructions); t.sign(p.creator, ...pl.signers); expect(p.w.sendSigned(t).ok).toBe(true); };
+  await send(await planBufferAsk(p.c, at)); p.w.warp(s.pool.withdrawDelaySlots + s.pool.cooldownSlots + 5n); const st = await mineOf(p, market); await send(await planBufferTake(p.c, { ...at, receipt: st.address })); invalidateReads();
+};
+afterEach(() => { vi.unstubAllGlobals(); });
+describe.skipIf(!SDK)("pack B, round 5", () => {
+  it("5: stake withdrawn before the price, put in again by Finish, stopped again: the next Finish opens the market", async () => {
+    const p = await people(), mint = MINT(); stopAt(p, 2); await launch(p, mint); const u = (await p.left())[0]!, rec = u.launch.record, mk = u.launch.market;
+    await takeBack(p, mk); alive(p); stopAt(p, 3); await p.press({ resume: rec, deps: clock() }); expect((await mineOf(p, mk)).receipt?.shares ?? 1n).toBeGreaterThan(0n);
+    alive(p); const r = await p.press({ resume: rec, deps: clock() }); expect(r.stage).not.toBe(TAKEN); expect(r.stage).toBe("ready"); expect(p.shares(new PublicKey(mk))).toBeGreaterThan(1_000_000n);
+  }, 110_000);
+  it("6: one tab finishes a launch whose accounts are there while another launches the token: one market", async () => {
+    const p = await people(), mint = MINT(), c = clock(); stopAt(p, 1); await launch(p, mint, c); const u = (await p.left())[0]!; let b = "";
+    p.hooks.before = async (l) => { if (l === STEPS[1]) { p.hooks.before = undefined; b = await launch(p, mint, c); } };
+    const a = await launch(p, mint, c, { resume: new PublicKey(u.launch.record) }); expect(a).toBe("ready"); expect(b).toBe(OTHER_TAB); expect(markets(p)).toBe(1);
+  }, 110_000);
+  it("7: the rent was paid in this press, and the launch's own fate is not known: both are said", async () => {
+    const p = await people(), good = await p.deps().feed(); let paid = false; const base = p.deps().sender;
+    const feed = async () => paid ? good : { ...good, status: "unfunded", lamports: 500_000 };
+    const sender = async (q: Any) => { if (q.plan.label === "pay for the price feed") { paid = true; return "sig"; } if (q.plan.label === STEPS[0]) throw new Error("Confirmation timeout: the transaction may still land."); return base(q); };
+    const said = await launch(p, MINT(), { feed, sender }); expect(said).toBe(`${UNKNOWN_FIRST} The price feed's rent is paid and stays paid.`); expect(said).not.toMatch(/nothing new was sent/i);
+  }, 60_000);
+  it("7: stake withdrawn and the market ended meanwhile: no stake of this wallet is named", async () => {
+    const p = await people(), mint = MINT(); stopAt(p, 3); await launch(p, mint); const u = (await p.left())[0]!, mk = new PublicKey(u.launch.market); await takeBack(p, u.launch.market); const env = await tokenLaunchEnv(p.c);
+    p.w.warp((p.w.market(mk).maxStaleness as bigint) + 10n); p.w.send([startWindDown(env.percolator, { market: mk })]).must();
+    expect((await p.press({ resume: u.launch.record, deps: clock() })).stage).toBe(endedLine()); expect((await mineOf(p, u.launch.market))?.receipt?.shares ?? 0n).toBe(0n);
+  }, 110_000);
+});

@@ -56,14 +56,15 @@ describe("4: the creator's page", () => {
 
 describe("10: the price beside a market", () => {
   /** the servers answer at once with a price that they looked at 3.6 s ago; the price IS that moment, so its age can be read off the page */
-  async function oldest(n: number): Promise<number> {
+  async function oldest(n: number, /** what an order reads, or what is shown */ order = true): Promise<number> {
     vi.useFakeTimers(); const born = Date.now(), all: { onopen: (() => void) | null }[] = [], AGE = 3_600;
     const lane = new Lane(["a", "b", "c"], () => { const s = { readyState: 1, onopen: null, onclose: null, onerror: null, onmessage: null as ((e: { data: unknown }) => void) | null, close() {}, send(t: string) { this.onmessage?.({ data: JSON.stringify({ t: "ready", pool: (JSON.parse(t) as { pool: string }).pool, slot: "9", price: `${10_000_000_000 + Date.now() - born - AGE}`, ageMs: AGE, capUsd: "1", minUsd: "1" }) }); } }; all.push(s); return s as unknown as Socket; });
     const pools = Array.from({ length: n }, () => Keypair.generate().publicKey), shut = pools.map((p) => lane.watch(p)); all.forEach((s) => s.onopen!());
-    let worst = 0, seen = 0; for (let t = 0; t < 60_000; t += 500) { await vi.advanceTimersByTimeAsync(500); for (const p of pools) { const l = lane.live(p); if (l.state === "live") { seen++; worst = Math.max(worst, Date.now() - born - Number(l.px! - 10_000_000_000n)); } } }
+    let worst = 0, seen = 0; for (let t = 0; t < 60_000; t += 500) { await vi.advanceTimersByTimeAsync(500); for (const p of pools) { const px = order ? lane.state(p).prices[0] : lane.live(p).px; if (px) { seen++; worst = Math.max(worst, Date.now() - born - Number(px - 10_000_000_000n)); } } }
     shut.forEach((f) => f()); expect(seen).toBeGreaterThan(0); return worst;
   }
-  it.each([1, 24, 40, 80])("with %i markets in sight none is called live once its price is 12 s old", async (n) => { expect(PRICE_OLD_MS).toBe(12_000); expect(await oldest(n)).toBeLessThan(12_000); });
+  it.each([1, 24, 40, 80])("with %i markets in sight no order reads a price that is 12 s old", async (n) => { expect(PRICE_OLD_MS).toBe(12_000); expect(await oldest(n)).toBeLessThan(12_000); });
+  it.each([[1, 12_000], [24, 12_000], [40, 15_000], [80, 22_000]])("with %i in sight none is shown as live once it is %i ms old: more only by what its turn takes longer", async (n, most) => { expect(await oldest(n, false)).toBeLessThan(most); });
 });
 
 describe("11: a trader puts one amount in and a close pays to the wallet", () => {

@@ -73,7 +73,7 @@ describe("an order goes out on the money it was made for", () => {
   it("flat: the same, and with all of it there the second try goes out", async () => {
     const r = await start({ size: 0n, equity: 100n * U, seq: 1n }), on = lateThen(20n * U);
     await act(async () => { await r.result.current.trade(buy(100n * U)); });
-    expect(on).toEqual([100]); expect(r.result.current.status!.text).toMatch(/Money that waited here has left/); cleanup();
+    expect(on).toEqual([100]); expect(r.result.current.status!.text).toMatch(/Less of your money here counts/); cleanup();
     const s = await start({ size: 0n, equity: 100n * U, seq: 1n }), both = lateThen(100n * U); await act(async () => { await s.result.current.trade(buy(100n * U)); }); expect(both).toEqual([100, 100]);
   });
   it("with a deposit before it the refusal says once where the money is", async () => {

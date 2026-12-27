@@ -1,0 +1,71 @@
+// @vitest-environment happy-dom
+/** Pack A, round 5, 2 (27 Dec), on the page: the real desk (useSeat) with stand-ins for the chain, the servers and the wallet. The rest of a position can be closed from the moment a part is closed: while the page
+ *  reads what goes to the wallet, while the wallet's window stands, and while the network has not confirmed what was signed (a dropped transaction takes a minute and a half). */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { Keypair } from "@solana/web3.js";
+import { SWRConfig } from "swr";
+import type { ReactNode } from "react";
+const m = vi.hoisted(() => ({ wallet: null as unknown, lane: null as unknown, runPlan: vi.fn(), readSeatView: vi.fn(), readPool: vi.fn(), seatOrder: vi.fn(), planLeave: vi.fn(), planEnter: vi.fn(), planSettleClose: vi.fn(), seatAfter: vi.fn(), rules: null as unknown, ahead: null as unknown }));
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => m.wallet ?? { publicKey: null } }));
+vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o<object>()), runPlan: (...a: unknown[]) => m.runPlan(...a) }));
+vi.mock("@/lib/engine/addons/seat/read", async (o) => ({ ...(await o<object>()), readPool: (...a: unknown[]) => m.readPool(...a), readSeatView: (...a: unknown[]) => m.readSeatView(...a), seatAfter: (...a: unknown[]) => m.seatAfter(...a) }));
+vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()), limitsOfSeat: () => m.rules }));
+vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o<object>()), laneFor: () => m.lane }));
+vi.mock("@/lib/engine/addons/seat/flow", async (o) => ({ ...(await o<object>()), seatOrder: (...a: unknown[]) => m.seatOrder(...a) }));
+vi.mock("@/lib/engine/addons/seat/plans", async (o) => ({ ...(await o<object>()), planLeave: (...a: unknown[]) => m.planLeave(...a), planEnter: (...a: unknown[]) => m.planEnter(...a), planSettleClose: (...a: unknown[]) => m.planSettleClose(...a) }));
+/** what the page works out from the fill (after-fill.ts, on real state in packc5-1227.it): the position as it is then */
+vi.mock("@/lib/engine/addons/seat/after-fill", async (o) => ({ ...(await o<object>()), afterFill: (_: unknown, v: { seat: { seq: bigint } }) => (m.ahead ? { ...(m.ahead as () => object)(), ahead: true, seat: { ...v.seat, seq: v.seat.seq + 1n } } : null) }));
+vi.mock("@/lib/engine/addons/seat/keys", async (o) => ({ ...(await o<object>()), browserKeys: () => ({ get: async () => KEY, put: async () => {}, make: async () => KEY, drop: async () => {} }) }));
+const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000_000n }));
+vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({ ...acc, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
+vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
+import { SeatTicket } from "@/components/lean/addons/SeatTicket";
+import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
+import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
+import { deriveSeat } from "@/lib/engine/addons/seat/orders";
+import { ASKED, EARLIER_WAITS, KEPT, KEPT_OPEN, STAYS_BEHIND, earlierStays, partStays } from "@/lib/engine/addons/seat/words";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { fixtureLimits as F } from "../engine/addons/limits-fixture";
+
+const U = 1_000_000n, k = () => Keypair.generate().publicKey, KEY = { publicKey: k(), sign: async () => new Uint8Array(64) }, P = F.market.markPrice, at = k();
+const wrap = ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig>;
+let chain: { size: bigint; equity: bigint; seq: bigint; short?: boolean; asked?: boolean };
+const start = async (first: typeof chain, /** null: the node does not name the slot of a transaction */ named: number | null = 101) => {
+  chain = first; const program = k(), me = k(), cfg = k(), pool = { program, cfg, percolator: k(), dex: k(), market: k(), lpPortfolio: k(), rcPda: k() }, portfolio = k();
+  const view = () => ({ address: deriveSeat(program, cfg, me)[0], seat: { wallet: me, owner: me, asked: !!chain.asked, forced: false, askSlot: 0n, ownSlot: 20n, askTime: 0n, askQty: 0n, seq: chain.seq, keys: [{ key: KEY.publicKey, until: 1n << 60n, end: 1n << 60n, place: 0 }], portfolio },
+    account: { equity: chain.equity, capital: chain.equity, lockedMargin: 0n, positions: chain.size ? [{ side: chain.short ? "short" : "long", size: chain.size, notional: (chain.size * P) / U, pnl: 0n }] : [] }, slot: 100n, at: Date.now() });
+  m.ahead = view; m.readPool.mockImplementation(async () => ({ pool, cfg: {} })); m.readSeatView.mockImplementation(async () => view());
+  m.lane = { state: () => ({ alive: 3, away: false, slot: 100n, prices: [P, P], capUsd: 10_000n * U, minUsd: 5n * U }), subscribe: () => () => {}, open: () => () => {}, slot: () => 100n };
+  m.wallet = { publicKey: me, signTransaction: async (t: unknown) => t }; acc.wallet = me;
+  const ctx = { conn: { getSignatureStatus: async () => ({ value: named === null ? null : { slot: named } }) }, dep: { risk: { program }, orderServers: ["ws://packc4"] } } as never, it_ = { riskCfg: cfg, bySeat: true, seat: view(), official: true, asset: "NEET", markPrice: P, limitsInput: F } as never;
+  const r = renderHook(() => useSeat(ctx, it_, async () => {}), { wrapper: wrap }); await waitFor(() => expect(r.result.current.view).toBeTruthy()); await waitFor(() => expect(r.result.current.knows).toBe(true)); return r;
+};
+const fills = (after: Partial<typeof chain>) => m.seatOrder.mockImplementation(async (_: unknown, __: unknown, w: { qty: bigint }, say: (s: object) => void) => { chain = { ...chain, seq: chain.seq + 1n, ...after }; const fill = { sig: "fill", px: P, qty: w.qty, slot: 101n, exit: false }; say({ at: "confirmed", fill }); return { kind: "filled", fill }; });
+beforeEach(() => { vi.clearAllMocks(); m.rules = null; sessionStorage.clear(); m.planLeave.mockImplementation(async (a: { amount?: bigint }) => ({ closes: a.amount === undefined, amount: a.amount ?? chain.equity })); m.planEnter.mockResolvedValue({}); m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => ({ signature: "out", plan: await plan() })); });
+afterEach(() => { cleanup(); __forgetTypedForTest(); });
+
+const limitsOf = (lev: bigint) => ({ ...F, cfg: { ...F.cfg, ceilX100: lev, lLaunch: lev }, market: { ...F.market, imBps: 2_000n, mmBps: 1_000n } });
+const item = (o: object = {}) => ({ address: at, label: "NEET", asset: "NEET", unitExp: 0, markPrice: P, limitsInput: limitsOf(500n), limits: { spreadBps: 100n, roomBuy: 100n * U, roomSell: 100n * U, maxLevX100: 500n }, margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n }, position: null, status: 0, funding: { kind: "none" }, trading: { stage: "ready" }, ...o }) as unknown as MarketItem;
+const seat = (size = 0n, seq = 1n) => ({ address: at, slot: 1000n, seat: { asked: false, forced: false, askQty: 0n, askTime: 0n, askSlot: 0n, ownSlot: 0n, seq, keys: [], portfolio: at }, account: { equity: 1_000n * U, capital: 1_000n * U, lockedMargin: 0n, positions: size ? [{ side: "long", size, notional: (size * P) / U, pnl: 0n }] : [] } });
+const desk = (o: object = {}, px = P) => ({ of: "w/m/1", view: null, readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [px, px, px], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: false, knows: true, myKey: null, busy: null, status: null, trade: () => new Promise(() => {}), close: () => new Promise(() => {}), leave: vi.fn(async () => true), ...o }) as unknown as SeatDesk;
+
+const settle = (ms = 400) => new Promise((x) => setTimeout(x, ms)), lacks = (code: number) => new Error(`custom program error: 0x${code.toString(16)}`);
+/** the wallet and the chain, as runPlan sees them: every call is one window */
+const windows = (answers: (n: number, plan: { closes: boolean }) => void) => { let n = 0; m.planLeave.mockImplementation(async (a: { amount?: bigint; stays?: boolean }) => ({ closes: a.amount === undefined && !a.stays, amount: a.amount ?? chain.equity, ...(a.stays ? { kept: true } : {}) })); m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<{ closes: boolean }>) => { const p = await plan(); answers(++n, p); return { signature: "out", plan: p }; }); return () => n; };
+
+
+type At = "read" | "sign" | "confirm" | "none";
+const scene = async (stuck: At) => {
+  const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); let go = () => {}; const held = new Promise<void>((ok) => { go = ok; }); let n = 0; const paid: bigint[] = [];
+  m.wallet = { ...(m.wallet as object), signTransaction: async () => { if (n++ === 0 && stuck === "sign") await held; return {}; } }; r.rerender(); let sends = 0;
+  m.runPlan.mockImplementation(async (d: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }, _: string, plan: () => Promise<{ amount: bigint }>) => { const p = await plan(); await d.wallet.signTransaction({}); if (sends++ === 0 && stuck === "confirm") await held; paid.push(p.amount); return { signature: "out", plan: p }; });
+  if (stuck === "read") { const real = m.readSeatView.getMockImplementation()!; let slow = true; m.readSeatView.mockImplementation(async (...a: unknown[]) => { const v = await real(...a); if (slow && m.seatOrder.mock.calls.length === 1) { await held; slow = false; } return v; }); }
+  fills({ size: 75n * U }); await act(async () => { void r.result.current.close(P, 25); await settle(600); });
+  const before = m.seatOrder.mock.calls.length; fills({ size: 0n }); await act(async () => { void r.result.current.close(P, 100); await settle(600); if (stuck === "read") { go(); await settle(1_200); } });
+  const orders = m.seatOrder.mock.calls.length - before; go(); await act(async () => { await settle(200); }); return { orders, open: chain.size, paid, busy: r.result.current.busy, said: r.result.current.status?.text };
+};
+describe("the rest of a position while the pay-out of a part is out", () => {
+  it.each<At>(["none", "sign", "confirm", "read"])("stuck at: %s", async (at_) => { const x = await scene(at_); expect(x).toMatchObject({ orders: 1, open: 0n, busy: null }); expect(x.paid.length).toBe(at_ === "none" || at_ === "confirm" ? 2 : 1); });
+  it("a close that comes later is not held up by a pay-out that is long over", async () => { const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); for (const left of [75n, 50n, 0n]) { fills({ size: left * U }); await act(async () => { await r.result.current.close(P, left ? 25 : 100); }); } expect(chain.size).toBe(0n); expect(r.result.current.outWaits).toBeFalsy(); });
+});

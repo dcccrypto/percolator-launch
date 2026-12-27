@@ -93,7 +93,7 @@ describe("A5: a part is closed and the wallet does not answer the pay-out", () =
 describe("A7, A10: the money an order was made for, and money that is added", () => {
   it.each([[20n, 0], [100n, 1]])("this browser may trade and the wallet pays nothing: made for $100, and $%s waits here now", async (has, orders) => {
     const r = await start({ size: 0n, equity: has * U, seq: 1n }); fills({ size: 10n * U }); await act(async () => { await r.result.current.trade({ buys: true, qty: 10n * U, worst: P, reduceOnly: false, of: 100n * U } as never); });
-    expect(m.seatOrder).toHaveBeenCalledTimes(orders); if (!orders) expect(r.result.current.status).toMatchObject({ tone: "bad", text: `Money that waited here has left since you pressed, so no order was sent. ${MONEY_WAITS}` });
+    expect(m.seatOrder).toHaveBeenCalledTimes(orders); if (!orders) expect(r.result.current.status).toMatchObject({ tone: "bad", text: `Less of your money here counts for an order than when you pressed, so no order was sent. ${MONEY_WAITS}` });
   });
   it("the box says what money its order was made for", () => {
     const sent: { of?: bigint }[] = []; acc.wallet = k(); acc.tokenBalance = 5_000n * U; render(<SeatTicket it={item({ limitsInput: F })} d={desk({ mayTrade: true, view: seat(), trade: (w: never) => { sent.push(w); return new Promise(() => {}); } })} buys setBuys={() => {}} />); fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "100" } });

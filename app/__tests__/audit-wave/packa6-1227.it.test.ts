@@ -1,0 +1,63 @@
+// @vitest-environment node
+/** Pack A, round 5, 1 and 3 (27 Dec), on the real programs. A person without a position whose gain the market still owes: strangers settle others, prices move and those settled in front of the withdrawal close
+ *  while the wallet's window is open. Each press brings the person's own money, with two windows at most; the gain may come with a later one. */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Keypair } from "@solana/web3.js";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { companions, simulateRefresh, type Portfolio } from "@percolator/lean";
+import nacl from "tweetnacl";
+import { readSeatView } from "@/lib/engine/addons/seat/read";
+import { sendLeave } from "@/lib/engine/addons/seat/send-leave";
+import { runPlan } from "@/lib/engine/addons/context";
+import { whyNot } from "@/lib/engine/addons/seat/words";
+import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
+import { invalidateReads } from "@/lib/engine/poll";
+import { SDK, U, deliver, realWorld, sitDown } from "../engine/addons/real-world";
+const { riskController: RC, poolOrders: PO } = companions, PRICE = 100n * U;
+/* eslint-disable @typescript-eslint/no-explicit-any */
+async function scene(n: number, fall: bigint) {
+  const s = await realWorld("user", PRICE), { w, x, desk, ctx, wallet } = s, me = wallet.publicKey; vi.spyOn(Date, "now").mockImplementation(() => Number(w.time) * 1000); __clearProofsForTest();
+  for (let i = 0; i < 6; i++) { w.warp(120n); w.post(x, PRICE); w.crank(x); w.send([RC.crank(w.addons.riskController, { cfg: x.keys.cfg, market: x.market, lpPortfolio: x.keys.lpPortfolio })]); }
+  const market = () => w.market(x.market), to = (target: bigint) => { for (let i = 0; i < 300 && market().markPrice !== target; i++) { const c = market().markPrice as bigint, d = (c * 80n) / 10_000n || 1n, nx = c - d < target ? target : c - d; w.warp(30n); w.post(x, nx); w.crank(x); desk.price = nx; } };
+  const others: { who: Keypair; acc: any }[] = []; for (let i = 0; i < n; i++) { const who = Keypair.generate(); w.fund(who.publicKey); others.push({ who, acc: await sitDown({ ...s, wallet: who }, 300n * U, 2n * U) }); }
+  const mine = await sitDown(s, 550n * U, 2n * U * BigInt(n), false); to(fall);
+  const close = async (who: Keypair, acc: any, buys: boolean) => { const v = (await PO.readSeat(s.conn, x.keys, who.publicKey))!, o = { seat: v.address, seq: v.seq, qty: PO.ALL, worst: buys ? desk.price * 2n : desk.price / 2n, buys, reduceOnly: true, madeSlot: w.slot as bigint, lastSlot: (w.slot as bigint) + 40n }, b = PO.orderMessage(o); const r = desk.fill({ order: b.toString("base64"), sig: Buffer.from(nacl.sign.detached(b, who.secretKey)).toString("base64"), key: who.publicKey.toBase58(), portfolio: acc.toBase58() }) as any; invalidateReads(); return r; };
+  const r = await close(wallet, mine, true); expect(r.ok).toBe(true); w.warp(5n); w.post(x, desk.price); w.crank(x); invalidateReads();
+  const dex = await ctx.lean.client.getDex(), ata = getAssociatedTokenAddressSync(dex.quoteMint, me); w.send([createAssociatedTokenAccountIdempotentInstruction(me, ata, me, dex.quoteMint)], [wallet]).must();
+  const p = w.portfolio(mine) as Portfolio; expect(p.legs.some((l) => l.posPnl > 0n) || p.capital > 0n).toBe(true);
+  const press = async (inWindow: () => Promise<unknown>) => { const codes: unknown[] = [], sizes: number[] = []; const sender = async ({ plan }: any) => { sizes.push(plan.instructions.length); await inWindow(); const r = deliver(w, [wallet])(plan.instructions, plan.signers) as any; invalidateReads(); codes.push(r.ok ? "ok" : r.code); if (!r.ok) throw new Error(`custom program error: 0x${Number(r.code).toString(16)}`); return "sig"; };
+    const was = w.tokens(ata) as bigint; let said = "", plan: any; try { plan = await sendLeave({ ctx, pool: x.keys, wallet: me, held: 0n }, async (pl) => { let q: any; await runPlan({ ctx, wallet: { publicKey: me } as never, sender, sleep: async () => {} } as never, "x", async () => (q = await pl())); return q; }); } catch (e) { said = whyNot(e); }
+    return { codes, sizes, got: (w.tokens(ata) as bigint) - was, said, closes: plan?.closes, kept: plan?.kept }; };
+  const tick = async (bps: bigint) => { const c = market().markPrice as bigint, nx = c + (c * bps) / 10_000n; w.warp(8n); w.post(x, nx); w.crank(x); desk.price = nx; invalidateReads(); return market().markPrice as bigint; };
+  const fresh = (acc: any) => { const r = w.send([PO.fresh(x.keys, acc)]); invalidateReads(); return r.ok; };
+  return { ...s, tick, fresh, market, to, others, close, press, mine, me, view: () => readSeatView(ctx, x.keys, me) };
+}
+afterEach(() => { __clearProofsForTest(); invalidateReads(); vi.restoreAllMocks(); });
+
+
+
+/** a blind stranger: he does not know when the window is open. After every price update he refreshes (Core op 10, open to anybody) whichever account has a gain to take: Core pays it out of the money that is
+ *  booked for all gains, and pays nobody while less is booked than is owed in all. "none": the same prices, he sends nothing. "fee payer": he has no seat at all, he uses the honest loser and the pool. "pairs": also `pairs` hedged pairs of his own, each settled whole every 4th update */
+const siege = async (mode: "none" | "fee payer" | "pairs" | "anti", seed: number, presses = 10, pairs = 1, size = 500_000n) => {
+  const t = await scene(1, 80n * U); let x = seed * 7919; const rnd = (n: number) => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return Math.floor((x / 4294967296) * n); };
+  const ps: any[][] = []; if (mode !== "fee payer") for (let k = 0; k < pairs; k++) { const mk = async (buys: boolean) => { const who = Keypair.generate(); t.w.fund(who.publicKey); return sitDown({ ...t, wallet: who }, 60n * U, size, buys); }; ps.push([await mk(true), await mk(false)]); }
+  const lp = t.x.keys.lpPortfolio, honest = [t.others[0]!.acc, lp], id = t.x.market.toBase58(), all = (p: Portfolio) => p.capital + p.totalLockedMm + p.legs.reduce((s, l) => s + l.posPnl, 0n);
+  const pending = (acc: any): bigint => { const p = t.w.portfolio(acc) as Portfolio, r = simulateRefresh(p, new Map([[id, t.market()]]), t.w.slot); return r.ok ? all(r.portfolio) - all(p) : 0n; };
+  for (const a of [...honest, ...ps.flat(), ...honest]) t.fresh(a);
+  let T = 0, sent = 0, nothing = 0, wins = 0; const tick = async () => { T++; await t.tick(BigInt(1 + rnd(15)) * (rnd(2) ? 1n : -1n)); if (mode === "none") return; let n = 0;
+    const go = (list: any[], whole: boolean) => { const l = list.map((a) => ({ a, g: pending(a) })).filter((y) => whole || y.g > 0n).sort((a, b) => (a.g < b.g ? -1 : 1)); for (const y of l) if (t.fresh(y.a)) n++; };
+    ps.forEach((p, k) => go(p, mode === "anti" ? T % (pairs + 1) === k + 1 : T % pairs === k)); go(honest, mode === "anti" ? T % (pairs + 1) === 0 : mode === "fee payer" && T % 3 === 0); if (n) sent++; };
+  for (let k = 0; k < 6; k++) await tick();
+  let got = 0n; const codes: unknown[] = []; let said = ""; for (let k = 0; k < presses; k++) { const r = await t.press(async () => { wins++; const was = t.market().markPrice as bigint, n = 1 + rnd(3), pl = [...honest, ...ps.flat()].map((a) => Number(pending(a)) / 1e6); for (let j = 0; j < n; j++) await tick(); }); got = r.got; codes.push(r.codes.join("/")); if (r.said) said = r.said; if (r.got > 0n) break; nothing++; await tick(); }
+  return { nothing, codes, got, said };
+};
+describe.skipIf(!SDK)("money without a position and a gain that is owed", () => {
+  it.each([["none", 1], ["none", 2], ...Array.from({ length: 12 }, (_, i) => ["fee payer", i + 1] as const), ["anti", 1], ["anti", 2], ["anti", 3], ["anti", 4]] as ["none" | "fee payer" | "anti", number][])("%s, dice %i: the first press brings the person's own money", async (mode, seed) => {
+    const r = await siege(mode, seed); expect(r).toMatchObject({ nothing: 0, said: "" }); expect(r.codes).toHaveLength(1); expect(String(r.codes[0]).split("/").length).toBeLessThanOrEqual(2); expect(r.got).toBeGreaterThan(500n * U);
+  }, 200_000);
+  it("those who are settled in front of it close meanwhile: two windows at most, and the gain comes with the next presses", async () => {
+    const t = await scene(4, 80n * U); let i = 0, all = 0n; const first = await t.press(async () => { const o = t.others[i++]; if (o) await t.close(o.who, o.acc, false); });
+    expect(first.codes.length).toBeLessThanOrEqual(2); expect(first.got).toBeGreaterThan(500n * U); expect(first.said).toBe(""); all += first.got;
+    for (let k = 0; k < 4 && (await t.view()); k++) { const r = await t.press(async () => {}); expect(r.codes.at(-1)).toBe("ok"); all += r.got; } expect(all).toBeGreaterThan(560n * U);
+  }, 120_000);
+});

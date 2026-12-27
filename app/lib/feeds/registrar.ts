@@ -472,6 +472,9 @@ export const LIVE_WAIT_MS = 6_000;
 export const REFUSED_KEPT_MS = 5 * 60_000;
 const refusals = new Map<string, { until: number; reasons: string[] }>();
 const OWN_BUSY = "You have looked at many tokens in the last minute, so this one cannot be checked now. Try again in a minute.";
+/** as old may the pools' prices be that a running feed's price is refused by */
+const AT_ONCE_MS = 5_000;
+type Look = ReturnType<typeof judge> & { no: string[] | null; own: ReturnType<typeof capFor>; priceUsd: number | null };
 const OFF = "This token's price feed is more than 5% from the price in its pools right now, so a market would start at the wrong one. Try again in a few minutes.";
 /**
  * An existing feed: checked again before another market is built on it, with half the liquidity floor (a token near the floor must not flip between yes and no). A token
@@ -489,15 +492,18 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   // The pools' prices here are one read, kept for a minute, and for next to nothing anybody can push one pool 2% off for a moment. The price servers hold a running feed's pools to that all the time: its own price is judged, by FEED_OFF
   const half = { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2, minQuoteSideUsd: (cfg.minQuoteSideUsd + SERVERS_SIDE_USD) / 2, ...(says ? { maxDisagreement: FEED_OFF } : {}) };
   const most = Number(account.capUsd / 1_000_000n), chainPrice = Number(account.limPrice) * 10 ** e.u; let ownBusy = false;
-  const looked = collectFacts([e.m], d.fetch, [], false, { who: ip, now: says }).then(([f]) => {
+  const look = (ttl?: number): Promise<Look | null> => collectFacts([e.m], d.fetch, [], false, { who: ip, now: says, ttl }).then(([f]) => {
     if (f!.unchecked) return null;
     const pools = f!.pools, v = judge(f!, half, now), own = capFor(listedOf(e, pools), cfg), price = ownPrice(pools.filter((p) => p.dex !== "md"), half, now).ref?.priceUsd ?? null;
     // whoever asks would pay, or wait three minutes, for a price that cannot come; and a feed that runs is at whatever price its pools have: a market would start at that one
     const no = v.status === "refused" ? v.reasons : isDry(e, pools) ? [DRY] : isEmpty(e, pools) && !live ? [EMPTY] : !says && isApart(e, f!, half, now) ? [APART] : Math.min(own.oiCapUsd, most) < LEAST_MARKET_CAP_USD ? [TOO_LITTLE]
       : says && price && apart(chainPrice, price, FEED_OFF) ? [OFF] : null;
+    // the feed's price is of this second, and what the pools were at a minute ago says nothing against it: they are looked at once more, now
+    if (no?.[0] === OFF && ttl === undefined) return look(AT_ONCE_MS);
     if (no) refusals.set(e.f, { until: now + REFUSED_KEPT_MS, reasons: no }); else refusals.delete(e.f); // also when nobody waits for this answer any more
     return { ...v, no, own, priceUsd: listedOf(e, pools)[0]?.priceUsd ?? f!.jupPriceUsd ?? null };
-  }).catch((x: unknown) => { ownBusy = x instanceof UpstreamError && !!x.own; return null; });
+  });
+  const looked = look().catch((x: unknown) => { ownBusy = x instanceof UpstreamError && !!x.own; return null; });
   let late: ReturnType<typeof setTimeout> | undefined;
   const v = says ? await Promise.race([looked, new Promise<null>((r) => { late = setTimeout(() => r(null), LIVE_WAIT_MS); })]).finally(() => clearTimeout(late)) : await looked;
   if (!v && ownBusy) return unavailable(OWN_BUSY);

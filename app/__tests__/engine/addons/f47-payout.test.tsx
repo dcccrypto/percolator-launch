@@ -161,14 +161,14 @@ describe("between two steps something else happens", () => {
   });
   it("money that waited here leaves while the wallet's window is open: the order for all of it does not go out", async () => {
     const r = await start({ size: 0n, equity: 50n * U, seq: 1n }); m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => { const p = await plan(); chain = { ...chain, equity: 50n * U }; return { signature: "in", plan: p }; });
-    await buy(r, 10n * U, { amount: 50n * U, of: 100n * U }); expect(m.seatOrder).not.toHaveBeenCalled(); expect(r.result.current.status!.text).toBe(`Money that waited here has left since you pressed, so no order was sent. ${MONEY_WAITS}`);
+    await buy(r, 10n * U, { amount: 50n * U, of: 100n * U }); expect(m.seatOrder).not.toHaveBeenCalled(); expect(r.result.current.status!.text).toBe(`Less of your money here counts for an order than when you pressed, so no order was sent. ${MONEY_WAITS}`);
     m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => { const p = await plan(); chain = { ...chain, equity: 100n * U }; return { signature: "in", plan: p }; }); fills({ size: 10n * U }); await buy(r, 10n * U, { amount: 50n * U, of: 100n * U }); expect(m.seatOrder).toHaveBeenCalledTimes(1);
   });
   it("the same when the wallet only lets this browser trade and brings no money; with nothing left at all the page does not say that any waits", async () => {
     for (const left of [50n * U, 0n]) {
       const r = await start({ size: 0n, equity: 100n * U, seq: 1n }); m.seatOrder.mockClear(); m.readSeatView.mockImplementation(((f) => async (...a: unknown[]) => { const v = await f(...a) as { seat: { keys: unknown[] } }; return { ...v, seat: { ...v.seat, keys: chain.equity === 100n * U ? [] : v.seat.keys } }; })(m.readSeatView.getMockImplementation()!));
       m.runPlan.mockImplementation(async () => { chain = { ...chain, equity: left }; return { signature: "in", plan: {} }; }); if (left === 0n) chain = { ...chain }; await buy(r, 10n * U, { amount: 0n, of: 100n * U });
-      expect(m.seatOrder).not.toHaveBeenCalled(); expect(r.result.current.status!.text).toBe(`Money that waited here has left since you pressed, so no order was sent.${left ? ` ${MONEY_WAITS}` : ""}`); cleanup();
+      expect(m.seatOrder).not.toHaveBeenCalled(); expect(r.result.current.status!.text).toBe(`Less of your money here counts for an order than when you pressed, so no order was sent.${left ? ` ${MONEY_WAITS}` : ""}`); cleanup();
     }
   });
   it("another device opens a position while the wallet's window is open: that is said, and that the money stands behind it", async () => {

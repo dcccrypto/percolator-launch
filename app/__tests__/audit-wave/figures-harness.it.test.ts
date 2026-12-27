@@ -197,6 +197,9 @@ async function makeWorld(opts: {
         }
         return { ...r, filled };
       };
+      /** the two figures of a close by themselves: with the sum of them held to what arrives, the gain that is still owed is held to what the market owes right after the fill */
+      let owedSaid = 0n;
+      const owedBeside = async () => { const l = (await view())?.core?.portfolio.legs.find((y) => y.market.equals(x.market)); return { said: owedSaid, real: l?.posPnl ?? 0n }; };
       const comes = async (qty: bigint) => {
         const v = (await view())!;
         const lim = await limits();
@@ -211,6 +214,7 @@ async function makeWorld(opts: {
         if (out === null) return null;
         // On repaired head (08779fc4e), full close displays `out` plus `owedText(owedAfter(next))`
         const owed = q === size && typeof owedAfter === "function" ? owedAfter(next) : 0n;
+        owedSaid = owed;
         return out + owed;
       };
       const out = async (was: bigint) => {
@@ -221,7 +225,7 @@ async function makeWorld(opts: {
         const p = await go(planLeave({ ...base, held, ...(held !== 0n ? { amount: most } : {}) }));
         return { got: has() - before, p };
       };
-      return { wallet, me, key, ata, base, has, go, view, limits, put, order, comes, out };
+      return { wallet, me, key, ata, base, has, go, view, limits, put, order, comes, owedBeside, out };
     };
 
     const walk = (to: bigint, step = 60n, warpSlots = 30n) => {
@@ -802,6 +806,13 @@ describe.skipIf(!process.env.LEAN_SDK)("aw18-figures-1227 unified real-program f
           const toldClose = await a.comes(po.ALL);
           const rClose = await a.order(po.ALL, closeBuys, true);
           if (rClose.ok) {
+            const beside = await a.owedBeside();
+            if (toldClose !== null && abs(beside.said - beside.real) > 20_000n) {
+              noteWorst("full-close-owed", abs(beside.said - beside.real), {
+                id: "NEW-CLOSE-OWED", page: "SeatTicket / SeatClose", check: "the gain that comes later, by itself", known: false, impact: "lose-money", fn: "after-fill.ts owedAfter",
+                state: `${cfg.label} s${sIdx} ${heldPre > 0n ? "long" : "short"} move=${movePct}%`, said: usd6(beside.said), real: usd6(beside.real), diff: usd6(beside.real - beside.said), tolerance: "$0.02",
+              });
+            }
             const { got } = await a.out(heldPre);
             const realWalletNetPnl = a.has() - walletStart;
             if (toldClose !== null && abs(got - toldClose) > 20_000n) {

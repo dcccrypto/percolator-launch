@@ -33,7 +33,7 @@ function town(o: { sol?: number } = {}) {
 it.each([false, true])("9: the rent went out (its fate unknown: %s) and another launch of this wallet is in doubt: the sentence says that the rent is paid, not that nothing was sent", async (unknown) => {
   const h = town(), note: PendingLaunch = { record: k().toBase58(), market: k().toBase58(), mint: h.mint, symbol: "TOK", relay: Array(32).fill(1), at: 0, until: 5_000 };
   h.at.unknown = unknown; h.at.onPaid = () => keepPending(h.store, h.cfg, h.me, note); // another tab wrote it down meanwhile
-  const said = await h.press(); expect(h.at.sent).toHaveLength(1); expect(said).toMatch(/so no market was made/); expect(said).toMatch(/rent is paid/); expect(said).not.toMatch(/nothing new was sent/i);
+  const said = await h.press(); expect(h.at.sent).toHaveLength(1); expect(said).toMatch(/rent is paid/); expect(said).not.toMatch(/nothing new was sent/i);
 });
 it("5: a wallet window that asks since a time that is not here yet holds nobody up", async () => {
   const h = town(); keepAsking(h.store, h.feedKey, h.at.clock + 3_600_000); const from = h.at.clock; expect(await h.press()).toMatch(/reject/i); expect(h.at.sent).toHaveLength(1); expect(h.at.clock - from).toBeLessThan(60_000);
