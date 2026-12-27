@@ -269,7 +269,7 @@ describe("what the page says is true (aw4-dashtruth-0126)", () => {
   });
   it("the loss buffer says how long it takes to leave, without a press", async () => {
     const at = key(); h.items = [market("RAY", { mine: true, more: { address: at } })]; h.buffers = [{ address: key(), worth: 5n * U, request: null, cooldownUntil: 0n, receipt: { shares: 1n }, pool: { market: at, pool: { dex: key() }, slot: 100n, withdrawDelaySlots: 1_500n } }]; show();
-    const row = await screen.findByTestId("buffer-row"); const seen = row.cloneNode(true) as HTMLElement; seen.querySelectorAll("[role=note]").forEach((x) => x.remove()); expect(seen.textContent).toContain("Leaves 10 min after you ask");
+    const row = await screen.findByTestId("buffer-row"); const seen = row.cloneNode(true) as HTMLElement; seen.querySelectorAll("[role=note]").forEach((x) => x.remove()); expect(seen.textContent).toContain("Withdraw takes 10 min");
   });
 });
 

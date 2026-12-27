@@ -21,7 +21,7 @@ describe("a token's picture", () => {
   it("the name's small address, and the facts that tell two markets apart", () => {
     render(<div data-testid="n"><MarketName name="PENGU · 8d6E" /></div>); expect(screen.getByTestId("n").textContent).toBe("PENGU· 8d6E");
     const creator = Keypair.generate().publicKey;
-    expect(marketFacts({ trading: { stage: "ready", lpEquity: 8_000_000_000n, lpAuth: null }, creator })).toBe(`pool $8,000 · by ${creator.toBase58().slice(0, 4)}…${creator.toBase58().slice(-4)}`);
+    expect(marketFacts({ trading: { stage: "ready", lpEquity: 8_000_000_000n, lpAuth: null }, creator })).toBe(`vault $8,000 · by ${creator.toBase58().slice(0, 4)}…${creator.toBase58().slice(-4)}`);
     expect(marketFacts({})).toBe("");
   });
 });

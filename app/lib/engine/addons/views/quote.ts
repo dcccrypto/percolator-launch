@@ -23,7 +23,7 @@ export function poolLostLine(equity: bigint, loss: bigint): string {
   // hours until what is not forgotten is under a tenth
   const h = equity > 0n ? Math.floor((Number((loss * 2_160_000n) / equity - 216_000n) * Math.round(slotSeconds() * 1000)) / 3_600_000) : null;
   const when = h === null ? "" : h < 1 ? " It opens again by itself in about an hour." : h < 48 ? ` It opens again by itself in about ${h + 1} hours.` : ` It opens again by itself in about ${Math.ceil(h / 24)} days.`;
-  return `The liquidity here lost a lot in a short time, so this market takes no new positions for now.${when} You can always close.`;
+  return `The vault here lost a lot in a short time, so this market takes no new positions for now.${when} You can always close.`;
 }
 export interface RcQuote { px: bigint; limitPx: bigint }
 export type TradeGate = { quote: RcQuote | null; block: string | null };

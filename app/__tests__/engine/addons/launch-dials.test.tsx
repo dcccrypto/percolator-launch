@@ -107,7 +107,7 @@ describe("the picture follows the dials", () => {
   });
   it("with a part for the liquidity the page says all four, and the net counts the liquidity's part", () => {
     render(<LaunchSettings terms={terms} depthUsd={null} lp="1000" setLp={vi.fn()} buf="200" setBuf={vi.fn()} spreadBps={100} setSpread={vi.fn()} maxLevX100={undefined} setMaxLev={vi.fn()} split={{ protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n, bufDelay: 100n, bufCooldown: 100n }} busy={false} />);
-    expect(screen.getByTestId("launch-split").textContent).toBe("Fees: your liquidity 48%, you 16%, buffer 16%, protocol 20%");
+    expect(screen.getByTestId("launch-split").textContent).toBe("Fees: your vault 48%, you 16%, insurance fund 16%, protocol 20%");
     expect(screen.getByTestId("launch-earn-net").textContent).toBe("+$10.28"); // $10 spread + $0.32 to claim + $0.96 into the liquidity - $1 of fee the liquidity pays
   });
   it("no place for a choice of where the fees go: there is one split (decided 26 Dec)", () => {

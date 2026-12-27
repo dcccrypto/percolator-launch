@@ -68,9 +68,9 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
         <span aria-hidden="true" className="-mr-[22px] h-9 w-0" />
         <S label="24h" title={note ?? "The market's own price over the last 24 h"}><Figure kind="change" v={change} /></S>
         {dex !== undefined ? <S label="Volume, all DEXs" className="max-xl:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
-        <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The pool takes the other side of the difference"><OpenInterest it={it} /></S>
+        <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The vault takes the other side of the difference"><OpenInterest it={it} /></S>
         <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds"><Funding it={it} /></S>
-        <S label="Pool" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
+        <S label="Vault" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
         {live.state === "none" ? null : <S label="Mark" testid="lean-chain-mark" title="The price on chain: liquidations are decided at it, profit is shown at the live price. It follows the live price in steps">{tokenPxText(it.markPrice, tokensPer(it))}</S>}
         {/* a token's live price comes from these same pools: the figure would stand here twice */}
         {it.mint && on ? null : <S label="Index" testid="lean-index" title={it.mint ? "Price in the token's own pools" : "The price on public exchanges"}>{index ? usdPxText(index) : "–"}</S>}
@@ -88,7 +88,7 @@ export const PhoneBar: FC<BarProps> = ({ it, list, all, wallet, nameOf, worth })
     <div data-testid="lean-market-header" className="flex h-[62px] shrink-0 items-center gap-2.5 bg-panel px-3.5">
       <div className="min-w-0 flex-1">
         <MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} worth={worth} phone />
-        <div className="-mt-1.5 truncate pl-[39px] text-label text-soft">{closed(it) ? <StatusBadge it={it} /> : <>Pool <span data-testid="lean-pool" className="fig">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</span> · {fundingText(it, 1).includes(" pay ") ? <><span data-testid="lean-funding" className="fig"><Funding it={it} /></span>/h</> : <>Funding <span data-testid="lean-funding" className="fig">{fundingText(it, 1)}</span></>}</>}</div>
+        <div className="-mt-1.5 truncate pl-[39px] text-label text-soft">{closed(it) ? <StatusBadge it={it} /> : <>Vault <span data-testid="lean-pool" className="fig">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</span> · {fundingText(it, 1).includes(" pay ") ? <><span data-testid="lean-funding" className="fig"><Funding it={it} /></span>/h</> : <>Funding <span data-testid="lean-funding" className="fig">{fundingText(it, 1)}</span></>}</>}</div>
       </div>
       <div className="shrink-0 text-right"><PagePrice it={it} className="text-price tracking-[-0.04em]" align="right" /><Figure kind="change" v={change} className="text-label" /></div>
     </div>

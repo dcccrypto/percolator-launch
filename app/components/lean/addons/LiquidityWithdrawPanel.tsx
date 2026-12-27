@@ -77,7 +77,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 {b.pendingPnl >= 10_000n ? <span data-testid={`lpw-pending-${id}`} className="text-soft"> (booked profit not yet paid into this account: {moneyText(b.pendingPnl)}; it is not part of the balance)</span> : null}
               </p>
               <div data-testid={`lpw-lock-${id}`} data-locked={st.locked ? "1" : "0"} className={`flex items-center gap-1 ${st.locked ? "text-warn" : "text-soft"}`}>{said}{more ? <> <Help label="when it can be taken out">{more}</Help></> : null}</div>
-              {st.cut ? <p data-testid={`lpw-cut-${id}`} className="text-soft">The gain of this liquidity is in the balance.{cutText(st.cut)}</p> : null}
+              {st.cut ? <p data-testid={`lpw-cut-${id}`} className="text-soft">The gain of this vault is in the balance.{cutText(st.cut)}</p> : null}
               {st.end !== undefined ? (
                 <div data-testid={`lpw-no-price-${id}`} className="flex flex-col items-start gap-2 text-warn">
                   <p>{st.end > 0n ? poolEndsIn(slotsToText(st.end)) : st.locked || b.lockedMm > 0n ? POOL_ENDS : POOL_OWED_ENDS}</p>
@@ -91,7 +91,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
               <Button kind="act" full data-testid={`lpw-submit-${id}`} disabled={amountBox.resting || busy || !amount || amount <= 0n || st.left > 0} onClick={() => void onWithdraw({ cfgAddress, amount: amount! }, amountBox.sending())}>Withdraw</Button>
               <BoxNote boxes={[amountBox]} busy={busy} testid={`lpw-wait-${id}`} />
             </div>
-          ) : <p data-testid={`lpw-none-${id}`} className="text-soft">The liquidity account was not found on the network.</p>}
+          ) : <p data-testid={`lpw-none-${id}`} className="text-soft">The vault's account was not found on the network.</p>}
           {busy && status ? <p data-testid={`lpw-status-${id}`} className="text-label text-soft">{status}</p> : null}
           {st.destExists ? null : <p className="text-label text-soft">Your wallet has no USDC account yet; the withdrawal creates it (a small SOL deposit for the account).</p>}
         </div>

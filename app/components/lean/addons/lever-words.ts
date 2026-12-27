@@ -5,15 +5,15 @@
 const SHORT: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^New positions open in about (.+)\.$/, (m) => `opens in about ${m[1]}`],
   [/^This side of the market is full/, () => "this side is full"],
-  [/can only take about (\$[\d,]+) more/, (m) => `pool has room for ${m[1]}`],
+  [/can only take about (\$[\d,]+) more/, (m) => `vault has room for ${m[1]}`],
   [/already uses all the leverage/, () => "add money for more"],
   [/too little money/, () => "add money for more"],
-  [/large for the pool/, () => "large for this pool"],
+  [/large for the vault/, () => "large for this vault"],
   [/is the most this market allows|is this market's maximum/, () => "this market's limit"],
   [/recovers from losses/, () => "market recovering from losses"],
   [/rises 1x at a time/, () => "rising 1x at a time"],
-  [/needs about \$[\d,]+ of liquidity/, () => "needs more liquidity"],
-  [/depends on the market's liquidity/, () => "thin liquidity right now"],
+  [/needs about \$[\d,]+ in this market's vault/, () => "needs a larger vault"],
+  [/depends on the market's vault/, () => "small vault right now"],
 ];
 
 export function shortWhy(long: string): string | null {

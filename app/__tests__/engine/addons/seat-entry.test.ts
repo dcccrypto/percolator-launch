@@ -121,7 +121,7 @@ describe("a seat that was closed for its margin", () => {
   });
   it("is said with the line and the price", () => {
     expect(underText({ broke: false, px: 3_390_000n }, 1250n)).toMatch(/^Your margin fell below 12\.5%, so your position was closed at \$3\.39/); expect(underText({ broke: true, px: 0n }, 1250n)).toMatch(/You owe nothing/);
-    expect(underText({ broke: false, two: true, px: 3_390_000n, qty: 2_500_000n }, 1250n, 1n, "X")).toBe("One side of this market grew to more than half of its liquidity. So 2.5 X of your position was closed against a trader of the other side, at $3.39 and without a fee.");
+    expect(underText({ broke: false, two: true, px: 3_390_000n, qty: 2_500_000n }, 1250n, 1n, "X")).toBe("One side of this market grew to more than half of its vault. So 2.5 X of your position was closed against a trader of the other side, at $3.39 and without a fee.");
     expect([closeLine({ imBps: 2000n, mmBps: 1000n }, true), closeLine({ imBps: 2000n, mmBps: 1000n }, false)]).toEqual([1250n, 1000n]);
     const { poolOrders: O, riskController: RC } = companions; // the SDK tells a user's market by itself
     for (const imBps of [500n, 1003n, 2000n]) for (const mmBps of [500n, 1000n]) for (const maxMoveBps of [RC.USER_MOVE_BPS, 100n]) { const m = { imBps, mmBps, maxMoveBps }; expect(closeLine(m, RC.isUserMarket(m))).toBe(O.closeLine(m)); }

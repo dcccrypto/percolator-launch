@@ -25,7 +25,7 @@ export const fundingStays = (m: { fundingCfg: bigint }): boolean => fundingOf(m)
 export const FUNDING_STAYS = "In this market one trade can set who pays funding for good, so this app opens nothing in it any more. You can always close and withdraw.";
 /** THE rule for the spread that a creator chooses for a token's pool: the form (terms.ts) and the opening (views/enable.ts) go by it. Null = fine */
 export const spreadProblem = (spreadBps: bigint): string | null =>
-  spreadBps < BigInt(MIN_SPREAD_BPS) ? `The spread must be at least ${MIN_SPREAD_BPS / 100}%. With less, whoever watches the token's pools takes your liquidity.`
+  spreadBps < BigInt(MIN_SPREAD_BPS) ? `The spread must be at least ${MIN_SPREAD_BPS / 100}%. With less, whoever watches the token's pools takes money from your vault.`
     : spreadBps > POOL_COSTS.spreadBps ? `The spread can be at most ${MAX_SPREAD_BPS / 100}%.` : null;
 /** said at an order that opens on a pool that costs more than any made here */
 export const COSTS_MORE = "This market charges more than this app allows, so nothing was sent. You can always close and withdraw.";

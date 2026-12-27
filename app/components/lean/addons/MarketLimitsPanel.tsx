@@ -34,7 +34,7 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
   const lpAmount = parseUnits(lp, 6), spreadBps = parseUnits(spread, 2), levX100 = parseUnits(lev, 2);
   const refusals: { name: string; text: string }[] = [];
   if (isCreator && m) {
-    if (lpAmount === null && lp.trim() !== "") refusals.push({ name: "lpAmountInvalid", text: "Liquidity must be a number of USDC (up to 6 decimals)." });
+    if (lpAmount === null && lp.trim() !== "") refusals.push({ name: "lpAmountInvalid", text: "The vault must be a number of USDC (up to 6 decimals)." });
     if (spreadBps === null) refusals.push({ name: "spreadInvalid", text: "The spread must be a percentage with at most 2 decimals, for example 0.2." });
     if (levX100 === null) refusals.push({ name: "leverageInvalid", text: "The top leverage must be a number (up to 2 decimals)." });
     if (lpAmount !== null && spreadBps !== null && levX100 !== null) {
@@ -48,11 +48,11 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
       {!isCreator && <p data-testid={`enable-creator-only-${id}`} className="text-label text-soft">Its creator can open it.</p>}
       {isCreator && m && (
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
-          <Field label="Liquidity" unit="USDC" testid={`enable-lp-${id}`} value={lp} readOnly={lpBox.locked} onChange={lpBox.type} note={typeof walletBalance === "bigint" ? `${moneyText(walletBalance)} in wallet` : undefined} />
-          <Button kind="act" full data-testid={`enable-submit-${id}`} disabled={!canSend} busy={busy && lpBox.locked} busyText={t.stage === "no-liquidity" ? "Adding" : "Opening"} title={t.stage === "no-liquidity" ? "Adds your liquidity to this market." : "Adds your liquidity and opens the market."}
-            onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100!, refill: t.stage === "no-liquidity" }, lpBox.sending(lp))}>{t.stage === "no-liquidity" ? "Add liquidity" : "Finish opening"}</Button>
+          <Field label="Vault" unit="USDC" testid={`enable-lp-${id}`} value={lp} readOnly={lpBox.locked} onChange={lpBox.type} note={typeof walletBalance === "bigint" ? `${moneyText(walletBalance)} in wallet` : undefined} />
+          <Button kind="act" full data-testid={`enable-submit-${id}`} disabled={!canSend} busy={busy && lpBox.locked} busyText={t.stage === "no-liquidity" ? "Adding" : "Opening"} title={t.stage === "no-liquidity" ? "Adds USDC to your vault." : "Fills your vault and opens the market."}
+            onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100!, refill: t.stage === "no-liquidity" }, lpBox.sending(lp))}>{t.stage === "no-liquidity" ? "Add to your vault" : "Finish opening"}</Button>
           <BoxNote boxes={[lpBox]} busy={busy} testid={`enable-wait-${id}`} />
-          <p data-testid={`enable-lock-${id}`} className="text-label text-soft">You cannot take liquidity out while anyone has an open position here. There is no time limit.</p>
+          <p data-testid={`enable-lock-${id}`} className="text-label text-soft">You cannot take money out of your vault while anyone has an open position here. There is no time limit.</p>
           <details className="text-label text-soft">
             <summary className="cursor-pointer select-none">Options and withdrawal rules</summary>
             <div className="mt-2 flex flex-wrap gap-2">

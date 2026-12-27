@@ -1,6 +1,6 @@
 "use client";
 
-/** /my-markets, /earn, /earn/<market> and /stake on the Lean engine: a person's markets are a part of the portfolio, so these addresses lead there. */
+/** /my-markets on the Lean engine: a person's markets are a part of the portfolio, so this address leads there. */
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { ButtonLink } from "@/components/ui/Button";

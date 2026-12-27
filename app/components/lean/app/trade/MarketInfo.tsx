@@ -46,7 +46,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
     <div data-testid="lean-market-info" className="p-4 text-body">
       {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox walletBalance={acct.tokenBalance} item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} /></div>}
       <dl className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))]">
-        <Answer q="Liquidity" testid="info-liquidity" more="More liquidity means more room to trade and, up to a cap, more leverage.">
+        <Answer q="Vault" testid="info-liquidity" more="A larger vault means more room to trade and, up to a cap, more leverage.">
           {input ? <>{usd(input.lpEquity, 0)} takes the other side of your trades</> : "–"}
         </Answer>
         <Answer q="How much can be traded now" testid="info-room" more="For all traders together. Your own largest order also depends on your money: the order box shows it.">
@@ -60,7 +60,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           <span data-testid="lean-funding-line" className="block text-soft" title="Paid all the time between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</span>
         </Answer>
         <Answer q="Protection" testid="info-protection" more={<>
-          {it.record && <Sub>If a position ever owes more than it has, the market&apos;s loss buffer pays first. If the buffer runs out, the market closes and everyone is settled.</Sub>}
+          {it.record && <Sub>If a position ever owes more than it has, the market&apos;s insurance fund pays first. If the fund runs out, the market closes and everyone is settled.</Sub>}
           {input?.book && <Sub><span data-testid="info-others-close">{OTHERS_CLOSE}</span></Sub>}
           {it.smoothed && <Sub>The price used for closing positions moves a limited step at a time, so a short spike cannot close yours.</Sub>}
         </>}>
@@ -71,7 +71,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
       <details data-testid="info-advanced" className="mt-3 border-t border-line pt-2 text-label text-soft">
         <summary className={`min-h-7 cursor-pointer select-none rounded-[3px] pt-1.5 hover:text-ink pointer-coarse:min-h-10 ${ring}`}>Rules and price source</summary>
         <Facts className="py-1">
-          <Fact label="Open interest, long / short" help="What traders hold, in tokens. The pool takes the other side of the difference.">{limits ? `${tokenQtyText(limits.usersLong, per, 3)} / ${tokenQtyText(limits.usersShort, per, 3)}` : "–"}</Fact>
+          <Fact label="Open interest, long / short" help="What traders hold, in tokens. The vault takes the other side of the difference.">{limits ? `${tokenQtyText(limits.usersLong, per, 3)} / ${tokenQtyText(limits.usersShort, per, 3)}` : "–"}</Fact>
           <Fact label="Margin to open / to keep" help="What a position needs when it is opened, and what it needs to stay open.">{it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"}</Fact>
         </Facts>
         {limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(limits, it.markPrice, per, it.asset ?? "units").map((l) => (input?.book && l === EXIT_WINDOW_TEXT ? CLOSING : l)).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{it.bySeat ? CLOSING : EXIT_WINDOW_TEXT}</p>}

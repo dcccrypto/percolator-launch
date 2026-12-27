@@ -49,28 +49,28 @@ export const UNKNOWN_MARKET = "It is not known yet whether your market reached t
 export const endedLine = (): string => `This market ended before it opened: without a price anybody may close it after about ${slotsToText(TOKEN_TERMS.maxStaleness)}. None of your USDC went in. You can launch a new one.`;
 /** started before the terms of a new market changed (its funding would never fade): finished, it would be in no list and take no order */
 export const OLD_TERMS = "This launch was started with older terms, and a market with them is not shown any more. Nothing more was sent, and none of your USDC went in. You can launch a new one.";
-export const OLD_TERMS_BUFFERED = "This launch was started with older terms, and a market with them is not shown any more. Nothing more was sent. Your loss buffer is still in it: ask for it back in your portfolio. You can launch a new one.";
-export const ENDED_BUFFERED = "This market ended before it opened. Your loss buffer is still in it: ask for it back in your portfolio. You can launch a new one.";
+export const OLD_TERMS_BUFFERED = "This launch was started with older terms, and a market with them is not shown any more. Nothing more was sent. Your stake in its insurance fund is still there: withdraw it in your portfolio. You can launch a new one.";
+export const ENDED_BUFFERED = "This market ended before it opened. Your stake in its insurance fund is still there: withdraw it in your portfolio. You can launch a new one.";
 export const ROSE = "The token's price has risen so much that this market's size limit no longer fits, so it cannot be opened now. None of your USDC went in. Launch a new one: the price feed is already paid for.";
-export const ROSE_BUFFERED = "The token's price has risen so much that this market's size limit no longer fits, so it cannot be opened now. Your loss buffer is still in it: ask for it back in your portfolio. Launch a new one: the price feed is already paid for.";
+export const ROSE_BUFFERED = "The token's price has risen so much that this market's size limit no longer fits, so it cannot be opened now. Your stake in its insurance fund is still there: withdraw it in your portfolio. Launch a new one: the price feed is already paid for.";
 export const PRICE_LATE = "The price servers have not agreed on a price for this token yet, so no market was made. The price feed is paid for: press Launch again in a few minutes.";
 export const PRICE_GONE = "The token's price is not fresh right now. Your market is there and nothing more was sent. Press Finish launch in a minute.";
-export const BUFFER_MADE = "Somebody else made this market's loss buffer account a moment before you. Nothing is lost and none of your USDC went in: press Finish launch.";
-export const BUFFER_SPOILT = "Somebody else put money into this market's loss buffer first, in a way that would keep it from ever earning fees. So nothing of yours was sent: only the rent of the market's accounts is spent. Launch again; the price feed is already paid for.";
+export const BUFFER_MADE = "Somebody else made this market's insurance fund account a moment before you. Nothing is lost and none of your USDC went in: press Finish launch.";
+export const BUFFER_SPOILT = "Somebody else put money into this market's insurance fund first, in a way that would keep it from ever earning fees. So nothing of yours was sent: only the rent of the market's accounts is spent. Launch again; the price feed is already paid for.";
 export const ELSEWHERE = "This launch was started in another browser and stopped before the market had a price. Finish it there, or launch again here: only the rent of its accounts is spent, none of your USDC.";
-export const ELSEWHERE_BUFFERED = "This launch was started in another browser and stopped before the market had a price. Finish it there, or launch again here: your loss buffer is still in it, ask for it back in your portfolio.";
+export const ELSEWHERE_BUFFERED = "This launch was started in another browser and stopped before the market had a price. Finish it there, or launch again here: your stake in its insurance fund is still there, withdraw it in your portfolio.";
 const STOPPED = "Stopped. The price feed is paid for: press Launch to go on.";
 /** the same two, without what they say to somebody who has no market yet */
 const SHORT: Record<string, string> = { [PRICE_LATE]: "The price servers have not agreed on a price for this token yet.", [STOPPED]: "Stopped." };
 export const GO_ON_MADE = "The accounts of your market are there, and none of your USDC went in. Press Finish launch later to go on with them.";
-export const GO_ON_BUFFERED = "Your market is there, with your loss buffer in it. Press Finish launch later to go on with it. Do not launch again: that makes a second market and pays again.";
+export const GO_ON_BUFFERED = "Your market is there, with your stake in its insurance fund. Press Finish launch later to go on with it. Do not launch again: that makes a second market and pays again.";
 export const GO_ON_MARKET = "Your market is there. Press Finish launch later to go on with it. Do not launch again: that makes a second market and pays again.";
 export const REFUSED_MADE = "None of your USDC went into this launch: only the rent of its accounts is spent.";
-export const REFUSED_BUFFERED = "Your loss buffer is still in this launch's market: ask for it back in your portfolio. If the token passes again, Finish launch goes on.";
+export const REFUSED_BUFFERED = "Your stake is still in the insurance fund of this launch's market: withdraw it in your portfolio. If the token passes again, Finish launch goes on.";
 export const NOT_FINISHED = "You have a market on this token that is not open yet, and your money is in it. Press Finish launch to go on with it. Nothing new was sent.";
 /** the same, found on the chain and not among this browser's notes: there is no Finish launch here, and the next press is the yes (LaunchTokenPanel) */
-export const OPEN_ELSEWHERE = "You have a market on this token that is not open yet, and your money is in it. It was started in another browser: finish it there, or ask for your loss buffer back in your portfolio. To make a second market all the same, press Launch again.";
-export const OPEN_UNTOLD = "You have a market that is not open yet, with your money in it. It has no price yet, so it cannot be told from here if it is on this token. If it is, finish it where you started it, or ask for your loss buffer back in your portfolio. To launch all the same, press Launch again.";
+export const OPEN_ELSEWHERE = "You have a market on this token that is not open yet, and your money is in it. It was started in another browser: finish it there, or withdraw your stake in your portfolio. To make a second market all the same, press Launch again.";
+export const OPEN_UNTOLD = "You have a market that is not open yet, with your money in it. It has no price yet, so it cannot be told from here if it is on this token. If it is, finish it where you started it, or withdraw your stake in your portfolio. To launch all the same, press Launch again.";
 export const JUST_OPENED = "Your market on this token has just opened, launched in another tab or browser. No second one was paid for. To make another all the same, press Launch again.";
 export const UNCHECKED = "Your other markets could not be checked, so no market was paid for. Press Launch again in a moment.";
 /** the refusals a creator can meet in the price step, in plain words */
@@ -202,7 +202,7 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
   }
   // From here on the launch can be finished whatever happens: its accounts are there, and only this browser has their keys. The market and the buffer go into them once: a second time they are not empty
   try {
-    signatures.push(batch ? await sendStep(d, batch, 1, "Creating the market and its loss buffer…") : (await runPlan({ ...d, sender: from_(from ? 0 : 1) }, "Creating the market and its loss buffer…", async () => plans[from ? 0 : 1]!)).signature);
+    signatures.push(batch ? await sendStep(d, batch, 1, "Creating the market and its insurance fund…") : (await runPlan({ ...d, sender: from_(from ? 0 : 1) }, "Creating the market and its insurance fund…", async () => plans[from ? 0 : 1]!)).signature);
     return done(true);
   } catch (e) {
     const now = await readTokenLaunch(d.ctx, creator, record, keys.receipt.publicKey).catch(() => null); // another tab may have done this very step: the chain says so
@@ -367,7 +367,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
 
   const market = st.market!;
   if (st.stage === "market") {
-    const buffered = !!st.buffered, label = buffered ? "Setting its price…" : "Setting its price and loss buffer…";
+    const buffered = !!st.buffered, label = buffered ? "Setting its price…" : "Setting its price and insurance fund…";
     let step: Promise<{ signature: string }>, openAt = batch ? batch.plans.length - 1 : 1;
     if (batch) { on("price"); step = sendStep(d, batch, openAt - 1, label).then((signature) => ({ signature })); }
     else {

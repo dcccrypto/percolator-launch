@@ -128,12 +128,12 @@ export function whyNoMore(l: Lever, most: bigint): string {
     // the price servers' limit follows the token's own pools and starts small on a new market (a tenth of its target an hour): more liquidity here would not raise it
     const free = l.capUsd == null ? null : limitsView(priced({ ...l, capUsd: undefined })), young = free !== null && (l.buys ? free.roomBuy : free.roomSell) > pool && qty === pool;
     if (young) return room < U ? "This side of the market is full right now. More room opens as others close, and each hour while the market is new." : `This market can only take about ${dollars(room)} more on this side right now. A new market takes more each hour.`;
-    return room < U ? "This side of the market is full right now. More room opens as others close or as liquidity grows." : `This market can only take about ${dollars(room)} more on this side right now. It takes more as liquidity grows.`;
+    return room < U ? "This side of the market is full right now. More room opens as others close or as the vault grows." : `This market can only take about ${dollars(room)} more on this side right now. It takes more as the vault grows.`;
   }
   if (most === 0n) return l.held > 0n ? "Your position already uses all the leverage your money allows. Add money to make it larger." : turns > 0n ? "After closing, there is too little money to open the other side. Add more." : "This is too little money for any position here. Add more.";
   // the margin refuses it: the market's limit, or more because the order is large for the pool (with what the side already holds)
   const at = previewOrder(input, { buys: l.buys, qty: turns + most, equity: HUGE });
-  if (at.ok && at.imrBps > max(v.baseImrBps, m.imBps)) return "With this order the side is large for the pool, so a larger position needs more of your money behind it.";
+  if (at.ok && at.imrBps > max(v.baseImrBps, m.imBps)) return "With this order the side is large for the vault, so a larger position needs more of your money behind it.";
   return marketLeverage(input).why;
 }
 
@@ -146,6 +146,6 @@ export function marketLeverage(input: LimitsInput): { x100: bigint; why: string 
   if (v.stress > 0) return say(`The limit is ${xs(x100)} for now, while the market recovers from losses.`);
   if (v.maxLevX100 < v.targetX100) return say(`The limit is ${xs(x100)} now. It rises 1x at a time, up to ${xs(v.targetX100)}.`);
   const lt = liveTarget(input), nextLev = lt.tier < 3 ? c.lev[lt.tier] : undefined, lambda = c.lambdaBps < BPS ? c.lambdaBps : BPS;
-  if (nextLev !== undefined && nextLev > x100 && lt.bookDepth < c.thr[lt.tier]! && lambda > 0n) return say(`The limit is ${xs(x100)}. ${xs(nextLev < core ? nextLev : core)} needs about ${dollars(cdiv(c.thr[lt.tier]! * BPS, lambda))} of liquidity in this market; it has ${dollars(input.lpEquity)}.`);
-  return say(`The limit is ${xs(x100)} right now. It depends on the market's liquidity and on how deep the token's own pools are.`);
+  if (nextLev !== undefined && nextLev > x100 && lt.bookDepth < c.thr[lt.tier]! && lambda > 0n) return say(`The limit is ${xs(x100)}. ${xs(nextLev < core ? nextLev : core)} needs about ${dollars(cdiv(c.thr[lt.tier]! * BPS, lambda))} in this market's vault; it has ${dollars(input.lpEquity)}.`);
+  return say(`The limit is ${xs(x100)} right now. It depends on the market's vault and on how deep the token's own pools are.`);
 }
