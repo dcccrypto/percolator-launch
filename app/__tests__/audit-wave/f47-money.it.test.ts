@@ -89,16 +89,17 @@ describe.skipIf(!SDK)("F47: from wallet to wallet on the real programs", () => {
   it("money that waits is used first: the next order takes only the rest from the wallet", async () => {
     const t = await world(); await t.put(100n * U); const v = (await t.view())!; expect(freeOf(v.account, null, v.core)).toBe(100n * U); await t.put(150n * U); expect(t.has()).toBe(HAS - 250n * U); expect(await t.order(2n * U, false)).toMatchObject({ ok: true }); await t.order(po.ALL, true, true); await t.out(-2n * U); expect(HAS - t.has()).toBeLessThan(10n * U);
   });
-  it("forty steps by dice: at every one the wallet and the vault together hold the same atoms, and at the end all of it is back but the costs", async () => {
-    const t = await world(); let seed = 4747, costs = 0n; const r = (n: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return seed % n; };
-    for (let i = 0; i < 40; i++) {
+  it("a hundred and twenty steps by dice, longs and shorts: at every one the wallet and the vault together hold the same atoms, and at the end all of it is back but the costs", async () => {
+    const t = await world(); let seed = 4747, costs = 0n; const r = (n: number) => { seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648; return (seed >> 12) % n; /* the low bits of such a generator only take turns: no short was ever thrown */ }, sides = { long: 0, short: 0 };
+    for (let i = 0; i < 120; i++) {
       const v = await t.view(), held = v ? heldOf(v) : 0n, size = abs(held);
-      if (!held) { const m = BigInt(20 + r(300)) * U; await t.put(m); if (!(await t.order((m * U) / PRICE, r(2) === 0)).ok) { await t.go(planLeave(t.base)); } costs += m / 50n; }
+      if (!held) { const m = BigInt(20 + r(300)) * U; await t.put(m); const long = r(2) === 0; if ((await t.order((m * U) / PRICE, long)).ok) sides[long ? "long" : "short"]++; else await t.go(planLeave(t.base)); costs += m / 50n; }
       else if (r(3) === 0) { const m = BigInt(10 + r(100)) * U; await t.put(m); await t.order((m * U) / PRICE, held > 0n); costs += m / 50n; }
       else { const part = [25n, 50n, 100n][r(3)]!; if ((await t.order(part === 100n ? po.ALL : (size * part) / 100n, held < 0n, true)).ok) await t.out(held); }
       t.later(5n);
     }
     const v = await t.view(); if (v && heldOf(v)) { const held = heldOf(v); expect(await t.order(po.ALL, held < 0n, true)).toMatchObject({ ok: true }); await t.out(held); } else if (v) await t.go(planLeave(t.base));
+    expect(sides.long).toBeGreaterThan(2); expect(sides.short).toBeGreaterThan(2);
     expect(await t.view()).toBeNull(); expect(HAS - t.has()).toBeGreaterThan(0n); expect(HAS - t.has()).toBeLessThan(costs);
-  }, 90_000);
+  }, 180_000);
 });

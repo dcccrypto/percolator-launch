@@ -28,7 +28,7 @@ const view = (o: { side?: "long" | "short"; size?: bigint; money?: bigint } = {}
 type Sent = { qty: bigint; worst: bigint; buys: boolean; reduceOnly: boolean; money: bigint | null };
 let sent: Sent[];
 const desk = (o: object = {}) => ({ view: view(), readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null,
-  trade: async (w: Omit<Sent, "money">, first?: { amount: bigint }) => { sent.push({ ...w, money: first ? first.amount : null }); return true; }, close: async () => true, ...o }) as unknown as SeatDesk;
+  trade: async ({ of: _of, ...w }: Omit<Sent, "money"> & { of?: bigint }, first?: { amount: bigint }) => { sent.push({ ...w, money: first ? first.amount : null }); return true; }, close: async () => true, ...o }) as unknown as SeatDesk;
 const show = (d = desk(), it0 = item(), buys = true) => render(<SeatTicket it={it0} d={d} buys={buys} setBuys={() => {}} />);
 const el = (id: string) => screen.getByTestId(id) as HTMLInputElement, text = (id: string) => screen.queryByTestId(id)?.textContent ?? null, set = (id: string, value: string | number) => fireEvent.change(el(id), { target: { value: String(value) } }), press = (id: string) => fireEvent.click(el(id));
 const size = () => Number(el("seat-size-input").value), worthShown = () => Number((text("seat-size") ?? "").split("≈")[0]!.replace(/[^0-9.]/g, ""));

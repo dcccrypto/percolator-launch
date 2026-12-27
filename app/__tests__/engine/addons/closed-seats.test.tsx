@@ -12,7 +12,7 @@ vi.mock("@/lib/engine/addons/views/read", async (o) => ({ ...(await o<object>())
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 vi.mock("@/lib/engine/addons/seat/plans", () => {
   const p = (label: string) => async (a: { pool: unknown }) => { h.sent.push(label === "take" || label === "part" ? a.pool : label); return { label, instructions: [], signers: [], ...(label === "take" ? { amount: 42_000_000n, closes: true } : {}) }; };
-  return { onPyth: async () => false, planOf: Object.fromEntries(["close", "again", "all", "finish", "cancel", "clear", "end", "take", "part"].map((x) => [x, p(x)])) };
+  return { onPyth: async () => false, planLeave: p("take"), planOf: Object.fromEntries(["close", "again", "all", "finish", "cancel", "clear", "end", "take", "part"].map((x) => [x, p(x)])) };
 });
 vi.mock("@/lib/engine/addons/seat/read", async (orig) => ({ ...(await orig<object>()), seatAfter: async () => ({ held: h.stays ? h.left : 0n, asked: h.stays && h.left < 5n }), readSeatView: async () => ({ account: { positions: h.owed ? [] : [{ side: "long", size: 5n }] } }) }));
 vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<unknown>) => { const done = {  plan: await plan(), signature: "S" }; if (h.refuse) throw new Error(h.refuse); return done; } }));
