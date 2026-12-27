@@ -62,7 +62,7 @@ const CloseThere: FC<{ r: PositionRow; onClose: () => void; refresh: () => Promi
   useOrderToast(d, r.name, () => "");
   return (
     <Dialog open onClose={onClose} title={held ? `Close ${r.name}` : `${r.name}: your money`} testid="close-there">
-      {d.view === undefined ? (d.readError ? <p className="py-2 text-soft">{d.readError}</p> : <Rows n={2} h={40} />) : held ? <SeatClose it={it} d={d} /> : <><p className="pb-2">This position is closed. The money stays in its market until you take it out.</p><SeatMoney d={d} it={it} live={r.live ?? undefined} /></>}
+      {d.view === undefined ? (d.readError ? <p className="py-2 text-soft">{d.readError}</p> : <Rows n={2} h={40} />) : held ? <SeatClose it={it} d={d} /> : <><p className="pb-2">This position is closed.</p><SeatMoney d={d} it={it} live={r.live ?? undefined} /></>}
     </Dialog>
   );
 };

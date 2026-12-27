@@ -2,7 +2,7 @@
 
 /**
  * Portfolio: the wallet's money in markets that are on no list any more: ended and closed, or taken off. It is theirs, so it is found on the
- * chain, and here it can be got out: close the position, then withdraw. Neither needs a price server, only the wallet.
+ * chain, and here it can be got out: close the position, then send the money to the wallet. Neither needs a price server, only the wallet.
  */
 import { useEffect, type FC, type ReactNode } from "react";
 import useSWR from "swr";
@@ -34,13 +34,13 @@ const AFTER_PRESS = [1_500, 4_000, 8_000, 14_000, 22_000];
 const BUTTON: Record<Step, { id: string; label: string; said: string }> = {
   close: { id: "close", label: "Close position", said: ASKED }, again: { id: "close", label: "Close position", said: ASKED },
   all: { id: "all", label: "Close all of it", said: ASKED },
-  finish: { id: "finish", label: "Finish the close", said: "Your position is closed. Now withdraw." }, cancel: { id: "cancel", label: "Cancel the close", said: "The close you asked for is cancelled." },
-  clear: { id: "clear", label: "Clear the position", said: "Cleared away. Now withdraw." }, end: { id: "end", label: "End the market and leave", said: "The market has ended and your position is out. Now withdraw." },
-  take: { id: "take", label: "Withdraw all", said: "Withdrawn to your wallet." }, part: { id: "take", label: "Withdraw free", said: "Withdrawn to your wallet." },
+  finish: { id: "finish", label: "Finish the close", said: "Your position is closed. Now send your money to your wallet." }, cancel: { id: "cancel", label: "Cancel the close", said: "The close you asked for is cancelled." },
+  clear: { id: "clear", label: "Clear the position", said: "Cleared away. Now send your money to your wallet." }, end: { id: "end", label: "End the market and leave", said: "The market has ended and your position is out. Now send your money to your wallet." },
+  take: { id: "take", label: "Send to wallet", said: "It is in your wallet." }, part: { id: "take", label: "Send what is free to wallet", said: "It is in your wallet." },
 };
 
 /** without a position there is nothing to leave with */
-const buttonOf = (step: Step, holds: boolean) => (step === "end" && !holds ? { id: "end", label: "End the market", said: "The market has ended. Now withdraw." } : BUTTON[step]);
+const buttonOf = (step: Step, holds: boolean) => (step === "end" && !holds ? { id: "end", label: "End the market", said: "The market has ended. Now send your money to your wallet." } : BUTTON[step]);
 /** why it waits, and what can be done about it */
 const whyOf = (s: Pick<Left, "wait" | "steps" | "endIn">): string | null => {
   const ends = s.steps.includes("end"), left = s.endIn !== undefined ? slotsToText(s.endIn) : null;
