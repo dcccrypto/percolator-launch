@@ -229,9 +229,9 @@ describe("a market that is on no list keeps its token and its unit (ux-eyes: PEN
     expect(asideOf(shown, k().toBase58())).toBeUndefined();
     expect(openBlockLine(asideOf(shown, at)!)).toBeTruthy(); // it only closes
   });
-  it("an address on no list is answered at once: nothing there, a market of this exchange, or one from before", async () => {
+  it("an address on no list is answered at once: nothing there, a market of this exchange, or one of another that no page of this app reads", async () => {
     const now = world().market.toBase58(), was = world({ dex: k() }).market.toBase58();
-    expect(await Promise.all([k().toBase58(), feedKey.toBase58(), now, was].map((x) => readThere(ctx(), x)))).toEqual(["nothing", "nothing", "new", "before"]);
+    expect(await Promise.all([k().toBase58(), feedKey.toBase58(), now, was].map((x) => readThere(ctx(), x)))).toEqual(["nothing", "nothing", "new", "nothing"]);
   });
 });
 

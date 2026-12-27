@@ -23,7 +23,7 @@ describe("the token service's allowance", () => {
     for (let i = 0; i < 250; i++) w.add({ symbol: `JUNK${i}` });
     const mine = w.add({ symbol: "ALICE" }).mint;
     let refused = 0;
-    for (let i = 0; i < 25; i++) refused += (await searchTokens(`junk${i}`, cfg, w.fetch, NOW, "203.0.113.50")).filter((x) => x.check.later).length;
+    for (let i = 0; i < 25; i++) refused += await searchTokens(`unk${i}`, cfg, w.fetch, NOW, "203.0.113.50").then((r) => r.filter((x) => x.check.later).length, () => 1); // no word of its own left, or no look at the pools
     expect(refused).toBeGreaterThan(0); // it did use up its own part
     const [hers] = await searchTokens("alice", cfg, w.fetch, NOW, "198.51.100.9");
     expect(hers).toMatchObject({ mint: mine, check: { status: "ok" } }); expect(hers!.check.later).toBeUndefined();
@@ -36,9 +36,10 @@ describe("the token service's allowance", () => {
     const asked = await Promise.allSettled(Array.from({ length: 93 }, () => ask(w.add().mint, "203.0.113.50")));
     expect(asked.filter((x) => x.status === "fulfilled").length).toBe(DEX_PARTS.asked.caller);
     expect((await ask(w.add().mint, "198.51.100.9")).status).toBe("unfunded");
-    // even many addresses together: the paid launch still goes through
-    for (let i = 0; i < 12; i++) await Promise.allSettled(Array.from({ length: 20 }, () => ask(w.add().mint, `203.0.113.${100 + i}`)));
-    await expect(ask(w.add().mint, "198.51.100.10")).rejects.toThrow(/busy/);
+    // a dozen addresses with a script leave the first quotes of others; with many more the part is used up, and the paid launch still goes through
+    const flood = async (n: number) => { for (let i = 0; i < n; i++) await Promise.allSettled(Array.from({ length: 20 }, () => ask(w.add().mint, `203.0.${113 + n}.${100 + i}`))); };
+    await flood(12); expect((await ask(w.add().mint, "198.51.100.11")).status).toBe("unfunded");
+    await flood(40); await expect(ask(w.add().mint, "198.51.100.10")).rejects.toThrow(/busy/);
     const { mint } = w.add(); c.fund(mint); expect((await ask(mint, "198.51.100.9", false)).status).toBe("created");
   });
   it("a launch without the rent is a question like a quote: saying it is no quote opens nothing", async () => {
@@ -49,8 +50,9 @@ describe("the token service's allowance", () => {
     expect(DEX_PARTS.other.all + DEX_PARTS.asked.all).toBeLessThanOrEqual(240);
     const f = vi.fn(async () => new Response("[]")) as unknown as typeof fetch;
     const got = await Promise.allSettled(Array.from({ length: 200 }, () => dexFetch("https://x.test", undefined, f, "other", "unknown")));
-    expect(got.filter((x) => x.status === "fulfilled")).toHaveLength(DEX_PARTS.other.all);
-    await expect(collectFacts([key()], w.fetch, [], true, { who: "a" })).resolves.toMatchObject([{ busy: true }]);
+    expect(got.filter((x) => x.status === "fulfilled")).toHaveLength(DEX_PARTS.other.many); // they are nobody's first: what is kept for those stays
+    await expect(collectFacts([key()], w.fetch, [], true, { who: "a" })).resolves.toMatchObject([{ busy: false }]);
+    expect((await Promise.allSettled(Array.from({ length: 200 }, () => dexFetch("https://x.test", undefined, f)))).filter((x) => x.status === "fulfilled")).toHaveLength(DEX_PARTS.other.all - DEX_PARTS.other.many - 1); // the server's own
   });
 });
 

@@ -232,10 +232,10 @@ describe("the press", () => {
     h.flow.mockRejectedValueOnce(new LaunchPaused(OPEN_UNTOLD)).mockReturnValue(new Promise(() => {})); await picked(); fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[0]![1]).not.toHaveProperty("another"); expect(text("launch-error")).toBe(OPEN_UNTOLD);
     fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[1]![1]).toMatchObject({ another: true });
   });
-  it("a token not judged yet is not called impossible, and is asked about again", async () => {
-    searches.push(async () => json({ results: [{ ...token(good, "BONK", "refused", ["Checked again in a moment."]), check: { status: "refused", tier: null, flags: [], reasons: ["Checked again in a moment."], later: true } }] }));
-    await open(); await search("bonk"); expect(screen.getByTestId(`token-pick-${good}`).textContent).toBe("Checking");
-    await tick(SEARCH_AGAIN_MS[0]! + 100); expect(screen.getByTestId(`token-pick-${good}`).textContent).toBe("Pick");
+  it("a token not judged yet is not called impossible: it is asked about again, and can be picked meanwhile (the quote looks at it)", async () => {
+    searches.push(async () => json({ results: [{ ...token(good, "BONK", "refused", ["Not checked yet. Pick it, and it is checked at once."]), check: { status: "refused", tier: null, flags: [], reasons: ["Not checked yet. Pick it, and it is checked at once."], later: true } }] }));
+    await open(); await search("bonk"); expect((screen.getByTestId(`token-pick-${good}`) as HTMLButtonElement).disabled).toBe(false); expect(screen.getByTestId(`token-result-${good}`).textContent).toMatch(/Not checked yet/);
+    await tick(SEARCH_AGAIN_MS[0]! + 100); expect(screen.getByTestId(`token-result-${good}`).textContent).not.toMatch(/Not checked yet/); expect(screen.getByTestId(`token-pick-${good}`).textContent).toBe("Pick");
   });
   it("one whose first transaction may still land says that it is not known", async () => { h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: {}, unsure: true }]; await open(); await tick(20); expect(screen.getByTestId("launch-panel").textContent).toMatch(/not known yet whether the first step, which only makes empty accounts, reached the network\. There is no market yet\./); });
   it("without a wallet there is a connect button and no launch", async () => { h.wallet = { publicKey: null }; await picked({ usdcBalance: undefined }); expect(screen.queryByTestId("launch-submit")).toBeNull(); expect(screen.getByText("Connect")).toBeTruthy(); });

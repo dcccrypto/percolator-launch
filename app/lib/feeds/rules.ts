@@ -33,6 +33,8 @@ export interface RuleConfig {
 export const SERVERS_SIDE_USD = 5_000;
 /** a second pool is a source only with at least this share of the first one's depth: a small pool that drifts would stop the feed */
 export const SECOND_POOL_SHARE = 0.25;
+/** and with this part of its age (a week is enough beside any): anybody can make a pool, and money that has to lie in one for so long is not put there to set one price */
+export const SECOND_POOL_AGE = 0.5;
 const BASE: RuleConfig = {
   minLiquidityUsd: 25_000, standardLiquidityUsd: 100_000, minAgeHours: 24, newAgeHours: 7 * 24, maxDisagreement: 0.02,
   minQuoteSideUsd: 5_500, leastCapUsd: 0, perIpPerHour: 5, oneEachFrom: 5, globalPerHour: 10, wakesPerHour: 5, oneWakeEach: true, maxFeeds: 100, maxAccounts: 300, minAdminLamports: 200_000_000,
@@ -133,9 +135,11 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   // the listed pools. The servers want two to agree all the time, and take the middle one of three: so three when there are three, and one deep pool rather than two
   const listable = usable.filter((p) => p.feeBp !== null), first = listable[0];
   // two pools on opposite sides of the reference are not a pair
-  const others = first ? listable.slice(1).filter((p) => counted(p) >= SECOND_POOL_SHARE * counted(first) && agree(first, p)) : [];
+  const ageOf = (p: PoolFact) => (p.createdAtMs === null ? 0 : (nowMs - p.createdAtMs) / 3_600_000), settled = first ? Math.min(cfg.newAgeHours, SECOND_POOL_AGE * ageOf(first)) : 0;
+  const others = first ? listable.slice(1).filter((p) => counted(p) >= SECOND_POOL_SHARE * counted(first) && agree(first, p) && ageOf(p) >= settled) : [];
   const second = others.find((p) => p.dex !== first!.dex) ?? others[0];
-  const rest = others.filter((p) => p !== second), third = rest.find((p) => p.dex !== first!.dex && p.dex !== second!.dex) ?? rest[0];
+  // Of three the servers take the middle price, so two pools of one stranger would decide it. They count only with at least as much money as the first pool: then it is no cheaper than pushing that one
+  const rest = others.filter((p) => p !== second && counted(p) + counted(second!) >= counted(first!)), third = rest.find((p) => p.dex !== first!.dex && p.dex !== second!.dex) ?? rest[0];
   const off = total(backed.filter((p) => !onPrice(p)));
   // alone only if it passes by itself what two would have to: old enough, and more than every pool that is off the price
   const alone = !!first && counted(first) >= cfg.standardLiquidityUsd && counted(first) > off && old(first);
@@ -158,7 +162,7 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
     flags: FLAGS.filter((x) => has[x]), reasons: [], /* pools that are off the price are said for what they hold: "depth 0" would be a second, wrong reason */ liquidityUsd: liquidityUsd || total(backed), ageHours, unitExp: null, ...capFor(picked, cfg), pools: [],
   };
   const no = (r: string) => { out.reasons.push(r); };
-  if (f.unchecked) { out.tier = null; out.flags = []; no(f.busy ? "Checked again in a moment." : "This token could not be checked right now. Try again in a minute."); return out; }
+  if (f.unchecked) { out.tier = null; out.flags = []; no(f.busy ? "Not checked yet. Pick it, and it is checked at once." : "This token could not be checked right now. Try again in a minute."); return out; }
   if (([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(f.mint)) { no("SOL, USDC and USDT are what token prices are measured in, so they cannot get a feed of this kind."); return out; }
   // LONGTAIL-LAUNCH.md: markets here are for tokens without a big-exchange feed. A wrapped or staked big coin is that coin's market again
   if (f.follows) { out.tier = null; no(f.follows === "a dollar" ? `${f.symbol} is made to stay at a dollar, so there is nothing to trade. Pick a token with a price of its own.` : `${f.symbol} follows the price of ${f.follows}, which big exchanges already trade. Markets here are for tokens that no big exchange prices yet: pick another one.`); return out; }

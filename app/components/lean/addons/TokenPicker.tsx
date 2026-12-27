@@ -71,8 +71,8 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
     return () => { alive = false; clearTimeout(t); };
   }, [query, tries]);
   const pick = (t: TokenResult) => { setQ(""); setRes(null); onPick(t); };
-  // a whole mint address names one token: when it can have a market there is nothing left to choose
-  const only = res?.results?.length === 1 && res.q === query && res.results[0]!.mint === query && res.results[0]!.check.status === "ok" ? res.results[0]! : null;
+  // a whole mint address names one token: when it can have a market, or is not checked yet (the quote does that), there is nothing left to choose
+  const only = res?.results?.length === 1 && res.q === query && res.results[0]!.mint === query && (res.results[0]!.check.status === "ok" || res.results[0]!.check.later) ? res.results[0]! : null;
   useEffect(() => { if (only) pick(only); }, [only]); // eslint-disable-line react-hooks/exhaustive-deps
   if (off) return <p data-testid="token-search-off" className="text-soft">Launching a market is not open on this network yet.</p>;
   return (
@@ -95,7 +95,7 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
                   {/* one sentence: the reason that matters most comes first (rules.ts) */}
                   {!ok && <p data-testid={`token-reasons-${t.mint}`} className={`mt-1 ${later ? "text-soft" : "text-warn"}`} title={t.check.reasons.join(" ")}>{t.check.reasons[0]}</p>}
                 </div>
-                <Button kind={ok ? "act" : "plain"} data-testid={`token-pick-${t.mint}`} className={ok ? "max-sm:w-full" : "max-sm:!hidden"} disabled={!ok} onClick={() => pick(t)}>{ok ? "Pick" : later ? "Checking" : "Not possible"}</Button>
+                <Button kind={ok ? "act" : "plain"} data-testid={`token-pick-${t.mint}`} className={ok || later ? "max-sm:w-full" : "max-sm:!hidden"} disabled={!ok && !later} onClick={() => pick(t)}>{ok || later ? "Pick" : "Not possible"}</Button>
               </li>
             );
           })}

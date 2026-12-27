@@ -39,7 +39,7 @@ describe("Idea #4: Shared 500-entry cache in collect.ts lets search queries evic
 
     // 2. Attacker sends 501 distinct search queries -> evicts 'verified' (FIFO CACHE_MAX = 500)
     for (let i = 0; i < 501; i++) {
-      await jupSearch(`spam${i}`, mockFetch);
+      await jupSearch(`spam${i}`, mockFetch, `198.51.${i >> 8}.${i & 255}`).catch(() => {}); // most are over the minute's words: they push nothing out either
     }
 
     // 3. Another token check now misses the 1-hour 'verified' cache and re-downloads the entire 5MB verified list!

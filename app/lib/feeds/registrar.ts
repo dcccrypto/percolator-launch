@@ -102,7 +102,7 @@ export type RegisterResult =
   | { status: "unavailable"; error: string };
 const unavailable = (error: string): RegisterResult => ({ status: "unavailable", error });
 /** said before anybody pays. Whoever has paid already is told by the page that the rent stays */
-export const NO_ROOM = "No room for new tokens now: the price servers follow only so many at once, and every place is taken. Try again in an hour: a token without a market gives its place back on its own.";
+export const NO_ROOM = "No room for new tokens now: the price servers follow only so many at once, and every place is taken. A token without a market gives its place back about an hour after it was started; while all of them have markets, none comes free.";
 const full: RegisterResult = { status: "full", error: NO_ROOM };
 export const NOT_HERE = "not available on this deployment";
 
@@ -442,13 +442,16 @@ async function spreadFor(d: Deps, mint: string, v: Pick<Verdict, "ageHours" | "p
   return proposedSpreadBps(age, swing, newAge);
 }
 
-const DRY = `This token's price feed was made from pools that hold less than ${usd(SERVERS_SIDE_USD)} on a side now, and a feed keeps its pools for good. So thin a pool is pushed for next to nothing, so it cannot get a new market for now.`;
-/** none of the pools that the feed was made from can give it a price: one with too little on a side is pushed for next to nothing. One that is not among the token's 30 deepest has next to nothing */
-const isDry = (e: FeedEvent, pools: TokenFacts["pools"]): boolean => !kept(e, pools).length;
+const DRY = `This token's price feed reads pools of which too many hold less than ${usd(SERVERS_SIDE_USD)} on a side now, and a feed keeps its pools for good. So thin a pool is pushed for next to nothing, so this token cannot get a new market for now.`;
+/** The pools that decide the feed's price are too thin: one of one, one of two (they have to agree), two of three (the middle one counts). A pool with too little on a side is pushed for next to nothing. One that is not among the token's 30 deepest has next to nothing */
+const isDry = (e: FeedEvent, pools: TokenFacts["pools"]): boolean => kept(e, pools).length < Math.floor(e.p.length / 2) + 1;
+/** a pool with nothing in it at all: the price servers say nothing for the whole token then, also when the others are good. A feed that is pushed now shows that it is not so */
+const isEmpty = (e: FeedEvent, pools: TokenFacts["pools"]): boolean => e.p.some(([, at]) => !pools.some((p) => p.pool === at && Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) > 0));
+const EMPTY = "One of the pools that this token's price feed reads is empty now, and a feed keeps its pools for good. Its price servers say nothing then, so this token cannot get a new market for now.";
 /** the feed's pools that hold enough on both sides */
 const kept = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] =>
   pools.filter((p) => e.p.some(([, at]) => p.pool === at) && Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= SERVERS_SIDE_USD);
-/** a sleeping feed is not woken while the pools it reads give no price (two apart; of three the servers take the middle one), or one away from where most of the token's pool money is */
+/** no new market on a feed, asleep or running, while the pools it reads give no price (two apart; of three the servers take the middle one), or one away from where most of the token's pool money is */
 function isApart(e: FeedEvent, f: TokenFacts, cfg: RuleConfig, now: number): boolean {
   const own = f.pools.filter((p) => e.p.some(([, at]) => p.pool === at)).map((p) => p.priceUsd).sort((a, b) => a - b), n = own.length;
   if (!n || (n === 2 && apart(own[0]!, own[1]!, cfg.maxDisagreement))) return n > 0;
@@ -458,33 +461,42 @@ function isApart(e: FeedEvent, f: TokenFacts, cfg: RuleConfig, now: number): boo
 /** the pools the feed keeps for good, as far as they can be listed: what its cap is counted over */
 const listedOf = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] => pools.filter((p) => p.dex !== "md" && e.p.some(([, at]) => p.pool === at));
 const APART = "The pools that this token's price feed reads are more than 2% from the token's price in its other pools, or from each other, right now, so a market would start at the wrong one. Try again later.";
+/** a running feed's price that is this far from the token's own pools is not one to start a market at. More than the 2% between pools: what the pools say here can be a minute old, and a token moves */
+export const FEED_OFF = 0.05;
+/** a token whose feed runs is not held up by the token services: this long, then what our own price servers wrote on the chain is the answer */
+export const LIVE_WAIT_MS = 3_000;
+const OFF = "This token's price feed is more than 5% from the price in its pools right now, so a market would start at the wrong one. Try again in a few minutes.";
 /**
  * An existing feed: checked again before another market is built on it, with half the liquidity floor (a token near the floor must not flip between yes and no). A token
- * that collapsed since is refused; markets already on the feed keep it. A lookup that fails says nothing about the token: a quote on a running feed is answered with the test floor.
- * A launch is not: it takes its cap from this answer for good, so it waits until the token can be looked at. Woken if nobody pushes it, and only on the same fresh facts a new feed needs.
+ * that collapsed since is refused; markets already on the feed keep it. A lookup that fails says nothing about the token. A feed that runs needs none: its price and the most that may be open
+ * on it today stand on the chain, written every few seconds by the price servers, which read the pools themselves. So nobody can stop a quote or a launch on it by using up a service.
+ * One that sleeps is woken only on the same fresh facts a new feed needs.
  */
 async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number, ip: string, quote: boolean): Promise<RegisterResult> {
   const { publishSlot } = account;
   const e = rec.event, cfg = d.cfg ?? RULES.devnet, feed = new PublicKey(e.f);
   // half the floor, and half the room above what the servers need: a token near either must not flip between yes and no
   const half = { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2, minQuoteSideUsd: (cfg.minQuoteSideUsd + SERVERS_SIDE_USD) / 2 };
-  const v = await collectFacts([e.m], d.fetch, [], false, { who: ip }).then(([f]) => (f!.unchecked ? null : { ...judge(f!, half, now), own: capFor(listedOf(e, f!.pools), cfg), priceUsd: listedOf(e, f!.pools)[0]?.priceUsd ?? f!.jupPriceUsd ?? null, dry: isDry(e, f!.pools), apart: isApart(e, f!, half, now) })).catch(() => null);
-  if (v?.status === "refused") return { status: "refused", reasons: v.reasons };
-  if (!v && !quote) return unavailable("This token cannot be checked right now. Try again shortly.");
-  // cap from what the feed's own pools hold and trade today; if that cannot be read, only the test floor is known. Never above the cap the feed itself was given: the programs hold every market to that one
-  const today = v ? v.own : { oiCapUsd: cfg.leastCapUsd, ...(cfg.leastCapUsd ? { testOnly: true as const } : {}) }, own = Number(account.capUsd / 1_000_000n);
   // a feed that is pushed now has the price the programs will check the cap against; an outside price is only for one that is not
-  const slot = BigInt(await d.conn.getSlot("confirmed")), live = publishSlot !== 0n && slot - publishSlot <= STALE_SLOTS;
-  const terms: Terms = { oiCapUsd: Math.min(today.oiCapUsd, own), ...(today.testOnly && today.oiCapUsd <= own ? { testOnly: today.testOnly } : {}), spreadBps: await spreadFor(d, e.m, v), priceUsd: live && account.limPrice > 0n ? Number(account.limPrice) * 10 ** e.u : v?.priceUsd ?? null };
+  const slot = BigInt(await d.conn.getSlot("confirmed")), live = publishSlot !== 0n && slot - publishSlot <= STALE_SLOTS, says = live && account.limPrice > 0n;
+  const looked = collectFacts([e.m], d.fetch, [], false, { who: ip, now: says }).then(([f]) => (f!.unchecked ? null : { ...judge(f!, half, now), own: capFor(listedOf(e, f!.pools), cfg), priceUsd: listedOf(e, f!.pools)[0]?.priceUsd ?? f!.jupPriceUsd ?? null, dry: isDry(e, f!.pools), empty: isEmpty(e, f!.pools), apart: isApart(e, f!, half, now), price: ownPrice(f!.pools.filter((p) => p.dex !== "md"), half, now).ref?.priceUsd ?? null })).catch(() => null);
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const v = says ? await Promise.race([looked, new Promise<null>((r) => { late = setTimeout(() => r(null), LIVE_WAIT_MS); })]).finally(() => clearTimeout(late)) : await looked;
+  if (v?.status === "refused") return { status: "refused", reasons: v.reasons };
+  if (!v && !quote && !says) return unavailable("This token cannot be checked right now. Try again shortly.");
+  // Cap from what the feed's own pools hold and trade today. If that cannot be read: a running feed's own cap is of today, for a sleeping one only the test floor is known. Never above the cap on the feed itself: the programs hold every market to that one
+  const own = Number(account.capUsd / 1_000_000n), floor = { oiCapUsd: cfg.leastCapUsd, ...(cfg.leastCapUsd ? { testOnly: true as const } : {}) }, today = v ? v.own : says && own > cfg.leastCapUsd ? { oiCapUsd: own } : floor;
+  const terms: Terms = { oiCapUsd: Math.min(today.oiCapUsd, own), ...(today.testOnly && today.oiCapUsd <= own ? { testOnly: today.testOnly } : {}), spreadBps: await spreadFor(d, e.m, v), priceUsd: says ? Number(account.limPrice) * 10 ** e.u : v?.priceUsd ?? null };
   const ready: RegisterResult = { status: "ready", ...view(e), ...terms };
   // no floor where the money is real: a cap under the smallest order's is no market
   const short: RegisterResult | null = terms.oiCapUsd >= LEAST_MARKET_CAP_USD ? null : v ? { status: "refused", reasons: [TOO_LITTLE] } : unavailable("This token cannot be checked right now. Try again shortly.");
-  if (live) return short ?? ready;
-  if ((await d.places?.())?.waiting.has(e.f)) return full; // awake, but over the servers' limit: no price would come
-  // whoever asks would pay, or wait three minutes, for a price that cannot come
+  if (!live && (await d.places?.())?.waiting.has(e.f)) return full; // awake, but over the servers' limit: no price would come
+  // whoever asks would pay, or wait three minutes, for a price that cannot come; and a feed that runs is at whatever price its pools have: a market would start at that one
   if (v?.dry) return { status: "refused", reasons: [DRY] };
+  if (v?.empty && !live) return { status: "refused", reasons: [EMPTY] };
   if (v?.apart) return { status: "refused", reasons: [APART] };
   if (short) return short;
+  if (live) return says && v?.price && apart(terms.priceUsd!, v.price, FEED_OFF) ? { status: "refused", reasons: [OFF] } : ready;
   // creation counts as a wake, and at most one wake per feed per 5 min
   const recent = (at: number) => { const m = mine.get(e.f); return at - Math.max(m && !m.failed ? m.at : 0, rec.createdAt * 1000) < WAKE_EVERY_MS; };
   if (recent(now)) return ready;
