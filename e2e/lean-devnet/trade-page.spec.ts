@@ -80,6 +80,11 @@ test("the trade page from the first look to the money out", async ({ page, conte
     const sent = page.waitForResponse((r) => !!r.request().postData()?.includes('"sendTransaction"'), { timeout: 60_000 }); await id(page, "seat-submit").click(); await sent; await page.reload();
     const t = await told(page, "failed", "Your deposit is in. The order was not sent.", 60_000); await expect(held(page)).toHaveCount(0); return t;
   });
+  await step(page, "more money than is here: the wallet brings the rest with the order", async () => {
+    if (PHONE) await page.keyboard.press("Escape"); const a = signer.approvals; await ticket(page, "long"); await quiet(page); await id(page, "seat-money").fill("90"); await expect(id(page, "seat-money-from")).toHaveText("$50.00 from here, $40.00 from your wallet", { timeout: 45_000 }); await id(page, "seat-lever").focus(); await page.keyboard.press("Home");
+    await expect(id(page, "seat-submit")).toHaveText(/^Deposit \$40\.00 and long .+ \$8\d\.\d\d$/); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); const line = await words(id(page, "seat-submit")); await id(page, "seat-submit").click(); const t = await told(page, "done", / at \$?\d/);
+    await expect(held(page)).toContainText(/\$8\d/, { timeout: 20_000 }); expect(signer.approvals - a).toBe(1); await close(page); await expect(held(page)).toHaveCount(0, { timeout: 20_000 }); return `${line} | ${t}`;
+  });
   await step(page, "another market keeps no amount of this one", async () => {
     if (await isPhone(page) && (await id(page, "ticket-sheet").isVisible())) await page.keyboard.press("Escape");
     await ticket(page); await id(page, "seat-size-input").fill("77"); if (PHONE) await page.keyboard.press("Escape");

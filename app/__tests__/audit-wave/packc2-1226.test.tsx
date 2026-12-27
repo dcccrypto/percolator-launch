@@ -73,11 +73,11 @@ describe("5: the smallest buy is worth the smallest order at the servers' price 
 });
 
 describe("7: the deposit is only said to be in while it is", () => {
-  it("$0 in the seat: the room stays, the words go", () => {
+  it("the box of the money stays where it is, and nothing says that a deposit is in", () => {
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(128);
     const r = render(ticket(desk({ view: null, mayTrade: false }))); type("50"); fireEvent.click(screen.getByTestId("seat-submit"));
-    r.rerender(ticket(desk())); expect(screen.getByTestId("seat-money-kept").textContent).toBe("Your deposit is in.");
-    r.rerender(ticket(desk({ view: view(0n) }))); expect(screen.getByTestId("seat-money-kept").textContent).toBe(""); expect(screen.getByTestId("seat-money-kept").style.minHeight).toBe("128px");
+    r.rerender(ticket(desk())); expect(screen.getByTestId("seat-money")).toBeTruthy(); expect(screen.queryByText("Your deposit is in.")).toBeNull();
+    r.rerender(ticket(desk({ view: view(0n) }))); expect(screen.getByTestId("seat-money")).toBeTruthy(); expect(screen.queryByText("Your deposit is in.")).toBeNull();
     vi.restoreAllMocks();
   });
 });

@@ -207,7 +207,7 @@ describe("the page's own reads never change what was typed", () => {
     expect([box("seat-size-input").value, market()]).toEqual(["0.001", expect.stringContaining("SOL")]);
   });
   it("/trade without an address, a quick size pressed, the order declined, another market passes it in open interest: the next press is still on the same market", async () => {
-    page.data.items = [A, B]; const r = render(<LeanTrade />); await pause(); fireEvent.click(box("seat-size-pct-50")); const start = box("seat-submit").textContent;
+    page.data.items = [A, B]; const r = render(<LeanTrade />); await pause(); fireEvent.click(box("seat-money-pct-50")); const start = box("seat-submit").textContent;
     DECLINE(); await click("seat-submit", 1); await pause(); await show(r, [A, withOi(B, 50n * U)], <LeanTrade />);
     expect(start).toMatch(/SOL/); expect(box("seat-submit").textContent).toBe(start);
   });
@@ -225,7 +225,7 @@ describe("the page's own reads never change what was typed", () => {
 const UNKNOWN_END = () => Promise.reject(new Error("Confirmation timeout (90s) \u2014 tx may still land. Check explorer: abc"));
 const held = () => { const g = gate(); let how: "landed" | "unknown" | "declined" = "landed"; h.flow.mockImplementation(() => g.p.then(() => (how === "landed" ? { signature: "s" } : how === "unknown" ? UNKNOWN_END() : DECLINED()))); return async (o: typeof how) => { how = o; await act(async () => { g.open(); await g.p; }); await pause(); }; };
 describe("while a press is out its box is locked: field, unit, quick sizes and button", () => {
-  const LOCK = ["seat-side-long", "seat-side-short", "seat-size-unit", "seat-size-max", "seat-size-pct-50", "seat-lever", "seat-submit"];
+  const LOCK = ["seat-side-long", "seat-side-short", "seat-size-unit", "seat-money-max", "seat-money-pct-50", "seat-money-slider", "seat-lever", "seat-submit"];
   it.each([1, 2].flatMap((flips) => (["landed", "unknown", "declined"] as const).map((end) => [flips, end] as const)))("order: the unit button pressed %i x meanwhile, then %s", async (flips, end) => {
     render(<LeanTrade market={addr.toBase58()} />); await pause(); tokens(); const start = box("seat-size-input").value, finish = held();
     type("seat-size-input", "2"); LOCK.forEach((x) => expect(box(x)).toBeEnabled()); await click("seat-submit", 1);
@@ -270,7 +270,7 @@ describe("the page is left and opened again after a declined order", () => {
   });
   it("/trade, a quick size pressed: a declined Short comes back on the same market, side and size", async () => {
     page.data.items = [A, B]; const r = render(<LeanTrade />); await pause();
-    fireEvent.click(box("seat-side-short")); fireEvent.click(box("seat-size-pct-50")); const was = box("seat-submit").textContent; expect(was).toMatch(/^Short SOL · \$/); DECLINE(); await click("seat-submit", 1); await pause();
+    fireEvent.click(box("seat-side-short")); fireEvent.click(box("seat-money-pct-50")); const was = box("seat-submit").textContent; expect(was).toMatch(/^Deposit \$[\d,.]+ and short SOL · \$/); DECLINE(); await click("seat-submit", 1); await pause();
     r.unmount(); page.data.items = [A, withOi(B, 50n * U)]; render(<LeanTrade />); await pause();
     expect(box("seat-submit").textContent).toBe(was);
   });
@@ -285,7 +285,7 @@ describe("the page is left and opened again after a declined order", () => {
     expect(h.flow.mock.calls.map((c) => { const x = c[1] as { buys: boolean; qty: bigint }; return [x.buys, x.qty]; })).toEqual([[false, 1_000n], [false, 1_000n]]);
   });
   it("/trade, a quick size pressed and the unit switched, the order out, the page left, another market passes it, declined: the same market and size", async () => {
-    page.data.items = [A, B]; const finish = held(), r = render(<LeanTrade />); await pause(); fireEvent.click(box("seat-size-pct-50")); fireEvent.click(box("seat-size-unit")); const was = box("seat-submit").textContent; expect(was).toMatch(/SOL/);
+    page.data.items = [A, B]; const finish = held(), r = render(<LeanTrade />); await pause(); fireEvent.click(box("seat-money-pct-50")); fireEvent.click(box("seat-size-unit")); const was = box("seat-submit").textContent; expect(was).toMatch(/SOL/);
     await click("seat-submit", 1); r.unmount(); page.data.items = [A, withOi(B, 50n * U)]; render(<LeanTrade />); await pause(); await finish("declined");
     expect(box("seat-submit").textContent).toBe(was);
   });

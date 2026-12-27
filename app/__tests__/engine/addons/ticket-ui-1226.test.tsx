@@ -70,6 +70,7 @@ describe("a working button", () => {
   it("keeps the words it was pressed with when the seat appears half-way, says what it does, and may grow with them", () => {
     const view = (d: SeatDesk) => <SeatTicket it={item()} d={d} buys setBuys={() => {}} />;
     const r = render(view(desk()));
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "100" } });
     fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
     const button = () => screen.getByTestId("seat-submit") as HTMLButtonElement, pressed = button().textContent!;
     expect(pressed).toMatch(/^Deposit \$100.* and long RAY · \$/);

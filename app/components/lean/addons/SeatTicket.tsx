@@ -20,36 +20,47 @@ import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { KEY_SLOTS, loses } from "@/lib/engine/addons/seat/plans";
 import { mayFast, paysOut, poolAlive, slotHere, ownWish } from "@/lib/engine/addons/seat/way-out";
 import { ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, POOL_NOT_IN_TIME, ASK_STAYS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
-import { marketLeverage, roomLeft, whyNoMore } from "@/lib/engine/addons/seat/leverage";
+import { marketLeverage, moneyFor, tenths, whyNoMore } from "@/lib/engine/addons/seat/leverage";
 import { closeFacts, useSeatMoney, type CloseItem, type MoneyItem } from "./seat-ticket/close";
 import { useSeatOrder } from "./seat-ticket/order";
 import { poolSide } from "./seat-ticket/pool";
 import { nearCent, stopSaid, typedFault } from "./seat-ticket/typed";
 import { LeverSlider } from "./LeverSlider";
+import { noLeverage } from "./lever-words";
 import { SplitLine, signedUsd } from "@/components/lean/app/SplitLine";
 import type { PositionRow } from "@/components/lean/app/shared";
 import { pnlText, pnlTone } from "@/components/lean/app/PositionCells";
 import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText, type Per, tokenBoxText } from "@/lib/engine/per-token";
 import { explorerTx, shortKey, usd } from "@/components/lean/app/ui";
-import { Button, ButtonLink, Fact, Facts, Field, Icon, Notice, Help, PoolFacts, PoolMeter, Quick, Segmented, leverText, moneyText, ring } from "../kit";
+import { Button, ButtonLink, Fact, Facts, Field, Icon, Notice, Help, PoolFacts, PoolMeter, Quick, Segmented, Slider, leverText, moneyText, ring } from "../kit";
 
+/** a share of an amount as it is typed: whole cents, all of it for 100 */
+const shareOf = (v: bigint, p: number): string => formatUnits(p >= 100 ? v : ((v * BigInt(Math.round(p))) / 1_000_000n) * 10_000n, 6, 2);
 /** the position as the positions table shows it */
 export type ShownRow = Pick<PositionRow, "side" | "notional" | "since" | "pnl" | "leverX10">;
 export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** the money already here, between the side and the size */ money?: ReactNode; /** this side is full: where the same token still has room */ elsewhere?: ReactNode; /** what became of a press is said in a toast by the page (terminal/order-toast.ts): not a second time here */ quiet?: boolean; /** told what the button said when it was pressed */ onSend?: (words: string) => void; /** opens the close, which has a sheet of its own: the box then only says that there is a position */ onClose?: () => void }> = ({ it, row, d, buys, setBuys, money: moneyRow, quiet: silent, onSend, onClose, elsewhere }) => {
   const o = useSeatOrder({ it, d, buys });
-  const { a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, start, money, short, max, size, q, notional, range, lever, adds, added, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, asText, setQty, choose, moneyBox, liq, go, sending, said, closing, lost, flip, press: named } = o;
+  const { a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, chosen, paying, short, max, size, q, notional, range, x, bet, lever, adds, added, turns, was, all, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, asText, setQty, setLever, swap, takeShare, moneyBox, liq, go, sending, said, closing, lost, flip, press: named, shown } = o;
   const [l, s] = [poolSide(it, d.lane, true), poolSide(it, d.lane, false)];
   // the first press also lets this browser trade here: said in the button ("Deposit … and long") and in the line above it; that another device loses its place stays in sight
   const asks = view !== undefined && d.knows && !d.mayTrade && !away, consent = <span data-testid="seat-consent">{CONSENT}</span>;
-  // a first order takes the money box and the consent line away, both above the button: from the press on they keep their room, so the button stays under the finger
-  const moneyAt = useRef<HTMLDivElement>(null), consentAt = useRef<HTMLDivElement>(null), of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, [kept_, setKept] = useState<{ of: string; money?: number; consent?: number } | null>(null), kept = kept_?.of === of ? kept_ : null;
-  const keep = () => setKept({ of, money: moneyAt.current?.offsetHeight ?? kept?.money, consent: consentAt.current?.offsetHeight ?? kept?.consent });
+  // a first order takes the consent line away, above the button: from the press on it keeps its room, so the button stays under the finger
+  const consentAt = useRef<HTMLDivElement>(null), of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, [kept_, setKept] = useState<{ of: string; consent?: number } | null>(null), kept = kept_?.of === of ? kept_ : null;
+  const keep = () => setKept({ of, consent: consentAt.current?.offsetHeight ?? kept?.consent });
   const press = () => { keep(); onSend?.(named); send(); };
   // a wallet that does not say its network shows it by the way it refuses
   const { networkWarning, reportTxError, clearNetworkWarning } = useWalletNetworkGuard(), tone = d.status?.tone, told = d.status?.text;
   useEffect(() => { if (tone === "bad" && told) reportTxError(told); else if (tone === "good") clearNetworkWarning(); }, [tone, told, reportTxError, clearNetworkWarning]);
   const sizeHelp = closing ? "Closing has no size cost." : sizeCostHelp({ terms: it.limitsInput?.cfg, side: buys ? "long" : "short", use: q ? cost?.use : null });
-  const limit = it.limits ? Number(it.limitsInput && it.limits.maxLevX100 > 1_000_000n / it.limitsInput.market.imBps ? 1_000_000n / it.limitsInput.market.imBps : it.limits.maxLevX100) / 100 : null;
+  // the leverage: for the order alone. What it makes of the whole position is said beside the size
+  const market = bet && adds ? Number(marketLeverage(bet.limits).x100) / 100 : null, atEnd = () => (bet && range ? whyNoMore({ ...bet, money: lever?.money ?? 10_000_000n }, range.most) : ""), noLever = (() => {
+    if (!bet || !range || !adds || range.max > 1) return null;
+    // held back by the room of this side: less money would be at a higher leverage
+    const why_ = atEnd(), room_ = /can only take about/.test(why_) && market !== null && market > 1 ? moneyFor({ ...bet, money: 0n }, range.most, market) : null;
+    return noLeverage(why_, room_ !== null && chosen !== null && room_ < chosen ? { less: usd(room_), to: leverText(market) } : {});
+  })();
+  // all of the money here stands behind a position, also what was not chosen for this order
+  const inAll = all && after && adds && (held !== 0n || tenths(all.levX100) !== tenths(after.levX100)) ? all : null, share = turns > 0n && q ? Math.min(100, Number((q * 100n + turns / 2n) / turns)) : 0;
 
   // on no list: nothing can be opened, so there is no box for an order. What is held here is closed and taken out
   if (it.unlisted) return (
@@ -66,30 +77,33 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   return (
     <section data-testid="seat-ticket" aria-label="Order" className="flex flex-col gap-2.5 bg-panel p-3 md:rounded-panel">
       <Segmented label="Side" value={buys ? "long" : "short"} onChange={(x) => setBuys(x === "long")} options={[{ id: "long", label: "Long", tone: "long", testid: "seat-side-long", hint: "Key L", disabled: box.locked }, { id: "short", label: "Short", tone: "short", testid: "seat-side-short", hint: "Key S", disabled: box.locked }]} />
-      {view && kept?.money ? <div data-testid="seat-money-kept" style={{ minHeight: kept.money }}>{moneyRow ?? (view.account.equity > 0n && <p className="text-label text-soft">Your deposit is in.</p>)}</div> : moneyRow}
-
-      {connected && noSeat && (
-        <div ref={moneyAt}>
-          <Field id="seat-money" aria-label="You put in" label="You put in" testid="seat-money" unit="USDC" note={`Wallet ${a.tokenBalance == null ? "…" : usd(a.tokenBalance)}`} value={money ?? formatUnits(start, 6, 2)} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={walletMoney > 0n ? () => moneyBox.type(formatUnits(walletMoney, 6, 2)) : undefined} maxTestid="seat-money-max"
-            error={typedFault(money) ?? (short ? `You only have ${usd(walletMoney)} in your wallet.` : undefined)} errorTestid="seat-money-short" />
-          {faucet.enabled && (walletMoney === 0n || !!faucet.msg) && a.tokenBalance != null && (
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-label text-soft">
+      {adds ? (
+        <div className="flex flex-col gap-1.5">
+          <Field id="seat-money" label="How much of your money" testid="seat-money" unit="USDC" placeholder="0" room note={connected ? (a.tokenBalance == null && noSeat ? "…" : usd(moneyBox.usable)) : undefined} value={moneyBox.text !== "" && !sending ? moneyBox.text : shown ? formatUnits(shown.uses, 6, 2) : moneyBox.text} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={moneyBox.usable > 0n ? () => moneyBox.type(formatUnits(moneyBox.usable, 6, 2)) : undefined} maxTestid="seat-money-max"
+            error={typedFault(moneyBox.text) ?? (short ? `You have ${usd(moneyBox.usable)} to use.` : undefined)} errorTestid={short || typedFault(moneyBox.text) ? "seat-money-short" : "seat-money-from"} hint={!connected ? undefined : shown && shown.uses > 0n && !noSeat ? (paying > 0n && paying < shown.uses ? `${usd(shown.uses - paying)} from here, ${usd(paying)} from your wallet` : paying > 0n ? "From your wallet" : "From your money here") : moneyBox.freeHere > 0n ? `${usd(moneyBox.freeHere)} here, ${usd(walletMoney)} in your wallet` : a.tokenBalance == null ? undefined : `${usd(walletMoney)} in your wallet`} />
+          <Slider bare label="How much of your money, in per cent" testid="seat-money-slider" min={0} max={100} step={1} value={moneyBox.usable > 0n && shown ? Math.min(100, Number((shown.uses * 100n + moneyBox.usable / 2n) / moneyBox.usable)) : 0} disabled={moneyBox.locked || moneyBox.usable <= 0n} text={shown ? `${usd(shown.uses)} of ${usd(moneyBox.usable)}` : "nothing yet"} onChange={(p) => moneyBox.type(p <= 0 ? "" : shareOf(moneyBox.usable, p))} />
+          <Quick label="A share of your money" disabled={moneyBox.locked || moneyBox.usable <= 0n} items={[25, 50, 75, 100].map((p) => ({ label: p === 100 ? "All" : `${p}%`, testid: `seat-money-pct-${p}`, say: p === 100 ? "All of your money" : `${p}% of your money`, onPick: () => moneyBox.type(shareOf(moneyBox.usable, p)) }))} />
+          {faucet.enabled && connected && (walletMoney === 0n || !!faucet.msg) && moneyBox.freeHere === 0n && a.tokenBalance != null && (
+            <div className="flex flex-wrap items-center gap-2 text-label text-soft">
               <Button size="s" kind="act" data-testid="seat-faucet" busy={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>{faucet.msg}
             </div>
           )}
         </div>
-      )}
+      ) : null}
 
-      <div className="flex flex-col gap-1">
-        <Field id="seat-size" label="Position size" testid="seat-size-input" placeholder="0" value={size} readOnly={box.locked} onChange={box.type} room
-          note={max !== null && max > 0n ? <>up to {inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}</> : undefined} onMax={max !== null && max > 0n ? () => setQty(max) : undefined} maxTestid="seat-size-max"
-          unit={inUsd ? "USD" : asset} unitTestid="seat-size-unit" unitLabel={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} onUnit={() => box.convert(q && q > 0n ? (inUsd ? tokenBoxText(q, per) : formatUnits((q * base) / 1_000_000n, 6, 2)) : "", !inUsd)}
-          errorTestid="seat-size-other" error={typedFault(size) ?? undefined} hint={notional === null ? undefined : `≈ ${inUsd ? `${tokenQtyText(q, per)} ${asset}` : usd(nearCent(notional))}${adds && held !== 0n && after ? ` · ${usd(after.value)} in all` : ""}`} />
-        <Quick label="A share of the largest order" disabled={!max || box.locked} items={[10n, 25n, 50n, 90n].map((p) => ({ label: `${p}%`, testid: `seat-size-pct-${p}`, say: `${p}% of the largest order`, onPick: () => { if (max) setQty((max * p) / 100n); } }))} />
+      {adds && range ? <LeverSlider label={held !== 0n ? "Leverage of what you add" : undefined} max={range.max} chosen={x} now={shown?.lev ?? null} over={over} disabled={box.locked} market={market ?? undefined} why={atEnd} none={noLever} onPick={setLever} /> : null}
+
+      <div className="flex flex-col gap-1.5">
+        <Field id="seat-size" label={adds ? "Position size" : `How much of your ${was}`} testid="seat-size-input" placeholder="0" value={size} readOnly={box.locked} onChange={box.type} room
+          note={adds ? (chosen !== null && max !== null && max > 0n ? <>up to {inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`}</> : undefined) : inUsd ? usd(nearCent((turns * base) / 1_000_000n)) : `${tokenQtyText(turns, per)} ${asset}`} onMax={!adds ? () => takeShare(100) : chosen !== null && max !== null && max > 0n ? () => setQty(max) : undefined} maxLabel={adds ? undefined : "All"} maxTestid="seat-size-max"
+          unit={inUsd ? "USD" : asset} unitTestid="seat-size-unit" unitLabel={`Size in ${inUsd ? "USD" : asset}. Switch to ${inUsd ? asset : "USD"}`} onUnit={swap}
+          errorTestid="seat-size-other" error={typedFault(size) ?? undefined} hint={notional === null ? undefined : `≈ ${inUsd ? `${tokenQtyText(q, per)} ${asset}` : usd(nearCent(notional))}${inAll ? ` · ${held !== 0n ? `${usd(inAll.value)} in all, ` : "all your money here: "}${leverText(tenths(inAll.levX100))}` : ""}`} />
+        {adds ? null : <>
+          <Slider bare label={`How much of your ${was}, in per cent`} testid="seat-share" min={0} max={100} step={1} value={share} disabled={box.locked} text={q ? `${share}%` : "nothing yet"} onChange={takeShare} />
+          <Quick label={`A share of your ${was}`} disabled={box.locked} items={[25, 50, 75, 100].map((p) => ({ label: p === 100 ? "All" : `${p}%`, testid: `seat-share-${p}`, say: p === 100 ? `All of your ${was}` : `${p}% of your ${was}`, onPick: () => takeShare(p) }))} />
+          {!q ? <p data-testid="seat-share-says" className="text-label text-soft">This takes money out of your {was}. Type more than all of it to turn it into a {buys ? "long" : "short"}.</p> : null}
+        </>}
       </div>
-
-      {lever && range && (adds || added > 0n) ? <LeverSlider min={range.min} max={range.max} now={after ? after.levX100 : null} held={row?.leverX10 !== undefined ? row.leverX10 / 10 : range.now} over={over} disabled={box.locked} room={(() => { const r = roomLeft(lever, range.most); return r === null ? null : usd(r); })()} market={Number(marketLeverage(lever.limits).x100) / 100} why={() => whyNoMore(lever, range.most)} onPick={choose} />
-        : adds && !lever && limit !== null ? <p data-testid="seat-lever-none" className="text-soft">Leverage up to {leverText(limit)} on this market. {connected ? "Add money to choose it." : "Connect a wallet to choose it."}</p> : null}
 
       {/* always there, so that the button stays where it is when the box empties */}
       <Facts boxed>
@@ -115,6 +129,8 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
       {/* with a wallet or without: whoever looks at a full side sees where there is room */}
       {elsewhere && <p className="text-label">{elsewhere}</p>}
       {onClose ? <SeatCloseLine it={it} d={d} onClose={onClose} row={row} /> : <SeatClose it={it} d={d} />}
+      {/* the money that lies here: to take it out, or to put more behind a position without an order. What an order takes is chosen above */}
+      {moneyRow}
       {d.under && (!pos || d.under.two || d.under.forced) && <Notice tone="warn" testid="seat-under">{underText(d.under, it.margins ? closeLine(it.margins, !!it.limitsInput?.book) : null, per, asset)} <a className="underline" href={explorerTx(d.under.sig)} target="_blank" rel="noreferrer">View</a></Notice>}
       {d.status && (silent ? <div hidden data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage}>{d.status.text}</div> /* read by the journeys (e2e); people and screen readers have the toast */ : <SeatStatusLine d={d} />)}
 
@@ -123,7 +139,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         <Facts className="py-1">
           <Fact label={buys ? "You pay at most" : "You get at least"} testid="seat-worst">{q && !gate.block ? tokenLimitText(worst, buys, per) : "–"}</Fact>
           <Fact label="Price now" testid="seat-price">{px(priceNow(d.lane.prices, it.markPrice))}{it.tokenPrice && d.lane.prices.length === 0 ? ` · ${priceAgeText(it.tokenPrice)}` : ""}</Fact>
-          {lost && <Fact label="Money behind it" testid="seat-margin">{after ? usd(after.left) : "–"}</Fact>}
+          {lost && <Fact label="Money behind it" testid="seat-margin">{(all ?? after) ? usd((all ?? after)!.left) : "–"}</Fact>}
           {room !== null && <Fact label={buys ? "Room to buy" : "Room to sell"} testid="seat-room">{usd(room, 0)}</Fact>}
         </Facts>
         <p className="leading-4">A price worse than the first line is refused: nothing happens, and it costs nothing. The spread and the size cost pay whoever funds this market; {flip ? "an order that only closes pays neither, this one pays them on all of it." : "closing pays neither."}</p>
@@ -267,8 +283,8 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
   const m = useSeatMoney(d, it, live), [open, setOpen] = useState<boolean | null>(null);
   if (!m) return null;
   const { v, a, box, text, amount, over, off, pos, still, wait, endIn, ends, out, free, tooMuch, worth, posNow } = m;
-  // nothing here to trade with: what to do next is open from the start. A press that is out, or an amount that is typed, keeps it open
-  const shown = !folded || ends || open === true || off && (d.busy === "deposit" || d.busy === "withdraw") || (open === null && ((!pos && worth === 0n) || text !== ""));
+  // the order box takes its money by itself: this is for taking it out, and for more behind a position. A press that is out, or an amount that is typed, keeps it open
+  const shown = !folded || ends || open === true || off && (d.busy === "deposit" || d.busy === "withdraw") || (open === null && text !== "");
   const figures = (
     <>
       <span className="flex items-baseline gap-1.5 whitespace-nowrap"><span className="text-soft">{folded ? "Money here" : "Worth now"}</span><span data-testid="seat-equity" className="fig font-medium">{usd(worth)}</span></span>

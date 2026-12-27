@@ -90,6 +90,7 @@ describe("P1 & P2: SeatTicket real-user failures", () => {
   it("CONTROL (Idea #12): first-time user WITH $500 USDC typing $50 sees a valid enabled button with exact deposit amount", () => {
     acc.tokenBalance = 500n * U;
     render(<SeatTicket it={mkItem()} d={mkDesk()} buys={true} setBuys={() => {}} />);
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "100" } });
     fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
     const btn = screen.getByTestId("seat-submit") as HTMLButtonElement;
     expect(btn.disabled).toBe(false);

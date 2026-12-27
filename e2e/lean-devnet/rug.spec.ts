@@ -30,7 +30,7 @@ test("the pool is pulled, the price crashes, the pushers go away: openings wait 
   try {
     pool(1, 1); await page.goto(`/trade/${E.LONGTAIL_MARKET}`); await expect(id(page, "lean-market-header")).toBeVisible({ timeout: 90_000 });
     await page.getByRole("button", { name: /connect/i }).first().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
-    await ticket(page); await id(page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(page, "seat-money")).not.toHaveValue("0", { timeout: 60_000 });
+    await ticket(page); await id(page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(page, "seat-money-max")).toBeVisible({ timeout: 60_000 });
     await id(page, "seat-money").fill("300"); await able(true, 60_000); await order(page, "long", "100"); await expect(held(page)).toHaveCount(1); await state("1-before");
     // somebody takes the liquidity out, a hundredth stays: the price stands, there is no more room than for a test, and closing works
     const all = await tokens(); pool(0.01, 0.01); await page.waitForTimeout(20_000); await state("2-liquidity-pulled"); await quiet(page); await openClose(page); await box.getByTestId("seat-close-25").click(); await told(page, "done", /[Cc]losed/); await expect.poll(async () => (await tokens()) / all, { timeout: 15_000 }).toBeLessThan(0.77); await state("2b-a-quarter-closed"); await shut();

@@ -35,7 +35,7 @@ test("idle pages with a live feed", async ({ browser }) => {
   const [visitorBase, base, visitor, noSeat, seat] = await Promise.all([open(browser, false, false), open(browser, false, true), open(browser, true, false), open(browser, true, true), open(browser, true, true)]);
   // the trader takes a position first
   await seat.page.goto(`/trade/${MARKET}`); await expect(id(seat.page, "seat-ticket")).toBeVisible({ timeout: 60_000 }); await connect(seat.page);
-  await id(seat.page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(seat.page, "seat-money")).not.toHaveValue("0", { timeout: 60_000 });
+  await id(seat.page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(seat.page, "seat-money-max")).toBeVisible({ timeout: 60_000 });
   await id(seat.page, "seat-money").fill("100"); await id(seat.page, "seat-size-input").fill("20"); await expect(id(seat.page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); await id(seat.page, "seat-submit").click();
   await expect(id(seat.page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 30_000 }); console.log("OK   the trader holds a position");
   const all = { "visitor, no feed": visitorBase, "wallet without a seat, no feed": base, "visitor, feed": visitor, "wallet without a seat, feed": noSeat, "trader with a position, feed": seat };

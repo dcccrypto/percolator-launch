@@ -52,6 +52,7 @@ describe("takes more than shown / false program promises", () => {
     } as unknown as SeatDesk;
 
     render(<SeatTicket it={it0} d={d} buys={true} setBuys={() => {}} />);
+    fireEvent.click(screen.getByTestId("seat-money-pct-100")); // all of it
     const shownInput = (screen.getByTestId("seat-money") as HTMLInputElement).value;
     expect(shownInput).toBe("12.34");
 

@@ -107,7 +107,7 @@ describe("the price in the header", () => {
   it("the ticket is what it is without the pool price: what it says, what it types, what it sends", async () => {
     const walk = async () => {
       sent = []; const p = await open();
-      fireEvent.click(screen.getByTestId("seat-side-long")); fireEvent.click(screen.getByTestId("seat-size-max"));
+      fireEvent.click(screen.getByTestId("seat-side-long")); fireEvent.click(screen.getByTestId("seat-money-pct-100")); fireEvent.change(screen.getByTestId("seat-lever"), { target: { value: "2" } });
       await p.run(1);
       const side = screen.getByTestId("lean-trade-side").textContent, typed = (screen.getByTestId("seat-size-input") as HTMLInputElement).value;
       fireEvent.click(screen.getByTestId("seat-submit")); await p.run(1);
