@@ -7,6 +7,8 @@ export const isPhone = (page: Page): Promise<boolean> => at(page, "lean-order-ba
 
 /** the order box, in sight and on this side */
 export async function ticket(page: Page, side: "long" | "short" = "long"): Promise<void> {
+  // which of the two it is can only be seen once the page has drawn itself
+  await expect(page.locator('[data-testid="lean-order-bar"]:visible, [data-testid="seat-ticket"]:visible').first()).toBeVisible({ timeout: 60_000 });
   if (await isPhone(page) && !(await at(page, "seat-ticket").isVisible())) await at(page, side === "long" ? "phone-long" : "phone-short").click();
   await expect(at(page, "seat-ticket")).toBeVisible({ timeout: 20_000 });
   const s = at(page, `seat-side-${side}`); if ((await s.getAttribute("aria-checked")) !== "true") await s.click();
