@@ -237,7 +237,7 @@ describe("the press", () => {
     await open(); await search("bonk"); expect(screen.getByTestId(`token-pick-${good}`).textContent).toBe("Checking");
     await tick(SEARCH_AGAIN_MS[0]! + 100); expect(screen.getByTestId(`token-pick-${good}`).textContent).toBe("Pick");
   });
-  it("one whose first transaction may still land says that it is not known", async () => { h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: {}, unsure: true }]; await open(); await tick(20); expect(screen.getByTestId("launch-panel").textContent).toMatch(/not known yet whether it reached the network/); });
+  it("one whose first transaction may still land says that it is not known", async () => { h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: {}, unsure: true }]; await open(); await tick(20); expect(screen.getByTestId("launch-panel").textContent).toMatch(/not known yet whether the first step, which only makes empty accounts, reached the network\. There is no market yet\./); });
   it("without a wallet there is a connect button and no launch", async () => { h.wallet = { publicKey: null }; await picked({ usdcBalance: undefined }); expect(screen.queryByTestId("launch-submit")).toBeNull(); expect(screen.getByText("Connect")).toBeTruthy(); });
 });
 

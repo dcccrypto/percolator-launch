@@ -333,4 +333,4 @@ export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & Partial
   return "Free to withdraw now. As soon as someone opens a position here, it is held back until they close.";
 }
 /** what the opening form tells the creator BEFORE any deposit */
-export const beforeDepositLine = "You can take your vault's money out whenever nobody has an open position on the market. While someone does, all of it stays in, with no time limit. Records left behind by finished positions can hold it a few minutes longer.";
+export const beforeDepositLine = "You can take your vault's money out whenever nobody has an open position on the market and the price is current. While someone does, all of it stays in, with no time limit. Records left behind by finished positions can hold it a few minutes longer.";

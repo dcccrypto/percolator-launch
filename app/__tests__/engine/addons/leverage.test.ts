@@ -74,7 +74,8 @@ describe("little room is not a leverage limit", () => {
   it("the pool's room or Core's own holds the order back: how much is left, in dollars; else null", () => {
     expect(roomLeft(lever(), largestOpen(lever()))).toBeNull(); // the money
     const tight = lever({ room: 800_000n }), most = largestOpen(tight); // Core lets this side grow by 0.8 units at $100
-    expect(most).toBeLessThanOrEqual(800_000n); expect(roomLeft(tight, most)).toBe(80n * U); expect(whyNoMore(tight, most)).toBe("This market can only take about $80 more on this side right now. It takes more as the vault grows.");
+    expect(most).toBeLessThanOrEqual(800_000n); expect(roomLeft(tight, most)).toBe(80n * U); expect(whyNoMore(tight, most)).toBe("This market can only take about $80 more on this side right now. Its limit for each side was fixed at launch, so there is more room only when others close.");
+    expect(whyNoMore(lever({ room: 0n }), 0n)).toBe("This side of the market is full right now. More room opens only when others close.");
     const rich = lever({ money: 1_000_000n * U }), top = largestOpen(rich), left = roomLeft(rich, top)!; // more money than the pool can take
     expect(left).toBeGreaterThan(0n); expect((top * P) / U).toBeLessThanOrEqual(left); expect(whyNoMore(rich, top)).toContain(`$${(left / U).toLocaleString("en-US")} more on this side`);
   });

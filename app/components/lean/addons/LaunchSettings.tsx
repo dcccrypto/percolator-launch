@@ -105,7 +105,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
       <p data-testid="launch-two-pots" className="px-3 pt-3 text-label text-soft sm:px-5">{TWO_POTS}</p>
       <div className="grid grid-cols-2 gap-x-3 gap-y-6 px-3 py-5 sm:px-5 md:grid-cols-4">
         <Dial testid="dial-liquidity" label="Vault" unit="USDC" stops={LIQUIDITY_STOPS} value={dialValue(lp)} disabled={busy} onChange={(v) => setLp(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`} marks={steps.slice(1).map((s) => ({ at: Number(s.from / U), text: lev(s.x100) }))} warnFrom={pays}
-          help={<>The other side of every trade. It earns the spread and loses when traders win. More of it lets traders hold more and, from the marks on the dial, use more leverage. {beforeDepositLine}</>}>
+          help={<>The other side of every trade. It earns the spread and loses when traders win. More of it lets traders hold more and, from the marks on the dial, use more leverage, up to what the token&apos;s own pools allow. {beforeDepositLine}</>}>
           <Grouped text={lp}><input data-testid="launch-lp" aria-label="Vault in USDC" inputMode="decimal" autoComplete="off" className={amountField(lp)} disabled={busy} value={lp} onChange={(e) => setLp(ungrouped(e.target.value))} /></Grouped>
         </Dial>
         <Dial testid="dial-buffer" helpAlign="right" label="Insurance fund" unit="USDC" stops={BUFFER_STOPS} value={dialValue(buf)} disabled={busy} onChange={(v) => setBuf(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`}
@@ -123,7 +123,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
       </div>
 
       <dl data-testid="launch-terms" className="grid grid-cols-2 border-t border-line sm:grid-cols-3">
-        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green). It is a fifth of the vault you put in, and less after a loss. It follows what the token's own pools hold and trade. The room starts small and grows by a tenth of its target each hour. On devnet $200 is open at once, for test only.">
+        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green). It is a fifth of the vault you put in, and less after a loss. It follows what the token's own pools hold and trade. The room starts small and grows by a tenth of its target each hour. On devnet up to $200 is open at once, for test only.">
           <dd className={big}>{side === null ? "…" : side > 0 && side < 1 ? "under $1" : dollars(side)} <span className="text-body font-normal text-soft">a side</span></dd>
           {terms?.testOnly && side === most ? <dd data-testid="launch-test-only" className="text-label text-soft">test only</dd> : null}
           <dd aria-hidden="true" className="mt-3 grid grid-cols-2 gap-0.5">

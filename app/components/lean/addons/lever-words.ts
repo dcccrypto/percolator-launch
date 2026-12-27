@@ -5,7 +5,7 @@
 const SHORT: [RegExp, (m: RegExpExecArray) => string][] = [
   [/^New positions open in about (.+)\.$/, (m) => `opens in about ${m[1]}`],
   [/^This side of the market is full/, () => "this side is full"],
-  [/can only take about (\$[\d,]+) more/, (m) => `vault has room for ${m[1]}`],
+  [/can only take about (\$[\d,]+) more/, (m) => `this side has room for ${m[1]}`],
   [/already uses all the leverage/, () => "add money for more"],
   [/too little money/, () => "add money for more"],
   [/large for the vault/, () => "large for this vault"],
