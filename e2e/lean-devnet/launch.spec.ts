@@ -7,6 +7,7 @@ import { Keypair } from "@solana/web3.js";
 import fs from "node:fs";
 import path from "node:path";
 import { installWallet, Signer } from "./wallet";
+import { funded } from "./trade";
 
 const OUT = process.env.LEAN_E2E_OUT!, TOKEN = process.env.LAUNCH_TOKEN!, THINK = Number(process.env.LAUNCH_THINK ?? 0);
 const id = (p: Page, x: string) => p.getByTestId(x).first();
@@ -21,7 +22,7 @@ test("a launch, step by step", async ({ page, context }) => {
     const body = r.postData() ?? "", m = [...body.matchAll(/"method":"(\w+)"/g)].map((x) => x[1]).join("+"); note(`${u.pathname.slice(5)} ${m}${/"quote":true/.test(body) ? "quote" : ""}`, t.startTime, Math.round(t.responseEnd)); });
   await page.goto(`/create?mint=${TOKEN}`); await expect(id(page, "launch-terms")).toBeVisible({ timeout: 90_000 }); const chosen = Date.now();
   await page.getByRole("button", { name: /connect/i }).last().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
-  await expect(id(page, "launch-submit")).toBeVisible({ timeout: 60_000 }); await id(page, "lean-faucet").click(); await expect(id(page, "launch-submit")).toBeEnabled({ timeout: 60_000 });
+  await expect(id(page, "launch-submit")).toBeVisible({ timeout: 60_000 }); await funded(page);
   await page.waitForTimeout(Math.max(1_500, chosen + THINK * 1_000 - Date.now()));
   await page.evaluate(() => { const w = window as unknown as { __said: [number, string][] }; w.__said = []; let was = ""; new MutationObserver(() => { const t = (document.querySelector("main") as HTMLElement).innerText.replace(/\s+/g, " "); if (t !== was) { was = t; w.__said.push([Date.now(), t]); } }).observe(document.body, { subtree: true, childList: true, characterData: true }); });
   const t0 = Date.now(); await id(page, "launch-submit").click();

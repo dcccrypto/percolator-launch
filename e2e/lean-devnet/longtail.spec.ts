@@ -7,7 +7,7 @@ import { Keypair } from "@solana/web3.js";
 import fs from "node:fs";
 import path from "node:path";
 import { installWallet, Signer } from "./wallet";
-import { close, held, money, openClose, order, quiet, ticket, told, words } from "./trade";
+import { close, funded, held, money, openClose, order, quiet, ticket, told, words } from "./trade";
 
 const OUT = process.env.LEAN_E2E_OUT || path.join(process.cwd(), "longtail-out"), TOKEN = process.env.LONGTAIL_TOKEN || "Ce2gx9KGXJ6C9Mp5b5x1sn9Mg87JwEbrQby4Zqo3pump", REFUSED = process.env.LONGTAIL_REFUSED || "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn", PHONE = process.env.LONGTAIL_PHONE === "1";
 /** a program of the local rig that stops or starts price servers: `CMD stop 1 2` */
@@ -56,7 +56,7 @@ test("a token, a market, a trade, and out again", async ({ page, context }) => {
     await page.getByRole("button", { name: /connect/i }).last().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
     await expect(id(page, "launch-submit")).toBeVisible({ timeout: 60_000 }); return said(page, `token-facts-${TOKEN}`);
   });
-  await step(page, "test money", async () => { await id(page, "lean-faucet").click(); await expect(id(page, "launch-submit")).toBeEnabled({ timeout: 60_000 }); await fits(page); return `${await said(page, "launch-approvals")}; ${await said(page, "launch-terms")}`; });
+  await step(page, "test money", async () => { await funded(page); await fits(page); return `${await said(page, "launch-approvals")}; ${await said(page, "launch-terms")}`; });
   await step(page, "launch", async () => { const a = signer.approvals; await id(page, "launch-submit").click(); await expect(page.locator('[data-testid="launch-done"], [data-testid="launch-error"]').first()).toBeVisible({ timeout: 150_000 }); expect(await said(page, "launch-error")).toBe(""); expect(signer.approvals - a).toBeLessThanOrEqual(2); return `${signer.approvals - a} approvals`; });
   const before = signer.approvals;
   await step(page, "trade page", async () => { await id(page, "launch-trade").click(); { const t0 = Date.now(); let was = ""; while (Date.now() - t0 < 150_000 && !(await id(page, "lean-market-header").isVisible())) { const t = `${new URL(page.url()).pathname} ${(await page.locator("main").first().innerText({ timeout: 2_000 }).catch(() => "?")).replace(/\s+/g, " ").slice(0, 500)}`; if (t !== was) { console.log(`WAIT ticket ${((Date.now() - t0) / 1000).toFixed(1)} s: ${t}`); was = t; await page.screenshot({ path: path.join(OUT, `wait-${Math.round((Date.now() - t0) / 1000)}.png`) }).catch(() => {}); } await page.waitForTimeout(500); } } await ticket(page); await expect(id(page, "seat-submit")).toBeDisabled(); await id(page, "seat-size-input").fill("60"); { const t0 = Date.now(); let was = ""; while (Date.now() - t0 < 120_000 && (await id(page, "seat-submit").isDisabled())) { const t = (await id(page, "seat-ticket").innerText().catch(() => "")).replace(/\s+/g, " "); if (t !== was) { console.log(`WAIT ${((Date.now() - t0) / 1000).toFixed(1)} s: ${t}`); was = t; } await page.waitForTimeout(500); } } await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 10_000 }); await fits(page); return `${await said(page, "seat-submit")} | ${await said(page, "seat-consent")}`; });
