@@ -28,6 +28,15 @@ function freeFlat(core: NonNullable<SeatView["core"]>): bigint {
   const gain = core.market.status === STATUS.RESOLVED ? core.portfolio.legs.find((l) => l.market.equals(core.key) && l.posPnl > 0n)?.posPnl : undefined;
   return gain ? core.portfolio.capital + claimable(core.market, gain) : withdrawable(core.portfolio, new Map([[core.key.toBase58(), core.market]]), core.slot).amount;
 }
+/**
+ * The money of the account that the program counts when it opens something (RiskController `pfgReq`): only what is paid. The fill brings both sides up to date first, the vault's too, so a loss is gone
+ * and a gain that the market can pay then is in; one that it cannot pay yet does not count. Without the chain's own state a gain is left out.
+ */
+export function countedOf(v: Pick<SeatView, "account" | "core">): bigint {
+  const a = v.account, c = v.core, settled = a.capital + a.lockedMargin, least = min(a.equity, settled); if (!c?.portfolio) return least;
+  const before = new Map<string, Market>([[c.key.toBase58(), c.market]]), lp = c.lp ? simulateRefresh(c.lp, before, c.slot) : null, r = simulateRefresh(c.portfolio, lp?.ok ? lp.markets : before, c.slot);
+  return r.ok ? r.portfolio.capital + r.portfolio.totalLockedMm : least;
+}
 /** null: there is a position and the pool's rules are not read yet. `core`: the chain's own state of the seat; without it a gain that Core would pay out is left out */
 export function freeOf(a: Pick<EngineAccount, "capital" | "lockedMargin" | "equity" | "positions">, i: Pick<LimitsInput, "cfg" | "market" | "nowSlot"> | null | undefined, core?: SeatView["core"], /** kept back for a price that moves; 0: what the program itself lets go now */ keep = STAY_BPS): bigint | null {
   const p = a.positions[0]; if (!p) return core ? freeFlat(core) : a.capital;

@@ -9,11 +9,14 @@ import { PressChanged } from "../../press";
 import { planLeave, type Leave } from "./plans";
 
 const LOST = /may still land|did not say whether|confirmation timeout/i;
-const refused = (e: unknown): boolean => !(e instanceof PressChanged) && !LOST.test(e instanceof Error ? e.message : String(e)) && ((e instanceof EngineRefusal ? e.code : null) ?? errorCodeOf(e)) !== null;
+/** Core closes no account with money in it */
+const NOT_EMPTY = 119;
+/** what the chain refused it with; null: it was no refusal of the chain */
+const refusedWith = (e: unknown): number | null => (e instanceof PressChanged || LOST.test(e instanceof Error ? e.message : String(e)) ? null : (e instanceof EngineRefusal ? e.code : null) ?? errorCodeOf(e));
 
 /** `send`: plans, asks the wallet and sends, once each time it is called; `alone`: this is the second one */
 export async function sendLeave<R>(a: Parameters<typeof planLeave>[0], send: (plan: () => Promise<Leave>, alone: boolean) => Promise<R>): Promise<R> {
   let closes = false;
   try { return await send(async () => { const p = await planLeave(a); closes = p.closes; return p; }, false); }
-  catch (e) { if (!closes || !refused(e)) throw e; return send(() => planLeave({ ...a, stays: true }), true); }
+  catch (e) { const code = refusedWith(e); if (!closes || code === null) throw e; return send(async () => { const p = await planLeave({ ...a, stays: true }); return p.kept && code !== NOT_EMPTY ? { ...p, kept: "changed" as const } : p; }, true); }
 }

@@ -103,7 +103,7 @@ export async function planLeave(a: Base & { amount?: bigint; /** the money alone
   // what is done for others in front of it must never keep a person's own money: if the chain would not take it, the withdrawal goes without
   return (await wouldLand(a.ctx, a.wallet, p.instructions).catch(() => true)) ? p : leave(a, false);
 }
-export type Leave = EnginePlan & { amount: bigint; closes: boolean; claims: boolean; /** not all of the gain is paid by it, and the next press goes on */ more: boolean; /** so many of the others are still to be settled then */ left: number; /** steps for a gain that is owed are in it */ helped: boolean; /** what of the gain the market could not pay */ cut?: bigint; /** the money went alone: the account is still there */ kept?: boolean };
+export type Leave = EnginePlan & { amount: bigint; closes: boolean; claims: boolean; /** not all of the gain is paid by it, and the next press goes on */ more: boolean; /** so many of the others are still to be settled then */ left: number; /** steps for a gain that is owed are in it */ helped: boolean; /** what of the gain the market could not pay */ cut?: bigint; /** the money went alone: the account is still there. "changed": and not because somebody put money into it */ kept?: boolean | "changed" };
 async function leave(a: Base & { amount?: bigint; stays?: boolean; held?: bigint }, helps: boolean): Promise<Leave> {
   const { ctx, pool, wallet } = a, { address, seat } = await mustSeat(a), c = ctx.lean.client;
   const isOther = (x: Awaited<ReturnType<typeof c.snapshot>>) => a.held !== undefined && (a.held !== 0n) !== x.portfolio(seat.portfolio).legs.some((l) => l.rawBasis > 0n);

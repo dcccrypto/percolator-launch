@@ -12,7 +12,7 @@ import { LIFE, whyText, type Fill, type Lane } from "./servers";
 import { FORCED, LATE, SERVERS_AWAY, UNSURE, codeText, heldText, noText } from "./words";
 
 export interface TradeDeps { ctx: AddonsContext; pool: Pool; wallet: PublicKey; lane: Lane; keys: KeyStore; sleep?: (ms: number) => Promise<void>; /** asked right before the order is signed and sent: it throws when the press is no longer what is on screen */ check?: () => void }
-export interface Wish { buys: boolean; /** contracts; ALL only with reduceOnly */ qty: bigint; worst: bigint; reduceOnly?: boolean; /** not signed: the money that the page has worked this order out with (0 or none: not said) */ of?: bigint }
+export interface Wish { buys: boolean; /** contracts; ALL only with reduceOnly */ qty: bigint; worst: bigint; reduceOnly?: boolean; /** not signed: all the money in the market that the page has worked this order out with, what the wallet adds included (0 or none: not said) */ of?: bigint }
 export type Stage = { at: "sent" } | /** refused by two servers, and it may still fill for a few seconds */ { at: "held"; text: string } | { at: "filling"; sig?: string; /** the server's own clock, see timing.ts */ steps?: unknown } | { at: "filled"; fill: Fill } | { at: "confirmed"; fill: Fill };
 export type End = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "unsure"; text: string };
 

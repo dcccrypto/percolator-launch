@@ -20,7 +20,7 @@ import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { basePrice, pricesKnown, tooFarApart } from "@/lib/engine/addons/seat/servers";
 import { closeLine } from "@/lib/engine/addons/seat/read";
-import { freeOf } from "@/lib/engine/addons/seat/free";
+import { countedOf, freeOf } from "@/lib/engine/addons/seat/free";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { askOver, slotHere } from "@/lib/engine/addons/seat/way-out";
 import { PART, expectedFill, openQty, partTooSmall, pricedInput } from "@/lib/engine/addons/seat/cost";
@@ -57,7 +57,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const walletMoney = balance ?? 0n;
 
   // the money that can be used: what is free here, then the wallet
-  const settled = view ? view.account.capital + view.account.lockedMargin : 0n, counted = !view ? 0n : view.account.equity < settled ? view.account.equity : settled;
+  const settled = view ? view.account.capital + view.account.lockedMargin : 0n, counted = view ? countedOf(view) : 0n;
   // money that waits here without a position is used before the wallet's. What stands behind a position is that position's: adding to it takes the wallet's money, never its own margin
   const adds = held === 0n || (held > 0n) === buys, inHere = view && held === 0n ? safe(() => freeOf(view.account, it.limitsInput, view.core)) ?? 0n : 0n, freeHere = inHere < counted ? inHere : counted > 0n ? counted : 0n, usable = cents(freeHere) + cents(walletMoney);
   // one amount: what goes in, in whole cents, the fees inside it. A zero is not "nothing typed": it buys nothing either way
@@ -137,7 +137,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const send = () => {
     if (!canSend || !q) return;
     // what the wallet adds is an amount of its own, with an answer of its own. Money that is here already moves nowhere: its box is empty again when the order is through, and is never locked for it
-    const w = { buys, qty: q, worst, reduceOnly: !opens, ...(adds ? { of: uses_ } : {}) }, cash = paying > 0n ? { amount: paying, of: uses_, done: cashBox.sending(formatUnits(uses_, 6, 2)) } : d.mayTrade ? undefined : { amount: 0n, ...(adds ? { of: uses_ } : {}) };
+    const w = { buys, qty: q, worst, reduceOnly: !opens, ...(adds ? { of: behind } : {}) }, cash = paying > 0n ? { amount: paying, of: behind, done: cashBox.sending(formatUnits(uses_, 6, 2)) } : d.mayTrade ? undefined : { amount: 0n, ...(adds ? { of: behind } : {}) };
     const size_ = box.sending(), mine = !cash?.done && adds && money ? cashBox.sending() : undefined;
     setAllOf(null); // a number typed after this press means itself
     void d.trade(w, cash, mine ? (o) => { size_(o); mine(o === "unknown" ? "landed" : o); } : size_);
