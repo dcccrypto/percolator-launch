@@ -86,7 +86,7 @@ export const Positions: FC<{ p: OpenPositions; market?: string; d?: SeatDesk; on
   if (!account.wallet) return <p className="px-3 py-3 text-soft">Connect a wallet to see your positions.</p>;
   const closeOf = (r: PositionRow): ReactNode => {
     const B = (o: { off?: boolean; busy?: boolean; /** a close is asked for and not filled yet */ asked?: boolean; run: () => void }) => <Button size="s" data-testid="lean-position-close" disabled={o.off} busy={o.busy} onClick={o.run}>{o.asked ? "Closing…" : "Close"}</Button>;
-    if (d && onClose && r.key === market && r.item?.bySeat) return B({ off: d.busy !== null, busy: d.busy === "close", asked: stillClosing(d.view), run: onClose });
+    if (d && onClose && r.key === market && r.item?.bySeat) return B({ off: d.busy !== null && !d.outWaits, busy: d.busy === "close", asked: stillClosing(d.view), run: onClose });
     if (r.item?.bySeat) return <Button size="s" data-testid="lean-position-manage" aria-label={`Close ${r.name}`} onClick={() => setAt(r.key)}>{stillClosing(r.item.seat) ? "Closing…" : "Close"}</Button>;
     return <span className="text-label text-soft">no close here</span>;
   };

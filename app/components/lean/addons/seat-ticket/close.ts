@@ -25,7 +25,7 @@ export function closeFacts(it: CloseItem, d: SeatDesk) {
   if (!pos || !s) return null;
   // what can be done here is way-out.ts's to say. "clear": no order ends this position, Core's own clearing does
   const { steps, endIn } = waysHere(d.view!, it, d.lane.slot), ended = !nothingLeft(pos);
-  const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), /** the limit of a close that the wallet asks the network for */ askLimit = askWorst([base, it.markPrice, it.tokenPrice?.price], buys) ?? undefined, off = d.busy !== null;
+  const buys = pos.side === "short", base = basePrice(d.lane.prices, it.markPrice, buys), worst = exitWorst(base, buys), /** the limit of a close that the wallet asks the network for */ askLimit = askWorst([base, it.markPrice, it.tokenPrice?.price], buys) ?? undefined, /** a pay-out that waits for the wallet holds up no close of the rest */ off = d.busy !== null && !d.outWaits;
   const gap = closeGapBps(d.lane.prices, it.markPrice, buys), far = gap >= CLOSE_ASK_BPS, way = buys ? "above" : "below", worth = (share: number) => (pos.size * BigInt(share) * base) / 100_000_000n;
   const winners = !!it.limitsInput?.book?.closeWinners;
   const held = buys ? -pos.size : pos.size, cost = expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd: null, held, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n });

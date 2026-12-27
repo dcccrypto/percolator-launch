@@ -29,7 +29,7 @@ function freeFlat(core: NonNullable<SeatView["core"]>): bigint {
   return gain ? core.portfolio.capital + claimable(core.market, gain) : withdrawable(core.portfolio, new Map([[core.key.toBase58(), core.market]]), core.slot).amount;
 }
 /** null: there is a position and the pool's rules are not read yet. `core`: the chain's own state of the seat; without it a gain that Core would pay out is left out */
-export function freeOf(a: Pick<EngineAccount, "capital" | "lockedMargin" | "equity" | "positions">, i: Pick<LimitsInput, "cfg" | "market" | "nowSlot"> | null | undefined, core?: SeatView["core"]): bigint | null {
+export function freeOf(a: Pick<EngineAccount, "capital" | "lockedMargin" | "equity" | "positions">, i: Pick<LimitsInput, "cfg" | "market" | "nowSlot"> | null | undefined, core?: SeatView["core"], /** kept back for a price that moves; 0: what the program itself lets go now */ keep = STAY_BPS): bigint | null {
   const p = a.positions[0]; if (!p) return core ? freeFlat(core) : a.capital;
   if (!i) return null;
   if (core) {
@@ -37,10 +37,10 @@ export function freeOf(a: Pick<EngineAccount, "capital" | "lockedMargin" | "equi
     // the market and its slot are of one read: how old its price is cannot be said from the price of one read and the clock of a later one
     const slot = core.slot, markets = new Map<string, Market>([[core.key.toBase58(), core.market]]);
     const most = withdrawable(core.portfolio, markets, slot).amount, r = simulateRefresh(core.portfolio, markets, slot); if (!r.ok || most === 0n) return 0n;
-    const left = r.portfolio.capital + r.portfolio.totalLockedMm - cdiv(mustStay({ ...i, market: core.market }, p.size) * (BPS + STAY_BPS), BPS), out = min(most, left);
+    const left = r.portfolio.capital + r.portfolio.totalLockedMm - cdiv(mustStay({ ...i, market: core.market }, p.size) * (BPS + keep), BPS), out = min(most, left);
     return out > 0n ? out : 0n;
   }
   // a loss that is not settled yet counts, a gain does not
-  const money = min(a.capital + a.lockedMargin, a.equity), stay = cdiv(mustStay(i, p.size) * (BPS + STAY_BPS), BPS), free = min(a.capital, money - stay);
+  const money = min(a.capital + a.lockedMargin, a.equity), stay = cdiv(mustStay(i, p.size) * (BPS + keep), BPS), free = min(a.capital, money - stay);
   return free > 0n ? free : 0n;
 }
