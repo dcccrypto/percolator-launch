@@ -1,0 +1,88 @@
+// @vitest-environment happy-dom
+/**
+ * F47: one press closes, and the money goes on to the wallet. The close is filled whatever becomes of the wallet's window; the amount is the chain's own after the fill; what is not signed is said to wait.
+ * The desk is the real one here; the chain, the servers and the wallet's planner are stand-ins. The same rules on the real programs: audit-wave/f47-money.it.test.ts.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import { SWRConfig } from "swr";
+import type { ReactNode } from "react";
+const m = vi.hoisted(() => ({ wallet: null as unknown, lane: null as unknown, runPlan: vi.fn(), readSeatView: vi.fn(), readPool: vi.fn(), seatOrder: vi.fn(), planLeave: vi.fn(), planEnter: vi.fn() }));
+vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => m.wallet ?? { publicKey: null } }));
+vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o<object>()), runPlan: (...a: unknown[]) => m.runPlan(...a) }));
+vi.mock("@/lib/engine/addons/seat/read", async (o) => ({ ...(await o<object>()), readPool: (...a: unknown[]) => m.readPool(...a), readSeatView: (...a: unknown[]) => m.readSeatView(...a) }));
+vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o<object>()), laneFor: () => m.lane }));
+vi.mock("@/lib/engine/addons/seat/flow", async (o) => ({ ...(await o<object>()), seatOrder: (...a: unknown[]) => m.seatOrder(...a) }));
+vi.mock("@/lib/engine/addons/seat/plans", async (o) => ({ ...(await o<object>()), planLeave: (...a: unknown[]) => m.planLeave(...a), planEnter: (...a: unknown[]) => m.planEnter(...a) }));
+vi.mock("@/lib/engine/addons/seat/keys", async (o) => ({ ...(await o<object>()), browserKeys: () => ({ get: async () => KEY, put: async () => {}, make: async () => KEY, drop: async () => {} }) }));
+import { useSeat } from "@/hooks/lean/addons/useSeat";
+import { deriveSeat } from "@/lib/engine/addons/seat/orders";
+import { MONEY_BEHIND, MONEY_WAITS, STAYS_HERE } from "@/lib/engine/addons/seat/words";
+import { fixtureLimits } from "./limits-fixture";
+
+const U = 1_000_000n, k = () => Keypair.generate().publicKey, KEY = { publicKey: k(), sign: async () => new Uint8Array(64) }, P = fixtureLimits.market.markPrice;
+const wrap = ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig>;
+/** what the chain holds; a read of it gives what it holds now */
+let chain: { size: bigint; equity: bigint; seq: bigint; short?: boolean };
+const start = async (first: typeof chain) => {
+  chain = first; const program = k(), me = k(), cfg = k(), pool = { program, cfg, percolator: k(), dex: k(), market: k(), lpPortfolio: k(), rcPda: k() }, portfolio = k();
+  const view = () => ({ address: deriveSeat(program, cfg, me)[0], seat: { wallet: me, owner: me, asked: false, forced: false, askSlot: 0n, askTime: 0n, askQty: 0n, seq: chain.seq, keys: [{ key: KEY.publicKey, until: 1n << 60n }], portfolio },
+    account: { equity: chain.equity, capital: chain.equity, lockedMargin: 0n, positions: chain.size ? [{ side: chain.short ? "short" : "long", size: chain.size, notional: (chain.size * P) / U, pnl: 0n }] : [] }, slot: 100n, at: Date.now() });
+  m.readPool.mockImplementation(async () => ({ pool, cfg: {} })); m.readSeatView.mockImplementation(async () => view());
+  m.lane = { state: () => ({ alive: 3, away: false, slot: 100n, prices: [P, P], capUsd: 10_000n * U, minUsd: 5n * U }), subscribe: () => () => {}, open: () => () => {}, slot: () => 100n };
+  m.wallet = { publicKey: me, signTransaction: async (t: unknown) => t };
+  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }) }, dep: { risk: { program }, orderServers: ["ws://f47"] } } as never, item = { riskCfg: cfg, bySeat: true, seat: view(), official: true, asset: "NEET", markPrice: P, limitsInput: fixtureLimits } as never;
+  const r = renderHook(() => useSeat(ctx, item, async () => {}), { wrapper: wrap }); await waitFor(() => expect(r.result.current.view).toBeTruthy()); await waitFor(() => expect(r.result.current.knows).toBe(true)); return r;
+};
+const fills = (after: Partial<typeof chain>) => m.seatOrder.mockImplementation(async (_: unknown, v: unknown, w: { qty: bigint }, say: (s: object) => void) => { chain = { ...chain, seq: chain.seq + 1n, ...after }; const fill = { sig: "fill", px: P, qty: w.qty, slot: 101n }; say({ at: "confirmed", fill }); return { kind: "filled", fill }; });
+const asked = () => m.planLeave.mock.calls.map((c) => { const { held, amount } = c[0] as { held?: bigint; amount?: bigint }; return { held, amount }; });
+beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); m.planLeave.mockImplementation(async (a: { amount?: bigint }) => ({ closes: a.amount === undefined, amount: a.amount ?? chain.equity })); m.planEnter.mockResolvedValue({}); m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => ({ signature: "out", plan: await plan() })); });
+afterEach(cleanup);
+type R = Awaited<ReturnType<typeof start>>;
+const reduce = (r: R, qty: bigint) => act(async () => { await r.result.current.trade({ buys: !!chain.short, qty, worst: P, reduceOnly: true } as never); });
+
+describe("after a close the money goes to the wallet", () => {
+  it("all of it: one request to the wallet, for everything, with nothing held, and the page says what went", async () => {
+    const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }); fills({ size: 0n, equity: 78_340_000n }); await reduce(r, 100n * U);
+    expect(m.seatOrder).toHaveBeenCalledTimes(1); expect(asked()).toEqual([{ held: 0n, amount: undefined }]); expect(r.result.current.status).toMatchObject({ tone: "good", text: "$78.34 went to your wallet." });
+  });
+  it("a part: its share of the money and what is still held, to the cent below; the browser's key is never asked", async () => {
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); fills({ size: 75n * U, equity: 50_000_037_777n }); await reduce(r, 25n * U);
+    expect(asked()).toEqual([{ held: 75n * U, amount: 12_500_000_000n }]); expect(r.result.current.status!.tone).toBe("good");
+  });
+  it("a short: what is held has its sign", async () => {
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n, short: true }); fills({ size: 50n * U, equity: 50_000n * U }); await reduce(r, 50n * U); expect(asked()).toEqual([{ held: -50n * U, amount: 25_000n * U }]);
+  });
+  it("the wallet is asked for what the chain holds after the fill, and waits until it shows the fill", async () => {
+    const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }); let n = 0; const now = m.readSeatView.getMockImplementation()!;
+    m.seatOrder.mockImplementation(async (_: unknown, __: unknown, w: { qty: bigint }, say: (s: object) => void) => { setTimeout(() => { chain = { ...chain, size: 0n, equity: 70n * U, seq: 2n }; }, 900); m.readSeatView.mockImplementation(async (...a: unknown[]) => { n++; return now(...a); }); const fill = { sig: "fill", px: P, qty: w.qty, slot: 101n }; say({ at: "confirmed", fill }); return { kind: "filled", fill }; });
+    await reduce(r, 100n * U); expect(n).toBeGreaterThan(1); expect(asked()).toEqual([{ held: 0n, amount: undefined }]); expect(r.result.current.status!.text).toBe("$70.00 went to your wallet.");
+  });
+  it("the wallet's window closed: the close stands, the press counts as done, and the page says where the money is", async () => {
+    const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }); fills({ size: 0n }); m.runPlan.mockRejectedValue(new Error("User rejected the request.")); let ok = false; await act(async () => { ok = await r.result.current.trade({ buys: false, qty: 100n * U, worst: P, reduceOnly: true } as never); });
+    expect(ok).toBe(true); expect(r.result.current.status!.tone).toBe("bad"); expect(r.result.current.status!.text.endsWith(STAYS_HERE)).toBe(true);
+  });
+  it("nothing of a part can go: no window opens, and it is said why", async () => {
+    const r = await start({ size: 100n * U, equity: 5n * U, seq: 1n }); fills({ size: 99_990_000n }); await reduce(r, 10_000n); expect(m.planLeave).not.toHaveBeenCalled(); expect(r.result.current.status).toMatchObject({ tone: "good", text: "All of the money here stays behind what is still open." });
+  });
+  it("a close that did not fill asks the wallet for nothing", async () => {
+    const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }); m.seatOrder.mockResolvedValue({ kind: "refused", why: "price", text: "The price moved." }); await reduce(r, 100n * U); expect(m.planLeave).not.toHaveBeenCalled(); expect(r.result.current.status!.text).toBe("The price moved.");
+  });
+  it("the page was left while the close was out: it fills, and no wallet window opens out of nowhere", async () => {
+    const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }); let go!: () => void; m.seatOrder.mockImplementation(() => new Promise((ok) => { go = () => { chain = { ...chain, size: 0n, seq: 2n }; ok({ kind: "filled", fill: { sig: "f", px: P, qty: 100n * U, slot: 101n } }); }; }));
+    let done!: Promise<unknown>; act(() => { done = r.result.current.trade({ buys: false, qty: 100n * U, worst: P, reduceOnly: true } as never); }); await waitFor(() => expect(m.seatOrder).toHaveBeenCalled()); r.unmount(); go(); await done; await new Promise((x) => setTimeout(x, 100)); expect(m.planLeave).not.toHaveBeenCalled(); expect(m.runPlan).not.toHaveBeenCalled();
+  });
+  it("an order that opens takes nothing out", async () => {
+    const r = await start({ size: 0n, equity: 80n * U, seq: 1n }); fills({ size: 10n * U }); await act(async () => { await r.result.current.trade({ buys: true, qty: 10n * U, worst: P, reduceOnly: false } as never); }); expect(m.seatOrder).toHaveBeenCalledTimes(1); expect(m.planLeave).not.toHaveBeenCalled();
+  });
+});
+
+describe("the money went in and the order after it did not fill", () => {
+  const refused = async (size: bigint) => {
+    const r = await start({ size, equity: 80n * U, seq: 1n }); m.runPlan.mockImplementation(async () => { chain = { ...chain, equity: chain.equity + 50n * U }; return { signature: "in", plan: {} }; }); m.seatOrder.mockResolvedValue({ kind: "refused", why: "price", text: "The price moved past your limit. Nothing happened." });
+    await act(async () => { await r.result.current.trade({ buys: true, qty: 10n * U, worst: P, reduceOnly: false } as never, { amount: 50n * U }); }); return r.result.current.status!;
+  };
+  it("nothing held: the page never says that nothing happened, but that the money waits", async () => { const s = await refused(0n); expect(s.tone).toBe("bad"); expect(s.text).toBe(`The price moved past your limit. ${MONEY_WAITS}`); });
+  it("beside a position: it stands behind that, and no next order uses it", async () => { expect((await refused(10n * U)).text).toBe(`The price moved past your limit. ${MONEY_BEHIND}`); });
+});

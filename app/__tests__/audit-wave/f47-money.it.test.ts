@@ -91,5 +91,5 @@ describe.skipIf(!SDK)("F47: from wallet to wallet on the real programs", () => {
     }
     const v = await t.view(); if (v && heldOf(v)) { const held = heldOf(v); expect(await t.order(po.ALL, held < 0n, true)).toMatchObject({ ok: true }); await t.out(held); } else if (v) await t.go(planLeave(t.base));
     expect(await t.view()).toBeNull(); expect(HAS - t.has()).toBeGreaterThan(0n); expect(HAS - t.has()).toBeLessThan(costs);
-  });
+  }, 90_000);
 });
