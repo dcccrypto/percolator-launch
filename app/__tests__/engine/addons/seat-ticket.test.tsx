@@ -226,6 +226,11 @@ describe("close", () => {
     render(<SeatClose it={item()} d={desk({ view, stuck: true })} />); expect(screen.getByTestId("seat-close")).toBeTruthy(); fireEvent.click(btn("seat-ask-close")); expect(closed).toEqual([["ask"]]); cleanup();
     render(<SeatClose it={item()} d={desk({ view: { ...view, seat: { ...view.seat, asked: true } }, stuck: true })} />); expect(screen.queryByTestId("seat-stuck")).toBeNull();
   });
+  it("the servers are there and have no price: no price, no sum and no 'at once' is promised, and the wallet's way stands there before anything is pressed", () => {
+    const view = seat({ side: "long", size: U }), d = desk({ view }), dark = { ...d, lane: { ...d.lane, slot: 1000n, prices: [] } } as typeof d;
+    const { container } = render(<SeatClose it={item()} d={d} />); expect(container.textContent).toMatch(/Closes at about/); expect(screen.queryByTestId("seat-stuck")).toBeNull(); cleanup();
+    const now = render(<SeatClose it={item()} d={dark} />).container.textContent!; expect(now).not.toMatch(/at once;|Closes at about|You get about/); expect(now).toMatch(/There is no live price right now, so nothing fills at once\. Your wallet can ask the network/); fireEvent.click(btn("seat-ask-close")); expect(closed.at(-1)).toEqual(["ask"]);
+  });
   it("a position that was closed for its margin is not just gone", () => {
     const under = { sig: "S", broke: false, px: P, qty: U }; show(desk({ under })); expect(screen.getByTestId("seat-under").textContent).toMatch(/margin fell below 10%/); cleanup();
     show(desk({ under, view: seat({ side: "long", size: U }) })); expect(screen.queryByTestId("seat-under")).toBeNull();

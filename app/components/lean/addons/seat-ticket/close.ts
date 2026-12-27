@@ -12,7 +12,7 @@ import { heldOf, seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
 import { askWorst, exitWorst } from "@/lib/engine/addons/seat/flow";
 import { freeOf } from "@/lib/engine/addons/seat/free";
 import { pnlParts } from "@/lib/engine/addons/seat/pnl";
-import { CLOSE_ASK_BPS, basePrice, closeGapBps } from "@/lib/engine/addons/seat/servers";
+import { CLOSE_ASK_BPS, basePrice, closeGapBps, pricesKnown } from "@/lib/engine/addons/seat/servers";
 import { nothingLeft, waysHere } from "@/lib/engine/addons/seat/way-out";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
@@ -29,7 +29,7 @@ export function closeFacts(it: CloseItem, d: SeatDesk) {
   const gap = closeGapBps(d.lane.prices, it.markPrice, buys), far = gap >= CLOSE_ASK_BPS, way = buys ? "above" : "below", worth = (share: number) => (pos.size * BigInt(share) * base) / 100_000_000n;
   const winners = !!it.limitsInput?.book?.closeWinners;
   const held = buys ? -pos.size : pos.size, cost = expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd: null, held, buys, qty: pos.size, feeBps: it.margins?.tradeFeeBps ?? 0n });
-  const byWallet = d.lane.away || d.byWallet;
+  const byWallet = d.lane.away || d.byWallet, /** the servers are there and have no price: they fill nothing until there is one */ dark = !byWallet && d.lane.slot !== null && !pricesKnown(d.lane.prices);
   // what closing all of it would come to: the result so far, and the distance of the closing price from the market's
   const book = it.margins && d.view ? seatBook(d.view) : null, market = d.view?.core?.market ?? it.coreState;
   const so = book && it.margins ? pnlParts(book, market, it.markPrice, it.margins.tradeFeeBps) : null;
@@ -37,7 +37,7 @@ export function closeFacts(it: CloseItem, d: SeatDesk) {
   // the same result in its parts, at the price a close would fill at: entry against price, in words
   const at = book && it.margins && cost ? pnlParts(book, market, it.markPrice, it.margins.tradeFeeBps, cost.px) : so;
   const entry = d.view ? seatEntry(d.view) : null;
-  return { per, px, pos, s, steps, endIn, ended, buys, base, worst, askLimit, off, gap, far, way, worth, winners, held, cost, byWallet, book, market, so, comes, at, entry };
+  return { per, px, pos, s, steps, endIn, ended, buys, base, worst, askLimit, off, gap, far, way, worth, winners, held, cost, byWallet, dark, book, market, so, comes, at, entry };
 }
 /**
  * From the press on the box speaks of the close that is on its way: its limit and what it brings were worked out at the price of the press, and the wallet's window can stand open for a while.
