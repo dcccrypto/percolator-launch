@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
+import { SWRConfig } from "swr";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -186,6 +187,23 @@ describe("pages", () => {
     render(<LeanTrade />);
     expect(screen.queryByTestId("lean-paused")).toBeNull();
     expect(screen.getByTestId("lean-market-select").getAttribute("data-value")).toBe(K(2).toBase58());
+  });
+});
+
+describe("the start page under its list (F38)", () => {
+  const FREE = Keypair.generate().publicKey.toBase58(), TAKEN = Keypair.generate().publicKey.toBase58();
+  const tok = (mint: string, symbol: string) => ({ mint, symbol, name: symbol, icon: null, decimals: 6, priceUsd: 0.5, liquidityUsd: 80_000, holders: 1, ageHours: 100, check: { status: "ok", tier: "thin", flags: [], reasons: [] } });
+  const open = (onboard: boolean) => render(<SWRConfig value={{ provider: () => new Map() }}><LeanHomeMarkets onboard={onboard} /></SWRConfig>);
+  it("trending tokens without a market, each with Launch; one that has a market is not offered; the portfolio's short list has no such block", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(String(url).includes("qualifying") ? { results: [tok(FREE, "FREE"), tok(TAKEN, "TAKEN")] } : {}))));
+    try {
+      state.items = [{ ...mk(1, FRESH), mint: TAKEN }];
+      open(true);
+      const link = await screen.findByTestId(`start-token-${FREE}`);
+      expect(link.textContent).toBe("Launch"); expect(link.getAttribute("href")).toBe(`/create?mint=${FREE}`); expect(screen.queryByTestId(`trending-${TAKEN}`)).toBeNull();
+      cleanup(); open(false); await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByTestId("start-qualifying")).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
   });
 });
 
