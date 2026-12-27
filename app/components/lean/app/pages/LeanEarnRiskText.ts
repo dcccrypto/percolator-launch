@@ -7,7 +7,7 @@ export const RISK_SECTIONS: { title: string; items: string[] }[] = [
     "A market pays only from its own money. A gain waits until the losing side has paid, and a market's losers may not be able to pay its winners in full.",
     "A gain that has not been paid yet cannot be withdrawn and does not count towards a new position.",
     "When a losing position is closed, the other side of that market can be made smaller by the same amount.",
-    "Orders fill against the market's own liquidity. If it runs out, or a limit is reached, an order can fail, and so can a close.",
+    "Orders fill against the market's own vault. If it runs out, or a limit is reached, an order can fail, and so can a close.",
     "Funding is paid between longs and shorts, and its direction can change.",
     "In each market you hold one position at a time, long or short.",
   ] },
@@ -19,9 +19,9 @@ export const RISK_SECTIONS: { title: string; items: string[] }[] = [
   ] },
   { title: "Markets made by users", items: [
     "Anyone can create a market. A market is only as good as the money behind it, and a bad one can take all the free money of the people who trade in it.",
-    "The creator's liquidity is on the other side of every trade. It earns the spread and loses when traders win.",
-    "The creator cannot take the liquidity back while anyone has an open position there. There is no time limit.",
-    "A market's margins, trading fee and spread are set at launch and this site offers no way to change them. Its leverage limit and size move by themselves with its liquidity. On chain its creator can still change the leverage limit, the size and the size cost, within program limits.",
+    "The creator's vault is on the other side of every trade. It earns the spread and loses when traders win.",
+    "The creator cannot take money out of the vault while anyone has an open position there. There is no time limit.",
+    "A market's margins, trading fee and spread are set at launch and this site offers no way to change them. Its leverage limit and size move by themselves with its vault. On chain its creator can still change the leverage limit, the size and the size cost, within program limits.",
     "Size cost: when a side is more full after your order, the whole order costs more. The first trader of a market can pay it too, with a big order. The order box shows it before you press.",
   ] },
   { title: "Who can change things", items: [

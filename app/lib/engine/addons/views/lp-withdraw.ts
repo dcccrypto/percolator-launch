@@ -108,7 +108,7 @@ export async function planLpWithdraw(ctx: AddonsContext, a: { owner: PublicKey; 
   const v = await ctx.lean.client.vaultAccounts();
   const dest = getAssociatedTokenAddressSync(mint, a.owner);
   return {
-    label: "withdraw market liquidity", signers: [],
+    label: "withdraw from your vault", signers: [],
     instructions: [
       createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint),
       ...(st.steps.length || !book.markets.length ? st.steps : [refreshPortfolio(p, { dex, portfolio: book.address, markets: book.markets })]),
@@ -130,11 +130,11 @@ export async function planSettleOthers(ctx: AddonsContext, a: { cfgAddress: Publ
 // ------------------------------------------------------------------ refusals in plain words: ONE table
 /** program code -> what to tell the person. Nothing was withdrawn when one of these shows. */
 export const REFUSALS: Record<number, string> = {
-  1036: "This liquidity is held back while anyone has an open position on this market, however small. There is no time limit: it frees when they have closed.",
-  1029: "The market has to keep part of its liquidity as cover for the positions it has open, so that much cannot leave. Try a smaller amount, or wait until positions close.",
-  1028: "Only the wallet that owns this market's liquidity can withdraw it. Connect that wallet.",
+  1036: "This vault is held back while anyone has an open position on this market, however small. There is no time limit: it frees when they have closed.",
+  1029: "The market has to keep part of its vault as cover for the positions it has open, so that much cannot leave. Try a smaller amount, or wait until positions close.",
+  1028: "Only the wallet that owns this market's vault can withdraw from it. Connect that wallet.",
   106: "The market's price is too old right now. Try again after the next price update.",
-  107: "Not enough margin would be left behind for the positions this liquidity still has, so that much cannot leave. Try a smaller amount.",
+  107: "Not enough margin would be left behind for the positions this vault still has, so that much cannot leave. Try a smaller amount.",
   108: "That is more than this account holds. Try a smaller amount.",
   1020: "These accounts do not belong to this market. Reload the page and try again.",
   1021: "These accounts do not belong to this market. Reload the page and try again.",
@@ -303,7 +303,7 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   try { plan = await planLpWithdraw(ctx, { owner, st, amount: a.amount }); } catch (e) { return e instanceof PlanRefusal ? { kind: "refused", code: null, text: `${e.message} Nothing was sent.` } : explainFailure({ at: "plan", err: e }, ctx); }
   d.onStatus?.("Checking the withdrawal with the network…");
   const r = await simulatePlan(ctx, { owner, instructions: plan.instructions, dest: st.destToken });
-  if (!r.ok && (r.code === 1029 || r.code === 1036) && st.left) return { kind: "refused", code: r.code, text: "This liquidity is cover for positions that others left open. Settle them first, then withdraw. Nothing was withdrawn." };
+  if (!r.ok && (r.code === 1029 || r.code === 1036) && st.left) return { kind: "refused", code: r.code, text: "This vault is cover for positions that others left open. Settle them first, then withdraw. Nothing was withdrawn." };
   if (!r.ok) return explainFailure({ at: "test", rpcFailed: r.rpcFailed, code: r.code, logs: r.logs, errText: r.errText, plan }, ctx);
   if (r.after < st.destBalance + a.amount) return { kind: "refused", code: null, text: `The test run did not show ${usdc(a.amount)} arriving in your USDC account (it showed ${r.after >= st.destBalance ? `${usdc(r.after - st.destBalance)}` : "a lower balance than before"}), possibly because your wallet balance changed while the network checked. Nothing was sent. Press Withdraw again.` };
   d.onStatus?.(`Approve it in your wallet: ${usdc(a.amount)} comes to you.`);
@@ -325,12 +325,12 @@ export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & Partial
   const n = (st.left ?? 0) + (st.settles ?? 0), many = `Settle them first, up to ${ALONE} at a time. Then all of it is free.`;
   if (st.status === null) return "This market is closed. A press tests the withdrawal first and says what the network answers.";
   if (st.by === "unread") return "Not everybody's position here could be read, so it is not known yet what is free. This page looks again in a minute.";
-  if (st.left) return st.status === STATUS.ACTIVE ? `Nobody has a position here any more, but ${n} finished ones are still on the books. ${many}` : `This market is ending, and your liquidity is cover for ${n} positions that others left open. ${many}`;
+  if (st.left) return st.status === STATUS.ACTIVE ? `Nobody has a position here any more, but ${n} finished ones are still on the books. ${many}` : `This market is ending, and your vault is cover for ${n} positions that others left open. ${many}`;
   if (st.locked && st.by === "keeper") return "Held back by a position whose owner owes more than they have. It frees within minutes, once that position is closed.";
   if (st.locked) return "Held back while anyone has an open position here, however small. There is no time limit: it frees within minutes of the last one closing.";
   if (st.settles && st.status !== STATUS.ACTIVE) return "This market is ending. What others left open is settled with your withdrawal.";
-  if (st.status !== STATUS.ACTIVE) return st.by === null ? "This market is ending. All of the liquidity is free." : "This market is ending. Part of the liquidity can stay as cover until its positions are settled.";
+  if (st.status !== STATUS.ACTIVE) return st.by === null ? "This market is ending. All of the vault is free." : "This market is ending. Part of the vault can stay as cover until its positions are settled.";
   return "Free to withdraw now. As soon as someone opens a position here, it is held back until they close.";
 }
 /** what the opening form tells the creator BEFORE any deposit */
-export const beforeDepositLine = "You can take your liquidity back whenever nobody has an open position on the market. While someone does, all of it stays in, with no time limit. Records left behind by finished positions can hold it a few minutes longer.";
+export const beforeDepositLine = "You can take your vault's money out whenever nobody has an open position on the market. While someone does, all of it stays in, with no time limit. Records left behind by finished positions can hold it a few minutes longer.";

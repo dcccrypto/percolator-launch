@@ -21,11 +21,11 @@ export { readBuffers } from "./my-money";
 export const readBuffer = async (ctx: AddonsContext, market: PublicKey): Promise<PoolView> => (await readPool(ctx.conn, keys(ctx), { market, kind: "buffer" })).pool;
 /** why this much cannot be added, or null. Below about a dollar a pool earns no fees, so less is not taken. */
 export function addProblem(p: PoolView, amount: bigint | null, wallet: bigint | null | undefined): string | null {
-  if (p.closed) return "Nothing can be added to this buffer now.";
+  if (p.closed) return "This fund takes no new stake now.";
   if (amount === null || amount === 0n) return "Enter an amount.";
-  if (amount < 1_000_000n) return "Add at least $1.";
+  if (amount < 1_000_000n) return "Stake at least $1.";
   if (wallet != null && amount > wallet) return "That is more than your wallet has.";
-  try { quoteDeposit(p, amount); return null; } catch { return "This buffer cannot take that amount now."; }
+  try { quoteDeposit(p, amount); return null; } catch { return "This fund cannot take that amount now. After a near total loss it may take no stake."; }
 }
 
 export type BufferState = { at: "in" } | { at: "waiting"; left: string } | { at: "ready"; pays: bigint; /** what the shares gained after the money was asked for: it is not paid with it */ gainLeft?: bigint };
@@ -44,17 +44,17 @@ export async function planBufferAdd(ctx: AddonsContext, a: { market: PublicKey; 
   const fresh = a.receipt ? null : Keypair.generate(), { mint } = await ctx.lean.client.vaultAccounts();
   const [first, add] = await Promise.all([planPayoutFirst(ctx, { market: a.market, payer: a.owner }), addTo()]), both = first ? mergePlans(add.label, first, add) : add;
   return planWireSize(both, a.owner) <= MAX_TX_BYTES ? both : add; // three token accounts to make at the market's very first payout are too much with it: then the newcomer shares a few cents
-  async function addTo(): Promise<EnginePlan> { return { label: "add to the loss buffer", signers: fresh ? [fresh] : [], instructions: await poolDepositIxs(ctx.conn, keys(ctx),
+  async function addTo(): Promise<EnginePlan> { return { label: "stake in the insurance fund", signers: fresh ? [fresh] : [], instructions: await poolDepositIxs(ctx.conn, keys(ctx),
     { market: a.market, kind: "buffer", amount: a.amount, owner: a.owner, sourceToken: getAssociatedTokenAddressSync(mint, a.owner), receipt: a.receipt ?? fresh!.publicKey }, () => rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)) }; }
 }
 type At = { receipt: PublicKey; owner: PublicKey };
-export const planBufferAsk = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "ask for the loss buffer back", signers: [], instructions: await poolRequestIxs(ctx.conn, keys(ctx), a) });
-export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep the loss buffer in", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(ctx), a) });
+export const planBufferAsk = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "ask to withdraw from the insurance fund", signers: [], instructions: await poolRequestIxs(ctx.conn, keys(ctx), a) });
+export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep staking in the insurance fund", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(ctx), a) });
 /** losses have used up the buffer: the shares are given up, and the rent of the receipt comes back */
-export const planBufferClose = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "close the empty loss buffer receipt", signers: [], instructions: await poolCloseIxs(ctx.conn, keys(ctx), a) });
+export const planBufferClose = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, keys(ctx), a) });
 /** 1 %: how much less than on the button a withdrawal may pay when a loss has come in between */
 const lessOne = (v: bigint): bigint => { const m = v - v / 100n; return m > 0n ? m : 1n; };
-export const paysLess = (now: bigint, shown: bigint): string => `A trader's loss was paid from the buffer meanwhile: your part pays ${usdText(now)} now, not ${usdText(shown)}. Nothing was sent. Look at the new amount and press again.`;
+export const paysLess = (now: bigint, shown: bigint): string => `A trader's loss was paid from the insurance fund meanwhile: your stake pays ${usdText(now)} now, not ${usdText(shown)}. Nothing was sent. Look at the new amount and press again.`;
 const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /**
  * All that was asked for, and the empty receipt's rent when nothing stays. What it pays is read again at the press: the program fixes the most it pays when the money is asked for, so after a
@@ -63,7 +63,7 @@ const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { m
 export async function planBufferTake(ctx: AddonsContext, a: At & { shown?: bigint }): Promise<EnginePlan> {
   const k = keys(ctx), { mint } = await ctx.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner), { stake } = await readStake(ctx.conn, k, a.receipt), { payout } = quotePayout(stake);
   if (a.shown !== undefined && payout < lessOne(a.shown)) throw new Error(paysLess(payout, a.shown));
-  return { label: "take the loss buffer out", signers: [], instructions: [
+  return { label: "withdraw from the insurance fund", signers: [], instructions: [
     createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), ...(await poolWithdrawIxs(ctx.conn, k, { receipt: a.receipt, owner: a.owner, destToken: dest, minPayout: lessOne(payout) })),
     ...(stake.request?.shares === stake.receipt.shares ? [insCloseReceipt(k.insuranceModule, a)] : []),
   ] };

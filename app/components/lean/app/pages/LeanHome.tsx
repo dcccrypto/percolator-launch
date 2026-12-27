@@ -11,13 +11,13 @@ import { LeanHomeMarkets } from "../pages";
 /** every line is true for the Lean programs (no seeded insurance, no admin key on a market, three feeds) */
 const WHY = [
   { title: "Each market pays for itself", body: "A market pays only from its own money. If its losing side cannot pay, winners there may get only part of their gain." },
-  { title: "Margins fixed at launch", body: "A market's margins, trading fee and spread are set at launch. How much leverage it allows and how large it can get follow its liquidity." },
+  { title: "Margins fixed at launch", body: "A market's margins, trading fee and spread are set at launch. How much leverage it allows and how large it can get follow its vault." },
   { title: "Launch a market yourself", body: "Open a leveraged market on a Solana token with a deep enough trading pool. No listing committee, no gatekeeper." },
   { title: "Devnet, not real money", body: "This playground runs on Solana devnet with test funds. Claim test USDC from the faucet and trade freely, no risk." },
 ];
 const HOW = [
   { title: "Connect & fund", body: "Connect a devnet wallet and claim test USDC from the faucet: one click, no signup." },
-  { title: "Pick a market", body: "Trade any live market, launch your own for a Solana token, or add to a market's loss buffer." },
+  { title: "Pick a market", body: "Trade any live market, launch your own for a Solana token, or stake in a market's insurance fund." },
   { title: "Go long or short", body: "Real market prices, open liquidation rules. Each market shows its leverage limit." },
 ];
 const Points = ({ items }: { items: readonly { title: string; body: string }[] }) => (

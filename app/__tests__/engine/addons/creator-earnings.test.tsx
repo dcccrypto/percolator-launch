@@ -101,8 +101,8 @@ describe("creator fees on My markets", () => {
   it("a market with a part for the liquidity: what was paid into it and what is on its way; without one there is no such line", () => {
     const list = [four(100_000n, 0n, 4_000_000n, 500_000n), of(100_000n, 0n)]; render(<Page list={list} />);
     const card = screen.getByTestId(`earnings-${id(list[0]!)}`).textContent!;
-    expect(card).toContain("Into your liquidity: $4.00, $0.50 on its way"); expect(screen.getByTestId(`earnings-liquidity-${id(list[0]!)}`).textContent).toBe("$4.00");
-    expect(screen.queryByTestId(`earnings-liquidity-${id(list[1]!)}`)).toBeNull(); expect(screen.getByTestId(`earnings-${id(list[1]!)}`).textContent).not.toContain("Into your liquidity");
+    expect(card).toContain("Into your vault: $4.00, $0.50 on its way"); expect(screen.getByTestId(`earnings-liquidity-${id(list[0]!)}`).textContent).toBe("$4.00");
+    expect(screen.queryByTestId(`earnings-liquidity-${id(list[1]!)}`)).toBeNull(); expect(screen.getByTestId(`earnings-${id(list[1]!)}`).textContent).not.toContain("Into your vault");
     cleanup(); const paidAll = [four(0n, 0n, 4_000_000n, 0n)]; render(<Page list={paidAll} />); expect(screen.getByTestId(`earnings-${id(paidAll[0]!)}`).textContent).not.toContain("on its way");
   });
   it("the wallet's sums count only what is paid to the wallet, not what goes into the liquidity, whichever market comes first", () => {

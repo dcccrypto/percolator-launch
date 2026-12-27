@@ -125,7 +125,7 @@ describe("the panel: one row, real balance, Full balance only types, one Withdra
   });
   it("nothing is locked, but the market owes the liquidity a gain that only its end pays: said as that", async () => {
     state.items = [item(tr(1000n * U))]; book.capital = 50n * U; more.of = { by: "end", settles: 0, left: 0, end: 0n }; render(<LeanMyMarkets />);
-    expect((await screen.findByTestId(/^lpw-no-price-/)).textContent).toMatch(/still owes your liquidity a gain/); expect(screen.getByTestId(/^lpw-end-/)).toBeTruthy();
+    expect((await screen.findByTestId(/^lpw-no-price-/)).textContent).toMatch(/still owes your vault a gain/); expect(screen.getByTestId(/^lpw-end-/)).toBeTruthy();
   });
   it("a gain that the losers could not cover (fa-4): how much of it is missing", async () => {
     state.items = [item(tr(1000n * U))]; more.of = { cut: 36_600_000n, left: 0 }; render(<LeanMyMarkets />); expect((await screen.findByTestId(/^lpw-cut-/)).textContent).toMatch(/\$36\.60 less than you had won: others lost more than they had/);

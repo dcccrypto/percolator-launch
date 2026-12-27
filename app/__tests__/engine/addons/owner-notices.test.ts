@@ -19,7 +19,7 @@ describe("owner notices", () => {
   });
   it("money that waits, losses first", () => {
     const got = ownerNotices({ positions: [pos("near")], markets: [mkt({ idle: 1_234_560_000n })], fees: [{ market: "C", name: "WIF", claimable: 2_500_000n }], buffers: [{ market: "D", name: "BONK", ready: true }] });
-    expect(got.map((n) => n.text)).toEqual(["RAY long is close to liquidation", "$2.50 of fees to claim in WIF", "Your loss buffer in BONK can be taken out", "$1,234.56 waits in JUP"]);
+    expect(got.map((n) => n.text)).toEqual(["RAY long is close to liquidation", "$2.50 of fees to claim in WIF", "Your stake in BONK's insurance fund can be withdrawn", "$1,234.56 waits in JUP"]);
   });
   it("idle money beside an open position is part of the position", () => {
     expect(ownerNotices({ ...none, markets: [mkt({ idle: 5_000_000n, hasPosition: true })] })).toEqual([]);

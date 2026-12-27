@@ -10,7 +10,7 @@ export interface AddonReview { addon: string; label: string; elf: string; state:
 export const ADDON_REVIEWS: readonly AddonReview[] = [
   { addon: "launcher", label: "Create a market (Launcher v11)", elf: "see stack manifest", state: "not-passed", council: "none on this revision", note: "Rewritten for the new engine; its security review is not finished." },
   { addon: "funding", label: "Prices and funding (FeedRelay v3)", elf: "see stack manifest", state: "not-passed", council: "none on this revision", note: "Changed for the new engine; its security review is not finished." },
-  { addon: "limits", label: "Leverage limits and liquidity (RiskController v9)", elf: "see stack manifest", state: "not-passed", council: "none on this revision", note: "Rewritten for the new engine; its security review is not finished." },
+  { addon: "limits", label: "Leverage limits and vaults (RiskController v9)", elf: "see stack manifest", state: "not-passed", council: "none on this revision", note: "Rewritten for the new engine; its security review is not finished." },
 ] as const;
 
 export const reviewFor = (addon: string): AddonReview | undefined => ADDON_REVIEWS.find((r) => r.addon === addon);

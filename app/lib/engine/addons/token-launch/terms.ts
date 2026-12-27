@@ -48,10 +48,10 @@ export function choiceProblems(c: TokenChoices, usdc?: bigint | null, /** the lo
   const out: string[] = [];
   const wide = spreadProblem(c.spreadBps); if (wide) out.push(wide);
   if (c.maxLevX100 !== undefined && (c.maxLevX100 < 200n || c.maxLevX100 > 1_000_000n / TOKEN_TERMS.imBps)) out.push(`The highest leverage must be between 2× and ${Number(1_000_000n / TOKEN_TERMS.imBps) / 100}×.`);
-  if (c.lpAmount < MIN_LIQUIDITY) out.push("Choose how much liquidity to put in.");
-  else if (!begun && c.lpAmount < MIN_LAUNCH_LIQUIDITY) out.push(`Put in at least ${usd(MIN_LAUNCH_LIQUIDITY)} USDC of liquidity: with less, traders can hold next to nothing.`);
+  if (c.lpAmount < MIN_LIQUIDITY) out.push("Choose how much to put in your vault.");
+  else if (!begun && c.lpAmount < MIN_LAUNCH_LIQUIDITY) out.push(`Put in at least ${usd(MIN_LAUNCH_LIQUIDITY)} USDC in your vault: with less, traders can hold next to nothing.`);
   const buf = buffered ? 0n : c.bufAmount;
-  if (!buffered && buf < MIN_BUFFER) out.push(`Put at least ${usd(MIN_BUFFER)} USDC in the loss buffer: with an empty one the market ends the first time a trader cannot pay.`);
+  if (!buffered && buf < MIN_BUFFER) out.push(`Put at least ${usd(MIN_BUFFER)} USDC in the insurance fund: with an empty one the market ends the first time a trader cannot pay.`);
   if (usdc !== undefined && usdc !== null && usdc < c.lpAmount + buf) out.push(`You need ${usd(c.lpAmount + buf)} USDC; this wallet has ${usd(usdc)}.`);
   return out;
 }

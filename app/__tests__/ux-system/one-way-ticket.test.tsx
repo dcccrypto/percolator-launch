@@ -114,7 +114,7 @@ describe("F40: no leverage now, said before anything is typed", () => {
     const said = none({}); expect(said).toMatch(/^No leverage here right now: .{20,}\.$/); expect(said).toMatch(/liquidity|1× at a time|recovers/); expect(said).not.toMatch(/\bx\b|\d[xX]\b/);
   });
   it("a full side: the same place says that, once", () => {
-    expect(none({ coreState: { maxOi: 800_000n, oiLong: 800_000n, oiShort: 0n } }, limitsOf(500n))).toBe("No leverage here right now: this side of the market is full. More room opens as others close or as liquidity grows.");
+    expect(none({ coreState: { maxOi: 800_000n, oiLong: 800_000n, oiShort: 0n } }, limitsOf(500n))).toBe("No leverage here right now: this side of the market is full. More room opens as others close or as the vault grows.");
   });
   // the local chain, 27 Dec: a pool of $1,012 and $199 of room said "With $106.66 of your money it is 2×", and with $100 the slider ended at 1.4×
   it("the leverage that less money would get is what that money then gets", () => {

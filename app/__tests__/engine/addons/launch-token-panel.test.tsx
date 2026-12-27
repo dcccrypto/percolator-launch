@@ -122,7 +122,7 @@ describe("before the press", () => {
     fireEvent.click(screen.getByTestId("launch-change")); await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${other}`)); await tick(50); expect((screen.getByTestId("launch-mint-tick") as HTMLInputElement).checked).toBe(false); expect(submit().disabled).toBe(true);
   });
   it("it says what the money does, that it can be lost, when it can come back; it never says that closing always works", async () => {
-    await picked(); expect(text("launch-risk")).toBe("You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position. One open position, however small, keeps it locked in."); expect(text("launch-earn")).toMatch(/per \$1,000 traders open, before price moves/); const t = text("launch-know")!; expect(t).toMatch(/loses when traders win/); expect(t).toMatch(/Put in only what you can lose/); expect(t).toMatch(/take your liquidity back whenever nobody has an open position/); expect(t).not.toMatch(/always/i);
+    await picked(); expect(text("launch-risk")).toBe("You take the other side of every trade and can lose all of your vault. Withdrawals only while nobody holds a position. One open position, however small, keeps it locked in."); expect(text("launch-earn")).toMatch(/per \$1,000 traders open, before price moves/); const t = text("launch-know")!; expect(t).toMatch(/loses when traders win/); expect(t).toMatch(/Put in only what you can lose/); expect(t).toMatch(/take your vault's money out whenever nobody has an open position/); expect(t).not.toMatch(/always/i);
   });
   it("the losses in the tests stand beside a token for which the server suggests the wider spread, whatever spread is chosen, and not beside an ordinary one", async () => {
     await picked(); expect(text("launch-wild")).toBe("In 2 of 5 tests the creator lost money."); fireEvent.change(screen.getByTestId("launch-spread"), { target: { value: "1" } }); expect(text("launch-wild")).not.toBeNull(); cleanup();
@@ -130,7 +130,7 @@ describe("before the press", () => {
   });
   it("too little USDC, or an empty buffer: named, and the button is off", async () => {
     await picked({ usdcBalance: 100n * U }); expect(text("launch-problems")).toMatch(/You need 880 USDC; this wallet has 100/); expect(submit().disabled).toBe(true); cleanup();
-    await picked(); fireEvent.change(screen.getByTestId("launch-buffer"), { target: { value: "0" } }); expect(text("launch-problems")).toMatch(/loss buffer/); expect(submit().disabled).toBe(true);
+    await picked(); fireEvent.change(screen.getByTestId("launch-buffer"), { target: { value: "0" } }); expect(text("launch-problems")).toMatch(/insurance fund/); expect(submit().disabled).toBe(true);
   });
   it("no spread under 1 % can be chosen, and the server's own is the first choice", async () => { await picked(); const s = screen.getByTestId("launch-spread") as HTMLInputElement; expect(s.value).toBe("2%"); fireEvent.change(s, { target: { value: "0.2" } }); fireEvent.blur(s); expect(s.value).toBe("1%"); expect((screen.getByTestId("dial-spread-less") as HTMLButtonElement).disabled).toBe(true); });
   it("on a phone nothing asks for more than two narrow columns", async () => { const { container } = await picked(); for (const g of container.querySelectorAll<HTMLElement>(".grid")) expect(g.className).not.toMatch(/(^|\s)grid-cols-([3-9]|\[)/); });
@@ -139,8 +139,8 @@ describe("before the press", () => {
 describe("one fee split", () => {
   const waits = { bufDelay: 4_500n, bufCooldown: 150n };
   it.each([
-    ["three parts", { protocolBps: 2_000n, bufferBps: 1_200n, liquidityBps: 0n }, "Fees: you 68%, buffer 12%, protocol 20%", "68% of it is yours, see My markets"],
-    ["four parts", { protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n }, "Fees: your liquidity 48%, you 16%, buffer 16%, protocol 20%", "16% of it is yours and 48% goes into your liquidity, see My markets"],
+    ["three parts", { protocolBps: 2_000n, bufferBps: 1_200n, liquidityBps: 0n }, "Fees: you 68%, insurance fund 12%, protocol 20%", "68% of it is yours, see My markets"],
+    ["four parts", { protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n }, "Fees: your vault 48%, you 16%, insurance fund 16%, protocol 20%", "16% of it is yours and 48% goes into your vault, see My markets"],
   ])("%s: no choice is shown and none is sent; the launch page and the finished page say the creator's part", async (_n, split, page, done) => {
     h.split = { ...split, ...waits }; const market = key().toBase58(); let end!: (x: object) => void; h.flow.mockReturnValue(new Promise((r) => { end = r; }));
     await picked({ ctx: { conn: { getAccountInfo: async () => null }, dep: { launcher: { cfg: key() }, pushFeed: {} } } as never });
@@ -278,7 +278,7 @@ describe("the browser's Back button during a launch", () => {
     await picked(); const put = (v: string) => fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: v } });
     expect((screen.getByTestId("launch-lp") as HTMLInputElement).value).toBe("680"); // the pools hold $80,000: up to $688
     put("688"); expect(screen.queryByTestId("launch-thin")).toBeNull();
-    put("689"); expect(text("launch-thin")).toBe("Too much for this token: above $688 a stranger can push its price in the DEX and earn from your liquidity, the coin's own creator from $168.");
+    put("689"); expect(text("launch-thin")).toBe("Too much for this token: above $688 a stranger can push its price in the DEX and earn from your vault, the coin's own creator from $168.");
     expect(text("launch-worst")).toContain("with nobody pushing the token"); expect(text("launch-know")).not.toMatch(/under an hour|earned|income/); // no figure that the reference page does not have
   });
 });

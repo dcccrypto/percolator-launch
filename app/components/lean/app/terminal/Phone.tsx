@@ -40,7 +40,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
       <PhoneBar {...bar} />
       {notices}
       <div className="flex min-h-0 flex-1 flex-col bg-panel">
-        <Tabs label="What to look at" value={view} onChange={setView} right={view === "chart" ? <SizeMenu /> : undefined} tabs={[{ id: "chart", label: "Chart", testid: "phone-tab-chart" }, { id: "pool", label: "Pool", testid: "phone-tab-pool" }, { id: "trades", label: "Trades", testid: "phone-tab-trades" }, ...(others > 0 || (wallet && !row) ? [{ id: "positions" as const, label: "Positions", count: p.rows?.length, testid: "lean-tab-positions" }] : [])]} />
+        <Tabs label="What to look at" value={view} onChange={setView} right={view === "chart" ? <SizeMenu /> : undefined} tabs={[{ id: "chart", label: "Chart", testid: "phone-tab-chart" }, { id: "pool", label: "Vault", testid: "phone-tab-pool" }, { id: "trades", label: "Trades", testid: "phone-tab-trades" }, ...(others > 0 || (wallet && !row) ? [{ id: "positions" as const, label: "Positions", count: p.rows?.length, testid: "lean-tab-positions" }] : [])]} />
         <div hidden={view !== "chart"} className="min-h-0 flex-1">{chart}</div>
         {view === "chart" ? null : (
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">

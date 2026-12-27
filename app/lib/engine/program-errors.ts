@@ -19,8 +19,8 @@ const FEED_NOT_READY = say("The price feed is not ready yet.", "Wait a minute, t
 const FEED_ADMIN = say("This wallet is not allowed to change the price feed.", "Nothing for you to do here.");
 const FEED_SETTING = say("A price feed setting was not accepted.", RELOAD);
 const LAUNCH_MISMATCH = say("The launch accounts did not match.", RELOAD);
-const BUFFER_SETUP = say("The market's loss buffer is not set up as this launch needs.", RELOAD);
-const POOL_MISMATCH = say("The accounts for the insurance pool did not match.", RELOAD);
+const BUFFER_SETUP = say("The market's insurance fund is not set up as this launch needs.", RELOAD);
+const POOL_MISMATCH = say("The accounts for the insurance fund did not match.", RELOAD);
 const REFUSED_LAUNCH = say("The launcher did not accept this.", RELOAD);
 const REFUSED_RISK = say("The market's risk rules did not accept this.", RELOAD);
 
@@ -59,7 +59,7 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   505: say("Your last deposit is still in its waiting time.", "Try again later."),
   506: NOT_YOURS,
   507: POOL_MISMATCH,
-  508: say("This pool has lost everything, so nothing can be put in.", "Pick another market."),
+  508: say("This insurance fund has lost everything, so nothing can be put in.", "Pick another market."),
   509: say("Your receipt still holds shares.", "Withdraw them first."),
   510: say("The share price moved while you were confirming.", "Press again for a new quote."),
   511: say("A withdrawal here has to be asked for first.", "Ask for it, wait, then withdraw."),
@@ -97,7 +97,7 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   1133: say("This market is not open.", "Reload the page."),
   1134: say("The price is too small for this price move.", "Use a larger max price move."),
   1135: say("The market's price is too old for this step.", SOON),
-  1136: say("The market's liquidity accounts did not match.", RELOAD),
+  1136: say("The market's vault accounts did not match.", RELOAD),
   // feed relay
   960: FEED_MISMATCH,
   961: say("Price updates for this market are halted for safety.", "Try again later. Closing a position still works."),
@@ -126,15 +126,15 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   1025: say("That is more leverage than this market allows right now.", "Try a smaller size, or add money."),
   1026: say("New positions are not open yet on this market.", "Try again a little later."),
   1027: say("The price moved past your limit.", "Check the new price and try again."),
-  1028: say("Only the wallet that owns this market's liquidity can do this.", "Connect that wallet."),
-  1029: say("The market keeps part of its liquidity while positions are open.", "Try a smaller amount."),
+  1028: say("Only the wallet that owns this market's vault can do this.", "Connect that wallet."),
+  1029: say("The market keeps part of its vault while positions are open.", "Try a smaller amount."),
   1030: MISMATCH,
-  1031: say("The market's liquidity has no room for this size.", SMALLER),
+  1031: say("The market's vault has no room for this size.", SMALLER),
   1032: MISMATCH,
   1033: say("The market's price proof was missing.", SOON),
   1034: say("The price is not good enough for a new position right now.", "Try again in a moment. Closing still works."),
-  1035: say("The liquidity is locked for now.", "Try again later."),
-  1036: say("The liquidity is held back while anyone has an open position here.", "Try again once they have closed."),
+  1035: say("The vault is locked for now.", "Try again later."),
+  1036: say("The vault is held back while anyone has an open position here.", "Try again once they have closed."),
   1037: REFUSED_RISK, 1038: REFUSED_RISK,
   1039: say("This wallet may not change this market.", "Connect the creator's wallet."),
   1040: say("This market takes orders only through its price servers.", "Reload the page and place the order again."),

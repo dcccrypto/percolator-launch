@@ -31,9 +31,9 @@ describe("room that grows with the market's age", () => {
     const full = lever({ capUsd: 1n }); expect(whyNoMore(full, largestOpen(full))).toBe("This side of the market is full right now. More room opens as others close, and each hour while the market is new.");
   });
   it("control: the pool stops it, with or without a servers' limit above that", () => {
-    for (const capUsd of [null, 1_000_000n * U]) { const l = lever({ capUsd }); expect(whyNoMore(l, largestOpen(l))).toMatch(/It takes more as liquidity grows\.$/); }
+    for (const capUsd of [null, 1_000_000n * U]) { const l = lever({ capUsd }); expect(whyNoMore(l, largestOpen(l))).toMatch(/It takes more as the vault grows\.$/); }
   });
-  it("control: the market's own cap stops it, below the servers' limit", () => { const l = lever({ capUsd: 200n * U, room: 100_000n }); expect(whyNoMore(l, largestOpen(l))).toMatch(/It takes more as liquidity grows\.$/); });
+  it("control: the market's own cap stops it, below the servers' limit", () => { const l = lever({ capUsd: 200n * U, room: 100_000n }); expect(whyNoMore(l, largestOpen(l))).toMatch(/It takes more as the vault grows\.$/); });
   it("an order over the servers' limit is told that a new market starts small", () => {
     expect(capLine({ capUsd: 200n * U }, U, 200n * U, 80n * U)).toContain("starts small on a new market"); expect(capLine({ capUsd: 200n * U }, U, 150n * U, 80n * U)).toContain("starts small on a new market");
   });

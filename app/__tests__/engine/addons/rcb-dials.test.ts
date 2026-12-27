@@ -57,7 +57,7 @@ describe("defaults satisfy RC B dialsOk whenever the market can be enabled at al
 describe("plain messages for RC refusals 1036 and 1023", () => {
   it("1036: LP withdrawal while holder records are open on an active market", () => {
     const t = plainRcSetupRefusal(1036)!;
-    expect(t).toMatch(/liquidity cannot be withdrawn, and the risk settings cannot be lowered, while traders still have open positions/i); expect(t).toMatch(/\(1036\)$/);
+    expect(t).toMatch(/vault cannot be withdrawn from, and the risk settings cannot be lowered, while traders still have open positions/i); expect(t).toMatch(/\(1036\)$/);
   });
   it("1023 in a trade stays 'would not make it smaller'; in set-up / settings it is the settings refusal", () => {
     expect(PROGRAM_SENTENCES[1023]).toMatch(/would not make your position smaller/);

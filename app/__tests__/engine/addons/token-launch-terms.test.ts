@@ -27,7 +27,7 @@ describe("the creator's choices", () => {
     expect(choiceProblems(ok, 1_200n * U - 1n)).toHaveLength(1); expect(choiceProblems({ ...ok, lpAmount: 0n })).toHaveLength(1);
   });
   it("liquidity in which traders could hold nothing is refused before anything is paid; a launch that is on its way is finished with what it has", () => {
-    for (const lpAmount of [1_500_000n, 100n * U - 1n]) expect(choiceProblems({ ...ok, lpAmount }, 1_200n * U)).toEqual(["Put in at least 100 USDC of liquidity: with less, traders can hold next to nothing."]);
+    for (const lpAmount of [1_500_000n, 100n * U - 1n]) expect(choiceProblems({ ...ok, lpAmount }, 1_200n * U)).toEqual(["Put in at least 100 USDC in your vault: with less, traders can hold next to nothing."]);
     expect(choiceProblems({ ...ok, lpAmount: 100n * U }, 1_200n * U)).toEqual([]); expect(offeredLiquidity(1_000)).toBe(100n * U);
     expect(choiceProblems({ ...ok, lpAmount: 60n * U }, 1_200n * U, false, true)).toEqual([]); expect(choiceProblems({ ...ok, lpAmount: 60n * U, bufAmount: 0n }, 1_200n * U, true)).toEqual([]);
   });

@@ -23,11 +23,11 @@ const BY_CODE: Record<number, string> = {
   1026: "New positions are not open yet on this market. Nothing happened. Try again later.",
   106: "This market has had no fresh price for a while, and until it has one nothing can fill at a worse price than the one shown. Nothing happened, try again in a moment.",
   // Core's own margin checks: the trader's or, also for a close after a large move, the pool's (docs/risk-known-limits.md, 9)
-  107: "There is not enough margin for this order, on your side or the pool's. Nothing happened. A smaller one can go through, or closing all of it.",
-  108: "There is not enough margin for this order, on your side or the pool's. Nothing happened. A smaller one can go through.",
+  107: "There is not enough margin for this order, on your side or the vault's. Nothing happened. A smaller one can go through, or closing all of it.",
+  108: "There is not enough margin for this order, on your side or the vault's. Nothing happened. A smaller one can go through.",
   // Core takes no fill further than its price band from the mark (docs/pool-orders.md): the mark follows a jump in small steps
   130: "The price has just jumped, and the market's own price is still catching up. That usually takes a few minutes. Nothing happened, try again then.",
-  1031: "The market's liquidity cannot take this order right now. Nothing happened. A smaller one can go through.",
+  1031: "The market's vault cannot take this order right now. Nothing happened. A smaller one can go through.",
 };
 /** a position that was cut down to nothing (plans.ts, nothingLeft) */
 export const NOTHING_LEFT = "Nothing is left of this position. An account on the other side lost more than it had, and that cut yours down to zero. The rest of your money here is yours.";
@@ -49,10 +49,10 @@ export const OWED_NO_PRICE = "The market still owes you a gain, and it has no pr
 /** "End the market" was pressed and the gain can still be paid without that */
 export const GAIN_COMES = "What the market owes you can still be paid while it goes on, so it was not ended and nothing was sent. Withdraw instead.";
 /** to the owner of its liquidity */
-export const NOT_NEEDED = "Nothing that only the end of this market frees holds your liquidity back any more, so it was not ended and nothing was sent. Withdraw instead.";
+export const NOT_NEEDED = "Nothing that only the end of this market frees holds your vault back any more, so it was not ended and nothing was sent. Withdraw instead.";
 /** nothing is locked, but a gain is still owed */
-export const POOL_OWED_ENDS = "This market has had no price for more than a day and still owes your liquidity a gain. You can end the market: everybody in it then leaves at its last price, and the gain is paid as far as the losers left money for it.";
-export const POOL_ENDS = "This market has had no price for more than a day, so nobody can close and your liquidity stays in. You can end the market: everybody in it then leaves at its last price, and you can withdraw.";
+export const POOL_OWED_ENDS = "This market has had no price for more than a day and still owes your vault a gain. You can end the market: everybody in it then leaves at its last price, and the gain is paid as far as the losers left money for it.";
+export const POOL_ENDS = "This market has had no price for more than a day, so nobody can close and your vault stays in. You can end the market: everybody in it then leaves at its last price, and you can withdraw.";
 export const poolEndsIn = (left: string): string => `This market has no price, so nobody can close. If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price, and you can withdraw.`;
 /** the same, on a market that others trade in, before the day is over */
 export const endsIn = (left: string): string => `If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price.`;
@@ -71,7 +71,7 @@ export const ASK_GONE = "Your close ended without a fill: the next price was pas
 /** the limit of a close, said where no price stands beside the button. It counts from the worse of the token's price and the market's (seat/servers.ts) */
 export const ASK_LIMIT = "It fills at the next price. The limit is 10% past the market's price or the token's price now, whichever is worse for you. If the price moves further, nothing is closed and you can ask again.";
 /** more than the market's liquidity could take: the program closes what it can and keeps the rest asked for */
-export const PART_CLOSED = "A part of your position is closed, as much as this market's liquidity can take now. The rest is still asked for and goes as soon as it can.";
+export const PART_CLOSED = "A part of your position is closed, as much as this market's vault can take now. The rest is still asked for and goes as soon as it can.";
 /** the same where the market's close stood beside the owner's: the rest may wait for a newer price, not for liquidity */
 export const PART_CLOSED_BOTH = "A part of your position is closed, as much as could go now. The rest is still asked for and goes as soon as it can.";
 /** the pool closed its part, and the owner had not asked for more */
@@ -99,7 +99,7 @@ export const cutText = (cut: bigint | undefined): string => (cut && cut >= 10_00
 const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export const leftText = (p: { claims?: boolean; more?: boolean; left?: number; amount?: bigint; cut?: bigint }): string => p.claims ? `Your gain is in your account here now.${cutText(p.cut)} Withdraw once more.` : p.cut && !p.more ? `Withdrawn to your wallet, with your gain.${cutText(p.cut)}` : p.more ? `${p.amount ? "Withdrawn to your wallet. " : ""}The market still owes you a gain, and part of what others owe is settled now. ${p.left ? `${p.left} of them ${p.left === 1 ? "is" : "are"} left: withdraw again.` : "Withdraw once more."}` : "Withdrawn to your wallet.";
 /** "finish the close" was refused by Core for want of margin (107, 108): a close pays no fee and needs none of the trader's, so it is the pool's */
-export const NO_ROOM = "This market's liquidity cannot take your position right now, so nothing was sent. Your close is still asked for: try again in a moment.";
+export const NO_ROOM = "This market's vault cannot take your position right now, so nothing was sent. Your close is still asked for: try again in a moment.";
 /** nobody but the keepers can close it then */
 export const OWES_MORE = "This position has lost all the money that stood behind it, so it is being closed for you and no close of yours can fill. Nothing was sent, and you owe nothing more.";
 /** the same, with a price that is young enough (plans.ts looks at that first): the wish closes only near the market's price (`near`: at most a tenth away) */
@@ -133,14 +133,14 @@ export const FORCED = "This market lost too much. Your position is being closed 
 export const FORCED_ALL = "The market may close only a part of it. If you want to be out completely, ask for all of it: it then leaves at the next agreed price.";
 /** the owner's own close, once anybody may fill it and nobody has */
 export const ASKED_YOURS = "Your close is asked, and nobody has filled it yet. Finish it yourself now, with one more confirmation in your wallet. If you wait too long, you have to ask again.";
-export const ASKED = "Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds. More than this market's liquidity can take at once goes in parts.";
+export const ASKED = "Your close is asked. It fills at the next price that is agreed, usually in 10 to 20 seconds. More than this market's vault can take at once goes in parts.";
 /** said on the market's page, before it happens (ops 21 and 23; op 22 is the margin line above it) */
-export const OTHERS_CLOSE = "A position under 10% margin at the market's own price is closed even if the token's price has already come back. In two more cases a position can be closed without its owner, all of it or a part: when the market's liquidity lost too much or is small for what is open (at the token's price or the market's, whichever is worse for the position, at most 10% past the market's), and when one side grows to more than half of that liquidity (against the other side, within 1%). There is no fee, and what is left is the owner's.";
+export const OTHERS_CLOSE = "A position under 10% margin at the market's own price is closed even if the token's price has already come back. In two more cases a position can be closed without its owner, all of it or a part: when the market's vault lost too much or is small for what is open (at the token's price or the market's, whichever is worse for the position, at most 10% past the market's), and when one side grows to more than half of that vault (against the other side, within 1%). There is no fee, and what is left is the owner's.";
 export const CLOSING = "You can close at any time, without a spread or a fee. When the price is old or has just jumped, it can take a few minutes, and closing all of it works sooner than a part.";
 /** the seat fell under its margin and somebody had it closed (op 22), one side was too large and two seats were closed against each other (op 23), or the pool lost too much and closed it (op 21). `line`: bps */
 export const underText = (u: { broke: boolean; two?: boolean; forced?: boolean; px: bigint; qty?: bigint }, line: bigint | null, per: Per = 1n, asset = ""): string =>
   u.forced ? `This market lost too much, so ${tokenFillText(u.qty ?? 0n, per)}${asset ? ` ${asset}` : ""} of your position was closed at ${tokenPxText(u.px, per)}, without a fee. What is left is yours.`
-  : u.two ? `One side of this market grew to more than half of its liquidity. So ${tokenFillText(u.qty ?? 0n, per)}${asset ? ` ${asset}` : ""} of your position was closed against a trader of the other side, at ${tokenPxText(u.px, per)} and without a fee.`
+  : u.two ? `One side of this market grew to more than half of its vault. So ${tokenFillText(u.qty ?? 0n, per)}${asset ? ` ${asset}` : ""} of your position was closed against a trader of the other side, at ${tokenPxText(u.px, per)} and without a fee.`
   : u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${tokenPxText(u.px, per)}. What is left is yours.`;
 export const codeText = (code: number): string => BY_CODE[code] ?? programSentence(code);
 /** a refusal of the pool's own program in plain words: "finish the close: risk.notYet (1052)" */

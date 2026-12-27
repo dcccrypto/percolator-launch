@@ -25,7 +25,7 @@ export function ownerNotices(f: OwnerFacts): OwnerNotice[] {
   for (const m of f.markets) if (m.ended && (m.hasPosition || m.pool || m.idle >= NOTICE_FLOOR))
     out.push({ id: `end-${m.market}`, tone: "warn", href: m.pool ? `/my-markets/${m.market}` : `/trade/${m.market}`, text: `${m.name} has ended: take your money out` });
   for (const x of f.fees) if (x.claimable >= NOTICE_FLOOR) out.push({ id: `fee-${x.market}`, tone: "act", href: `/my-markets/${x.market}`, text: `${usd(x.claimable)} of fees to claim in ${x.name}` });
-  for (const b of f.buffers) if (b.ready) out.push({ id: `buf-${b.market}`, tone: "act", href: `/my-markets/${b.market}`, text: `Your loss buffer in ${b.name} can be taken out` });
+  for (const b of f.buffers) if (b.ready) out.push({ id: `buf-${b.market}`, tone: "act", href: "/stake", text: `Your stake in ${b.name}'s insurance fund can be withdrawn` });
   for (const m of f.markets) if (!m.ended && !m.hasPosition && m.idle >= NOTICE_FLOOR) out.push({ id: `idle-${m.market}`, tone: "act", href: "/portfolio#positions", text: `${usd(m.idle)} waits in ${m.name}` });
   return out;
 }

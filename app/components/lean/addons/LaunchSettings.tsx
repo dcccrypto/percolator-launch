@@ -12,6 +12,7 @@ import { CAP_SHARE_BPS, CREATOR_PUSH_SHARE, MIN_BUFFER, MIN_LAUNCH_LIQUIDITY, PU
 import { launchDials, leverageFor, leverageSteps, LEVERAGE_CHOICES, openMoney, stepsUp } from "@/lib/engine/addons/token-launch/explain";
 import type { FeeSplit } from "@/lib/engine/addons/launcher/earnings";
 import { creatorBps } from "@/lib/engine/addons/launcher/split";
+import { TWO_POTS } from "@/lib/engine/addons/views/stake";
 import { pct } from "./fee-words";
 import { slotsToText } from "@/lib/engine/slot-time";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
@@ -72,7 +73,7 @@ export interface LaunchSettingsProps {
 
 /** the steps of the leverage as a staircase: lit up to where this liquidity can take it, the first one is where the market opens */
 const Stairs: FC<{ steps: readonly { from: bigint; x100: bigint }[]; reach: bigint }> = ({ steps, reach }) => (
-  <ol className="mt-1 flex items-end gap-1" data-testid="launch-stairs" aria-label="Leverage by liquidity">
+  <ol className="mt-1 flex items-end gap-1" data-testid="launch-stairs" aria-label="Leverage by vault size">
     {steps.map((s, i) => { const on = s.x100 <= reach; return (
       <li key={String(s.from)} data-on={on} className="min-w-0 flex-1">
         <span className={`flex items-start justify-center fig rounded-[3px] border pt-1 text-label font-semibold ${on ? "border-transparent bg-act text-on-act" : "border-dashed border-line-strong text-soft"}`} style={{ height: 14 + Number(s.x100) / 8 }}>{lev(s.x100)}</span>
@@ -101,27 +102,28 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
   const width = side === null || !most ? 0 : Math.max(6, Math.sqrt(side / most) * 100);
   return (
     <section data-testid="launch-settings" className="rounded-panel bg-panel [&_button[aria-controls]]:!min-h-0 max-sm:[&_[role=note]]:w-56">
+      <p data-testid="launch-two-pots" className="px-3 pt-3 text-label text-soft sm:px-5">{TWO_POTS}</p>
       <div className="grid grid-cols-2 gap-x-3 gap-y-6 px-3 py-5 sm:px-5 md:grid-cols-4">
-        <Dial testid="dial-liquidity" label="Liquidity" unit="USDC" stops={LIQUIDITY_STOPS} value={dialValue(lp)} disabled={busy} onChange={(v) => setLp(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`} marks={steps.slice(1).map((s) => ({ at: Number(s.from / U), text: lev(s.x100) }))} warnFrom={pays}
+        <Dial testid="dial-liquidity" label="Vault" unit="USDC" stops={LIQUIDITY_STOPS} value={dialValue(lp)} disabled={busy} onChange={(v) => setLp(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`} marks={steps.slice(1).map((s) => ({ at: Number(s.from / U), text: lev(s.x100) }))} warnFrom={pays}
           help={<>The other side of every trade. It earns the spread and loses when traders win. More of it lets traders hold more and, from the marks on the dial, use more leverage. {beforeDepositLine}</>}>
-          <Grouped text={lp}><input data-testid="launch-lp" aria-label="Liquidity in USDC" inputMode="decimal" autoComplete="off" className={amountField(lp)} disabled={busy} value={lp} onChange={(e) => setLp(ungrouped(e.target.value))} /></Grouped>
+          <Grouped text={lp}><input data-testid="launch-lp" aria-label="Vault in USDC" inputMode="decimal" autoComplete="off" className={amountField(lp)} disabled={busy} value={lp} onChange={(e) => setLp(ungrouped(e.target.value))} /></Grouped>
         </Dial>
-        <Dial testid="dial-buffer" helpAlign="right" label="Loss buffer" unit="USDC" stops={BUFFER_STOPS} value={dialValue(buf)} disabled={busy} onChange={(v) => setBuf(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`}
+        <Dial testid="dial-buffer" helpAlign="right" label="Insurance fund" unit="USDC" stops={BUFFER_STOPS} value={dialValue(buf)} disabled={busy} onChange={(v) => setBuf(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`}
           help={<span data-testid="launch-buffer-effect">Pays first when a trader owes more than they have. If it runs out, the market closes and everyone is settled. {split ? `It gets ${pct(split.bufferBps)} of the fees, and you can take your part out ${slotsToText(split.bufDelay > split.bufCooldown ? split.bufDelay : split.bufCooldown)} after you ask.` : "It gets a part of the fees."}</span>}>
-          <Grouped text={buf}><input data-testid="launch-buffer" aria-label="Loss buffer in USDC" inputMode="decimal" autoComplete="off" className={amountField(buf)} disabled={busy} value={buf} onChange={(e) => setBuf(ungrouped(e.target.value))} /></Grouped>
+          <Grouped text={buf}><input data-testid="launch-buffer" aria-label="Insurance fund in USDC" inputMode="decimal" autoComplete="off" className={amountField(buf)} disabled={busy} value={buf} onChange={(e) => setBuf(ungrouped(e.target.value))} /></Grouped>
         </Dial>
         <Dial testid="dial-spread" label="Spread" stops={SPREAD_STOPS} value={spreadBps} disabled={busy} onChange={setSpread} say={(v) => `${v / 100} percent`}
-          help={<>What a trader pays on top of the price when they open, never when they close. It goes into your liquidity. Wider earns more per trade and may draw fewer traders. {terms ? `We suggest ${terms.spreadBps / 100}% for this token` : `We suggest ${WILD_SPREAD_BPS / 100}% for wild tokens`}: {WILD_SPREAD_BPS / 100}% is for one under 7 days old, or whose price swung more than {WILD_DAY_SWING * 100}% in a day. It protects you only partly against people who see the token&apos;s pools move first. Cannot be changed later.</>}>
+          help={<>What a trader pays on top of the price when they open, never when they close. It goes into your vault. Wider earns more per trade and may draw fewer traders. {terms ? `We suggest ${terms.spreadBps / 100}% for this token` : `We suggest ${WILD_SPREAD_BPS / 100}% for wild tokens`}: {WILD_SPREAD_BPS / 100}% is for one under 7 days old, or whose price swung more than {WILD_DAY_SWING * 100}% in a day. It protects you only partly against people who see the token&apos;s pools move first. Cannot be changed later.</>}>
           <input data-testid="launch-spread" aria-label="Spread in percent" inputMode="decimal" autoComplete="off" className={`${field} text-ink`} disabled={busy} {...spreadBox} />
         </Dial>
         <Dial testid="dial-lev" helpAlign="right" label="Leverage cap" marks={[{ at: Number(dials.lLaunch) / 100, text: "opens" }]} stops={LEVERAGE_STOPS} value={levNow} disabled={busy} onChange={putLev} say={(v) => `at most ${v} times`}
-          help={<>The market never goes above this. It opens at {lev(dials.lLaunch)} and rises with trades and liquidity. Lower means traders can win and lose less against your liquidity. {top}× is the most there is: a position needs {Number(TOKEN_TERMS.imBps) / 100}% of its size as margin. Set at launch.</>}>
+          help={<>The market never goes above this. It opens at {lev(dials.lLaunch)} and rises with trades and your vault. Lower means traders can win and lose less against your vault. {top}× is the most there is: a position needs {Number(TOKEN_TERMS.imBps) / 100}% of its size as margin. Set at launch.</>}>
           <input data-testid="launch-maxlev" aria-label="Highest leverage" inputMode="numeric" autoComplete="off" className={`${field} text-ink`} disabled={busy} {...levBox} />
         </Dial>
       </div>
 
       <dl data-testid="launch-terms" className="grid grid-cols-2 border-t border-line sm:grid-cols-3">
-        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green). It is a fifth of the liquidity you put in, and less after a loss. It follows what the token's own pools hold and trade. The room starts small and grows by a tenth of its target each hour. On devnet $200 is open at once, for test only.">
+        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green). It is a fifth of the vault you put in, and less after a loss. It follows what the token's own pools hold and trade. The room starts small and grows by a tenth of its target each hour. On devnet $200 is open at once, for test only.">
           <dd className={big}>{side === null ? "…" : side > 0 && side < 1 ? "under $1" : dollars(side)} <span className="text-body font-normal text-soft">a side</span></dd>
           {terms?.testOnly && side === most ? <dd data-testid="launch-test-only" className="text-label text-soft">test only</dd> : null}
           <dd aria-hidden="true" className="mt-3 grid grid-cols-2 gap-0.5">
@@ -131,11 +133,11 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
         </Tile>
         <Tile label="You earn" testid="launch-earn" helpAlign="right" className="border-l border-line" help={money ? (
           <span className="block space-y-1.5">
-            <span className="flex justify-between gap-3"><span>Spread {spreadBps / 100}%, into your liquidity</span><span className="whitespace-nowrap tabular-nums">+{cents(money.spread)}</span></span>
+            <span className="flex justify-between gap-3"><span>Spread {spreadBps / 100}%, into your vault</span><span className="whitespace-nowrap tabular-nums">+{cents(money.spread)}</span></span>
             <span className="flex justify-between gap-3"><span>{yours} of the fees, paid to you</span><span className="whitespace-nowrap tabular-nums">+{cents(money.claim)}</span></span>
-            {split!.liquidityBps > 0n && <span className="flex justify-between gap-3"><span>{pct(split!.liquidityBps)} of the fees, into your liquidity</span><span className="whitespace-nowrap tabular-nums">+{cents(money.intoLiquidity)}</span></span>}
-            <span className="flex justify-between gap-3"><span>Fee your liquidity pays as the other side</span><span className="whitespace-nowrap tabular-nums">−{cents(money.poolFee)}</span></span>
-            <span className="block border-t border-line-strong pt-1.5">Before the price moves. Then the price decides: winning traders are paid from your liquidity. The trading fee is {pct(TOKEN_TERMS.tradeFeeBps)}, only on opening, and the program keeps to the split below for as long as the market lives.</span>
+            {split!.liquidityBps > 0n && <span className="flex justify-between gap-3"><span>{pct(split!.liquidityBps)} of the fees, into your vault</span><span className="whitespace-nowrap tabular-nums">+{cents(money.intoLiquidity)}</span></span>}
+            <span className="flex justify-between gap-3"><span>Fee your vault pays as the other side</span><span className="whitespace-nowrap tabular-nums">−{cents(money.poolFee)}</span></span>
+            <span className="block border-t border-line-strong pt-1.5">Before the price moves. Then the price decides: winning traders are paid from your vault. The trading fee is {pct(TOKEN_TERMS.tradeFeeBps)}, only on opening, and the program keeps to the split below for as long as the market lives.</span>
           </span>) : "Reading the fee split…"}>
           <dd className={`${big} !text-long`}><span data-testid="launch-earn-net">{money ? `+${cents(money.net)}` : "…"}</span></dd>
           <dd className="text-label text-ink">per {dollars(Number(EXAMPLE_OPEN / U))} traders open, before price moves</dd>
@@ -144,18 +146,18 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
               <span aria-hidden="true" className="flex h-2 gap-0.5 overflow-hidden rounded-full">
                 <span className="bg-long" style={{ width: pct(split.liquidityBps + creatorBps(split)) }} /><span className="bg-act" style={{ width: pct(split.bufferBps) }} /><span className="bg-mark" style={{ width: pct(split.protocolBps) }} />
               </span>
-              <span className="mt-1 block text-label text-soft">Fees: {split.liquidityBps > 0n ? `your liquidity ${pct(split.liquidityBps)}, ` : ""}you {yours}, buffer {pct(split.bufferBps)}, protocol {pct(split.protocolBps)}</span>
+              <span className="mt-1 block text-label text-soft">Fees: {split.liquidityBps > 0n ? `your vault ${pct(split.liquidityBps)}, ` : ""}you {yours}, insurance fund {pct(split.bufferBps)}, protocol {pct(split.protocolBps)}</span>
             </dd>
           )}
         </Tile>
-        <Tile label="Leverage" testid="launch-leverage" className="border-line max-sm:col-span-2 max-sm:border-t sm:border-l" help={<span data-testid="launch-ladder-why">Every market opens at {lev(dials.lLaunch)}. Each trade adds 1×, at most one step in {slotsToText(dials.epochSlots)}, up to what your liquidity allows. Without trades our servers add the steps, about every 15 minutes. If losses take the liquidity under a step, the leverage falls back at once.</span>}>
+        <Tile label="Leverage" testid="launch-leverage" className="border-line max-sm:col-span-2 max-sm:border-t sm:border-l" help={<span data-testid="launch-ladder-why">Every market opens at {lev(dials.lLaunch)}. Each trade adds 1×, at most one step in {slotsToText(dials.epochSlots)}, up to what your vault allows. Without trades our servers add the steps, about every 15 minutes. If losses take the vault under a step, the leverage falls back at once.</span>}>
           <dd><Stairs steps={steps} reach={reach} /></dd>
           <dd data-testid="launch-ladder" className="mt-2 text-label text-ink">
             Opens at {lev(dials.lLaunch)}{trades > 0 ? `, ${lev(reach)} after ${trades} trade${trades === 1 ? "" : "s"}.` : "."}{next ? ` ${lev(next.x100)} needs ${dollars(Number(next.from / U))}.` : reach === dials.lLaunch ? " Your cap." : ""}
           </dd>
         </Tile>
       </dl>
-      {thin && <p data-testid="launch-thin" role="note" className="border-t border-line px-4 py-3 text-warn sm:px-5">Too much for this token: above {dollars(pays)} a stranger can push its price in the DEX and earn from your liquidity, the coin&apos;s own creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}.</p>}
+      {thin && <p data-testid="launch-thin" role="note" className="border-t border-line px-4 py-3 text-warn sm:px-5">Too much for this token: above {dollars(pays)} a stranger can push its price in the DEX and earn from your vault, the coin&apos;s own creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}.</p>}
     </section>
   );
 };
@@ -164,7 +166,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
 export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean }> = ({ wild = false }) => (
   <div>
     <Notice tone="warn">
-    <p data-testid="launch-risk" className="text-warn">You take the other side of every trade and can lose all your liquidity. Withdrawals only while nobody holds a position. One open position, however small, keeps it locked in.</p>
+    <p data-testid="launch-risk" className="text-warn">You take the other side of every trade and can lose all of your vault. Withdrawals only while nobody holds a position. One open position, however small, keeps it locked in.</p>
     {/* 34 of 75 market runs at 1 % and 29 of 75 at 2 % on young or wild tokens: lanes/economics-1225/RESULT-c30.md section 3; the same 34 and 29 on the launch controller feda1b01 */}
     <p data-testid="launch-loss-tests" className="mt-1">In our tests with nobody pushing the price, the worst run lost $276 of $1,000. A thin token&apos;s price can be pushed: then even $1,000 is not safe.</p>
     {wild && <p data-testid="launch-wild" className="mt-1 text-warn">In 2 of 5 tests the creator lost money.</p>}
@@ -172,11 +174,11 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
     <details data-testid="launch-know" className="mt-1 text-soft">
       <summary className="inline-flex min-h-10 cursor-pointer select-none items-center text-ink underline decoration-line-strong underline-offset-4">Risks</summary>
       <ul className="max-w-[70ch] list-disc space-y-1.5 pb-2 pl-4">
-        <li>Your liquidity earns the spread, and loses when traders win. {beforeDepositLine} A trader with a few dollars can keep all of it in for as long as they like, and you cannot end that alone today.</li>
-        <li data-testid="launch-worst">In our tests at 1%, with nobody pushing the token&apos;s price, 2 of 90 runs on ordinary tokens, up to a week long, ended in a loss for the creator, the worst $53 down on $1,000 of liquidity. On wild or young ones about 2 in 5 did, the worst $276 down, and 2% does not change that. How much people will trade is not known, so nor is what you earn.</li>
-        <li>Small tokens are risky for liquidity. Somebody can push a thin token&apos;s price on its DEX, and win a part of your liquidity with it, again and again: then even $1,000 is not safe, and all of it can be lost. Put in only what you can lose.</li>
-        <li>To limit that, each side can hold positions worth a fifth of your liquidity, and less after a loss. When a fifth of it is lost in a short time, winning positions may be closed at the next price.</li>
-        <li>The loss buffer pays when a trader owes more than they have. If it runs out, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
+        <li>Your vault earns the spread, and loses when traders win. {beforeDepositLine} A trader with a few dollars can keep all of it in for as long as they like, and you cannot end that alone today.</li>
+        <li data-testid="launch-worst">In our tests at 1%, with nobody pushing the token&apos;s price, 2 of 90 runs on ordinary tokens, up to a week long, ended in a loss for the creator, the worst $53 down on a vault of $1,000. On wild or young ones about 2 in 5 did, the worst $276 down, and 2% does not change that. How much people will trade is not known, so nor is what you earn.</li>
+        <li>Small tokens are risky for a vault. Somebody can push a thin token&apos;s price on its DEX, and win a part of your vault with it, again and again: then even $1,000 is not safe, and all of it can be lost. Put in only what you can lose.</li>
+        <li>To limit that, each side can hold positions worth a fifth of your vault, and less after a loss. When a fifth of it is lost in a short time, winning positions may be closed at the next price.</li>
+        <li>The insurance fund pays when a trader owes more than they have. If it runs out, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
         <li>The price moves at most 10% every {slotsToText(150n)}. When the token moves faster, new positions wait until it has caught up. After a very large move a big position may have to be closed in parts.</li>
       </ul>
     </details>

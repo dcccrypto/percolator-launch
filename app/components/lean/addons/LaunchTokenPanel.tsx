@@ -45,8 +45,8 @@ function useElapsed(on: boolean): number {
 const Approvals: FC<{ newFeed: boolean; together: boolean; rent: string; symbol: string }> = ({ newFeed, together, rent, symbol }) => (
   <ol data-testid="launch-why" className="list-decimal space-y-1 pb-1 pl-4 text-soft">
     {newFeed ? <li><span className="text-ink">Pay for {symbol}&apos;s price feed</span> ({rent}, once per token). The price servers start only when it is paid, and the rest needs their price.</li> : null}
-    {together ? <li><span className="text-ink">Open the market</span>: one approval signs four transactions (make its accounts; create it with your loss buffer in it; set its price; add your liquidity).</li>
-      : <><li>Make the market&apos;s accounts.</li><li>Create the market, with your loss buffer in it.</li><li>Set its price.</li><li>Add your liquidity and open. Your wallet signs one at a time, so it asks for each.</li></>}
+    {together ? <li><span className="text-ink">Open the market</span>: one approval signs four transactions (make its accounts; create it with your insurance fund in it; set its price; fill your vault).</li>
+      : <><li>Make the market&apos;s accounts.</li><li>Create the market, with your insurance fund in it.</li><li>Set its price.</li><li>Fill your vault and open. Your wallet signs one at a time, so it asks for each.</li></>}
   </ol>
 );
 
@@ -167,9 +167,9 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     : T.status ?? "Approve in your wallet.";
   const steps: Step[] = [
     { key: "feed", text: `Price feed for ${symbol}`, cost: !terms ? "–" : newFeed ? sol(terms.lamports) : "running already" },
-    { key: "market", text: "Create the market and its loss buffer", cost: `${usdc(choices.bufAmount)} USDC and about ${sol(TOKEN_LAUNCH_SOL * 0.7)}` },
+    { key: "market", text: "Create the market and its insurance fund", cost: `${usdc(choices.bufAmount)} USDC and about ${sol(TOKEN_LAUNCH_SOL * 0.7)}` },
     { key: "price", text: "Set its price", cost: "only its fee" },
-    { key: "open", text: "Add your liquidity and open", cost: `${usdc(choices.lpAmount)} USDC` },
+    { key: "open", text: "Fill your vault and open", cost: `${usdc(choices.lpAmount)} USDC` },
   ];
 
   if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={/* a finished launch may stand under an earlier config, with that one's split */ finishing ? null : split} onAgain={leave} />;
@@ -179,7 +179,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       {!T.busy && half.map((u) => (
         <Notice key={u.record} tone="warn" testid={`launch-unfinished-${u.record}`} className="flex-wrap">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether it reached the network. That is settled within five minutes, and then you can go on here. You can also forget it: if it did arrive, its market ends by itself, and only the rent of its accounts is spent, none of your USDC." : `Finishing puts in ${usdc(toFinish(u).lpAmount)} USDC of liquidity${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC as the loss buffer`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}% and ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " This browser does not have your choices, so these are the cautious ones." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)} USDC, but your wallet has less now.` : ""}`}</span></p>
+            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether it reached the network. That is settled within five minutes, and then you can go on here. You can also forget it: if it did arrive, its market ends by itself, and only the rent of its accounts is spent, none of your USDC." : `Finishing puts ${usdc(toFinish(u).lpAmount)} USDC into your vault${u.buffered ? "" : ` and ${usdc(toFinish(u).bufAmount)} USDC into the insurance fund`}, with a spread of ${Number(toFinish(u).spreadBps) / 100}% and ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " This browser does not have your choices, so these are the cautious ones." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)} USDC, but your wallet has less now.` : ""}`}</span></p>
             <div className="flex gap-2">
               <Button data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => press(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record }, !!u.chose)}>Finish launch</Button>
               {u.unsure && <Button kind="quiet" data-testid="launch-forget" onClick={() => T.forget(u.record)}>Forget it</Button>}
