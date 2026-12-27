@@ -109,6 +109,12 @@ export const MONEY_WAITS = "Your money is in this market and waits for you: the 
 export const MONEY_BEHIND = "Your money is in and stands behind your position now. What the position does not need can go back to your wallet, under Add money.";
 /** a pay-out after a close that did not go through: the close stands */
 export const STAYS_HERE = "The money waits for you here: press Send to wallet.";
+/** the same after a part of a close: there is no "Send to wallet" beside a position, and the money takes part in it. `amount`: what that part came to; not given = not known */
+export const partStays = (amount?: bigint): string => amount ? `The part is closed, and its ${usdText(amount)} stands behind what is still open. To take it out, press Add money on this market's page, type the amount and press Send.` : "The part is closed, and its money stands behind what is still open. What that does not need can go to your wallet, under Add money on this market's page.";
+/** no read shows the close, so nobody can say which of the two it is */
+export const CLOSE_UNSEEN = "The network does not show the close yet, so nothing was sent. Once it does: with nothing open press Send to wallet, with a part still open the money is under Add money on this market's page.";
+/** beside "You get about": a gain that the market cannot pay with the close itself. The pay-out settles others first where that helps (plans.ts), so it can come with it: nobody knows before */
+export const owedText = (v: bigint): string => `About ${usdText(v)} more of your gain is paid once others have settled their losses. That can be right away or later.`;
 /** money was to go out, and the position is not the one that the page had when it was pressed (another tab or device) */
 export const NOT_AS_SHOWN = "Your position here is not the one that this page showed, so no money was sent.";
 /** "finish the close" was refused by Core for want of margin (107, 108): a close pays no fee and needs none of the trader's, so it is the pool's */
@@ -185,10 +191,17 @@ export const UNSURE = "The answer got lost. Look at your position before you pre
 /** a withdrawal beside a position that the program refused (1025): its words for an order would say something else */
 export const STAYS = "The price moved, so a little more has to stay behind your position. Nothing went out. Press again, or take out less.";
 export const AGAIN = "That was too slow and nothing filled. Sending it once more…";
+/** more than the chain lets go at this moment. Beside a position it is the price that moved since the figure on the page: STAYS */
+export const TOO_MUCH_NOW = "That is more than you can take out right now.";
+/** what stood behind the position was taken out while the wallet's window was open (another tab): the order was made for more */
+export const LESS_BEHIND = "Money behind your position has left since you pressed, so no order was sent.";
 /** a price server says that the order filled; the price is the chain's to say */
 export const SENT_FILLED = "A price server says it filled. Checking the price on the chain…";
 export const LATE = "Nothing happened: no price server filled the order in time. Try again.";
 
 /** "Long 0.02 BTC at $49,476.49"; an order that made the position smaller: "Closed 0.02 BTC at …" */
 /** `per`: the size and the price are said per token, whatever the market counts in */
-export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }, buys: boolean, asset: string, per: Per = 1n) => `${f.exit ? "Closed" : buys ? "Long" : "Short"} ${tokenFillText(f.qty, per)}${asset ? ` ${asset}` : ""} at ${tokenPxText(f.px, per)}`;
+export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }, buys: boolean, asset: string, per: Per = 1n, /** signed size before it: an order that turned that round is said as the position it left */ was = 0n) => {
+  const size = (v: bigint) => `${tokenFillText(v, per)}${asset ? ` ${asset}` : ""}`, shut = !f.exit && was !== 0n && (was < 0n) === buys ? (was < 0n ? -was : was) : 0n, turned = shut > 0n && shut < f.qty;
+  return `${f.exit ? "Closed" : buys ? "Long" : "Short"} ${size(turned ? f.qty - shut : f.qty)} at ${tokenPxText(f.px, per)}${turned ? `. Your ${buys ? "short" : "long"} of ${size(shut)} is closed` : ""}`;
+};

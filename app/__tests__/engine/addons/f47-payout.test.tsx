@@ -20,7 +20,7 @@ import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { payOut } from "@/lib/engine/addons/seat/payout";
 import { freeOf } from "@/lib/engine/addons/seat/free";
-import { MONEY_BEHIND, MONEY_WAITS, STAYS_HERE } from "@/lib/engine/addons/seat/words";
+import { MONEY_BEHIND, MONEY_WAITS, STAYS_HERE, partStays } from "@/lib/engine/addons/seat/words";
 import { fixtureLimits } from "./limits-fixture";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey, KEY = { publicKey: k(), sign: async () => new Uint8Array(64) }, P = fixtureLimits.market.markPrice;
@@ -69,7 +69,7 @@ describe("after a close the money goes to the wallet", () => {
     const r = await start({ size: 100n * U, equity: 5n * U, seq: 1n }); fills({ size: 99_990_000n }); await reduce(r, 10_000n); expect(m.planLeave).not.toHaveBeenCalled(); expect(r.result.current.status).toMatchObject({ tone: "good", text: "All of the money here stays behind what is still open." });
   });
   it("a part, and the market's limits are not known: nothing is asked for and nothing is claimed about the amount", async () => {
-    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }, { limitsInput: null }); fills({ size: 50n * U }); await reduce(r, 50n * U); expect(m.planLeave).not.toHaveBeenCalled(); expect(r.result.current.status).toMatchObject({ tone: "bad", text: `How much can go to your wallet could not be read. ${MONEY_BEHIND}` });
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }, { limitsInput: null }); fills({ size: 50n * U }); await reduce(r, 50n * U); expect(m.planLeave).not.toHaveBeenCalled(); expect(r.result.current.status).toMatchObject({ tone: "bad", text: `How much can go to your wallet could not be read. ${partStays()}` });
   });
   it("a close that did not fill asks the wallet for nothing", async () => {
     const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }); m.seatOrder.mockResolvedValue({ kind: "refused", why: "price", text: "The price moved." }); await reduce(r, 100n * U); expect(m.planLeave).not.toHaveBeenCalled(); expect(r.result.current.status!.text).toBe("The price moved.");

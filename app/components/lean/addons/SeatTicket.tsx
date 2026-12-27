@@ -22,9 +22,9 @@ import { offText, partTooSmall, pct, priceNow } from "@/lib/engine/addons/seat/c
 import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { loses } from "@/lib/engine/addons/seat/plans";
 import { mayFast, paysOut, poolAlive, slotHere, ownWish } from "@/lib/engine/addons/seat/way-out";
-import { ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, POOL_NOT_IN_TIME, ASK_STAYS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
+import { ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, POOL_NOT_IN_TIME, ASK_STAYS, noPriceYet, endsIn, OWED, owedText, OWED_ENDS, OWED_NO_PRICE, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { marketLeverage, moneyFor, roomLeft, tenths, whyNoMore } from "@/lib/engine/addons/seat/leverage";
-import { closeFacts, useSeatMoney, type CloseFacts, type CloseItem, type MoneyItem } from "./seat-ticket/close";
+import { closeFacts, useClosePress, useSeatMoney, type CloseFacts, type CloseItem, type MoneyItem } from "./seat-ticket/close";
 import { useSeatOrder } from "./seat-ticket/order";
 import { poolSide } from "./seat-ticket/pool";
 import { nearCent, stopSaid, typedFault } from "./seat-ticket/typed";
@@ -70,7 +70,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
     return noLeverage(why_, to > 1 ? { less: usd(less!), to: leverText(to) } : {});
   })();
   // all of the money here stands behind a position, also what was not chosen for this order
-  const gets = closing && q && cost ? d.comes?.(q, cost.px) ?? null : null;
+  const gets = closing && q && cost ? o.comes?.(q, cost.px) ?? null : null;
   const inAll = all && after && adds && (held !== 0n || tenths(all.levX100) !== tenths(after.levX100)) ? all : null, share = turns > 0n && q ? Math.min(100, Number((q * 100n + turns / 2n) / turns)) : 0;
 
   // on no list: nothing can be opened, so there is no box for an order. What is held here is closed and taken out
@@ -122,7 +122,8 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         {lost && <Fact label={liq === "none" ? "Liquidation price" : "Liquidation at"} testid="seat-liq">{adds && held !== 0n && liq !== null && pos?.health ? `${pos.health.liqPrice === null ? "none" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "none" : px(liq)}</Fact>}
         {/* what the wallet will show, to the cent: the fees are inside the amount, the SOL is on top of it and comes back */}
         {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={paying > 0n && !short ? "fees included" : undefined}>{uses > 0n && !short ? usd(paying) : "–"}</Fact> : null}
-        {closing && gets !== null ? <Fact label="You get about" testid="seat-gets" sub="in your wallet">{usd(gets)}</Fact> : null}
+        {closing && gets !== null ? <Fact label="You get about" testid="seat-gets" sub="in your wallet">{usd(gets.out)}</Fact> : null}
+        {closing && gets && gets.owed >= 10_000n ? <div data-testid="seat-gets-owed" className="text-right text-label text-soft">{owedText(gets.owed)}</div> : null}
         {adds && noSeat && connected ? <div data-testid="seat-rent" className="text-right text-label text-soft">and about {ACCOUNT_SOL} SOL, most of it comes back</div> : null}
         <div className="flex items-center justify-end gap-1 text-label text-soft"><span data-testid="seat-cost-parts" className="tabular-nums">{cost ? <>spread {(Number(cost.spreadBps) / 100).toFixed(2)}% + <span className={cost.crowdBps > 0n ? "text-warn" : undefined}>size cost {(Number(cost.crowdBps) / 100).toFixed(2)}%</span> + fee {pct(cost.feeBps)}</> : "–"}</span>{cost ? <Help label={SIZE_COST} testid="seat-size-cost-more" align="right">{sizeHelp}</Help> : null}</div>
       </Facts>
@@ -211,8 +212,8 @@ const SeatCloseLine: FC<{ it: CloseItem; d: SeatDesk; onClose: () => void; row?:
 };
 
 /** close: at once through the servers, else on the chain with the wallet */
-export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
-  const f = closeFacts(it, d);
+export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it: itNow, d: desk }) => {
+  const { it, d } = useClosePress(itNow, desk), f = closeFacts(it, d);
   if (!f) return null;
   return <CloseBox it={it} d={d} f={f} />;
 };
@@ -279,7 +280,7 @@ const CloseBox: FC<{ it: CloseItem; d: SeatDesk; f: CloseFacts }> = ({ it, d, f 
       <Button full className="min-w-0 px-2!" data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off} busy={d.busy === "close" || d.busy === "ask" || d.busy === "withdraw"} busyText={d.busy === "close" ? "Closing" : "Confirm in wallet"} onClick={() => void (byWallet ? d.askClose(askLimit) : d.close(it.markPrice, share))}>
         {byWallet ? "Close with your wallet" : `Close ${share === 100 ? "all" : `${share}%,`} ${usd(worth(share), worth(share) < 1_000_000_000n ? 2 : 0)}`}
       </Button>
-      {!byWallet && gets !== null ? <p data-testid="seat-close-gets" className="text-right">You get about <span className="fig font-medium">{usd(gets)}</span> in your wallet</p> : null}
+      {!byWallet && gets !== null ? <p data-testid="seat-close-gets" className="text-right">You get about <span className="fig font-medium">{usd(gets.out)}</span> in your wallet{gets.owed >= 10_000n ? <span data-testid="seat-close-owed" className="block text-label text-soft">{owedText(gets.owed)}</span> : null}</p> : null}
       <div className="text-right text-label text-soft">
         {!byWallet && cost && <p data-testid="seat-close-about">Closes at about {px(cost.px)}, {offText(cost, buys)}. No spread or fee to close. {d.mayTrade ? "It fills at once; then your wallet asks once, to send you the money." : "Your wallet asks twice: this browser may trade, and the money to you."}</p>}
         {!byWallet && <p data-testid="seat-close-worst" className={far ? "text-warn" : undefined}>{buys ? "Never above" : "Never below"} {tokenLimitText(worst, buys, per)}{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
@@ -360,7 +361,7 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
         {out && free !== null && free >= 10_000n ? (
           <div className="mt-1.5 flex items-center justify-between gap-2 text-label text-soft">
             <span>Up to <span data-testid="seat-free" className="fig">{usd(free)}</span> can go back to your wallet</span>
-            <Button size="s" kind="quiet" data-testid="seat-withdraw" disabled={still || (text.trim() !== "" && (!amount || tooMuch))} busy={d.busy === "withdraw"} busyText="Confirm in wallet" onClick={() => void d.leave(text.trim() ? amount ?? undefined : undefined, box.sending())}>{amount ? (tooMuch ? `At most ${usd(free)}` : `Send ${usd(amount)}`) : "Send all of that"}</Button>
+            <Button size="s" kind="quiet" data-testid="seat-withdraw" disabled={still || (text.trim() !== "" && (!amount || tooMuch))} busy={d.busy === "withdraw"} busyText="Confirm in wallet" onClick={() => void d.leave(text.trim() ? amount ?? undefined : free, box.sending())}>{amount ? (tooMuch ? `At most ${usd(free)}` : `Send ${usd(amount)}`) : "Send all of that"}</Button>
           </div>
         ) : null}
         {notes}

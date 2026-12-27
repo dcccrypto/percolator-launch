@@ -93,7 +93,7 @@ describe("the amount and size boxes keep what was typed", () => {
     type("seat-amount", "299"); expect(btn("seat-withdraw").disabled).toBe(true); fireEvent.click(btn("seat-withdraw")); expect(money).toEqual([]); expect(screen.getByTestId("seat-free").textContent).toBe("$298.00"); type("seat-amount", "298"); expect(btn("seat-withdraw").disabled).toBe(false); expect(btn("seat-withdraw").textContent).toBe("Send $298.00");
   });
   it("an empty box sends all that is free; '1.5' sends 1.5; 'abc', '1.2.3', '0' and a 7-decimal amount disable the button, never a full withdrawal", async () => {
-    render(<SeatMoney it={item()} d={held()} />); expect(btn("seat-withdraw").disabled).toBe(false); fireEvent.click(btn("seat-withdraw")); expect(money[0]).toMatchObject({ what: "out" }); expect(money[0]!.amount).toBeUndefined(); await end(money[0]!.done, "landed");
+    render(<SeatMoney it={item()} d={held()} />); expect(btn("seat-withdraw").disabled).toBe(false); fireEvent.click(btn("seat-withdraw")); expect(money[0]).toMatchObject({ what: "out", amount: 449_500_000n }); /* the figure that is shown, not what is free at the press */ await end(money[0]!.done, "landed");
     await act(async () => { await new Promise((x) => setTimeout(x, 750)); }); type("seat-amount", "1.5"); expect(btn("seat-withdraw").disabled).toBe(false); fireEvent.click(btn("seat-withdraw")); expect(money[1]!.amount).toBe(1_500_000n); await end(money[1]!.done, "failed");
     for (const bad of ["abc", "1.2.3", "0", "1.1234567", "-1"]) { type("seat-amount", bad); expect(btn("seat-withdraw").disabled, bad).toBe(true); fireEvent.click(btn("seat-withdraw")); }
     expect(money).toHaveLength(2);

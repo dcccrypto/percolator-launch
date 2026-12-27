@@ -1,13 +1,14 @@
 "use client";
 
 /** What can be done with the position of a seat now, and what a close would come to. Moved out of SeatTicket.tsx line by line; the boxes only draw it. */
+import { useRef } from "react";
 import { useLeanAccount } from "@/components/lean/app/LeanAppProvider";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { seatWorth, sinceRead, type Live } from "@/hooks/lean/addons/useLivePrice";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { parseUnits } from "@/lib/engine/units";
 import { expectedFill } from "@/lib/engine/addons/seat/cost";
-import { seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
+import { heldOf, seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
 import { askWorst, exitWorst } from "@/lib/engine/addons/seat/flow";
 import { freeOf } from "@/lib/engine/addons/seat/free";
 import { pnlParts } from "@/lib/engine/addons/seat/pnl";
@@ -38,17 +39,28 @@ export function closeFacts(it: CloseItem, d: SeatDesk) {
   const entry = d.view ? seatEntry(d.view) : null;
   return { per, px, pos, s, steps, endIn, ended, buys, base, worst, askLimit, off, gap, far, way, worth, winners, held, cost, byWallet, book, market, so, comes, at, entry };
 }
+/**
+ * From the press on the box speaks of the close that is on its way: its limit and what it brings were worked out at the price of the press, and the wallet's window can stand open for a while.
+ * Only until the seat itself has changed: then it is about what is left.
+ */
+export function useClosePress(it: CloseItem, d: SeatDesk): { it: CloseItem; d: SeatDesk } {
+  const now = { of: `${d.of ?? ""}:${d.view?.address.toBase58() ?? ""}:${d.view?.seat.seq ?? ""}:${d.view ? heldOf(d.view) : ""}`, it, view: d.view, lane: d.lane, comes: d.comes }, press = useRef(now), out = d.busy === "close" || d.busy === "ask";
+  if (!out || press.current.of !== now.of) press.current = now;
+  const p = press.current; return p === now ? { it, d } : { it: p.it, d: { ...d, view: p.view, comes: p.comes, lane: { ...p.lane, away: d.lane.away, unknown: d.lane.unknown, slot: d.lane.slot } } };
+}
 export type CloseFacts = NonNullable<ReturnType<typeof closeFacts>>;
 
 export type MoneyItem = Pick<MarketItem, "limitsInput"> & Partial<Pick<MarketItem, "coreState" | "official" | "mint">>;
 /** the money of a seat: what it is worth, what of it may leave; null = no wallet or no seat */
 export function useSeatMoney(d: SeatDesk, it: MoneyItem, live?: Live) {
-  const v = d.view, a = useLeanAccount(), box = useTypedAmount("seat-money", v?.address.toBase58() ?? "", true), text = box.text ?? "";
+  const v = d.view, a = useLeanAccount(), box = useTypedAmount("seat-money", v?.address.toBase58() ?? "", true), text = box.text ?? "", shown = useRef<{ of: string; free: bigint | null }>(undefined);
   if (!a.wallet || !v) return null;
   const amount = parseUnits(text, 6), over = amount !== null && a.tokenBalance != null && amount > a.tokenBalance, off = d.busy !== null, pos = v.account.positions[0];
   const still = off || box.resting;
   const { steps, wait, endIn } = waysHere(v, it, d.lane.slot), /** nobody can settle what is owed here any more: the market can be ended by hand */ ends = !pos && steps.includes("end"), out = steps.includes("take") || steps.includes("part");
-  const free = freeOf(v.account, it.limitsInput, v.core), tooMuch = amount !== null && free !== null && amount > free;
+  // in whole cents: "Send all of that" signs the very figure that is shown
+  const all = freeOf(v.account, it.limitsInput, v.core), of = `${v.address.toBase58()}:${v.seat.seq}:${heldOf(v)}`; if (d.busy !== "withdraw" || shown.current?.of !== of) shown.current = { of, free: pos && all !== null ? all - (all % 10_000n) : all };
+  const { free } = shown.current, tooMuch = amount !== null && free !== null && amount > free;
   const gain = pos && live ? sinceRead(pos, live) : 0n, worth = seatWorth(v.account, live), posNow = pos ? pos.notional + (pos.side === "long" ? gain : -gain) : 0n;
   return { v, a, box, text, amount, over, off, pos, still, wait, endIn, ends, out, free, tooMuch, gain, worth, posNow };
 }

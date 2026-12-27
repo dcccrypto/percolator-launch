@@ -15,7 +15,7 @@ import { heldOf } from "./entry";
 import { sameSize } from "../../press";
 import { askOver, endSlots, mayAll, owesGain, ownWish, paysOut, poolAlive, type Step } from "./way-out";
 import { FRONT, UNREAD, freeing, gainStuck, readCrowd, unpaid, wayOf, type Way } from "../held";
-import { FORCED, NOT_AS_SHOWN, GAIN_COMES, NOT_NEEDED, GAIN_WAITS, laterEmpty, noPriceYet, NO_NEW_PRICE, NOT_IN_TIME, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
+import { FORCED, NOT_AS_SHOWN, GAIN_COMES, NOT_NEEDED, GAIN_WAITS, laterEmpty, noPriceYet, NO_NEW_PRICE, NOT_IN_TIME, OWES_MORE, PRICE_IS_BACK, TOO_MUCH_NOW, codeText } from "./words";
 import { slotsToText } from "../../slot-time";
 
 /** how long a trading key works, in slots: 7 days at 0.4 s a slot, about 4 where slots are shorter (the words say which) */
@@ -130,7 +130,7 @@ async function leave(a: Base & { amount?: bigint; held?: bigint }, helps: boolea
   const amount = a.amount ?? top, closes = a.amount === undefined && !open && empty && !held;
   if (held && amount <= 0n && !help.claims && !help.more && !open) throw new Error(laterEmpty());
   if (amount <= 0n && !closes && !help.claims && !help.more) throw new Error(!open ? GAIN_WAITS : [...s.markets.values()].some((m) => m.status === STATUS.ACTIVE && s.slot > m.lastOracleSlot + m.maxStaleness) ? "No money can go out while this market's price is too old: with a position open, the program first needs a fresh price." : "No money can go out right now: all of it stands behind your position.");
-  if (amount > top) throw new Error("That is more than you can take out right now.");
+  if (amount > top) throw new Error(TOO_MUCH_NOW);
   const dest = getAssociatedTokenAddressSync(dex.quoteMint, wallet), taken = seat.asked && !open && !held ? await dropWhenDue(a, address, seat) : null;
   return {
     label: "withdraw", signers: [], amount, closes, claims: claims && !sure, more: help.more, left: help.left, helped: help.ixs.length > 0, ...(help.cut ? { cut: help.cut } : {}),

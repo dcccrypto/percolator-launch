@@ -5,7 +5,7 @@
 import type { EngineAccount } from "../../types";
 import { STATUS, claimable, companions, simulateRefresh, withdrawable, type Market } from "@percolator/lean";
 import type { SeatView } from "./read";
-import { levInForce, type LimitsInput } from "../views/limits";
+import { levInForce, liveTarget, type LimitsInput } from "../views/limits";
 
 /** kept behind on top, in bps of that margin: the price moves a little between this figure and the transaction, and one at the very edge would be refused */
 export const STAY_BPS = 100n;
@@ -16,6 +16,12 @@ export function mustStay(i: Pick<LimitsInput, "cfg" | "market" | "nowSlot">, siz
   // the stored ceiling, not the live target: the program does not work that out here
   const imr = companions.riskController.baseImr(i.market.imBps, levInForce(i.cfg, i.cfg.ceilX100, i.nowSlot));
   return cdiv(cdiv(size * i.market.markPrice, 1_000_000n) * imr, BPS);
+}
+/** the pool's rules right after a fill: each fill moves the stored ceiling towards its target, down at once and up by 1x an epoch (RiskController `ratchetTouch`, in PoolOrders `fillPost`) */
+export function rulesAfterFill(i: LimitsInput, core: NonNullable<SeatView["core"]>): LimitsInput {
+  const c = i.cfg, lpEquity = core.lp ? core.lp.capital + core.lp.totalLockedMm : i.lpEquity, now = core.slot > i.nowSlot ? core.slot : i.nowSlot, { target } = liveTarget({ ...i, market: core.market, lpEquity, nowSlot: now });
+  const ceilX100 = target <= c.ceilX100 ? target : c.ceilSlot + c.epochSlots <= now ? min(c.ceilX100 + 100n, target) : c.ceilX100;
+  return ceilX100 === c.ceilX100 ? i : { ...i, cfg: { ...c, ceilX100 } };
 }
 /** without a position, as the withdrawal (plans.ts planLeave) works it out: a gain that the market can pay comes with it, and in a market that is settled it is claimed on the way */
 function freeFlat(core: NonNullable<SeatView["core"]>): bigint {
