@@ -23,12 +23,15 @@ This applies to winners too. When the vault has lost more than a fifth of what i
 
 Under the margin line you can lose everything left, if the token's price is far on the other side of the market's price at that moment.
 
+**In a fast crash, a position near the margin line can end with nothing.** While it still has 10 % at the market's price, it is not closed until the market's price is within 1 % of the token's. That protects you from a short push. But if the fall goes on, nothing may be left. In 28 of 340 test cases it ended with nothing, where an earlier close would have left 1.8 % to 5.7 % of the position.
+
 ## A close can wait
 
 - **After a jump of more than 10 % against you**, a close can be refused until the market's price has caught up. In 16 test runs on real prices of thin tokens this happened to 6 of 6,929 closes, for one to six minutes each. A part can be refused where closing all of it works.
 - The market's price moves at most 10 % in 150 slots (roughly 36 to 60 seconds).
 - **After a jump of more than 1 %, opening waits.**
 - **If fast trading is down**, you can close with your wallet, but that still needs prices to arrive.
+- **The price can stop.** Two of our three price servers read Solana through the same provider. While it is away there is no price: nobody can open, and closes wait.
 - **If no price arrives for 9,000 slots** (over half an hour, on a token market launched now), anyone can end the market. Everyone then leaves at the last price. It cannot be undone.
 
 ## Devices and orders
@@ -44,6 +47,7 @@ When a market's insurance fund runs out, the market closes and everyone is settl
 ## Who can change things
 
 - The programs can be upgraded. The project holds the upgrade keys, so it can change the rules, and could lock or take the money the programs hold.
+- Prices come from the project's own servers. Whoever takes over their keys can sign false prices. Positions could then be closed, and vaults could lose money, at prices that are not the market's.
 - The protocol can halt a market's price. New positions then stop.
 - Anyone can launch a market. Check the mint address.
 
