@@ -270,3 +270,24 @@ describe("said before a signature", () => {
     render(<SeatClose it={item()} d={at(849n)} />); expect(screen.queryByTestId("seat-asked")).toBeNull(); expect(screen.getByTestId("seat-ask-over").textContent).toMatch(/position is unchanged.*until then no money can go to your wallet/); fireEvent.click(btn("seat-ask-again")); expect(closed).toEqual([["ask"]]); expect(btn("seat-drop")).toBeTruthy();
   });
 });
+
+/** 27 Dec, seen in the browser: $500 for a side with room for $68 would have left the wallet whole, for a position of $68 */
+describe("more money than the side has room for", () => {
+  const tight = () => item({ coreState: { maxOi: 40n * U * U / P, oiLong: 0n, oiShort: 0n } }), text = (id: string) => screen.getByTestId(id).textContent ?? "";
+  it("is refused with the amount that fits, and one press puts that in; the order then takes that and no cent more", () => {
+    show(desk({ view: null }), tight()); type("seat-money", "500"); expect(btn("seat-submit").disabled).toBe(true); expect(btn("seat-submit").textContent).toBe("More than there is room for");
+    const fits = /^There is room for less than that here\. Put in \$(\d+\.\d\d) or less\.$/.exec(text("seat-stop"))![1]!; expect(Number(fits)).toBeGreaterThan(38); expect(Number(fits)).toBeLessThan(43);
+    fireEvent.click(btn("seat-use-less")); expect(box("seat-money").value).toBe(fits); expect(screen.queryByTestId("seat-stop")).toBeNull(); expect(screen.queryByTestId("seat-use-less")).toBeNull(); expect(btn("seat-submit").disabled).toBe(false);
+    fireEvent.click(btn("seat-submit")); const { w, first } = sent[0]!; expect(first!.amount).toBe(BigInt(Math.round(Number(fits) * 100)) * 10_000n); expect((w.qty * P * 100n) / (U * first!.amount)).toBeGreaterThan(92n);
+  });
+  it("for every amount and room: what the button sends is worth at least nine tenths of the money at 1x, or the button is off", () => {
+    let seen = 0, off = 0; for (const room of [6n, 23n, 68n, 300n]) for (const m of ["5.50", "9", "24", "31.07", "70", "71.5", "140", "301", "999.99"]) {
+      show(desk({ view: null }), item({ coreState: { maxOi: (room * U * U) / P, oiLong: 0n, oiShort: 0n } })); type("seat-money", m); if (btn("seat-submit").disabled) off++; else { sent = []; fireEvent.click(btn("seat-submit")); const { w, first } = sent[0]!; seen++; expect((w.qty * P * 10n) / (U * first!.amount), `${m} for ${room}`).toBeGreaterThanOrEqual(9n); }
+      cleanup(); __forgetTypedForTest();
+    }
+    expect(seen).toBeGreaterThan(8); expect(off).toBeGreaterThan(8);
+  });
+  it("a wallet without that much is told so first, and what does not leave it is not shown", () => {
+    acc.tokenBalance = 30n * U; show(desk({ view: null }), tight()); type("seat-money", "500"); expect(text("seat-money-short")).toBe("You have $30.00 to use."); expect(btn("seat-submit").textContent).toBe("Not enough in your wallet"); expect(text("seat-pays")).toBe("–"); expect(screen.queryByTestId("seat-use-less")).toBeNull();
+  });
+});
