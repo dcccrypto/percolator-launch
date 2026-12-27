@@ -50,7 +50,7 @@ beforeEach(() => { sent = []; w = { mine: 5n * U, covered: 5n * U, pool: 6n * U,
 describe("closing on a price that is too old", () => {
   for (const [name, now] of [["the pool is on the same side", { poolSide: LONG }], ["the pool holds nothing", { pool: 0n }], ["none of it was bought from the pool", { covered: 0n }]] as const) it(`${name}: nothing is sent, however often it is pressed`, async () => {
     w = { ...w, ...now };
-    for (let i = 0; i < 3; i++) expect(await said(press())).toBe("Your position cannot be closed now: the market's price is 33 min old, and the pool does not take it at that price. Nothing was sent and your position is unchanged. Try again when a new price arrives.");
+    for (let i = 0; i < 3; i++) expect(await said(press())).toBe("Your position cannot be closed now: the market's price is 33 min old, and the vault does not take it at that price. Nothing was sent and your position is unchanged. Try again when a new price arrives.");
     await expect(press()).rejects.toBeInstanceOf(NoPriceError);
     await expect(press(U)).rejects.toBeInstanceOf(NoPriceError); // the client's own words for a part offer to end the market
     expect(sent).toEqual([]);

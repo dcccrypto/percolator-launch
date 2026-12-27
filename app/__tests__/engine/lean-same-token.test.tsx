@@ -37,7 +37,7 @@ describe("one token, one line", () => {
     state.items = [mk(1, "A", 10n), mk(2, "A", 500n), mk(3, "A", 70n), mk(4, "A", 5n, held), mk(5, "A", 6n, { creator: me.key })];
     render(<LeanMarkets />);
     expect([...ids()].sort()).toEqual([at(2), at(4), at(5)].sort());
-    expect(screen.getByTestId("lean-markets-more").textContent).toBe("Show 2 more markets on this token, with less liquidity");
+    expect(screen.getByTestId("lean-markets-more").textContent).toBe("Show 2 more markets on this token, with smaller vaults");
     fireEvent.click(screen.getByTestId("lean-markets-more")); expect(ids()).toHaveLength(5); expect(ids().indexOf(at(3))).toBe(ids().indexOf(at(2)) + 1);
     fireEvent.click(screen.getByTestId("lean-markets-more")); expect(ids()).toHaveLength(3);
   });

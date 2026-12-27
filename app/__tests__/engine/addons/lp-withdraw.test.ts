@@ -103,7 +103,7 @@ describe("the transaction: op 5, 11 accounts, only lpAuth, the wallet's own USDC
   it("a wallet that is not the lpAuth is refused 1028 in words, with no test run and nothing sent", async () => {
     const r = await press(5n, stranger);
     expect(r).toMatchObject({ kind: "refused", code: 1028 });
-    expect((r as { text: string }).text).toMatch(/Only the wallet that owns this market's liquidity can withdraw it/);
+    expect((r as { text: string }).text).toMatch(/Only the wallet that owns this market's vault can withdraw from it/);
     expect(sim).not.toHaveBeenCalled(); expect(sender).not.toHaveBeenCalled();
   });
 });

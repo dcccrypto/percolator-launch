@@ -83,7 +83,7 @@ describe("pieces", () => {
   it("the pool meter: parts add up, a tiny one can be seen, unknown is a dash and no bar", () => {
     const p = poolParts({ longUsed: 1n, longRoom: 1_000_000_000n, shortRoom: 1_000_000_000n, shortUsed: 0n })!; expect(p.reduce((a, b) => a + b, 0)).toBeCloseTo(100); expect(p[0]).toBeGreaterThan(1.5); expect(p[3]).toBe(0);
     expect(poolParts({ longUsed: null, longRoom: 1n, shortRoom: 1n, shortUsed: 1n })).toBeNull(); expect(poolParts({ longUsed: 0n, longRoom: 0n, shortRoom: 0n, shortUsed: 0n })).toBeNull();
-    render(<PoolMeter testid="m" pool={null} longUsed={null} longRoom={null} shortUsed={0n} shortRoom={0n} />); expect(screen.getByTestId("m").textContent).toBe("Pool–Long room –Short room full");
+    render(<PoolMeter testid="m" pool={null} longUsed={null} longRoom={null} shortUsed={0n} shortRoom={0n} />); expect(screen.getByTestId("m").textContent).toBe("Vault–Long room –Short room full");
   });
 });
 

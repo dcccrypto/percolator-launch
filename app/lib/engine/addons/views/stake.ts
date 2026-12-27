@@ -58,7 +58,9 @@ export async function readFunds(ctx: AddonsContext, markets: readonly PublicKey[
 export const WEEK_MS = 7 * 86_400_000;
 /** what the indexer gives at most in one answer */
 export const ROWS_ASKED = 1000;
-export interface FeeRow { kind: string; actor: string | null; amount: string | null; created_at?: string }
+/** an event of the indexer: its events are dated `block_time` (only its trades are `created_at`) */
+export interface FeeRow { kind: string; actor: string | null; amount: string | null; block_time?: string | null }
+export const rowAt = (r: { block_time?: string | null }): number => (r.block_time ? Date.parse(r.block_time) : NaN);
 /**
  * What the program paid into the fund in the 7 days before `now`: the sum of its deposits, and nobody else's. `atLeast`: the answer is cut short within the week, so there was more.
  * null: a row cannot be told, and a smaller sum would be a wrong one.
@@ -66,7 +68,7 @@ export interface FeeRow { kind: string; actor: string | null; amount: string | n
 export function feesOfWeek(rows: readonly FeeRow[], payer: string, now: number): { sum: bigint; atLeast: boolean } | null {
   let sum = 0n, oldest = Infinity;
   for (const r of rows) {
-    const at = r.created_at ? Date.parse(r.created_at) : NaN;
+    const at = rowAt(r);
     if (Number.isNaN(at)) return null;
     oldest = Math.min(oldest, at);
     if (r.kind !== "buffer_deposit" || r.actor !== payer || at < now - WEEK_MS) continue;

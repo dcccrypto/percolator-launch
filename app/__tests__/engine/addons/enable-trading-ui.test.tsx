@@ -51,7 +51,7 @@ describe("Enable trading on /trade", () => {
   });
   it.each(["no-risk", "no-liquidity"] as const)("stage %s: no order can be made even with a wallet connected, and the reason stands there", async (s) => {
     await show(item(s), creator);
-    expect(byId("lean-ticket-blocked").textContent).toMatch(s === "no-risk" ? /not open for trading yet/ : /liquidity/i);
+    expect(byId("lean-ticket-blocked").textContent).toMatch(s === "no-risk" ? /not open for trading yet/ : /vault is empty/i);
     expect(screen.queryByTestId("seat-submit")).toBeNull();
     expect(byId(`enable-${id}`).getAttribute("data-stage")).toBe(s);
   });
@@ -63,7 +63,7 @@ describe("Enable trading on /trade", () => {
   });
   it("the box itself on an open market says the liquidity and offers no form", () => {
     render(<EnableTradingBox item={item("ready")} id={id} busy={false} connected wallet={creator} onEnable={() => {}} />);
-    expect(byId(`enable-state-${id}`).textContent).toBe("Open. Liquidity 1000 USDC");
+    expect(byId(`enable-state-${id}`).textContent).toBe("Open. Vault 1000 USDC");
     expect(screen.queryByTestId(`enable-submit-${id}`)).toBeNull();
   });
   it("a market without a setup state (base deployment market) is not blocked", async () => {
@@ -86,10 +86,10 @@ describe("Enable trading on /trade", () => {
     const text = screen.getByTestId(`enable-form-${id}`).textContent!;
     expect(text).toContain("close your whole position"); // PROD-022 exit-window text
     const lock = screen.getByTestId(`enable-lock-${id}`);
-    expect(lock.textContent).toMatch(/cannot take liquidity out while anyone has an open position/); expect(lock.textContent).toMatch(/no time limit/);
+    expect(lock.textContent).toMatch(/cannot take money out of your vault while anyone has an open position/); expect(lock.textContent).toMatch(/no time limit/);
     expect(lock.closest("details")).toBeNull(); // in view next to the button
     // what can be taken out, said BEFORE the deposit
-    expect(text).toMatch(/take your liquidity back whenever nobody has an open position on the market/);
+    expect(text).toMatch(/take your vault's money out whenever nobody has an open position on the market/);
     expect(text).toMatch(/While someone does, all of it stays in, with no time limit/);
     expect(text).not.toMatch(/settlement/);
     fireEvent.change(screen.getByTestId(`enable-lp-${id}`), { target: { value: "2500" } });
@@ -115,7 +115,7 @@ describe("Enable trading on /trade", () => {
     done();
     await show(item("no-liquidity"), creator, { busy: "enable trading" });
     expect(screen.getByTestId(`enable-submit-${id}`)).toBeDisabled();
-    expect(screen.getByTestId(`enable-submit-${id}`).textContent).toBe("Add liquidity");
+    expect(screen.getByTestId(`enable-submit-${id}`).textContent).toBe("Add to your vault");
     done();
     // only this button, on a market shown as emptied, may send a plain deposit
     const enableTrading = vi.fn(async () => {});

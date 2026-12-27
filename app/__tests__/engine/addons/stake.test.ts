@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ROWS_ASKED, WEEK_MS, feesOfWeek, yearlyPct, type FeeRow } from "@/lib/engine/addons/views/stake";
 
 const NOW = Date.parse("2026-12-27T12:00:00Z"), DAY = 86_400_000;
-const row = (actor: string, amount: string | null, ago: number, kind = "buffer_deposit"): FeeRow => ({ kind, actor, amount, created_at: new Date(NOW - ago).toISOString() });
+const row = (actor: string, amount: string | null, ago: number, kind = "buffer_deposit"): FeeRow => ({ kind, actor, amount, block_time: new Date(NOW - ago).toISOString() });
 
 describe("fees of the last 7 days", () => {
   it("sums what the fee payer put in, not a stake, not a withdrawal, not what is older", () => {

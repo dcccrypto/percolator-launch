@@ -12,7 +12,7 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { indexerUrl } from "@/lib/engine/indexer-url";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { slotsToText } from "@/lib/engine/slot-time";
-import { FUND_FINE, PAST_SAYS, ROWS_ASKED, STAKE_SAYS, TWO_POTS, VAULTS_SAYS, feesOfWeek, readFunds, yearlyPct, type FeeRow, type Fund } from "@/lib/engine/addons/views/stake";
+import { FUND_FINE, PAST_SAYS, ROWS_ASKED, STAKE_SAYS, TWO_POTS, VAULTS_SAYS, feesOfWeek, readFunds, rowAt, yearlyPct, type FeeRow, type Fund } from "@/lib/engine/addons/views/stake";
 import { BufferBlock, BufferStakes, useBuffers } from "../../addons/BufferPanel";
 import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, Empty, Help, MarketLabel, Notice, Page, Rows, moneyText, percentText, type Column } from "../../kit";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
@@ -34,7 +34,7 @@ function useFundHistory(funds: readonly Fund[] | undefined) {
       return j.events as (FeeRow & { slab_address?: string | null })[];
     };
     const born = new Map<string, number>(), week = new Map<string, Week>();
-    for (const e of await get(`kind=market_created&limit=${ROWS_ASKED}`)) { const at = e.created_at ? Date.parse(e.created_at) : NaN; if (e.slab_address && !Number.isNaN(at)) born.set(e.slab_address, at); }
+    for (const e of await get(`kind=market_created&limit=${ROWS_ASKED}`)) { const at = rowAt(e); if (e.slab_address && !Number.isNaN(at)) born.set(e.slab_address, at); }
     const now = Date.now();
     await Promise.all(asked.map(async (a) => {
       const [market, payer] = a.split(":") as [string, string];

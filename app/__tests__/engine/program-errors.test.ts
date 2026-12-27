@@ -53,7 +53,7 @@ describe("program errors in plain words", () => {
     }
   });
   it("the walk's three lines", () => {
-    expect(whyNot(new Error("finish the close: risk.badTick (1031)"))).toMatch(/liquidity cannot take this order.*Nothing happened/);
+    expect(whyNot(new Error("finish the close: risk.badTick (1031)"))).toMatch(/vault cannot take this order.*Nothing happened/);
     expect(whyNot(new Error("order: Core refused: price band (130)"))).toMatch(/price has just jumped.*Nothing happened/);
     expect(friendlyRpcError(new Error("launcher.nothingAccrued (909)"))).toBe("There are no earnings to claim yet. No money moved. Come back after more trading.");
   });

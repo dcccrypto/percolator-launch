@@ -217,6 +217,6 @@ describe("status badge words", () => {
   it("a market whose liquidity was all taken out reads No liquidity, not Setting up", () => {
     const base = mk(1, FRESH);
     const words = (stage: "no-risk" | "no-liquidity") => statusOf({ ...base, trading: { stage, lpEquity: 0n, lpAuth: null } }).text;
-    expect([words("no-liquidity"), words("no-risk")]).toEqual(["No liquidity", "Setting up"]);
+    expect([words("no-liquidity"), words("no-risk")]).toEqual(["Empty vault", "Setting up"]);
   });
 });
