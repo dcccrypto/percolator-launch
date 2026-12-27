@@ -24,11 +24,14 @@ Check the mint address, not the name.
 
 A market opens at 2×. With $5,000 of liquidity it can reach 3×, with $20,000 it can reach 5×. It gets there one step at a time.
 
-You also pay SOL for the accounts, and once per token for its price feed. The page shows the total before you press **Launch**.
+You also pay SOL for the accounts, and once per token for its price feed. The page shows the total before you press **Launch**. Treat that SOL as spent: it does not come back to you.
 
 ## If a launch stops half way
 
-Come back to **Launch** and press **Finish launch**. Do not start a second one. If it stopped before the market had its price, finish it in the same browser; in another browser you have to launch again.
+Do not start a second market. Come back to **Launch** and press **Finish launch**.
+
+- If the page closed while the price feed was still being paid or started, there may be no **Finish launch** yet. Press **Launch** again: a feed that is paid for is not paid again.
+- If it stopped before the market had its price, finish it in the same browser. In another browser you have to launch again. The SOL paid for the first market's accounts is then lost. A stake already in its insurance fund stays yours: withdraw it under **Portfolio**.
 
 ## What you earn
 
@@ -44,7 +47,7 @@ What you choose as **Vault** goes into your market's vault. It is the other side
 
 **Adding:** on **My markets** (under **Portfolio**), press **Manage** on your market, then **Add**.
 
-**Taking it out:** there, choose **Take out** and press **Withdraw**. You can take it out only while nobody has an open position on the market and the price is current. While anyone does, all of it stays in, **with no time limit**. One tiny position is enough, and you cannot close it for them. Records left by finished positions can hold it a few minutes longer. If the market has had no price for more than a day, you can end it there: everyone leaves at its last price.
+**Taking it out:** there, choose **Take out** and press **Withdraw**. You can take it out only while nobody has an open position on the market and the price is current. While anyone does, all of it stays in, **with no time limit**. One tiny position is enough, and you cannot close it for them. Records left by finished positions can hold it a few minutes longer; if the page offers **Settle open positions**, press it. If the market has had no price for more than a day, you can end it there: everyone leaves at its last price.
 
 What you put into the insurance fund at launch is a stake, and leaves like anyone's, see below.
 
