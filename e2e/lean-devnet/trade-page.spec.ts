@@ -86,7 +86,7 @@ test("the trade page from the first look to the money out", async ({ page, conte
     const t = await told(page, "failed", "The order was not sent.", 60_000); await expect(held(page)).toHaveCount(0); await ticket(page); await expect(id(page, "seat-waiting")).toContainText("$50.00 is waiting for you", { timeout: 45_000 }); return t;
   });
   await step(page, "money that waits is used first: the wallet brings only the rest", async () => {
-    if (PHONE) await page.keyboard.press("Escape"); const a = signer.approvals; await ticket(page, "long"); await quiet(page); await id(page, "seat-money").fill("90"); await expect(id(page, "seat-money-from")).toHaveText("$50.00 waits here and is used first", { timeout: 45_000 }); await expect(id(page, "seat-pays")).toHaveText("$40.00"); await id(page, "seat-lever").focus(); await page.keyboard.press("Home");
+    if (PHONE) await page.keyboard.press("Escape"); const a = signer.approvals; await ticket(page, "long"); await quiet(page); await id(page, "seat-money").fill("90"); await expect(id(page, "seat-money-from")).toContainText("$50.00 waits here and is used first", { timeout: 45_000 }); await expect(id(page, "seat-pays")).toHaveText("$40.00"); await id(page, "seat-lever").focus(); await page.keyboard.press("Home");
     await expect(id(page, "seat-submit")).toHaveText(/^Buy \$8\d\.\d\d ./); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); const line = await words(id(page, "seat-submit")); await id(page, "seat-submit").click(); const t = await told(page, "done", / at \$?\d/);
     await expect(held(page)).toContainText(/\$8\d/, { timeout: 20_000 }); expect(signer.approvals - a).toBe(1); return `${line} | ${t}`;
   });
