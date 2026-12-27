@@ -60,7 +60,9 @@ describe("the room is the program's: all of a side after the fill, at the mark",
   it("servers below the mark, a sell at the cap: no more than the cap at the mark", () => {
     const low = (P * 9_910n) / 10_000n;
     show(desk({ view: view({ money: 1_000n * U }) }, [low, low, low], 500n * U), item(), false);
-    const { qty } = press("1000"); expect((qty * P) / U).toBeLessThanOrEqual(500n * U); expect((qty * P) / U).toBeGreaterThan(490n * U);
+    // $1,000 is more than the room takes at 1x, and the page says so here as it does with the servers at the mark (27 Dec: it did not, and half of the money would have bought nothing)
+    set("seat-money", "1000"); const fits = /Put in \$([\d.]+) or less/.exec(document.body.textContent!)![1]!; expect(el("seat-submit").disabled).toBe(true);
+    const { qty } = press(fits); expect((qty * P) / U).toBeLessThanOrEqual(500n * U); expect((qty * P) / U).toBeGreaterThan(490n * U);
   });
   it("what the pool itself holds on that side does not take up the room: the order closes it", () => {
     const pool = { ...limits, lpSigned: 5n * U, market: { ...limits.market, oiLong: 5n * U, oiShort: 5n * U }, cfg: { ...limits.cfg, rcShort: 5n * U } };
