@@ -20,13 +20,15 @@ export interface InOut { put: bigint; taken: bigint }
 export const behind = (events: readonly MoneyEvent[], sent: readonly string[]): boolean => sent.some((s) => !events.some((e) => e.signature === s));
 /**
  * What went into the liquidity account and out of it, as the chain recorded it: plain deposits and withdrawals of that account. null = the record cannot be whole: not read, cut, or without
- * the deposit that every market starts with.
+ * the deposit that every market starts with. The vault's part of the trading fees comes in as a deposit as well, made by the launcher's pay-out (`launcher`: its program): nobody put that in, the
+ * vault earned it. A deposit through any other program (a shared wallet's) is the owner's own.
  */
-export function moneyInOut(events: readonly MoneyEvent[] | undefined, lpPortfolio: string): InOut | null {
+export function moneyInOut(events: readonly MoneyEvent[] | undefined, lpPortfolio: string, launcher: string | null): InOut | null {
   if (!events || events.length >= EVENTS_ASKED) return null;
   let put = 0n, taken = 0n;
   for (const e of events) {
     if (e.subject !== lpPortfolio || (e.kind !== "collateral_deposit" && e.kind !== "collateral_withdraw")) continue;
+    if (launcher && e.kind === "collateral_deposit" && e.detail?.via_cpi === true && e.detail.parent_program === launcher) continue;
     if (!e.amount || !/^\d{1,20}$/.test(e.amount)) return null;
     if (e.kind === "collateral_deposit") put += BigInt(e.amount); else taken += BigInt(e.amount);
   }
@@ -57,12 +59,12 @@ export function paidIn(events: readonly MoneyEvent[] | undefined, t: OpenTerms):
     if (qty === null || px === null || w === null || cap === null || l === null || s === null || typeof buys !== "boolean") return null;
     const was = buys ? short : long, other = buys ? s : l, own = buys ? l : s;
     if (w !== 0n) {
-      // of an order that turned a position round only the part that opened pays: the other side holds less by the rest
+      // of an order that turned a position round all of it pays the spread and only the part that opened the size cost (`quoteFee`): the other side holds less by the rest
       if (gap && other !== was) return null;
       const opened = qty - (was > other ? was - other : 0n);
-      if (opened < 0n) return null;
-      const rate = t.spreadBps + utilFee(own, cap, t.kinkBps, t.utilMaxBps);
-      sum += (opened * px * rate) / ((buys ? BPS + rate : BPS - rate) * E6);
+      if (opened < 0n || qty === 0n) return null;
+      const rate = t.spreadBps + (utilFee(own, cap, t.kinkBps, t.utilMaxBps) * opened + qty - 1n) / qty;
+      sum += (qty * px * rate) / ((buys ? BPS + rate : BPS - rate) * E6);
     }
     long = l; short = s; gap = false;
   }

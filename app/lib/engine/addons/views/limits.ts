@@ -36,6 +36,8 @@ export interface LimitsInput {
   nowSlot: bigint;
   /** a user token's pool with signed orders: what it lost lately, quote atoms (RiskController `bookLoss`), and whether that is so much that anybody may close the winners (`CloseWinner`) */
   book?: { loss: bigint; closeWinners: boolean };
+  /** the market's own price, when `market.markPrice` is the one an order starts from (cost.ts pricedInput): the program fills from that one and counts the room of the pool and the margin at its own */
+  mark?: bigint;
   /** most open interest of a side in quote atoms (how deep the token's own pools are); the smaller of the two limits counts, also for the crowd fee */
   capUsd?: bigint;
   /** the wallet's position on this market (signed POS_SCALE units) and its coverage record (what it opened THROUGH the RC and still holds, signed) */
@@ -133,15 +135,15 @@ export const withCap = (i: LimitsInput, p: { price: bigint; capUsd: bigint } | n
 /** what a side of such a pool may be worth, quote atoms (RiskController `bookRoom`): a fifth of a pool that lost nothing */
 export const poolRoom = (equity: bigint, loss = 0n): bigint => 2n * max(0n, equity / 10n - loss);
 /** most contracts a side may hold (RiskController `sideMost`). Whoever moves a thin token's price can win from its pool, so such a pool lets a side be worth twice what is left of a tenth of it. */
-export const sideMost = (i: Pick<LimitsInput, "cfg" | "lpEquity" | "book" | "market" | "capUsd">): bigint => {
-  const p = i.market.markPrice, n = i.book ? nCap(poolRoom(i.lpEquity, i.book.loss), min(i.cfg.lambdaBps, BPS), p) : nCap(i.lpEquity, i.cfg.lambdaBps, p);
+export const sideMost = (i: Pick<LimitsInput, "cfg" | "lpEquity" | "book" | "market" | "capUsd" | "mark">): bigint => {
+  const p = i.mark ?? i.market.markPrice, n = i.book ? nCap(poolRoom(i.lpEquity, i.book.loss), min(i.cfg.lambdaBps, BPS), p) : nCap(i.lpEquity, i.cfg.lambdaBps, p);
   return i.capUsd === undefined || p === 0n ? n : min(n, (i.capUsd * 1_000_000n) / p);
 };
 
 export function limitsView(i: LimitsInput): LimitsView {
   const c = i.cfg, m = i.market, now = i.nowSlot;
   const lt = liveTarget(i), lev = levInForce(c, lt.target, now);
-  const n0 = sideMost(i), n = nEffOf(c, n0, m.markPrice, now);
+  const own = i.mark ?? m.markPrice, n0 = sideMost(i), n = nEffOf(c, n0, own, now);
   const u = usersOi(i);
   const uf = (users: bigint) => utilFee(users, n, c.kinkBps, c.utilMaxBps);
   const opensAt = c.t0Slot + c.minAgeSlots;
@@ -153,7 +155,7 @@ export function limitsView(i: LimitsInput): LimitsView {
   return {
     tier: lt.tier, stress: lt.stress, maxLevX100: lev, targetX100: lt.target, storedCeilX100: c.ceilX100, launchX100: c.lLaunch, marketMaxX100: c.lTier,
     baseImrBps: baseImr(m.imBps, lev),
-    capacityUnits: n, capacityNotional: (n * m.markPrice) / 1_000_000n,
+    capacityUnits: n, capacityNotional: (n * own) / 1_000_000n,
     usersLong: u.usersLong, usersShort: u.usersShort,
     roomBuy: min(n > u.usersLong ? n - u.usersLong : 0n, wRoomBuy), roomSell: min(n > u.usersShort ? n - u.usersShort : 0n, wRoomSell),
     utilBuyBps: uf(u.usersLong), utilSellBps: uf(u.usersShort),
@@ -173,7 +175,7 @@ export type OrderVerdict =
  * (age gate, capacity, leverage; may grow W up to N). Margin check models a single-leg account with `equity` (no other margin in use).
  */
 export function previewOrder(i: LimitsInput, o: { buys: boolean; qty: bigint; equity: bigint }): OrderVerdict {
-  const c = i.cfg, m = i.market, now = i.nowSlot, v = limitsView(i), mark = m.markPrice;
+  const c = i.cfg, m = i.market, now = i.nowSlot, v = limitsView(i), mark = m.markPrice, own = i.mark ?? mark;
   const n0 = sideMost(i), u = usersOi(i);
   const tb = i.taker?.signed ?? 0n, rec = i.taker?.recSigned ?? 0n;
   const ta = tb + (o.buys ? o.qty : -o.qty), lpAfter = i.lpSigned + (o.buys ? -o.qty : o.qty);
@@ -198,17 +200,18 @@ export function previewOrder(i: LimitsInput, o: { buys: boolean; qty: bigint; eq
     const lb = i.lpSigned, mid = tbM !== 0n && taL === tbL && taM <= tbM ? lb + tb - ta : tbM !== 0n && taL !== tbL ? lb + tb : lb;
     const crowd = babs(lpAfter) > babs(mid);
     imr = crowd ? dynImr(usersSide, n, base, c.kinkBps) : base;
-    const uf = utilFee(usersSide, n, c.kinkBps, c.utilMaxBps);
+    // only the part that opens pays for the crowd: its rate is spread over the whole order and rounded up (RiskController `quoteFee`); the spread is paid on all of it
+    const uf = cdiv(utilFee(usersSide, n, c.kinkBps, c.utilMaxBps) * opening, o.qty);
     const px0 = o.buys ? cdiv(mark * (BPS + c.spreadBps + uf), BPS) : (mark * (BPS - c.spreadBps - uf)) / BPS;
     const slip = (mark * (m.imBps > m.mmBps ? m.imBps - m.mmBps : 0n)) / BPS; // Core's exec-price band
     px = o.buys ? min(px0, mark + slip) : px0 + slip < mark ? mark - slip : px0;
-    const notional = cdiv(taM * mark, 1_000_000n), need = max(cdiv(notional * imr, BPS), m.minMm);
+    const notional = cdiv(taM * own, 1_000_000n), need = max(cdiv(notional * imr, BPS), m.minMm);
     if (need > o.equity) return { ok: false, code: 1025, reason: "leverage is above what this market allows right now" };
   }
   const active = m.status === STATUS_ACTIVE;
   const wb = wOf(i.lpSigned > 0n, babs(i.lpSigned), c.rcLong, c.rcShort), wa = wOf(lpAfter > 0n, babs(lpAfter), rcL, rcS);
   if (!(wa <= wb || (unc === 0n && active && wa <= n0))) return { ok: false, code: 1031, reason: unc > 0n ? "this position was opened elsewhere: handing it to the vault is not allowed right now" : "the vault has no room for this size" };
-  return { ok: true, kind: opening > 0n ? "open" : "exit", levNeededX100: o.equity > 0n ? (cdiv(taM * mark, 1_000_000n) * 100n) / o.equity : 0n, imrBps: imr, execPrice: px };
+  return { ok: true, kind: opening > 0n ? "open" : "exit", levNeededX100: o.equity > 0n ? (cdiv(taM * own, 1_000_000n) * 100n) / o.equity : 0n, imrBps: imr, execPrice: px };
 }
 
 /** largest buy/sell (POS_SCALE units) a flat taker with `equity` is predicted to get through (bisection on previewOrder) */

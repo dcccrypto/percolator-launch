@@ -39,7 +39,7 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   114: say("This market has reached its limit of open positions.", SMALLER),
   116: say("This position is healthy, so nobody can close it for you.", "Reload the page."),
   118: say("There are still open positions here.", "Try again once they are closed."),
-  119: say("There is still money or an open record here.", "Withdraw everything first, then try again."),
+  119: say("There is still money or an open record here.", "Take all of it out first, then try again."),
   120: MISMATCH,
   121: say("The order's side was not accepted.", RELOAD),
   122: say("One of your positions on another market is not up to date.", "Close or settle that position, then try again."),

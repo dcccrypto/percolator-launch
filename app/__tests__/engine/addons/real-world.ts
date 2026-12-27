@@ -16,9 +16,11 @@ const simulate = (w: Any) => async (tx: VersionedTransaction, o?: { accounts?: {
   return { value: { err: ok ? null : "failed", logs: [], accounts: o?.accounts?.addresses.map((k) => { const a = after.find((x) => x.address === k); return a ? { data: [Buffer.from(a.data).toString("base64"), "base64"] } : null; }) } };
 };
 /** one market with its pool, three price servers and a node */
-export async function realWorld(kind: "user" | "verified" = "user", price = 100n * U + 37n, /** what the pool of a user market starts with, quote atoms; not given = the world's own amount */ money?: bigint) {
+export async function realWorld(kind: "user" | "verified" = "user", price = 100n * U + 37n, /** what the pool of a user market starts with, quote atoms; not given = the world's own amount */ money?: bigint, /** of the trading fee; not given = what FEE_PARTS says (the SDK's test world reads it) */ parts?: 3 | 4) {
   const [{ LaunchWorld, ORDERS_DIR }, { OrderDesk }, { stackManifest }] = await Promise.all([at("launch-world"), at("order-desk"), at("manifest")]);
-  const w: Any = new LaunchWorld(undefined, ORDERS_DIR), x: Any = kind === "verified" ? w.verified() : w.userMarket(money === undefined ? {} : { money }), wallet = Keypair.generate(); w.fund(wallet.publicKey);
+  const was = process.env.FEE_PARTS; if (parts) process.env.FEE_PARTS = `${parts}`;
+  let w: Any, x: Any; try { w = new LaunchWorld(undefined, ORDERS_DIR); x = kind === "verified" ? w.verified() : w.userMarket(money === undefined ? {} : { money }); } finally { if (was === undefined) delete process.env.FEE_PARTS; else process.env.FEE_PARTS = was; }
+  const wallet = Keypair.generate(); w.fund(wallet.publicKey);
   for (let i = 0; i < 5; i++) w.tick(x, price);
   const desk: Any = new OrderDesk(w, x); desk.price = price;
   const conn = desk.node(Object.assign(w.connection(), { getSignatureStatus: async () => ({ value: { slot: Number(w.slot) } }), simulateTransaction: simulate(w) })) as Connection;

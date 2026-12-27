@@ -56,12 +56,12 @@ export function useSameMoment(worth: bigint | null | undefined, pool: bigint | n
 }
 
 /** what the liquidity made: from the chain's own record of what went in and came out, and the fees beside it */
-const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; fees: bigint | null | undefined; chart: ReactNode }> = ({ sent, pool, worth, lpPortfolio, fees, chart }) => {
+export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; /** the program that pays the fees out */ launcher: string | null; fees: bigint | null | undefined; chart: ReactNode }> = ({ sent, pool, worth, lpPortfolio, launcher, fees, chart }) => {
   const [late, setLate] = useState(false);
   const events = useIndexerEvents({ actor: lpPortfolio, limit: EVENTS_ASKED }, late ? 3_000 : undefined);
   const missing = !!events.rows && behind(events.rows, sent);
   useEffect(() => setLate(missing), [missing]);
-  const io = !lpPortfolio || !events.enabled ? null : missing ? undefined : events.rows ? moneyInOut(events.rows, lpPortfolio) : events.error ? null : undefined;
+  const io = !lpPortfolio || !events.enabled ? null : missing ? undefined : events.rows ? moneyInOut(events.rows, lpPortfolio, launcher) : events.error ? null : undefined;
   const result = worth === undefined || io === undefined ? undefined : worth === null || io === null ? null : poolResult(worth, io);
   const net = result === undefined || fees === undefined ? undefined : result === null || fees === null ? null : result + fees;
   const money = (v: bigint | null | undefined) => (v === undefined ? "…" : moneyText(v));
@@ -76,7 +76,7 @@ const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly
         <Fact label="You put in" testid="creator-result-put">{money(io === undefined ? undefined : io?.put ?? null)}</Fact>
         <Fact label="Taken out" testid="creator-result-taken">{money(io === undefined ? undefined : io?.taken ?? null)}</Fact>
         {due !== null && (due >= 10_000n || due <= -10_000n) ? <Fact label="Not paid in yet" testid="creator-result-due" help="What open positions owe the vault at this price. It is yours in the result and is paid in as they close or settle.">{signed(due)}</Fact> : null}
-        <Fact label="Vault result" tone={toneOf(result)} testid="creator-result-pool" help="What is in the vault and what is not paid in yet, plus what you took out, less what you put in: what traders' wins and losses and the spread did to it.">{signed(result)}</Fact>
+        <Fact label="Vault result" tone={toneOf(result)} testid="creator-result-pool" help="What is in the vault and what is not paid in yet, plus what you took out, less what you put in: what traders' wins and losses, the spread and the vault's part of the trading fees did to it. That part counts from the day it is paid in.">{signed(result)}</Fact>
         <Fact label="Fees to you" testid="creator-result-fees" help="Your part of the trading fees: paid and waiting.">{money(fees)}</Fact>
       </Facts>
       {chart}
@@ -127,7 +127,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
           {closesOnly && !ended ? <p className="mt-2 text-warn">{openBlockLine(it) ?? "No new positions now: traders can only close."}</p> : null}
           {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={pool} /></div> : null}
         </Card>
-        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} fees={fees} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
+        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
         <Card title="Against the vault" testid="creator-against" className="max-lg:order-4">
           <div className="px-3 pb-2">
             <Facts>

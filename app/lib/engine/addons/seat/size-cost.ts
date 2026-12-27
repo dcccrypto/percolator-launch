@@ -1,6 +1,6 @@
 /**
  * "Size cost", the one name of what the program adds to the spread once a side of a pool is more than half full, and the words that explain it. The program takes how full the side is AFTER
- * the order and charges that rate on the whole order (RiskController utilFee, views/limits.ts `previewOrder`), so the first trader of an empty market pays it too when the order is a big one.
+ * the order and charges that rate on what the order opens (all of it, but for one that turns a position round; RiskController utilFee, views/limits.ts `previewOrder`), so the first trader of an empty market pays it too when the order is a big one.
  * Words only: the share comes from cost.ts `sideUse`, the point where it starts and the most it adds from the market's own settings.
  */
 

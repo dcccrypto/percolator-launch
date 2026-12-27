@@ -83,7 +83,7 @@ describe("paidIn: what traders paid into the pool, spread and size cost", () => 
     // 59.9 % full: 1.40 %; its mark was 23.339777 to 23.339844 in those five minutes. 69.4 %: 1.78 %, mark 1.390501 to 1.391719
     for (const [qty, px, own, cap, lo, hi] of [[u, 23_666_587n, 5_141_422n, 8_579_690n, 23_339_777n, 23_339_844n], [u, 1_415_597n, 100_086_071n, 144_150_454n, 1_390_501n, 1_391_719n]] as const) { const paid = sum(f(true, own, px, own, 0n, cap))!, mark = px - (paid * qty) / own; expect(mark).toBeGreaterThanOrEqual(lo); expect(mark).toBeLessThanOrEqual(hi); }
   });
-  it("an order that turns a position round pays on what it opened", () => { expect(sum(f(true, u, 101n * u, u, 0n), f(false, 3n * u, 99n * u, 0n, 2n * u))).toBe(u + 2n * u); });
+  it("an order that turns a position round pays the spread on all of it, as the program takes it", () => { expect(sum(f(true, u, 101n * u, u, 0n), f(false, 3n * u, 99n * u, 0n, 2n * u))).toBe(u + 3n * u); });
   it("a close that the record does not say in full is no hindrance while the other side stands as it was; else it is not known", () => {
     expect(sum(f(true, u, 101n * u, u, 0n), other, f(true, u, 101n * u, u, 0n))).toBe(2n * u);
     expect(sum(f(true, 2n * u, 101n * u, 2n * u, 0n), other, f(false, 2n * u, 99n * u, u, u))).toBeNull();

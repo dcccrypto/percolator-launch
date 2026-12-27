@@ -5,7 +5,7 @@ export const RISK_SECTIONS: { title: string; items: string[] }[] = [
     "You can lose everything you put into a market. Each market holds your money apart: what is in one does not protect a position in another.",
     "Anyone can take over or close your positions when your money in that market no longer covers its maintenance margin.",
     "A market pays only from its own money. A gain waits until the losing side has paid, and a market's losers may not be able to pay its winners in full.",
-    "A gain that has not been paid yet cannot be withdrawn and does not count towards a new position.",
+    "A gain that has not been paid yet cannot go to your wallet and does not count towards a new position.",
     "When a losing position is closed, the other side of that market can be made smaller by the same amount.",
     "Orders fill against the market's own vault. If it runs out, or a limit is reached, an order can fail, and so can a close.",
     "Funding is paid between longs and shorts, and its direction can change.",
@@ -22,7 +22,7 @@ export const RISK_SECTIONS: { title: string; items: string[] }[] = [
     "The creator's vault is on the other side of every trade. It earns the spread and loses when traders win.",
     "The creator cannot take money out of the vault while anyone has an open position there. There is no time limit.",
     "A market's margins, trading fee and spread are set at launch and this site offers no way to change them. Its leverage limit and size move by themselves with its vault. On chain its creator can still change the leverage limit, the size and the size cost, within program limits.",
-    "Size cost: when a side is more full after your order, the whole order costs more. The first trader of a market can pay it too, with a big order. The order box shows it before you press.",
+    "Size cost: when a side is more full after your order, the whole order costs more. An order that turns your position round pays it only for the part that opens. The first trader of a market can pay it too, with a big order. The order box shows it before you press.",
   ] },
   { title: "Who can change things", items: [
     "The programs can still be upgraded. The project holds the upgrade keys, so it could change the rules or move the money inside them.",
