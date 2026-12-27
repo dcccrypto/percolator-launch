@@ -14,7 +14,7 @@ import { LaunchTokenPanel, type LaunchTokenPanelProps } from "@/components/lean/
 import { SEARCH_AGAIN_MS, TokenPicker } from "@/components/lean/addons/TokenPicker";
 import { OFFER_AGAIN_MS } from "@/hooks/lean/addons/useTokenLaunch";
 import { LaunchPaused, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
-import { OPEN_ELSEWHERE, SECOND_BY_FINISH, byFinish } from "@/lib/engine/addons/token-launch/flow";
+import { OPEN_ELSEWHERE, SECOND_BY_FINISH, UNTOLD_BY_FINISH, byFinish } from "@/lib/engine/addons/token-launch/flow";
 import { resetFeedCache } from "@/lib/feeds/client";
 
 const key = () => Keypair.generate().publicKey, me = key(), good = key().toBase58(), other = key().toBase58(), bad = key().toBase58(), feed = key().toBase58(), ctx = { conn: {}, dep: { launcher: {}, pushFeed: {} } } as never;
@@ -259,9 +259,9 @@ describe("the press", () => {
     h.flow.mockRejectedValueOnce(new LaunchPaused(OPEN_UNTOLD)).mockReturnValue(new Promise(() => {})); await picked(); fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[0]![1]).not.toHaveProperty("another"); expect(text("launch-error")).toBe(OPEN_UNTOLD);
     fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[1]![1]).toMatchObject({ another: true });
   });
-  it("a finish that was told of the same token's market in another browser: the next Finish launch is the yes, a launch before it is not", async () => {
+  it.each([byFinish(OPEN_ELSEWHERE), UNTOLD_BY_FINISH])("a finish that was told of a market in another browser: the next Finish launch is the yes, a launch before it is not (%s)", async (says) => {
     h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: key().toBase58(), symbol: "WIF", chose: { spreadBps: "100", lpAmount: "70000000", bufAmount: "50000000" } }, state: { buffered: false }, unsure: false }];
-    h.flow.mockRejectedValueOnce(new LaunchPaused(byFinish(OPEN_ELSEWHERE))).mockReturnValue(new Promise(() => {})); await picked(); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(h.flow.mock.calls[0]![1]).not.toHaveProperty("another"); expect(text("launch-error")).toMatch(/press Finish launch again/);
+    h.flow.mockRejectedValueOnce(new LaunchPaused(says)).mockReturnValue(new Promise(() => {})); await picked(); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(h.flow.mock.calls[0]![1]).not.toHaveProperty("another"); expect(text("launch-error")).toMatch(/press Finish launch again/);
     fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(h.flow.mock.calls[1]![1]).toMatchObject({ another: true });
   });
   it("the yes is for the launch that was told, not for the next one: Finish of another one asks again", async () => {

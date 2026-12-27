@@ -7,7 +7,7 @@ import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { companions, parseInsPool } from "@percolator/lean";
 import { launchTokenFlow, pendingLaunches, unfinishedHere } from "@/lib/engine/addons/token-launch";
-import { GO_ON_MADE, OPEN_ELSEWHERE, OTHER_FIRST, OTHER_TAB, SECOND_BY_FINISH, TAKEN, byFinish, UNKNOWN_FIRST, endedLine } from "@/lib/engine/addons/token-launch/flow";
+import { GO_ON_MADE, OPEN_ELSEWHERE, OTHER_FIRST, OTHER_TAB, SECOND_BY_FINISH, TAKEN, UNTOLD_BY_FINISH, byFinish, UNKNOWN_FIRST, endedLine } from "@/lib/engine/addons/token-launch/flow";
 import { tokenLaunchEnv } from "@/lib/engine/addons/token-launch/plans";
 import { keepAsking } from "@/lib/engine/addons/token-launch/state";
 import { memoryLaunchStore } from "@/lib/engine/addons/launcher/store";
@@ -82,9 +82,20 @@ describe.skipIf(!SDK)("pack B, round 5", () => {
     expect((await p.press({ resume: u.launch.record, deps: clock() })).stage).toBe(endedLine()); expect((await mineOf(p, u.launch.market))?.receipt?.shares ?? 0n).toBe(0n);
   }, 110_000);
   // council D of 27 Dec, 3: the launch in the other browser has its stake in and no price, so nobody can say of which token it is
-  it("a launch with only its accounts is finished by the next press, also while another browser has one of another token with its stake in", async () => {
+  it("a launch with only its accounts, while another browser has one of another token with its stake in: that is said once, and the next press goes on", async () => {
     const p = await people(), mint = MINT(); stopAt(p, 2); await launch(p, MINT(), { store: memoryLaunchStore() }); stopAt(p, 1); await launch(p, mint, clock(), { another: true }); const u = (await p.left())[0]!; expect(u.state.stage).toBe("made");
-    alive(p); expect(await launch(p, mint, clock(), { resume: new PublicKey(u.launch.record) })).toBe("ready");
+    const resume = new PublicKey(u.launch.record); alive(p); expect(await launch(p, mint, clock(), { resume })).toBe(UNTOLD_BY_FINISH); alive(p); expect(await launch(p, mint, clock(), { resume, another: true })).toBe("ready");
+  }, 110_000);
+  // council D of 27 Dec, round 7, 2
+  it("the other browser's one is of the same token and stopped before its price: Finish launch here pays nothing without a word, before or behind the wait for the price", async () => {
+    const p = await people(), mint = MINT(), two = memoryLaunchStore(); stopAt(p, 1); await launch(p, mint); const resume = new PublicKey((await p.left())[0]!.launch.record), good = await p.deps().feed(); let calls = 0;
+    const feed = async () => { if (++calls === 2) { stopAt(p, 2); await launch(p, mint, { store: two }); } return good; }; // in the other browser, while this one waits for its price
+    alive(p); expect(await launch(p, mint, { ...clock(), feed }, { resume })).toBe(UNTOLD_BY_FINISH); const had = p.usdc(), made = markets(p); expect([calls > 1, made, HAS - had]).toEqual([true, 1, DEFAULT_BUFFER]);
+    alive(p); expect(await launch(p, mint, clock(), { resume })).toBe(UNTOLD_BY_FINISH); expect([p.usdc(), markets(p)]).toEqual([had, made]); alive(p); expect(await launch(p, mint, clock(), { resume, another: true })).toBe("ready"); expect(markets(p)).toBe(2);
+  }, 110_000);
+  it("the other browser's one had its stake taken out again: nothing of this wallet is in it, and Finish launch goes on at once", async () => {
+    const p = await people(), two = memoryLaunchStore(); stopAt(p, 1); const mint = MINT(); await launch(p, mint); const u = (await p.left())[0]!; stopAt(p, 2); await launch(p, MINT(), { store: two }); invalidateReads();
+    const b = (await unfinishedHere({ ctx: p.c, store: two, creator: p.creator.publicKey }))[0]!; await takeBack(p, b.launch.market); alive(p); expect(await launch(p, mint, clock(), { resume: new PublicKey(u.launch.record) })).toBe("ready");
   }, 110_000);
   it("the other browser's one is of the same token, its price is set: the first press says so by the button's own name, the next one is the yes", async () => {
     const p = await people(), mint = MINT(); stopAt(p, 3); await launch(p, mint, { store: memoryLaunchStore() }); stopAt(p, 1); await launch(p, mint, clock(), { another: true }); const u = (await p.left())[0]!, resume = new PublicKey(u.launch.record); expect(u.state.stage).toBe("made");

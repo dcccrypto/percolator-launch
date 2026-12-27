@@ -234,9 +234,9 @@ export function previewOrder(i: LimitsInput, o: { buys: boolean; qty: bigint; eq
   return { ok: true, kind: opening > 0n ? "open" : "exit", levNeededX100: o.equity > 0n ? (cdiv(taM * own, 1_000_000n) * 100n) / o.equity : 0n, imrBps: imr, execPrice: px };
 }
 
-/** largest buy/sell (POS_SCALE units) a flat taker with `equity` is predicted to get through (bisection on previewOrder) */
+/** largest buy/sell (POS_SCALE units) that is predicted to get through with `equity` (bisection on previewOrder). An order against a position closes that first and then opens: it can be larger than a whole side */
 export function maxOrderQty(i: LimitsInput, o: { buys: boolean; equity: bigint }): bigint {
-  let lo = 0n, hi = min(sideMost(i) + 1n, 10_000_000_000_000n);
+  const has = i.taker?.signed ?? 0n, closes = has !== 0n && has > 0n !== o.buys ? babs(has) : 0n; let lo = 0n, hi = min(closes + sideMost(i) + 1n, 10_000_000_000_000n);
   while (lo < hi) {
     const mid = (lo + hi + 1n) / 2n;
     if (previewOrder(i, { ...o, qty: mid }).ok) lo = mid; else hi = mid - 1n;
