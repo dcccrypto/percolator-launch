@@ -144,6 +144,9 @@ describe("before paying, in view without opening anything (create-text-1227)", (
     expect(inView("dial-liquidity")).toContain("Vault"); expect((screen.getByTestId("launch-lp") as HTMLInputElement).value).toBe("680");
     expect(inView("launch-risk")).toMatch(/keeps it locked in/); expect(inView("launch-loss-tests")).toContain("$276");
   });
+  it("with no wallet and the check not answered yet, the page says it is checking", async () => {
+    h.wallet = { publicKey: null }; offers.push(() => new Promise<Response>(() => {})); await picked({ usdcBalance: undefined }); expect(inView("launch-asking")).toBe("Checking the token…");
+  });
   it("one input; the other settings, the steps, the facts and the risks are behind one Details", async () => {
     await picked(); const details = screen.getByTestId("launch-know") as HTMLDetailsElement;
     expect(document.querySelectorAll('[data-testid="launch-panel"] details')).toHaveLength(1); expect(details.open).toBe(false);
