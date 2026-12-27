@@ -172,7 +172,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     { key: "open", text: "Add your liquidity and open", cost: `${usdc(choices.lpAmount)} USDC` },
   ];
 
-  if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={split} onAgain={leave} />;
+  if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={/* a finished launch may stand under an earlier config, with that one's split */ finishing ? null : split} onAgain={leave} />;
 
   return (
     <div data-testid="launch-panel" className="flex flex-col gap-1">

@@ -216,6 +216,12 @@ describe("the press", () => {
     const record = key().toBase58(), market = key().toBase58(); h.unfinished = [{ launch: { record, market, mint: good, symbol: "BONK" }, state: {}, unsure: false }]; h.flow.mockReturnValue(new Promise(() => {}));
     await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); expect(screen.getAllByTestId("launch-finish")).toHaveLength(1); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect((h.flow.mock.calls[0]![1] as { resume: { toBase58(): string } }).resume.toBase58()).toBe(record);
   });
+  it("the split of new markets is said of a new launch only: a finished one may stand under the config of before (aw13, note 4)", async () => {
+    h.split = { protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n, bufDelay: 1n, bufCooldown: 1n }; const done = { market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] };
+    h.flow.mockResolvedValue(done); await picked(); await tick(20); fireEvent.click(submit()); await tick(20); expect(text("done-fee")).toMatch(/16% .*48%/); cleanup();
+    h.unfinished = [{ launch: { record: done.record, market: done.market, mint: good, symbol: "BONK" }, state: {}, unsure: false }]; await open(); await tick(20); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20);
+    expect(text("done-fee")).toMatch(/your share: see My markets/); expect(text("done-fee")).not.toMatch(/16%|48%/);
+  });
   it("while one is finished, no sentence sends its creator to Launch; a second market on the token goes out only as one its creator was told of", async () => {
     h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }, state: { buffered: true }, unsure: false }]; h.flow.mockReturnValue(new Promise(() => {}));
     await picked(); expect(text("launch-second")).toMatch(/makes a second market and pays again/); fireEvent.click(submit()); await tick(20); expect(h.flow.mock.calls[0]![1]).toMatchObject({ another: true }); expect(text("launch-elapsed")).toMatch(/press Launch again/); cleanup();
