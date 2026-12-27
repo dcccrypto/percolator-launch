@@ -53,7 +53,7 @@ export const NOT_NEEDED = "Nothing that only the end of this market frees holds 
 /** nothing is locked, but a gain is still owed */
 export const POOL_OWED_ENDS = "This market has had no price for more than a day and still owes your vault a gain. You can end the market: everybody in it then leaves at its last price, and the gain is paid as far as the losers left money for it.";
 export const POOL_ENDS = "This market has had no price for more than a day, so nobody can close and your vault stays in. You can end the market: everybody in it then leaves at its last price, and you can withdraw.";
-export const poolEndsIn = (left: string): string => `This market has no price, so nobody can close. If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price, and you can withdraw.`;
+export const poolEndsIn = (left: string): string => `This market has no price, so nobody can close. If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price, and you can withdraw your vault.`;
 /** the same, on a market that others trade in, before the day is over */
 export const endsIn = (left: string): string => `If none comes, you can end the market in about ${left}: everybody in it then leaves at its last price.`;
 export const noPriceYet = (left: string): string => `No close can fill while the market has no price. ${endsIn(left)}`;
