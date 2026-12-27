@@ -8,7 +8,7 @@ The figures on this page come from our own tests. They are measurements, not lim
 
 A market follows the price of the token's own pools. Whoever pays can move that price, and in a thin token it is cheap. The market cannot tell a push from any other move.
 
-**If you provide liquidity, you can lose a part of it to a pushed price:**
+**If the vault (liquidity) is yours, you can lose a part of it to a pushed price:**
 
 - Someone who can move the price can win about a tenth of the liquidity, and about a tenth more each day. Here a day is 216,000 slots, about 14 hours on devnet now.
 - In a quick run they won about a sixth (up to 17.8 %). In longer runs they won up to 23.7 % in 17 hours, 29.5 % in 36 hours and 35.9 % in 52 hours. No upper limit is proved.
@@ -39,7 +39,7 @@ Adding a new device does not cancel orders that your wallet or another allowed d
 
 A market pays only from its own money. A gain waits until the losing side has paid, and it cannot be withdrawn until then. The losers may not be able to pay in full.
 
-When a market's vault runs out, the market closes and everyone is settled. What staking in a vault can lose is in [staking in a vault](launching.md#staking-in-a-vault).
+When a market's insurance fund runs out, the market closes and everyone is settled. What a stake in it can lose is in [staking in the insurance fund](launching.md#staking-in-the-insurance-fund).
 
 ## Who can change things
 

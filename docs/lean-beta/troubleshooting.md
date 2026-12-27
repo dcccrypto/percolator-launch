@@ -24,7 +24,7 @@ Most refusals say what to do.
 | "This market has ended." | Take your position out at the last price, then withdraw |
 | "Your … market is not open yet." | Press **Finish launch**. See [launching](launching.md#if-a-launch-stops-half-way) |
 | "Your close ended without a fill" | The price moved past your limit. Your position is unchanged. Ask again |
-| "This buffer cannot take that amount now." | The vault may be nearly emptied. See [staking in a vault](launching.md#staking-in-a-vault) |
-| Liquidity cannot be withdrawn | Someone still has an open position. See [launching](launching.md#taking-your-money-out) |
+| "This buffer cannot take that amount now." | The insurance fund may be nearly emptied. See [staking in the insurance fund](launching.md#staking-in-the-insurance-fund) |
+| Liquidity cannot be withdrawn | Someone still has an open position. See [your vault](launching.md#your-vault-liquidity) |
 
 If something else breaks, tell us at the bottom of the **Try it** page (`/try`). Never send anyone your wallet's secret phrase.

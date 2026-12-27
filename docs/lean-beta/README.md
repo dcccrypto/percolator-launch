@@ -22,9 +22,12 @@ Open **More**, then **Get test money** (`/faucet`), connect your wallet and pres
 
 ## More
 
+The vault is the other side of every trade and earns or loses with it; the insurance fund only pays when a trader cannot.
+
 - [Trading](trading.md)
-- [Launching a market and providing liquidity](launching.md)
-- [Staking in a vault](launching.md#staking-in-a-vault)
+- [Launching a market](launching.md)
+- [Your vault (liquidity)](launching.md#your-vault-liquidity)
+- [Staking in the insurance fund](launching.md#staking-in-the-insurance-fund)
 - [Risks and limits](risks.md)
 - [Trouble shooting](troubleshooting.md)
 
