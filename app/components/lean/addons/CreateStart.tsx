@@ -23,7 +23,7 @@ export interface LatestLaunch { market: string; symbol: string; mint: string | n
 export interface CreateStartProps { onPick: (t: TokenResult) => void; /** tokens that have a market already: not offered again */ hasMarket: (mint: string) => boolean; latest: LatestLaunch[] }
 
 export const CreateStart: FC<CreateStartProps> = ({ onPick, hasMarket, latest }) => {
-  const found = useSWR("qualifying-tokens", () => qualifyingTokens(), { revalidateOnFocus: false, dedupingInterval: 60_000 });
+  const found = useSWR("qualifying-tokens", () => qualifyingTokens(), { revalidateOnFocus: false, dedupingInterval: 60_000, refreshInterval: 60_000 });
   const tokens = (found.data ?? []).filter((t) => !hasMarket(t.mint)).slice(0, 6), rules = RULES.devnet;
   return (
     <div data-testid="create-start" className="flex flex-col gap-1">
@@ -46,7 +46,12 @@ export const CreateStart: FC<CreateStartProps> = ({ onPick, hasMarket, latest })
                 <li key={t.mint} className="relative flex min-h-14 items-center gap-3 border-t border-line px-3 hover:bg-raised">
                   <TokenIcon token={t} size={32} />
                   <span className="min-w-0 flex-1"><span className="block truncate text-lead font-semibold text-ink">{t.symbol}</span><span className="block truncate text-label text-soft">{t.name}</span></span>
-                  {t.liquidityUsd === null ? null : <span className="shrink-0 text-right text-label text-soft"><span className="fig block text-body text-ink">{short(t.liquidityUsd)}</span>pools</span>}
+                  {t.liquidityUsd === null && (t.volume24hUsd ?? null) === null ? null : (
+                    <span className="shrink-0 text-right text-label text-soft">
+                      {t.liquidityUsd === null ? null : <span className="block"><span className="fig text-body text-ink">{short(t.liquidityUsd)}</span> in pools</span>}
+                      {(t.volume24hUsd ?? null) === null ? null : <span data-testid={`start-token-traded-${t.mint}`} className="block"><span className="fig text-body text-ink">{short(t.volume24hUsd as number)}</span> traded today</span>}
+                    </span>
+                  )}
                   {/* the whole row presses it */}
                   <Button data-testid={`start-token-${t.mint}`} onClick={() => onPick(t)} title={t.mint} aria-label={`Pick ${t.symbol}`} className="after:absolute after:inset-0">Pick</Button>
                 </li>

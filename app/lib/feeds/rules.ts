@@ -53,6 +53,7 @@ export interface TokenFacts {
   pools: PoolFact[];
   jupPriceUsd: number | null; firstPoolMs: number | null; verified: boolean; copycat: boolean; /** share of the supply in the largest wallets, percent (Jupiter); null = not known */ topHoldersPct?: number | null;
   /** the big coin or dollar whose price this token follows (a wrapped or staked one); null or absent = none known */ follows?: string | null;
+  /** what was traded today that Jupiter counts as organic, in USD (wash trading left out); null or absent = not known */ organicVolume24hUsd?: number | null;
   /** a lookup about this token failed: nothing can be said about it yet */
   unchecked?: boolean;
   /** ... and only because the server has asked enough for this minute */
