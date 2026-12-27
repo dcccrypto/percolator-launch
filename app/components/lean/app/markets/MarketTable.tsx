@@ -71,9 +71,9 @@ const NameCell: FC<{ line: MarketLine; brief?: boolean; intent: ReturnType<typeo
       </span>
       {more && onMore ? (
         <button data-k="more" type="button" data-testid="lean-markets-more" aria-expanded={!!open} onClick={(e) => { e.preventDefault(); e.stopPropagation(); onMore(); }}
-          title={`${open ? "Hide" : "Show"} ${more} more ${more === 1 ? "market" : "markets"} on this token, with less liquidity`}
+          title={`${open ? "Hide" : "Show"} ${more} more ${more === 1 ? "market" : "markets"} on this token, with smaller vaults`}
           data-n={`${open ? "−" : "+"}${more}`} className="relative z-[1] shrink-0 cursor-pointer rounded-[3px] bg-raised px-1.5 text-label text-soft before:content-[attr(data-n)] after:absolute after:-inset-2.5 after:content-[''] hover:text-ink focus-visible:outline-2 focus-visible:outline-act">
-          <span className="sr-only">{open ? "Hide" : "Show"} {more} more {more === 1 ? "market" : "markets"} on this token, with less liquidity</span>
+          <span className="sr-only">{open ? "Hide" : "Show"} {more} more {more === 1 ? "market" : "markets"} on this token, with smaller vaults</span>
         </button>
       ) : null}
     </span>

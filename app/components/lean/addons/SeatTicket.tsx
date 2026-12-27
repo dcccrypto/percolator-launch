@@ -245,7 +245,7 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it, d }) => {
   return (
     <div className="flex flex-col gap-2 border-t border-line pt-2.5">
       {asked}
-      {winners && !asked && <Notice tone="warn" testid="seat-winners">The liquidity of this market lost a lot in a short time, or is small for the positions that are open. While that is so, a position in profit may be closed at the next price, at most 10% worse than the market&apos;s price, without the spread. The profit is yours.</Notice>}
+      {winners && !asked && <Notice tone="warn" testid="seat-winners">The vault of this market lost a lot in a short time, or is small for the positions that are open. While that is so, a position in profit may be closed at the next price, at most 10% worse than the market&apos;s price, without the spread. The profit is yours.</Notice>}
       {d.lane.away && <Notice tone="warn" testid="seat-away">{awayText(d.lane.unknown, true)}</Notice>}
       {d.far && gap >= 100n && !byWallet && <FarClose share={d.far.share} base={base} mark={it.markPrice} worth={worth(d.far.share)} buys={buys} per={per} d={d} />}
       {!byWallet && (entry !== null || comes !== null) && (

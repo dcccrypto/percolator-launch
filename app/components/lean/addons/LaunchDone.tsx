@@ -57,7 +57,7 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
   const leverage = target === null || stored === null ? null : stored < target ? stored : target;
   const next = dials && liquidity !== null ? leverageSteps(dials).find((s) => s.from > liquidity) : undefined;
   const capped = !!dials && dials.lev[2]! < LEVERAGE_CHOICES[LEVERAGE_CHOICES.length - 1]!;
-  const levSub = leverage === null || target === null ? undefined : leverage < target ? `rises to ${lev(target)} as people trade` : next ? `${lev(next.x100)} possible from ${dollars(Number(next.from / U))} of liquidity` : capped ? "capped by your choice" : "the most there is";
+  const levSub = leverage === null || target === null ? undefined : leverage < target ? `rises to ${lev(target)} as people trade` : next ? `${lev(next.x100)} possible from ${dollars(Number(next.from / U))} in your vault` : capped ? "capped by your choice" : "the most there is";
   const room = liquidity === null ? null : Number(poolRoom(liquidity)) / 1e6;
   const side = room === null || l.oiCapUsd === null ? room : Math.min((l.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000, room);
   const link = `${typeof window === "undefined" ? "" : window.location.origin}/trade/${market}`;
@@ -87,11 +87,11 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
 
       <Card title="Your market now" pad>
         <Facts>
-          <Line k="Your liquidity" testid="done-liquidity">{liquidity === null ? "…" : money(liquidity)}</Line>
-          <Line k="Loss buffer" testid="done-buffer" sub={held === undefined || held === null ? "your deposit" : "in the market now"}>{buffer === null ? "…" : money(buffer)}</Line>
+          <Line k="Your vault" testid="done-liquidity">{liquidity === null ? "…" : money(liquidity)}</Line>
+          <Line k="Insurance fund" testid="done-buffer" sub={held === undefined || held === null ? "your deposit" : "in the market now"}>{buffer === null ? "…" : money(buffer)}</Line>
           <Line k="Traders can hold" testid="done-size" sub={l.testOnly && side !== room ? "test only" : side !== null && side > ROOM_AT_ONCE_USD ? `starts at $${ROOM_AT_ONCE_USD}, a tenth more each hour` : undefined}>{side === null ? "…" : `${dollars(side)} a side`}</Line>
           <Line k="Leverage now" testid="done-leverage" sub={levSub}>{leverage === null ? "…" : lev(leverage)}</Line>
-          <Line k="Spread" testid="done-spread" sub="paid on opening, into your liquidity">{spreadBps === null ? "…" : `${Number(spreadBps) / 100}%`}</Line>
+          <Line k="Spread" testid="done-spread" sub="paid on opening, into your vault">{spreadBps === null ? "…" : `${Number(spreadBps) / 100}%`}</Line>
           <Line k="Trading fee" testid="done-fee" sub={split ? `${yourPart(split)}, see My markets` : "your share: see My markets"}>{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Line>
         </Facts>
         <dl className="mt-3 border-t border-line pt-2 text-soft">
@@ -102,7 +102,7 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
       </Card>
 
       <div className="flex flex-wrap gap-2 pt-1">
-        <ButtonLink href="/my-markets"><span data-testid="done-my-markets">My markets: fees and liquidity</span></ButtonLink>
+        <ButtonLink href="/my-markets"><span data-testid="done-my-markets">My markets: fees and your vault</span></ButtonLink>
         <Button data-testid="launch-again" onClick={onAgain}>Launch another</Button>
       </div>
     </div>
