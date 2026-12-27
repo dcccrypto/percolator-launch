@@ -20,7 +20,7 @@ import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { KEY_SLOTS, loses } from "@/lib/engine/addons/seat/plans";
 import { mayFast, paysOut, poolAlive, slotHere, ownWish } from "@/lib/engine/addons/seat/way-out";
 import { ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, POOL_NOT_IN_TIME, ASK_STAYS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
-import { marketLeverage, moneyFor, tenths, whyNoMore } from "@/lib/engine/addons/seat/leverage";
+import { marketLeverage, moneyFor, roomLeft, tenths, whyNoMore } from "@/lib/engine/addons/seat/leverage";
 import { closeFacts, useSeatMoney, type CloseItem, type MoneyItem } from "./seat-ticket/close";
 import { useSeatOrder } from "./seat-ticket/order";
 import { poolSide } from "./seat-ticket/pool";
@@ -40,24 +40,30 @@ const shareOf = (v: bigint, p: number): string => formatUnits(p >= 100 ? v : ((v
 export type ShownRow = Pick<PositionRow, "side" | "notional" | "since" | "pnl" | "leverX10">;
 export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** the money already here, between the side and the size */ money?: ReactNode; /** this side is full: where the same token still has room */ elsewhere?: ReactNode; /** what became of a press is said in a toast by the page (terminal/order-toast.ts): not a second time here */ quiet?: boolean; /** told what the button said when it was pressed */ onSend?: (words: string) => void; /** opens the close, which has a sheet of its own: the box then only says that there is a position */ onClose?: () => void }> = ({ it, row, d, buys, setBuys, money: moneyRow, quiet: silent, onSend, onClose, elsewhere }) => {
   const o = useSeatOrder({ it, d, buys });
-  const { a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, chosen, paying, short, max, size, q, notional, range, x, bet, lever, adds, added, turns, was, all, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, asText, setQty, setLever, swap, takeShare, moneyBox, liq, go, sending, said, closing, lost, flip, press: named, shown } = o;
+  const { a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, chosen, paying, short, max, size, q, notional, range, x, bet, lever, adds, added, turns, was, all, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, asText, setQty, setLever, swap, takeShare, moneyBox, liq, go, sending, said, closing, lost, flip, press: named, shown, reach } = o;
   const [l, s] = [poolSide(it, d.lane, true), poolSide(it, d.lane, false)];
   // the first press also lets this browser trade here: said in the button ("Deposit … and long") and in the line above it; that another device loses its place stays in sight
   const asks = view !== undefined && d.knows && !d.mayTrade && !away, consent = <span data-testid="seat-consent">{CONSENT}</span>;
-  // a first order takes the consent line away, above the button: from the press on it keeps its room, so the button stays under the finger
-  const consentAt = useRef<HTMLDivElement>(null), of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, [kept_, setKept] = useState<{ of: string; consent?: number } | null>(null), kept = kept_?.of === of ? kept_ : null;
-  const keep = () => setKept({ of, consent: consentAt.current?.offsetHeight ?? kept?.consent });
+  // a first order takes lines away above the button (the consent, the word of the faucet, the reason at the leverage): from the press on they keep their room, so the button stays under the finger
+  const moneyAt = useRef<HTMLDivElement>(null), consentAt = useRef<HTMLDivElement>(null), of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, [kept_, setKept] = useState<{ of: string; money?: number; consent?: number } | null>(null), kept = kept_?.of === of ? kept_ : null;
+  const keep = () => setKept({ of, money: moneyAt.current?.offsetHeight ?? kept?.money, consent: consentAt.current?.offsetHeight ?? kept?.consent });
   const press = () => { keep(); onSend?.(named); send(); };
   // a wallet that does not say its network shows it by the way it refuses
   const { networkWarning, reportTxError, clearNetworkWarning } = useWalletNetworkGuard(), tone = d.status?.tone, told = d.status?.text;
   useEffect(() => { if (tone === "bad" && told) reportTxError(told); else if (tone === "good") clearNetworkWarning(); }, [tone, told, reportTxError, clearNetworkWarning]);
   const sizeHelp = closing ? "Closing has no size cost." : sizeCostHelp({ terms: it.limitsInput?.cfg, side: buys ? "long" : "short", use: q ? cost?.use : null });
   // the leverage: for the order alone. What it makes of the whole position is said beside the size
-  const market = bet && adds ? Number(marketLeverage(bet.limits).x100) / 100 : null, atEnd = () => (bet && range ? whyNoMore({ ...bet, money: lever?.money ?? 10_000_000n }, range.most) : ""), noLever = (() => {
+  const market = bet && adds ? Number(marketLeverage(bet.limits).x100) / 100 : null, atEnd = () => {
+    if (!bet || !range) return "";
+    // what ends it below the smallest order: the room of the side, or else that this money carries nothing more
+    const l = { ...bet, money: lever?.money ?? 10_000_000n };
+    if (range.most === 0n && roomLeft(l, range.ends) === null) return whyNoMore(l, 0n);
+    const said = whyNoMore(l, range.ends); return q ? said : said.replace(/^With this order the side is large/, "This side is already large");
+  }, noLever = (() => {
     if (!bet || !range || !adds || range.max > 1) return null;
-    // held back by the room of this side: less money would be at a higher leverage
-    const why_ = atEnd(), room_ = /can only take about/.test(why_) && market !== null && market > 1 ? moneyFor({ ...bet, money: 0n }, range.most, market) : null;
-    return noLeverage(why_, room_ !== null && chosen !== null && room_ < chosen ? { less: usd(room_), to: leverText(market) } : {});
+    // held back by the room of this side: less money would be at a higher leverage. How high is asked for that money, since a large order needs more behind it than the market's own limit
+    const why_ = atEnd(), less = /can only take about/.test(why_) && market !== null && market > 1 && chosen !== null ? moneyFor({ ...bet, money: 0n }, range.most, market) : null, to = less !== null && less < chosen! ? reach(less).max : 0;
+    return noLeverage(why_, to > 1 ? { less: usd(less!), to: leverText(to) } : {});
   })();
   // all of the money here stands behind a position, also what was not chosen for this order
   const inAll = all && after && adds && (held !== 0n || tenths(all.levX100) !== tenths(after.levX100)) ? all : null, share = turns > 0n && q ? Math.min(100, Number((q * 100n + turns / 2n) / turns)) : 0;
@@ -77,7 +83,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   return (
     <section data-testid="seat-ticket" aria-label="Order" className="flex flex-col gap-2.5 bg-panel p-3 md:rounded-panel">
       <Segmented label="Side" value={buys ? "long" : "short"} onChange={(x) => setBuys(x === "long")} options={[{ id: "long", label: "Long", tone: "long", testid: "seat-side-long", hint: "Key L", disabled: box.locked }, { id: "short", label: "Short", tone: "short", testid: "seat-side-short", hint: "Key S", disabled: box.locked }]} />
-      {adds ? (
+      {adds ? <div ref={moneyAt} data-testid="seat-money-room" className="flex flex-col gap-2.5" style={kept?.money ? { minHeight: kept.money } : undefined}>
         <div className="flex flex-col gap-1.5">
           <Field id="seat-money" label="How much of your money" testid="seat-money" unit="USDC" placeholder="0" room note={connected ? (a.tokenBalance == null && noSeat ? "…" : usd(moneyBox.usable)) : undefined} value={moneyBox.text !== "" && !sending ? moneyBox.text : shown ? formatUnits(shown.uses, 6, 2) : moneyBox.text} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={moneyBox.usable > 0n ? () => moneyBox.type(formatUnits(moneyBox.usable, 6, 2)) : undefined} maxTestid="seat-money-max"
             error={typedFault(moneyBox.text) ?? (short ? `You have ${usd(moneyBox.usable)} to use.` : undefined)} errorTestid={short || typedFault(moneyBox.text) ? "seat-money-short" : "seat-money-from"} hint={!connected ? undefined : shown && shown.uses > 0n && !noSeat ? (paying > 0n && paying < shown.uses ? `${usd(shown.uses - paying)} from here, ${usd(paying)} from your wallet` : paying > 0n ? "From your wallet" : "From your money here") : moneyBox.freeHere > 0n ? `${usd(moneyBox.freeHere)} here, ${usd(walletMoney)} in your wallet` : a.tokenBalance == null ? undefined : `${usd(walletMoney)} in your wallet`} />
@@ -89,9 +95,8 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
             </div>
           )}
         </div>
-      ) : null}
-
-      {adds && range ? <LeverSlider label={held !== 0n ? "Leverage of what you add" : undefined} max={range.max} chosen={x} now={shown?.lev ?? null} over={over} disabled={box.locked} market={market ?? undefined} why={atEnd} none={noLever} onPick={setLever} /> : null}
+        {range ? <LeverSlider label={held !== 0n ? "Leverage of what you add" : undefined} max={range.max} chosen={x} now={shown?.lev ?? null} over={over} disabled={box.locked} market={market ?? undefined} why={atEnd} none={noLever} onPick={setLever} /> : null}
+      </div> : null}
 
       <div className="flex flex-col gap-1.5">
         <Field id="seat-size" label={adds ? "Position size" : `How much of your ${was}`} testid="seat-size-input" placeholder="0" value={size} readOnly={box.locked} onChange={box.type} room

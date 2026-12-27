@@ -116,6 +116,15 @@ describe("F40: no leverage now, said before anything is typed", () => {
   it("a full side: the same place says that, once", () => {
     expect(none({ coreState: { maxOi: 800_000n, oiLong: 800_000n, oiShort: 0n } }, limitsOf(500n))).toBe("No leverage here right now: this side of the market is full. More room opens as others close or as liquidity grows.");
   });
+  // the local chain, 27 Dec: a pool of $1,012 and $199 of room said "With $106.66 of your money it is 2×", and with $100 the slider ended at 1.4×
+  it("the leverage that less money would get is what that money then gets", () => {
+    show(desk({ lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 200n * U, minUsd: 5n * U } }), item({ limitsInput: limitsOf(200n) })); set("seat-money", "625"); const said = text("seat-lever-none")!; expect(said).toMatch(/can only take about \$(19\d|200) more/);
+    const [, less, to] = /With \$([\d.]+) of your money it is ([\d.]+)×\.$/.exec(said)!; set("seat-money", less!); expect(text("seat-lever-max")).toBe(`${to}× now · market 2×`);
+  });
+  it("money that adds nothing to a position any more: the reason, an empty size and the button say so, and no most of $0.00", () => {
+    show(desk({ view: view({ side: "long", size: 4_850_000n }) })); set("seat-money", "0.4");
+    expect(text("seat-lever-none")).toBe("No leverage here right now: your position already uses all the leverage your money allows. Add money to make it larger."); expect([el("seat-size-input").value, text("seat-submit"), el("seat-submit").disabled]).toEqual(["", "More money needed", true]); expect(document.body.textContent).not.toContain("up to $0.");
+  });
   it("a market with leverage has the slider and not the sentence", () => { show(); expect(screen.queryByTestId("seat-lever-none")).toBeNull(); expect(el("seat-lever").max).toBe("5"); });
   it("only this much money is too much for the room: the sentence says what less of it would get", () => {
     show(desk(), item({ coreState: { maxOi: 800_000n, oiLong: 0n, oiShort: 0n } })); set("seat-money", "100"); expect(text("seat-lever-none")).toMatch(/^No leverage here right now: this market can only take about \$80 more .* With \$1[67]\.\d\d of your money it is 5×\.$/);

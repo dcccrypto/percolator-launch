@@ -104,32 +104,46 @@ export function capFor(pools: PoolFact[], cfg: Pick<RuleConfig, "leastCapUsd">):
 /** Meteora DLMM: the price is where one bin is, and with next to nothing in that bin anybody moves it for nothing. Whoever filled it can empty it later, and nothing that reads our prices looks into the bins */
 const UNREAD: DexCode = "md";
 
-export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
-  const pools = f.pools.filter((p) => p.dex !== UNREAD);
-  const jup = f.jupPriceUsd, priced = jup !== null && jup > 0;
-  const gap = (p: PoolFact) => Math.abs(p.priceUsd - jup!) / jup!;
-  const close = (p: PoolFact) => !priced || gap(p) <= cfg.maxDisagreement + 1e-9;
-  // pools with real money on both sides (any other is pushed for next to nothing), deepest first; only those on the price and old enough count for the floor, the tier, the cap and the sources
+/** two prices that the price servers would not take together */
+export const apart = (a: number, b: number, most: number): boolean => Math.abs(a - b) > most * Math.min(a, b) + 1e-12 * a;
+
+/**
+ * Where a token's own pools stand. The price is the one of those pools that say different things that holds the most money (the deeper on a tie). No price from outside decides it, as none does on
+ * the price servers. `backed`: the pools with real money on both sides, deepest first; `aged`: the old enough of them, as soon as one is
+ */
+export function ownPrice(pools: PoolFact[], cfg: Pick<RuleConfig, "maxDisagreement" | "minQuoteSideUsd" | "minAgeHours">, nowMs: number) {
+  const agree = (a: PoolFact, b: PoolFact) => !apart(a.priceUsd, b.priceUsd, cfg.maxDisagreement);
+  // pools with real money on both sides (any other is pushed for next to nothing), deepest first
   const backed = pools.filter((p) => Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= cfg.minQuoteSideUsd).sort((a, b) => counted(b) - counted(a));
   // each of them old enough itself, as soon as one is: a pool made a minute ago would stay a source of this price for good, and its maker could take it off the price
   const old = (p: PoolFact) => p.createdAtMs !== null && nowMs - p.createdAtMs >= cfg.minAgeHours * 3_600_000;
-  const onPrice = backed.filter(close), usable = onPrice.some(old) ? onPrice.filter(old) : onPrice;
+  const aged = backed.some(old) ? backed.filter(old) : backed;
+  const readable = aged.filter((p) => p.feeBp !== null), held = (a: PoolFact) => total(aged.filter((p) => agree(a, p)));
+  const ref = (readable.length ? readable : aged).reduce<PoolFact | undefined>((best, p) => (best && held(best) >= held(p) ? best : p), undefined);
+  return { backed, aged, old, agree, ref };
+}
+
+export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
+  const pools = f.pools.filter((p) => p.dex !== UNREAD);
+  // only pools on the token's own price and old enough count for the floor, the tier, the cap and the sources
+  const { backed, aged, old, agree, ref } = ownPrice(pools, cfg, nowMs);
+  const onPrice = (p: PoolFact) => !!ref && agree(ref, p);
+  const usable = aged.filter(onPrice);
   const liquidityUsd = total(usable);
   // the listed pools. The servers want two to agree all the time, and take the middle one of three: so three when there are three, and one deep pool rather than two
   const listable = usable.filter((p) => p.feeBp !== null), first = listable[0];
-  // the pushers post nothing while their sources are further apart than this, so two pools on opposite sides of Jupiter's price are not a pair
-  const agree = (a: PoolFact, b: PoolFact) => Math.abs(a.priceUsd - b.priceUsd) <= cfg.maxDisagreement * Math.min(a.priceUsd, b.priceUsd) + 1e-12 * a.priceUsd;
+  // two pools on opposite sides of the reference are not a pair
   const others = first ? listable.slice(1).filter((p) => counted(p) >= SECOND_POOL_SHARE * counted(first) && agree(first, p)) : [];
   const second = others.find((p) => p.dex !== first!.dex) ?? others[0];
   const rest = others.filter((p) => p !== second), third = rest.find((p) => p.dex !== first!.dex && p.dex !== second!.dex) ?? rest[0];
-  const off = total(backed.filter((p) => !close(p)));
+  const off = total(backed.filter((p) => !onPrice(p)));
   // alone only if it passes by itself what two would have to: old enough, and more than every pool that is off the price
   const alone = !!first && counted(first) >= cfg.standardLiquidityUsd && counted(first) > off && old(first);
   const picked = !first ? [] : third ? [first, second!, third] : second && !alone ? [first, second] : [first];
   // age and weight are judged on the first two, so that a third pool lets nothing in that two would not
   const checked = picked.slice(0, 2);
-  // A deeper pool that is off the price is a reason to refuse: the feed could be reading the wrong one. Not when the feed's own two pools, which agree with each other and with Jupiter, together
-  // hold more than every pool that is off: whoever wants a pushed price in needs as much money as before, and one stranger's pool no longer stops an honest token
+  // A deeper pool that is off the price is a reason to refuse: the feed could be reading the wrong one. Not when the feed's own two pools, which agree with each other, together hold more than
+  // every pool that is off: whoever wants a pushed price in needs as much money as before, and one stranger's pool does not stop an honest token
   const outweighed = total(checked) > off;
   // the age of the pools picked (of all of them when none can be, to say it too); Jupiter's first pool (which may be a launch curve) only when none of them is dated
   const dated = (checked.length ? checked : pools).flatMap((p) => (p.createdAtMs ? [p.createdAtMs] : []));
@@ -161,15 +175,17 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   if (!deepest) {
     if (raw < cfg.minLiquidityUsd) thin(total(pools));
     else no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} on each side (the token, and SOL, USDC or USDT) at its price and within 25% of it, so one person could set the price.`);
-  } else if (!close(deepest) && !outweighed) no(`The deepest pool and Jupiter disagree on the price by ${(gap(deepest) * 100).toFixed(1)}%. A market needs them within ${cfg.maxDisagreement * 100}%.`);
+  } else if (!onPrice(deepest) && !outweighed) no(`The deepest pool's price is ${((Math.abs(deepest.priceUsd - ref!.priceUsd) / ref!.priceUsd) * 100).toFixed(1)}% away from the pools a market would read, and they do not hold more than what disagrees with them. A market needs them within ${cfg.maxDisagreement * 100}%. Try again when the pools agree.`);
   else if (liquidityUsd < cfg.minLiquidityUsd) thin(liquidityUsd);
   if (usable.length && !first) no("The trading fee of this token's pools could not be read, so no price can come from them. Try again later.");
   if (ageHours === null) no(`The age of this token's pools could not be read. A market needs a pool at least ${cfg.minAgeHours} hours old.`);
   else if (ageHours < cfg.minAgeHours) no(`This token's oldest pool is ${hours(ageHours)} old. A market needs at least ${cfg.minAgeHours} hours of trading first.`);
-  if (!priced) { no("Jupiter has no price for this token, so the pool price cannot be cross-checked."); return out; }
-  const unit = pickUnitExp(jup);
-  if (unit === null) no(`One million of this token is worth $${(jup * 1e6).toPrecision(2)}. That is too small for a market to price.`);
-  else if (jup * 10 ** -unit > MAX_PRICE_ATOMS) no(`One token is worth ${usd(jup)}, more than a market can price.`);
+  // what the market starts at: its own first pool's price (none: a reason above says why)
+  const price = picked[0]?.priceUsd ?? ref?.priceUsd;
+  if (price === undefined) return out;
+  const unit = pickUnitExp(price);
+  if (unit === null) no(`One million of this token is worth $${(price * 1e6).toPrecision(2)}. That is too small for a market to price.`);
+  else if (price * 10 ** -unit > MAX_PRICE_ATOMS) no(`One token is worth ${usd(price)}, more than a market can price.`);
   out.unitExp = unit;
   if (!out.reasons.length && out.oiCapUsd < LEAST_MARKET_CAP_USD) no(TOO_LITTLE);
   if (out.reasons.length) return out;

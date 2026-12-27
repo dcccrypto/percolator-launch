@@ -12,7 +12,7 @@ import { createHmac, createHash, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Keypair, PublicKey, type Connection, type Signer, type Transaction } from "@solana/web3.js";
 import { collectFacts, daySwing, feedSymbol, type Fetch } from "./collect";
-import { capFor, judge, LEAST_MARKET_CAP_USD, proposedSpreadBps, RULES, SERVERS_SIDE_USD, TOO_LITTLE, usd, type RuleConfig, type TokenFacts, type Verdict } from "./rules";
+import { apart, capFor, judge, LEAST_MARKET_CAP_USD, ownPrice, proposedSpreadBps, RULES, SERVERS_SIDE_USD, TOO_LITTLE, usd, type RuleConfig, type TokenFacts, type Verdict } from "./rules";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
 import { rentFor } from "@/lib/engine/rent";
 import { createFeedTx, deriveCallerMark, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, warmFeedTx, type FeedRecord, type Ticket } from "./pushfeed";
@@ -402,7 +402,7 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
     v = slack;
   }
   if (v.status !== "ok") return { status: "refused", reasons: v.reasons };
-  const terms: Terms = { oiCapUsd: v.oiCapUsd, ...(v.testOnly ? { testOnly: v.testOnly } : {}), spreadBps: await spreadFor(d, mint, v), priceUsd: facts!.jupPriceUsd ?? v.pools[0]?.priceUsd ?? null };
+  const terms: Terms = { oiCapUsd: v.oiCapUsd, ...(v.testOnly ? { testOnly: v.testOnly } : {}), spreadBps: await spreadFor(d, mint, v), priceUsd: v.pools[0]?.priceUsd ?? null };
   const event: FeedEvent = {
     pf: 1, op: "feed", f: key.publicKey.toBase58(), m: mint, s: feedSymbol(facts!.symbol, mint), d: facts!.spl!.decimals, u: v.unitExp!,
     p: v.pools.map((p) => [p.dex, p.pool, p.quote]), t: v.tier!, g: v.flags,
@@ -448,16 +448,16 @@ const isDry = (e: FeedEvent, pools: TokenFacts["pools"]): boolean => !kept(e, po
 /** the feed's pools that hold enough on both sides */
 const kept = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] =>
   pools.filter((p) => e.p.some(([, at]) => p.pool === at) && Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= SERVERS_SIDE_USD);
-/** a sleeping feed is not woken while its pools and Jupiter's price are further apart than this from each other: the token may trade elsewhere by now */
-function isApart(e: FeedEvent, f: TokenFacts, most: number): boolean {
-  const own = kept(e, f.pools).map((p) => p.priceUsd);
-  if (!own.length || !f.jupPriceUsd) return false;
-  const all = [...own, f.jupPriceUsd].sort((a, b) => a - b), mid = (all[(all.length - 1) >> 1]! + all[all.length >> 1]!) / 2;
-  return (all.at(-1)! - all[0]!) / mid > most + 1e-9;
+/** a sleeping feed is not woken while the pools it reads give no price (two apart; of three the servers take the middle one), or one away from where most of the token's pool money is */
+function isApart(e: FeedEvent, f: TokenFacts, cfg: RuleConfig, now: number): boolean {
+  const own = f.pools.filter((p) => e.p.some(([, at]) => p.pool === at)).map((p) => p.priceUsd).sort((a, b) => a - b), n = own.length;
+  if (!n || (n === 2 && apart(own[0]!, own[1]!, cfg.maxDisagreement))) return n > 0;
+  const price = n === 2 ? (own[0]! + own[1]!) / 2 : own[(n - 1) >> 1]!, { ref } = ownPrice(f.pools.filter((p) => p.dex !== "md"), cfg, now);
+  return !!ref && apart(price, ref.priceUsd, cfg.maxDisagreement);
 }
 /** the pools the feed keeps for good, as far as they can be listed: what its cap is counted over */
 const listedOf = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] => pools.filter((p) => p.dex !== "md" && e.p.some(([, at]) => p.pool === at));
-const APART = "The pools that this token's price feed reads are more than 2% from the token's price elsewhere right now, so a market would start at the wrong one. Try again later.";
+const APART = "The pools that this token's price feed reads are more than 2% from the token's price in its other pools, or from each other, right now, so a market would start at the wrong one. Try again later.";
 /**
  * An existing feed: checked again before another market is built on it, with half the liquidity floor (a token near the floor must not flip between yes and no). A token
  * that collapsed since is refused; markets already on the feed keep it. A lookup that fails says nothing about the token: a quote on a running feed is answered with the test floor.
@@ -468,7 +468,7 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   const e = rec.event, cfg = d.cfg ?? RULES.devnet, feed = new PublicKey(e.f);
   // half the floor, and half the room above what the servers need: a token near either must not flip between yes and no
   const half = { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2, minQuoteSideUsd: (cfg.minQuoteSideUsd + SERVERS_SIDE_USD) / 2 };
-  const v = await collectFacts([e.m], d.fetch, [], false, { who: ip }).then(([f]) => (f!.unchecked ? null : { ...judge(f!, half, now), own: capFor(listedOf(e, f!.pools), cfg), priceUsd: f!.jupPriceUsd ?? f!.pools[0]?.priceUsd ?? null, dry: isDry(e, f!.pools), apart: isApart(e, f!, cfg.maxDisagreement) })).catch(() => null);
+  const v = await collectFacts([e.m], d.fetch, [], false, { who: ip }).then(([f]) => (f!.unchecked ? null : { ...judge(f!, half, now), own: capFor(listedOf(e, f!.pools), cfg), priceUsd: listedOf(e, f!.pools)[0]?.priceUsd ?? f!.jupPriceUsd ?? null, dry: isDry(e, f!.pools), apart: isApart(e, f!, half, now) })).catch(() => null);
   if (v?.status === "refused") return { status: "refused", reasons: v.reasons };
   if (!v && !quote) return unavailable("This token cannot be checked right now. Try again shortly.");
   // cap from what the feed's own pools hold and trade today; if that cannot be read, only the test floor is known. Never above the cap the feed itself was given: the programs hold every market to that one

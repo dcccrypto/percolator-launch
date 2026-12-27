@@ -28,7 +28,10 @@ describe.skipIf(!SDK)("finish the pool's close where the market's own price is t
     const p = await plan, r = deliver(w, [s.wallet])(p.instructions, p.signers) as Any;
     expect(r.ok, String(r.code)).toBe(true); expect(held()).toBeLessThan(was);
   }, 90_000);
-  /** without the price update in front, a fill away from the old price is refused (106), and at one that rose the trader would get the old price */
+  /**
+   * Without the price update in front, a fill away from the old price is refused (106). The price of the pool's close is the worse of the token's and the market's for whoever is closed (words.ts FORCED), and while a pool
+   * past its stop still holds something the market's price does not go further against it (c48, also for the $10 here): a token that rose pays the market's price, one that fell its own
+   */
   it.each([["risen", 104n], ["fallen", 96n]] as const)("the token has %s since the market's price stood still", async (what, pct) => {
     const s = await realWorld("user", PRICE), w: Any = s.w; vi.spyOn(Date, "now").mockImplementation(() => Number(w.time) * 1000);
     const pool = s.x.keys, acc = await sitDown(s, 500n * U, U / 10n), seat = po.deriveSeat(pool.program, pool.cfg, s.wallet.publicKey)[0], now = (PRICE * pct) / 100n;
@@ -36,6 +39,8 @@ describe.skipIf(!SDK)("finish the pool's close where the market's own price is t
     w.warp(w.market(s.x.market).maxStaleness + 200n); w.post(s.x, now); expect(w.send([po.closeWinner(pool, { seat, portfolio: acc })]).ok).toBe(true); w.warp(10n); invalidateReads();
     const market = () => w.market(s.x.market).markPrice as bigint, mark = market(), p = await planSettleClose({ ctx: s.ctx, pool, wallet: s.wallet.publicKey }), r = deliver(w, [s.wallet])(p.instructions, p.signers) as Any;
     expect(r.ok, String(r.code)).toBe(true); expect(parsePortfolio(w.data(acc)).legs.find((x: Any) => x.market.equals(s.x.market))?.rawBasis ?? 0n).toBeLessThan(U / 10n);
-    if (what === "risen") expect(market()).toBeGreaterThan(mark); else expect(market()).toBeLessThan(mark);
+    if (what === "risen") expect(market()).toBe(mark); else expect(market()).toBeLessThan(mark);
+    // 0.1 token bought 1 % over the market's price for a fee of 0.1 %: what is left when it is sold at the market's price is $499.889998 of the $500
+    const sold = what === "risen" ? mark : now; expect(Number(parsePortfolio(w.data(acc)).capital - 499_889_998n - (sold - mark) / 10n)).toBeCloseTo(0, -1);
   }, 90_000);
 });
