@@ -19,7 +19,7 @@ import { SDK, U, realWorld } from "../engine/addons/real-world";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world has no types here */
 type Any = any;
-const { launcher: L, riskController: RC } = companions, STEPS = ["make the market's accounts", "create the market and its loss buffer", "set its price", "open the market"], HAS = 5_000n * U, LP = 1_000n * TU;
+const { launcher: L, riskController: RC } = companions, STEPS = ["make the market's accounts", "create the market and its insurance fund", "set its price", "open the market"], HAS = 5_000n * U, LP = 1_000n * TU;
 const people = async () => {
   const s = await realWorld(), { w, x, conn, ctx } = s, creator = Keypair.generate(), bad = Keypair.generate(), mint = ctx.lean.deployment.quoteMint; w.fund(creator.publicKey); w.fund(bad.publicKey);
   const ata = getAssociatedTokenAddressSync(mint, creator.publicKey); w.send([createAssociatedTokenAccountIdempotentInstruction(creator.publicKey, ata, creator.publicKey, mint), createTransferInstruction(w.tokenAccount(creator.publicKey, HAS), ata, creator.publicKey, HAS)], [creator]).must();
@@ -131,7 +131,7 @@ describe.skipIf(!SDK)("a launch begun by the version of the app before this one 
   };
   it("is finished as before: its buffer goes in with its price, once", async () => {
     const p = await people(), n = await old(p); expect((await p.left())[0]!.state).toMatchObject({ stage: "market", buffered: false }); const r = await p.press({ resume: n.record });
-    expect(r.stage).toBe("ready"); expect(p.sent).toEqual(["set its price and loss buffer", "open the market"]); expect(p.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
+    expect(r.stage).toBe("ready"); expect(p.sent).toEqual(["set its price and insurance fund", "open the market"]); expect(p.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
   }, 60_000);
   it("and when somebody spoiled its pool, nothing goes in, and it says so", async () => { const p = await people(), n = await old(p); const s = await strike(p); expect([s.pool, s.spoil]).toEqual(["ok", "ok"]); expect((await p.press({ resume: n.record })).stage).toBe(BUFFER_SPOILT); expect(p.usdc()).toBe(HAS); }, 60_000);
 });

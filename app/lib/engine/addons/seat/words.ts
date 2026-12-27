@@ -123,7 +123,7 @@ const BY_WORD: Record<string, string> = {
   twice: "Two orders went out at once, from another tab or device, and this one did nothing. Look at your position and try again.",
   flat: "You have no position that this order would close. Nothing happened.",
   paused: "Trading is paused for safety: closing works. Nothing happened.",
-  spoil: "Several of your orders failed on their own terms. Nothing happened. You can open new positions again tomorrow, and close what you have now.",
+  spoil: "An order of yours failed because something was changed in your account meanwhile. Nothing happened. You can open again within 15 minutes, often much sooner, and close at any time.",
 };
 /** the servers take no more orders of this seat for an hour, a close neither (IFACE "spoil"); the wallet's way on the chain is open */
 export const SPOILT = "Too many of your orders failed on their own terms, so the price servers take no more of them for an hour. You can close with your wallet.";
