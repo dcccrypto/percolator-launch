@@ -13,13 +13,14 @@ You type an **Amount** and choose the leverage. There is no separate account to 
 | **Leaves your wallet** | The USDC your wallet will show, fees included |
 | **You pay at most** / **You get at least** (under **More about this order**) | A worse price than this is refused |
 
-A new market also takes a little SOL for your account there. Most of it comes back. The price can move until the order fills.
+Your first order in a market also takes a little SOL for your account there. Most of it comes back. The price can move until the order fills.
 
 ## Costs
 
 - **Opening:** a spread, a size cost, and a trading fee of 0.1 %. The spread of a market is between 1 % and 3 %, set when it was launched.
 - **Size cost:** nothing while your side stays under half of its room. Above that the whole order costs more, at most 2 %. The first trader of a market can pay it too, with a big order.
 - **Closing:** no spread, no size cost, no trading fee. It fills at the price that is worst for you out of the two the price servers signed and the market's own price.
+- **Turning round:** an order on the other side that is larger than your position closes it and opens the new one. The spread is then paid on all of it. Close first to pay it only on the new position.
 - **Funding:** paid between longs and shorts while a position is open. It can change direction. The market's page shows it.
 
 ## Your position
@@ -28,7 +29,8 @@ Each market is separate. The money behind a position in one market does not prot
 
 - **Add money**, at your position, puts more money behind it without making it larger. That moves the liquidation price further away. It comes back when you close.
 - What the position does not need can go back to your wallet, also under **Add money**.
-- Up to four devices may trade a market for you. **Browsers that may send orders here** lists them, and you can remove any of them.
+- **Money that waits in a market goes behind your next position there, all of it**, also if you type a smaller Amount. To keep it apart, press **Send to wallet** first.
+- Up to four devices may trade a market for you. **Browsers that may send orders here** lists them, and you can remove any of them. Whoever can use such a browser can trade your money in that market, and can lose it. Remove one you do not trust.
 
 ## Leverage and size
 
@@ -44,7 +46,9 @@ If the token's own pool is far from the price on the page, the app shows you wha
 
 **"… is waiting for you".** If money stays in a market, for example because you said no in your wallet, press **Send to wallet**. It is also listed under **Portfolio**. Your next order in that market uses it first. A gain the market still owes you cannot be sent yet.
 
-**If fast trading is down**, press **Close with your wallet**. The wallet asks the network instead, and the close usually fills in 10 to 20 seconds. It fills at the next price. The limit is 10 % past the market's price or the token's price, whichever is worse for you; past that nothing is closed and you can ask again. You can cancel it after 20 seconds. Afterwards press **Send to wallet** for your money. You cannot open a position while fast trading is down.
+**If fast trading is down**, or the price servers refuse your close, press **Close with your wallet**. The wallet asks the network instead, and the close usually fills in 10 to 20 seconds. It fills at the next price. The limit is 10 % past the market's price or the token's price, whichever is worse for you; past that nothing is closed and you can ask again. You can cancel it after 20 seconds. Afterwards press **Send to wallet** for your money. You cannot open a position while fast trading is down.
+
+**If an asked close does not fill**, the page offers **Finish it myself** (one more wallet approval). If it ran out, press **Ask again** or **Cancel the close**. While your asked close is open, no money can go to your wallet.
 
 A close can also have to wait: see [risks and limits](risks.md#a-close-can-wait).
 
