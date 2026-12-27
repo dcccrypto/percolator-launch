@@ -37,21 +37,22 @@ const safe = <T,>(f: () => T): T | null => { try { return f(); } catch { return 
 const sending_ = (d: SeatDesk): boolean => d.busy === "buy" || d.busy === "sell";
 
 export interface SeatOrderInput { it: MarketItem; d: SeatDesk; buys: boolean }
-export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
+export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const a = useLeanAccount(), faucet = useLeanAppFaucet(), connected = !!a.wallet;
   // the wallet's part of a page that just opened is on its way: that is worth a line only when it takes long
   const [late, setLate] = useState(false); useEffect(() => { const t = setTimeout(() => setLate(true), 3_000); return () => clearTimeout(t); }, []);
-  const box = useTypedAmount("order", it.address.toBase58()), /* a deposit that may still land keeps its amount and stays locked */ cashBox = useTypedAmount("seat-first", it.address.toBase58(), true), money = cashBox.text;
+  const box = useTypedAmount("order", itNow.address.toBase58()), /* a deposit that may still land keeps its amount and stays locked */ cashBox = useTypedAmount("seat-first", itNow.address.toBase58(), true), money = cashBox.text;
   // a token's own unit says little (1000NEET), so the box starts in dollars; whoever changes that keeps their choice
-  useEffect(() => { if (box.text === null && !box.usd) box.convert("", true); }, [it.address.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (box.text === null && !box.usd) box.convert("", true); }, [itNow.address.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
+  // from the press on everything here is said for the moment of the press: half way the money is in the market and out of the wallet, and the price goes on. The order that is being signed is the
+  // one of the press, so no figure beside it may move. Of this market and wallet only: another one starts with its own
+  const sending = sending_(d), now_ = { of: `${itNow.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, view: d.view, wallet: a.tokenBalance, it: itNow, lane: d.lane, comes: d.comes }, press_ = useRef(now_); if (!sending || press_.current.of !== now_.of) press_.current = now_;
+  const { view, wallet: balance, it, lane, comes } = press_.current;
   // sizes are typed and read in tokens; `q` and every price below stay in the market's units, which is what is signed
   const per = tokensPer(it), px = (v: bigint) => tokenPxText(v, per);
-  // from the press on everything here is said for the moment of the press: half way the money is in the market and out of the wallet, and no figure may jump for that
-  const sending = sending_(d), now_ = { view: d.view, wallet: a.tokenBalance }, press_ = useRef(now_); if (!sending) press_.current = now_;
-  const { view, wallet: balance } = sending ? press_.current : now_;
   const asset = it.asset ?? "units", noSeat = view === null, pos = view?.account.positions[0];
   const held = pos ? (pos.side === "long" ? pos.size : -pos.size) : 0n;
-  const base = basePrice(d.lane.prices, it.markPrice, buys), capUsd = d.lane.capUsd ?? it.tokenPrice?.capUsd;
+  const base = basePrice(lane.prices, it.markPrice, buys), capUsd = lane.capUsd ?? it.tokenPrice?.capUsd;
   const input = pricedInput(it.limitsInput, base, capUsd, held);
   const walletMoney = balance ?? 0n;
 
@@ -67,7 +68,7 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   // without the market's fee nothing about an opening can be said
   const bet: Omit<Lever, "money"> | null = it.limitsInput && it.margins && base > 0n ? { limits: it.limitsInput, mark: it.markPrice, base, capUsd, held: adds ? holds : 0n, turns, buys, feeBps: it.margins.tradeFeeBps, ...(room_ !== undefined && room_ >= 0n && core!.maxOi > 0n ? { room: room_ } : {}) } : null;
   /** less than this is no order: what money carries below it is nothing */
-  const fewest = d.lane.minUsd || 10_000n, /** the money that the leverage is said for while nobody has chosen any: so little that the room of a side is not what ends it */ some = fewest * 2n > 10_000_000n ? fewest * 2n : 10_000_000n;
+  const fewest = lane.minUsd || 10_000n, /** the money that the leverage is said for while nobody has chosen any: so little that the room of a side is not what ends it */ some = fewest * 2n > 10_000_000n ? fewest * 2n : 10_000_000n;
   /** what the wallet has to add for `m`, to the last digit that was typed; the market with that money in it, as the program will count it; and what `m` carries there */
   const addOf = (m: bigint) => (m > freeHere ? m - cents(freeHere) : 0n), whole = (m: bigint): Lever => ({ ...bet!, money: counted + addOf(m) });
   const reach = (m: bigint) => { const l = whole(m), most = largestPart(l, m); const none = (most * base) / 1_000_000n < fewest, top = none ? null : partOpening(l, m, most); return { most: none ? 0n : most, max: top ? tenths(top.levX100) : 0, /** what ends it, also below the smallest order */ ends: most }; };
@@ -82,7 +83,7 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   const typedQty = entered === null ? null : isAll ? turns : inUsd ? (base > 0n ? (entered * 1_000_000n) / base : null) : toUnits(entered, per);
   // a rest worth less than a cent, or an order on the other side smaller than the smallest one, is nobody's wish: the figure on the page is rounded and the price moves. It is all of it then
   const worthOf = (v: bigint) => (v * base) / 1_000_000n, asTyped = typedQty !== null && turns > 0n && (typedQty > turns ? worthOf(typedQty - turns) < fewest : typedQty > 0n && worthOf(turns - typedQty) < 10_000n) ? turns : typedQty;
-  const q = inUsd && entered && asTyped && opensPosition(held, buys, asTyped) ? openQty(entered, base, d.lane.minUsd, d.lane.prices[0]) : asTyped, notional = q ? (q * base) / 1_000_000n : null;
+  const q = inUsd && entered && asTyped && opensPosition(held, buys, asTyped) ? openQty(entered, base, lane.minUsd, lane.prices[0]) : asTyped, notional = q ? (q * base) / 1_000_000n : null;
 
   // the part of the order that opens: the rest closes what is held on the other side
   const added = q && q > turns ? q - turns : 0n;
@@ -95,7 +96,7 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   const max = !bet ? safe(() => (input && equity > 0n ? maxOrderQty(input, { buys, equity }) : null)) : !adds ? safe(() => turns + (lever ? largestOpen(lever) : 0n)) : chosen !== null ? range?.most ?? null : null;
 
   /** an amount that makes no order: why is said, and never only that something has to be typed */
-  const makesNone = adds && chosen !== null && !q, opens = (!!q && opensPosition(held, buys, q)) || makesNone, gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(it.priceCheck === "far" && pricesKnown(d.lane.prices) ? { ...it, priceCheck: undefined } : it), it.asset ?? "", per);
+  const makesNone = adds && chosen !== null && !q, opens = (!!q && opensPosition(held, buys, q)) || makesNone, gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(it.priceCheck === "far" && pricesKnown(lane.prices) ? { ...it, priceCheck: undefined } : it), it.asset ?? "", per);
   const sideOi = it.limitsInput ? (buys ? it.limitsInput.market.oiLong : it.limitsInput.market.oiShort) : 0n;
   // the smaller of what the pool can take and what the token's own pools allow
   const free = it.limits ? ((buys ? it.limits.roomBuy : it.limits.roomSell) * base) / 1_000_000n : null, usedUsd = ((it.limits ? (buys ? it.limits.usersLong : it.limits.usersShort) ?? sideOi : sideOi) * (base > it.markPrice ? base : it.markPrice)) / 1_000_000n, under = capUsd == null ? null : capUsd > usedUsd ? capUsd - usedUsd : 0n;
@@ -105,8 +106,8 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   const users = it.limits ? (buys ? it.limits.usersLong : it.limits.usersShort) ?? sideOi : sideOi, dear = base > it.markPrice ? base : it.markPrice;
   // the program counts all of a side after the fill, at the mark: what the pool holds on this side is closed by the order, not added to
   const cap = opens && q ? capLine(capUsd == null ? undefined : { capUsd }, dear, users > sideOi - q ? users : sideOi - q, added) : null;
-  const small = opens && notional !== null && !!d.lane.minUsd && notional < d.lane.minUsd ? `The smallest order here is ${usd(d.lane.minUsd)}.${adds ? " Put in a little more." : ""}`
-    : !opens && !!q && q < (held < 0n ? -held : held) && partTooSmall(notional, d.lane.minUsd) ? `The smallest part you can close is ${usd(d.lane.minUsd! / PART)}. All of it can always be closed.` : null;
+  const small = opens && notional !== null && !!lane.minUsd && notional < lane.minUsd ? `The smallest order here is ${usd(lane.minUsd)}.${adds ? " Put in a little more." : ""}`
+    : !opens && !!q && q < (held < 0n ? -held : held) && partTooSmall(notional, lane.minUsd) ? `The smallest part you can close is ${usd(lane.minUsd! / PART)}. All of it can always be closed.` : null;
   // with the market's figures, the exact question is whether the program takes it at this price
   const all = lever && added > 0n ? opening(lever, added, 0n) : null, part = all && adds && lever && uses_ > 0n ? partOpening(lever, uses_, added, 0n) : null;
   // money that is chosen has to carry the size by itself; a size without it only has to be one the program takes
@@ -118,10 +119,10 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   const tooMuch = fits !== null && fits < chosen! ? `There is room for less than that here. Put in ${usd(fits)} or less.` : null;
   const ended = marketGroup(it) === "ended" ? "This market has ended: you cannot open here." : null;
   // both are answers the program or the servers would give anyway: said before the press, for openings only
-  const waits = !opens ? null : capUsd === 0n ? NO_CAP : it.limits && tooFarApart(d.lane.prices, it.markPrice, it.limits.spreadBps) ? (it.funding.kind === "relay" && it.funding.dtSlots > MARK_OLD_SLOTS ? markOld(slotsAge(it.funding.dtSlots)) : APART) : null;
+  const waits = !opens ? null : capUsd === 0n ? NO_CAP : it.limits && tooFarApart(lane.prices, it.markPrice, it.limits.spreadBps) ? (it.funding.kind === "relay" && it.funding.dtSlots > MARK_OLD_SLOTS ? markOld(slotsAge(it.funding.dtSlots)) : APART) : null;
   // with a position the line beside Close says it
   const away = d.lane.away, down = away && held === 0n ? awayText(d.lane.unknown, false) : null;
-  const nothing = makesNone && !!d.lane.minUsd && chosen! < d.lane.minUsd ? `The smallest order here is ${usd(d.lane.minUsd)}. Put in a little more.` : (makesNone || (added > 0n && opens)) && !!lever && max === 0n ? whyNoMore(lever, 0n) : null;
+  const nothing = makesNone && !!lane.minUsd && chosen! < lane.minUsd ? `The smallest order here is ${usd(lane.minUsd)}. Put in a little more.` : (makesNone || (added > 0n && opens)) && !!lever && max === 0n ? whyNoMore(lever, 0n) : null;
   const noFee = opens && !it.margins ? "Loading this market's fee, wait a few seconds." : null;
   // a wallet that has been read and pays nothing in: the button would only be grey
   const empty = connected && noSeat && balance != null && !!q && adds && !(paying > 0n) ? (walletMoney === 0n ? "Your wallet has no test USDC yet." : "Choose how much you put in.") : null;
@@ -129,8 +130,8 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   // an order that only makes the position smaller goes with a wider limit: getting out matters more than the last tenth
   const worst = gate.quote?.limitPx ?? exitWorst(base, buys);
   // what it will fill at, by the numbers its limit is made of; with an empty box what the smallest order would get, so that a crowded side shows before anybody types
-  const least = base > 0n ? ((d.lane.minUsd || 1_000_000n) * 1_000_000n) / base + 1n : 0n;
-  const cost = (q && gate.block) || (!it.margins && (opens || !q)) ? null : expectedFill({ limits: it.limitsInput, prices: d.lane.prices, mark: it.markPrice, capUsd, held, buys, qty: q ? q : least, feeBps: it.margins?.tradeFeeBps ?? 0n }), from = q ? "" : "from ";
+  const least = base > 0n ? ((lane.minUsd || 1_000_000n) * 1_000_000n) / base + 1n : 0n;
+  const cost = (q && gate.block) || (!it.margins && (opens || !q)) ? null : expectedFill({ limits: it.limitsInput, prices: lane.prices, mark: it.markPrice, capUsd, held, buys, qty: q ? q : least, feeBps: it.margins?.tradeFeeBps ?? 0n }), from = q ? "" : "from ";
   const busy = d.busy !== null, asked = !!view?.seat.asked;
   const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !badMoney && !box.resting && !(adds && cashBox.resting) && !stop && !away && !asked && !!q && q > 0n && !short && !unread && (noSeat ? paying > 0n : equity > 0n || !opens);
   const send = () => {
@@ -160,10 +161,10 @@ export function useSeatOrder({ it, d, buys }: SeatOrderInput) {
   const go = press;
   // why it cannot be pressed, short enough to stand in it; the whole sentence (`stop`) stands under it
   // the program opens nothing on a seat with a close on it, also when that one ran out (1042): the way on stands beside the position, as "Cancel the close"
-  const why = sending_(d) || !connected ? null : asked ? (pos && askOver(view!.seat, slotHere(view!, d.lane.slot)) ? "Cancel the close first" : "A close is still asked") : !q && !(makesNone && stop) ? (typedFault(size) || badMoney ? "Not a number" : short ? "Not enough in your wallet" : makesNone ? "More money needed" : "Enter an amount") : badMoney ? "Not a number" : short ? "Not enough in your wallet" : unread ? "Reading your wallet" : !stop ? null : stop === ended ? "This market has ended" : stop === down ? "Fast trading is down" : stop === small ? (opens ? `Smallest order ${usd(d.lane.minUsd!)}` : "That part is too small")
-    : stop === tooMuch ? "More than there is room for" : stop === cap ? (room !== null && room > 0n ? `No room: ${usd(room, 0)} left` : "No room on this side") : stop === tooBig ? adds && chosen ? "Too large for this money" : "More than your money can carry" : stop === nothing ? (SMALLEST.test(stop) ? `Smallest order ${usd(d.lane.minUsd!)}` : "No room right now") : stop === noFee ? "Loading the fee" : stop === empty ? (walletMoney === 0n ? "No test USDC in your wallet" : "Enter an amount") : stop === waits ? "Waiting for the price" : TOO_LARGE.test(stop) ? "Too large right now" : "Not possible right now";
+  const why = sending_(d) || !connected ? null : asked ? (pos && askOver(view!.seat, slotHere(view!, lane.slot)) ? "Cancel the close first" : "A close is still asked") : !q && !(makesNone && stop) ? (typedFault(size) || badMoney ? "Not a number" : short ? "Not enough in your wallet" : makesNone ? "More money needed" : "Enter an amount") : badMoney ? "Not a number" : short ? "Not enough in your wallet" : unread ? "Reading your wallet" : !stop ? null : stop === ended ? "This market has ended" : stop === down ? "Fast trading is down" : stop === small ? (opens ? `Smallest order ${usd(lane.minUsd!)}` : "That part is too small")
+    : stop === tooMuch ? "More than there is room for" : stop === cap ? (room !== null && room > 0n ? `No room: ${usd(room, 0)} left` : "No room on this side") : stop === tooBig ? adds && chosen ? "Too large for this money" : "More than your money can carry" : stop === nothing ? (SMALLEST.test(stop) ? `Smallest order ${usd(lane.minUsd!)}` : "No room right now") : stop === noFee ? "Loading the fee" : stop === empty ? (walletMoney === 0n ? "No test USDC in your wallet" : "Enter an amount") : stop === waits ? "Waiting for the price" : TOO_LARGE.test(stop) ? "Too large right now" : "Not possible right now";
   const said = useRef(go); if (!sending) said.current = go;
   const closing = !!cost && !cost.opens, lost = !!lever && (adds || added > 0n);
-  return { a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, usable, freeHere, counted, chosen, uses, paying, short, adds, behind, turns, was, room, bet, lever, range, reach, x, max, size, q, notional, added, all, after, over, gate, stop, worst, cost, from, busy, away, canSend, send, typeSize, setLever, swap, takeShare, isAll, moneyBox, liq, flip, press, go, why, sending, said, closing, lost, shown };
+  return { a, faucet, connected, late, comes, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, usable, freeHere, counted, chosen, uses, paying, short, adds, behind, turns, was, room, bet, lever, range, reach, x, max, size, q, notional, added, all, after, over, gate, stop, worst, cost, from, busy, away, canSend, send, typeSize, setLever, swap, takeShare, isAll, moneyBox, liq, flip, press, go, why, sending, said, closing, lost, shown };
 }
 export type SeatOrder = ReturnType<typeof useSeatOrder>;
