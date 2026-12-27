@@ -39,7 +39,7 @@ const item = (o: object = {}) => ({ address: at, label: "NEET", asset: "NEET", m
 const view = (equity = 100n * U, seat: object = {}, positions: object[] = []) => ({ address: at, slot: 1000n, seat: { asked: false, forced: false, askQty: 0n, askSlot: 0n, ownSlot: 0n, keys: [], portfolio: at, ...seat }, account: { equity, capital: equity, lockedMargin: 0n, positions } });
 const desk = (o: object = {}) => ({ view: view(), readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, trade: vi.fn(async () => true), close: async () => true, ...o }) as unknown as SeatDesk;
 const ticket = (d: SeatDesk) => <SeatTicket it={item()} d={d} buys setBuys={() => {}} />;
-const type = (value: string) => fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value } });
+const type = (value: string) => fireEvent.change(screen.getByTestId("seat-money"), { target: { value } });
 
 describe("4: the market's own close is told as it is", () => {
   const long = [{ side: "long", size: U, notional: P, pnl: 0n }];
@@ -63,8 +63,18 @@ describe("4: the market's own close is told as it is", () => {
 describe("5: the smallest buy is worth the smallest order at the servers' price too", () => {
   it.each([0n, 21n, 25n, 29n, 90n])("the market's price %s bps above the servers'", (bps) => {
     const low = (P * (10_000n - bps)) / 10_000n, d = desk({ lane: { alive: 3, away: false, slot: 1000n, prices: [low, low, low], capUsd: 10_000n * U, minUsd: 5n * U } });
-    render(ticket(d)); type("5"); fireEvent.click(screen.getByTestId("seat-submit"));
-    const q = vi.mocked(d.trade).mock.calls[0]![0].qty; expect((q * low) / U).toBeGreaterThanOrEqual(5n * U); expect((q * low) / U).toBeLessThan(5_020_000n);
+    render(ticket(d));
+    // the size follows from the amount, the fees inside it: the smallest amount the box takes is found cent by cent
+    const sizes: bigint[] = [];
+    for (let cents = 500; cents <= 520; cents++) {
+      type((cents / 100).toFixed(2));
+      if ((screen.getByTestId("seat-submit") as HTMLButtonElement).disabled) { expect(sizes, `${cents} is refused above an amount that was taken`).toHaveLength(0); continue; }
+      fireEvent.click(screen.getByTestId("seat-submit")); sizes.push(vi.mocked(d.trade).mock.calls.at(-1)![0].qty);
+      act(() => { vi.mocked(d.trade).mock.calls.at(-1)![2]!("failed"); });
+    }
+    expect(sizes.length).toBeGreaterThan(0);
+    for (const q of sizes) expect((q * low) / U).toBeGreaterThanOrEqual(5n * U);
+    expect((sizes[0]! * low) / U).toBeLessThan(5_020_000n);
   });
   it("no further than 1% under the order's own price, whatever one server says", () => {
     expect(openQty(5n * U, P, 5n * U, P / 2n)).toBe(openQty(5n * U, P, 5n * U, (P * 99n) / 100n));
@@ -73,18 +83,10 @@ describe("5: the smallest buy is worth the smallest order at the servers' price 
 });
 
 describe("7: the deposit is only said to be in while it is", () => {
-  it("the room stays, the words go: what stood above the button at the press keeps its height when the deposit is in", () => {
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(128); const room = () => screen.getByTestId("seat-money-room");
-    const r = render(ticket(desk({ view: null, mayTrade: false }))); type("50"); expect(room().style.minHeight).toBe(""); expect(room().contains(screen.getByTestId("seat-money"))).toBe(true); expect(room().contains(screen.getByTestId("seat-lever-block"))).toBe(true);
-    fireEvent.click(screen.getByTestId("seat-submit")); r.rerender(ticket(desk())); expect(room().style.minHeight).toBe("128px"); r.rerender(ticket(desk({ view: view(0n) }))); expect(room().style.minHeight).toBe("128px");
-    vi.restoreAllMocks();
-  });
   it("the box of the money stays where it is, and nothing says that a deposit is in", () => {
-    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(128);
     const r = render(ticket(desk({ view: null, mayTrade: false }))); type("50"); fireEvent.click(screen.getByTestId("seat-submit"));
-    r.rerender(ticket(desk())); expect(screen.getByTestId("seat-money")).toBeTruthy(); expect(screen.queryByText("Your deposit is in.")).toBeNull();
-    r.rerender(ticket(desk({ view: view(0n) }))); expect(screen.getByTestId("seat-money")).toBeTruthy(); expect(screen.queryByText("Your deposit is in.")).toBeNull();
-    vi.restoreAllMocks();
+    r.rerender(ticket(desk({ busy: "buy" }))); expect(screen.getByTestId("seat-money")).toBeTruthy(); expect(screen.queryByText(/deposit is in/i)).toBeNull();
+    r.rerender(ticket(desk({ busy: "buy", view: view(0n) }))); expect(screen.getByTestId("seat-money")).toBeTruthy(); expect(screen.queryByText(/deposit is in/i)).toBeNull();
   });
 });
 

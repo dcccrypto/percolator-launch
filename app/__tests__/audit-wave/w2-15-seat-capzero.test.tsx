@@ -52,7 +52,7 @@ describe("aw2-15: SeatTicket treats tokenPrice.capUsd === 0n as falsy (unlimited
     } as unknown as SeatDesk;
 
     render(<SeatTicket it={it} d={desk} buys={true} setBuys={() => {}} />);
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "50" } });
     expect((screen.getByTestId("seat-submit") as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId("seat-stop").textContent).toMatch(/cap|limit|room|open/i);
   });
@@ -75,7 +75,7 @@ describe("aw2-15: SeatTicket treats tokenPrice.capUsd === 0n as falsy (unlimited
     } as unknown as SeatDesk;
 
     render(<SeatTicket it={it} d={desk} buys={true} setBuys={() => {}} />);
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "50" } });
     // Expected: capUsd === 0n MUST block opening (even stricter than capUsd === 1n)!
     expect((screen.getByTestId("seat-submit") as HTMLButtonElement).disabled).toBe(true);
   });

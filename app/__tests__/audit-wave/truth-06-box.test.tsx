@@ -52,7 +52,7 @@ describe("truth-06: an order that turns the position round, in the order box", (
   it("it says that it closes first, what is left, and that the spread is paid on all of it; the button names what is left", () => {
     flip("12"); expect(said("seat-flip")).toBe("This closes your $800.00 long and opens a $400.00 short at 0.4×. The spread is paid on all $1,200.00. Close the long first and you pay it only on the short.");
     expect(said("seat-submit")).toBe("Flip to short BONK · $400.00"); expect(said("seat-more")).not.toContain("closing pays neither"); expect(said("seat-more")).toContain("this one pays them on all of it");
-    cleanup(); flip("12", { mayTrade: false }); expect(said("seat-submit")).toBe("Allow and flip to short BONK · $400.00");
+    cleanup(); flip("12", { mayTrade: false }); expect(said("seat-submit")).toBe("Flip to short BONK · $400.00"); expect(said("seat-consent")).toContain("send orders in this market");
   });
   it.each(["8", "3"])("control: %s sold with 8 held only closes, and says nothing of a flip", (n) => { flip(n); expect(said("seat-flip")).toBeNull(); expect(said("seat-submit")).toMatch(/^Close \$[\d,.]+ of your long$/); expect(said("seat-more")).toContain("closing pays neither"); });
 });

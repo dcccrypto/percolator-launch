@@ -1,6 +1,6 @@
 /**
  * Deterministic repro + control for:
- * - Finding #12: ClosedSeats wallet switch leaks Wallet A's "Withdrawn to your wallet." onto Wallet B
+ * - Finding #12: ClosedSeats wallet switch leaks Wallet A's "$5.00 went to your wallet." onto Wallet B
  * - Finding #13: Home page (/) in Lean long-tail mode claims majors-only (BTC, SOL, ETH) and falsely claims creator can still change leverage limit, market size, and extra fee
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -49,7 +49,7 @@ describe("Finding #12: ClosedSeats wallet switch leaks Wallet A status onto Wall
     vi.clearAllMocks();
   });
 
-  it("CONTROL + REPRO: Wallet A withdraws -> switching to Wallet B (no unlisted seats) leaks Wallet A's panel and 'Withdrawn to your wallet.'", async () => {
+  it("CONTROL + REPRO: Wallet A withdraws -> switching to Wallet B (no unlisted seats) leaks Wallet A's panel and '$5.00 went to your wallet.'", async () => {
     const walletA = Keypair.generate().publicKey;
     const walletB = Keypair.generate().publicKey;
     const market = Keypair.generate().publicKey;
@@ -67,7 +67,7 @@ describe("Finding #12: ClosedSeats wallet switch leaks Wallet A status onto Wall
       }
       return { left: [], unread: 0 };
     });
-    mocks.runPlan.mockResolvedValue({ plan: { label: "withdraw" }, signature: "sig-wallet-a" });
+    mocks.runPlan.mockResolvedValue({ plan: { label: "withdraw", amount: 5_000_000n }, signature: "sig-wallet-a" });
 
     const { rerender } = render(
       <SWRConfig value={{ provider: () => new Map() }}>
@@ -78,7 +78,7 @@ describe("Finding #12: ClosedSeats wallet switch leaks Wallet A status onto Wall
     const btn = await screen.findByTestId("closed-seat-take");
     fireEvent.click(btn);
     // CONTROL: Wallet A sees its own withdrawal confirmation
-    await waitFor(() => expect(screen.getByTestId("closed-seats-said")).toHaveTextContent("Withdrawn to your wallet."));
+    await waitFor(() => expect(screen.getByTestId("closed-seats-said")).toHaveTextContent("$5.00 went to your wallet."));
 
     // REPRO: Switch to Wallet B (which has 0 unlisted seats and 0 pools elsewhere)
     mocks.wallet = walletB;
@@ -90,7 +90,7 @@ describe("Finding #12: ClosedSeats wallet switch leaks Wallet A status onto Wall
 
     await waitFor(() => expect(screen.queryByTestId("closed-seat")).toBeNull());
     expect(screen.queryByTestId("closed-seats-said")).toBeNull();
-    expect(screen.queryByText("Withdrawn to your wallet.")).toBeNull();
+    expect(screen.queryByText("$5.00 went to your wallet.")).toBeNull();
   });
 });
 

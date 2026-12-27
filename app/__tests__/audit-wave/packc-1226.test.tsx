@@ -73,7 +73,7 @@ const type = (id: string, value: string) => fireEvent.change(screen.getByTestId(
 
 describe("5: room to buy knows Core's own count of contracts", () => {
   it.each([["no limit near", {}, "$10,000"], ["Core's limit leaves less", { coreState: { maxOi: 800_000n, oiLong: 0n, oiShort: 0n } }, "$80"], ["Core's limit is reached", { coreState: { maxOi: 800_000n, oiLong: 800_000n, oiShort: 0n } }, "$0"]] as const)("%s", (_n, o, said) => {
-    render(ticket(desk(), item(o))); type("seat-size-input", "50"); expect(screen.getByTestId("seat-room").textContent).toBe(said);
+    render(ticket(desk(), item(o))); type("seat-money", "50"); expect(screen.getByTestId("seat-room").textContent).toBe(said);
   });
 });
 
@@ -84,16 +84,16 @@ describe("7: what the page says about losses", () => {
 });
 
 describe("8: the button does not move at the first trade", () => {
-  it("what stood above it keeps its room once the deposit is in: the money box is still there, the consent line leaves its room", () => {
-    const tall = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(128);
-    const r = render(ticket(desk({ view: null, mayTrade: false }))); type("seat-size-input", "50");
-    fireEvent.click(screen.getByTestId("seat-submit")); r.rerender(ticket(desk()));
+  it("what stood above it at the press still stands once the money is in: the money box and the SOL line, and no consent line came in between", () => {
+    const r = render(ticket(desk({ view: null, mayTrade: false }))); type("seat-money", "50");
+    const before = [screen.getByTestId("seat-rent").textContent, screen.getByTestId("seat-pays").textContent];
+    fireEvent.click(screen.getByTestId("seat-submit")); r.rerender(ticket(desk({ busy: "buy" })));
     expect(screen.getByTestId("seat-money")).toBeTruthy();
-    expect(screen.queryByTestId("seat-consent")).toBeNull(); expect(screen.getByTestId("seat-consent-kept").style.minHeight).toBe("128px");
-    tall.mockRestore();
+    expect([screen.getByTestId("seat-rent").textContent, screen.getByTestId("seat-pays").textContent]).toEqual(before);
+    expect(screen.queryByTestId("seat-consent")).toBeNull();
   });
-  it("a ticket that never had them keeps no room", () => {
-    render(ticket(desk())); type("seat-size-input", "50"); fireEvent.click(screen.getByTestId("seat-submit"));
-    expect(screen.queryByTestId("seat-consent-kept")).toBeNull();
+  it("a ticket that never had the SOL line gets none while its order is out", () => {
+    const r = render(ticket(desk())); type("seat-money", "50"); expect(screen.queryByTestId("seat-rent")).toBeNull();
+    fireEvent.click(screen.getByTestId("seat-submit")); r.rerender(ticket(desk({ busy: "buy" }))); expect(screen.queryByTestId("seat-rent")).toBeNull();
   });
 });
