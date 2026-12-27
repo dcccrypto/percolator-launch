@@ -51,7 +51,7 @@ export function useOrderToast(d: SeatDesk, name: string, order: () => string, ma
       const o = (open.current ??= { t: orderToast(title(busy)), busy }); o.last = `${status.tone} ${status.text}`;
       // "filled" is the servers' word, "confirmed" the chain's: the person has the position with the first
       clearTimeout(o.waits); o.waits = undefined;
-      if (status.tone === "good" && status.was !== undefined) { o.t.sent(status.tx, status.text === ASKED ? ASKED_SHORT : status.text); o.waits = setTimeout(() => o.t.dismiss(), WAITS); }
+      if (status.tone === "good" && status.was !== undefined) { o.t.sent(status.tx, status.text.replace(ASKED, ASKED_SHORT)); o.waits = setTimeout(() => o.t.dismiss(), WAITS); }
       else if (status.tone !== "busy") { o.over = true; finish(o.t, status); }
       else if (status.stage === "filled" || status.stage === "confirmed") o.t.done(`${status.text}${took(status)}`, { tx: status.tx });
       else if (status.stage) o.t.sent(status.tx, status.stage === "held" ? status.text : undefined);

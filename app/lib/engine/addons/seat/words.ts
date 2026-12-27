@@ -119,6 +119,8 @@ export const STAYS_HERE = "The money waits for you here: press Send to wallet.";
 export const partStays = (amount?: bigint): string => amount ? `The part is closed, and its ${usdText(amount)} stands behind what is still open. To take it out, press Add money on this market's page, type the amount and press Send.` : "The part is closed, and its money stands behind what is still open. What that does not need can go to your wallet, under Add money on this market's page.";
 /** the pay-out of a part that was not sent, since a later close took its place: said with what became of that one */
 export const earlierStays = (amount: bigint): string => `The part you closed before is closed, and its ${usdText(amount)} stands behind what is still open. To take it out, press Add money on this market's page, type the amount and press Send.`;
+/** the same, when the wallet has just asked for the rest: nothing is paid out until that is over */
+export const EARLIER_WAITS = "The money of the part you closed before can go to your wallet once the rest is closed, or once you cancel it.";
 /** "finish the close" filled a part, and the rest is still asked for: the program pays nothing out until that is over (1042) */
 export const PART_WAITS = "The money of that part can go to your wallet once the rest is closed, or once you cancel it.";
 /** no read shows the close, so nobody can say which of the two it is */

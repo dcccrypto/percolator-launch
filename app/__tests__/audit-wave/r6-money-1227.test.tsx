@@ -25,7 +25,7 @@ import { SeatTicket } from "@/components/lean/addons/SeatTicket";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
-import { KEPT, KEPT_OPEN, STAYS_BEHIND, earlierStays, partStays } from "@/lib/engine/addons/seat/words";
+import { ASKED, EARLIER_WAITS, KEPT, KEPT_OPEN, STAYS_BEHIND, earlierStays, partStays } from "@/lib/engine/addons/seat/words";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { fixtureLimits as F } from "../engine/addons/limits-fixture";
 
@@ -108,7 +108,26 @@ describe("the pay-out of a part, and a close that takes its place", () => {
   it("a second part goes out: the first one's money is named beside it", async () => {
     const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }), sent: number[] = [], w = holding(1); r.rerender(); sender(sent); sellPart(75n * U);
     await act(async () => { void r.result.current.close(P, 25); await settle(); }); sellPart(56_250_000n); await act(async () => { await r.result.current.close(P, 25); });
-    expect(sent).toEqual([12_500]); expect(r.result.current.status!.text).toContain(earlierStays(12_500n * U)); w.sign[0]!();
+    // a quarter of what stood behind those 75, which is all but the first part's money: 37,500
+    expect(sent).toEqual([9_375]); expect(r.result.current.status!.text).toContain(earlierStays(12_500n * U)); w.sign[0]!();
+  });
+  it("the money of the first part is no part of the second's, also in what is said when the wallet refuses", async () => {
+    m.rules = F; const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }), w = holding(1); r.rerender(); sender([]); sellPart(50n * U);
+    await act(async () => { void r.result.current.close(P, 50); await settle(); }); expect(r.result.current.outWaits).toBe(true);
+    m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => { await plan(); throw new Error("User rejected the request."); }); sellPart(25n * U); await act(async () => { await r.result.current.close(P, 50); });
+    // 50,000 for 100: 25 are still open and 12,500 is theirs
+    expect(r.result.current.status!.text).toContain(partStays(37_500n * U)); w.sign[0]!();
+  });
+  it("a loss since has eaten into the first part's money: no more is named than is there", async () => {
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }), sent: number[] = [], w = holding(1); r.rerender(); sender(sent); sellPart(50n * U);
+    await act(async () => { void r.result.current.close(P, 50); await settle(); }); fills({ size: 25n * U, equity: 20_000n * U }); await act(async () => { await r.result.current.close(P, 50); });
+    expect(sent).toEqual([]); expect(r.result.current.status!.text).toContain(earlierStays(20_000n * U)); w.sign[0]!();
+  });
+  it("the later close is one that the wallet asks for: the first part's money is named with it, and still is when the chain shows the ask", async () => {
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }), w = holding(1); r.rerender(); sender([]); sellPart(50n * U);
+    await act(async () => { void r.result.current.close(P, 50); await settle(); }); m.runPlan.mockImplementation(async () => { chain = { ...chain, asked: true }; return { signature: "ask", plan: {} }; });
+    await act(async () => { await r.result.current.askClose(P); }); await act(async () => { await settle(50); }); expect(r.result.current.view!.seat.asked).toBe(true);
+    expect(r.result.current.status!.text).toBe(`${ASKED} ${EARLIER_WAITS}`); w.sign[0]!();
   });
   it("all of the rest goes out: nothing is left to say", async () => {
     const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }), sent: number[] = [], w = holding(1); r.rerender(); sender(sent); sellPart(75n * U);

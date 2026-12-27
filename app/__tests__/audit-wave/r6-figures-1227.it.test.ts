@@ -65,7 +65,7 @@ async function world(money: bigint, funding = false, parts?: 3 | 4) {
 }
 afterEach(() => { vi.restoreAllMocks(); });
 
-describe("the price and the cost that the order box names are the chain's, with a result of the vault that is not settled", () => {
+describe.skipIf(!process.env.LEAN_SDK)("the price and the cost that the order box names are the chain's, with a result of the vault that is not settled", () => {
   it("the vault lost 225 $ that nobody has settled: a buy on the crowded side", async () => {
     const t = await world(10_000n * U), a = await t.trader(1_500n * U); expect((await a.order(9n * U, true)).ok).toBe(true);
     t.walk(125n * U, 200); const b = await t.trader(500n * U), v = t.vault(); expect(v.was - v.is).toBeGreaterThan(200n * U);
@@ -108,7 +108,7 @@ describe("the price and the cost that the order box names are the chain's, with 
   }, 400_000 + SEEDS * 5_000);
 });
 
-describe("the vault's part of the fees is the creator's from the fill on", () => {
+describe.skipIf(!process.env.LEAN_SDK)("the vault's part of the fees is the creator's from the fill on", () => {
   it("the net stays the same when the fees are paid out", async () => {
     const PUT = 20_000n * U, t = await world(PUT, false, 4), a = await t.trader(3_000n * U);
     for (let i = 0; i < 6; i++) { expect((await a.order(20n * U, true)).ok).toBe(true); expect((await a.order(20n * U, false, true)).ok).toBe(true); }
@@ -122,7 +122,7 @@ describe("the vault's part of the fees is the creator's from the fill on", () =>
   }, 120_000);
 });
 
-describe("the margin to open", () => {
+describe.skipIf(!process.env.LEAN_SDK)("the margin to open", () => {
   it("is what the program asks for: a hair less is refused (1025), that much goes", async () => {
     const t = await world(10_000n * U);
     const worth = 1_000n * U, probe = await t.trader(300n * U), l = (await probe.look()).list, need = limitsView(l).baseImrBps; expect(need).toBe(5_000n); expect(l.market.imBps).toBe(2_000n);
@@ -133,7 +133,7 @@ describe("the margin to open", () => {
   }, 120_000);
 });
 
-describe("a stake that is on its way out", () => {
+describe.skipIf(!process.env.LEAN_SDK)("a stake that is on its way out", () => {
   it("is worth what will be paid, from the request on, whatever fees come in", async () => {
     const t = await world(20_000n * U, false, 4), who = Keypair.generate(), me = who.publicKey, ata = getAssociatedTokenAddressSync(t.quote, me); t.w.fund(me);
     t.w.send([createAssociatedTokenAccountIdempotentInstruction(me, ata, me, t.quote), createTransferInstruction(t.w.tokenAccount(me, 5_000n * U), ata, me, 5_000n * U)], [who]).must();

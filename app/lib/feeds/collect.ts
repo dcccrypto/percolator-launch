@@ -183,24 +183,25 @@ interface Line { waiting: Map<Fetch, { mints: Set<string>; rows: Promise<JupToke
 const line = (o: Pick<Line, "turn" | "most">): Line => ({ waiting: new Map(), flying: new Map(), ...o });
 /**
  * Three lines, each with one lookup that waits at most: whoever finds it full is told to try again, and nobody waits behind a queue. What a launch whose rent is paid and a look at a running feed
- * need has the first, quotes and pasted addresses the second. Both go by one pace, a few lookups at once and then one every FACTS_PACE_MS, and the last FACTS_KEPT are for the first line. Who may
+ * need has the first, quotes and pasted addresses the second. Both go by one pace, a few lookups at once and then one every FACTS_PACE_MS, and the last FACTS_KEPT are for the first line. While both
+ * wait they take turns, or one caller's looks at running feeds would stop every quote. Who may
  * put how many mints in them: dex-quota.ts MINT_PARTS. Pictures are asked for by anybody and for any address, so theirs is slower and gathers the pictures of one page into one lookup.
  * With the searches by word (dex-quota.ts WORDS_PART) that is about the 60 a minute that Jupiter allows.
  */
 export const PICTURE_PACE_MS = 6_000, PICTURE_GATHER_MS = 50, FACTS_PACE_MS = 4_000, FACTS_AT_ONCE = 9, FACTS_KEPT = 2;
 let factsSent = { left: FACTS_AT_ONCE, at: 0 };
-let firstWaits = 0;
+let firstWaits = 0, restWaits = 0, restNext = false;
 async function factsTurn(first: boolean): Promise<void> {
-  if (first) firstWaits++;
+  if (first) firstWaits++; else restWaits++;
   try {
     for (let waited = false; ; waited = true) {
       const now = Date.now(), since = Math.max(0, now - factsSent.at), back = Math.floor(since / FACTS_PACE_MS), left = Math.min(Math.max(factsSent.left, FACTS_AT_ONCE), factsSent.left + back);
       factsSent = { left, at: left >= FACTS_AT_ONCE ? now : now - (since % FACTS_PACE_MS) };
-      // whoever has waited takes the one that came since, unless the first line wants it
-      if (left > (first || (waited && !firstWaits) ? 0 : FACTS_KEPT)) { factsSent.left--; return; }
+      // whoever has waited takes the one that came since: the first line before the second, but not twice in a row while the second waits too
+      if (left > (first ? (restNext && restWaits ? 1 : 0) : waited && (!firstWaits || restNext) ? 0 : FACTS_KEPT)) { factsSent.left--; restNext = first && restWaits > 0; return; }
       await new Promise((r) => setTimeout(r, factsSent.at + FACTS_PACE_MS - now));
     }
-  } finally { if (first) firstWaits--; }
+  } finally { if (first) firstWaits--; else restWaits--; }
 }
 let pictureSentAt = 0;
 const firstLine = line({ turn: () => factsTurn(true), most: 100 }), restLine = line({ turn: () => factsTurn(false), most: 100 }), forPictures = line({ most: 100, turn: async () => { await new Promise((r) => setTimeout(r, Math.max(PICTURE_GATHER_MS, Math.min(PICTURE_PACE_MS, pictureSentAt + PICTURE_PACE_MS - Date.now())))); pictureSentAt = Date.now(); } });

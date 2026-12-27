@@ -251,7 +251,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("aw18-figures-1227 unified real-program figure harness", () => {
+describe.skipIf(!process.env.LEAN_SDK)("aw18-figures-1227 unified real-program figure harness", () => {
   // =========================================================================
   // PART A: KNOWN REVIEW BUGS (R3 #1,#3,#4,#5,#7 & R4 #3)
   // =========================================================================

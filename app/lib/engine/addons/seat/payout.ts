@@ -9,12 +9,12 @@ import type { LimitsInput } from "../views/limits";
 const CENT = 10_000n;
 /** less than this is not worth a wallet's window: it stays and is shown (seat-ticket/money.ts) */
 export const LEAST_OUT = CENT;
-/** `was`: contracts held before the close, without a sign. Null: not known yet. Whole cents while a part stays open, all of it else */
-export function payOut(was: bigint, after: Pick<SeatView, "account" | "core" | "ahead">, i: LimitsInput | null | undefined): bigint | null {
+/** `was`: contracts held before the close, without a sign. `parts`: money of parts closed before that is still in here: it belongs to nothing that is open. Null: not known yet. Whole cents while a part stays open, all of it else */
+export function payOut(was: bigint, after: Pick<SeatView, "account" | "core" | "ahead">, i: LimitsInput | null | undefined, parts = 0n): bigint | null {
   // `ahead`: worked out before the chain has it, so the rules are still those from before the fill
   const free = freeOf(after.account, i && after.ahead && after.core ? rulesAfterFill(i, after.core) : i, after.core); if (free === null) return null;
   const p = after.account.positions[0]; if (!p) return free;
   if (p.size >= was || was <= 0n || after.account.equity <= 0n) return 0n;
-  const part = (after.account.equity * (was - p.size)) / was, out = part < free ? part : free;
+  const part = ((after.account.equity - parts) * (was - p.size)) / was, out = part < free ? part : free;
   return out > 0n ? out - (out % CENT) : 0n;
 }

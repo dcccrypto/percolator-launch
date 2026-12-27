@@ -42,9 +42,17 @@ describe("1: pasted addresses and the line for the names", () => {
     clocks(true); resetCollectCache(FACTS_AT_ONCE); const run = await (async () => { const p = made(GOOD); await vi.advanceTimersByTimeAsync(1_000); return p; })(), paid = w.add({ pools: GOOD }).mint, fresh = w.add({ pools: GOOD }).mint; c.fund(paid);
     let k = 0; const send = () => { for (let j = 0; j < n * 2; j++) void searchTokens(key(), RULES.devnet, f, Date.now(), of(k++ % n)).catch(() => {}); };
     for (let s = 0; s < 180; s++) { send(); await vi.advanceTimersByTimeAsync(1_000); }
-    pushed(run.mint, 0.01); const flood = setInterval(send, 1_000), said = await Promise.all([secondsTo(() => ask(paid, "198.51.100.8", false)), secondsTo(() => ask(run.mint, "198.51.100.7"))]), quote = await secondsTo(() => ask(fresh, "198.51.100.9")); clearInterval(flood);
+    pushed(run.mint, 0.01); let on = true; const more = () => { if (on) { send(); setTimeout(more, 1_000); } }; more(); const said = await Promise.all([secondsTo(() => ask(paid, "198.51.100.8", false)), secondsTo(() => ask(run.mint, "198.51.100.7"))]), quote = await secondsTo(() => ask(fresh, "198.51.100.9")); on = false;
     expect(said.map((x) => x.status)).toEqual(["created", "ready"]); expect(quote.status).toBe("unfunded"); for (const x of [...said, quote]) expect(x.s).toBeLessThanOrEqual(8);
     expect(w.requests.filter((r) => r.url.includes("/search?")).length).toBeLessThanOrEqual(FACTS_AT_ONCE + 4 * 15); // the pace of the line, whatever stands in it
+  }, 60_000);
+  it.each([[10, 3_000, 1], [16, 3_000, 2], [20, 1_500, 4]])("%s running feeds, a quote on one of them every %s ms from %s addresses: a quote and a pasted address of others are answered within seconds, and so is a paid launch", async (n, every, ips) => {
+    clocks(true); resetCollectCache(FACTS_AT_ONCE); f = async (u, i) => { if (String(u).includes("/search?")) await new Promise((r) => setTimeout(r, 300)); return w.fetch(u, i); };
+    const run: string[] = []; for (let i = 0; i < n; i++) { const t = w.add({ pools: GOOD }); c.fund(t.mint); const p = ask(t.mint, HIM(i), false); await vi.advanceTimersByTimeAsync(5_000); expect((await p).status).toBe("created"); run.push(t.mint); }
+    const [fresh, paid, pasted] = [0, 0, 0].map(() => w.add({ pools: GOOD }).mint) as [string, string, string]; c.fund(paid); let k = 0, on = true;
+    const flood = () => { if (!on) return; setTimeout(flood, every); const j = k++; for (const m of run) pushed(m, 0.01); void ask(run[j % n]!, HIM(200 + (j % ips))); }; flood(); await vi.advanceTimersByTimeAsync(120_000);
+    const [quote, launch, found] = await Promise.all([secondsTo(() => ask(fresh, "198.51.100.9")), secondsTo(() => ask(paid, "198.51.100.8", false)), secondsTo(() => searchTokens(pasted, RULES.devnet, f, Date.now(), "198.51.100.7").then((r) => ({ status: `${r.length} found` }), (e: Error) => ({ status: `threw busy ${e.message}` })))]); on = false;
+    expect([quote.status, launch.status, found.status]).toEqual(["unfunded", "created", "1 found"]); for (const x of [quote, launch, found]) expect(x.s).toBeLessThanOrEqual(12);
   }, 60_000);
   it("a line that is full says so at once instead of growing", async () => {
     clocks(true); resetCollectCache(FACTS_AT_ONCE); f = async (u, i) => { if (String(u).includes("/search?")) await new Promise((r) => setTimeout(r, 1_000)); return w.fetch(u, i); };
