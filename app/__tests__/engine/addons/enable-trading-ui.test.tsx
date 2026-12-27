@@ -15,7 +15,7 @@ vi.mock("@/components/lean/app/shared", async (orig) => (await import("../helper
 
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
-import { renderTrade, byId, typeSize } from "../helpers/trade-page";
+import { renderTrade, byId } from "../helpers/trade-page";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { RelayCfg } from "@/lib/engine/addons/views/types";
@@ -56,7 +56,7 @@ describe("Enable trading on /trade", () => {
     expect(byId(`enable-${id}`).getAttribute("data-stage")).toBe(s);
   });
   it("ready: the order box, no blocked line, no form", async () => {
-    await show(item("ready", { bySeat: true, status: 0 }), creator); typeSize("10");
+    await show(item("ready", { bySeat: true, status: 0 }), creator); fireEvent.change(byId("seat-money"), { target: { value: "10" } });
     expect(byId("seat-submit")).toBeEnabled();
     expect(screen.queryByTestId("lean-ticket-blocked")).toBeNull();
     expect(screen.queryByTestId(`enable-${id}`)).toBeNull();
@@ -67,7 +67,7 @@ describe("Enable trading on /trade", () => {
     expect(screen.queryByTestId(`enable-submit-${id}`)).toBeNull();
   });
   it("a market without a setup state (base deployment market) is not blocked", async () => {
-    await show({ ...item("ready", { bySeat: true, status: 0 }), trading: undefined, creator: null }, creator); typeSize("10");
+    await show({ ...item("ready", { bySeat: true, status: 0 }), trading: undefined, creator: null }, creator); fireEvent.change(byId("seat-money"), { target: { value: "10" } });
     expect(byId("seat-submit")).toBeEnabled();
     expect(screen.queryByTestId(`enable-${id}`)).toBeNull();
   });

@@ -23,8 +23,8 @@ const desk = (o: object = {}, prices = [P, P, P], capUsd = 10_000n * U) => ({ vi
 const show = (d = desk(), it0 = item(), buys = true) => render(<SeatTicket it={it0} d={d} buys={buys} setBuys={() => {}} />);
 const el = (id: string) => screen.getByTestId(id) as HTMLInputElement, text = (id: string) => screen.queryByTestId(id)?.textContent ?? null;
 const set = (id: string, value: string) => fireEvent.change(el(id), { target: { value } });
-/** all that is here chosen, then the largest order it carries */
-const press = (money: string) => { set("seat-money", money); fireEvent.click(el("seat-size-max")); fireEvent.click(el("seat-submit")); return sent[0]!; };
+/** more money than the room of the side takes at 1x: the order is then the largest there is */
+const press = (money: string) => { set("seat-money", money); fireEvent.click(el("seat-submit")); return sent[0]!; };
 beforeEach(() => { sent = []; acc.wallet = Keypair.generate().publicKey; acc.tokenBalance = 5_000n * U; });
 afterEach(() => { cleanup(); __forgetTypedForTest(); });
 
@@ -51,7 +51,7 @@ describe("what the old page showed and is back", () => {
     show(desk({ view: held }, [market.markPrice, market.markPrice, market.markPrice]), item({ markPrice: market.markPrice }));
     // bought at $100, the price is $110: $10 less the $0.10 fee; the position was not opened with the side's counter known
     expect(text("seat-close-result")).toBe("All of it: about $9.90 before funding");
-    fireEvent.change(el("seat-size-input"), { target: { value: "100" } }); expect(text("seat-liq")).toMatch(/^none → /);
+    set("seat-money", "100"); expect(text("seat-liq")).toMatch(/^none → /);
     __forgetEntriesForTest();
   });
 });
@@ -71,14 +71,17 @@ describe("the room is the program's: all of a side after the fill, at the mark",
 
 describe("nothing unknown is shown as nothing", () => {
   it("without the market's fee there is no cost, no leverage and no opening", () => {
-    show(desk(), item({ margins: undefined })); fireEvent.change(el("seat-size-input"), { target: { value: "50" } });
+    show(desk(), item({ margins: undefined })); set("seat-money", "50");
     expect([text("seat-cost"), text("seat-cost-parts"), text("seat-expected")]).toEqual(["–", "–", "–"]); expect(screen.queryByTestId("seat-lever")).toBeNull();
     expect(text("seat-stop")).toBe("Loading this market's fee, wait a few seconds."); expect(el("seat-submit").disabled).toBe(true);
   });
   it("an order the program would refuse is stopped, not sent with dashes", () => {
-    show(); set("seat-money", "100"); fireEvent.click(el("seat-size-max")); const max = Number(el("seat-size-input").value);
-    fireEvent.change(el("seat-size-input"), { target: { value: String((max * 1.009).toFixed(2)) } });
-    expect(text("seat-stop")).toMatch(/most you can open/); expect(el("seat-submit").disabled).toBe(true);
+    // opening: money that makes no order is named, and nothing can be pressed
+    show(); set("seat-money", "4"); expect(text("seat-stop")).toBe("The smallest order here is $5.00. Put in a little more."); expect(el("seat-submit").disabled).toBe(true); cleanup(); __forgetTypedForTest();
+    // the only size that is still typed: on the other side of a position. A little past the most is stopped
+    show(desk({ view: view({ side: "long", size: U }) }), item(), false); set("seat-size-input", "9000");
+    const max = Number(/about \$([\d,.]+)\./.exec(text("seat-stop")!)![1]!.replace(/,/g, ""));
+    set("seat-size-input", (max * 1.009).toFixed(2)); expect(text("seat-stop")).toMatch(/most you can open/); expect(el("seat-submit").disabled).toBe(true);
   });
   it("a size below one token keeps its digits", () => { expect([tokenQtyText(50n, 1n), tokenQtyText(1_234_567n, 1n)]).toEqual(["0.00005", "1.2345"]); });
 });

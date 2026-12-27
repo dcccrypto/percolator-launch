@@ -82,7 +82,7 @@ describe("useOrderToast", () => {
     if (says !== "No money moved.") expect(now()[1]).not.toContain("No money moved");
   });
   it("a wallet window that was shut without a word takes its toast with it", () => {
-    const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("deposit")} />); expect(one().textContent).toContain("Deposit · RAY");
+    const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("deposit")} />); expect(one().textContent).toContain("Add money · RAY");
     r.rerender(<Page d={desk(null)} />); expect(toasts()).toHaveLength(0);
   });
   it.each([["You declined in your wallet.", 1], ["The answer got lost. Look before you press again.", 2]])("the next press: %s", (text, left) => {

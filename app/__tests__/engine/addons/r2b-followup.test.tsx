@@ -84,9 +84,10 @@ describe("N2 / N3 / N7: Buy / Sell and the limit", () => {
     const held = { address: k(), seat, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: [{ side: "long", size: U, notional: P, pnl: 0n }] } };
     const desk = (view: unknown) => ({ view, readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: null }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, far: null }) as unknown as SeatDesk;
     const closed = vi.fn(), show = (it0: MarketItem, view: unknown) => { page.wallet = someone(); return render(<SeatTicket it={{ ...it0, bySeat: true, asset: "SOL", markPrice: P }} d={desk(view)} buys setBuys={() => {}} onClose={closed} />); };
-    const type = () => fireEvent.change(byId("seat-size-input"), { target: { value: "100" } });
+    /** more on the side that is held, or flat: an amount of money; on the other side: a size */
+    const type = (box = "seat-money") => fireEvent.change(byId(box), { target: { value: "100" } });
     const r = show(item({ limitsInput: null, limits: null, position: { side: "long", notional: 1n } }), held);
-    for (const buys of [true, false]) { r.rerender(<SeatTicket it={{ ...item({ limitsInput: null, limits: null }), bySeat: true, asset: "SOL", markPrice: P }} d={desk(held)} buys={buys} setBuys={() => {}} onClose={closed} />); type(); expect(byId("seat-submit")).toBeDisabled(); expect(byId("seat-stop").textContent).toBe(NO_PRICES_LINE_CLOSE_ON); } // position known: Close is on and the line says so
+    for (const buys of [true, false]) { r.rerender(<SeatTicket it={{ ...item({ limitsInput: null, limits: null }), bySeat: true, asset: "SOL", markPrice: P }} d={desk(held)} buys={buys} setBuys={() => {}} onClose={closed} />); type(buys ? "seat-money" : "seat-size-input"); expect(byId("seat-submit")).toBeDisabled(); expect(byId("seat-stop").textContent).toBe(NO_PRICES_LINE_CLOSE_ON); } // position known: Close is on and the line says so
     expect(byId("seat-open-close")).toBeEnabled();
     cleanup(); __forgetTypedForTest();
     show(item({ walletUnknown: true }), undefined);
