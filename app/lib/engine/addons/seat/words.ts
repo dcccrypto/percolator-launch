@@ -65,10 +65,11 @@ export const NO_NEW_PRICE = "No new price has come since you asked, so nothing c
 export const POOL_PRICE_OLD = "This market's price is too old to close at, so nothing can fill yet. Nothing was sent. Try again in a few seconds.";
 /** the wallet finished an asked close, and the program ended the ask without a fill */
 export const NOT_SEEN = "Sent and confirmed. The network has not shown your account since: look at it again in a moment.";
-/** an asked close that the chain showed and that is gone, with the position as it was: the price was past its limit, or it was taken back somewhere else */
 export const PAST_LIMIT = "Your close ended without a fill: the next price was past your limit. Your position is unchanged. You can ask again, with a limit from the price now.";
-/** ... said where no price stands beside the button */
-export const ASK_LIMIT = "It fills at the next price, at most 10% worse than the price now. If the price moves further, nothing is closed and you can ask again.";
+/** an asked close that the chain showed and that is gone, with the position as it was. The chain does not say which of the two it was */
+export const ASK_GONE = "Your close ended without a fill: the next price was past your limit, or it was cancelled in another window. Your position is unchanged. You can ask again, with a limit from the price now.";
+/** the limit of a close, said where no price stands beside the button. It counts from the worse of the token's price and the market's (seat/servers.ts) */
+export const ASK_LIMIT = "It fills at the next price. The limit is 10% past the market's price or the token's price now, whichever is worse for you. If the price moves further, nothing is closed and you can ask again.";
 /** more than the market's liquidity could take: the program closes what it can and keeps the rest asked for */
 export const PART_CLOSED = "A part of your position is closed, as much as this market's liquidity can take now. The rest is still asked for and goes as soon as it can.";
 /** the same where the market's close stood beside the owner's: the rest may wait for a newer price, not for liquidity */
@@ -87,7 +88,7 @@ export function closeSaid(was: bigint | undefined, now: { held: bigint; asked: b
   return part ? { bad: !now.asked, text: now.asked ? (both ? PART_CLOSED_BOTH : PART_CLOSED) : PART_ONLY } : { bad: true, text: now.asked ? STILL_ASKED : PAST_LIMIT };
 }
 /** what became of a close that was asked, as the chain moves on; null: nothing yet. `was`: the size it was asked for. The chain may show the seat from before the ask first: the same size, nothing asked. `seen`: it has shown the ask since */
-export const askSaid = (was: bigint, now: { held: bigint; asked: boolean }, seen = false): { bad: boolean; text: string } | null => now.held !== 0n && now.held === was && !now.asked && seen ? { bad: true, text: PAST_LIMIT } : now.held !== 0n && (now.asked || now.held === was) ? null : closeSaid(was, now);
+export const askSaid = (was: bigint, now: { held: bigint; asked: boolean }, seen = false): { bad: boolean; text: string } | null => now.held !== 0n && now.held === was && !now.asked && seen ? { bad: true, text: ASK_GONE } : now.held !== 0n && (now.asked || now.held === was) ? null : closeSaid(was, now);
 /** what taking a close back came to. `now`: what the chain shows after it, null: it has not shown it. Only the owner's own wish goes: the pool's close, if there is one, stays */
 export const droppedText = (now: { held: bigint; asked: boolean } | null): string => !now ? "The close you asked for is cancelled." : now.held === 0n ? "Your position is closed already." : now.asked ? "What you asked for is cancelled. The market's own close still stands and can close your position, or a part of it, at the next price." : "The close is cancelled. Your position is unchanged.";
 /** the pool's close is still on the seat: the money is out, the empty account goes later */
