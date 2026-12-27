@@ -8,10 +8,11 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { Keypair } from "@solana/web3.js";
 import { SWRConfig } from "swr";
 import type { ReactNode } from "react";
-const m = vi.hoisted(() => ({ wallet: null as unknown, lane: null as unknown, runPlan: vi.fn(), readSeatView: vi.fn(), readPool: vi.fn(), seatOrder: vi.fn(), planLeave: vi.fn(), planEnter: vi.fn() }));
+const m = vi.hoisted(() => ({ wallet: null as unknown, lane: null as unknown, runPlan: vi.fn(), readSeatView: vi.fn(), readPool: vi.fn(), seatOrder: vi.fn(), planLeave: vi.fn(), planEnter: vi.fn(), rules: null as unknown }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => m.wallet ?? { publicKey: null } }));
 vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o<object>()), runPlan: (...a: unknown[]) => m.runPlan(...a) }));
 vi.mock("@/lib/engine/addons/seat/read", async (o) => ({ ...(await o<object>()), readPool: (...a: unknown[]) => m.readPool(...a), readSeatView: (...a: unknown[]) => m.readSeatView(...a) }));
+vi.mock("@/lib/engine/addons/views/rc", async (o) => ({ ...(await o<object>()), limitsOfSeat: () => m.rules }));
 vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o<object>()), laneFor: () => m.lane }));
 vi.mock("@/lib/engine/addons/seat/flow", async (o) => ({ ...(await o<object>()), seatOrder: (...a: unknown[]) => m.seatOrder(...a) }));
 vi.mock("@/lib/engine/addons/seat/plans", async (o) => ({ ...(await o<object>()), planLeave: (...a: unknown[]) => m.planLeave(...a), planEnter: (...a: unknown[]) => m.planEnter(...a) }));
@@ -41,7 +42,7 @@ const start = async (first: typeof chain) => {
   const r = renderHook(() => useSeat(ctx, it_, async () => {}), { wrapper: wrap }); await waitFor(() => expect(r.result.current.view).toBeTruthy()); await waitFor(() => expect(r.result.current.knows).toBe(true)); return r;
 };
 const fills = (after: Partial<typeof chain>) => m.seatOrder.mockImplementation(async (_: unknown, __: unknown, w: { qty: bigint }, say: (s: object) => void) => { chain = { ...chain, seq: chain.seq + 1n, ...after }; const fill = { sig: "fill", px: P, qty: w.qty, slot: 101n, exit: false }; say({ at: "confirmed", fill }); return { kind: "filled", fill }; });
-beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); m.planLeave.mockImplementation(async (a: { amount?: bigint }) => ({ closes: a.amount === undefined, amount: a.amount ?? chain.equity })); m.planEnter.mockResolvedValue({}); m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => ({ signature: "out", plan: await plan() })); });
+beforeEach(() => { vi.clearAllMocks(); m.rules = null; sessionStorage.clear(); m.planLeave.mockImplementation(async (a: { amount?: bigint }) => ({ closes: a.amount === undefined, amount: a.amount ?? chain.equity })); m.planEnter.mockResolvedValue({}); m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => ({ signature: "out", plan: await plan() })); });
 afterEach(() => { cleanup(); __forgetTypedForTest(); });
 
 describe("2: a part is closed and the pay-out is declined", () => {
@@ -60,6 +61,13 @@ describe("2: a part is closed and the pay-out is declined", () => {
       const t = r.result.current.status!.text; expect(t).toContain("does not show the close yet"); expect(t).toContain("with nothing open press Send to wallet"); expect(t).toContain("with a part still open the money is under Add money"); expect(m.planLeave).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
   }, 20_000);
+});
+
+describe("5: a part near the market's most leverage, when the close itself raises the limit", () => {
+  it("the wallet signs what the rules after the fill let go, of the same answer as the position, not of the page's last drawing", async () => {
+    const r = await start({ size: 100n * U, equity: 3_000n * U, seq: 1n }), reads = m.readSeatView.getMockImplementation()!; fills({ size: 50n * U }); m.readSeatView.mockImplementation(async (...a: unknown[]) => { if (chain.seq === 2n) { m.rules = { ...F, cfg: { ...F.cfg, ceilX100: 500n, lLaunch: 500n } }; (a[4] as ((r: object) => void) | undefined)?.({}); m.rules = null; } return reads(...a); });
+    await act(async () => { await r.result.current.close(P, 50); }); expect(m.planLeave.mock.calls.map((c) => (c[0] as { amount?: bigint }).amount)).toEqual([1_500n * U]); // at 2x it would be $475: half of $3,000 is behind the half that is closed
+  });
 });
 
 describe("7: an order that turns a position round", () => {
@@ -104,8 +112,9 @@ describe("9: money is taken out in a second window while the first one waits for
 
 describe("\"Send all of that\" signs the figure beside it", () => {
   it("the amount that is shown goes to the wallet's window, in whole cents", () => {
-    const leave = vi.fn(async () => true), v = seat(U), d = desk({ view: { ...v, account: { ...v.account, capital: 500n * U + 4_321n, equity: 500n * U + 4_321n } }, leave }); acc.wallet = k(); render(<SeatMoney it={item({ limitsInput: F })} d={d} />); fireEvent.click(screen.getByTestId("seat-money-open"));
+    const leave = vi.fn(async () => true), v = seat(U), page = (money: bigint, busy: "withdraw" | null = null) => <SeatMoney it={item({ limitsInput: F })} d={desk({ view: { ...v, account: { ...v.account, capital: money, equity: money } }, leave, busy })} />; acc.wallet = k(); const { rerender } = render(page(500n * U + 4_321n)); fireEvent.click(screen.getByTestId("seat-money-open"));
     const shown = text("seat-free")!; expect(shown).toBe("$449.50"); fireEvent.click(screen.getByTestId("seat-withdraw")); expect(leave).toHaveBeenCalledWith(449_500_000n, expect.anything());
+    rerender(page(480n * U, "withdraw")); expect(text("seat-free"), "while the wallet asks").toBe("$449.50"); rerender(page(480n * U)); expect(text("seat-free")).toBe("$429.50");
   });
   it("the price moved and that much may not go any more: the page says so, and nothing went out", async () => {
     const r = await start({ size: U, equity: 500n * U, seq: 1n }); m.runPlan.mockRejectedValue(new Error("That is more than you can take out right now.")); await act(async () => { await r.result.current.leave(449_500_000n); }); expect(r.result.current.status).toMatchObject({ tone: "bad", text: STAYS });
