@@ -13,7 +13,7 @@ Most refusals say what to do.
 | "This market is full." | Try a smaller size |
 | "Too much leverage for this market." | A smaller size, or more money behind it |
 | "The price has just jumped, and the market's own price is still catching up." | Wait a few minutes and try again |
-| "There is not enough margin for this order, on your side or the pool's." | Try **Close all**, or wait |
+| "There is not enough margin for this order, on your side or the vault's." | Try **Close all**, or wait |
 | "Fast trading is down." | Press **Close with your wallet**. Opening waits |
 | "The answer got lost." | Look at your position before you press again |
 | "This device may no longer trade." | Sign once with your wallet |
@@ -22,7 +22,10 @@ Most refusals say what to do.
 | "The money waits for you here: press Send to wallet." | The close stands. Press **Send to wallet** |
 | "The market still owes you a gain." | Come back for it later. It stays yours |
 | A market says **Closes only** | Nothing new can be opened there. Closing works as usual |
-| "Several of your orders failed on their own terms." | You can open new positions again tomorrow. Closing still works |
+| "An order of yours failed because something was changed in your account meanwhile." | You can open again within 15 minutes, often sooner. Closing works |
+| "Too many of your orders failed on their own terms." | For an hour the price servers take none, also no close. Press **Close with your wallet** |
+| "Your close is asked, and nobody has filled it yet." | Press **Finish it myself** and confirm in your wallet |
+| "No price was agreed in time, so this close did not fill." | Press **Ask again** or **Cancel the close** |
 | "This market has ended." | Press **Take it out**. The money goes to your wallet |
 | "Your … market is not open yet." | Press **Finish launch**. See [launching](launching.md#if-a-launch-stops-half-way) |
 | "Your close ended without a fill" | The price moved past your limit. Your position is unchanged. Ask again |
