@@ -28,10 +28,11 @@ export interface TokenLaunchEnv {
   launcher: PublicKey; cfgKey: PublicKey; cfg: LauncherCfg; percolator: PublicKey; dex: PublicKey; quoteMint: PublicKey; insuranceModule: PublicKey;
   feedRelay: PublicKey; relayRoot: PublicKey; pushSet: PublicKey; pushFeed: PublicKey; registrar: PublicKey; vault: PublicKey;
 }
-export async function tokenLaunchEnv(ctx: AddonsContext): Promise<TokenLaunchEnv> {
+/** `of`: the config of a market that is there; without it the one that new markets get */
+export async function tokenLaunchEnv(ctx: AddonsContext, of?: PublicKey): Promise<TokenLaunchEnv> {
   const { launcher: l, feedRelay, pushFeed } = ctx.dep;
   if (!l || !feedRelay || !pushFeed || !ctx.dep.risk) throw new Error("Markets on any token are not available here.");
-  const { key: cfgKey, cfg } = await launchCfg(ctx), p = ctx.lean.deployment.programs, v = await ctx.lean.client.vaultAccounts();
+  const { key: cfgKey, cfg } = await launchCfg(ctx, of), p = ctx.lean.deployment.programs, v = await ctx.lean.client.vaultAccounts();
   return {
     launcher: l.program, cfgKey, cfg, percolator: p.percolator, dex: v.dex, quoteMint: v.mint, vault: v.vault, insuranceModule: p.insuranceModule,
     feedRelay, relayRoot: ctx.dep.relayRoot ?? F.deriveRelayRoot(feedRelay)[0], pushSet: pushFeed.set, pushFeed: pushFeed.program, registrar: pushFeed.registrar ?? cfg.protocolOwner,

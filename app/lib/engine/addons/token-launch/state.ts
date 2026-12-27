@@ -12,7 +12,7 @@ import type { TokenChoices } from "./terms";
 const { launcher: L, feedRelay: F } = companions;
 /** nothing | its accounts are there and empty | the market exists without a price | it has a price and its buffer, and is not open | it ended before it opened */
 export type TokenLaunchStage = "none" | "made" | "market" | "priced" | "closed";
-export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey; /** the creator's loss buffer is in */ buffered?: boolean; /** made with terms this app does not show a market with: nobody would find it */ oldTerms?: boolean }
+export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; /** the launcher config its record names (from "market" on) */ cfg?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey; /** the creator's loss buffer is in */ buffered?: boolean; /** made with terms this app does not show a market with: nobody would find it */ oldTerms?: boolean }
 
 /** `receipt`: the account that the creator's loss buffer is written on, when its address is known: it is looked at itself. Without it the wallet's receipts are searched, which a node may answer some seconds late */
 export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, record: PublicKey, receipt?: PublicKey): Promise<TokenLaunchState> {
@@ -28,7 +28,7 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
   // the price comes after the buffer, so a market with a price has it. Before that: a launch begun by an earlier version of this app puts it in together with the price
   const buffered = priced || (receipt ? !!got && got.owner.equals(ctx.lean.deployment.programs.insuranceModule) && got.data.some((b) => b !== 0) : await hasBuffer(ctx, creator, rec.market));
   if (!m || ended) return { stage: "closed", market: rec.market, buffered };
-  const base = { market: rec.market, maxOi: m.maxOi, relay, buffered, ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
+  const base = { market: rec.market, cfg: rec.cfg, maxOi: m.maxOi, relay, buffered, ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
   return ci && priced ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
 }
 /**
@@ -78,15 +78,22 @@ export function launchKeys(relay: Keypair): LaunchKeys {
 }
 /** null: written down by an earlier version of this app, whose market had keys of its own and got its buffer with its price */
 export function keysOf(p: PendingLaunch): LaunchKeys | null { const k = launchKeys(relayOf(p)); return k.record.publicKey.toBase58() === p.record && k.market.publicKey.toBase58() === p.market ? k : null; }
-export function pendingLaunches(store: PendingStore, cfg: PublicKey, wallet: PublicKey): PendingLaunch[] {
-  try { const v = JSON.parse(store.get(keyOf(cfg, wallet)) ?? "[]") as unknown; return Array.isArray(v) ? v.filter(isPending) : []; } catch { return []; }
+/** Where notes are kept: the launcher config of the day they were written. With a new config the older ones are read too, or a launch that stopped under one of them could not be finished: its key is only here */
+export type Books = PublicKey | readonly PublicKey[];
+const each = (cfg: Books): readonly PublicKey[] => (Array.isArray(cfg) ? cfg as readonly PublicKey[] : [cfg as PublicKey]);
+export function pendingLaunches(store: PendingStore, cfg: Books, wallet: PublicKey): PendingLaunch[] {
+  return each(cfg).flatMap((c) => { try { const v = JSON.parse(store.get(keyOf(c, wallet)) ?? "[]") as unknown; return Array.isArray(v) ? v.filter(isPending) : []; } catch { return []; } });
 }
-export function keepPending(store: PendingStore, cfg: PublicKey, wallet: PublicKey, p: PendingLaunch): void {
-  store.set(keyOf(cfg, wallet), JSON.stringify([p, ...pendingLaunches(store, cfg, wallet).filter((x) => x.record !== p.record)].slice(0, 10)));
+/** a note that is there already stays where it is; a new one goes under the first config */
+export function keepPending(store: PendingStore, cfg: Books, wallet: PublicKey, p: PendingLaunch): void {
+  const all = each(cfg), at = all.find((c) => pendingLaunches(store, c, wallet).some((x) => x.record === p.record)) ?? all[0]!;
+  store.set(keyOf(at, wallet), JSON.stringify([p, ...pendingLaunches(store, at, wallet).filter((x) => x.record !== p.record)].slice(0, 10)));
 }
-export function dropPending(store: PendingStore, cfg: PublicKey, wallet: PublicKey, record: string): void {
-  const rest = pendingLaunches(store, cfg, wallet).filter((x) => x.record !== record);
-  if (rest.length) store.set(keyOf(cfg, wallet), JSON.stringify(rest)); else store.remove(keyOf(cfg, wallet));
+export function dropPending(store: PendingStore, cfg: Books, wallet: PublicKey, record: string): void {
+  for (const c of each(cfg)) {
+    const all = pendingLaunches(store, c, wallet), rest = all.filter((x) => x.record !== record);
+    if (rest.length) { if (rest.length < all.length) store.set(keyOf(c, wallet), JSON.stringify(rest)); } else store.remove(keyOf(c, wallet));
+  }
 }
 
 /** rent of the market's seven accounts and the fees, with room for a busy network. The feed's own rent comes on top when it has none yet */

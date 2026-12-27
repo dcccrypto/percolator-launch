@@ -460,8 +460,8 @@ const listedOf = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"]
 const APART = "The pools that this token's price feed reads are more than 2% from the token's price elsewhere right now, so a market would start at the wrong one. Try again later.";
 /**
  * An existing feed: checked again before another market is built on it, with half the liquidity floor (a token near the floor must not flip between yes and no). A token
- * that collapsed since is refused; markets already on the feed keep it. A lookup that fails says nothing about the token: a feed that is running is answered. Woken if
- * nobody pushes it, and only on the same fresh facts a new feed needs.
+ * that collapsed since is refused; markets already on the feed keep it. A lookup that fails says nothing about the token: a quote on a running feed is answered with the test floor.
+ * A launch is not: it takes its cap from this answer for good, so it waits until the token can be looked at. Woken if nobody pushes it, and only on the same fresh facts a new feed needs.
  */
 async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number, ip: string, quote: boolean): Promise<RegisterResult> {
   const { publishSlot } = account;
@@ -470,6 +470,7 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   const half = { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2, minQuoteSideUsd: (cfg.minQuoteSideUsd + SERVERS_SIDE_USD) / 2 };
   const v = await collectFacts([e.m], d.fetch, [], false, { who: ip }).then(([f]) => (f!.unchecked ? null : { ...judge(f!, half, now), own: capFor(listedOf(e, f!.pools), cfg), priceUsd: f!.jupPriceUsd ?? f!.pools[0]?.priceUsd ?? null, dry: isDry(e, f!.pools), apart: isApart(e, f!, cfg.maxDisagreement) })).catch(() => null);
   if (v?.status === "refused") return { status: "refused", reasons: v.reasons };
+  if (!v && !quote) return unavailable("This token cannot be checked right now. Try again shortly.");
   // cap from what the feed's own pools hold and trade today; if that cannot be read, only the test floor is known. Never above the cap the feed itself was given: the programs hold every market to that one
   const today = v ? v.own : { oiCapUsd: cfg.leastCapUsd, ...(cfg.leastCapUsd ? { testOnly: true as const } : {}) }, own = Number(account.capUsd / 1_000_000n);
   // a feed that is pushed now has the price the programs will check the cap against; an outside price is only for one that is not
@@ -491,7 +492,6 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   // their own wake of this hour was for this very feed: it is awake as far as anybody can make it, and its price comes with the servers
   if (caller && (await accountsOf(d.conn, [marksAt(now)[1]!, ...callerAt(now)])).every(Boolean)) return ready;
   if (quote) return (await refusalNow(d, cfg, ip, now, true)) ?? { status: "asleep", ...view(e), ...terms };
-  if (!v) return unavailable("This token cannot be checked right now, so its price feed was not woken. Try again shortly.");
   if (!feedLogComplete(d.ids)) return unavailable(LOADING);
   const early = personal(cfg, ip, now);
   if (early) return early;

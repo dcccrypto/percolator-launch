@@ -11,6 +11,7 @@ import type { EnginePlan } from "../../types";
 import type { FeedOffer, FeedRead, FeedReply } from "@/lib/feeds/client";
 import { BusyError, feedIsLive, feedProblem, readFeedAccount } from "@/lib/feeds/client";
 import { EngineRefusal, lookTwice, readAgain, runPlan, type AddonFlowDeps } from "../context";
+import { ourCfgs } from "../launcher/reads";
 import { canSignTogether, sendStep, signAndSendFirst, testPlan, type OpenDeps, type SignedBatch } from "../launcher/open";
 import { mayStillLand } from "../launcher/flows";
 import { invalidateDeduped } from "../../poll";
@@ -81,8 +82,10 @@ const PLAIN: Record<number, string> = {
 const sleepOf = (d: TokenLaunchDeps) => d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
 const offer = (r: FeedReply): FeedOffer => { if (r.status === "refused") throw new TokenRefused(r.reasons); return r; };
 const BLOCKS = 150, LOOK_ALIVE_MS = 20_000;
-/** launches in flight are written down under the deployment's first launcher config, whichever one the market is made under */
-const bookOf = (d: Pick<TokenLaunchDeps, "ctx">): PublicKey => d.ctx.dep.launcher!.cfg;
+/** launches in flight are written down under the launcher config of now; what is there already, under an earlier one too, is changed and dropped where it stands */
+const bookOf = (d: Pick<TokenLaunchDeps, "ctx">): PublicKey[] => [d.ctx.dep.launcher!.cfg, ...(d.ctx.dep.launcher!.older ?? [])];
+/** the notes of this browser about launches on this dex, those of before a new launcher config included */
+const notesOf = async (d: Pick<TokenLaunchDeps, "ctx" | "store">, creator: PublicKey): Promise<PendingLaunch[]> => pendingLaunches(d.store, await ourCfgs(d.ctx), creator);
 /** the last block that can take in what is signed from now on */
 const lastBlock = async (conn: TokenLaunchDeps["ctx"]["conn"]): Promise<number> => (typeof conn.getLatestBlockhash === "function" ? (await conn.getLatestBlockhash("confirmed")).lastValidBlockHeight : (await conn.getBlockHeight("confirmed")) + BLOCKS);
 /** Runs `f` (an approval), and keeps writing down until when what it sends could land. So a note has an end also when the page is closed in the middle; the room is for a page in the background, whose timers sleep */
@@ -93,10 +96,10 @@ async function whileOpen<T>(conn: TokenLaunchDeps["ctx"]["conn"], write: (until:
 /** a note without an end (its page was gone before the first look): nothing signed there is newer than now */
 async function endOf(d: Pick<TokenLaunchDeps, "ctx" | "store">, creator: PublicKey, p: PendingLaunch): Promise<number> {
   if (p.until !== null) return p.until;
-  const until = (await lastBlock(d.ctx.conn)) + BLOCKS; keepPending(d.store, d.ctx.dep.launcher!.cfg, creator, { ...p, until }); return until;
+  const until = (await lastBlock(d.ctx.conn)) + BLOCKS; keepPending(d.store, bookOf(d), creator, { ...p, until }); return until;
 }
 /** the creator does not want to wait for a launch whose fate is not known: it is forgotten here. Should it land after all, its market ends by itself, and only its rent is spent */
-export const forgetLaunch = (d: Pick<TokenLaunchDeps, "ctx" | "store"> & { creator: PublicKey }, record: string): void => dropPending(d.store, d.ctx.dep.launcher!.cfg, d.creator, record);
+export const forgetLaunch = (d: Pick<TokenLaunchDeps, "ctx" | "store"> & { creator: PublicKey }, record: string): void => dropPending(d.store, bookOf(d), d.creator, record);
 
 const receiptOf = (p: PendingLaunch | null | undefined): PublicKey | undefined => (p ? keysOf(p)?.receipt.publicKey : undefined);
 /**
@@ -124,7 +127,7 @@ async function settle(d: TokenLaunchDeps, p: PendingLaunch): Promise<TokenLaunch
 /** no launch in this browser's notes is in the way. Money of theirs is in a market on this very token: a second one is made only by somebody who was told (another tab, or a list that is not read yet, tells nobody) */
 async function noneStopped(d: TokenLaunchDeps, a: TokenLaunchArgs): Promise<void> {
   const creator = d.wallet.publicKey;
-  for (const p of pendingLaunches(d.store, bookOf(d), creator)) {
+  for (const p of await notesOf(d, creator)) {
     const was = await settle(d, p); if (was === "unknown") throw new LaunchPaused(UNKNOWN_FIRST);
     if (typeof was === "object" && !a.another && p.mint === a.mint && was.buffered && !was.oldTerms && was.stage !== "closed" && !(was.stage === "priced" && (await readEnableChain(d.ctx, was.market!, creator)).stage !== "no-risk")) throw new LaunchPaused(NOT_FINISHED);
   }
@@ -135,7 +138,7 @@ async function noneStoppedThere(d: TokenLaunchDeps, a: TokenLaunchArgs, feed: Pu
   const creator = d.wallet.publicKey, rent = paid ? " The price feed's rent is paid and stays paid." : "";
   let untold = false;
   try {
-    const noted = new Set(pendingLaunches(d.store, bookOf(d), creator).map((p) => p.record));
+    const noted = new Set((await notesOf(d, creator)).map((p) => p.record));
     for (const st of await stoppedOnChain(d.ctx, creator)) {
       const known = noted.has(st.record.toBase58());
       if (!st.feed) untold ||= !known;
@@ -154,11 +157,11 @@ async function noneStoppedThere(d: TokenLaunchDeps, a: TokenLaunchArgs, feed: Pu
 
 /** launches of this wallet that this browser started and that are not open, newest first; the ones that never reached the chain are forgotten */
 export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store"> & { creator: PublicKey }): Promise<{ launch: PendingLaunch; state: TokenLaunchState; unsure: boolean }[]> {
-  const cfg = d.ctx.dep.launcher!.cfg, out: { launch: PendingLaunch; state: TokenLaunchState; unsure: boolean }[] = [];
-  for (const launch of pendingLaunches(d.store, cfg, d.creator)) {
+  const out: { launch: PendingLaunch; state: TokenLaunchState; unsure: boolean }[] = [];
+  for (const launch of await notesOf(d, d.creator)) {
     const height = await d.ctx.conn.getBlockHeight("finalized"), state = await readTokenLaunch(d.ctx, d.creator, new PublicKey(launch.record), receiptOf(launch));
     const open = state.stage === "priced" && (await readEnableChain(d.ctx, state.market!, d.creator)).stage !== "no-risk";
-    if (open || state.stage === "closed" || (state.stage === "none" && height > (await endOf(d, d.creator, launch)))) dropPending(d.store, cfg, d.creator, launch.record);
+    if (open || state.stage === "closed" || (state.stage === "none" && height > (await endOf(d, d.creator, launch)))) dropPending(d.store, bookOf(d), d.creator, launch.record);
     else out.push({ launch, state, unsure: state.stage === "none" });
   }
   return out;
@@ -300,10 +303,10 @@ async function notTooMuch(d: TokenLaunchDeps, lamports: number): Promise<void> {
   if (!Number.isSafeInteger(lamports) || lamports > 2 * (await rentFor(d.ctx.conn, companions.pushFeed.FEED_SIZE))) throw new Error(RENT_TOO_MUCH);
 }
 export const RENT_TOO_MUCH = "The token service asks for more than a price feed costs. Nothing was sent. Reload the page and try again later.";
-/** a running feed for this token, with a price a market can start on. Pays the rent when `o` says it is missing */
-async function readyFeed(d: TokenLaunchDeps, env: TokenLaunchEnv, mint: string, o: FeedOffer, signatures: string[]): Promise<{ offer: FeedOffer; read: FeedRead }> {
+/** a running feed for this token, with a price a market can start on. Pays the rent when `o` says it is missing. `there`: the market is made already, its cap with it, so a feed that runs is all it needs: the server is not asked for the token once more */
+async function readyFeed(d: TokenLaunchDeps, env: TokenLaunchEnv, mint: string, o: FeedOffer, signatures: string[], there = false): Promise<{ offer: FeedOffer; read: FeedRead }> {
   if (o.status === "unfunded" && o.lamports > 0) { await notTooMuch(d, o.lamports); await payRent(d, mint, new PublicKey(o.feed), o.lamports, signatures); }
-  const got = await startFeed(d, mint, o.status === "unfunded"); dropRent(d.store, new PublicKey(got.feed));
+  const got = there && o.status === "ready" ? o : await startFeed(d, mint, o.status === "unfunded"); dropRent(d.store, new PublicKey(got.feed));
   rentsAhead(d.ctx); // while the price is on its way
   return { offer: got, read: await waitForPrice(d, new PublicKey(got.feed), env.pushFeed) };
 }
@@ -316,11 +319,11 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const money = () => Promise.all([readWalletQuote(ctx, creator), ctx.conn.getBalance(creator, "confirmed")]);
   const early = a.resume ? null : { quote: d.feed(a.mint, true), money: money() };
   early?.quote.catch(() => {}); early?.money.catch(() => {});
-  let record = a.resume ?? null; const note = record && pendingLaunches(d.store, bookOf(d), creator).find((x) => x.record === record!.toBase58());
+  let record = a.resume ?? null; const note = record && (await readAgain(d, () => notesOf(d, creator))).find((x) => x.record === record!.toBase58());
   const look = () => readTokenLaunch(ctx, creator, record!, note ? receiptOf(note) : undefined);
   let st: TokenLaunchState = record ? await readAgain(d, look) : { stage: "none" };
-  // a market that is there keeps the split it was made with; one whose accounts are still empty gets the one that was chosen for it
-  const env = await readAgain(d, () => tokenLaunchEnv(ctx));
+  // a market that is there keeps the config it was made with, and its loss buffer that config's times; one whose accounts are still empty gets the config of now
+  const env = await readAgain(d, () => tokenLaunchEnv(ctx, st.cfg));
   const forget = () => dropPending(d.store, bookOf(d), creator, record!.toBase58());
   const finish = (state: TradingState): TokenLaunchResult => { forget(); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean) }; };
   if (st.stage === "closed") { forget(); throw new Error(st.buffered ? ENDED_BUFFERED : endedLine()); }
@@ -368,7 +371,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     let step: Promise<{ signature: string }>, openAt = batch ? batch.plans.length - 1 : 1;
     if (batch) { on("price"); step = sendStep(d, batch, openAt - 1, label).then((signature) => ({ signature })); }
     else {
-      const o = await goingOn(st, true, async () => offer(await d.feed(a.mint, true))), { offer: got, read } = await goingOn(st, false, () => readyFeed(d, env, a.mint, o, signatures)), feed = new PublicKey(got.feed);
+      const o = await goingOn(st, true, async () => offer(await d.feed(a.mint, true))), { offer: got, read } = await goingOn(st, false, () => readyFeed(d, env, a.mint, o, signatures, true)), feed = new PublicKey(got.feed);
       if (!capFits(st.maxOi!, read.limPrice, read.capUsd)) throw new Error(buffered ? ROSE_BUFFERED : ROSE);
       on("price");
       const sender: AddonFlowDeps["sender"] = canSignTogether(d.wallet) ? async (x) => signAndSendFirst(d, [await readAgain(d, () => openPlan(market, record!))], (b) => { batch = b; })(x) : d.sender;

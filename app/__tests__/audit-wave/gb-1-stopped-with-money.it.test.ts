@@ -9,7 +9,7 @@ import { Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { companions, parseInsPool } from "@percolator/lean";
 import { launchTokenFlow, pendingLaunches, unfinishedHere } from "@/lib/engine/addons/token-launch";
-import { GO_ON_BUFFERED, GO_ON_MADE, NOT_FINISHED, REFUSED_BUFFERED, REFUSED_MADE } from "@/lib/engine/addons/token-launch/flow";
+import { forgetLaunch, GO_ON_BUFFERED, GO_ON_MADE, NOT_FINISHED, REFUSED_BUFFERED, REFUSED_MADE } from "@/lib/engine/addons/token-launch/flow";
 import { tokenLaunchEnv } from "@/lib/engine/addons/token-launch/plans";
 import { memoryLaunchStore } from "@/lib/engine/addons/launcher/store";
 import { DEFAULT_BUFFER, U as TU } from "@/lib/engine/addons/token-launch/terms";
@@ -85,5 +85,38 @@ describe.skipIf(!SDK)("a stopped launch that has money in it", () => {
     // the same one by somebody who read what the page says beside the button
     expect((await launchTokenFlow(p.deps(clock()), { mint: u.launch.mint, symbol: "TOK", another: true, choices: { spreadBps: 150n, lpAmount: LP, bufAmount: DEFAULT_BUFFER } })).state.stage).toBe("ready");
     expect(had - p.usdc()).toBe(2n * (LP + DEFAULT_BUFFER));
+  }, 60_000);
+});
+
+/** aw13-app-1227: the note with the only key to the price step was looked for under the launcher config of today. After a new one "Finish launch" was gone, and every other launch was told to finish it first */
+describe.skipIf(!SDK)("a launch that stopped before the deployment got a new launcher config", () => {
+  /** the deployment as it is after runbook step 07: the same split with other times, at a new address; the one before it is `older` */
+  const renew = (p: P) => {
+    const old = p.c.dep.launcher.cfg as PublicKey, now = Keypair.generate().publicKey, data = Buffer.from(p.w.data(old)); data.writeBigUInt64LE(data.readBigUInt64LE(232) + 100n, 232);
+    p.w.setData(now, p.c.dep.launcher.program, data); p.c.dep = { ...p.c.dep, launcher: { ...p.c.dep.launcher, cfg: now, older: [old] } }; invalidateReads();
+    return { old, now, of: async (record: string) => String(L.parseMarketRecord((await p.c.conn.getAccountInfo(new PublicKey(record))).data).cfg), noted: () => [old, now].map((k) => pendingLaunches(p.store, k, p.creator.publicKey).length) };
+  };
+  it("its loss buffer is in: Finish launch is offered and opens that market; another token can be launched, the same one is not launched twice", async () => {
+    const p = await people(); stopAt(p, 2); await p.press(); const [u] = await p.left(), record = u!.launch.record, had = p.usdc(), n = renew(p);
+    expect(await p.left()).toMatchObject([{ launch: { record }, state: { stage: "market", buffered: true, cfg: n.old } }]);
+    expect((await launchTokenFlow(p.deps(), { mint: u!.launch.mint, symbol: "TOK", choices: { spreadBps: 150n, lpAmount: LP, bufAmount: DEFAULT_BUFFER } }).catch((e: Error) => e)).toString()).toContain(NOT_FINISHED); expect(p.usdc()).toBe(had);
+    const other = await p.press(); expect(other.stage).toBe("ready"); expect(await n.of(other.record!)).toBe(String(n.now)); expect(had - p.usdc()).toBe(LP + DEFAULT_BUFFER);
+    expect(await p.press({ resume: record })).toMatchObject({ stage: "ready", record }); expect(await n.of(record)).toBe(String(n.old)); expect(had - p.usdc()).toBe(2n * LP + DEFAULT_BUFFER);
+    expect(n.noted()).toEqual([0, 0]); expect(await p.left()).toEqual([]);
+  }, 60_000);
+  it("only its accounts are there: they become a market under the new config, with its times", async () => {
+    const p = await people(); stopAt(p, 1); await p.press(); const [u] = await p.left(), record = u!.launch.record, n = renew(p); expect(u!.state.stage).toBe("made");
+    const r = await p.press({ resume: record }); expect(r).toMatchObject({ stage: "ready", record }); expect(await n.of(record)).toBe(String(n.now)); expect(n.noted()).toEqual([0, 0]);
+    const cfg = (await tokenLaunchEnv(p.c)).cfg, env = p.c.lean.deployment.programs.insuranceModule; expect(p.w.exists(L.deriveBufferPool(env, r.market!, cfg.bufCooldown, cfg.bufDelay)[0])).toBe(true);
+  }, 60_000);
+  it("it can be cleared by hand", async () => {
+    const p = await people(); stopAt(p, 2); await p.press(); const [u] = await p.left(), n = renew(p); expect(n.noted()).toEqual([1, 0]);
+    forgetLaunch({ ctx: p.c, store: p.store, creator: p.creator.publicKey }, u!.launch.record); expect(n.noted()).toEqual([0, 0]);
+  }, 60_000);
+  it("the token service says nothing about the token: a market that is made already needs only its running feed", async () => {
+    const p = await people(); stopAt(p, 2); await p.press(); const [u] = await p.left(), asks: boolean[] = [], usual = p.deps().feed;
+    const feed = async (m: string, quote: boolean) => { asks.push(quote); if (!quote) throw new BusyError("This token cannot be checked right now. Try again shortly."); return usual(m, quote); };
+    expect((await p.press({ deps: { feed, ...clock() } })).stage).toContain("cannot be checked right now"); // a new launch waits for it, and stops before anything is paid
+    asks.length = 0; expect(await p.press({ resume: u!.launch.record, deps: { feed } })).toMatchObject({ stage: "ready" }); expect(asks).toEqual([true]);
   }, 60_000);
 });

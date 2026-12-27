@@ -160,11 +160,11 @@ describe("token search", () => {
     resetCollectCache();
     expect((await searchTokens(fake.mint, RULES.devnet, w.fetch, NOW))[0]!.check.flags).toContain("copycat");
   });
-  it("answers for a mint nobody knows, and returns at most 10", async () => {
+  it("answers for a mint nobody knows, and returns at most 6", async () => {
     const [r] = await searchTokens(key(), RULES.devnet, w.fetch, NOW);
     expect(r!.check.status).toBe("refused");
     for (let i = 0; i < 12; i++) w.add({ symbol: `MANY${i}` });
-    expect(await searchTokens("many", RULES.devnet, w.fetch, NOW)).toHaveLength(10);
+    expect(await searchTokens("many", RULES.devnet, w.fetch, NOW)).toHaveLength(6);
   });
 });
 
