@@ -1,19 +1,25 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { resetCollectCache } from "@/lib/feeds/collect";
+import { resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
 import { resetFeedLog } from "@/lib/feeds/feed-log";
-import { resetRegistrar } from "@/lib/feeds/registrar";
+import { OWNERS_UNREAD, resetRegistrar } from "@/lib/feeds/registrar";
+import { resetWatch, SECOND_LOOK_MS } from "@/lib/feeds/owners-watch";
 import { Chain, World, NOW } from "./world";
 
-const h = vi.hoisted(() => ({ chain: null as unknown as import("./world").Chain, sendOptions: [] as unknown[] }));
+const h = vi.hoisted(() => ({ chain: null as unknown as import("./world").Chain, sendOptions: [] as unknown[], owners: null as unknown as (pool: string) => Promise<{ one: number; three: number }>, asked: [] as string[], later: [] as Promise<unknown>[] }));
+// who owns a pool is read by owners.ts, which has rows of its own (owners.test.ts): here every pool is spread over many, unless a row says otherwise
+vi.mock("@/lib/feeds/owners", async (o) => ({ ...(await o<object>()), checkOwners: (pool: string) => { h.asked.push(pool); return h.owners(pool); } }));
 vi.mock("@/lib/server-rpc", () => ({ getServerConnection: () => h.chain.conn, sendAndConfirmServerTx: (...a: [...Parameters<import("./world").Chain["send"]>, unknown?]) => { h.sendOptions.push(a[3]); return h.chain.send(a[0], a[1], a[2]); } }));
+// Next runs what is handed to after() once the answer is out; there is no such request here
+vi.mock("next/server", async (o) => ({ ...(await o<object>()), after: (f: () => unknown) => { h.later.push(Promise.resolve().then(f)); } }));
 import { GET, POST } from "@/app/api/lean/feeds/route";
 import { GET as TOKENS } from "@/app/api/lean/tokens/route";
 
 let w: World;
 beforeEach(() => {
   resetCollectCache(); resetFeedLog(); resetRegistrar();
+  h.owners = async () => ({ one: 0.9, three: 0.8 }); h.asked = []; h.later = []; resetWatch();
   w = new World(); h.chain = new Chain(); h.chain.now = () => Date.now();
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(NOW);
   vi.stubGlobal("fetch", w.fetch);
@@ -40,6 +46,19 @@ describe("routes", () => {
     expect(list.unread).toEqual([]);
     expect(Object.keys(list.feeds[0]).sort()).toEqual(["createdAt", "displaySymbol", "feed", "flags", "mint", "symbol", "tier", "unitExp"]);
     expect((await (await get(`?mint=${h.chain.set.toBase58()}`)).json()).feeds).toEqual([]);
+  });
+  it("422 for a token whose pool one owner can empty, 503 when that cannot be read: nothing is made", async () => {
+    const { mint, pools } = w.add(); h.owners = async () => ({ one: 0.07, three: 0.02 });
+    const r = await post(mint); expect(r.status).toBe(422); expect((await r.json()).reasons[0]).toMatch(/^One owner has most of the pool/); expect(pools).toContain(h.asked[0]);
+    h.owners = async () => { throw new UpstreamError("no node"); }; const u = await post(mint); expect(u.status).toBe(503); expect((await u.json()).error).toBe(OWNERS_UNREAD);
+    expect(h.chain.sent).toHaveLength(0);
+  });
+  it("GET looks at who owns the pools of the feeds that run, after its answer and only with a node of our own; a feed found bad twice is marked", async () => {
+    const { mint, pools } = w.add(); expect((await post(mint)).status).toBe(200); h.asked = []; h.later = []; h.owners = async () => ({ one: 0.07, three: 0.02 });
+    await get(); expect(h.later).toHaveLength(0); vi.stubEnv("LEAN_MAINNET_READ_RPC", "http://node.test"); vi.spyOn(console, "error").mockImplementation(() => {});
+    const held = async () => { const r = (await (await get()).json()).feeds[0].held; await Promise.all(h.later); return r; };
+    expect(await held()).toBeUndefined(); expect(pools).toContain(h.asked[0]); expect(await held()).toBeUndefined();
+    vi.setSystemTime(NOW + SECOND_LOOK_MS + 1_000); expect(await held()).toBeUndefined(); expect(await held()).toBe(true);
   });
   it("402 with the address and the lamports until the rent is there; a quote is a 200 and starts nothing", async () => {
     const { mint } = w.add(), r = await send({ mint }), q = await send({ mint, quote: true });

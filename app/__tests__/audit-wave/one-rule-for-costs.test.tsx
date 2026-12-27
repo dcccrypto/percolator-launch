@@ -94,7 +94,7 @@ describe("one rule for what a token's market may cost", () => {
   });
 
   it.each([["a spread of 75%", 7_500n, {}, COSTS_MORE], ["the same on a listed feed (no token of its own)", 7_500n, { mint: undefined }, COSTS_MORE],
-    ["a margin of 90% on a listed feed", 100n, { mint: undefined, limitsInput: { cfg: POOL, market: { ...TERMS, imBps: 9_000n } } }, COSTS_MORE], ["terms that are not read yet", null, {}, /still loading/], ["a market that is not listed", 100n, { unlisted: true }, /./]] as const)("order: %s is not opened on, and nothing goes to the wallet", async (_n, spread, more, said) => {
+    ["a margin of 90% on a listed feed", 100n, { mint: undefined, limitsInput: { cfg: POOL, market: { ...TERMS, imBps: 9_000n } } }, COSTS_MORE], ["terms that are not read yet", null, {}, /still loading/], ["a market that is not listed", 100n, { unlisted: true }, /./], ["a market whose pool one owner can empty", 100n, { held: true }, /belongs to one owner or a few/]] as const)("order: %s is not opened on, and nothing goes to the wallet", async (_n, spread, more, said) => {
     const { result } = seatOn(spread, more);
     await waitFor(() => expect(result.current.view).toBeTruthy());
     let ok = true;
@@ -104,7 +104,7 @@ describe("one rule for what a token's market may cost", () => {
     expect(mockState.runPlan).not.toHaveBeenCalled();
   });
 
-  it.each([["an allowed market", { ...WISH }, 100n, {}], ["one of our own, whatever its terms", { ...WISH }, 7_500n, { official: true }], ["a close on a dear one", { ...WISH, buys: false, reduceOnly: true }, 7_500n, {}]])("order: %s goes on to the wallet", async (_n, wish, spread, more) => {
+  it.each([["an allowed market", { ...WISH }, 100n, {}], ["one of our own, whatever its terms", { ...WISH }, 7_500n, { official: true }], ["a close on a dear one", { ...WISH, buys: false, reduceOnly: true }, 7_500n, {}], ["a close where one owner can empty the pool", { ...WISH, buys: false, reduceOnly: true }, 100n, { held: true }]])("order: %s goes on to the wallet", async (_n, wish, spread, more) => {
     const { result } = seatOn(spread, more);
     await waitFor(() => expect(result.current.view).toBeTruthy());
     await act(async () => { await result.current.trade(wish, { amount: 50n * U }); });

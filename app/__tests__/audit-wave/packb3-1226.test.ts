@@ -16,6 +16,9 @@ import { Chain, FEED_RENT, HOUR, NOW, World, type PoolSpec } from "../feeds/worl
 
 const h = vi.hoisted(() => ({ conn: null as unknown, send: null as unknown }));
 vi.mock("@/lib/server-rpc", async (o) => ({ ...(await o<object>()), getServerConnection: () => h.conn, sendAndConfirmServerTx: (c: unknown, tx: unknown, s: unknown) => (h.send as (...a: unknown[]) => unknown)(c, tx, s) }));
+// who owns a pool has rows of its own (feeds/owners.test.ts, routes.test.ts): spread over many here. And there is no request here that after() could wait for
+vi.mock("@/lib/feeds/owners", async (o) => ({ ...(await o<object>()), checkOwners: async () => ({ one: 0.9, three: 0.8 }) }));
+vi.mock("next/server", async (o) => ({ ...(await o<object>()), after: (f: () => unknown) => void Promise.resolve().then(f) }));
 import { POST } from "@/app/api/lean/feeds/route";
 import { GET } from "@/app/api/lean/tokens/route";
 

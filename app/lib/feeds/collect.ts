@@ -269,6 +269,13 @@ function dexPairs(mint: string, f: Fetch, share: DexShare, who?: string, now = f
   }, ttl ?? (share === "launch" ? CACHE_MS : share === "asked" ? SEARCH_CACHE_MS : LIST_CACHE_MS), now ? 0 : STALE_MS, now ? 0 : BUSY_STALE_MS);
 }
 
+/** one question to the mainnet read RPC, with the same bound, timeout and silence about its address as all others */
+export async function mainnetRpc(method: string, params: unknown, f: Fetch = fetch, maxBytes = MAX_BYTES, timeoutMs = FETCH_TIMEOUT_MS): Promise<unknown> {
+  const answer = obj(await getJson(process.env.LEAN_MAINNET_READ_RPC?.trim() || DEFAULT_MAINNET_RPC, f, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }, maxBytes, timeoutMs));
+  if (answer.error || answer.result === undefined) throw new UpstreamError(`mainnet RPC: ${method} was refused`);
+  return answer.result;
+}
+
 export interface Account { owner: string; data: Buffer }
 /** getMultipleAccounts on the mainnet read RPC (100 keys a call); no web3 Connection so the same bound and timeout apply. `keep` = what of an account is kept (and cached) */
 function mainnetAccounts<T>(keys: string[], f: Fetch, keep: (a: Account | null, key: string) => T, length = SLICE): Promise<Map<string, T>> {

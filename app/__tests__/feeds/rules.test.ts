@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { judge, MAX_SPREAD_BPS, MIN_SPREAD_BPS, proposedSpreadBps, RULES, type PoolFact, type TokenFacts } from "@/lib/feeds/rules";
+import { canBeEmptied, judge, MAX_SPREAD_BPS, MIN_SPREAD_BPS, proposedSpreadBps, RULES, type PoolFact, type TokenFacts } from "@/lib/feeds/rules";
 import { followsOf } from "@/lib/feeds/collect";
 import { SOL_MINT } from "@/lib/feeds/user-policy";
 import { HOUR, NOW, key } from "./world";
@@ -200,4 +200,31 @@ describe("wrapped and staked big coins, and dollars", () => {
     expect(run({ symbol: "PYUSD", follows: "a dollar" }).reasons).toEqual(["PYUSD is made to stay at a dollar, so there is nothing to trade. Pick a token with a price of its own."]);
     expect(run({ follows: null }).status).toBe("ok");
   });
+});
+
+// Khubair, 27 Dec: "no token whose price pool somebody can empty", and "I don't want to refuse big names like JUP and PYTH". The numbers are of mainnet, that evening
+describe("a pool that its owners can empty is no source", () => {
+  const owned = (one: number, three: number, o: Partial<PoolFact> = {}) => pool({ stays: { one, three }, ...o });
+  it("in: burnt liquidity and pools of many owners. Out: one owner, or three", () => {
+    for (const [name, one, three] of [["Fartcoin", 0.998, 0.997], ["JUP", 0.73, 0.5], ["PYTH", 0.69, 0.4], ["ZEC", 0.7, 0.37], ["Bonk", 0.64, 0.23], ["the line itself", 0.5, 0.2]] as const) expect([name, run({ pools: [owned(one, three)] }).status]).toEqual([name, "ok"]);
+    for (const [name, one, three] of [["BIRB", 0, 0], ["PENGU", 0.07, 0.02], ["SPDR", 0.458, 0.458], ["SPX, three with a third each", 0.667, 0.01], ["LIT", 0.58, 0.1], ["just under", 0.499, 0.4], ["just under", 0.6, 0.199]] as const) expect([name, run({ pools: [owned(one, three)] }).status]).toEqual([name, "refused"]);
+  });
+  it("says it with the numbers, and never shows one that would pass", () => {
+    expect(run({ pools: [owned(0.4999, 0.4)] }).reasons).toEqual(["One owner has most of the pool that this token's price comes from: if they take their money out, 49% of it stays. A market needs at least 50% to stay, or they could stop its price, or push it."]);
+    expect(run({ pools: [owned(0.58, 0.1)] }).reasons).toEqual(["Three owners have most of the pool that this token's price comes from: if they take their money out, 10% of it stays. A market needs at least 20% to stay, or they could stop its price, or push it."]);
+    expect(run({ pools: [owned(0.6, 0.5, { liquidityUsd: 40_000 })] }).reasons).toEqual(["If its largest owner takes their money out, the pool that this token's price comes from holds $24,000. A market needs at least $25,000 to stay, because a thin pool lets one person move the price."]);
+  });
+  it("the floor without the largest owner: not for a pool that has none to speak of", () => {
+    expect(run({ pools: [owned(0.6, 0.5, { liquidityUsd: 42_000 })] }).status).toBe("ok");
+    expect(run({ pools: [owned(1, 1, { liquidityUsd: 13_000 }), owned(0.99, 0.98, { liquidityUsd: 12_500 })] }).status).toBe("ok");
+  });
+  it("RAY: the next pool is read when the deepest can be emptied, and only it counts for the cap", () => {
+    const v = run({ pools: [owned(0.44, 0.34, { pool: "usdc", liquidityUsd: 5_600_000 }), owned(0.93, 0.82, { pool: "sol", liquidityUsd: 3_200_000 })] });
+    expect(v).toMatchObject({ status: "ok", oiCapUsd: 3520, liquidityUsd: 3_200_000 }); expect(v.pools.map((p) => p.pool)).toEqual(["sol"]);
+  });
+  it("but a pool that can be emptied still speaks about the price: a good one off its price does not get in", () => {
+    const v = run({ pools: [owned(0, 0, { pool: "deep", liquidityUsd: 900_000 }), owned(1, 1, { pool: "off", liquidityUsd: 150_000, priceUsd: 0.0105 })] }); expect(v.status).toBe("refused");
+  });
+  it("with too little left in the good ones the reason is the owner, not a sum nobody understands", () => expect(run({ pools: [owned(0, 0, { liquidityUsd: 900_000 }), owned(1, 1, { liquidityUsd: 12_000 })] }).reasons).toEqual([expect.stringMatching(/^One owner has most/)]));
+  it("nobody has looked yet: no word against the pool", () => { expect(canBeEmptied(pool(), RULES.devnet)).toBe(false); expect(run().status).toBe("ok"); });
 });

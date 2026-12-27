@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { getServerConnection } from "@/lib/server-rpc";
 import { clusterAllowsFaucet, isDevnet } from "@/app/api/lean/faucet/core";
 import { NOT_HERE, readAdmin, readIds } from "@/lib/feeds/registrar";
+import { checkOwners } from "@/lib/feeds/owners";
 import { RULES } from "@/lib/feeds/rules";
 import { qualifyingTokens } from "@/lib/feeds/tokens";
 import { failedName } from "@/lib/feeds/collect";
@@ -22,7 +23,7 @@ async function handleGet(): Promise<NextResponse> {
     looking ??= (async () => {
       try {
         if (!(await isDevnet(getServerConnection()))) return;
-        const got = await qualifyingTokens(RULES.devnet);
+        const got = await qualifyingTokens(RULES.devnet, fetch, Date.now(), process.env.LEAN_MAINNET_READ_RPC?.trim() ? (pool) => checkOwners(pool) : undefined);
         // a look that could not check everything does not take tokens away from a fuller one
         kept = { at: Date.now(), results: got.partial && (kept?.results?.length ?? 0) > got.length ? kept!.results : got, whole: !got.partial };
       } catch (e) {

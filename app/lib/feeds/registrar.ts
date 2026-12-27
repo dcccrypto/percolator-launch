@@ -12,7 +12,7 @@ import { createHmac, createHash, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Keypair, PublicKey, type Connection, type Signer, type Transaction } from "@solana/web3.js";
 import { collectFacts, daySwing, feedSymbol, UpstreamError, type Fetch } from "./collect";
-import { apart, capFor, judge, LEAST_MARKET_CAP_USD, ownPrice, proposedSpreadBps, RULES, SERVERS_SIDE_USD, TOO_LITTLE, usd, type RuleConfig, type TokenFacts, type Verdict } from "./rules";
+import { apart, canBeEmptied, capFor, emptiedBy, judge, LEAST_MARKET_CAP_USD, ownPrice, proposedSpreadBps, RULES, SERVERS_SIDE_USD, TOO_LITTLE, usd, type PoolFact, type RuleConfig, type Stays, type TokenFacts, type Verdict } from "./rules";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
 import { rentFor } from "@/lib/engine/rent";
 import { createFeedTx, deriveCallerMark, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, warmFeedTx, type FeedRecord, type Ticket } from "./pushfeed";
@@ -58,6 +58,13 @@ const ONE_WAKE = "You have started a sleeping price feed again this hour, and ea
 /** with less room than two hours of starts nothing is started this long after an hour begins (see ticketFor) */
 export const TURN_MS = 30_000;
 const LOADING = "The list of price feeds is still loading. Try again in a few seconds.";
+/** what a quote says while the owners of a pool are read (owners.ts). The page asks again by itself, and the check goes on meanwhile */
+export const CHECKING = "Still checking who owns this token's pools. Try again in a few seconds.";
+export const OWNERS_UNREAD = "Who owns this token's pools could not be checked right now. Try again in a minute.";
+/** one request waits so long for it: less than the page waits for its answer */
+export const OWNERS_WAIT_MS = 12_000;
+/** a feed that exists keeps its pools for good, and the money in them comes and goes: no new market on it only under these lines, so that it does not flip between yes and no */
+export const KEPT_STAYS = { stayOne: 1 / 3, stayThree: 0.1 };
 const JUST_CREATED = "This token's price feed was just created. Try again in a few seconds.";
 
 export function readIds(env: NodeJS.ProcessEnv = process.env): Ids | null {
@@ -113,6 +120,8 @@ export interface Deps {
   warm?: (event: FeedEvent) => void;
   /** what the price servers say about their places; null = nothing, count here */
   places?: () => Promise<Places | null>;
+  /** who can empty a pool (owners.ts): the check, and what is known without one. Without it nobody looks */
+  owners?: { check: (pool: string) => Promise<Stays>; known: (pool: string) => Stays | undefined };
 }
 
 /** starts (creations and wakes) charged to an IP. Per server instance: the limits that hold for all of them together are the tickets and the capacity */
@@ -372,6 +381,20 @@ export async function registerFeed(d: Deps, mint: string, ip: string, quote = fa
   return r.status === "created" || r.status === "woken" ? { ...r, status: "ready", signature: undefined } : r;
 }
 
+/** the owners of these pools, written on them. false = not all of them in time: the check goes on, and the next question finds its answer. Throws UpstreamError when one cannot be read */
+async function lookAtOwners(d: Deps, pools: PoolFact[], until: number): Promise<boolean> {
+  const all = Promise.all(pools.map(async (p) => { p.stays = await d.owners!.check(p.pool); })).then(() => true); let late: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([all, new Promise<false>((r) => { late = setTimeout(() => r(false), Math.max(0, until - Date.now())); })]).finally(() => { clearTimeout(late); all.catch(() => {}); });
+}
+/** judge(), and the owners of the pools that it would read: when one of those can be emptied, the next best is looked at. A string = not known, and why */
+async function judgeOwned(d: Deps, f: TokenFacts, cfg: RuleConfig, now: number, until: number): Promise<Verdict | string> {
+  for (;;) {
+    const v = judge(f, cfg, now), need = d.owners && v.status === "ok" ? v.pools.filter((p) => !p.stays) : [];
+    if (!need.length) return v;
+    try { if (!(await lookAtOwners(d, need, until))) return CHECKING; } catch (e) { if (e instanceof UpstreamError) return OWNERS_UNREAD; throw e; }
+  }
+}
+
 async function register(d: Deps, mint: string, ip: string, quote: boolean): Promise<RegisterResult> {
   const now = (d.now ?? Date.now)(), cfg = d.cfg ?? RULES.devnet;
   const { conn, ids, admin } = d;
@@ -395,9 +418,12 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
   // the requests kept for launches are for those who have paid: asking is free, so a stranger could use them up
   const [facts] = await collectFacts([mint], d.fetch, [], false, { who: ip, share: !quote && missing <= 0 ? "launch" : "asked" });
   // somebody paid on a quote: a small slip since then does not turn the token away. The servers' own least depth stays
-  let v = judge(facts!, cfg, now);
+  const until = Date.now() + OWNERS_WAIT_MS, first = await judgeOwned(d, facts!, cfg, now, until);
+  if (typeof first === "string") return unavailable(first);
+  let v = first;
   if (v.status !== "ok" && missing <= 0) {
-    const slack = judge(facts!, { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd * PAID_SLACK, minQuoteSideUsd: Math.max(SERVERS_SIDE_USD, cfg.minQuoteSideUsd * PAID_SLACK) }, now);
+    const slack = await judgeOwned(d, facts!, { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd * PAID_SLACK, minQuoteSideUsd: Math.max(SERVERS_SIDE_USD, cfg.minQuoteSideUsd * PAID_SLACK), stayOne: cfg.stayOne * PAID_SLACK, stayThree: cfg.stayThree * PAID_SLACK }, now, until);
+    if (typeof slack === "string") return unavailable(slack);
     if (slack.status !== "ok") return { status: "refused", reasons: [...v.reasons, paidLine(account!.lamports)] }; // said with the floor that a quote has
     v = slack;
   }
@@ -460,6 +486,11 @@ function isApart(e: FeedEvent, f: TokenFacts, cfg: RuleConfig, now: number): boo
 }
 /** the pools the feed keeps for good, as far as they can be listed: what its cap is counted over */
 const listedOf = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] => pools.filter((p) => p.dex !== "md" && e.p.some(([, at]) => p.pool === at));
+/** more than the feed can do without of its pools can be emptied by one owner or by three: one of one, one of two, two of three. null = no, or nobody has looked */
+export function emptiable(e: FeedEvent, pools: readonly PoolFact[], stays: (pool: string) => Stays | undefined): string | null {
+  const own = e.p.filter(([dex]) => dex !== "md"), bad = own.flatMap(([, at]) => { const p = { ...(pools.find((x) => x.pool === at) ?? ({ pool: at } as PoolFact)), stays: stays(at) }; return canBeEmptied(p, KEPT_STAYS) ? [p] : []; });
+  return bad.length && own.length - bad.length < Math.floor(own.length / 2) + 1 ? `${emptiedBy(bad[0]!, KEPT_STAYS)} A price feed keeps its pools for good, so this token cannot get a new market for now.` : null;
+}
 const APART = "The pools that this token's price feed reads are more than 2% from the token's price in its other pools, or from each other, right now, so a market would start at the wrong one. Try again later.";
 /** a running feed's price that is this far from the token's own pools is not one to start a market at. More than the 2% between pools: what the pools say here can be a minute old, and a token moves */
 export const FEED_OFF = 0.05;
@@ -490,13 +521,15 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   const slot = BigInt(await d.conn.getSlot("confirmed")), live = publishSlot !== 0n && slot - publishSlot <= STALE_SLOTS, says = live && account.limPrice > 0n;
   // half the floor, and half the room above what the servers need: a token near either must not flip between yes and no
   // The pools' prices here are one read, kept for a minute, and for next to nothing anybody can push one pool 2% off for a moment. The price servers hold a running feed's pools to that all the time: its own price is judged, by FEED_OFF
-  const half = { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2, minQuoteSideUsd: (cfg.minQuoteSideUsd + SERVERS_SIDE_USD) / 2, ...(says ? { maxDisagreement: FEED_OFF } : {}) };
+  const half = { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2, minQuoteSideUsd: (cfg.minQuoteSideUsd + SERVERS_SIDE_USD) / 2, ...(says ? { maxDisagreement: FEED_OFF } : {}), ...KEPT_STAYS };
   const most = Number(account.capUsd / 1_000_000n), chainPrice = Number(account.limPrice) * 10 ** e.u; let ownBusy = false;
-  const look = (ttl?: number): Promise<Look | null> => collectFacts([e.m], d.fetch, [], false, { who: ip, now: says, ttl }).then(([f]) => {
+  const look = (ttl?: number): Promise<Look | null> => collectFacts([e.m], d.fetch, [], false, { who: ip, now: says, ttl }).then(async ([f]) => {
     if (f!.unchecked) return null;
-    const pools = f!.pools, v = judge(f!, half, now), own = capFor(listedOf(e, pools), cfg), price = ownPrice(pools.filter((p) => p.dex !== "md"), half, now).ref?.priceUsd ?? null;
+    const pools = f!.pools, mine = pools.filter((p) => p.dex !== "md" && e.p.some(([, at]) => p.pool === at));
+    if (d.owners && !(await lookAtOwners(d, mine, Date.now() + OWNERS_WAIT_MS))) return null;
+    const held = emptiable(e, pools, (at) => mine.find((p) => p.pool === at)?.stays), v = judge(f!, half, now), own = capFor(listedOf(e, pools), cfg), price = ownPrice(pools.filter((p) => p.dex !== "md"), half, now).ref?.priceUsd ?? null;
     // whoever asks would pay, or wait three minutes, for a price that cannot come; and a feed that runs is at whatever price its pools have: a market would start at that one
-    const no = v.status === "refused" ? v.reasons : isDry(e, pools) ? [DRY] : isEmpty(e, pools) && !live ? [EMPTY] : !says && isApart(e, f!, half, now) ? [APART] : Math.min(own.oiCapUsd, most) < LEAST_MARKET_CAP_USD ? [TOO_LITTLE]
+    const no = held ? [held] : v.status === "refused" ? v.reasons : isDry(e, pools) ? [DRY] : isEmpty(e, pools) && !live ? [EMPTY] : !says && isApart(e, f!, half, now) ? [APART] : Math.min(own.oiCapUsd, most) < LEAST_MARKET_CAP_USD ? [TOO_LITTLE]
       : says && price && apart(chainPrice, price, FEED_OFF) ? [OFF] : null;
     // the feed's price is of this second, and what the pools were at a minute ago says nothing against it: before a running feed is refused they are looked at once more, now
     if (says && no && ttl === undefined) return look(AT_ONCE_MS);
@@ -508,7 +541,13 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   const v = says ? await Promise.race([looked, new Promise<null>((r) => { late = setTimeout(() => r(null), LIVE_WAIT_MS); })]).finally(() => clearTimeout(late)) : await looked;
   if (!v && ownBusy) return unavailable(OWN_BUSY);
   const last = v || !says ? null : refusals.get(e.f), no = v ? v.no : last && now < last.until ? last.reasons : null;
-  if (v?.status === "refused") return { status: "refused", reasons: v.reasons };
+  // the look came too late, or failed: what is known of the owners decides, and without it there is no yes
+  if (d.owners && !v && !no) {
+    const known = e.p.filter(([dex]) => dex !== "md").map(([, at]) => d.owners!.known(at)), held = emptiable(e, [], d.owners.known);
+    if (held) return { status: "refused", reasons: [held] };
+    if (known.some((x) => !x)) return unavailable(CHECKING);
+  }
+  if (v?.status === "refused") return { status: "refused", reasons: v.no ?? v.reasons };
   if (!v && !quote && !says) return unavailable("This token cannot be checked right now. Try again shortly.");
   // Cap from what the feed's own pools hold and trade today. If that cannot be read: a running feed's own cap is of today, for a sleeping one only the test floor is known. Never above the cap on the feed itself: the programs hold every market to that one
   const floor = { oiCapUsd: cfg.leastCapUsd, ...(cfg.leastCapUsd ? { testOnly: true as const } : {}) }, today = v ? v.own : says && most > cfg.leastCapUsd ? { oiCapUsd: most } : floor;
