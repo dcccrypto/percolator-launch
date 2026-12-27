@@ -5,7 +5,7 @@
  * used for up to 2 min. One Jupiter call per search: its rows carry the price, and copied names are found in one list of all verified tokens, read once an hour.
  */
 import { PublicKey } from "@solana/web3.js";
-import { DexBusyError, dexFetch, resetDexQuota, wordsFetch, type DexShare } from "./dex-quota";
+import { DexBusyError, dexFetch, resetDexQuota, takeMint, wordsFetch, type DexShare, type MintShare } from "./dex-quota";
 import { displaySymbol, pickUnitExp, QUOTES, SOL_USD_LEG, type DexCode, type QuoteCode } from "./user-policy";
 import { counted, RULES, SERVERS_SIDE_USD, type PoolFact, type TokenFacts } from "./rules";
 import { depthLiquidity, poolFee, readTicks, tickArrayKeys, TICK_SLICE, type Fee, type Tick } from "./depth";
@@ -27,7 +27,9 @@ export const BUSY_STALE_MS = 10 * 60_000;
 export const VERIFIED_MS = 3_600_000;
 const SWING_TIMEOUT_MS = 2_000;
 const VERIFIED_STALE_MS = 24 * 3_600_000, VERIFIED_BYTES = 20_000_000, VERIFIED_TIMEOUT_MS = 10_000;
-const CACHE_MAX = 500, TOKENS_MAX = 2_000;
+const CACHE_MAX = 500;
+/** What is known of single tokens is kept for BUSY_STALE_MS, and the minutes' allowances (dex-quota.ts) say how many can come in that time: about this many. So no flood of addresses pushes a token out that somebody was quoted */
+const TOKENS_MAX = 20_000;
 let jupKeyRead: { raw: string | undefined; key?: string } | undefined;
 /** JUPITER_API_KEY, checked once per value. One that cannot be a header is not used: fetch would quote it in its error */
 function jupKey(): string | undefined {
@@ -74,7 +76,8 @@ export const SLICE = 2_048;
 
 export type Fetch = typeof fetch;
 /** an outside service did not answer usefully: "cannot check now", never a refusal */
-export class UpstreamError extends Error { override name = "UpstreamError"; /** our allowance for the service is used up for now */ busy?: boolean; }
+export class UpstreamError extends Error { override name = "UpstreamError"; /** our allowance for the service is used up for now */ busy?: boolean; /** ... by whoever asks */ own?: boolean; }
+const busyError = (host: string, own = false): UpstreamError => Object.assign(new UpstreamError(`${host}: busy`), { busy: true, own });
 /** for a log: which service answered with which status. Any other error only by its name: its message can quote a request header */
 export const failedName = (e: unknown): string => (e instanceof UpstreamError && /^[a-z0-9.-]+: status \d{3}$/.test(e.message) ? e.message : e instanceof Error ? e.name : "error");
 
@@ -99,6 +102,7 @@ function cached<T>(key: string, load: () => Promise<T>, ttl = CACHE_MS, stale = 
   value.catch(() => {});
   cache.delete(key);
   cache.set(key, entry);
+  if (cache === tokens) for (const [k, e] of cache) { if (now - (e.good?.at ?? e.at) < BUSY_STALE_MS) break; cache.delete(k); } // too old to be an answer
   if (cache.size > (cache === tokens ? TOKENS_MAX : CACHE_MAX)) cache.delete(cache.keys().next().value!);
   return value;
 }
@@ -126,6 +130,7 @@ async function getJson(url: string, f: Fetch, init?: RequestInit, maxBytes = MAX
   } catch (e) {
     const out = new UpstreamError(`${host}: ${e instanceof Error ? e.message.slice(0, 80) : "failed"}`);
     if (e instanceof DexBusyError || (e instanceof Error && e.message === "status 429")) out.busy = true;
+    if (e instanceof DexBusyError) out.own = e.own;
     throw out;
   }
 }
@@ -174,30 +179,37 @@ async function jupRows(path: string, f: Fetch): Promise<JupToken[]> {
  * One token by its mint. Keyless Jupiter answers about a request a second for the whole server, and takes up to 100 mints in one: while a lookup is on its way, those that
  * arrive wait and go together in the next one.
  */
-interface Line { waiting: Map<Fetch, { mints: Set<string>; rows: Promise<JupToken[]> }>; flying: Map<Fetch, Promise<unknown>>; /** run before a lookup is sent */ turn?: () => Promise<void>; /** lookups that may wait for one that is on its way; more are refused */ most?: number }
-const line = (o: Pick<Line, "turn" | "most"> = {}): Line => ({ waiting: new Map(), flying: new Map(), ...o });
+interface Line { waiting: Map<Fetch, { mints: Set<string>; rows: Promise<JupToken[]> }>; flying: Map<Fetch, Promise<unknown>>; /** run before a lookup is sent */ turn: () => Promise<void>; /** mints that the lookup that waits takes (Jupiter: 100); more are refused */ most: number }
+const line = (o: Pick<Line, "turn" | "most">): Line => ({ waiting: new Map(), flying: new Map(), ...o });
 /**
- * Two lines, and neither can be used up: whoever comes goes with the next lookup. What a launch, a quote or a pasted address needs has its own, which pictures never stand in: a few lookups at
- * once, then one every FACTS_PACE_MS. Pictures are asked for by anybody and for any address, so theirs is slower, gathers the pictures of one page into one lookup, and holds one lookup that waits.
+ * Three lines, each with one lookup that waits at most: whoever finds it full is told to try again, and nobody waits behind a queue. What a launch whose rent is paid and a look at a running feed
+ * need has the first, quotes and pasted addresses the second. Both go by one pace, a few lookups at once and then one every FACTS_PACE_MS, and the last FACTS_KEPT are for the first line. Who may
+ * put how many mints in them: dex-quota.ts MINT_PARTS. Pictures are asked for by anybody and for any address, so theirs is slower and gathers the pictures of one page into one lookup.
  * With the searches by word (dex-quota.ts WORDS_PART) that is about the 60 a minute that Jupiter allows.
  */
-export const PICTURE_PACE_MS = 6_000, PICTURE_GATHER_MS = 50, FACTS_PACE_MS = 4_000, FACTS_AT_ONCE = 8;
+export const PICTURE_PACE_MS = 6_000, PICTURE_GATHER_MS = 50, FACTS_PACE_MS = 4_000, FACTS_AT_ONCE = 9, FACTS_KEPT = 2;
 let factsSent = { left: FACTS_AT_ONCE, at: 0 };
-async function factsTurn(): Promise<void> {
-  const now = Date.now(), back = Math.floor(Math.max(0, now - factsSent.at) / FACTS_PACE_MS);
-  if (back && factsSent.left < FACTS_AT_ONCE) factsSent = { left: Math.min(FACTS_AT_ONCE, factsSent.left + back), at: now };
-  if (factsSent.left > 0) { factsSent.left--; return; }
-  await new Promise((r) => setTimeout(r, Math.max(0, factsSent.at + FACTS_PACE_MS - now)));
-  factsSent = { left: 0, at: Date.now() };
+let firstWaits = 0;
+async function factsTurn(first: boolean): Promise<void> {
+  if (first) firstWaits++;
+  try {
+    for (let waited = false; ; waited = true) {
+      const now = Date.now(), since = Math.max(0, now - factsSent.at), back = Math.floor(since / FACTS_PACE_MS), left = Math.min(Math.max(factsSent.left, FACTS_AT_ONCE), factsSent.left + back);
+      factsSent = { left, at: left >= FACTS_AT_ONCE ? now : now - (since % FACTS_PACE_MS) };
+      // whoever has waited takes the one that came since, unless the first line wants it
+      if (left > (first || (waited && !firstWaits) ? 0 : FACTS_KEPT)) { factsSent.left--; return; }
+      await new Promise((r) => setTimeout(r, factsSent.at + FACTS_PACE_MS - now));
+    }
+  } finally { if (first) firstWaits--; }
 }
 let pictureSentAt = 0;
-const forFacts = line({ turn: factsTurn }), forPictures = line({ most: 100, turn: async () => { await new Promise((r) => setTimeout(r, Math.max(PICTURE_GATHER_MS, pictureSentAt + PICTURE_PACE_MS - Date.now()))); pictureSentAt = Date.now(); } });
-function inLine(l: Line, mint: string, f: Fetch): Promise<JupToken[]> {
+const firstLine = line({ turn: () => factsTurn(true), most: 100 }), restLine = line({ turn: () => factsTurn(false), most: 100 }), forPictures = line({ most: 100, turn: async () => { await new Promise((r) => setTimeout(r, Math.max(PICTURE_GATHER_MS, Math.min(PICTURE_PACE_MS, pictureSentAt + PICTURE_PACE_MS - Date.now())))); pictureSentAt = Date.now(); } });
+function inLine(l: Line, mint: string, f: Fetch, most = l.most): Promise<JupToken[]> {
   let w = l.waiting.get(f);
-  if (!w || w.mints.size >= 100) {
-    if (w && l.most !== undefined && w.mints.size >= l.most) return Promise.reject(new UpstreamError("jupiter: busy"));
+  if (w && w.mints.size >= most) return Promise.reject(busyError("jupiter"));
+  if (!w) {
     const mints = new Set<string>(), before = l.flying.get(f);
-    const rows = (async () => { await before?.catch(() => {}); await l.turn?.(); if (l.waiting.get(f)?.mints === mints) l.waiting.delete(f); return jupAsk([...mints].join(","), f); })();
+    const rows = (async () => { await before?.catch(() => {}); await l.turn(); if (l.waiting.get(f)?.mints === mints) l.waiting.delete(f); return jupAsk([...mints].join(","), f); })();
     w = { mints, rows }; l.waiting.set(f, w); l.flying.set(f, rows);
     rows.catch(() => {}).finally(() => { if (l.flying.get(f) === rows) l.flying.delete(f); });
   }
@@ -205,14 +217,23 @@ function inLine(l: Line, mint: string, f: Fetch): Promise<JupToken[]> {
   return w.rows.then((rows) => rows.filter((t) => t.id === mint));
 }
 /** the rows of tokens whose mints are known: no search by word, so nobody's searches stand in its way */
-export const jupByMints = async (mints: string[], f: Fetch = fetch): Promise<JupToken[]> => (await Promise.all(mints.map((m) => jupByMint(m, f)))).flat();
+export const jupByMints = async (mints: string[], f: Fetch = fetch, by: Asker = OURS): Promise<JupToken[]> => (await Promise.all(mints.map((m) => jupByMint(m, f, by)))).flat();
 /** the verified tokens that show this very name, for a search that cannot be asked now */
 export const knownByName = async (word: string, f: Fetch = fetch): Promise<string[]> => (await verifiedSymbols(f)).get(feedSymbol(reads(word), "").toUpperCase()) ?? [];
-const jupByMint = (mint: string, f: Fetch): Promise<JupToken[]> => cached(`jup:m:${mint}`, () => inLine(forFacts, mint, f), CACHE_MS, STALE_MS);
+/** which line a lookup stands in and whose it is. `pasted`: leaves room for quotes in the lookup that waits */
+interface Asker { share: MintShare; who?: string; pasted?: boolean }
+/** the server's own question about a list it knows */
+const OURS: Asker = { share: "first" }, ROOM_FOR_PASTED = 60;
+const jupByMint = (mint: string, f: Fetch, { share, who, pasted }: Asker): Promise<JupToken[]> => cached(`jup:m:${mint}`, async () => {
+  const l = share === "first" ? firstLine : restLine, most = pasted ? ROOM_FOR_PASTED : l.most;
+  if ((l.waiting.get(f)?.mints.size ?? 0) >= most) throw busyError("jupiter"); // before it is counted: who gets no place has used nothing
+  try { takeMint(share, who); } catch (e) { throw busyError("jupiter", e instanceof DexBusyError && e.own); }
+  return inLine(l, mint, f, most);
+}, CACHE_MS, STALE_MS);
 
 /** the picture the token search shows for this mint (the create page's source), or null. Throws UpstreamError when it could not be asked */
 export const tokenIconUrl = async (mint: string, f: Fetch = fetch): Promise<string | null> => {
-  const known = searches.get(`jup:m:${mint}`); // a search or a launch has just read it
+  const known = tokens.get(`jup:m:${mint}`); // a search or a launch has just read it
   const rows = known && Date.now() - known.at < CACHE_MS ? (known.value as Promise<JupToken[]>) : cached(`pic:${mint}`, () => inLine(forPictures, mint, f), CACHE_MS, STALE_MS);
   return (await rows)[0]?.icon ?? null;
 };
@@ -233,7 +254,7 @@ const quoteOf = (mint: string): QuoteCode | undefined => (Object.keys(QUOTES) as
 
 function dexPairs(mint: string, f: Fetch, share: DexShare, who?: string, now = false): Promise<Candidate[]> {
   return cached(`ds:${mint}`, async () => {
-    const raw = await getJson(DEXSCREENER + mint, (url, init) => dexFetch(String(url), init, f, share, who));
+    const raw = await getJson(DEXSCREENER + mint, (url, init) => dexFetch(String(url), init, f, share, who).catch((e) => { if (now && e instanceof DexBusyError && !e.own) return dexFetch(String(url), init, f, "running", who); throw e; }));
     if (!Array.isArray(raw)) throw new UpstreamError("api.dexscreener.com: unexpected answer");
     return raw.map(obj).flatMap((p): Candidate[] => {
       const base = obj(p.baseToken).address, quoteAddr = obj(p.quoteToken).address, liq = obj(p.liquidity);
@@ -418,8 +439,9 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
   const soft = <T>(mint: string, p: Promise<T>, fallback: T): Promise<T> => (partial ? p.catch((e) => { if (!(e instanceof UpstreamError)) throw e; unchecked.add(mint); if (e.busy) busy.add(mint); return fallback; }) : p);
   const rows = await Promise.all(mints.map(async (mint) => ({
     mint,
-    jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupByMint(mint, f), [])).find((t) => t.id === mint),
+    // the pools first: what that service's allowance turns away takes no place in the line for the names
     pairs: await soft(mint, dexPairs(mint, f, by.share ?? (partial ? "other" : "asked"), by.who, by.now), []),
+    jup: known.find((t) => t.id === mint) ?? (await soft(mint, jupByMint(mint, f, { share: by.now || by.share === "launch" || !by.who ? "first" : "rest", who: by.who }), [])).find((t) => t.id === mint),
   })));
   const accounts = await mainnetAccounts(rows.flatMap((r) => [r.mint, ...r.pairs.map((p) => p.pool)]), f, (a) => a);
   const found = rows.map(({ mint, pairs }) => pairs.flatMap((c): Found[] => {
