@@ -32,16 +32,19 @@ import { afterOrder } from "@/lib/engine/after-order";
 import { quoteFor } from "@/lib/engine/addons/views/quote";
 import { __clearProofsForTest, readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { limitsView } from "@/lib/engine/addons/views/limits";
+import { closeLineOf } from "@/lib/engine/addons/views/read";
+import { waitOf } from "@/lib/engine/addons/views/stake";
 import { fundingView } from "@/lib/engine/addons/views/funding";
-import { moneyInOut, paidIn, poolResult, poolWorth } from "@/lib/engine/addons/views/pool-book";
+import { feesOf, moneyInOut, paidIn, poolResult, poolWorth } from "@/lib/engine/addons/views/pool-book";
 import { planClaim, readEarnings } from "@/lib/engine/addons/launcher/earnings";
 import { launchSol } from "@/lib/engine/addons/token-launch/cost";
 import { planLpWithdraw, readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
-import { bufferState, planBufferAdd, planBufferAsk, planBufferTake } from "@/lib/engine/addons/buffer";
+import { bufferState, stakeNow, planBufferAdd, planBufferAsk, planBufferTake } from "@/lib/engine/addons/buffer";
 import { liqPriceCell } from "@/lib/engine/leg-health-copy";
 import { usedPct } from "@/components/lean/app/PositionCells";
 import { tokenLimitText, tokenPxText, tokensPer } from "@/lib/engine/per-token";
-import { percentText } from "@/components/lean/kit/figures";
+import { pct } from "@/components/lean/addons/fee-words";
+import { CLAIM_SOL } from "@/components/lean/addons/CreatorEarnings";
 import { rentSol } from "@/lib/rent";
 import { slotsToText } from "@/lib/engine/slot-time";
 import { invalidateReads } from "@/lib/engine/poll";
@@ -353,15 +356,15 @@ describe("aw18-figures-1227 unified real-program figure harness", () => {
       }
       if (e0.liquidityWaits > 10_000n) {
         countCheck("new-creator-net-omits-liquidity-waits");
-        const saidNetBefore = poolResult(worthBefore, { put: PUT, taken: 0n }) + (e0.claimable + e0.claimed);
-        const realNetBefore = saidNetBefore + e0.liquidityWaits;
-        record({
+        const fees0 = feesOf(e0), saidNetBefore = poolResult(worthBefore, { put: PUT, taken: 0n }) + fees0.toYou + fees0.toVault;
+        const realNetBefore = realNet; // nobody trades in between: a payout moves the fees, it makes none
+        if (abs(saidNetBefore - realNetBefore) > 10_000n) record({
           id: "NEW-CREATOR-LIQ-WAITS", page: "LeanCreatorMarket / Portfolio", check: "Net, with your fees (before Distribute) omits 48% liquidityWaits",
           known: false, impact: "worry", fn: "LeanCreatorMarket.tsx:60,66,100 + usePortfolio.ts:47-54",
           state: `4-part market with ${usd6(e0.liquidityWaits)} vault fees waiting in rewardAccrued before Distribute`,
           said: `net=${usd6(saidNetBefore)} (fees=${usd6(e0.claimable + e0.claimed)})`,
           real: `net=${usd6(realNetBefore)} (+ ${usd6(e0.liquidityWaits)} liquidityWaits)`,
-          diff: usd6(-e0.liquidityWaits), tolerance: "$0.01",
+          diff: usd6(saidNetBefore - realNetBefore), tolerance: "$0.01",
         });
       }
     }
@@ -690,11 +693,12 @@ describe("aw18-figures-1227 unified real-program figure harness", () => {
             }
           }
 
-          const lpPf = t.w.portfolio(t.pool.lpPortfolio);
-          const simLp = simulateRefresh(lpPf, new Map([[t.x.market.toBase58(), t.market()]]), t.w.slot);
+          // what the program counts (RiskController `freshEquity`): the trader settled first, then the vault, and of a gain only what the market pays. What it still owes the vault is not in it yet
+          const lpPf = t.w.portfolio(t.pool.lpPortfolio), key_ = t.x.market.toBase58(), own = simulateRefresh((await a.view())!.core!.portfolio, new Map([[key_, t.market()]]), t.w.slot);
+          const simLp = simulateRefresh(lpPf, own.ok ? own.markets : new Map([[key_, t.market()]]), t.w.slot);
           if (simLp.ok) {
-            const realLpEq = simLp.portfolio.capital + simLp.portfolio.totalLockedMm + simLp.portfolio.legs.reduce((acc, lg) => acc + lg.posPnl, 0n);
-            const saidLpEq = limMoved.lpEquity;
+            const realLpEq = simLp.portfolio.capital + simLp.portfolio.totalLockedMm;
+            const saidLpEq = (await a.limits()).lpEquity;
             if (abs(realLpEq - saidLpEq) > 100_000n) {
               noteWorst("lp-equity-unsettled", abs(realLpEq - saidLpEq), {
                 id: "NEW-VAULT-UNSETTLED", page: "MarketBar / MarketInfo / Portfolio / LeanMyMarkets",
@@ -841,18 +845,17 @@ describe("aw18-figures-1227 unified real-program figure harness", () => {
       const lim = await a.limits();
       const lv = limitsView(lim);
       const m = t.market();
-      const saidOpenMarginBps = m.imBps;
-      const realOpenMarginBps = lv.baseImrBps;
+      const saidOpenMarginBps = lv.baseImrBps, at = (bps: bigint) => (300n * U * BPS * U) / (bps * m.markPrice);
       await a.put(300n * U);
-      const r = await a.order(10n * U, true);
-      if (!r.ok && saidOpenMarginBps !== realOpenMarginBps) {
+      const r = await a.order(at((saidOpenMarginBps * 90n) / 100n), true), fine = await a.order(at((saidOpenMarginBps * 110n) / 100n), true);
+      if (r.ok || !fine.ok) {
         record({
           id: "NEW-MKT-OPEN-MARGIN", page: "MarketInfo", check: "Margin to open (Core imBps vs active RC baseImrBps)",
           known: false, impact: "worry", fn: "MarketInfo.tsx:72 (uses it.margins.imBps instead of limits.baseImrBps)",
-          state: "fresh user market ($10,000 vault, 2x leverage cap), trader tries $1,000 long with $300 (30% margin)",
+          state: "fresh user market ($10,000 vault, 2x leverage cap), $300 behind an order",
           said: `${(Number(saidOpenMarginBps) / 100).toFixed(1)}%`,
-          real: `${(Number(realOpenMarginBps) / 100).toFixed(1)}% (30% margin order REFUSED code=${r.code})`,
-          diff: `${(Number(realOpenMarginBps - saidOpenMarginBps) / 100).toFixed(1)} pp`,
+          real: `with a tenth less: ${r.ok ? "taken" : r.code}; with a tenth more: ${fine.ok ? "taken" : fine.code}`,
+          diff: "-",
           tolerance: "0.1 pp",
         });
       }
@@ -895,7 +898,7 @@ describe("aw18-figures-1227 unified real-program figure harness", () => {
           }
         }
       }
-      const fallbackLine = closeLine(t.market(), false);
+      const fallbackLine = closeLineOf({ margins: { imBps: t.market().imBps, mmBps: t.market().mmBps, maxMoveBps: t.market().maxMoveBps } as never, bySeat: true, limitsInput: null })!;
       const realLine = companions.poolOrders.closeLine(t.market());
       if (fallbackLine !== realLine) {
         record({
@@ -1019,15 +1022,15 @@ describe("aw18-figures-1227 unified real-program figure harness", () => {
       expect((deliver(t.w, [staker])(pTake.instructions, pTake.signers) as any).ok).toBe(true);
       const realGot = (t.w.tokens(ata) as bigint) - beforeTake;
 
-      if (stake.worth - realGot > 10_000n) {
+      if (abs(stakeNow(stake) - realGot) > 10_000n) {
         record({
           id: "NEW-STAKE-WORTH-CAPPED", page: "LeanStake / BufferPanel",
           check: "'Your stake' / 'Worth now' (stake.worth) while withdrawal is pending vs actual payout",
           known: false, impact: "worry", fn: "LeanStake.tsx:69 + BufferPanel.tsx:53 (shows uncapped stake.worth instead of quotePayout)",
           state: "staked $500, requested withdraw, fees distributed into fund during wait, then withdrew",
-          said: `Your stake / Worth now = ${usd6(stake.worth)}`,
+          said: `Your stake / Worth now = ${usd6(stakeNow(stake))}`,
           real: `actual withdrawal payout = ${usd6(realGot)} (capped at request time)`,
-          diff: usd6(stake.worth - realGot), tolerance: "$0.01",
+          diff: usd6(stakeNow(stake) - realGot), tolerance: "$0.01",
         });
       }
     }
@@ -1036,7 +1039,7 @@ describe("aw18-figures-1227 unified real-program figure harness", () => {
     {
       countCheck("c6-stake-cooldown-vs-delay");
       const cool = 6_000n, delay = 1_000n;
-      const saidText = slotsToText(delay), realText = slotsToText(cool);
+      const saidText = slotsToText(waitOf({ withdrawDelaySlots: delay, cooldownSlots: cool })), realText = slotsToText(cool);
       if (saidText !== realText) {
         record({
           id: "NEW-STAKE-COOLDOWN", page: "LeanStake", check: "'Withdraw takes' column ignores cooldownSlots",
@@ -1098,12 +1101,12 @@ describe("aw18-figures-1227 unified real-program figure harness", () => {
         });
       }
       const threeAtaSol = rentSol(165, 165, 165);
-      if (threeAtaSol - 0.002 > 0.001) {
+      if (threeAtaSol > Number(CLAIM_SOL) || Number(CLAIM_SOL) - threeAtaSol > 0.001) {
         record({
           id: "NEW-CLAIM-SOL-UNDER", page: "CreatorEarnings", check: "'A market's first claim can cost about 0.002 SOL (a token account)'",
           known: false, impact: "worry", fn: "CreatorEarnings.tsx:95 + planClaim (launcher/earnings.ts:116)",
           state: "first Distribute when protocolTok, creatorTok, and bufTok ATAs do not exist yet (3 x 165B at 5080 lamports/byte)",
-          said: "~0.002 SOL (1 token account)",
+          said: `up to ${CLAIM_SOL} SOL`,
           real: `${threeAtaSol.toFixed(4)} SOL (up to 3 ATAs created by planClaim)`,
           diff: `+${(threeAtaSol - 0.002).toFixed(4)} SOL`, tolerance: "0.001 SOL",
         });
@@ -1148,7 +1151,7 @@ describe("aw18-figures-1227 unified real-program figure harness", () => {
       t.walk(120n * U);
       const v0 = (await a.view())!;
       const resolvedMkt = { ...v0.core!.market, status: STATUS.RESOLVED, resolvedNum: 1n, resolvedDen: 2n };
-      const fakePf = { ...v0.core!.portfolio, legs: [{ ...v0.core!.portfolio.legs[0]!, rawBasis: 0n, posPnl: 200n * U }] };
+      const fakePf = { ...v0.core!.portfolio, totalLockedMm: 0n, legs: [{ ...v0.core!.portfolio.legs[0]!, rawBasis: 0n, lockedMm: 0n, posPnl: 200n * U }] }; // a leg without a position locks nothing
       const acc = t.ctx.lean.accountOf(v0.seat.portfolio, fakePf, new Map([[t.x.market.toBase58(), resolvedMkt]]), v0.core!.slot);
       const realFree = freeOf(acc, null, { portfolio: fakePf, key: t.x.market, market: resolvedMkt, slot: v0.core!.slot })!;
       const realClaimable = fakePf.capital + claimable(resolvedMkt, 200n * U);
@@ -1167,11 +1170,11 @@ describe("aw18-figures-1227 unified real-program figure harness", () => {
     // --- C11: Fractional fee split bps rounded by dp:0 ---
     {
       countCheck("c11-fractional-bps-rounding");
-      const saidCreator = percentText(1250 / 100, { dp: 0 });
-      if (saidCreator === "13%") {
+      const saidCreator = pct(1_250n);
+      if (saidCreator !== "12.5%") {
         record({
           id: "NEW-FEE-SPLIT-DP0", page: "LeanCreatorMarket / LeanStake", check: "Fee split percentages with fractional bps (e.g. 12.5%)",
-          known: false, impact: "worry", fn: "LeanCreatorMarket.tsx:154-156 + LeanStake.tsx:70 (percentText(..., { dp: 0 }))",
+          known: false, impact: "worry", fn: "pct (addons/fee-words.ts)",
           state: "fee share = 1250 bps (12.5%)", said: saidCreator, real: "12.5%", diff: "+0.5%", tolerance: "exact bps",
         });
       }

@@ -97,7 +97,7 @@ type Claim = ReturnType<typeof useClaim>;
 export const Said: FC<{ c: Claim; of: string }> = ({ c, of }) => (c.said?.of === of ? <p data-testid={`earnings-said-${of}`} className={c.said.bad ? "mt-2 text-label text-short" : "sr-only"}>{c.said.text}</p> : null);
 
 /** planClaim makes the token accounts that are missing: the protocol's, the creator's and the insurance fund's. Rounded up, with the network fee in it */
-const CLAIM_SOL = (Math.ceil(rentSol(165, 165, 165) * 10_000) / 10_000).toFixed(4);
+export const CLAIM_SOL = (Math.ceil(rentSol(165, 165, 165) * 10_000) / 10_000).toFixed(4);
 const share = (l: readonly Earnings[]) => `${l.every((e) => e.shareBps === l[0]!.shareBps) ? pct(l[0]!.shareBps) : "A part"} of the trading fees comes to your wallet by itself once a market has collected $1; Claim pays what waits now.${l.every((e) => e.liquidityBps === 0n) ? "" : ` Another ${l.every((e) => e.liquidityBps === l[0]!.liquidityBps) ? pct(l[0]!.liquidityBps) : "part"} goes into your vault in ${l.length === 1 || l.every((e) => e.liquidityBps > 0n) ? "the market" : "some of the markets"} with every payout.`} A market's first claim can cost up to ${CLAIM_SOL} SOL (up to three token accounts). Spread is not here: it goes straight into your vault.`;
 
 /** above several markets: everything that waits in them */

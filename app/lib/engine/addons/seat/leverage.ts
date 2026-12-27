@@ -32,7 +32,7 @@ export function opening(l: Lever, qty: bigint, keep = HEADROOM_BPS): Opening | n
   // the program counts the room at the mark (`priced`); a price that moves takes a little of it
   if (!previewOrder(input, { buys: l.buys, qty: total + (qty * keep) / BPS, equity: HUGE }).ok) return null;
   const px = at.execPrice, gap = l.buys ? px - l.mark : l.mark - px;
-  const cost = cdiv(qty * px * l.feeBps, U * BPS) + (gap > 0n ? cdiv(total * gap, U) : 0n), left = l.money - cost;
+  const cost = cdiv(qty * l.mark * l.feeBps, U * BPS) + (gap > 0n ? cdiv(total * gap, U) : 0n), left = l.money - cost;
   if (left <= 0n) return null;
   // the margin is counted at the mark too, at the rate of a side as full as it is there: at the lower price of a sell the side would look emptier and the rate lower than the program's
   if (!previewOrder(input, { buys: l.buys, qty: total, equity: (left * (BPS - keep)) / BPS }).ok) return null;
