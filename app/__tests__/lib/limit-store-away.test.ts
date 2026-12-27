@@ -97,6 +97,17 @@ describe("the limit store away", () => {
     await s.close();
   });
 
+  it("gone: the closed dex's faucet is closed too, before anything is asked of the chain", async () => {
+    point(await gone());
+    vi.doMock("@/app/api/lean/faucet/core", () => ({ claim: vi.fn(), faucetEnabled: vi.fn(), readFaucetKey: () => ({}), sameOrigin: () => true, faucetUnits: () => 0n }));
+    const { POST } = await import("@/app/api/lean/faucet/route");
+    const core = await import("@/app/api/lean/faucet/core");
+    const res = await POST(new NextRequest("http://localhost/api/lean/faucet", { method: "POST", body: JSON.stringify({ wallet: "W", mint: "M" }) }));
+    expect(res.status).toBe(429);
+    expect(core.claim).not.toHaveBeenCalled();
+    vi.doUnmock("@/app/api/lean/faucet/core");
+  });
+
   it("not set up (local, CI): the faucet counts in memory as before", async () => {
     vi.stubEnv("UPSTASH_REDIS_REST_URL", "");
     vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "");
