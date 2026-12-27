@@ -41,6 +41,8 @@ test("a new wallet: from the start page to its first trade", async ({ page, cont
   await expect(page.getByRole("link", { name: /start trading/i }).first()).toBeVisible({ timeout: 60_000 }); await mark(page, r, "start page");
   await press(r, page.getByRole("link", { name: /start trading/i }).first());
   await expect(id(page, "seat-ticket").or(id(page, "lean-trade-side")).or(id(page, "lean-order-bar")).first()).toBeVisible({ timeout: 120_000 }); await mark(page, r, "trade page");
+  // without a wallet an amount can be typed and read; the page stays (27 Dec: it was gone). Not counted: this journey does not need it
+  if (await id(page, "seat-money").isVisible()) { await id(page, "seat-money").fill("100"); await expect(id(page, "seat-size")).toContainText("$", { timeout: 30_000 }); await expect(id(page, "seat-money")).toHaveValue("100"); await id(page, "seat-money").fill(""); console.log("OK   a visitor typed an amount"); }
   await connect(page, r, "seat-ticket"); await mark(page, r, "connected");
   // on a phone the ticket stands behind Long and Short
   const side = process.env.LONGTAIL_SIDE === "short" ? "short" : "long";

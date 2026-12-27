@@ -90,8 +90,8 @@ it.skipIf(!SDK).each([[1_000n, 140, 25, 1.7, 100_000n], [2_500n, 0, 100, 1.2, 10
     expect(await turned(s, t, cap, tokens), `long ${long} tokens ${tokens}`).toMatchObject({ named: true, why: "Too large right now", sent0: false, inUsd: !tokens, stop: null, sends: true, over: false, fills: true });
   }
 }, 180_000);
-it.skipIf(!SDK)("a position turned round, the other side full: no figure is named, the sentence says that the side is full", async () => {
-  const s = await scene(CAP), t = await s.trader(); await t.put(80n * U); expect(await t.order((60n * U * U) / s.mark(), false)).toMatchObject({ ok: true }); await fill(s, true, 199n * U); up(s, 300); const r = await turned(s, t, CAP, false); expect(r).toMatchObject({ named: false, sent0: false }); expect(r.said).toMatch(/^This side of the market is full right now\./);
+it.skipIf(!SDK).each([[199n, 300], [197n, 0]] as const)("a position turned round, others hold $%i of the other side's 200, the price up %i bps: no room for the smallest order there, so no figure is named and the sentence says that the side is full", async (usd, move) => {
+  const s = await scene(CAP), t = await s.trader(); await t.put(80n * U); expect(await t.order((60n * U * U) / s.mark(), false)).toMatchObject({ ok: true }); await fill(s, true, usd * U); up(s, move); const r = await turned(s, t, CAP, false); expect(r).toMatchObject({ named: false, sent0: false }); expect(r.said).toMatch(/^This side of the market is full right now\./);
 }, 60_000);
 
 // ---- by dice

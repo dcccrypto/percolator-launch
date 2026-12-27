@@ -109,8 +109,8 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   // money that is chosen has to carry the size by itself; a size without it only has to be one the program takes
   const after = adds && chosen !== null ? part : part ?? all;
   const over = opens && added > 0n && (lever ? !after : max !== null && max > 0n && q! * 100n > max * 101n);
-  /** turned round, and nothing of the other side can be had: `max` is only what the order closes */
-  const onlyCloses = turns > 0n && max === turns, most = max === null ? "" : inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`, tooBig = over && max !== null && max > 0n && !onlyCloses ? turns > 0n ? `This order is too large: up to ${most} right now.` : `The most you can open ${adds && chosen ? `with ${usd(chosen)}` : "now"} is about ${most}.` : null;
+  /** turned round, and no smallest order of the other side can be had: `max` is only what the order closes */
+  const onlyCloses = turns > 0n && max !== null && max >= turns && max - turns < (fewestQ || 1n), most = max === null ? "" : inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`, tooBig = over && max !== null && max > 0n && !onlyCloses ? turns > 0n ? `This order is too large: up to ${most} right now.` : `The most you can open ${adds && chosen ? `with ${usd(chosen)}` : "now"} is about ${most}.` : null;
   // the side has room for less than the amount: the rest of the money would leave the wallet and buy nothing. `fits` is the least money that makes the order the room takes
   const fits = adds && chosen !== null && bet && range && range.most > 0n && range.max < 1 && roomLeft(whole(chosen), range.most) !== null ? safe(() => moneyToFill(whole, range.most, chosen)) : null;
   const tooMuch = fits !== null && fits < chosen! ? `There is room for less than that here. Put in ${usd(fits)} or less.` : null;
@@ -147,7 +147,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const takeShare = (p: number) => { const text = p <= 0 ? "" : asText(p >= 100 ? turns : (turns * BigInt(Math.round(p))) / 100n); setAllOf(p >= 100 ? { at: here, by: mine58, held: turns, text } : null); box.type(text); };
   const shown = uses !== null && uses > 0n ? { uses, lev: after ? after.levX100 : null } : null;
   const moneyBox = { locked: cashBox.locked || box.locked, type: cashBox.type, text: money ?? "", usable, freeHere: cents(freeHere), adds: paying, /** one press puts in what there is room for */ less: stop !== null && stop === tooMuch && fits! <= usable ? fits : null };
-  const liq = after && cost?.opens && it.margins && it.limitsInput ? afterOrder({ held, buys, qty: q!, px: cost.px, mark: it.markPrice, feeBps: cost.feeBps, mmBps: closeLine(it.margins, !!it.limitsInput.book), minMm: it.limitsInput.market.minMm, imBps: it.margins.imBps, equity: noSeat ? behind : view!.account.equity + paying, others: false }).liq : null;
+  const liq = after && cost?.opens && it.margins && it.limitsInput ? afterOrder({ held, buys, qty: q!, px: cost.px, mark: it.markPrice, feeBps: cost.feeBps, mmBps: closeLine(it.margins, !!it.limitsInput.book), minMm: it.limitsInput.market.minMm, imBps: it.margins.imBps, equity: view && !noSeat ? view.account.equity + paying : behind, others: false }).liq : null;
   const verb = buys ? "Buy" : "Short", amount = notional ? usd(nearCent(notional)) : "";
   // an order larger than what is held on the other side ends in a smaller position than its size, and the spread is paid on all of it: both are said before the press, and the button names the position that is left
   const flips = opens && turns > 0n, worth = (v: bigint) => usd(nearCent((v * base) / 1_000_000n)), was = held > 0n ? "long" : "short", will = buys ? "long" : "short";
