@@ -6,10 +6,10 @@ import type { IconName } from "../kit/base";
 export interface Place { href: string; label: string; icon: IconName; /** the paths that belong to it */ on: readonly string[] }
 export const MAIN: readonly Place[] = [
   { href: "/trade", label: "Trade", icon: "chart", on: ["/trade"] }, { href: "/markets", label: "Markets", icon: "list", on: ["/markets"] },
-  { href: "/create", label: "Launch", icon: "rocket", on: ["/create"] }, { href: "/portfolio", label: "Portfolio", icon: "person", on: ["/portfolio", "/wallet", "/my-markets"] },
+  { href: "/create", label: "Launch", icon: "rocket", on: ["/create"] }, { href: "/stake", label: "Stake", icon: "safe", on: ["/stake"] }, { href: "/portfolio", label: "Portfolio", icon: "person", on: ["/portfolio", "/wallet", "/my-markets"] },
 ];
 /** the order of the thumb: the list first */
-export const PHONE: readonly Place[] = [MAIN[1]!, MAIN[0]!, MAIN[2]!, MAIN[3]!];
+export const PHONE: readonly Place[] = [MAIN[1]!, MAIN[0]!, MAIN[2]!, MAIN[3]!, MAIN[4]!];
 export const MORE: readonly { href: string; label: string }[] = [
   { href: "/faucet", label: "Get test money" }, { href: "/analytics", label: "Statistics" }, { href: "/leaderboard", label: "Leaderboard" }, { href: "/earn/risk", label: "Risks" }, { href: "/developers", label: "Developers" },
 ];

@@ -29,10 +29,10 @@ export const LeanCreate = page("create", () => import("./pages/LeanCreate"));
 export const LeanMyMarkets = page("my-markets", () => import("./pages/LeanToMyMarkets")); // a part of the portfolio
 /** one market for the wallet whose money is its pool */
 export const LeanCreatorMarket = page("my-markets", () => import("./pages/LeanCreatorMarket"));
-/** /earn, /earn/<market> and /stake are not offered on the Lean engine */
-export const LeanEarn = page("earn", () => import("./pages/LeanToMyMarkets"));
+/** the old addresses of earning, /earn and /earn/<market>, lead to /stake */
+export const LeanEarn = page("earn", () => import("./pages/LeanToStake"));
 export const LeanEarnRisk = page("earn/risk", () => import("./pages/LeanEarnRisk"));
-export const LeanStake = page("stake", () => import("./pages/LeanToMyMarkets"));
+export const LeanStake = page("stake", () => import("./pages/LeanStake"));
 export const LeanLeaderboard = page("leaderboard", () => import("./pages/LeanLeaderboard"));
 export const LeanAnalytics = page<{ market?: string }>("analytics", () => import("./pages/LeanAnalytics"));
 export const LeanFaucet = page("faucet", () => import("./pages/LeanFaucet"));

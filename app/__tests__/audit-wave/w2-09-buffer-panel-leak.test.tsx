@@ -62,14 +62,14 @@ describe("aw2-09: BufferPanel leaks Wallet A's action status ('said') onto Walle
     const { rerender } = render(<BufferPanel ctx={{} as any} wallet={wA} market={mkt} />, { wrapper: wrap });
     await waitFor(() => expect(screen.getByTestId("buffer-ask")).toBeTruthy());
     fireEvent.click(screen.getByTestId("buffer-ask"));
-    await waitFor(() => expect(screen.getByTestId("buffer-said").textContent).toContain("Asked."));
+    await waitFor(() => expect(screen.getByTestId("buffer-said").textContent).toContain("Withdrawal asked."));
 
     // Switch to Wallet B (same market card on /my-markets or BufferAdd on /trade)
     mocks.wallet = { publicKey: wB, signTransaction: async (t) => t };
     rerender(<BufferPanel ctx={{} as any} wallet={wB} market={mkt} />);
     await waitFor(() => expect(screen.queryByTestId("buffer-ask")).toBeNull());
 
-    // Wallet B has NO loss buffer and never pressed anything — must NOT see Wallet A's panel or "Asked." message!
+    // Wallet B has NO loss buffer and never pressed anything — must NOT see Wallet A's panel or "Withdrawal asked." message!
     expect(screen.queryByTestId("buffer-said")).toBeNull();
   });
 });
