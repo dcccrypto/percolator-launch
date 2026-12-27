@@ -7,9 +7,10 @@ import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAd
 import { companions, simulateRefresh, startWindDown, type Portfolio } from "@percolator/lean";
 import nacl from "tweetnacl";
 import { readSeatView } from "@/lib/engine/addons/seat/read";
+import { planLeave } from "@/lib/engine/addons/seat/plans";
 import { sendLeave } from "@/lib/engine/addons/seat/send-leave";
 import { runPlan } from "@/lib/engine/addons/context";
-import { leftText, whyNot } from "@/lib/engine/addons/seat/words";
+import { OUT_ALREADY, leftText, whyNot } from "@/lib/engine/addons/seat/words";
 import { markRefusedAfterSigning } from "@/lib/error-text";
 import { __clearProofsForTest } from "@/lib/engine/addons/views/rc";
 import { invalidateReads } from "@/lib/engine/poll";
@@ -89,6 +90,10 @@ describe.skipIf(!SDK)("what the chain refuses once or always, by what is in the 
   }, 120_000);
   it.each([106, 126])("no gain at all, and the price stays too old (%i): six windows as with every press, no second round", async (code) => {
     const t = await flat(), r = await t.press(calm, () => no(code)); expect(r.codes).toHaveLength(6); expect(r.said).not.toBe("");
+  }, 120_000);
+  it("another tab takes all of it out while the window is open: the press says that the money is out", async () => {
+    const t = await flat(), all = async () => { for (const o of [{ stays: true }, {}]) { const p = await planLeave({ ctx: t.ctx, pool: t.x.keys, wallet: t.me, held: 0n, ...o }) as any; expect((deliver(t.w, [t.wallet])(p.instructions, p.signers) as any).ok).toBe(true); invalidateReads(); } };
+    const r = await t.press(async () => { if (await t.view()) await all(); }); expect(r).toMatchObject({ said: OUT_ALREADY }); expect(r.codes).toHaveLength(1); expect(r.got).toBeGreaterThan(500n * U); expect(await t.view()).toBeNull();
   }, 120_000);
   it.each([108, 119, 122])("signed bytes that went out more than once and were refused then (%i): the wallet is not opened again", async (code) => {
     const t = await scene(1, 80n * U), r = await t.press(calm, () => markRefusedAfterSigning(no(code))); expect(r.codes).toEqual(["no"]); expect(r.got).toBe(0n); expect(r.said).not.toBe("");

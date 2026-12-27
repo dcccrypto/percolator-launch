@@ -77,7 +77,7 @@ export const NOT_FINISHED = "You have a market on this token that is not open ye
 export const OPEN_ELSEWHERE = "You have an unopened market on this token, with your money in it, from another browser. Finish it there, or withdraw your stake in your portfolio. For a second one, press Launch again.";
 export const OPEN_UNTOLD = "You have an unopened market with your money in it, maybe on this token. Finish it where you started, or withdraw your stake in your portfolio. To launch anyway, press Launch again.";
 export const JUST_OPENED = "Your market on this token just opened elsewhere. No second one was paid for. For another, press Launch again.";
-export const UNCHECKED = "Your other markets could not be checked, so nothing was paid. Press Launch again.";
+export const UNCHECKED = "Your other markets could not be checked, so no market was paid for. Press Launch again.";
 /** the refusals a creator can meet in the price step, in plain words */
 const PLAIN: Record<number, string> = {
   983: ROSE, 300: PRICE_GONE, 965: PRICE_GONE, 301: "The price servers disagree by too much right now. Nothing more was sent. Press Finish launch again in a minute.",

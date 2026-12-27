@@ -34,6 +34,8 @@ export const NOTHING_LEFT = "Nothing is left of this position. An account on the
 /** the market has ended with a position in it (Core: winding down or later): no order is taken any more, everybody leaves at the last price */
 export const ENDED = "This market has ended. No order is taken any more: take your position out at the market's last price, and your money goes to your wallet.";
 /** a gain that the market has not paid yet */
+/** pressed in a tab that still shows the money, after another one sent it out: only its owner closes an account, and only an empty one */
+export const OUT_ALREADY = "Your account here is closed already, and its money went to your wallet. Reload the page.";
 export const GAIN_WAITS = "Nothing can go to your wallet right now: the market still owes you your gain. It is paid as others settle their losses.";
 export const OWED = "The market still owes you a gain. It is paid as others settle their losses: come back for it later, it stays yours.";
 /** nobody has priced the market for longer than Core allows */
