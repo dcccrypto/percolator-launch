@@ -78,9 +78,9 @@ export function useTradePage(marketProp?: string) {
   const valid = useMemo(() => { try { return market ? new PublicKey(market).toBase58() : null; } catch { return undefined; } }, [market]);
   // /trade without an address opens on the first market that trades now and STAYS there: the list changes its order with every trade, and a price can go quiet, but the
   // person has typed a size for the market they see
-  const typedFor = useTypedOwner("order");
+  const typedFor = useTypedOwner("seat-first", "order");
   const [opened, setOpened] = useState<string | null>(null);
-  const want = valid ?? opened ?? typedFor; // typedFor: a size was typed, the page was left and opened again
+  const want = valid ?? opened ?? typedFor; // typedFor: an amount or a size was typed, the page was left and opened again
   const unanswered = useAfter(!app.adapter, UNANSWERED_MS);
   const it = useMemo(() => {
     if (!m.items) return undefined;

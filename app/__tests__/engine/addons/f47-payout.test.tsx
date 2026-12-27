@@ -73,6 +73,18 @@ describe("after a close the money goes to the wallet", () => {
     const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }); let go!: () => void; m.seatOrder.mockImplementation(() => new Promise((ok) => { go = () => { chain = { ...chain, size: 0n, seq: 2n }; ok({ kind: "filled", fill: { sig: "f", px: P, qty: 100n * U, slot: 101n } }); }; }));
     let done!: Promise<unknown>; act(() => { done = r.result.current.trade({ buys: false, qty: 100n * U, worst: P, reduceOnly: true } as never); }); await waitFor(() => expect(m.seatOrder).toHaveBeenCalled()); r.unmount(); go(); await done; await new Promise((x) => setTimeout(x, 100)); expect(m.planLeave).not.toHaveBeenCalled(); expect(m.runPlan).not.toHaveBeenCalled();
   });
+  it("the page knows at once that the account is closed: the next press makes a new one with its whole amount, and no read is older than the pay-out", async () => {
+    const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }), reads = m.readSeatView.getMockImplementation()!; let gone = false; fills({ size: 0n });
+    m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => { const p = await plan(); gone = true; return { signature: "out", plan: p }; });
+    m.readSeatView.mockImplementation(async (...a: unknown[]) => (gone && a[3] !== undefined ? null : reads(...a))); // a node's copy from before it still has the account; only a read from that slot on has not
+    await reduce(r, 100n * U); expect(r.result.current.view).toBeNull(); expect(m.readSeatView.mock.calls.at(-1)![3]).toBe(101n); expect(r.result.current.view).toBeNull();
+    m.seatOrder.mockClear(); m.planEnter.mockClear(); m.readSeatView.mockImplementation(reads); fills({ size: 10n * U }); await act(async () => { await r.result.current.trade({ buys: true, qty: 10n * U, worst: P, reduceOnly: false } as never, { amount: 50n * U }); }); expect(m.planEnter.mock.calls[0]![0]).toMatchObject({ amount: 50n * U }); expect(m.seatOrder).toHaveBeenCalledTimes(1);
+  });
+  it("a press that counted on an account that is gone: nothing goes out, the right reason is said, and the page then shows no account", async () => {
+    const r = await start({ size: 0n, equity: 80n * U, seq: 1n }); m.readSeatView.mockResolvedValue(null); vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000); // too old to be known: the press reads
+    await act(async () => { await r.result.current.trade({ buys: true, qty: 10n * U, worst: P, reduceOnly: false } as never); }); vi.mocked(Date.now).mockRestore(); expect(m.seatOrder).not.toHaveBeenCalled();
+    expect(r.result.current.status).toMatchObject({ tone: "bad", moved: false, text: "Your account here is closed by now, so nothing was sent. Press again." }); expect(r.result.current.view).toBeNull();
+  });
   it("an order that opens takes nothing out", async () => {
     const r = await start({ size: 0n, equity: 80n * U, seq: 1n }); fills({ size: 10n * U }); await act(async () => { await r.result.current.trade({ buys: true, qty: 10n * U, worst: P, reduceOnly: false } as never); }); expect(m.seatOrder).toHaveBeenCalledTimes(1); expect(m.planLeave).not.toHaveBeenCalled();
   });
