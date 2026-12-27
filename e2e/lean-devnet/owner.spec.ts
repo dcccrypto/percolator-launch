@@ -91,7 +91,8 @@ test("an owner's money, on the creator's page and the portfolio", async ({ page,
     try { await expect(no).toBeVisible({ timeout: 45_000 }); word = (await no.innerText()).replace(/\s+/g, " "); await expect(page.locator("body")).not.toContainText("Failed to fetch"); await shot(page, "network-off", false); } finally { await page.context().setOffline(false); }
     await expect(press).toBeEnabled({ timeout: 60_000 }); const sent = signer.approvals; await press.click(); await expect(page.locator('[data-testid^="lpw-result-"]').first()).toHaveAttribute("data-kind", "sent", { timeout: 90_000 }); const t = Date.now();
     // the balance, the pool and what is not paid in yet are of one moment within seconds, not after the next minute's look
-    await expect.poll(async () => [Math.round(was - num(await worth.innerText())), Math.round(was - Number(await row.getAttribute("data-capital")) / 1e6), await id(page, "creator-result-due").count()], { timeout: 8_000, intervals: [250] }).toEqual([50, 50, 0]);
+    const seen: string[] = [], look = async () => { const w = await worth.innerText(), c = Number(await row.getAttribute("data-capital")) / 1e6, due = await id(page, "creator-result-due").count(), now = `${w} ${c} ${due}`; if (!seen.at(-1)?.endsWith(now)) seen.push(`${((Date.now() - t) / 1000).toFixed(1)} s: ${now}`); return [Math.round(was - num(w)), Math.round(was - c), due]; };
+    try { await expect.poll(look, { timeout: 8_000, intervals: [250] }).toEqual([50, 50, 0]); } catch (e) { console.log(`     before ${was}; ${seen.join(" | ")}`); throw e; }
     expect(signer.approvals - sent).toBe(1); return `${word} | then $50 out, every figure right ${((Date.now() - t) / 1000).toFixed(1)} s after "sent" (${sent - a} approvals while off)`;
   });
   await step(page, "take the liquidity out", async () => {
