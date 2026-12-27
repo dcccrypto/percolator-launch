@@ -27,7 +27,7 @@ export const Field = forwardRef<HTMLInputElement, Rest & {
           aria-invalid={error ? true : undefined} aria-describedby={line ? `${at}-l` : undefined} className="fig min-w-0 flex-1 bg-transparent text-xl font-medium text-ink outline-none placeholder:text-mark" />
         {onUnit ? <button data-k="unit" type="button" data-testid={unitTestid} aria-label={unitLabel} disabled={disabled || readOnly} onClick={onUnit} className={`relative flex shrink-0 cursor-pointer items-center gap-1 rounded-[3px] text-soft before:absolute before:-inset-2 before:content-[''] hover:text-ink disabled:cursor-not-allowed ${ringIn}`}>{unit}<Icon name="swap" size={12} className="text-act" /></button> : unit ? <span className="shrink-0 text-soft">{unit}</span> : null}
       </div>
-      {line ? <div id={`${at}-l`} data-testid={errorTestid} role={error ? "alert" : undefined} className={`min-h-[18px] truncate text-[12px] ${error ? "text-short" : "text-soft"}`}>{error || hint}</div> : null}
+      {line ? <div id={`${at}-l`} data-testid={errorTestid} role={error ? "alert" : undefined} className={`min-h-[18px] text-[12px] ${error ? "truncate text-short" : "text-soft"}`}>{error || hint}</div> : null}
     </div>
   );
 });
