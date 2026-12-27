@@ -30,7 +30,9 @@ describe.skipIf(!HERE)("a launch that stops on the way", () => {
   };
 
   it.concurrent("closed before the market: nothing was paid, nothing is unfinished", async () => {
-    for (const at of ["check", "feed", "market"] as const) { const u = await c.user(); await expect(launchTokenFlow(closedAt(u, at), args())).rejects.toThrow(Closed); expect(await u.bal()).toBe(HAS); expect(u.approvals).toEqual([]); expect(await left(u)).toEqual([]); }
+    for (const at of ["check", "feed", "market"] as const) { const u = await c.user(), stopped = () => launchTokenFlow(closedAt(u, at), args()).then(() => null, (e: Error) => e); let e = await stopped();
+      for (let i = 0; i < 5 && /just created/.test(e?.message ?? ""); i++) { await later(3_000); e = await stopped(); } // the row beside this one has just made the token's feed: "try again in a few seconds" is right
+      expect(e).toBeInstanceOf(Closed); expect(await u.bal()).toBe(HAS); expect(u.approvals).toEqual([]); expect(await left(u)).toEqual([]); }
   }, 90_000);
 
   it.concurrent("closed between the market and its price: the same browser finishes it, another one says where", async () => {
