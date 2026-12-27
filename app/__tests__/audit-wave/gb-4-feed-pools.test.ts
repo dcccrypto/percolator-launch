@@ -79,7 +79,7 @@ describe("F37: the token's own pools decide, Jupiter's number stops nothing", ()
   it("a sleeping feed whose two pools have parted is not woken: the servers would post nothing", async () => {
     const { mint, pools } = w.add({ pools: two }); c.fund(mint); expect((await ask(mint)).status).toBe("created");
     reprice(mint, pools[1]!, 1.03); sleep(); const n = c.sent.length;
-    expect(await ask(mint)).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/two pools .* more than 2% apart/)] }); expect(c.sent).toHaveLength(n);
+    expect(await ask(mint)).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/more than 2% from .* from each other/)] }); expect(c.sent).toHaveLength(n);
   });
   it("of three the servers take the middle one, so one that has parted does not keep the feed asleep", async () => {
     const { mint, pools } = w.add({ pools: [...two, { dex: "r4", liq: 45_000, price: 0.01 }] }); c.fund(mint); expect((await ask(mint)).status).toBe("created");

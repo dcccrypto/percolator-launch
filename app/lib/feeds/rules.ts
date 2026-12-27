@@ -104,19 +104,29 @@ export function capFor(pools: PoolFact[], cfg: Pick<RuleConfig, "leastCapUsd">):
 /** Meteora DLMM: the price is where one bin is, and with next to nothing in that bin anybody moves it for nothing. Whoever filled it can empty it later, and nothing that reads our prices looks into the bins */
 const UNREAD: DexCode = "md";
 
-export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
-  const pools = f.pools.filter((p) => p.dex !== UNREAD);
-  // the pushers post nothing while two sources are further apart than this
-  const agree = (a: PoolFact, b: PoolFact) => Math.abs(a.priceUsd - b.priceUsd) <= cfg.maxDisagreement * Math.min(a.priceUsd, b.priceUsd) + 1e-12 * a.priceUsd;
+/** two prices that the price servers would not take together */
+export const apart = (a: number, b: number, most: number): boolean => Math.abs(a - b) > most * Math.min(a, b) + 1e-12 * a;
+
+/**
+ * Where a token's own pools stand. The price is the one of those pools that say different things that holds the most money (the deeper on a tie). No price from outside decides it, as none does on
+ * the price servers. `backed`: the pools with real money on both sides, deepest first; `aged`: the old enough of them, as soon as one is
+ */
+export function ownPrice(pools: PoolFact[], cfg: Pick<RuleConfig, "maxDisagreement" | "minQuoteSideUsd" | "minAgeHours">, nowMs: number) {
+  const agree = (a: PoolFact, b: PoolFact) => !apart(a.priceUsd, b.priceUsd, cfg.maxDisagreement);
   // pools with real money on both sides (any other is pushed for next to nothing), deepest first
   const backed = pools.filter((p) => Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= cfg.minQuoteSideUsd).sort((a, b) => counted(b) - counted(a));
   // each of them old enough itself, as soon as one is: a pool made a minute ago would stay a source of this price for good, and its maker could take it off the price
   const old = (p: PoolFact) => p.createdAtMs !== null && nowMs - p.createdAtMs >= cfg.minAgeHours * 3_600_000;
   const aged = backed.some(old) ? backed.filter(old) : backed;
-  // the price is the token's own pools': of those that say different things, the ones that hold the most together (the deeper on a tie). No price from outside decides it, as none does on the price
-  // servers. Only pools on it and old enough count for the floor, the tier, the cap and the sources
   const readable = aged.filter((p) => p.feeBp !== null), held = (a: PoolFact) => total(aged.filter((p) => agree(a, p)));
   const ref = (readable.length ? readable : aged).reduce<PoolFact | undefined>((best, p) => (best && held(best) >= held(p) ? best : p), undefined);
+  return { backed, aged, old, agree, ref };
+}
+
+export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
+  const pools = f.pools.filter((p) => p.dex !== UNREAD);
+  // only pools on the token's own price and old enough count for the floor, the tier, the cap and the sources
+  const { backed, aged, old, agree, ref } = ownPrice(pools, cfg, nowMs);
   const onPrice = (p: PoolFact) => !!ref && agree(ref, p);
   const usable = aged.filter(onPrice);
   const liquidityUsd = total(usable);
