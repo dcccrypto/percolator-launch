@@ -98,7 +98,7 @@ export const laterEmpty = (): string => `Your money is out. The empty account ca
 export const cutText = (cut: bigint | undefined): string => (cut && cut >= 10_000n ? ` It is ${usdText(cut)} less than you had won: others lost more than they had.` : "");
 const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export const leftText = (p: { claims?: boolean; more?: boolean; left?: number; amount?: bigint; cut?: bigint }): string => {
-  const out = p.amount && p.amount > 0n ? `${usdText(p.amount)} went to your wallet.` : "";
+  const out = !p.amount || p.amount <= 0n ? "" : p.amount < 10_000n ? "Less than a cent went to your wallet." : `${usdText(p.amount)} went to your wallet.`;
   if (p.claims) return `${out ? `${out} ` : ""}Your gain is in your account here now.${cutText(p.cut)} Press Send to wallet once more.`;
   if (p.more) return `${out ? `${out} ` : ""}The market still owes you a gain, and part of what others owe is settled now. ${p.left ? `${p.left} of them ${p.left === 1 ? "is" : "are"} left: press Send to wallet again.` : "Press Send to wallet once more."}`;
   return `${out || "Your account here is closed, and what it held in SOL is back in your wallet."}${cutText(p.cut)}`;
