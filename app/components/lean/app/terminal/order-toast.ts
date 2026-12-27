@@ -19,7 +19,7 @@ export function moneyMoved(s: Pick<SeatStatus, "text" | "unsure" | "moved">): bo
   if (/\bmay\b/i.test(s.text)) return null;
   return /\bnothing\b|^not enough (?:sol|usdc)\b|unchanged|did not take|not sent|refused|declined|rejected|cancell?ed|connect a wallet|still loading|no position here|smallest|fast trading is down|take no more of them/i.test(s.text) ? false : null;
 }
-const WHAT: Record<string, string> = { deposit: "Deposit", withdraw: "Withdraw", close: "Close", ask: "Close with your wallet", settle: "Finish the close", drop: "Cancel the close", clear: "Clear the position", end: "End the market", remove: "Remove a device" };
+const WHAT: Record<string, string> = { deposit: "Add money", withdraw: "To your wallet", close: "Close", ask: "Close with your wallet", settle: "Finish the close", drop: "Cancel the close", clear: "Clear the position", end: "End the market", remove: "Remove a device" };
 /** the wallet has a window for these; an order of a browser that may trade, and a close through the servers, have none */
 const signed = (d: Pick<SeatDesk, "busy" | "mayTrade">): boolean => d.busy !== "close" && !((d.busy === "buy" || d.busy === "sell") && d.mayTrade);
 const took = (s: SeatStatus): string => (s.ms === undefined || / in \d/.test(s.text) ? "" : `${/[.!…]$/.test(s.text) ? "" : "."} In ${(s.ms / 1000).toFixed(1)} s.`);

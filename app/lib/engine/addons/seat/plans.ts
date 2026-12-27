@@ -96,15 +96,16 @@ async function dropWhenDue(a: Base, address: PublicKey, seat: O.Seat, tries = 20
  * back first: until then the program pays nothing out (1042). While the pool closes the seat it does pay, and only the empty account stays until that has run out. `claims`: a gain comes
  * into the account with it, for the next withdrawal.
  */
-export async function planLeave(a: Base & { amount?: bigint }): Promise<Leave> {
+export async function planLeave(a: Base & { amount?: bigint; /** the position that has to be left then, signed: an answer from before a close is not taken for the state after it */ held?: bigint }): Promise<Leave> {
   const p = await leave(a, true); if (!p.helped) return p;
   // what is done for others in front of it must never keep a person's own money: if the chain would not take it, the withdrawal goes without
   return (await wouldLand(a.ctx, a.wallet, p.instructions).catch(() => true)) ? p : leave(a, false);
 }
 type Leave = EnginePlan & { amount: bigint; closes: boolean; claims: boolean; /** not all of the gain is paid by it, and the next press goes on */ more: boolean; /** so many of the others are still to be settled then */ left: number; /** steps for a gain that is owed are in it */ helped: boolean; /** what of the gain the market could not pay */ cut?: bigint };
-async function leave(a: Base & { amount?: bigint }, helps: boolean): Promise<Leave> {
+async function leave(a: Base & { amount?: bigint; held?: bigint }, helps: boolean): Promise<Leave> {
   const { ctx, pool, wallet } = a, { address, seat } = await mustSeat(a), c = ctx.lean.client;
   const [s, dex] = await Promise.all([c.snapshot([seat.portfolio]), c.getDex()]);
+  if (a.held !== undefined && (a.held !== 0n) !== s.portfolio(seat.portfolio).legs.some((l) => l.rawBasis > 0n)) throw new Error("The network does not show your close yet.");
   const book = s.portfolio(seat.portfolio), open = book.legs.some((l) => l.rawBasis > 0n), owed = !open && owesGain(book, s.markets, s.slot);
   // an amount that is there already needs none of it
   const way = owed && helps && (a.amount === undefined || a.amount > withdrawable(book, s.markets, s.slot).amount) ? await releaseGain(ctx, pool, seat.portfolio, book, s.markets, s.slot) : null;
@@ -121,7 +122,7 @@ async function leave(a: Base & { amount?: bigint }, helps: boolean): Promise<Lea
   const held = seat.forced && paysOut(seat, s.slot) && !askOver(seat, s.slot);
   const amount = a.amount ?? top, closes = a.amount === undefined && !open && empty && !held;
   if (held && amount <= 0n && !help.claims && !help.more && !open) throw new Error(laterEmpty());
-  if (amount <= 0n && !closes && !help.claims && !help.more) throw new Error(!open ? GAIN_WAITS : [...s.markets.values()].some((m) => m.status === STATUS.ACTIVE && s.slot > m.lastOracleSlot + m.maxStaleness) ? "Nothing can be withdrawn while this market's price is too old: with a position open, the program first needs a fresh price." : "Nothing can be withdrawn right now: your money here is the margin of your position.");
+  if (amount <= 0n && !closes && !help.claims && !help.more) throw new Error(!open ? GAIN_WAITS : [...s.markets.values()].some((m) => m.status === STATUS.ACTIVE && s.slot > m.lastOracleSlot + m.maxStaleness) ? "No money can go out while this market's price is too old: with a position open, the program first needs a fresh price." : "No money can go out right now: all of it stands behind your position.");
   if (amount > top) throw new Error("That is more than you can take out right now.");
   const dest = getAssociatedTokenAddressSync(dex.quoteMint, wallet), taken = seat.asked && !open && !held ? await dropWhenDue(a, address, seat) : null;
   return {

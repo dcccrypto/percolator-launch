@@ -1,6 +1,6 @@
 /** The figures of the Stake page: the fees of a week are the program's own deposits and nobody else's, and a yearly figure needs a whole week. */
 import { describe, expect, it } from "vitest";
-import { ROWS_ASKED, WEEK_MS, feesOfWeek, yearlyPct, type FeeRow } from "@/lib/engine/addons/views/stake";
+import { ROWS_ASKED, WEEK_MS, bornOf, feesOfWeek, yearlyPct, type FeeRow } from "@/lib/engine/addons/views/stake";
 
 const NOW = Date.parse("2026-12-27T12:00:00Z"), DAY = 86_400_000;
 const row = (actor: string, amount: string | null, ago: number, kind = "buffer_deposit"): FeeRow => ({ kind, actor, amount, block_time: new Date(NOW - ago).toISOString() });
@@ -31,5 +31,12 @@ describe("the yearly figure", () => {
     expect(yearlyPct({ ...week, atLeast: true }, money, NOW - WEEK_MS, NOW)).toBeNull();
     expect(yearlyPct(week, 0n, NOW - WEEK_MS, NOW)).toBeNull();
     expect(yearlyPct(null, money, NOW - WEEK_MS, NOW)).toBeNull();
+  });
+});
+
+describe("when a market was made", () => {
+  it("is the newest record of its address, in either order of the list; a record without a time does not count", () => {
+    const rows = [{ slab_address: "a", block_time: "2026-12-20T00:00:00Z" }, { slab_address: "a", block_time: "2026-12-01T00:00:00Z" }, { slab_address: "a", block_time: null }, { slab_address: "b", block_time: null }];
+    for (const list of [rows, [...rows].reverse()]) expect([...bornOf(list)]).toEqual([["a", Date.parse("2026-12-20T00:00:00Z")]]);
   });
 });

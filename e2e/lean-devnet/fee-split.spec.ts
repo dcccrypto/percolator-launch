@@ -39,7 +39,7 @@ test("the creator's fees", async ({ page, context }) => {
     const t = (await page.getByTestId("launch-done").innerText()).replace(/\s+/g, " "); expect(t).toMatch(/\d+% of it is yours( and \d+% goes into your vault)?, see My markets/); return t.match(/Trading fee.{0,120}/i)?.[0];
   });
   const market = (await id(page, "launch-done").getAttribute("data-market"))!;
-  await step(page, "first trade", async () => { await id(page, "launch-trade").click(); await expect(id(page, "lean-market-header")).toBeVisible({ timeout: 90_000 }); await ticket(page); await expect(id(page, "seat-money")).toBeVisible({ timeout: 150_000 }); await id(page, "seat-money").fill("200"); await round(page, "100"); return page.url(); });
+  await step(page, "first trade", async () => { await id(page, "launch-trade").click(); await expect(id(page, "lean-market-header")).toBeVisible({ timeout: 90_000 }); await ticket(page); await expect(id(page, "seat-money")).toBeVisible({ timeout: 150_000 }); await round(page, "100"); return page.url(); });
   const mine = async () => { await page.goto("/my-markets"); await expect(id(page, `lean-my-market-${market}`)).toBeVisible({ timeout: 90_000 }); await expect(id(page, `earnings-${market}`)).toBeVisible({ timeout: 60_000 }); await fits(page); };
   await step(page, "fees claimed to the wallet", async () => { await mine(); await expect(id(page, `earnings-claim-${market}`)).toBeEnabled({ timeout: 30_000 }); await id(page, `earnings-claim-${market}`).click(); await expect(id(page, `earnings-said-${market}`)).toContainText("in your wallet", { timeout: 60_000 }); await expect(id(page, `earnings-claimable-${market}`)).toHaveText("$0.00", { timeout: 30_000 }); return said(page, `earnings-said-${market}`); });
 });

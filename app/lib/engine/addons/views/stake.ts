@@ -13,7 +13,7 @@ const { launcher: L } = companions;
 /** the one explanation, the same everywhere */
 export const STAKE_SAYS = "Stake USDC in a market's insurance fund and earn a part of its fees. The fund pays first when a trader owes more than they have, so you can lose your stake.";
 /** where a vault and an insurance fund stand side by side */
-export const TWO_POTS = "Your vault is the other side of every trade and earns or loses with it. The insurance fund only pays when a trader cannot.";
+export const TWO_POTS = "A vault is the other side of every trade and earns or loses with it. The insurance fund only pays when a trader cannot.";
 /** the vaults on the Stake page: who may move their money */
 export const VAULTS_SAYS = "Only its owner can add to a vault or take out today. Putting money into other people's vaults comes later.";
 /** what the program does that the explanation does not say (the late staker: percolator-lean#410, a withdrawal's amount is fixed when it is asked for) */
@@ -61,6 +61,12 @@ export const ROWS_ASKED = 1000;
 /** an event of the indexer: its events are dated `block_time` (only its trades are `created_at`) */
 export interface FeeRow { kind: string; actor: string | null; amount: string | null; block_time?: string | null }
 export const rowAt = (r: { block_time?: string | null }): number => (r.block_time ? Date.parse(r.block_time) : NaN);
+/** when the market at each address was made: an address can be used again, so the newest record counts, in whatever order the list comes */
+export function bornOf(rows: readonly { slab_address?: string | null; block_time?: string | null }[]): Map<string, number> {
+  const born = new Map<string, number>();
+  for (const e of rows) { const at = rowAt(e); if (e.slab_address && at > (born.get(e.slab_address) ?? -Infinity)) born.set(e.slab_address, at); }
+  return born;
+}
 /**
  * What the program paid into the fund in the 7 days before `now`: the sum of its deposits, and nobody else's. `atLeast`: the answer is cut short within the week, so there was more.
  * null: a row cannot be told, and a smaller sum would be a wrong one.

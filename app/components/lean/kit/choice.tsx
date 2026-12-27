@@ -42,9 +42,9 @@ export function Tabs<T extends string>({ tabs, value, onChange, label, right, /*
 }
 
 /** shares of what there is: 10%, 25%, 50%, Max. A press each, none stays chosen */
-export const Quick: FC<{ items: readonly { label: ReactNode; onPick: () => void; testid?: string; disabled?: boolean; say?: string }[]; disabled?: boolean; label: string }> = ({ items, disabled, label }) => (
+export const Quick: FC<{ items: readonly { label: ReactNode; onPick: () => void; testid?: string; disabled?: boolean; say?: string; /** one of them is chosen: said, and drawn */ on?: boolean }[]; disabled?: boolean; label: string }> = ({ items, disabled, label }) => (
   <div role="group" aria-label={label} className="grid auto-cols-fr grid-flow-col gap-1">
-    {items.map((o, i) => <button key={i} data-k="quick" type="button" data-testid={o.testid} aria-label={o.say} disabled={disabled || o.disabled} onClick={o.onPick} className={`relative h-[26px] cursor-pointer rounded-panel bg-raised text-[12px] text-soft transition-colors duration-[120ms] before:absolute before:inset-x-0 before:-inset-y-[7px] before:content-[''] hover:bg-line hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 max-md:h-8 ${ringIn}`}>{o.label}</button>)}
+    {items.map((o, i) => <button key={i} data-k="quick" type="button" data-testid={o.testid} aria-label={o.say} aria-pressed={o.on} disabled={disabled || o.disabled} onClick={o.onPick} className={`relative h-[26px] cursor-pointer rounded-panel text-[12px] ${o.on ? "bg-line text-ink" : "bg-raised text-soft"} transition-colors duration-[120ms] before:absolute before:inset-x-0 before:-inset-y-[7px] before:content-[''] hover:bg-line hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 max-md:h-8 ${ringIn}`}>{o.label}</button>)}
   </div>
 );
 
