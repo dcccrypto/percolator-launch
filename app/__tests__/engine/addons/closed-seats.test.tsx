@@ -76,8 +76,8 @@ it("a close whose price was past the limit is said, and the limit stands beside 
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     const s = add(7n, 1), said = () => screen.getByTestId("closed-seats-said").textContent; show([]);
-    const close = await screen.findByTestId("closed-seat-close"); expect(screen.getByTestId("closed-seat-limit").textContent).toMatch(/at most 10% worse than the price now/); fireEvent.click(close); await waitFor(() => expect(said()).toMatch(/^Your close is asked/)); s.asked = true; s.askSlot = 7n;
-    await vi.advanceTimersByTimeAsync(4_000); s.asked = false; s.askSlot = 0n; await vi.advanceTimersByTimeAsync(4_000); await waitFor(() => expect(said()).toMatch(/past your limit/));
+    const close = await screen.findByTestId("closed-seat-close"); expect(screen.getByTestId("closed-seat-limit").textContent).toMatch(/10% past the market's price or the token's price now, whichever is worse for you/); fireEvent.click(close); await waitFor(() => expect(said()).toMatch(/^Your close is asked/)); s.asked = true; s.askSlot = 7n;
+    await vi.advanceTimersByTimeAsync(4_000); s.asked = false; s.askSlot = 0n; await vi.advanceTimersByTimeAsync(4_000); await waitFor(() => expect(said()).toMatch(/past your limit, or it was cancelled in another window/));
   } finally { vi.useRealTimers(); }
 });
 it("a position that was cut down to nothing is cleared, not closed", async () => {
