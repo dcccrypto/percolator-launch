@@ -109,6 +109,8 @@ export const MONEY_WAITS = "Your money is in this market and waits for you: the 
 export const MONEY_BEHIND = "Your money is in and stands behind your position now. What the position does not need can go back to your wallet, under Add money.";
 /** a pay-out after a close that did not go through: the close stands */
 export const STAYS_HERE = "The money waits for you here: press Send to wallet.";
+/** money was to go out, and the position is not the one that the page had when it was pressed (another tab or device) */
+export const NOT_AS_SHOWN = "Your position here is not the one that this page showed, so no money was sent.";
 /** "finish the close" was refused by Core for want of margin (107, 108): a close pays no fee and needs none of the trader's, so it is the pool's */
 export const NO_ROOM = "This market's vault cannot take your position right now, so nothing was sent. Your close is still asked for: try again in a moment.";
 /** nobody but the keepers can close it then */

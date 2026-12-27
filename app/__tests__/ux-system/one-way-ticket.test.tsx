@@ -146,6 +146,10 @@ describe("All, typed sizes, zero and a moving price", () => {
     show(desk({ view: view({ side: "long", size: had }), ...small }), item(), false); press("seat-size-max"); set("seat-size-input", "1"); press("seat-submit");
     expect(sent).toHaveLength(1); expect(sent[0]).toMatchObject({ qty: one, reduceOnly: true, buys: false });
   });
+  it("All pressed, and then the price moves by a twentieth: it is still all of it, whatever the figure in the box comes to now", () => {
+    const at_ = (px: bigint) => desk({ view: view({ side: "long", size: had }), lane: { alive: 3, away: false, slot: 1000n, prices: [px, px, px], capUsd: 10_000n * U, minUsd: U } }), page = (px: bigint) => <SeatTicket it={item()} d={at_(px)} buys={false} setBuys={() => {}} />, { rerender } = render(page(P));
+    press("seat-size-max"); rerender(page((P * 105n) / 100n)); press("seat-submit"); expect(sent).toHaveLength(1); expect(sent[0]).toMatchObject({ qty: had, reduceOnly: true, buys: false });
+  });
   it("All pressed by one wallet: nothing of it applies to the next wallet's other position", () => {
     const a = desk({ view: view({ side: "long", size: had }) }), page = (d: SeatDesk) => <SeatTicket it={item()} d={d} buys={false} setBuys={() => {}} />, { rerender } = render(page(a));
     press("seat-size-max"); const shown = el("seat-size-input").value; expect(shown).toBe("123.45");

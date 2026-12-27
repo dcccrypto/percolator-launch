@@ -11,9 +11,11 @@ import { freeOf } from "./free";
 import * as O from "./orders";
 import { keyWorks, poolOf, readSeat, readSeatView } from "./read";
 import { askWorst } from "./flow";
+import { heldOf } from "./entry";
+import { sameSize } from "../../press";
 import { askOver, endSlots, mayAll, owesGain, ownWish, paysOut, poolAlive, type Step } from "./way-out";
 import { FRONT, UNREAD, freeing, gainStuck, readCrowd, unpaid, wayOf, type Way } from "../held";
-import { FORCED, GAIN_COMES, NOT_NEEDED, GAIN_WAITS, laterEmpty, noPriceYet, NO_NEW_PRICE, NOT_IN_TIME, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
+import { FORCED, NOT_AS_SHOWN, GAIN_COMES, NOT_NEEDED, GAIN_WAITS, laterEmpty, noPriceYet, NO_NEW_PRICE, NOT_IN_TIME, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
 import { slotsToText } from "../../slot-time";
 
 /** how long a trading key works, in slots: 7 days at 0.4 s a slot, about 4 where slots are shorter (the words say which) */
@@ -104,8 +106,10 @@ export async function planLeave(a: Base & { amount?: bigint; /** the position th
 type Leave = EnginePlan & { amount: bigint; closes: boolean; claims: boolean; /** not all of the gain is paid by it, and the next press goes on */ more: boolean; /** so many of the others are still to be settled then */ left: number; /** steps for a gain that is owed are in it */ helped: boolean; /** what of the gain the market could not pay */ cut?: bigint };
 async function leave(a: Base & { amount?: bigint; held?: bigint }, helps: boolean): Promise<Leave> {
   const { ctx, pool, wallet } = a, { address, seat } = await mustSeat(a), c = ctx.lean.client;
-  const [s, dex] = await Promise.all([c.snapshot([seat.portfolio]), c.getDex()]);
-  if (a.held !== undefined && (a.held !== 0n) !== s.portfolio(seat.portfolio).legs.some((l) => l.rawBasis > 0n)) throw new Error("The network does not show your close yet.");
+  const isOther = (x: Awaited<ReturnType<typeof c.snapshot>>) => a.held !== undefined && (a.held !== 0n) !== x.portfolio(seat.portfolio).legs.some((l) => l.rawBasis > 0n);
+  let [s, dex] = await Promise.all([c.snapshot([seat.portfolio]), c.getDex()]);
+  for (let i = 0; i < 4 && isOther(s); i++) { await new Promise((r) => setTimeout(r, 400)); s = await c.snapshot([seat.portfolio]); } // a node that is not there yet
+  if (isOther(s)) throw new Error(NOT_AS_SHOWN);
   const book = s.portfolio(seat.portfolio), open = book.legs.some((l) => l.rawBasis > 0n), owed = !open && owesGain(book, s.markets, s.slot);
   // an amount that is there already needs none of it
   const way = owed && helps && (a.amount === undefined || a.amount > withdrawable(book, s.markets, s.slot).amount) ? await releaseGain(ctx, pool, seat.portfolio, book, s.markets, s.slot) : null;
@@ -117,6 +121,7 @@ async function leave(a: Base & { amount?: bigint; held?: bigint }, helps: boolea
   const empty = claims ? sure : after.ok && !after.portfolio.legs.length && after.portfolio.capital === free.amount;
   // with a position the pool wants more left behind than Core does
   const [now, rules] = open ? await Promise.all([readSeatView(ctx, pool, wallet), readLimitsInput(ctx, pool.cfg, seat.portfolio)]) : [null, null];
+  if (a.held !== undefined && now && !sameSize(heldOf(now), a.held)) throw new Error(NOT_AS_SHOWN);
   const most = now && rules ? freeOf(now.account, rules.input, now.core)! : free.amount, top = most < free.amount ? most : free.amount;
   // the pool's close is on it and still young: the money goes, the account can only be closed later (1042)
   const held = seat.forced && paysOut(seat, s.slot) && !askOver(seat, s.slot);

@@ -27,7 +27,7 @@ const U = 1_000_000n, k = () => Keypair.generate().publicKey, KEY = { publicKey:
 const wrap = ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig>;
 /** what the chain holds; a read of it gives what it holds now */
 let chain: { size: bigint; equity: bigint; seq: bigint; short?: boolean };
-const start = async (first: typeof chain, more: object = {}) => {
+const start = async (first: typeof chain, more: object = {}, after: () => Promise<unknown> = async () => {}) => {
   chain = first; const program = k(), me = k(), cfg = k(), pool = { program, cfg, percolator: k(), dex: k(), market: k(), lpPortfolio: k(), rcPda: k() }, portfolio = k();
   const view = () => ({ address: deriveSeat(program, cfg, me)[0], seat: { wallet: me, owner: me, asked: false, forced: false, askSlot: 0n, askTime: 0n, askQty: 0n, seq: chain.seq, keys: [{ key: KEY.publicKey, until: 1n << 60n }], portfolio },
     account: { equity: chain.equity, capital: chain.equity, lockedMargin: 0n, positions: chain.size ? [{ side: chain.short ? "short" : "long", size: chain.size, notional: (chain.size * P) / U, pnl: 0n }] : [] }, slot: 100n, at: Date.now() });
@@ -35,7 +35,7 @@ const start = async (first: typeof chain, more: object = {}) => {
   m.lane = { state: () => ({ alive: 3, away: false, slot: 100n, prices: [P, P], capUsd: 10_000n * U, minUsd: 5n * U }), subscribe: () => () => {}, open: () => () => {}, slot: () => 100n };
   m.wallet = { publicKey: me, signTransaction: async (t: unknown) => t };
   const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }) }, dep: { risk: { program }, orderServers: ["ws://f47"] } } as never, item = { riskCfg: cfg, bySeat: true, seat: view(), official: true, asset: "NEET", markPrice: P, limitsInput: fixtureLimits, ...more } as never;
-  const r = renderHook(() => useSeat(ctx, item, async () => {}), { wrapper: wrap }); await waitFor(() => expect(r.result.current.view).toBeTruthy()); await waitFor(() => expect(r.result.current.knows).toBe(true)); return r;
+  const r = renderHook(() => useSeat(ctx, item, after), { wrapper: wrap }); await waitFor(() => expect(r.result.current.view).toBeTruthy()); await waitFor(() => expect(r.result.current.knows).toBe(true)); return r;
 };
 const fills = (after: Partial<typeof chain>) => m.seatOrder.mockImplementation(async (_: unknown, v: unknown, w: { qty: bigint }, say: (s: object) => void) => { chain = { ...chain, seq: chain.seq + 1n, ...after }; const fill = { sig: "fill", px: P, qty: w.qty, slot: 101n }; say({ at: "confirmed", fill }); return { kind: "filled", fill }; });
 const asked = () => m.planLeave.mock.calls.map((c) => { const { held, amount } = c[0] as { held?: bigint; amount?: bigint }; return { held, amount }; });
@@ -102,6 +102,56 @@ describe("the money went in and the order after it did not fill", () => {
   };
   it("nothing held: the page never says that nothing happened, but that the money waits", async () => { const s = await refused(0n); expect(s.tone).toBe("bad"); expect(s.text).toBe(`The price moved past your limit. ${MONEY_WAITS}`); });
   it("beside a position: it stands behind that, and no next order uses it", async () => { expect((await refused(10n * U)).text).toBe(`The price moved past your limit. ${MONEY_BEHIND}`); });
+});
+
+/** 27 Dec, the reading of this change by somebody else: what went wrong when a read was late, or when two things happened at once */
+describe("between two steps something else happens", () => {
+  const buy = (r: R, qty: bigint, first?: object, done?: (o: string) => void) => act(async () => { await r.result.current.trade({ buys: true, qty, worst: P, reduceOnly: false } as never, first as never, done as never); });
+  it("the deposit landed and no read after it answers: the amount leaves the box and it is said where the money is, so nobody puts it in twice", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 200 }); try {
+      const r = await start({ size: 10n * U, equity: 80n * U, seq: 1n }), said: string[] = []; m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => { const p = await plan(); m.readSeatView.mockRejectedValue(new Error("429")); return { signature: "in", plan: p }; });
+      await buy(r, 10n * U, { amount: 50n * U, of: 50n * U, done: (o: string) => said.push(o) });
+      expect(said).toEqual(["landed"]); expect(m.seatOrder).not.toHaveBeenCalled(); expect(r.result.current.status!.text).toContain(MONEY_BEHIND); expect(r.result.current.status!.text).not.toMatch(/Nothing was sent|No money moved/); expect(r.result.current.status!.moved).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  }, 20_000);
+  it("money added behind a position: once the chain has it the answer is good, also when no read follows", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 200 }); try {
+      const r = await start({ size: 10n * U, equity: 80n * U, seq: 1n }), said: string[] = []; m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => { const p = await plan(); m.readSeatView.mockRejectedValue(new Error("429")); return { signature: "in", plan: p }; });
+      await act(async () => { await r.result.current.enter(50n * U, false, (o) => said.push(o)); }); expect(said).toEqual(["landed"]); expect(r.result.current.status).toMatchObject({ tone: "good" });
+    } finally { vi.useRealTimers(); }
+  }, 20_000);
+  it("a deposit without an answer that lands later: its amount leaves the box then, and the page says that no order was sent", async () => {
+    const r = await start({ size: 10n * U, equity: 80n * U, seq: 1n }), said: string[] = []; m.runPlan.mockRejectedValue(new Error("Not confirmed yet: it may still land. Check the page before you try again."));
+    await buy(r, 10n * U, { amount: 50n * U, of: 50n * U, done: (o: string) => said.push(o) }); expect(said).toEqual(["unknown"]);
+    chain = { ...chain, equity: 130n * U }; await waitFor(() => expect(said).toEqual(["unknown", "landed"]), { timeout: 8_000 }); expect(r.result.current.status).toMatchObject({ tone: "bad", text: `No order was sent. ${MONEY_BEHIND}` });
+  }, 15_000);
+  it("a new position is opened while the page still reads after a close: the close's pay-out does not touch the money behind it", async () => {
+    let slow!: () => void; const wait = new Promise<void>((x) => { slow = x; }); let n = 0;
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }, {}, () => (n++ ? Promise.resolve() : wait)); fills({ size: 0n }); let one!: Promise<unknown>;
+    await act(async () => { one = r.result.current.trade({ buys: false, qty: 100n * U, worst: P, reduceOnly: true } as never); await waitFor(() => expect(r.result.current.busy).toBeNull()); await waitFor(() => expect(m.seatOrder).toHaveBeenCalledTimes(1)); await new Promise((x) => setTimeout(x, 50)); });
+    fills({ size: 40n * U }); await buy(r, 40n * U); expect(m.seatOrder).toHaveBeenCalledTimes(2); await act(async () => { slow(); await one; await new Promise((x) => setTimeout(x, 700)); });
+    expect(m.planLeave).not.toHaveBeenCalled(); expect(m.runPlan).not.toHaveBeenCalled();
+  });
+  it("another device's order went through right after the close: nothing is paid out from behind it, and it is said", async () => {
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); fills({ size: 40n * U, seq: 3n }); await reduce(r, 100n * U);
+    expect(m.planLeave).not.toHaveBeenCalled(); expect(r.result.current.status!.text).toBe("Closed. Another order went through after it, so the money stays behind your position.");
+  });
+  it.each([["settleClose", {}], ["clear", {}], ["end", {}]] as const)("%s: the wallet closes, which leaves the seat's number as it was, and the money goes to the wallet all the same", async (name) => {
+    const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }); m.runPlan.mockImplementation(async (_: unknown, label: string, plan: () => Promise<unknown>) => { if (label.startsWith("Waiting")) { chain = { ...chain, size: 0n, equity: 78n * U }; return { signature: "close", plan: {} }; } return { signature: "out", plan: await plan() }; });
+    await act(async () => { await r.result.current[name](); }); expect(asked()).toEqual([{ held: 0n, amount: undefined }]); expect(r.result.current.status).toMatchObject({ tone: "good", text: "$78.00 went to your wallet." });
+  });
+  it("the account is gone with the close: nothing is asked for", async () => {
+    const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }); m.runPlan.mockImplementation(async () => { m.readSeatView.mockResolvedValue(null); return { signature: "close", plan: {} }; });
+    await act(async () => { await r.result.current.end(); }); expect(m.planLeave).not.toHaveBeenCalled(); expect(r.result.current.status).toMatchObject({ tone: "good" }); expect(r.result.current.view).toBeNull();
+  });
+  it("\"Send to wallet\" says what the page showed: money that waits, and no position", async () => {
+    const r = await start({ size: 0n, equity: 500n * U, seq: 1n }); await act(async () => { await r.result.current.leave(); }); expect(asked()).toEqual([{ held: 0n, amount: undefined }]);
+  });
+  it("money that waited here leaves while the wallet's window is open: the order for all of it does not go out", async () => {
+    const r = await start({ size: 0n, equity: 50n * U, seq: 1n }); m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => { const p = await plan(); chain = { ...chain, equity: 50n * U }; return { signature: "in", plan: p }; });
+    await buy(r, 10n * U, { amount: 50n * U, of: 100n * U }); expect(m.seatOrder).not.toHaveBeenCalled(); expect(r.result.current.status!.text).toBe(`Money that waited here has left since you pressed, so no order was sent. ${MONEY_WAITS}`);
+    m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => { const p = await plan(); chain = { ...chain, equity: 100n * U }; return { signature: "in", plan: p }; }); fills({ size: 10n * U }); await buy(r, 10n * U, { amount: 50n * U, of: 100n * U }); expect(m.seatOrder).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("how much of a part goes out", () => {

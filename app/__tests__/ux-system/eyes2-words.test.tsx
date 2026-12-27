@@ -15,7 +15,7 @@ vi.mock("@/hooks/lean/addons/useSeat", () => ({ useSeat: () => ({ view: undefine
 vi.mock("@/hooks/lean/useLeanIndexer", () => ({ useIndexerTrades: () => ({ rows: undefined, error: null, enabled: m.history }), useIndexerEvents: () => ({ rows: undefined, error: null, enabled: m.history }) }));
 vi.mock("@/components/lean/addons/ClosedSeats", () => ({ ClosedSeats: () => null, useLeft: () => ({ data: { left: [], unread: 0 } }) }));
 vi.mock("@/components/lean/addons/BufferPanel", () => ({ useBuffers: () => ({ data: { rows: [], unread: 0 } }) }));
-vi.mock("@/components/lean/addons/CreatorEarnings", () => ({ useEarnings: () => ({ data: new Map() }) }));
+vi.mock("@/components/lean/addons/CreatorEarnings", async (real) => ({ ...(await real<object>()), useEarnings: () => ({ data: new Map() }) }));
 vi.mock("@/components/lean/app/pages/portfolio/names", () => ({ useNamed: () => () => ({ name: "PENGU", per: 1n, mint: null }) }));
 vi.mock("@/hooks/lean/addons/useLivePrice", async (real) => ({ ...(await real<object>()), useLivePrices: () => () => null }));
 vi.mock("@/lib/engine/addons/seat/way-out", async (real) => ({ ...(await real<object>()), waysHere: () => ({ steps: ["take"] }) }));
@@ -128,9 +128,9 @@ describe("eyes2", () => {
     expect(featuresets("terminal").disabled).not.toContain("mouse_wheel_scroll");
   });
 
-  it("L9 cents: what is free is the sum of the amounts the rows show", () => {
+  it("L9 cents: what waits is the sum of the amounts the rows show", () => {
     m.wallet = me; m.items = [item({ seat: seat({ capital: 51_515_000n }) }), item({ seat: seat({ capital: 51_515_000n }) })];
-    expect(renderHook(() => usePortfolio()).result.current.free).toBe(103_020_000n);
+    expect(renderHook(() => usePortfolio()).result.current.waits).toBe(103_020_000n);
   });
 
   it("L9 launch: the SOL beside 'You pay' is a ceiling, not the price", () => {

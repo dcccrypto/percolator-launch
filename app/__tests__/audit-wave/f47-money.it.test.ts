@@ -13,6 +13,7 @@ import { afterFill } from "@/lib/engine/addons/seat/after-fill";
 import { readSeatView } from "@/lib/engine/addons/seat/read";
 import { heldOf } from "@/lib/engine/addons/seat/entry";
 import { freeOf } from "@/lib/engine/addons/seat/free";
+import { NOT_AS_SHOWN } from "@/lib/engine/addons/seat/words";
 import { __clearProofsForTest, readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { invalidateReads } from "@/lib/engine/poll";
 import { SDK, U, deliver, realWorld } from "../engine/addons/real-world";
@@ -69,7 +70,13 @@ describe.skipIf(!SDK)("F47: from wallet to wallet on the real programs", () => {
   it("a close that is refused: no pay-out is made for it, whatever was read before, and nothing has moved", async () => {
     const t = await world(); await t.put(500n * U); await t.order(4n * U, true); const has = t.has();
     expect((await t.order(po.ALL, false, true, PRICE * 2n)).ok).toBe(false); expect(heldOf((await t.view())!)).toBe(4n * U);
-    await expect(planLeave({ ...t.base, held: 0n })).rejects.toThrow("does not show your close yet"); expect(payOut(4n * U, (await t.view())!, await t.limits())).toBe(0n); expect(t.has()).toBe(has);
+    await expect(planLeave({ ...t.base, held: 0n })).rejects.toThrow(NOT_AS_SHOWN); expect(payOut(4n * U, (await t.view())!, await t.limits())).toBe(0n); expect(t.has()).toBe(has);
+  });
+  it("money that waits, and another device opens with it before the page has read that: \"Send to wallet\" takes nothing from behind the position", async () => {
+    const t = await world(); await t.put(500n * U); expect(await t.order(4n * U, true)).toMatchObject({ ok: true }); const has = t.has(), lev = levOf((await t.view())!);
+    expect((await planLeave(t.base)).amount, "without the page's word for the position the program lets a part of it go").toBeGreaterThan(50n * U);
+    await expect(planLeave({ ...t.base, held: 0n })).rejects.toThrow(NOT_AS_SHOWN); await expect(planLeave({ ...t.base, held: 3n * U })).rejects.toThrow(NOT_AS_SHOWN); await expect(planLeave({ ...t.base, held: -4n * U })).rejects.toThrow(NOT_AS_SHOWN);
+    expect(t.has()).toBe(has); expect(levOf((await t.view())!)).toBe(lev); expect((await planLeave({ ...t.base, held: 4n * U })).amount).toBeGreaterThan(50n * U);
   });
   it("closed by somebody else: the money waits, and one signature brings all of it", async () => {
     const t = await world(); await t.put(500n * U); await t.order(4n * U, true); const v = (await t.view())!, seat = v.address;

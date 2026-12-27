@@ -81,7 +81,7 @@ describe("RC exit (risk-exit buildExit)", () => {
     exitSpy.mockResolvedValueOnce({ steps, ixs: [ix], desc: ["x"] });
     const plan = await planRcExit(world(), { owner, account, cfgAddress: cfgAddr });
     const [, a, q] = exitSpy.mock.calls.at(-1)!;
-    expect(a).toEqual({ program: P.rcProg, cfg: cfgAddr, percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp, rcPda: RC.deriveRcPda(P.rcProg, cfgAddr)[0], holderPortfolio: account, holderOwner: owner, feedProof: { ...relay.proof, crank: expect.any(TransactionInstruction) } });
+    expect(a).toEqual({ program: P.rcProg, cfg: cfgAddr, percolator: P.percolator, dex: P.dex, market: P.market, lpPortfolio: P.lp, rcPda: RC.deriveRcPda(P.rcProg, cfgAddr)[0], holderPortfolio: account, holderOwner: owner, feedProof: { ...relay.proof, /* the price alone: only a token's own market needs the look at its pool in front (c51) */ crank: [expect.any(TransactionInstruction)] } });
     expect(q).toBeUndefined(); // the SDK's default: everything
     expect(plan.label).toBe("close position");
     expect(plan.instructions).toEqual([ix]); expect(plan.steps).toEqual(steps);

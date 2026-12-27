@@ -88,9 +88,10 @@ export function useTypedAmount(box: string, of = "", emptyActs = false): TypedAm
     if (held.by !== t.by) slots.set(idOf(t.box, t.of), { ...NOTHING, box, of, usd: t.usd }); // what stays for the next wallet is empty, in the same unit
     put(held);
     return (o) => {
-      const cur = find((x) => x.press === press);
+      // "landed" can come after an unclear answer too: then the box that waited is empty like any other
+      const cur = find((x) => x.press === press) ?? (o === "landed" ? find((x) => x.wait === press) : undefined);
       if (!cur) return;
-      const free: Typed = { ...cur, press: undefined }, typedSince = cur.n !== held.n; // typed again since: that amount belongs to the next press
+      const free: Typed = { ...cur, press: undefined, wait: undefined }, typedSince = cur.n !== held.n; // typed again since: that amount belongs to the next press
       if (o === "unknown" && emptyActs) { put({ ...free, wait: press }); setTimeout(() => { const w = find((x) => x.wait === press); if (w) back({ ...w, wait: undefined }); }, UNCLEAR_MS); }
       else if (o === "failed" || typedSince) back(free);
       else if (o === "unknown") put({ ...free, text: "", other: undefined, n: ++edits });

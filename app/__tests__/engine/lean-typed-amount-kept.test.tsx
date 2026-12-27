@@ -4,9 +4,9 @@
  * withdrawal emptied its box, which makes the button "Withdraw all". The next press then did something much bigger than what the person had typed.
  * The real page, order box and money box; only the sending of the seat's desk is stubbed: a typed amount stays until its action went through.
  */
-import { __forgetTypedForTest, outcomeOf, UNCLEAR_TEXT, type Settle } from "@/hooks/lean/useTypedAmount";
+import { __forgetTypedForTest, outcomeOf, useTypedAmount, UNCLEAR_TEXT, type Settle } from "@/hooks/lean/useTypedAmount";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, render, screen, within, cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, renderHook, screen, within, cleanup, fireEvent, waitFor } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
@@ -346,5 +346,14 @@ describe("the page is left and opened again after a declined order", () => {
     expect([side(), market()]).toEqual(["Long", expect.stringContaining("BTC")]); expect(box("seat-money").value).toBe("");
     r3.unmount(); render(<LeanTrade />); await pause();
     expect([side(), market()]).toEqual(["Long", expect.stringContaining("SOL")]);
+  });
+});
+
+describe("an answer that comes after an unclear one", () => {
+  it("an unclear answer that turns out to have landed empties the box and opens it; one that comes for another amount changes nothing", () => {
+    const { result } = renderHook(() => useTypedAmount("late-box", "m", true)); act(() => result.current.type("50")); let end!: Settle; act(() => { end = result.current.sending(); });
+    act(() => end("unknown")); expect([result.current.text, result.current.locked, result.current.waiting]).toEqual(["50", true, true]); act(() => end("failed")); expect(result.current.text).toBe("50"); expect(result.current.locked).toBe(true);
+    act(() => end("landed")); expect([result.current.text, result.current.locked, result.current.waiting]).toEqual([null, false, false]);
+    act(() => result.current.type("70")); act(() => end("landed")); expect(result.current.text).toBe("70");
   });
 });
