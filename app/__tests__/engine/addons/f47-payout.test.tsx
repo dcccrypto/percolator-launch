@@ -18,6 +18,8 @@ vi.mock("@/lib/engine/addons/seat/plans", async (o) => ({ ...(await o<object>())
 vi.mock("@/lib/engine/addons/seat/keys", async (o) => ({ ...(await o<object>()), browserKeys: () => ({ get: async () => KEY, put: async () => {}, make: async () => KEY, drop: async () => {} }) }));
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
+import { payOut } from "@/lib/engine/addons/seat/payout";
+import { freeOf } from "@/lib/engine/addons/seat/free";
 import { MONEY_BEHIND, MONEY_WAITS, STAYS_HERE } from "@/lib/engine/addons/seat/words";
 import { fixtureLimits } from "./limits-fixture";
 
@@ -25,14 +27,14 @@ const U = 1_000_000n, k = () => Keypair.generate().publicKey, KEY = { publicKey:
 const wrap = ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig>;
 /** what the chain holds; a read of it gives what it holds now */
 let chain: { size: bigint; equity: bigint; seq: bigint; short?: boolean };
-const start = async (first: typeof chain) => {
+const start = async (first: typeof chain, more: object = {}) => {
   chain = first; const program = k(), me = k(), cfg = k(), pool = { program, cfg, percolator: k(), dex: k(), market: k(), lpPortfolio: k(), rcPda: k() }, portfolio = k();
   const view = () => ({ address: deriveSeat(program, cfg, me)[0], seat: { wallet: me, owner: me, asked: false, forced: false, askSlot: 0n, askTime: 0n, askQty: 0n, seq: chain.seq, keys: [{ key: KEY.publicKey, until: 1n << 60n }], portfolio },
     account: { equity: chain.equity, capital: chain.equity, lockedMargin: 0n, positions: chain.size ? [{ side: chain.short ? "short" : "long", size: chain.size, notional: (chain.size * P) / U, pnl: 0n }] : [] }, slot: 100n, at: Date.now() });
   m.readPool.mockImplementation(async () => ({ pool, cfg: {} })); m.readSeatView.mockImplementation(async () => view());
   m.lane = { state: () => ({ alive: 3, away: false, slot: 100n, prices: [P, P], capUsd: 10_000n * U, minUsd: 5n * U }), subscribe: () => () => {}, open: () => () => {}, slot: () => 100n };
   m.wallet = { publicKey: me, signTransaction: async (t: unknown) => t };
-  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }) }, dep: { risk: { program }, orderServers: ["ws://f47"] } } as never, item = { riskCfg: cfg, bySeat: true, seat: view(), official: true, asset: "NEET", markPrice: P, limitsInput: fixtureLimits } as never;
+  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }) }, dep: { risk: { program }, orderServers: ["ws://f47"] } } as never, item = { riskCfg: cfg, bySeat: true, seat: view(), official: true, asset: "NEET", markPrice: P, limitsInput: fixtureLimits, ...more } as never;
   const r = renderHook(() => useSeat(ctx, item, async () => {}), { wrapper: wrap }); await waitFor(() => expect(r.result.current.view).toBeTruthy()); await waitFor(() => expect(r.result.current.knows).toBe(true)); return r;
 };
 const fills = (after: Partial<typeof chain>) => m.seatOrder.mockImplementation(async (_: unknown, v: unknown, w: { qty: bigint }, say: (s: object) => void) => { chain = { ...chain, seq: chain.seq + 1n, ...after }; const fill = { sig: "fill", px: P, qty: w.qty, slot: 101n }; say({ at: "confirmed", fill }); return { kind: "filled", fill }; });
@@ -66,6 +68,9 @@ describe("after a close the money goes to the wallet", () => {
   it("nothing of a part can go: no window opens, and it is said why", async () => {
     const r = await start({ size: 100n * U, equity: 5n * U, seq: 1n }); fills({ size: 99_990_000n }); await reduce(r, 10_000n); expect(m.planLeave).not.toHaveBeenCalled(); expect(r.result.current.status).toMatchObject({ tone: "good", text: "All of the money here stays behind what is still open." });
   });
+  it("a part, and the market's limits are not known: nothing is asked for and nothing is claimed about the amount", async () => {
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }, { limitsInput: null }); fills({ size: 50n * U }); await reduce(r, 50n * U); expect(m.planLeave).not.toHaveBeenCalled(); expect(r.result.current.status).toMatchObject({ tone: "bad", text: `How much can go to your wallet could not be read. ${MONEY_BEHIND}` });
+  });
   it("a close that did not fill asks the wallet for nothing", async () => {
     const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }); m.seatOrder.mockResolvedValue({ kind: "refused", why: "price", text: "The price moved." }); await reduce(r, 100n * U); expect(m.planLeave).not.toHaveBeenCalled(); expect(r.result.current.status!.text).toBe("The price moved.");
   });
@@ -97,4 +102,16 @@ describe("the money went in and the order after it did not fill", () => {
   };
   it("nothing held: the page never says that nothing happened, but that the money waits", async () => { const s = await refused(0n); expect(s.tone).toBe("bad"); expect(s.text).toBe(`The price moved past your limit. ${MONEY_WAITS}`); });
   it("beside a position: it stands behind that, and no next order uses it", async () => { expect((await refused(10n * U)).text).toBe(`The price moved past your limit. ${MONEY_BEHIND}`); });
+});
+
+describe("how much of a part goes out", () => {
+  const after = (equity: bigint, size: bigint) => ({ account: { equity, capital: equity, lockedMargin: 0n, positions: [{ side: "long", size, notional: (size * P) / U, pnl: 0n }] } }) as never;
+  it("its share, or what the program lets go when that is less; whole cents, never more", () => {
+    let byShare = 0, byProgram = 0; const was = 10n * U; for (const left of [1n, 3n, 5n, 7n, 9n]) for (let i = 1n; i <= 40n; i++) {
+      const size = left * U, v = after((size * P * i) / (U * 20n) + 12_345n, size), free = freeOf((v as { account: never }).account, fixtureLimits as never, undefined as never)!, out = payOut(was, v, fixtureLimits as never)!, share = ((v as { account: { equity: bigint } }).account.equity * (was - size)) / was;
+      expect(out).toBeLessThanOrEqual(free > 0n ? free : 0n); expect(out).toBeLessThanOrEqual(share); expect(out % 10_000n).toBe(0n); const most = free < share ? free : share; expect((most > 0n ? most : 0n) - out).toBeLessThan(10_000n); if (out > 0n) { if (free < share) byProgram++; else byShare++; }
+    }
+    expect(byShare).toBeGreaterThan(20); expect(byProgram).toBeGreaterThan(10);
+  });
+  it("nothing closed, or more open than before: nothing", () => { expect([payOut(U, after(100n * U, U), fixtureLimits as never), payOut(U, after(100n * U, 2n * U), fixtureLimits as never)]).toEqual([0n, 0n]); });
 });

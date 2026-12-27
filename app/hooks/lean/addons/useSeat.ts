@@ -25,7 +25,7 @@ import { dropDeposit, keepDeposit, ordered } from "@/lib/engine/addons/seat/depo
 import { closeFrom, laneFor, middle, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { chainMayClose, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
-import { NO_ROOM, TOO_FAR, STAYS, AGAIN, ASKED, askSaid, CLOSE_GONE, SENT_FILLED, SPOILT, awayText, closeSaid, droppedText, filledText, leftText, orderNot, STAYS_HERE, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
+import { NO_ROOM, TOO_FAR, STAYS, AGAIN, ASKED, askSaid, CLOSE_GONE, SENT_FILLED, SPOILT, awayText, closeSaid, droppedText, filledText, leftText, MONEY_BEHIND, orderNot, STAYS_HERE, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { tokensPer } from "@/lib/engine/per-token";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { costBlock } from "@/lib/engine/addons/launcher/token-costs";
@@ -270,7 +270,8 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       for (let i = 0; i < 15 && !v; i++) { if (i) await new Promise((r) => setTimeout(r, 400)); const x = await readSeatView(ctx!, base().pool, me!, undefined, hearPool).catch(() => null); if (x && x.seat.seq !== seq && !sameSize(heldOf(x), was)) v = x; }
       if (!v) throw new Error(`The network does not show the close yet. ${STAYS_HERE}`);
       const now = heldOf(v), most = payOut(size, v, latest.current?.limitsInput);
-      if (now !== 0n && (most === null || most < LEAST_OUT)) return { tone: "good", text: "All of the money here stays behind what is still open." };
+      if (now !== 0n && most === null) throw new Error(`How much can go to your wallet could not be read. ${MONEY_BEHIND}`);
+      if (now !== 0n && most! < LEAST_OUT) return { tone: "good", text: "All of the money here stays behind what is still open." };
       try { const { plan, signature } = await sendTx(p, "Confirm in your wallet: the money goes to it", () => planLeave({ ...base(), held: now, ...(now !== 0n ? { amount: most! } : {}) })); if (plan.closes) await keysOf().drop(at58!); await seenOut(signature); return { tone: "good", text: leftText(plan) }; }
       // refused, or the wallet was closed: the close is done and the money is where it was. An answer that got lost keeps its own words
       catch (e) { if (e instanceof PressChanged || outcomeOf(e) === "unknown") throw e; throw new Error(`${whyNot(e)} ${STAYS_HERE}`, { cause: e }); }
