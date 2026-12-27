@@ -12,8 +12,8 @@ import { slotSeconds } from "../../slot-time";
 
 export const LIMIT_TOLERANCE_BPS = 100n;
 /**
- * The program reads the LP's equity as `freshEquity`, the app as capital + locked margin, so near the kink the program's capacity (and with it its
- * utilisation fee) can differ. The limit is therefore also priced with the LP's equity cut by this share; the shown price stays the plain one.
+ * The vault's money (rc.ts vaultNow) can fall between this read and the fill, and near the kink the program's capacity, and with it the size cost, moves with it.
+ * The limit is therefore also priced with that money cut by this share; the shown price stays the plain one.
  */
 export const STRESS_EQUITY_PCT = 90n;
 const BPS = 10_000n;

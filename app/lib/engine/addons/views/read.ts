@@ -1,7 +1,7 @@
 /** Everything the Market limits panel shows, read from chain: one item per market that has a funding or leverage story. */
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "../context";
-import { bySeat, readSeats, type SeatView } from "../seat/read";
+import { bySeat, closeLine, readSeats, type SeatView } from "../seat/read";
 import { companions, parseMarket, parsePortfolio, type Market } from "@percolator/lean";
 import { tokenPrice, type PriceCheck, type TokenPrice } from "./user-price";
 import { cycleConnection } from "./batch";
@@ -319,6 +319,12 @@ export const listIncomplete = (items: readonly MarketItem[] | undefined): boolea
 /** something could be missing from this list (a failed read, or markets that could not be checked): an empty one must not be called "none" */
 export const listPartial = (items: readonly MarketItem[] | undefined): boolean => listIncomplete(items) || (!!items && uncheckedKey(items as MarketItem[]) !== "");
 export const closedMarketsOf = (items: readonly MarketItem[] | undefined): ClosedMarket[] => (items ? closedBy.get(items as MarketItem[]) ?? [] : []);
+
+/** the margin under which a position here is liquidated. A market of a token closes before Core's own line, and its own numbers say whether it is one: also while its pool is not read. null = not known */
+export function closeLineOf(it: Pick<MarketItem, "margins" | "bySeat" | "limitsInput">): bigint | null {
+  const m = it.margins; if (!m) return null; if (!it.bySeat) return m.mmBps;
+  return closeLine(m, m.maxMoveBps !== undefined ? RC.isUserMarket({ maxMoveBps: m.maxMoveBps }) : !!it.limitsInput?.book);
+}
 
 /** the market holds liquidity: it must stay listed (and open) whatever its state. Unknown (a failed read) counts as holding. */
 export const holdsLiquidity = (it: Pick<MarketItem, "trading" | "riskCfg">): boolean => !!it.riskCfg && (!it.trading || it.trading.lpEquity > 0n || !!it.trading.lpGain);

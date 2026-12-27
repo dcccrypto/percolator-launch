@@ -4,7 +4,7 @@
  * Plans return EnginePlan; flows go through runPlan (one wallet prompt per call).
  */
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { STATUS, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, type Market, type Portfolio } from "@percolator/lean";
+import { STATUS, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan } from "../context";
 import type { EnginePlan } from "../../types";
@@ -134,26 +134,39 @@ export function recSigned(rec: { isLong: boolean; mag: bigint }, m: { oiLong: bi
   return rec.isLong ? RC.effCeil(rec.mag, m.oiLong, m.rawBasisLong) : -RC.effCeil(rec.mag, m.oiShort, m.rawBasisShort);
 }
 
+/**
+ * The vault as the next fill finds it: the servers send a Core Refresh of the trader's account, where it holds something, and of the vault's right in front of the fill. A loss since the vault's
+ * last settlement (price and funding) is off its money then; a gain is in it only if the market can pay it, and what the trader lost (`first`) can be what pays it. Every figure of the vault's
+ * money and all that is counted from it (size cost, room, leverage) comes from here.
+ */
+export function vaultNow(m: Market, address: PublicKey, lp: Portfolio, first?: Portfolio | null): Portfolio {
+  const bring = (p: Portfolio, at: Market) => { try { return simulateRefresh(p, new Map([[address.toBase58(), at]]), m.lastOracleSlot); } catch { return null; } }; // null: it holds something in another market
+  const own = first?.legs.length ? bring(first, m) : null, r = bring(lp, own?.ok ? own.markets.get(address.toBase58())! : m);
+  // it owes more than it has (107): the program counts nothing (`settledEq`)
+  return r?.ok ? r.portfolio : r?.code === 107 ? { ...lp, capital: 0n, totalLockedMm: 0n } : lp;
+}
+
 /** everything limitsView / previewOrder need, read from chain */
 export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey, takerPortfolio?: PublicKey | null): Promise<{ input: LimitsInput; marketAddress: PublicKey }> {
   const cfgInfo = await ctx.conn.getAccountInfo(cfgAddress, "confirmed"), rawCfg = parseOwnedRiskCfg(ctx, cfgInfo), cfgBytes = cfgInfo!.data;
   const [mi, pi, slot] = await Promise.all([ctx.conn.getAccountInfo(rawCfg.market, "confirmed"), ctx.conn.getAccountInfo(rawCfg.lpPortfolio, "confirmed"), ctx.conn.getSlot("confirmed")]);
   const m = parseMarket(bytes(mi, "market"));
   // the wallet's own position on this market and its record (what it opened through this market's liquidity)
-  let taker: LimitsInput["taker"];
+  let taker: LimitsInput["taker"], own: Portfolio | null = null;
   if (takerPortfolio) {
     const prog = ctx.dep.risk!.program, [recKey] = RC.deriveTakerRec(prog, cfgAddress, takerPortfolio);
     const [pi2, ri] = await Promise.all([ctx.conn.getAccountInfo(takerPortfolio, "confirmed"), ctx.conn.getAccountInfo(recKey, "confirmed")]);
     let rs = 0n;
     if (ri && ri.data.length === RC.REC_SIZE) { try { rs = recSigned(RC.parseTakerRec(Buffer.from(ri.data)), m); } catch { /* not a record */ } }
-    taker = { signed: signedOf(pi2 ? parsePortfolio(Buffer.from(pi2.data)) : null, m, rawCfg.market), recSigned: rs };
+    own = pi2 ? parsePortfolio(Buffer.from(pi2.data)) : null;
+    taker = { signed: signedOf(own, m, rawCfg.market), recSigned: rs };
   }
-  return { marketAddress: rawCfg.market, input: limitsFrom(ctx, { cfg: rawCfg, cfgBytes, market: m, lp: parsePortfolio(bytes(pi, "LP portfolio")), slot: BigInt(slot), taker }) };
+  return { marketAddress: rawCfg.market, input: limitsFrom(ctx, { cfg: rawCfg, cfgBytes, market: m, lp: parsePortfolio(bytes(pi, "LP portfolio")), slot: BigInt(slot), taker, own }) };
 }
 
 /** the same from accounts that were read already */
-export function limitsFrom(ctx: AddonsContext, a: { cfg: RiskCfg; cfgBytes: Uint8Array; market: Market; lp: Portfolio; slot: bigint; taker?: LimitsInput["taker"] }): LimitsInput {
-  const { cfg: rawCfg, cfgBytes, market: m, lp, slot, taker } = a;
+export function limitsFrom(ctx: AddonsContext, a: { cfg: RiskCfg; cfgBytes: Uint8Array; market: Market; lp: Portfolio; slot: bigint; taker?: LimitsInput["taker"]; /** the wallet's own account there, which is settled first */ own?: Portfolio | null }): LimitsInput {
+  const { cfg: rawCfg, cfgBytes, market: m, slot, taker } = a, lp = vaultNow(m, rawCfg.market, a.lp, a.own);
   RC.assertCfgBound(rawCfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: rawCfg.market, marketId: m.marketId });
   // the record totals are raw basis on chain: in contracts at each side's live ratio from here on
   const cfg: RiskCfg = { ...rawCfg, rcLong: RC.effCeil(rawCfg.rcLong, m.oiLong, m.rawBasisLong), rcShort: RC.effCeil(rawCfg.rcShort, m.oiShort, m.rawBasisShort) };
@@ -172,10 +185,10 @@ export function limitsFrom(ctx: AddonsContext, a: { cfg: RiskCfg; cfgBytes: Uint
   };
 }
 /** the pool behind an open seat page, all of one slot; null when an account is missing or not this pool's */
-export function limitsOfSeat(ctx: AddonsContext, r: { cfg: { owner: PublicKey; data: Uint8Array } | null; lp: { data: Uint8Array } | null; market: Market; slot: bigint; held: bigint }): LimitsInput | null {
+export function limitsOfSeat(ctx: AddonsContext, r: { cfg: { owner: PublicKey; data: Uint8Array } | null; lp: { data: Uint8Array } | null; market: Market; slot: bigint; held: bigint; /** the seat's own account */ portfolio?: Portfolio }): LimitsInput | null {
   if (!r.cfg || !r.lp) return null;
   // the program counts a seat's position as its record: it can only be opened through the pool
-  try { return limitsFrom(ctx, { cfg: parseOwnedRiskCfg(ctx, r.cfg as Parameters<typeof parseOwnedRiskCfg>[1]), cfgBytes: r.cfg.data, market: r.market, lp: parsePortfolio(Buffer.from(r.lp.data)), slot: r.slot, taker: { signed: r.held, recSigned: r.held } }); } catch { return null; }
+  try { return limitsFrom(ctx, { cfg: parseOwnedRiskCfg(ctx, r.cfg as Parameters<typeof parseOwnedRiskCfg>[1]), cfgBytes: r.cfg.data, market: r.market, lp: parsePortfolio(Buffer.from(r.lp.data)), slot: r.slot, taker: { signed: r.held, recSigned: r.held }, own: r.portfolio }); } catch { return null; }
 }
 
 /** RC op 2, permissionless: ratchet the leverage ceiling towards the live target */
