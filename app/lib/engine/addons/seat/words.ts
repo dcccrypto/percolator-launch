@@ -104,7 +104,9 @@ export const leftText = (p: { claims?: boolean; more?: boolean; left?: number; a
   return `${out || "Your account here is closed, and what it held in SOL is back in your wallet."}${cutText(p.cut)}`;
 };
 /** the money went in and the order after it did not fill: what to do with it. `why`: the reason, whose "nothing happened" is about the order alone */
-export const orderNot = (why: string): string => `${why.replace(/\s*(?:Nothing happened|No money moved|Nothing was sent)[^.]*\./g, "").trim()} Your money is in this market and waits for you: the next order uses it first, or send it to your wallet.`.trim();
+export const orderNot = (why: string, /** there is a position: the money stands behind it then, and the next order takes none of it */ holds = false): string => `${why.replace(/\s*(?:Nothing happened|No money moved|Nothing was sent)[^.]*\./g, "").trim()} ${holds ? MONEY_BEHIND : MONEY_WAITS}`.trim();
+export const MONEY_WAITS = "Your money is in this market and waits for you: the next order uses it first, or send it to your wallet.";
+export const MONEY_BEHIND = "Your money is in and stands behind your position now. What the position does not need can go back to your wallet, under Add money.";
 /** a pay-out after a close that did not go through: the close stands */
 export const STAYS_HERE = "The money waits for you here: press Send to wallet.";
 /** "finish the close" was refused by Core for want of margin (107, 108): a close pays no fee and needs none of the trader's, so it is the pool's */

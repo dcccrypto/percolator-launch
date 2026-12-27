@@ -7,7 +7,7 @@ import { Keypair } from "@solana/web3.js";
 import fs from "node:fs";
 import path from "node:path";
 import { installWallet, Signer } from "./wallet";
-import { funded, quiet, ticket, told } from "./trade";
+import { funded, order, paid, quiet, ticket, told, words } from "./trade";
 
 const OUT = process.env.LEAN_E2E_OUT || path.join(process.cwd(), "owner-out"), TOKEN = process.env.LONGTAIL_TOKEN || "Ce2gx9KGXJ6C9Mp5b5x1sn9Mg87JwEbrQby4Zqo3pump", PHONE = process.env.LONGTAIL_PHONE === "1", LIGHT = process.env.LONGTAIL_LIGHT === "1";
 fs.mkdirSync(OUT, { recursive: true });
@@ -41,7 +41,7 @@ test("an owner's money, on the creator's page and the portfolio", async ({ page,
   await id(page, "launch-trade").click(); await expect(page.locator('[data-testid="seat-ticket"]:visible, [data-testid="lean-order-bar"]:visible').first()).toBeVisible({ timeout: 150_000 }); await ticket(page); // on a phone the order box is a sheet
   const market = new URL(page.url()).pathname.split("/").pop()!, own = `/my-markets/${market}`;
   console.log(`MARKET ${market}`);
-  await step(page, "a trade in the own market", async () => { await id(page, "seat-money").fill("200"); await id(page, "seat-size-input").fill("150"); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 90_000 }); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-kind", "good", { timeout: 60_000 }); return said(page, "seat-status"); });
+  await step(page, "a trade in the own market", async () => { await id(page, "seat-money").fill("150"); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 90_000 }); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-kind", "good", { timeout: 60_000 }); return said(page, "seat-status"); });
 
   await step(page, "creator page", async () => {
     await page.goto(own); await expect(id(page, "creator-pool")).toBeVisible({ timeout: 90_000 }); await expect(id(page, "pool-risk")).toBeVisible({ timeout: 60_000 });
@@ -95,17 +95,17 @@ test("an owner's money, on the creator's page and the portfolio", async ({ page,
   });
   await step(page, "close from the portfolio", async () => {
     await quiet(page); await id(page, "lean-position-close").click(); const box = page.getByTestId("portfolio-close"); await expect(box.getByTestId("seat-close")).toBeEnabled({ timeout: 60_000 }); await box.getByTestId("seat-close").click();
-    // the close speaks in the one toast; the box stays, now with the money that waits, until it is shut
-    const word = await told(page, "done", /[Cc]losed/, 60_000); await expect(box.getByTestId("seat-withdraw")).toBeVisible({ timeout: 30_000 }); await shot(page, "closed-box", false); await id(page, "portfolio-desk-shut").click(); await expect(box).toHaveCount(0); return word;
+    // the close speaks in the toast, then its money goes to the wallet by itself; the box stays until it is shut, and nothing is left in it
+    const a = signer.approvals, word = await told(page, "done", /[Cc]losed/, 60_000), out = await paid(page); expect(signer.approvals - a).toBeLessThanOrEqual(1); await expect(box).toContainText("Nothing is left in this market.", { timeout: 30_000 }); await shot(page, "closed-box", false); await id(page, "portfolio-desk-shut").click(); await expect(box).toHaveCount(0); await expect(page.getByTestId("portfolio-idle")).toHaveCount(0, { timeout: 30_000 }); return `${word} | ${out}`;
   });
-  await step(page, "move free money", async () => {
-    await page.goto("/portfolio"); await expect(id(page, "portfolio-move")).toBeVisible({ timeout: 90_000 }); await id(page, "portfolio-move").click(); await id(page, "move-money-to").click();
-    const to = page.getByTestId("move-money-option").first(), name = await to.innerText(); await to.click(); await id(page, "move-money-amount").fill("25"); await expect(id(page, "move-money-submit")).toBeEnabled({ timeout: 60_000 });
-    const a = signer.approvals; await shot(page, "move-box", false); await id(page, "move-money-submit").click(); await expect(page.getByTestId("move-money")).toHaveCount(0, { timeout: 120_000 }); expect(signer.approvals - a).toBe(2); return `$25 into ${name}`;
+  // what is not signed after a close waits, in one line, and one press brings it
+  await step(page, "a close whose money is not signed for waits in the portfolio", async () => {
+    await page.goto(`/trade/${market}`); await order(page, "long", "30"); await page.goto("/portfolio"); await quiet(page); await id(page, "lean-position-close").click({ timeout: 90_000 }); const box = page.getByTestId("portfolio-close"); await expect(box.getByTestId("seat-close")).toBeEnabled({ timeout: 60_000 });
+    signer.declineNext = true; try { await box.getByTestId("seat-close").click(); await told(page, "done", /[Cc]losed/, 60_000); await told(page, "failed", "The money waits for you here", 60_000); } finally { signer.declineNext = false; }
+    await expect(box.getByTestId("seat-waiting")).toContainText("is waiting for you"); await shot(page, "waiting-box", false); await id(page, "portfolio-desk-shut").click(); await expect(id(page, "portfolio-idle")).toContainText("Waiting for you", { timeout: 30_000 }); return words(id(page, "portfolio-idle"));
   });
-  await step(page, "withdraw from the portfolio", async () => {
-    await page.goto("/portfolio"); await expect(id(page, "portfolio-idle-withdraw")).toBeVisible({ timeout: 90_000 }); await id(page, "portfolio-idle-withdraw").click(); await expect(id(page, "seat-withdraw")).toBeEnabled({ timeout: 90_000 }); await quiet(page); await id(page, "seat-withdraw").click();
-    return told(page, "done", "Withdrawn", 60_000);
+  await step(page, "send it to the wallet from the portfolio", async () => {
+    await quiet(page); const a = signer.approvals; await id(page, "portfolio-idle-withdraw").click(); const t = await paid(page); expect(signer.approvals - a).toBe(1); await id(page, "portfolio-desk-shut").click(); await expect(page.getByTestId("portfolio-idle")).toHaveCount(0, { timeout: 30_000 }); return t;
   });
   await step(page, "a part of the liquidity, first with the network off", async () => {
     await page.goto(own); const row = page.locator('[data-testid^="lpw-row-"]').first(), press = page.locator('[data-testid^="lpw-submit-"]').first(), worth = id(page, "creator-result-worth"), num = (s: string) => Number(s.replace(/[^\d.]/g, ""));

@@ -28,14 +28,14 @@ const watch = (page: Page) => page.evaluate(() => {
   const t = (x: string, root: ParentNode = document) => (root.querySelector(`[data-testid="${x}"]`) as HTMLElement | null)?.innerText.replace(/\s+/g, " ").trim() ?? "";
   // on a phone the position is a card, with fewer figures and one line for each
   const ROW = document.querySelector('[data-testid="lean-order-bar"]') ? "lean-position-strip" : "lean-position-row", card = ROW === "lean-position-strip";
-  const was = t(ROW), money = t("seat-free"), line = t("seat-status");
+  const was = t(ROW), money = t("seat-equity"), line = t("seat-status");
   const look = () => {
     const row = document.querySelector(`[data-testid="${ROW}"]`), s = document.querySelector('[data-testid="seat-status"]') as HTMLElement | null;
     const cells = card ? [t(ROW).includes("–") ? "" : t(ROW)] : row ? ["lean-position-entry", "lean-position-mark", "lean-position-pnl", "lean-position-liq", "lean-position-health"].map((x) => t(x, row)) : [];
-    const box = (document.querySelector('[data-testid="seat-size-input"]') as HTMLInputElement | null)?.value;
+    const box = (document.querySelector('[data-testid="seat-money"]') as HTMLInputElement | null)?.value;
     // the position and the money are there; the entry price follows once the chain has said it (a price server's word is not enough for that)
-    if (!g.__first && row && t(ROW) !== was && t("seat-free") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "")) g.__first = Date.now();
-    if (row && t(ROW) !== was && cells.every((c) => c !== "" && !c.startsWith("–")) && t("seat-free") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "") && t("seat-status") !== line) { g.__seen = { at: Date.now(), first: g.__first, row: t(ROW), money: t("seat-free"), line: t("seat-status"), box, tx: ([...document.querySelectorAll('[data-testid="order-toast"] a[href*="tx/"]')].at(-1) as HTMLAnchorElement | undefined)?.href ?? "" }; return; }
+    if (!g.__first && row && t(ROW) !== was && t("seat-equity") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "")) g.__first = Date.now();
+    if (row && t(ROW) !== was && cells.every((c) => c !== "" && !c.startsWith("–")) && t("seat-equity") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "") && t("seat-status") !== line) { g.__seen = { at: Date.now(), first: g.__first, row: t(ROW), money: t("seat-equity"), line: t("seat-status"), box, tx: ([...document.querySelectorAll('[data-testid="order-toast"] a[href*="tx/"]')].at(-1) as HTMLAnchorElement | undefined)?.href ?? "" }; return; }
     requestAnimationFrame(look);
   };
   requestAnimationFrame(look);
@@ -87,7 +87,7 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
   await page.getByRole("button", { name: /connect/i }).first().click(); await page.getByText("Journey Wallet").first().click({ timeout: 30_000 });
   await ticket(page); await id(page, "seat-faucet").click({ timeout: 60_000 }); await expect(id(page, "seat-money-max")).toBeVisible({ timeout: 60_000 });
 
-  const ready = async (usd: string) => { await ticket(page); await id(page, "seat-size-input").fill(usd); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); };
+  let orders = 0; const ready = async (usd: string) => { orders++; await ticket(page); await id(page, "seat-money").fill(usd); await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 45_000 }); };
   const timed = async (what: string, press: () => Promise<void>) => {
     await page.getByTestId("seat-submit").first().scrollIntoViewIfNeeded(); await page.waitForTimeout(400); await watch(page); await frames(page); const y = () => page.evaluate(() => { const b = document.querySelector('[data-testid="seat-submit"]')!.getBoundingClientRect(); return Math.round(b.top); }), above = await blocks(page), before = await y(), t = Date.now();
     // from where the finger is down: on a busy machine the click itself first scrolls the page to another place (Playwright: end, center, start)
@@ -96,17 +96,17 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
     await expect.poll(() => page.evaluate(() => !!(window as unknown as { __seen: unknown }).__seen), { timeout: 45_000, intervals: [50] }).toBe(true);
     const s = (await page.evaluate(() => (window as unknown as { __seen: { at: number; first: number; row: string; money: string; line: string; box: string; tx: string } }).__seen)), sig = /tx\/(\w+)/.exec(s.tx)?.[1] ?? "";
     await expect.poll(() => landed.has(sig), { timeout: 10_000 }).toBe(true); // this very order: others may trade at the same time
-    const r = { what, pressToRowMs: s.at - t, landingToPositionMs: s.first - landed.get(sig)!, landingToRowMs: s.at - landed.get(sig)!, ...s }; out.push(r); console.log(`OK   ${what}: press to row ${r.pressToRowMs} ms, landing to position ${r.landingToPositionMs} ms, to its entry price from the chain ${r.landingToRowMs} ms | ${s.line} | ${s.row} | free ${s.money} | box "${s.box}"`);
+    const r = { what, pressToRowMs: s.at - t, landingToPositionMs: s.first - landed.get(sig)!, landingToRowMs: s.at - landed.get(sig)!, ...s }; out.push(r); console.log(`OK   ${what}: press to row ${r.pressToRowMs} ms, landing to position ${r.landingToPositionMs} ms, to its entry price from the chain ${r.landingToRowMs} ms | ${s.line} | ${s.row} | behind it ${s.money} | box "${s.box}"`);
     const times = await page.evaluate(() => (window as unknown as { percolatorOrders?: { total: number; steps: [string, number][] }[] }).percolatorOrders?.at(-1)); console.log(`     ${times?.total} ms: ${times?.steps.map(([n, ms]) => `${n} ${ms}`).join(", ")}`);
     const moved = PHONE ? 0 : (await y()) - top; /* on a phone the sheet goes with the fill */ console.log(`     the button moved by ${moved} px`); for (const l of changed(above, await blocks(page))) console.log(`       ${l}`); if (moved) for (const l of await page.evaluate(() => (window as unknown as { __frames: string[] }).__frames)) console.log(`       frame ${l}`); expect(Math.abs(moved), "the page moves under the finger").toBeLessThanOrEqual(24);
     expect(s.box).toBe(""); expect(r.landingToPositionMs, "from landing to the position").toBeLessThan(300); expect(r.landingToRowMs, "from landing to its entry price from the chain").toBeLessThan(2_000); return r;
   };
-    await id(page, "seat-money").fill("500"); await ready("40");
-    await timed("first trade, with its deposit", async () => { await id(page, "seat-submit").click(); });
+    await ready("40");
+    await timed("first trade, with its money", async () => { await id(page, "seat-submit").click(); });
     await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 });
     for (const usd of ["25", "20", "15"]) { await ready(usd); await timed(`${usd} more`, async () => { await id(page, "seat-submit").click(); }); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 20_000 }); }
 
-    if (PHONE) { await expect(page.getByTestId("ticket-sheet")).toBeHidden(); console.log(`OK   closed: ${await close(page)}`); await expect(page.getByTestId("lean-position-strip")).toHaveCount(0, { timeout: 20_000 }); expect(signer.approvals).toBe(1); return; } // the steps in slow motion are the same box as beside the chart
+    if (PHONE) { await expect(page.getByTestId("ticket-sheet")).toBeHidden(); console.log(`OK   closed: ${await close(page)}`); await expect(page.getByTestId("lean-position-strip")).toHaveCount(0, { timeout: 20_000 }); expect(signer.approvals).toBe(5); /* four orders and the pay-out, one each */ return; } // the steps in slow motion are the same box as beside the chart
     // one order in slow motion
     mode = "hold sent"; await ready("20"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "sent"); await shot(page, "1-pressed");
     mode = "hold done"; const go = held.splice(0), done: (() => void)[] = []; go.forEach((f) => f()); await page.waitForTimeout(300);
@@ -117,13 +117,13 @@ test("the row is complete when the fill lands", async ({ page, context }) => {
     await expect.poll(() => { held.splice(0).forEach((f) => done.push(f)); return done.length; }, { timeout: 10_000 }).toBeGreaterThan(0); done.forEach((f) => f());
     await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "filled", { timeout: 20_000 }); await shot(page, "3-filled"); await page.unroute(/./);
     await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "confirmed", { timeout: 30_000 }); await page.waitForTimeout(1_000); await shot(page, "4-confirmed");
-    mode = "refuse"; await ready("20"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "held", { timeout: 5_000 }); await shot(page, "5-checking"); console.log(`OK   checking: ${await said(page, "seat-status")}`); await expect(id(page, "seat-status")).toHaveAttribute("data-kind", "bad", { timeout: 20_000 }); await expect(id(page, "seat-size-input")).toHaveValue("20"); await shot(page, "5-refused"); console.log(`OK   refused: ${await said(page, "seat-status")}`);
+    mode = "refuse"; await ready("20"); await id(page, "seat-submit").click(); await expect(id(page, "seat-status")).toHaveAttribute("data-stage", "held", { timeout: 5_000 }); await shot(page, "5-checking"); console.log(`OK   checking: ${await said(page, "seat-status")}`); await expect(id(page, "seat-status")).toHaveAttribute("data-kind", "bad", { timeout: 20_000 }); await expect(id(page, "seat-money")).toHaveValue(""); expect(await said(page, "seat-status"), "the money of the refused order is in, and the page says where").toContain("stands behind your position now"); await shot(page, "5-refused"); console.log(`OK   refused: ${await said(page, "seat-status")}`);
     mode = "through";
     // nothing lies over the row
     const over = await page.evaluate(() => { const r = document.querySelector('[data-testid="lean-position-row"]')!; r.scrollIntoView({ block: "center", behavior: "instant" }); const b = r.getBoundingClientRect(), bad: string[] = []; for (let x = b.left + 4; x < Math.min(b.right, innerWidth) - 4; x += 12) for (let y = b.top + 4; y < b.bottom - 4; y += 8) { const e = document.elementFromPoint(x, y); if (e && !r.contains(e) && !e.contains(r)) bad.push((e as HTMLElement).className?.toString().slice(0, 80)); } return [...new Set(bad)]; });
     expect(over, "something lies over the position row").toEqual([]); await shot(page, "6-row");
     // the market has a cap: this run leaves no position behind.
     console.log(`OK   closed: ${await close(page)}`); await expect(page.getByTestId("lean-position-row")).toHaveCount(0, { timeout: 20_000 }); await shot(page, "7-closed");
-    expect(signer.approvals).toBe(1);
+    expect(signer.approvals, "one for each order, one for the pay-out").toBe(orders + 1);
   } catch (e) { await shot(page, "FAIL"); throw e; } finally { fs.writeFileSync(path.join(OUT, `${w}-times.json`), JSON.stringify(out, null, 1)); await conn.removeOnLogsListener(sub).catch(() => {}); }
 });
