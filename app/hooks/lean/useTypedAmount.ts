@@ -50,10 +50,10 @@ const find = (f: (t: Typed) => boolean): Typed | undefined => { for (const t of 
 const useMe = (): string => { const me = useWalletCompat()?.publicKey?.toBase58() ?? ""; shown = me; return me; };
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 export const __forgetTypedForTest = () => { slots.clear(); shown = ""; tell(); };
-/** the market (or other owner) somebody last typed or pressed on in this box, and it has not gone through; null = none */
-export function useTypedOwner(box: string): string | null {
+/** the market (or other owner) somebody last typed or pressed on in this box (or these), and it has not gone through; null = none */
+export function useTypedOwner(...boxes: string[]): string | null {
   const me = useMe();
-  return useSyncExternalStore(subscribe, () => { let last: Typed | null = null; for (const t of slots.values()) if (t.box === box && t.touched && (!t.by || t.by === me) && t.n > (last?.n ?? -1)) last = t; return last ? last.of : null; }, () => null);
+  return useSyncExternalStore(subscribe, () => { let last: Typed | null = null; for (const t of slots.values()) if (boxes.includes(t.box) && t.touched && (!t.by || t.by === me) && t.n > (last?.n ?? -1)) last = t; return last ? last.of : null; }, () => null);
 }
 
 export interface TypedAmount {

@@ -88,7 +88,9 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const latest = useRef(it); latest.current = it;
   const pools = useRef(new Map<string, Pool>()), cfg58 = cfg?.toBase58() ?? null;
   if (pool.data && cfg58) pools.current.set(cfg58, pool.data);
-  const read = useSWR(pool.data && at58 ? ["seat", at58] : null, () => readSeatView(ctx!, pool.data!, me!, undefined, hearPool), { refreshInterval: 5_000, dedupingInterval: 500, ...(it?.seat !== undefined ? { fallbackData: it.seat } : {}) });
+  /** the slot of the last transaction of ours on each seat: no later read may be older than that. A node that is not there yet changes nothing on the page */
+  const floor = useRef(new Map<string, { slot: bigint; at: number; is: SeatView | null }>()), sinceOurs = () => { const f = at58 ? floor.current.get(at58) : undefined; return f && Date.now() - f.at < 20_000 ? f : undefined; };
+  const read = useSWR(pool.data && at58 ? ["seat", at58] : null, () => { const f = sinceOurs(); return readSeatView(ctx!, pool.data!, me!, f?.slot, hearPool).catch((e: unknown) => { if (f && /context slot/i.test(e instanceof Error ? e.message : String(e))) return f.is; throw e; }); }, { refreshInterval: 5_000, dedupingInterval: 500, ...(it?.seat !== undefined ? { fallbackData: it.seat } : {}) });
   // the newest that is known, wherever it came from: this read, the list, or a fill that was heard a moment ago
   const place = cfg && me ? seatKey(cfg, me) : null, now = liveSeat(place); useSyncExternalStore(onLive, liveSeats, liveSeats);
   const view = !at ? undefined : now && (!read.data || newer(now, read.data)) ? now : read.data;
@@ -181,12 +183,24 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     if (here()) await read.mutate(v, { revalidate: false }); // it writes to the seat on the screen
     return v;
   };
-  /** the seat as it is now. A read can be a second old (the app's RPC proxy repeats its answers), and an order with a used number is refused: what this page knows already counts too */
-  const freshSeat = async (from?: bigint): Promise<SeatView> => {
+  const nowIs = (v: SeatView | null) => { if (place) tellSeat(place, v); return read.mutate(v, { revalidate: false }); };
+  /** after money went out: the page has the chain's state from that very slot before the next press, which would otherwise count on money that has left, or on an account that is closed */
+  const seenOut = async (signature: string) => {
+    const slot = await ctx!.conn.getSignatureStatus(signature).then((r) => r.value?.slot, () => undefined); if (!slot) return;
     for (let i = 0; i < 10; i++) {
       if (i) await new Promise((r) => setTimeout(r, 400));
-      const v = await readSeatView(ctx!, pools.current.get(cfg58!)!, me!, from, hearPool).catch(() => null), known = liveSeat(place);
+      const v = await readSeatView(ctx!, pools.current.get(cfg58!)!, me!, BigInt(slot), hearPool).catch(() => undefined); if (v === undefined) continue;
+      if (at58) floor.current.set(at58, { slot: BigInt(slot), at: Date.now(), is: v }); if (here()) await nowIs(v); else if (place) tellSeat(place, v); return;
+    }
+  };
+  /** the seat as it is now. A read can be a second old (the app's RPC proxy repeats its answers), and an order with a used number is refused: what this page knows already counts too */
+  const freshSeat = async (from?: bigint): Promise<SeatView> => {
+    for (let i = 0, none = 0; i < 10; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 400));
+      const v = await readSeatView(ctx!, pools.current.get(cfg58!)!, me!, from, hearPool).catch(() => undefined), known = liveSeat(place);
       if (v) return known && newer(known, v) ? known : v;
+      // the chain has no account here (three answers say so): closed a moment ago, and this press counted on it
+      if (v === null && from === undefined && ++none === 3) { nowIs(null); throw new Error("Your account here is closed by now, so nothing was sent. Press again."); }
     }
     throw new Error("Your account here was made, but the network does not show it yet. Wait a moment and press again.");
   };
@@ -257,7 +271,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       if (!v) throw new Error(`The network does not show the close yet. ${STAYS_HERE}`);
       const now = heldOf(v), most = payOut(size, v, latest.current?.limitsInput);
       if (now !== 0n && (most === null || most < LEAST_OUT)) return { tone: "good", text: "All of the money here stays behind what is still open." };
-      try { const plan = await send(p, "Confirm in your wallet: the money goes to it", () => planLeave({ ...base(), held: now, ...(now !== 0n ? { amount: most! } : {}) })); if (plan.closes) await keysOf().drop(at58!); return { tone: "good", text: leftText(plan) }; }
+      try { const { plan, signature } = await sendTx(p, "Confirm in your wallet: the money goes to it", () => planLeave({ ...base(), held: now, ...(now !== 0n ? { amount: most! } : {}) })); if (plan.closes) await keysOf().drop(at58!); await seenOut(signature); return { tone: "good", text: leftText(plan) }; }
       // refused, or the wallet was closed: the close is done and the money is where it was. An answer that got lost keeps its own words
       catch (e) { if (e instanceof PressChanged || outcomeOf(e) === "unknown") throw e; throw new Error(`${whyNot(e)} ${STAYS_HERE}`, { cause: e }); }
     });
@@ -295,7 +309,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       return fill(p, await pay(p, 0n, true), w, clock.again());
       }, undefined, /* without a key of this browser the wallet is asked for one first: that is not only a close, so it does not follow to another page */ mayTrade));
     },
-    leave: (amount, done) => act("withdraw", async (p) => { const plan = await send(p, "Waiting for your wallet…", () => planLeave({ ...base(), amount })).catch((e: unknown) => { if (e instanceof Error && /\b1025\b|leverage limit/.test(e.message)) e.message = STAYS; throw e; }); if (plan.closes) await keysOf().drop(at58!); return { tone: "good", text: leftText(plan) }; }, done),
+    leave: (amount, done) => act("withdraw", async (p) => { const { plan, signature } = await sendTx(p, "Waiting for your wallet…", () => planLeave({ ...base(), amount })).catch((e: unknown) => { if (e instanceof Error && /\b1025\b|leverage limit/.test(e.message)) e.message = STAYS; throw e; }); if (plan.closes) await keysOf().drop(at58!); await seenOut(signature); return { tone: "good", text: leftText(plan) }; }, done),
     removeKey: (k) => act("remove", async (p) => { const wish = !!view && ownWish(view.seat), { signature } = await sendTx(p, "Waiting for your wallet…", () => planRemoveKey({ ...base(), key: k })); if (key?.publicKey.equals(k)) { await keysOf().drop(at58!); if (here()) setKey(null); } const now = wish ? await seatAfter(ctx!, base().pool, me!, signature).catch(() => null) : null; return { tone: "good", text: `Removed. That device can no longer trade.${now && now.held !== 0n && !now.asked ? ` ${CLOSE_GONE}` : ""}` }; }),
     // it closes all of it, so only of the position that was on the screen: read again for every plan, a repeated one too
     askClose: (worst) => act("ask", async (p) => { let was = 0n; await send(p, "Waiting for your wallet…", async () => { p.holds(was = heldOf(await freshSeat())); return planAskClose({ ...base(), worst }); }); return { tone: "good", text: ASKED, was }; }, undefined, true),

@@ -36,23 +36,25 @@ import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 /** the desk of the seat (hooks/lean/addons/useSeat) with its sending stubbed: it tells the box how the press ended, then reads the page again */
 const run = async (what: string, arg: unknown, done?: Settle) => { try { await h.flow(what, arg); } catch (e) { done?.(outcomeOf(e)); return false; } done?.("landed"); await h.refresh(); return true; };
 const desk = {
-  view: { address: addr, seat: { asked: false, askTime: 0n, askSlot: 0n, keys: [], portfolio: addr }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: [] } },
+  view: { address: addr, seat: { asked: false, askTime: 0n, askSlot: 0n, keys: [], portfolio: addr }, account: { equity: 0n, capital: 0n, lockedMargin: 0n, positions: [] } },
   readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [100n * U, 100n * U, 100n * U], capUsd: 10_000_000n * U, minUsd: null }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, far: null,
-  trade: (w: unknown, _first: unknown, done: Settle) => run("trade", w, done), enter: (amount: bigint, _allow: boolean, done: Settle) => run("deposit", amount, done), leave: (amount: bigint | undefined, done: Settle) => run("withdraw", amount, done),
+  trade: (w: unknown, first: { done?: Settle } | undefined, done: Settle) => run("trade", w, (o) => { first?.done?.(o); done(o); }), enter: (amount: bigint, _allow: boolean, done: Settle) => run("deposit", amount, done), leave: (amount: bigint | undefined, done: Settle) => run("withdraw", amount, done),
 } as unknown as SeatDesk;
-const Money = () => <SeatMoney it={item} d={desk} />;
+/** the money box of a seat with a position: the one that adds money and sends an amount */
+const held = { ...desk, view: { ...desk.view!, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: [{ side: "long", size: 1n * U, notional: 100n * U }] } } } as unknown as SeatDesk;
+const Money = () => <SeatMoney it={item} d={held} />;
 
 const box = (id: string) => screen.getAllByTestId(id)[0] as HTMLInputElement;
 beforeEach(() => { h.flow.mockReset(); h.refresh = async () => {}; h.desk = desk; page.data = { items: [item] }; });
 afterEach(() => { cleanup(); __forgetTypedForTest(); });
 
 const one = me, two = Keypair.generate().publicKey, other = Keypair.generate().publicKey;
-/** the box starts in dollars: these rows type in tokens */
-const tokens = () => { if (/in USD/.test(box("seat-size-unit").getAttribute("aria-label") ?? "")) fireEvent.click(box("seat-size-unit")); };
 const market = () => screen.queryByRole("heading", { level: 1 })?.textContent ?? "", side = () => (box("seat-side-short").getAttribute("aria-checked") === "true" ? "Short" : "Long");
 const type = (id: string, v: string) => fireEvent.change(box(id), { target: { value: v } }), pause = (ms = 30) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const click = async (id: string, times: number) => { await waitFor(() => expect(box(id)).toBeEnabled()); fireEvent.click(box(id)); await waitFor(() => expect(h.flow).toHaveBeenCalledTimes(times)); await pause(); };
 const sent = () => h.flow.mock.calls.map((c) => { const x = c[1] as { buys: boolean; qty: bigint } | bigint | undefined; return c[0] === "trade" ? `${(x as { buys: boolean }).buys ? "Long" : "Short"} ${(x as { qty: bigint }).qty}` : `${c[0]} ${x === undefined ? "everything" : x}`; });
+/** what a Short with $5 at 1x sends: $5 less the fee and the distance of the fill, at $100 a SOL */
+const SHORT = expect.stringMatching(/^Short 49\d{3}$/);
 const Root = ({ children }: { children: React.ReactNode }) => <>{children}</>;
 const withOi = (x: MarketItem, oi: bigint): MarketItem => ({ ...x, limitsInput: x.limitsInput ? { ...x.limitsInput, market: { ...x.limitsInput.market, oiLong: oi, oiShort: oi } } : x.limitsInput, limits: limitsView({ ...x.limitsInput!, market: { ...x.limitsInput!.market, oiLong: oi, oiShort: oi } }) });
 const A = withOi(item, 10n * U), B = withOi({ ...item, address: other, label: "B", asset: "BTC" }, 5n * U);
@@ -65,17 +67,17 @@ describe("another wallet after a declined press", () => {
   for (const how of ["directly", "after a disconnect"]) {
     it(`withdraw 10 declined, wallet changed ${how}: the next press takes out 10, not everything`, async () => {
       const r = render(Ui.withdraw()); await pause(); type("seat-amount", "10"); await click("seat-withdraw", 1); await to(r, Ui.withdraw, how);
-      expect([box("seat-amount").value, box("seat-withdraw").textContent]).toEqual(["10", "Withdraw"]); await click("seat-withdraw", 2); expect(sent()).toEqual(["withdraw 10000000", "withdraw 10000000"]);
+      expect([box("seat-amount").value, box("seat-withdraw").textContent]).toEqual(["10", "Send $10.00"]); await click("seat-withdraw", 2); expect(sent()).toEqual(["withdraw 10000000", "withdraw 10000000"]);
     });
-    it(`Short 0.001 declined, wallet changed ${how}: the next press is the same Short`, async () => {
-      const r = render(Ui.trade()); await pause(); fireEvent.click(box("seat-side-short")); tokens(); type("seat-size-input", "0.001"); await click("seat-submit", 1); await to(r, Ui.trade, how);
-      await click("seat-submit", 2); expect(sent()).toEqual(["Short 1000", "Short 1000"]);
+    it(`Short of $5 declined, wallet changed ${how}: the next press is the same Short`, async () => {
+      const r = render(Ui.trade()); await pause(); fireEvent.click(box("seat-side-short")); type("seat-money", "5"); await click("seat-submit", 1); await to(r, Ui.trade, how);
+      expect(box("seat-money").value).toBe("5"); await click("seat-submit", 2); expect(sent()).toEqual([SHORT, SHORT]);
     });
   }
   it("withdraw 10 typed, not pressed, wallet changed directly: 10", async () => { const r = render(Ui.withdraw()); await pause(); type("seat-amount", "10"); await to(r, Ui.withdraw, "directly"); await click("seat-withdraw", 1); expect(sent()).toEqual(["withdraw 10000000"]); });
-  it("disconnected, Short 0.001 typed, another wallet connected: Short 0.001", async () => {
+  it("disconnected, Short of $5 typed, another wallet connected: that Short", async () => {
     const r = render(Ui.trade()); await pause(); page.wallet = null; await act(async () => { r.rerender(Ui.trade()); }); await pause();
-    fireEvent.click(box("seat-side-short")); tokens(); type("seat-size-input", "0.001"); page.wallet = two; await act(async () => { r.rerender(Ui.trade()); }); await pause(); await click("seat-submit", 1); expect(sent()).toEqual(["Short 1000"]);
+    fireEvent.click(box("seat-side-short")); type("seat-money", "5"); page.wallet = two; await act(async () => { r.rerender(Ui.trade()); }); await pause(); await click("seat-submit", 1); expect(sent()).toEqual([SHORT]);
   });
 });
 it("a deposit of 50 is declined; the wallet is disconnected or changed, and comes back: 50", async () => {
@@ -99,22 +101,22 @@ describe("the wallet is changed while a press is out", () => {
   const later = () => { let ok!: () => void, no!: (e: Error) => void; const p = new Promise<void>((a, b) => { ok = a; no = b; }); h.flow.mockImplementationOnce(() => p); const end = async (f: () => void) => { await act(async () => f()); await pause(); }; return { land: () => end(ok), unclear: () => end(() => no(new Error("Confirmation timeout (60s), tx may still land"))) }; };
   const mount = async (u: () => React.ReactElement) => { h.flow.mockImplementation(async () => {}); const r = render(u()), a = later(); await pause(); return { ...a, go: async (w: PublicKey | null) => { page.wallet = w; await act(async () => { r.rerender(u()); }); await pause(); } }; };
   const press = async (id: string) => { await pause(); fireEvent.click(box(id)); await pause(); };
-  const short = async () => { fireEvent.click(box("seat-side-short")); tokens(); type("seat-size-input", "0.001"); await press("seat-submit"); };
+  const short = async () => { fireEvent.click(box("seat-side-short")); type("seat-money", "5"); await press("seat-submit"); };
   for (const away of [null, two]) {
     const how = away ? "another wallet is connected" : "the wallet is disconnected";
     it(`withdraw 10, ${how}, it lands, the first wallet comes back: the box is empty`, async () => {
       const p = await mount(ui.acct); type("seat-amount", "10"); await press("seat-withdraw"); await p.go(away); if (away) expect([box("seat-amount").value, box("seat-amount").readOnly]).toEqual(["", false]); /* the press took its box along: the next wallet is not locked by it */
       await p.land(); await p.go(one); expect([box("seat-amount").value, box("seat-amount").readOnly]).toEqual(["", false]); expect(sent()).toEqual(["withdraw 10000000"]);
     });
-    it(`Short 0.001, ${how}, it lands, the first wallet comes back: it is not offered again`, async () => {
-      const p = await mount(ui.trade); await short(); await p.go(away); if (away) await press("seat-submit"); await p.land(); await p.go(one); expect(box("seat-size-input").value).not.toBe("0.001"); expect(sent()).toEqual(["Short 1000"]);
+    it(`Short of $5, ${how}, it lands, the first wallet comes back: it is not offered again`, async () => {
+      const p = await mount(ui.trade); await short(); await p.go(away); if (away) await press("seat-submit"); await p.land(); await p.go(one); expect(box("seat-money").value).toBe(""); expect(sent()).toEqual([SHORT]);
     });
-    it(`Short 0.001, ${how}, Short is tapped again, the answer is unclear: the box is empty and its button off for every wallet`, async () => {
-      const p = await mount(ui.trade); await short(); await p.go(away); fireEvent.click(box("seat-side-short")); await p.unclear(); for (const w of [one, two]) { await p.go(w); expect(box("seat-size-input").value).toBe(""); await press("seat-submit"); } expect(sent()).toEqual(["Short 1000"]);
+    it(`Short of $5, ${how}, Short is tapped again, the answer is unclear: its button is off for every wallet, and the amount stands only in the box of the one that pressed`, async () => {
+      const p = await mount(ui.trade); await short(); await p.go(away); fireEvent.click(box("seat-side-short")); await p.unclear(); for (const w of [one, two]) { await p.go(w); expect(box("seat-money").value).toBe(w === one ? "5" : ""); expect(box("seat-submit")).toBeDisabled(); await press("seat-submit"); } expect(sent()).toEqual([SHORT]);
     });
   }
-  it("Short 0.001 is declined, Long 0.0005 is typed with another wallet, back to the first: the screen stays Long 0.0005", async () => {
-    const p = await mount(ui.trade); h.flow.mockReset(); h.flow.mockImplementation(DECLINED); await short(); await p.go(two); fireEvent.click(box("seat-side-long")); tokens(); type("seat-size-input", "0.0005"); await p.go(one); await press("seat-submit"); expect(sent()).toEqual(["Short 1000", "Long 500"]);
+  it("a Short of $5 is declined, a Long of $2 is typed with another wallet, back to the first: the screen stays that Long", async () => {
+    const p = await mount(ui.trade); h.flow.mockReset(); h.flow.mockImplementation(DECLINED); await short(); await p.go(two); fireEvent.click(box("seat-side-long")); type("seat-money", "2"); await p.go(one); expect([side(), box("seat-money").value]).toEqual(["Long", "2"]); await press("seat-submit"); expect(sent()).toEqual([SHORT, expect.stringMatching(/^Long 19\d{3}$/)]);
   });
 });
 it("a declined order keeps its market on screen, one that went through does not", () => {

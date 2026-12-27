@@ -20,7 +20,7 @@ import { BoxNote } from "@/components/lean/BoxNote";
 import { closeLine } from "@/lib/engine/addons/seat/read";
 import { offText, partTooSmall, pct, priceNow } from "@/lib/engine/addons/seat/cost";
 import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
-import { KEY_SLOTS, loses } from "@/lib/engine/addons/seat/plans";
+import { loses } from "@/lib/engine/addons/seat/plans";
 import { mayFast, paysOut, poolAlive, slotHere, ownWish } from "@/lib/engine/addons/seat/way-out";
 import { ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, POOL_NOT_IN_TIME, ASK_STAYS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { marketLeverage, moneyFor, roomLeft, tenths, whyNoMore } from "@/lib/engine/addons/seat/leverage";

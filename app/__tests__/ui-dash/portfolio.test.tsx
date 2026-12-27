@@ -291,3 +291,23 @@ describe("sums and names", () => {
     expect(nameOfRelay(relay, { feeds: [] })).toBeNull(); expect(nameOfRelay(relay, null)).toBeNull();
   });
 });
+
+describe("money that waits in a market without a position goes to the wallet with one press (F47)", () => {
+  const flat = () => ({ account: { positions: [] } }), stand = (o: object = {}) => ({ view: flat(), busy: null as string | null, status: null as unknown, leave: vi.fn(async () => true), ...o });
+  const tree = () => <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><LeanPortfolio /></SWRConfig>;
+  const press = async (d: object) => { h.items = [market("RAY", { equity: 50n * U })]; h.desk = d; const r = render(tree()); const b = await screen.findByTestId("portfolio-idle-withdraw"); expect(b.textContent).toBe("Send to wallet"); fireEvent.click(b); return r; };
+  it("asks the wallet once, for all of it, however often the page is drawn, also after the wallet said no", async () => {
+    const d = stand(), r = await press(d); expect(d.leave.mock.calls).toEqual([[]]);
+    h.desk = { ...d, busy: "withdraw" }; r.rerender(tree()); h.desk = { ...d, busy: null, status: { tone: "bad", text: "You closed the wallet's window." } }; r.rerender(tree()); r.rerender(tree());
+    expect(d.leave).toHaveBeenCalledTimes(1); expect(screen.getByTestId("seat-money-stub")).toBeTruthy(); // the box with its own button stays
+  });
+  it("waits for the account to be read and for a press that is out", async () => {
+    const d = stand({ view: undefined }), r = await press(d); expect(d.leave).not.toHaveBeenCalled();
+    h.desk = { ...d, view: flat(), busy: "close" }; r.rerender(tree()); expect(d.leave).not.toHaveBeenCalled(); h.desk = { ...d, view: flat(), busy: null }; r.rerender(tree()); expect(d.leave).toHaveBeenCalledTimes(1);
+  });
+  it("a position that the read finds after all: nothing is sent, its close is shown", async () => { const d = stand({ view: { account: { positions: [{}] } } }); await press(d); expect(d.leave).not.toHaveBeenCalled(); expect(screen.getByTestId("seat-close-stub")).toBeTruthy(); });
+  it("opening the box of a position sends nothing", async () => {
+    const d = stand({ view: { account: { positions: [{}] } } }); h.items = [market("RAY", { long: true })]; h.desk = d; const r = render(tree()); fireEvent.click(within(await screen.findByTestId("lean-position-row")).getByRole("button", { name: /Close/ })); expect(screen.getByTestId("portfolio-desk")).toBeTruthy();
+    h.desk = { ...d, view: flat() }; r.rerender(tree()); expect(d.leave).not.toHaveBeenCalled();
+  });
+});

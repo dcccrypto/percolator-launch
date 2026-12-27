@@ -49,7 +49,7 @@ describe("F14: ClosedSeats omits press.held on close/end and leaks Wallet A's sa
     mocks.signCalls = 0;
     mocks.capturedPress = null;
     mocks.leftByWallet.clear();
-    mocks.planOfStep.mockResolvedValue({ label: "action", signers: [], instructions: [] });
+    mocks.planOfStep.mockResolvedValue({ label: "action", signers: [], instructions: [], amount: 5_000_000n });
   });
   afterEach(() => cleanup());
 
@@ -112,7 +112,7 @@ describe("F14: ClosedSeats omits press.held on close/end and leaks Wallet A's sa
     expect(mocks.signCalls).toBe(1); mocks.held = 10n * U;
   });
 
-  it("repro 2: after Wallet A withdraws in ClosedSeats, switching to Wallet B (which has 0 closed seats) keeps panel open with Wallet A's 'Withdrawn to your wallet.' banner", async () => {
+  it("repro 2: after Wallet A withdraws in ClosedSeats, switching to Wallet B (which has 0 closed seats) keeps panel open with Wallet A's '$5.00 went to your wallet.' banner", async () => {
     const wA = k(), wB = k(), mkt = k(), cfg = k(), seatAddr = k();
     mocks.wallet = { publicKey: wA, signTransaction: vi.fn(async (t: any) => { mocks.signCalls++; return t; }) };
     mocks.leftByWallet.set(wA.toBase58(), [{
@@ -130,14 +130,14 @@ describe("F14: ClosedSeats omits press.held on close/end and leaks Wallet A's sa
     const { rerender } = render(<SWRConfig value={{ provider: () => new Map() }}><ClosedSeats ctx={ctx} wallet={wA} items={[]} /></SWRConfig>);
     await waitFor(() => expect(screen.getByTestId("closed-seat-take")).toBeTruthy());
     fireEvent.click(screen.getByTestId("closed-seat-take"));
-    await waitFor(() => expect(screen.getByTestId("closed-seats-said").textContent).toContain("Withdrawn to your wallet."));
+    await waitFor(() => expect(screen.getByTestId("closed-seats-said").textContent).toContain("$5.00 went to your wallet."));
 
     // Switch to Wallet B
     mocks.wallet = { publicKey: wB, signTransaction: vi.fn(async (t: any) => t) };
     rerender(<SWRConfig value={{ provider: () => new Map() }}><ClosedSeats ctx={ctx} wallet={wB} items={[]} /></SWRConfig>);
     await waitFor(() => expect(screen.queryByTestId("closed-seat")).toBeNull());
 
-    // Expected: Wallet B must NOT see Wallet A's "Withdrawn to your wallet." banner (nor an empty ClosedSeats panel kept alive by !said)!
+    // Expected: Wallet B must NOT see Wallet A's "$5.00 went to your wallet." banner (nor an empty ClosedSeats panel kept alive by !said)!
     expect(screen.queryByTestId("closed-seats-said")).toBeNull();
   });
 });

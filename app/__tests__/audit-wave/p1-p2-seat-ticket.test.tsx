@@ -63,38 +63,38 @@ describe("P1 & P2: SeatTicket real-user failures", () => {
     const deadAddr = Keypair.generate().publicKey;
     // status=2 (RESOLVED) -> ended market
     render(<SeatTicket it={mkItem(deadAddr, { status: 2 })} d={mkDesk()} buys={true} setBuys={() => {}} />);
-    const { result } = renderHook(() => useTypedOwner("order"));
+    const { result } = renderHook(() => useTypedOwner("seat-first", "order"));
     // User never typed anything; /trade should NOT be pinned to this ended market
     expect(result.current).toBeNull();
   });
 
-  it("CONTROL (Idea #14): when the user actually types a size on a market, useTypedOwner('order') returns that market", () => {
+  it("CONTROL (Idea #14): when the user actually types an amount on a market, the page stays on that market", () => {
     const liveAddr = Keypair.generate().publicKey;
     render(<SeatTicket it={mkItem(liveAddr)} d={mkDesk()} buys={true} setBuys={() => {}} />);
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "25" } });
-    const { result } = renderHook(() => useTypedOwner("order"));
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "25" } });
+    const { result } = renderHook(() => useTypedOwner("seat-first", "order")); // as in trade/page.ts
     expect(result.current).toBe(liveAddr.toBase58());
   });
 
-  it("REPRO (Idea #12): first-time user with 0 USDC types a $50 size — button must not have broken double-space or silent disable without explanation", () => {
+  it("REPRO (Idea #12): first-time user with 0 USDC types $50 — button must not have broken double-space or silent disable without explanation", () => {
     acc.tokenBalance = 0n;
     render(<SeatTicket it={mkItem()} d={mkDesk()} buys={true} setBuys={() => {}} />);
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "50" } });
     const btn = screen.getByTestId("seat-submit") as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     // Expected: either a clear warning explains why they can't submit (need USDC), and button text isn't malformed "Deposit  and buy"
-    expect(btn.textContent).not.toMatch(/Deposit\s{2,}and/);
+    expect(btn.textContent).not.toMatch(/Deposit|\s{2,}/);
     expect(screen.queryByTestId("seat-stop") ?? screen.queryByTestId("seat-money-short")).not.toBeNull();
   });
 
-  it("CONTROL (Idea #12): first-time user WITH $500 USDC typing $50 sees a valid enabled button with exact deposit amount", () => {
+  it("CONTROL (Idea #12): first-time user WITH $500 USDC typing $100 sees a valid enabled button and exactly that amount leaving the wallet", () => {
     acc.tokenBalance = 500n * U;
     render(<SeatTicket it={mkItem()} d={mkDesk()} buys={true} setBuys={() => {}} />);
     fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "100" } });
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
     const btn = screen.getByTestId("seat-submit") as HTMLButtonElement;
     expect(btn.disabled).toBe(false);
-    expect(btn.textContent).toBe("Deposit $100.00 and long BONK · $50.00");
+    expect(btn.textContent).toMatch(/^Buy \$99\.\d\d BONK$/); // $100 at 1x, the fee and the spread inside it
+    expect(screen.getByTestId("seat-pays").textContent).toContain("$100.00");
   });
 
   it("REPRO (Idea #9): first-trade deposit confirmation timeout ('unknown') must lock seat-money with BoxNote warning to prevent double-deposit", async () => {
@@ -110,7 +110,7 @@ describe("P1 & P2: SeatTicket real-user failures", () => {
       return false;
     });
     render(<SeatTicket it={mkItem()} d={mkDesk({ trade })} buys={true} setBuys={() => {}} />);
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "50" } });
     await act(async () => {
       fireEvent.click(screen.getByTestId("seat-submit"));
     });
@@ -124,7 +124,7 @@ describe("P1 & P2: SeatTicket real-user failures", () => {
     const { SeatMoney } = await import("@/components/lean/addons/SeatTicket");
     acc.tokenBalance = 500n * U;
     const enter = vi.fn(async (_a: bigint, _al: boolean, done?: Settle) => { done?.("unknown"); return false; });
-    const v = { address: Keypair.generate().publicKey, seat: { asked: false, askTime: 0n, askSlot: 0n, keys: [], portfolio: Keypair.generate().publicKey }, account: { equity: 100n * U, capital: 100n * U, lockedMargin: 0n, positions: [] } };
+    const v = { address: Keypair.generate().publicKey, seat: { asked: false, askTime: 0n, askSlot: 0n, keys: [], portfolio: Keypair.generate().publicKey }, account: { equity: 100n * U, capital: 100n * U, lockedMargin: 0n, positions: [{ side: "long", size: U, notional: 100n * U }] } };
     render(<SeatMoney d={mkDesk({ view: v, enter })} it={mkItem()} />);
     fireEvent.change(screen.getByTestId("seat-amount"), { target: { value: "50" } });
     await act(async () => { fireEvent.click(screen.getByTestId("seat-deposit")); });

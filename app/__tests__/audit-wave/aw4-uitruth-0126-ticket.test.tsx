@@ -35,12 +35,13 @@ describe("01: the liquidation price is called that", () => {
     expect(rowName("seat-liq")).toBe("Liquidation at");
     expect(screen.getByTestId("seat-ticket").textContent).not.toMatch(/lose everything/i);
     // why: at that price the account still holds the maintenance margin, about a third of the money put in
-    const liq = num("seat-liq"), size = Number(el("seat-size-input").value) / (Number(P) / 1e6), left = num("seat-margin") - size * (Number(P) / 1e6 - liq);
+    const liq = num("seat-liq"), size = Number(/\$([\d,.]+)/.exec(text("seat-size"))![1]!.replace(/,/g, "")) / (Number(P) / 1e6), left = num("seat-margin") - size * (Number(P) / 1e6 - liq);
     expect(left).toBeGreaterThan(30);
     expect(Math.abs(left - 0.1 * size * liq)).toBeLessThan(1);
   });
   it("where the money covers the whole position there is no such price, and it is not called a total loss either", () => {
-    show(); fireEvent.change(el("seat-size-input"), { target: { value: "50" } });
+    show(); fireEvent.change(el("seat-money"), { target: { value: "50" } });
+    expect(text("seat-size")).toMatch(/^\$(49|50)\./);
     expect(text("seat-liq")).toBe("none");
     expect(rowName("seat-liq")).toBe("Liquidation price");
   });
