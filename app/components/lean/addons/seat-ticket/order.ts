@@ -20,7 +20,7 @@ import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { useTypedAmount } from "@/hooks/lean/useTypedAmount";
 import { basePrice, pricesKnown, tooFarApart } from "@/lib/engine/addons/seat/servers";
 import { closeLine } from "@/lib/engine/addons/seat/read";
-import { countedOf, freeOf } from "@/lib/engine/addons/seat/free";
+import { countedOf, freeOf, owedOf } from "@/lib/engine/addons/seat/free";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { askOver, slotHere } from "@/lib/engine/addons/seat/way-out";
 import { PART, expectedFill, openQty, partTooSmall, pricedInput } from "@/lib/engine/addons/seat/cost";
@@ -57,7 +57,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const walletMoney = balance ?? 0n;
 
   // the money that can be used: what is free here, then the wallet
-  const settled = view ? view.account.capital + view.account.lockedMargin : 0n, counted = view ? countedOf(view) : 0n;
+  const settled = view ? view.account.capital + view.account.lockedMargin : 0n, counted = view ? countedOf(view) : 0n, owed = view ? owedOf(view) : 0n;
   // money that waits here without a position is used before the wallet's. What stands behind a position is that position's: adding to it takes the wallet's money, never its own margin
   const adds = held === 0n || (held > 0n) === buys, inHere = view && held === 0n ? safe(() => freeOf(view.account, it.limitsInput, view.core)) ?? 0n : 0n, freeHere = inHere < counted ? inHere : counted > 0n ? counted : 0n, usable = cents(freeHere) + cents(walletMoney);
   // one amount: what goes in, in whole cents, the fees inside it. A zero is not "nothing typed": it buys nothing either way
@@ -70,7 +70,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   /** less than this is no order: what money carries below it is nothing */
   const fewest = lane.minUsd || 10_000n, /** the money that the leverage is said for while nobody has chosen any: so little that the room of a side is not what ends it */ some = fewest * 2n > 10_000_000n ? fewest * 2n : 10_000_000n;
   /** what the wallet has to add for `m`, to the last digit that was typed; the market with that money in it, as the program will count it; and what `m` carries there */
-  const addOf = (m: bigint) => (m > freeHere ? m - cents(freeHere) : 0n), whole = (m: bigint): Lever => ({ ...bet!, money: counted + addOf(m) });
+  const addOf = (m: bigint) => (m > freeHere ? m - cents(freeHere) : 0n), whole = (m: bigint): Lever => ({ ...bet!, money: counted + addOf(m), owed });
   const reach = (m: bigint) => { const l = whole(m), most = largestPart(l, m); const none = (most * base) / 1_000_000n < fewest, top = none ? null : partOpening(l, m, most); return { most: none ? 0n : most, max: top ? tenths(top.levX100) : 0, /** what ends it, also below the smallest order */ ends: most }; };
   const asText = (v: bigint) => (inUsd ? formatUnits((v * base) / 1_000_000n, 6, 2) : tokenBoxText(v, per));
   const here = it.address.toBase58(), [lev, setLev] = useState<{ at: string; x: number } | null>(null), x = lev?.at === here ? lev.x : 1;
@@ -90,7 +90,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const uses = chosen, uses_ = uses ?? 0n;
   const paying = adds && connected ? addOf(uses_) : 0n, short = adds && connected && balance != null && paying > walletMoney, /* the wallet is asked for money before it was read */ unread = paying > 0n && balance == null;
   const behind = counted + (adds ? addOf(uses_) : 0n), equity = noSeat ? behind : equityForOpening((view?.account.equity ?? 0n) + paying, settled + paying, 0n, held !== 0n);
-  const lever: Lever | null = bet && behind > 0n ? { ...bet, money: behind } : null;
+  const lever: Lever | null = bet && behind > 0n ? { ...bet, money: behind, owed } : null;
   // the slider's end: for the money in use, or, while there is none, for a little of it
   const range = !bet || !adds ? null : safe(() => reach(uses_ > 0n ? uses_ : some));
   const max = !bet ? safe(() => (input && equity > 0n ? maxOrderQty(input, { buys, equity }) : null)) : !adds ? safe(() => turns + (lever ? largestOpen(lever) : 0n)) : chosen !== null ? range?.most ?? null : null;

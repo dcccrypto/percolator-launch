@@ -16,7 +16,7 @@ export const HEADROOM_BPS = 50n;
 
 export interface Lever {
   limits: LimitsInput; /** the market's own price */ mark: bigint; /** the worse of the servers' prices and the mark (seat/servers basePrice) */ base: bigint; capUsd: bigint | null | undefined;
-  /** contracts already held on the SAME side as the order (0 for none) */ held: bigint; buys: boolean; /** money in this market that the program counts */ money: bigint; feeBps: bigint;
+  /** contracts already held on the SAME side as the order (0 for none) */ held: bigint; buys: boolean; /** money in this market that the program counts */ money: bigint; /** a gain that is owed on top of it: it carries no order, but it stands behind the position all the same */ owed?: bigint; feeBps: bigint;
   /** contracts held on the OTHER side, which the order closes before it opens */ turns?: bigint; /** contracts Core still lets this side grow by (its own limit, `maxOi`) */ room?: bigint;
 }
 export interface Opening { /** fee and distance from the mark, quote atoms */ cost: bigint; /** money left behind the position */ left: bigint; /** the whole position at the mark */ value: bigint; /** value / left, x100 */ levX100: bigint }
@@ -37,7 +37,8 @@ export function opening(l: Lever, qty: bigint, keep = HEADROOM_BPS): Opening | n
   // the margin is counted at the mark too, at the rate of a side as full as it is there: at the lower price of a sell the side would look emptier and the rate lower than the program's
   if (!previewOrder(input, { buys: l.buys, qty: total, equity: (left * (BPS - keep)) / BPS }).ok) return null;
   const value = cdiv((l.held + qty) * l.mark, U);
-  return { cost, left, value, levX100: (value * 100n) / left };
+  const behind = left + (l.owed ?? 0n);
+  return { cost, left: behind, value, levX100: (value * 100n) / behind };
 }
 
 /** the largest order, in contracts, that the program is expected to take with this money */
