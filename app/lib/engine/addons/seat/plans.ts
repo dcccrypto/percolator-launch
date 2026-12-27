@@ -60,7 +60,7 @@ export async function planEnter(a: Base & { key?: PublicKey; amount: bigint }): 
 
 const mustSeat = async (a: Base) => { const s = await readSeat(a.ctx, a.pool, a.wallet); if (!s.seat) throw new Error("You have no account in this market."); return { address: s.address, seat: s.seat }; };
 
-/** Takes this device off the seat; what it signed before is dead at once. */
+/** Takes this device off the seat: from then on the program takes nothing that it signed. (What another device signed for the seat's next number can fill after it: percolator-lean#106. This app never signs ahead.) */
 export async function planRemoveKey(a: Base & { key: PublicKey }): Promise<EnginePlan> {
   const { seat } = await mustSeat(a), k = seat.keys.find((x) => x.key.equals(a.key));
   if (!k) throw new Error("This device was removed already.");
