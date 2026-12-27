@@ -5,7 +5,7 @@ import { FC, useState, type ReactNode } from "react";
 import useSWR from "swr";
 import { PublicKey } from "@solana/web3.js";
 import { parseMarket } from "@percolator/lean";
-import { Button, ButtonLink, Card, Fact, Facts, IconButton, StatusWord, TextField, buttonCls } from "@/components/lean/kit";
+import { Button, ButtonLink, Card, Fact, Facts, IconButton, TextField, buttonCls } from "@/components/lean/kit";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { poolRoom } from "@/lib/engine/addons/views/limits";
 import { readEnableChain } from "@/lib/engine/addons/views/enable";
@@ -69,14 +69,10 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
       <Card pad>
         <div className="flex items-center gap-3">
           <TokenIcon token={l.token ?? { symbol: l.symbol }} size={40} />
-          <div className="min-w-0">
-            <h2 className="truncate font-display text-title font-medium text-ink">Your {l.symbol} market is open</h2>
-            <p className="flex min-w-0 items-center gap-2"><StatusWord>Open for trading</StatusWord>{l.token?.name ? <span className="truncate text-soft">{l.token.name}</span> : null}</p>
-          </div>
+          <h2 className="min-w-0 font-display text-title font-medium text-ink">Your {l.symbol} market is open</h2>
         </div>
         <ButtonLink href={`/trade/${market}`} kind="act" size="l" full className="mt-3"><span data-testid="launch-trade">Trade it</span></ButtonLink>
-        <h3 className="mb-1 mt-4 text-lead font-semibold text-ink">Share it</h3>
-        <p className="mb-2 text-soft">You earn when people trade it.</p>
+        <p className="mb-1 mt-4 text-soft">Share it: you earn when it is traded.</p>
         <TextField testid="done-link" readOnly aria-label="Link to your market" value={link} onChange={() => {}} onFocus={(e) => e.currentTarget.select()} />
         <div className="mt-2 grid auto-cols-fr grid-flow-col gap-2">
           <Button size="l" full data-testid="done-link-copy" aria-label="Copy the link to your market" onClick={copyLink}>{linkCopied ? "Copied" : "Copy link"}</Button>
@@ -85,7 +81,8 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
         </div>
       </Card>
 
-      <Card title="Your market now" pad>
+      <details data-testid="done-details" className="rounded-panel bg-panel px-3 sm:px-5">
+        <summary className="flex min-h-11 cursor-pointer select-none items-center justify-center text-ink underline decoration-line-strong underline-offset-4">Details</summary>
         <Facts>
           <Line k="Your vault" testid="done-liquidity">{liquidity === null ? "…" : money(liquidity)}</Line>
           <Line k="Insurance fund" testid="done-buffer" sub={held === undefined || held === null ? "your deposit" : "in the market now"}>{buffer === null ? "…" : money(buffer)}</Line>
@@ -94,15 +91,15 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
           <Line k="Spread" testid="done-spread" sub="paid on opening, into your vault">{spreadBps === null ? "…" : `${Number(spreadBps) / 100}%`}</Line>
           <Line k="Trading fee" testid="done-fee" sub={split ? `${yourPart(split)}, see My markets` : "your share: see My markets"}>{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Line>
         </Facts>
-        <dl className="mt-3 border-t border-line pt-2 text-soft">
+        <dl className="mt-3 border-t border-line py-2 text-soft">
           <div data-testid="done-mint" className="flex flex-wrap items-center justify-between gap-2"><dt>Token mint</dt><dd><MintChip mint={l.mint} /></dd></div>
           <div data-testid="done-market" className="flex flex-wrap items-center justify-between gap-2"><dt>Market address</dt>
             <dd className="inline-flex items-center gap-1.5"><span className="fig" title={market}>{shortMint(market)}</span><IconButton icon={marketCopied ? "check" : "copy"} label={`Copy the market address ${market}`} data-testid="done-market-copy" onClick={copyMarket} /><a className="underline" href={explorerAddr(market)} target="_blank" rel="noopener noreferrer">Explorer</a></dd></div>
         </dl>
-      </Card>
+      </details>
 
       <div className="flex flex-wrap gap-2 pt-1">
-        <ButtonLink href="/my-markets"><span data-testid="done-my-markets">My markets: fees and your vault</span></ButtonLink>
+        <ButtonLink href="/my-markets"><span data-testid="done-my-markets">My markets</span></ButtonLink>
         <Button data-testid="launch-again" onClick={onAgain}>Launch another</Button>
       </div>
     </div>

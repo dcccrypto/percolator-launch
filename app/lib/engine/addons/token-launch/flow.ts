@@ -45,39 +45,39 @@ export class LaunchPaused extends Error { override name = "LaunchPaused"; }
 /** this token cannot have a market (any more): the reasons are sentences for the user */
 export class TokenRefused extends Error { override name = "TokenRefused"; constructor(readonly reasons: string[]) { super(reasons.join(" ")); } }
 
-export const UNKNOWN_FIRST = "It is not known yet whether your last launch reached the network. Wait a minute, then press again.";
-export const UNKNOWN_MARKET = "It is not known yet whether your market reached the network. Wait a minute, then press Finish launch: nothing of it can go in twice.";
-export const endedLine = (): string => `This market ended before it opened: without a price anybody may close it after about ${slotsToText(TOKEN_TERMS.maxStaleness)}. None of your USDC is in it. You can launch a new one.`;
+export const UNKNOWN_FIRST = "Your last launch may still arrive. Wait a minute, then press again.";
+export const UNKNOWN_MARKET = "Your market may still arrive. Wait a minute, then press Finish launch: nothing goes in twice.";
+export const endedLine = (): string => `This market ended before it opened: without a price it can be closed after about ${slotsToText(TOKEN_TERMS.maxStaleness)}. None of your USDC is in it. You can launch a new one.`;
 /** started before the terms of a new market changed (its funding would never fade): finished, it would be in no list and take no order */
-export const OLD_TERMS = "This launch was started with older terms, and a market with them is not shown any more. Nothing more was sent, and none of your USDC went in. You can launch a new one.";
-export const OLD_TERMS_BUFFERED = "This launch was started with older terms, and a market with them is not shown any more. Nothing more was sent. Your stake in its insurance fund is still there: withdraw it in your portfolio. You can launch a new one.";
-export const ENDED_BUFFERED = "This market ended before it opened. Your stake in its insurance fund is still there: withdraw it in your portfolio. You can launch a new one.";
+export const OLD_TERMS = "Older terms: this launch cannot be finished. No USDC went in. You can launch a new one.";
+export const OLD_TERMS_BUFFERED = "Older terms: this launch cannot be finished. Withdraw your insurance stake in your portfolio. You can launch a new one.";
+export const ENDED_BUFFERED = "This market ended before it opened. Withdraw your insurance stake in your portfolio. You can launch a new one.";
 /** a market with an empty insurance fund ends the first time a trader cannot pay: it is not opened without a word */
-export const TAKEN = "You took your stake out of this launch's insurance fund, so its market is not opened: with an empty one it would end the first time a trader cannot pay. Nothing was sent, and none of your USDC is in it. You can launch a new one: the price feed is paid for already.";
-const RENT_IN = " The price feed's rent is paid and stays paid.";
-export const OTHER_TAB = "This launch goes on in another tab of this browser. No second market was paid for.";
-export const ROSE = "The token's price has risen so much that this market's size limit no longer fits, so it cannot be opened now. None of your USDC went in. Launch a new one: the price feed is already paid for.";
-export const ROSE_BUFFERED = "The token's price has risen so much that this market's size limit no longer fits, so it cannot be opened now. Your stake in its insurance fund is still there: withdraw it in your portfolio. Launch a new one: the price feed is already paid for.";
-export const PRICE_LATE = "The price servers have not agreed on a price for this token yet, so no market was made. The price feed is paid for: press Launch again in a few minutes.";
+export const TAKEN = "You took your insurance stake out, so this market is not opened. Nothing was sent. Launch a new one: the price feed is paid.";
+const RENT_IN = " The price feed's rent is paid.";
+export const OTHER_TAB = "This launch goes on in another tab. No second market was paid for.";
+export const ROSE = "The price rose too far for this market's size limit. No USDC went in. Launch a new one: the price feed is paid.";
+export const ROSE_BUFFERED = "The price rose too far for this market's size limit. Withdraw your insurance stake in your portfolio. Launch a new one: the price feed is paid.";
+export const PRICE_LATE = "No agreed price yet, so no market was made. The price feed is paid: press Launch again in a few minutes.";
 export const PRICE_GONE = "The token's price is not fresh right now. Your market is there and nothing more was sent. Press Finish launch in a minute.";
-export const BUFFER_MADE = "Somebody else made this market's insurance fund account a moment before you. Nothing is lost and none of your USDC went in: press Finish launch.";
-export const BUFFER_SPOILT = "Somebody else put money into this market's insurance fund first, in a way that would keep it from ever earning fees. So nothing of yours was sent: only the rent of the market's accounts is spent. Launch again; the price feed is already paid for.";
-export const ELSEWHERE = "This launch was started in another browser and stopped before the market had a price. Finish it there, or launch again here: only the rent of its accounts is spent, none of your USDC.";
-export const ELSEWHERE_BUFFERED = "This launch was started in another browser and stopped before the market had a price. Finish it there, or launch again here: your stake in its insurance fund is still there, withdraw it in your portfolio.";
-const STOPPED = "Stopped. The price feed is paid for: press Launch to go on.";
+export const BUFFER_MADE = "Somebody made this insurance account first. No USDC went in: press Finish launch.";
+export const BUFFER_SPOILT = "Somebody put money in this insurance fund first, so it could never earn fees. Nothing of yours was sent, only rent. Launch again: the price feed is paid.";
+export const ELSEWHERE = "Started in another browser, stopped before a price. Finish it there, or launch again here: only rent is lost, no USDC.";
+export const ELSEWHERE_BUFFERED = "Started in another browser, stopped before a price. Finish it there, or launch again here and withdraw your insurance stake in your portfolio.";
+const STOPPED = "Stopped. The price feed is paid: press Launch to go on.";
 /** the same two, without what they say to somebody who has no market yet */
-const SHORT: Record<string, string> = { [PRICE_LATE]: "The price servers have not agreed on a price for this token yet.", [STOPPED]: "Stopped." };
-export const GO_ON_MADE = "The accounts of your market are there, and none of your USDC went in. Press Finish launch later to go on with them.";
-export const GO_ON_BUFFERED = "Your market is there, with your stake in its insurance fund. Press Finish launch later to go on with it. Do not launch again: that makes a second market and pays again.";
-export const GO_ON_MARKET = "Your market is there. Press Finish launch later to go on with it. Do not launch again: that makes a second market and pays again.";
+const SHORT: Record<string, string> = { [PRICE_LATE]: "No agreed price yet.", [STOPPED]: "Stopped." };
+export const GO_ON_MADE = "Accounts made, no USDC in. Press Finish launch later.";
+export const GO_ON_BUFFERED = "Your market and insurance stake are there. Press Finish launch later. Launching again makes a second market and pays again.";
+export const GO_ON_MARKET = "Your market is there. Press Finish launch later. Launching again makes a second market and pays again.";
 export const REFUSED_MADE = "None of your USDC went into this launch: only the rent of its accounts is spent.";
 export const REFUSED_BUFFERED = "Your stake is still in the insurance fund of this launch's market: withdraw it in your portfolio. If the token passes again, Finish launch goes on.";
 export const NOT_FINISHED = "You have a market on this token that is not open yet, and your money is in it. Press Finish launch to go on with it. Nothing new was sent.";
 /** the same, found on the chain and not among this browser's notes: there is no Finish launch here, and the next press is the yes (LaunchTokenPanel) */
-export const OPEN_ELSEWHERE = "You have a market on this token that is not open yet, and your money is in it. It was started in another browser: finish it there, or withdraw your stake in your portfolio. To make a second market all the same, press Launch again.";
-export const OPEN_UNTOLD = "You have a market that is not open yet, with your money in it. It has no price yet, so it cannot be told from here if it is on this token. If it is, finish it where you started it, or withdraw your stake in your portfolio. To launch all the same, press Launch again.";
-export const JUST_OPENED = "Your market on this token has just opened, launched in another tab or browser. No second one was paid for. To make another all the same, press Launch again.";
-export const UNCHECKED = "Your other markets could not be checked, so no market was paid for. Press Launch again in a moment.";
+export const OPEN_ELSEWHERE = "You have an unopened market on this token, with your money in it, from another browser. Finish it there, or withdraw your stake in your portfolio. For a second one, press Launch again.";
+export const OPEN_UNTOLD = "You have an unopened market with your money in it, maybe on this token. Finish it where you started, or withdraw your stake in your portfolio. To launch anyway, press Launch again.";
+export const JUST_OPENED = "Your market on this token just opened elsewhere. No second one was paid for. For another, press Launch again.";
+export const UNCHECKED = "Your other markets could not be checked, so nothing was paid. Press Launch again.";
 /** the refusals a creator can meet in the price step, in plain words */
 const PLAIN: Record<number, string> = {
   983: ROSE, 300: PRICE_GONE, 965: PRICE_GONE, 301: "The price servers disagree by too much right now. Nothing more was sent. Press Finish launch again in a minute.",

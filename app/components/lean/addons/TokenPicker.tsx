@@ -30,12 +30,12 @@ const age = (h: number | null) => (h === null ? "unknown" : h < 48 ? `${Math.flo
 /** the token's picture, from our own server: the address of the picture is whatever its maker wrote, and a visitor's browser must not ask there */
 export const TokenIcon: FC<{ token: Pick<TokenResult, "symbol"> & { mint?: string }; size?: number }> = ({ token, size = 28 }) => <TokenImg mint={token.mint} symbol={token.symbol} size={size} />;
 
-/** what decides whether a token is safe to trade with leverage: how deep, how old, how many hold it and how much the largest ones do */
-export const TokenFactsLine: FC<{ token: TokenResult; className?: string }> = ({ token: t, className = "" }) => {
-  const facts: { k: string; v: string }[] = [{ k: "Pool depth", v: money(t.liquidityUsd) }, { k: "Age", v: age(t.ageHours) }];
+/** what decides whether a token is safe to trade with leverage: how deep, how old, how many hold it and how much the largest ones do. `short` = in a list of results: the first three */
+export const TokenFactsLine: FC<{ token: TokenResult; short?: boolean; className?: string }> = ({ token: t, short = false, className = "" }) => {
+  const facts: { k: string; v: string }[] = [{ k: "Pool", v: money(t.liquidityUsd) }, { k: "Age", v: age(t.ageHours) }];
   if (t.holders) facts.push({ k: "Holders", v: t.holders.toLocaleString("en-US") });
-  if (t.topHoldersPct != null) facts.push({ k: "Top 10 hold", v: `${Math.round(t.topHoldersPct)}%` });
-  if (t.pools?.length) facts.push({ k: "Price from", v: [...new Set(t.pools)].join(", ") });
+  if (!short && t.topHoldersPct != null) facts.push({ k: "Top 10 hold", v: `${Math.round(t.topHoldersPct)}%` });
+  if (!short && t.pools?.length) facts.push({ k: "Price from", v: [...new Set(t.pools)].join(", ") });
   return (
     <p data-testid={`token-facts-${t.mint}`} className={`flex flex-wrap gap-x-4 gap-y-0.5 text-label text-soft ${className}`}>
       {facts.map((f) => <span key={f.k}>{f.k} <span className="fig text-ink">{f.v}</span></span>)}
@@ -91,11 +91,11 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
                 <TokenIcon token={t} size={32} />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="max-w-full truncate text-lead font-semibold text-ink" title={t.symbol}>{t.symbol || "No name"}</span><span className="truncate text-soft">{t.name}</span><MintChip mint={t.mint} /></div>
-                  <TokenFactsLine token={t} className="mt-1" />
+                  <TokenFactsLine token={t} short className="mt-1" />
                   {/* one sentence: the reason that matters most comes first (rules.ts) */}
                   {!ok && <p data-testid={`token-reasons-${t.mint}`} className={`mt-1 ${later ? "text-soft" : "text-warn"}`} title={t.check.reasons.join(" ")}>{t.check.reasons[0]}</p>}
                 </div>
-                <Button kind={ok ? "act" : "plain"} data-testid={`token-pick-${t.mint}`} className={ok || later ? "max-sm:w-full" : "max-sm:!hidden"} disabled={!ok && !later} onClick={() => pick(t)}>{ok || later ? "Pick" : "Not possible"}</Button>
+                <Button kind={ok ? "act" : "plain"} data-testid={`token-pick-${t.mint}`} className={ok || later ? "max-sm:w-full" : "!hidden" /* the reason says it */} disabled={!ok && !later} onClick={() => pick(t)}>{ok || later ? "Pick" : "Not possible"}</Button>
               </li>
             );
           })}

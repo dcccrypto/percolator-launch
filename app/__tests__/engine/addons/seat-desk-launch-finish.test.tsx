@@ -52,7 +52,7 @@ describe("finishing a launch after a reload", () => {
     S.wallet = k(); S.unfinished = [{ record: "R", market: "M", mint: "T", symbol: "PUMPY", unsure: false, chose: { spreadBps: 250n, lpAmount: 60n * U, bufAmount: 70n * U }, buffered: false }];
     render(<LaunchTokenPanel ctx={{} as never} usdcBalance={5_000n * U} />); const line = screen.getByTestId("launch-unfinished-R").textContent;
     fireEvent.click(screen.getByTestId("launch-finish"));
-    expect(line).toMatch(/Finishing puts 60 USDC into your vault and 70 USDC into the insurance fund, with a spread of 2.5%/); expect(S.launched[0]![0]).toEqual({ spreadBps: 250n, lpAmount: 60n * U, bufAmount: 70n * U });
+    expect(line).toMatch(/Finish: 60 USDC vault, 70 USDC insurance, spread 2.5%/); expect(S.launched[0]![0]).toEqual({ spreadBps: 250n, lpAmount: 60n * U, bufAmount: 70n * U });
   });
 });
 
