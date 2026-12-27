@@ -27,6 +27,8 @@ async function step(page: Page, name: string, f: () => Promise<string | void>) {
 }
 /** the page is the window: it is neither wider nor higher, and what matters is in sight */
 const fits = async (page: Page) => { const o = await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight]); expect(o[0], "wider than the window").toBeLessThanOrEqual(1); expect(o[1], "higher than the window").toBeLessThanOrEqual(1); };
+/** other pages scroll down, never to the side */
+const fitsWide = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), "wider than the window").toBeLessThanOrEqual(1);
 
 test("the trade page from the first look to the money out", async ({ page, context }) => {
   test.setTimeout(10 * 60_000);
@@ -44,6 +46,10 @@ test("the trade page from the first look to the money out", async ({ page, conte
   const before = signer.approvals;
   await step(page, "deposit and long in one press", async () => { await id(page, "seat-money").fill("200"); await id(page, "seat-size-input").fill("80"); await expect(id(page, "seat-submit")).toHaveText(/^Deposit \$200\.00 and long .+ \$80\.00$/, { timeout: 45_000 }); const t = await order(page, "long", "80"); expect(signer.approvals - before).toBe(1); await expect(held(page)).toBeVisible({ timeout: 20_000 }); return `${t} | ${await words(held(page))}`; });
   await step(page, "add to it", async () => { const was = await words(held(page)), t = await order(page, "long", "40"); await expect(held(page)).toContainText(/\$1[12]\d/, { timeout: 20_000 }); expect(signer.approvals - before).toBe(1); return `${t} | ${was} -> ${await words(held(page))}`; });
+  await step(page, "the bar on another page, one press back", async () => {
+    await page.goto("/markets"); const chip = page.locator(`[data-testid="positions-bar-chip"][data-market="${MARKET}"]`); await expect(chip).toBeVisible({ timeout: 60_000 }); await expect(chip).toHaveAttribute("data-side", "long"); await fitsWide(page); const said = await words(id(page, "positions-bar"));
+    await chip.click(); await expect(page).toHaveURL(new RegExp(`/trade/${MARKET}`)); await expect(id(page, "lean-market-header")).toBeVisible({ timeout: 60_000 }); await expect(page.getByTestId("positions-bar")).toHaveCount(0); return said;
+  });
   await step(page, "a reload finds it again", async () => { await page.reload(); await expect(held(page)).toContainText(/\$1[12]\d/, { timeout: 90_000 }); await ticket(page); await id(page, "seat-size-input").fill("40"); await expect(id(page, "seat-submit")).toHaveText(/^Long /, { timeout: 45_000 }); return words(held(page)); });
   await step(page, "too large is refused before the press", async () => { await id(page, "seat-size-input").fill("50000"); await expect(id(page, "seat-stop")).toBeVisible({ timeout: 10_000 }); await expect(id(page, "seat-submit")).toBeDisabled(); return `${await words(id(page, "seat-submit"))} | ${await words(id(page, "seat-stop"))}`; });
   await step(page, "a text that is no number", async () => { await id(page, "seat-size-input").fill("1,5"); await expect(id(page, "seat-size-other")).toContainText("Use a dot"); await expect(id(page, "seat-submit")).toBeDisabled(); await id(page, "seat-size-input").fill(""); return words(id(page, "seat-size-other")); });
