@@ -37,23 +37,24 @@ afterEach(() => { __clearProofsForTest(); invalidateReads(); vi.restoreAllMocks(
 
 
 /** a blind stranger: he does not know when the window is open. After every price update he refreshes (Core op 10, open to anybody) whichever account has a gain to take: Core pays it out of the money that is
- *  booked for all gains, and pays nobody while less is booked than is owed in all. "none": the same prices, he sends nothing. "fee payer": he has no seat at all, he uses the honest loser and the pool. "pairs": also `pairs` hedged pairs of his own, each settled whole every 4th update */
-const siege = async (mode: "none" | "fee payer" | "pairs" | "anti", seed: number, presses = 10, pairs = 1, size = 500_000n) => {
+ *  booked for all gains, and pays nobody while less is booked than is owed in all. "none": the same prices, he sends nothing. "both": like "fee payer", and an atom of his into the account in every window. "fee payer": he has no seat at all, he uses the honest loser and the pool. "pairs": also `pairs` hedged pairs of his own, each settled whole every 4th update */
+const siege = async (mode: "none" | "fee payer" | "pairs" | "anti" | "both", seed: number, presses = 10, pairs = 1, size = 500_000n) => {
   const t = await scene(1, 80n * U); let x = seed * 7919; const rnd = (n: number) => { x = (Math.imul(x, 1103515245) + 12345) >>> 0; return Math.floor((x / 4294967296) * n); };
-  const ps: any[][] = []; if (mode !== "fee payer") for (let k = 0; k < pairs; k++) { const mk = async (buys: boolean) => { const who = Keypair.generate(); t.w.fund(who.publicKey); return sitDown({ ...t, wallet: who }, 60n * U, size, buys); }; ps.push([await mk(true), await mk(false)]); }
+  const ps: any[][] = []; if (mode !== "fee payer" && mode !== "both") for (let k = 0; k < pairs; k++) { const mk = async (buys: boolean) => { const who = Keypair.generate(); t.w.fund(who.publicKey); return sitDown({ ...t, wallet: who }, 60n * U, size, buys); }; ps.push([await mk(true), await mk(false)]); }
   const lp = t.x.keys.lpPortfolio, honest = [t.others[0]!.acc, lp], id = t.x.market.toBase58(), all = (p: Portfolio) => p.capital + p.totalLockedMm + p.legs.reduce((s, l) => s + l.posPnl, 0n);
   const pending = (acc: any): bigint => { const p = t.w.portfolio(acc) as Portfolio, r = simulateRefresh(p, new Map([[id, t.market()]]), t.w.slot); return r.ok ? all(r.portfolio) - all(p) : 0n; };
   for (const a of [...honest, ...ps.flat(), ...honest]) t.fresh(a);
   let T = 0, sent = 0, nothing = 0, wins = 0; const tick = async () => { T++; await t.tick(BigInt(1 + rnd(15)) * (rnd(2) ? 1n : -1n)); if (mode === "none") return; let n = 0;
     const go = (list: any[], whole: boolean) => { const l = list.map((a) => ({ a, g: pending(a) })).filter((y) => whole || y.g > 0n).sort((a, b) => (a.g < b.g ? -1 : 1)); for (const y of l) if (t.fresh(y.a)) n++; };
-    ps.forEach((p, k) => go(p, mode === "anti" ? T % (pairs + 1) === k + 1 : T % pairs === k)); go(honest, mode === "anti" ? T % (pairs + 1) === 0 : mode === "fee payer" && T % 3 === 0); if (n) sent++; };
+    ps.forEach((p, k) => go(p, mode === "anti" ? T % (pairs + 1) === k + 1 : T % pairs === k)); go(honest, mode === "anti" ? T % (pairs + 1) === 0 : (mode === "fee payer" || mode === "both") && T % 3 === 0); if (n) sent++; };
   for (let k = 0; k < 6; k++) await tick();
-  let got = 0n; const codes: unknown[] = []; let said = ""; for (let k = 0; k < presses; k++) { const r = await t.press(async () => { wins++; const was = t.market().markPrice as bigint, n = 1 + rnd(3), pl = [...honest, ...ps.flat()].map((a) => Number(pending(a)) / 1e6); for (let j = 0; j < n; j++) await tick(); }); got = r.got; codes.push(r.codes.join("/")); if (r.said) said = r.said; if (r.got > 0n) break; nothing++; await tick(); }
+  const him = Keypair.generate(); t.w.fund(him.publicKey); const his = t.w.tokenAccount(him.publicKey, U), atom = async () => { const v = await t.view(); if (v) t.w.send(await t.ctx.lean.client.deposit({ portfolio: v.seat.portfolio, depositor: him.publicKey, sourceToken: his, amount: 1n }), [him]); invalidateReads(); };
+  let got = 0n; const codes: unknown[] = []; let said = ""; for (let k = 0; k < presses; k++) { const r = await t.press(async () => { wins++; if (mode === "both") await atom(); const was = t.market().markPrice as bigint, n = 1 + rnd(3), pl = [...honest, ...ps.flat()].map((a) => Number(pending(a)) / 1e6); for (let j = 0; j < n; j++) await tick(); }); got = r.got; codes.push(r.codes.join("/")); if (r.said) said = r.said; if (r.got > 0n) break; nothing++; await tick(); }
   return { nothing, codes, got, said };
 };
 describe.skipIf(!SDK)("money without a position and a gain that is owed", () => {
-  it.each([["none", 1], ["none", 2], ...Array.from({ length: 12 }, (_, i) => ["fee payer", i + 1] as const), ["anti", 1], ["anti", 2], ["anti", 3], ["anti", 4]] as ["none" | "fee payer" | "anti", number][])("%s, dice %i: the first press brings the person's own money", async (mode, seed) => {
-    const r = await siege(mode, seed); expect(r).toMatchObject({ nothing: 0, said: "" }); expect(r.codes).toHaveLength(1); expect(String(r.codes[0]).split("/").length).toBeLessThanOrEqual(2); expect(r.got).toBeGreaterThan(500n * U);
+  it.each([["none", 1], ["none", 2], ...Array.from({ length: 12 }, (_, i) => ["fee payer", i + 1] as const), ["anti", 1], ["anti", 2], ["anti", 3], ["anti", 4], ...Array.from({ length: 12 }, (_, i) => ["both", i + 1] as const)] as ["none" | "fee payer" | "anti" | "both", number][])("%s, dice %i: the first press brings the person's own money", async (mode, seed) => {
+    const r = await siege(mode, seed); expect(r).toMatchObject({ nothing: 0, said: "" }); expect(r.codes).toHaveLength(1); expect(String(r.codes[0]).split("/").length).toBeLessThanOrEqual(mode === "both" ? 3 : 2); expect(r.got).toBeGreaterThan(500n * U);
   }, 200_000);
   it("those who are settled in front of it close meanwhile: two windows at most, and the gain comes with the next presses", async () => {
     const t = await scene(4, 80n * U); let i = 0, all = 0n; const first = await t.press(async () => { const o = t.others[i++]; if (o) await t.close(o.who, o.acc, false); });
