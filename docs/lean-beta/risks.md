@@ -32,6 +32,7 @@ Under the margin line you can lose everything left, if the token's price is far 
 - **After a jump of more than 1 %, opening waits.**
 - **If fast trading is down**, you can close with your wallet, but that still needs prices to arrive.
 - **The price can stop.** Our price servers read Solana through the same few providers. While the main one is away there can be no price: nobody can open, and closes wait.
+- **If Solana's nodes do not answer**, a page you open anew cannot show your position or its **Close** button until they do. Keep a trade page open that you already have: its **Close** goes through our price servers. If it keeps saying "Waiting for the fill", reload when the network is back. Do not order again.
 - **If no price arrives for 9,000 slots** (over half an hour, on a token market launched now), anyone can end the market on the network. The app offers it for a market that others trade in only after a day. Everyone then leaves at the last price. It cannot be undone.
 
 ## Devices and orders

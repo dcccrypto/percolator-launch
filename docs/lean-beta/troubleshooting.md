@@ -15,6 +15,7 @@ Most refusals say what to do.
 | "The price has just jumped, and the market's own price is still catching up." | Wait a few minutes and try again |
 | "There is not enough margin for this order, on your side or the vault's." | Try **Close all**, or wait |
 | "Fast trading is down." | Press **Close with your wallet**. Opening waits |
+| "Your positions could not be read. Trying again." | Solana's nodes do not answer. Your position stands. Wait, or use a trade page that is still open. See [a close can wait](risks.md#a-close-can-wait) |
 | "The answer got lost." | Look at your position before you press again |
 | "This device may no longer trade." | Sign once with your wallet |
 | "… is waiting for you" | Press **Send to wallet** |
