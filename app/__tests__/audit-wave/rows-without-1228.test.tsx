@@ -75,7 +75,8 @@ describe("Against traders", () => {
   });
   it("half of it liquidated: the other half goes on", () => expect(line([row({ is_liquidation: true, price: 80, size: "5000000", created_at: ago(3) }), row()], { long: 5n * u, short: 0n })).toEqual([100, 200, 0]));
   it.each([["side and price", {}], ["side, price and size", { size: null }], ["price", { side: "long" }], ["size", { side: "long", price: 80, size: null }], ["side", { price: 80 }]])("a close without %s: no line and no list, nothing is worked out for it", (_n, o) => {
-    expect(line([broke(o), row()], NONE)).toBeNull(); expect(list([broke(o), row()], NONE)).toBeNull();
+    const short = "side" in o ? { side: "short" } : {}, tiny = { trader: "B", size: "50" }; // of a short, and of one so small that the sums agree without it
+    for (const raw of [[broke(o), row()], [broke({ ...o, ...short }), row({ side: "short" })], [broke({ ...tiny, ...o }), row(tiny)]]) { expect(line(raw, NONE)).toBeNull(); expect(list(raw, NONE)).toBeNull(); }
   });
   it("two seats closed against each other have one row, the buyer's: a later close without size or side does not hide the other one (council app10, F1: -400 for 0)", () => {
     const [A, B] = [{ trader: "A" }, { trader: "B" }], before = [row({ ...B, price: 90, created_at: ago(3) }), row({ ...B, side: "short" }), row({ ...A })];
