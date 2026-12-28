@@ -47,11 +47,13 @@ describe("the pools of the feeds that run", () => {
     const pool = Buffer.alloc(300), mint = Buffer.alloc(82), one = Buffer.alloc(165); new PublicKey(lp).toBuffer().copy(pool, 107); pool.writeBigUInt64LE(1_000n, 203); mint.writeBigUInt64LE(1_000n, 36); new PublicKey(key()).toBuffer().copy(one, 32);
     vi.stubGlobal("fetch", async (_: unknown, i: { body: string }) => {
       if (!up) return new Response("", { status: 500 }); const { method, params } = JSON.parse(i.body), at_ = params[0][0];
-      return new Response(JSON.stringify({ result: { value: method === "getTokenLargestAccounts" ? [{ address: key(), amount: "1000" }] : [at_ === at(e) ? { owner: program, data: b64(pool) } : { owner: key(), data: b64(at_ === lp ? mint : one) }] } }));
+      return new Response(JSON.stringify({ result: { value: method === "getTokenLargestAccounts" ? [{ address: key(), amount: String(mint.readBigUInt64LE(36)) }] : [at_ === at(e) ? { owner: program, data: b64(pool) } : { owner: key(), data: b64(at_ === lp ? mint : one) }] } }));
     });
     try {
       const real = () => watchOwners([e], undefined, () => now); await real(); expect(isHeld(e)).toBe(false); up = false; now += SECOND_LOOK_MS; await real(); expect(isHeld(e)).toBe(false); now += 5 * MIN; await real(); expect(isHeld(e)).toBe(false);
       up = true; now += 5 * MIN; await real(); expect(isHeld(e)).toBe(true);
+      // nor is an old good one taken for a look: it is repeated in five minutes, not in six hours
+      mint.writeBigUInt64LE(10n, 36); now += HELD_LOOK_MS; await real(); expect(isHeld(e)).toBe(false); up = false; now += OWNERS_MS; await real(); up = true; mint.writeBigUInt64LE(1_000n, 36); now += 5 * MIN; await real(); now += SECOND_LOOK_MS; await real(); expect(isHeld(e)).toBe(true);
     } finally { vi.unstubAllGlobals(); resetOwners(); }
   });
   it("the lower line: a pool that a new feed could not use, but an old one keeps, is not held", async () => {

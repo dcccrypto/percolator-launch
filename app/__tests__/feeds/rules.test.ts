@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { canBeEmptied, judge, MAX_SPREAD_BPS, MIN_SPREAD_BPS, proposedSpreadBps, RULES, type PoolFact, type Stays, type TokenFacts } from "@/lib/feeds/rules";
+import { canBeEmptied, judge, MAX_SPREAD_BPS, MIN_SPREAD_BPS, proposedSpreadBps, RULES, unlooked, type PoolFact, type Stays, type TokenFacts } from "@/lib/feeds/rules";
 import { followsOf } from "@/lib/feeds/collect";
 import { SOL_MINT } from "@/lib/feeds/user-policy";
 import { HOUR, NOW, key } from "./world";
@@ -221,6 +221,11 @@ describe("a pool that its owners can empty is no source", () => {
     expect(some(0.3, 0.25, { one: 0.8, three: 0.75 })).toMatchObject({ status: "refused", reasons: ["We could not find out who owns 50% of the pool that this token's price comes from. It may all belong to one person, who could take it out and stop the price, or push it. We cannot call this pool safe, so no market can start from it."] });
     expect(some(0.55, 0.19, { one: 0.57, three: 0.21 }).reasons[0]).toMatch(/^We could not find out who owns 2% of/); expect(some(0.6, 0.5, { one: 0.95, three: 0.9 }, { liquidityUsd: 40_000 }).reasons[0]).toMatch(/^We could not find out who owns 35% of/);
     expect(some(0.1, 0.05, { one: 0.4, three: 0.35 }).reasons[0]).toMatch(/^One owner has most of the pool .* 40% of it stays/); expect(some(0.6, 0.4, { one: 0.61, three: 0.41 }).status).toBe("ok");
+  });
+  it("whose owners have to be known before a yes: the pools it reads, then the rest that the floor and the tier rest on, and no more", () => {
+    const at = (liq: number[], known: number) => { const f = facts({ pools: liq.map((liquidityUsd, i) => pool({ pool: `p${i}`, dex: i % 2 ? "m2" : "wp", liquidityUsd, ...(i < known ? { stays: { one: 0.95, three: 0.9 } } : {}) })) }), v = judge(f, RULES.devnet, NOW); return [v.tier, unlooked(v, RULES.devnet).map((p) => p.pool)]; };
+    expect(at([45_000, 40_000, 39_000], 0)).toEqual(["standard", ["p0", "p1"]]); expect(at([45_000, 40_000, 39_000], 2)).toEqual(["standard", ["p2"]]); expect(at([45_000, 40_000, 39_000], 3)).toEqual(["standard", []]);
+    expect(at([30_000, 25_000, 24_000], 2)).toEqual(["thin", []]); expect(at([12_000, 11_900, 11_800], 2)).toEqual(["thin", ["p2"]]);
   });
   it("the floor without the largest owner: not for a pool that has none to speak of", () => {
     expect(run({ pools: [owned(0.6, 0.5, { liquidityUsd: 42_000 })] }).status).toBe("ok");

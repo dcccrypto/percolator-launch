@@ -117,6 +117,7 @@ describe("Meteora DAMM v2: positions over one range", () => {
     const me = key(), mine = Array.from({ length: 601 }, () => ({ owner: me, free: 100 })); near(await readStays(n.damm(0, mine), n.fetch), 0, 0);
     near(await readStays(n.damm(0, [...people(300, 200).map(([owner, free]) => ({ owner, free })), ...mine]), n.fetch), 0.5, 0.497);
   });
+  it("a thousand small owners are a thousand owners, none of them unknown", async () => { const s = await readStays(n.damm(0, people(1_000, 100).map(([owner, free]) => ({ owner, free }))), n.fetch); expect(s.one).toBeGreaterThan(0.99); });
   it("liquidity that no position explains is somebody's", async () => {
     const pool = n.damm(100, people(9, 50).map(([owner, free]) => ({ owner, free }))); put(n.accounts.get(pool)!.data, 360, 1_100n); const s = await readStays(pool, n.fetch); near(s, 0.455, 0.364); near(s.seen!, 0.955, 0.864);
   });
