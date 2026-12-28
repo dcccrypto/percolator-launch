@@ -25,7 +25,7 @@ import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { askOver, slotHere } from "@/lib/engine/addons/seat/way-out";
 import { PART, expectedFill, openQty, partTooSmall, pricedInput } from "@/lib/engine/addons/seat/cost";
 import { APART, MARK_OLD_SLOTS, markOld, markStopped, NO_CAP, awayText } from "@/lib/engine/addons/seat/words";
-import { largestOpen, largestPart, moneyToFill, opening, partOpening, qtyForPart, roomLeft, tenths, whyNoMore, type Lever } from "@/lib/engine/addons/seat/leverage";
+import { largestPart, moneyToFill, opening, partOpening, qtyForPart, roomLeft, tenths, whyNoMore, type Lever } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
 import { tokenPxText, tokenQty, tokenQtyText, tokensPer, toUnits, NO_UNIT, tokenBoxText } from "@/lib/engine/per-token";
 import { coreLeft, poolSide } from "./pool";
@@ -96,7 +96,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const lever: Lever | null = bet && behind > 0n ? { ...bet, money: behind, owed } : null;
   // the slider's end: for the money in use, or, while there is none, for a little of it
   const range = !bet || !adds ? null : safe(() => reach(uses_ > 0n ? uses_ : some));
-  const max = !bet ? safe(() => (input && equity > 0n ? maxOrderQty(input, { buys, equity }) : null)) : !adds ? safe(() => turns + (lever ? largestOpen(lever) : 0n)) : chosen !== null ? range?.most ?? null : null;
+  const max = !adds ? null : !bet ? safe(() => (input && equity > 0n ? maxOrderQty(input, { buys, equity }) : null)) : chosen !== null ? range?.most ?? null : null;
 
   /** an amount that makes no order: why is said, and never only that something has to be typed */
   const makesNone = adds && chosen !== null && !q, opens = (!!q && opensPosition(held, buys, q)) || makesNone, gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(it.priceCheck === "far" && pricesKnown(lane.prices) ? { ...it, priceCheck: undefined } : it), it.asset ?? "", per);
@@ -109,8 +109,9 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   // money that is chosen has to carry the size by itself; a size without it only has to be one the program takes
   const after = adds && chosen !== null ? part : part ?? all;
   const over = opens && added > 0n && (lever ? !after : max !== null && max > 0n && q! * 100n > max * 101n);
-  /** turned round, and no smallest order of the other side can be had: `max` is only what the order closes */
-  const onlyCloses = turns > 0n && max !== null && max >= turns && max - turns < (fewestQ || 1n), most = max === null ? "" : inUsd ? usd((max * base) / 1_000_000n) : `${tokenQtyText(max, per)} ${asset}`, tooBig = over && max !== null && max > 0n && !onlyCloses ? turns > 0n ? `This order is too large: up to ${most} right now.` : `The most you can open ${adds && chosen ? `with ${usd(chosen)}` : "now"} is about ${most}.` : null;
+  const tooLarge = !!gate.block && TOO_LARGE.test(gate.block), tooBig = over && max !== null && max > 0n ? `The most you can open ${chosen ? `with ${usd(chosen)}` : "now"} is about ${usd((max * base) / 1_000_000n)}.` : null;
+  // turned round with more than there is, or with nothing left behind the position: no figure is named
+  const tooFar = turns > 0n && added > 0n && !!bet && (over || tooLarge || !lever || equity <= 0n) ? "Too much to turn round now. Try a smaller amount, or close first." : null;
   // the side has room for less than the amount: the rest of the money would leave the wallet and buy nothing. `fits` is the least money that makes the order the room takes
   const fits = adds && chosen !== null && bet && range && range.most > 0n && range.max < 1 && roomLeft(whole(chosen), range.most) !== null ? safe(() => moneyToFill(whole, range.most, chosen)) : null;
   const tooMuch = fits !== null && fits < chosen! ? `There is room for less than that here. Put in ${usd(fits)} or less.` : null;
@@ -119,11 +120,11 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const waits = !opens ? null : capUsd === 0n ? NO_CAP : it.limits && tooFarApart(lane.prices, it.markPrice, it.limits.spreadBps) ? (it.funding.kind === "relay" && it.funding.dtSlots > MARK_OLD_SLOTS ? markOld(slotsAge(it.funding.dtSlots)) : APART) : null;
   // with a position the line beside Close says it
   const away = d.lane.away, down = away && held === 0n ? awayText(d.lane.unknown, false) : null;
-  const nothing = makesNone && !!lane.minUsd && chosen! < lane.minUsd ? `The smallest order here is ${usd(lane.minUsd)}. Put in a little more.` : (makesNone || (added > 0n && opens)) && !!lever && (max === 0n || (over && onlyCloses)) ? whyNoMore(lever, 0n, stepQ) : null;
+  const nothing = makesNone && !!lane.minUsd && chosen! < lane.minUsd ? `The smallest order here is ${usd(lane.minUsd)}. Put in a little more.` : (makesNone || (added > 0n && opens)) && !!lever && max === 0n ? whyNoMore(lever, 0n, stepQ) : null;
   const noFee = opens && !it.margins ? "Loading this market's fee, wait a few seconds." : null;
   // a wallet that has been read and pays nothing in: the button would only be grey
   const empty = connected && noSeat && balance != null && !!q && adds && !(paying > 0n) ? (walletMoney === 0n ? "Your wallet has no test USDC yet." : "Choose how much you put in.") : null;
-  const stop = ended ?? (per === null && (opens || !q) ? NO_UNIT : null) ?? down ?? (gate.block === HALTED_LINE && isMarketStale(it) && it.funding.kind === "relay" ? markStopped(slotsAge(it.funding.dtSlots)) : /* one count of the most: this box's, with the money that is there. The gate asks without it */ gate.block && TOO_LARGE.test(gate.block) ? tooBig ?? nothing ?? gate.block : gate.block) ?? noFee ?? waits ?? tooMuch ?? small ?? tooBig ?? nothing ?? empty;
+  const stop = ended ?? (per === null && (opens || !q) ? NO_UNIT : null) ?? down ?? (gate.block === HALTED_LINE && isMarketStale(it) && it.funding.kind === "relay" ? markStopped(slotsAge(it.funding.dtSlots)) : /* what stops every size comes first, then this box's own count, with the money that is there */ tooLarge ? noFee ?? waits ?? tooFar ?? tooBig ?? nothing ?? gate.block : gate.block) ?? noFee ?? waits ?? tooMuch ?? small ?? tooFar ?? tooBig ?? nothing ?? empty;
   // an order that only makes the position smaller goes with a wider limit: getting out matters more than the last tenth
   const worst = gate.quote?.limitPx ?? exitWorst(base, buys);
   // what it will fill at, by the numbers its limit is made of; with an empty box what the smallest order would get, so that a crowded side shows before anybody types
@@ -160,7 +161,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   // why it cannot be pressed, short enough to stand in it; the whole sentence (`stop`) stands under it
   // the program opens nothing on a seat with a close on it, also when that one ran out (1042): the way on stands beside the position, as "Cancel the close"
   const why = sending_(d) || !connected ? null : asked ? (pos && askOver(view!.seat, slotHere(view!, lane.slot)) ? "Cancel the close first" : "A close is still asked") : !q && !(makesNone && stop) ? (typedFault(size) || badMoney ? "Not a number" : short ? "Not enough in your wallet" : makesNone ? "More money needed" : "Enter an amount") : badMoney ? "Not a number" : short ? "Not enough in your wallet" : unread ? "Reading your wallet" : !stop ? null : stop === ended ? "This market has ended" : stop === down ? "Fast trading is down" : stop === small ? (opens ? `Smallest order ${usd(lane.minUsd!)}` : "That part is too small")
-    : stop === tooMuch ? "More than there is room for" : stop === tooBig ? adds && chosen ? "Too large for this money" : turns > 0n ? "Too large right now" : "More than your money can carry" : stop === nothing ? (SMALLEST.test(stop) ? `Smallest order ${usd(lane.minUsd!)}` : POOR.test(stop) ? "More money needed" : "No room right now") : stop === noFee ? "Loading the fee" : stop === empty ? (walletMoney === 0n ? "No test USDC in your wallet" : "Enter an amount") : stop === waits ? "Waiting for the price" : TOO_LARGE.test(stop) ? "Too large right now" : "Not possible right now";
+    : stop === tooMuch ? "More than there is room for" : stop === tooFar ? "Too large right now" : stop === tooBig ? chosen ? "Too large for this money" : "More than your money can carry" : stop === nothing ? (SMALLEST.test(stop) ? `Smallest order ${usd(lane.minUsd!)}` : POOR.test(stop) ? "More money needed" : "No room right now") : stop === noFee ? "Loading the fee" : stop === empty ? (walletMoney === 0n ? "No test USDC in your wallet" : "Enter an amount") : stop === waits ? "Waiting for the price" : TOO_LARGE.test(stop) ? "Too large right now" : "Not possible right now";
   const said = useRef(go); if (!sending) said.current = go;
   const closing = !!cost && !cost.opens, lost = !!lever && (adds || added > 0n);
   return { stepQ, a, faucet, connected, late, comes, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, usable, freeHere, counted, chosen, uses, paying, short, adds, behind, turns, was, room, bet, lever, range, reach, x, max, size, q, notional, added, all, after, over, gate, stop, worst, cost, from, busy, away, canSend, send, typeSize, setLever, swap, takeShare, isAll, moneyBox, liq, flip, press, go, why, sending, said, closing, lost, shown };

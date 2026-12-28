@@ -25,6 +25,9 @@ const el = (id: string) => screen.getByTestId(id) as HTMLInputElement, text = (i
 const set = (id: string, value: string) => fireEvent.change(el(id), { target: { value } });
 /** more money than the room of the side takes at 1x: the order is then the largest there is */
 const press = (money: string) => { set("seat-money", money); fireEvent.click(el("seat-submit")); return sent[0]!; };
+const TOO_FAR = "Too much to turn round now. Try a smaller amount, or close first.";
+/** the most, to the cent, that the box takes on the other side of a position */
+const mostTaken = (): string => { let lo = 1, hi = 9_000_00; while (hi - lo > 1) { const mid = (lo + hi) >> 1; set("seat-size-input", (mid / 100).toFixed(2)); if (el("seat-submit").disabled) hi = mid; else lo = mid; } return (lo / 100).toFixed(2); };
 beforeEach(() => { sent = []; acc.wallet = Keypair.generate().publicKey; acc.tokenBalance = 5_000n * U; });
 afterEach(() => { cleanup(); __forgetTypedForTest(); });
 
@@ -32,8 +35,8 @@ describe("turning a position round", () => {
   it("the most offered is one the program takes: the close is paid at its price, the new side needs its margin; the figures are shown", () => {
     show(desk({ view: view({ side: "long", size: U }) }), item(), false);
     expect(screen.queryByTestId("seat-lever")).toBeNull(); // closing has no leverage
-    // a size nobody could carry is answered with the most that goes: exactly that is typed then
-    set("seat-size-input", "9000"); expect(text("seat-stop")).toMatch(/^This order is too large: up to \$/); set("seat-size-input", /up to \$([\d,.]+) right now\./.exec(text("seat-stop")!)![1]!.replace(/,/g, "")); fireEvent.click(el("seat-submit"));
+    // a size nobody could carry is refused without a figure; the most that the box takes is pressed then
+    set("seat-size-input", "9000"); expect(text("seat-stop")).toBe(TOO_FAR); set("seat-size-input", mostTaken()); fireEvent.click(el("seat-submit"));
     const { qty } = sent[0]!, px = (P * 9_900n) / 10_000n, opened = qty - U;
     expect(opened).toBeGreaterThan(U);
     const left = 100n * U - (opened * px * 10n) / (U * 10_000n) - (qty * (P - px)) / U;
@@ -81,9 +84,8 @@ describe("nothing unknown is shown as nothing", () => {
     // opening: money that makes no order is named, and nothing can be pressed
     show(); set("seat-money", "4"); expect(text("seat-stop")).toBe("The smallest order here is $5.00. Put in a little more."); expect(el("seat-submit").disabled).toBe(true); cleanup(); __forgetTypedForTest();
     // the only size that is still typed: on the other side of a position. A little past the most is stopped
-    show(desk({ view: view({ side: "long", size: U }) }), item(), false); set("seat-size-input", "9000");
-    const max = Number(/up to \$([\d,.]+) right now\./.exec(text("seat-stop")!)![1]!.replace(/,/g, ""));
-    set("seat-size-input", (max * 1.009).toFixed(2)); expect(text("seat-stop")).toMatch(/^This order is too large: up to \$/); expect(el("seat-submit").disabled).toBe(true);
+    show(desk({ view: view({ side: "long", size: U }) }), item(), false); const max = Number(mostTaken());
+    set("seat-size-input", (max * 1.009).toFixed(2)); expect(text("seat-stop")).toBe(TOO_FAR); expect(el("seat-submit").disabled).toBe(true);
   });
   it("a size below one token keeps its digits", () => { expect([tokenQtyText(50n, 1n), tokenQtyText(1_234_567n, 1n)]).toEqual(["0.00005", "1.2345"]); });
 });
