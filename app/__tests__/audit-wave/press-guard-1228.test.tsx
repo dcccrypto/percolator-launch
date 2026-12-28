@@ -116,6 +116,12 @@ describe("a press orders what the button said when the finger went down, or noth
     expect(text("seat-close")).toBe("That part is too small now"); fireEvent.click(el("seat-close")); expect(shares).toEqual([]);
     fireEvent.click(el("seat-close-100")); expect(text("seat-close")).toBe("Close all $1.00"); fireEvent.click(el("seat-close")); expect(shares).toEqual([100]);
   });
+  it("a finger that goes down while the part is too small, and comes up when it is not any more: nothing is closed", () => {
+    const shares: number[] = [], d = (size: bigint) => desk({ view: held("long", size), mayTrade: true, close: async (_: bigint, s: number) => { shares.push(s); return true; } });
+    const r = render(<SeatClose it={item()} d={d(U)} />); fireEvent.click(el("seat-close-50")); clock += 5_000; r.rerender(<SeatClose it={item()} d={{ ...d(U), lane: { ...d(U).lane, minUsd: 500n * U } } as unknown as SeatDesk} />);
+    expect(text("seat-close")).toBe("That part is too small now"); clock += 5_000; fireEvent.pointerDown(el("seat-close")); r.rerender(<SeatClose it={item()} d={d(U)} />); clock += 5_000; expect(text("seat-close")).toMatch(/^Close 50%/); fireEvent.click(el("seat-close")); expect(shares).toEqual([]);
+    fireEvent.pointerDown(el("seat-close")); fireEvent.click(el("seat-close")); expect(shares).toEqual([50]);
+  });
   it("the servers go away under the finger: the wallet's close is another button, not the same one with other words", () => {
     const d = (away: boolean) => desk({ view: held("long", U), mayTrade: true, lane: { ...desk().lane, ...(away ? { alive: 0, away: true, prices: [] } : {}) } }), r = render(<SeatClose it={item()} d={d(false)} />), was = el("seat-close");
     r.rerender(<SeatClose it={item()} d={d(true)} />); expect(el("seat-ask-close")).not.toBe(was); expect(was.isConnected).toBe(false);
@@ -136,6 +142,11 @@ describe("a press orders what the button said when the finger went down, or noth
     const r = render(<Page d={desk()} it={large} />); type("500"); four(); r.rerender(<Page d={desk()} it={small} />); expect(text("seat-submit")).toMatch(/\$59\d|\$600/); wait();
     r.rerender(<Page d={desk()} it={large} />); expect(text("seat-submit")).toMatch(/\$1,9\d\d/); clock += 50; press(); expect(sent).toEqual([]); expect(text("seat-held")).toMatch(/nothing was sent/);
     wait(); press(); expect(sent).toHaveLength(1); expect(usd()).toBeGreaterThan(1_900);
+  });
+  it("the size and the price each move by less than two per cent just before the tap, and the dollars by three: a pause", () => {
+    const r = render(<Page d={desk()} it={small} />); type("500"); four(); wait(); const usdOf = () => Number(/\$([\d,]+(\.\d+)?)/.exec(text("seat-submit") ?? "")![1]!.replace(/,/g, "")), was = usdOf(), p = (P * 985n) / 1000n;
+    r.rerender(<Page d={desk({ lane: { ...desk().lane, prices: [p, p, p] } })} it={{ ...small, markPrice: p, coreState: { ...(small as unknown as { coreState: object }).coreState, maxOi: ((small as unknown as { coreState: { maxOi: bigint } }).coreState.maxOi * 985n) / 1000n } } as unknown as MarketItem} />); expect(usdOf() / was).toBeCloseTo(0.97, 2);
+    clock += 50; press(); expect(sent).toEqual([]); wait(); press(); expect(sent).toHaveLength(1);
   });
   it("room that goes away just before the tap, and room that comes back while the button is off: the same pause", () => {
     const r = render(<Page d={desk()} it={large} />); type("500"); four(); wait(); r.rerender(<Page d={desk()} it={small} />); clock += 50; press(); expect(sent).toEqual([]); wait();
