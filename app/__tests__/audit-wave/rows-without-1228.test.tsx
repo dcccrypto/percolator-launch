@@ -7,13 +7,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, renderHook, screen } from "@testing-library/react";
 
 const ME = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", M = "Hhc999RxsLKQnbraeUvtjKsDwgy8TPQ7jyXKU4Q8qPK3", OTHER = "HKCh9QbXQ1c4b8m7cQyL6m5m7f4kZy2n9o3wXJ4N5sVt";
-const h = vi.hoisted(() => ({ raw: [] as unknown[], events: [] as unknown[], volume: undefined as unknown }));
+const h = vi.hoisted(() => ({ raw: [] as unknown[] | undefined, events: [] as unknown[] | undefined, down: "", volume: undefined as unknown }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ wallet: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin" }), useRouter: () => ({ push: () => {}, prefetch: () => {} }), usePathname: () => "/x" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null, connected: false }) }));
 vi.mock("swr", async (o) => { const real = await o<typeof import("swr")>(); return { ...real, default: ((k: unknown, ...a: unknown[]) => (k === "/api/lean/index-stats" && h.volume !== undefined ? { data: { volume: h.volume } } : (real.default as (...x: unknown[]) => unknown)(k, ...a))) as typeof real.default }; });
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => {
   const real = await o<typeof import("@/hooks/lean/useLeanIndexer")>();
-  return { ...real, useIndexerTrades: () => ({ rows: real.tradeRowsOf({ trades: h.raw }), error: null, enabled: true }), useIndexerEvents: (f: { kind?: string }) => ({ rows: h.events.filter((e) => (e as { kind: string }).kind === f.kind), error: null, enabled: true }) };
+  return { ...real, useIndexerTrades: () => ({ rows: h.raw && real.tradeRowsOf({ trades: h.raw }), error: h.down === "trades" ? "down" : null, enabled: true }), useIndexerEvents: (f: { kind?: string }) => ({ rows: h.events?.filter((e) => (e as { kind: string }).kind === f.kind), error: h.down === "events" ? "down" : null, enabled: true }) };
 });
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true } }),
@@ -25,6 +25,7 @@ import LeanAnalytics from "@/components/lean/app/pages/LeanAnalytics";
 import LeanLeaderboard from "@/components/lean/app/pages/LeanLeaderboard";
 import LeanTrader from "@/components/lean/app/pages/LeanTrader";
 import { History } from "@/components/lean/app/pages/portfolio/History";
+import { useRecord } from "@/components/lean/app/pages/LeanCreatorMarket";
 import { NotKnown } from "@/components/lean/app/pages/creator/PoolResult";
 import { Liquidations, Trades } from "@/components/lean/app/terminal/Trades";
 import { useLiquidations } from "@/components/lean/app/shared";
@@ -42,7 +43,7 @@ const row = (o: object = {}) => ({ slab_address: M, trader: ME, side: "long", si
 /** as the program closes an account that owed more than it had */
 const broke = (o: object = {}) => row({ side: null, price: null, is_liquidation: true, created_at: ago(3), ...o });
 const text = (id: string) => screen.getByTestId(id).textContent;
-beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_LEAN_INDEXER_URL", "https://indexer.test"); Object.assign(h, { raw: [], events: [], volume: undefined }); n = 0; });
+beforeEach(() => { vi.stubEnv("NEXT_PUBLIC_LEAN_INDEXER_URL", "https://indexer.test"); Object.assign(h, { raw: [], events: [], down: "", volume: undefined }); n = 0; });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); });
 
 describe("24 h volume", () => {
@@ -131,8 +132,31 @@ describe("a close that has no row, only an event that tells of it", () => {
   });
 });
 
+describe("when the record can be whole", () => {
+  const u = 1_000_000n, NONE = { long: 0n, short: 0n }, record = (ended = false) => renderHook(() => useRecord(M, ended)).result.current;
+  const A = { trader: "A" }, B = { trader: "B" };
+  it("in a market that has ended a position is cleared without a trade: with a sale that has no row either the sums agree, and the line would say 0 where it is -100 (council app11)", () => {
+    // A buys 10 at 100, B sells 10 at 100; the two are closed against each other at 90: one row, the buyer's. A sells 10 at 90; the market ends and A's short is cleared: only an event
+    h.raw = [row({ ...A, side: "short", price: 90, created_at: ago(2) }), row({ ...B, price: 90, created_at: ago(3) }), row({ ...B, side: "short" }), row(A)];
+    h.events = [{ signature: "c", kind: "dead_leg_cleared", slab_address: M, actor: "A", subject: null, amount: null, detail: { wind_down: true, side: null } }];
+    const marks = [{ at: Date.now(), px: 100n * u }], old = tradeRowsOf({ trades: h.raw });
+    expect(againstTraders(old, M, marks, NONE)?.map((p) => p.v)).toEqual([0n]); // what the rows alone say
+    const r = record(true); expect(r.fills).toBeUndefined(); expect(r.read).toBe(true); expect(againstTraders(r.fills, M, marks, NONE)).toBeNull(); expect(holdersOf(r.fills, M, 100n * u, NONE)).toBeNull();
+  });
+  it("control: in a market that runs, both lists read, nothing told of: the record is taken", () => { h.raw = [row()]; const r = record(); expect(r.fills).toHaveLength(1); expect(r.read).toBe(true); });
+  it.each(["trades", "events"])("the list of %s was read and does not answer any more: what came since is not known, nothing is claimed", (down) => {
+    h.raw = [row()]; h.down = down; const r = record(); expect(r.fills).toBeUndefined(); expect(r.read).toBe(true);
+  });
+  it("events that could never be read: the sentence; trades or events on their way: neither a figure nor the sentence", () => {
+    h.raw = [row()]; h.events = undefined; let r = record(); expect([r.fills, r.read]).toEqual([undefined, false]);
+    h.down = "events"; r = record(); expect([r.fills, r.read]).toEqual([undefined, true]);
+    Object.assign(h, { raw: undefined, events: [], down: "" }); r = record(); expect([r.fills, r.read]).toEqual([undefined, false]);
+  });
+  it("told of a close there that has no row: not taken", () => { h.raw = [row()]; h.events = [told()]; const r = record(); expect([r.fills, r.read]).toEqual([undefined, true]); });
+});
+
 it("what is not known is said in one sentence, without a figure", () => {
-  render(<NotKnown what="Who holds these is" testid="x" />); expect(text("x")).toBe("Who holds these is not known: the record of this market's trades is not complete.");
+  render(<NotKnown what="Who holds these is" testid="x" />); expect(text("x")).toBe("Who holds these is not known: the record of this market's trades may not be complete.");
 });
 
 describe("the wallet's history", () => {

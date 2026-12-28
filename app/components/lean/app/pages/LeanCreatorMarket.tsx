@@ -56,6 +56,15 @@ export function useSameMoment(worth: bigint | null | undefined, pool: bigint | n
   return typeof worth === "bigint" && last.current.then !== undefined && last.current.then === pool ? worth : pool;
 }
 
+/**
+ * A market's trades, for what is worked out over all of them ("Against traders", who holds what). `fills`: only while the record can be whole. In a market that has ended or is ending positions are taken
+ * away without a trade (Core's ClearDeadLeg), and what was read before a list stopped answering says nothing about what came after. `read`: enough is known to say that it is not known
+ */
+export function useRecord(market: string, ended: boolean) {
+  const trades = useIndexerTrades({ market, limit: FILLS_LIMIT }), told = useIndexerEvents({ kind: "unresolved_fill", limit: EVENTS_ASKED });
+  return { trades, fills: ended || trades.error || told.error ? undefined : rowsIfWhole(trades.rows, told.rows, market), read: !!trades.rows && (ended || !!told.rows || !!told.error) };
+}
+
 /** what the liquidity made: from the chain's own record of what went in and came out, and the fees beside it */
 export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; /** the program that pays the fees out */ launcher: string | null; fees: bigint | null | undefined; /** the vault's part of the fees that is not paid in yet */ waits?: bigint | null; chart: ReactNode }> = ({ sent, pool, worth, lpPortfolio, launcher, fees, waits = 0n, chart }) => {
   const [late, setLate] = useState(false);
@@ -97,8 +106,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   const liq = useSWR(ctx && cfg && wallet ? ["lp-liquidity", cfg.toBase58(), wallet.toBase58(), lm.pressCount] : null, () => readLiquidity(ctx!, { cfgAddress: cfg!, wallet: wallet! }), { revalidateOnFocus: false, refreshInterval: LEAN_SLOW_POLL_MS });
   const buffer = useSWR(ctx ? ["loss-buffer", id] : null, () => readBuffer(ctx!, it.address), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
   const events = useIndexerEvents({ market: id, limit: EVENTS_ASKED }), paid = !input || !events.enabled ? null : events.rows ? paidIn(events.rows, input.cfg) : events.error ? null : undefined;
-  const trades = useIndexerTrades({ market: id, limit: FILLS_LIMIT }), marks = useMarks(id);
-  const told = useIndexerEvents({ kind: "unresolved_fill", limit: EVENTS_ASKED }), fills = rowsIfWhole(trades.rows, told.rows, id);
+  const { trades, fills, read } = useRecord(id, ended), marks = useMarks(id);
   const earnings = useEarnings(ctx, it.record ? [it.record] : []), mine = earnings.data?.get(id), earned = mine && wallet && mine.creator.equals(wallet) ? mine : null;
   // the list names no creator for a market that is not verified; the launch record that the fees are read from does
   const creator = !!wallet && (isCreator(it, wallet) || !!earned);
@@ -110,8 +118,8 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   const lpSigned = input?.lpSigned ?? null, held = view ? { long: view.usersLong, short: view.usersShort } : null;
   const line = lpPortfolio ? poolLine(fills, id, marks.data, { at: Date.now(), px: mark }, held) : null;
   const holders = held ? holdersOf(fills, id, mark, held) : null;
-  // both read; the two come from one record, so they are known or not known together
-  const guess = !!held && holders === null && !!trades.rows && (!!told.rows || !!told.error);
+  // the two come from one record, so they are known or not known together
+  const guess = !!held && holders === null && read;
   // the bar shows what is taken of the pool; that nothing new opens is said once, under it
   const room = (units: bigint | undefined) => (view === null || view === undefined || input?.lpEquity === 0n ? null : worthOf(units!, mark));
   const crowd = view ? (view.utilBuyBps >= view.utilSellBps ? { side: "long" as const, bps: view.utilBuyBps } : { side: "short" as const, bps: view.utilSellBps }) : null;
