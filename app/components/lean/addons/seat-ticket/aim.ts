@@ -10,13 +10,22 @@ const SAID_MS = 4_000;
 /** two taps on one place within this time are one double tap, whatever has come under the second one */
 const DOUBLE_MS = 400, DOUBLE_PX = 48;
 /** what a press on the button does at this moment */
-export interface Aim { kind: "offer" | "faucet" | "open" | "turn" | "close"; at: string; buys: boolean; /** contracts */ q: bigint; /** a turn: what is held on the other side, and how much is left to open after it */ turns: bigint; opens: bigint; /** what the wallet is asked for */ pays: bigint }
+export interface Aim { kind: "offer" | "faucet" | "open" | "turn" | "close"; at: string; buys: boolean; /** contracts */ q: bigint; /** a turn: what is held on the other side, and how much is left to open after it */ turns: bigint; opens: bigint; /** what the wallet is asked for */ pays: bigint;
+  /** its size in dollars, as the button says it */ usd?: bigint; /** the price it is worked out at */ px?: bigint; /** a share of the position, whatever that is by then: there may be less of it than was said, never more */ share?: boolean }
 const near = (a: bigint, b: bigint, part: bigint): boolean => (a > b ? a - b : b - a) * part <= (a > b ? a : b);
 /**
- * The price moves all the time, and the size in contracts with it: two per cent is still the same order. In a turn that small move can be much of what opens (closing $5,000 to open $50): up to a
+ * `a` is what was there before, `b` what is there now. The price moves all the time, and the size with it: two per cent is still the same order. That is asked of the contracts and of the dollars and the price
+ * too: where the contracts are what was chosen (a size in tokens, all of it, a share) they stand still while the dollars on the button and the limit that is signed run away. In a turn that small move can be much of what opens (closing $5,000 to open $50): up to a
  * quarter of it (of the larger of the two) is the price's, but the position that is closed has to be the very same, for a cut of it goes into the new side in full.
  */
-export const sameAim = (a: Aim, b: Aim): boolean => a.kind === b.kind && a.at === b.at && (a.kind === "offer" || a.kind === "faucet" || (a.buys === b.buys && near(a.q, b.q, 50n) && near(a.pays, b.pays, 50n) && (a.kind !== "turn" || (a.turns === b.turns && near(a.opens, b.opens, 4n)))));
+export const sameAim = (a: Aim, b: Aim): boolean => {
+  if (a.kind !== b.kind || a.at !== b.at) return false;
+  if (!orders(a)) return true;
+  const less = !!a.share && !!b.share && b.q < a.q;
+  if (a.buys !== b.buys || !near(a.px ?? 0n, b.px ?? 0n, 50n) || !near(a.pays, b.pays, 50n)) return false;
+  if (!less && (!near(a.q, b.q, 50n) || !near(a.usd ?? 0n, b.usd ?? 0n, 50n))) return false;
+  return a.kind !== "turn" || (a.turns === b.turns && near(a.opens, b.opens, 4n));
+};
 const orders = (a: Aim): boolean => a.kind !== "offer" && a.kind !== "faucet";
 
 // ---- the second tap of a double tap whose first one was on something else (the bar's "Long" that opened the sheet)
@@ -29,11 +38,11 @@ const second = (own: Element): boolean => {
   if (!tap || !tapBefore || tap.t - tapBefore.t >= DOUBLE_MS || Math.hypot(tap.x - tapBefore.x, tap.y - tapBefore.y) >= DOUBLE_PX) return false;
   return (tap.no = !!tapBefore.no || !(tapBefore.on instanceof Node && own.contains(tapBefore.on)));
 };
-/** for a button that says one thing only: everything goes through but such a second tap, a press that began while the button was `off`, and one under which its `price` has moved by more than two per cent */
-export function useFirstTap(off: boolean, price = 0n): { down: (own: Element) => void; ok: () => boolean } {
-  const from = useRef<{ no: boolean; price: bigint } | null>(null);
-  return { down: (own) => { const again = second(own); from.current = { no: off || again, price }; }, ok: () => { const f = from.current; from.current = null; return !f || (!f.no && near(f.price, price, 50n)); } };
-}
+/** a finger or a key that goes down on a button with such a guard. `own`: what belongs to it, for a share that is chosen and then pressed */
+export const guards = (aim: { down: (button?: Element) => void }, own?: () => Element | null) => ({
+  onPointerDown: (e: { currentTarget: Element }) => aim.down(own?.() ?? e.currentTarget),
+  onKeyDown: (e: { key: string; repeat: boolean; preventDefault: () => void }) => { if (e.key !== "Enter" && e.key !== " ") return; if (!e.repeat) aim.down(); else if (e.key === "Enter") e.preventDefault(); },
+});
 
 /** `aim`: null while the button is off. `typed`: all that the person has set (side, amount, leverage): when that has changed, the button changed because of them */
 export function useAim(aim: Aim | null, typed: string): { /** a finger goes down on it, or a key (without the button) */ down: (button?: Element) => void; /** and comes up: may it order? */ may: () => boolean; /** the offer was taken: the amount changes, but nobody typed it */ took: () => void; /** a press was held back a moment ago */ held: boolean } {

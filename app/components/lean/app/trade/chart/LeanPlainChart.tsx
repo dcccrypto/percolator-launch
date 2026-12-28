@@ -11,7 +11,7 @@ import { openingRange } from "@/lib/chart-fit";
 import type { ChartDataProvider, ProviderBar } from "@/lib/tv/data/provider";
 import { axisDecimals } from "@/lib/tv/lean/provider";
 import type { DesiredLines } from "@/lib/tv/positionLines";
-import type { TvMark } from "@/lib/tv/types";
+import type { FillMark } from "@/lib/tv/lean/marks";
 import { Button } from "../../../kit";
 import { ChartBar } from "./ChartBar";
 import { ChartPicture } from "./ChartPicture";
@@ -19,7 +19,10 @@ import { useSize } from "./sizes";
 
 const candle = (b: ProviderBar) => ({ time: b.timeSec as UTCTimestamp, open: b.open, high: b.high, low: b.low, close: b.close });
 
-export const LeanPlainChart: FC<{ slab: string; mint: string | null; provider: ChartDataProvider; lines: DesiredLines; marks: readonly TvMark[]; head: ReactNode; foot: ReactNode }> = ({ slab, mint, provider, lines, marks, head, foot }) => {
+/** bought: an arrow up under the bar; sold: one down over it; a side that is not known: a dot on the bar */
+const SIGN = { up: { position: "belowBar", shape: "arrowUp" }, down: { position: "aboveBar", shape: "arrowDown" }, none: { position: "inBar", shape: "circle" } } as const;
+
+export const LeanPlainChart: FC<{ slab: string; mint: string | null; provider: ChartDataProvider; lines: DesiredLines; marks: readonly FillMark[]; head: ReactNode; foot: ReactNode }> = ({ slab, mint, provider, lines, marks, head, foot }) => {
   const theme = useChartTheme();
   const box = useRef<HTMLDivElement>(null);
   const series = useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -83,7 +86,7 @@ export const LeanPlainChart: FC<{ slab: string; mint: string | null; provider: C
   useEffect(() => {
     const s = series.current;
     if (!s || state !== "bars" || !marks.length) return;
-    const secs = res === "1D" ? 86_400 : Number(res) * 60, made = createSeriesMarkers(s, marks.map((m) => ({ time: (m.time - (m.time % secs)) as UTCTimestamp, position: m.label === "B" ? "belowBar" as const : "aboveBar" as const, shape: m.label === "B" ? "arrowUp" as const : "arrowDown" as const, color: m.color.background, text: m.label })).sort((a, b) => a.time - b.time));
+    const secs = res === "1D" ? 86_400 : Number(res) * 60, made = createSeriesMarkers(s, marks.map((m) => ({ time: (m.time - (m.time % secs)) as UTCTimestamp, ...SIGN[m.way ?? "none"], color: m.color.background, text: m.label })).sort((a, b) => a.time - b.time));
     return () => { try { made.detach(); } catch { /* chart gone */ } };
   }, [marks, made, state, res]);
 

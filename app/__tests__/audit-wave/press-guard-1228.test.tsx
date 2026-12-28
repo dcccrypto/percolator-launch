@@ -164,3 +164,43 @@ describe("a press orders what the button said when the finger went down, or noth
     render(<Page d={d} it={large} />); type("100"); wait(); const was = text("seat-submit"); change(); expect(text("seat-submit")).not.toBe(was); clock += 1; press(); expect(sent).toHaveLength(1); expect(text("seat-held")).toBeNull();
   });
 });
+
+describe("a close is what its button says: contracts, dollars and price", () => {
+  const press = (id = "seat-submit") => { fireEvent.pointerDown(el(id), { clientX: 200, clientY: 500 }); fireEvent.click(el(id), { clientX: 200, clientY: 500 }); };
+  const at_ = (f: bigint, size = U, side_: "long" | "short" = "long", o: object = {}) => { const p = (P * f) / 1000n, d = desk({ view: held(side_, size), mayTrade: true, ...o }); return { d: { ...d, lane: { ...d.lane, prices: d.lane.prices.length ? [p, p, p] : [] } } as SeatDesk, it: item({ markPrice: p }) }; };
+  const ways: [string, () => void][] = [["dollars", () => type("50", "seat-size-input")], ["tokens", () => { fireEvent.click(el("seat-size-unit")); type("0.5", "seat-size-input"); }], ["All", () => fireEvent.click(el("seat-share-100"))], ["All, in tokens", () => { fireEvent.click(el("seat-size-unit")); fireEvent.click(el("seat-share-100")); }], ["a share", () => fireEvent.click(el("seat-share-50"))]];
+  const cases = ways.flatMap(([n, f]) => [600n, 950n, 1050n].map((to) => [n, to, f] as const));
+  it.each(cases)("the order box, %s: the price goes to %s thousandths under the finger, and nothing is sent; the next press closes at the new price", (_, to, choose) => {
+    const r = render(<Page {...at_(1000n)} />); fireEvent.click(el("seat-side-short")); choose(); clock += CALM_MS; fireEvent.pointerDown(el("seat-submit")); r.rerender(<Page {...at_(to)} />); clock += 100; fireEvent.click(el("seat-submit"));
+    expect(sent).toEqual([]); expect(text("seat-held")).toMatch(/nothing was sent/); clock += 5_000; press(); expect(sent).toHaveLength(1);
+  });
+  it.each(cases)("the order box, %s: to %s thousandths just before the tap: a pause, and then the close", (_, to, choose) => {
+    const r = render(<Page {...at_(1000n)} />); fireEvent.click(el("seat-side-short")); choose(); clock += CALM_MS; r.rerender(<Page {...at_(to)} />); clock += 100; press(); expect(sent).toEqual([]); clock += CALM_MS; press(); expect(sent).toHaveLength(1);
+  });
+  it.each(ways)("the order box, %s: a small move of the price holds nothing back", (_, choose) => {
+    const r = render(<Page {...at_(1000n)} />); fireEvent.click(el("seat-side-short")); choose(); clock += CALM_MS; fireEvent.pointerDown(el("seat-submit")); r.rerender(<Page {...at_(990n)} />); clock += 100; fireEvent.click(el("seat-submit")); expect(sent).toHaveLength(1); expect(text("seat-held")).toBeNull();
+  });
+  const box = (closed: unknown[], f: bigint, size = U, side_: "long" | "short" = "long", o: object = {}) => { const x = at_(f, size, side_, { close: async (_: bigint, s: number) => { closed.push(s); return true; }, askClose: async (w: bigint) => { closed.push(w); return true; }, ...o }); return <SeatClose it={x.it} d={x.d} />; };
+  const away = { lane: { ...desk().lane, alive: 0, away: true, prices: [] } }, over = { ...held("long", U), seat: { ...held("long", U).seat, asked: true, forced: false, near: false, ownSlot: 1n, askTime: 1n, askSlot: 0n } }, byPool = { ...over, seat: { ...over.seat, forced: true, askQty: 0n, ownSlot: 0n, askSlot: 990n } };
+  it.each<[string, string, bigint, "long" | "short", object]>([["at -40 %", "seat-close", 600n, "long", {}], ["at -5 %", "seat-close", 950n, "long", {}], ["at +5 %, a short", "seat-close", 1050n, "short", {}], ["at +5 %, a long", "seat-close", 1050n, "long", {}], ["the wallet's close", "seat-ask-close", 950n, "long", away], ["the wallet's close beside the servers'", "seat-ask-close", 950n, "long", { stuck: true }], ["the close asked for again", "seat-ask-again", 950n, "long", { view: over, lane: { ...desk().lane, slot: 1_000_000n } }], ["all of it, while the pool closes a part", "seat-ask-all", 950n, "long", { view: byPool }]])("the close box, %s: nothing is closed under the finger, nor just before it", (_, id, to, side_, o) => {
+    const closed: unknown[] = [], size = U, r = render(box(closed, 1000n, size, side_, o)); clock += 5_000; fireEvent.pointerDown(el(id)); r.rerender(box(closed, to, size, side_, o)); clock += 100; fireEvent.click(el(id)); expect(closed).toEqual([]); expect(document.body.textContent).toMatch(/nothing was sent/);
+    clock += 5_000; press(id); expect(closed).toHaveLength(1); r.rerender(box(closed, 1000n, size, side_, o)); clock += 100; press(id); expect(closed, "a pause after it").toHaveLength(1); clock += CALM_MS; press(id); expect(closed).toHaveLength(2);
+  });
+  it("the close box: a small move closes, and so does what is left of a position that got smaller; one that grew or turned round is not what was pressed for", () => {
+    const go = (f: bigint, size: bigint, side_: "long" | "short" = "long") => { const closed: unknown[] = [], r = render(box(closed, 1000n)); clock += 5_000; fireEvent.pointerDown(el("seat-close")); r.rerender(box(closed, f, size, side_)); clock += 100; fireEvent.click(el("seat-close")); cleanup(); return closed.length; };
+    expect([go(990n, U), go(1000n, U / 2n), go(990n, U / 2n), go(950n, U / 2n), go(1000n, 2n * U), go(1000n, U, "short")]).toEqual([1, 1, 1, 0, 0, 0]);
+  });
+  it("the close box, a key held down: the same question", () => {
+    const closed: unknown[] = [], r = render(box(closed, 1000n)); clock += 5_000; fireEvent.keyDown(el("seat-close"), { key: " " }); r.rerender(box(closed, 950n)); clock += 5_000; fireEvent.click(el("seat-close")); expect(closed).toEqual([]);
+  });
+  it("what counts as the same close: contracts, dollars and price each within two per cent; of a share there may be less, and only of a share", () => {
+    const a = { kind: "close", at: "m", buys: false, q: 1_000n, turns: 0n, opens: 0n, pays: 0n, usd: 1_000n, px: 1_000n } as const, half = { q: 500n, usd: 500n };
+    expect(sameAim(a, { ...a, q: 1_015n, usd: 1_015n })).toBe(true); expect(sameAim(a, { ...a, q: 1_015n, usd: 1_030n, px: 1_015n }), "the dollars").toBe(false); expect(sameAim(a, { ...a, px: 975n }), "the price").toBe(false); expect(sameAim(a, { ...a, q: 1_030n }), "the contracts").toBe(false); expect(sameAim(a, { ...a, ...half })).toBe(false);
+    const s = { ...a, share: true }; expect(sameAim(s, { ...s, ...half })).toBe(true); expect(sameAim({ ...s, ...half }, s), "more of it").toBe(false); expect(sameAim(s, { ...s, ...half, px: 975n })).toBe(false); expect(sameAim(s, { ...s, ...half, buys: true })).toBe(false);
+  });
+  it("another share chosen by the person makes no pause", () => { const closed: unknown[] = []; render(box(closed, 1000n)); clock += 5_000; fireEvent.click(el("seat-close-50")); clock += 1; press("seat-close"); expect(closed).toEqual([50]); clock += 5_000; fireEvent.click(el("seat-close-100")); clock += 1; press("seat-close"); expect(closed, "also a larger one").toEqual([50, 100]); });
+  it("the wallet's close: the limit beside it follows the token's own price, and when only that moves the same is asked", () => {
+    const closed: unknown[] = [], at__ = (f: bigint) => <SeatClose it={item({ tokenPrice: { price: (P * f) / 1000n, slot: 1n } })} d={desk({ view: held("long", U), mayTrade: true, ...away, askClose: async (w: bigint) => { closed.push(w); return true; } })} />, r = render(at__(1000n)), says = text("seat-ask-worst");
+    clock += 5_000; fireEvent.pointerDown(el("seat-ask-close")); r.rerender(at__(900n)); expect(text("seat-ask-worst")).not.toBe(says); clock += 100; fireEvent.click(el("seat-ask-close")); expect(closed).toEqual([]); clock += 5_000; press("seat-ask-close"); expect(closed).toHaveLength(1);
+  });
+});
