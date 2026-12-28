@@ -15,7 +15,7 @@ import { slotsToText } from "@/lib/engine/slot-time";
 import type { EnginePlan } from "@/lib/engine/types";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
-import { addProblem, bufferState, bufferWait, planBufferAdd, planBufferAsk, planBufferClose, planBufferKeep, planBufferTake, readBuffer, readBuffers, stakeNow, type StakeView } from "@/lib/engine/addons/buffer";
+import { addProblem, bufferState, bufferWait, sendBufferAdd, planBufferAsk, planBufferClose, planBufferKeep, planBufferTake, readBuffer, readBuffers, stakeNow, type StakeView } from "@/lib/engine/addons/buffer";
 import { usd } from "@/components/lean/app/ui";
 import { Button, Card, Field, MarketLabel, StatTile } from "@/components/lean/kit";
 import { moneyToast } from "./money-toast";
@@ -107,7 +107,7 @@ export const BufferBlock: FC<{ ctx: AddonsContext; wallet: PublicKey | null; mar
   const amount = parseUnits(text, 6), problem = p.data ? addProblem(p.data, amount, balance) : null;
   const add = async () => {
     if (!wallet || amount === null || !pressed.take()) return; setBusy(true); setSaid(null); const settle = amountBox.sending(), t = moneyToast(name ? `Stake in ${name}'s insurance fund` : "Stake in the insurance fund");
-    try { const sent = await runPlan({ ctx, ...bind().deps(w, wallet), onStatus: t.step }, "Waiting for your wallet…", () => planBufferAdd(ctx, { market, owner: wallet, amount, receipt: into?.address })); settle("landed"); t.done(`${usd(amount)} staked.`, sent?.signature); setSaid({ bad: false, text: `${usd(amount)} staked.` }); }
+    try { const sent = await sendBufferAdd({ ctx, ...bind().deps(w, wallet), onStatus: t.step }, "Waiting for your wallet…", { market, owner: wallet, amount, receipt: into?.address }); settle("landed"); t.done(`${usd(amount)} staked.`, sent?.signature); setSaid({ bad: false, text: `${usd(amount)} staked.` }); }
     catch (e) { settle(outcomeOf(e)); setSaid({ bad: true, text: t.error(e) }); }
     finally { pressed.free(); setBusy(false); invalidateReads(); await Promise.all([p.mutate(), r.mutate()]).catch(() => {}); setTimeout(() => { invalidateReads(); void p.mutate(); void r.mutate(); }, 1_500); }
   };
