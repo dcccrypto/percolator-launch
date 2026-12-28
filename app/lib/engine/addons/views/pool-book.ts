@@ -92,12 +92,13 @@ interface Step { q: bigint; px: bigint; at: number; trader: string; f: PoolFill 
 /**
  * One market's record, oldest first, and what every trader holds after it. null = it is cut, or a row does not say trader, side, size and price, or the holders of each side do not add up to what the
  * chain says that side holds (give or take rounding). Nothing is worked out for a row that lacks something: a close taken as "all that the record says is left" would hide a trade that has no row
- * (two seats closed against each other have one row, the buyer's). A liquidation names the side of the position that was closed, so it trades the other way.
+ * (two seats closed against each other have one row, the buyer's). A liquidation names the side of the position that was closed, so it trades the other way. The
+ * order of rows within one second decides nothing: the indexer has it by signature, not by time.
  */
 function whole(fills: readonly PoolFill[] | undefined, market: string, sides: Sides): { steps: Step[]; by: Map<string, bigint> } | null {
   if (!fills || fills.length >= FILLS_LIMIT) return null;
   const steps: Step[] = [], by = new Map<string, bigint>();
-  for (const f of [...fills].reverse()) { // the indexer answers newest first
+  for (const f of fills) {
     if (f.slab_address !== market) continue;
     const at = f.created_at ? Date.parse(f.created_at) : NaN;
     if (Number.isNaN(at) || !f.trader || f.side === null || f.size === null || f.price === null || !(f.price > 0)) return null;

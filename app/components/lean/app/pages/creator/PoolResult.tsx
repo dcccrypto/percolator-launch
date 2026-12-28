@@ -43,6 +43,9 @@ export const AgainstChart: FC<{ points: Point[] }> = ({ points }) => {
 export const poolLine = (fills: Parameters<typeof againstTraders>[0], market: string, marks: MarkAt[] | undefined, now: MarkAt | null, sides: Sides | null): Point[] | null =>
   !marks || !now || !sides ? null : againstTraders(fills, market, [...marks.filter((m) => m.at < now.at), now], sides);
 
+/** instead of a figure or a list that would be a guess */
+export const NotKnown: FC<{ what: string; testid: string }> = ({ what, testid }) => <p data-testid={testid} className="text-soft">{what} not known: the record of this market&apos;s trades is not complete.</p>;
+
 /** "if RAY goes up 10 %, the pool loses about $14" for both directions; `lpSigned` units held by the pool */
 export const PriceRisk: FC<{ name: string; lpSigned: bigint; mark: bigint; worth: bigint | null }> = ({ name, lpSigned, mark, worth }) => {
   if (mark <= 0n) return null;

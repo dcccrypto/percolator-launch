@@ -25,6 +25,7 @@ import LeanAnalytics from "@/components/lean/app/pages/LeanAnalytics";
 import LeanLeaderboard from "@/components/lean/app/pages/LeanLeaderboard";
 import LeanTrader from "@/components/lean/app/pages/LeanTrader";
 import { History } from "@/components/lean/app/pages/portfolio/History";
+import { NotKnown } from "@/components/lean/app/pages/creator/PoolResult";
 import { Liquidations, Trades } from "@/components/lean/app/terminal/Trades";
 import { useLiquidations } from "@/components/lean/app/shared";
 import { tradeRowsOf } from "@/hooks/lean/useLeanIndexer";
@@ -91,10 +92,11 @@ describe("Against traders", () => {
   it("a liquidation that is a few units larger than the position closes it and opens nothing on the other side", () => {
     const raw = [row({ is_liquidation: true, price: 80, size: "10000050", created_at: ago(3) }), row()]; expect(list(raw, NONE)).toEqual([]); expect(line(raw, NONE)).toEqual([100, 200, 200]);
   });
-  it("rows of one second: their order decides nothing, and no entry price is claimed for them", () => {
-    const at = { created_at: ago(5) }, liq = row({ is_liquidation: true, price: 80, ...at });
+  it("two rows of one second: the indexer has them by signature, so their order decides nothing, and no entry price is claimed for them", () => {
+    const at = { created_at: ago(5) }, liq = row({ is_liquidation: true, price: 80, ...at }), more = row({ ...at, trader: "B", side: "short" });
     for (const raw of [[liq, row(at)], [row(at), liq]]) { expect(line(raw, NONE)).toEqual([200, 200, 200]); expect(list(raw, NONE)).toEqual([]); }
-    expect(list([row({ ...at, size: "5000000", price: 120 }), row({ ...at, side: "short", price: 100 }), row(at)], { long: 5n * u, short: 0n })).toEqual([[ME, 5n, null]]);
+    const three = [row({ ...at, size: "5000000", price: 120 }), row({ ...at, side: "short" }), row(at)], sides = { long: 5n * u, short: 10n * u };
+    for (const raw of [[...three, more], [more, ...three].reverse(), [three[1]!, more, three[0]!, three[2]!]]) { expect(list(raw, sides)?.sort()).toEqual([[ME, 5n, null], ["B", -10n, 100n]]); expect(line(raw, sides)).toEqual([50, 0, 200]); }
   });
   it("a trade without a price, or a position cleared in an ended market: no line and no list", () => {
     for (const o of [{ price: null }, { price: 0 }, { kind: "wind_down_close", side: "short", price: null, size: "10000000" }]) {
@@ -126,6 +128,10 @@ describe("a close that has no row, only an event that tells of it", () => {
     render(<Liquidations market={M} />); const got = screen.getAllByTestId("lean-liquidations-row").map((r) => r.textContent!); expect(got).toHaveLength(2); expect(got[0]).toMatch(/LOSE…OSER/); expect(got.join()).not.toMatch(/TAKER|null|undefined|NaN/); cleanup();
     h.raw = [row()]; render(<LeanLeaderboard />); expect(text("lean-leaderboard-row")).toMatch(/\$1,0001/);
   });
+});
+
+it("what is not known is said in one sentence, without a figure", () => {
+  render(<NotKnown what="Who holds these is" testid="x" />); expect(text("x")).toBe("Who holds these is not known: the record of this market's trades is not complete.");
 });
 
 describe("the wallet's history", () => {

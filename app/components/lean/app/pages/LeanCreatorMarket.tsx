@@ -35,7 +35,7 @@ import { StatusBadge, isCreator, isLpAuth, useOrderedMarkets } from "../shared";
 import { ConnectPrompt, DeploymentGate } from "../ui";
 import { useNamed } from "./portfolio/names";
 import { AddLiquidity } from "./creator/AddLiquidity";
-import { AgainstChart, HelpOnLine, Holders, PriceRisk, poolLine, useMarks } from "./creator/PoolResult";
+import { AgainstChart, HelpOnLine, Holders, NotKnown, PriceRisk, poolLine, useMarks } from "./creator/PoolResult";
 
 const keyOf = (s: string): PublicKey | null => { try { return new PublicKey(s); } catch { return null; } };
 const worthOf = (units: bigint, mark: bigint) => ((units < 0n ? -units : units) * mark) / 1_000_000n;
@@ -110,6 +110,8 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   const lpSigned = input?.lpSigned ?? null, held = view ? { long: view.usersLong, short: view.usersShort } : null;
   const line = lpPortfolio ? poolLine(fills, id, marks.data, { at: Date.now(), px: mark }, held) : null;
   const holders = held ? holdersOf(fills, id, mark, held) : null;
+  // both read; the two come from one record, so they are known or not known together
+  const guess = !!held && holders === null && !!trades.rows && (!!told.rows || !!told.error);
   // the bar shows what is taken of the pool; that nothing new opens is said once, under it
   const room = (units: bigint | undefined) => (view === null || view === undefined || input?.lpEquity === 0n ? null : worthOf(units!, mark));
   const crowd = view ? (view.utilBuyBps >= view.utilSellBps ? { side: "long" as const, bps: view.utilBuyBps } : { side: "short" as const, bps: view.utilSellBps }) : null;
@@ -130,7 +132,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
           {closesOnly && !ended ? <p className="mt-2 text-warn">{openBlockLine(it) ?? "No new positions now: traders can only close."}</p> : null}
           {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={pool} /></div> : null}
         </Card>
-        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} waits={mine ? feesOf(mine).toVault : 0n} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
+        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} waits={mine ? feesOf(mine).toVault : 0n} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : guess ? <div className="mt-3 border-t border-line pt-3"><NotKnown what="What the vault made against traders is" testid="pool-line-unknown" /></div> : null} /> : null}
         <Card title="Against the vault" testid="creator-against" className="max-lg:order-4">
           <div className="px-3 pb-2">
             <Facts>
@@ -139,7 +141,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
             </Facts>
           </div>
           {holders?.length ? <Holders rows={holders} tokens={(u) => `${tokenQtyText(u, per)} ${it.asset ?? "tokens"}`} price={(p) => tokenPxText(p, per)} value={(u) => worthOf(u, mark)} you={wallet?.toBase58() ?? null} />
-            : held && held.long === 0n && held.short === 0n ? <p className="px-3 pb-3 text-soft">Nobody holds a position now.</p> : trades.enabled && !trades.rows && !trades.error ? <Rows n={2} h={40} /> : null}
+            : held && held.long === 0n && held.short === 0n ? <p className="px-3 pb-3 text-soft">Nobody holds a position now.</p> : guess ? <div className="px-3 pb-3"><NotKnown what="Who holds these is" testid="pool-holders-unknown" /></div> : trades.enabled && !trades.rows && !trades.error ? <Rows n={2} h={40} /> : null}
         </Card>
       </div>
 
