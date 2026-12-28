@@ -44,7 +44,7 @@ describe("the table of markets", () => {
     // a market that has all of them: a column with nothing but dashes is not drawn
     table([{ ...fakeMarkets(1).items[0]!, funding: { kind: "relay", rateE6: 8n }, limits: { maxLevX100: 500n, usersLong: 5_000_000n, usersShort: 1_000_000n } } as unknown as MarketItem], { brief: true });
     // part 3: the 24 h figure and its line are one axis ("Today"), and the vault bar is now the room on each side in dollars; everything F38 asked for is still there
-    expect(screen.getAllByRole("columnheader").map((c) => c.textContent!.replace("↓", ""))).toEqual(["Market", "Price", "Today: low to high, and now", "Volume 24h", "Open interest", "Vault", "Room long", "Room short", "Leverage", "Funding 1h"]);
+    expect(screen.getAllByRole("columnheader").map((c) => c.textContent!.replace("↓", ""))).toEqual(["Market", "Price", "24h: low to high, and now", "Volume 24h", "Open interest", "Vault", "Room long", "Room short", "Leverage", "Funding 1h"]);
     expect(rows()[0]!.querySelector('[data-label="Funding 1h"]')!.className).not.toContain("max-md:hidden");
   });
   it("marks the deployment's own markets", () => {

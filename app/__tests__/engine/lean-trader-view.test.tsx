@@ -36,7 +36,7 @@ describe("position row", () => {
   it("entry, mark and profit since entry, not the part the chain has not settled yet", () => {
     setup({ entry: 100 }); render(<PositionsTable />);
     expect(text("lean-position-entry")).toBe("100.00"); expect(text("lean-position-mark")).toBe("110.00");
-    expect(text("lean-position-pnl")).toBe("+$20.00+10.00%"); expect(screen.getByText("Profit before funding")).toBeTruthy(); // said once, over the column, where it is so in every row
+    expect(text("lean-position-pnl")).toBe("+$20.00+4.16%"); expect(screen.getByText("Profit before funding")).toBeTruthy(); /* of the $480 that was put in, not of the size */ // said once, over the column, where it is so in every row
   });
   it("no proven entry: a dash, and the chain's figure under its own name", () => {
     setup(); render(<PositionsTable />);
@@ -61,6 +61,10 @@ describe("phone position card", () => {
     setup({ entry: 100 }); const onClose = vi.fn(); render(<Cards asked={false} onClose={onClose} />);
     const s = screen.getByTestId("lean-position-strip"); expect(s.getAttribute("data-side")).toBe("long"); expect(s.textContent).toContain("long"); expect(s.textContent).toMatch(/\$20\.00/); expect(text("lean-position-before-funding")).toBe("before funding");
     expect(text("lean-phone-close")).toBe("Close"); fireEvent.click(screen.getByTestId("lean-phone-close")); expect(onClose).toHaveBeenCalledOnce();
+  });
+  it("a price that has stopped is said on the card, a live one is not", () => {
+    setup({ entry: 100 }); const Two = () => { const r = usePositions().rows![0]!; return <>{(["live", "stopped"] as const).map((state) => <Card key={state} r={{ ...r, live: { state, px: 110n * U, at: 0 } as never }} asked={false} onClose={() => {}} />)}</>; }; render(<Two />);
+    const [live, old] = screen.getAllByTestId("lean-position-strip"); expect(live!.textContent).not.toContain("not live"); expect(old!.textContent).toContain("not live");
   });
   it("a close that is asked for and not filled yet is said on the card", () => { setup({ entry: 100 }); render(<Cards asked onClose={() => {}} />); expect(text("lean-phone-close")).toBe("Closing…"); });
 });

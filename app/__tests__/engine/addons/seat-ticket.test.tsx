@@ -42,7 +42,8 @@ describe("one press", () => {
   });
   it("the first trade brings its money and says what is allowed; not more than the wallet has", () => {
     show(desk({ view: null, mayTrade: false })); expect(box("seat-money").value).toBe(""); type("seat-money", "200"); expect(btn("seat-submit").textContent).toMatch(/^Long NEET · \$19\d\.\d\d$/); expect(screen.getByTestId("seat-pays").textContent).toBe("$200.00"); expect(screen.getByTestId("seat-consent").textContent).toBe(CONSENT); expect(screen.getByTestId("seat-more").contains(screen.getByTestId("seat-consent"))).toBe(true); expect(CONSENT).toMatch(/never take money out/);
-    type("seat-money", "6000"); expect(btn("seat-submit").disabled).toBe(true); expect(screen.getByTestId("seat-money-short")).toBeTruthy(); type("seat-money", "200"); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first!.amount).toBe(200n * U);
+    fireEvent.click(btn("seat-submit")); expect(sent[0]!.first!.amount).toBe(200n * U);
+    cleanup(); __forgetTypedForTest(); sent = []; show(desk({ view: null, mayTrade: false })); type("seat-money", "6000"); expect(screen.queryByTestId("seat-submit")).toBeNull(); fireEvent.click(btn("seat-use-all")); expect(sent).toEqual([]); expect(btn("seat-submit").textContent).toMatch(/^Long NEET/);
   });
   it("a visitor, whose seat is not known (undefined, not null), can type an amount and read what it would be", () => {
     acc.wallet = null; acc.tokenBalance = null; show(desk({ view: undefined, mayTrade: false, knows: false })); type("seat-money", "100"); expect(box("seat-money").value).toBe("100"); expect(screen.getByTestId("seat-size").textContent).toMatch(/^\$9\d\.\d\d/); expect(sent).toEqual([]);
@@ -160,7 +161,7 @@ describe("said before the press, for openings only", () => {
     expect(stops(far, aged(900n))).toBe("This market's own price was last updated 6 min ago and is too far from the token's price now. Openings wait for the next update. You can still close.");
     expect(stops(far, aged(700n))).toBe(APART); expect(stops(desk(), aged(900n))).toBeNull();
     expect(stops(desk({ lane: lane({ minUsd: 60n * U }) }))).toMatch(/smallest order/); const little = desk({ view: { ...seat(), account: { ...seat().account, equity: 10n * U, capital: 10n * U } } });
-    expect(stops(little)).toBeNull(); /* what waits is $10: a wallet with nothing cannot bring the rest */ acc.tokenBalance = 0n; show(little); type("seat-money", "50"); expect([btn("seat-submit").disabled, btn("seat-submit").textContent, screen.getByTestId("seat-money-short").textContent]).toEqual([true, "You have $10.00 to use", "You have $10.00 to use"]); fireEvent.click(btn("seat-submit")); expect(sent).toEqual([]);
+    expect(stops(little)).toBeNull(); /* what waits is $10: a wallet with nothing cannot bring the rest */ acc.tokenBalance = 0n; show(little); type("seat-money", "50"); expect(btn("seat-use-all").textContent).toBe("You have $10.00: put it in"); fireEvent.click(btn("seat-use-all")); expect(sent).toEqual([]); expect(box("seat-money").value).toBe("10");
   });
   it("exactly the smallest order, typed: it goes out, and is worth it at the servers' price too when that is a tenth of a percent lower; a cent less is refused", () => {
     for (const buys of [true, false]) for (const d of [0n, 7n, 13n, 37n, 611n]) {
@@ -305,6 +306,6 @@ describe("more money than the side has room for", () => {
     expect(seen).toBeGreaterThan(8); expect(off).toBeGreaterThan(8);
   });
   it("a wallet without that much is told so first, and what does not leave it is not shown", () => {
-    acc.tokenBalance = 30n * U; show(desk({ view: null }), tight()); type("seat-money", "500"); expect(text("seat-money-short")).toBe("You have $30.00 to use"); expect(btn("seat-submit").textContent).toBe("You have $30.00 to use"); expect(btn("seat-submit").disabled).toBe(true); expect(text("seat-pays")).toBe("–"); expect(screen.queryByTestId("seat-use-less")).toBeNull();
+    acc.tokenBalance = 30n * U; show(desk({ view: null }), tight()); type("seat-money", "500"); expect(text("seat-why-aloud")).toBe("You have $30.00 to use"); expect(btn("seat-use-all").textContent).toBe("You have $30.00: put it in"); expect(screen.queryByTestId("seat-submit")).toBeNull(); expect([text("seat-size"), text("seat-cost"), text("seat-expected")]).toEqual(["–", "–", "–"]); /* no figures of an order that cannot be */ expect(text("seat-pays")).toBe("–"); expect(screen.queryByTestId("seat-use-less")).toBeNull();
   });
 });

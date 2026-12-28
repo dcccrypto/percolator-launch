@@ -140,7 +140,7 @@ describe("over the page", () => {
   it("on a phone it stands at the top, and stays there when a sheet opens and shuts", () => {
     vi.useFakeTimers(); vi.stubGlobal("innerWidth", 390); vi.stubGlobal("innerHeight", 844);
     render(<Toaster />); const at = () => screen.getByTestId("toaster").getAttribute("style") ?? "";
-    act(() => { orderToast("Long RAY"); }); expect(at()).toBe(""); expect(screen.getByTestId("toaster").className).toContain("max-md:top-[calc(var(--shell-top)+8px)]");
+    act(() => { orderToast("Long RAY"); }); expect(at()).toBe(""); expect(screen.getByTestId("toaster").className).toContain("max-md:top-[calc(env(safe-area-inset-top)+4px)]");
     const sheet = document.createElement("div"); sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-modal", "true"); document.body.append(sheet);
     act(() => { vi.advanceTimersByTime(300); }); expect(at()).toBe("");
     sheet.remove(); act(() => { vi.advanceTimersByTime(300); }); expect(at()).toBe(""); vi.unstubAllGlobals();

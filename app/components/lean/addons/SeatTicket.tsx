@@ -13,6 +13,7 @@ import { formatUnits } from "@/lib/engine/units";
 import { OLD_PRICE_LINE, OLD_PRICE_OPEN, priceAgeText } from "@/lib/engine/addons/views/user-price";
 import { slotsToText } from "@/lib/engine/slot-time";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
+import { tradesNow } from "@/lib/engine/market-heads";
 import { closeLineOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { type Live } from "@/hooks/lean/addons/useLivePrice";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
@@ -101,8 +102,12 @@ const sideWord = (long: boolean, held: bigint, full: boolean, /** the order is l
 export type ShownRow = Pick<PositionRow, "side" | "notional" | "since" | "pnl" | "leverX10">;
 export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** the money already here, between the side and the size */ money?: ReactNode; /** this side is full: where the same token still has room */ elsewhere?: ReactNode; /** what became of a press is said in a toast by the page (terminal/order-toast.ts): not a second time here */ quiet?: boolean; /** told what the button said when it was pressed */ onSend?: (words: string) => void; /** opens the close, which has a sheet of its own: the box then only says that there is a position */ onClose?: () => void }> = ({ it, row, d, buys, setBuys, money: moneyRow, quiet: silent, onSend, onClose, elsewhere }) => {
   const o = useSeatOrder({ it, d, buys });
-  const { shut, stepQ, a, faucet, connected, late, box, cashBox, inUsd, per, asset, view, noSeat, pos, held, base, walletMoney, chosen, paying, short, max, size, q, notional, added, range, x, bet, lever, adds, turns, was, all, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, typeSize, setLever, swap, takeShare, moneyBox, liq, go, sending, said, closing, lost, flip, press: named, shown, reach } = o;
+  const { shut, stepQ, a, faucet, connected, late, box, cashBox, inUsd, per, asset, view, noSeat, pos, held, base, walletMoney, chosen, paying, short, max, size, q, added, range, x, bet, lever, adds, turns, was, all, after, over, room, worst, from, busy, gate, stop, why, away, canSend, send, typeSize, setLever, swap, takeShare, moneyBox, liq, go, sending, said, closing, lost, flip, press: named, shown, reach, asOpened } = o;
   useTellRuler(it, buys, o);
+  /** more than there is in the wallet and here: no order, so no figures of one */ const off = short && moneyBox.less === null;
+  /** too much for the room: one press puts in what fits. It orders nothing, and every figure beside it is that of what fits, or none */
+  const less = moneyBox.less !== null && !moneyBox.locked && connected ? moneyBox.less : null, fit = less !== null ? o.preview(less, 1) : null, qs = less !== null ? fit?.q ?? null : q;
+  const cost = off ? null : less !== null ? fit?.cost ?? null : o.cost, notional = off ? null : less !== null ? (fit ? (fit.q * base) / 1_000_000n : null) : o.notional;
   const px = (v: bigint) => boxPrice(v, per), now = priceNow(d.lane.prices, it.markPrice), [l, s] = [poolSide(it, d.lane, true), poolSide(it, d.lane, false)], least = d.lane.minUsd || 10_000n;
   const frame = useRef<HTMLElement>(null), button = useRef<HTMLButtonElement>(null); useSideKeys(frame, buys, setBuys, box.locked);
   // the first press also lets this browser send orders here: said under "More about this order". That another device loses its place for it stays in sight
@@ -111,12 +116,13 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   const roomAt = useRef<HTMLDivElement>(null), of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, [kept, setKept] = useState<{ of: string; high: number } | null>(null);
   const filled = useFilled(d, adds ? moneyBox.text : size);
   /** never beside "your last request is not finished": a box that still waits for its answer says that, and nothing of a fill */ const inAt = box.locked || cashBox.locked ? null : filled.text;
+  // a button that works cannot hold the keyboard: after a press by key it goes back to the amount, not to the top of the page
+  const keyed = useRef(false); useEffect(() => { if (sending || !keyed.current || busy) return; const t = setTimeout(() => { if (document.activeElement !== document.body) return; keyed.current = false; frame.current?.querySelector<HTMLInputElement>('[data-testid="seat-money"],[data-testid="seat-size-input"]')?.focus({ preventScroll: true }); }, 60); return () => clearTimeout(t); }, [sending, busy]);
   const press = () => { if (!aim.may()) return; if (roomAt.current) setKept({ of, high: roomAt.current.offsetHeight }); onSend?.(named); filled.pressed(); send(); };
-  /** too much for the room: one press puts in what fits. It orders nothing */
-  const less = moneyBox.less !== null && !moneyBox.locked && connected ? moneyBox.less : null, fill = () => { if (less === null) return; aim.took(); moneyBox.type(formatUnits(less, 6, 2)); };
+  const rest = less === null && connected ? o.rest : null, put = less ?? rest, fill = () => { if (put === null) return; aim.took(); moneyBox.type(formatUnits(put, 6, 2)); };
   const poor = connected && walletMoney === 0n && a.tokenBalance != null && moneyBox.freeHere === 0n && adds && faucet.enabled && !sending;
   /** what a press does now; the finger that is down on something else orders nothing (seat-ticket/aim.ts) */
-  const aim = useAim(less !== null || poor || canSend ? { kind: less !== null ? "offer" : poor ? "faucet" : adds ? "open" : flip ? "turn" : "close", at: of, buys, q: q ?? 0n, turns, opens: added, pays: paying } : null, `${buys} ${moneyBox.text} ${box.text ?? ""} ${x}`);
+  const aim = useAim(put !== null || poor || canSend ? { kind: put !== null ? "offer" : poor ? "faucet" : adds ? "open" : flip ? "turn" : "close", at: of, buys, q: q ?? 0n, turns, opens: added, pays: paying } : null, `${buys} ${moneyBox.text} ${box.text ?? ""} ${x}`);
   // Enter in the amount goes to the button; the next Enter sends. Not one key from typing to signing, and a key that is held down is one press
   const enter = (e: ReactKeyboardEvent) => { if (e.key !== "Enter") return; e.preventDefault(); if (!e.repeat && button.current && !button.current.disabled) button.current.focus(); };
   // a wallet that does not say its network shows it by the way it refuses
@@ -138,11 +144,11 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   })();
   // all of the money here stands behind a position, also what was not chosen for this order
   const gets = closing && q && cost ? o.comes?.(q, cost.px) ?? null : null;
-  const inAll = less !== null ? (held !== 0n ? o.preview(less, 1)?.all ?? null : null) : all && after && adds && (held !== 0n || tenths(all.levX100) !== tenths(after.levX100)) ? all : null, share = turns > 0n && q ? Math.min(100, Number((q * 100n + turns / 2n) / turns)) : 0;
-  const parts = cost && q ? costParts(cost, { base, qty: q, added, mark: it.markPrice, feeBps: it.margins?.tradeFeeBps ?? 0n }) : null, [open, setOpen] = useState(false);
+  const inAll = less !== null ? (held !== 0n ? fit?.all ?? null : null) : !off && all && after && adds && (held !== 0n || tenths(all.levX100) !== tenths(after.levX100)) ? all : null, share = turns > 0n && q ? Math.min(100, Number((q * 100n + turns / 2n) / turns)) : 0;
+  const parts = cost && qs ? costParts(cost, { base, qty: qs, added: less !== null ? qs : added, mark: it.markPrice, feeBps: it.margins?.tradeFeeBps ?? 0n }) : null, [open, setOpen] = useState(false);
   const hour = closing ? null : fundingHour(it, buys, inAll && held !== 0n ? inAll.value : flip ? (added * base) / 1_000_000n : notional ?? 0n), pays = it.funding.kind === "relay" ? it.funding.rateE6 : 0n;
   // while too much is typed the figures are those of what fits: money that finds no room stands behind nothing
-  const fit = less !== null ? o.preview(less, 1) : null, liqNow = less !== null ? fit?.liq ?? null : stop !== null && moneyBox.tooMuch ? null : liq, away_ = liqNow !== null && liqNow !== "none" ? awayPct(liqNow, now) : null, liqWas = adds && held !== 0n && liqNow !== null && pos?.health && pos.health.status !== "unknown" ? liqWords(pos.health.liqPrice ?? "none", now, per) : null;
+  const liqNow = less !== null ? fit?.liq ?? null : off || (stop !== null && moneyBox.tooMuch) ? null : liq, away_ = liqNow !== null && liqNow !== "none" ? awayPct(liqNow, now) : null, liqWas = adds && held !== 0n && liqNow !== null && pos?.health && pos.health.status !== "unknown" ? liqWords(pos.health.liqPrice ?? "none", now, per) : null;
   const under = d.under && (!pos || d.under.two || d.under.forced) ? <Notice tone="warn" testid="seat-under">{underText(d.under, closeLineOf({ ...it, bySeat: true }), per, asset)} <a className="underline" href={explorerTx(d.under.sig)} target="_blank" rel="noreferrer">View</a></Notice> : null;
   const spoken = d.status ? silent ? <div hidden data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage}>{d.status.text}</div> /* read by the journeys (e2e); people and screen readers have the toast */ : <SeatStatusLine d={d} /> : null;
   /** the button above says that fast trading is down */ const shutsAway = connected && away && !(it.unlisted || marketGroup(it) === "ended");
@@ -162,20 +168,22 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
       {networkWarning ? <Line warn alert testid="seat-wrong-network">{networkWarning}</Line> : null}
       {under}{spoken}
       <ButtonLink href="/markets" full>Other markets</ButtonLink>
-      {ended ? null : <div className="border-t border-line pt-3"><PoolMeter testid="seat-pool" pool={it.limitsInput?.lpEquity ?? null} longUsed={l.used} longRoom={l.room} shortUsed={s.used} shortRoom={s.room} /></div>}
     </section>
   );
 
+  /** money of the order that carries no size: the side or the vault takes less than what is put in */
+  const carried = adds && q && cost && notional !== null && after && after.levX100 < 95n && less === null && uses > 0n ? uses - cost.usd - notional : 0n, stays = carried >= 1_000_000n ? carried : null;
+
   // ---- the button: what is signed, or why not and what to do
-  const says = less !== null ? `Room for ${usd(fit ? nearCent((fit.q * base) / 1_000_000n) : room ?? nearCent(notional ?? 0n))}: put in ${usd(less)}` : sending ? said.current : canSend ? go : why ?? go, cut = canSend || sending ? says.lastIndexOf(" · ") : -1;
+  const says = less !== null ? `Room for ${usd(fit ? nearCent((fit.q * base) / 1_000_000n) : room ?? nearCent(o.notional ?? 0n))}: put in ${usd(less)}` : rest !== null ? `You have ${usd(rest)}: put it in` : sending ? said.current : canSend ? go : why ?? go, cut = canSend || sending ? says.lastIndexOf(" · ") : -1;
   const near = lost || fit ? liqWords(liqNow, now, per) : "–"; // "near 0" is no danger, as little as "never"
   /** what is typed cannot go: the button says why, the field is marked */ const fault = !!(o.bare || short) && !!why;
   const reasonAt = short || (o.bare && adds) ? "seat-money-short" : o.bare ? "seat-size-other" : undefined;
   const words = cut > 0 ? <span className="flex min-w-0 max-w-full"><span className="truncate">{says.slice(0, cut)}</span><span className="fig shrink-0 whitespace-pre">{says.slice(cut)}</span></span> : <span data-testid={canSend || sending || less !== null ? undefined : reasonAt} className={`whitespace-normal text-balance ${says.length > 34 ? "line-clamp-2 text-body" : says.length > 26 ? "text-lead" : ""}`}>{says}</span>;
   const main = poor ? <Button key="faucet" kind="act" size="l" full data-testid="seat-faucet" busy={faucet.busy} busyText="Getting test USDC" onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>
-      : <Button key="order" ref={button} kind={less !== null || inAt ? "plain" : !adds && !flip ? "act" : buys ? "long" : "short"} size="l" full data-testid={less !== null ? "seat-use-less" : "seat-submit"} icon={inAt ? "check" : undefined} className={`scroll-mb-20 px-2.5! ${inAt ? "border-transparent! bg-track! cursor-default!" : ""}`} disabled={!inAt && less === null && !canSend} aria-disabled={inAt ? true : undefined} busy={sending}
+      : <Button key="order" ref={button} kind={put !== null || inAt ? "plain" : !adds && !flip ? "act" : buys ? "long" : "short"} size="l" full data-testid={less !== null ? "seat-use-less" : rest !== null ? "seat-use-all" : "seat-submit"} icon={inAt ? "check" : undefined} className={`scroll-mb-20 px-2.5! ${inAt ? "border-transparent! bg-track! cursor-default!" : ""}`} disabled={!inAt && put === null && !canSend} aria-disabled={inAt ? true : undefined} busy={sending}
       busyText={d.status?.stage === "held" ? "Checking the price" : d.status?.stage ? cost ? `Filling at about ${px(cost.px)}` : "Filling" : d.mayTrade && paying === 0n ? "Sending" : "Confirm in your wallet"}
-      onPointerDown={(e) => aim.down(e.currentTarget)} onKeyDown={(e) => { if (e.key !== "Enter" && e.key !== " ") return; if (!e.repeat) aim.down(); else if (e.key === "Enter") e.preventDefault(); }} onClick={inAt ? undefined : less !== null ? fill : press}>{inAt ?? words}</Button>;
+      onPointerDown={(e) => aim.down(e.currentTarget)} onKeyDown={(e) => { if (e.key !== "Enter" && e.key !== " ") return; keyed.current = true; if (!e.repeat) aim.down(); else if (e.key === "Enter") e.preventDefault(); }} onClick={inAt ? undefined : put !== null ? fill : press}>{inAt ?? words}</Button>;
   /** green and red are for what opens: a side that can open nothing now, and one that only makes the position smaller, are grey */
   const dull = (long: boolean) => { const of = long ? l : s; return held !== 0n && held > 0n !== long ? !flip : shut !== null || it.halted === true || (of.room !== null && of.room < least); };
   /** the button has said it in its own words */
@@ -191,7 +199,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
             note={connected ? a.tokenBalance == null ? "…" : <span className={short ? "text-short" : ""}>Wallet {usd(walletMoney)}{moneyBox.freeHere > 0n ? <span data-testid="seat-money-from" title={`${usd(moneyBox.freeHere)} waits here and is used first.`}><span aria-hidden="true"> + {usd(moneyBox.freeHere)} here</span><span className="sr-only">. {usd(moneyBox.freeHere)} waits here and is used first.</span></span> : null}</span> : undefined} />
           <div className={slim}><Quick label="A share of your money" disabled={moneyBox.locked || moneyBox.usable <= 0n} items={[25, 50, 75, 100].map((p) => ({ label: p === 100 ? <span data-testid="seat-money-max">All</span> : `${p}%`, testid: `seat-money-pct-${p}`, say: p === 100 ? "All of your money" : `${p}% of your money`, onPick: () => moneyBox.type(shareOf(moneyBox.usable, p)) }))} /></div>
         </div>
-        <div className={slim}>{range ? <LeverSlider label={held !== 0n ? "Leverage of what you add" : undefined} max={short && market !== null ? Math.max(range.max, market) : range.max} chosen={x} now={short ? null : shown?.lev ?? null} over={!short && over} disabled={box.locked} market={market ?? undefined} why={short ? () => "" : atEnd} none={short ? null : noLever} onPick={setLever} /> : <div className="h-[60px]" />}</div>
+        <div className={slim}>{range ? <LeverSlider label={held !== 0n ? "Leverage of what you add" : undefined} max={short && market !== null ? Math.max(range.max, market) : range.max} chosen={x} now={short || less !== null ? null : shown?.lev ?? null} over={!short && over} disabled={box.locked} market={market ?? undefined} why={short ? () => "" : atEnd} none={short ? null : noLever} onPick={setLever} /> : <div className="h-[60px]" />}</div>
       </> : (
         <div className="flex flex-col gap-2.5">
           <Field id="seat-size" label={`How much of your ${was}`} testid="seat-size-input" placeholder="0" onKeyDown={enter} enterKeyHint="go" value={size} readOnly={box.locked} invalid={fault} onChange={typeSize}
@@ -220,7 +228,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         {adds ? <div className="flex justify-between gap-3"><dt>Leaves your wallet, all of it included</dt><dd data-testid="seat-pays" className="fig">{uses > 0n && !short && q && less === null ? usd(paying) : "–"}</dd></div> : null}
       </dl>
       <Facts className={slim}>
-        <Fact label={!adds ? closing || !q ? "You close" : "Closes and opens" : held !== 0n ? "Adds" : "Position"} testid="seat-size" sub={inAll && held !== 0n ? <>in all <span data-testid="seat-size-all">{usd(inAll.value)}</span>, {leverText(tenths(inAll.levX100))}</> : q && per !== null && (cost || !adds) ? <span data-testid={!adds && inUsd ? "seat-size-other" : undefined}>{amountText(Number(q * per) / 1e6)}</span> : undefined}>{notional && (cost || !adds) ? <span data-testid={!adds && !inUsd ? "seat-size-other" : undefined}>{usd(nearCent(notional))}</span> : "–"}</Fact>
+        <Fact label={!adds ? closing || !q ? "You close" : "Closes and opens" : held !== 0n ? "Adds" : "Position"} testid="seat-size" sub={inAll && held !== 0n ? <>in all <span data-testid="seat-size-all">{usd(inAll.value)}</span>, {leverText(tenths(inAll.levX100))}</> : qs && per !== null && (cost || !adds) ? <span data-testid={!adds && inUsd ? "seat-size-other" : undefined}>{amountText(Number(qs! * per) / 1e6)}</span> : undefined}>{notional && (cost || !adds) ? <span data-testid={!adds && !inUsd ? "seat-size-other" : undefined}>{usd(nearCent(notional))}</span> : "–"}</Fact>
         <Fact label={closing ? "Get out at" : "Get in at"} testid="seat-expected" sub={cost && !(closing && cost.offBps === 0n) ? <span data-testid="seat-off" title={`${offText(cost, buys)}. The price can move until it fills`}>{signedPct((Number(buys ? cost.offBps : -cost.offBps)) / 100)}</span> : undefined}>{cost ? <>{closing ? "" : from}{px(cost.px)}</> : "–"}</Fact>
         {closing ? <Fact label="Stays open" testid="seat-rest">{usd(nearCent(((turns - (q ?? 0n)) * base) / 1_000_000n))}</Fact>
           : <Fact label="Funding an hour" testid="seat-funding">{hour === "none" ? "none" : hour === null || (q && !cost) ? "–" : q ? hour === 0n && pays === 0n ? "none now" : <>{hour < 0n || (hour === 0n && pays > 0n !== buys) ? "you get " : "you pay "}{(hour < 0n ? -hour : hour) < 10_000n ? "under 1¢" : usd(hour < 0n ? -hour : hour)}</> : fundingText(it, 1)}</Fact>}
@@ -243,7 +251,8 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
           {stop && !(it.walletUnknown && view === undefined && !late) ? <p data-testid="seat-stop" role="status" className={saidThere ? "sr-only" : "text-label text-soft"}>{stopSaid(stop === OLD_PRICE_LINE && held === 0n ? OLD_PRICE_OPEN : stop, inUsd && max !== null && max > 0n ? usd((max * base) / 1_000_000n) : null)}</p> : null}
           {/* the button is off and says it to the eye; this says it aloud */}
           {fault ? <p data-testid="seat-why-aloud" role="alert" className="sr-only">{why}</p> : null}
-          {adds && noSeat && q && !stop ? <Line testid="seat-rent">Your first order here also takes about {ACCOUNT_SOL} SOL. Most of it comes back.</Line> : null}
+          {adds && noSeat && q && !stop && !off ? <Line testid="seat-rent">Your first order here also takes about {ACCOUNT_SOL} SOL. Most of it comes back.</Line> : null}
+          {stays !== null ? <Line testid="seat-stays">{usd(nearCent(stays))} of it opens nothing. It stays behind your position and moves the liquidation further away.</Line> : null}
           {poor && faucet.msg ? <Line>{faucet.msg}</Line> : null}
           <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
           {networkWarning ? <Line warn alert testid="seat-wrong-network">{networkWarning}</Line> : null}
@@ -257,14 +266,14 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
       {under}{spoken}
 
       <div className="border-t border-line pt-3">
-        <PoolMeter testid="seat-pool" pool={it.limitsInput?.lpEquity ?? null} longUsed={l.used} longRoom={l.room} shortUsed={s.used} shortRoom={s.room} own={added > 0n && !gate.block ? { long: buys, size: (added * it.markPrice) / 1_000_000n } : null} />
+        <PoolMeter testid="seat-pool" pool={it.limitsInput?.lpEquity ?? null} longUsed={l.used} longRoom={l.room} shortUsed={s.used} shortRoom={s.room} shut={!tradesNow(asOpened) || !!it.halted} own={added > 0n && !off && !gate.block ? { long: buys, size: (added * it.markPrice) / 1_000_000n } : null} />
       </div>
       <details className="group text-label text-soft" data-testid="seat-more">
         <summary className={`flex min-h-7 cursor-pointer select-none list-none items-center gap-1 rounded-[3px] hover:text-ink pointer-coarse:min-h-10 [&::-webkit-details-marker]:hidden ${ring}`}><Icon name="right" size={12} className="transition-transform duration-[120ms] group-open:rotate-90" />More about this order</summary>
         <Facts className="py-1">
-          <Fact label={buys ? "You pay at most" : "You get at least"} testid="seat-worst">{q && !gate.block ? boxLimit(worst, buys, per) : "–"}</Fact>
+          <Fact label={buys ? "You pay at most" : "You get at least"} testid="seat-worst">{q && !gate.block && !off && less === null ? boxLimit(worst, buys, per) : "–"}</Fact>
           <Fact label="Price now" testid="seat-price">{px(now)}{it.tokenPrice && d.lane.prices.length === 0 ? ` · ${priceAgeText(it.tokenPrice)}` : ""}</Fact>
-          {lost && <Fact label="Money behind it" testid="seat-margin">{less !== null ? (fit ? usd(fit.left) : "–") : (all ?? after) ? usd((all ?? after)!.left) : "–"}</Fact>}
+          {lost && <Fact label="Money behind it" testid="seat-margin">{less !== null ? (fit ? usd(fit.left) : "–") : !off && (all ?? after) ? usd((all ?? after)!.left) : "–"}</Fact>}
           {room !== null && <Fact label={buys ? "Room to long" : "Room to short"} testid="seat-room">{usd(room, 0)}</Fact>}
           <PoolFacts spread={cost ? pct(cost.spreadBps) : it.limits ? pct(it.limits.spreadBps) : undefined} sizeCost={cost ? `${cost.crowdBps > 0n ? "+" : ""}${pct(cost.crowdBps)}` : undefined} sizeSide={buys ? "long" : "short"} sizeHelp={sizeHelp} costs={!!cost && cost.crowdBps > 0n} buffer={it.coreState?.buffer ?? null} />
         </Facts>

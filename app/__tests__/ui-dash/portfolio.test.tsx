@@ -76,6 +76,12 @@ describe("the portfolio", () => {
     expect(text(`lean-my-market-liquidity-${wif.address.toBase58()}`)).toBe("$1,000.00"); expect(screen.getAllByTestId("lean-portfolio-history-row")).toHaveLength(1);
   });
 
+  it("a new read that lists the markets in another order moves no row: the Close under a finger stays the one of its market", async () => {
+    const a = market("RAY", { long: true }), b = market("WIF", { long: true }), names = () => screen.getAllByTestId("lean-position-close").map((x) => x.getAttribute("aria-label"));
+    h.items = [a, b]; const ui = () => <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><LeanPortfolio /></SWRConfig>, v = render(ui());
+    await screen.findAllByTestId("lean-position-close"); expect(names()).toEqual(["Close RAY", "Close WIF"]);
+    h.items = [b, a]; v.rerender(ui()); expect(names()).toEqual(["Close RAY", "Close WIF"]);
+  });
   it("close opens the trade page's own close box for that market only, over the page, and shuts again", async () => {
     const a = market("RAY", { long: true }), b = market("WIF", { long: true }); h.items = [a, b]; show();
     const close = await screen.findAllByTestId("lean-position-close"); expect(h.desks).toEqual([]); expect(close[1]!.getAttribute("aria-label")).toBe("Close WIF");

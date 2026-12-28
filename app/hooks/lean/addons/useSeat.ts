@@ -126,6 +126,15 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     return () => { stop(); shut(); };
   }, [lane, at58, portfolio58]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // nobody is connected: what the box shows is counted at the servers' price too, not at the chain's older one. It only listens, and is kept apart from a wallet's own lane: there is no seat, so nothing is said of one
+  const [heard, setHeard] = useState<{ of: string; lane: LaneState } | null>(null), visits = !me && lane ? cfg58 : null;
+  useEffect(() => {
+    if (!lane || !visits) { setHeard(null); return; }
+    const hear = () => setHeard((was) => { const { prices, capUsd, minUsd } = lane.state(cfg!), now = { ...idle, prices, capUsd, minUsd }; return was?.of === visits && same(was.lane, now) ? was : { of: visits, lane: now }; });
+    const stop = lane.subscribe(hear), shut = lane.watch(cfg!); hear();
+    return () => { stop(); shut(); };
+  }, [lane, visits]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // undefined = this browser has not looked yet: until then nobody is asked to allow what they may have allowed already
   const [key, setKey] = useState<TradeKey | null | undefined>(undefined);
   useEffect(() => { let on = true; setKey(undefined); if (at58) void keysOf().get(at58).then((k) => { if (on) setKey(k); }); return () => { on = false; }; }, [at58]);
@@ -353,7 +362,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   };
 
   return {
-    of, view, comes: (qty, px) => { if (!ctx || !view) return null; const was = heldOf(view), size = was < 0n ? -was : was, next = size > 0n ? afterFill(ctx, view, was < 0n, { px, qty: qty < size ? qty : size }) : null; const owed = next ? owedAfter(next) : 0n, out = next && !(owed > 0n && !next.core?.lp) /* only the vault's account says whether a gain is paid */ ? payOut(size, next, it?.limitsInput, closedBefore()) : null; return out === null ? null : { out, owed: qty < size ? 0n : owed }; }, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, knows: key !== undefined, myKey: key?.publicKey ?? null, busy, outWaits: mine !== null && waitsAt.has(mine), status: noted && !status?.more ? null : status, moneyPress,
+    of, view, comes: (qty, px) => { if (!ctx || !view) return null; const was = heldOf(view), size = was < 0n ? -was : was, next = size > 0n ? afterFill(ctx, view, was < 0n, { px, qty: qty < size ? qty : size }) : null; const owed = next ? owedAfter(next) : 0n, out = next && !(owed > 0n && !next.core?.lp) /* only the vault's account says whether a gain is paid */ ? payOut(size, next, it?.limitsInput, closedBefore()) : null; return out === null ? null : { out, owed: qty < size ? 0n : owed }; }, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: visits && heard?.of === visits ? heard.lane : state, mayTrade, knows: key !== undefined, myKey: key?.publicKey ?? null, busy, outWaits: mine !== null && waitsAt.has(mine), status: noted && !status?.more ? null : status, moneyPress,
     enter: (amount, allow, done) => { let why: unknown; const isIn: SeatStatus = { tone: "good", text: amount > 0n ? "Your money is behind your position." : "This browser may trade now." };
       // once the chain has it, it is in, also when no read after it answers
       return act("deposit", async (p) => { let landed = false; const v = await pay(p, amount, allow, () => { landed = true; }).catch((e: unknown) => { why = e; if (!landed || e instanceof PressChanged) throw e; return null; }); return v && amount > 0n && heldOf(v) === 0n ? { tone: "good", text: MONEY_WAITS } : isIn; }, (o) => { done?.(o); if (o === "unknown") lateIn(why, amount, () => { done?.("landed"); return isIn; }); }); },

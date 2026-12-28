@@ -17,7 +17,7 @@ import { SidesBar, type Sides } from "../../scale";
 import { useLeanApp } from "../LeanAppProvider";
 import { FUNDING_SAYS, fundingText, maxLevText, openInterestNotional, openInterestSides, stateOf, useLiquidations, useOrderedMarkets } from "../shared";
 import { Liquidations, Trades } from "../terminal/Trades";
-import { roomOf, roomText } from "../markets/figures";
+import { rounded, roomOf, roomText } from "../markets/figures";
 import { DeploymentGate, Empty, Retrying, shortKey } from "../ui";
 import { tokenQtyText, tokenUsd, tokensPer, type Per } from "@/lib/engine/per-token";
 import { ButtonLink, Card, DataTable, Figure, MarketLabel, Notice, Page, Skeleton, Stat, StatTile, StatusWord, moneyText, priceText, type Column } from "../../kit";
@@ -88,11 +88,11 @@ function MarketAnalytics({ it }: { it: MarketItem }) {
       <div data-testid="lean-analytics-stats">
         <div className="flex flex-wrap items-end gap-x-6 gap-y-1 px-4 pb-4"><StatTile size="lg" label="Price" testid="lean-analytics-mark" value={<MarkPx it={it} />} /><div className="pb-1">{state.word === "Trading" ? null : <span data-testid="market-status" data-group={state.group}><StatusWord tone={state.tone} title={state.why}>{state.word}</StatusWord></span>}<MarketWarnings it={it} /></div></div>
         <BothSides v={sides} testid="lean-analytics-sides" words={(side) => (
-          <span data-testid={`lean-analytics-oi-${side}`}>{lim ? <>{moneyText(sides && sides[side], { whole: true })} <span className="text-soft max-sm:block">{tokenQtyText(side === "long" ? lim.usersLong : lim.usersShort, per, 3)} {unit}</span></> : "–"}</span>)} />
+          <span data-testid={`lean-analytics-oi-${side}`}>{lim ? <>{moneyText(rounded(sides && sides[side]), { whole: true })} <span className="text-soft max-sm:block">{tokenQtyText(side === "long" ? lim.usersLong : lim.usersShort, per, 3)} {unit}</span></> : "–"}</span>)} />
         <Row>
           <Stat label="Room to open long" testid="lean-analytics-room" help="How much can still be opened on each side before the vault is full.">{room(true)}</Stat>
           <Stat label="Room to open short" testid="lean-analytics-room-short">{room(false)}</Stat>
-          <Stat label="Funding 8h" testid="lean-analytics-funding" help={`${FUNDING_SAYS}.`}>{fundingText(it)}</Stat>
+          <Stat label="Funding 1h" testid="lean-analytics-funding" help={`${FUNDING_SAYS}.`}>{fundingText(it, 1)}</Stat>
           <Stat label="Leverage" testid="lean-analytics-maxlev">{maxLevText(it)}</Stat>
           <Stat label="Your money" testid="lean-analytics-margins" help="The part of a position's size that has to be your own money: when it opens, and at least while it is open.">{it.margins ? <>{pct(it.margins.imBps, 1)} to open, <span className="whitespace-nowrap">{pct(line!, 1)} to keep</span></> : "–"}</Stat>
           <Stat label="Trading fee" testid="lean-analytics-fee">{it.margins ? pct(it.margins.tradeFeeBps) : "–"}</Stat>
@@ -140,10 +140,10 @@ function Overview() {
         {s.word === "Trading" ? null : <span data-testid="market-status" data-group={s.group}><StatusWord tone={s.tone} title={s.why}>{s.word}</StatusWord></span>}
         {it.mint ? <>{s.word === "Trading" ? null : " · "}{[`mint ${shortMint(it.mint)}`, ...flagWords(it.flags ?? [])].join(" · ")}</> : null}
         <span className="sr-only"><MarketWarnings it={it} /></span></> : undefined} />); } },
-    { id: "mark", label: "Price", phone: "side", cell: (it) => <span className="fig"><MarkPx it={it} />{it.markPrice > 0n ? <span className="block text-label text-soft md:hidden">{moneyText(openInterestNotional(it), { whole: true })} <span className="font-sans">open</span></span> : null}</span> },
-    { id: "oi", label: "Open interest", phone: "hide", sort: openInterestNotional, cell: (it) => <Figure kind="money" whole v={it.markPrice > 0n ? openInterestNotional(it) : null} /> },
+    { id: "mark", label: "Price", phone: "side", cell: (it) => <span className="fig"><MarkPx it={it} />{it.markPrice > 0n ? <span className="block text-label text-soft md:hidden">{moneyText(rounded(openInterestNotional(it)), { whole: true })} <span className="font-sans">open</span></span> : null}</span> },
+    { id: "oi", label: "Open interest", phone: "hide", sort: openInterestNotional, cell: (it) => <Figure kind="money" whole v={rounded(it.markPrice > 0n ? openInterestNotional(it) : null)} /> },
     { id: "sides", label: "Long and short", title: "The length is what traders hold, against the largest market of the list", align: "left", width: "28%", phone: "foot", cell: (it) => { const x = sidesOf(it); return x && !(x.long + x.short) ? <span className="sr-only">nothing held</span> : <span className="block md:min-w-32"><SidesBar v={x} of={most} className="max-md:my-1" /></span>; } },
-    { id: "funding", label: "Funding 8h", from: "lg", phone: "hide", title: FUNDING_SAYS, sort: (it) => (it.funding.kind === "relay" ? it.funding.rateE6 : null), cell: (it) => <span className="fig text-cell">{fundingText(it)}</span> },
+    { id: "funding", label: "Funding 1h", from: "lg", phone: "hide", title: FUNDING_SAYS, sort: (it) => (it.funding.kind === "relay" ? it.funding.rateE6 : null), cell: (it) => <span className="fig text-cell">{fundingText(it, 1)}</span> },
     ...(t.enabled ? [
       { id: "volume", label: "Volume 24h", sort: (it) => of(it)?.vol, cell: (it) => <Figure kind="money" whole v={of(it) && of(it)!.vol} /> },
       { id: "trades", label: "Trades 24h", sort: (it) => of(it)?.n, cell: (it) => <Count n={of(it) && of(it)!.n} /> },
@@ -153,8 +153,8 @@ function Overview() {
   return (
     <>
       <div data-testid="lean-analytics-totals">
-        <div className="px-4 pb-4"><StatTile size="lg" label="Open interest" testid="lean-analytics-total-oi" value={!m.items ? undefined : live.length && !held.length ? null : moneyText(oi, { whole: true })} sub={!m.items || !live.length ? undefined : held.length === live.length ? `in ${live.length} market${live.length === 1 ? "" : "s"}` : held.length ? `in ${held.length} of ${live.length} markets; the rest could not be read` : "Not known without a price"} help="What is held on the larger side of every market, at the price now." /></div>
-        {all ? <BothSides v={all} testid="lean-analytics-sides" words={(side) => moneyText(all[side], { whole: true })} /> : null}
+        <div className="px-4 pb-4"><StatTile size="lg" label="Open interest" testid="lean-analytics-total-oi" value={!m.items ? undefined : (live.length || listPartial(m.items)) && !held.length ? null : moneyText(rounded(oi), { whole: true })} sub={!m.items || !live.length ? undefined : held.length === live.length ? `in ${live.length} market${live.length === 1 ? "" : "s"}` : held.length ? `in ${held.length} of ${live.length} markets; the rest could not be read` : "Could not be read just now"} help="What is held on the larger side of every market, at the price now." /></div>
+        {all ? <BothSides v={all} testid="lean-analytics-sides" words={(side) => moneyText(rounded(all[side]), { whole: true })} /> : null}
         {t.enabled ? (
           <Row>
             <Stat label="Volume 24h" testid="lean-analytics-total-volume" help="From the latest 1,000 trades."><Figure kind="money" whole v={soon(totalVol)} /></Stat>

@@ -19,6 +19,7 @@ import { sinceRead, useLivePrices, type Live } from "@/hooks/lean/addons/useLive
 import { seatBook, seatEntry } from "@/lib/engine/addons/seat/entry";
 import { pnlParts, type PnlParts } from "@/lib/engine/addons/seat/pnl";
 import { pnlText, pnlTone } from "./PositionCells";
+import { inPlaces } from "./row-order";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "./LeanAppProvider";
 import type { Tone } from "../kit/base";
@@ -124,8 +125,8 @@ export function usePositions(): { rows: PositionRow[] | undefined; markets: Retu
       const live = liveOf(it), /* without any price a result is not a loss of everything: it is not known */ priced = (live?.px ?? it.markPrice) > 0n, gain = sinceRead(leg, live), money = it.seat ? it.seat.account.equity + gain : undefined, worth = leg ? leg.notional + (leg.side === "long" ? gain : -gain) : it.position.notional;
       out.push({ ...(money !== undefined && money > 0n ? { leverX10: Number((worth * 10n + money / 2n) / money) } : {}), key: it.address.toBase58(), item: it, name: markets.nameOf(it), side: it.position.side, size: leg?.size ?? null, notional: worth, pnl: leg?.pnl ?? null, mm: leg?.maintenanceMargin ?? null, core: leg, health: leg?.health ?? null, ...entryOf(leg, live, it), ...(priced ? {} : { pnl: null, since: null, parts: null }) });
     }
-    return out;
-  }, [markets.items, markets, liveOf]);
+    return inPlaces(out, account.wallet?.toBase58());
+  }, [markets.items, markets, liveOf, account.wallet]);
   return { rows, markets, account };
 }
 

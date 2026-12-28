@@ -119,7 +119,7 @@ export const Rail: FC<{ it: MarketItem; live: readonly MarketItem[]; all: readon
   return (
     <div data-testid="market-rail" onKeyDown={walk} className="flex h-full min-h-0 flex-col">
       <SearchField ref={box} hotkey={!hung} testid="lean-market-search" label="Search markets" placeholder="Search markets" value={find} onChange={setFind} className="m-2 shrink-0"
-        onKeyDown={(e) => { if (e.key === "Enter" && find.trim() && list_[0]) { e.preventDefault(); openMarket(key(list_[0].it)); picked(); } }} />
+        onKeyDown={(e) => { if (e.key === "Enter" && find.trim() && list_[0]) { e.preventDefault(); openMarket(key(list_[0].it)); /* the next "/" searches again and is no letter */ if (!hung) e.currentTarget.blur(); picked(); } }} />
       {/* while something is searched for, it is searched for everywhere */}
       {find.trim() ? <div className="flex h-[35px] shrink-0 items-center border-b border-line px-3 text-soft max-md:h-10">Results in all markets</div> : <Tabs tabs={TABS} value={tab} onChange={setTab} label="Which markets" />}
       <ul ref={list} aria-label="Markets" onScroll={win.onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]">

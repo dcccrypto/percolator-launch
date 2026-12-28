@@ -117,6 +117,6 @@ describe("\"Send all of that\" signs the figure beside it", () => {
     rerender(page(480n * U, "withdraw")); expect(text("seat-free"), "while the wallet asks").toBe("$449.50"); rerender(page(480n * U)); expect(text("seat-free")).toBe("$429.50");
   });
   it("the price moved and that much may not go any more: the page says so, and nothing went out", async () => {
-    const r = await start({ size: U, equity: 500n * U, seq: 1n }); m.runPlan.mockRejectedValue(new Error("That is more than you can withdraw right now.")); await act(async () => { await r.result.current.leave(449_500_000n); }); expect(r.result.current.status).toMatchObject({ tone: "bad", text: STAYS });
+    const r = await start({ size: U, equity: 500n * U, seq: 1n }); m.runPlan.mockRejectedValue(new Error("That is more than can come out right now.")); await act(async () => { await r.result.current.leave(449_500_000n); }); expect(r.result.current.status).toMatchObject({ tone: "bad", text: STAYS });
   });
 });

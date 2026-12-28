@@ -38,7 +38,7 @@ const safe = <T,>(f: () => T): T | null => { try { return f(); } catch { return 
 const sending_ = (d: SeatDesk): boolean => d.busy === "buy" || d.busy === "sell";
 
 /** an order as it would be: contracts, fill, leverage of the money in it, money behind all of the position, and where that ends */
-export interface Preview { q: bigint; px: bigint; levX100: bigint; left: bigint; /** the whole position after it, with what is held already */ all: Opening; liq: bigint | "none" | null }
+export interface Preview { q: bigint; px: bigint; /** the whole of what it costs, in its parts */ cost: NonNullable<ReturnType<typeof expectedFill>>; levX100: bigint; left: bigint; /** the whole position after it, with what is held already */ all: Opening; liq: bigint | "none" | null }
 export interface SeatOrderInput { it: MarketItem; d: SeatDesk; buys: boolean }
 export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const a = useLeanAccount(), faucet = useLeanAppFaucet(), connected = !!a.wallet;
@@ -102,8 +102,10 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const range = !bet || !adds ? null : safe(() => reach(uses_ > 0n ? uses_ : some));
   const max = !adds ? null : !bet ? safe(() => (input && equity > 0n ? maxOrderQty(input, { buys, equity }) : null)) : chosen !== null ? range?.most ?? null : null;
 
+  /** the market as an opening sees it: a price on chain that has not caught up stops nothing while the servers' prices are known */
+  const asOpened = it.priceCheck === "far" && pricesKnown(lane.prices) ? { ...it, priceCheck: undefined } : it;
   /** an amount that makes no order: why is said, and never only that something has to be typed */
-  const makesNone = adds && chosen !== null && !q, opens = (!!q && opensPosition(held, buys, q)) || makesNone, gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(it.priceCheck === "far" && pricesKnown(lane.prices) ? { ...it, priceCheck: undefined } : it), it.asset ?? "", per);
+  const makesNone = adds && chosen !== null && !q, opens = (!!q && opensPosition(held, buys, q)) || makesNone, gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(asOpened), it.asset ?? "", per);
   // what is free on this side for somebody who holds nothing here: the figure beside "Vault" (seat-ticket/pool.ts). An order over it needs no line of its own: the offer, the slider and `tradeGate` count the limits with `previewOrder`
   const room = poolSide(it, lane, buys).room;
   const small = opens && notional !== null && !!lane.minUsd && notional < lane.minUsd ? `The smallest order here is ${usd(lane.minUsd)}.${adds ? " Put in a little more." : ""}`
@@ -159,7 +161,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
     if (!adds || !bet || !it.margins || !it.limitsInput) return null;
     const e = parseUnits(made(m, at), 6), n = e ? openQty(e, base, lane.minUsd, lane.prices[0]) : 0n; if (n <= 0n) return null;
     const l = whole(m), its = partOpening(l, m, n, 0n), sum = opening(l, n, 0n), c = expectedFill({ limits: it.limitsInput, prices: lane.prices, mark: it.markPrice, capUsd, held, buys, qty: n, feeBps: it.margins.tradeFeeBps }); if (!its || !sum || !c) return null;
-    return { q: n, px: c.px, levX100: its.levX100, left: sum.left, all: sum, liq: afterOrder({ held, buys, qty: n, px: c.px, mark: it.markPrice, feeBps: c.feeBps, mmBps: closeLine(it.margins, !!it.limitsInput.book), minMm: it.limitsInput.market.minMm, imBps: it.margins.imBps, equity: (view ? view.account.equity : counted) + addOf(m), others: false }).liq };
+    return { q: n, px: c.px, cost: c, levX100: its.levX100, left: sum.left, all: sum, liq: afterOrder({ held, buys, qty: n, px: c.px, mark: it.markPrice, feeBps: c.feeBps, mmBps: closeLine(it.margins, !!it.limitsInput.book), minMm: it.limitsInput.market.minMm, imBps: it.margins.imBps, equity: (view ? view.account.equity : counted) + addOf(m), others: false }).liq };
   });
   const verb = buys ? "Long" : "Short", amount = notional ? usd(nearCent(notional)) : "";
   // an order larger than what is held on the other side ends in a smaller position than its size, and the spread is paid on all of it: both are said before the press, and the button names the position that is left
@@ -176,8 +178,9 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
     /** nothing can be opened here now, whatever is typed: said before anybody types */ shut = away ? (lane.unknown ? "Trading is about to start" : "Fast trading is down") : stop === null ? null : stop === ended ? "This market has ended" : gate.block === HALTED_LINE ? "Opening is paused" : gate.block === OLD_PRICE_LINE ? "Waiting for a price" : null;
   const why = sending_(d) || !connected ? null : asked ? (pos && askOver(view!.seat, slotHere(view!, lane.slot)) ? "Cancel the close first" : "A close is still asked") : shut ? shut : !q && !(makesNone && stop) ? (cannot ?? (short ? mine_ : makesNone ? "More money needed" : "Enter an amount")) : badMoney ? cannot : short ? mine_ : unread ? "Reading your wallet" : !stop ? null : stop === small ? (opens ? `Smallest order ${usd(lane.minUsd!)}` : "That part is too small")
     : stop === tooMuch ? "More than there is room for" : stop === tooFar ? "Too large right now" : stop === tooBig ? chosen ? "Too large for this money" : "More than your money can carry" : stop === nothing ? (SMALLEST.test(stop) ? `Smallest order ${usd(lane.minUsd!)}` : POOR.test(stop) ? "More money needed" : full ? `No room to ${buys ? "long" : "short"} now` : "No room right now") : stop === noFee ? "Loading the fee" : stop === empty ? (walletMoney === 0n ? "No test USDC in your wallet" : "Enter an amount") : stop === waits ? "Waiting for the price" : TOO_LARGE.test(stop) ? "Too large right now" : "Not possible right now";
+  /** more was typed than there is: one press puts in what there is */ const rest = why === mine_ && !moneyBox.locked && usable >= (fewest > 1_000_000n ? fewest : 1_000_000n) ? usable : null;
   const said = useRef(go); if (!sending) said.current = go;
   const closing = !!cost && !cost.opens, lost = !!lever && (adds || added > 0n);
-  return { shut, stepQ, a, faucet, connected, late, comes, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, usable, freeHere, counted, chosen, uses, paying, short, adds, behind, turns, was, room, bet, lever, range, reach, x, max, size, q, notional, added, all, after, over, gate, stop, worst, cost, from, busy, away, canSend, send, typeSize, setLever, swap, takeShare, isAll, moneyBox, liq, flip, press, go, why, sending, said, closing, lost, shown, preview, full, bare: cannot };
+  return { shut, stepQ, a, faucet, connected, late, comes, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, usable, freeHere, counted, chosen, uses, paying, short, adds, behind, turns, was, room, bet, lever, range, reach, x, max, size, q, notional, added, all, after, over, gate, stop, worst, cost, from, busy, away, canSend, send, typeSize, setLever, swap, takeShare, isAll, moneyBox, liq, flip, press, go, why, sending, said, closing, lost, shown, preview, full, rest, bare: cannot, asOpened };
 }
 export type SeatOrder = ReturnType<typeof useSeatOrder>;

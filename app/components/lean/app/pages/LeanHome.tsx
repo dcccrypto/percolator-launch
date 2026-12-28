@@ -52,7 +52,7 @@ export function LeanHome() {
         ) : null}
       </section>
       <div className="flex items-baseline justify-between gap-3 px-4">
-        <h2 className="text-lead font-semibold text-ink">Live markets</h2>
+        <h2 className="text-lead font-semibold text-ink">Markets</h2>
         <Link href="/markets" data-testid="landing-all-markets" className="-my-2.5 py-2.5 text-act hover:underline">All markets</Link>
       </div>
       <LeanHomeMarkets onboard />

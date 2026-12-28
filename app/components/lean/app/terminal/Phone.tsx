@@ -27,7 +27,7 @@ export const Card: FC<{ r: PositionRow; /** a close is asked for and not filled 
   const a = r.item?.seat?.account;
   return (
     <section data-testid="lean-position-strip" data-side={r.side} aria-label="Your position here" className="flex shrink-0 items-center gap-3 border-t border-line bg-panel px-4 py-2">
-      <div className="min-w-0 flex-1"><div className="flex items-center gap-2"><Side side={r.side} lever={r.leverX10 === undefined ? null : leverText(r.leverX10 / 10)} /><span className="font-medium">{nowOf(r) === null ? "no price" : moneyText(r.notional)}</span></div>
+      <div className="min-w-0 flex-1"><div className="flex items-center gap-2"><Side side={r.side} lever={r.leverX10 === undefined ? null : leverText(r.leverX10 / 10)} /><span className="font-medium">{nowOf(r) === null ? "no price" : moneyText(r.notional)}</span>{r.live?.state === "stopped" ? <span data-testid="lean-phone-stopped" className="truncate text-label text-warn">not live</span> : null}</div>
         <div className="truncate text-label text-soft">You would get <span data-testid="lean-phone-worth" className={r.live?.state === "stopped" ? "" : "text-ink"}>{a && nowOf(r) !== null ? moneyText(seatWorth(a, r.live)) : "–"}</span></div>{dangerOf(r) ? <div className="text-label"><DangerWord r={r} /></div> : null}</div>
       <span className="text-right"><Profit r={r} brief /></span>
       <Button className="h-10!" data-testid="lean-phone-close" onClick={onClose}>{asked ? "Closing…" : "Close"}</Button>
@@ -70,7 +70,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
         {shut ? (
           <div data-testid="lean-order-bar" className="shrink-0 border-t border-line bg-panel px-4 py-2"><Button size="l" full data-testid="phone-closed" disabled={!d.view} onClick={() => setOpen(true)}>{closedWord(it)}{d.view ? ": your money here" : ""}</Button></div>
         ) : <div data-testid="lean-order-bar" className="grid shrink-0 grid-cols-2 gap-2 border-t border-line bg-panel px-4 py-2">
-          {([[true, "long", "Long"], [false, "short", "Short"]] as const).map(([b, kind, word]) => <Button key={kind} kind={kind} size="l" full data-testid={`phone-${kind}`} why={it.bySeat ? sideShut(it, d.lane, b, row?.side) : null} onClick={() => go(b)}>{word}</Button>)}
+          {([[true, "long", "Long"], [false, "short", "Short"]] as const).map(([b, kind, word]) => <Button key={kind} kind={/* no promise while no order goes through: the box behind it says why. Not while the page is still connecting */ (d.lane.away && !d.lane.unknown) || (row && (row.side === "long") !== b) ? "plain" : kind} size="l" full data-testid={`phone-${kind}`} why={it.bySeat ? sideShut(it, d.lane, b, row?.side) : null} onClick={() => go(b)}>{/* what the box behind it says */ !row ? word : (row.side === "long") === b ? `Add to ${row.side}` : `Reduce ${row.side}`}</Button>)}
         </div>}
       </>}
       <OrderSheet open={open} tight={!!seen?.tight} title={shut ? name : `${buys ? "Long" : "Short"} ${name}`} onClose={() => setOpen(false)}>{ticket}</OrderSheet>

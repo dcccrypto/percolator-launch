@@ -43,8 +43,8 @@ export const PoolBar: FC<PoolFigures & { own?: OwnSize | null; h?: number; class
   );
 };
 /** the whole meter. `size` s: bar and room, for a row or a card; m: on the ticket; l: the creator's page, with what is taken */
-export const PoolMeter: FC<PoolFigures & { own?: OwnSize | null; pool: bigint | null | undefined; size?: "s" | "m" | "l"; /** what else stands under it: spread, size cost, loss buffer, as Fact rows */ children?: ReactNode; testid?: string; title?: ReactNode }> = ({ pool, size = "m", children, testid, title = "Vault", ...p }) => {
-  const room = (v: bigint | null | undefined) => (v !== null && v !== undefined && v <= 0n ? "full" : <span className="fig">{moneyText(v, { whole: true })}</span>);
+export const PoolMeter: FC<PoolFigures & { own?: OwnSize | null; pool: bigint | null | undefined; size?: "s" | "m" | "l"; /** what else stands under it: spread, size cost, loss buffer, as Fact rows */ children?: ReactNode; testid?: string; title?: ReactNode; /** nothing can be opened here now, whatever the vault could take */ shut?: boolean }> = ({ pool, size = "m", shut, children, testid, title = "Vault", ...p }) => {
+  const room = (v: bigint | null | undefined) => (shut ? "none now" : v !== null && v !== undefined && v <= 0n ? "full" : <span className="fig">{moneyText(v, { whole: true })}</span>);
   return (
     <div data-testid={testid}>
       {size === "s" ? null : <div className="flex items-baseline justify-between"><span className={`font-semibold ${size === "l" ? "text-lead" : ""}`}>{title}</span><span className={`fig ${size === "l" ? "text-xl font-medium" : "text-cell text-soft"}`}>{moneyText(pool, { whole: size !== "l" })}</span></div>}

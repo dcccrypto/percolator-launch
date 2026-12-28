@@ -41,7 +41,7 @@ describe("market figures", () => {
     const now = Date.now(), b = (h: number, close: number) => ({ timestamp: now - h * 3_600_000, open: close, high: close, low: close, close, volume: 1 }); bars.rows = [b(25, 0.002), b(2, 0.003)]; // +50 % by the bars
     day.stats = { change24h: -2 } as never;
     const it_ = item({ mint: "Mint", unitExp: -9, asset: "1000X", markPrice: 3_000_000n, tokenPrice: { price: 3_100_000n, ageSlots: 1n, capUsd: 1n } } as never);
-    for (const Bar of [MarketBar, PhoneBar]) { render(<Bar it={it_} list={[]} nameOf={() => "X"} />); expect(text("lean-change")).toBe("−2.00% today"); expect(text("lean-mark")).toBe("0.003000"); expect(text("lean-market-header")).not.toContain("50.00%"); cleanup(); }
+    for (const Bar of [MarketBar, PhoneBar]) { render(<Bar it={it_} list={[]} nameOf={() => "X"} />); expect(text("lean-change")).toBe("−2.00% 24h"); expect(text("lean-mark")).toBe("0.003000"); expect(text("lean-market-header")).not.toContain("50.00%"); cleanup(); }
     bars.rows = [];
   });
   it("index, volume, both sides of the open interest, funding per hour and per 8 hours", () => {

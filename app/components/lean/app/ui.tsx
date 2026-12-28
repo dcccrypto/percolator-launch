@@ -104,7 +104,7 @@ const LASTING = /refusing|not enabled|no deployment is configured|only support a
 
 /** what a page says when its reads fail and there is nothing to show yet: calm, unless it is a fault that stays */
 export const Retrying: FC<{ error: string; testid: string }> = ({ error, testid }) =>
-  LASTING.test(error) && !/did not answer/i.test(error) ? <Notice tone="error" testid={testid}>{error}</Notice> : <Notice testid={testid}>{RETRYING_TEXT}</Notice>;
+  LASTING.test(error) && !/did not answer/i.test(error) ? <Notice tone="error" testid={testid} className="px-4">{error}</Notice> : <Notice testid={testid} className="px-4">{RETRYING_TEXT}</Notice>;
 
 /** how long ago, for the line above a list that is not live: "40 s", "5 min", "3 h" */
 export const spanWords = (ms: number): string => { const s = Math.max(1, Math.round(ms / 1000)); return s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`; };

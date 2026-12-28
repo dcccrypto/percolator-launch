@@ -28,6 +28,14 @@ describe("the vault's ruler", () => {
       act(() => { fireEvent.pointerMove(el, { ...at(730), pointerType }); fireEvent.pointerCancel(el, { ...at(730), pointerType }); }); expect(now(), pointerType).toBe("1000");
     }
   });
+  it("a figure typed or keyed while a finger still pulls stays when the pull is taken back; a second finger changes nothing (money review S2, S3)", () => {
+    const Page = () => { const [v, setV] = useState(1_000.999); return <><output data-testid="now">{v}</output><button onClick={() => setV(4_321.5)}>type</button><ValueRuler label="Vault" testid="v" min={100} max={100_000} stops={STOPS} value={v} onChange={setV} /></>; };
+    render(<Page />); const el = screen.getByTestId("v"); wide(el, 1_056); const now = () => screen.getByTestId("now").textContent, finger = (x: number, o = {}) => ({ ...at(x), pointerType: "touch", pointerId: 1, isPrimary: true, ...o });
+    fireEvent.pointerDown(el, finger(700)); fireEvent.pointerMove(el, finger(800)); fireEvent.click(screen.getByText("type")); fireEvent.pointerCancel(el, finger(800)); expect(now()).toBe("4321.5");
+    fireEvent.pointerDown(el, finger(700)); fireEvent.pointerMove(el, finger(800)); fireEvent.keyDown(el, { key: "End" }); fireEvent.pointerCancel(el, finger(800)); expect(now()).toBe("100000");
+    fireEvent.click(screen.getByText("type")); const second = { pointerId: 2, isPrimary: false };
+    fireEvent.pointerDown(el, finger(700)); fireEvent.pointerMove(el, finger(800)); fireEvent.pointerDown(el, finger(300, second)); fireEvent.pointerMove(el, finger(100, second)); fireEvent.pointerCancel(el, finger(100, second)); expect(now()).not.toBe("4321.5"); fireEvent.pointerCancel(el, finger(800)); expect(now()).toBe("4321.5");
+  });
   it("is pulled, keyed, and silent when it is locked", () => {
     const got = vi.fn(), ui = (o: { value: number; disabled?: boolean }) => <ValueRuler label="Vault" testid="v" min={100} max={100_000} stops={STOPS} onChange={got} marks={[{ at: 5_000, title: "3×", text: "from $5,000" }]} {...o} />;
     const r = render(ui({ value: 1_000 })), el = screen.getByTestId("v"); wide(el, 1_056); // 28 px stay free on both sides: 1,000 px for the scale

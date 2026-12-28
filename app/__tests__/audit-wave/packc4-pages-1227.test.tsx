@@ -83,10 +83,10 @@ describe("12: the line of open positions under the header", () => {
   const row = (name: string) => ({ key: k58(), item: null, name, side: "long", notional: 50n * U, pnl: 2n * U, since: { pnl: 2n * U, bps: 100n }, health: { status: "ok" } });
   it("says that a market could not be read, and makes no sum of the rest", () => {
     h.rows = [row("AAA"), row("BBB")]; h.items = [{ address: Keypair.generate().publicKey, walletUnknown: true }]; render(<PositionsBar />);
-    expect(screen.getByTestId("positions-bar-unread").textContent).toBe("Some could not be read"); expect(screen.getByTestId("positions-bar-all").textContent).toBe("Your positions2"); expect(screen.getAllByTestId("positions-bar-chip")).toHaveLength(2);
+    expect(screen.getByTestId("positions-bar-unread").textContent).toBe("Some could not be read"); expect(screen.getByTestId("positions-bar-all").textContent).toBe("Your positions2 open"); expect(screen.getAllByTestId("positions-bar-chip")).toHaveLength(2);
   });
   it("control: all read, nothing of the kind is said and the sum is there", () => {
     h.rows = [row("AAA"), row("BBB")]; h.items = [{ address: Keypair.generate().publicKey }]; render(<PositionsBar />);
-    expect(screen.queryByTestId("positions-bar-unread")).toBeNull(); expect(screen.getByTestId("positions-bar-all").textContent).toBe("Your positions2+$4.00");
+    expect(screen.queryByTestId("positions-bar-unread")).toBeNull(); expect(screen.getByTestId("positions-bar-all").textContent).toBe("Your positions2 open+$4.00");
   });
 });

@@ -103,7 +103,7 @@ export function MarketsList({ m, drawn = (it) => it }: { m: Read; drawn?: (it: M
   // the deployment's own markets stand first; the line says where the ones anybody launched begin
   const users = useMemo(() => lines.find((l, i) => !l.it.official && !!lines[i - 1]?.it.official), [lines]);
   const before = (line: MarketLine) => (tab === "hot" && !sort && !q && !range && line === users ? <span data-testid="lean-markets-users">Launched by users</span> : null);
-  const emptyWords = q ? "No market matches." : range ? "No market moved that much today." : tab === "room" ? "No market has room right now." : tab === "yours" ? (wallet ? "Nothing yet. A market you trade, fund or launch stands here." : "Connect a wallet to see your markets.") : tab === "stars" ? "No star yet. Press the star beside a market." : null;
+  const emptyWords = q ? "No market matches." : range ? "No market moved that much in 24h." : tab === "room" ? "No market has room right now." : tab === "yours" ? (wallet ? "Nothing yet. A market you trade, fund or launch stands here." : "Connect a wallet to see your markets.") : tab === "stars" ? "No star yet. Press the star beside a market." : null;
 
   const pick = (t: Tab) => { setTab(t); setRange(null); };
   // the state is a choice only when some market is not simply trading
@@ -121,7 +121,7 @@ export function MarketsList({ m, drawn = (it) => it }: { m: Read; drawn?: (it: M
           {m.items && !loading ? <span className="whitespace-nowrap text-soft max-xl:hidden"><span className="fig">{shown.length.toLocaleString("en-US")}</span> {shown.length === 1 ? "market" : "markets"}</span> : null}
           {states ? stateChoice(true) : null}
         </div>
-        <SearchField hotkey testid="lean-markets-search" label="Search a name or address" placeholder="Find a market" value={q} onChange={setQ} className="max-md:-order-2 max-md:mx-4 max-md:mb-1 md:w-40 md:min-w-0 xl:w-56" />
+        <SearchField hotkey testid="lean-markets-search" label="Search a name or address" placeholder="Find a market" value={q} onChange={setQ} onKeyDown={(e) => { if (e.key !== "Enter" || !q.trim()) return; const first = document.querySelector<HTMLAnchorElement>('[data-testid="lean-markets-table"] a[href^="/trade/"]'); if (first) { e.preventDefault(); first.click(); } }} className="max-md:-order-2 max-md:mx-4 max-md:mb-1 md:w-40 md:min-w-0 xl:w-56" />
         <ButtonLink href="/create" data-testid="lean-markets-launch" className="max-md:absolute max-md:right-4 max-md:top-2.5">Launch a market</ButtonLink>
       </div>
       {/* the last known list stays on screen while the page's own reads are refused (useLook): only with no list at all is there nothing but the line and the skeleton */}

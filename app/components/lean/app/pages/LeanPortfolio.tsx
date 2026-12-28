@@ -66,7 +66,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   );
   return (
     <>
-      {a.error ? <Notice testid="lean-portfolio-error">Your balances could not be read. Trying again.</Notice> : null}
+      {a.error ? <Notice testid="lean-portfolio-error" className="px-4">Your balances could not be read. Trying again.</Notice> : null}
       <Summary p={p} faucet={faucet.enabled && p.inWallet != null && p.inWallet < LITTLE} />
       <div className={`grid items-start gap-1 ${history ? "xl:grid-cols-[minmax(0,1fr)_380px]" : ""}`}>
         <div className="flex min-w-0 flex-col gap-1 empty:hidden">

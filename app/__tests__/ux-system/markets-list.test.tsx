@@ -121,7 +121,7 @@ describe("the columns", () => {
     // with a volume to show: a column with nothing but dashes is not drawn
     shown.volume = 1_234;
     render(<MarketTable label="Markets" lines={fakeMarkets(3).items.map((it) => ({ it, name: it.label }))} />);
-    expect(screen.getAllByRole("columnheader").map((c) => c.textContent!.replace(/[↓↑]/g, ""))).toEqual(["Starred", "Market", "Price", "Today: low to high, and now", "Volume 24h", "Vault", "Room long", "Room short", "Leverage", "Funding 1h", "Open since"]);
+    expect(screen.getAllByRole("columnheader").map((c) => c.textContent!.replace(/[↓↑]/g, ""))).toEqual(["Starred", "Market", "Price", "24h: low to high, and now", "Volume 24h", "Vault", "Room long", "Room short", "Leverage", "Funding 1h", "Open since"]);
     expect(within(screen.getAllByTestId("lean-market-row")[0]!).getByTestId("lean-row-day").textContent).toBe("–");
     shown.volume = null;
   });

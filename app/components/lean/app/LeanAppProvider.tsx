@@ -5,6 +5,7 @@
  * them across client navigation, plus one shared account and one shared markets instance (useLeanAccount / useLeanMarkets) so the action guards
  * span every panel.
  */
+import { setShellStatus } from "../shell/status";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FC, type ReactNode } from "react";
 import { useSWRConfig } from "swr";
 import { usePathname } from "next/navigation";
@@ -115,6 +116,9 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   // with a wallet the live list takes a few round trips; the markets themselves are in the page's file already. And where reads are refused, the last known list stays (useLook)
   const whole = !!m.items && !listIncomplete(m.items) && m.items.length > 0, failing = !!error || !!addons.error || !!m.error || listIncomplete(m.items);
   const look = useLook(whole, failing);
+  // the line at the foot must not say "Connected" while no market can be read. A failure that is over within seconds is no news
+  const part = !!m.items?.length && !m.error; // a list came, only not all of it
+  useEffect(() => { if (!failing) { setShellStatus({ unread: false }); return; } const t = setTimeout(() => setShellStatus({ unread: part ? "some" : "all" }), 6_000); return () => clearTimeout(t); }, [failing, part]);
   // a list that was read slowly is held back when an order page opens (usePolled): until the new one is in, the last one is looked at, so the page a click leads to does not start empty
   const me58 = wallet?.toBase58() ?? null, seen = useRef<{ me: string | null; items: MarketItem[]; at: number } | null>(null); if (whole && listed) seen.current = { me: me58, items: listed, at: m.readAt?.() ?? Date.now() };
   const before = !whole && seen.current?.me === me58 ? seen.current : null;

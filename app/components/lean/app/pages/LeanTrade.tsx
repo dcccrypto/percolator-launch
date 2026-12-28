@@ -82,6 +82,8 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled. One that is only asked for: beside the chart the order box says how long it takes, on a phone, where that box is folded away, the sheet stays and says it
   const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good" && (!phone || seat.status.was === undefined);
   useEffect(() => { if (good) setClosing(false); }, [good]);
+  // a row that is closed takes the keyboard with it: it goes on at the panel the row stood in
+  const many = held.rows?.length ?? 0, had = useRef(many); useEffect(() => { const less = many < had.current; had.current = many; if (less && document.activeElement === document.body) document.getElementById("lean-dock")?.focus({ preventScroll: true }); }, [many]);
   // one position has one number on this page: the list, the table and the order box show the row's
   const mineHere = held.rows?.find((r) => r.key === key), worthKey = held.rows?.map((r) => `${r.key}:${r.notional}`).join() ?? "", worth = useMemo(() => new Map((held.rows ?? []).map((r) => [r.key, r.notional])), [worthKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices it={it} away={seat.lane.away} flags={phone} />;
@@ -124,7 +126,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
       <h1 className="sr-only">{`${name} perpetual`}</h1>
       <DeploymentGate error={lookOnly && it ? null : app.error} ready={!!app.adapter || (lookOnly && !!it)} loading={unanswered ? <><Over><Retrying error="" testid="lean-trade-retrying" /></Over><TradeFrame /></> : <TradeFrame />}>
         {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address." action={<ButtonLink kind="act" href="/markets">Browse markets</ButtonLink>} /></Pad>
-          : lookOnly && it ? <Pad><LookMarket it={page.drawn(it)} name={name} m={m} /></Pad>
+          : lookOnly && it ? <Pad><LookMarket it={page.drawn(it)} name={name} m={m} wallet={!!page.w.publicKey} /></Pad>
           : it === undefined ? <>{m.error ? <Over><Retrying error={m.error} testid="lean-trade-retrying" /></Over> : null}<TradeFrame /></>
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
           : it && looking && it.trading?.stage === "no-risk" && it.markPrice === 0n && !it.riskCfg ? <Pad><Empty testid="lean-trade-opening" title="Your market is open. It shows up here within a few seconds." /></Pad>
