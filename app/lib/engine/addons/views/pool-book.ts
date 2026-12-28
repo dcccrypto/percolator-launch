@@ -78,7 +78,7 @@ export function paidIn(events: readonly MoneyEvent[] | undefined, t: OpenTerms):
 }
 
 export interface PoolFill extends Fill { trader?: string }
-/** what one row of the record did to what its trader holds; `px` null = the row does not say at which price */
+/** what one row of the record did to what its trader holds; `px` null = the row does not say at which price, or how much of it */
 interface Step { q: bigint; px: bigint | null; at: number; trader: string; f: PoolFill }
 export interface Sides { long: bigint; short: bigint }
 /** rounding, in units */
@@ -99,13 +99,14 @@ function whole(fills: readonly PoolFill[] | undefined, market: string): { steps:
     if (f.is_liquidation) {
       const n = size ?? abs(was);
       if (was === 0n || n > abs(was) + NEAR || (f.side !== null && (f.side === "long") !== was > 0n)) return null;
-      q = was > 0n ? -n : n;
+      const closed = n > abs(was) ? abs(was) : n; // rounding never leaves a position on the other side
+      q = was > 0n ? -closed : closed;
     } else {
-      if (f.side === null || size === null) return null;
+      if (f.side === null || size === null || (f.kind !== "wind_down_close" && !(f.price !== null && f.price > 0))) return null; // only a close by the program has no price
       q = f.side === "long" ? size : -size;
     }
     by.set(trader, was + q);
-    steps.push({ q, px: f.price !== null && f.price > 0 ? BigInt(Math.round(f.price * 1e6)) : null, at, trader, f });
+    steps.push({ q, px: size !== null && f.price !== null && f.price > 0 ? BigInt(Math.round(f.price * 1e6)) : null, at, trader, f });
   }
   return { steps, by };
 }

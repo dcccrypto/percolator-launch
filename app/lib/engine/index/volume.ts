@@ -3,7 +3,7 @@
  * What counts as a trade: trade-rows.ts. A trade of the day without size or price makes its own market unknown and no other one.
  * A page of trades that is full and does not reach back 24 h would give a number that is too small, so nothing is returned then: "–", never a wrong figure.
  */
-import { withRow, type Traded } from "./trade-rows";
+import { noTrade, withRow, type Traded } from "./trade-rows";
 
 export const VOLUME_PAGE = 1000;
 const DAY = 86_400_000;
@@ -15,8 +15,9 @@ export function dayVolume(rows: unknown, now = Date.now(), page = VOLUME_PAGE): 
   let oldest = Infinity;
   for (const r of rows as Record<string, unknown>[]) {
     const at = Date.parse(String(r?.created_at)), k = r?.slab_address;
+    if (Number.isFinite(at)) oldest = Math.min(oldest, at);
+    if (r && noTrade(r)) continue; // whatever else it lacks: its time can be missing too
     if (!Number.isFinite(at)) return null; // of which day it is, is not known
-    oldest = Math.min(oldest, at);
     if (at <= now - DAY) continue; // whatever an old row lacks
     if (typeof k !== "string") return null; // it could be any market's
     by.set(k, withRow(by.get(k), r));

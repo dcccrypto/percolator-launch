@@ -49,6 +49,12 @@ describe("24 h volume", () => {
   it("a position closed by the program is no trade: every market keeps its figure", () => expect(dayVolume([broke(), row(), row({ slab_address: OTHER, price: 50 })])).toEqual({ [M]: 1000, [OTHER]: 500 }));
   it("so is a position cleared in an ended market", () => expect(dayVolume([row({ kind: "wind_down_close", price: null, side: "short" }), row()])).toEqual({ [M]: 1000 }));
   it("a liquidation that was a trade, with a price, counts", () => expect(dayVolume([row({ is_liquidation: true, price: 80, created_at: ago(3) }), row()])).toEqual({ [M]: 1800 }));
+  it("a position closed by the program whose time is missing too blanks nothing; a trade without a time could be of any day", () => {
+    expect(dayVolume([broke({ created_at: undefined }), broke({ created_at: null, size: null }), row()])).toEqual({ [M]: 1000 }); expect(dayVolume([row({ created_at: null }), row()])).toBeNull();
+  });
+  it("on a full page a close by the program still says how far back the page reaches", () => {
+    expect(dayVolume([row(), broke({ created_at: ago(30) })], Date.now(), 2)).toEqual({ [M]: 1000 }); expect(dayVolume([row(), broke()], Date.now(), 2)).toBeNull();
+  });
   it("an old row blanks nothing, whatever it lacks", () => expect(dayVolume([row(), row({ price: null, size: null, created_at: ago(48) })])).toEqual({ [M]: 1000 }));
   it.each([["size", { size: null }], ["price", { price: null }], ["empty size", { size: "" }]])("a trade of the day without %s: its market is not known, never a smaller sum, and the others stay", (_n, o) =>
     expect(dayVolume([row(o), row(), row({ slab_address: OTHER })])).toEqual({ [M]: null, [OTHER]: 1000 }));
@@ -75,6 +81,19 @@ describe("Against traders", () => {
     expect(line([row()], NONE)).toBeNull(); // the record has it open, the chain does not
     expect(line([broke()], NONE)).toBeNull(); expect(line([broke({ size: "20000000" }), row()], NONE)).toBeNull(); expect(line([broke({ side: "short" }), row()], NONE)).toBeNull();
     expect(line([broke({ trader: undefined }), row()], NONE)).toBeNull(); expect(line([row({ side: null })], { long: 10n * u, short: 0n })).toBeNull();
+  });
+  it("a liquidation that is a few units larger than the position closes it and opens nothing on the other side", () => {
+    const raw = [row({ is_liquidation: true, price: 80, size: "10000050", created_at: ago(3) }), row()];
+    expect(holdersOf(tradeRowsOf({ trades: raw }), M, 120n * u, NONE)).toEqual([]); expect(line(raw, NONE)).toEqual([100, 200, 200]);
+  });
+  it("an ordinary trade without a price is no close: no line and no list, not a line that ends 'because a position was closed'", () => {
+    for (const price of [null, 0]) { const raw = tradeRowsOf({ trades: [row({ trader: "B", size: "5000000", price, created_at: ago(3) }), row()] }), all = { long: 15n * u, short: 0n }; expect(againstTraders(raw, M, marks, all)).toBeNull(); expect(holdersOf(raw, M, 120n * u, all)).toBeNull(); }
+  });
+  it("a position cleared in an ended market has no price: the line ends there", () => {
+    const raw = [row({ kind: "wind_down_close", side: "short", price: null, created_at: ago(3) }), row()]; expect(line(raw, NONE)).toEqual([100]); expect(againstTraders(tradeRowsOf({ trades: raw }), M, marks, NONE)!.until).toBe(Date.parse(raw[0]!.created_at));
+  });
+  it("a liquidation with a price but without a size may have closed a part only: the line ends there", () => {
+    expect(line([broke({ size: null, created_at: ago(0.5) }), row({ size: "5000000", price: 90, created_at: ago(1.5) }), row({ is_liquidation: true, price: 80, size: null, created_at: ago(3) }), row()], NONE)).toEqual([100]);
   });
   it("the others who hold a position are still named, with their entry", () => {
     const list = holdersOf(tradeRowsOf({ trades: [broke(), row({ trader: "B", price: 110, size: "3000000", created_at: ago(4) }), row()] }), M, 120n * u, { long: 3n * u, short: 0n });
