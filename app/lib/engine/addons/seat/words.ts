@@ -162,8 +162,8 @@ const BY_WORD: Record<string, string> = {
   paused: "Trading is paused for safety: closing works. Nothing happened.",
   spoil: "An order of yours failed because something was changed in your account meanwhile. Nothing happened. You can open again within 15 minutes, often much sooner, and close at any time.",
 };
-/** the servers take no more orders of this seat for an hour, a close neither (IFACE "spoil"); the wallet's way on the chain is open */
-export const SPOILT = "Too many of your orders failed on their own terms, so the price servers take no more of them for an hour. You can close with your wallet.";
+/** a server refused a close with "spoil". Ours never do: only openings wait (server.ts, `opens`). So it is a server that is wrong, and the wallet's way on the chain is open */
+export const SPOILT = "The price servers did not take this close. Nothing happened. You can close with your wallet.";
 /** a close that the pool asked for (op 21) */
 export const FORCED = "This market lost too much. Your position is being closed at the token's last price, which can be about a minute old, or at the market's price if that is worse for you, but never more than 10% worse than the market's price. The market may still call it off. What is left is yours.";
 /** beside FORCED, while the owner has not asked for all of it */
