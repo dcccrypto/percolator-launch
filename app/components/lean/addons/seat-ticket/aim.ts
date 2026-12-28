@@ -42,15 +42,16 @@ export const sameAim = (a: Aim, b: Aim): boolean => {
 /** the same words, and yet it cannot go out as it was said: the price is past its limit (it would only be refused, and its money would have gone in before that), or less is held than it closes */
 const past = (said: Aim, now: Aim): boolean => (said.worst !== undefined && now.fill !== undefined && (said.buys ? now.fill > said.worst : now.fill < said.worst)) || (said.kind === "close" && said.part === undefined && said.q > now.turns);
 
-// ---- what a button said last, and the part that was chosen, for the time that it is not on the page: the servers blink, one read of the node finds no account
-const left = new Map<string, { aim: Aim; /** its pause lasts until then, whether it is there or not */ calm: number; gone: number }>(), parts = new Map<string, { of: string; part: 25 | 50 | 100; gone: number }>();
-const leave = (name: string, aim: Aim, calm: number): void => { left.set(`${name}:${aim.at}`, { aim, calm, gone: performance.now() }); };
+// ---- what a button said last, and the part that was chosen, for the time that it is not on the page: the servers blink, one read of the node finds no account. Kept from the moment it is said, since a box that
+// takes the place of another one in one step is drawn before the other one has gone
+const left = new Map<string, { aim: Aim; /** its pause lasts until then, whether it is there or not */ calm: number; /** Infinity: it is there */ gone: number }>(), parts = new Map<string, { of: string; part: 25 | 50 | 100; gone: number }>();
+const leave = (name: string, aim: Aim, calm: number, gone = performance.now()): void => { left.set(`${name}:${aim.at}`, { aim, calm, gone }); };
 const young = <T extends { gone: number }>(m: T | undefined): T | undefined => (m && performance.now() - m.gone < LEFT_MS ? m : undefined);
 /** a test starts with a page that has said nothing yet */
 export const __forgetSaidForTest = (): void => { left.clear(); parts.clear(); };
 /** the part of the position that is chosen: all of it, until somebody chooses another. `of`: the position as it is; a box that was away for a moment comes back with the same part of the same position */
 export function usePart(at: string, of: string): [25 | 50 | 100, (p: 25 | 50 | 100) => void] {
-  const [part, set] = useState<25 | 50 | 100>(() => { const m = young(parts.get(at)); return m?.of === of ? m.part : 100; }), now = useRef({ at, of, part }); now.current = { at, of, part };
+  const [part, set] = useState<25 | 50 | 100>(() => { const m = young(parts.get(at)); return m?.of === of ? m.part : 100; }), now = useRef({ at, of, part }); now.current = { at, of, part }; parts.set(at, { of, part, gone: Infinity });
   useEffect(() => () => { const { at, ...m } = now.current; parts.set(at, { ...m, gone: performance.now() }); }, []);
   return [part, set];
 }
@@ -83,7 +84,7 @@ export function useAim(aim: Aim | null, typed: string, name: string): { /** a fi
     if (before) calm.current = before.calm;
     // another wallet or market is what the person went to, not a change under a finger; one that is down all the same is measured when it comes up
     if (was && was.aim.at === aim.at && !sameAim(was.aim, aim) && (!last.current || last.current.typed === typed)) calm.current = performance.now() + CALM_MS;
-    last.current = { aim, typed }; fresh.current = false;
+    last.current = { aim, typed }; fresh.current = false; if (aim.kind !== "sheet") leave(name, aim, calm.current, Infinity);
   } else if (last.current) leave(name, last.current.aim, calm.current); // off: another button may stand in its place now
   // a line that goes with its page as the sheet opens has not become another button: the person asked for the sheet
   useEffect(() => () => { const x = last.current; if (x && x.aim.kind !== "sheet") leave(name, x.aim, calm.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
