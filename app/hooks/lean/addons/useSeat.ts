@@ -65,7 +65,7 @@ export interface SeatDesk {
   /** what the wallet gets when `qty` contracts are closed at `px`, worked out with the program's own trade; null = not known. `owed`: a gain that the market cannot pay then */ comes?: (qty: bigint, px: bigint) => { out: bigint; owed: bigint } | null;
   /** a close that would fill far from the price on the page: nothing is sent until the trader agrees to a price */ far: { share: 25 | 50 | 100 } | null;
   dropFar: () => void;
-  /** the price servers take no close of this seat for a while: the wallet does it */ byWallet: boolean;
+  /** a price server refused a close that it has to take: the wallet does it */ byWallet: boolean;
   /** the last close was refused, and not because of its own price: the wallet can ask the chain for it too */ stuck?: boolean;
   /** somebody else closed the position, or a part of it, and nothing has happened here since */ under: Closed | null;
   leave: (amount?: bigint, done?: Settle) => Promise<boolean>;
