@@ -1,13 +1,16 @@
 // @vitest-environment node
 /** F34: the trending tokens that can have a market, with what the list shows of each */
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resetCollectCache } from "@/lib/feeds/collect";
-import { RULES } from "@/lib/feeds/rules";
-import { qualifyingTokens } from "@/lib/feeds/tokens";
+import { RULES, type Stays } from "@/lib/feeds/rules";
+import { OWNERS_LOOK_MS, qualifyingTokens, searchTokens } from "@/lib/feeds/tokens";
 import { NOW, World } from "./world";
 
+const known = vi.hoisted(() => ({ of: new Map<string, unknown>() }));
+vi.mock("@/lib/feeds/owners", async (o) => ({ ...(await o<object>()), knownStays: (p: string) => known.of.get(p) }));
+
 let w: World;
-beforeEach(() => { resetCollectCache(); w = new World(); });
+beforeEach(() => { known.of.clear(); resetCollectCache(); w = new World(); });
 
 describe("trending tokens", () => {
   it("each carries its price, its 24 h change and the money in its pools; one that cannot have a market is not listed", async () => {
@@ -23,5 +26,19 @@ describe("trending tokens", () => {
     expect(whole.partial ?? false).toBe(false); expect(whole.unchecked ?? []).toEqual([]); resetCollectCache();
     const f = (async (url: string, init?: RequestInit) => (String(url).includes(dark) && !String(url).includes(up) ? new Response("no", { status: 503 }) : w.fetch(url as never, init as never))) as typeof w.fetch;
     const part = await qualifyingTokens(RULES.devnet, f, NOW); expect(part.partial).toBe(true); expect(part.unchecked).toEqual([dark]); expect(part.map((t) => t.mint)).toEqual([up]);
+  });
+  it("one whose pool one owner can empty is not offered; one that cannot be read, or takes too long, still is: the quote looks again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const of: Record<string, Stays | "slow"> = {}, add = (symbol: string, s?: Stays | "slow") => { const t = w.add({ symbol, pools: [{ liq: 900_000 }] }); if (s) of[t.pools[0]!] = s; return t.mint; };
+      const good = add("GOOD", { one: 0.7, three: 0.4 }), unread = add("UNREAD"), slow = add("SLOW", "slow"); add("BAD", { one: 0.07, three: 0.02 });
+      const r = qualifyingTokens(RULES.devnet, w.fetch, NOW, (p) => (of[p] === "slow" ? new Promise(() => {}) : of[p] ? Promise.resolve(of[p] as Stays) : Promise.reject(new Error("no node"))));
+      await vi.advanceTimersByTimeAsync(OWNERS_LOOK_MS + 1); expect((await r).map((t) => t.mint)).toEqual([good, unread, slow]);
+    } finally { vi.useRealTimers(); }
+  });
+  it("a search asks nobody who owns a pool, but says what is known already", async () => {
+    const { pools } = w.add({ symbol: "KNOWN", pools: [{ liq: 900_000 }] }), search = async () => (await searchTokens("KNOWN", RULES.devnet, w.fetch, NOW))[0]!.check;
+    expect((await search()).status).toBe("ok"); known.of.set(pools[0]!, { one: 0.07, three: 0.02 });
+    expect(await search()).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/^One owner has most of the pool/)] });
   });
 });

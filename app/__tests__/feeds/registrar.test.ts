@@ -1,11 +1,11 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, SendTransactionError } from "@solana/web3.js";
-import { resetCollectCache } from "@/lib/feeds/collect";
+import { resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
 import { readFeedLog, resetFeedLog } from "@/lib/feeds/feed-log";
-import { deriveFeedKey, readAdmin, registerFeed as ask, resetRegistrar, WARM_EVERY_MS, WARM_PER_IP, warmFeed, type Deps } from "@/lib/feeds/registrar";
+import { deriveFeedKey, readAdmin, CHECKING, KEPT_STAYS, OWNERS_UNREAD, OWNERS_WAIT_MS, registerFeed as ask, resetRegistrar, WARM_EVERY_MS, WARM_PER_IP, warmFeed, type Deps } from "@/lib/feeds/registrar";
 import { createFeedTx, deriveFeedLog, policyHash, wakeFeedTx } from "@/lib/feeds/pushfeed";
-import { RULES, type RuleConfig } from "@/lib/feeds/rules";
+import { RULES, type RuleConfig, type Stays } from "@/lib/feeds/rules";
 import { feedEventsInMemo, FLAGS, memoText, type FeedEvent } from "@/lib/feeds/user-policy";
 import { Chain, FEED_RENT, HOUR, NOW, World, key } from "./world";
 
@@ -615,5 +615,59 @@ describe("warming the price servers", () => {
     expect(await warmFeed(deps(), next, "a")).toBe(false);
     c.balance = 2 * RULES.devnet.minAdminLamports - 1; // still enough to wake a feed
     expect(await warmFeed(deps(), next, "c")).toBe(false);
+  });
+});
+
+describe("who owns the pools (owners.ts)", () => {
+  /** the owners as a check would find them; a pool that is not named here cannot be read */
+  const owners = (of: Record<string, Stays | "slow" | Error>, asked: string[] = []): Deps["owners"] => {
+    const seen = new Map<string, Stays>();
+    return { known: (p) => seen.get(p), check: (p) => { asked.push(p); const s = of[p]; if (s === "slow") return new Promise(() => {}); if (!s || s instanceof Error) return Promise.reject(s ?? new UpstreamError("no")); seen.set(p, s); return Promise.resolve(s); } };
+  };
+  const good: Stays = { one: 0.73, three: 0.5 }, bad: Stays = { one: 0.07, three: 0.02 };
+  it("a quote and a launch on a pool that one owner can empty: refused, with the reason, and nothing is sent", async () => {
+    const { mint, pools } = w.add({ pools: [{ liq: 900_000 }] });
+    for (const quote of [true, false]) expect(await ask(deps({ owners: owners({ [pools[0]!]: bad }) }), mint, "a", quote)).toEqual({ status: "refused", reasons: [expect.stringMatching(/^One owner has most of the pool.* 7% of it stays/)] });
+    expect(c.sent).toHaveLength(0);
+  });
+  it("asks only about the pools that a market would read; when one is out, about the next", async () => {
+    const { mint, pools } = w.add({ pools: [{ liq: 900_000 }, { liq: 300_000, dex: "m2" }, { liq: 30_000 }] }), asked: string[] = [];
+    expect(await registerFeed(deps({ owners: owners({ [pools[0]!]: good }, asked) }), mint, "a", true)).toMatchObject({ status: "unfunded" }); expect(asked).toEqual([pools[0]]);
+    const next: string[] = []; await registerFeed(deps({ owners: owners({ [pools[0]!]: bad, [pools[1]!]: good }, next) }), mint, "a"); expect(next).toEqual([pools[0], pools[1]]);
+    expect((feedEventsInMemo(c.sigs[0]!.memo) as FeedEvent[])[0]!.p).toEqual([["m2", pools[1], "SOL"]]);
+  });
+  it("cannot be read: neither a yes nor a no", async () => {
+    const { mint } = w.add({ pools: [{ liq: 900_000 }] }); expect(await registerFeed(deps({ owners: owners({}) }), mint, "a")).toEqual({ status: "unavailable", error: OWNERS_UNREAD }); expect(c.sent).toHaveLength(0);
+  });
+  it("takes too long: the page is told to ask again, and nothing is sent", async () => {
+    vi.useFakeTimers({ now: Date.now(), toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try { const { mint, pools } = w.add({ pools: [{ liq: 900_000 }] }), r = registerFeed(deps({ owners: owners({ [pools[0]!]: "slow" }) }), mint, "a"); await vi.advanceTimersByTimeAsync(OWNERS_WAIT_MS + 1); expect(await r).toEqual({ status: "unavailable", error: CHECKING }); expect(c.sent).toHaveLength(0); } finally { vi.useRealTimers(); }
+  });
+  it("somebody who has paid is not turned away by a small slip since the quote, but by a large one", async () => {
+    const { mint, pools } = w.add({ pools: [{ liq: 900_000 }] }), at = (one: number, three: number) => ({ owners: owners({ [pools[0]!]: { one, three } }) });
+    expect((await ask(deps(at(0.46, 0.19)), mint, "a", true)).status).toBe("refused"); expect((await registerFeed(deps(at(0.44, 0.19)), mint, "a")).status).toBe("refused"); expect(c.sent).toHaveLength(0);
+    expect((await registerFeed(deps(at(0.46, 0.19)), mint, "a")).status).toBe("created");
+  });
+  describe("a feed that exists", () => {
+    const made = async (pools: Parameters<World["add"]>[0], mostPools: 2 | 3 = 2) => { const t0 = w.add(pools); expect((await registerFeed(deps({ cfg: { ...RULES.devnet, mostPools } }), t0.mint, "a")).status).toBe("created"); return t0; };
+    /** pushed now, at the price of its pools */
+    const push = (mint: string) => { const a = c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!, unit = 0.01 / 1e-9; a.data.writeBigUInt64LE(BigInt(c.slot), 24); a.data.writeBigUInt64LE(BigInt(Math.round(unit)), 8); a.data.writeBigUInt64LE(BigInt(Math.round(unit)), 512); };
+    it("no new market when its pool can be emptied; a pool between the two lines keeps its yes", async () => {
+      const { mint, pools } = await made({ pools: [{ liq: 900_000 }] }), at = (s: Stays) => deps({ owners: owners({ [pools[0]!]: s }) });
+      for (const live of [false, true]) {
+        if (live) push(mint);
+        expect(await registerFeed(at(bad), mint, "a", true)).toEqual({ status: "refused", reasons: [expect.stringMatching(/33% to stay.*A price feed keeps its pools for good/)] });
+        expect((await registerFeed(at({ one: 0.34, three: 0.11 }), mint, "a", true)).status).toBe("ready"); expect((await registerFeed(at({ one: 0.32, three: 0.31 }), mint, "a", true)).status).toBe("refused");
+      }
+      expect(KEPT_STAYS.stayOne).toBeLessThan(RULES.devnet.stayOne);
+    });
+    it("two pools: one that can be emptied is one too many. Three: two good ones are enough", async () => {
+      const two = await made({ pools: [{ liq: 90_000 }, { dex: "m2", liq: 80_000 }] }); expect((await registerFeed(deps({ owners: owners({ [two.pools[0]!]: good, [two.pools[1]!]: bad }) }), two.mint, "a", true)).status).toBe("refused");
+      const three = await made({ pools: [{ liq: 90_000 }, { dex: "m2", liq: 80_000 }, { dex: "rc", liq: 70_000 }] }, 3), is = (...s: Stays[]) => deps({ owners: owners(Object.fromEntries(three.pools.map((p, i) => [p, s[i]!]))) });
+      expect((await registerFeed(is(good, good, bad), three.mint, "a", true)).status).toBe("ready"); expect((await registerFeed(is(good, bad, bad), three.mint, "a", true)).status).toBe("refused");
+    });
+    it("a running feed is not waved through when the owners cannot be read", async () => {
+      const { mint } = await made({ pools: [{ liq: 900_000 }] }); push(mint); expect(await registerFeed(deps({ owners: owners({}) }), mint, "a", true)).toEqual({ status: "unavailable", error: CHECKING });
+    });
   });
 });

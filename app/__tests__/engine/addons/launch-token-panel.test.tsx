@@ -105,7 +105,7 @@ describe("before the press", () => {
   });
   // F36: whatever turns the button off stands in it
   it.each([
-    ["the check is not answered yet", async () => { offers.push(() => new Promise<Response>(() => {})); await picked(); }, "Checking the token"],
+    ["the check is not answered yet", async () => { offers.push(() => new Promise<Response>(() => {})); await picked(); }, "Checking the pool's owners"],
     ["the check failed", async () => { offers.push(async () => json({ error: "You can start 5 price feeds an hour.", retryAfterSec: 90 }, 429)); await picked(); }, "The check did not finish"],
     ["no room for new tokens", async () => { offers.push(async () => json({ error: "No room for new tokens now.", full: true }, 409)); await picked(); }, "No room for new tokens now"],
     ["too little USDC", async () => { await picked({ usdcBalance: 100n * U }); }, "Not enough test USDC: you have 100"],
@@ -146,7 +146,7 @@ describe("before paying, in view without opening anything (create-text-1227)", (
     expect(inView("launch-risk")).toMatch(/keeps it locked in/); expect(inView("launch-loss-tests")).toContain("$276");
   });
   it("with no wallet and the check not answered yet, the page says it is checking", async () => {
-    h.wallet = { publicKey: null }; offers.push(() => new Promise<Response>(() => {})); await picked({ usdcBalance: undefined }); expect(inView("launch-asking")).toBe("Checking the token…");
+    h.wallet = { publicKey: null }; offers.push(() => new Promise<Response>(() => {})); await picked({ usdcBalance: undefined }); expect(inView("launch-asking")).toBe("Checking the pool's owners…");
   });
   it("while it runs, the vault is still said (its dial is put away)", async () => {
     h.flow.mockReturnValue(new Promise(() => {})); await picked(); fireEvent.click(submit()); await tick(20); expect(inView("launch-pay")).toContain("Vault680 USDC");
