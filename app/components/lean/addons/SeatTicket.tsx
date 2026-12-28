@@ -24,7 +24,7 @@ import { mayFast, paysOut, poolAlive, slotHere, ownWish } from "@/lib/engine/add
 import { ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, POOL_NOT_IN_TIME, ASK_STAYS, noPriceYet, endsIn, OWED, owedText, OWED_ENDS, OWED_NO_PRICE, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { marketLeverage, moneyFor, roomLeft, tenths, whyNoMore } from "@/lib/engine/addons/seat/leverage";
 import { closeFacts, useClosePress, useSeatMoney, type CloseFacts, type CloseItem, type MoneyItem } from "./seat-ticket/close";
-import { guards, useAim, type Aim } from "./seat-ticket/aim";
+import { guards, useAim, usePart, type Aim, type Held } from "./seat-ticket/aim";
 import { useSeatOrder } from "./seat-ticket/order";
 import { poolSide } from "./seat-ticket/pool";
 import { nearCent, stopSaid, typedFault } from "./seat-ticket/typed";
@@ -45,15 +45,15 @@ const ACCOUNT_SOL = rentSol(SEAT_SIZE, PORTFOLIO_SIZE, 80).toFixed(3);
 export type ShownRow = Pick<PositionRow, "side" | "notional" | "since" | "pnl" | "leverX10">;
 export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** the money already here, between the side and the size */ money?: ReactNode; /** this side is full: where the same token still has room */ elsewhere?: ReactNode; /** what became of a press is said in a toast by the page (terminal/order-toast.ts): not a second time here */ quiet?: boolean; /** told what the button said when it was pressed */ onSend?: (words: string) => void; /** opens the close, which has a sheet of its own: the box then only says that there is a position */ onClose?: () => void }> = ({ it, row, d, buys, setBuys, money: moneyRow, quiet: silent, onSend, onClose, elsewhere }) => {
   const o = useSeatOrder({ it, d, buys });
-  const { stepQ, a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, chosen, paying, short, max, size, q, notional, range, x, bet, lever, adds, added, turns, was, all, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, typeSize, setLever, swap, takeShare, moneyBox, liq, go, sending, said, closing, lost, flip, press: named, shown, reach } = o;
+  const { stepQ, a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, chosen, paying, short, max, size, q, notional, range, x, bet, lever, adds, added, turns, was, all, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, typeSize, setLever, swap, takeShare, moneyBox, liq, go, sending, said, closing, lost, flip, press: named, shown, reach, behind } = o;
   const [l, s] = [poolSide(it, d.lane, true), poolSide(it, d.lane, false)];
   // the first press also lets this browser send orders here: said under "More about this order". That another device loses its place for it stays in sight
   const asks = view !== undefined && d.knows && !d.mayTrade && !away, uses = shown?.uses ?? 0n;
   // what stands above the button at the press keeps its height when the order is through and the box is empty again: the button must not move under a finger
   const roomAt = useRef<HTMLDivElement>(null), of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, [kept, setKept] = useState<{ of: string; high: number } | null>(null);
-  /** the finger that went down on another order sends nothing (seat-ticket/aim.ts) */
-  const aim = useAim(canSend ? { kind: adds ? "open" : flip ? "turn" : "close", at: of, buys, q: q ?? 0n, turns, opens: added, pays: paying, usd: notional ?? 0n, px: base } : null, `${buys} ${moneyBox.text} ${box.text ?? ""} ${x}`);
-  const press = () => { if (!aim.may()) return; if (roomAt.current) setKept({ of, high: roomAt.current.offsetHeight }); onSend?.(named); send(); };
+  /** what the button says, and all that a press on it sends (seat-ticket/aim.ts) */
+  const aim = useAim(canSend ? { kind: adds ? "open" : flip ? "turn" : "close", at: of, buys, q: q ?? 0n, turns, opens: added, pays: paying, usd: notional ?? 0n, px: base, worst: worst ?? undefined, ...(adds || flip ? { fill: cost?.px } : {}), of: behind, words: named } : null, `${buys} ${moneyBox.text} ${box.text ?? ""} ${x}`, "order");
+  const press = () => { const order = aim.up(); if (!order) return; if (roomAt.current) setKept({ of, high: roomAt.current.offsetHeight }); onSend?.(order.words ?? named); send(order); };
   // a wallet that does not say its network shows it by the way it refuses
   const { networkWarning, reportTxError, clearNetworkWarning } = useWalletNetworkGuard(), tone = d.status?.tone, told = d.status?.text;
   useEffect(() => { if (tone === "bad" && told) reportTxError(told); else if (tone === "good") clearNetworkWarning(); }, [tone, told, reportTxError, clearNetworkWarning]);
@@ -136,7 +136,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
           {asks ? <Loses d={d} /> : null}
           {/* it may grow with its words; being busy changes neither (kit) */}
           <Button kind={buys ? "long" : "short"} size="l" full data-testid="seat-submit" className="h-auto! min-h-11 scroll-mb-20 whitespace-normal py-2 [&_.truncate]:whitespace-normal" disabled={!canSend} why={canSend || sending ? null : why} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : d.mayTrade && paying === 0n ? "Sending" : "Confirm in wallet"} {...guards(aim)} onClick={press}>{sending ? said.current : go}</Button>
-          {aim.held ? <HeldBack testid="seat-held" /> : null}
+          <HeldBack why={aim.held} testid="seat-held" />
           {flip && !stop && <p data-testid="seat-flip" className="mt-1.5 text-label text-warn">{flip}</p>}
           <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
           {/* below the button: it comes and goes with the price, and must not move it under a finger */}
@@ -176,7 +176,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
 };
 
 /** below the button, which it must not move */
-const HeldBack: FC<{ testid: string }> = ({ testid }) => <p data-testid={testid} role="alert" className="mt-1.5 text-label text-soft">The button had just changed, so nothing was sent. Look at it and press again.</p>;
+const HeldBack: FC<{ why: Held; testid: string }> = ({ why, testid }) => why ? <p data-testid={testid} role="alert" className="mt-1.5 text-label text-soft">{why === "twice" ? "That was the second tap of a double tap, so nothing was sent. Press again." : "The button had just changed, so nothing was sent. Look at it and press again."}</p> : null;
 
 export const SeatStatusLine: FC<{ d: Pick<SeatDesk, "status"> }> = ({ d }) => d.status ? (
   <div data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage} role="status" aria-live="polite" className={`rounded-btn border px-3 py-2 text-label ${d.status.tone === "bad" ? "border-short/40 text-short" : d.status.tone === "good" ? "border-line text-long" : "border-line text-soft"}`}>
@@ -188,17 +188,17 @@ export const SeatStatusLine: FC<{ d: Pick<SeatDesk, "status"> }> = ({ d }) => d.
 /** the token's pool is far from the price on the page: what a close pays now, and a second press. The price in the button is the one that is agreed to */
 const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bigint; buys: boolean; per: Per; d: SeatDesk; aim: Aim }> = ({ share, base, mark, worth, buys, per, d, aim }) => {
   const px = (v: bigint) => tokenPxText(v, per);
-  const at = useRef<HTMLDivElement>(null), off = d.busy !== null && !d.outWaits, first = useAim(off ? null : aim, String(share));
+  const at = useRef<HTMLDivElement>(null), off = d.busy !== null && !d.outWaits, first = useAim(off ? null : aim, String(share), "far");
   useEffect(() => { at.current?.scrollIntoView?.({ block: "nearest" }); }, []); // the row's Close can be a screen away
   return (
     <div ref={at} data-testid="seat-far" role="alert">
       <Notice tone="warn">
         The token&apos;s own pool is at {px(base)}, {buys ? "above" : "below"} the {px(mark)} shown here, which has not caught up. Closing {share === 100 ? "everything" : `${share}%`} now fills near {px(base)}, about {usd(worth)}.
         <span className="mt-2 flex flex-wrap gap-2">
-          <Button size="s" data-testid="seat-far-yes" disabled={off} {...guards(first)} onClick={() => { if (first.may()) void d.close(mark, share, base); }}>Close near {px(base)}</Button>
+          <Button size="s" data-testid="seat-far-yes" disabled={off} {...guards(first)} onClick={() => { const order = first.up(); if (order) void d.close(mark, order.part, order.px, order.px); }}>Close near {px(base)}</Button>
           <Button size="s" data-testid="seat-far-no" disabled={off} onClick={d.dropFar}>Keep it</Button>
         </span>
-        {first.held ? <HeldBack testid="seat-far-held" /> : null}
+        <HeldBack why={first.held} testid="seat-far-held" />
       </Notice>
     </div>
   );
@@ -206,9 +206,11 @@ const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bi
 
 /** opening and closing are two moods: in the order box a position is one line. Only where something has to be done about it (the servers are away, a close is asked for or did not come) does the whole of it stand here */
 const SeatCloseLine: FC<{ it: CloseItem; d: SeatDesk; onClose: () => void; row?: ShownRow }> = ({ it, d, onClose, row }) => {
-  const f = closeFacts(it, d);
+  const f = closeFacts(it, d), whole = !!f && (f.steps.includes("clear") || f.s.asked || f.byWallet || f.winners || f.endIn !== undefined || !!d.stuck);
+  // its button only opens the sheet. When the whole of it comes in its place by itself, a tap on its way to this one closes nothing
+  useAim(f && !whole ? { kind: "sheet", at: d.view!.address.toBase58(), buys: f.buys, q: 0n, turns: 0n, opens: 0n, pays: 0n } : null, "", "close");
   if (!f) return null;
-  if (f.steps.includes("clear") || f.s.asked || f.byWallet || f.winners || f.endIn !== undefined || d.stuck) return <SeatClose it={it} d={d} />;
+  if (whole) return <SeatClose it={it} d={d} />;
   // the row of the positions table, where there is one: what a close would come to stands in its sheet
   const of = row && row.side === f.pos.side ? row : null, worth = of ? of.notional : f.worth(100), gain = of ? of.since?.pnl ?? of.pnl : f.comes;
   return (
@@ -228,10 +230,10 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it: itNow, d: de
 const CloseBox: FC<{ it: CloseItem; d: SeatDesk; f: CloseFacts }> = ({ it, d, f }) => {
   const { per, px, pos, s, steps, endIn, ended, buys, base, worst, askLimit, off, gap, far, way, worth, winners, cost, byWallet, dark, so, comes, at, entry } = f;
   // all of it, until somebody chooses a part. A part that the servers would not take is not offered
-  const parts = ([25, 50, 100] as const).filter((x) => x === 100 || !partTooSmall(worth(x), d.lane.minUsd)), [picked, setShare] = useState<25 | 50 | 100>(100), share = picked, /** the price has made the chosen part too small: it never becomes all of it by itself */ tiny = !byWallet && !parts.includes(picked), box = useRef<HTMLDivElement>(null);
+  const parts = ([25, 50, 100] as const).filter((x) => x === 100 || !partTooSmall(worth(x), d.lane.minUsd)), [picked, setShare] = usePart(d.view!.address.toBase58(), `${d.view!.seat.seq}:${pos.side}:${pos.size}`), share = picked, /** the price has made the chosen part too small: it never becomes all of it by itself */ tiny = !byWallet && !parts.includes(picked), box = useRef<HTMLDivElement>(null);
   /** what a press closes: so much of the position at the price that is said. A position that got smaller elsewhere is closed as far as it is still there; one that grew, or stands on the other side by now, is not what was pressed for */
-  const closes = (part: number, at_: bigint): Aim => ({ kind: "close", at: d.view!.address.toBase58(), buys, q: (pos.size * BigInt(part)) / 100n, turns: 0n, opens: 0n, pays: 0n, usd: worth(part), px: at_, share: true }), /** the wallet's close: all of it, at the limit that stands beside it */ byAsk = closes(100, askLimit ?? 0n);
-  const first = useAim(off || tiny ? null : byWallet ? byAsk : closes(share, base), String(share)), ask = useAim(off ? null : byAsk, ""), asks = { disabled: off, busy: d.busy === "ask", ...guards(ask), onClick: () => { if (ask.may()) void d.askClose(askLimit); } }, askHeld = ask.held ? <HeldBack testid="seat-ask-held" /> : null;
+  const closes = (part: 25 | 50 | 100, at_: bigint): Aim => ({ kind: "close", at: d.view!.address.toBase58(), buys, q: (pos.size * BigInt(part)) / 100n, turns: 0n, opens: 0n, pays: 0n, usd: worth(part), px: at_, part }), /** the wallet's close: all of it, at the limit that stands beside it */ byAsk: Aim = { ...closes(100, askLimit ?? 0n), kind: "ask" };
+  const first = useAim(off || tiny ? null : byWallet ? byAsk : closes(share, base), String(share), "close"), ask = useAim(off ? null : byAsk, "", "ask"), wallet = (order: Aim | null) => { if (order) void d.askClose(order.px || undefined); }, asks = { disabled: off, busy: d.busy === "ask", ...guards(ask), onClick: () => wallet(ask.up()) }, askHeld = <HeldBack why={ask.held} testid="seat-ask-held" />;
   const gets = cost ? d.comes?.((pos.size * BigInt(share)) / 100n, cost.px) ?? null : null;
   if (steps.includes("clear")) return (
     <div data-testid={ended ? "seat-ended" : "seat-nothing-left"}>
@@ -289,10 +291,10 @@ const CloseBox: FC<{ it: CloseItem; d: SeatDesk; f: CloseFacts }> = ({ it, d, f 
         </div>
       )}
       {!byWallet && (parts.length > 1 || tiny) && <Quick label="How much of the position" disabled={off} items={parts.map((x) => ({ label: x === 100 ? "All" : `${x}%`, testid: `seat-close-${x}`, say: x === 100 ? "Close all of it" : `Close ${x}% of the position`, on: x === share, onPick: () => setShare(x) }))} />}
-      <Button key={byWallet ? "wallet" : "servers"} /* two ways, two buttons: one does not become the other under a finger */ full className="min-w-0 px-2!" {...guards(first, () => box.current)} data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off || tiny} busy={d.busy === "close" || d.busy === "ask" || (d.busy === "withdraw" && !d.outWaits)} busyText={d.busy === "close" ? "Closing" : "Confirm in wallet"} onClick={() => { if (first.may()) void (byWallet ? d.askClose(askLimit) : d.close(it.markPrice, share)); }}>
+      <Button key={byWallet ? "wallet" : "servers"} /* two ways, two buttons: one does not become the other under a finger */ full className="min-w-0 px-2!" {...guards(first, () => box.current)} data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off || tiny} busy={d.busy === "close" || d.busy === "ask" || (d.busy === "withdraw" && !d.outWaits)} busyText={d.busy === "close" ? "Closing" : "Confirm in wallet"} onClick={() => { const order = first.up(); if (order?.kind === "ask") wallet(order); else if (order) void d.close(it.markPrice, order.part, undefined, order.px); }}>
         {byWallet ? "Close with your wallet" : tiny ? "That part is too small now" : `Close ${share === 100 ? "all" : `${share}%,`} ${usd(worth(share), worth(share) < 1_000_000_000n ? 2 : 0)}`}
       </Button>
-      {first.held ? <HeldBack testid="seat-close-held" /> : null}
+      <HeldBack why={first.held} testid="seat-close-held" />
       {!byWallet && !dark && gets !== null ? <p data-testid="seat-close-gets" className="text-right">You get about <span className="fig font-medium">{usd(gets.out)}</span> in your wallet{gets.owed >= 10_000n ? <span data-testid="seat-close-owed" className="block text-label text-soft">{owedText(gets.owed)}</span> : null}</p> : null}
       <div className="text-right text-label text-soft">
         {!byWallet && !dark && cost && <p data-testid="seat-close-about">Closes at about {px(cost.px)}, {offText(cost, buys)}. No spread or fee to close. {d.mayTrade ? "It fills at once; then your wallet asks once, to send you the money." : "Your wallet asks twice: this browser may trade, and the money to you."}</p>}
