@@ -37,16 +37,16 @@ describe("againstTraders: the other side of the fills", () => {
   it("is what the traders made, turned round, at each price", () => {
     const fills = [fill("a", "long", 100n * u, 1.0, 10)];
     expect(againstTraders(fills, M, [{ at: 5_000, px: 900_000n }, { at: 10_000, px: 1_000_000n }, { at: 20_000, px: 1_100_000n }], { long: 100n * u, short: 0n }))
-      .toEqual({ points: [{ at: 10_000, v: 0n }, { at: 20_000, v: -10n * u }], until: null }); // nothing before the first fill
+      .toEqual([{ at: 10_000, v: 0n }, { at: 20_000, v: -10n * u }]); // nothing before the first fill
   });
   it("keeps what was realised after a close", () => {
     const fills = [fill("a", "short", 100n * u, 1.2, 20), fill("a", "long", 100n * u, 1.0, 10)]; // newest first, as the indexer answers
-    expect(againstTraders(fills, M, [{ at: 30_000, px: 5_000_000n }], NONE)).toEqual({ points: [{ at: 30_000, v: -20n * u }], until: null });
+    expect(againstTraders(fills, M, [{ at: 30_000, px: 5_000_000n }], NONE)).toEqual([{ at: 30_000, v: -20n * u }]);
   });
   it("is nothing for a cut or broken record", () => {
     expect(againstTraders(Array.from({ length: FILLS_LIMIT }, () => fill("a", "long", u, 1, 1)), M, [], { long: BigInt(FILLS_LIMIT) * u, short: 0n })).toBeNull();
     expect(againstTraders([{ ...fill("a", "long", u, 1, 1), side: null }], M, [], { long: u, short: 0n })).toBeNull();
-    expect(againstTraders([], M, [{ at: 1, px: 1n }], NONE)).toEqual({ points: [], until: null });
+    expect(againstTraders([], M, [{ at: 1, px: 1n }], NONE)).toEqual([]);
   });
 });
 

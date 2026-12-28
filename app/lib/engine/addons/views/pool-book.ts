@@ -78,64 +78,57 @@ export function paidIn(events: readonly MoneyEvent[] | undefined, t: OpenTerms):
 }
 
 export interface PoolFill extends Fill { trader?: string }
-/** what one row of the record did to what its trader holds; `px` null = the row does not say at which price, or how much of it */
-interface Step { q: bigint; px: bigint | null; at: number; trader: string; f: PoolFill }
 export interface Sides { long: bigint; short: bigint }
 /** rounding, in units */
 const NEAR = 100n;
 /**
- * One market's record, oldest first, and what every trader holds after it; null = it is cut, or a row does not say what happened. A liquidation names the side of the position that was closed, so it
- * trades the other way; of an account that owed more than it had it comes without side and price. Then the side is that of what the trader held, and without a size all of it was closed: both are
- * taken only because the sums have to be the chain's in the end (`agrees`).
+ * The market's record, or nothing when the indexer tells of a trade or a close there that it has no row for (`unresolved_fill`, `told`: of all markets, newest first): such a close cannot be placed, so
+ * no sum over the rows is whole. One that names no market could be any market's, and a list that is cut or not read could hide one.
  */
-function whole(fills: readonly PoolFill[] | undefined, market: string): { steps: Step[]; by: Map<string, bigint> } | null {
+export const rowsIfWhole = <F>(fills: readonly F[] | undefined, told: readonly { slab_address: string | null }[] | undefined, market: string): readonly F[] | undefined =>
+  !told || told.length >= EVENTS_ASKED || told.some((e) => !e.slab_address || e.slab_address === market) ? undefined : fills;
+
+interface Step { q: bigint; px: bigint; at: number; trader: string; f: PoolFill }
+/**
+ * One market's record, oldest first, and what every trader holds after it. null = it is cut, or a row does not say trader, side, size and price, or the holders of each side do not add up to what the
+ * chain says that side holds (give or take rounding). Nothing is worked out for a row that lacks something: a close taken as "all that the record says is left" would hide a trade that has no row
+ * (two seats closed against each other have one row, the buyer's). A liquidation names the side of the position that was closed, so it trades the other way.
+ */
+function whole(fills: readonly PoolFill[] | undefined, market: string, sides: Sides): { steps: Step[]; by: Map<string, bigint> } | null {
   if (!fills || fills.length >= FILLS_LIMIT) return null;
-  const rows = fills.filter((f) => f.slab_address === market).map((f) => ({ f, at: f.created_at ? Date.parse(f.created_at) : NaN })).reverse(); // the indexer answers newest first
-  if (rows.some((r) => Number.isNaN(r.at) || !r.f.trader)) return null;
   const steps: Step[] = [], by = new Map<string, bigint>();
-  for (const { f, at } of rows.sort((a, b) => a.at - b.at)) {
-    const trader = f.trader!, was = by.get(trader) ?? 0n, size = f.size === null ? null : abs(BigInt(f.size));
-    let q: bigint;
-    if (f.is_liquidation) {
-      const n = size ?? abs(was);
-      if (was === 0n || n > abs(was) + NEAR || (f.side !== null && (f.side === "long") !== was > 0n)) return null;
-      const closed = n > abs(was) ? abs(was) : n; // rounding never leaves a position on the other side
-      q = was > 0n ? -closed : closed;
-    } else {
-      if (f.side === null || size === null || (f.kind !== "wind_down_close" && !(f.price !== null && f.price > 0))) return null; // only a close by the program has no price
-      q = f.side === "long" ? size : -size;
-    }
-    by.set(trader, was + q);
-    steps.push({ q, px: size !== null && f.price !== null && f.price > 0 ? BigInt(Math.round(f.price * 1e6)) : null, at, trader, f });
+  for (const f of [...fills].reverse()) { // the indexer answers newest first
+    if (f.slab_address !== market) continue;
+    const at = f.created_at ? Date.parse(f.created_at) : NaN;
+    if (Number.isNaN(at) || !f.trader || f.side === null || f.size === null || f.price === null || !(f.price > 0)) return null;
+    const size = abs(BigInt(f.size));
+    steps.push({ q: (f.side === "long") !== !!f.is_liquidation ? size : -size, px: BigInt(Math.round(f.price * 1e6)), at, trader: f.trader, f });
   }
-  return { steps, by };
-}
-/** the holders of each side add up to what the chain says that side holds (give or take rounding). A close that the record does not have breaks it */
-function agrees(by: ReadonlyMap<string, bigint>, sides: Sides): boolean {
+  for (const s of steps.sort((a, b) => a.at - b.at)) {
+    const was = by.get(s.trader) ?? 0n, now = was + s.q;
+    if (s.f.is_liquidation && abs(now) <= NEAR && (now > 0n) !== (was > 0n)) s.q = -was; // rounding of a liquidation never leaves a position on the other side
+    by.set(s.trader, was + s.q);
+  }
   let long = 0n, short = 0n;
   for (const held of by.values()) if (held > 0n) long += held; else short -= held;
-  return abs(long - sides.long) <= NEAR && abs(short - sides.short) <= NEAR;
+  return abs(long - sides.long) <= NEAR && abs(short - sides.short) <= NEAR ? { steps, by } : null;
 }
 
 export interface Point { at: number; v: bigint }
 export interface MarkAt { at: number; px: bigint }
-export interface Against { points: Point[]; /** from this moment on it is not known; null = the line reaches to now */ until: number | null }
 /**
  * The other side of the traders' fills over time: at each price point, what every fill up to then has made at that price, turned round. Fees and funding are not in it.
  * `marks` oldest first. null = the fills are not all known, or they do not add up to what the chain holds (`sides`): then no line, since a close that is missing would go on as an open position.
- * A position that was closed at a price the record does not have ends the line there: what it made from then on is not known.
  */
-export function againstTraders(fills: readonly PoolFill[] | undefined, market: string, marks: readonly MarkAt[], sides: Sides): Against | null {
-  const list = whole(fills, market);
-  if (!list || !agrees(list.by, sides)) return null;
-  const { steps } = list, until = steps.find((s) => s.px === null)?.at ?? null, points: Point[] = [];
-  let i = 0, held = 0n, cost = 0n;
+export function againstTraders(fills: readonly PoolFill[] | undefined, market: string, marks: readonly MarkAt[], sides: Sides): Point[] | null {
+  const list = whole(fills, market, sides)?.steps;
+  if (!list) return null;
+  let i = 0, held = 0n, cost = 0n; const out: Point[] = [];
   for (const m of marks) {
-    if (until !== null && m.at >= until) break;
-    for (; i < steps.length && steps[i]!.at <= m.at; i++) { held += steps[i]!.q; cost += steps[i]!.q * steps[i]!.px!; }
-    if (i) points.push({ at: m.at, v: (cost - held * m.px) / E6 });
+    for (; i < list.length && list[i]!.at <= m.at; i++) { held += list[i]!.q; cost += list[i]!.q * list[i]!.px; }
+    if (i) out.push({ at: m.at, v: (cost - held * m.px) / E6 });
   }
-  return { points, until };
+  return out;
 }
 
 export interface Holder { trader: string; /** units, + long */ held: bigint; entry: bigint | null; /** at `mark`, before fees and funding; null without an entry */ pnl: bigint | null }
@@ -144,8 +137,8 @@ export interface Holder { trader: string; /** units, + long */ held: bigint; ent
  * take rounding): else a list would name the wrong people or the wrong sizes, and only the two totals are said.
  */
 export function holdersOf(fills: readonly PoolFill[] | undefined, market: string, mark: bigint, sides: Sides): Holder[] | null {
-  const list = whole(fills, market);
-  if (!list || !agrees(list.by, sides)) return null;
+  const list = whole(fills, market, sides);
+  if (!list) return null;
   const out: Holder[] = [];
   for (const [trader, held] of list.by) {
     if (held === 0n) continue;
