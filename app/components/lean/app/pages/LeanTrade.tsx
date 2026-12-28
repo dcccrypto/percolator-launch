@@ -22,12 +22,13 @@ import { PHONE, RAIL, useMedia } from "../terminal/kept";
 import { useOrderToast } from "../terminal/order-toast";
 import { useLostOrder } from "../terminal/lost-order";
 import { openMarket } from "../terminal/open-market";
+import { useCloseSheet } from "../terminal/close-sheet";
 import { Phone } from "../terminal/Phone";
 import { Rail } from "../terminal/Rail";
 import { ChartRuler } from "../trade/ChartRuler";
 import { LeanChart } from "../trade/LeanChart";
 import { LookMarket } from "../trade/LookMarket";
-import { MarketBar } from "../trade/MarketBar";
+import { MarketBar, noted } from "../trade/MarketBar";
 import { MarketInfo } from "../trade/later";
 import { Stage } from "../trade/Stage";
 import { useTradePage } from "../trade/page";
@@ -42,9 +43,6 @@ export { LOOK_EVERY_MS, LOOK_TRIES } from "../trade/page";
 /** over the frame that waits, so that nothing moves when it goes */
 const Over: FC<{ children: ReactNode }> = ({ children }) => <div className="pointer-events-none absolute inset-x-4 top-20 z-10 mx-auto max-w-[420px] bg-page">{children}</div>;
 const Pad: FC<{ children: ReactNode }> = ({ children }) => <div className="mx-auto w-full max-w-[1100px] overflow-y-auto px-4 pt-10">{children}</div>;
-
-/** where orders go to the price servers the ticket says when the price is too far off: they know better than the feed account, and a line up here that comes and goes moves the buttons */
-const noted = (x: MarketItem): MarketItem => (x.bySeat && x.priceCheck === "far" ? { ...x, priceCheck: undefined } : x);
 
 /** what has to be read before money is lost, over the chart. Nothing to say: nothing stands there */
 const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they stand in the bar, beside the name */ flags: boolean }> = ({ it, away, flags }) => (
@@ -79,9 +77,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   useFootLine(it, seat);
   useOrderToast(seat, name, () => said.current, key); useLostOrder(seat);
   const settingUp = !!it.trading && it.trading.stage !== "ready", rules = <MarketInfo it={it} m={m} />;
-  // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled. One that is only asked for: beside the chart the order box says how long it takes, on a phone, where that box is folded away, the sheet stays and says it
-  const [closing, setClosing] = useState(false), close = () => setClosing(true), good = seat.status?.tone === "good" && (!phone || seat.status.was === undefined);
-  useEffect(() => { if (good) setClosing(false); }, [good]);
+  const { closing, open: close, shut: shutClose } = useCloseSheet(seat, phone);
   // a row that is closed takes the keyboard with it: it goes on at the panel the row stood in
   const many = held.rows?.length ?? 0, had = useRef(many); useEffect(() => { const less = many < had.current; had.current = many; if (less && document.activeElement === document.body) document.getElementById("lean-dock")?.focus({ preventScroll: true }); }, [many]);
   // one position has one number on this page: the list, the table and the order box show the row's
@@ -96,7 +92,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
         : <section data-testid="lean-ticket" aria-label="Order" className="bg-panel p-3"><p data-testid="lean-ticket-blocked" className="text-label text-warn">{tradeBlockReason(it.trading) ?? "This market takes no orders."}</p></section>}
     </div>
   );
-  const sheet = <Dialog open={closing} onClose={() => setClosing(false)} title={`Close ${name}`} testid="close-here">{closing ? (seat.view?.account.positions[0] ? <SeatClose it={it} d={seat} /> : <p className="text-soft">This position is closed.</p>) : null}</Dialog>;
+  const sheet = <Dialog open={closing} onClose={shutClose} title={`Close ${name}`} testid="close-here">{closing ? (seat.view?.account.positions[0] ? <SeatClose it={it} d={seat} /> : <p className="text-soft">This position is closed.</p>) : null}</Dialog>;
   const chart = <LeanChart it={it} d={seat} entry={entry} />;
   if (phone) return <><Phone key={key} bar={bar} it={it} d={seat} p={positions} wallet={wallet} notices={notices} chart={chart} ticket={ticket} ruler={(open) => <ChartRuler it={it} d={seat} entry={entry} order={open} />} info={rules} buys={buys} setBuys={setBuys} closing={closing} onClose={close} />{sheet}</>;
   return (

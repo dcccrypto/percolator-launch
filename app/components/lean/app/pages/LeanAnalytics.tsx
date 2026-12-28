@@ -13,13 +13,14 @@ import { listPartial, closeLineOf, type MarketItem } from "@/lib/engine/addons/v
 import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { flagWords, shortMint } from "@/lib/feeds/client";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
+import { marketWarnings } from "@/lib/engine/addons/views/user-price";
 import { SidesBar, type Sides } from "../../scale";
 import { useLeanApp } from "../LeanAppProvider";
 import { FUNDING_SAYS, fundingText, maxLevText, openInterestNotional, openInterestSides, stateOf, useLiquidations, useOrderedMarkets } from "../shared";
 import { Liquidations, Trades } from "../terminal/Trades";
 import { rounded, roomOf, roomText } from "../markets/figures";
 import { DeploymentGate, Empty, Retrying, shortKey } from "../ui";
-import { tokenQtyText, tokenUsd, tokensPer, type Per } from "@/lib/engine/per-token";
+import { tokenQtyText, tokensPer, type Per } from "@/lib/engine/per-token";
 import { ButtonLink, Card, DataTable, Figure, MarketLabel, Notice, Page, Skeleton, Stat, StatTile, StatusWord, moneyText, priceText, type Column } from "../../kit";
 import { MarkPx } from "../displayMarks";
 
@@ -44,7 +45,7 @@ function PriceLine({ rows, per }: { rows: IndexerTrade[]; /** tokens in one unit
   const y = (p: number) => H - PY - (hi === lo ? 0.5 : (p - lo) / (hi - lo)) * (H - 2 * PY);
   const d = pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.p).toFixed(1)}`).join(" ");
   const up = pts[pts.length - 1].p >= pts[0].p;
-  const fmt = (v: number) => priceText(tokenUsd(BigInt(Math.round(v * 1e6)), per));
+  /* not through whole millionths: a small token's price would be nothing */ const fmt = (v: number) => priceText(per === null ? null : v / Number(per));
   return (
     <div className="px-4 pb-4">
       <svg data-testid="lean-analytics-chart" viewBox={`0 0 ${W} ${H}`} className="h-[220px] w-full" role="img" aria-label="The price of the trades over time" preserveAspectRatio="none">
@@ -136,10 +137,10 @@ function Overview() {
   const most = shownRows.reduce((s, it) => { const x = sidesOf(it); return x && x.long + x.short > s ? x.long + x.short : s; }, 0n);
   const columns: Column<MarketItem>[] = [
     { id: "market", label: "Market", phone: "lead", sort: (it) => m.nameOf(it), cell: (it) => { const s = stateOf(it); return (
-      <MarketLabel it={it} name={m.nameOf(it)} text="s" sub={s.group !== "live" || s.tone === "warn" || it.mint ? <>
+      <MarketLabel it={it} name={m.nameOf(it)} text="s" sub={s.group !== "live" || s.tone === "warn" || it.mint || marketWarnings(it).length ? <>
         {s.word === "Trading" ? null : <span data-testid="market-status" data-group={s.group}><StatusWord tone={s.tone} title={s.why}>{s.word}</StatusWord></span>}
         {it.mint ? <>{s.word === "Trading" ? null : " · "}{[`mint ${shortMint(it.mint)}`, ...flagWords(it.flags ?? [])].join(" · ")}</> : null}
-        <span className="sr-only"><MarketWarnings it={it} /></span></> : undefined} />); } },
+        <MarketWarnings it={it} /></> : undefined} />); } },
     { id: "mark", label: "Price", phone: "side", cell: (it) => <span className="fig"><MarkPx it={it} />{it.markPrice > 0n ? <span className="block text-label text-soft md:hidden">{moneyText(rounded(openInterestNotional(it)), { whole: true })} <span className="font-sans">open</span></span> : null}</span> },
     { id: "oi", label: "Open interest", phone: "hide", sort: openInterestNotional, cell: (it) => <Figure kind="money" whole v={rounded(it.markPrice > 0n ? openInterestNotional(it) : null)} /> },
     { id: "sides", label: "Long and short", title: "The length is what traders hold, against the largest market of the list", align: "left", width: "28%", phone: "foot", cell: (it) => { const x = sidesOf(it); return x && !(x.long + x.short) ? <span className="sr-only">nothing held</span> : <span className="block md:min-w-32"><SidesBar v={x} of={most} className="max-md:my-1" /></span>; } },
@@ -191,7 +192,7 @@ export default function LeanAnalytics({ market: marketProp }: { market?: string 
   return (
     <Page testid="lean-analytics-page" title={it ? <MarketLabel it={it} name={name} size={32} text="l" /> : valid ? name : "Analytics"}
       sub={valid ? <>{back}{it?.mint ? <span className="text-label"> · {[`mint ${shortMint(it.mint)}`, ...flagWords(it.flags ?? [])].join(" · ")}</span> : null}</> : undefined}
-      actions={it ? <ButtonLink href={`/trade/${it.address.toBase58()}`} kind="act">Trade {name}</ButtonLink> : undefined}>
+      actions={it ? <ButtonLink href={`/trade/${it.address.toBase58()}`} kind="act" className="min-w-0 max-w-[min(100%,360px)] shrink!">Trade {name}</ButtonLink> : undefined}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {valid === undefined ? <Empty testid="lean-analytics-bad-address" title="That is not a market address.">{back}</Empty>
           : valid === null ? <Overview />

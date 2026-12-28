@@ -54,9 +54,9 @@ export const ProfitParts: FC<{ p: NonNullable<PositionRow["parts"]>; /** what th
   </Help>
 );
 /** the result against the owner's money behind it, in per cent: what stands there now, less the result. A share of the size said -43% where two thirds of the money were gone. null = that money is not known (somebody else's position), or so much was taken out that less is left than the market asks of the size: against a small rest every gain is thousands of per cent */
-export function ofMoney(r: Pick<PositionRow, "item" | "since" | "live" | "side" | "notional">): number | null {
+export function ofMoney(r: Pick<PositionRow, "item" | "since" | "live" | "side" | "notional"> & Partial<Pick<PositionRow, "parts">>): number | null {
   const a = r.item?.seat?.account; if (!r.since || !a) return null;
-  const im = r.item?.margins?.imBps, put = seatWorth(a, r.live) - r.since.pnl, /* the size as it was opened */ size = r.side === "long" ? r.notional - r.since.pnl : r.notional + r.since.pnl;
+  const im = r.item?.margins?.imBps, put = seatWorth(a, r.live) - r.since.pnl, /* the size as it was opened: only the price has moved it, not the fee, the spread or the funding */ moved = r.parts?.priceMove ?? r.since.pnl, size = r.side === "long" ? r.notional - moved : r.notional + moved;
   return im && put > 0n && put * 10_000n >= size * im ? Number((r.since.pnl * 10_000n) / put) / 100 : null;
 }
 /** the figure, its per cent under it, and its parts behind the mark. `under`: say in sight, not only behind the mark, that funding is not in it. `right`: the figures end at one line, so the mark stands before them */

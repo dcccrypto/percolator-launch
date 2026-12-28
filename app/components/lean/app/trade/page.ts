@@ -73,6 +73,9 @@ const useAfter = (on: boolean, ms: number): boolean => {
 /** the tab says the price of the header. One that stopped is none: a tab in the background has no room to say how old it is. While the servers are still answering the title waits as it is */
 export const tabTitle = (name: string, now: Live, per: Per): string | null => (now.state === "wait" ? null : `${name}${now.state === "stopped" ? "" : ` ${livePxText(now.px, per)}`} | Percolator`);
 const NONE: readonly string[] = [];
+/** the market an amount was typed for, to open there again: not one that is over or on no list, where nothing can be opened. The dollars go through it to the next market (useCarry) and would keep the page there */
+export const typedAt = (of: string | null, at: (a: string) => (Pick<MarketItem, "unlisted"> & Parameters<typeof marketGroup>[0]) | null | undefined): string | null => { const it = of ? at(of) : null; return it && (it.unlisted || marketGroup(it) === "ended") ? null : of; };
+
 export function useTradePage(marketProp?: string) {
   // the address first: another market is another address on the same page (terminal/open-market.ts), which the page's own parameters do not follow
   const params = useParams<{ slab?: string }>(), path = usePathname();
@@ -83,7 +86,7 @@ export function useTradePage(marketProp?: string) {
   const valid = useMemo(() => { try { return market ? new PublicKey(market).toBase58() : null; } catch { return undefined; } }, [market]);
   // /trade without an address opens on the first market that trades now and STAYS there: the list changes its order with every trade, and a price can go quiet, but the
   // person has typed a size for the market they see
-  const typedFor = useTypedOwner("seat-first", "order");
+  const typed = useTypedOwner("seat-first", "order"), typedFor = typedAt(typed, m.at);
   const [opened, setOpened] = useState<string | null>(null);
   const want = valid ?? opened ?? typedFor; // typedFor: an amount or a size was typed, the page was left and opened again
   const unanswered = useAfter(!app.adapter, UNANSWERED_MS);

@@ -8,7 +8,7 @@ import { boxPrice, liqWords, worthAt, type Behind } from "./figures";
 import type { SeatOrder } from "./order";
 import { showOrder, type ShownOrder } from "./shown";
 
-type Said = Pick<SeatOrder, "per" | "sending" | "q" | "added" | "held" | "after" | "all" | "liq" | "cost" | "gate" | "x" | "range" | "chosen" | "preview" | "setLever" | "box" | "adds" | "stop" | "moneyBox" | "view" | "comes" | "pos" | "short">;
+type Said = Pick<SeatOrder, "per" | "sending" | "q" | "added" | "held" | "after" | "all" | "liq" | "cost" | "gate" | "x" | "range" | "chosen" | "preview" | "setLever" | "box" | "adds" | "goes" | "moneyBox" | "view" | "comes" | "pos" | "short">;
 /** `it`: the market of the press while one is out (order.ts), so nothing moves on the ruler meanwhile */
 export function shownOrder(it: Pick<MarketItem, "address" | "markPrice">, buys: boolean, o: Said): { key: string; order: ShownOrder } {
   const { per, held } = o, market = it.address.toBase58(), now = it.markPrice, num = (px: bigint) => tokenUsd(px, per), flag = (px: bigint) => ({ price: num(px), text: boxPrice(px, per) });
@@ -17,7 +17,7 @@ export function shownOrder(it: Pick<MarketItem, "address" | "markPrice">, buys: 
   const units = (p: number): bigint => (per === null || !(p > 0) ? 0n : BigInt(Math.round(p * Number(per) * 1e6)));
   const lever = o.adds && o.range && o.range.max > 1 && !o.box.locked && !o.sending ? { value: Math.min(o.x, o.range.max), max: o.range.max, set: o.setLever, liqAt: (x: number) => { const l = o.chosen !== null && o.chosen > 0n ? o.preview(o.chosen, x)?.liq ?? null : null; return l === null || l === "none" ? null : num(l); } } : null;
   // too much typed: as for the most that fits, which is what one press sets
-  const less = o.moneyBox.less !== null ? o.preview(o.moneyBox.less, 1) : null, sum = o.all ?? o.after, opens = less ? { q: less.q, px: less.px, left: less.left, liq: less.liq } : /* more than there is in the wallet makes no order */ !o.short && o.q && o.added > 0n && o.cost && sum && !o.gate.block ? { q: o.added, px: o.cost.px, left: sum.left, liq: o.liq } : null;
+  const less = o.moneyBox.less !== null ? o.preview(o.moneyBox.less, 1) : null, sum = o.all ?? o.after, opens = less ? { q: less.q, px: less.px, left: less.left, liq: less.liq } : /* only what a press would send: more than there is in the wallet makes no order, nor does what the button refuses */ o.goes && !o.short && o.q && o.added > 0n && o.cost && sum && !o.gate.block ? { q: o.added, px: o.cost.px, left: sum.left, liq: o.liq } : null;
   if (opens) {
     const signed = (o.adds ? held : 0n) + (buys ? opens.q : -opens.q), b: Behind = { held: signed, left: opens.left, mark: now, liq: opens.liq };
     return { key: ["o", market, buys, o.sending, opens.q, opens.px, opens.left, opens.liq, now, held, lever?.value, lever?.max].join(), order: { market, side: buys ? "long" : "short", stage: o.sending ? "sending" : "typed", entry: flag(opens.px), liq: liqOf(opens.liq), haveAt: b.liq === null ? null : (p) => worthAt(b, units(p)), lever } };

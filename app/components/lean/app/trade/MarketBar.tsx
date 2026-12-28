@@ -41,7 +41,8 @@ export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | 
     <button ref={at} data-k="market" type="button" data-testid="lean-market-select-open" title={name} {...press} className={`flex min-w-0 cursor-pointer items-center gap-[9px] rounded-btn py-1 pr-1 text-left ${ring}`}>
       <MarketImg it={it} size={phone ? 30 : 24} />
       <span className="truncate font-display text-market font-semibold md:max-w-[220px]"><MarketName name={name} /></span>
-      <Chip soft tone="act" title="The highest leverage of this market"><span className="fig">{maxLevText(it)}</span></Chip>
+      {/* on a phone a market that is shut has a word beside its price: the name needs the room, and there is no leverage to have */}
+      {phone && closed(it) ? null : <Chip soft tone="act" title="The highest leverage of this market"><span className="fig">{maxLevText(it)}</span></Chip>}
       {beside ? null : <Icon name="down" size={14} className={`text-soft transition-transform duration-[120ms] ${o ? "rotate-180" : ""}`} />}
     </button>
   );
@@ -54,8 +55,10 @@ export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | 
   );
 };
 
+/** where orders go to the price servers the ticket says when the price is too far off: they know better than the feed account, and a line up here that comes and goes moves the buttons */
+export const noted = (x: MarketItem): MarketItem => (x.bySeat && x.priceCheck === "far" ? { ...x, priceCheck: undefined } : x);
 /** nothing new can be opened here now */
-export const closed = (it: MarketItem) => marketGroup(it) !== "live" || it.halted || !!openBlockLine(it);
+export const closed = (it: MarketItem) => marketGroup(it) !== "live" || it.halted || !!openBlockLine(noted(it));
 export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ beside?: boolean }> = ({ it, list, all, wallet, nameOf, worth, onInfo, beside }) => {
   const { own, dex } = useMarketDay(it), name = nameOf(it);
   return (

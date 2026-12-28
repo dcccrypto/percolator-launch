@@ -254,7 +254,7 @@ describe("what the page says is true (aw4-dashtruth-0126)", () => {
 
   it("05 a market that only its feed names counts in the feed's unit, in the history and in its row; without one there is no count", async () => {
     const m = market(null, { long: true, more: { unlisted: true } }), k = m.address.toBase58(); h.items = [m]; h.trades = [{ slab_address: k, side: "long", size: "10000000", price: 1, tx_signature: "s", leg_index: 0, created_at: new Date().toISOString(), is_liquidation: false }];
-    h.names = new Map([[k, { name: "Fartcoin", mint: "M", unitExp: -9 }]]); show(); await waitFor(() => expect(text("lean-portfolio-history-row")).toContain("10,000 at 0.001000")); expect(text("lean-position-size")).toBe("$200.00"); expect(text("lean-position-row")).toContain("2,000"); expect(text("lean-position-mark")).toBe("0.1000"); cleanup();
+    h.names = new Map([[k, { name: "Fartcoin", mint: "M", unitExp: -9 }]]); show(); await waitFor(() => expect(text("lean-portfolio-history-row")).toContain("10,000 at $0.001000")); expect(text("lean-position-size")).toBe("$200.00"); expect(text("lean-position-row")).toContain("2,000"); expect(text("lean-position-mark")).toBe("0.1000"); cleanup();
     h.names = new Map(); show(); await waitFor(() => expect(text("lean-position-name")).toBe("Unnamed market")); expect(text("lean-portfolio-history-row")).toMatch(/\$10\.00–$/); expect(screen.queryByTestId("lean-position-mark")).toBeNull();
   });
 

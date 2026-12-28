@@ -57,7 +57,9 @@ async function walk(o: { live: boolean; held: boolean; prices: bigint[] }) {
   const note = () => { const p = id("lean-trade-side").cloneNode(true) as HTMLElement; p.querySelectorAll('[data-testid="seat-equity"], [data-testid="seat-position"], [data-testid="seat-open-worth"], [data-testid="seat-open-gain"]').forEach((e) => e.remove());
     said.push(p.textContent! + "|" + [...document.querySelectorAll("input")].map((i) => i.value).join(",") + "|" + [...document.querySelectorAll("button")].map((x) => +x.disabled).join("")); }, said: string[] = [];
   const seenLive = !!screen.queryByTestId("lean-live"), seenPnl = screen.queryByTestId("lean-position-pnl")?.textContent ?? null, worth = screen.queryByTestId("seat-equity")?.textContent ?? null;
-  if (o.held) { expect(id("seat-open-worth").textContent).toBe(id("lean-position-size").textContent); expect(id("lean-position-pnl").textContent).toContain(id("seat-open-gain").textContent!); }
+  // servers without a price: the way out by the wallet stands in the order box, in place of the one line
+  const blind = o.held && !o.prices.length; if (blind) { expect(id("seat-stuck").textContent).toContain("There is no live price right now"); expect(screen.queryByTestId("seat-open-line")).toBeNull(); }
+  else if (o.held) { expect(id("seat-open-worth").textContent).toBe(id("lean-position-size").textContent); expect(id("lean-position-pnl").textContent).toContain(id("seat-open-gain").textContent!); }
   note();
   for (const buys of [true, false]) {
     fireEvent.click(id(buys ? "seat-side-long" : "seat-side-short")); await push(); note();
@@ -71,10 +73,10 @@ async function walk(o: { live: boolean; held: boolean; prices: bigint[] }) {
   }
   // the close sheet, from the order box's line and then from the table
   if (o.held) {
-    fireEvent.click(id("seat-open-close"));
-    for (const share of [25, 50, 100]) { const n = sent.length; fireEvent.click(id(`seat-close-${share}`)); expect(sent).toHaveLength(n); fireEvent.click(id("seat-close")); } // choosing sends nothing
-    fireEvent.click(within(screen.getByTestId("close-here")).getByRole("button", { name: "Close" }));
-    for (const c of ["lean-position-close", "seat-close"]) fireEvent.click(id(c));
+    const box = blind ? id("lean-trade-side") : (fireEvent.click(id("seat-open-close")), id("close-here")), of = (el: HTMLElement, x: string) => within(el).getByTestId(x);
+    for (const share of [25, 50, 100]) { const n = sent.length; fireEvent.click(of(box, `seat-close-${share}`)); expect(sent).toHaveLength(n); fireEvent.click(of(box, "seat-close")); } // choosing sends nothing
+    if (!blind) fireEvent.click(within(box).getByRole("button", { name: "Close" }));
+    fireEvent.click(id("lean-position-close")); fireEvent.click(of(id("close-here"), "seat-close"));
   }
   r.unmount();
   return { said, sent, seenLive, seenPnl, worth };

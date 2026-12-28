@@ -28,11 +28,10 @@ export function priceText(v: number | null | undefined, o: { unit?: boolean } = 
   if (v >= 0.99995) return `${u}${group(v, v >= 99.9995 ? 2 : v >= 9.99995 ? 3 : 4)}`;
   // four digits that count, and as many places as that takes
   const e = Math.floor(Math.log10(Number(v.toPrecision(4)))), zeros = -e - 1;
-  const digits = v.toFixed(Math.min(20, zeros + 4));
-  return zeros < 4 ? `${u}${digits}` : `${u}0.0${small(zeros)}${digits.slice(2 + zeros)}`;
+  return zeros < 4 ? `${u}${v.toFixed(zeros + 4)}` : `${u}0.0${small(zeros)}${v.toExponential(3).split("e")[0]!.replace(".", "")}`;
 }
 /** the same price without the counted zeros: for a screen reader and for copying */
-export const pricePlain = (v: number | null | undefined): string => (!ok(v) || v <= 0 ? "not known" : v >= 1 ? priceText(v) : v.toFixed(Math.min(20, 3 - Math.floor(Math.log10(v)))));
+export const pricePlain = (v: number | null | undefined): string => (!ok(v) || v <= 0 ? "not known" : v >= 1 ? priceText(v) : v.toFixed(Math.min(100, 3 - Math.floor(Math.log10(v)))));
 
 export interface MoneyStyle { /** a gain has its plus */ signed?: boolean; /** for lists: from $1,000 with K, M, B */ short?: boolean; /** whole dollars: a pool, a volume */ whole?: boolean }
 /** money: atoms of USDC (bigint, 6 places) or dollars (number). Under a cent a signed figure is zero, any other says so */

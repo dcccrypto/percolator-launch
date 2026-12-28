@@ -10,7 +10,7 @@ import { useLeanApp } from "../LeanAppProvider";
 import { StatusBadge, useOrderedMarkets } from "../shared";
 import { Trades } from "../terminal/Trades";
 import { DeploymentGate, Empty, RETRYING_TEXT, PageShell, Panel, Stat, StatGrid, mono, shortKey } from "../ui";
-import { moneyText } from "../../kit";
+import { moneyText, ring } from "../../kit";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
 
@@ -58,7 +58,7 @@ function Profile({ wallet }: { wallet: string }) {
           <p data-testid="lean-trader-created-empty" className="px-4 pb-3 text-soft">No markets launched by this wallet.</p>
         ) : created.map((it) => (
           <div key={it.address.toBase58()} data-testid="lean-trader-created-row" className="flex items-center justify-between gap-3 min-h-10 border-t border-line px-4 py-2">
-            <Link className="font-medium text-ink hover:text-act" href={`/trade/${it.address.toBase58()}`}>{m.nameOf(it)}</Link>
+            <Link className={`min-w-0 max-w-[60%] shrink-0 truncate rounded-[3px] font-medium text-ink hover:text-act ${ring}`} title={m.nameOf(it)} href={`/trade/${it.address.toBase58()}`}>{m.nameOf(it)}</Link>
             <div className="min-w-0 flex-1"><MarketNotes it={it} /></div>
             <StatusBadge it={it} />
           </div>

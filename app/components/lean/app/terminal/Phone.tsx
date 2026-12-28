@@ -5,14 +5,15 @@
  * leaves chart and ruler in sight (OrderSheet). All the rest of the market, its vault, trades and rules, and the positions elsewhere, is one press on the figures beside the name.
  */
 import { stillClosing } from "@/lib/engine/addons/seat/way-out";
-import { useEffect, useState, type FC, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
+import { flagWords } from "@/lib/feeds/client";
 import { takeEarlyOpen } from "@/lib/engine/early-paint";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import type { LaneState } from "@/lib/engine/addons/seat/servers";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
 import { poolSide } from "../../addons/seat-ticket/pool";
-import { Button, Segmented, Sheet, Side, Tabs, leverText, moneyText } from "../../kit";
+import { Button, Segmented, Sheet, Side, Tabs, leverText, moneyText, ringIn } from "../../kit";
 import { PhoneBar, closed, closedWord, type BarProps } from "../trade/MarketBar";
 import { Stage } from "../trade/Stage";
 import type { PositionRow } from "../shared";
@@ -44,7 +45,7 @@ export function sideShut(it: MarketItem, lane: Pick<LaneState, "prices" | "capUs
 /** a side without room for the smallest order. Whoever holds the other side closes with it, and that is always possible */
 export function sideFull(it: MarketItem, lane: Pick<LaneState, "prices" | "capUsd" | "minUsd">, buys: boolean, holds: "long" | "short" | undefined): boolean {
   if (holds === (buys ? "short" : "long")) return false;
-  const room = poolSide(it, lane, buys).room, least = lane.minUsd || 5_000_000n; return room !== null && room < least;
+  const room = poolSide(it, lane, buys).room, least = /* as the box counts it */ lane.minUsd || 10_000n; return room !== null && room < least;
 }
 
 type View = "pool" | "trades" | "positions";
@@ -54,8 +55,9 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
   const go = (b: boolean) => { setBuys(b); setOpen(true); }, look = (v: View) => { setView(v); setMore(true); };
   // Long or Short pressed before the page was there: its sheet opens now
   useEffect(() => { if (takeEarlyOpen()) setOpen(true); }, []);
-  // filled: the sheet goes, and the position stands where it was opened from. What was said stays in the toast
-  const filled = (d.status?.tone === "good" && /* a close that is only asked for stays in sight */ d.status.was === undefined) || d.status?.stage === "filled" || d.status?.stage === "confirmed";
+  // filled: the sheet goes, and the position stands where it was opened from. What was said stays in the toast. Money that was added or sent, or a browser that was taken off the list, is no order: whoever did that is still at it
+  const did = useRef(d.busy); if (d.busy) did.current = d.busy;
+  const filled = (d.status?.tone === "good" && /* a close that is only asked for stays in sight */ d.status.was === undefined && (shut || !(did.current === "deposit" || did.current === "withdraw" || did.current === "remove"))) || d.status?.stage === "filled" || d.status?.stage === "confirmed";
   useEffect(() => { if (filled || closing) setOpen(false); }, [filled, closing]);
   return (
     <div data-testid="phone-terminal" className={`flex min-h-0 flex-1 flex-col bg-panel ${open ? "fixed inset-x-0 z-[55]" : ""}`} style={open ? { top: seen?.top ?? 0, height: seen?.height ?? "100dvh" } : undefined}>
@@ -64,7 +66,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
       <Stage chart={chart} ruler={ruler(open)} low={open} /* one height while the order is open: a line that comes or goes in the box must not move the button under the finger */ className={!open ? "flex-1" : seen?.tight ? "h-[150px] shrink-0" : "h-[max(150px,30%)] shrink-0"} />
       {open ? null : <>
         {row ? <Card r={row} asked={stillClosing(d.view)} onClose={onClose} /> : others > 0 ? (
-          <button type="button" data-k="others" onClick={() => look("positions")} className="flex min-h-10 shrink-0 cursor-pointer items-center justify-between gap-3 border-t border-line bg-panel px-4 text-soft"><span>{others === 1 ? "1 position" : `${others} positions`} in other markets{p.rows?.some(beforeFunding) ? ", before funding" : ""}</span><span className="text-ink">{moneyText(openProfit(p.rows), { signed: true })}</span></button>
+          <button type="button" data-k="others" onClick={() => look("positions")} className={`flex min-h-10 shrink-0 cursor-pointer items-center justify-between gap-3 border-t border-line bg-panel px-4 text-soft ${ringIn}`}><span>{others === 1 ? "1 position" : `${others} positions`} in other markets{p.rows?.some(beforeFunding) ? ", before funding" : ""}</span><span className="text-ink">{moneyText(openProfit(p.rows), { signed: true })}</span></button>
         ) : null}
         {/* where nothing new can be opened the two colours would promise it: the box behind them has the money that lies here */}
         {shut ? (
@@ -73,7 +75,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
           {([[true, "long", "Long"], [false, "short", "Short"]] as const).map(([b, kind, word]) => <Button key={kind} kind={/* no promise while no order goes through: the box behind it says why. Not while the page is still connecting */ (d.lane.away && !d.lane.unknown) || (row && (row.side === "long") !== b) ? "plain" : kind} size="l" full data-testid={`phone-${kind}`} why={it.bySeat ? sideShut(it, d.lane, b, row?.side) : null} onClick={() => go(b)}>{/* what the box behind it says */ !row ? word : (row.side === "long") === b ? `Add to ${row.side}` : `Reduce ${row.side}`}</Button>)}
         </div>}
       </>}
-      <OrderSheet open={open} tight={!!seen?.tight} title={shut ? name : `${buys ? "Long" : "Short"} ${name}`} onClose={() => setOpen(false)}>{ticket}</OrderSheet>
+      <OrderSheet open={open} tight={!!seen?.tight} title={shut ? name : `${buys ? "Long" : "Short"} ${name}`} onClose={() => setOpen(false)}>{/* a warning about the token or its price is read before money goes in: it scrolls with the box, whose button stays at the foot. On a low window there is room for the token's alone */ !open ? null : !seen?.tight ? notices : it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="px-4 pt-1.5 text-label text-warn">This token: {flagWords(it.flags).join(", ")}</p> : null}{ticket}</OrderSheet>
       <Sheet open={more} onClose={() => setMore(false)} title={name} keep testid="phone-more">
         <div className="-mx-4">
           <Tabs label="What to look at" value={view} onChange={setView} tabs={[{ id: "pool", label: "Vault", testid: "phone-tab-pool" }, { id: "trades", label: "Trades", testid: "phone-tab-trades" }, ...(others > 0 || wallet ? [{ id: "positions" as const, label: "Positions", count: p.rows?.length, testid: "lean-tab-positions" }] : [])]} />

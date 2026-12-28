@@ -17,7 +17,10 @@ import { isBare, isTerminal } from "./places";
 const Skip: FC<{ to: string; children: ReactNode }> = ({ to, children }) => (
   <a href={`#${to}`} data-testid={`skip-${to}`} onClick={(e) => {
     const box = document.getElementById(to); if (!box) return;
-    e.preventDefault(); (box.querySelector<HTMLElement>("input:not([disabled]):not([readonly]):not([type=range])") ?? box).focus();
+    e.preventDefault();
+    // on a phone the order is folded away: its two buttons are the way to it
+    if (box.closest("[hidden]")) return document.querySelector<HTMLElement>('[data-testid="lean-order-bar"] button:not([disabled])')?.focus();
+    (box.querySelector<HTMLElement>("input:not([disabled]):not([readonly]):not([type=range])") ?? box).focus();
   }} className={`sr-only focus:not-sr-only focus:fixed! focus:left-2 focus:top-2 focus:z-[90] focus:rounded-btn focus:border focus:border-line-strong focus:bg-raised focus:px-3! focus:py-2! focus:text-ink ${ring}`}>{children}</a>
 );
 

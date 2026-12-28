@@ -15,8 +15,8 @@ export function rangeSpan(rows: readonly RangeFigures[]): number {
 export const rangeAt = (p: number, now: number, span: number): number => 50 + Math.max(-48, Math.min(48, (away(p, now) / span) * 48));
 export const RangeRow: FC<RangeFigures & { span: number; gain: boolean | null; testid?: string; className?: string }> = ({ now, entry, liq, side, old, span, gain, testid, className = "" }) => {
   if (!now) return <span data-testid={testid} role="img" aria-label="No price now" className={`relative block h-10 ${className}`}><span className="absolute inset-x-0 top-1/2 h-px bg-line" /></span>;
-  const e = entry ? rangeAt(entry, now, span) : null, l = liq ? rangeAt(liq, now, span) : null, far = liq ? Math.abs(away(liq, now)) : null;
-  const say = `${entry ? `Entry ${percentText(Math.abs(away(entry, now)), { dp: 1 })} ${entry > now ? "above" : "below"} the ${old ? "last price" : "price now"}. ` : ""}${far !== null && side && (side === "long" ? now <= liq! : now >= liq!) ? "The price is past the liquidation." : far !== null ? `Liquidation ${percentText(far, { dp: 1 })} away.` : liq === null ? "No liquidation price." : "Liquidation not known."}`;
+  const e = entry ? rangeAt(entry, now, span) : null, l = liq != null ? rangeAt(liq, now, span) : null, far = liq != null ? Math.abs(away(liq, now)) : null, off = entry ? percentText(Math.abs(away(entry, now)), { dp: 1 }) : "";
+  const say = `${entry ? `Entry ${/[1-9]/.test(off) ? `${off} ${entry > now ? "above" : "below"}` : "at"} the ${old ? "last price" : "price now"}. ` : ""}${far !== null && side && (side === "long" ? now <= liq! : now >= liq!) ? "The price is past the liquidation." : far !== null ? `Liquidation ${percentText(far, { dp: 1 })} away.` : liq === null ? "No liquidation price." : "Liquidation not known."}`;
   return (
     <span data-testid={testid} role="img" aria-label={say} title={say} className={`relative block h-10 ${className}`}>
       <span className="absolute inset-x-0 top-1/2 h-px bg-line-strong" />

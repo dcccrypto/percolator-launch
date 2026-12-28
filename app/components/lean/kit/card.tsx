@@ -18,8 +18,8 @@ export const Card: FC<{ title?: ReactNode; count?: number; right?: ReactNode; ch
 export const Page: FC<{ title: ReactNode; sub?: ReactNode; actions?: ReactNode; children: ReactNode; width?: "text" | "full"; testid?: string }> = ({ title, sub, actions, children, width, testid }) => (
   <div data-testid={testid} data-engine="lean" className={`w-full pb-10 max-md:pb-4 ${width === "text" ? "max-w-[760px]" : "max-w-[1920px]"}`}>
     <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 px-4 pb-4 pt-6 max-md:pt-4">
-      <div className="min-w-0"><h1 className="text-title font-semibold tracking-[-0.02em] text-ink max-md:text-price">{title}</h1>{sub ? <p className="mt-1 max-w-2xl text-soft">{sub}</p> : null}</div>
-      {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      <div className="min-w-0"><h1 className="[overflow-wrap:anywhere] text-title font-semibold tracking-[-0.02em] text-ink max-md:text-price">{title}</h1>{sub ? <p className="mt-1 max-w-2xl text-soft">{sub}</p> : null}</div>
+      {actions ? <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
     {/* a line that stands alone on the page keeps the edge of the blocks */}
     <div className="flex flex-col [&>[role=alert]]:px-4 [&>[role=note]]:px-4">{children}</div>

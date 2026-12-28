@@ -46,7 +46,7 @@ const shareOf = (v: bigint, p: number): string => formatUnits(p >= 100 ? v : ((v
 /** the rent of the three accounts of a first order (seat, portfolio, the pool's record of it): what the chain asks for their size. The first two come back when the account is closed */
 const ACCOUNT_SOL = rentSol(SEAT_SIZE, PORTFOLIO_SIZE, 80).toFixed(3);
 /** reasons that the button gives in full by its own few words */
-const REPEATS = /^(Fast trading is down|The smallest order |This market has ended|Choose how much|Your wallet has no|Loading this market|This market's price feed is halted)/;
+const REPEATS = /^(Fast trading is down|The smallest order |This market has ended|Choose how much|Your wallet has no|Loading this market)/, /** and of those, the ones that are about the empty wallet: with "Get test USDC" in the button's place no other reason stands in it */ OF_WALLET = /^(Choose how much|Your wallet has no)/;
 export { CALM_MS } from "./seat-ticket/aim";
 /** how long the button says what was filled, before it is empty again */
 export const DONE_MS = 2_000;
@@ -104,7 +104,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   const o = useSeatOrder({ it, d, buys });
   const { shut, stepQ, a, faucet, connected, late, box, cashBox, inUsd, per, asset, view, noSeat, pos, held, base, walletMoney, chosen, paying, short, max, size, q, added, range, x, bet, lever, adds, turns, was, all, after, over, room, worst, from, busy, gate, stop, why, away, canSend, send, typeSize, setLever, swap, takeShare, moneyBox, liq, go, sending, said, closing, lost, flip, press: named, shown, reach, asOpened } = o;
   useTellRuler(it, buys, o);
-  /** more than there is in the wallet and here: no order, so no figures of one */ const off = short && moneyBox.less === null;
+  /** more than there is in the wallet and here, or no servers that would fill it: no order, so no figures of one */ const off = ((short || (moneyBox.tooMuch && away)) && moneyBox.less === null) || (away && !d.lane.unknown && !sending);
   /** too much for the room: one press puts in what fits. It orders nothing, and every figure beside it is that of what fits, or none */
   const less = moneyBox.less !== null && !moneyBox.locked && connected ? moneyBox.less : null, fit = less !== null ? o.preview(less, 1) : null, qs = less !== null ? fit?.q ?? null : q;
   const cost = off ? null : less !== null ? fit?.cost ?? null : o.cost, notional = off ? null : less !== null ? (fit ? (fit.q * base) / 1_000_000n : null) : o.notional;
@@ -151,7 +151,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   const liqNow = less !== null ? fit?.liq ?? null : off || (stop !== null && moneyBox.tooMuch) ? null : liq, away_ = liqNow !== null && liqNow !== "none" ? awayPct(liqNow, now) : null, liqWas = adds && held !== 0n && liqNow !== null && pos?.health && pos.health.status !== "unknown" ? liqWords(pos.health.liqPrice ?? "none", now, per) : null;
   const under = d.under && (!pos || d.under.two || d.under.forced) ? <Notice tone="warn" testid="seat-under">{underText(d.under, closeLineOf({ ...it, bySeat: true }), per, asset)} <a className="underline" href={explorerTx(d.under.sig)} target="_blank" rel="noreferrer">View</a></Notice> : null;
   const spoken = d.status ? silent ? <div hidden data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage}>{d.status.text}</div> /* read by the journeys (e2e); people and screen readers have the toast */ : <SeatStatusLine d={d} /> : null;
-  /** the button above says that fast trading is down */ const shutsAway = connected && away && !(it.unlisted || marketGroup(it) === "ended");
+  /** the button above says that fast trading is down: only then is it not said again beside the position */ const shutsAway = connected && away && !poor && !sending && !inAt && !!why?.startsWith("Fast trading is down") && !(it.unlisted || marketGroup(it) === "ended");
   const mine = onClose ? <SeatCloseLine it={it} d={d} onClose={onClose} row={row} told={shutsAway} /> : <SeatClose it={it} d={d} told={shutsAway} />;
 
   // it is over, or on no list: nothing can be opened, so there is no box for an order. What is held here is closed and taken out, and the way to another market
@@ -187,7 +187,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   /** green and red are for what opens: a side that can open nothing now, and one that only makes the position smaller, are grey */
   const dull = (long: boolean) => { const of = long ? l : s; return held !== 0n && held > 0n !== long ? !flip : shut !== null || it.halted === true || (of.room !== null && of.room < least); };
   /** the button has said it in its own words */
-  const saidThere = stop !== null && (less !== null || poor || moneyBox.tooMuch || REPEATS.test(stop));
+  const saidThere = stop !== null && (poor ? OF_WALLET.test(stop) : less !== null || (moneyBox.tooMuch && !away) || REPEATS.test(stop));
 
   return (
     <section ref={frame} data-testid="seat-ticket" aria-label="Order" className="flex flex-col gap-3 bg-panel px-4 py-3.5">
@@ -225,12 +225,12 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
           : <div className="flex justify-between gap-3"><dt className="flex items-center gap-1">spread, size cost and fee <Help label={SIZE_COST} testid="seat-size-cost-more">{sizeHelp}</Help></dt><dd className="fig">{cost ? `${pct(cost.spreadBps)} + ${pct(cost.crowdBps)} + ${pct(cost.feeBps)}` : "–"}</dd></div>}
         {closing ? null : <div className="flex justify-between gap-3"><dt>to close</dt><dd>nothing</dd></div>}
         {/* what the wallet will show, to the cent: the fees are inside the amount */}
-        {adds ? <div className="flex justify-between gap-3"><dt>Leaves your wallet, all of it included</dt><dd data-testid="seat-pays" className="fig">{uses > 0n && !short && q && less === null ? usd(paying) : "–"}</dd></div> : null}
+        {adds ? <div className="flex justify-between gap-3"><dt>Leaves your wallet, all of it included</dt><dd data-testid="seat-pays" className="fig">{uses > 0n && !short && !off && q && less === null ? usd(paying) : "–"}</dd></div> : null}
       </dl>
       <Facts className={slim}>
         <Fact label={!adds ? closing || !q ? "You close" : "Closes and opens" : held !== 0n ? "Adds" : "Position"} testid="seat-size" sub={inAll && held !== 0n ? <>in all <span data-testid="seat-size-all">{usd(inAll.value)}</span>, {leverText(tenths(inAll.levX100))}</> : qs && per !== null && (cost || !adds) ? <span data-testid={!adds && inUsd ? "seat-size-other" : undefined}>{amountText(Number(qs! * per) / 1e6)}</span> : undefined}>{notional && (cost || !adds) ? <span data-testid={!adds && !inUsd ? "seat-size-other" : undefined}>{usd(nearCent(notional))}</span> : "–"}</Fact>
         <Fact label={closing ? "Get out at" : "Get in at"} testid="seat-expected" sub={cost && !(closing && cost.offBps === 0n) ? <span data-testid="seat-off" title={`${offText(cost, buys)}. The price can move until it fills`}>{signedPct((Number(buys ? cost.offBps : -cost.offBps)) / 100)}</span> : undefined}>{cost ? <>{closing ? "" : from}{px(cost.px)}</> : "–"}</Fact>
-        {closing ? <Fact label="Stays open" testid="seat-rest">{usd(nearCent(((turns - (q ?? 0n)) * base) / 1_000_000n))}</Fact>
+        {closing ? <Fact label="Stays open" testid="seat-rest">{off ? "–" : usd(nearCent(((turns - (q ?? 0n)) * base) / 1_000_000n))}</Fact>
           : <Fact label="Funding an hour" testid="seat-funding">{hour === "none" ? "none" : hour === null || (q && !cost) ? "–" : q ? hour === 0n && pays === 0n ? "none now" : <>{hour < 0n || (hour === 0n && pays > 0n !== buys) ? "you get " : "you pay "}{(hour < 0n ? -hour : hour) < 10_000n ? "under 1¢" : usd(hour < 0n ? -hour : hour)}</> : fundingText(it, 1)}</Fact>}
       </Facts>
       </div>
@@ -240,7 +240,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         {/* what somebody has to know before the press stays with the button, also at the foot of a phone */}
         {connected ? <div className="mt-1.5 flex flex-col gap-1.5 empty:hidden">
           {aim.held ? <p data-testid="seat-held" role="alert" className="text-label text-soft">The button had just changed, so nothing was sent. Look at it and press again.</p> : null}
-          {flip && !stop ? <Line warn testid="seat-flip">{flip}</Line> : null}
+          {flip && !stop && !off ? <Line warn testid="seat-flip">{flip}</Line> : null}
           {asks ? <Loses d={d} /> : null}
           {chosen !== null && chosen < moneyBox.freeHere && adds ? <Line warn testid="seat-money-all">All {usd(moneyBox.freeHere)} that waits here stands behind this position, not only what you type. Send the rest to your wallet first to keep it apart.</Line> : null}
         </div> : null}
@@ -309,11 +309,11 @@ const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bi
   );
 };
 
-/** opening and closing are two moods: in the order box a position is one line. Only where something has to be done about it (the servers are away, a close is asked for or did not come) does the whole of it stand here */
+/** opening and closing are two moods: in the order box a position is one line. Only where something has to be done about it (the servers are away or without a price, a close is asked for or did not come) does the whole of it stand here */
 const SeatCloseLine: FC<{ it: CloseItem; d: SeatDesk; onClose: () => void; row?: ShownRow; told?: boolean }> = ({ it, d, onClose, row, told }) => {
   const f = closeFacts(it, d);
   if (!f) return null;
-  if (f.steps.includes("clear") || f.s.asked || f.byWallet || f.winners || f.endIn !== undefined || d.stuck) return <SeatClose it={it} d={d} told={told} />;
+  if (f.steps.includes("clear") || f.s.asked || f.byWallet || f.dark || f.winners || f.endIn !== undefined || d.stuck) return <SeatClose it={it} d={d} told={told} />;
   // the row of the positions table, where there is one: what a close would come to stands in its sheet
   const of = row && row.side === f.pos.side ? row : null, worth = of ? of.notional : f.worth(100), gain = of ? of.since?.pnl ?? of.pnl : f.comes;
   return (

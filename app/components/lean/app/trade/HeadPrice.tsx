@@ -30,5 +30,5 @@ const Under: FC<{ it: MarketItem }> = ({ it }) => {
     : <span data-testid="lean-change" title={s?.note ?? "The price shown against the one 24 h ago"} className={line.old ? "text-warn" : / 24h$/.test(line.text) && day !== null ? (day > 0 ? "text-long" : day < 0 ? "text-short" : "text-soft") : "text-soft"}>{line.text}</span>;
 };
 export const HeadPrice: FC<{ it: MarketItem; phone?: boolean }> = ({ it, phone }) => (
-  <span className={`fig flex shrink-0 whitespace-nowrap ${phone ? "flex-col items-end" : "items-baseline gap-2"}`}><span className="text-market font-semibold tracking-[-0.015em]">{<Price it={it} />}</span><span className="text-label font-normal"><Under it={it} /></span></span>
+  <span className={`fig flex shrink-0 whitespace-nowrap ${phone ? "flex-col items-end" : "items-baseline gap-2"}`}><span className="text-market font-semibold tracking-[-0.015em]">{/* another market's price is no rise and no fall */}<Price key={it.address.toBase58()} it={it} /></span><span className="text-label font-normal"><Under it={it} /></span></span>
 );

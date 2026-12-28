@@ -44,20 +44,20 @@ describe("market figures", () => {
     for (const Bar of [MarketBar, PhoneBar]) { render(<Bar it={it_} list={[]} nameOf={() => "X"} />); expect(text("lean-change")).toBe("−2.00% 24h"); expect(text("lean-mark")).toBe("0.003000"); expect(text("lean-market-header")).not.toContain("50.00%"); cleanup(); }
     bars.rows = [];
   });
-  it("index, volume, both sides of the open interest, funding per hour and per 8 hours", () => {
+  it("index, volume, both sides of the open interest, funding per hour in the bar and behind Info", () => {
     day.stats = { last: 50_010, change24h: 1.5, high24h: 51_000, low24h: 49_000 }; day.volume = 1234.4;
     render(<MarketBar it={item()} list={[]} nameOf={() => "BTC"} />);
     expect(text("lean-volume")).toBe("$1,234");
     expect(text("lean-oi")).toBe("L $100,000 / S $50,000"); expect(text("lean-funding")).toBe("longs pay 0.0100%");
     cleanup(); render(<MarketFigures it={item()} />);
-    expect(text("lean-index")).toBe("50,010.00"); expect(text("lean-funding-8h")).toBe("longs pay 0.080%"); expect(text("lean-high")).toBe("51,000.00"); expect(text("lean-low")).toBe("49,000.00");
+    expect(text("lean-index")).toBe("50,010.00"); expect(text("lean-funding-1h")).toBe("longs pay 0.0100%"); expect(text("lean-high")).toBe("51,000.00"); expect(text("lean-low")).toBe("49,000.00");
   });
   it("not known is a dash; nothing traded is a real zero", () => {
     render(<MarketBar it={item({ limitsInput: null, limits: null, funding: { kind: "none", rule: "" } })} list={[]} nameOf={() => "X"} />);
     for (const id of ["lean-volume", "lean-oi"]) expect(text(id)).toBe("–");
     expect(text("lean-funding")).toBe("–");
     cleanup(); render(<MarketFigures it={item({ limitsInput: null, limits: null, funding: { kind: "none", rule: "" } })} />);
-    for (const id of ["lean-index", "lean-funding-8h", "lean-high", "lean-low"]) expect(text(id)).toBe("–");
+    for (const id of ["lean-index", "lean-funding-1h", "lean-high", "lean-low"]) expect(text(id)).toBe("–");
     cleanup();
     day.volume = 0; render(<MarketBar it={item()} list={[]} nameOf={() => "X"} />);
     expect(text("lean-volume")).toBe("$0");
