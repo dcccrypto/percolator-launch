@@ -6,7 +6,7 @@
  * chain and goes on from there (state.ts); money already in is never sent again, because each transaction can land only once.
  */
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { companions } from "@percolator/lean";
+import { companions, parseMarket } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { FeedOffer, FeedRead, FeedReply } from "@/lib/feeds/client";
 import { BusyError, feedIsLive, feedProblem, readFeedAccount } from "@/lib/feeds/client";
@@ -262,6 +262,13 @@ export async function waitForPrice(d: Pick<TokenLaunchDeps, "ctx" | "sleep" | "s
   }
 }
 
+/** is the price in the market older than half of what it may be? (the keeper renews that of an empty market well before) */
+async function stands(ctx: TokenLaunchDeps["ctx"], market: PublicKey): Promise<boolean> {
+  const [info, slot] = await Promise.all([ctx.conn.getAccountInfo(market, "confirmed"), ctx.conn.getSlot("confirmed")]);
+  if (!info) throw new Error("market account not found");
+  const m = parseMarket(Buffer.from(info.data)); return (BigInt(slot) - m.lastOracleSlot) * 2n > m.maxStaleness;
+}
+
 /** `first` for the first call, a new reading for every other */
 const once = <T>(first: Promise<T> | undefined, read: () => Promise<T>) => { let f = first; return () => { const x = f; f = undefined; return x ?? read(); }; };
 const plain = (e: unknown, buffered: boolean): never => { if (e instanceof BufferSpoilt) throw new Error(BUFFER_SPOILT, { cause: e }); throw e instanceof EngineRefusal && e.code !== null && PLAIN[e.code] ? new LaunchPaused(buffered && e.code === 983 ? ROSE_BUFFERED : PLAIN[e.code], { cause: e }) : e; };
@@ -420,6 +427,11 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
       }
       return finish(await waitOpen(d, market));
     }
+  }
+  // The price was set in an earlier press. Since then its feed can have stopped: nobody can trade in a market that stands, and after its longest age anybody can end it. No USDC goes into one
+  if (st.stage === "priced") {
+    on("feed"); await goingOn(st, false, () => waitForPrice(d, st.feed!, env.pushFeed));
+    if (await readAgain(d, () => stands(ctx, market))) throw new LaunchPaused(PRICE_GONE);
   }
   on("open");
   const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, ...chosen }, { priced: true }).catch(async (e) => {
