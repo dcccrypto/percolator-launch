@@ -15,7 +15,7 @@ export function resetFeedbackLimits(): void { hits.clear(); all.length = 0; }
 const all: number[] = [];
 /** 5 per address per hour, 300 per hour overall (per instance; a webhook has its own limit behind this) */
 export function feedbackLimitOk(caller: string | null, now = Date.now(), perCaller = 5, overall = 300): boolean {
-  while (all.length && now - all[0]! >= 3_600_000) all.shift();
+  for (let i = all.length - 1; i >= 0; i--) if (now - all[i]! >= 3_600_000) all.splice(i, 1);
   if (all.length >= overall) return false;
   if (caller) {
     const l = (hits.get(caller) ?? []).filter((t) => now - t < 3_600_000);
@@ -24,6 +24,11 @@ export function feedbackLimitOk(caller: string | null, now = Date.now(), perCall
     if (hits.size > 5000) for (const [k, v] of hits) if (!v.some((t) => now - t < 3_600_000)) hits.delete(k);
   }
   all.push(now); return true;
+}
+
+/** a message that did not arrive holds its place for a minute, not for an hour: whoever was told to try again can, and nobody can hammer at a webhook that is away */
+export function feedbackFailed(caller: string | null, now = Date.now()): void {
+  for (const l of [all, caller ? hits.get(caller) : undefined]) if (l?.length) l[l.length - 1] = now - 3_600_000 + 60_000;
 }
 
 /** plain text: no control characters, no mention syntax, no link that shows another address than its own ([text](url)), bounded; null when it is not usable */

@@ -36,14 +36,14 @@ function keep(mint: string, image: TokenImage) {
 /** undefined: not looked everywhere, so not known */
 async function find(mint: string, who: string): Promise<TokenImage | null | undefined> {
   if (!firstLooks.take(who)) return undefined;
-  let failed = false;
-  const url = await tokenIconUrl(mint).catch(() => { failed = true; return null; });
-  const first = url ? await fetchImage(url) : null;
+  let failed = false; const away = () => { failed = true; };
+  const url = await tokenIconUrl(mint).catch(() => { away(); return null; });
+  const first = url ? await fetchImage(url, undefined, away) : null;
   if (first) return first;
   if (!maySecond(who)) return undefined;
   const other = await resolveTokenLogo(mint, who);
-  const second = other ? await fetchImage(other) : null;
-  // "none" is not said when the first source could not be asked
+  const second = other ? await fetchImage(other, undefined, away) : null;
+  // "none" is not said when the first source, or the host of a picture, could not be asked
   return second ?? (failed ? undefined : null);
 }
 

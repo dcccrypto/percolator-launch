@@ -4,7 +4,7 @@ import { getServerConnection } from "@/lib/server-rpc";
 import { clusterAllowsFaucet, isDevnet } from "@/app/api/lean/faucet/core";
 import { NOT_HERE, readAdmin, readIds } from "@/lib/feeds/registrar";
 import { RULES } from "@/lib/feeds/rules";
-import { qualifyingTokens } from "@/lib/feeds/tokens";
+import { QUALIFY_KEPT, qualifyingTokens } from "@/lib/feeds/tokens";
 import { failedName } from "@/lib/feeds/collect";
 import { observed } from "@/lib/obs/report/server";
 
@@ -12,9 +12,12 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
 /** the outside services allow few questions, and the price servers read from the same ones: one look in ten minutes, shared by everybody */
-const KEEP_MS = 10 * 60_000, RETRY_MS = 60_000;
+const KEEP_MS = 10 * 60_000, RETRY_MS = 60_000, /** a token that could not be checked again stays for so long after it was */ HOLD_MS = 60 * 60_000;
+/** when each token that is kept was checked */
+let checked = new Map<string, number>();
 let kept: { at: number; results: Awaited<ReturnType<typeof qualifyingTokens>> | null; whole: boolean } | null = null;
 let looking: Promise<void> | null = null;
+const fresh = (mint: string, now: number): boolean => now - (checked.get(mint) ?? -Infinity) < HOLD_MS;
 
 async function handleGet(): Promise<NextResponse> {
   if (!readIds() || !readAdmin() || !clusterAllowsFaucet()) return NextResponse.json({ error: NOT_HERE, off: true }, { status: 503 });
@@ -22,12 +25,15 @@ async function handleGet(): Promise<NextResponse> {
     looking ??= (async () => {
       try {
         if (!(await isDevnet(getServerConnection()))) return;
-        const got = await qualifyingTokens(RULES.devnet);
-        // a look that could not check everything does not take tokens away from a fuller one
-        kept = { at: Date.now(), results: got.partial && (kept?.results?.length ?? 0) > got.length ? kept!.results : got, whole: !got.partial };
+        const got = await qualifyingTokens(RULES.devnet), now = Date.now(), have = new Set(got.map((t) => t.mint));
+        // what this look says of a token counts. Only one that it could not check stays as it was, for a while
+        const held = got.partial ? (kept?.results ?? []).filter((t) => !have.has(t.mint) && (got.unchecked?.includes(t.mint) ?? true) && fresh(t.mint, now)) : [];
+        checked = new Map([...held.map((t) => [t.mint, checked.get(t.mint)!] as const), ...got.map((t) => [t.mint, now] as const)]);
+        kept = { at: now, results: [...got, ...held].slice(0, QUALIFY_KEPT), whole: !got.partial };
       } catch (e) {
         console.error(`[lean-qualifying] ${failedName(e)}`);
-        kept = { at: Date.now(), results: kept?.results ?? null, whole: false };
+        const now = Date.now(), left = kept?.results?.filter((t) => fresh(t.mint, now));
+        kept = { at: now, results: left?.length || !kept?.results?.length ? left ?? null : null, whole: false };
       } finally { looking = null; }
     })();
     await looking;
