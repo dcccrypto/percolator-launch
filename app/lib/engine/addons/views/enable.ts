@@ -7,7 +7,7 @@
  * The creator chooses the liquidity, the spread and the top leverage; the three authorities (risk, LP withdrawal, report key) are the creator's wallet.
  * `validateEnable` mirrors InitRisk's checks only to name a refusal before a prompt; the program stays the authority.
  */
-import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PORTFOLIO_SIZE, STATUS, parseMarket, parsePortfolio, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
@@ -127,13 +127,14 @@ const depositIxs = (ctx: AddonsContext, creator: PublicKey, portfolio: PublicKey
  * Open the market: the controller and the first liquidity, all or nothing. It can land once per market (InitRisk refuses a second time and takes the whole transaction with it).
  * `record`: the market's launch record, which proves the creator (1039 without it on a launched market). Signers: the creator and the fresh LP account.
  */
-export async function planOpen(ctx: AddonsContext, a: { creator: PublicKey; market: PublicKey; dials: Dials; lpAmount: bigint; record?: PublicKey | null }): Promise<EnginePlan> {
+export async function planOpen(ctx: AddonsContext, a: { creator: PublicKey; market: PublicKey; dials: Dials; lpAmount: bigint; record?: PublicKey | null; /** goes in front, in the same transaction: when it is refused no money moves */ before?: TransactionInstruction[] }): Promise<EnginePlan> {
   const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex, lp = Keypair.generate();
   const [cfg] = RC.deriveRiskCfg(prog, a.market, a.creator), [rcPda, bump] = RC.deriveRcPda(prog, cfg);
   const [cfgRent, lpRent, deposit] = await Promise.all([rentFor(ctx.conn, RC_CFG_SIZE), rentFor(ctx.conn, PORTFOLIO_SIZE), depositIxs(ctx, a.creator, lp.publicKey, a.lpAmount)]);
   return {
     label: "open the market", signers: [lp], created: cfg,
     instructions: [
+      ...(a.before ?? []),
       ...RC.prepareCfgIxs(prog, { market: a.market, creator: a.creator, payer: a.creator, lamports: cfgRent }),
       SystemProgram.createAccount({ fromPubkey: a.creator, newAccountPubkey: lp.publicKey, lamports: lpRent, space: PORTFOLIO_SIZE, programId: p }),
       RC.initRisk(prog, { cfg, payer: a.creator, percolator: p, dex, market: a.market, lpPortfolio: lp.publicKey, rcPda, bump, dials: a.dials, ...(a.record ? { launcherRecord: a.record } : {}) }),
@@ -296,7 +297,7 @@ export const depositUnclear = (market: PublicKey): boolean => Date.now() - refil
  * Open a market that exists, or (`refill`) put liquidity back into one that was emptied: one wallet prompt, decided by what the chain shows now. An open market is left alone.
  * `priced`: the caller has just seen the price step confirmed.
  */
-export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { read?: Read; priced?: boolean } = {}): Promise<EnableResult> {
+export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { read?: Read; priced?: boolean; before?: TransactionInstruction[] } = {}): Promise<EnableResult> {
   if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can open it: this wallet did not create the market.");
   const read = deps.read ?? readEnableChain, st = await readAgain(d, () => read(d.ctx, a.market, a.creator));
   if (st.closed) throw new Error(MARKET_CLOSED);
@@ -308,7 +309,7 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   const dials = defaultDials(st.market, a.creator, a), bad = validateEnable({ market: st.market, dials, lpAmount: a.lpAmount, walletBalance: st.walletBalance });
   const relevant = st.stage === "no-risk" ? bad : bad.filter((r) => r.name === "walletBalanceLow" || r.name === "lpAmountZero" || r.name === "lpAmountLow");
   if (relevant.length) throw refusalError(relevant);
-  const plan = () => readAgain(d, () => st.cfg ? planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record }));
+  const plan = () => readAgain(d, () => st.cfg ? planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record, before: deps.before }));
   if (!st.cfg) {
     const { signature } = await runPlan(d, "Opening the market…", plan).catch(plainSetupRefusal("init-risk"));
     return { signatures: [signature], state: await waitOpen(d, a.market, read) };

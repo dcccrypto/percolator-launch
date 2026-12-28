@@ -18,8 +18,8 @@ import { invalidateDeduped } from "../../poll";
 import { rentFor } from "../../rent";
 import { slotsToText } from "../../slot-time";
 import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
-import { BufferSpoilt, planAccounts, planFeedRent, planMarket, planPrice, planRehearsal, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
-import type { Transaction } from "@solana/web3.js";
+import { BufferSpoilt, planAccounts, planFeedRent, planMarket, planPrice, planRehearsal, priceNow, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
+import type { Transaction, TransactionInstruction } from "@solana/web3.js";
 import { atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast, prewarmTxLanding } from "@/lib/tx";
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { launchSol, rentPerByte, solUp } from "./cost";
@@ -244,6 +244,13 @@ async function startFeed(d: TokenLaunchDeps, mint: string, paid: boolean): Promi
   }
 }
 
+/** one look: does this feed have a price now? A read that fails is no "yes" */
+async function feedLives(d: Pick<TokenLaunchDeps, "ctx">, feed: PublicKey, program: PublicKey): Promise<boolean> {
+  try {
+    const [info, slot] = await Promise.all([d.ctx.conn.getAccountInfo(feed, "confirmed"), d.ctx.conn.getSlot("confirmed")]);
+    return !!info && info.owner.equals(program) && feedIsLive(readFeedAccount(info.data, BigInt(slot)), BigInt(slot));
+  } catch { return false; }
+}
 /** until two of three pushers agree and the program has a price a market can start on */
 export async function waitForPrice(d: Pick<TokenLaunchDeps, "ctx" | "sleep" | "stopped" | "onFeed" | "now">, feed: PublicKey, program: PublicKey): Promise<FeedRead> {
   const end = (d.now ?? Date.now)() + FIRST_PRICE_MS, sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -421,12 +428,23 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
       return finish(await waitOpen(d, market));
     }
   }
+  let before: TransactionInstruction[] = [];
+  if (st.stage === "priced") {
+    // left with its price set, perhaps yesterday: the vault is filled only while the token has a price, and the market takes that price in the same transaction. One without the other moves nothing
+    if (!(await feedLives(d, st.feed!, env.pushFeed))) {
+      on("feed");
+      const o = await goingOn(st, true, async () => offer(await d.feed(a.mint, true)));
+      await goingOn(st, false, async () => { await readyFeed(d, env, a.mint, o, signatures, true); await waitForPrice(d, st.feed!, env.pushFeed); });
+    }
+    before = [priceNow(env, st.relay!, market, st.feed!)];
+  }
   on("open");
-  const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, ...chosen }, { priced: true }).catch(async (e) => {
+  const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, ...chosen }, { priced: true, before }).catch(async (e) => {
     // another tab opened it while this one was at it: the chain opens a market once, so nothing was paid here
     const now = await readEnableChain(ctx, market, creator).catch(() => null);
     if (now?.stage === "ready") return { signatures: [], state: now };
-    throw e;
+    // the price that goes in with the money stopped in the last moment
+    return e instanceof EngineRefusal && [300, 301, 965].includes(e.code ?? 0) ? plain(e, true) : Promise.reject(e);
   });
   signatures.push(...opened.signatures);
   return finish(opened.state);
