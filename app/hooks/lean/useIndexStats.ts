@@ -20,7 +20,7 @@ const get = async <T,>(u: string): Promise<T> => { const r = await fetch(u); if 
 const OFTEN = { refreshInterval: 60_000, dedupingInterval: 30_000, revalidateOnFocus: false, keepPreviousData: true };
 
 export function useIndexStats(): { /** the first answer is still on its way: a bar, not a dash */ pending: boolean; sparkOf: (it: Of) => SparkLine | null; forMarket: (it: Of) => DayStats | null; volumeOf: (it: Pick<MarketItem, "address">) => number | null } {
-  const { data, error } = useSWR("/api/lean/index-stats", get<{ stats?: Record<string, IndexStats | null>; tokens?: Record<string, number>; lines?: Record<string, SparkLine>; volume?: Record<string, number> | null }>, OFTEN);
+  const { data, error } = useSWR("/api/lean/index-stats", get<{ stats?: Record<string, IndexStats | null>; tokens?: Record<string, number>; lines?: Record<string, SparkLine>; volume?: Record<string, number | null> | null }>, OFTEN);
   const { data: day } = useSWR("/api/lean/day", get<{ markets?: Record<string, OwnDay> | null } | null>, OFTEN);
   const ownOf = useCallback((it: Of): OwnDay | null => (it.address ? day?.markets?.[it.address.toBase58()] ?? null : null), [day]);
   const outsideOf = useCallback((it: Of): DayStats | null => {
@@ -38,7 +38,7 @@ export function useIndexStats(): { /** the first answer is still on its way: a b
     if (outside && outside.change24h !== null) return { ...outside, note: `From an outside price source: our own record of this market is ${own.hours} h old` };
     return own.since === null || own.hours < 1 ? outside : { ...outside, change24h: own.since, note: `Since our first price of it, ${own.hours} h ago` };
   }, [ownOf, outsideOf, ours]);
-  const volumeOf = useCallback((it: Pick<MarketItem, "address">) => (data?.volume ? data.volume[it.address.toBase58()] ?? 0 : null), [data]);
+  const volumeOf = useCallback((it: Pick<MarketItem, "address">) => { const v = data?.volume?.[it.address.toBase58()]; return !data?.volume || v === null ? null : v ?? 0; }, [data]);
   // outside: by mint for a token, by symbol for a major, and for a major only when its figures are this market's
   const sparkOf = useCallback((it: Of): SparkLine | null => {
     const own = ownOf(it), outside = it.mint ? data?.lines?.[it.mint] ?? null : it.asset && outsideOf(it) ? data?.lines?.[it.asset] ?? null : null;
