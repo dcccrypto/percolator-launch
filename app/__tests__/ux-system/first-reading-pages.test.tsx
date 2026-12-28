@@ -123,6 +123,13 @@ describe("analytics", () => {
   });
 });
 
+describe("a trade without a size or a price (first update)", () => {
+  it("makes the volume of its market not known: a dash, neither $0 nor three dots", () => {
+    const it0 = makeItem("AAA"), a = it0.address.toBase58(); state.items = [it0]; state.trades = [{ tx_signature: "x", slab_address: a, size: null, price: 2, created_at: new Date().toISOString(), side: "long", leg_index: 0 }];
+    render(<LeanAnalytics market={a} />); expect(screen.getByTestId("lean-analytics-volume").textContent).toBe("–"); expect(screen.getByTestId("lean-analytics-trades").textContent).toBe("1");
+  });
+});
+
 describe("stake", () => {
   it("what somebody has to know before staking stands where the money goes in", async () => { const a = makeItem("AAA"); state.items = [a]; state.funds = [fund(a)]; stake(); fireEvent.click((await screen.findAllByTestId("fund-open"))[0]!); expect((await screen.findByTestId("fund-box")).textContent).toContain(FUND_FINE); });
   it("does not say \"each fund\" where an ended one in the list has other terms", async () => {

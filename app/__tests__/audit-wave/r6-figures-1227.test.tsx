@@ -50,7 +50,7 @@ describe("3: the vault's part of the fees that is not paid in yet", () => {
   const lp = key().toBase58(), launcher = key().toBase58(), paid = (amount: bigint, detail: object = {}) => ({ kind: "collateral_deposit", subject: lp, amount: `${amount}`, detail });
   it.each([["before the payout", 0n, 15_360_000n], ["after it", 15_360_000n, 0n]] as const)("is in the creator's net once: %s", (_n, went, waits) => {
     h.events = [paid(20_000n * U), ...(went ? [paid(went, { via_cpi: true, parent_program: launcher })] : [])];
-    fresh(<Result sent={[]} pool={20_108n * U + went} worth={20_108n * U + went} lpPortfolio={lp} launcher={launcher} fees={3_840_000n} waits={waits} chart={null} />);
+    fresh(<Result sent={[]} pool={20_108n * U + went} worth={20_108n * U + went} lpPortfolio={lp} launcher={launcher} fees={3_840_000n} waits={waits} />);
     expect(text("creator-result-net")).toBe("+$127.20"); expect(text("creator-result-put")).toBe("$20,000.00"); if (waits) expect(text("creator-result-waits")).toBe("$15.36"); else expect(screen.queryByTestId("creator-result-waits")).toBeNull();
   });
   const Sum = () => { const p = usePortfolio(); return <p data-testid="sum">{String(p.inMarkets)}</p>; };

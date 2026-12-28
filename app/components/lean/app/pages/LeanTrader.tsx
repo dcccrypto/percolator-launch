@@ -6,6 +6,7 @@ import { Link } from "@/components/lean/kit/link";
 import { useParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
+import { noTrade, tradedOf } from "@/lib/engine/index/trade-rows";
 import { useLeanApp } from "../LeanAppProvider";
 import { StatusBadge, useOrderedMarkets } from "../shared";
 import { Trades } from "../terminal/Trades";
@@ -23,15 +24,15 @@ function Profile({ wallet }: { wallet: string }) {
   const s = useMemo(() => {
     const rows = t.rows;
     if (!rows) return null;
-    let vol = 0, first: number | null = null, last: number | null = null;
+    const trades = rows.filter((r) => !noTrade(r)), sum = tradedOf(trades);
+    let first: number | null = null, last: number | null = null;
     const mk = new Set<string>();
-    for (const r of rows) {
-      if (r.size !== null && r.price !== null) vol += Math.abs(Number(r.size)) / 1e6 * r.price;
+    for (const r of trades) {
       mk.add(r.slab_address);
       const at = r.created_at ? Date.parse(r.created_at) : NaN;
       if (!Number.isNaN(at)) { first = first === null ? at : Math.min(first, at); last = last === null ? at : Math.max(last, at); }
     }
-    return { count: rows.length, vol, markets: mk.size, first: first === null ? undefined : new Date(first).toISOString(), last: last === null ? undefined : new Date(last).toISOString() };
+    return { count: sum.n, vol: sum.usd, markets: mk.size, first: first === null ? undefined : new Date(first).toISOString(), last: last === null ? undefined : new Date(last).toISOString() };
   }, [t.rows]);
   const created = m.ordered.filter((it) => it.creator?.toBase58() === wallet);
   const capped = (t.rows?.length ?? 0) >= 500;
@@ -42,7 +43,7 @@ function Profile({ wallet }: { wallet: string }) {
         {t.error && !s ? <p className="text-soft">{t.error}</p> : (
           <StatGrid cols={5}>
             <Stat label="Trades" testid="lean-trader-trades" value={s ? `${s.count}${capped ? "+" : ""}` : "…"} />
-            <Stat label="Volume" testid="lean-trader-volume" value={s ? moneyText(s.vol, { whole: s.vol >= 1_000 }) : "…"} />
+            <Stat label="Volume" testid="lean-trader-volume" value={s ? moneyText(s.vol, { whole: (s.vol ?? 0) >= 1_000 }) : "…"} />
             <Stat label="Markets traded" testid="lean-trader-markets" value={s ? String(s.markets) : "…"} />
             <Stat label="First trade" testid="lean-trader-first" value={s ? <span className="font-sans text-body">{fmtTime(s.first)}</span> : "…"} />
             <Stat label="Last trade" testid="lean-trader-last" value={s ? <span className="font-sans text-body">{fmtTime(s.last)}</span> : "…"} />

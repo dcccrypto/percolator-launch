@@ -274,7 +274,8 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
           <Fact label={buys ? "You pay at most" : "You get at least"} testid="seat-worst">{q && !gate.block && !off && less === null ? boxLimit(worst, buys, per) : "–"}</Fact>
           <Fact label="Price now" testid="seat-price">{px(now)}{it.tokenPrice && d.lane.prices.length === 0 ? ` · ${priceAgeText(it.tokenPrice)}` : ""}</Fact>
           {lost && <Fact label="Money behind it" testid="seat-margin">{less !== null ? (fit ? usd(fit.left) : "–") : !off && (all ?? after) ? usd((all ?? after)!.left) : "–"}</Fact>}
-          {room !== null && <Fact label={buys ? "Room to long" : "Room to short"} testid="seat-room">{usd(room, 0)}</Fact>}
+          {/* of the vault, for somebody who holds nothing: a turn is ended by its own money sooner */}
+          {room !== null && !flip && <Fact label={buys ? "Room to long" : "Room to short"} testid="seat-room">{usd(room, 0)}</Fact>}
           <PoolFacts spread={cost ? pct(cost.spreadBps) : it.limits ? pct(it.limits.spreadBps) : undefined} sizeCost={cost ? `${cost.crowdBps > 0n ? "+" : ""}${pct(cost.crowdBps)}` : undefined} sizeSide={buys ? "long" : "short"} sizeHelp={sizeHelp} costs={!!cost && cost.crowdBps > 0n} buffer={it.coreState?.buffer ?? null} />
         </Facts>
         <p>A price worse than the first line is refused: nothing happens, and it costs nothing. The spread and the size cost go into this market&apos;s vault; {flip ? "an order that only closes pays neither, this one pays them on all of it." : "closing pays neither."}{adds ? " Closing sends your money back to your wallet, with one approval." : ""}</p>
@@ -335,7 +336,7 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk; /** the page has said a
 const CloseBox: FC<{ it: CloseItem; d: SeatDesk; f: CloseFacts; told?: boolean }> = ({ it, d, f, told }) => {
   const { per, px, pos, s, steps, endIn, ended, buys, base, worst, askLimit, off, gap, far, way, worth, winners, cost, byWallet, dark, so, comes, at, entry } = f;
   // all of it, until somebody chooses a part. A part that the servers would not take is not offered
-  const parts = ([25, 50, 100] as const).filter((x) => x === 100 || !partTooSmall(worth(x), d.lane.minUsd)), [picked, setShare] = useState<25 | 50 | 100>(100), share = picked, /** the price has made the chosen part too small: it never becomes all of it by itself */ tiny = !parts.includes(picked), box = useRef<HTMLDivElement>(null), first = useFirstTap(off || (tiny && !byWallet));
+  const parts = ([25, 50, 100] as const).filter((x) => x === 100 || !partTooSmall(worth(x), d.lane.minUsd)), [picked, setShare] = useState<25 | 50 | 100>(100), share = picked, /** the price has made the chosen part too small: it never becomes all of it by itself */ tiny = !byWallet && !parts.includes(picked), box = useRef<HTMLDivElement>(null), first = useFirstTap(off || tiny);
   const gets = cost ? d.comes?.((pos.size * BigInt(share)) / 100n, cost.px) ?? null : null;
   if (steps.includes("clear")) return (
     <div data-testid={ended ? "seat-ended" : "seat-nothing-left"}>
@@ -384,7 +385,7 @@ const CloseBox: FC<{ it: CloseItem; d: SeatDesk; f: CloseFacts; told?: boolean }
   ) : null;
   const shares = !byWallet && (parts.length > 1 || tiny) && <Quick label="How much of the position" disabled={off} items={parts.map((x) => ({ label: x === 100 ? "All" : `${x}%`, testid: `seat-close-${x}`, say: x === 100 ? "Close all of it" : `Close ${x}% of the position`, on: x === share, onPick: () => setShare(x) }))} />;
   const go = (
-    <Button key={byWallet ? "wallet" : "servers"} /* two ways, two buttons: one does not become the other under a finger */ onPointerDown={(e) => first.down(box.current ?? e.currentTarget)} kind={byWallet || !dark ? "act" : "plain"} size={dark ? "m" : "l"} full data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off || (tiny && !byWallet)} busy={d.busy === "close" || d.busy === "ask" || (d.busy === "withdraw" && !d.outWaits)} busyText={d.busy === "close" ? cost ? `Closing at about ${boxPrice(cost.px, per)}` : "Closing" : "Confirm in your wallet"} onClick={() => { if (first.ok()) void (byWallet ? d.askClose(askLimit) : d.close(it.markPrice, share)); }}>
+    <Button key={byWallet ? "wallet" : "servers"} /* two ways, two buttons: one does not become the other under a finger */ onPointerDown={(e) => first.down(box.current ?? e.currentTarget)} kind={byWallet || !dark ? "act" : "plain"} size={dark ? "m" : "l"} full data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off || tiny} busy={d.busy === "close" || d.busy === "ask" || (d.busy === "withdraw" && !d.outWaits)} busyText={d.busy === "close" ? cost ? `Closing at about ${boxPrice(cost.px, per)}` : "Closing" : "Confirm in your wallet"} onClick={() => { if (first.ok()) void (byWallet ? d.askClose(askLimit) : d.close(it.markPrice, share)); }}>
       {byWallet ? "Close with your wallet" : tiny ? "That part is too small now" : `${dark ? "Try the servers: close" : "Close"} ${share === 100 ? "all" : `${share}%`}`}
     </Button>
   );

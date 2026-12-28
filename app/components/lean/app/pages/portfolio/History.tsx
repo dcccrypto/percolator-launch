@@ -69,7 +69,7 @@ export const History: FC<{ trader: string; named: Named; /** how many are shown 
                 <div className="fig shrink-0 text-right">
                   <div className="text-cell">{worth(t)}</div>
                   {/* the token count and price need the market's unit: without it no number rather than one in the wrong unit */}
-                  <div className="text-label text-soft">{n.per === null || t.size === null || t.price === null ? "–" : `${tokenQtyText(BigInt(t.size), n.per)}`}{n.per === null || t.size === null || t.price === null ? null : <span className="max-[359px]:hidden"> at {priceText(t.price / Number(n.per), { unit: true })}</span>}</div>
+                  <div className="text-label text-soft">{n.per === null || t.size === null ? "–" : `${tokenQtyText(BigInt(t.size), n.per)}`}{n.per === null || t.size === null || t.price === null ? null : <span className="max-[359px]:hidden"> at {priceText(t.price / Number(n.per), { unit: true })}</span>}</div>
                 </div>
               </li>
             );

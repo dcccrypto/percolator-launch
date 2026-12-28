@@ -14,6 +14,7 @@ import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer
 import { flagWords, shortMint } from "@/lib/feeds/client";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { marketWarnings } from "@/lib/engine/addons/views/user-price";
+import { tradedOf, withRow, type Traded } from "@/lib/engine/index/trade-rows";
 import { SidesBar, type Sides } from "../../scale";
 import { useLeanApp } from "../LeanAppProvider";
 import { FUNDING_SAYS, fundingText, maxLevText, openInterestNotional, openInterestSides, stateOf, useLiquidations, useOrderedMarkets } from "../shared";
@@ -26,7 +27,6 @@ import { MarkPx } from "../displayMarks";
 
 const U = 1_000_000n;
 const DAY = 24 * 3600 * 1000;
-const notionalOf = (t: IndexerTrade): number => (t.size === null || t.price === null ? 0 : (Math.abs(Number(t.size)) / 1e6) * t.price);
 const within24h = (t: IndexerTrade): boolean => !!t.created_at && Date.now() - Date.parse(t.created_at) <= DAY;
 const pct = (v: bigint, dp = 2): string => `${(Number(v) / 100).toFixed(dp)}%`;
 /** what traders hold on each side, in dollars; without a price it is not known */
@@ -76,14 +76,13 @@ const NoHistory: FC = () => <Notice testid="lean-analytics-no-history" className
 function MarketAnalytics({ it }: { it: MarketItem }) {
   const addr = it.address.toBase58();
   const t = useIndexerTrades({ market: addr, limit: 500 });
-  const day = t.rows?.filter(within24h);
-  const vol = day?.reduce((s, r) => s + notionalOf(r), 0);
+  const day = t.rows && tradedOf(t.rows.filter(within24h));
   const line = closeLineOf(it);
   const lim = it.limits, unit = it.asset ?? "tokens", per = tokensPer(it), sides = sidesOf(it);
   // as in the market list: "full", "none" where nothing can be opened now, a dash without a price
   const room = (buys: boolean) => { const said = roomText(it, buys, false), q = roomOf(it, buys); return said.startsWith("$") && q !== null ? <>{said} <span className="font-normal text-soft">{tokenQtyText((q * U) / it.markPrice, per, 3)} {unit}</span></> : said; };
   const state = stateOf(it);
-  const soon = <T,>(v: T | undefined): T | null | undefined => v ?? (t.error ? null : undefined);
+  const soon = <T,>(v: T | undefined): T | null | undefined => (v !== undefined ? v : t.error ? null : undefined);
   return (
     <>
       <div data-testid="lean-analytics-stats">
@@ -97,8 +96,8 @@ function MarketAnalytics({ it }: { it: MarketItem }) {
           <Stat label="Leverage" testid="lean-analytics-maxlev">{maxLevText(it)}</Stat>
           <Stat label="Your money" testid="lean-analytics-margins" help="The part of a position's size that has to be your own money: when it opens, and at least while it is open.">{it.margins ? <>{pct(it.margins.imBps, 1)} to open, <span className="whitespace-nowrap">{pct(line!, 1)} to keep</span></> : "–"}</Stat>
           <Stat label="Trading fee" testid="lean-analytics-fee">{it.margins ? pct(it.margins.tradeFeeBps) : "–"}</Stat>
-          {t.enabled ? <Stat label="Volume 24h" testid="lean-analytics-volume" help="From the latest 500 trades."><Figure kind="money" whole v={soon(vol)} /></Stat> : null}
-          {t.enabled ? <Stat label="Trades 24h" testid="lean-analytics-trades"><Count n={soon(day?.length)} /></Stat> : null}
+          {t.enabled ? <Stat label="Volume 24h" testid="lean-analytics-volume" help="From the latest 500 trades."><Figure kind="money" whole v={soon(day && day.usd)} /></Stat> : null}
+          {t.enabled ? <Stat label="Trades 24h" testid="lean-analytics-trades"><Count n={soon(day?.n)} /></Stat> : null}
         </Row>
       </div>
       {!t.enabled ? <NoHistory /> : (
@@ -118,22 +117,21 @@ function Overview() {
   const liq = useLiquidations({});
   const live = m.ordered.filter((x) => marketGroup(x) === "live");
   const stats = useMemo(() => {
-    const per = new Map<string, { vol: number; n: number }>();
+    const per = new Map<string, Traded>();
     for (const r of t.rows ?? []) {
       if (!within24h(r)) continue;
-      const e = per.get(r.slab_address) ?? { vol: 0, n: 0 };
-      e.vol += notionalOf(r); e.n += 1; per.set(r.slab_address, e);
+      per.set(r.slab_address, withRow(per.get(r.slab_address), r));
     }
     return per;
   }, [t.rows]);
-  const totalVol = [...stats.values()].reduce((s, e) => s + e.vol, 0), totalN = [...stats.values()].reduce((s, e) => s + e.n, 0);
+  const totalVol = [...stats.values()].reduce<number | null>((s, e) => (s === null || e.usd === null ? null : s + e.usd), 0), totalN = [...stats.values()].reduce((s, e) => s + e.n, 0);
   // what is not known is not counted as nothing: the line under the sum says how many markets are in it
   const held = live.flatMap((it) => { const v = it.markPrice > 0n ? openInterestNotional(it) : null; return v === null ? [] : [v]; }), oi = held.reduce((s, v) => s + v, 0n);
   // of a part there are no true lengths: a market that is not known takes the bar away
   const each = live.map(sidesOf), all = each.length && each.every((x) => x !== null) ? each.reduce<Sides>((s, x) => ({ long: s.long + x!.long, short: s.short + x!.short }), { long: 0n, short: 0n }) : null;
   const shownRows = m.ordered.filter((x) => marketGroup(x) === "live" || (stats.get(x.address.toBase58())?.n ?? 0) > 0);
   const hidden = m.ordered.length - shownRows.length;
-  const of = (it: MarketItem) => (t.rows ? stats.get(it.address.toBase58()) ?? { vol: 0, n: 0 } : t.error ? null : undefined);
+  const of = (it: MarketItem) => (t.rows ? stats.get(it.address.toBase58()) ?? { usd: 0, n: 0 } : t.error ? null : undefined);
   const most = shownRows.reduce((s, it) => { const x = sidesOf(it); return x && x.long + x.short > s ? x.long + x.short : s; }, 0n);
   const columns: Column<MarketItem>[] = [
     { id: "market", label: "Market", phone: "lead", sort: (it) => m.nameOf(it), cell: (it) => { const s = stateOf(it); return (
@@ -146,7 +144,7 @@ function Overview() {
     { id: "sides", label: "Long and short", title: "The length is what traders hold, against the largest market of the list", align: "left", width: "28%", phone: "foot", cell: (it) => { const x = sidesOf(it); return x && !(x.long + x.short) ? <span className="sr-only">nothing held</span> : <span className="block md:min-w-32"><SidesBar v={x} of={most} className="max-md:my-1" /></span>; } },
     { id: "funding", label: "Funding 1h", from: "lg", phone: "hide", title: FUNDING_SAYS, sort: (it) => (it.funding.kind === "relay" ? it.funding.rateE6 : null), cell: (it) => <span className="fig text-cell">{fundingText(it, 1)}</span> },
     ...(t.enabled ? [
-      { id: "volume", label: "Volume 24h", sort: (it) => of(it)?.vol, cell: (it) => <Figure kind="money" whole v={of(it) && of(it)!.vol} /> },
+      { id: "volume", label: "Volume 24h", sort: (it) => of(it)?.usd, cell: (it) => <Figure kind="money" whole v={of(it) && of(it)!.usd} /> },
       { id: "trades", label: "Trades 24h", sort: (it) => of(it)?.n, cell: (it) => <Count n={of(it) && of(it)!.n} /> },
     ] satisfies Column<MarketItem>[] : []),
   ];

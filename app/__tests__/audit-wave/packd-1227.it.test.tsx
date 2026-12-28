@@ -71,7 +71,7 @@ it.skipIf(!SDK).each([[197n, "150"], [196n, "40"], [199n, "8"]] as const)("other
   const s = await scene(CAP), t = await s.trader(); await t.put(U); await fill(s, true, usd * U); const r = await ask(s, t, true, type, CAP); expect(r).toMatchObject({ offer: null, sends: false, fills: false, code: 1051, why: "No room right now" }); expect(r.stop).toMatch(/^This side of the market is full right now\. More room opens as others close\. The limit follows/);
 }, 90_000);
 
-const FAR = "Too much to turn round now. Try a smaller amount, or close first.";
+const FAR = "Too much to turn round now. Try a smaller amount, or close first.", NONE = "You cannot turn round now. Close first.";
 /** a position that is turned round, first with far too much, in dollars or in tokens: what is said; then with `more` dollars beyond what is held: what the box and the programs say to that, or, where the box refuses, the programs to 3 % more of it */
 async function turned(s: W, t: T, cap: bigint, tokens: boolean, o: { /** the servers' price beside the market's own, in bps */ off?: number; feeless?: boolean; more?: number } = {}) {
   if (o.off !== undefined) s.desk.price = (s.mark() * BigInt(10_000 + o.off)) / 10_000n;
@@ -91,8 +91,8 @@ it.skipIf(!SDK).each([[1_000n, 140, 25, 1.7, 100_000n], [2_500n, 0, 100, 1.2, 10
     expect(await turned(s, t, cap, tokens), `long ${long} tokens ${tokens}`).toMatchObject({ said: FAR, why: "Too large right now", sent0: false, inUsd: !tokens, stop: null, sends: true, flips: true, fills: true });
   }
 }, 180_000);
-it.skipIf(!SDK).each([[199n, 300], [197n, 0]] as const)("a position turned round, others hold %i of the other side's 200, the price up %i bps: no room for the smallest order there, nothing opens, the same is said", async (usd, move) => {
-  const s = await scene(CAP), t = await s.trader(); await t.put(80n * U); expect(await t.order((60n * U * U) / s.mark(), false)).toMatchObject({ ok: true }); await fill(s, true, usd * U); up(s, move); expect(await turned(s, t, CAP, false)).toMatchObject({ said: FAR, sent0: false, stop: FAR, sends: false, missed: false });
+it.skipIf(!SDK).each([[199n, 300, NONE], [197n, 0, FAR]] as const)("a position turned round, others hold %i of the other side's 200, the price up %i bps: no room for the smallest order there, nothing opens, and a smaller amount is advised only where a dollar or more would go", async (usd, move, said) => {
+  const s = await scene(CAP), t = await s.trader(); await t.put(80n * U); expect(await t.order((60n * U * U) / s.mark(), false)).toMatchObject({ ok: true }); await fill(s, true, usd * U); up(s, move); expect(await turned(s, t, CAP, false)).toMatchObject({ said, sent0: false, stop: said, sends: false, missed: false });
 }, 60_000);
 /** a position of `own` dollars with `money` behind it, on a side for 500 */
 const position = async (own: bigint, money: bigint, long: boolean) => { const s = await scene(500n * U, 20_000n), t = await s.trader(); await t.put(money * U); expect(await t.order((own * U * U) / s.mark(), long)).toMatchObject({ ok: true }); return { s, t }; };
@@ -104,7 +104,7 @@ it.skipIf(!SDK).each([[true, -150], [true, -300], [false, 150], [false, 300]] as
 }, 120_000);
 it.skipIf(!SDK)("a position whose loss has taken all its money, turned round: far too much and a little are refused with the same words, never with a dead button alone", async () => {
   const { s, t } = await position(60n, 32n, true); for (let to = 60n; to >= 30n; to -= 3n) { s.walk(to * U); if ((await t.view())!.account.equity <= 0n) break; } expect((await t.view())!.account.equity).toBeLessThanOrEqual(0n);
-  for (const tokens of [false, true]) expect(await turned(s, t, 500n * U, tokens)).toMatchObject({ said: FAR, sent0: false, stop: FAR, sends: false, missed: false, why: "Too large right now" });
+  for (const tokens of [false, true]) expect(await turned(s, t, 500n * U, tokens)).toMatchObject({ said: "You cannot turn round now.", sent0: false, stop: "You cannot turn round now.", sends: false, missed: false, why: "Not possible right now" });
   // Core takes no close of an account that owes more than it has: a liquidation ends it (limits.md)
   expect(await ask(s, t, false, "10", 500n * U)).toMatchObject({ stop: null, sends: true, fills: false, code: 107 });
 }, 90_000);

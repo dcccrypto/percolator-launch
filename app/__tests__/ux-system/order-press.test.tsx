@@ -72,7 +72,7 @@ describe("too much for the room: the button offers what fits", () => {
   });
   it("what the button says about a wrong amount is said aloud too, and the way out of a part that is too small is in sight", () => {
     render(<Page d={desk()} />); type("1,5"); expect(screen.getByRole("alert").textContent).toBe("Use a dot for decimals, like 1.5, and no commas."); type("9999"); expect(screen.getByRole("alert").textContent).toBe("You have $5,000.00 to use"); type("50"); expect(screen.queryByRole("alert")).toBeNull(); cleanup(); __forgetTypedForTest();
-    render(<Page d={desk({ view: held("long", U), mayTrade: true })} />); fireEvent.click(el("seat-side-short")); type("0.5", "seat-size-input"); expect(text("seat-submit")).toBe("That part is too small"); expect(text("seat-stop")).toMatch(/All of it can always be closed/); expect(el("seat-stop").className).not.toMatch(/sr-only/);
+    render(<Page d={desk({ view: held("long", U), mayTrade: true })} />); fireEvent.click(el("seat-side-short")); type("0.5", "seat-size-input"); expect(text("seat-submit")).toBe("That part is too small"); expect(text("seat-stop")).toMatch(/Or close all of it/); expect(el("seat-stop").className).not.toMatch(/sr-only/);
   });
   it("a visitor whose seat nobody has read can type", () => { acc.wallet = null; render(<Page d={desk({ view: undefined })} />); type("100"); expect(text("seat-size")).toMatch(/^\$9\d/); });
   it("it is the same button at the same place, so that the finger that pressed it is on the order", () => {

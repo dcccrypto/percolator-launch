@@ -13,6 +13,7 @@ import { CreateStart, type LatestLaunch } from "./CreateStart";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button, Card, Fact, Facts, Notice } from "@/components/lean/kit";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { useOfWallet } from "@/hooks/lean/useOfWallet";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { choiceProblems, DEFAULT_BUFFER, offeredLiquidity, SPREAD, launchSol, rentPerByte, solUp as sol, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
@@ -117,6 +118,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const T = useTokenLaunch(ctx, token, onOpened), terms = T.offer?.terms ?? null;
   running.current = T.busy;
   const reset = T.reset;
+  // what was launched belongs to the wallet that pressed, like its run in useTokenLaunch: another wallet on this page must not give its market another token's name
+  const me = wallet.publicKey?.toBase58(), [sent, setSent] = useOfWallet<Launched | null>(me, null), [finishing, setFinishing] = useOfWallet(me, false), /** what the last press was for: the launch it finished, or the token of a new one */ [last, setLast] = useOfWallet(me, "");
   useEffect(() => {
     const back = () => {
       if (new URLSearchParams(window.location.search).get("mint")) { setLeft(null); return; } // Forward to a token again
@@ -126,7 +129,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     };
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
-  }, [token?.mint, reset]);
+  }, [token?.mint, reset, setSent]);
   /** back to the start page: one step back when that is where the visitor came from, else the address is just cleared */
   const leave = () => {
     setLeft(token?.mint ?? mint ?? null); setToken(null); setSent(null); T.reset();
@@ -144,7 +147,6 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const flags = terms?.flags ?? token?.check.flags ?? [];
   /** a tick is asked only where the name copies a known token; an unverified one is said to be so, with its whole address (F35) */
   const mustTick = flags.includes("copycat"), asked = mustTick && T.offer?.phase === "ready";
-  const [sent, setSent] = useState<Launched | null>(null), [finishing, setFinishing] = useState(false), /** what the last press was for: the launch it finished, or the token of a new one */ [last, setLast] = useState("");
   /** a press: what goes out is kept for the page that follows it */
   const press = (c: TokenChoices, of: { mint: string; symbol: string; resume?: string }, exact = true) => {
     const picked = token?.mint === of.mint ? token : null;
@@ -233,7 +235,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
               <h2 className="truncate text-market font-semibold text-ink">{token.symbol} <span className="text-body font-normal text-soft">{token.name}</span></h2>
               <div className="text-soft"><MintChip mint={token.mint} /></div>
             </div>
-            {!T.busy && <Button aria-label="Choose another token" data-testid="launch-change" className="md:ml-6" onClick={leave}>Change</Button>}
+            {!T.busy && <Button aria-label="Change the token" data-testid="launch-change" className="md:ml-6" onClick={leave}>Change</Button>}
           </div>
           {/* with a wallet the button says this */}
           {T.offer?.phase === "asking" && !wallet.publicKey && <p data-testid="launch-asking" role="status" className="mt-2 text-soft">Checking the token…</p>}

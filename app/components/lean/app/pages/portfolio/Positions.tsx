@@ -96,7 +96,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
               {idle.map(({ it, worth }) => { const k = it.address.toBase58(), n = worth === null && kept.current ? kept.current.as : named(k), name = n.name; return (
                 <li key={k} data-testid="portfolio-idle" data-market={k} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-4 py-1.5">
                   <MarketLabel text="s" size={20} it={{ ...it, mint: n.mint ?? it.mint }} name={name} href={`/trade/${k}`} sub={<>{worth === null ? null : "Waiting for you"}{name === UNNAMED ? <>{worth === null ? null : " · "}<AddressLine bare address={k} label="address" /></> : null}</>} />
-                  {worth === null ? null : <span className="flex items-center gap-2"><span className="fig text-cell">{money(worth)}</span><Button size="s" aria-label={`Send the money in ${name} to your wallet`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={(e) => toggle(k, e.currentTarget, true)}>Send to wallet</Button></span>}
+                  {worth === null ? null : <span className="flex items-center gap-2"><span className="fig text-cell">{money(worth)}</span><Button size="s" aria-label={`Send to wallet: the money in ${name}`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={(e) => toggle(k, e.currentTarget, true)}>Send to wallet</Button></span>}
                 </li>
               ); })}
             </ul>

@@ -32,8 +32,13 @@ describe("what is served", () => {
       expect(asked).toEqual(["https://a.com/1"]);
     }
   });
-  it("no picture, never an error: unreachable, refused, a loop, an SVG", async () => {
-    expect(await fetchImage("https://a.com/1", answers({}))).toBeNull();
+  it("not known, never an error: a host that is away or says \"not now\"", async () => {
+    expect(await fetchImage("https://a.com/1", answers({}))).toBeUndefined();
+    for (const status of [408, 425, 429, 500, 503]) expect(await fetchImage("https://a.com/1", answers({ "https://a.com/1": { status } }))).toBeUndefined();
+  });
+  it("no picture, never an error: a name that does not exist, refused, a loop, an SVG", async () => {
+    expect(await fetchImage("https://a.com/1", async () => { throw Object.assign(new Error("getaddrinfo"), { code: "ENOTFOUND" }); })).toBeNull();
+    expect(await fetchImage("https://a.com/1", answers({ "https://a.com/1": { status: 410 } }))).toBeNull();
     expect(await fetchImage("https://a.com/1", answers({ "https://a.com/1": { status: 404 } }))).toBeNull();
     expect(await fetchImage("https://a.com/1", answers({ "https://a.com/1": { status: 302, location: "/1" } }))).toBeNull();
     expect(await fetchImage("https://a.com/1", answers({ "https://a.com/1": { status: 200, body: Buffer.from("<svg></svg><!-- padding -->") } }))).toBeNull();
