@@ -61,6 +61,10 @@ describe("the pools of the feeds that run", () => {
     const e = feed("wp"); await look([e]); is[at(e)] = new Error("no node"); for (let i = 0; i < 400; i++) { now += 5 * MIN; await look([e]); } expect(isHeld(e)).toBe(false); expect(said).toEqual([expect.stringMatching(new RegExp(`ALERT kind=pool_owners_unread feed=${e.f} token=TKN`))]);
     is[at(e)] = GOOD; now += 5 * MIN; await look([e]); is[at(e)] = new Error("no node"); now += OWNERS_MS; await look([e]); expect(said).toHaveLength(1);
   });
+  it("a pool whose looks answer, for three days: nobody is told that none did, also when the last one failed", async () => {
+    const e = feed("wp"); for (let i = 0; i < 12; i++) { await look([e]); now += OWNERS_MS; } expect(asked).toHaveLength(12);
+    is[at(e)] = new Error("no node"); await look([e]); now += 60 * MIN; await look([e]); expect(asked).toHaveLength(14); expect(said).toEqual([]);
+  });
   it("the lower line: a pool that a new feed could not use, but an old one keeps, is not held", async () => {
     const e = feed("wp"); is[at(e)] = { one: 0.34, three: 0.11 }; await look([e]); now += SECOND_LOOK_MS; await look([e]); expect(isHeld(e)).toBe(false); expect(asked).toHaveLength(1);
     const x = feed("wp"); is[at(x)] = { one: 0.6, three: 0.09 }; await look([x]); now += SECOND_LOOK_MS; await look([x]); expect(isHeld(x)).toBe(true);
