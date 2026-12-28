@@ -15,6 +15,8 @@ Check the mint address, not the name.
 
 ## What you choose
 
+The page shows the **Vault**. The other three are under **Details**, already filled in.
+
 | Choice | Range | What it does |
 |---|---|---|
 | **Vault** | at least 100 USDC; the app suggests up to 1,000, less for a thin token | More lets traders hold more and, from $5,000, use more leverage |
@@ -36,7 +38,7 @@ Do not start a second market. Come back to **Launch** and press **Finish launch*
 ## What you earn
 
 - **Spread:** into your vault.
-- **Trading fees:** a market launched with the split of four parts pays 48 % into your vault, 16 % to you, 16 % to its insurance fund and 20 % to the protocol. Markets launched before that split pay 68 % to you, 12 % to the insurance fund and 20 % to the protocol. The launch page shows the split your market will get under **You earn**, and a market keeps the split it was made with.
+- **Trading fees:** a market launched with the split of four parts pays 48 % into your vault, 16 % to you, 16 % to its insurance fund and 20 % to the protocol. Markets launched before that split pay 68 % to you, 12 % to the insurance fund and 20 % to the protocol. The launch page shows the split your market will get (**Details**, then **You earn**), and a market keeps the split it was made with.
 - Your vault is the other side of each trade, so it pays the 0.1 % fee too.
 
 Your own part of the fees is sent to your wallet once a market has collected $1. On **My markets** (under **Portfolio**) you can press **Claim** at any time.

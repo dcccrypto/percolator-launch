@@ -9,7 +9,7 @@ You type an **Amount** and choose the leverage. There is no separate account to 
 | **Position** | How large the position is |
 | **You get in at** | The price your order is expected to fill at |
 | **Cost to open** | How much worse than the price now that is, fee included |
-| **Liquidation at** | The price at which your position is closed |
+| **Liquidation at** | The price at which your position is closed. A small position with enough money behind it can have none: the box then says **Liquidation price** none |
 | **Leaves your wallet** | The USDC your wallet will show, fees included |
 | **You pay at most** / **You get at least** (under **More about this order**) | A worse price than this is refused |
 

@@ -31,7 +31,7 @@ Under the margin line you can lose everything left, if the token's price is far 
 - The market's price moves at most 10 % in 150 slots (roughly 36 to 60 seconds).
 - **After a jump of more than 1 %, opening waits.**
 - **If fast trading is down**, you can close with your wallet, but that still needs prices to arrive.
-- **The price can stop.** Two of our three price servers read Solana through the same provider. While it is away there is no price: nobody can open, and closes wait.
+- **The price can stop.** Our price servers read Solana through the same few providers. While the main one is away there can be no price: nobody can open, and closes wait.
 - **If no price arrives for 9,000 slots** (over half an hour, on a token market launched now), anyone can end the market. Everyone then leaves at the last price. It cannot be undone.
 
 ## Devices and orders
@@ -56,5 +56,5 @@ When a market's insurance fund runs out, the market closes and everyone is settl
 - There is no shared margin between markets.
 - No limit orders, take profit or stop loss.
 - After a very deep fall (more than about 90 %) a market has little room left. Holders can still leave.
-- If a token's price falls under $0.000112, the market's price stops moving. No new positions can open, and the way out is for the market to end.
+- If a token falls by about 99.9 % after its market was launched (99 % for one that was very cheap then) while somebody has a position, the market's price stops moving. It does not come back, even if the token does. No new positions can open, and the way out is for the market to end.
 - The price servers see an order before it fills.
