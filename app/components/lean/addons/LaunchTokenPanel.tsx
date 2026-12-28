@@ -205,7 +205,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           <div className="flex items-center gap-3">
             <TokenIcon token={token} size={40} />
             <h2 className="min-w-0 flex-1 truncate text-market font-semibold text-ink">{token.symbol} <span className="text-body font-normal text-soft">{token.name}</span></h2>
-            {!T.busy && <Button aria-label="Choose another token" data-testid="launch-change" onClick={leave}>Change</Button>}
+            {!T.busy && <Button aria-label="Change the token" data-testid="launch-change" onClick={leave}>Change</Button>}
           </div>
           <div className="mt-1 text-soft"><MintChip mint={token.mint} /></div>
           {/* with a wallet the button says this */}
