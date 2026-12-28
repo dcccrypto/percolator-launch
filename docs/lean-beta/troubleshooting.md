@@ -20,10 +20,11 @@ Most refusals say what to do.
 | "… is waiting for you" | Press **Send to wallet** |
 | "Money can go to your wallet once the close is done." | Finish or cancel the close you asked for |
 | "The money waits for you here: press Send to wallet." | The close stands. Press **Send to wallet** |
+| "The part is closed, …" and its money stands behind what is still open | Press **Add money**, type the amount and press **Send** |
 | "The market still owes you a gain." | Come back for it later. It stays yours |
 | A market says **Closes only** | Nothing new can be opened there. Closing works as usual |
-| "An order of yours failed because something was changed in your account meanwhile." | You can open again within 15 minutes, often sooner. Closing works |
-| "Too many of your orders failed on their own terms." | For an hour the price servers take none, also no close. Press **Close with your wallet** |
+| "An order of yours failed because something was changed in your account meanwhile." | Opening waits: 10 seconds the first time, at most 15 minutes if it happens again and again. Closing works |
+| "The price servers are busy." | Press again in a moment. After 20 failed orders within an hour they take one from you every ten seconds, closes too. To get out meanwhile, press **Close with your wallet** |
 | "Your close is asked, and nobody has filled it yet." | Press **Finish it myself** and confirm in your wallet |
 | "No price was agreed in time, so this close did not fill." | Press **Ask again** or **Cancel the close** |
 | "This market has ended." | Press **Take it out**. The money goes to your wallet |
@@ -32,4 +33,4 @@ Most refusals say what to do.
 | "This fund cannot take that amount now." | The insurance fund may be nearly emptied. See [staking in the insurance fund](launching.md#staking-in-the-insurance-fund) |
 | You cannot take money out of your vault | Someone still has an open position. See [your vault](launching.md#your-vault-liquidity) |
 
-If something else breaks, tell us at the bottom of the **Try it** page (`/try`). Never send anyone your wallet's secret phrase.
+If something else breaks, tell us at the bottom of the page `/try` (on the home page: **How to try it**). Never send anyone your wallet's secret phrase.

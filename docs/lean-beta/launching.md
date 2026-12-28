@@ -1,5 +1,7 @@
 # Launching, your vault and the insurance fund
 
+Everything here is on Solana devnet, with test money.
+
 A market has one source of liquidity: the person who launches it. That money is the market's **vault**. **The vault is the other side of every trade and earns or loses with it; the insurance fund only pays when a trader cannot.** You can lose all of your vault. Read [risks and limits](risks.md) first.
 
 ## Which tokens qualify
@@ -49,13 +51,13 @@ What you choose as **Vault** goes into your market's vault. It is the other side
 
 **Adding:** on **My markets** (under **Portfolio**), press **Manage** on your market, then **Add**.
 
-**Taking it out:** there, choose **Take out** and press **Withdraw**. You can take it out only while nobody has an open position on the market and the price is current. While anyone does, all of it stays in, **with no time limit**. One tiny position is enough, and you cannot close it for them. Records left by finished positions can hold it a few minutes longer; if the page offers **Settle open positions**, press it. If the market has had no price for more than a day, you can end it there: everyone leaves at its last price.
+**Taking it out:** there, choose **Take out** and press **Withdraw**. You can take it out only while nobody has an open position on the market and the price is current. While anyone does, all of it stays in, **with no time limit**. One tiny position is enough, and you cannot close it for them. Records left by finished positions can hold it a few minutes longer; if the page offers **Settle open positions**, press it. If the market has had no price for more than a day, you can end it there: everyone leaves at its last price. On the network anyone can do that sooner, see [risks and limits](risks.md#a-close-can-wait).
 
 What you put into the insurance fund at launch is a stake, and leaves like anyone's, see below.
 
 ## Staking in the insurance fund
 
-Each market has an insurance fund. The vault is the other side of every trade and earns or loses with it; the insurance fund only pays when a trader cannot. The fund pays first when a trader owes more than they have, and it earns a part of the market's trading fees. Anyone can stake test USDC in it, from $1, on the **Stake** page in the menu, or under **Insurance fund** on the market's page.
+Each market has an insurance fund. The vault is the other side of every trade and earns or loses with it; the insurance fund only pays when a trader cannot. The fund pays first when a trader owes more than they have, and it earns a part of the market's trading fees. Anyone can stake test USDC in it, from $1, on the **Stake** page in the menu, or on the market's page under **Insurance fund**: behind **Info** (the list button beside the price), on a phone in the **Vault** tab.
 
 **What it earns:** 16 % of the market's trading fees on a market launched with the split of four parts, 12 % on one launched before, shared by everyone in the fund. The **Stake** page shows each market's share. A yearly figure there is the past 7 days, not a promise. A market keeps the split it was made with. Nothing is promised: with no trading there are no fees. A fund of a market that has ended, or one with almost nothing in it, gets no share.
 

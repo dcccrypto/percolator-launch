@@ -13,7 +13,7 @@ A market follows the price of the token's own pools. Whoever pays can move that 
 - Someone who can move the price can win about a tenth of the vault, and about a tenth more each day. Here a day is 216,000 slots, about 14 hours on devnet now.
 - In a quick run they won about a sixth (up to 18.1 %). In longer runs they won up to 23.5 % in 17 hours, 28.3 % in 34 hours, 30.3 % in 31 hours while nobody looked, and 35.2 % in 51 hours. No upper limit is proved.
 - **Somebody who has a token's whole price for a day or more can take 30 to 36 % of the vault.**
-- A service of ours closes winning positions when the vault has lost too much. The market's price waits for those closes: nobody can open meanwhile, and a trader on the losing side cannot close while the price is more than 10 % away. In our tests with the service working, the longest wait was under two minutes. Without it the wait lasts as long as the closes take, and after some closes made outside the app the price stands until somebody looks.
+- A service of ours closes winning positions when the vault has lost too much. The market's price waits for those closes: nobody can open meanwhile, and a trader on the losing side cannot close while the price is more than 10 % away. In our tests with the service working, the longest wait was under two minutes, and a trader on the losing side could close again after less than three. Without it the wait lasts as long as the closes take, and after some closes made outside the app the price stands until somebody looks.
 
 With a single move, one side full and that service working: a rise of 10 % cost the vault 2 %, a rise of 50 % cost 10 %, and a fall to zero cost 20 %. A rise of 100 times cost about 17 %, because winning positions are closed on the way.
 
@@ -28,15 +28,15 @@ Under the margin line you can lose everything left, if the token's price is far 
 ## A close can wait
 
 - **After a jump of more than 10 % against you**, a close can be refused until the market's price has caught up. In 16 test runs on real prices of thin tokens this happened to 6 of 6,929 closes, for one to six minutes each. A part can be refused where closing all of it works.
-- The market's price moves at most 10 % in 150 slots (roughly 36 to 60 seconds).
+- While positions are open, the market's price moves at most about 10 % in 150 slots (roughly 36 to 60 seconds). After a pause it can be more: up to 13.4 % in our tests, and the rule allows 14.3 %.
 - **After a jump of more than 1 %, opening waits.**
 - **If fast trading is down**, you can close with your wallet, but that still needs prices to arrive.
 - **The price can stop.** Our price servers read Solana through the same few providers. While the main one is away there can be no price: nobody can open, and closes wait.
-- **If no price arrives for 9,000 slots** (over half an hour, on a token market launched now), anyone can end the market. Everyone then leaves at the last price. It cannot be undone.
+- **If no price arrives for 9,000 slots** (over half an hour, on a token market launched now), anyone can end the market on the network. The app offers it for a market that others trade in only after a day. Everyone then leaves at the last price. It cannot be undone.
 
 ## Devices and orders
 
-Adding a new device does not cancel orders that your wallet or another allowed device has already signed. Orders signed by a device you have removed are refused.
+Adding or removing a device cancels an order of yours that has not filled yet, and can cancel a close you asked for with your wallet. Look at your position afterwards. Orders that another allowed device has signed ahead, for later, stay good. Orders signed by a device you have removed are refused.
 
 ## Gains are not promised
 

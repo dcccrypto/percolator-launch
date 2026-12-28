@@ -31,4 +31,4 @@ The vault is the other side of every trade and earns or loses with it; the insur
 - [Risks and limits](risks.md)
 - [Trouble shooting](troubleshooting.md)
 
-Tell us what broke at the bottom of the **Try it** page (`/try`).
+Tell us what broke at the bottom of the page `/try` (on the home page: **How to try it**).
