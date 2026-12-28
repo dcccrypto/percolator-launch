@@ -134,10 +134,12 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const cost = (q && gate.block) || (!it.margins && (opens || !q)) ? null : expectedFill({ limits: it.limitsInput, prices: lane.prices, mark: it.markPrice, capUsd, held, buys, qty: q ? q : least, feeBps: it.margins?.tradeFeeBps ?? 0n }), from = q ? "" : "from ";
   const busy = d.busy !== null, asked = !!view?.seat.asked;
   const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !badMoney && !box.resting && !(adds && cashBox.resting) && !stop && !away && !asked && !!q && q > 0n && !short && !unread && (noSeat ? paying > 0n : equity > 0n || !opens);
-  const send = () => {
+  /** `said`: the order as the button said it when the finger went down (aim.ts): that one goes out, whatever has moved a little since */
+  const send = (said: { q: bigint; worst?: bigint; pays: bigint; of?: bigint } = { q: q ?? 0n, worst, pays: paying, of: behind }) => {
     if (!canSend || !q) return;
+    const { pays, of = behind } = said;
     // what the wallet adds is an amount of its own, with an answer of its own. Money that is here already moves nowhere: its box is empty again when the order is through, and is never locked for it
-    const w = { buys, qty: q, worst, reduceOnly: !opens, ...(adds ? { of: behind } : {}) }, cash = paying > 0n ? { amount: paying, of: behind, done: cashBox.sending(formatUnits(uses_, 6, 2)) } : d.mayTrade ? undefined : { amount: 0n, ...(adds ? { of: behind } : {}) };
+    const w = { buys, qty: said.q, worst: said.worst ?? worst, reduceOnly: !opens, ...(adds ? { of } : {}) }, cash = pays > 0n ? { amount: pays, of, done: cashBox.sending(formatUnits(uses_, 6, 2)) } : d.mayTrade ? undefined : { amount: 0n, ...(adds ? { of } : {}) };
     const size_ = box.sending(), mine = !cash?.done && adds && money ? cashBox.sending() : undefined;
     setAllOf(null); // a number typed after this press means itself
     closes.current = !opens;

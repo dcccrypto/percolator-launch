@@ -139,9 +139,10 @@ vi.mock("@/components/lean/app/LeanAppProvider", async () => {
   };
 });
 
+import { __forgetSaidForTest } from "@/components/lean/addons/seat-ticket/aim";
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 
-afterEach(() => { cleanup(); h.closeCalls = 0; h.askCloseCalls = 0; });
+afterEach(() => { cleanup(); __forgetSaidForTest(); h.closeCalls = 0; h.askCloseCalls = 0; });
 
 const sheet = () => within(screen.getByTestId("close-here"));
 const shut = () => fireEvent.click(sheet().getByRole("button", { name: "Close" }));
