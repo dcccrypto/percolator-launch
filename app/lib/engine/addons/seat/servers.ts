@@ -15,6 +15,9 @@ export type Outcome = { kind: "filled"; fill: Fill } | { kind: "refused"; why: s
 /** what the servers say now about one pool; null = fewer than two of them have said it */
 export interface LaneState { alive: number; /** nothing can be filled now */ away: boolean; /** and that is because they do not know the pool (yet): a market made a moment ago */ unknown?: boolean; slot: bigint | null; prices: bigint[]; capUsd: bigint | null; minUsd: bigint | null }
 
+/** `sinceSeen`: the price has not changed since this page first heard it, so it is "for at least" that long */
+export interface PriceTimes { answered: number | null; priced: number | null; changed: number | null; sinceSeen: boolean }
+
 export const AWAY_MS = 3_000, HELLO_MS = 1_000, PRICE_LIVES_MS = 10_000, NEED = 2;
 /** a server that did not know a pool is asked again every HELLO_MS; its last answer counts this long */
 const UNKNOWN_MS = 6_000;
@@ -52,17 +55,22 @@ export class Lane {
   private desks = new Map<string, { d: Desk; users: number }>();
   /** pools whose price is only shown: greeted in turn with what GREET_MAX leaves */
   private shown = new Map<string, { pool: PublicKey; users: number; since: number }>();
+  /** since when the price for the eye is what it is. `seen`: it was so when this page first heard it, how long before is not known */
+  private still = new Map<string, { px: bigint; at: number; seen: boolean }>();
   private turn = 0;
   private running = new Map<string, Running>();
   private hears = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private closed = true;
+  /** opened by a script, and nobody has looked yet */
+  private ahead = false;
   constructor(urls: readonly string[], private make: (url: string) => Socket = (u) => new WebSocket(u) as unknown as Socket, private now: () => number = () => Date.now()) {
     this.lines = urls.map((url) => ({ url, ws: null, up: false, downAt: this.now(), tries: 0, slot: null, slotAt: 0, pools: new Map(), unknownAt: -Infinity }));
   }
 
   /** looks after one seat until the returned function is called; the sockets are open as long as anybody looks */
   open(d: Desk): () => void {
+    this.firstLook();
     const id = d.seat.toBase58(), had = this.desks.get(id);
     if (had) { had.users++; had.d = d; } else this.desks.set(id, { d, users: 1 });
     this.start();
@@ -75,7 +83,8 @@ export class Lane {
     };
   }
   /** keeps the price of one pool coming, for the eye only, until the returned function is called */
-  watch(pool: PublicKey): () => void {
+  watch(pool: PublicKey, /** by a script, before anybody looks */ ahead = false): () => void {
+    if (!ahead) this.firstLook(); else if (this.closed) this.ahead = true;
     const id = pool.toBase58(), had = this.shown.get(id);
     if (had) had.users++; else this.shown.set(id, { pool, users: 1, since: this.now() });
     this.start();
@@ -83,8 +92,19 @@ export class Lane {
     let done = false;
     return () => { if (done) return; done = true; const x = this.shown.get(id); if (x && --x.users === 0) this.shown.delete(id); this.stop(); };
   }
+  /** a server has told a slot, or refused */
+  private met(): boolean { return this.lines.some((l) => l.tries > 0 || l.slot !== null); }
+  /**
+   * The line may be opened ahead of the page (prices-ahead.ts). Then the times after which it says "away" and "stopped" count from the first who looks, once: whoever comes after him (another market, a wallet) moves
+   * nothing. Not when a server has told a slot or refused by then: that is known, and nothing is waited for anew; one that refused is asked again at once, as a line opened now would do
+   */
+  private firstLook() {
+    if (!this.ahead) return; this.ahead = false;
+    if (this.met()) return this.lines.forEach((l) => this.dial(l));
+    const t = this.now(); this.lines.forEach((l) => { if (!l.up) l.downAt = t; }); this.shown.forEach((x) => { x.since = t; });
+  }
   private start() { if (!this.closed) return; this.closed = false; this.lines.forEach((l) => { l.downAt = this.now(); this.dial(l); }); this.timer = setInterval(() => this.tick(), HELLO_MS); }
-  private stop() { if (this.desks.size || this.shown.size) return; this.closed = true; if (this.timer) clearInterval(this.timer); this.timer = null; this.lines.forEach((l) => { l.up = false; l.ws?.close(); l.ws = null; }); }
+  private stop() { if (this.desks.size || this.shown.size) return; this.closed = true; this.ahead = false; if (this.timer) clearInterval(this.timer); this.timer = null; this.lines.forEach((l) => { l.up = false; l.ws?.close(); l.ws = null; }); }
   private held(pool58: string) { for (const { d } of this.desks.values()) if (d.pool.toBase58() === pool58) return true; return false; }
   subscribe(f: () => void): () => void { this.hears.add(f); return () => { this.hears.delete(f); }; }
   private tell() { this.hears.forEach((f) => f()); }
@@ -154,10 +174,21 @@ export class Lane {
   /** The price for the eye: the middle one of those. "stopped" as soon as there is none. With so many pools in sight that each has its turn more seldom, the word on one may be older by as much: a price is not called stopped because of how many positions somebody has. No order reads it: `state` keeps the limit */
   live(pool: PublicKey): { px: bigint | null; state: "live" | "wait" | "stopped" | "none" } {
     const k = pool.toBase58(), t = this.now(), v = this.pricesNow(pool, this.held(k) ? 0 : Math.max(0, this.quiet() / 3 - QUIET_MS));
-    if (v.length) return { px: middle(v), state: "live" };
-    if (t - (this.shown.get(k)?.since ?? t) < this.quiet() && !this.lines.some((l) => l.pools.has(k))) return { px: null, state: "wait" };
+    if (v.length) { const px = middle(v), was = this.still.get(k); if (was?.px !== px) this.still.set(k, { px, at: t, seen: !was }); return { px, state: "live" }; }
+    // read while the page is being drawn, a moment before it says that it looks: its time has not begun
+    const early = this.ahead && !this.met();
+    if ((early || t - (this.shown.get(k)?.since ?? t) < this.quiet()) && !this.lines.some((l) => l.pools.has(k))) return { px: null, state: "wait" };
     // two servers are there and none has ever named this pool: it is not one of theirs
     return { px: null, state: this.lines.filter((l) => l.up).length >= NEED && !this.lines.some((l) => l.pools.has(k)) ? "none" : "stopped" };
+  }
+  /**
+   * When a server last spoke of this pool, how old the newest price was that it named (its own word for it, plus the time since), and since when the shown price is the same. All on this device's
+   * clock, null = not known. To look at only: a price that stands still while the servers answer is a quiet pool, one without answers is no price.
+   */
+  times(pool: PublicKey): PriceTimes {
+    this.live(pool); // the shown price of this moment is the one the last time is about
+    const k = pool.toBase58(), said = this.lines.flatMap((l) => { const s = l.pools.get(k); return s && s.price > 0n ? [s] : []; }), m = this.still.get(k);
+    return { answered: said.length ? Math.max(...said.map((s) => s.at)) : null, priced: said.length ? Math.max(...said.map((s) => s.at - s.old)) : null, changed: m?.at ?? null, sinceSeen: m?.seen ?? false };
   }
   state(pool: PublicKey): LaneState {
     const alive = this.lines.filter((l) => l.up).length, k = pool.toBase58();
@@ -165,7 +196,7 @@ export class Lane {
     const unknown = this.lines.filter((l) => l.up && !saidBy(l).length && this.now() - l.unknownAt < UNKNOWN_MS).length >= NEED;
     // what two servers stand behind: of three the middle one, of two the lower. One server alone can neither close a market nor open it wider
     const low = (f: (s: Said) => bigint) => (said.length >= NEED ? sorted(said.map(f))[said.length - NEED] : null);
-    const down = this.lines.filter((l) => !l.up && this.now() - l.downAt >= AWAY_MS).length;
+    const early = this.ahead && !this.met(), down = early ? 0 : this.lines.filter((l) => !l.up && this.now() - l.downAt >= AWAY_MS).length;
     // two of three gone for 3 s: with only one left nothing can be filled
     return { alive, away: unknown || this.lines.length - down < NEED, ...(unknown ? { unknown } : {}), slot: this.slot(), prices: this.pricesNow(pool), capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
   }

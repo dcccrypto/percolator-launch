@@ -17,7 +17,7 @@
 import { PublicKey, SystemInstruction, SystemProgram, type Connection, type Transaction } from "@solana/web3.js";
 import { assertDevnetConnection, WrongClusterError } from "./devnet-guard";
 import { isDevnetV22Enabled } from "./flag";
-import { detectWalletError, isTransientError, UserFacingError } from "@/lib/errorMessages";
+import { detectWalletError, isTransientError, UserFacingError } from "@/lib/error-kinds";
 import { WALLET_BUSY_COPY, WALLET_REQUEST_CLOSED_COPY } from "@/lib/wallet-request-copy";
 
 export const SIGN_CHAIN_DEVNET = "solana:devnet";

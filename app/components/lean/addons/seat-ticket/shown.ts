@@ -11,7 +11,7 @@ export interface ShownOrder {
   /** the price one gets in at, or got in at: as a number per token, and as the box writes it */ entry: { price: number; text: string } | null;
   /** none = it cannot be liquidated */ liq: { price: number; text: string } | "none" | null;
   /** what one would have in the wallet if the price were this and all were closed, atoms of USDC, after what this order costs. null = cannot be said */ haveAt: ((price: number) => bigint | null) | null;
-  /** the leverage that can be chosen now; null = no choice */ lever: { value: number; max: number; set: (x: number) => void } | null;
+  /** the leverage that can be chosen now; null = no choice */ lever: { value: number; max: number; set: (x: number) => void; /** where the liquidation would be at another leverage, as a number: for the flag under the finger. Null = none, or not known */ liqAt: (x: number) => number | null } | null;
 }
 let now: ShownOrder | null = null;
 const ears = new Set<() => void>();

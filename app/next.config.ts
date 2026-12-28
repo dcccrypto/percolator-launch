@@ -1,5 +1,5 @@
 import type { NextConfig } from "next";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
 import { stripPublicRpcKeys } from "./lib/public-env-guard";
@@ -76,6 +76,12 @@ const TV_FRAME_CSP = [
 // `eslint`/`typescript` are valid next.config runtime keys, but this @types/next
 // version omits them from the NextConfig type — hence the `as NextConfig` cast below.
 /** Lean engine build (NEXT_PUBLIC_PERCOLATOR_ENGINE=lean): only then is the browser Buffer polyfill routed to the `buffer` package (BigInt accessors). A default (rust) build keeps Next's own polyfill, exactly as before. */
+/** the folder of the wallet library for Android intents: a dependency of @solana/wallet-adapter-react, so it is looked up from there (pnpm does not show it to us) */
+const ANDROID_WALLET = (() => {
+  const react = realpathSync(path.join(process.cwd(), "node_modules/@solana/wallet-adapter-react")), name = "@solana-mobile/wallet-adapter-mobile";
+  // under the library that asks for it (npm may nest it there), else beside it
+  return realpathSync([path.join(react, "node_modules", name), path.join(react, "../..", name)].find((p) => existsSync(p)) ?? path.join(react, "../..", name));
+})();
 const LEAN_BUILD = process.env.NEXT_PUBLIC_PERCOLATOR_ENGINE?.trim().toLowerCase() === "lean";
 
 const nextConfig = {
@@ -195,6 +201,9 @@ const nextConfig = {
   },
   turbopack: {
     resolveAlias: {
+      // loaded on Android only, see lib/wallet/android-wallet.ts
+      "@solana-mobile/wallet-adapter-mobile": { browser: "./lib/wallet/android-wallet.ts" },
+      "android-wallet-package": `./${path.relative(process.cwd(), ANDROID_WALLET)}`,
       // The test-only wallet adapter is bundled only when the build sets NEXT_PUBLIC_E2E_TEST_WALLET=1: dead-code elimination of
       // the guarded require is not enough (the module is still emitted), so the import itself is pointed at a stub otherwise.
       // Guarded on the built output by scripts/check-bundle-e2e-wallet.mjs.
@@ -227,6 +236,8 @@ const nextConfig = {
   // rewrites pointed at a retired service ("Application not found") and, as afterFiles rewrites,
   // also SHADOWED the in-app dynamic routes (/api/funding/[slab]); see app/api/*/route.ts.
   webpack: (config, { isServer, webpack }) => {
+    // the server build reads lib/wallet/android-wallet.ts too (WalletProvider is rendered there): the name must lead somewhere, though nothing loads it on the server
+    config.resolve.alias = { ...config.resolve.alias, "android-wallet-package$": path.join(ANDROID_WALLET, isServer ? "lib/esm/index.js" : "lib/esm/index.browser.js") };
     if (!isServer) {
       config.resolve.fallback = {
         ...config.resolve.fallback,
@@ -238,6 +249,7 @@ const nextConfig = {
       };
       // Webpack builds (`next build --webpack`): free `Buffer` is the `buffer` package (>= 6, BigInt accessors), see turbopack.resolveAlias.
       if (LEAN_BUILD) config.plugins.push(new webpack.ProvidePlugin({ Buffer: ["buffer", "Buffer"] }));
+      config.resolve.alias = { ...config.resolve.alias, "@solana-mobile/wallet-adapter-mobile$": path.join(process.cwd(), "lib/wallet/android-wallet.ts") };
       if (process.env.NEXT_PUBLIC_E2E_TEST_WALLET !== "1") config.resolve.alias = { ...config.resolve.alias, "@/lib/e2e/test-wallet$": path.join(process.cwd(), "lib/e2e/test-wallet-off.ts") };
       // Next.js aliases browser `require('buffer')` to its own compiled
       // polyfill at node_modules/next/dist/compiled/buffer/index.js,

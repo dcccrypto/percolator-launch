@@ -44,7 +44,7 @@ const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Nod
 const windowIs = (phone: boolean) => vi.stubGlobal("matchMedia", (q: string) => ({ matches: phone && q === "(max-width: 767px)", media: q, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
 
 describe("/trade layout order", () => {
-  it("from 768 px the chart, the dock and the ticket are in the page, the ticket in the right-hand column", () => {
+  it("from 768 px the chart, the dock and the ticket are in the page, the ticket in the right-hand column", async () => {
     windowIs(false);
     render(<LeanTrade market={addr.toBase58()} />);
     const side = screen.getByTestId("lean-trade-side"), chart = screen.getByTestId("stub-chart"), dock = screen.getByTestId("lean-dock");
@@ -57,9 +57,9 @@ describe("/trade layout order", () => {
     expect(side.className).not.toMatch(/(^|\s)order-/);
     expect(side.querySelector('[data-testid="seat-ticket"]')).not.toBeNull();
     expect(screen.queryByTestId("lean-order-bar")).toBeNull();
-    expect(screen.getByTestId("lean-market-info")).toBeTruthy();
+    expect(await screen.findByTestId("lean-market-info")).toBeTruthy(); // its code comes when it is looked at
   });
-  it("a phone gets the chart, then Long and Short; the ticket is in a sheet that a press opens on that side", () => {
+  it("a phone gets the chart, then Long and Short; the ticket is in a sheet that a press opens on that side", async () => {
     windowIs(true);
     render(<LeanTrade market={addr.toBase58()} />);
     const bar = screen.getByTestId("lean-order-bar"), sheet = screen.getByTestId("ticket-sheet"), side = screen.getByTestId("lean-trade-side");
@@ -71,9 +71,13 @@ describe("/trade layout order", () => {
     const chosen = () => ["seat-side-long", "seat-side-short"].map((id) => screen.getByTestId(id).getAttribute("aria-checked"));
     fireEvent.click(screen.getByTestId("phone-short"));
     expect(sheet.hidden).toBe(false); expect(chosen()).toEqual(["false", "true"]);
+    // the order lies over the lower part: the two buttons are gone while it is open, chart and ruler are not
+    expect(screen.queryByTestId("lean-order-bar")).toBeNull(); expect(screen.getByTestId("stub-chart")).toBeTruthy(); expect(screen.getByTestId("chart-ruler")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" }); expect(sheet.hidden).toBe(true);
     fireEvent.click(screen.getByTestId("phone-long"));
     expect(sheet.hidden).toBe(false); expect(chosen()).toEqual(["true", "false"]);
+    fireEvent.click(screen.getByTestId("ticket-sheet-close")); fireEvent.click(screen.getByTestId("phone-figures")); // vault, trades and rules are one press on the figures of the bar
     fireEvent.click(screen.getByTestId("phone-tab-pool"));
-    expect(screen.getByTestId("lean-market-info")).toBeTruthy();
+    expect(await screen.findByTestId("lean-market-info")).toBeTruthy(); // its code comes when it is looked at
   });
 });

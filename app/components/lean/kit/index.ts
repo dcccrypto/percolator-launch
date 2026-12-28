@@ -4,7 +4,7 @@
  */
 export * from "./figures";
 export { Icon, Spinner, ring, ringIn, reach, labelCls, toneCls, toneColor, type IconName, type Tone } from "./base";
-export { Button, ButtonLink, BusyButton, IconButton, buttonCls, type ButtonKind, type ButtonProps, type ButtonSize } from "./button";
+export { Button, ButtonLink, BusyButton, IconButton, WordButton, buttonCls, type ButtonKind, type ButtonProps, type ButtonSize } from "./button";
 export { Amount, Fact, Facts, Figure, Stat, StatTile } from "./figure";
 export { Chip, Empty, NextStep, Notice, Rows, Side, Skeleton, StatusWord } from "./state";
 export { Help } from "./help";

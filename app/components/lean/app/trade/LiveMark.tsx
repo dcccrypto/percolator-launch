@@ -11,7 +11,6 @@ import { markUsd } from "@/hooks/lean/useIndexStats";
 import { formatLive, useLiveMark } from "@/hooks/useLiveMark";
 import { livePxText, tokenPxText, tokensPer } from "@/lib/engine/per-token";
 import { useLivePrice } from "@/hooks/lean/addons/useLivePrice";
-import { usePagePrice } from "@/lib/live/page-price";
 import { useDisplayMark } from "../displayMarks";
 
 /** the headline price of the trade bar: live while live, the chain's mark in grey when the stream is paused, the chain's mark as before when there is no stream */
@@ -48,8 +47,8 @@ export const LivePx: FC<{ it: MarketItem; active?: boolean }> = memo(function Li
 const quiet = (it: MarketItem): MarketItem => (it.bySeat ? { ...it, bySeat: undefined } : it);
 const Served: FC<{ it: MarketItem; on: boolean }> = memo(function Served({ it, on }) {
   const p = useLivePrice(on ? it : quiet(it));
-  return <span data-live={p.state}>{(p.state === "live" ? livePxText : tokenPxText)(p.px, tokensPer(it))}</span>;
+  // a price that stopped is not drawn like the ones that move: grey, and it says what it is
+  return <span data-live={p.state} title={p.state === "stopped" ? "The live price has stopped. This is the price on chain" : undefined} className={p.state === "stopped" ? "text-[var(--text-dim)]" : undefined}>{livePxText(p.px, tokensPer(it))}</span>;
 });
-const Same: FC<{ it: MarketItem }> = memo(function Same({ it }) { const p = usePagePrice(it); return <span data-live={p.state}>{livePxText(p.px, tokensPer(it))}</span>; });
-/** a price in the list of markets: what the price servers say while its row is in sight (`on`), the chain's mark otherwise. The market on screen (`here`) reads the same number as the header */
-export const RowPx: FC<{ it: MarketItem; on: boolean; here?: boolean }> = ({ it, on, here }) => (!it.bySeat ? <LivePx it={it} active={on} /> : here ? <Same it={it} /> : <Served it={it} on={on} />);
+/** a price in the list of markets: what the price servers say while its row is in sight (`on`) or it is the market on screen (`here`), the chain's mark otherwise */
+export const RowPx: FC<{ it: MarketItem; on: boolean; here?: boolean }> = ({ it, on, here }) => (!it.bySeat ? <LivePx it={it} active={on} /> : <Served it={it} on={on || !!here} />);

@@ -25,6 +25,7 @@ vi.mock("@/components/lean/app/shared", () => ({
   PositionsTable: () => null,
   usePositions: () => ({ rows: [] }),
   isCreator: () => false,
+  walletUnread: () => false,
   maxLevText: () => "5x",
   useMarketNames: () => ({}),
   useOrderedMarkets: () => ({ items: [], ordered: [], isEarly: false, busy: null, refresh: async () => {}, nameOf: () => "" }),
@@ -39,6 +40,7 @@ vi.mock("@/hooks/lean/useTypedAmount", () => ({
   useChoice: () => ["long", () => {}],
   useTypedAmount: () => ({ text: null, usd: false, locked: false, resting: false, type: () => {}, convert: () => {}, sending: () => () => {} }),
   useTypedOwner: () => null,
+  useCarry: () => {},
 }));
 
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";

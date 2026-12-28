@@ -16,9 +16,10 @@ const Slot: FC<{ what: "n" | "p" | "c"; className: string }> = ({ what, classNam
 /** `tall`: the start page's rows, which on a phone carry their figures under the name */
 export const EarlyRows: FC<{ tall?: boolean }> = ({ tall }) => (
   <div ref={paintEarly} data-testid="lean-early-rows" aria-busy="true">
+    {/* the head of the table's height */}
     <div className="h-8 max-md:hidden" />
     {Array.from({ length: EARLY_ROWS }, (_, i) => (
-      <a key={i} data-early-row="" suppressHydrationWarning className={`flex items-center gap-2 border-t border-line px-3 md:h-10 ${tall ? "h-[120px]" : "h-[53px]"}`}>
+      <a key={i} data-early-row="" suppressHydrationWarning className={`flex items-center gap-2 border-t border-line px-4 md:h-10 ${tall ? "h-[92px]" : "h-[68px]"}`}>
         <span aria-hidden="true" className="size-6 shrink-0 rounded-full bg-line" />
         <Slot what="n" className={`min-w-0 truncate font-semibold text-ink [&:empty]:w-24 ${bar}`} />
         <span className="ml-auto flex shrink-0 flex-col items-end md:flex-row md:items-center md:gap-4">
@@ -31,12 +32,20 @@ export const EarlyRows: FC<{ tall?: boolean }> = ({ tall }) => (
 );
 
 /** the start page's list, and the whole list page, while their code is on the way */
-export const EarlyHomeList: FC = () => <div className="rounded-panel bg-panel"><EarlyRows tall /></div>;
-/** the list page's panel before its tabs and search: the same room is left above the rows. It fills the screen, so that what stands under the list is never seen to move away */
-export const EarlyListPanel: FC = () => <div className="min-h-dvh rounded-panel bg-panel"><div className="h-[38px] border-b border-line max-md:h-[138px]" /><EarlyRows /></div>;
+export const EarlyHomeList: FC = () => <EarlyRows tall />;
+/**
+ * The list page under its head, before the list. With eight markets or more the strip of today's moves stands over the list (MoveStrip), so its height is left free as soon as the page's
+ * file has painted an eighth row: nothing moves when it comes. It fills the screen, so that what stands under the list is never seen to move away
+ */
+export const EarlyListPanel: FC = () => (
+  <div className="group/early min-h-dvh">
+    <div aria-hidden="true" className="hidden h-[97px] bg-rule group-has-[a:nth-of-type(8)[data-painted]]/early:block max-sm:h-[83px]" />
+    <EarlyRows />
+  </div>
+);
 export const EarlyMarketsPage: FC = () => (
-  <div data-engine="lean" className="mx-auto w-full max-w-[1600px] px-1 pb-6">
-    <div className="min-h-16 px-3 pb-3 pt-4 max-md:min-h-[68px]"><h1 className="font-display text-title font-medium text-ink">Markets</h1></div>
+  <div data-engine="lean" className="w-full pb-10">
+    <div className="flex items-start px-4 md:h-[66px] md:items-center max-md:h-[151px]"><h1 className="text-title font-semibold tracking-[-0.02em] text-ink max-md:pb-[17px] max-md:pt-[18px] max-md:text-price">Markets</h1></div>
     <EarlyListPanel />
   </div>
 );

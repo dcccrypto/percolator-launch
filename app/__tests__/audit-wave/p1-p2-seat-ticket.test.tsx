@@ -93,7 +93,7 @@ describe("P1 & P2: SeatTicket real-user failures", () => {
     fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "100" } });
     const btn = screen.getByTestId("seat-submit") as HTMLButtonElement;
     expect(btn.disabled).toBe(false);
-    expect(btn.textContent).toMatch(/^Buy \$99\.\d\d BONK$/); // $100 at 1x, the fee and the spread inside it
+    expect(btn.textContent).toMatch(/^Long BONK · \$99\.\d\d$/); // $100 at 1x, the fee and the spread inside it
     expect(screen.getByTestId("seat-pays").textContent).toContain("$100.00");
   });
 

@@ -23,17 +23,19 @@ import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
 import { ListReadAt } from "../displayMarks";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
+import { usePagePrice } from "@/lib/live/page-price";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { fillMarks } from "@/lib/tv/lean/marks";
 import { tokenPxText } from "@/lib/engine/per-token";
 import { engineHere, lightOn, plainChart, tvPanel } from "./chart/ahead";
 import { PHONE, useMedia } from "../terminal/kept";
+import { markApart } from "./chart/range";
 import { ChartKey } from "./chart/ChartKey";
 import { ChartPicture } from "./chart/ChartPicture";
 import { MINE } from "../terminal/Trades";
 
 /** the chart's frame at its full size, with the row over it already in its place */
-const Skeleton: FC<{ mint?: string | null }> = ({ mint = null }) => <div data-testid="chart-skeleton" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel"><div className="h-[35px] shrink-0 border-b border-line max-md:h-7 max-md:border-0" /><div className="relative min-h-0 flex-1"><ChartPicture mint={mint} /></div></div>;
+const Skeleton: FC<{ mint?: string | null }> = ({ mint = null }) => <div data-testid="chart-skeleton" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel"><div className="h-[46px] shrink-0 border-b group-data-[low]/stage:hidden border-line" /><div className="relative min-h-0 flex-1"><ChartPicture mint={mint} /></div></div>;
 const TvPanel = dynamic(() => tvPanel().then((m) => m.LeanTvPanel), { ssr: false, loading: () => <Skeleton /> });
 /** the sheet with every tool, from a phone's light chart. Its code and the library come with the press */
 const FullChart = dynamic(() => tvPanel().then((m) => m.FullChart), { ssr: false, loading: () => <div role="status" aria-label="Opening the full chart" className="fixed inset-0 z-[100] bg-panel" /> });
@@ -148,6 +150,8 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   const wallet = useLeanAccount().wallet?.toBase58() ?? null, fills = useIndexerTrades({ trader: wallet, limit: MINE }).rows;
   const marks = useMemo(() => fillMarks(fills?.filter((t) => t.slab_address === slab), per, theme), [fills, slab, per, theme]);
 
+  // on a phone there is no room for a line that is not the price
+  const now = usePagePrice(it).px, phone = useMedia(PHONE), apart = !phone && markApart(it.markPrice, now);
   if (!go && !light) return <Skeleton mint={it.mint} />;
   const head = <ChartKey kind={ownOnly ? "mark" : kind} history={history} mark={it.markPrice > 0n ? tokenPxText(it.markPrice, per) : undefined} still={stale} />;
   // bars of our own record only are said to be that. CoinGecko's terms: visible wherever its bars are shown
@@ -158,11 +162,11 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
       <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer" data-testid="coingecko-attribution" className="underline decoration-dotted underline-offset-2">Pool history: Powered by CoinGecko</a>
     </div>
   ) : null;
-  const plain = <PlainChart slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} marks={marks} head={head} foot={foot} onFull={light ? () => setFull(true) : undefined} />;
+  const plain = <PlainChart slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} apart={apart} marks={marks} head={head} foot={foot} onFull={light ? () => setFull(true) : undefined} />;
   if (engine === "lwc") return plain;
   // one chart at a time reads the bars: behind the sheet there is none
   if (light) return full ? <ErrorBoundary label="Chart" fallback={plain}><FullChart slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} marks={marks} head={head} foot={foot} atMark={history === "at-mark"} onFailure={fallBack} onClose={() => setFull(false)} /></ErrorBoundary> : plain;
-  return <ErrorBoundary label="Chart" fallback={plain}><TvPanel slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} marks={marks} head={head} foot={foot} atMark={history === "at-mark"} onFailure={fallBack} /></ErrorBoundary>;
+  return <ErrorBoundary label="Chart" fallback={plain}><TvPanel slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} apart={apart} marks={marks} head={head} foot={foot} atMark={history === "at-mark"} onFailure={fallBack} /></ErrorBoundary>;
 };
 
 /** `entry`: the position's average fill price, atoms per market unit; null = not known. Keyed: every market gets its own chart, saved layout and feed */

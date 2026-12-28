@@ -5,20 +5,25 @@
  * layouts save themselves per market in this browser. The app adds the data (lib/tv/lean/provider.ts) and the locked level lines (lines.ts).
  * `onFailure` is called once when the library cannot be shown: the caller draws the plain chart instead.
  */
-import { useCallback, useEffect, useRef, useState, type FC, type MutableRefObject } from "react";
-import { DARK_THEME, LIGHT_THEME, useChartTheme } from "@/hooks/useChartTheme";
+import { useContext, useEffect, useMemo, useRef, useState, type FC, type MutableRefObject } from "react";
+import { DARK_THEME, LIGHT_THEME, useChartTheme, type ChartTheme } from "@/hooks/useChartTheme";
 import { TV_READY_TIMEOUT_MS } from "@/lib/tv/config";
 import type { ChartDataProvider } from "@/lib/tv/data/provider";
 import { createTvDatafeed } from "@/lib/tv/datafeed";
-import { liqEdgeFromRange, type LiqEdge } from "@/lib/tv/liqEdge";
 import { loadTradingView, TvLoadError } from "@/lib/tv/loadLibrary";
 import { PositionLines, type DesiredLines } from "@/lib/tv/positionLines";
 import { LocalStorageSaveLoadAdapter, createSettingsAdapter, loadSlabLayout, safeStorage, saveSlabLayout, type KeyValueStorage } from "@/lib/tv/saveLoadAdapter";
 import { leanChartOverrides, type SiteThemeName } from "@/lib/tv/theme";
 import type { TvMark, TvResolution, TvWidget } from "@/lib/tv/types";
 import { INTERVAL_KEY } from "./sizes";
+import { axisHeld, besideRuler, fingerOn, sayPointed, sayRange } from "./range";
+import { layoutOf, plainScale, readRange, tvAxis } from "./tv-axis";
 import { keep } from "../../terminal/kept";
+import { Low } from "../Stage";
 import { DEFAULT_INTERVAL, buildWidgetOptions, chartTimezone, type TvLayoutMode } from "@/lib/tv/widgetOptions";
+
+/** px, as wide as the library's price axis gets: the chart is wider by that from its first picture, so that no second axis is ever beside the ruler; measured as soon as it is there */
+const AXIS = 100;
 
 export interface LeanTvHandle { setResolution(resolution: TvResolution): void; /** the library's own list of indicators */ indicators(): void }
 
@@ -26,22 +31,26 @@ const siteTheme = (): SiteThemeName => (document.documentElement.getAttribute("d
 const browserStorage = (): KeyValueStorage => { try { return safeStorage(window.localStorage); } catch { return safeStorage(null); } };
 const userZone = (): string | undefined => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { return undefined; } };
 
+/** beside the ruler the lines across go: the library puts them at other prices than the ruler its ticks */
+const looks = (t: ChartTheme, mode: TvLayoutMode) => ({ ...leanChartOverrides(t), "paneProperties.gridLinesMode": "both", ...(mode === "fullscreen" ? {} : { "paneProperties.gridLinesMode": "vert", /* the arrow of the ruler is the price now */ "mainSeriesProperties.showPriceLine": false, /* no candle is seen through the numbers */ "paneProperties.legendProperties.showBackground": true, "paneProperties.legendProperties.backgroundTransparency": 0 }) });
+
 export const LeanTvChart: FC<{
   slab: string;
   provider: ChartDataProvider;
   lines: DesiredLines;
+  /** the mark is not where the price is (range.ts, markApart) */
+  apart?: boolean;
   marks?: readonly TvMark[];
   mode: TvLayoutMode;
   onFailure(reason: string): void;
   onReady?(): void;
   onInterval?(resolution: TvResolution): void;
-  onLiqEdge?(edge: LiqEdge, price: number | null): void;
   onDataError?(message: string | null): void;
   handleRef?: MutableRefObject<LeanTvHandle | null>;
   className?: string;
 }> = (props) => {
-  const { slab, provider, lines, mode, className, handleRef } = props;
-  const theme = useChartTheme();
+  const { slab, provider, mode, className, handleRef } = props, beside = mode !== "fullscreen";
+  const theme = useChartTheme(), lines = useMemo(() => (beside ? besideRuler(props.lines, theme, !!props.apart) : props.lines), [beside, props.lines, props.apart, theme]);
   const box = useRef<HTMLDivElement>(null), widgetRef = useRef<TvWidget | null>(null), drawn = useRef<PositionLines | null>(null), volume = useRef<(() => void) | null>(null);
   const [ready, setReady] = useState(false);
   const latest = useRef({ props, lines, theme });
@@ -86,7 +95,7 @@ export const LeanTvChart: FC<{
       if (dead) return;
       if (!ok) { fail("ready-timeout"); return; }
       const chart = w.activeChart();
-      try { w.applyOverrides(leanChartOverrides(latest.current.theme)); } catch { /* colours only */ }
+      try { w.applyOverrides(looks(latest.current.theme, mode)); } catch { /* colours only */ }
       // the volume of the newest bar has only just begun and reads like "no trade": the bars say it, a number does not stand in the legend. Full screen has it
       const legend = () => { if (!dead) try { for (const s of chart.getAllStudies()) if (s.name === "Volume") chart.getStudyById?.(s.id).applyOverrides({ showLegendValues: mode === "fullscreen" }); } catch { /* a legend only */ } };
       // the volume may be added only once the bars are there, and on a first load after the last of these events: the slow timer below looks a few times more
@@ -121,38 +130,49 @@ export const LeanTvChart: FC<{
       try { widget?.remove(); } catch { /* already gone */ }
       widgetRef.current = null;
       setReady(false);
-      latest.current.props.onLiqEdge?.(null, null);
     };
   // theme.bg: a light/dark switch makes the chart anew. The library's own change of theme leaves its side and bottom bars in the old colour
   }, [slab, mode, provider, theme.bg]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // little room (an order is written under it on a phone): the candles without their numbers
+  const low = useContext(Low);
+  useEffect(() => { if (ready && beside) try { widgetRef.current?.applyOverrides({ "paneProperties.legendProperties.showSeriesOHLC": !low, "paneProperties.legendProperties.showStudyTitles": !low }); } catch { /* a legend only */ } }, [ready, low, beside]);
   useEffect(() => { if (ready) drawn.current?.sync(lines); }, [ready, lines]);
   // a new fill: the library asks for its signs only when it is told to
   const signs = (props.marks ?? []).map((m) => m.id).join();
   useEffect(() => { if (ready) try { const c = widgetRef.current?.activeChart(); c?.clearMarks?.(); c?.refreshMarks?.(); } catch { /* chart gone */ } }, [ready, signs]);
 
-  // the price axis has no event for a pan or zoom: whether the liquidation line is still in view is read on a slow timer
-  const edge = useRef<string>("");
-  const lookLiq = useCallback(() => {
-    const liq = latest.current.lines.liq?.price ?? null;
-    let side: LiqEdge = null;
-    try { side = liqEdgeFromRange(liq, widgetRef.current?.activeChart().getPanes?.()[0]?.getMainSourcePriceScale()?.getVisiblePriceRange() ?? null); } catch { /* not laid out */ }
-    const key = side ? `${side}:${liq}` : "";
-    if (key !== edge.current) { edge.current = key; latest.current.props.onLiqEdge?.(side, side ? liq : null); }
-  }, []);
   useEffect(() => {
     if (!ready) return;
-    edge.current = "";
-    lookLiq();
-    // the same slow timer puts back a line that could not be drawn (no bars yet) or that a loaded layout or "remove drawings" took away
-    const id = setInterval(() => { drawn.current?.sync(latest.current.lines); volume.current?.(); lookLiq(); }, 500);
+    // a slow timer puts back a line that could not be drawn (no bars yet) or that a loaded layout or "remove drawings" took away
+    const id = setInterval(() => { drawn.current?.sync(latest.current.lines); volume.current?.(); }, 500);
     return () => clearInterval(id);
-  }, [ready, lookLiq]);
+  }, [ready]);
+
+  // the ruler beside the chart. The price axis has no event for a pan or zoom: it is read with every frame while a pointer is on the chart or on the ruler, else twice a second
+  const [axisWidth, setAxisWidth] = useState(AXIS);
+  useEffect(() => {
+    const el = box.current;
+    if (!ready || !beside || !el) return;
+    const me = {}, w = () => widgetRef.current, axis = tvAxis(w);
+    let dead = false, over = false, until = 0, frame = 0, place = layoutOf(el);
+    const measure = () => { place = layoutOf(el); if (place.axis > 0) setAxisWidth(place.axis); }, look = () => sayRange(me, readRange(w(), el, place.offset), axis);
+    const run = () => { frame = 0; if (dead) return; look(); if (over || axisHeld() || performance.now() < until) frame = requestAnimationFrame(run); }, wake = (ms = 700) => { until = performance.now() + ms; if (!frame) frame = requestAnimationFrame(run); };
+    // the library's page is a frame of its own: here is only heard that the pointer goes in and out
+    const enter = () => { over = true; wake(); }, leave = () => { over = false; wake(); sayPointed(null); }, touch = () => wake(3_000);
+    el.addEventListener("pointerenter", enter); el.addEventListener("pointerleave", leave);
+    let inside: Document | null = null, lift = () => {}; try { inside = el.querySelector("iframe")?.contentDocument ?? null; for (const n of ["touchstart", "touchmove"]) inside?.addEventListener(n, touch, { passive: true }); if (inside) lift = fingerOn(inside, () => place.offset); } catch { /* another origin */ }
+    let cross: { unsubscribe(o: object | null, f: (p: { price?: number }) => void): void } | undefined; const point = (p: { price?: number }) => sayPointed(over ? p.price ?? null : null);
+    try { const c = (w()?.activeChart() as { crossHairMoved?(): { subscribe(o: object | null, f: typeof point): void; unsubscribe(o: object | null, f: typeof point): void } } | undefined)?.crossHairMoved?.(); c?.subscribe(null, point); cross = c; } catch { /* an older library */ }
+    plainScale(w()); measure(); look();
+    const slow = setInterval(() => { plainScale(w()); measure(); if (axisHeld()) wake(); look(); }, 500), sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => { measure(); wake(); }); sized?.observe(el);
+    return () => { dead = true; cancelAnimationFrame(frame); clearInterval(slow); sized?.disconnect(); el.removeEventListener("pointerenter", enter); el.removeEventListener("pointerleave", leave); try { lift(); for (const n of ["touchstart", "touchmove"]) inside?.removeEventListener(n, touch); cross?.unsubscribe(null, point); } catch { /* chart gone */ } sayRange(me, null); };
+  }, [ready, beside]);
 
   // colours that are not the site's light or dark as a whole (the up and down colours) follow without a new chart
   useEffect(() => {
-    if (ready) try { widgetRef.current?.applyOverrides(leanChartOverrides(theme)); } catch { /* widget gone */ }
-  }, [theme, ready]);
+    if (ready) try { widgetRef.current?.applyOverrides(looks(theme, mode)); } catch { /* widget gone */ }
+  }, [theme, ready, mode]);
 
-  return <div ref={box} data-testid="tv-chart" data-ready={ready || undefined} className={className} style={{ background: "var(--panel-bg)" }} />;
+  return <div ref={box} data-testid="tv-chart" data-ready={ready || undefined} className={className} style={{ background: "var(--panel-bg)", ...(beside ? { width: `calc(100% + ${axisWidth}px)` } : {}) }} />;
 };

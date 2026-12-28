@@ -45,7 +45,7 @@ export function marketHeads(read: MarketItem[], tokenMarkets: boolean): { heads:
     const px = it.markPrice > 0n ? livePxText(it.markPrice, tokensPer(it)) : "", stale = isMarketStale(it), imBps = it.margins ? Number(it.margins.imBps) : 0;
     const lev = it.limits ? Number(it.limits.maxLevX100) / 100 : imBps > 0 ? Math.floor(10_000 / imBps) : 0;
     const word = marketGroup(it) === "pending" ? "Setting up" : marketGroup(it) === "ended" ? "Ended" : stale || openBlockLine(it) || it.halted ? "Closes only" : "", bars = historyPath(chartMarketOf(it));
-    return { n: marketName(it, items), p: stale ? "" : px, ...(stale && px ? { o: px } : {}), ...(word ? { q: word } : {}), ...(lev ? { l: `${Number.isInteger(lev) ? lev : lev.toFixed(1)}×` } : {}), ...(bars ? { b: bars } : {}) };
+    return { n: marketName(it, items), p: stale ? "" : px, ...(stale && px ? { o: px } : {}), ...(word ? { q: word } : {}), ...(lev ? { l: `${Number.isInteger(lev) ? lev : lev.toFixed(1)}×` } : {}), ...(bars ? { b: bars } : {}), ...(it.bySeat && it.riskCfg && !it.status ? { r: it.riskCfg.toBase58() } : {}) };
   };
   const byKey = (list: MarketItem[]) => Object.fromEntries(list.map((it) => [it.address.toBase58(), head(it)]));
   const heads = byKey(items.filter((it) => marketGroup(it) === "live"));

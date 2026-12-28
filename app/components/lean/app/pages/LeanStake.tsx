@@ -118,7 +118,7 @@ export default function LeanStake() {
   ];
 
   return (
-    <Page testid="stake-page" title="Stake" sub={<span data-testid="stake-says">{STAKE_SAYS}</span>} width="page">
+    <Page testid="stake-page" title="Stake" sub={<span data-testid="stake-says">{STAKE_SAYS}</span>}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {/* a wallet with a stake sees it first, with its buttons; without one there is nothing to say */}
         {wallet ? <BufferStakes ctx={ctx} wallet={wallet} named={named} heading="Your stakes" /> : null}

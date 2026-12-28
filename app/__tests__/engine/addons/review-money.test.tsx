@@ -53,8 +53,8 @@ describe("what the old page showed and is back", () => {
     put(at.toBase58(), { seq: 3n, held: U, cost: U * P });
     show(desk({ view: held }, [market.markPrice, market.markPrice, market.markPrice]), item({ markPrice: market.markPrice }));
     // bought at $100, the price is $110: $10 less the $0.10 fee; the position was not opened with the side's counter known
-    expect(text("seat-close-result")).toBe("All of it: about $9.90 before funding");
-    set("seat-money", "100"); expect(text("seat-liq")).toMatch(/^none → /);
+    expect(text("seat-close-result")).toBe("$9.90"); expect(el("seat-open").textContent).toContain("Result of all of it, before funding");
+    set("seat-money", "100"); expect(text("seat-liq")).toMatch(/^never → /);
     __forgetEntriesForTest();
   });
 });
@@ -64,7 +64,7 @@ describe("the room is the program's: all of a side after the fill, at the mark",
     const low = (P * 9_910n) / 10_000n;
     show(desk({ view: view({ money: 1_000n * U }) }, [low, low, low], 500n * U), item(), false);
     // $1,000 is more than the room takes at 1x, and the page says so here as it does with the servers at the mark (27 Dec: it did not, and half of the money would have bought nothing)
-    set("seat-money", "1000"); const fits = /Put in \$([\d.]+) or less/.exec(document.body.textContent!)![1]!; expect(el("seat-submit").disabled).toBe(true);
+    set("seat-money", "1000"); const fits = /Put in \$([\d.]+) or less/.exec(document.body.textContent!)![1]!; expect(screen.queryByTestId("seat-submit")).toBeNull(); /* the offer stands there and orders nothing */
     const { qty } = press(fits); expect((qty * P) / U).toBeLessThanOrEqual(500n * U); expect((qty * P) / U).toBeGreaterThan(490n * U);
   });
   it("what the pool itself holds on that side does not take up the room: the order closes it", () => {
@@ -77,7 +77,7 @@ describe("the room is the program's: all of a side after the fill, at the mark",
 describe("nothing unknown is shown as nothing", () => {
   it("without the market's fee there is no cost, no leverage and no opening", () => {
     show(desk(), item({ margins: undefined })); set("seat-money", "50");
-    expect([text("seat-cost"), text("seat-cost-parts"), text("seat-expected")]).toEqual(["–", "–", "–"]); expect(screen.queryByTestId("seat-lever")).toBeNull();
+    expect([text("seat-cost"), text("seat-expected")]).toEqual(["–", "–"]); expect(screen.getByTestId("seat-cost-parts").querySelector("dd")!.textContent).toBe("–"); expect(screen.queryByTestId("seat-lever")).toBeNull();
     expect(text("seat-stop")).toBe("Loading this market's fee, wait a few seconds."); expect(el("seat-submit").disabled).toBe(true);
   });
   it("an order the program would refuse is stopped, not sent with dashes", () => {

@@ -23,7 +23,7 @@ describe("four guards that no row noticed on 27 Dec", () => {
   it("C-103: near the vault's own limit a large order needs more behind it: the sentence names the leverage that the smaller money then really gets, not the market's", () => {
     acc.wallet = Keypair.generate().publicKey; render(<SeatTicket it={item({ limitsInput: { ...limits, lpEquity: 100n * U } })} d={desk} buys setBuys={() => {}} />); set("seat-money", "300");
     const [, less, to] = /With \$([\d.]+) of your money it is ([\d.]+)×\.$/.exec(text("seat-lever-none")!)!; expect(Number(to)).toBeLessThan(5);
-    set("seat-money", less!); expect(text("seat-lever-max")).toBe(`${to}× now · market 5×`);
+    set("seat-money", less!); expect(text("seat-lever-max")).toBe(`up to ${to}× now`);
   });
   it("C-153: with a fresh report the floor of a side is counted in contracts at the market's own price, not at the server's", () => {
     const cfg = { ...F.cfg, repSlot: 290n, repNMult: 0n, nFloorAtoms: 200n * U };

@@ -2,7 +2,6 @@
  * The start page on the Lean engine: what this is in one sentence, two ways on, and the markets at once. It paints from the server's HTML (the list follows), and it is
  * less than a screen and a half.
  */
-import Image from "next/image";
 import { Link } from "@/components/lean/kit/link";
 import { getNetwork } from "@/lib/config";
 import { ButtonLink, Icon, ring } from "../../kit";
@@ -21,8 +20,8 @@ const HOW = [
   { title: "Go long or short", body: "Real market prices, open liquidation rules. Each market shows its leverage limit." },
 ];
 const Points = ({ items }: { items: readonly { title: string; body: string }[] }) => (
-  <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-4">
-    {items.map((p) => <div key={p.title} className="p-4"><h3 className="mb-1 font-semibold text-ink">{p.title}</h3><p className="text-soft">{p.body}</p></div>)}
+  <div className="grid max-w-[1200px] gap-1 sm:grid-cols-2 lg:grid-cols-4">
+    {items.map((p) => <div key={p.title} className="py-4 pr-4"><h3 className="mb-1 font-semibold text-ink">{p.title}</h3><p className="text-soft">{p.body}</p></div>)}
   </div>
 );
 /** opens without a script */
@@ -36,23 +35,21 @@ const More = ({ title, items }: { title: string; items: readonly { title: string
 export function LeanHome() {
   const devnet = getNetwork() === "devnet";
   return (
-    <div data-testid="lean-home" data-engine="lean" className="mx-auto flex w-full max-w-[1200px] flex-col gap-1 px-1 pb-6">
-      <section className="grid items-end gap-x-8 px-4 pb-4 pt-6 sm:pt-10 lg:grid-cols-[minmax(0,1fr)_380px]">
-        <div className="min-w-0">
-          <h1 className="max-w-[20ch] text-balance font-display text-3xl font-semibold text-ink sm:text-4xl lg:text-5xl lg:leading-[1.1]">
-            Trade Solana tokens with leverage, or launch a market for one.
-          </h1>
-          <div className="mt-5 grid gap-2 sm:flex">
-            <ButtonLink href="/trade" kind="act" size="l" data-testid="landing-trade">{devnet ? "Start trading with test money" : "Start trading"}</ButtonLink>
-            <ButtonLink href="/create" size="l" data-testid="landing-launch">Launch a market</ButtonLink>
-          </div>
-          {devnet ? (
-            <p data-testid="landing-devnet-line" className="mt-3 max-w-[60ch] text-soft">
-              Test USDC and SOL are free. Nothing here is real money. <Link href="/try" data-testid="landing-try-link" className="text-act hover:underline">How to try it</Link>
-            </p>
-          ) : null}
+    <div data-testid="lean-home" data-engine="lean" className="flex w-full flex-col gap-1 pb-6">
+      {/* what this is, in one sentence, and the two ways on; then the list */}
+      <section className="px-4 pb-4 pt-6 sm:pt-8">
+        <h1 className="max-w-[34ch] text-balance text-title font-semibold tracking-[-0.02em] text-ink max-md:text-price">
+          Trade Solana tokens with leverage, or launch a market for one.
+        </h1>
+        <div className="mt-4 grid gap-2 sm:flex">
+          <ButtonLink href="/trade" kind="act" size="l" data-testid="landing-trade">{devnet ? "Start trading with test money" : "Start trading"}</ButtonLink>
+          <ButtonLink href="/create" size="l" data-testid="landing-launch">Launch a market</ButtonLink>
         </div>
-        <Image src="/landing/char-markets.webp" unoptimized width={1626} height={369} priority alt="" aria-hidden="true" className="pointer-events-none -mb-6 h-auto w-full max-lg:hidden" />
+        {devnet ? (
+          <p data-testid="landing-devnet-line" className="mt-3 max-w-[60ch] text-soft">
+            Test USDC and SOL are free. Nothing here is real money. <Link href="/try" data-testid="landing-try-link" className="text-act hover:underline">How to try it</Link>
+          </p>
+        ) : null}
       </section>
       <div className="flex items-baseline justify-between gap-3 px-4">
         <h2 className="text-lead font-semibold text-ink">Live markets</h2>

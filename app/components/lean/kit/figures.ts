@@ -8,7 +8,9 @@
 export const NONE = "–";
 type Num = number | bigint | null | undefined;
 const ok = (v: number | null | undefined): v is number => v !== null && v !== undefined && Number.isFinite(v);
-const group = (v: number, dp: number): string => v.toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp });
+// the formatter is made once for each count of places: making one for every figure was most of what a page of many rows cost to draw
+const GROUPS: Intl.NumberFormat[] = [];
+const group = (v: number, dp: number): string => (GROUPS[dp] ??= new Intl.NumberFormat("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp })).format(v);
 const sign = (neg: boolean, plus: boolean): string => (neg ? "-" : plus ? "+" : "");
 const SUB = "₀₁₂₃₄₅₆₇₈₉";
 const small = (n: number): string => String(n).split("").map((d) => SUB[Number(d)]).join("");

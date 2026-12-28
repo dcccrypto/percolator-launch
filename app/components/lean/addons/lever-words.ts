@@ -11,7 +11,7 @@ const SHORT: [RegExp, (m: RegExpExecArray) => string][] = [
   [/large for the vault/, () => "large for this vault"],
   [/is the most this market allows|is this market's maximum/, () => "this market's limit"],
   [/recovers from losses/, () => "market recovering from losses"],
-  [/rises 1x at a time/, () => "rising 1x at a time"],
+  [/rises 1x at a time/, () => "rises as people trade"],
   [/needs about \$[\d,]+ in this market's vault/, () => "needs a larger vault"],
   [/depends on the market's vault/, () => "small vault right now"],
 ];

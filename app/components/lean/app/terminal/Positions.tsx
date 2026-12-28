@@ -7,7 +7,7 @@ import { POSITION_HEALTH_HINT, healthFigures, liqPriceCell, statusLabel } from "
 import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { livePxText, tokenPxText, tokenQtyText, type Per } from "@/lib/engine/per-token";
 import { stillClosing } from "@/lib/engine/addons/seat/way-out";
-import { liqAway } from "@/hooks/lean/addons/useLivePrice";
+import { liqAway, seatWorth } from "@/hooks/lean/addons/useLivePrice";
 import { Button, DataTable, Dialog, Figure, Help, MarketImg, MarketName, Notice, Rows, Side, StatusWord, TwoLines, moneyText, leverText, ring, type Column, type Tone } from "../../kit";
 import { SeatClose, SeatMoney } from "../../addons/SeatTicket";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
@@ -68,16 +68,19 @@ const CloseThere: FC<{ r: PositionRow; onClose: () => void; refresh: () => Promi
 };
 
 /** the columns of a position, the same on the trade page and in the portfolio. `perOf`: how many tokens a unit is, null = not known. `more`: a column of the page's own, after the size */
-export const positionCols = ({ here, closeOf, nameOf = (r) => r.name, perOf = (r) => perOfRow(r), said, funding, more = [] }: { funding?: boolean; here?: string; closeOf: (r: PositionRow) => ReactNode; nameOf?: (r: PositionRow) => string; perOf?: (r: PositionRow) => bigint | null; /** under the name: flags, warnings */ said?: (r: PositionRow) => ReactNode; more?: Column<PositionRow>[] }): Column<PositionRow>[] => [
+export const positionCols = ({ here, closeOf, nameOf = (r) => r.name, perOf = (r) => perOfRow(r), said, funding, more = [], health = true }: { funding?: boolean; /** a column of its own; without it a position in danger says so under its liquidation price, and a healthy one says nothing */ health?: boolean; here?: string; closeOf: (r: PositionRow) => ReactNode; nameOf?: (r: PositionRow) => string; perOf?: (r: PositionRow) => bigint | null; /** under the name: flags, warnings */ said?: (r: PositionRow) => ReactNode; more?: Column<PositionRow>[] }): Column<PositionRow>[] => [
   { id: "market", label: "Market", phone: "lead", sort: nameOf, cell: (r) => <div className="min-w-0"><span className="flex min-w-0 items-center gap-2 md:max-lg:grid md:max-lg:grid-cols-[20px_minmax(0,72px)] md:max-lg:gap-y-0.5"><MarketImg it={r.item ?? { label: r.name }} size={20} />{r.item && r.key !== here ? <a href={`/trade/${r.key}`} onClick={openHere(r.key)} data-testid="lean-position-name" title={nameOf(r)} className={`truncate rounded-[3px] font-semibold hover:text-act ${ring}`}><MarketName name={nameOf(r)} /></a> : <span data-testid="lean-position-name" title={nameOf(r)} className="truncate font-semibold"><MarketName name={nameOf(r)} /></span>}<span className="md:max-lg:col-start-2 md:max-lg:justify-self-start"><Side side={r.side} lever={r.leverX10 === undefined ? null : leverText(r.leverX10 / 10)} testid="lean-position-lever" /></span></span>{said?.(r)}</div> },
   { id: "size", label: "Size", phone: "side", sort: (r) => r.notional, cell: (r) => <TwoLines top={<span data-testid="lean-position-size" className="fig text-cell">{moneyText(r.notional)}</span>} under={r.size === null || perOf(r) === null ? "–" : <span className="fig">{tokenQtyText(r.size, perOf(r)!)}</span>} /> },
   ...more,
   { id: "entry", label: "Entry → now", from: "lg", cell: (r) => <EntryNow r={r} per={perOf(r)} stack /> },
   { id: "profit", label: "Profit", sort: (r) => r.since?.pnl ?? null, cell: (r) => <div data-testid="lean-position-pnl"><Profit r={r} funding={funding} /></div> },
-  { id: "liq", label: "Liquidation", cell: (r) => { const c = liqOf(r, perOf(r)); return <div data-testid="lean-position-liq">{!c ? "–" : c.none ? <span className="inline-flex items-center gap-1.5">None{c.sub ? <Help label="why there is no liquidation price" testid="lean-liq-why" align="right">{c.sub[0]!.toUpperCase() + c.sub.slice(1)}. This holds while your other positions stay as they are.</Help> : null}</span> : <TwoLines top={<span className="fig text-cell">{c.main}</span>} under={c.sub ? <span className="tabular-nums">{c.sub}</span> : null} />}{/* where the column beside it has no room; a phone's card shows that column */ r.health && r.health.status !== "ok" && r.health.status !== "unknown" ? <span className="text-label max-md:hidden xl:hidden"><StatusWord tone={TONE[r.health.status]}>{statusLabel(r.health)}</StatusWord></span> : null}</div>; } },
-  { id: "health", label: "Health", align: "left", from: "xl", cell: (r) => <div data-testid="lean-position-health">{r.health ? <HealthWord h={r.health} /> : r.mm === null ? "–" : <span className="text-label text-soft">needs {moneyText(r.mm)}</span>}</div> },
+  { id: "liq", label: "Liquidation", cell: (r) => { const c = liqOf(r, perOf(r)); return <div data-testid="lean-position-liq">{!c ? "–" : c.none ? <span className="inline-flex items-center gap-1.5">None{c.sub ? <Help label="why there is no liquidation price" testid="lean-liq-why" align="right">{c.sub[0]!.toUpperCase() + c.sub.slice(1)}. This holds while your other positions stay as they are.</Help> : null}</span> : <TwoLines top={<span className="fig text-cell">{c.main}</span>} under={c.sub ? <span className="tabular-nums">{c.sub}</span> : null} />}{/* where the column beside it has no room; a phone's card shows that column */ r.health && r.health.status !== "ok" && r.health.status !== "unknown" ? <span className={`text-label ${health ? "max-md:hidden xl:hidden" : ""}`}><StatusWord tone={TONE[r.health.status]}>{statusLabel(r.health)}</StatusWord></span> : null}</div>; } },
+  ...(!health ? [] : [{ id: "health", label: "Health", align: "left", from: "xl", cell: (r) => <div data-testid="lean-position-health">{r.health ? <HealthWord h={r.health} /> : r.mm === null ? "–" : <span className="text-label text-soft">needs {moneyText(r.mm)}</span>}</div> } satisfies Column<PositionRow>]),
   { id: "close", label: <span className="sr-only">Close</span>, phone: "end", stick: true, cell: closeOf },
 ];
+
+/** what a close now would pay, on the trade page and in the portfolio; the ruler says the same for every other price */
+export const worthCol = (from: "lg" | "xl"): Column<PositionRow> => ({ id: "money", label: "You would get", from, cell: (r) => <span data-testid="lean-position-money" title={r.live?.state === "stopped" ? "At the price on chain: the live price has stopped" : undefined} className={`fig text-cell ${r.live?.state === "stopped" ? "text-soft" : ""}`}>{r.item?.seat?.account ? moneyText(seatWorth(r.item.seat.account, r.live)) : "–"}</span> });
 
 /** `market`, `d`, `onClose`: the market on screen, its desk and the page's own sheet for the close. A position of another market, and all of them on a page without a market, closes in a sheet over the page, with its own desk */
 export const Positions: FC<{ p: OpenPositions; market?: string; d?: SeatDesk; onClose?: () => void }> = ({ p, market, d, onClose }) => {
@@ -90,7 +93,7 @@ export const Positions: FC<{ p: OpenPositions; market?: string; d?: SeatDesk; on
     if (r.item?.bySeat) return <Button size="s" className="min-w-[58px]" data-testid="lean-position-manage" aria-label={`Close ${r.name}`} onClick={() => setAt(r.key)}>{stillClosing(r.item.seat) ? "Closing…" : "Close"}</Button>;
     return <span className="text-label text-soft">no close here</span>;
   };
-  const cols = positionCols({ here: market, closeOf });
+  const cols = positionCols({ here: market, closeOf, more: [worthCol("xl")], health: false });
   const said = <Notice tone="warn" testid="lean-positions-unread" className="m-3">{rows?.length ? "Some of your positions could not be read just now." : "Your positions could not be read just now."} It retries on its own.</Notice>;
   return (
     <div data-testid="lean-positions">

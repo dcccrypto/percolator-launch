@@ -44,7 +44,7 @@ let store: KeyStore | null = null;
 const keysOf = () => (store ??= browserKeys());
 const idle: LaneState = { alive: 0, away: false, slot: null, prices: [], capUsd: null, minUsd: null };
 
-export type SeatStatus = { tone: "busy" | "good" | "bad"; text: string; stage?: Stage["at"]; ms?: number; /** the transaction behind it */ tx?: string; /** the order's number was already used when it got there */ used?: true; /** the answer got lost: it may have happened */ unsure?: true; /** false: this press ended before the wallet was asked and before an order went out, whatever its words say */ moved?: false; /** it is about a press made on a page that is gone, whose toast has said it already */ told?: true; /** a close was asked, for this signed size */ was?: bigint; /** and the chain has shown the ask since */ seen?: true; /** it says more than the ticket's own notice of the ask */ more?: true };
+export type SeatStatus = { tone: "busy" | "good" | "bad"; text: string; stage?: Stage["at"]; ms?: number; /** the transaction behind it */ tx?: string; /** the order's number was already used when it got there */ used?: true; /** the answer got lost: it may have happened */ unsure?: true; /** false: this press ended before the wallet was asked and before an order went out, whatever its words say */ moved?: false; /** it is about a press made on a page that is gone, whose toast has said it already */ told?: true; /** a close was asked, for this signed size */ was?: bigint; /** and the chain has shown the ask since */ seen?: true; /** it says more than the ticket's own notice of the ask */ more?: true; /** the money of a close went out: how much of the position that close took, in whole per cent; 100 = all of it. For the toast */ closed?: number };
 export interface SeatDesk {
   /** the wallet and market this desk is about, and which desk it is: a row and the order box can both have one for the same market */ of?: string | null;
   /** undefined = loading; null = no seat yet */ view: SeatView | null | undefined;
@@ -78,6 +78,8 @@ export interface SeatDesk {
   /** ends a market without a price for everybody, and leaves it (plans.ts planEnd) */ end: () => Promise<boolean>;
 }
 
+/** how much of `was` is closed when `now` is left; nothing where the side changed. A rest is never called all of it */
+export const closedShare = (was: bigint, now: bigint): { closed?: number } => { const a = was < 0n ? -was : was, b = now < 0n ? -now : now; if (a === 0n || b >= a || (now !== 0n && was < 0n !== now < 0n)) return {}; const pct = Number(((a - b) * 1000n) / a) / 10; return { closed: b === 0n ? 100 : Math.min(99, Math.max(1, Math.round(pct))) }; };
 /** a node can take a question and never answer it: then it is asked again, and no press waits for the first one */
 const READ_MS = 6_000, readSeatView = (...a: Parameters<typeof readSeat>): ReturnType<typeof readSeat> => within(readSeat(...a), READ_MS);
 const slotOfSent = (c: AddonsContext, sig: string): Promise<number | undefined> => within(c.conn.getSignatureStatus(sig), READ_MS).then((r) => r.value?.slot, () => undefined);
@@ -343,7 +345,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       if (now !== 0n && most === null) throw new Error(earlier(`How much can go to your wallet could not be read. ${partStays()}`));
       if (now !== 0n && most! < LEAST_OUT) return { tone: "good", text: earlier("All of the money here stays behind what is still open.") };
       if (now !== 0n) { outs.current.set(p, most!); waitFor(p, true); }
-      try { const { plan, signature } = await sendLeave({ ...base(), held: now, ...(now !== 0n ? { amount: most! } : {}) }, (plan, alone) => sendTx(p, alone ? ALONE : "Confirm in your wallet: the money goes to it", plan)); if (plan.closes) await keysOf().drop(at58!); await seenOut(signature); if (passed.current.has(p) && g.left) g.left = g.left > most! ? g.left - most! : undefined; /* it went out after all */ return { tone: "good", text: passed.current.has(p) ? leftText(plan) : earlier(leftText(plan)) }; }
+      try { const { plan, signature } = await sendLeave({ ...base(), held: now, ...(now !== 0n ? { amount: most! } : {}) }, (plan, alone) => sendTx(p, alone ? ALONE : "Confirm in your wallet: the money goes to it", plan)); if (plan.closes) await keysOf().drop(at58!); await seenOut(signature); if (passed.current.has(p) && g.left) g.left = g.left > most! ? g.left - most! : undefined; /* it went out after all */ return { tone: "good", text: passed.current.has(p) ? leftText(plan) : earlier(leftText(plan)), ...closedShare(was, now) }; }
       // refused, or the wallet was closed: the close is done and the money is where it was. An answer that got lost keeps its own words
       catch (e) { if (passed.current.has(p) && outcomeOf(e) === "unknown") g.lost = [...(g.lost ?? []), { amount: most!, book }]; if (e instanceof PressChanged || passed.current.has(p) || outcomeOf(e) === "unknown") throw e; if (now === 0n) throw new Error(`${whyNot(e)} ${STAYS_HERE}`, { cause: e }); const all = most! + (g.left ?? 0n); g.left = undefined; throw new Error(`${tooMuchOut(e) ? STAYS_BEHIND : whyNot(e)} ${partStays(all)}`, { cause: e }); }
     });

@@ -5,7 +5,7 @@
 const HOUR = 3_600_000, DAY = 86_400_000;
 const MARKETS_MAX = 500, AT_ONCE = 8, READ_MS = 4_000;
 
-export interface Bar { t: number; o: string; c: string }
+export interface Bar { t: number; o: string; c: string; h?: string; l?: string }
 export interface OwnDay {
   /** percent over the last 24 h; null = our record is younger than that */
   change24h: number | null;
@@ -15,6 +15,8 @@ export interface OwnDay {
   hours: number;
   /** at most 25 points `[seconds before now, price against now]`, oldest first */
   line: [number, number][];
+  /** the price the change is counted from (24 h ago, else our first one), and the lowest and highest since, in the bars' unit: quote atoms per market unit */
+  open: number; low: number; high: number;
 }
 
 const four = (x: number) => Math.round(x * 10_000) / 10_000;
@@ -29,12 +31,14 @@ export function ownDay(bars: readonly Bar[], mark: number, now: number): OwnDay 
   const first = then ?? Number(start!.o), firstAgo = then !== null ? DAY / 1000 : Math.round((now - start!.t) / 1000);
   const points = within.map((b): [number, number] => [Math.round((now - b.t - HOUR) / 1000), four(Number(b.c) / mark)]).filter(([ago]) => ago > 0 && ago < firstAgo).slice(-23);
   const pct = Math.round((mark / first - 1) * 10_000) / 100;
-  return { change24h: then === null ? null : pct, since: then === null ? pct : null, hours: Math.min(24, Math.round(firstAgo / 3600)), line: [[firstAgo, four(first / mark)], ...points, [0, 1]] };
+  // a bar without its own low and high still says where it began and ended
+  const seenPx = [first, mark, ...within.flatMap((b) => [b.o, b.c, b.l, b.h].map(Number).filter((x) => x > 0))];
+  return { open: first, low: Math.min(...seenPx), high: Math.max(...seenPx), change24h: then === null ? null : pct, since: then === null ? pct : null, hours: Math.min(24, Math.round(firstAgo / 3600)), line: [[firstAgo, four(first / mark)], ...points, [0, 1]] };
 }
 
 /** null = not known (no indexer, or it is behind). Bars are asked once an hour for each market; the mark of now comes with one request for all of them */
 export function dayReader(base: () => string | null, f: typeof fetch = (u, i) => fetch(u, i), now: () => number = Date.now) {
-  const kept = new Map<string, { hour: number; bars: Bar[] }>();
+  const kept = new Map<string, { hour: number; bars: Bar[]; /** the lowest and highest mark seen since these bars were read */ lo?: number; hi?: number }>();
   return async (): Promise<Record<string, OwnDay> | null> => {
     const url = base();
     if (!url) return null;
@@ -57,7 +61,13 @@ export function dayReader(base: () => string | null, f: typeof fetch = (u, i) =>
       }
     }));
     const out: Record<string, OwnDay> = {};
-    for (const [k, m] of markets) { const d = ownDay(kept.get(k)?.bars ?? [], Number(m.markE6), now()); if (d) out[k] = d; }
+    for (const [k, m] of markets) {
+      // the bars are an hour old at most; what the mark did since is remembered from the reads in between
+      const has = kept.get(k), mark = Number(m.markE6), d = ownDay(has?.bars ?? [], mark, now());
+      if (!d) continue;
+      if (has && mark > 0) { has.lo = Math.min(has.lo ?? mark, mark); has.hi = Math.max(has.hi ?? mark, mark); }
+      out[k] = { ...d, low: Math.min(d.low, has?.lo ?? d.low), high: Math.max(d.high, has?.hi ?? d.high) };
+    }
     return out;
   };
 }

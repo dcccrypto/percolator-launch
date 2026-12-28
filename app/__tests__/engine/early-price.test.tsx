@@ -15,7 +15,8 @@ const run = async (path: string, answer: unknown) => {
   new Function(bootScript(undefined))();
 };
 /** the name and the price; the frame's other slots have their own tests below */
-const said = () => [...document.querySelectorAll('[data-early="n"], [data-early="p"]')].map((e) => e.textContent);
+/** the price stands twice, beside the name and on the ruler of the chart: always the same one */
+const said = () => { const all = (w: string) => [...document.querySelectorAll(`[data-early="${w}"]`)].map((e) => e.textContent), p = all("p"); expect(p).toHaveLength(2); expect(p[1]).toBe(p[0]); return [...all("n"), p[0]]; };
 beforeEach(() => { vi.useFakeTimers(); (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true; });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); document.body.innerHTML = ""; delete (window as unknown as Record<string, unknown>).__LEAN_BOOT__; window.history.replaceState(null, "", "/"); });
 
@@ -98,11 +99,11 @@ describe("the small file of one market (?head=)", () => {
   });
   it("Long and Short answer at once, and the page takes the side over", async () => {
     await serve(`/trade/${A}`, { v: 1, at: Date.now(), head: { ...head, q: undefined, p: "$0.11", o: undefined } });
-    expect(earlySide()).toBeUndefined();
+    expect(earlySide(`/trade/${A}`)).toBeUndefined();
     const short = document.querySelector<HTMLButtonElement>('[data-early-side="short"]')!;
     short.click();
     expect([...document.querySelectorAll('[data-early-side]')].map((e) => e.getAttribute("aria-pressed"))).toEqual(["false", "true", "false", "true"]);
-    expect(earlySide()).toBe("short");
+    expect([earlySide(`/trade/${A}`), earlySide(`/trade/${B}`), earlySide(null)]).toEqual(["short", undefined, undefined]); // it belongs to the address it was pressed at
     expect(takeEarlyOpen()).toBe(true);
     expect(takeEarlyOpen()).toBe(false); // the sheet opens once
   });

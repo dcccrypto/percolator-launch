@@ -1,6 +1,6 @@
 /** Our own candles first, the outside history before and after them when it comes, all in one unit (per token). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GRACE_MS, PriceFeed, createLeanProvider, type ChartMarket, type LeanProviderDeps } from "@/lib/tv/lean/provider";
+import { GRACE_MS, POLL_MS, PriceFeed, createLeanProvider, type ChartMarket, type LeanProviderDeps } from "@/lib/tv/lean/provider";
 import { historyFetch, prefetchHistory } from "@/lib/tv/lean/early";
 
 const INDEXER = "https://idx.test";
@@ -65,6 +65,24 @@ describe("our own candles", () => {
     const onReset = vi.fn(), off = provider.subscribeBars("Slab", "15", { onBar: vi.fn(), onReset }, null, "dex");
     await Promise.resolve();
     expect(onReset).toHaveBeenCalledTimes(1);
+    off();
+  });
+  it("a bar of ours has the volume of the pool's bar for the same time, and our price: a nought there would say that nobody traded", async () => {
+    const { provider } = make(async () => reply([candle(900, 0.034), { ...candle(1800, 0.0999), volume: 70 }, { ...candle(2700, 0.0999), volume: 80 }]));
+    const { bars } = await provider.getBars(first);
+    expect(bars.map((b) => [b.timeSec, b.close, b.volume])).toEqual([[900, 0.034, 5], [1800, 0.0345, 70], [2700, 0.0346, 80]]);
+  });
+  it("a refresh without the pool's answer leaves the volume that is known", async () => {
+    vi.useFakeTimers();
+    let down = false;
+    const { provider } = make(async () => { if (down) throw new Error("rate limit"); return reply(OUT); });
+    const page = provider.getBars(first); await vi.advanceTimersByTimeAsync(GRACE_MS);
+    const last = (await page).bars.at(-1)!; expect(last.volume).toBe(5);
+    down = true;
+    const onBar = vi.fn(), off = provider.subscribeBars("Slab", "15", { onBar, onReset: vi.fn() }, last, "dex");
+    await vi.advanceTimersByTimeAsync(POLL_MS.dex! + 2_000);
+    expect(onBar).toHaveBeenCalled();
+    expect(onBar.mock.lastCall![0]).toMatchObject({ timeSec: 2700, close: 0.0346, volume: 5 });
     off();
   });
   it("outside bars newer than our last one extend ours, in order", async () => {

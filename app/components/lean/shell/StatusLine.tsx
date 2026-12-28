@@ -8,6 +8,7 @@ import { Icon, StatusWord, ring, ringIn } from "../kit";
 import { statusWords, useShellStatus } from "./status";
 import { OUTSIDE, PHONE, isAt, open } from "./places";
 import { useSiteOnly } from "./TopBar";
+import { Radio } from "./Radio";
 
 /** the sentence that is never hidden: on a wide screen here, on a phone at the end of each page and behind the chip "Devnet" */
 export const RISK_TEXT = (): string => `${getNetwork() === "mainnet" ? "Beta, not audited." : "Test network, not audited."} You can lose everything you put in.`;
@@ -20,6 +21,7 @@ export const StatusLine: FC = () => {
     <footer data-testid="status-line" className="sticky bottom-0 z-40 flex h-[26px] shrink-0 items-center gap-[18px] whitespace-nowrap border-t border-line bg-page px-4 text-label text-soft max-md:hidden">
       <StatusWord testid="shell-status" tone={w.tone}><span className="text-soft">{w.text}</span></StatusWord>
       <span className="flex-1" />
+      <Radio />
       <span data-testid="shell-risk" className="truncate">{RISK_TEXT()}</span>
       <Link href="/earn/risk" className={link}>Risks</Link><Link href="/developers" className={link}>Developers</Link>
       {OUTSIDE.slice(0, 2).map((p) => <a key={p.href} href={p.href} target="_blank" rel="noopener noreferrer" className={link}>{p.label}</a>)}

@@ -19,9 +19,9 @@ import { money } from "../../../addons/CreatorEarnings";
 import { MarketWarnings } from "../../../addons/UserTokenNotes";
 import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, MarketLabel, NextStep, Rows } from "../../../kit";
 import { perOfRow, type PositionRow } from "../../shared";
-import { positionCols } from "../../terminal/Positions";
+import { positionCols, worthCol } from "../../terminal/Positions";
 import { useOrderToast } from "../../terminal/order-toast";
-import { ActionStatus, explorerTx, usd } from "../../ui";
+import { ActionStatus, explorerTx } from "../../ui";
 import type { Named } from "./names";
 import { flagWords } from "@/lib/feeds/client";
 import { stillClosing } from "@/lib/engine/addons/seat/way-out";
@@ -77,7 +77,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
   };
   const cols = positionCols({ closeOf, nameOf, perOf, funding: true,
     said: (r) => { const it = r.item, name = nameOf(r); return it && (it.flags?.length || marketWarnings(it).length || name === UNNAMED || name === NAMELESS) ? <span className="flex flex-wrap items-center gap-x-1.5 pl-7 text-label text-soft">{it.flags?.length ? <span data-testid="lean-position-flags">{flagWords(it.flags).join(", ")}</span> : null}<MarketWarnings it={it} />{name === UNNAMED || name === NAMELESS ? <AddressLine bare address={r.key} label="address" /> : null}</span> : null; },
-    more: [{ id: "money", label: "Your money", from: "lg", cell: (r) => <span data-testid="lean-position-money" className="fig text-cell">{r.item?.seat ? usd(seatWorth(r.item.seat.account, r.live)) : "–"}</span> }] });
+    more: [worthCol("lg")] });
   // the one box over the page: the same one while its position closes and its money leaves
   const at = open === null ? null : here ?? kept.current?.it ?? null, atRow = rows?.find((r) => r.key === open), atName = open === null ? "" : (here ? named(open) : kept.current?.as ?? named(open)).name;
   const quiet = none && !closed.length && !p.unread && !markets.actionError && !markets.status;

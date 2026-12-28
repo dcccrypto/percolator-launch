@@ -112,7 +112,7 @@ describe("Lane.state(pool).prices omits agree() — incomplete fix of Round-1 G-
     fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
     fireEvent.click(screen.getByTestId("seat-submit"));
     // Must NOT display fabricated $150.00 midpoint AND must NOT submit a >$200 buy-to-close limit (derived from the $200 outlier)
-    expect({ shownPrice, worstUsd: sent[0] ? Number(sent[0].worst) / 1e6 : null }).toEqual({ shownPrice: "$100.00", worstUsd: expect.any(Number) });
+    expect({ shownPrice, worstUsd: sent[0] ? Number(sent[0].worst) / 1e6 : null }).toEqual({ shownPrice: "100.00", worstUsd: expect.any(Number) });
     expect(sent[0]!.worst).toBeLessThan(110n * U);
   });
 });

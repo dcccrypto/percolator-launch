@@ -18,7 +18,7 @@
  * while it is out, or its answer is unclear, the box is that wallet's alone, and the next wallet has an empty one that is not locked by somebody else's money. It is moved, never
  * copied (copies per wallet made a landed amount come back), and with the answer it is the page's again if that wallet is still there.
  */
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 
 export type Outcome = "landed" | "failed" | "unknown";
@@ -49,11 +49,46 @@ const back = (t: Typed) => { if (t.by && t.by === shown && !slots.get(idOf(t.box
 const find = (f: (t: Typed) => boolean): Typed | undefined => { for (const t of slots.values()) if (f(t)) return t; return undefined; };
 const useMe = (): string => { const me = useWalletCompat()?.publicKey?.toBase58() ?? ""; shown = me; return me; };
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
-export const __forgetTypedForTest = () => { slots.clear(); shown = ""; tell(); };
+/** the markets in which a wallet has held something since the site was opened. As long-lived as the boxes: a chosen side outlives the trade page too */
+const heldHere = new Set<string>();
+/** from the list as a whole (LeanAppProvider), on every page: a position can end without the trade page ever having shown it */
+export const noteHeld = (markets: readonly string[]): void => { for (const m of markets) heldHere.add(m); };
+export const __forgetTypedForTest = () => { slots.clear(); heldHere.clear(); shown = ""; tell(); };
 /** the market (or other owner) somebody last typed or pressed on in this box (or these), and it has not gone through; null = none */
 export function useTypedOwner(...boxes: string[]): string | null {
   const me = useMe();
   return useSyncExternalStore(subscribe, () => { let last: Typed | null = null; for (const t of slots.values()) if (boxes.includes(t.box) && t.touched && (!t.by || t.by === me) && t.n > (last?.n ?? -1)) last = t; return last ? last.of : null; }, () => null);
+}
+
+/**
+ * Another market on the same page, with the page still open: the dollars somebody typed for an order and the side they chose go along, moved and not copied. The box shows them at once, so the next
+ * press still sends what is on the screen. Dollars never go without their side: a side left over in the new market gives way to it. Nothing goes along when a press of one of these boxes is out, resting
+ * or unclear, or when the new market has an amount or a wallet's box of its own; a size to close stays (it is counted in the first market's token).
+ */
+export function carryTyped(from: string, to: string): void {
+  if (!from || !to || from === to) return;
+  const money = seen("seat-first", from, shown), side = seen("order", from, shown), there = seen("seat-first", to, shown), sideThere = seen("order", to, shown), typed = (t: Typed | undefined) => !!t?.touched && t.text !== null;
+  if ([money, side, there, sideThere].some((t) => t && (t.press || t.wait || t.resting)) || typed(side) || typed(there) || typed(sideThere)) return;
+  if (there?.by || sideThere?.by) return; // a box of this wallet's own is left there from a press: it would hide what is put into the page's
+  const dollars = typed(money);
+  if (money && dollars) {
+    slots.delete(idOf(money.box, money.of, money.by));
+    slots.set(idOf("seat-first", to), { ...NOTHING, box: "seat-first", of: to, text: money.text, usd: money.usd, n: ++edits, touched: true });
+  }
+  if (dollars || (side?.choice && !sideThere?.choice)) slots.set(idOf("order", to, sideThere?.by), { ...(sideThere ?? { ...NOTHING, box: "order", of: to }), choice: side?.choice });
+  tell();
+}
+/**
+ * From the market on screen to the next one, before the ticket's own effect clears the boxes of the one that was left. Only between two markets in which the wallet holds nothing (`holds`; null = not known) and
+ * has held nothing since the site was opened, also with other pages in between: with a position "Short" can mean "sell my long", it stays chosen when the long is gone, and the same word in the next market would open a new one.
+ */
+export function useCarry(id: string | null, holds: boolean | null): void {
+  const before = useRef<{ id: string; holds: boolean | null } | null>(null);
+  useLayoutEffect(() => {
+    if (!id) return;
+    const was = before.current; before.current = { id, holds }; if (holds) heldHere.add(id);
+    if (was && was.id !== id && was.holds === false && holds === false && !heldHere.has(was.id) && !heldHere.has(id)) carryTyped(was.id, id);
+  }, [id, holds]);
 }
 
 export interface TypedAmount {

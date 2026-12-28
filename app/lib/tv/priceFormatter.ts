@@ -4,6 +4,7 @@
  * TradingView's default formatter rounds by `minmov`/`pricescale` too, but is free to drop trailing
  * digits on narrow axes; for e6-grid memecoin marks those digits are the signal.
  */
+import { countZeros } from "@/lib/engine/per-token";
 import type { TvSymbolInfo } from "./types";
 
 export interface TvValueFormatter {
@@ -20,8 +21,9 @@ export function priceFormatterFactory(symbolInfo: Pick<TvSymbolInfo, "pricescale
   return {
     format(price, signPositive) {
       if (!Number.isFinite(price)) return "";
-      const text = Math.abs(price).toFixed(decimals);
-      if (price < 0 && Number(text) !== 0) return `-${text}`;
+      // the zeros of a very small price are counted, as in every other price of the app; no digit goes
+      const text = countZeros(Math.abs(price).toFixed(decimals));
+      if (price < 0 && /[1-9]/.test(text.replace(/[₀-₉]/g, ""))) return `-${text}`;
       return signPositive && price > 0 ? `+${text}` : text;
     },
   };

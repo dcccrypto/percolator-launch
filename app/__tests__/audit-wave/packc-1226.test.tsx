@@ -12,7 +12,6 @@ vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <butt
 import { LaunchRisk } from "@/components/lean/addons/LaunchSettings";
 import { SeatTicket } from "@/components/lean/addons/SeatTicket";
 import { REFILL_PENDING, depositDone, depositUnclear, sendDeposit } from "@/lib/engine/addons/views/enable";
-import { OLD_MS, choosePrice, usePoolPrice } from "@/lib/live/page-price";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -44,22 +43,6 @@ describe("4: a wallet window ends only the hold of its own deposit", () => {
   it("one window: declined leaves no hold, and a confirmed deposit takes its own away", async () => {
     const m = key(); await window_(m, "declined").end(); expect(depositUnclear(m)).toBe(false);
     expect(await window_(m, "sig-b").end()).toBe("sig-b"); expect(depositUnclear(m)).toBe(true); depositDone(m, "sig-b"); expect(depositUnclear(m)).toBe(false); expect(window.localStorage.getItem(`percolator:refill:${m.toBase58()}`)).toBeNull();
-  });
-});
-
-describe("3: a pool price is never on the page when it is older than it may be", () => {
-  let mode: "ok" | "fail" | "hang" = "ok", ageMs = 100, at = 0;
-  const stub = () => vi.stubGlobal("fetch", vi.fn(async () => { if (mode === "ok") { at = Date.now(); return new Response(JSON.stringify({ px: 1.5, ageMs })); } if (mode === "fail") return new Response("", { status: 503 }); return new Promise((_r, no) => setTimeout(() => no(new Error("timeout")), 4_000)); }));
-  it.each([["fail", 100], ["hang", 100], ["fail", 2_900], ["hang", 2_900], ["hang", 5_900]] as const)("the read %ss, the answer %i ms old", async (bad, age) => {
-    stub(); mode = "ok"; ageMs = age; const r = renderHook(() => usePoolPrice(`M${bad}${age}`)); await tick(3_000); expect(r.result.current).toBe(1.5);
-    mode = bad; let n = 0; while (r.result.current !== null && n++ < 600) await tick(100);
-    expect(Date.now() - (at - age)).toBeLessThanOrEqual(OLD_MS + 100);
-  });
-  it("8: an answer that is too old as it arrives is not shown at all", async () => {
-    stub(); mode = "ok"; ageMs = Number(OLD_MS) + 1; const r = renderHook(() => usePoolPrice("Mold")); await tick(100); expect(r.result.current).toBeNull();
-  });
-  it("8: with no live price from the servers there is no pool price", () => {
-    const servers = { px: 100n * U, state: "stale" } as never; expect(choosePrice(servers, 100, 1n)).toMatchObject({ from: "chain", px: 100n * U });
   });
 });
 

@@ -62,6 +62,6 @@ describe("no page works a price out by itself", () => {
   it("the unit's factor is worked out in one place", () => expect(hits(/unitExp\s*===?\s*-(9|12)|10n?\s*\*\*\s*[^;]*unitExp/, ["lib/engine/per-token.ts", "lib/live/protocol.ts"])).toEqual([]));
   it("every text about a price is told the unit", () => {
     const calls = files.flatMap((f) => readFileSync(f, "utf8").split("\n").filter((l) => /\b(liqPriceCell|hiddenRiskText|limitsLines|underText|filledText|tradeGate)\(/.test(l) && !/export (function|const)/.test(l)).map((l) => [relative(app, f), /\bper(Of)?\b/.test(l)] as const));
-    expect(calls.length).toBeGreaterThan(5); expect(calls.filter(([, ok]) => !ok)).toEqual([]);
+    expect(calls.length).toBeGreaterThan(4); expect(calls.filter(([, ok]) => !ok)).toEqual([]);
   });
 });

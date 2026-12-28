@@ -104,7 +104,7 @@ describe("the pool price is for looking at", () => {
   const files = ["app", "components", "hooks", "lib", "scripts"].flatMap((d) => walk(join(ROOT, d))).map((f) => relative(ROOT, f));
   const who = (re: RegExp) => files.filter((f) => re.test(readFileSync(join(ROOT, f), "utf8"))).sort();
   // money-isolation.test.ts fences the live stream; these two ways to the same number are new, so they are fenced here
-  it("only the page's own hook asks the route", () => expect(who(/["'`]\/api\/live-price/).filter((f) => f !== "app/api/live-price/route.ts")).toEqual(["lib/live/page-price.ts"]));
+  it("nothing on the page asks the route: the page shows the price servers' price", () => expect(who(/["'`]\/api\/live-price/).filter((f) => f !== "app/api/live-price/route.ts")).toEqual([]));
   it("only the route, the stream server and the reader itself import the pool readers for it", () => expect(who(/from\s+["'][^"']*\/page-(read|pool)["']/)).toEqual(["app/api/live-price/route.ts", "lib/feeds/page-read.ts", "scripts/live-price-server.ts"]));
 });
 

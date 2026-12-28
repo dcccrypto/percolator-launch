@@ -48,14 +48,14 @@
   --on-short: #240306;
   --warning: #F0B04A;
 
-  /* the ruler (components/lean/scale): the opposite of the ground, so what stands on it has colours of its own */
-  --rule: #E6E2EF;
-  --rule-far: #D6D0E3;
-  --rule-ink: #17141F;
-  --rule-soft: #5D566E;
-  --rule-you: #6A2FD6;
-  --rule-long: #057048;
-  --rule-short: #B81C2B;
+  /* the ruler (components/lean/scale): the ground of the page, one step lighter. Its ticks and figures carry it; only a tag on it is bright (Khubair, 28 Dec: not wide, not bright) */
+  --rule: #1A181E;
+  --rule-far: #151418;
+  --rule-ink: #F3F1F7;
+  --rule-soft: #A5A0B0;
+  --rule-you: #B690FF;
+  --rule-long: #3ED598;
+  --rule-short: #FF7C83;
 }
 
 :root {
@@ -204,13 +204,13 @@
   --warning:  #8A5200;
   --cyan:     #066F47;
 
-  --rule: #1B1822;
-  --rule-far: #27232F;
-  --rule-ink: #F3F1F7;
-  --rule-soft: #A9A2B8;
-  --rule-you: #B690FF;
-  --rule-long: #3ED598;
-  --rule-short: #FF7C83;
+  --rule: #F1EEF6;
+  --rule-far: #F7F5FA;
+  --rule-ink: #17141F;
+  --rule-soft: #5D566E;
+  --rule-you: #6A2FD6;
+  --rule-long: #057048;
+  --rule-short: #B81C2B;
 
   /* Elevation — lighter neutral shadows read correctly on a white surface */
   --shadow-xs: 0 1px 2px rgba(13, 14, 21, 0.06);
@@ -359,7 +359,9 @@ input[type="range"].k-slider:disabled { cursor: not-allowed; }
 input[type="range"].k-slider:disabled::-webkit-slider-thumb { background: var(--border-hover); }
 
 /* the ruler past the liquidation */
-.k-dead { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--rule-short) 26%, transparent) 0 3px, transparent 3px 8px); }
+.k-mark-you { background: color-mix(in srgb, var(--rule-you) 10%, var(--rule)); }
+.k-mark-short { background: color-mix(in srgb, var(--rule-short) 10%, var(--rule)); }
+.k-dead { background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--rule-short) 16%, transparent) 0 2px, transparent 2px 7px); }
 
 /* work is on its way: ticks run along the lower edge of the button (scale/BusyTicks) */
 @keyframes k-ticks { to { background-position-x: 8px; } }

@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 /** one press, one toast (terminal/order-toast.ts): it goes from step to step, and says that no money moved only where the desk's words say that nothing happened */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { moneyMoved, useOrderToast } from "@/components/lean/app/terminal/order-toast";
 import { Toaster, __clearToastsForTest } from "@/components/lean/kit/toast";
 import { ASKED } from "@/lib/engine/addons/seat/words";
-import type { SeatDesk, SeatStatus } from "@/hooks/lean/addons/useSeat";
+import { closedShare, type SeatDesk, type SeatStatus } from "@/hooks/lean/addons/useSeat";
 
 afterEach(() => { cleanup(); act(() => __clearToastsForTest()); });
 
@@ -93,5 +93,26 @@ describe("useOrderToast", () => {
     // ux-eyes2-1226, 26 Dec: declined once, pressed again and approved; "No money moved." then stood over the open position for minutes
     const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("buy")} />); r.rerender(<Page d={desk(null, { tone: "bad", text })} />); expect(toasts()).toHaveLength(1);
     r.rerender(<Page d={desk("buy")} />); expect(toasts()).toHaveLength(left); expect(screen.queryByText(/No money moved/)).toBeNull(); expect(toasts().at(-1)!.getAttribute("data-stage")).toBe("sign");
+  });
+  describe("a close and its money are one press", () => {
+    const shut = { tone: "good", stage: "confirmed", text: "Closed 642.871 POPCAT at $0.022978", ms: 1600, tx: "sigC" }, open = () => { const r = render(<Page d={desk(null, null, true)} />); r.rerender(<Page d={desk("close", null, true)} />); r.rerender(<Page d={desk("close", { ...shut, tone: "busy", stage: "filled", text: "A price server says it filled." }, true)} />); return r; };
+    const steps = (r: ReturnType<typeof open>) => { r.rerender(<Page d={desk(null, shut, true)} />); expect(now()).toEqual(["sent", expect.stringContaining("Closed 642.871 POPCAT at $0.022978. In 1.6 s.")]); r.rerender(<Page d={desk("withdraw", null, true)} />); r.rerender(<Page d={desk("withdraw", { tone: "busy", text: "Confirm in your wallet: the money goes to it" }, true)} />); expect(now()).toEqual(["sent", expect.stringContaining("Confirm in your wallet")]); };
+    it("one toast from the press to the money, with the share, the time and the transaction", () => {
+      const r = open(); steps(r); r.rerender(<Page d={desk(null, { tone: "good", text: "$14.76 went to your wallet.", closed: 25 }, true)} />);
+      expect(now()).toEqual(["done", expect.stringContaining("Closed 25% · $14.76 went to your wallet. In 1.6 s.")]); expect(now()[1]).toContain("Close · RAY");
+      r.rerender(<Page d={desk("withdraw", null, true)} />); expect(toasts()).toHaveLength(2); // "Send to wallet" pressed later is a press of its own
+    });
+    it("all of it", () => { const r = open(); steps(r); r.rerender(<Page d={desk(null, { tone: "good", text: "$22.15 went to your wallet.", closed: 100 }, true)} />); expect(now()[1]).toContain("Closed all · $22.15 went to your wallet. In 1.6 s."); });
+    it("the wallet says no: the same toast says that it is closed, and what to do", () => {
+      const r = open(); steps(r); r.rerender(<Page d={desk(null, { tone: "bad", text: "You declined in your wallet. The money waits for you here: press Send to wallet." }, true)} />);
+      expect(now()).toEqual(["failed", expect.stringContaining("Closed. You declined in your wallet. The money waits for you here: press Send to wallet.")]);
+    });
+    it("a refused close is no close", () => { const r = open(); r.rerender(<Page d={desk(null, { tone: "bad", text: "The price moved. Nothing was sent." }, true)} />); expect(now()[0]).toBe("failed"); expect(now()[1]).not.toMatch(/Closed/); });
+    it("no second step comes, or another press does: the close is said as done", () => {
+      vi.useFakeTimers(); const r = open(); r.rerender(<Page d={desk(null, shut, true)} />); act(() => { vi.advanceTimersByTime(8_100); }); expect(now()).toEqual(["done", expect.stringContaining("Closed 642.871")]); vi.useRealTimers(); cleanup(); act(() => __clearToastsForTest());
+      const q = open(); steps(q); q.rerender(<Page d={desk("buy", null, true)} />); expect(toasts().map((x) => x.dataset.stage)).toEqual(["done", "sent"]); expect(toasts()[0]!.textContent).toContain("Closed 642.871");
+    });
+    it("the page goes away between the two steps: the close is said as done", () => { const r = open(); r.rerender(<Page d={desk(null, shut, true)} />); r.rerender(<Toaster />); expect(now()[0]).toBe("done"); });
+    it("how much was closed", () => { expect([closedShare(100n, 75n), closedShare(-100n, 0n), closedShare(1000n, 1n), closedShare(1000n, 999n), closedShare(100n, -5n), closedShare(0n, 0n), closedShare(5n, 9n)]).toEqual([{ closed: 25 }, { closed: 100 }, { closed: 99 }, { closed: 1 }, {}, {}, {}]); });
   });
 });

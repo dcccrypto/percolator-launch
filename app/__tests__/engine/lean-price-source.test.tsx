@@ -58,16 +58,16 @@ describe("price source and smoothing lines", () => {
 });
 
 describe("/trade Market info", () => {
-  it("a smoothed market shows the source and the smoothing numbers", () => {
+  it("a smoothed market shows the source and the smoothing numbers", async () => {
     state.item = mk(relay({ ewmaAlphaBps: 5000n, ewmaMaxDevBps: 500n }), true);
     render(<LeanTrade market={addr.toBase58()} />);
-    expect(screen.getByTestId("lean-price-source").textContent).toContain("Price source: the SOL pool.");
+    expect((await screen.findByTestId("lean-price-source")).textContent).toContain("Price source: the SOL pool.");
     expect(screen.getByTestId("lean-smoothing").textContent).toContain("moves 50% of the way");
   });
-  it("a major (not smoothed) shows the source and no smoothing line", () => {
+  it("a major (not smoothed) shows the source and no smoothing line", async () => {
     state.item = mk(relay(), false, "BTC");
     render(<LeanTrade market={addr.toBase58()} />);
-    expect(screen.getByTestId("lean-price-source").textContent).toContain("Price source: the BTC pool.");
+    expect((await screen.findByTestId("lean-price-source")).textContent).toContain("Price source: the BTC pool.");
     expect(screen.queryByTestId("lean-smoothing")).toBeNull();
   });
 });

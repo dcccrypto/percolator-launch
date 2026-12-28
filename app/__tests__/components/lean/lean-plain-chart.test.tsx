@@ -10,7 +10,7 @@ const h = vi.hoisted(() => ({ candles: [] as unknown[][], volumes: [] as unknown
 vi.mock("lightweight-charts", () => {
   const series = (into: unknown[][]) => ({ setData: (d: unknown[]) => into.push(d), update: (b: unknown) => h.updates.push(b), applyOptions() {}, createPriceLine: (o: object) => ({ applyOptions: (n: object) => { Object.assign(h.tag, o, n); } }), removePriceLine() {}, priceScale: () => ({ applyOptions() {} }), priceToCoordinate: () => 10 });
   return {
-    CandlestickSeries: "c", HistogramSeries: "v", ColorType: { Solid: "solid" }, LineStyle: { Dotted: 1 }, createSeriesMarkers: () => ({ detach() {} }),
+    CandlestickSeries: "c", HistogramSeries: "v", CrosshairMode: { Normal: 0 }, TrackingModeExitMode: { OnTouchEnd: 0 }, ColorType: { Solid: "solid" }, LineStyle: { Dotted: 1 }, createSeriesMarkers: () => ({ detach() {} }),
     createChart: () => ({ addSeries: (k: string, o: object) => (h.made.push(o), series)(k === "c" ? h.candles : h.volumes), priceScale: () => ({ applyOptions() {} }), paneSize: () => ({ height: 100 }), remove() {}, subscribeCrosshairMove: (f: never) => { h.pointed = f; },
       timeScale: () => ({ width: () => 300, setVisibleLogicalRange: (r: { from: number; to: number }) => h.set.push(r), getVisibleLogicalRange: () => h.range, subscribeVisibleLogicalRangeChange: (f: never) => { h.moved = f; } }) }),
   };
@@ -22,11 +22,16 @@ const pages: ProviderBar[][] = [];
 let asked: BarsRequest[] = [], live: ((b: ProviderBar) => void) | null = null;
 const provider = { id: "t", resolveSymbol: async () => ({ referencePrice: 2 }), searchSymbols: async () => [], getBars: async (r: BarsRequest) => { asked.push(r); const bars = pages.shift() ?? []; return { bars, noMoreHistory: !bars.length, source: "dex" }; }, subscribeBars: (_s: string, _r: string, on: { onBar(b: ProviderBar): void }) => { live = on.onBar; return () => { live = null; }; } } as unknown as ChartDataProvider;
 const show = (more = {}) => render(<LeanPlainChart slab="S" mint={null} provider={provider} lines={{} as never} marks={[]} head={null} foot={null} {...more} />);
-const numbers = () => screen.getByTestId("chart-numbers").textContent;
+const numbers = () => screen.getByTestId("chart-numbers").textContent?.replaceAll("\u00a0", " ");
 beforeEach(() => { localStorage.clear(); pages.length = 0; asked = []; h.candles.length = h.volumes.length = h.updates.length = h.set.length = h.made.length = 0; h.tag = {}; h.range = { from: 0, to: 40 }; });
 afterEach(cleanup);
 
 describe("the light chart", () => {
+  it("a bar whose volume is nothing, or not known, has no column", async () => {
+    pages.push([bar(1), bar(2, 0.75, 0), bar(3, 1, NaN)]); show();
+    await waitFor(() => expect(h.volumes).toHaveLength(1));
+    expect((h.volumes[0] as Data).map((v) => v.value)).toEqual([1_500, undefined, undefined]);
+  });
   it("draws bars with their volume, and the numbers of the newest or of the candle pointed at", async () => {
     pages.push([bar(1), bar(2, 0.75, 2_000_000)]); show();
     await waitFor(() => expect(h.candles).toHaveLength(1));
@@ -53,11 +58,11 @@ describe("the light chart", () => {
     act(() => h.moved!({ from: 1, to: 40 })); await waitFor(() => expect(asked).toHaveLength(3));
     await act(async () => {}); act(() => h.moved!({ from: 1, to: 40 })); expect(asked).toHaveLength(3);
   });
-  it("the price tag on the axis is the newest candle's, also when older bars came and are looked at: an old price never stands there as the price now", async () => {
+  // the chart has no line and no tag for the price now any more: the plate of the ruler says it, and that one never scrolls
+  it("draws no price of its own, also when older bars came and are looked at: an old price never stands there as the price now", async () => {
     pages.push([bar(10), bar(11, 2.25)], [bar(8, 1), bar(9, 1)]); show(); await waitFor(() => expect(live).not.toBeNull());
-    expect(h.made.map((o) => o.lastValueVisible)).toEqual([false, false]); expect(h.tag).toMatchObject({ price: 2.25, axisLabelVisible: true });
-    act(() => h.moved!({ from: 1, to: 40 })); await waitFor(() => expect(h.candles).toHaveLength(2)); expect(h.tag.price).toBe(2.25);
-    act(() => live!(bar(11, 2.5))); expect(h.tag.price).toBe(2.5);
+    act(() => h.moved!({ from: 1, to: 40 })); await waitFor(() => expect(h.candles).toHaveLength(2)); act(() => live!(bar(11, 2.5)));
+    expect(h.made.map((o) => [o.lastValueVisible, o.priceLineVisible])).toEqual([[false, false], [false, false]]); expect(h.tag).toEqual({});
   });
   it("away from the edge nothing older is asked for", async () => {
     pages.push([bar(10), bar(11)]); show(); await waitFor(() => expect(live).not.toBeNull());

@@ -74,7 +74,7 @@ describe("aw-app-truth-1225-11: SeatMoney zero-free button, SeatClose 2% gap amo
     render(<><SeatMoney d={zeroFree.d} it={zeroFree.it} /><SeatClose d={zeroFree.d} it={zeroFree.it} /></>);
     const freeText = screen.queryByTestId("seat-free");
     const withdrawBtn = screen.queryByTestId("seat-withdraw");
-    const closeBtnText = screen.getByTestId("seat-close").textContent;
+    const closeBtnText = screen.getByTestId("seat-close-size").textContent;
     const closeAboutText = screen.getByTestId("seat-close-about").textContent;
     cleanup();
 
@@ -83,7 +83,7 @@ describe("aw-app-truth-1225-11: SeatMoney zero-free button, SeatClose 2% gap amo
     const c = expectedFill({ limits: even.it.limitsInput, prices: [100n * U, 100n * U, 100n * U], mark: 100n * U, capUsd: 50_000n * U, held: 1n * U, buys: false, qty: 1n * U, feeBps: 10n })!;
     expect(c.offBps).toBe(0n);
     render(<SeatTicket it={even.it} d={even.d} buys={false} setBuys={vi.fn()} />);
-    const offDisplay = screen.getByTestId("seat-off").textContent;
+    const offDisplay = screen.queryByTestId("seat-off")?.textContent ?? ""; // no distance: nothing is said
 
     console.log("REPRO-11:", { freeText, withdrawBtn, closeBtnText, closeAboutText, offDisplay });
     // nothing is free: no figure and no button that could only fail
@@ -98,6 +98,6 @@ describe("aw-app-truth-1225-11: SeatMoney zero-free button, SeatClose 2% gap amo
     render(<><SeatMoney d={far.d} it={far.it} /><SeatClose d={far.d} it={far.it} /></>);
     expect(screen.getByTestId("seat-free").textContent).not.toBe("$0.00");
     expect((screen.getByTestId("seat-withdraw") as HTMLButtonElement).disabled).toBe(false);
-    expect(screen.getByTestId("seat-close").textContent).toContain("$95");
+    expect(screen.getByTestId("seat-close-size").textContent).toContain("$95");
   });
 });

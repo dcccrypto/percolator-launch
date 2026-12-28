@@ -6,14 +6,20 @@ import type { PublicKey } from "@solana/web3.js";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { useIndexStats } from "@/hooks/lean/useIndexStats";
+import { useIndexStats, type DayStats } from "@/hooks/lean/useIndexStats";
 import { useMarketIntent } from "@/hooks/lean/useMarketIntent";
 import { useStars } from "@/hooks/lean/useStars";
-import { Figure, IconButton, MarketImg, MarketName, SearchField, Tabs, moneyText, ringIn, type Option } from "../../kit";
+import { IconButton, MarketImg, MarketName, SearchField, Tabs, moneyText, ringIn, type Option } from "../../kit";
+import { usePagePrice } from "@/lib/live/page-price";
+import { Day, Price, PriceFigure, stoppedLook } from "../markets/Day";
+import { useWindowedList } from "../markets/useWindowed";
+import { useNamesOnce } from "../markets/names";
 import { isCreator, isLpAuth } from "../shared";
-import { RowPx } from "../trade/LiveMark";
 import { openHere, openMarket } from "./open-market";
 import { useKept } from "./kept";
+
+/** the market on screen reads the same number as the header */
+const HerePrice: FC<{ it: MarketItem }> = ({ it }) => { const p = usePagePrice(it); return <span data-live={p.state} {...stoppedLook(p.state)}><PriceFigure px={p.px} it={it} /></span>; };
 
 type Tab = "hot" | "new" | "yours" | "stars";
 const TABS: readonly Option<Tab>[] = [
@@ -63,23 +69,13 @@ export function folded(list: readonly Place[], open: ReadonlySet<string>, stays:
   return out;
 }
 
-/** in sight: only those rows ask the price servers for their price */
-const useInSight = (): [React.RefObject<HTMLLIElement | null>, boolean] => {
-  const at = useRef<HTMLLIElement>(null), [on, setOn] = useState(false);
-  useEffect(() => {
-    if (!at.current || typeof IntersectionObserver === "undefined") return;
-    const o = new IntersectionObserver((e) => setOn(e.at(-1)!.isIntersecting)); o.observe(at.current); return () => o.disconnect();
-  }, []);
-  return [at, on];
-};
-
-const Row: FC<{ it: MarketItem; worth?: bigint; name: string; here: boolean; twin: boolean; more: boolean; /** say whose market it is */ by: boolean; star: boolean; change: number | null | undefined; onStar: (k: string) => void; intent: ReturnType<typeof useMarketIntent>; onPicked?: () => void }> = memo(function Row({ it, worth, name, here, twin, more, by, star, change, onStar, intent, onPicked }) {
-  const k = key(it), [at, seen] = useInSight(), pool = it.limitsInput?.lpEquity;
+const Row: FC<{ it: MarketItem; worth?: bigint; name: string; here: boolean; twin: boolean; more: boolean; /** say whose market it is */ by: boolean; star: boolean; day: DayStats | null; wait: boolean; quiet?: boolean; onStar: (k: string) => void; intent: ReturnType<typeof useMarketIntent>; onPicked?: () => void }> = memo(function Row({ it, worth, name, here, twin, more, by, star, day, wait, quiet, onStar, intent, onPicked }) {
+  const k = key(it), pool = it.limitsInput?.lpEquity;
   const facts = <>Vault <span className="fig">{moneyText(pool ?? null, { whole: true, short: true })}</span>{twin && by && it.creator ? <> · by <span className="fig">{it.creator.toBase58().slice(0, 4)}</span></> : null}</>;
   const mine = it.position ? <span className={it.position.side === "long" ? "text-long" : "text-short"}>{it.position.side === "long" ? "Long" : "Short"} <span className="fig">{moneyText(worth ?? it.position.notional)}</span></span> : null;
   const note = marketGroup(it) !== "live" ? "Not trading" : openBlockLine(it) ? "Closes only" : null;
   return (
-    <li ref={at} className={`group relative grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-2 px-3 ${more ? "py-1" : "py-[7px]"} transition-colors duration-[120ms] ${here ? "bg-raised shadow-[inset_3px_0_var(--text)]" : "hover:bg-raised"}`}>
+    <li className={`group relative grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-2 px-3 ${more ? "h-7 max-md:h-10" : "h-12 max-md:h-[52px]"} transition-colors duration-[120ms] ${here ? "bg-raised shadow-[inset_3px_0_var(--text)]" : "hover:bg-raised"}`}>
       <span className="relative size-6">
         {more ? <span aria-hidden="true" className="absolute inset-y-[-4px] left-1/2 w-px bg-line-strong" /> : <MarketImg it={it} size={24} />}
         {/* the star lies over the picture while the row is pointed at, so the row needs no place for it */}
@@ -91,21 +87,26 @@ const Row: FC<{ it: MarketItem; worth?: bigint; name: string; here: boolean; twi
         {more && !mine && !note ? null : <span data-testid={twin && !more ? "lean-market-option-facts" : undefined} className="block truncate text-label text-soft">{more ? mine ?? note : mine ?? note ?? facts}</span>}
       </a>
       {/* the price of the same token again says nothing new: under the first row only the change */}
-      <span className="grid text-right">{more ? null : <span className="fig text-cell"><RowPx it={it} on={seen} here={here} /></span>}<Figure kind="change" v={change ?? null} className="text-label" /></span>
+      <span className="grid text-right">{more ? null : <span className="fig text-cell">{here ? <HerePrice it={it} /> : <Price it={it} />}</span>}<Day it={it} day={day} wait={wait} quiet={quiet} as="text" /></span>
     </li>
   );
 });
 
 export type Worth = ReadonlyMap<string, bigint>;
-export const Rail: FC<{ it: MarketItem; live: readonly MarketItem[]; all: readonly MarketItem[]; wallet: PublicKey | null; nameOf: (it: MarketItem) => string; /** what the wallet's positions are worth, by market: the figure of the positions table */ worth?: Worth; /** it hangs from a button: the box is ready to type in, and a press shuts it */ hung?: boolean; onPicked?: () => void }> = ({ it, live, all, wallet, nameOf, worth, hung, onPicked }) => {
+export const Rail: FC<{ it: MarketItem; live: readonly MarketItem[]; all: readonly MarketItem[]; wallet: PublicKey | null; nameOf: (it: MarketItem) => string; /** what the wallet's positions are worth, by market: the figure of the positions table */ worth?: Worth; /** it hangs from a button: the box is ready to type in, and a press shuts it */ hung?: boolean; onPicked?: () => void }> = ({ it, live, all, wallet, nameOf: named, worth, hung, onPicked }) => {
+  const nameOf = useNamesOnce(named, all);
   const [kept, setTab] = useKept("perc:rail", (t) => TABS.some((x) => x.id === t)), tab = (kept as Tab | null) ?? "hot", [find, setFind] = useState("");
-  const { forMarket } = useIndexStats(), intent = useMarketIntent(), stars = useStars(), box = useRef<HTMLInputElement>(null), list = useRef<HTMLUListElement>(null), here = key(it);
+  const { forMarket, pending } = useIndexStats(), intent = useMarketIntent(), stars = useStars(), box = useRef<HTMLInputElement>(null), list = useRef<HTMLUListElement>(null), here = key(it);
   useEffect(() => { if (hung) box.current?.focus({ preventScroll: true }); }, [hung]);
+  // where every move is an outside source's, dots under each say nothing: the reason stays on hover
+  const quiet = useMemo(() => all.some((x) => forMarket(x)?.outside) && all.every((x) => { const d = forMarket(x); return !d || d.change24h === null || !!d.outside; }), [all, forMarket]);
   const rows = useMemo(() => railRows(tab, find, { live, all, wallet, starred: stars.has, nameOf }), [tab, find, live, all, wallet, stars, nameOf]);
   // the youngest first is an order of its own: nothing is put together there, and each row says whose it is
   const twins = useMemo(() => { const n = new Map<string, number>(); for (const x of all) if (x.mint) n.set(x.mint, (n.get(x.mint) ?? 0) + 1); return n; }, [all]), chrono = tab === "new" && !find.trim();
   const list_ = useMemo(() => (chrono ? rows.map((x) => ({ it: x, more: false, twin: (twins.get(x.mint ?? "") ?? 0) > 1 })) : byToken(rows)), [rows, chrono, twins]);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set()), shown = folded(list_, opened, (x) => !!x.position || key(x) === here);
+  // thousands of markets: only the rows near what is seen are built. Each kind of row has one height, on a desk and on a phone
+  const win = useWindowedList(list, shown.length, (i, phone) => ("token" in shown[i]! || (shown[i] as Place).more ? (phone ? 40 : 28) : phone ? 52 : 48));
   const links = () => [...(list.current?.querySelectorAll<HTMLAnchorElement>("a[data-value]") ?? [])];
   const walk = (e: KeyboardEvent<HTMLElement>) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
@@ -121,10 +122,12 @@ export const Rail: FC<{ it: MarketItem; live: readonly MarketItem[]; all: readon
         onKeyDown={(e) => { if (e.key === "Enter" && find.trim() && list_[0]) { e.preventDefault(); openMarket(key(list_[0].it)); picked(); } }} />
       {/* while something is searched for, it is searched for everywhere */}
       {find.trim() ? <div className="flex h-[35px] shrink-0 items-center border-b border-line px-3 text-soft max-md:h-10">Results in all markets</div> : <Tabs tabs={TABS} value={tab} onChange={setTab} label="Which markets" />}
-      <ul ref={list} aria-label="Markets" className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
-        {shown.map((row) => "token" in row ? (
-          <li key={`more-${row.token}`}><button type="button" data-testid="rail-more" onClick={() => setOpened((o) => new Set(o).add(row.token))} className={`block w-full cursor-pointer py-1 pl-11 pr-3 text-left text-label text-soft hover:bg-raised hover:text-ink max-md:min-h-10 ${ringIn}`}><span className="fig">{row.hidden}</span> more</button></li>
-        ) : <Row key={key(row.it)} it={row.it} worth={worth?.get(key(row.it))} name={nameOf(row.it)} here={key(row.it) === here} twin={row.twin} more={row.more} by={row.more || chrono} star={stars.has(key(row.it))} change={forMarket(row.it)?.change24h} onStar={stars.turn} intent={intent} onPicked={picked} />)}
+      <ul ref={list} aria-label="Markets" onScroll={win.onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-width:thin]">
+        {win.above ? <li aria-hidden="true" style={{ height: win.above }} /> : null}
+        {shown.slice(win.start, win.end).map((row) => "token" in row ? (
+          <li key={`more-${row.token}`}><button type="button" data-testid="rail-more" onClick={() => setOpened((o) => new Set(o).add(row.token))} className={`block h-7 w-full cursor-pointer pl-11 pr-3 text-left text-label text-soft hover:bg-raised hover:text-ink max-md:h-10 ${ringIn}`}><span className="fig">{row.hidden}</span> more</button></li>
+        ) : <Row key={key(row.it)} it={row.it} worth={worth?.get(key(row.it))} name={nameOf(row.it)} here={key(row.it) === here} twin={row.twin} more={row.more} by={row.more || chrono} star={stars.has(key(row.it))} day={forMarket(row.it)} wait={pending} quiet={quiet} onStar={stars.turn} intent={intent} onPicked={picked} />)}
+        {win.below ? <li aria-hidden="true" style={{ height: win.below }} /> : null}
         {rows.length === 0 ? <li className="px-3 py-3 text-soft">{empty}</li> : null}
       </ul>
     </div>

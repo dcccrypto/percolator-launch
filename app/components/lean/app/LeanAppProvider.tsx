@@ -10,6 +10,7 @@ import { useSWRConfig } from "swr";
 import { usePathname } from "next/navigation";
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { useWatchWallet } from "@/hooks/lean/usePress";
+import { noteHeld } from "@/hooks/lean/useTypedAmount";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useLeanAdapter, useLeanData, type LeanData } from "@/hooks/lean/useLeanEngine";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
@@ -108,6 +109,7 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const { mutate: readAgain } = useSWRConfig(), all = useRef(data.refresh); all.current = data.refresh;
   useEffect(() => onSent(() => { void readAgain((k) => Array.isArray(k) && MONEY_READS.has(k[0] as string)); void again.current(); void all.current(); }), [readAgain]);
   const live = useSyncExternalStore(onLive, liveSeats, liveSeats), items = useMemo(() => withLiveSeats(listed, wallet, live), [listed, wallet, live]);
+  useEffect(() => { noteHeld((items ?? []).filter((x) => x.position).map((x) => x.address.toBase58())); }, [items]);
   useSeatEntries(addons.ctx?.conn, addons.ctx?.dep.risk?.program, items);
   useSlotSeconds(addons.ctx?.conn);
   // with a wallet the live list takes a few round trips; the markets themselves are in the page's file already. And where reads are refused, the last known list stays (useLook)

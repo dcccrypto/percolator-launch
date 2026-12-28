@@ -24,7 +24,7 @@ export interface LineSpec {
   price: number;
   color: string;
   /** 0 solid, 2 dashed (TradingView line styles). */
-  style: 0 | 2;
+  style: 0 | 1 | 2;
   width: 1 | 2;
   text: string;
 }

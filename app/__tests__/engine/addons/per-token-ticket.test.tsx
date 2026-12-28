@@ -28,18 +28,18 @@ describe("a market of 1,000 tokens a unit", () => {
   it("is named by its ticker alone", () => { expect(marketName(item, [item])).toBe("PENGU"); });
   it("money in: the size is said in tokens, units are signed; one token's price shown, and the limit shown is never stricter than the signed one", () => {
     acc.wallet = me; render(<SeatTicket it={item} d={desk()} buys setBuys={() => {}} />);
-    expect(text("seat-price")).toBe("$0.1");
+    expect(text("seat-price")).toBe("0.1000");
     fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "250" } }); // $250 at 1x: a little under 2,500 tokens, fee and spread inside
-    expect(text("seat-expected")).toBe("$0.1002");
+    expect(text("seat-expected")).toBe("0.1002");
     fireEvent.click(screen.getByTestId("seat-submit"));
     const { qty } = sent[0]!; expect(qty).toBeGreaterThan(2_480_000n); expect(qty).toBeLessThan(2_500_000n);
-    expect(Number(screen.getByTestId("seat-size").parentElement!.textContent!.split("≈")[1]!.replace(/[^0-9.]/g, ""))).toBeCloseTo(Number(qty) / 1_000, 0); // 1,000 tokens are 1,000,000 units
+    expect(Math.abs(Number(screen.getByTestId("seat-size").parentElement!.textContent!.split(/\$[\d,]+\.\d\d/)[1]!.replace(/[^0-9.]/g, "")) - Number(qty) / 1_000)).toBeLessThanOrEqual(0.5); // 1,000 tokens are 1,000,000 units
     expect(Number(text("seat-worst").slice(1)) * 1e6 * 1000).toBeGreaterThanOrEqual(Number(sent[0]!.worst));
   });
   it("tokens in, units signed: how much of a position goes", () => {
     acc.wallet = me; render(<SeatTicket it={item} d={held()} buys={false} setBuys={() => {}} />);
     fireEvent.click(screen.getByTestId("seat-size-unit")); type("2500"); // 2,500 of 5,000 tokens = 2.5 units = $250
-    expect(text("seat-size-other")).toBe("≈ $250.00"); expect(text("seat-expected")).toBe("$0.1"); // closing pays no spread
+    expect(text("seat-size-other")).toBe("$250.00"); expect(text("seat-expected")).toBe("0.1000"); // closing pays no spread
     fireEvent.click(screen.getByTestId("seat-submit"));
     expect(sent[0]!.qty).toBe(2_500_000n);
     expect(Number(text("seat-worst").slice(1)) * 1e6 * 1000).toBeLessThanOrEqual(Number(sent[0]!.worst));
@@ -55,7 +55,7 @@ describe("a market of 1,000 tokens a unit", () => {
   });
   it("switching from dollars gives the size in tokens, and it signs as the same units", () => {
     acc.wallet = me; render(<SeatTicket it={item} d={held()} buys={false} setBuys={() => {}} />);
-    type("100"); expect(text("seat-size-other")).toBe("≈ 1,000 PENGU");
+    type("100"); expect(text("seat-size-other")).toBe("1,000");
     fireEvent.click(screen.getByTestId("seat-size-unit")); expect(box().value).toBe("1000");
     fireEvent.click(screen.getByTestId("seat-submit")); expect(sent[0]!.qty).toBe(1n * U);
   });

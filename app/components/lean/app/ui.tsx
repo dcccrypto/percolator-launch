@@ -19,8 +19,8 @@ import { explorerTx } from "./words";
 export const mono = { fontFamily: "var(--font-mono)" } as const;
 export const display = { fontFamily: "var(--font-display)" } as const;
 
-export const PageShell: FC<{ title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; testid?: string; /** "full": a page of figures, as wide as the trade page */ wide?: boolean | "full" }> = ({ subtitle, wide, ...p }) =>
-  <Page {...p} sub={subtitle} width={wide === "full" ? "full" : "page"} />;
+export const PageShell: FC<{ title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; children: ReactNode; testid?: string; }> = ({ subtitle, ...p }) =>
+  <Page {...p} sub={subtitle} />;
 
 export const Panel: FC<{ title?: ReactNode; right?: ReactNode; children: ReactNode; testid?: string; className?: string; pad?: boolean }> = ({ title, right, children, testid, className = "", pad = true }) => (
   <section data-testid={testid} className={`${pad ? "p-4" : ""} ${className}`}>

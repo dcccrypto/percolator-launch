@@ -67,22 +67,23 @@ describe("entry against price is the known split", () => {
 });
 
 describe("a working button", () => {
-  it("keeps the words it was pressed with when the seat appears half-way, says what it does, and may grow with them", () => {
+  it("keeps the words it was pressed with when the seat appears half-way, says what it does, and is never another size", () => {
     const view = (d: SeatDesk) => <SeatTicket it={item()} d={d} buys setBuys={() => {}} />;
     const r = render(view(desk()));
     fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "100" } });
-    const button = () => screen.getByTestId("seat-submit") as HTMLButtonElement, pressed = button().textContent!;
-    expect(pressed).toMatch(/^Buy \$(99\.\d\d) RAY$/); // $100 leaves the wallet, fee and spread inside it
+    const button = () => screen.getByTestId("seat-submit") as HTMLButtonElement, pressed = button().textContent!, high = /(?:^| )h-\[?\w+\]?(?= |$)/.exec(button().className)![0];
+    expect(pressed).toMatch(/^Long RAY · \$(99\.\d\d)$/); // $100 leaves the wallet, fee and spread inside it
     // the money has landed, the order is still out: the page would now work the order out of the money that is here
     r.rerender(view(desk({ view: seat(), busy: "buy" })));
     expect(button().textContent).toContain(pressed);
-    expect(button().textContent).toContain("Confirm in wallet");
+    expect(button().textContent).toContain("Confirm in your wallet");
     expect(button().disabled).toBe(true);
     expect(button().getAttribute("aria-busy")).toBe("true");
     // held back by the servers: it is being checked, not filled
     r.rerender(view(desk({ view: seat(), busy: "buy", status: { tone: "busy", stage: "held", text: "x" } })));
     expect(button().textContent).toContain("Checking");
     expect(button().textContent).not.toContain("Filling");
-    for (const cls of ["h-auto!", "min-h-11", "whitespace-normal"]) expect(button().className).toContain(cls);
+    // one height for every text (it grew before): what is too long for one line gets two smaller ones inside it
+    expect(button().className.split(" ")).toContain(high.trim()); expect(button().className).not.toMatch(/h-auto/);
   });
 });

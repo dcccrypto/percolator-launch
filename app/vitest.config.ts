@@ -1,6 +1,11 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import path from 'path';
+import { existsSync, realpathSync } from 'fs';
+
+// as in next.config.ts: a dependency of wallet-adapter-react, under it (npm may nest it there) or beside it
+const walletReact = realpathSync(path.join(__dirname, 'node_modules/@solana/wallet-adapter-react'));
+const androidWallet = ['node_modules', '../..'].map((d) => path.join(walletReact, d, '@solana-mobile/wallet-adapter-mobile/lib/esm/index.browser.js')).find((p) => existsSync(p)) ?? '';
 
 export default defineConfig({
   plugins: [react()],
@@ -54,6 +59,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './'),
+      'android-wallet-package': androidWallet,
     },
   },
 });

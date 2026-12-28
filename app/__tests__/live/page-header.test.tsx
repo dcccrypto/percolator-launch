@@ -1,8 +1,7 @@
 // @vitest-environment happy-dom
 /**
- * The real trade page with price servers, and the token's busiest pool moving while the servers' own pools stand still (RAY, 26 Dec: "the price doesn't seem to be updating").
- * The header must tick with the pool, say what orders start from when the two differ, ignore a pool that somebody pushed, and the ticket must be what it is without any of this.
- * Uses only what the page had before, so that it fails on the head before this change for the reason it names.
+ * One price on the real trade page: the header, the tab's title and the ticket's "Price now" are the price servers' price at every moment, whatever the token's busiest pool does beside them.
+ * (Until 27 Dec the header drew the pool: on RAY it said $1.3396 while the ticket beside it said $1.3411.)
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -32,7 +31,7 @@ const U = 1_000_000n, P = fixtureLimits.market.markPrice, at = Keypair.generate(
 const TOKEN = Number(P) / 1e6 / 1_000;
 class WS { static all: WS[] = []; onclose?: () => void; onerror?: () => void; readyState = 1; onopen?: () => void; onmessage?: (e: { data: string }) => void; constructor(public url: string) { WS.all.push(this); } send() {} close() {} }
 class IO { constructor(private f: (e: unknown[]) => void) {} observe(target: Element) { this.f([{ isIntersecting: true, target }]); } unobserve() {} disconnect() {} }
-let sent: unknown[] = [], pool: number | null = null, asked = 0, runs = 0;
+let sent: unknown[] = [], pool: number | null = null, asked = 0, runs = 0, said = P;
 const desk = () => ({ view: { address: at, seat: { asked: false, askTime: 0n, askSlot: 0n, keys: [], portfolio: at }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: [] } }, readError: null,
   lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, far: null, dropFar: () => {},
   trade: async (w: unknown) => { sent.push(w); return true; }, close: async () => true, enter: async () => true, leave: async () => true, askClose: async () => true, removeKey: async () => true, settleClose: async () => true, dropClose: async () => true, clear: async () => true });
@@ -45,16 +44,16 @@ async function open() {
   const urls = [0, 1, 2].map((i) => `wss://head${++runs}-${i}.test`), it0 = market();
   h.desk = desk(); page.wallet = me; page.data = { items: [it0] };
   render(<LiveServers.Provider value={urls}><LeanTrade market={at.toBase58()} /></LiveServers.Provider>);
-  const say = () => act(async () => { WS.all.forEach((s) => s.onmessage?.({ data: JSON.stringify({ t: "ready", pool: it0.riskCfg!.toBase58(), slot: "1000", price: `${P}`, capUsd: "10000000000", minUsd: "5000000", ageMs: 10 }) })); });
+  const say = () => act(async () => { WS.all.forEach((s) => s.onmessage?.({ data: JSON.stringify({ t: "ready", pool: it0.riskCfg!.toBase58(), slot: "1000", price: `${said}`, capUsd: "10000000000", minUsd: "5000000", ageMs: 10 }) })); });
   await tick(700); await act(async () => { WS.all.forEach((s) => s.onopen!()); });
   const run = async (seconds: number) => { for (let i = 0; i < seconds; i++) { await say(); await tick(1_000); } };
   await run(2);
-  return { run };
+  return { run, say };
 }
 const mark = () => screen.getByTestId("lean-mark");
 
 beforeEach(() => {
-  vi.useFakeTimers(); vi.stubGlobal("WebSocket", WS); vi.stubGlobal("IntersectionObserver", IO); WS.all = []; sent = []; pool = null; asked = 0; __forgetTypedForTest();
+  vi.useFakeTimers(); vi.stubGlobal("WebSocket", WS); vi.stubGlobal("IntersectionObserver", IO); WS.all = []; sent = []; pool = null; asked = 0; said = P; document.title = ""; __forgetTypedForTest();
   vi.stubGlobal("fetch", vi.fn(async (u: string) => {
     if (String(u).startsWith("/api/live-price")) { asked++; return new Response(JSON.stringify({ px: pool, ageMs: 100 })); }
     return new Response(JSON.stringify({ url: "" }));
@@ -62,31 +61,18 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-describe("the price in the header", () => {
-  it("ticks with the pool where the token trades, up and down, while the price servers' pools stand still", async () => {
-    pool = TOKEN * 1.001;
-    const p = await open();
-    const first = mark().textContent!;
-    expect(Number(first.slice(1))).toBeCloseTo(TOKEN * 1.001, 8);
-    pool = TOKEN * 1.002; await p.run(1); await p.run(0);
-    expect(Number(mark().textContent!.slice(1))).toBeCloseTo(TOKEN * 1.002, 8);
-    pool = TOKEN * 0.999; await tick(1_100);
-    expect(Number(mark().textContent!.slice(1))).toBeCloseTo(TOKEN * 0.999, 8);
-    expect(mark().getAttribute("data-tick")).toBe("down"); expect(mark().style.color).toBe("var(--short)");
-    await tick(800); expect(mark().getAttribute("data-tick")).toBe("none"); expect(mark().style.color).toBe("var(--text)");
-    expect(screen.queryByTestId("lean-fills-near")).toBeNull(); // 0.1 % apart
+describe("one price in every place", () => {
+  const dollars = (t: string | null | undefined) => Number(/\$([\d.,]+)/.exec(t ?? "")?.[1]?.replace(/,/g, ""));
+  /** on the ruler and in the ticket a price has no unit, and four digits */ const plain = (e: HTMLElement) => Number.parseFloat(e.textContent!.replace(/,/g, "")), plate = () => plain(mark());
+  const places = () => ({ header: plate(), title: dollars(document.title), ticket: plain(screen.getByTestId("seat-price")) });
+  const same = (v: number) => { for (const [k, x] of Object.entries(places())) expect(x, k).toBeCloseTo(v, 8); };
+  it("header, tab and ticket say the servers' price, together, while the pool is somewhere else", async () => {
+    pool = TOKEN * 1.0025; const p = await open(); same(TOKEN);
+    said = P + P / 500n; (h.desk as { lane: { prices: bigint[] } }).lane.prices = [said, said, said]; await p.say(); await tick(50); same(TOKEN * 1.002);
+    expect(mark().getAttribute("data-from")).toBe("servers"); expect(mark().getAttribute("data-tick")).toBe("up");
+    await tick(800); expect(mark().getAttribute("data-tick")).toBe("none");
   });
-  it("more than 0.3 % from the servers' price: both numbers are on the page", async () => {
-    pool = TOKEN * 1.01; await open();
-    expect(Number(mark().textContent!.slice(1))).toBeCloseTo(TOKEN * 1.01, 8);
-    expect(screen.getByTestId("lean-fills-near").textContent).toContain("orders near");
-    expect(Number(screen.getByTestId("lean-fills-near").textContent!.split("$")[1])).toBeCloseTo(TOKEN, 8);
-  });
-  it("a pool that somebody pushed 20 % away never reaches the header", async () => {
-    pool = TOKEN * 1.2; const p = await open(); await p.run(2);
-    expect(asked).toBeGreaterThan(0);
-    expect(Number(mark().textContent!.slice(1))).toBeCloseTo(TOKEN, 8); expect(mark().getAttribute("data-from")).toBe("servers");
-  });
+  it("no second source is asked", async () => { const p = await open(); await p.run(3); expect(asked).toBe(0); });
   // one answer in and the second not yet: the words came and went within 200 ms, and on a phone the page moved down and up with them
   it("while the servers are still answering, nothing says that the price stopped", async () => {
     const urls = [0, 1, 2].map((i) => `wss://head${++runs}-${i}.test`), it0 = market();
@@ -98,25 +84,11 @@ describe("the price in the header", () => {
     for (let i = 0; i < 3; i++) { await tick(500); await first(); }
     expect(screen.getByTestId("lean-live-stopped")).toBeTruthy();
   });
-  it("servers that stop: no pool price either, and the page says so", async () => {
-    pool = TOKEN * 1.001; await open();
+  it("servers that stop: the page says so, and the tab no longer names a price", async () => {
+    await open(); expect(document.title).toContain("$");
     await tick(12_000);
     expect(mark().getAttribute("data-live")).toBe("stopped"); expect(screen.getByTestId("lean-live-stopped")).toBeTruthy();
-    expect(Number(mark().textContent!.slice(1))).toBeCloseTo(TOKEN, 8);
-  });
-  it("the ticket is what it is without the pool price: what it says, what it types, what it sends", async () => {
-    const walk = async () => {
-      sent = []; const p = await open();
-      fireEvent.click(screen.getByTestId("seat-side-long")); fireEvent.click(screen.getByTestId("seat-money-pct-100")); fireEvent.change(screen.getByTestId("seat-lever"), { target: { value: "2" } });
-      await p.run(1);
-      const side = screen.getByTestId("lean-trade-side").textContent, typed = [(screen.getByTestId("seat-money") as HTMLInputElement).value, screen.getByTestId("seat-size").textContent, screen.getByTestId("seat-pays").textContent];
-      fireEvent.click(screen.getByTestId("seat-submit")); await p.run(1);
-      const head = mark().textContent;
-      cleanup(); __forgetTypedForTest(); WS.all = [];
-      return { side, typed, sent, head };
-    };
-    const without = await walk(); pool = TOKEN * 1.019; const withPool = await walk();
-    expect(withPool.head).not.toBe(without.head); // the pool price is on the page
-    expect({ ...withPool, head: "" }).toEqual({ ...without, head: "" });
+    expect(plate()).toBeCloseTo(TOKEN, 8);
+    expect(document.title).not.toContain("$"); expect(document.title).toContain("| Percolator");
   });
 });

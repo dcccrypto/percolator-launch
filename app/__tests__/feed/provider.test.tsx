@@ -21,7 +21,7 @@ describe("LeanAppProvider and the feed", () => {
     expect(at("/markets", { toBase58: () => "w" }).poll).toEqual({ ticket: false, maySlow: true }); // whoever has a seat keeps the interval by the list's own rule (seat-not-idle.test.tsx)
   });
   it.each([["not read yet", undefined, true], ["a seat", [{ asset: "A" }, { asset: "B", seat: {} }], true], ["a position", [{ position: {} }], true], ["not known of one market", [{ walletUnknown: true }], true], ["nothing", [{}, { position: null }], false]] as const)("the account's numbers may slow only for a wallet that has nothing: %s", (_n, items, holds) => {
-    h.items = (items as readonly object[] | undefined)?.map((x) => ({ funding: { kind: "none" }, ...x })) as never; at("/markets", { toBase58: () => "w" }); h.items = []; expect(h.holds).toBe(holds);
+    h.items = (items as readonly object[] | undefined)?.map((x, i) => ({ funding: { kind: "none" }, address: { toBase58: () => `m${i}` }, ...x })) as never; at("/markets", { toBase58: () => "w" }); h.items = []; expect(h.holds).toBe(holds);
   });
   it("/portfolio: the list is display, the wallet's own money is not", () => expect(at("/portfolio").surface).toEqual({ list: false, account: true }));
 });

@@ -82,7 +82,7 @@ export default function LeanPortfolio() { return <Page key={useLeanAccount().wal
 function Page() {
   const p = usePortfolio(), wallet = p.account.wallet?.toBase58() ?? null;
   return (
-    <PageShell testid="lean-portfolio-page" title="Portfolio" wide="full">
+    <PageShell testid="lean-portfolio-page" title="Portfolio">
       <DeploymentGate error={p.app.error} ready={!!p.app.adapter}>
         {/* as tall as the screen from the start: what arrives later then pushes nothing that is in sight */}
         {!wallet ? <ConnectPrompt what="see your portfolio" testid="lean-portfolio-connect" /> : <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1"><Body p={p} wallet={wallet} /></div>}

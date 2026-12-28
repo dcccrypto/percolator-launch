@@ -5,9 +5,8 @@ import { useEffect, useState } from "react";
 import { useOrderedMarkets } from "../shared";
 import { LookNote, RETRYING_TEXT } from "../ui";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
-import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { ButtonLink, Empty } from "../../kit";
+import { pageGroup } from "../markets/figures";
 import { MarketTable } from "../markets/MarketTable";
 import { OnboardConnected } from "../start/Onboard";
 import { TrendingTokens } from "../../addons/TrendingTokens";
@@ -21,12 +20,11 @@ export default function LeanHomeMarkets({ onboard }: { onboard?: boolean }) {
   const m = useOrderedMarkets(true);
   const [waited, setWaited] = useState(false);
   useEffect(() => { const t = setTimeout(() => setWaited(true), SAY_AFTER_MS); return () => clearTimeout(t); }, []);
-  // markets you can open on now; with none, the paused ones (labelled) rather than an empty list
+  // markets you can trade on come first. A paused one you hold a position in stays visible under them (closes work); with none to trade, the paused ones (labelled) rather than an empty list
   const live = m.ordered.filter((it) => marketGroup(it) === "live");
-  const closesOnly = (it: (typeof live)[number]) => isMarketStale(it) || !!openBlockLine(it); // no live price, or a mark far from its token's
-  const fresh = live.filter((it) => !closesOnly(it));
-  const held = live.filter((it) => closesOnly(it) && it.position); // a paused market you hold a position in stays visible (closes work)
-  const top = (fresh.length > 0 ? [...held, ...fresh] : live).slice(0, ROWS);
+  const fresh = live.filter((it) => pageGroup(it) === "live");
+  const held = live.filter((it) => pageGroup(it) !== "live" && it.position).slice(0, ROWS);
+  const top = fresh.length > 0 ? [...fresh.slice(0, ROWS - held.length), ...held] : live.slice(0, ROWS);
   return (
     <>
       {onboard ? <OnboardConnected /> : null}

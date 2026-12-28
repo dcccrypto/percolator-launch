@@ -14,9 +14,9 @@ export const Card: FC<{ title?: ReactNode; count?: number; right?: ReactNode; ch
   </section>
 );
 
-/** the frame of a page that is not the terminal: its title, what can be done with all of it, its blocks. `width` text for reading and forms, page, full for figures */
-export const Page: FC<{ title: ReactNode; sub?: ReactNode; actions?: ReactNode; children: ReactNode; width?: "text" | "page" | "full"; testid?: string }> = ({ title, sub, actions, children, width = "page", testid }) => (
-  <div data-testid={testid} data-engine="lean" className={`mx-auto w-full pb-10 max-md:pb-4 ${width === "text" ? "max-w-[760px]" : width === "full" ? "max-w-[1600px]" : "max-w-[1200px]"}`}>
+/** the frame of a page that is not the terminal: its title, what can be done with all of it, its blocks. `width` text for reading and forms, else all there is. Never in the middle: every page begins where the header begins */
+export const Page: FC<{ title: ReactNode; sub?: ReactNode; actions?: ReactNode; children: ReactNode; width?: "text" | "full"; testid?: string }> = ({ title, sub, actions, children, width, testid }) => (
+  <div data-testid={testid} data-engine="lean" className={`w-full pb-10 max-md:pb-4 ${width === "text" ? "max-w-[760px]" : "max-w-[1920px]"}`}>
     <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 px-4 pb-4 pt-6 max-md:pt-4">
       <div className="min-w-0"><h1 className="text-title font-semibold tracking-[-0.02em] text-ink max-md:text-price">{title}</h1>{sub ? <p className="mt-1 max-w-2xl text-soft">{sub}</p> : null}</div>
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}

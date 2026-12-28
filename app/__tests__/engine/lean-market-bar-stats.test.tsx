@@ -1,6 +1,6 @@
 /** the market bar and the list rows show real figures, and "–" only for what is not known */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 import { marketName, type MarketItem } from "@/lib/engine/addons/views/read";
 
@@ -30,34 +30,34 @@ describe("a token's day, from its chart's bars", () => {
   it("the bar shows them, with the price its feed agrees on; a market of our own asks for no token's bars", () => {
     const now = Date.now(), b = (h: number, close: number) => ({ timestamp: now - h * 3_600_000, open: close, high: close, low: close, close, volume: 1500 }); bars.rows = [b(25, 0.002), b(2, 0.003)]; bars.asked = [];
     render(<MarketBar it={item({ mint: "Mint", unitExp: -9, asset: "1000X", tokenPrice: { price: 3_100_000n, ageSlots: 1n, capUsd: 1n } } as never)} list={[]} nameOf={() => "X"} />);
-    const head = screen.getByTestId("lean-market-header").textContent!; expect(text("lean-index")).toBe("$0.0031"); expect(head).toContain("+50.00%"); expect(text("lean-token-volume")).toBe("$1,500"); expect(screen.queryByTestId("lean-volume")).toBeNull();
+    expect(text("lean-token-volume")).toBe("$1,500"); expect(screen.queryByTestId("lean-volume")).toBeNull(); expect(screen.queryByTestId("lean-index")).toBeNull();
+    cleanup(); render(<MarketFigures it={item({ mint: "Mint", unitExp: -9, asset: "1000X", tokenPrice: { price: 3_100_000n, ageSlots: 1n, capUsd: 1n } } as never)} />); expect(text("lean-index")).toBe("$0.0031");
     cleanup(); bars.asked = []; render(<MarketBar it={item()} list={[]} nameOf={() => "X"} />); expect(bars.asked).toEqual([null]);
   });
 });
 
 describe("market figures", () => {
-  it("a token's 24 h change in the bar is the figure its list row shows, also when its bars count the day differently", () => {
+  it("a token's 24 h change beside the price is the figure its list row shows, also when its bars count the day differently", () => {
     const now = Date.now(), b = (h: number, close: number) => ({ timestamp: now - h * 3_600_000, open: close, high: close, low: close, close, volume: 1 }); bars.rows = [b(25, 0.002), b(2, 0.003)]; // +50 % by the bars
     day.stats = { change24h: -2 } as never;
-    render(<MarketBar it={item({ mint: "Mint", unitExp: -9, asset: "1000X", tokenPrice: { price: 3_100_000n, ageSlots: 1n, capUsd: 1n } } as never)} list={[]} nameOf={() => "X"} />);
-    const head = screen.getByTestId("lean-market-header").textContent!;
-    expect(head).toContain("-2.00%"); expect(head).not.toContain("+50.00%");
+    const it_ = item({ mint: "Mint", unitExp: -9, asset: "1000X", markPrice: 3_000_000n, tokenPrice: { price: 3_100_000n, ageSlots: 1n, capUsd: 1n } } as never);
+    for (const Bar of [MarketBar, PhoneBar]) { render(<Bar it={it_} list={[]} nameOf={() => "X"} />); expect(text("lean-change")).toBe("−2.00% today"); expect(text("lean-mark")).toBe("0.003000"); expect(text("lean-market-header")).not.toContain("50.00%"); cleanup(); }
     bars.rows = [];
   });
   it("index, volume, both sides of the open interest, funding per hour and per 8 hours", () => {
     day.stats = { last: 50_010, change24h: 1.5, high24h: 51_000, low24h: 49_000 }; day.volume = 1234.4;
     render(<MarketBar it={item()} list={[]} nameOf={() => "BTC"} />);
-    expect(text("lean-index")).toBe("$50,010.00"); expect(text("lean-volume")).toBe("$1,234");
+    expect(text("lean-volume")).toBe("$1,234");
     expect(text("lean-oi")).toBe("L $100,000 / S $50,000"); expect(text("lean-funding")).toBe("longs pay 0.0100%");
     cleanup(); render(<MarketFigures it={item()} />);
-    expect(text("lean-funding-8h")).toBe("longs pay 0.080%"); expect(text("lean-high")).toBe("$51,000.00"); expect(text("lean-low")).toBe("$49,000.00");
+    expect(text("lean-index")).toBe("$50,010.00"); expect(text("lean-funding-8h")).toBe("longs pay 0.080%"); expect(text("lean-high")).toBe("$51,000.00"); expect(text("lean-low")).toBe("$49,000.00");
   });
   it("not known is a dash; nothing traded is a real zero", () => {
     render(<MarketBar it={item({ limitsInput: null, limits: null, funding: { kind: "none", rule: "" } })} list={[]} nameOf={() => "X"} />);
-    for (const id of ["lean-index", "lean-volume", "lean-oi"]) expect(text(id)).toBe("–");
+    for (const id of ["lean-volume", "lean-oi"]) expect(text(id)).toBe("–");
     expect(text("lean-funding")).toBe("–");
     cleanup(); render(<MarketFigures it={item({ limitsInput: null, limits: null, funding: { kind: "none", rule: "" } })} />);
-    for (const id of ["lean-funding-8h", "lean-high", "lean-low"]) expect(text(id)).toBe("–");
+    for (const id of ["lean-index", "lean-funding-8h", "lean-high", "lean-low"]) expect(text(id)).toBe("–");
     cleanup();
     day.volume = 0; render(<MarketBar it={item()} list={[]} nameOf={() => "X"} />);
     expect(text("lean-volume")).toBe("$0");
@@ -67,12 +67,13 @@ describe("market figures", () => {
     expect(marketName(mine, [mine, other])).toBe("BTC");
     expect(marketName(other, [mine, other])).toBe(`BTC · ${other.address.toBase58().slice(0, 4)}`);
   });
-  it("on a phone pool and funding stand in the bar's second line, with nothing to scroll", () => {
-    render(<PhoneBar it={item({ limitsInput: { lpEquity: 8_000_000_000n, market: { oiLong: 2_000_000n, oiShort: 2_000_000n } } as never })} list={[]} nameOf={() => "X"} />);
-    const head = screen.getByTestId("lean-market-header"), pool = screen.getByTestId("lean-pool"), funding = screen.getByTestId("lean-funding");
-    expect([pool.textContent, funding.textContent]).toEqual(["$8,000", "longs pay 0.0100%"]);
-    expect(pool.parentElement).toBe(funding.parentElement); expect(head.contains(pool)).toBe(true);
-    for (let e: HTMLElement | null = funding; e; e = e.parentElement) expect(e.className).not.toMatch(/overflow-(x-)?(auto|scroll)/);
+  // 28 Dec: the price moved from the wide ruler to the bar; vault and funding are one press behind it (InfoSheet) and in the order box
+  it("on a phone the bar has the price, with nothing to scroll; vault and funding stand behind a press on it", () => {
+    const it_ = item({ limitsInput: { lpEquity: 8_000_000_000n, market: { oiLong: 2_000_000n, oiShort: 2_000_000n } } as never }), info = vi.fn();
+    render(<PhoneBar it={it_} list={[]} nameOf={() => "X"} onInfo={info} />); const mark = screen.getByTestId("lean-mark");
+    expect(screen.getByTestId("phone-figures").contains(mark)).toBe(true); fireEvent.click(mark); expect(info).toHaveBeenCalled();
+    for (let e: HTMLElement | null = mark; e; e = e.parentElement) expect(e.className).not.toMatch(/overflow-(x-)?(auto|scroll)/);
     for (const id of ["lean-index", "lean-volume"]) expect(screen.queryByTestId(id)).toBeNull();
+    cleanup(); render(<MarketFigures it={it_} />); expect(document.body.textContent).toContain("$8,000"); expect(document.body.textContent).toContain("longs pay 0.0100%");
   });
 });

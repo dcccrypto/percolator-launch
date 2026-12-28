@@ -44,6 +44,8 @@ export async function renderTrade(it: MarketItem, o: { wallet?: PublicKey | null
   page.data = { items: [it], ...o.data };
   const Page = o.LeanTrade as React.FC<{ market?: string }>;
   const r = render(<Page market={it.address.toBase58()} />);
+  // the rules of a market are a part of the page whose code comes after it (trade/later.tsx)
+  await act(async () => { await import("@/components/lean/app/trade/MarketInfo"); });
   await settled();
   return r;
 }
