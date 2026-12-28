@@ -15,7 +15,7 @@ export const STAKE_SAYS = "Stake USDC in a market's insurance fund and earn a pa
 /** where a vault and an insurance fund stand side by side */
 export const TWO_POTS = "A vault is the other side of every trade and earns or loses with it. The insurance fund only pays when a trader cannot.";
 /** the vaults on the Stake page: who may move their money */
-export const VAULTS_SAYS = "Only its owner can add to a vault or take out today. Putting money into other people's vaults comes later.";
+export const VAULTS_SAYS = "Only its owner can add to a vault or withdraw from it today. Putting money into other people's vaults comes later.";
 /** what the program does that the explanation does not say (the late staker: percolator-lean#410, a withdrawal's amount is fixed when it is asked for) */
 export const FUND_FINE = "Each market has its own insurance fund, and it pays only for that market. Fees arrive in batches. While somebody waits to withdraw, their amount is fixed: fees that arrive meanwhile stay for those who leave later, also for somebody who staked just now. After a near total loss a fund may take no new stake.";
 export const PAST_SAYS = "The last 7 days of fees, counted over a year, against what is in the fund now. It is the past, not a promise.";

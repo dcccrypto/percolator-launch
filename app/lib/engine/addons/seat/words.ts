@@ -209,10 +209,10 @@ export const UNSURE = "The answer got lost. Look at your position before you pre
 /** a withdrawal beside a position that the program refused (1025): its words for an order would say something else */
 /** the same for the pay-out of a part, which says next where that money is */
 export const STAYS_BEHIND = "The price moved, so what is still open needs more money behind it. Nothing went out.";
-export const STAYS = "The price moved, so a little more has to stay behind your position. Nothing went out. Press again, or take out less.";
+export const STAYS = "The price moved, so a little more has to stay behind your position. Nothing went out. Press again, or withdraw less.";
 export const AGAIN = "That was too slow and nothing filled. Sending it once more…";
 /** more than the chain lets go at this moment. Beside a position it is the price that moved since the figure on the page: STAYS */
-export const TOO_MUCH_NOW = "That is more than you can take out right now.";
+export const TOO_MUCH_NOW = "That is more than you can withdraw right now.";
 /** what stood behind the position was taken out while the wallet's window was open (another tab): the order was made for more */
 export const LESS_BEHIND = "Money behind your position has left since you pressed, so no order was sent.";
 /** a price server says that the order filled; the price is the chain's to say */

@@ -12,14 +12,14 @@ import type { Portfolio } from "@/hooks/lean/addons/usePortfolio";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
 import { marketWarnings } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { tokenPxText, type Per } from "@/lib/engine/per-token";
+import { tokenUsd, type Per } from "@/lib/engine/per-token";
 import { SeatClose, SeatMoney, SeatStatusLine } from "../../../addons/SeatTicket";
 import { ClosedSeats } from "../../../addons/ClosedSeats";
 import { money } from "../../../addons/CreatorEarnings";
 import { MarketWarnings } from "../../../addons/UserTokenNotes";
-import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, MarketLabel, NextStep, Rows } from "../../../kit";
+import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, MarketLabel, NextStep, Rows, priceText } from "../../../kit";
 import { perOfRow, type PositionRow } from "../../shared";
-import { positionCols, worthCol } from "../../terminal/Positions";
+import { distanceCol, positionCols, worthCol } from "../../terminal/Positions";
 import { useOrderToast } from "../../terminal/order-toast";
 import { ActionStatus, explorerTx } from "../../ui";
 import type { Named } from "./names";
@@ -71,13 +71,13 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
   const [send, setSend] = useState(false), toggle = (k: string, from: HTMLElement, pay = false) => { opener.current = from; setSend(pay); setOpen((x) => (x === k ? null : k)); };
   const nameOf = (r: PositionRow) => (r.item ? named(r.key).name : r.name), perOf = (r: PositionRow) => (r.item ? named(r.key).per : perOfRow(r));
   const closeOf = (r: PositionRow) => {
-    const B = (o: { off: boolean; busy?: boolean; open?: boolean; words?: string; run: (e: MouseEvent<HTMLButtonElement>) => void }) => <Button size="s" data-testid="lean-position-close" aria-label={`Close ${nameOf(r)}`} aria-expanded={o.open} disabled={o.off} busy={o.busy} onClick={o.run}>{o.words ?? "Close"}</Button>;
+    const B = (o: { off: boolean; busy?: boolean; open?: boolean; words?: string; run: (e: MouseEvent<HTMLButtonElement>) => void }) => <Button size="s" className="max-md:h-9 max-md:min-w-[76px]" data-testid="lean-position-close" aria-label={`Close ${nameOf(r)}`} aria-expanded={o.open} disabled={o.off} busy={o.busy} onClick={o.run}>{o.words ?? "Close"}</Button>;
     if (r.item?.bySeat) return B({ off: sending, open: open === r.key, words: stillClosing(r.item.seat) ? "Closing…" : undefined, run: (e) => toggle(r.key, e.currentTarget) });
     return <span className="text-label text-soft">no close here</span>;
   };
-  const cols = positionCols({ closeOf, nameOf, perOf, funding: true,
+  const cols = positionCols({ rows, closeOf, nameOf, perOf,
     said: (r) => { const it = r.item, name = nameOf(r); return it && (it.flags?.length || marketWarnings(it).length || name === UNNAMED || name === NAMELESS) ? <span className="flex flex-wrap items-center gap-x-1.5 pl-7 text-label text-soft">{it.flags?.length ? <span data-testid="lean-position-flags">{flagWords(it.flags).join(", ")}</span> : null}<MarketWarnings it={it} />{name === UNNAMED || name === NAMELESS ? <AddressLine bare address={r.key} label="address" /> : null}</span> : null; },
-    more: [worthCol("lg")] });
+    more: [worthCol("lg")], distance: [distanceCol(rows, "lg", perOf)] });
   // the one box over the page: the same one while its position closes and its money leaves
   const at = open === null ? null : here ?? kept.current?.it ?? null, atRow = rows?.find((r) => r.key === open), atName = open === null ? "" : (here ? named(open) : kept.current?.as ?? named(open)).name;
   const quiet = none && !closed.length && !p.unread && !markets.actionError && !markets.status;
@@ -90,7 +90,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
           {unread}
           {!rows.length && !idle.length && p.left.data === undefined && !p.left.error ? <Rows n={1} testid="portfolio-left-loading" /> : null}
           {rows.length ? <DataTable rows={rows} columns={cols} rowKey={(r) => r.key} label={`Open positions, ${count}`} rowTestid="lean-position-row" rowProps={(r) => ({ "data-market": r.key, "data-side": r.side, "data-health": r.health?.status ?? "none" })} /> : null}
-          {rows.map((r) => { const per = perOf(r), px = r.live?.px ?? r.item?.markPrice; return r.live?.state === "stopped" && px !== undefined ? <p key={r.key} className="border-t border-line px-4 py-2 text-label text-warn">{rows.length > 1 ? `${nameOf(r)}: ` : ""}<span data-testid="lean-position-stopped">The live price has stopped.{per === null ? null : <> On chain it is <span className="fig">{tokenPxText(r.item?.markPrice ?? px, per)}</span>.</>}</span></p> : null; })}
+          {rows.map((r) => { const per = perOf(r), px = r.live?.px ?? r.item?.markPrice; return r.live?.state === "stopped" && px !== undefined ? <p key={r.key} className="border-t border-line px-4 py-2 text-label text-warn">{rows.length > 1 ? `${nameOf(r)}: ` : ""}<span data-testid="lean-position-stopped">The live price has stopped.{per === null ? null : <> On chain it is <span className="fig">{priceText(tokenUsd(r.item?.markPrice ?? px, per))}</span>.</>}</span></p> : null; })}
           {idle.length ? (
             <ul aria-label="Money in markets without a position">
               {idle.map(({ it, worth }) => { const k = it.address.toBase58(), n = worth === null && kept.current ? kept.current.as : named(k), name = n.name; return (

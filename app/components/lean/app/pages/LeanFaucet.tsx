@@ -3,7 +3,7 @@
 /** /faucet and /devnet-mint on the Lean engine: devnet test USDC plus a top-up of devnet SOL for fees. */
 import { useState, type FC } from "react";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
-import { AddressLine, Button, ButtonLink, Card, Empty, Help, Notice, Page, StatTile } from "../../kit";
+import { AddressLine, Button, ButtonLink, Card, Help, Notice, Page, StatTile } from "../../kit";
 import { useLeanAccount, useLeanApp, useLeanAppFaucet } from "../LeanAppProvider";
 import { DeploymentGate, usd } from "../ui";
 
@@ -29,13 +29,16 @@ export default function LeanFaucet() {
     <Page testid="lean-faucet-page" title="Test money" width="text">
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {!a.wallet ? (
-          <Card>
-            <Empty testid="lean-faucet-connect" mascot title="Connect a wallet to get free test USDC and SOL for fees." action={<ConnectButton />} />
-          </Card>
+          <div data-testid="lean-faucet-connect" className="border-t border-line px-4 py-4">
+            <p className="text-lead text-ink">Free test USDC to trade with, and a little SOL for fees.</p>
+            <p className="mt-1 text-soft">It has no value, and one press is enough once your wallet is connected.</p>
+            <div className="mt-4 flex max-sm:[&_button]:w-full max-sm:[&>*]:w-full"><ConnectButton /></div>
+          </div>
         ) : (
           <Card testid="lean-faucet-info" pad>
             <div className="flex flex-col gap-3">
-              <div className="flex flex-wrap items-end justify-between gap-3">
+              {/* the press stands under what one has, at the same edge */}
+              <div className="flex flex-col gap-4">
                 <StatTile size="lg" label="You have" testid="lean-faucet-balance" value={a.tokenBalance == null ? (a.error ? null : undefined) : usd(a.tokenBalance)} sub={mint ? <AddressLine address={mint} label="test USDC" testid="lean-faucet-mint" /> : null} />
                 <div className="flex items-center gap-2 max-sm:w-full max-sm:[&>button]:flex-1">
                   {f.enabled ? <Button kind={done ? "plain" : "act"} size="l" data-testid="lean-faucet-claim-btn" busy={f.busy} busyText="Sending" onClick={() => void f.claim().then(() => { setClaimed(true); void a.refresh(); })}>Get free test money</Button>

@@ -42,7 +42,7 @@ export interface DialProps {
 
 export const Dial: FC<DialProps> = ({ label, stops, value, onChange, say, children, unit, disabled = false, help, helpAlign, testid, marks = [], warnFrom }) => {
   const last = stops.length - 1, at = placeOf(stops, value), deg = (place: number) => FROM + (SWEEP * place) / last, now = deg(at);
-  const held = useRef<{ id: number; touch: boolean; x: number; from: number; place: number; sent: number } | null>(null);
+  const held = useRef<{ id: number; touch: boolean; x: number; from: number; place: number; sent: number; was: number } | null>(null);
   const send = (v: number) => { if (v !== value) onChange(v); };
   /** the place on the ring under the pointer; the gap at the bottom belongs to the end that is nearer */
   const under = (e: Press<HTMLElement>): number => {
@@ -52,7 +52,7 @@ export const Dial: FC<DialProps> = ({ label, stops, value, onChange, say, childr
   const go = (place: number) => { const h = held.current!; h.place = place; const v = stops[Math.round(place)]!; if (v !== h.sent) { h.sent = v; onChange(v); } };
   const down = (e: Press<HTMLElement>) => {
     if (disabled || e.button > 0) return;
-    const touch = e.pointerType === "touch"; held.current = { id: e.pointerId, touch, x: e.clientX, from: at, place: at, sent: value };
+    const touch = e.pointerType === "touch" || e.pointerType === "pen"; held.current = { id: e.pointerId, touch, x: e.clientX, from: at, place: at, sent: value, was: value };
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ }
     if (!touch) go(under(e));
   };
@@ -62,6 +62,8 @@ export const Dial: FC<DialProps> = ({ label, stops, value, onChange, say, childr
     const to = under(e); go(Math.abs(to - h.place) > last / 2 ? (h.place > last / 2 ? last : 0) : to); // across the gap: it stays at its end
   };
   const up = () => { held.current = null; };
+  /** the browser takes the finger for the page: what it moved on its way goes back */
+  const cancel = () => { const h = held.current; held.current = null; if (h && h.sent !== h.was && !disabled) onChange(h.was); };
   const keys: Record<string, () => number> = {
     ArrowUp: () => stepFrom(stops, value, 1), ArrowRight: () => stepFrom(stops, value, 1), ArrowDown: () => stepFrom(stops, value, -1), ArrowLeft: () => stepFrom(stops, value, -1),
     PageUp: () => stepFrom(stops, value, 3), PageDown: () => stepFrom(stops, value, -3), Home: () => Math.min(value, stops[0]!), End: () => Math.max(value, stops[last]!),
@@ -69,11 +71,11 @@ export const Dial: FC<DialProps> = ({ label, stops, value, onChange, say, childr
   const [hx, hy] = xy(R - 10, now), [ox, oy] = xy(R + 10, now), warn = warnFrom !== undefined && warnFrom < stops[last]! ? deg(placeOf(stops, warnFrom)) : null, hot = warnFrom !== undefined && value > warnFrom;
   return (
     <div data-testid={testid} className="flex min-w-0 flex-col items-center">
-      <div className={`flex items-center gap-1.5 ${labelCls} !text-body !text-ink`}>{label}{help ? <Help label={label.toLowerCase()} align={helpAlign} testid={`${testid}-help`}>{help}</Help> : null}</div>
+      <div className={`flex items-center gap-1.5 whitespace-nowrap ${labelCls} !text-body !text-ink max-md:!text-label`}>{label}{help ? <Help label={label.toLowerCase()} align={helpAlign} testid={`${testid}-help`}>{help}</Help> : null}</div>
       <div className="relative mt-1 w-full max-w-[176px]">
         <div role="slider" tabIndex={disabled ? -1 : 0} data-testid={`${testid}-knob`} aria-label={label} aria-valuemin={stops[0]} aria-valuemax={stops[last]} aria-valuenow={Math.min(stops[last]!, Math.max(stops[0]!, value))} aria-valuetext={say(value)} aria-disabled={disabled || undefined}
           onKeyDown={(e) => { const k = keys[e.key]; if (!k || disabled) return; e.preventDefault(); send(k()); }}
-          onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up}
+          onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={up}
           className={`aspect-square w-full select-none rounded-full ${disabled ? "cursor-not-allowed opacity-50" : "cursor-grab active:cursor-grabbing"} ${ring}`} style={{ touchAction: "pan-y" }}>
           <svg viewBox="0 0 176 176" className="block h-full w-full" aria-hidden="true">
             {/* the ruler, bent: its ticks are the stops, what is set is the one mark across it */}

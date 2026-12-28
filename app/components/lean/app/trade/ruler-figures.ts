@@ -8,7 +8,7 @@ import { moneyText, percentText, priceText } from "../../kit/figures";
 import { liqWords } from "../../addons/seat-ticket/figures";
 import type { ShownOrder } from "../../addons/seat-ticket/shown";
 
-interface Leg { side: "long" | "short"; size: bigint; notional: bigint; health?: { liqPrice: bigint | null; liquidatable: boolean } | null }
+interface Leg { side: "long" | "short"; size: bigint; notional: bigint; health?: { liqPrice: bigint | null; liquidatable: boolean; status?: string } | null }
 export interface HeldSeat { account: { equity: bigint; positions: readonly Leg[] } }
 
 /** a price per token as the chart has it, in the market's own unit: atoms of USDC. Null = not one */
@@ -20,7 +20,7 @@ export function heldOrder(market: string, seat: HeldSeat | null | undefined, ent
   const h = pos.health, at = (px: bigint) => { const price = tokenUsd(px, per); return { price, text: priceText(price) }; };
   return {
     market, side: pos.side, stage: "held", lever: null, entry: entry === null || entry <= 0n ? null : at(entry),
-    liq: !h ? null : h.liqPrice !== null && h.liqPrice > 0n ? { price: tokenUsd(h.liqPrice, per), text: liqWords(h.liqPrice, mark, per) } : h.liquidatable ? null : "none",
+    liq: !h || h.status === "unknown" ? null : h.liqPrice !== null && h.liqPrice > 0n ? { price: tokenUsd(h.liqPrice, per), text: liqWords(h.liqPrice, mark, per) } : h.liquidatable ? null : "none",
     haveAt: (price) => { const px = atomsOf(price, per); return px === null ? null : seatWorth(seat.account, { px, state: "live" }); },
   };
 }

@@ -144,7 +144,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       if (!ctx || !wallet.publicKey || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { push({ kind: "refused", code: null, text: "Connect a wallet first." }); settle?.("failed"); return; }
       inflight.take(); setBusy("withdraw liquidity"); setActionError(null);
       const p = press();
-      const what = `${formatUnits(a.amount, 6, 6)} USDC`, t = moneyToast(`Take out ${what}`);
+      const what = `${formatUnits(a.amount, 6, 6)} USDC`, t = moneyToast(`Withdraw ${what}`);
       try { const out = await withdrawPress({ ctx, ...p.deps(wallet, wallet.publicKey), onStatus: (s) => { setStatus(s); if (s) t.step(s); } }, a); push(out, out.kind === "sent" ? out.market.toBase58() : ""); if (out.kind === "sent") t.done(`${what} is in your wallet.`, out.signature); else t.fail(out.text, out.kind === "failed" && out.maybeSent ? null : false); settle?.(out.kind === "sent" ? "landed" : out.kind === "failed" && out.maybeSent ? "unknown" : "failed"); }
       catch (e) { const text = `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`; push({ kind: "failed", text, maybeSent: true }); t.fail(text, null); settle?.("unknown"); }
       finally { inflight.free(); setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }

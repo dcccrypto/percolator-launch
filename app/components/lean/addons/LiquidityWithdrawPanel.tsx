@@ -85,7 +85,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 </div>
               ) : null}
               {ways.includes("settle") && onSettle ? <Button className="self-start" data-testid={`lpw-settle-${id}`} disabled={busy} onClick={() => void onSettle(cfgAddress)}>Settle open positions</Button> : null}
-              <Field label="Take out" unit="USDC" testid={`lpw-amount-${id}`} disabled={busy} value={text} readOnly={amountBox.locked} onChange={amountBox.type}
+              <Field label="Amount" unit="USDC" testid={`lpw-amount-${id}`} disabled={busy} value={text} readOnly={amountBox.locked} onChange={amountBox.type}
                 onMax={b.capital > 0n ? () => amountBox.type(exactUsdc(b.capital)) : undefined} maxTestid={`lpw-full-${id}`} error={text.trim() !== "" && amount === null ? "Amount must be a number of USDC (up to 6 decimals)." : undefined} />
               <p className="text-label text-soft">One approval; it is in your wallet in seconds.</p>
               <Button kind="act" full data-testid={`lpw-submit-${id}`} disabled={amountBox.resting || busy || !amount || amount <= 0n || st.left > 0} onClick={() => void onWithdraw({ cfgAddress, amount: amount! }, amountBox.sending())}>Withdraw</Button>

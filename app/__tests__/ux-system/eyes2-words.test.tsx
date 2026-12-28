@@ -17,7 +17,7 @@ vi.mock("@/components/lean/addons/ClosedSeats", () => ({ ClosedSeats: () => null
 vi.mock("@/components/lean/addons/BufferPanel", () => ({ useBuffers: () => ({ data: { rows: [], unread: 0 } }) }));
 vi.mock("@/components/lean/addons/CreatorEarnings", async (real) => ({ ...(await real<object>()), useEarnings: () => ({ data: new Map() }) }));
 vi.mock("@/components/lean/app/pages/portfolio/names", () => ({ useNamed: () => () => ({ name: "PENGU", per: 1n, mint: null }) }));
-vi.mock("@/hooks/lean/addons/useLivePrice", async (real) => ({ ...(await real<object>()), useLivePrices: () => () => null }));
+vi.mock("@/hooks/lean/addons/useLivePrice", async (real) => ({ ...(await real<object>()), useLivePrices: () => (it: { markPrice: bigint }) => ({ px: it.markPrice, state: "none" }) }));
 vi.mock("@/lib/engine/addons/seat/way-out", async (real) => ({ ...(await real<object>()), waysHere: () => ({ steps: ["take"] }) }));
 const closed = vi.hoisted(() => vi.fn(async () => ({ sig: "SIG", broke: false, px: 3_303n, qty: 0n })));
 vi.mock("@/lib/engine/addons/seat/entry", async (real) => ({ ...(await real<object>()), closedUnder: closed }));
@@ -58,9 +58,9 @@ describe("eyes2", () => {
 
   it("M4: on a phone the card says 'Close to liquidation' once", () => {
     const health = { status: "near", side: "long", liqPrice: 60_000n, liquidatable: false, equity: 3n, maintenance: 2n };
-    const liq = positionCols({ closeOf: () => null, perOf: () => 1n }).find((c) => c.id === "liq")!;
-    render(<>{liq.cell({ health, live: null } as unknown as PositionRow)}</>);
-    expect(screen.getByText(/liquidation/i).closest(".max-md\\:hidden")).toBeTruthy();
+    const r = { key: "k", name: "RAY", side: "long", item: null, notional: 1n, size: 1n, entry: null, pnl: null, health, live: null } as unknown as PositionRow;
+    render(<>{positionCols({ rows: [r], closeOf: () => null, perOf: () => 1n }).map((c) => <div key={c.id}>{c.cell(r)}</div>)}</>);
+    expect(screen.getAllByText(/close to liquidation/i)).toHaveLength(1); expect(positionCols({ rows: [], closeOf: () => null }).some((c) => c.id === "health")).toBe(false); // no second place that says it
   });
 
   it("M5: from a tablet up what the keyboard focuses stays clear of the status line", () => {
@@ -131,6 +131,11 @@ describe("eyes2", () => {
   it("L9 cents: what waits is the sum of the amounts the rows show", () => {
     m.wallet = me; m.items = [item({ seat: seat({ capital: 51_515_000n }) }), item({ seat: seat({ capital: 51_515_000n }) })];
     expect(renderHook(() => usePortfolio()).result.current.waits).toBe(103_020_000n);
+  });
+
+  it("a position without any price is not counted as worth nothing: the sum in trades is not known (money review G12)", () => {
+    m.wallet = me; m.items = [item({ seat: seat({ side: "long", size: 2n * U }), position: { side: "long" }, markPrice: 0n })]; expect(renderHook(() => usePortfolio()).result.current.inTrades).toBeNull();
+    m.items = [item({ seat: seat({ side: "long", size: 2n * U }), position: { side: "long" } })]; expect(renderHook(() => usePortfolio()).result.current.inTrades).not.toBeNull();
   });
 
   it("L9 launch: the SOL beside 'You pay' is a ceiling, not the price", () => {

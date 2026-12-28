@@ -10,6 +10,7 @@ import { useLeanApp } from "../LeanAppProvider";
 import { StatusBadge, useOrderedMarkets } from "../shared";
 import { Trades } from "../terminal/Trades";
 import { DeploymentGate, Empty, RETRYING_TEXT, PageShell, Panel, Stat, StatGrid, mono, shortKey } from "../ui";
+import { moneyText } from "../../kit";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 import { feedUnchecked, listIncomplete } from "@/lib/engine/addons/views/read";
 
@@ -36,18 +37,19 @@ function Profile({ wallet }: { wallet: string }) {
   const capped = (t.rows?.length ?? 0) >= 500;
   return (
     <>
-      <Panel title="Activity" testid="lean-trader-stats">
-        {!t.enabled ? <p className="text-soft">There is no trade history on this network.</p> : t.error && !s ? <p className="text-soft">{t.error}</p> : (
+      {/* without an indexer the list below says so, once */}
+      {!t.enabled ? null : <Panel testid="lean-trader-stats">
+        {t.error && !s ? <p className="text-soft">{t.error}</p> : (
           <StatGrid cols={5}>
             <Stat label="Trades" testid="lean-trader-trades" value={s ? `${s.count}${capped ? "+" : ""}` : "…"} />
-            <Stat label="Volume" testid="lean-trader-volume" value={s ? `$${s.vol.toLocaleString(undefined, { maximumFractionDigits: 2 })}` : "…"} />
+            <Stat label="Volume" testid="lean-trader-volume" value={s ? moneyText(s.vol, { whole: s.vol >= 1_000 }) : "…"} />
             <Stat label="Markets traded" testid="lean-trader-markets" value={s ? String(s.markets) : "…"} />
             <Stat label="First trade" testid="lean-trader-first" value={s ? <span className="font-sans text-body">{fmtTime(s.first)}</span> : "…"} />
             <Stat label="Last trade" testid="lean-trader-last" value={s ? <span className="font-sans text-body">{fmtTime(s.last)}</span> : "…"} />
           </StatGrid>
         )}
         {capped ? <p className="mt-3 text-label text-soft">Based on the latest 500 trades.</p> : null}
-      </Panel>
+      </Panel>}
       <Panel title="Trades" pad={false}><Trades trader={wallet} limit={50} testid="lean-trader-history" label="Trades of this wallet" /></Panel>
       <Panel title="Markets launched" testid="lean-trader-created" pad={false}>
         {!m.items ? <p className="px-4 pb-3 text-soft">{m.error ? RETRYING_TEXT : "Loading…"}</p> : created.length === 0 && (listIncomplete(m.items) || feedUnchecked(m.items, wallet)) ? (

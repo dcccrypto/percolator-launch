@@ -2,8 +2,8 @@
 
 /** /try: how to try the devnet app in five minutes: wallet on devnet, test funds, a first trade, what is limited today, and a way to tell us what broke. */
 import { useState } from "react";
-import { Button, ButtonLink, Icon, Segmented, TextArea, ring } from "../../kit";
-import { PageShell, Panel } from "../ui";
+import type { FC, ReactNode } from "react";
+import { Button, ButtonLink, Card, Icon, Page, Segmented, TextArea, ring } from "../../kit";
 
 type Kind = "bug" | "idea" | "other";
 const KINDS: readonly { id: Kind; label: string; testid: string }[] = [{ id: "bug", label: "A fault", testid: "lean-feedback-kind-bug" }, { id: "idea", label: "An idea", testid: "lean-feedback-kind-idea" }, { id: "other", label: "Other", testid: "lean-feedback-kind-other" }];
@@ -38,26 +38,28 @@ export function FeedbackBox() {
   );
 }
 
+/** one thing to do: its number, what it is, and the way there right under the words, never at the far end of a wide screen */
+const Step: FC<{ n: number; title: string; testid: string; children: ReactNode; go?: ReactNode }> = ({ n, title, testid, children, go }) => (
+  <section data-testid={testid} className="grid grid-cols-[28px_minmax(0,1fr)] border-t border-line px-4 py-4">
+    <span aria-hidden="true" className="fig text-lead font-semibold text-soft">{n}</span>
+    <div className="min-w-0"><h2 className="text-lead font-semibold text-ink"><span className="sr-only">{n}. </span>{title}</h2><div className="mt-1 text-soft">{children}</div>{go ? <div className="mt-3">{go}</div> : null}</div>
+  </section>
+);
+
 export default function LeanTry() {
   return (
-    <PageShell testid="lean-try-page" title="Try it in five minutes" subtitle="Perpetuals on Solana devnet, with test money.">
-      <Panel title="1. Put your wallet on devnet" testid="lean-try-wallet">
+    <Page testid="lean-try-page" title="Try it in five minutes" sub="Perpetuals on Solana devnet, with test money." width="text">
+      <Step n={1} title="Put your wallet on devnet" testid="lean-try-wallet">
         <ul className="space-y-2 text-soft">
           <li><b className="text-ink">Phantom:</b> Settings, Developer Settings, Testnet Mode, Solana Devnet.</li>
           <li><b className="text-ink">Solflare:</b> Settings, Network, Devnet.</li>
           <li><b className="text-ink">Backpack:</b> Settings, Preferences, Solana, RPC Connection, Devnet.</li>
         </ul>
-      </Panel>
-      <Panel title="2. Get test funds" testid="lean-try-funds" right={<ButtonLink href="/faucet" kind="act" size="s">Open faucet</ButtonLink>}>
-        <p className="text-soft">Connect your wallet and claim test USDC, plus a little devnet SOL for fees.</p>
-      </Panel>
-      <Panel title="3. Make a trade" testid="lean-try-trade" right={<ButtonLink href="/markets" size="s">Pick a market</ButtonLink>}>
-        <p className="text-soft">Put in an amount, open a long or a short, and close it. The money goes back to your wallet.</p>
-      </Panel>
-      <Panel title="4. Launch your own market" testid="lean-try-launch" right={<ButtonLink href="/create" size="s">Launch</ButtonLink>}>
-        <p className="text-soft">Pick a token and set the dials. It opens for trading in about a minute.</p>
-      </Panel>
-      <details data-testid="lean-try-limits" className="group px-4 text-soft">
+      </Step>
+      <Step n={2} title="Get test money" testid="lean-try-funds" go={<ButtonLink href="/faucet" kind="act">Get test money</ButtonLink>}>Connect your wallet and take test USDC, with a little devnet SOL for fees.</Step>
+      <Step n={3} title="Make a trade" testid="lean-try-trade" go={<ButtonLink href="/markets">Pick a market</ButtonLink>}>Put in an amount, open a long or a short, and close it. The money goes back to your wallet.</Step>
+      <Step n={4} title="Launch your own market" testid="lean-try-launch" go={<ButtonLink href="/create">Launch a market</ButtonLink>}>Pick a token and put an amount in its vault. It opens for trading in about a minute.</Step>
+      <details data-testid="lean-try-limits" className="group border-t border-line px-4 py-2 text-soft">
         <summary className={`flex min-h-10 cursor-pointer select-none list-none items-center gap-1.5 rounded-[3px] text-lead font-semibold text-ink hover:text-act [&::-webkit-details-marker]:hidden ${ring}`}><Icon name="right" size={14} className="transition-transform duration-[120ms] group-open:rotate-90 motion-reduce:transition-none" />Good to know</summary>
         <ul className="list-disc space-y-1 pb-3 pl-5">
           <li>Test network only. Balances and markets can be reset without notice. Beta software, not audited.</li>
@@ -66,10 +68,8 @@ export default function LeanTry() {
           <li>More devnet SOL: <a className="text-act hover:underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a></li>
         </ul>
       </details>
-      <Panel title="Tell us what broke" testid="lean-try-feedback">
-        <FeedbackBox />
-      </Panel>
-      <p className="px-4 pt-2 text-soft">Questions or ideas in public: <a className="text-act hover:underline" href="https://x.com/PercolatorTrade" target="_blank" rel="noreferrer">@PercolatorTrade</a> on X.</p>
-    </PageShell>
+      <Card title="Tell us what broke" testid="lean-try-feedback" pad><FeedbackBox /></Card>
+      <p className="px-4 text-soft">Questions or ideas in public: <a className="text-act hover:underline" href="https://x.com/PercolatorTrade" target="_blank" rel="noreferrer">@PercolatorTrade</a> on X.</p>
+    </Page>
   );
 }

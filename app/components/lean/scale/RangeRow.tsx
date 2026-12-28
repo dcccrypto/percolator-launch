@@ -3,7 +3,7 @@
 import type { FC } from "react";
 import { percentText } from "../kit/figures";
 
-export interface RangeFigures { now: number | null; entry: number | null; /** null: none, it cannot be liquidated. undefined: not known */ liq: number | null | undefined }
+export interface RangeFigures { now: number | null; entry: number | null; /** null: none, it cannot be liquidated. undefined: not known */ liq: number | null | undefined; /** the position's side: past its liquidation is no distance */ side?: "long" | "short"; /** the price has stopped: the last one there is */ old?: boolean }
 const away = (p: number, now: number) => (p / now - 1) * 100;
 /** per cent from now to the edge: the farthest mark of the list, between 10 and 60 */
 export function rangeSpan(rows: readonly RangeFigures[]): number {
@@ -13,10 +13,10 @@ export function rangeSpan(rows: readonly RangeFigures[]): number {
 }
 /** now is in the middle; the edges are `span` away. What is farther stands at the edge */
 export const rangeAt = (p: number, now: number, span: number): number => 50 + Math.max(-48, Math.min(48, (away(p, now) / span) * 48));
-export const RangeRow: FC<RangeFigures & { span: number; gain: boolean | null; testid?: string; className?: string }> = ({ now, entry, liq, span, gain, testid, className = "" }) => {
+export const RangeRow: FC<RangeFigures & { span: number; gain: boolean | null; testid?: string; className?: string }> = ({ now, entry, liq, side, old, span, gain, testid, className = "" }) => {
   if (!now) return <span data-testid={testid} role="img" aria-label="No price now" className={`relative block h-10 ${className}`}><span className="absolute inset-x-0 top-1/2 h-px bg-line" /></span>;
   const e = entry ? rangeAt(entry, now, span) : null, l = liq ? rangeAt(liq, now, span) : null, far = liq ? Math.abs(away(liq, now)) : null;
-  const say = `${entry ? `Entry ${percentText(Math.abs(away(entry, now)), { dp: 1 })} ${entry > now ? "above" : "below"} the price now. ` : ""}${far !== null ? `Liquidation ${percentText(far, { dp: 1 })} away.` : liq === null ? "No liquidation price." : "Liquidation not known."}`;
+  const say = `${entry ? `Entry ${percentText(Math.abs(away(entry, now)), { dp: 1 })} ${entry > now ? "above" : "below"} the ${old ? "last price" : "price now"}. ` : ""}${far !== null && side && (side === "long" ? now <= liq! : now >= liq!) ? "The price is past the liquidation." : far !== null ? `Liquidation ${percentText(far, { dp: 1 })} away.` : liq === null ? "No liquidation price." : "Liquidation not known."}`;
   return (
     <span data-testid={testid} role="img" aria-label={say} title={say} className={`relative block h-10 ${className}`}>
       <span className="absolute inset-x-0 top-1/2 h-px bg-line-strong" />

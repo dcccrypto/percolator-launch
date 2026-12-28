@@ -17,8 +17,8 @@ import { useSlotSeconds } from "@/hooks/lean/useSlotSeconds";
 import { useStars } from "@/hooks/lean/useStars";
 import { ageText } from "@/hooks/lean/day-view";
 import { MarketWarnings } from "../../addons/UserTokenNotes";
-import { Chip, DataTable, Figure, IconButton, MarketImg, MarketName, StatusWord, marketFacts, moneyText, sortRows, type Column, type SortState, type Tone } from "../../kit";
-import { FUNDING_SAYS, fundingText, maxLevText, openInterestNotional, statusOf } from "../shared";
+import { Chip, DataTable, Figure, IconButton, MarketImg, MarketName, StatusWord, marketFacts, moneyText, sortRows, type Column, type SortState } from "../../kit";
+import { FUNDING_SAYS, fundingText, maxLevText, openInterestNotional, stateOf } from "../shared";
 import { Day, Price } from "./Day";
 import { EarlyRows } from "./EarlyRows";
 import { keyOf as key } from "./keyOf";
@@ -29,12 +29,6 @@ import { useWindowed } from "./useWindowed";
 /** a line across the table ("Launched by users"), or a market */
 export interface MarketLine { it: MarketItem; name: string; /** other markets on this token, folded under it */ more?: number; open?: boolean; onMore?: () => void; /** it stands under another one */ under?: boolean; /** two markets carry this name: who made it tells them apart */ twin?: boolean }
 
-
-/** the state as one word; its colour says how much it matters */
-function stateOf(it: MarketItem): { group: ReturnType<typeof marketGroup>; word: string; tone: Tone; why: string | undefined } {
-  const s = statusOf(it), stopped = s.group === "live" && (it.halted || !!openBlockLine(it));
-  return { group: s.group, word: s.text, tone: stopped ? "warn" : s.group === "live" ? "long" : "dim", why: openBlockLine(it) ?? undefined };
-}
 
 /** a phone has one line for what a desk says in three columns: "Room $49 long, $199 short · Vault $1,015" */
 const RoomLine: FC<{ it: MarketItem }> = ({ it }) => {

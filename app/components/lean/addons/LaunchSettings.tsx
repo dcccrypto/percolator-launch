@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * What a creator decides about a new market. One choice is on the page: the vault, with what can be lost of it under it. The other three dials (loss buffer, spread, highest leverage), what these
- * numbers make of the market and whatever else explains are behind one "Details". The numbers come from the dials the launch sends and the split on chain
+ * What a creator decides about a new market, as one sentence with the amount in it and the ruler under it: what goes in, what traders can hold, what it earns and what can be lost. The other three dials
+ * (insurance fund, spread, leverage cap) and what these numbers make of the market stand beside it, on a phone under the button. What explains is behind one "Details". The numbers come from the dials the launch sends and the split on chain
  * (lib/engine/addons/token-launch/explain.ts). What stands between a person and a loss stays on the page.
  */
 import { useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
@@ -17,7 +17,8 @@ import { slotsToText } from "@/lib/engine/slot-time";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { FeedOffer } from "@/lib/feeds/client";
 import { WILD_DAY_SWING, WILD_SPREAD_BPS } from "@/lib/feeds/rules";
-import { Help, Notice, labelCls } from "@/components/lean/kit";
+import { Help, Icon, Notice, labelCls, ring } from "@/components/lean/kit";
+import { ValueRuler } from "@/components/lean/scale";
 import { Dial, nearestStop } from "./Dial";
 
 const field = "block min-h-10 w-full fig rounded-btn bg-transparent text-center text-xl font-semibold focus:outline-none focus-visible:outline-2 focus-visible:outline-act disabled:opacity-60";
@@ -28,6 +29,18 @@ const cents = (a: bigint) => `$${Number(formatUnits(a, 6, 6)).toLocaleString("en
 const lev = (x100: bigint) => `${Number(x100) / 100}×`;
 /** the example the earnings are shown for, quote atoms */
 export const EXAMPLE_OPEN = 1_000n * U;
+/** the same in the sentence */
+export const SAID_OPEN = 100n * U;
+const said = "fig font-semibold text-ink";
+/** an amount that is paid, to its last digit: what the sentence says, what "You pay" says and what is signed are one number */
+export const exact = (a: bigint): string => { const [i, f = ""] = formatUnits(a, 6, 6).split("."); return `${BigInt(i!).toLocaleString("en-US")}${f ? `.${f.padEnd(2, "0")}` : ""}`; };
+const round = (a: bigint) => `$${exact(a)}`;
+/** why a figure of the sentence is what it is, one press away: a small mark right behind it */
+const Why: FC<{ label: string; testid: string; children: ReactNode }> = ({ label, testid, children }) => <span data-testid={testid} className="ml-1.5 inline-flex align-middle text-body font-normal tracking-normal"><Help label={label} align="right">{children}</Help></span>;
+/** the amount one types, in the line of words: a box as wide as its figure. It holds the plain number; at rest "1,000" is drawn over it */
+const SaidAmount: FC<{ text: string; /** no amount: it is not drawn as one */ wrong: boolean; children: ReactNode }> = ({ text, wrong, children }) => (
+  <label className={`fig relative inline-block cursor-text whitespace-nowrap border-b-2 font-semibold leading-[1.25] hover:bg-raised ${wrong ? "border-short text-short [&_input]:!text-short [&_input~span]:invisible" : "border-act text-act"}`}>$<span className="relative inline-block min-w-[2ch] text-left">{children}<span aria-hidden="true" className="pointer-events-none peer-focus:invisible">{grouped(text) || "0"}</span></span></label>
+);
 
 /** where the dials stop. The two amounts can be typed to the cent and beyond the last stop; spread and leverage take only these values */
 export const LIQUIDITY_STOPS = [Number(MIN_LAUNCH_LIQUIDITY / U), 200, 300, 500, 700, 1_000, 1_500, 2_000, 3_000, 5_000, 7_500, 10_000, 15_000, 20_000, 30_000, 50_000, 75_000, 100_000];
@@ -89,7 +102,6 @@ const Tile: FC<{ label: string; help?: ReactNode; helpAlign?: "left" | "right"; 
     {children}
   </div>
 );
-const big = "fig mt-1 text-price font-semibold text-ink";
 
 export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, children, more }) => {
   const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), next = steps.find((s) => s.from > lpAtoms), trades = stepsUp(lpAtoms, dials);
@@ -100,24 +112,32 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
   const putLev = (x: number) => setMaxLev(x >= top ? undefined : BigInt(x * 100)), putSpread = (pc: number) => setSpread(Math.round(pc * 100));
   const spreadBox = useSnapped(spreadBps / 100, "%", SPREAD_STOPS.map((b) => b / 100), putSpread), levBox = useSnapped(levNow, "×", LEVERAGE_STOPS, putLev);
   const pays = depthUsd === null ? undefined : depthUsd * PUSH_PAYS_SHARE, thin = pays !== undefined && Number(lpAtoms / U) > pays;
-  const width = side === null || !most ? 0 : Math.max(6, Math.sqrt(side / most) * 100);
+  const per100 = split ? openMoney(SAID_OPEN, BigInt(spreadBps), split).net : null, bufAtoms = parseUnits(buf, 6) ?? 0n;
   const above = (
-    <>
-      {/* stays in the page while a launch runs, locked */}
-      <div className={busy ? "hidden" : "flex flex-col items-center"}>
-        <div className="w-full max-w-[220px]">
-        <Dial testid="dial-liquidity" label="Vault" unit="USDC" stops={LIQUIDITY_STOPS} value={dialValue(lp)} disabled={busy} onChange={(v) => setLp(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`} marks={steps.slice(1).map((s) => ({ at: Number(s.from / U), text: lev(s.x100) }))} warnFrom={pays}>
-          <Grouped text={lp}><input data-testid="launch-lp" aria-label="Vault in USDC" inputMode="decimal" autoComplete="off" className={amountField(lp)} disabled={busy} value={lp} onChange={(e) => setLp(ungrouped(e.target.value))} /></Grouped>
-        </Dial>
-        </div>
-      </div>
-      {thin && !busy && <p data-testid="launch-thin" role="note" className="mt-3 text-warn">Too much for this token: above {dollars(pays)} a stranger can push its price and take from your vault (the coin's creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}).</p>}
-    </>
+    /* stays in the page while a launch runs, locked */
+    <div data-testid="dial-liquidity" className={busy ? "hidden" : ""}>
+      <p data-testid="launch-sentence" className="text-market font-medium leading-[36px] tracking-[-0.01em] text-soft max-md:text-xl max-md:leading-[32px] min-h-[144px] max-md:min-h-[192px]">
+        You put <SaidAmount text={lp} wrong={!!lp.trim() && parseUnits(lp, 6) === null}><input data-testid="launch-lp" aria-label="Vault in USDC" aria-invalid={(!!lp.trim() && parseUnits(lp, 6) === null) || undefined} inputMode="decimal" autoComplete="off" disabled={busy} value={lp} onFocus={(e) => e.currentTarget.select()} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} onChange={(e) => setLp(ungrouped(e.target.value))}
+          className="peer absolute inset-0 w-full rounded-[3px] bg-transparent p-0 text-transparent outline-none focus:text-act focus-visible:outline-none disabled:opacity-60" /></SaidAmount> into the vault and <b data-testid="said-insurance" className={said}>{round(bufAtoms)}</b> into its insurance fund. Traders can hold <b data-testid="said-side" className={said}>{side === null ? "…" : side > 0 && side < 1 ? "under $1" : dollars(side)}</b>{terms?.testOnly && side === most ? <span data-testid="launch-test-only"> (test only)</span> : null} on each <span className="whitespace-nowrap">side<Why label="traders can hold" testid="launch-cap">Most positions on each side, short and long. It is a fifth of the vault you put in, and less after a loss. It follows what the token's own pools hold and trade. The room starts small and grows by a tenth of its target each hour. On devnet up to $200 is open at once, for test only.</Why>.</span> You earn <b data-testid="said-earn" className={`${said} ${per100 === null || per100 > 0n ? "!text-long" : "!text-short"}`}>{per100 === null ? "…" : cents(per100)}</b> for every {dollars(Number(SAID_OPEN / U))} they open, before the price <span className="whitespace-nowrap">moves<Why label="what you earn" testid="launch-earned">{money ? (
+          <span className="block space-y-1.5">
+            <span className="block text-ink">For {dollars(Number(EXAMPLE_OPEN / U))} that traders open</span>
+            <span className="flex justify-between gap-3"><span>Spread {spreadBps / 100}%, into your vault</span><span className="whitespace-nowrap tabular-nums">+{cents(money.spread)}</span></span>
+            <span className="flex justify-between gap-3"><span>{yours} of the fees, paid to you</span><span className="whitespace-nowrap tabular-nums">+{cents(money.claim)}</span></span>
+            {split!.liquidityBps > 0n && <span className="flex justify-between gap-3"><span>{pct(split!.liquidityBps)} of the fees, into your vault</span><span className="whitespace-nowrap tabular-nums">+{cents(money.intoLiquidity)}</span></span>}
+            <span className="flex justify-between gap-3"><span>Fee your vault pays as the other side</span><span className="whitespace-nowrap tabular-nums">−{cents(money.poolFee)}</span></span>
+            <span className="flex justify-between gap-3 border-t border-line-strong pt-1.5 font-semibold text-ink"><span>You earn</span><span data-testid="launch-earn-net" className="whitespace-nowrap tabular-nums">{money.net < 0n ? "−" : "+"}{cents(money.net < 0n ? -money.net : money.net)}</span></span>
+            <span className="block">Before the price moves. Then the price decides: winning traders are paid from your vault. The trading fee is {pct(TOKEN_TERMS.tradeFeeBps)}, only on opening, and the program keeps to this split for as long as the market lives.</span>
+          </span>) : "Reading the fee split…"}</Why>.</span> If they win, you can lose <b data-testid="said-loss" className={`${said} !text-short`}>all {round(lpAtoms + bufAtoms)}</b>.
+      </p>
+      <ValueRuler testid="dial-liquidity-knob" label="Vault" min={LIQUIDITY_STOPS[0]!} max={LIQUIDITY_STOPS[LIQUIDITY_STOPS.length - 1]!} stops={LIQUIDITY_STOPS} value={dialValue(lp)} disabled={busy} onChange={(v) => setLp(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`}
+        marks={steps.slice(1).map((s) => ({ at: Number(s.from / U), title: lev(s.x100), text: "leverage" }))} warnFrom={pays} className="mt-4 rounded-panel" />
+      {thin && <p data-testid="launch-thin" role="note" className="mt-3 text-warn">Too much for this token: above {dollars(pays)} a stranger can push its price and take from your vault (the coin's creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}).</p>}
+    </div>
   );
   const settings = (
     /* the "?" notes of the dials are kept inside a phone screen */
-    <div className="[&_button[aria-controls]]:!min-h-0 max-sm:[&_[role=note]]:w-56">
-      <div className="grid grid-cols-2 gap-x-3 gap-y-6 py-4 md:grid-cols-3">
+    <div className="max-w-[720px] [&_button[aria-controls]]:!min-h-0 max-sm:[&_[role=note]]:w-56">
+      <div className="grid grid-cols-3 gap-x-2 px-4 py-4">
         <Dial testid="dial-buffer" helpAlign="right" label="Insurance fund" unit="USDC" stops={BUFFER_STOPS} value={dialValue(buf)} disabled={busy} onChange={(v) => setBuf(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`}
           help={<span data-testid="launch-buffer-effect">Pays first when a trader owes more than they have. If it runs out, the market closes and everyone is settled. {split ? `It gets ${pct(split.bufferBps)} of the fees, and you can take your part out ${slotsToText(split.bufDelay > split.bufCooldown ? split.bufDelay : split.bufCooldown)} after you ask.` : "It gets a part of the fees."}</span>}>
           <Grouped text={buf}><input data-testid="launch-buffer" aria-label="Insurance fund in USDC" inputMode="decimal" autoComplete="off" className={amountField(buf)} disabled={busy} value={buf} onChange={(e) => setBuf(ungrouped(e.target.value))} /></Grouped>
@@ -126,74 +146,59 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
           help={<>What a trader pays on top of the price when they open, never when they close. It goes into your vault. Wider earns more per trade and may draw fewer traders. {terms ? `We suggest ${terms.spreadBps / 100}% for this token` : `We suggest ${WILD_SPREAD_BPS / 100}% for wild tokens`}: {WILD_SPREAD_BPS / 100}% is for one under 7 days old, or whose price swung more than {WILD_DAY_SWING * 100}% in a day. It protects you only partly against people who see the token&apos;s pools move first. Cannot be changed later.</>}>
           <input data-testid="launch-spread" aria-label="Spread in percent" inputMode="decimal" autoComplete="off" className={`${field} text-ink`} disabled={busy} {...spreadBox} />
         </Dial>
-        <Dial testid="dial-lev" helpAlign="right" label="Leverage cap" marks={[{ at: Number(dials.lLaunch) / 100, text: "opens" }]} stops={LEVERAGE_STOPS} value={levNow} disabled={busy} onChange={putLev} say={(v) => `at most ${v} times`}
+        <Dial testid="dial-lev" helpAlign="right" label="Leverage cap" stops={LEVERAGE_STOPS} value={levNow} disabled={busy} onChange={putLev} say={(v) => `at most ${v} times`}
           help={<>The market never goes above this. It opens at {lev(dials.lLaunch)} and rises with trades and your vault. Lower means traders can win and lose less against your vault. {top}× is the most there is: a position needs {Number(TOKEN_TERMS.imBps) / 100}% of its size as margin. Set at launch.</>}>
           <input data-testid="launch-maxlev" aria-label="Highest leverage" inputMode="numeric" autoComplete="off" className={`${field} text-ink`} disabled={busy} {...levBox} />
         </Dial>
       </div>
 
-      <dl data-testid="launch-what" className="grid grid-cols-2 border-t border-line sm:grid-cols-3">
-        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green). It is a fifth of the vault you put in, and less after a loss. It follows what the token's own pools hold and trade. The room starts small and grows by a tenth of its target each hour. On devnet up to $200 is open at once, for test only.">
-          <dd className={big}>{side === null ? "…" : side > 0 && side < 1 ? "under $1" : dollars(side)} <span className="text-body font-normal text-soft">a side</span></dd>
-          {terms?.testOnly && side === most ? <dd data-testid="launch-test-only" className="text-label text-soft">test only</dd> : null}
-          <dd aria-hidden="true" className="mt-3 grid grid-cols-2 gap-0.5">
-            <span className="flex h-3 justify-end rounded-l-full bg-raised"><span className="rounded-l-full bg-short transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${width}%` }} /></span>
-            <span className="flex h-3 rounded-r-full bg-raised"><span className="rounded-r-full bg-long transition-[width] duration-200 motion-reduce:transition-none" style={{ width: `${width}%` }} /></span>
-          </dd>
-        </Tile>
-        <Tile label="You earn" testid="launch-earn" helpAlign="right" className="border-l border-line" help={money ? (
-          <span className="block space-y-1.5">
-            <span className="flex justify-between gap-3"><span>Spread {spreadBps / 100}%, into your vault</span><span className="whitespace-nowrap tabular-nums">+{cents(money.spread)}</span></span>
-            <span className="flex justify-between gap-3"><span>{yours} of the fees, paid to you</span><span className="whitespace-nowrap tabular-nums">+{cents(money.claim)}</span></span>
-            {split!.liquidityBps > 0n && <span className="flex justify-between gap-3"><span>{pct(split!.liquidityBps)} of the fees, into your vault</span><span className="whitespace-nowrap tabular-nums">+{cents(money.intoLiquidity)}</span></span>}
-            <span className="flex justify-between gap-3"><span>Fee your vault pays as the other side</span><span className="whitespace-nowrap tabular-nums">−{cents(money.poolFee)}</span></span>
-            <span className="block border-t border-line-strong pt-1.5">Before the price moves. Then the price decides: winning traders are paid from your vault. The trading fee is {pct(TOKEN_TERMS.tradeFeeBps)}, only on opening, and the program keeps to the split below for as long as the market lives.</span>
-          </span>) : "Reading the fee split…"}>
-          <dd className={`${big} !text-long`}><span data-testid="launch-earn-net">{money ? `+${cents(money.net)}` : "…"}</span></dd>
-          <dd className="text-label text-ink">per {dollars(Number(EXAMPLE_OPEN / U))} traders open, before price moves</dd>
-          {split && (
+      <dl data-testid="launch-what" className="grid border-t border-line sm:grid-cols-2">
+        <Tile label="Where the fees go" testid="launch-earn" className="">
+          {split ? (
             <dd data-testid="launch-split" className="mt-3">
-              <span aria-hidden="true" className="flex h-2 gap-0.5 overflow-hidden rounded-full">
+              <span aria-hidden="true" className="flex h-2 gap-0.5">
                 <span className="bg-long" style={{ width: pct(split.liquidityBps + creatorBps(split)) }} /><span className="bg-act" style={{ width: pct(split.bufferBps) }} /><span className="bg-mark" style={{ width: pct(split.protocolBps) }} />
               </span>
-              <span className="mt-1 block text-label text-soft">Fees: {split.liquidityBps > 0n ? `your vault ${pct(split.liquidityBps)}, ` : ""}you {yours}, insurance fund {pct(split.bufferBps)}, protocol {pct(split.protocolBps)}</span>
+              <span className="mt-2 block text-soft first-letter:uppercase">{split.liquidityBps > 0n ? `your vault ${pct(split.liquidityBps)}, ` : ""}you {yours}, insurance fund {pct(split.bufferBps)}, protocol {pct(split.protocolBps)}</span>
             </dd>
-          )}
+          ) : <dd className="mt-3 text-soft">…</dd>}
         </Tile>
-        <Tile label="Leverage" testid="launch-leverage" className="border-line max-sm:col-span-2 max-sm:border-t sm:border-l" help={<span data-testid="launch-ladder-why">Every market opens at {lev(dials.lLaunch)}. Each trade adds 1×, at most one step in {slotsToText(dials.epochSlots)}, up to what your vault allows. Without trades our servers add the steps, about every 15 minutes. If losses take the vault under a step, the leverage falls back at once.</span>}>
+        <Tile label="Leverage" testid="launch-leverage" className="border-line max-sm:border-t sm:border-l" help={<span data-testid="launch-ladder-why">Every market opens at {lev(dials.lLaunch)}. Each trade adds 1×, at most one step in {slotsToText(dials.epochSlots)}, up to what your vault allows. Without trades our servers add the steps, about every 15 minutes. If losses take the vault under a step, the leverage falls back at once.</span>}>
           <dd><Stairs steps={steps} reach={reach} /></dd>
           <dd data-testid="launch-ladder" className="mt-2 text-label text-ink">
             Opens at {lev(dials.lLaunch)}{trades > 0 ? `, ${lev(reach)} after ${trades} trade${trades === 1 ? "" : "s"}.` : "."}{next ? ` ${lev(next.x100)} needs ${dollars(Number(next.from / U))}.` : reach === dials.lLaunch ? " Your cap." : ""}
           </dd>
         </Tile>
       </dl>
-      {more}
     </div>
   );
   return (
-    <div data-testid="launch-settings" className="flex flex-col gap-1">
-      <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} busy={busy} above={above} more={settings}>{children}</LaunchRisk>
+    <div data-testid="launch-settings" className="border-t border-line xl:grid xl:grid-cols-[minmax(0,720px)_minmax(0,1fr)] xl:grid-rows-[auto_1fr]">
+      <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} busy={busy} above={above} beside={settings} more={more}>{children}</LaunchRisk>
     </div>
   );
 };
 
-/** what can be lost, in short and always on the page, with the input it belongs to (`above`); after the press (`children`), everything else behind one "Details" */
-export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean; busy?: boolean; above?: ReactNode; children?: ReactNode; more?: ReactNode }> = ({ wild = false, busy = false, above, children, more }) => (
+/** what can be lost, in short and always on the page, with the input it belongs to (`above`); after the press (`children`), everything else behind one "Details". `beside`: the other settings, on the right of all this, on a phone after the press */
+export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean; busy?: boolean; above?: ReactNode; beside?: ReactNode; children?: ReactNode; more?: ReactNode }> = ({ wild = false, busy = false, above, beside, children, more }) => (
   <>
-    <div className={busy ? "hidden" : "rounded-panel bg-panel px-3 py-3 sm:px-5"}>
-      {above}
-      {!busy && (
-        <Notice tone="warn" className="mt-3">
-          <p data-testid="launch-risk" className="text-warn">Traders can win all of your vault. One open position, however small, keeps it locked in.</p>
-          {/* 34 of 75 market runs at 1 % and 29 of 75 at 2 % on young or wild tokens: lanes/economics-1225/RESULT-c30.md section 3; the same 34 and 29 on the launch controller feda1b01 */}
-          <p data-testid="launch-loss-tests" className="mt-1">Worst test, price not pushed: lost $276 of $1,000. Price pushed: even $1,000 is not safe.</p>
-          {wild && <p data-testid="launch-wild" className="mt-1 text-warn">In 2 of 5 tests the creator lost money.</p>}
-        </Notice>
-      )}
+    <div className="min-w-0 lg:max-w-[720px]">
+      <div className={busy ? "hidden" : "px-4 pt-4"}>
+        {above}
+        {!busy && (
+          <Notice tone="warn" className="mt-2">
+            <p data-testid="launch-risk" className="text-warn">One open position, however small, keeps your vault locked in.</p>
+            {/* 34 of 75 market runs at 1 % and 29 of 75 at 2 % on young or wild tokens: lanes/economics-1225/RESULT-c30.md section 3; the same 34 and 29 on the launch controller feda1b01 */}
+            <p data-testid="launch-loss-tests">Worst test, price not pushed: lost $276 of $1,000. Price pushed: even $1,000 is not safe.</p>
+            {wild && <p data-testid="launch-wild" className="text-warn">In 2 of 5 tests the creator lost money.</p>}
+          </Notice>
+        )}
+      </div>
+      {children}
     </div>
-    {children}
-    <details data-testid="launch-know" className="rounded-panel bg-panel px-3 text-soft sm:px-5">
-      <summary className="flex min-h-11 cursor-pointer select-none items-center justify-center text-ink underline decoration-line-strong underline-offset-4">Details</summary>
+    {beside ? <div data-testid="launch-beside" className={busy ? "hidden" : "min-w-0 max-xl:border-t max-xl:border-line xl:row-span-2 xl:border-l xl:border-line"}>{beside}</div> : null}
+    <details data-testid="launch-know" className="group border-t border-line px-4 text-soft xl:col-start-1">
+      <summary className={`flex min-h-11 cursor-pointer select-none list-none items-center gap-1.5 rounded-[3px] text-ink [&::-webkit-details-marker]:hidden ${ring}`}><Icon name="right" size={14} className="transition-transform duration-[120ms] group-open:rotate-90 motion-reduce:transition-none" />What it costs, and the risks</summary>
       {more}
       <ul className="max-w-[70ch] list-disc space-y-1.5 py-3 pl-4">
         <li>Your vault earns the spread, and loses when traders win. {beforeDepositLine} A trader with a few dollars can keep all of it in for as long as they like, and you cannot end that alone today.</li>

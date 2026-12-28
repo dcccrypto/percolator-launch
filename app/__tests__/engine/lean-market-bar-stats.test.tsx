@@ -31,7 +31,7 @@ describe("a token's day, from its chart's bars", () => {
     const now = Date.now(), b = (h: number, close: number) => ({ timestamp: now - h * 3_600_000, open: close, high: close, low: close, close, volume: 1500 }); bars.rows = [b(25, 0.002), b(2, 0.003)]; bars.asked = [];
     render(<MarketBar it={item({ mint: "Mint", unitExp: -9, asset: "1000X", tokenPrice: { price: 3_100_000n, ageSlots: 1n, capUsd: 1n } } as never)} list={[]} nameOf={() => "X"} />);
     expect(text("lean-token-volume")).toBe("$1,500"); expect(screen.queryByTestId("lean-volume")).toBeNull(); expect(screen.queryByTestId("lean-index")).toBeNull();
-    cleanup(); render(<MarketFigures it={item({ mint: "Mint", unitExp: -9, asset: "1000X", tokenPrice: { price: 3_100_000n, ageSlots: 1n, capUsd: 1n } } as never)} />); expect(text("lean-index")).toBe("$0.0031");
+    cleanup(); render(<MarketFigures it={item({ mint: "Mint", unitExp: -9, asset: "1000X", tokenPrice: { price: 3_100_000n, ageSlots: 1n, capUsd: 1n } } as never)} />); expect(text("lean-index")).toBe("0.003100");
     cleanup(); bars.asked = []; render(<MarketBar it={item()} list={[]} nameOf={() => "X"} />); expect(bars.asked).toEqual([null]);
   });
 });
@@ -50,7 +50,7 @@ describe("market figures", () => {
     expect(text("lean-volume")).toBe("$1,234");
     expect(text("lean-oi")).toBe("L $100,000 / S $50,000"); expect(text("lean-funding")).toBe("longs pay 0.0100%");
     cleanup(); render(<MarketFigures it={item()} />);
-    expect(text("lean-index")).toBe("$50,010.00"); expect(text("lean-funding-8h")).toBe("longs pay 0.080%"); expect(text("lean-high")).toBe("$51,000.00"); expect(text("lean-low")).toBe("$49,000.00");
+    expect(text("lean-index")).toBe("50,010.00"); expect(text("lean-funding-8h")).toBe("longs pay 0.080%"); expect(text("lean-high")).toBe("51,000.00"); expect(text("lean-low")).toBe("49,000.00");
   });
   it("not known is a dash; nothing traded is a real zero", () => {
     render(<MarketBar it={item({ limitsInput: null, limits: null, funding: { kind: "none", rule: "" } })} list={[]} nameOf={() => "X"} />);

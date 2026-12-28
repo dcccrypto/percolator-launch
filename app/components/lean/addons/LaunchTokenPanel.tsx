@@ -19,7 +19,7 @@ import { choiceProblems, DEFAULT_BUFFER, offeredLiquidity, SPREAD, launchSol, re
 import { FINISH_AGAIN, OPEN_ELSEWHERE, OPEN_UNTOLD } from "@/lib/engine/addons/token-launch/flow";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
 import { readSplit } from "@/lib/engine/addons/launcher/earnings";
-import { LaunchSettings } from "./LaunchSettings";
+import { exact as paid, LaunchSettings } from "./LaunchSettings";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { flagWords, needsMintCheck, PUSHERS, QUORUM, type TokenResult } from "@/lib/feeds/client";
 import { MintChip, TokenFactsLine, TokenIcon, TokenPicker } from "./TokenPicker";
@@ -50,9 +50,28 @@ const Approvals: FC<{ newFeed: boolean; together: boolean; rent: string; symbol:
 );
 
 interface Step { key: StepKey; text: string; cost: ReactNode }
-/** the four steps with their costs, on the page before the press; during a launch also where it is */
+const placeOf = (at: TokenStage | null, n: number) => (at === null || at === "check" ? -1 : at === "ready" ? n : ORDER.indexOf(at));
+/** a launch under way: one line of four parts, and in words the one it is at */
+const Progress: FC<{ steps: Step[]; at: TokenStage | null; note: string | null; clock: ReactNode }> = ({ steps, at, note, clock }) => {
+  const now = placeOf(at, steps.length), cur = steps[now];
+  return (
+    <div data-testid="launch-steps" data-stage={at ?? "idle"}>
+      <ol className="grid grid-cols-4 gap-1">
+        {steps.map((s, i) => { const state = i < now ? "done" : i === now ? "now" : "todo"; return (
+          <li key={s.key} data-testid={`launch-step-${s.key}`} data-state={state} className="min-w-0">
+            <span aria-hidden="true" className={`block h-1.5 ${state === "done" ? "bg-long" : state === "now" ? "animate-pulse bg-act motion-reduce:animate-none" : "bg-raised"}`} />
+            <span className={`mt-1.5 block text-label max-md:sr-only ${state === "now" ? "font-medium text-ink" : "text-soft"}`}>{s.text}{state === "done" ? <span className="sr-only">, done</span> : null}</span>
+          </li>); })}
+      </ol>
+      {/* the clock is not read out every second */}
+      <p aria-live="polite" className="mt-3 text-lead font-medium text-ink">{cur ? `${now + 1} of ${steps.length}: ${cur.text}` : now < 0 ? "Checking the token" : "Open"}</p>
+      <p className="mt-0.5 text-soft"><span aria-live="polite">{note ? <span data-testid="launch-now">{note} </span> : null}</span>{clock}</p>
+    </div>
+  );
+};
+/** the four steps with their costs, before the press */
 const Steps: FC<{ steps: Step[]; at: TokenStage | null; note: string | null }> = ({ steps, at, note }) => {
-  const now = at === null || at === "check" ? -1 : at === "ready" ? steps.length : ORDER.indexOf(at);
+  const now = placeOf(at, steps.length);
   return (
     <ol data-testid="launch-steps" data-stage={at ?? "idle"} className="divide-y divide-line" aria-live="polite">
       {steps.map((s, i) => {
@@ -79,18 +98,21 @@ export interface LaunchTokenPanelProps {
   /** a mint from the address bar */ mint?: string | null;
   /** markets that trade on this token already, busiest first */ marketsOn?: (mint: string) => { address: string; name: string }[];
   /** markets of this wallet that have their price and were never opened (also from another device) */ unopened?: { record: string; market: string; mint: string; symbol: string }[];
-  onOpened?: () => void;
+  onOpened?: () => void; /** the page's own title: a market that was just opened is the one heading of its page */ onTitle?: (title: string | null) => void;
   /** the newest markets, newest first, for the start page */ latest?: LatestLaunch[];
 }
 
-export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, faucet, mint, marketsOn, unopened = [], onOpened, latest = [] }) => {
+export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, faucet, mint, marketsOn, unopened = [], onOpened, onTitle, latest = [] }) => {
   const wallet = useWalletCompat();
   const [token, setToken] = useState<TokenResult | null>(null);
   // the address bar says which token is on the page, so that the browser's Back button leaves the token and not the site
   const [left, setLeft] = useState<string | null>(null), pushed = useRef(false), running = useRef(false);
   const pick = (t: TokenResult) => {
     setToken(t); setLeft(null);
-    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mint") !== t.mint) { window.history.pushState(null, "", `?mint=${t.mint}`); pushed.current = true; }
+    if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mint") !== t.mint) { 
+      // one token in place of another is no step of its own: Back leads to the start page, not to the token that was refused
+      if (token) window.history.replaceState(null, "", `?mint=${t.mint}`); else { window.history.pushState(null, "", `?mint=${t.mint}`); pushed.current = true; }
+    }
   };
   const T = useTokenLaunch(ctx, token, onOpened), terms = T.offer?.terms ?? null;
   running.current = T.busy;
@@ -157,7 +179,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const why = canLaunch || T.busy ? null
     : T.offer?.phase === "failed" ? (T.offer.full ? "No room for new tokens now" : "The check did not finish")
     : T.offer?.phase !== "ready" ? "Checking the token"
-    : short ? `Not enough test USDC: you have ${usdc(usdcBalance!)}`
+    : short ? `Not enough USDC: you have ${usdc(usdcBalance!)}`
     : problems.length ? "Change the amounts"
     : mustTick && !ticked ? "Copied name: tick the check" : null;
 
@@ -165,24 +187,29 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const reasons = choiceProblems(choices);
 
   const elapsed = useElapsed(T.busy);
+  const servers = T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers ready, ${QUORUM} needed. Usually a minute.` : null;
   const note = !T.busy ? null
-    : T.stage === "feed" ? (T.feed ? `${Math.min(T.feed.reported, PUSHERS)} of ${PUSHERS} price servers ready, ${QUORUM} needed. Usually a minute.` : T.status ?? "Asking for the price feed…")
+    : T.stage === "feed" ? servers ?? T.status ?? "Asking for the price feed…"
+    // nothing is asked of the wallet before the first step
+    : T.stage === "check" || T.stage === null ? servers ?? T.status ?? null
     : T.status ?? "Approve in your wallet.";
+  const clock = <span data-testid="launch-elapsed" className="tabular-nums">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</span>;
   const steps: Step[] = [
-    { key: "feed", text: `Price feed for ${symbol}`, cost: !terms ? "–" : newFeed ? sol(terms.lamports) : "running already" },
-    { key: "market", text: "Create the market", cost: `${usdc(choices.bufAmount)} USDC + up to ${sol(takes.market)}` },
+    { key: "feed", text: `Price feed for ${T.busy && finishing && sent ? sent.symbol : symbol}`, cost: !terms ? "–" : newFeed ? sol(terms.lamports) : "running already" },
+    { key: "market", text: "Create the market", cost: `${paid(choices.bufAmount)} USDC + up to ${sol(takes.market)}` },
     { key: "price", text: "Set its price", cost: `up to ${sol(takes.price)}` },
-    { key: "open", text: "Fill your vault", cost: `${usdc(choices.lpAmount)} USDC + up to ${sol(takes.open)}` },
+    { key: "open", text: "Fill your vault", cost: `${paid(choices.lpAmount)} USDC + up to ${sol(takes.open)}` },
   ];
 
+  const title = T.opened && sent ? `Your ${sent.symbol} market is open` : null; useEffect(() => { onTitle?.(title); }, [title]); // eslint-disable-line react-hooks/exhaustive-deps
   if (T.opened && sent) return <LaunchDone ctx={ctx} market={T.opened} creator={wallet.publicKey ?? null} launched={sent} split={/* a finished launch may stand under an earlier config, with that one's split */ finishing ? null : split} onAgain={leave} />;
 
   return (
-    <div data-testid="launch-panel" className="flex flex-col gap-1">
+    <div data-testid="launch-panel" className="flex flex-col">
       {!T.busy && half.map((u) => (
         <Notice key={u.record} tone="warn" testid={`launch-unfinished-${u.record}`} className="flex-wrap">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether the first step arrived. There is no market yet. Wait 5 minutes, or forget it: only rent is lost, no USDC. " : ""}{`Finish: ${usdc(toFinish(u).lpAmount)} USDC vault${u.buffered ? "" : `, ${usdc(toFinish(u).bufAmount)} USDC insurance`}, spread ${Number(toFinish(u).spreadBps) / 100}%, ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " Cautious settings: yours are not in this browser." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)}, your wallet has less.` : ""}${"leaving" in u && u.leaving ? " Your insurance withdrawal stands: once taken out, it covers nothing." : ""}`}</span> <span data-testid="launch-finish-costs">{`+ up to ${sol(launchSol(perByte, u.buffered ? "market" : "made").needs)} setup, not returned, and more if its price feed has stopped. Traders can win all of your vault. One open position, however small, keeps it locked in.`}</span></p>
+            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether the first step arrived. There is no market yet. Wait 5 minutes, or forget it: only rent is lost, no USDC. " : ""}{`Finish: ${paid(toFinish(u).lpAmount)} USDC vault${u.buffered ? "" : `, ${paid(toFinish(u).bufAmount)} USDC insurance`}, spread ${Number(toFinish(u).spreadBps) / 100}%, ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " Cautious settings: yours are not in this browser." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${paid(u.chose.lpAmount)}, your wallet has less.` : ""}${"leaving" in u && u.leaving ? " Your insurance withdrawal stands: once taken out, it covers nothing." : ""}`}</span> <span data-testid="launch-finish-costs">{`+ up to ${sol(launchSol(perByte, u.buffered ? "market" : "made").needs)} setup, not returned, and more if its price feed has stopped. Traders can win all of your vault. One open position, however small, keeps it locked in.`}</span></p>
             <div className="flex gap-2">
               <Button data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => press(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record }, !!u.chose)}>Finish launch</Button>
               {u.unsure && <Button kind="quiet" data-testid="launch-forget" onClick={() => T.forget(u.record)}>Forget it</Button>}
@@ -192,7 +219,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       ))}
 
       {!token ? (T.busy ? null : (
-        <Card pad>
+        <Card pad className="lg:max-w-[720px]">
           <div className="flex flex-col gap-2">
             <TokenPicker onPick={pick} initial={mint && mint !== left ? mint : undefined} />
             {wallet.publicKey && (usdcBalance === 0n || lamports === 0) ? faucet : null}
@@ -202,10 +229,12 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
         <Card pad testid="launch-token">
           <div className="flex items-center gap-3">
             <TokenIcon token={token} size={40} />
-            <h2 className="min-w-0 flex-1 truncate text-market font-semibold text-ink">{token.symbol} <span className="text-body font-normal text-soft">{token.name}</span></h2>
-            {!T.busy && <Button aria-label="Choose another token" data-testid="launch-change" onClick={leave}>Change</Button>}
+            <div className="min-w-0 max-md:flex-1">
+              <h2 className="truncate text-market font-semibold text-ink">{token.symbol} <span className="text-body font-normal text-soft">{token.name}</span></h2>
+              <div className="text-soft"><MintChip mint={token.mint} /></div>
+            </div>
+            {!T.busy && <Button aria-label="Choose another token" data-testid="launch-change" className="md:ml-6" onClick={leave}>Change</Button>}
           </div>
-          <div className="mt-1 text-soft"><MintChip mint={token.mint} /></div>
           {/* with a wallet the button says this */}
           {T.offer?.phase === "asking" && !wallet.publicKey && <p data-testid="launch-asking" role="status" className="mt-2 text-soft">Checking the token…</p>}
           {T.offer?.phase === "refused" && <div data-testid="launch-refused" role="alert" className="mt-2 text-warn">{T.offer.reasons.map((r) => <p key={r}>{r}</p>)}</div>}
@@ -220,28 +249,28 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       )}
       {alone && T.busy && <Card pad><p data-testid="launch-finishing" className="text-ink">Finishing {sent?.symbol}.</p></Card>}
 
-      {!token && !T.busy && <CreateStart onPick={pick} hasMarket={(x) => !!marketsOn?.(x).length} latest={latest} />}
+      {/* a token that cannot have a market: others that can, right under the reason */}
+      {(!token || T.offer?.phase === "refused") && !T.busy && <CreateStart onPick={pick} hasMarket={(x) => x === token?.mint || !!marketsOn?.(x).length} latest={token ? [] : latest} instead={!!token} />}
 
       {token && T.offer?.phase !== "refused" && (
         <LaunchSettings terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
-          more={<div className="flex flex-col gap-3 border-t border-line pt-3">
+          more={<div className="flex flex-col gap-3 pt-1">
             {!T.busy && <Steps steps={steps} at={null} note={null} />}
             {!T.busy && <div data-testid="launch-prompts"><p data-testid="launch-approvals" className="mb-1 text-ink">{approvals} wallet approval{approvals === 1 ? "" : "s"}</p><Approvals newFeed={newFeed} together={together} rent={terms?.status === "unfunded" ? sol(terms.lamports) : ""} symbol={token.symbol} /></div>}
             <TokenFactsLine token={token} />
           </div>}>
-          <Card pad>
+          <div className="p-4 pt-3">
             <div className="flex flex-col gap-3">
-              {T.busy && <Steps steps={steps} at={T.stage} note={note} />}
+              {T.busy && <Progress steps={steps} at={T.stage} note={note} clock={clock} />}
               {/* what is finished is another launch, with amounts of its own: these are not they */}
-              {T.busy && finishing ? <p data-testid="launch-finishing" className="text-ink">Finishing {sent?.symbol}{sent ? `: ${usdc(sent.choices.lpAmount)} USDC into its vault` : ""}.</p> : <div data-testid="launch-terms">
-                <Facts boxed testid="launch-pay">
-                  <Fact label="You pay" /* what the press asks the wallet to have: a launch spends less, and what is not spent stays there */ sub={<>{`+ ${terms ? `up to ${sol(needLamports)}` : "…"}`} setup, not returned</>}>{usdc(choices.lpAmount + choices.bufAmount)} USDC</Fact>
+              {T.busy && finishing ? <p data-testid="launch-finishing" className="text-ink">Finishing {sent?.symbol}{sent ? `: ${paid(sent.choices.lpAmount)} USDC into its vault` : ""}.</p> : <div data-testid="launch-terms">
+                <Facts testid="launch-pay">
+                  <Fact label="You pay" /* what the press asks the wallet to have: a launch spends less, and what is not spent stays there */ sub={<>{`+ ${terms ? `up to ${sol(needLamports)}` : "…"}`} setup, not returned</>}>{paid(choices.lpAmount + choices.bufAmount)} USDC</Fact>
                   {/* the dial is put away while a launch runs: the vault is said here then */}
-                  {T.busy && <Fact label="Vault">{usdc(choices.lpAmount)} USDC</Fact>}
-                  <Fact label="Incl. insurance" sub="can be lost, like the vault">{usdc(choices.bufAmount)} USDC</Fact>
+                  {T.busy && <Fact label="Vault">{paid(choices.lpAmount)} USDC</Fact>}
+                  {T.busy && <Fact label="Insurance fund">{paid(choices.bufAmount)} USDC</Fact>}
                 </Facts>
               </div>}
-              {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</p> : null}
               {!T.busy && T.offer?.phase === "ready" && reasons.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-warn">{reasons.map((p) => <li key={p}>{p}</li>)}</ul>}
               {!T.busy && openAlready && <p data-testid="launch-second" className="text-warn">{sureHalf ? "Launching here makes a second market and pays again. Finish launch is above." : "Your earlier launch may still arrive: see above. Launching here may make a second market and pay again."}</p>}
               {!wallet.publicKey ? (
@@ -251,11 +280,11 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
               {!T.busy && (short || lowSol) ? faucet : null}
               {T.error && <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words ${T.paused ? "text-warn" : "text-short"}`}>{T.error}</p>}
             </div>
-          </Card>
+          </div>
         </LaunchSettings>
       )}
       {alone && T.error && <p data-testid="launch-error" role="alert" className="px-3 text-warn">{T.error}</p>}
-      {alone && T.busy && <Card pad><Steps steps={steps.map((s) => ({ ...s, text: s.key === "feed" ? "Price feed" : s.text }))} at={T.stage} note={note} /><p data-testid="launch-elapsed" className="mt-2 tabular-nums text-soft">Working: {elapsed} s.</p></Card>}
+      {alone && T.busy && <Card pad><Progress steps={steps.map((s) => ({ ...s, text: s.key === "feed" ? "Price feed" : s.text }))} at={T.stage} note={note} clock={<span data-testid="launch-elapsed" className="tabular-nums">Working: {elapsed} s.</span>} /></Card>}
     </div>
   );
 };

@@ -26,7 +26,7 @@ import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { usePagePrice } from "@/lib/live/page-price";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { fillMarks } from "@/lib/tv/lean/marks";
-import { tokenPxText } from "@/lib/engine/per-token";
+import { priceText } from "../../kit/figures";
 import { engineHere, lightOn, plainChart, tvPanel } from "./chart/ahead";
 import { PHONE, useMedia } from "../terminal/kept";
 import { markApart } from "./chart/range";
@@ -153,7 +153,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   // on a phone there is no room for a line that is not the price
   const now = usePagePrice(it).px, phone = useMedia(PHONE), apart = !phone && markApart(it.markPrice, now);
   if (!go && !light) return <Skeleton mint={it.mint} />;
-  const head = <ChartKey kind={ownOnly ? "mark" : kind} history={history} mark={it.markPrice > 0n ? tokenPxText(it.markPrice, per) : undefined} still={stale} />;
+  const head = <ChartKey kind={ownOnly ? "mark" : kind} history={history} mark={it.markPrice > 0n && per !== null ? priceText(tokenUsd(it.markPrice, per)) : undefined} still={stale} />;
   // bars of our own record only are said to be that. CoinGecko's terms: visible wherever its bars are shown
   const foot = ownOnly ? (
     <div data-testid="chart-own-only" className="shrink-0 px-3 py-0.5 text-right text-label text-soft">Candles are Percolator&apos;s own record of the mark</div>

@@ -105,7 +105,7 @@ export const EarningsTotal: FC<{ list: readonly Earnings[]; c: Claim; disabled?:
   if (!list.length) return null;
   const /* whole cents, as on the cards: they add up to it */ claimable = list.reduce((s, e) => s + e.claimable - (e.claimable % 10_000n), 0n), claimed = list.reduce((s, e) => s + e.claimed, 0n), due = list.filter((e) => e.claimable >= CLAIM_ALL_FLOOR);
   return (
-    <div data-testid="earnings-total" className="border-t border-line px-3 py-3">
+    <div data-testid="earnings-total" className="border-t border-line px-4 py-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap gap-x-10 gap-y-2">
           <StatTile label="Fees to claim" testid="earnings-total-claimable" value={money(claimable)} help={share(list)} />
@@ -125,7 +125,7 @@ export const MarketEarnings: FC<{ e: Earnings | undefined; c: Claim; disabled?: 
   return (
     <div data-testid={`earnings-${id}`} className="flex min-w-0 flex-col items-start gap-2">
       <StatTile label="Earned" value={money(e.claimable + e.claimed)} help={<><span data-testid={`earnings-claimed-${id}`}>{money(e.claimed)}</span> was paid to you so far. {share([e])}</>} sub={<><span data-testid={`earnings-claimable-${id}`} className="fig text-ink">{money(e.claimable)}</span> to claim</>} />
-      {e.liquidityBps > 0n && <p className="text-label text-soft">Into your vault: <span data-testid={`earnings-liquidity-${id}`} className="fig text-ink">{money(e.intoLiquidity)}</span>{e.liquidityWaits > 0n ? <>, <span className="fig text-ink">{money(e.liquidityWaits)}</span> on its way</> : null}</p>}
+      {e.liquidityBps > 0n && (e.intoLiquidity > 0n || e.liquidityWaits > 0n) && <p className="text-label text-soft">Into your vault: <span data-testid={`earnings-liquidity-${id}`} className="fig text-ink">{money(e.intoLiquidity)}</span>{e.liquidityWaits > 0n ? <>, <span className="fig text-ink">{money(e.liquidityWaits)}</span> on its way</> : null}</p>}
       <Button kind={e.claimable > 0n ? "act" : "plain"} data-testid={`earnings-claim-${id}`} disabled={disabled || c.busy !== null || e.claimable === 0n} busy={c.busy === id} onClick={() => void c.claim(id, [e])}>Claim</Button>
       <Said c={c} of={id} />
     </div>

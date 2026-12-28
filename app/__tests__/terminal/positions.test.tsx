@@ -29,12 +29,16 @@ describe("close in the row", () => {
 });
 
 describe("what a row says", () => {
-  it("the price now with the digits of the price over the chart", () => {
-    render(<Positions p={p()} />); expect(screen.getByTestId("lean-position-mark").textContent).toBe("$0.068123");
+  it("the price now as every price is written: four digits that count, no $", () => {
+    render(<Positions p={p()} />); expect(screen.getByTestId("lean-position-mark").textContent).toBe("0.06812");
   });
-  it("a position in danger says so under its liquidation price; a healthy one says nothing, and there is no column for it", () => {
+  it("a position in danger says so at its name; a healthy one says nothing, and there is no column for it", () => {
     const health = (status: string) => ({ status, side: "long", liqPrice: 60_000n, liquidatable: false, equity: 3_000_000n, mm: 2_800_000n, maintenance: 2_800_000n }) as never;
-    render(<Positions p={p(row({ health: health("near") }))} />); expect(within(screen.getByTestId("lean-position-liq")).getByText(/liquidation/i)).toBeTruthy(); expect(screen.queryByTestId("lean-position-health")).toBeNull(); cleanup();
-    render(<Positions p={p(row({ health: health("ok") }))} />); expect(within(screen.getByTestId("lean-position-liq")).queryByText(/liquidation|healthy/i)).toBeNull();
+    render(<Positions p={p(row({ health: health("near") }))} />); expect(within(screen.getByTestId("lean-position-row")).getByText("Close to liquidation")).toBeTruthy(); expect(screen.queryByTestId("lean-position-health")).toBeNull(); cleanup();
+    render(<Positions p={p(row({ health: health("ok") }))} />); expect(within(screen.getByTestId("lean-position-row")).queryByText(/liquidation|healthy/i)).toBeNull();
+  });
+  it("a price that is not live is said at the name; a live one says nothing", () => {
+    render(<Positions p={p(row({ live: { state: "stopped", px: 68_123n, at: 0 } }))} />); expect(screen.getByTestId("lean-position-stopped").textContent).toBe("Price not live"); cleanup();
+    render(<Positions p={p()} />); expect(screen.queryByTestId("lean-position-stopped")).toBeNull();
   });
 });

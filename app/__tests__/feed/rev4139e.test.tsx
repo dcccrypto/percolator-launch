@@ -58,7 +58,7 @@ describe("E1 the 20 s grace after a reset or a drop hides the strip for a number
     flappyMade.n = 0; if (openFor !== null) { process.env.NEXT_PUBLIC_LIVE_WS_URL = "wss://live.test"; vi.stubGlobal("WebSocket", flappy(openFor)); }
     let ok = true; h.read = async () => { if (!ok) throw new Error("429"); return [item(100_000_000n)]; };
     const p = mount(owner), t0 = Date.now(), limit = owner ? 120_000 : 65_000; await wait(1_000); ok = false; let first: number | null = null, silent = 0;
-    while (Date.now() - t0 < 400_000) { await wait(1_000); const age = Date.now() - t0; expect(p.px()).toBe("$100.00"); if (p.strip()) first ??= age; else if (age > limit + 6_000) silent++; }
+    while (Date.now() - t0 < 400_000) { await wait(1_000); const age = Date.now() - t0; expect(p.px()).toBe("100.00"); if (p.strip()) first ??= age; else if (age > limit + 6_000) silent++; }
     p.unmount(); return { first, silent, sockets: flappyMade.n };
   }
   it.each([["wallet", A, 126_000], ["visitor", null, 71_000]] as const)("control, %s: no live server: the strip is up when the limit is passed", async (_n, o, by) => { const x = await run(o, null); note(`E1 control ${_n} ${JSON.stringify(x)}`); expect(x.first).toBeLessThanOrEqual(by); expect(x.silent).toBe(0); });
@@ -74,7 +74,7 @@ describe("E2 an older pushed mark over a newer chain mark, when the indexer does
     const slow = owner ? 300_000 : 245_000; while (starts.length < 2 || Date.now() - starts.at(-1)! < 100_000) await sec();
     const last = starts.at(-1)!, due = last + slow; while (Date.now() < due - m1) await sec(); act(() => { mark = 90; push(90, 0); });
     while (Date.now() < due - m2) await sec(); mark = 80; const at = Date.now(); let secs = 0, strip = false, fixed = false;
-    while (Date.now() - at < 400_000) { if (fixAfter !== null && !fixed && Date.now() - at >= fixAfter) { fixed = true; act(() => push(80, fixAfter)); } await sec(); if (p.px() === "$90.00") { secs++; strip ||= p.strip(); } }
+    while (Date.now() - at < 400_000) { if (fixAfter !== null && !fixed && Date.now() - at >= fixAfter) { fixed = true; act(() => push(80, fixAfter)); } await sec(); if (p.px() === "90.000") { secs++; strip ||= p.strip(); } }
     return { secs, strip };
   }
   it.each([["wallet", A, 5_000, 2_000], ["visitor", null, 50_000, 2_000]] as const)("measured, %s: the change is never pushed", async (n, o, a, b) => { const x = await run(o, a, b, null); note(`E2 ${n} never pushed ${JSON.stringify(x)}`); expect(x.secs).toBeLessThanOrEqual(310); });
@@ -90,7 +90,7 @@ describe("E3 the wallet goes and comes back during one of its reads", () => {
   };
   const steps = async (go: (o: PublicKey | null) => void) => { await wait(4_000); act(() => go(null)); await wait(3_000); act(() => go(A)); await wait(4_000); };
   it("measured: how long the wallet is shown the visitor's file, and whether the page knows", async () => {
-    h.read = setup(); const p = mount(A); await steps(p.go); let secs = 0, strip = false; for (let i = 0; i < 120; i++) { if (p.px() === "$100.00") { secs++; strip ||= p.strip(); } await wait(1_000); }
+    h.read = setup(); const p = mount(A); await steps(p.go); let secs = 0, strip = false; for (let i = 0; i < 120; i++) { if (p.px() === "100.00") { secs++; strip ||= p.strip(); } await wait(1_000); }
     note(`E3 new ${JSON.stringify({ secs, strip })}`); expect(secs).toBeLessThanOrEqual(35);
   });
   it("control: plain SWR with the old options (before the PR) does the same", async () => {
@@ -98,14 +98,14 @@ describe("E3 the wallet goes and comes back during one of its reads", () => {
     await steps((o) => r.rerender({ o })); let secs = 0; for (let i = 0; i < 120; i++) { if (r.result.current?.[0]?.markPrice === 100_000_000n) secs++; await wait(1_000); } note(`E3 old ${secs}`); expect(secs).toBeGreaterThan(0);
   });
   it("a visitor who connects during a read never sees that read as the wallet's", async () => {
-    h.read = setup(); const p = mount(null); await wait(6_000); act(() => p.go(A)); for (let i = 0; i < 60; i++) { await wait(1_000); expect(p.px()).not.toBe("$100.00"); } expect(p.px()).toBe("$80.00");
+    h.read = setup(); const p = mount(null); await wait(6_000); act(() => p.go(A)); for (let i = 0; i < 60; i++) { await wait(1_000); expect(p.px()).not.toBe("100.00"); } expect(p.px()).toBe("80.000");
   });
 });
 
 it("E4 measured: a laptop wakes with old frames still in its socket: the old mark is gone when the feed is no longer heard", async () => {
   let mark = 100; h.read = async () => [item(BigInt(mark * 1e6))]; const p = mount(A); act(() => { setConnected(true); beat(); }); await wait(2_000);
-  mark = 80; vi.setSystemTime(Date.now() + 600_000); act(() => { beat(); push(90, 100); }); let secs = 0; for (let i = 0; i < 60; i++) { await wait(1_000); if (p.px() === "$90.00") secs++; }
-  note(`E4 ${secs}`); expect(secs).toBeLessThanOrEqual(16); expect(p.px()).toBe("$80.00");
+  mark = 80; vi.setSystemTime(Date.now() + 600_000); act(() => { beat(); push(90, 100); }); let secs = 0; for (let i = 0; i < 60; i++) { await wait(1_000); if (p.px() === "90.000") secs++; }
+  note(`E4 ${secs}`); expect(secs).toBeLessThanOrEqual(16); expect(p.px()).toBe("80.000");
 });
 
 describe("E5 random runs of what the page DRAWS: chain, lagging RPC, visitor files of 0 to 38 s, refusals, slow reads, drops, resets, wallet switches", () => {

@@ -22,14 +22,14 @@ import { stageLine } from "@/lib/engine/addons/views/enable";
 import { behind, EVENTS_ASKED, holdersOf, feesOf, moneyInOut, paidIn, poolResult, poolWorth } from "@/lib/engine/addons/views/pool-book";
 import { FILLS_LIMIT } from "@/lib/engine/entry";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
-import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
+import { tokenQtyText, tokenUsd, tokensPer } from "@/lib/engine/per-token";
 import { BufferBlock, BufferPanel } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel } from "../../addons/LiquidityWithdrawPanel";
 import { withinCore } from "../../addons/seat-ticket/pool";
 import { pct } from "../../addons/fee-words";
 import { MarketEarnings, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
-import { ButtonLink, Card, Fact, Facts, Help, MarketLabel, Notice, Page, PoolFacts, PoolMeter, Rows, Segmented, Stat, moneyText, percentText } from "../../kit";
+import { ButtonLink, Card, Fact, Facts, Help, MarketLabel, Notice, Page, PoolFacts, PoolMeter, Rows, Segmented, Stat, moneyText, percentText, priceText } from "../../kit";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { StatusBadge, isCreator, isLpAuth, useOrderedMarkets } from "../shared";
 import { ConnectPrompt, DeploymentGate } from "../ui";
@@ -137,7 +137,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
               <Fact label={<span className="text-short">Short</span>} testid="creator-short">{held ? moneyText(worthOf(held.short, mark)) : "–"}</Fact>
             </Facts>
           </div>
-          {holders?.length ? <Holders rows={holders} tokens={(u) => `${tokenQtyText(u, per)} ${it.asset ?? "tokens"}`} price={(p) => tokenPxText(p, per)} value={(u) => worthOf(u, mark)} you={wallet?.toBase58() ?? null} />
+          {holders?.length ? <Holders rows={holders} tokens={(u) => `${tokenQtyText(u, per)} ${it.asset ?? "tokens"}`} price={(p) => (p == null || p <= 0n || per === null ? "–" : priceText(tokenUsd(p, per)))} value={(u) => worthOf(u, mark)} you={wallet?.toBase58() ?? null} />
             : held && held.long === 0n && held.short === 0n ? <p className="px-4 pb-3 text-soft">Nobody holds a position now.</p> : trades.enabled && !trades.rows && !trades.error ? <Rows n={2} h={40} /> : null}
         </Card>
       </div>
@@ -145,7 +145,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
       <div className={col}>
         {lp && ctx && cfg ? (
           <Card testid="creator-move" pad className="max-lg:order-2">
-            {!ended ? <Segmented label="Take out or add" value={move} onChange={setMove} options={[{ id: "out", label: "Take out", testid: "creator-move-out" }, { id: "add", label: "Add", testid: "creator-move-add" }]} /> : <h2 className="text-lead font-semibold">Take out</h2>}
+            {!ended ? <Segmented label="Withdraw or add" value={move} onChange={setMove} options={[{ id: "out", label: "Withdraw", testid: "creator-move-out" }, { id: "add", label: "Add", testid: "creator-move-add" }]} /> : <h2 className="text-lead font-semibold">Withdraw</h2>}
             {move === "out" || ended
               ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={cfg} wallet={wallet!} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} onEnd={lm.endMarket} onSettle={lm.settleOthers} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} />
               : <div className="mt-3"><AddLiquidity key={wallet!.toBase58()} ctx={ctx} wallet={wallet!} market={it.address} disabled={busy} onSent={noteSent} after={() => { void liq.mutate(); void lm.refresh(); }} /></div>}
@@ -161,12 +161,14 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
               <Fact label="To you">{pct(earned.shareBps)}</Fact>
               {earned.liquidityBps > 0n && <Fact label="Into your vault">{pct(earned.liquidityBps)}</Fact>}
               <Fact label="To the insurance fund">{pct(earned.bufferBps)}</Fact>
+              {/* every part named: they add up to all of it */}
+              {10_000n > earned.shareBps + earned.liquidityBps + earned.bufferBps && <Fact label="To the protocol">{pct(10_000n - earned.shareBps - earned.liquidityBps - earned.bufferBps)}</Fact>}
             </Facts>
           </Card>
         ) : null}
         {ctx ? <Card title="Insurance fund" testid="creator-buffer" pad className="max-lg:order-6"><BufferBlock ctx={ctx} wallet={creator ? wallet : null} market={it.address} balance={account.tokenBalance} name={name} />{lp ? <p data-testid="creator-two-pots" className="mt-3 text-label text-soft">{TWO_POTS}</p> : null}{!creator && wallet ? <BufferPanel ctx={ctx} wallet={wallet} market={it.address} disabled={busy} title="Your stake" /> : null}</Card> : null}
         <Card title="When it ends" testid="creator-ends" pad className="max-lg:order-7">
-          {ended ? <p className="text-soft">It has ended or is ending: positions settle at its last price, and the vault's owner can take out what is left in it.</p>
+          {ended ? <p className="text-soft">It has ended or is ending: positions settle at its last price, and the vault's owner can withdraw what is left in it.</p>
             : <p className="flex items-center gap-1 text-soft">You can end it only after a day without a price. <Help label="when a market ends" align="right">It ends when a trader owes more than the insurance fund can pay, or, after a day without a price, when somebody ends it. Then everybody leaves at its last price.</Help></p>}
         </Card>
       </div>
@@ -181,7 +183,7 @@ export default function LeanCreatorMarket() {
   const n = useNamed(app.addons.ctx, m.items, key && m.items ? [id] : [])(id);
   const busy = lm.busy !== null, ctx = app.addons.ctx;
   return (
-    <Page testid="creator-page" title={it || gone ? <MarketLabel it={{ ...it, mint: n.mint ?? it?.mint }} name={n.name} size={32} text="l" side={it ? <StatusBadge it={it} /> : null} sub={it ? <span className="fig">{tokenPxText(it.markPrice, tokensPer(it))}</span> : "Closed"} /> : "Your market"}
+    <Page testid="creator-page" title={it || gone ? <MarketLabel it={{ ...it, mint: n.mint ?? it?.mint }} name={n.name} size={32} text="l" side={it ? <StatusBadge it={it} /> : null} sub={it ? <span className="fig text-body tracking-normal">{it.markPrice > 0n && tokensPer(it) !== null ? priceText(tokenUsd(it.markPrice, tokensPer(it)!)) : "–"}</span> : "Closed"} /> : "Your market"}
       actions={it ? <><ButtonLink href={`/trade/${id}`}>Trade</ButtonLink><ButtonLink href={`/analytics/${id}`} kind="quiet">Statistics</ButtonLink></> : undefined}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {it ? <Running key={`${id}:${wallet?.toBase58() ?? ""}`} it={it} name={n.name} wallet={wallet} />
