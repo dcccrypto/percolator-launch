@@ -4,13 +4,13 @@
  * /my-markets/<market>: one market for the person whose money is its pool. The pool meter, what the liquidity made, who is on the other side, what a price move would do, the fees,
  * the insurance fund, and taking out and adding. Others can stake in the fund (/stake); only the owner moves the vault.
  */
-import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FC } from "react";
 import useSWR from "swr";
 import { useParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
 import { STATUS } from "@percolator/lean";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
-import { useIndexerEvents, useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
+import { useIndexerEvents } from "@/hooks/lean/useLeanIndexer";
 import { limitsView, withCap } from "@/lib/engine/addons/views/limits";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
@@ -19,10 +19,9 @@ import { readBuffer } from "@/lib/engine/addons/buffer";
 import { TWO_POTS } from "@/lib/engine/addons/views/stake";
 import { sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { stageLine } from "@/lib/engine/addons/views/enable";
-import { behind, EVENTS_ASKED, holdersOf, feesOf, moneyInOut, paidIn, poolResult, poolWorth, rowsIfWhole } from "@/lib/engine/addons/views/pool-book";
-import { FILLS_LIMIT } from "@/lib/engine/entry";
+import { behind, EVENTS_ASKED, feesOf, moneyInOut, paidIn, poolResult, poolWorth } from "@/lib/engine/addons/views/pool-book";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
-import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
+import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
 import { BufferBlock, BufferPanel } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel } from "../../addons/LiquidityWithdrawPanel";
 import { withinCore } from "../../addons/seat-ticket/pool";
@@ -35,7 +34,7 @@ import { StatusBadge, isCreator, isLpAuth, useOrderedMarkets } from "../shared";
 import { ConnectPrompt, DeploymentGate } from "../ui";
 import { useNamed } from "./portfolio/names";
 import { AddLiquidity } from "./creator/AddLiquidity";
-import { AgainstChart, HelpOnLine, Holders, NotKnown, PriceRisk, poolLine, useMarks, useTold } from "./creator/PoolResult";
+import { PriceRisk } from "./creator/PoolResult";
 
 const keyOf = (s: string): PublicKey | null => { try { return new PublicKey(s); } catch { return null; } };
 const worthOf = (units: bigint, mark: bigint) => ((units < 0n ? -units : units) * mark) / 1_000_000n;
@@ -56,17 +55,8 @@ export function useSameMoment(worth: bigint | null | undefined, pool: bigint | n
   return typeof worth === "bigint" && last.current.then !== undefined && last.current.then === pool ? worth : pool;
 }
 
-/**
- * A market's trades, for what is worked out over all of them ("Against traders", who holds what). `fills`: only while both lists answer and no close is told of there that has no row; what was read before a
- * list stopped answering says nothing about what came after. `read`: enough is known to say that it is not known
- */
-export function useRecord(market: string) {
-  const trades = useIndexerTrades({ market, limit: FILLS_LIMIT }), told = useTold(market);
-  return { trades, fills: trades.error || told.error ? undefined : rowsIfWhole(trades.rows, told.data, market), read: !!(trades.rows || trades.error) && !!(told.data || told.error) };
-}
-
 /** what the liquidity made: from the chain's own record of what went in and came out, and the fees beside it */
-export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; /** the program that pays the fees out */ launcher: string | null; fees: bigint | null | undefined; /** the vault's part of the fees that is not paid in yet */ waits?: bigint | null; chart: ReactNode }> = ({ sent, pool, worth, lpPortfolio, launcher, fees, waits = 0n, chart }) => {
+export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; /** the program that pays the fees out */ launcher: string | null; fees: bigint | null | undefined; /** the vault's part of the fees that is not paid in yet */ waits?: bigint | null }> = ({ sent, pool, worth, lpPortfolio, launcher, fees, waits = 0n }) => {
   const [late, setLate] = useState(false);
   const events = useIndexerEvents({ actor: lpPortfolio, limit: EVENTS_ASKED }, late ? 3_000 : undefined);
   const missing = !!events.rows && behind(events.rows, sent);
@@ -90,7 +80,6 @@ export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: r
         <Fact label="Fees to you" testid="creator-result-fees" help="Your part of the trading fees: paid and waiting.">{money(fees)}</Fact>
         {waits !== null && waits >= 10_000n ? <Fact label="Fees on their way to the vault" testid="creator-result-waits" help="The vault's part of the trading fees that is not paid in yet. It goes in with the next payout.">{money(waits)}</Fact> : null}
       </Facts>
-      {chart}
     </Card>
   );
 };
@@ -106,7 +95,6 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   const liq = useSWR(ctx && cfg && wallet ? ["lp-liquidity", cfg.toBase58(), wallet.toBase58(), lm.pressCount] : null, () => readLiquidity(ctx!, { cfgAddress: cfg!, wallet: wallet! }), { revalidateOnFocus: false, refreshInterval: LEAN_SLOW_POLL_MS });
   const buffer = useSWR(ctx ? ["loss-buffer", id] : null, () => readBuffer(ctx!, it.address), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
   const events = useIndexerEvents({ market: id, limit: EVENTS_ASKED }), paid = !input || !events.enabled ? null : events.rows ? paidIn(events.rows, input.cfg) : events.error ? null : undefined;
-  const { trades, fills, read } = useRecord(id), marks = useMarks(id);
   const earnings = useEarnings(ctx, it.record ? [it.record] : []), mine = earnings.data?.get(id), earned = mine && wallet && mine.creator.equals(wallet) ? mine : null;
   // the list names no creator for a market that is not verified; the launch record that the fees are read from does
   const creator = !!wallet && (isCreator(it, wallet) || !!earned);
@@ -116,10 +104,6 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   const fees = !it.record || !wallet ? 0n : earned ? feesOf(earned).toYou : mine ? 0n : earnings.data || earnings.error ? null : undefined;
   const pool = useSameMoment(worth, input ? input.lpEquity : null);
   const lpSigned = input?.lpSigned ?? null, held = view ? { long: view.usersLong, short: view.usersShort } : null;
-  const line = lpPortfolio ? poolLine(fills, id, marks.data, { at: Date.now(), px: mark }, held) : null;
-  const holders = held ? holdersOf(fills, id, mark, held) : null;
-  // the two come from one record, so they are known or not known together
-  const guess = !!held && holders === null && read;
   // the bar shows what is taken of the pool; that nothing new opens is said once, under it
   const room = (units: bigint | undefined) => (view === null || view === undefined || input?.lpEquity === 0n ? null : worthOf(units!, mark));
   const crowd = view ? (view.utilBuyBps >= view.utilSellBps ? { side: "long" as const, bps: view.utilBuyBps } : { side: "short" as const, bps: view.utilSellBps }) : null;
@@ -140,7 +124,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
           {closesOnly && !ended ? <p className="mt-2 text-warn">{openBlockLine(it) ?? "No new positions now: traders can only close."}</p> : null}
           {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={pool} /></div> : null}
         </Card>
-        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} waits={mine ? feesOf(mine).toVault : 0n} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : guess ? <div className="mt-3 border-t border-line pt-3"><NotKnown what="What the vault made against traders is" testid="pool-line-unknown" /></div> : null} /> : null}
+        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} waits={mine ? feesOf(mine).toVault : 0n} /> : null}
         <Card title="Against the vault" testid="creator-against" className="max-lg:order-4">
           <div className="px-3 pb-2">
             <Facts>
@@ -148,8 +132,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
               <Fact label={<span className="text-short">Short</span>} testid="creator-short">{held ? moneyText(worthOf(held.short, mark)) : "–"}</Fact>
             </Facts>
           </div>
-          {holders?.length ? <Holders rows={holders} tokens={(u) => `${tokenQtyText(u, per)} ${it.asset ?? "tokens"}`} price={(p) => tokenPxText(p, per)} value={(u) => worthOf(u, mark)} you={wallet?.toBase58() ?? null} />
-            : held && held.long === 0n && held.short === 0n ? <p className="px-3 pb-3 text-soft">Nobody holds a position now.</p> : guess ? <div className="px-3 pb-3"><NotKnown what="Who holds these is" testid="pool-holders-unknown" /></div> : trades.enabled && !trades.rows && !trades.error ? <Rows n={2} h={40} /> : null}
+          {held && held.long === 0n && held.short === 0n ? <p className="px-3 pb-3 text-soft">Nobody holds a position now.</p> : null}
         </Card>
       </div>
 

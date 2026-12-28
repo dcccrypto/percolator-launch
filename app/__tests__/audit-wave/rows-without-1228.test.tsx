@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /**
  * Trade rows of the indexer without side, size or price, in every place that reads them. A position of an account that owed more than it had is closed by the program: its row says only that it was
- * closed. And a liquidation with a price names the side of the POSITION, not of the trade (live-test-1225: long 10 at 100, liquidated at 80, price back at 120 showed the vault -600, right is +200).
+ * closed. What the vault owner's page shows: vault-page-1228.test.tsx.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, renderHook, screen } from "@testing-library/react";
@@ -25,13 +25,11 @@ import LeanAnalytics from "@/components/lean/app/pages/LeanAnalytics";
 import LeanLeaderboard from "@/components/lean/app/pages/LeanLeaderboard";
 import LeanTrader from "@/components/lean/app/pages/LeanTrader";
 import { History } from "@/components/lean/app/pages/portfolio/History";
-import { NotKnown } from "@/components/lean/app/pages/creator/PoolResult";
 import { Liquidations, Trades } from "@/components/lean/app/terminal/Trades";
 import { useLiquidations } from "@/components/lean/app/shared";
 import { tradeRowsOf } from "@/hooks/lean/useLeanIndexer";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import type { ChartTheme } from "@/hooks/useChartTheme";
-import { againstTraders, EVENTS_ASKED, holdersOf, rowsIfWhole } from "@/lib/engine/addons/views/pool-book";
 import { tradesCsv } from "@/lib/engine/addons/views/history-export";
 import { dayVolume } from "@/lib/engine/index/volume";
 import { fillMarks } from "@/lib/tv/lean/marks";
@@ -64,75 +62,15 @@ describe("24 h volume", () => {
   });
 });
 
-describe("Against traders", () => {
-  const u = 1_000_000n, NONE = { long: 0n, short: 0n }, mark = (hours: number, px: number) => ({ at: Date.now() - hours * HOUR, px: BigInt(px) * u }), marks = [mark(4, 90), mark(2, 80), mark(1, 120)];
-  const line = (raw: object[], sides: { long: bigint; short: bigint }) => againstTraders(tradeRowsOf({ trades: raw }), M, marks, sides)?.map((p) => Number(p.v) / 1e6) ?? null;
-  const list = (raw: object[], sides: { long: bigint; short: bigint }) => holdersOf(tradeRowsOf({ trades: raw }), M, 120n * u, sides)?.map((x) => [x.trader, x.held / u, x.entry && x.entry / u]) ?? null;
-  it("a liquidation closes the position: long 10 at 100, liquidated at 80, price at 120: +200", () => {
-    expect(line([row({ is_liquidation: true, price: 80, created_at: ago(3) }), row()], NONE)).toEqual([100, 200, 200]);
-    expect(line([row({ is_liquidation: true, side: "short", price: 120, created_at: ago(3) }), row({ side: "short" })], NONE)).toEqual([-100, 200, 200]);
-    expect(list([row({ is_liquidation: true, price: 80, created_at: ago(3) }), row()], NONE)).toEqual([]);
-  });
-  it("half of it liquidated: the other half goes on", () => expect(line([row({ is_liquidation: true, price: 80, size: "5000000", created_at: ago(3) }), row()], { long: 5n * u, short: 0n })).toEqual([100, 200, 0]));
-  it.each([["side and price", {}], ["side, price and size", { size: null }], ["price", { side: "long" }], ["size", { side: "long", price: 80, size: null }], ["side", { price: 80 }]])("a close without %s: no line and no list, nothing is worked out for it", (_n, o) => {
-    const short = "side" in o ? { side: "short" } : {}, tiny = { trader: "B", size: "50" }; // of a short, and of one so small that the sums agree without it
-    for (const raw of [[broke(o), row()], [broke({ ...o, ...short }), row({ side: "short" })], [broke({ ...tiny, ...o }), row(tiny)]]) { expect(line(raw, NONE)).toBeNull(); expect(list(raw, NONE)).toBeNull(); }
-  });
-  it("two seats closed against each other have one row, the buyer's: a later close without size or side does not hide the other one (council app10, F1: -400 for 0)", () => {
-    const [A, B] = [{ trader: "A" }, { trader: "B" }], before = [row({ ...B, price: 90, created_at: ago(3) }), row({ ...B, side: "short" }), row({ ...A })];
-    expect(line(before, NONE)).toBeNull();
-    expect(line([broke({ ...A, size: null, created_at: ago(0.5) }), row({ ...A, size: "1000000", price: 130, created_at: ago(2.5) }), ...before], NONE)).toBeNull();
-    expect(line([broke({ ...A, size: "5000000", created_at: ago(0.5) }), row({ ...A, side: "short", size: "5000000", created_at: ago(2.5) }), ...before], NONE)).toBeNull();
-  });
-  it("a close that is missing, or a row that does not fit what the trader held: no line", () => {
-    expect(line([row()], NONE)).toBeNull(); // the record has it open, the chain does not
-    const liq = (o: object) => row({ is_liquidation: true, price: 80, created_at: ago(3), ...o });
-    expect(line([liq({})], NONE)).toBeNull(); expect(line([liq({ size: "20000000" }), row()], NONE)).toBeNull(); expect(line([liq({ side: "short" }), row()], NONE)).toBeNull();
-    expect(line([liq({ trader: undefined }), row()], NONE)).toBeNull(); expect(line([row({ side: null })], { long: 10n * u, short: 0n })).toBeNull();
-  });
-  it("a liquidation that is a few units larger than the position closes it and opens nothing on the other side", () => {
-    const raw = [row({ is_liquidation: true, price: 80, size: "10000050", created_at: ago(3) }), row()]; expect(list(raw, NONE)).toEqual([]); expect(line(raw, NONE)).toEqual([100, 200, 200]);
-  });
-  it("two rows of one second: the indexer has them by signature, so their order decides nothing, and no entry price is claimed for them", () => {
-    const at = { created_at: ago(5) }, liq = row({ is_liquidation: true, price: 80, ...at }), more = row({ ...at, trader: "B", side: "short" });
-    for (const raw of [[liq, row(at)], [row(at), liq]]) { expect(line(raw, NONE)).toEqual([200, 200, 200]); expect(list(raw, NONE)).toEqual([]); }
-    const three = [row({ ...at, size: "5000000", price: 120 }), row({ ...at, side: "short" }), row(at)], sides = { long: 5n * u, short: 10n * u };
-    for (const raw of [[...three, more], [more, ...three].reverse(), [three[1]!, more, three[0]!, three[2]!]]) { expect(list(raw, sides)?.sort()).toEqual([[ME, 5n, null], ["B", -10n, 100n]]); expect(line(raw, sides)).toEqual([50, 0, 200]); }
-  });
-  it("a trade without a price, or a position cleared in an ended market: no line and no list", () => {
-    for (const o of [{ price: null }, { price: 0 }, { kind: "wind_down_close", side: "short", price: null, size: "10000000" }]) {
-      const raw = [row({ size: "5000000", created_at: ago(3), ...o }), row()], sides = o.kind ? NONE : { long: 15n * u, short: 0n }; expect(line(raw, sides)).toBeNull(); expect(list(raw, sides)).toBeNull();
-    }
-  });
-  it("the others who hold a position are still named after a liquidation with its price", () =>
-    expect(list([row({ is_liquidation: true, price: 80, created_at: ago(3) }), row({ trader: "B", price: 110, size: "3000000", created_at: ago(4) }), row()], { long: 3n * u, short: 0n })).toEqual([["B", 3n, 110n]]));
-});
-
 /** percolator-indexer#597 since 628cdd0: a Core Op 12 that somebody sends directly, and a takeover, have no row at all, only this event */
 const told = (o: object = {}, d: object = {}) => ({ signature: `t${++n}`, kind: "unresolved_fill", slab_address: M, actor: null, subject: null, amount: null, created_at: ago(3), detail: { op: "Liquidate", reason: "a Core Op 12 outside the RiskController", portfolios: ["LOSER"], unknown: ["row"], ...d }, ...o });
 describe("a close that has no row, only an event that tells of it", () => {
-  it("the vault owner's line and list are gone for that market and no other one", () => {
-    const rows = [1, 2];
-    expect(rowsIfWhole(rows, [told()], M)).toBeUndefined(); expect(rowsIfWhole(rows, [told()], OTHER)).toBe(rows); expect(rowsIfWhole(rows, [], M)).toBe(rows);
-    expect(rowsIfWhole(rows, [told({ slab_address: null })], OTHER)).toBeUndefined(); // over several markets: it could be this one
-  });
-  it("the events are not read yet, or the list of them is cut: nothing is claimed", () => {
-    expect(rowsIfWhole([1], undefined, M)).toBeUndefined(); expect(rowsIfWhole([1], Array.from({ length: EVENTS_ASKED }, () => told({ slab_address: OTHER })), M)).toBeUndefined();
-  });
-  it("a takeover moves a position from one to the other and both sums stay: without the event the list would name the wrong people", () => {
-    const u = 1_000_000n, raw = tradeRowsOf({ trades: [row({ trader: "TAKER", size: "5000000" }), row({ trader: "LOSER", size: "15000000" })] }), sides = { long: 20n * u, short: 0n };
-    expect(holdersOf(raw, M, 100n * u, sides)).toHaveLength(2); expect(holdersOf(rowsIfWhole(raw, [told()], M), M, 100n * u, sides)).toBeNull();
-  });
   it("it is in no volume and no count of trades, blanks no market, and the list of liquidations names whom it closed, not the taker", () => {
     h.raw = [row()]; h.events = [told({}, { portfolios: ["LOSER", "TAKER"] }), told({ slab_address: null })]; render(<LeanAnalytics />);
     expect([text("lean-analytics-total-volume"), text("lean-analytics-total-trades"), text("lean-analytics-total-liquidations")].join()).toMatch(/\$1,000,.*1,.*2$/); cleanup();
     render(<Liquidations market={M} />); const got = screen.getAllByTestId("lean-liquidations-row").map((r) => r.textContent!); expect(got).toHaveLength(2); expect(got[0]).toMatch(/LOSE…OSER/); expect(got.join()).not.toMatch(/TAKER|null|undefined|NaN/); cleanup();
     h.raw = [row()]; render(<LeanLeaderboard />); expect(text("lean-leaderboard-row")).toMatch(/\$1,0001/);
   });
-});
-
-it("what is not known is said in one sentence, without a figure", () => {
-  render(<NotKnown what="Who holds these is" testid="x" />); expect(text("x")).toBe("Who holds these is not known: the record of this market's trades may not be complete.");
 });
 
 describe("the wallet's history", () => {

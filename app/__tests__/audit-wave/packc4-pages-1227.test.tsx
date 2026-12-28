@@ -43,7 +43,7 @@ describe("3: an order that turns a position round", () => {
 
 describe("4: the creator's page", () => {
   const lp = k58(), launcher = k58(), other = k58(), row = (amount: bigint, detail: object = {}, kind = "collateral_deposit") => ({ kind, subject: lp, amount: `${amount}`, detail });
-  const show = (worth: bigint) => { render(<Result sent={[]} pool={worth} worth={worth} lpPortfolio={lp} launcher={launcher} fees={12_800_000n} chart={null} />); return (id: string) => screen.getByTestId(`creator-result-${id}`).textContent; };
+  const show = (worth: bigint) => { render(<Result sent={[]} pool={worth} worth={worth} lpPortfolio={lp} launcher={launcher} fees={12_800_000n} />); return (id: string) => screen.getByTestId(`creator-result-${id}`).textContent; };
   it("\"You put in\" is the creator's own money; the vault's part of the fees is what the vault earned", () => {
     h.events = [row(38_400_000n, { via_cpi: true, parent_program: launcher }), row(20_000n * U)];
     const at = show(20_305_200_000n); expect(at("put")).toBe("$20,000.00"); expect(at("pool")).toBe("+$305.20"); expect(at("net")).toBe("+$318.00");

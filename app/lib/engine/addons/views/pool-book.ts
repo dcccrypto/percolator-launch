@@ -1,13 +1,12 @@
 /**
  * What a market's liquidity has done, for the person who put it in. Display only: nothing here goes into a transaction or a check.
- * Every figure is a sum of functions that are used and tested elsewhere (seat/../entry.ts sinceEntry and averageEntry) or of amounts that the chain recorded. Where a record may be incomplete
+ * Every figure is a sum of functions that are used and tested elsewhere (seat/../entry.ts sinceEntry) or of amounts that the chain recorded. Where a record may be incomplete
  * the answer is null (a dash), never a smaller number.
  */
 import { companions } from "@percolator/lean";
-import { averageEntry, sinceEntry, FILLS_LIMIT, type Fill } from "@/lib/engine/entry";
+import { sinceEntry } from "@/lib/engine/entry";
 
 const { utilFee } = companions.riskController, E6 = 1_000_000n, BPS = 10_000n;
-const abs = (x: bigint) => (x < 0n ? -x : x);
 
 /** what the pool wins (+) or loses (-) if the price moves by `pct` per cent from `mark`, with the position it holds now (`lpSigned`: units, + long). Zero when longs and shorts are even */
 export const onMove = (lpSigned: bigint, mark: bigint, pct: bigint): bigint => sinceEntry(lpSigned, mark, (mark * (100n + pct)) / 100n).pnl;
@@ -75,77 +74,4 @@ export function paidIn(events: readonly MoneyEvent[] | undefined, t: OpenTerms):
     long = l; short = s; gap = false;
   }
   return sum;
-}
-
-export interface PoolFill extends Fill { trader?: string }
-export interface Sides { long: bigint; short: bigint }
-/** rounding, in units */
-const NEAR = 100n;
-/**
- * The market's record, or nothing when the indexer tells of a trade or a close there that it has no row for (`told`, see useTold): such a close cannot be placed, so
- * no sum over the rows is whole. One that names no market could be any market's, and a list that is cut or not read could hide one.
- */
-export const rowsIfWhole = <F>(fills: readonly F[] | undefined, told: readonly { slab_address: string | null }[] | undefined, market: string): readonly F[] | undefined =>
-  !told || told.length >= EVENTS_ASKED || told.some((e) => !e.slab_address || e.slab_address === market) ? undefined : fills;
-
-interface Step { q: bigint; px: bigint; at: number; trader: string; f: PoolFill }
-/**
- * One market's record, oldest first, and what every trader holds after it. null = it is cut, or a row does not say trader, side, size and price, or the holders of each side do not add up to what the
- * chain says that side holds (give or take rounding). Nothing is worked out for a row that lacks something: a close taken as "all that the record says is left" would hide a trade that has no row
- * (two seats closed against each other have one row, the buyer's). A liquidation names the side of the position that was closed, so it trades the other way. The
- * order of rows within one second decides nothing: the indexer has it by signature, not by time.
- */
-function whole(fills: readonly PoolFill[] | undefined, market: string, sides: Sides): { steps: Step[]; by: Map<string, bigint> } | null {
-  if (!fills || fills.length >= FILLS_LIMIT) return null;
-  const steps: Step[] = [], by = new Map<string, bigint>();
-  for (const f of fills) {
-    if (f.slab_address !== market) continue;
-    const at = f.created_at ? Date.parse(f.created_at) : NaN;
-    if (Number.isNaN(at) || !f.trader || f.side === null || f.size === null || f.price === null || !(f.price > 0)) return null;
-    const size = abs(BigInt(f.size));
-    steps.push({ q: (f.side === "long") !== !!f.is_liquidation ? size : -size, px: BigInt(Math.round(f.price * 1e6)), at, trader: f.trader, f });
-  }
-  for (const s of steps.sort((a, b) => a.at - b.at)) {
-    const was = by.get(s.trader) ?? 0n, now = was + s.q;
-    if (s.f.is_liquidation && abs(now) <= NEAR && (now > 0n) !== (was > 0n)) s.q = -was; // rounding of a liquidation never leaves a position on the other side
-    by.set(s.trader, was + s.q);
-  }
-  let long = 0n, short = 0n;
-  for (const held of by.values()) if (held > 0n) long += held; else short -= held;
-  return abs(long - sides.long) <= NEAR && abs(short - sides.short) <= NEAR ? { steps, by } : null;
-}
-
-export interface Point { at: number; v: bigint }
-export interface MarkAt { at: number; px: bigint }
-/**
- * The other side of the traders' fills over time: at each price point, what every fill up to then has made at that price, turned round. Fees and funding are not in it.
- * `marks` oldest first. null = the fills are not all known, or they do not add up to what the chain holds (`sides`): then no line, since a close that is missing would go on as an open position.
- */
-export function againstTraders(fills: readonly PoolFill[] | undefined, market: string, marks: readonly MarkAt[], sides: Sides): Point[] | null {
-  const list = whole(fills, market, sides)?.steps;
-  if (!list) return null;
-  let i = 0, held = 0n, cost = 0n; const out: Point[] = [];
-  for (const m of marks) {
-    for (; i < list.length && list[i]!.at <= m.at; i++) { held += list[i]!.q; cost += list[i]!.q * list[i]!.px; }
-    if (i) out.push({ at: m.at, v: (cost - held * m.px) / E6 });
-  }
-  return out;
-}
-
-export interface Holder { trader: string; /** units, + long */ held: bigint; entry: bigint | null; /** at `mark`, before fees and funding; null without an entry */ pnl: bigint | null }
-/**
- * Who holds a position against the pool, from the fills; largest first. Returned only when the holders of each side add up to what the chain says that side holds (`long`, `short`, units, give or
- * take rounding): else a list would name the wrong people or the wrong sizes, and only the two totals are said.
- */
-export function holdersOf(fills: readonly PoolFill[] | undefined, market: string, mark: bigint, sides: Sides): Holder[] | null {
-  const list = whole(fills, market, sides);
-  if (!list) return null;
-  const out: Holder[] = [];
-  for (const [trader, held] of list.by) {
-    if (held === 0n) continue;
-    // newest first, as averageEntry reads them
-    const own = list.steps.filter((s) => s.trader === trader).map((s) => s.f).reverse(), entry = averageEntry(own, market, held);
-    out.push({ trader, held, entry, pnl: entry === null ? null : sinceEntry(held, entry, mark).pnl });
-  }
-  return out.sort((a, b) => (abs(b.held) > abs(a.held) ? 1 : -1));
 }
