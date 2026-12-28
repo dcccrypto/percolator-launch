@@ -49,7 +49,7 @@ export const ChartRuler: FC<{ it: MarketItem; d: Pick<SeatDesk, "view">; /** the
   return (
     <div ref={box} data-testid="chart-ruler" className="relative z-[2] min-h-0 shrink-0 self-stretch" style={{ width }}>
       {height > 0 ? <div className="absolute inset-0"><PriceRuler key={key} view={view} early height={height} width={width} now={now ?? { price: NaN, text: "–", label: "Now" }} old={old || !now}
-        side={o?.side ?? null} entry={o?.entry ? { ...o.entry, label: o.stage === "held" ? "Entry" : "Get in" } : null} liq={liq ? { ...liq, label: width >= 96 ? "Liquidated" : "Liq." } : null}
+        side={o?.side ?? null} entry={o?.entry ? { ...o.entry, label: o.stage === "held" ? "Entry" : "Get in" } : null} liq={liq ? { ...liq, label: liq.away && (width >= 96 || liq.away.length <= 4) ? `Liq. ${liq.away}` : width >= 96 ? "Liquidated" : "Liq." } : null}
         have={o?.haveAt && now && !old ? have : null} lever={lever ? { value: lever.value, min: 1, max: Math.max(1, lever.max), set: lever.set, liqAt: lever.liqAt } : null}
         write={priceText} pointed={pointed} onStretch={range ? stretch : undefined} onReset={() => chartAxis()?.reset()} say={rulerSay(o, now, p.state !== "stopped")} /></div> : null}
     </div>

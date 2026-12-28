@@ -32,10 +32,10 @@ export default function LeanHomeMarkets({ onboard }: { onboard?: boolean }) {
         <LookNote m={m} />
         {!m.items ? (
           m.error || m.addonsError ? <p data-obs="error" data-testid="lean-home-markets-error" className="px-4 py-6 text-soft">Markets are not reachable right now. They load again on their own.</p>
-            : <div data-testid="lean-home-markets-loading">{waited && <p className="px-4 pt-3 text-soft">{RETRYING_TEXT}</p>}<MarketTable brief label="Live markets" lines={undefined} loading={ROWS} /></div>
+            : <div data-testid="lean-home-markets-loading">{waited && <p className="px-4 pt-3 text-soft">{RETRYING_TEXT}</p>}<MarketTable brief label="Markets" lines={undefined} loading={ROWS} /></div>
         ) : top.length === 0 ? (
           <Empty testid="lean-home-markets-empty" mascot title="No market is trading yet." action={<ButtonLink href="/create" kind="act">Launch the first one</ButtonLink>} />
-        ) : <MarketTable brief label="Live markets" lines={top.map((it) => ({ it, name: m.nameOf(it) }))} />}
+        ) : <MarketTable brief label="Markets" lines={top.map((it) => ({ it, name: m.nameOf(it) }))} />}
       </div>
       {/* once the list is there: a token that has a market is not offered (F38) */}
       {onboard && m.items ? (

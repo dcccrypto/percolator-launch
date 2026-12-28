@@ -38,6 +38,14 @@ const dice = (seed: number) => () => { seed = (seed * 1_103_515_245 + 12_345) % 
 
 
 describe("1: the box by dice", () => {
+  it("a thin vault: what of the money opens nothing is said, the leverage is the true one, and size, cost and the rest add up to what is put in (judge 28 Dec, N2)", () => {
+    const thin = (had: bigint) => { const size = (had * U * U) / P, l = limitsOf(200n); return { d: desk({ view: view({ money: (had * U * 3n) / 4n, size }) }), it: item({ limitsInput: { ...l, lpEquity: 250n * U, lpSigned: -size, market: { ...l.market, oiLong: size, oiShort: size } } }) }; }, $ = (t: string | null) => Number(/\$([\d.,]+)/.exec(t ?? "")?.[1]?.replace(/,/g, ""));
+    for (const [had, money, lev] of [[140n, 120, "0.8×"], [180n, 64, "0.7×"]] as const) {
+      const c = thin(had); show(c.d, c.it); set("seat-money", money); expect(text("seat-lever-now")).toBe(lev); expect(text("seat-lever-none-short")).toMatch(new RegExp(`^Only ${lev} now`)); expect(text("seat-stays")).toMatch(/opens nothing/);
+      expect($(text("seat-size")) + $(text("seat-cost")) + $(text("seat-stays"))).toBeCloseTo(money, 1); press("seat-submit"); expect(sent.at(-1)!.money).toBe(BigInt(money) * U); cleanup(); __forgetTypedForTest();
+    }
+    show(); set("seat-money", 100); expect(text("seat-stays")).toBeNull(); expect(text("seat-lever-now")).toBe("1×");
+  });
   it("what stands on the page is what is signed; 'Put in X' is taken and more is not", () => {
     const r = dice(9173), pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!, between = (a: number, b: number) => a + r() * (b - a);
     const seen: Record<string, number> = {}, count = (x: string) => { seen[x] = (seen[x] ?? 0) + 1; }, bad: string[] = [], $ = (t: string | null) => BigInt(Math.round(Number((t ?? "0").split("≈")[0]!.replace(/[^0-9.]/g, "")) * 1e6));
@@ -49,6 +57,7 @@ describe("1: the box by dice", () => {
       const d = desk({ view: v, mayTrade: kind !== "first", lane: { alive: 3, away: false, slot: 1000n, prices: [px, px, px], capUsd, minUsd: 5n * U } }), typed = between(5, 900).toFixed(pick([0, 2, 5])), x = Math.round(between(1, 5) * 10) / 10;
       const name = `#${i} ${JSON.stringify({ kind, buys, money: `${money}`, had: `${had}`, px: `${px}`, capUsd: `${capUsd}`, maxOi: `${maxOi}`, typed, x, wallet: `${acc.tokenBalance}` })}`;
       sent = []; show(d, it0, buys); set("seat-money", typed); if (screen.queryByTestId("seat-lever")) set("seat-lever", x);
+      const rest = screen.queryByTestId("seat-use-all"); if (rest) { count("all of it offered"); fireEvent.click(rest); clock += CALM_MS; if (sent.length) bad.push(`OFFER SENT ${name}`); if (screen.queryByTestId("seat-use-all")) bad.push(`OFFERED AGAIN ${name}`); }
       let less = screen.queryByTestId("seat-use-less");
       if (less) { count("less offered"); const say = less.textContent!; fireEvent.click(less); clock += CALM_MS; /* a press within that time is the second tap of a double tap */ if (el("seat-submit").disabled) bad.push(`LESS REFUSED ${say} -> ${text("seat-submit")} / ${text("seat-stop")} ${name}`); else { const v0 = el("seat-money").value, up = (Number(v0) * 1.03 + 0.05).toFixed(2); const lev = text("seat-lever-now"), sz = text("seat-size"); set("seat-money", up); if (screen.queryByTestId("seat-submit") && !el("seat-submit").disabled) count("3 % more also taken"); void lev; void sz; set("seat-money", v0); } }
       if (!el("seat-submit").disabled) {
@@ -60,7 +69,7 @@ describe("1: the box by dice", () => {
       } else count("off: " + (text("seat-submit") ?? "").replace(/[\d.,]+/g, "N"));
       cleanup(); __forgetTypedForTest();
     }
-    now.mockRestore(); expect(seen["less offered"]).toBeGreaterThan(20); expect(bad).toEqual([]);
+    now.mockRestore(); expect(seen["less offered"]).toBeGreaterThan(20); expect(seen["all of it offered"]).toBeGreaterThan(20); expect(bad).toEqual([]);
   }, 60_000);
 });
 

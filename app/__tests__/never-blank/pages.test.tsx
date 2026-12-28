@@ -121,6 +121,8 @@ describe("the trade page", () => {
     expect(await until(() => !!screen.queryByTestId("lean-look-market"), 8_000)).toBe(true);
     expect(said()).toContain(NAME);
     expect(await until(() => !!screen.queryByTestId("lean-updating"), 3_000)).toBe(true);
+    // an old reading says no state, no funding and no open interest: nobody knows them now
+    expect(screen.getByTestId("lean-look-market").textContent).toMatch(/Last known price/); expect(screen.getByTestId("lean-look-market").textContent).not.toMatch(/Trading|Funding|Open interest/); expect(screen.getByTestId("lean-look-no-orders").textContent).toMatch(/nothing can be opened or closed/);
     expect(screen.queryByTestId("lean-trade-side")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   }, 20_000);

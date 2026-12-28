@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { useLockBodyScroll } from "@/hooks/useLockBodyScroll";
 import type { ChartDataProvider } from "@/lib/tv/data/provider";
 import type { DesiredLines } from "@/lib/tv/positionLines";
@@ -21,14 +22,14 @@ import { useSize } from "./sizes";
 interface Props { slab: string; mint: string | null; provider: ChartDataProvider; lines: DesiredLines; /** range.ts, markApart */ apart?: boolean; marks: readonly TvMark[]; head: ReactNode; foot: ReactNode; /** only the mark can be shown: the chart is made anew so that its title says so */ atMark: boolean; onFailure(reason: string): void }
 
 export const FullChart: FC<Props & { onClose(): void }> = ({ slab, provider, lines, marks, head, atMark, onClose, onFailure }) => {
-  useLockBodyScroll();
+  const box = useRef<HTMLDivElement>(null); useLockBodyScroll(); useDialogFocus(box);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [onClose]);
   return createPortal(
-    <div role="dialog" aria-modal="true" aria-label="Full-screen chart" data-testid="chart-sheet" className="fixed inset-0 z-[100] flex h-[100dvh] flex-col bg-panel">
+    <div ref={box} role="dialog" aria-modal="true" aria-label="Full-screen chart" data-testid="chart-sheet" className="fixed inset-0 z-[100] flex h-[100dvh] flex-col bg-panel">
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-1.5">
         <div className="flex min-w-0 items-center gap-2">{head}</div>
         <IconButton icon="close" label="Close full-screen chart" className="ml-auto" onClick={onClose} />

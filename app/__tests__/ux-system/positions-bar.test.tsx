@@ -32,12 +32,16 @@ describe("the open positions under the header", () => {
     const a = row("AAA", { notional: 10n * U }), b = row("BBB", { notional: 90n * U }), c = row("CCC", { notional: 5n * U, health: { status: "near" } }); have(a, b, c); const v = show();
     const names = () => chips().map((x) => x.textContent!.slice(0, 3)); expect(names()).toEqual(["CCC", "BBB", "AAA"]); expect(chips()[0]!.textContent).toMatch(/liquidation/i);
     have({ ...a, notional: 500n * U }, b, { ...c, health: { status: "ok" } }); v.rerender(<Shell><p>page</p></Shell>); expect(names()).toEqual(["CCC", "BBB", "AAA"]);
+    have(b, c, a); v.rerender(<Shell><p>page</p></Shell>); expect(names()).toEqual(["CCC", "BBB", "AAA"]); // a new read lists them in another order
+    have(a, c); v.rerender(<Shell><p>page</p></Shell>); have(a, b, c); v.rerender(<Shell><p>page</p></Shell>); expect(names()).toEqual(["CCC", "BBB", "AAA"]); // missing from one read and back
+    // another wallet in the same markets has its own places: its danger stands first
+    h.wallet = new PublicKey(new Uint8Array(32).fill(7)); have(a, { ...b, health: { status: "near" } } as PositionRow, { ...c, health: { status: "ok" } } as PositionRow); v.rerender(<Shell><p>page</p></Shell>); expect(names()).toEqual(["BBB", "AAA", "CCC"]); h.wallet = PublicKey.default;
   });
   it("says once that funding is not in the profits, and a live price past the liquidation is a danger here too", () => {
     have(row("AAA", { live: { state: "live", px: 55n * U, at: 0 }, health: { status: "ok", side: "long", liqPrice: 60n * U, liquidatable: false } }), row("BBB")); show(); expect(chips()[0]!.textContent).toBe("AAALong+$2.00Price past liquidation"); expect(screen.getAllByTestId("positions-bar-before-funding")).toHaveLength(1); expect(screen.getByTestId("positions-bar-before-funding").compareDocumentPosition(chips()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); cleanup(); // before what scrolls out of sight
     have(row("AAA", { parts: { funding: 1n } })); show(); expect(screen.queryByTestId("positions-bar-before-funding")).toBeNull();
   });
-  it("a profit that is not known is a dash, and no sum is made of it", () => { have(row("AAA"), row("BBB", { since: null, pnl: null })); show(); expect(chips()[1]!.textContent + chips()[0]!.textContent).toContain("–"); expect(screen.getByTestId("positions-bar-all").textContent).toBe("Your positions2"); });
+  it("a profit that is not known is a dash, and no sum is made of it", () => { have(row("AAA"), row("BBB", { since: null, pnl: null })); show(); expect(chips()[1]!.textContent + chips()[0]!.textContent).toContain("–"); expect(screen.getByTestId("positions-bar-all").textContent).toBe("Your positions2 open"); });
 });
 describe("its room", () => {
   const boot = () => { const s = document.createElement("script"); s.textContent = bootScript(undefined); new Function(s.textContent)(); };

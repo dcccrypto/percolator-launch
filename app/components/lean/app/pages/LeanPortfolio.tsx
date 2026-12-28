@@ -6,6 +6,7 @@
  */
 import { useEffect, useRef, useSyncExternalStore, type FC } from "react";
 import { Link } from "@/components/lean/kit/link";
+import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { usePortfolio, type Portfolio } from "@/hooks/lean/addons/usePortfolio";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
@@ -66,7 +67,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   );
   return (
     <>
-      {a.error ? <Notice testid="lean-portfolio-error">Your balances could not be read. Trying again.</Notice> : null}
+      {a.error ? <Notice testid="lean-portfolio-error" className="px-4">Your balances could not be read. Trying again.</Notice> : null}
       <Summary p={p} faucet={faucet.enabled && p.inWallet != null && p.inWallet < LITTLE} />
       <div className={`grid items-start gap-1 ${history ? "xl:grid-cols-[minmax(0,1fr)_380px]" : ""}`}>
         <div className="flex min-w-0 flex-col gap-1 empty:hidden">
@@ -88,7 +89,7 @@ function Page() {
     <PageShell testid="lean-portfolio-page" title="Portfolio">
       <DeploymentGate error={p.app.error} ready={!!p.app.adapter}>
         {/* as tall as the screen from the start: what arrives later then pushes nothing that is in sight */}
-        {!wallet ? <><p data-testid="lean-portfolio-connect" className="px-4 pb-4 text-soft">Connect a wallet to see your positions and the markets you run.</p><TopMarkets /></> : <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1"><Body p={p} wallet={wallet} /></div>}
+        {!wallet ? <><div data-testid="lean-portfolio-connect" className="flex flex-wrap items-center gap-3 px-4 pb-4 text-soft"><span>Connect a wallet to see your positions and the markets you run.</span><ConnectButton /></div><TopMarkets /></> : <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1"><Body p={p} wallet={wallet} /></div>}
       </DeploymentGate>
     </PageShell>
   );

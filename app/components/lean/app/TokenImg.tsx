@@ -2,7 +2,7 @@
 
 /**
  * The token's picture beside its name, from our own server (api/lean/token-icon). While it loads and when there is none: the token's first letter, so nothing moves and nothing
- * looks broken. A picture proves nothing about a token: the mint address does, and it stays beside every token that could be taken for another.
+ * looks broken. A hairline goes round it: a black picture has no edge on a dark page. A picture proves nothing about a token: the mint address does, and it stays beside every token that could be taken for another.
  */
 import { useState, type FC } from "react";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -19,7 +19,7 @@ export const TokenImg: FC<{ mint: string | null | undefined; symbol: string | nu
   const [failed, setFailed] = useState<string | null>(null), dim = { width: size, height: size };
   const letter = symbol?.match(/[A-Za-z0-9]/)?.[0]?.toUpperCase() ?? "?";
   return (
-    <span aria-hidden="true" data-testid="token-img" data-mint={mint ?? ""} data-letter={letter} className={`relative before:content-[attr(data-letter)] inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--bg-surface)] text-[var(--text-secondary)] ${className}`} style={{ ...dim, fontSize: Math.max(9, Math.round(size * 0.45)) }}>
+    <span aria-hidden="true" data-testid="token-img" data-mint={mint ?? ""} data-letter={letter} className={`relative before:content-[attr(data-letter)] after:absolute after:inset-0 after:rounded-full after:border after:border-line inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--bg-surface)] text-[var(--text-secondary)] ${className}`} style={{ ...dim, fontSize: Math.max(9, Math.round(size * 0.45)) }}>
       {mint && failed !== mint && <img src={`/api/lean/token-icon/${mint}`} alt="" {...dim} loading="lazy" decoding="async" onError={() => setFailed(mint)} className="absolute inset-0 h-full w-full rounded-full object-cover" />}
     </span>
   );

@@ -23,7 +23,7 @@ export const ShareStrip: FC<{ parts: readonly SharePart[]; label: string; testid
         {parts.map((p, i) => (
           <div key={p.id} className="min-w-0">
             <dt className="flex items-center gap-1.5 text-label text-rule-soft"><span aria-hidden="true" className={`h-2.5 w-[3px] shrink-0 ${TONE[i % 4]}`} />{p.label}</dt>
-            <dd className="fig mt-0.5 text-lead font-semibold">{p.v === undefined ? <Skeleton testid={idOf(p)} w="7ch" /> : <span data-testid={idOf(p)}>{moneyText(p.v)}</span>}</dd>
+            <dd className={`fig mt-0.5 text-lead font-semibold ${/* a million beside two others on a phone */ (p.v ?? 0n) >= 1_000_000_000_000n ? "max-md:text-label" : ""}`}>{p.v === undefined ? <Skeleton testid={idOf(p)} w="7ch" /> : <span data-testid={idOf(p)}>{moneyText(p.v)}</span>}</dd>
             {p.sub ? <dd className="mt-0.5 text-label text-rule-soft">{p.sub}</dd> : null}
           </div>
         ))}

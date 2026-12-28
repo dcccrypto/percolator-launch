@@ -56,8 +56,10 @@ describe("what has to be read", () => {
   });
   it("an incident is a bar at once", () => { page(); act(() => setRuntimeIncident({ active: true, message: "Prices are late.", pauseOpens: true })); expect(screen.getByRole("alert").textContent).toMatch(/Prices are late\..*still close/); });
   it("the status line does not call prices live before the terminal has said so, and a failing network wins", () => {
-    expect(statusWords({ price: null, fillSecs: null }, false).text).toBe("Connected"); expect(statusWords({ price: "live", fillSecs: 1.34 }, false).text).toBe("Live · fills in about 1.3 s"); expect(statusWords({ price: "stopped", fillSecs: 1 }, false).tone).toBe("warn"); expect(statusWords({ price: "live", fillSecs: 1 }, true)).toEqual({ text: "Reconnecting to Solana", tone: "warn" });
+    expect(statusWords({ price: null, fillSecs: null }, false).text).toBe("Connected"); expect(statusWords({ price: "live", fillSecs: 1.34 }, false).text).toBe("Live · fills in about 1.3 s"); expect(statusWords({ price: "stopped", fillSecs: 1 }, false).tone).toBe("warn"); expect(statusWords({ price: null, fillSecs: null, unread: "all" }, false)).toEqual({ text: "Solana does not send the markets. Trying again", tone: "warn" }); expect(statusWords({ price: "live", fillSecs: 1, unread: "some" }, false)).toEqual({ text: "Some markets could not be read. Trying again", tone: "warn" }); expect(statusWords({ price: "live", fillSecs: 1 }, true)).toEqual({ text: "Reconnecting to Solana", tone: "warn" });
     page(); act(() => setShellStatus({ price: "live" })); expect(screen.getByTestId("shell-status").textContent).toBe("Live");
+    const on = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false); act(() => { window.dispatchEvent(new Event("offline")); }); expect(screen.getByTestId("shell-status").textContent).toBe("No internet connection");
+    on.mockReturnValue(true); act(() => { window.dispatchEvent(new Event("online")); }); expect(screen.getByTestId("shell-status").textContent).toBe("Live"); on.mockRestore();
   });
 });
 it("a page that stopped says that money is not touched, gives the next step and keeps the reason for a report", () => {

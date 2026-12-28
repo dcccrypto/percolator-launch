@@ -24,8 +24,10 @@ describe("a position on the ruler", () => {
   it("none, near nothing, not known: three different things", () => {
     expect(liqFlag(held({ liq: null }), 0.11)).toEqual({ price: 0, text: "never", quiet: true });
     expect(liqFlag(held({ side: "short", liq: null }), 0.11)).toMatchObject({ price: Infinity, quiet: true });
-    expect(liqFlag(held({ liq: U / 2n }), 0.11)).toMatchObject({ text: "near 0" });
+    expect(liqFlag(held({ liq: U / 2n }), 0.11)).toMatchObject({ text: "near 0" }); expect(liqFlag(held({ liq: U / 2n }), 0.11)).not.toHaveProperty("away");
+    expect(liqFlag(held({ liq: 55n * U }), 0.11)!.away).toBe("−50%"); expect(liqFlag(held({ side: "short", liq: 165n * U }), 0.11)!.away).toBe("+50%"); // far away the flag stands at the end of the ruler: this says how far (N5)
     expect(liqFlag(held({ liq: null, liquidatable: true }), 0.11)).toBeNull();
+    expect(liqFlag(held({ liq: 102_300_000n }), 0.11)!.away).toBe("−7.0%"); expect(liqFlag(held({ liq: 109_600_000n }), 0.11)!.away).toBe("−0.4%"); // near it matters most: with a decimal
     const closing = seat({ liq: null }); (closing.account.positions[0]!.health as { status?: string }).status = "unknown"; expect(liqFlag(heldOrder("M", closing, 100n * U, 1_000n, 110n * U)!, 0.11)).toBeNull(); // a market that is closing: not known is not "never"
   });
   it("is nothing without a position, or where the unit of the market is not known", () => { expect(heldOrder("M", null, 1n, 1n, 1n)).toBeNull(); expect(heldOrder("M", { account: { equity: 1n, positions: [] } }, 1n, 1n, 1n)).toBeNull(); expect(heldOrder("M", seat(), 1n, null, 1n)).toBeNull(); });
@@ -53,9 +55,9 @@ describe("the plate", () => {
     for (const bad of [[null, 1, 1], [undefined, 1, 1], [1, null, 1], [1, 1, 0], [NaN, 1, 1]] as const) expect(dayChange(...bad)).toBeNull();
   });
   it("says the day, or how old the price is, or for how long it stands; a good price is never warned about", () => {
-    expect(plateLine(p)).toEqual({ text: "+3.12% today", old: false }); expect(plateLine({ ...p, change: -2.66 }).text).toBe("−2.66% today"); expect(plateLine({ ...p, change: null }).text).toBe("");
+    expect(plateLine(p)).toEqual({ text: "+3.12% 24h", old: false }); expect(plateLine({ ...p, change: -2.66 }).text).toBe("−2.66% 24h"); expect(plateLine({ ...p, change: null }).text).toBe("");
     expect(plateLine({ ...p, answered: 5 }).old).toBe(false); expect(plateLine({ ...p, answered: 6 })).toEqual({ text: "6 s old", old: true });
-    expect(plateLine({ ...p, same: 39 }).text).toBe("+3.12% today"); expect(plateLine({ ...p, same: 41 })).toEqual({ text: "Same for 41 s", old: false });
+    expect(plateLine({ ...p, same: 39 }).text).toBe("+3.12% 24h"); expect(plateLine({ ...p, same: 41 })).toEqual({ text: "Same for 41 s", old: false });
     expect(plateLine({ ...p, state: "stopped" })).toEqual({ text: "No live price", old: true }); expect(plateLine({ ...p, state: "stopped", stoppedFor: 240 }).text).toBe("Not live, 4 min"); expect(plateLine({ ...p, known: false }).text).toBe("No price yet");
   });
 });

@@ -25,7 +25,7 @@ const field = "block min-h-10 w-full fig rounded-btn bg-transparent text-center 
 const U = 1_000_000n;
 export const dollars = (n: number) => `$${Math.floor(n).toLocaleString("en-US")}`;
 /** quote atoms with cents */
-const cents = (a: bigint) => `$${Number(formatUnits(a, 6, 6)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const cents = (a: bigint) => `${a <= -5_000n ? "−" : ""}$${Number(formatUnits(a < 0n ? -a : a, 6, 6)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const lev = (x100: bigint) => `${Number(x100) / 100}×`;
 /** the example the earnings are shown for, quote atoms */
 export const EXAMPLE_OPEN = 1_000n * U;
@@ -39,7 +39,7 @@ const round = (a: bigint) => `$${exact(a)}`;
 const Why: FC<{ label: string; testid: string; children: ReactNode }> = ({ label, testid, children }) => <span data-testid={testid} className="ml-1.5 inline-flex align-middle text-body font-normal tracking-normal"><Help label={label} align="right">{children}</Help></span>;
 /** the amount one types, in the line of words: a box as wide as its figure. It holds the plain number; at rest "1,000" is drawn over it */
 const SaidAmount: FC<{ text: string; /** no amount: it is not drawn as one */ wrong: boolean; children: ReactNode }> = ({ text, wrong, children }) => (
-  <label className={`fig relative inline-block cursor-text whitespace-nowrap border-b-2 font-semibold leading-[1.25] hover:bg-raised ${wrong ? "border-short text-short [&_input]:!text-short [&_input~span]:invisible" : "border-act text-act"}`}>$<span className="relative inline-block min-w-[2ch] text-left">{children}<span aria-hidden="true" className="pointer-events-none peer-focus:invisible">{grouped(text) || "0"}</span></span></label>
+  <label className={`fig relative inline-block cursor-text whitespace-nowrap border-b-2 font-semibold leading-[1.25] hover:bg-raised has-[:focus-visible]:rounded-[3px] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-act ${wrong ? "border-short text-short [&_input]:!text-short [&_input~span]:invisible" : "border-act text-act"}`}>$<span className="relative inline-block min-w-[2ch] text-left">{children}<span aria-hidden="true" className="pointer-events-none peer-focus:invisible">{grouped(text) || "0"}</span></span></label>
 );
 
 /** where the dials stop. The two amounts can be typed to the cent and beyond the last stop; spread and leverage take only these values */
@@ -53,7 +53,7 @@ export const LEVERAGE_STOPS = Array.from({ length: Number((LEVERAGE_CHOICES[LEVE
 export const grouped = (t: string): string => (/^\d+(\.\d*)?$/.test(t) ? t.replace(/^\d+/, (i) => i.replace(/\B(?=(\d{3})+$)/g, ",")) : t);
 /** "20,000" as somebody pastes it: a comma counts as a separator only where one belongs */
 export const ungrouped = (t: string): string => { const x = t.trim().replace(/^\$/, ""); return /^\d{1,3}(,\d{3})+(\.\d*)?$/.test(x) ? x.replace(/,/g, "") : x; };
-const long = (t: string) => (grouped(t).length >= 7 ? "!text-body" : "");
+const long = (t: string) => { const n = grouped(t).length; return n >= 7 ? "!text-body" : n >= 6 ? /* three dials beside each other */ "max-md:!text-body" : ""; };
 /** the box always holds the plain number, so that selecting and typing over it works; at rest "1,000" is drawn over it */
 const amountField = (t: string) => `peer ${field} text-transparent focus:text-ink ${long(t)}`;
 const Grouped: FC<{ text: string; children: ReactNode }> = ({ text, children }) => (
@@ -118,7 +118,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
     <div data-testid="dial-liquidity" className={busy ? "hidden" : ""}>
       <p data-testid="launch-sentence" className="text-market font-medium leading-[36px] tracking-[-0.01em] text-soft max-md:text-xl max-md:leading-[32px] min-h-[144px] max-md:min-h-[192px]">
         You put <SaidAmount text={lp} wrong={!!lp.trim() && parseUnits(lp, 6) === null}><input data-testid="launch-lp" aria-label="Vault in USDC" aria-invalid={(!!lp.trim() && parseUnits(lp, 6) === null) || undefined} inputMode="decimal" autoComplete="off" disabled={busy} value={lp} onFocus={(e) => e.currentTarget.select()} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} onChange={(e) => setLp(ungrouped(e.target.value))}
-          className="peer absolute inset-0 w-full rounded-[3px] bg-transparent p-0 text-transparent outline-none focus:text-act focus-visible:outline-none disabled:opacity-60" /></SaidAmount> into the vault and <b data-testid="said-insurance" className={said}>{round(bufAtoms)}</b> into its insurance fund. Traders can hold <b data-testid="said-side" className={said}>{side === null ? "…" : side > 0 && side < 1 ? "under $1" : dollars(side)}</b>{terms?.testOnly && side === most ? <span data-testid="launch-test-only"> (test only)</span> : null} on each <span className="whitespace-nowrap">side<Why label="traders can hold" testid="launch-cap">Most positions on each side, short and long. It is a fifth of the vault you put in, and less after a loss. It follows what the token's own pools hold and trade. The room starts small and grows by a tenth of its target each hour. On devnet up to $200 is open at once, for test only.</Why>.</span> You earn <b data-testid="said-earn" className={`${said} ${per100 === null || per100 > 0n ? "!text-long" : "!text-short"}`}>{per100 === null ? "…" : cents(per100)}</b> for every {dollars(Number(SAID_OPEN / U))} they open, before the price <span className="whitespace-nowrap">moves<Why label="what you earn" testid="launch-earned">{money ? (
+          className="peer absolute inset-0 w-full rounded-[3px] bg-transparent p-0 text-transparent outline-none focus:text-act focus-visible:outline-none disabled:opacity-60" /></SaidAmount> into the vault and <b data-testid="said-insurance" className={said}>{round(bufAtoms)}</b> into its insurance fund. Traders can hold <b data-testid="said-side" className={said}>{side === null ? "…" : side > 0 && side < 1 ? "under $1" : dollars(side)}</b>{terms?.testOnly && side === most ? <span data-testid="launch-test-only"> (test only)</span> : null} on each <span className="whitespace-nowrap">side<Why label="traders can hold" testid="launch-cap">Most positions on each side, short and long. It is a fifth of the vault you put in, and less after a loss. It follows what the token's own pools hold and trade. The room starts small and grows by a tenth of its target each hour. On devnet up to $200 is open at once, for test only.</Why>.</span> You earn <b data-testid="said-earn" className={`${said} ${per100 === null || per100 >= 5_000n ? "!text-long" : per100 <= -5_000n ? "!text-short" : ""}`}>{per100 === null ? "…" : cents(per100)}</b> for every {dollars(Number(SAID_OPEN / U))} they open, before the price <span className="whitespace-nowrap">moves<Why label="what you earn" testid="launch-earned">{money ? (
           <span className="block space-y-1.5">
             <span className="block text-ink">For {dollars(Number(EXAMPLE_OPEN / U))} that traders open</span>
             <span className="flex justify-between gap-3"><span>Spread {spreadBps / 100}%, into your vault</span><span className="whitespace-nowrap tabular-nums">+{cents(money.spread)}</span></span>
@@ -189,7 +189,7 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
           <Notice tone="warn" className="mt-2">
             <p data-testid="launch-risk" className="text-warn">One open position, however small, keeps your vault locked in.</p>
             {/* 34 of 75 market runs at 1 % and 29 of 75 at 2 % on young or wild tokens: lanes/economics-1225/RESULT-c30.md section 3; the same 34 and 29 on the launch controller feda1b01 */}
-            <p data-testid="launch-loss-tests">Worst test, price not pushed: lost $276 of $1,000. Price pushed: even $1,000 is not safe.</p>
+            <p data-testid="launch-loss-tests">Worst test, price not pushed: lost $276 of $1,000. If somebody pushes the token&apos;s price, even $1,000 is not safe.</p>
             {wild && <p data-testid="launch-wild" className="text-warn">In 2 of 5 tests the creator lost money.</p>}
           </Notice>
         )}

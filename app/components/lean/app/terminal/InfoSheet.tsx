@@ -22,8 +22,7 @@ export const MarketFigures: FC<{ it: MarketItem }> = ({ it }) => {
       {dex !== undefined ? <Fact label="Volume, all DEXs" help="Traded in the token's own pools in the last 24 hours, not on this market.">{volumeText(dex)}</Fact> : null}
       <Fact label="Volume here, 24h">{volumeText(own)}</Fact>
       <Fact label="Open interest" sub="long / short"><OpenInterest it={it} /></Fact>
-      <Fact label="Funding 1h" help="Paid all the time between longs and shorts, so that the price stays near the token's."><Funding it={it} /></Fact>
-      <Fact label="Funding 8h" testid="lean-funding-8h"><Funding it={it} hours={8} /></Fact>
+      <Fact label="Funding 1h" testid="lean-funding-1h" help="Paid all the time between longs and shorts, so that the price stays near the token's."><Funding it={it} /></Fact>
       <Fact label="Highest leverage" help="Grows with the vault of this market.">{maxLevText(it)}</Fact>
       <Fact label="Vault">{moneyText(it.limitsInput?.lpEquity ?? null)}</Fact>
       <Fact label="Insurance fund" help="Money that pays first when a trader loses more than they put in.">{moneyText(it.coreState?.buffer ?? null)}</Fact>

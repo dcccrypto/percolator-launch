@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 
-const m = vi.hoisted(() => ({ items: [] as unknown[], trades: null as unknown[] | null, error: null as string | null }));
+const m = vi.hoisted(() => ({ partial: false, items: [] as unknown[], trades: null as unknown[] | null, error: null as string | null }));
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/analytics" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null, connected: false }) }));
 vi.mock("@/hooks/lean/useLeanIndexer", () => ({
@@ -14,6 +14,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, ctx: null, caps: { tokenMarkets: true } } }),
   useLeanMarkets: () => ({ items: m.items, busy: null, loaded: true, addonsError: null, error: null }), useLeanAccount: () => ({ actions: { busy: null }, wallet: null, quoteDecimals: 6 }), useLeanAppFaucet: () => ({}),
 }));
+vi.mock("@/lib/engine/addons/views/read", async (o) => { const real = await o<typeof import("@/lib/engine/addons/views/read")>(); return { ...real, listPartial: (x: never) => m.partial || real.listPartial(x) }; });
 import LeanAnalytics from "@/components/lean/app/pages/LeanAnalytics";
 import { SidesBar } from "@/components/lean/scale";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -24,13 +25,16 @@ const item = (label: string, o: object = {}, long = 30n * U, short = 10n * U) =>
   margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n }, riskCfg: key(), creator: key(), position: null, status: 0, funding: { kind: "none" }, trading: { stage: "ready" }, ...o }) as unknown as MarketItem;
 const text = (id: string) => screen.getByTestId(id).textContent!, heads = () => screen.getAllByRole("columnheader").map((x) => x.textContent!.replace(/[^\w ]/g, "").trim());
 const width = (el: Element) => (el as HTMLElement).style.flex;
-afterEach(() => { cleanup(); m.items = []; m.trades = null; m.error = null; });
+afterEach(() => { cleanup(); m.items = []; m.trades = null; m.error = null; m.partial = false; });
 
 describe("analytics of all markets", () => {
+  it("a list that could not be read at all is a dash, not $0 (money review S1)", () => {
+    m.items = []; m.partial = true; render(<LeanAnalytics />); expect(text("lean-analytics-total-oi")).toBe("–"); expect(screen.getByTestId("lean-analytics-unread")).toBeTruthy();
+  });
   it("without a trade history: what the chain knows, one sentence, and no volume, trades or liquidations as dashes", () => {
     m.items = [item("AAA"), item("BBB")]; render(<LeanAnalytics />);
     expect(text("lean-analytics-total-oi")).toBe("$120"); expect(screen.getAllByTestId("lean-analytics-no-history")).toHaveLength(1); expect(document.body.textContent!.match(/trade history/g)).toHaveLength(1);
-    expect(heads()).toEqual(["Market", "Price", "Open interest", "Long and short", "Funding 8h"]); expect(document.body.textContent).not.toMatch(/Setting up|Ended|Volume 24h/);
+    expect(heads()).toEqual(["Market", "Price", "Open interest", "Long and short", "Funding 1h"]); expect(document.body.textContent).not.toMatch(/Setting up|Ended|Volume 24h/);
     expect(screen.getAllByTestId("lean-analytics-row")[0]!.textContent).toContain("2.0000"); expect(screen.getAllByTestId("lean-analytics-row")[0]!.textContent).not.toContain("$2.0");
   });
   it("with one: volume and trades of the day, in the head and in each row", () => {

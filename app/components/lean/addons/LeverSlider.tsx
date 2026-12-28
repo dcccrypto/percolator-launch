@@ -22,14 +22,14 @@ export const Ticks: FC<{ max: number; room: number }> = ({ max, room }) => {
   return <span aria-hidden="true" className="relative mx-[2px] block h-[6px]">{out.map((t) => <span key={t.at} className={`absolute top-0 w-px -translate-x-1/2 ${t.long ? "h-[6px]" : "h-[3px]"} ${t.far ? "bg-line" : "bg-mark"}`} style={{ left: `${(t.at * 100).toFixed(2)}%` }} />)}</span>;
 };
 export const LeverSlider: FC<LeverSliderProps> = ({ label = "Leverage", max, market, chosen, now, over, disabled, why, none, onPick }) => {
-  const x = now === null ? null : tenths(now), shown = over ? "–" : leverText(Math.max(1, none ? 1 : x ?? Math.min(chosen, Math.max(1, max))));
+  const x = now === null ? null : tenths(now), little = none !== null && x !== null && now! > 0n && x < 1 /* the money carries less than itself */ ? (x > 0 ? leverText(x) : "under 0.1×") : null, shown = over ? "–" : little ? little : leverText(Math.max(1, none ? 1 : x ?? Math.min(chosen, Math.max(1, max))));
   const at = over ? max : Math.min(max, Math.max(1, x ?? chosen)), below = market !== undefined && max < market - 0.05, top = none ? Math.max(2, market ?? 1) : Math.max(max, below ? market! : max), end = over || (x ?? chosen) >= max, reason = why(), long = none ?? reason, short = shortWhy(reason);
   return (
     <div data-testid="seat-lever-block">
       <div className="[&_.k-slider]:-mb-[15px]"><Slider id="seat-lever" label={label} testid={none ? "seat-lever-off" : "seat-lever"} shownTestid="seat-lever-now" title="The position's value divided by the money behind it" min={1} max={top} room={none ? 1 : max} value={none ? 1 : at} disabled={disabled || !!none} text={over ? "too large" : leverText(x ?? chosen)} shown={shown} onChange={onPick} /></div>
       <Ticks max={top} room={none ? 1 : max} />
       <div className="mt-[3px] flex h-[15px] items-center justify-between gap-3 text-label text-soft">
-        <span className="min-w-0 truncate" data-testid={none ? "seat-lever-none-short" : "seat-lever-short"}>{none ? `Only 1× now${short && short !== "this side is full" /* the side and the button say it */ ? `: ${short.replace(/1x/, "1×")}` : ""}` : end && below && short ? short : "1×"}</span>
+        <span className="min-w-0 truncate" data-testid={none ? "seat-lever-none-short" : "seat-lever-short"}>{none ? `Only ${little ?? "1×"} now${short && short !== "this side is full" /* the side and the button say it */ ? `: ${short.replace(/1x/, "1×")}` : ""}` : end && below && short ? short : "1×"}</span>
         <span className="flex shrink-0 items-center gap-1.5">{none ? null : <span data-testid="seat-lever-max">{below ? `up to ${leverText(max)} now` : leverText(max)}</span>}{long ? <Help label="how much leverage there is" testid="seat-lever-why-button" align="right"><span data-testid={none ? "seat-lever-none" : "seat-lever-why"}>{long}</span></Help> : null}</span>
       </div>
     </div>

@@ -7,7 +7,7 @@ import { tradeRowsOf, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/u
 import { indexerUrl } from "@/lib/engine/indexer-url";
 import { tokenQtyText } from "@/lib/engine/per-token";
 import { shownTrades, tradesCsv, type TradeWhat } from "@/lib/engine/addons/views/history-export";
-import { Button, Card, MarketLabel, Menu, MenuItem, Rows, Segmented, Side, priceText, ring, say } from "../../../kit";
+import { Button, Card, MarketLabel, Menu, MenuItem, Rows, Segmented, Side, moneyText, priceText, ring, say } from "../../../kit";
 import { ago, explorerTx } from "../../ui";
 import type { Named } from "./names";
 
@@ -20,7 +20,7 @@ function download(text: string, name: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" })), a = document.createElement("a");
   a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1_000);
 }
-const worth = (t: IndexerTrade): string => (t.size === null || t.price === null ? "–" : `$${((Math.abs(Number(t.size)) / 1e6) * t.price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+const worth = (t: IndexerTrade): string => (t.size === null || t.price === null ? "–" : moneyText((Math.abs(Number(t.size)) / 1e6) * t.price));
 
 export const History: FC<{ trader: string; named: Named; /** how many are shown before the rest is asked for */ first?: number; className?: string }> = ({ trader, named, first = 6, className }) => {
   const [market, setMarket] = useState<string | null>(null), [what, setWhat] = useState<TradeWhat>("all"), [wanted, setWanted] = useState(false), [filtering, setFiltering] = useState(false); // narrowed: the long list is asked for, else the last 50
@@ -69,7 +69,7 @@ export const History: FC<{ trader: string; named: Named; /** how many are shown 
                 <div className="fig shrink-0 text-right">
                   <div className="text-cell">{worth(t)}</div>
                   {/* the token count and price need the market's unit: without it no number rather than one in the wrong unit */}
-                  <div className="text-label text-soft">{n.per === null || t.size === null || t.price === null ? "–" : `${tokenQtyText(BigInt(t.size), n.per)}`}{n.per === null || t.size === null || t.price === null ? null : <span className="max-[359px]:hidden"> at {priceText(t.price / Number(n.per))}</span>}</div>
+                  <div className="text-label text-soft">{n.per === null || t.size === null || t.price === null ? "–" : `${tokenQtyText(BigInt(t.size), n.per)}`}{n.per === null || t.size === null || t.price === null ? null : <span className="max-[359px]:hidden"> at {priceText(t.price / Number(n.per), { unit: true })}</span>}</div>
                 </div>
               </li>
             );

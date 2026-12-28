@@ -84,12 +84,12 @@ export default function LeanStake() {
 
   const market = (r: { id: string; name: string; mint: string | null; asset?: string | null; ended: boolean; item: Item }, testid: string, sub?: ReactNode) => <MarketLabel it={{ mint: r.mint ?? undefined, asset: r.asset ?? r.name }} name={r.name} href={`/trade/${r.id}`} size={24} testid={testid} sub={sub} side={r.ended ? <StatusBadge it={r.item} /> : undefined} />;
   // what is the same for every fund is said once under the list, not eight times in it; a column in which nobody has a figure is not drawn
-  const one = (of: (f: Fund) => bigint | null): bigint | null => { const l = (rows ?? []).filter((r) => !r.ended).map((r) => of(r.v)); return l.length && l.every((x) => x !== null && x === l[0]) ? l[0]! : null; };
+  const one = (of: (f: Fund) => bigint | null): bigint | null => { const l = (rows ?? []).map((r) => ({ v: of(r.v), over: r.ended })), known = l.find((x) => x.v !== null)?.v ?? null; /* an ended fund that says something else is in the list too; one that says nothing any more changes nothing */ return known !== null && l.some((x) => !x.over) && l.every((x) => x.v === known || (x.v === null && x.over)) ? known : null; };
   const share = one((f) => f.shareBps), wait = one(waitOf), paid = !rows || rows.some((r) => r.week !== null), held = !!wallet && !!rows?.some((r) => r.mine === null || (r.mine !== undefined && r.mine > 0n));
   const young = (r: Row) => { const born = history.data?.born.get(r.id); return !!r.week && born !== undefined && history.data!.now - born < WEEK_MS; };
   const most = Math.max(1, ...(rows ?? []).map((r) => Math.max(Number(r.v.money), Number(r.open ?? 0n))));
   const cols: Column<Row>[] = [
-    { id: "market", label: "Market", phone: "lead", cell: (r) => market(r, "fund-market", <span className="md:hidden"><span className="fig text-ink">{moneyText(r.v.money)}</span> in the fund{r.mine ? <>, <span className="fig text-ink">{moneyText(r.mine)}</span> yours</> : null}</span>) },
+    { id: "market", label: "Market", phone: "lead", cell: (r) => market(r, "fund-market", <span className="max-md:whitespace-normal md:hidden"><span className="fig text-ink">{moneyText(r.v.money)}</span> in the fund{r.mine ? <>, <span className="fig text-ink">{moneyText(r.mine)}</span> yours</> : null}</span>) },
     { id: "money", label: "In the fund", phone: "hide", sort: (r) => r.v.money, cell: (r) => <span data-testid="fund-money" className="fig font-medium">{moneyText(r.v.money)}</span> },
     { id: "against", label: <>against open positions <span aria-hidden="true" className="ml-1 inline-block h-3 w-px bg-ink align-[-2px]" /></>, align: "left", width: "32%", phone: "hide", from: "lg", cell: (r) => <FundBar money={r.v.money} mine={r.mine ?? null} open={r.open} most={most} /> },
     ...(paid ? [
@@ -148,6 +148,8 @@ export default function LeanStake() {
             <div className="text-soft">
               <BufferBlock key={`${chosen.id}:${wallet?.toBase58() ?? ""}`} ctx={ctx} wallet={wallet} market={chosen.v.market} balance={account.tokenBalance} name={chosen.name} explain={false} />
               {!wallet ? <div className="mt-3 flex flex-wrap items-center gap-3"><span>Connect a wallet to stake.</span><ConnectButton /></div> : null}
+              {/* what somebody has to know before the money goes in stands where it goes in */}
+              <p data-testid="fund-fine" className="mt-3 border-t border-line pt-3 text-label">{FUND_FINE}</p>
             </div>
           ) : null}
         </Dialog>

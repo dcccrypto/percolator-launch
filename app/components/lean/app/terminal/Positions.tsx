@@ -45,21 +45,27 @@ export function rangeOf(r: PositionRow, per: Per = perOfRow(r)): RangeFigures {
 }
 const Part: FC<{ name: string; v: bigint | null; testid: string; strong?: boolean }> = ({ name, v, testid, strong }) => <span className={`flex justify-between gap-3 ${strong ? "mt-1 border-t border-line pt-1 font-semibold" : ""}`}><span>{name}</span><span data-testid={testid} className="fig" style={{ color: v === null ? undefined : pnlTone(v) }}>{v === null ? "not known" : signedUsd(v)}</span></span>;
 /** what the profit of an open position is made of, behind a "?" */
-export const ProfitParts: FC<{ p: NonNullable<PositionRow["parts"]> }> = ({ p }) => (
+export const ProfitParts: FC<{ p: NonNullable<PositionRow["parts"]>; /** what the per cent beside it is of; null = none is shown */ of: "money" | "size" | null }> = ({ p, of }) => (
   <Help label="this profit" testid="lean-pnl-parts" align="right">
-      <Part testid="pnl-move" name={p.entryCost === null ? "Price since your fill" : "The price moved"} v={p.priceMove} />
+      <Part testid="pnl-move" name={p.entryCost === null ? "Price and spread since you got in" : "The price moved"} v={p.priceMove} />
       {p.entryCost !== null ? <Part testid="pnl-entry" name="Spread and size cost, paid at the start" v={-p.entryCost} /> : null}
       <Part testid="pnl-fee" name="Fee to open" v={-p.fee} /><Part testid="pnl-funding" name="Funding" v={p.funding} /><Part testid="pnl-net" name={p.funding === null ? "Before funding" : "Net"} v={p.net} strong />
-      <span className="mt-1 block text-soft">The part still open. {p.entryCost !== null ? "Size cost: the more of a side's room an order took, the more it paid. " : ""}Closing has no fee, no spread and no size cost.{p.funding === null ? " Funding is in your money here; it cannot be split out in this browser." : ""}</span>
+      <span className="mt-1 block text-soft">The part still open. {of === "money" ? "The per cent is of your own money behind it, less what you took out. " : of === "size" ? "The per cent is of the size. " : ""}{p.entryCost !== null ? "Size cost: the more of a side's room an order took, the more it paid. " : ""}Closing has no fee, no spread and no size cost.{p.funding === null ? " Funding is in your money here; it cannot be split out in this browser." : ""}</span>
   </Help>
 );
+/** the result against the owner's money behind it, in per cent: what stands there now, less the result. A share of the size said -43% where two thirds of the money were gone. null = that money is not known (somebody else's position), or so much was taken out that less is left than the market asks of the size: against a small rest every gain is thousands of per cent */
+export function ofMoney(r: Pick<PositionRow, "item" | "since" | "live" | "side" | "notional"> & Partial<Pick<PositionRow, "parts">>): number | null {
+  const a = r.item?.seat?.account; if (!r.since || !a) return null;
+  const im = r.item?.margins?.imBps, put = seatWorth(a, r.live) - r.since.pnl, /* the size as it was opened: only the price has moved it, not the fee, the spread or the funding */ moved = r.parts?.priceMove ?? r.since.pnl, size = r.side === "long" ? r.notional - moved : r.notional + moved;
+  return im && put > 0n && put * 10_000n >= size * im ? Number((r.since.pnl * 10_000n) / put) / 100 : null;
+}
 /** the figure, its per cent under it, and its parts behind the mark. `under`: say in sight, not only behind the mark, that funding is not in it. `right`: the figures end at one line, so the mark stands before them */
 export const Profit: FC<{ r: PositionRow; under?: boolean; right?: boolean; /** room for one word under it: that funding is not in it goes before the per cent */ brief?: boolean }> = ({ r, under = true, right, brief }) => {
-  const v = r.since?.pnl ?? r.pnl, p = r.parts;
+  const v = r.since?.pnl ?? r.pnl, p = r.parts, back = ofMoney(r), pc = (x: number) => <Figure kind="change" v={x} tone={null} />;
   if (v === null || nowOf(r) === null) return <span className="text-soft">–</span>;
   const top = <span className={`inline-flex items-center gap-1.5 ${right ? "md:flex-row-reverse" : ""}`}><span className="fig text-cell" style={{ color: pnlTone(v) }}>{cents(v) > 0n ? "+" : ""}{pnlText(v)}</span>
-    {p ? <ProfitParts p={p} /> : null}</span>;
-  return <TwoLines top={top} under={r.since ? brief && beforeFunding(r) ? <span data-testid="lean-position-before-funding">before funding</span> : <><Figure kind="change" v={Number(r.since.bps) / 100} tone={null} />{under && beforeFunding(r) ? <span data-testid="lean-position-before-funding"> before funding</span> : null}</> : "unsettled"} />;
+    {p ? <ProfitParts p={p} of={brief && beforeFunding(r) ? null : back !== null ? "money" : "size"} /> : null}</span>;
+  return <TwoLines top={top} under={r.since ? brief && beforeFunding(r) ? <span data-testid="lean-position-before-funding">before funding</span> : <>{back !== null ? <span title="Of your own money behind it, less what you took out">{pc(back)}</span> : <>{pc(Number(r.since.bps) / 100)} of the size</>}{under && beforeFunding(r) ? <span data-testid="lean-position-before-funding"> before funding</span> : null}</> : "unsettled"} />;
 };
 export const EntryNow: FC<{ r: PositionRow; /** under each other, in a row of the table */ stack?: boolean; per?: Per }> = ({ r, stack, per = perOfRow(r) }) => {
   if (per === null) return <>–</>; // the unit is not known: no price rather than one in the wrong unit

@@ -30,7 +30,7 @@ export const Dock: FC<{ it: MarketItem; d: SeatDesk; p: OpenPositions; wallet: s
     info: () => info,
   };
   return (
-    <section id="lean-dock" data-testid="lean-dock" aria-label="Positions and trades" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel">
+    <section id="lean-dock" tabIndex={-1} data-testid="lean-dock" aria-label="Positions and trades" className="flex outline-none h-full min-h-0 flex-col overflow-hidden bg-panel">
       <Tabs tabs={tabs} value={cur} onChange={setTab} label="Positions and trades" panel={`lean-panel-${cur}`} right={count ? <><span className="max-lg:sr-only">Open profit{p.rows?.some(beforeFunding) ? " before funding" : ""} </span><Figure kind="money" signed v={sum} testid="lean-open-profit" /></> : undefined} />
       {tabs.map((t) => <div key={t.id} role="tabpanel" id={`lean-panel-${t.id}`} hidden={cur !== t.id} className="min-h-0 flex-1 overflow-auto overscroll-contain [scrollbar-width:thin]">{body[t.id]()}</div>)}
     </section>

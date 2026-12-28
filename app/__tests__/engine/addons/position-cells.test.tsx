@@ -3,7 +3,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { render, screen, cleanup } from "@testing-library/react";
 import { dangerOf, usedPct } from "@/components/lean/app/PositionCells";
-import { DangerWord, distanceCol, liqOf, rangeOf, positionCols, worthCol } from "@/components/lean/app/terminal/Positions";
+import { DangerWord, distanceCol, liqOf, ofMoney, rangeOf, positionCols, worthCol } from "@/components/lean/app/terminal/Positions";
 import type { PositionRow } from "@/components/lean/app/shared";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
 
@@ -50,6 +50,23 @@ describe("liquidation price and health", () => {
     cell("size", at); expect(text("lean-position-size")).toBe("–"); cleanup(); cell("profit", at); expect(text("lean-position-pnl")).toBe("–"); cleanup();
     cell("entry", at); expect(text("lean-position-entry")).toBe("100.00"); expect(text("lean-position-mark")).toBe("no price"); cleanup();
     render(<>{worthCol("lg").cell(at)}</>); expect(text("lean-position-money")).toBe("–"); cleanup(); cell("liq", at); expect(text("lean-position-liq")).toMatch(/^60\.000/);
+  });
+  it("the per cent is of the owner's money behind it, not of the size; unknown, it says what it is of (judge 28 Dec, N1)", () => {
+    // seen: $13.95 comes back, $25.98 is lost, so $39.93 went in and 65% of it is gone; of the size it was 42.67%
+    const at = row(h(), { size: 2n * U, notional: 34n * U, since: { pnl: -25_980_000n, bps: -4_267n }, item: { markPrice: 100n * U, margins: { imBps: 2_000n }, seat: { account: { equity: 13_950_000n, positions: [] } } } });
+    expect(ofMoney(at)).toBeCloseTo(-65.06, 1); cell("profit", at); expect(text("lean-position-pnl")).toContain("-65.0"); expect(text("lean-position-pnl")).not.toContain("42.67"); cleanup();
+    const other = { ...at, item: { markPrice: 100n * U } } as PositionRow; expect(ofMoney(other)).toBeNull(); cell("profit", other); expect(text("lean-position-pnl")).toContain("-42.67% of the size"); cleanup();
+    expect(ofMoney({ ...at, since: { pnl: 20n * U, bps: 1n } } as PositionRow)).toBeNull(); // more gained than there is: no money of one's own is known, and no per cent
+  });
+  it("money was taken out: against the little that is left the per cent would be anything, so it is of the size and the help says so (review H2)", () => {
+    // $100 put in, $400 long at 5x, $60 up; the seat holds 160 less what went out
+    const at = (out: bigint) => row(h(), { size: 4n * U, notional: 460n * U, since: { pnl: 60n * U, bps: 1_500n }, parts: { funding: 0n, net: 60n * U, priceMove: 60n * U, entryCost: 0n, fee: 0n, paid: 400n * U }, item: { markPrice: 115n * U, margins: { imBps: 2_000n }, seat: { account: { equity: (160n - out) * U, positions: [] } } } });
+    const says = (out: bigint) => { cell("profit", at(out)); const t = text("lean-position-pnl"); cleanup(); return t; };
+    expect(ofMoney(at(0n))).toBe(60); expect(ofMoney(at(20n))).toBe(75); expect(ofMoney(at(21n))).toBeNull(); expect(ofMoney(at(90n))).toBeNull();
+    expect(says(0n)).toMatch(/per cent is of your own money behind it, less what you took out/); expect(says(0n)).not.toMatch(/of the size/);
+    expect(says(90n)).toMatch(/\+15\.00% of the size/); expect(says(90n)).toMatch(/The per cent is of the size/); expect(says(90n)).not.toMatch(/money behind it/); expect(says(0n) + says(90n)).not.toMatch(/you put in/);
+    // a short that gains: the size it was opened with is larger than the one now
+    expect(ofMoney({ ...at(0n), side: "short", notional: 340n * U } as PositionRow)).toBe(60); expect(ofMoney({ ...at(21n), side: "short", notional: 340n * U } as PositionRow)).toBeNull();
   });
   it("funding that is split out in one row and not in another is said in the row; the same in all is said once over them", () => {
     const base = { item: { markPrice: 100n * U }, since: { pnl: 5n * U, bps: 100n } }, a = row(h(), base), b = row(h(), { ...base, key: "b", parts: { funding: 1n, net: 5n * U, priceMove: 5n * U, entryCost: null, fee: 0n } });

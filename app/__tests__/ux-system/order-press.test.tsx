@@ -52,7 +52,23 @@ describe("too much for the room: the button offers what fits", () => {
   });
   it("who corrects the amount with the keys can order at once", () => { render(<Page d={desk()} it={tight} />); type("500"); type("50"); fireEvent.click(el("seat-submit")); expect(sent).toHaveLength(1); });
   it("beside the offer every figure is that of what fits, or none", () => {
+    render(<Page d={desk()} it={tight} />); type("500"); const ids = ["seat-size", "seat-cost", "seat-expected", "seat-liq", "seat-margin", "seat-cost-parts"], was = ids.map(text), room = /^Room for (\$[\d.]+):/.exec(text("seat-use-less")!)![1]!; expect(text("seat-size")).toContain(room); expect(text("seat-worst")).toBe("–");
+    fireEvent.click(el("seat-use-less")); const now = ids.map(text); expect(now[0]).toContain(room); /* the same figures before and after the press; the money put in is only then what leaves the wallet */ expect(now.slice(0, 5)).toEqual(was.slice(0, 5)); expect(now[5]).toContain(was[5]!.split("Leaves")[0]!); cleanup(); __forgetTypedForTest();
     render(<Page d={desk()} it={tight} />); type("500"); expect(text("seat-pays")).toBe("–"); const behind = Number(text("seat-margin")!.replace(/[^\d.]/g, "")); expect(behind).toBeGreaterThan(70); expect(behind).toBeLessThan(81);
+  });
+  it("more typed than there is: no figure of the impossible order stays, with a position and without (review H1)", () => {
+    const has = { ...held("long", 3n * U) }; (has.account.positions[0] as Record<string, unknown>).health = { status: "ok", liqPrice: 74n * U, liquidatable: false }; acc.tokenBalance = 100n * U;
+    for (const view of [null, has]) {
+      render(<Page d={desk({ view, mayTrade: true })} />); type("4000"); expect(text("seat-use-all")).toBe("You have $100.00: put it in");
+      for (const id of ["seat-liq", "seat-size", "seat-cost", "seat-expected", "seat-worst", "seat-margin", "seat-pays"]) expect([id, text(id)]).toEqual([id, "–"]);
+      expect(el("seat-liq").parentElement!.textContent).not.toMatch(/\d/); expect(screen.queryByTestId("seat-rent")).toBeNull();
+      fireEvent.click(el("seat-use-all")); expect(text("seat-liq")).toMatch(/\d/); expect(text("seat-worst")).toMatch(/\d/); expect(text("seat-margin")).toMatch(/\d/); if (!view) expect(screen.queryByTestId("seat-rent")).toBeTruthy(); cleanup(); __forgetTypedForTest();
+    }
+  });
+  it("the price on chain has not caught up: the box opens, so the vault does not say that there is no room (review H3)", () => {
+    render(<Page d={desk({ mayTrade: true })} it={item({ priceCheck: "far", bySeat: true })} />); type("50"); expect(el("seat-submit").disabled).toBe(false); expect(text("seat-pool")).not.toMatch(/none now/); cleanup(); __forgetTypedForTest();
+    // without the servers' prices nothing opens, and it says none
+    render(<Page d={desk({ mayTrade: true, lane: { alive: 3, away: false, slot: 1000n, prices: [], capUsd: 10_000n * U, minUsd: 5n * U } })} it={item({ priceCheck: "far", bySeat: true })} />); type("50"); expect(el("seat-submit").disabled).toBe(true); expect(text("seat-pool")).toMatch(/none now/);
   });
   it("what the button says about a wrong amount is said aloud too, and the way out of a part that is too small is in sight", () => {
     render(<Page d={desk()} />); type("1,5"); expect(screen.getByRole("alert").textContent).toBe("Use a dot for decimals, like 1.5, and no commas."); type("9999"); expect(screen.getByRole("alert").textContent).toBe("You have $5,000.00 to use"); type("50"); expect(screen.queryByRole("alert")).toBeNull(); cleanup(); __forgetTypedForTest();
@@ -62,7 +78,7 @@ describe("too much for the room: the button offers what fits", () => {
   it("it is the same button at the same place, so that the finger that pressed it is on the order", () => {
     render(<Page d={desk()} it={tight} />); type("500"); const b = el("seat-use-less"); fireEvent.click(b); expect(el("seat-submit")).toBe(b);
   });
-  it("nobody is offered more than the wallet holds", () => { acc.tokenBalance = 30n * U; render(<Page d={desk()} it={tight} />); type("500"); expect(screen.queryByTestId("seat-use-less")).toBeNull(); expect(text("seat-submit")).toBe("You have $30.00 to use"); expect(el("seat-submit").disabled).toBe(true); expect(screen.getByTestId("seat-lever-block").textContent).not.toMatch(/has room|Only 1×/); /* one reason at a time */ });
+  it("nobody is offered more than the wallet holds", () => { acc.tokenBalance = 30n * U; render(<Page d={desk()} it={tight} />); type("500"); expect(screen.queryByTestId("seat-use-less")).toBeNull(); expect(text("seat-use-all")).toBe("You have $30.00: put it in"); expect(screen.queryByTestId("seat-submit")).toBeNull(); expect(screen.getByTestId("seat-lever-block").textContent).not.toMatch(/has room|Only 1×/); /* one reason at a time */ });
 });
 
 describe("the keys", () => {

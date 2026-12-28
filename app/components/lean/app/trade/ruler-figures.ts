@@ -35,10 +35,11 @@ export function dayChange(change: number | null | undefined, shown: number | nul
 export const nearZero = (liq: number, now: number | null): boolean => !!now && liq < now / 100;
 
 /** what stands in a flag of the liquidation */
-export function liqFlag(o: ShownOrder, now: number | null): { price: number; text: string; quiet?: boolean } | null {
+export function liqFlag(o: ShownOrder, now: number | null): { price: number; text: string; quiet?: boolean; /** how far it is from the price, signed per cent, with a decimal under ten: far away the flag stands at the end of the ruler, and only this says how far */ away?: string } | null {
   if (o.liq === null) return null;
   if (o.liq === "none") return { price: o.side === "short" ? Infinity : 0, text: "never", quiet: true };
-  return { price: o.liq.price, text: nearZero(o.liq.price, now) ? "near 0" : o.liq.text };
+  const none = nearZero(o.liq.price, now), raw = now ? (o.liq.price / now - 1) * 100 : 0, dp = Math.abs(raw) < 9.95 ? 1 : 0, pc = Number(raw.toFixed(dp));
+  return { price: o.liq.price, text: none ? "near 0" : o.liq.text, ...(none || !pc || Math.abs(pc) > 999 ? {} : { away: percentText(pc, { signed: true, dp }).replace("-", "−") }) };
 }
 /** what one would have at a price, written; past the liquidation nothing is: the position is not there any more */
 export function haveText(o: ShownOrder, price: number): string | null {
@@ -62,5 +63,5 @@ export function plateLine(o: { state: "live" | "wait" | "stopped" | "none"; stop
   if (o.state === "stopped") return { text: o.stoppedFor >= 5 ? `Not live, ${forText(o.stoppedFor)}` : "No live price", old: true };
   if (o.state === "live" && o.answered !== null && o.answered > 5) return { text: `${forText(o.answered)} old`, old: true };
   if (o.state === "live" && o.same !== null && o.same >= 40) return { text: `Same for ${forText(o.same)}`, old: false };
-  return { text: /* not known: nothing is said, a dash with "today" reads like a figure that failed */ o.change === null ? "" : `${percentText(o.change, { signed: true }).replace("-", "−")} today`, old: false };
+  return { text: /* not known: nothing is said, a dash with "24h" reads like a figure that failed */ o.change === null ? "" : `${percentText(o.change, { signed: true }).replace("-", "−")} 24h`, old: false };
 }

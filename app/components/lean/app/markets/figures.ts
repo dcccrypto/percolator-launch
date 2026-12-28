@@ -14,6 +14,7 @@ export const LEAST_ROOM = 5_000_000n;
 /** what can still be opened on a side, quote atoms, by the sums the order box stops at (pool.ts). 0 = nothing can be opened in this market now; null = not known */
 export function roomOf(it: MarketItem, buys: boolean): bigint | null {
   if (!priced(it)) return null;
+  if (tradesNow(it) && !it.halted && it.markPrice <= 0n) return null;
   return tradesNow(it) && !it.halted ? poolSide(it, { prices: [], capUsd: null }, buys).room : 0n;
 }
 export const vaultOf = (it: MarketItem): bigint | null => it.limitsInput?.lpEquity ?? it.trading?.lpEquity ?? null;

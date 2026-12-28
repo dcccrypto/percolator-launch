@@ -123,7 +123,7 @@ describe("F39: money, then leverage, and the size comes out", () => {
     set("seat-money", "200"); expect(worthShown()).toBeGreaterThan(one * 5.9); expect(text("seat-lever-now")).toBe("3×");
   });
   it("more than there is: said at the box, and nothing goes out", () => {
-    show(); set("seat-money", "6000"); expect(text("seat-money-short")).toBe("You have $5,100.00 to use"); expect(el("seat-submit").disabled).toBe(true); expect(text("seat-submit")).toBe("You have $5,100.00 to use"); press("seat-submit"); expect(sent).toEqual([]);
+    show(); set("seat-money", "6000"); expect(text("seat-use-all")).toBe("You have $5,100.00: put it in"); expect(screen.queryByTestId("seat-submit")).toBeNull(); press("seat-use-all"); expect(sent).toEqual([]); expect((el("seat-money") as unknown as HTMLInputElement).value).toBe("5100");
   });
   it("a wallet that was not read yet is asked for nothing", () => {
     acc.tokenBalance = null; show(desk({ view: null, mayTrade: false })); set("seat-money", "100"); expect(el("seat-submit").disabled).toBe(true); expect(text("seat-submit")).toContain("Reading your wallet"); press("seat-submit"); expect(sent).toEqual([]);

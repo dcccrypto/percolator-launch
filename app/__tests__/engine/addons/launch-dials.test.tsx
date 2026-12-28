@@ -80,6 +80,10 @@ describe("turning", () => {
     fireEvent.pointerMove(k, { ...touch, clientX: 160, clientY: 50 }); expect(now().spreadBps).toBe(200n); fireEvent.pointerMove(k, { ...touch, clientX: 900, clientY: 50 }); expect(now().spreadBps).toBe(300n); fireEvent.pointerMove(k, { ...touch, clientX: -900, clientY: 50 }); expect(now().spreadBps).toBe(100n); fireEvent.pointerUp(k, touch);
     // the browser takes the finger for the page after all: what it moved on its way goes back
     fireEvent.pointerDown(k, { ...touch, clientX: 50, clientY: 50 }); fireEvent.pointerMove(k, { ...touch, clientX: 160, clientY: 60 }); expect(now().spreadBps).toBe(200n); fireEvent.pointerCancel(k, touch); expect(now().spreadBps).toBe(100n);
+    // a second finger does not make it forget the first one's start; what is keyed meanwhile stays (money review S2, S3)
+    const two = { ...touch, pointerId: touch.pointerId + 1, isPrimary: false };
+    fireEvent.pointerDown(k, { ...touch, clientX: 50, clientY: 50 }); fireEvent.pointerMove(k, { ...touch, clientX: 160, clientY: 50 }); fireEvent.pointerDown(k, { ...two, clientX: 90, clientY: 50 }); fireEvent.pointerCancel(k, two); expect(now().spreadBps).toBe(200n); fireEvent.pointerCancel(k, touch); expect(now().spreadBps).toBe(100n);
+    fireEvent.pointerDown(k, { ...touch, clientX: 50, clientY: 50 }); fireEvent.pointerMove(k, { ...touch, clientX: 160, clientY: 50 }); fireEvent.keyDown(k, { key: "End" }); fireEvent.pointerCancel(k, touch); expect(now().spreadBps).toBe(300n);
   });
   it("less and more go one stop, and are off at the ends", () => {
     const now = open(); expect(off("dial-spread-less")).toBe(true); expect(off("dial-lev-more")).toBe(true); fireEvent.click(screen.getByTestId("dial-spread-more")); expect(now().spreadBps).toBe(150n); expect(off("dial-spread-less")).toBe(false);
