@@ -179,7 +179,7 @@ describe("said before the press, for openings only", () => {
   });
   it("closing a part that is too small is said before the press; all of the position never is", () => {
     const sells = (usd: string, held: bigint) => { show(desk({ view: seat({ side: "long", size: held }), lane: lane({}) }), item(), false); type("seat-size-input", usd); const t = screen.queryByTestId("seat-stop")?.textContent ?? null; cleanup(); __forgetTypedForTest(); return t; };
-    expect(sells("0.5", U)).toMatch(/^The smallest part you can close is \$1.*All of it can always be closed/); expect(sells("2", U)).toBeNull(); expect(sells("0.5", U / 200n)).toBeNull();
+    expect(sells("0.5", U)).toMatch(/^The smallest part you can close is \$1.*Or close all of it/); expect(sells("2", U)).toBeNull(); expect(sells("0.5", U / 200n)).toBeNull();
   });
   it("the room is the smaller of the pool's and what the token's pools allow", () => {
     show(desk()); const a = screen.getByTestId("seat-room").textContent; cleanup(); show(desk({ lane: lane({ capUsd: 40n * U }) })); expect(screen.getByTestId("seat-room").textContent).toBe("$40"); expect(a).not.toBe("$40");

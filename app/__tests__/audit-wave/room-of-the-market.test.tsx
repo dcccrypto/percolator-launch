@@ -83,6 +83,6 @@ describe("the order box on a side that is full", () => {
   it("a long turned round into a full side: no figure, and the way on is said", () => {
     const view = { address: me, seat: { asked: false, askTime: 0n, askSlot: 990n, ownSlot: 990n, askQty: 1n << 63n, keys: [], portfolio: me }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: [{ side: "long", size: usd(100n), notional: 100n * U, pnl: 0n, health: null }] }, core: null, slot: 1000n, at: Date.now() };
     render(<SeatTicket it={small({ maxOi: usd(1_000n), oiLong: usd(100n), oiShort: usd(1_000n) })} d={desk({ view })} buys={false} setBuys={() => {}} />); type("seat-size-input", "200");
-    expect(text("seat-stop")).toBe("Too much to turn round now. Try a smaller amount, or close first."); expect(text("seat-submit")).toContain("Too large right now");
+    expect(text("seat-stop")).toBe("You cannot turn round now. Close first."); expect(text("seat-submit")).toContain("Not possible right now"); expect(screen.queryByTestId("seat-room")).toBeNull();
   });
 });

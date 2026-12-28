@@ -155,7 +155,8 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
           <Fact label={buys ? "You pay at most" : "You get at least"} testid="seat-worst">{q && !gate.block ? tokenLimitText(worst, buys, per) : "–"}</Fact>
           <Fact label="Price now" testid="seat-price">{px(priceNow(d.lane.prices, it.markPrice))}{it.tokenPrice && d.lane.prices.length === 0 ? ` · ${priceAgeText(it.tokenPrice)}` : ""}</Fact>
           {lost && <Fact label="Money behind it" testid="seat-margin">{(all ?? after) ? usd((all ?? after)!.left) : "–"}</Fact>}
-          {room !== null && <Fact label={buys ? "Room to buy" : "Room to sell"} testid="seat-room">{usd(room, 0)}</Fact>}
+          {/* of the vault, for somebody who holds nothing: a turn is ended by its own money sooner */}
+          {room !== null && !flip && <Fact label={buys ? "Room to buy" : "Room to sell"} testid="seat-room">{usd(room, 0)}</Fact>}
         </Facts>
         <p className="leading-4">A price worse than the first line is refused: nothing happens, and it costs nothing. The spread and the size cost go into this market&apos;s vault; {flip ? "an order that only closes pays neither, this one pays them on all of it." : "closing pays neither."}{adds ? " Closing sends your money back to your wallet, with one approval." : ""}</p>
         {asks ? <p data-testid="seat-consent" className="mt-1 leading-4">{CONSENT}</p> : null}
