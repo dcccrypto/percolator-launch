@@ -29,6 +29,8 @@ const PRICE_NEAR = 0.05, DEPTH_NEAR = 0.1;
 export const markOf = (p: PoolFact): Mark | undefined => (p.priceUsd > 0 ? { price: p.priceUsd, depth: counted(p) } : undefined);
 /** a check that failed is not tried again before this */
 const REST_MS = 5_000;
+/** a look that is out is shared with those who ask until it is so old: also "a new look" can have begun so long ago */
+export const SHARED_MS = 30_000;
 /** positions whose holder the one big question does not name are asked one by one: the largest first, so many at most. And so many questions at once */
 const ONE_BY_ONE = 60, AT_ONCE = 8;
 /** ... and when that question failed, and more than this part of the money is without a name, nothing is said */
@@ -235,10 +237,11 @@ async function staysAt(ask: Ask, pool: string, { a, dex }: Sight): Promise<Stays
 
 /** what is known of a pool: the last answer, with the pool as it was at that look (as it says itself, and as the asker saw it); and a look that is out now */
 interface At { price: number; depth: number; mark?: Mark }
-interface Known { last?: At & { at: number; stays: Stays }; going?: At & { stays: Promise<Stays> }; failedAt?: number }
+interface Known { last?: At & { at: number; stays: Stays }; going?: At & { at: number; stays: Promise<Stays> }; failedAt?: number }
 const known = new Map<string, Known>();
 export const resetOwners = (): void => known.clear();
-const keep = (pool: string, k: Known): void => { known.delete(pool); known.set(pool, k); if (known.size > KEPT) known.delete(known.keys().next().value!); };
+/** THE record of a pool: made once and then changed in place, never copied. A look that is out writes into it when it comes back, however many asked or failed meanwhile */
+const recordOf = (pool: string): Known => { const k = known.get(pool) ?? {}; known.delete(pool); known.set(pool, k); if (known.size > KEPT) known.delete(known.keys().next().value!); return k; };
 const near = (a: number, b: number, part: number): boolean => Math.abs(a - b) <= part * Math.min(a, b);
 const same2 = (a: Mark, b: Mark): boolean => near(a.price, b.price, PRICE_NEAR) && near(a.depth, b.depth, DEPTH_NEAR);
 /** THE RULE: an answer is only ever used for the pool as it was when it was given. By the pool's own word, and by the asker's own prices too where he has some: one that was given without those is none for him */
@@ -247,20 +250,21 @@ const speaksFor = (then: At, now: At): boolean => same2(then, now) && (!now.mark
 export const knownStays = (pool: string, now = Date.now(), mark?: Mark): Stays | undefined => { const k = known.get(pool)?.last; return k && mark && k.mark && now - k.at < OWNERS_MS && same2(k.mark, mark) ? k.stays : undefined; };
 /**
  * A pool's owners. The pool itself is read each time, before anything that is known is used: is it still at the price and the depth of the last answer, that holds; or of a look that is out now, all who ask
- * share it; else there is a new look. That goes on when nobody waits any more. A look that fails is no answer, and no older one takes its place.
+ * share it (one that began no longer ago than SHARED_MS); else there is a new look. That goes on when nobody waits any more, and its answer is kept unless a look that began later has answered already.
+ * A look that fails is no answer, and no older one takes its place.
  * `most`: as old may a kept answer be (0: a new look, whatever is known). `mark`: the pool as the asker sees it now
  */
 export async function checkOwners(pool: string, f: Fetch = fetch, now = Date.now(), most = OWNERS_MS, mark?: Mark): Promise<Stays> {
-  const ask = askOf(f), had = known.get(pool), rests = (k?: Known): boolean => !k?.going && k?.failedAt !== undefined && now - k.failedAt < REST_MS, rest = () => new UpstreamError("mainnet RPC: the owners could not be read a moment ago");
-  if (rests(had) && !had!.last) throw rest();
-  const sight = await sightOf(ask, pool).catch((e: unknown) => { keep(pool, { ...known.get(pool), failedAt: now }); throw e; }), here: At = { price: sight.price, depth: sight.depth, mark }, k = known.get(pool) ?? {};
+  const ask = askOf(f), k = recordOf(pool), rests = (): boolean => !k.going && k.failedAt !== undefined && now - k.failedAt < REST_MS, rest = () => new UpstreamError("mainnet RPC: the owners could not be read a moment ago");
+  if (rests() && !k.last) throw rest();
+  const sight = await sightOf(ask, pool).catch((e: unknown) => { k.failedAt = now; throw e; }), here = { price: sight.price, depth: sight.depth, mark, at: now };
   if (k.last && now - k.last.at < most && speaksFor(k.last, here)) return k.last.stays;
-  if (k.going && speaksFor(k.going, here)) return k.going.stays;
-  if (rests(k)) throw rest();
-  const mine: NonNullable<Known["going"]> = { ...here, stays: staysAt(ask, pool, sight).then(
-    // the pool moved meanwhile and somebody else began a look at the new price: what is kept is that one's
-    (stays) => { if (k.going === mine) { k.last = { ...here, at: now, stays }; k.failedAt = undefined; } return stays; },
-    (e: unknown) => { if (k.going === mine) k.failedAt = now; throw e; },
-  ).finally(() => { if (k.going === mine) k.going = undefined; }) };
-  k.going = mine; keep(pool, k); return mine.stays;
+  if (k.going && now - k.going.at < SHARED_MS && speaksFor(k.going, here)) return k.going.stays;
+  if (rests()) throw rest();
+  // the answer, the price and depth it is for and the moment it began are one thing: they come from the look itself, and are written down together
+  const over = (): boolean => { const last = k.going === mine; if (last) k.going = undefined; return last; }, mine: NonNullable<Known["going"]> = { ...here, stays: staysAt(ask, pool, sight).then(
+    (stays) => { over(); if (!k.last || k.last.at <= now) { k.last = { ...here, stays }; k.failedAt = undefined; } return stays; },
+    (e: unknown) => { if (over()) k.failedAt = now; throw e; },
+  ) };
+  k.going = mine; return mine.stays;
 }

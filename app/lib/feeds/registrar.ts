@@ -537,7 +537,8 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
       : says && price && apart(chainPrice, price, FEED_OFF) ? [OFF] : null;
     // the feed's price is of this second, and what the pools were at a minute ago says nothing against it: before a running feed is refused they are looked at once more, now
     if (says && no && ttl === undefined) return look(AT_ONCE_MS);
-    if (no) refusals.set(e.f, { until: now + REFUSED_KEPT_MS, reasons: no }); else refusals.delete(e.f); // also when nobody waits for this answer any more
+    // also when nobody waits for this answer any more. What the owners say is not remembered here: they are asked anew each time, also when the token services are away
+    if (no && !held) refusals.set(e.f, { until: now + REFUSED_KEPT_MS, reasons: no }); else if (!no) refusals.delete(e.f);
     return { ...v, no, own, priceUsd: listedOf(e, pools)[0]?.priceUsd ?? f!.jupPriceUsd ?? null };
   });
   const looked = look().catch((x: unknown) => { ownBusy = x instanceof UpstreamError && !!x.own; return null; });

@@ -47,7 +47,7 @@ describe("the pools of the feeds that run", () => {
     const e = feed("wp"); is[at(e)] = BAD; await look([e]); for (let i = 0; i < 5; i++) { now += 3 * HOUR; await look([e]); expect(isHeld(e)).toBe(false); } expect(asked).toHaveLength(6); await pass([e], 80 * MIN); expect(isHeld(e)).toBe(true); now += 9 * HOUR; await look([e]); expect(isHeld(e), "a pause goes on until a good look").toBe(true);
   });
   it("a look that fails changes nothing, in either direction, and is repeated", async () => {
-    const e = feed("wp"); is[at(e)] = BAD; await pass([e], 30 * MIN); const k = asked.length; is[at(e)] = new Error("no node"); await pass([e], 11 * MIN); expect(asked.length).toBeGreaterThan(k); expect(isHeld(e)).toBe(false); await pass([e], 3 * HOUR); expect(isHeld(e), "only bad ones count").toBe(false);
+    const e = feed("wp"); is[at(e)] = BAD; await pass([e], 30 * MIN); const k = asked.length; is[at(e)] = new Error("no node"); await pass([e], 16 * MIN); expect(asked.length).toBeGreaterThan(k); expect(isHeld(e)).toBe(false); await pass([e], 3 * HOUR); expect(isHeld(e), "only bad ones count").toBe(false);
     is[at(e)] = BAD; await pass([e], 80 * MIN); expect(isHeld(e)).toBe(true); is[at(e)] = new Error("no node"); await pass([e], 3 * HOUR); expect(isHeld(e)).toBe(true); expect(said).toHaveLength(1);
   });
   it("with the owners as they are read: a good answer carries a feed for six hours at most, and not at another price or depth; the pool itself is asked every ten minutes", async () => {
@@ -69,9 +69,16 @@ describe("the pools of the feeds that run", () => {
     vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://store.test"); vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "t");
     try {
       const e = feed("wp"); is[at(e)] = BAD; await pass([e], 80 * MIN); expect(isHeld(e)).toBe(true); expect([...h.store.keys()]).toEqual([expect.stringContaining(at(e))]); expect(h.ttl).toBeGreaterThan((2 * AGAIN_MS[1]) / 1000);
-      resetWatch(); is[at(e)] = GOOD; await look([e]); expect(isHeld(e), "its own look has to be bad too").toBe(false); resetWatch(); is[at(e)] = BAD; await look([e]); expect(isHeld(e)).toBe(true);
-      resetWatch(); h.away = true; await look([e]); expect(isHeld(e)).toBe(false); await pass([e], 80 * MIN); expect(isHeld(e)).toBe(true); h.away = false; is[at(e)] = GOOD; await pass([e], 16 * MIN); expect(h.store.size).toBe(0);
+      resetWatch(); await look([e]); expect(isHeld(e)).toBe(true); resetWatch(); is[at(e)] = GOOD; await look([e]); expect(isHeld(e), "its own look has to be bad too").toBe(false);
+      is[at(e)] = BAD; resetWatch(); h.away = true; await look([e]); expect(isHeld(e)).toBe(false); await pass([e], 80 * MIN); expect(isHeld(e)).toBe(true); h.away = false; is[at(e)] = GOOD; await pass([e], 16 * MIN); expect(h.store.size).toBe(0);
     } finally { vi.unstubAllEnvs(); h.away = false; h.store.clear(); }
+  });
+  it("a good look takes back what another instance has said, also when that one is gone: the next bad look begins an hour of its own", async () => {
+    vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://store.test"); vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "t");
+    try {
+      const e = feed("wp"); is[at(e)] = BAD; await pass([e], 80 * MIN); expect(isHeld(e)).toBe(true); resetWatch(); is[at(e)] = GOOD; now += 5 * MIN; await look([e]); expect(h.store.size).toBe(0);
+      is[at(e)] = BAD; await pass([e], 50 * MIN); expect(isHeld(e)).toBe(false); await pass([e], 40 * MIN); expect(isHeld(e)).toBe(true);
+    } finally { vi.unstubAllEnvs(); h.store.clear(); }
   });
   it("a node that has no look for a day: we are told once, nothing is held, and it is over with the next answer", async () => {
     const e = feed("wp"); await look([e]); is[at(e)] = new Error("no node"); await pass([e], 23 * HOUR, 5 * MIN); expect(said).toEqual([]); await pass([e], 11 * HOUR, 5 * MIN); expect(isHeld(e)).toBe(false); expect(said).toEqual([expect.stringMatching(new RegExp(`ALERT kind=pool_owners_unread feed=${e.f} token=TKN`))]);
@@ -99,6 +106,9 @@ describe("the pools of the feeds that run", () => {
   it("one round at a time, a dozen pools a round, and all have their turn", async () => {
     const many = Array.from({ length: 30 }, () => feed("wp")); await Promise.all([look(many), look(many)]); expect(asked).toHaveLength(12);
     await look(many); await look(many); await look(many); expect(new Set(asked.map(([p]) => p)).size).toBe(30); expect(asked).toHaveLength(30);
+  });
+  it("few visits, more pools than a round has room for: those who have waited longest are next, and none is left out", async () => {
+    for (const each of [11, 20, 29]) { resetWatch(); const many = Array.from({ length: 26 }, () => feed("wp")); await pass(many, 2 * HOUR, each * MIN); for (const e of many.slice(12)) is[at(e)] = BAD; asked = []; await pass(many, 3 * each * MIN, each * MIN); expect(new Set(asked.map(([p]) => p)).size).toBe(26); }
   });
   it("the feed list says it, for that feed alone", async () => {
     const e = feed("wp"), ok = feed("wp"); is[at(e)] = BAD; await pass([e, ok], 80 * MIN); h.feeds = [e, ok].map((event) => ({ event, createdAt: 1 }));

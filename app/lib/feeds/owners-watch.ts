@@ -30,6 +30,8 @@ const FINE: Stays = { one: 1, three: 1 };
 
 interface Seen { next: number; /** the last look that answered, and what it said */ last?: number; stays?: Stays; /** since then every look was bad */ bad?: number; held?: boolean; /** since then every look failed */ failing?: number }
 const seen = new Map<string, Seen>(), told = new Set<string>(), unread = new Set<string>();
+/** those who have waited longest come first, or few visits would always look at the same ones */
+const dueAt = (pool: string): number => seen.get(pool)?.next ?? 0;
 let busy = false;
 export const resetWatch = (): void => { seen.clear(); told.clear(); unread.clear(); busy = false; };
 
@@ -40,7 +42,7 @@ export const isHeld = (e: FeedEvent): boolean => emptiable(e, [], heldStays) !==
 
 /** what one look makes of what was known */
 async function after(pool: string, was: Seen, stays: Stays, t: number): Promise<Seen> {
-  if (!canBeEmptied({ stays } as PoolFact, KEPT_STAYS)) { if (was.held) await sayHeld(pool, false); return { stays, last: t, next: t + STILL_MS }; }
+  if (!canBeEmptied({ stays } as PoolFact, KEPT_STAYS)) { await sayHeld(pool, false); return { stays, last: t, next: t + STILL_MS }; }
   const bad = was.bad !== undefined && t - was.last! <= GAP_MS ? was.bad : t, held = !!was.held || t - bad >= BAD_FOR_MS || (await heldElsewhere(pool));
   if (held) await sayHeld(pool, true);
   return { stays, last: t, bad, held, next: t + randomInt(AGAIN_MS[0], AGAIN_MS[1] + 1) };
@@ -51,7 +53,7 @@ export async function watchOwners(feeds: readonly FeedEvent[], check: (pool: str
   if (busy) return; busy = true;
   try {
     // a pool that we let in by name is not paused whoever owns it: nobody looks
-    const pools = [...new Set(feeds.flatMap((e) => e.p.filter(([dex, at]) => dex !== "md" && !byName(e.m, at)).map(([, at]) => at)))], due = pools.filter((p) => (seen.get(p)?.next ?? 0) <= now()).slice(0, A_ROUND);
+    const pools = [...new Set(feeds.flatMap((e) => e.p.filter(([dex, at]) => dex !== "md" && !byName(e.m, at)).map(([, at]) => at)))], due = pools.filter((p) => dueAt(p) <= now()).sort((a, b) => dueAt(a) - dueAt(b)).slice(0, A_ROUND);
     for (const p of seen.keys()) if (!pools.includes(p)) seen.delete(p);
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
       for (let p = due.shift(); p; p = due.shift()) {
