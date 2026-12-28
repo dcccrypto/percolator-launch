@@ -18,14 +18,14 @@ export function priceNow(prices: readonly bigint[], mark: bigint): bigint {
   return middle([...prices].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 }
 
-/** the pool as the program will see it for this order: priced at `base`, and never larger than the token's cap (the crowd fee counts from the smaller of the two) */
+/** the pool as the program will see it for this order: filled from `base`, its room and the margin counted at the market's own price, and never larger than the token's cap (the crowd fee counts from the smaller of the two) */
 export function pricedInput(i: LimitsInput | null | undefined, base: bigint, capUsd: bigint | null | undefined, held: bigint): LimitsInput | null {
   if (!i) return null;
-  return { ...i, ...(capUsd && capUsd > 0n ? { capUsd } : {}), market: { ...i.market, markPrice: base }, taker: { signed: held, recSigned: held } };
+  return { ...i, ...(capUsd && capUsd > 0n ? { capUsd } : {}), mark: i.mark ?? i.market.markPrice, market: { ...i.market, markPrice: base }, taker: { signed: held, recSigned: held } };
 }
 
 /** bps of `now`, against the trader: `offBps` is how much worse the fill is than the price now (below 0 = better), `totalBps` that and the fee. `usd`: the same in money, for the size */
-export interface Expected { px: bigint; now: bigint; offBps: bigint; spreadBps: bigint; crowdBps: bigint; feeBps: bigint; totalBps: bigint; usd: bigint; opens: boolean; /** how full its side is after it, which is what `crowdBps` is charged by; null = it opens nothing */ use: SideUse | null }
+export interface Expected { px: bigint; now: bigint; offBps: bigint; spreadBps: bigint; crowdBps: bigint; feeBps: bigint; totalBps: bigint; usd: bigint; opens: boolean; /** how full its side is after it, which is what `crowdBps` is charged by (over the whole order: of one that turns a position round only the part that opens pays it); null = it opens nothing */ use: SideUse | null }
 export interface Ask { limits: LimitsInput | null | undefined; prices: readonly bigint[]; mark: bigint; capUsd: bigint | null | undefined; held: bigint; buys: boolean; qty: bigint; feeBps: bigint }
 
 /** the side once `opening` more contracts are held there, against the most it may hold: the two figures `previewOrder` reads the size cost from */

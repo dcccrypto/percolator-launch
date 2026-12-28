@@ -10,6 +10,7 @@ import { ourCfgs, recordOfNow } from "@/lib/engine/addons/launcher/reads";
 import { RENT_TOO_MUCH, launchTokenFlow, type TokenLaunchDeps } from "@/lib/engine/addons/token-launch/flow";
 import { __clearProofsForTest, discoverRelayCfg, feedProofOf } from "@/lib/engine/addons/views/rc";
 import { addonRoles } from "@/lib/engine/pin";
+import { fileConnection } from "@/lib/engine/first-look";
 import { invalidateReads } from "@/lib/engine/poll";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -310,6 +311,10 @@ describe("a market that was closed and made again at the same address", () => {
     const all = dep([s.cfgKey, other]);
     expect((await ourCfgs(all)).map(String)).toEqual([String(now), String(s.cfgKey)]);
     expect([...(await readEarnings(all, [s.rec1])).keys()]).toEqual([s.market.toBase58()]); expect(await planPayoutFirst(all, { market: s.market, payer: s.creator })).not.toBeNull();
+    // aw13-app-1227: the page file is read first, and it may not hold the older config. The live lists that come behind it must not fail with it, nor keep a list from a node that did not know the account yet
+    const late = { ...all, dep: { ...all.dep, launcher: { ...all.dep.launcher, older: [s.cfgKey] } } }, look = { ...late, conn: fileConnection({ v: 1, at: Date.now(), entries: {} }) };
+    invalidateReads(); const [file, live] = await Promise.allSettled([ourCfgs(look), ourCfgs(late)]); expect(file.status).toBe("rejected"); expect(live).toMatchObject({ status: "fulfilled", value: [now, s.cfgKey] });
+    const had = s.accounts.get(s.cfgKey.toBase58())!; s.accounts.delete(s.cfgKey.toBase58()); invalidateReads(); expect(await ourCfgs(late)).toEqual([now]); s.accounts.set(s.cfgKey.toBase58(), had); expect(await ourCfgs(late)).toEqual([now, s.cfgKey]);
     // control: a manifest that names only the new one
     invalidateReads(); expect((await readEarnings(dep(), [s.rec1])).size).toBe(0); expect(await planPayoutFirst(dep(), { market: s.market, payer: s.creator })).toBeNull();
   });

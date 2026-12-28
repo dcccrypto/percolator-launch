@@ -125,6 +125,8 @@ const poolFlights = new Map<string, Promise<string | null>>();
 const candleFlights = new Map<string, Promise<CandleData[]>>();
 /** new mints a minute that one caller may have looked up */
 const coldMints = callerAllowance(20);
+/** batches of candles a minute that one caller may have fetched: a chart that is scrolled back takes one at a time, and without this one address could use up the month of the site's own key */
+const fetches = callerAllowance(30);
 
 /** [unixSeconds, open, high, low, close, volume] — GeckoTerminal's OHLCV row shape. */
 type GeckoOhlcvBar = [number, number, number, number, number, number];
@@ -315,6 +317,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
       );
     }
 
+    if (!candleFlights.has(cacheKey) && !fetches.take(getClientIp(req))) return NextResponse.json({ candles: cached?.candles ?? [], poolAddress: pool, cached: !!cached }, { headers: { ...NO_STORE_HEADERS, "Retry-After": "60" } });
     const candles = await joinFlight(candleFlights, cacheKey, () => fetchCandles(pool, canonicalMint, timeframe, aggregate, limit, before));
     if (candles.length > 0) {
       boundedSet(candleCache, cacheKey, { candles, at: Date.now() }, CACHE_MAX_ENTRIES);

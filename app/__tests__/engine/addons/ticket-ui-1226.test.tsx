@@ -70,10 +70,10 @@ describe("a working button", () => {
   it("keeps the words it was pressed with when the seat appears half-way, says what it does, and may grow with them", () => {
     const view = (d: SeatDesk) => <SeatTicket it={item()} d={d} buys setBuys={() => {}} />;
     const r = render(view(desk()));
-    fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "50" } });
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "100" } });
     const button = () => screen.getByTestId("seat-submit") as HTMLButtonElement, pressed = button().textContent!;
-    expect(pressed).toMatch(/^Deposit \$100.* and long RAY · \$/);
-    // the deposit has landed, the order is still out: the page would now say "Allow and long"
+    expect(pressed).toMatch(/^Buy \$(99\.\d\d) RAY$/); // $100 leaves the wallet, fee and spread inside it
+    // the money has landed, the order is still out: the page would now work the order out of the money that is here
     r.rerender(view(desk({ view: seat(), busy: "buy" })));
     expect(button().textContent).toContain(pressed);
     expect(button().textContent).toContain("Confirm in wallet");

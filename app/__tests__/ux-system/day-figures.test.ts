@@ -7,7 +7,7 @@ vi.mock("@/lib/engine/indexer-url", () => ({ indexerUrl: () => null }));
 vi.mock("@/lib/engine/index/volume", () => ({ readDayVolume: async () => ({}) }));
 vi.mock("@/lib/server-rpc", () => ({ getServerConnection: () => ({}) }));
 vi.mock("@/app/api/lean/faucet/core", () => ({ clusterAllowsFaucet: () => true }));
-vi.mock("@/lib/feeds/collect", () => ({ jupSearch: async () => [{ id: "MINT", change24h: 5, change6h: 1, change1h: 0, change5m: 0 }] }));
+vi.mock("@/lib/feeds/collect", () => ({ jupByMints: async () => [{ id: "MINT", change24h: 5, change6h: 1, change1h: 0, change5m: 0 }] }));
 vi.mock("@/lib/feeds/feed-log", () => ({ readFeedLog: async () => { if (h.fail) throw new Error("429"); return [{ event: { m: "MINT" } }]; } }));
 vi.mock("@/lib/feeds/registrar", () => ({ readIds: () => ({}) }));
 vi.mock("@/lib/engine/index/candles", () => ({ INDEX_SYMBOLS: ["BTC"], indexCandles: async () => ({ candles: [] }), statsOf: () => ({ last: 1, change24h: 0, high24h: 1, low24h: 1 }) }));

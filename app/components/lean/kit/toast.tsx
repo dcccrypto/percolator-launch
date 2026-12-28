@@ -51,7 +51,7 @@ export const ToastCard: FC<{ t: ToastState; onClose?: () => void }> = ({ t, onCl
         <div className="min-w-0 flex-1">
           <div className={`font-semibold ${t.plain ? "[overflow-wrap:anywhere]" : "truncate"}`}>{t.title}</div>
           {t.plain && !t.text ? null : <div className="text-soft">{t.text ?? NOW[t.stage]}</div>}
-          {bad && !t.plain ? <div className="mt-0.5">{t.moved === null || t.moved === undefined ? "It may still go through. Look at your position before you try again." : t.moved ? "Money moved: look at your position." : "No money moved."}{t.next ? ` ${t.next}` : ""}</div> : null}
+          {bad && !t.plain ? <div className="mt-0.5">{t.moved === null || t.moved === undefined ? "It may still go through. Look at your position before you try again." : t.moved ? "Money moved. Look at what you have in this market." : "No money moved."}{t.next ? ` ${t.next}` : ""}</div> : null}
           {t.href ? <a href={t.href} target="_blank" rel="noreferrer" className="relative text-act hover:underline before:absolute before:-inset-2 before:content-['']">View transaction</a> : null}
         </div>
         {onClose ? <IconButton icon="close" size="s" label="Dismiss" onClick={onClose} /> : null}

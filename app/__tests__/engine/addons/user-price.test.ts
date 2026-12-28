@@ -1,7 +1,7 @@
 /** What a token market says about its price and its room, checked against the program's rules (FeedCheck, FeedRelay stepBps) and at their edges. */
 import { describe, it, expect } from "vitest";
 import { Keypair } from "@solana/web3.js";
-import { FEED_AGE, capLine, capRoom, markAfterUpdate, priceAgeText, tokenPrice, type MarkNow } from "@/lib/engine/addons/views/user-price";
+import { FEED_AGE, markAfterUpdate, priceAgeText, tokenPrice, type MarkNow } from "@/lib/engine/addons/views/user-price";
 import { FEED_SIZE } from "@/lib/feeds/client";
 
 const U = 1_000_000n, NOW = 10_000n, prog = Keypair.generate().publicKey;
@@ -44,14 +44,6 @@ describe("the mark after one update", () => {
   });
 });
 
-describe("the room under the token's cap", () => {
-  const cap = { capUsd: 1_000n * U };
-  it("counts what a side holds, rounded against the user, never below zero", () => { expect([capRoom(cap, U, 400n * U), capRoom(cap, U + 1n, 1n), capRoom(cap, U, 5_000n * U)]).toEqual([600n * U, 1_000n * U - 2n, 0n]); });
-  it("says it before the press: fits, too much, full", () => {
-    expect(capLine(undefined, U, 0n, U)).toBeNull(); expect(capLine(cap, U, 400n * U, 600n * U)).toBeNull();
-    expect(capLine(cap, U, 400n * U, 601n * U)).toMatch(/^Only \$600 of the \$1,000 limit on this side is free/); expect(capLine(cap, U, 1_000n * U, U)).toMatch(/^This side of the market is full: \$1,000/);
-  });
-});
 
 it("the age in words", () => {
   const said = [null, 0n, 100n, 100_000n, 10_000_000n].map((ageSlots) => priceAgeText({ ageSlots }));

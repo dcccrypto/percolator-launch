@@ -3,13 +3,14 @@
 import { expect, it, vi } from "vitest";
 import { Connection, PublicKey } from "@solana/web3.js";
 
+const made = vi.hoisted(() => ({ conn: null as object | null }));
 const PROG = new PublicKey("11111111111111111111111111111111");
 vi.mock("@/lib/engine/loader", () => ({ createEngineAdapter: async () => ({ info: async () => {}, getVault: async () => null }) }));
 vi.mock("@/lib/engine/addons/loader", () => ({ createAddonsContext: async (conn: Connection) => ({ ctx: { conn, dep: { launcher: {} } } }) }));
 vi.mock("@/lib/engine/addons/views/read", async () => {
   const { rentFor } = await vi.importActual<typeof import("@/lib/engine/rent")>("@/lib/engine/rent");
-  const { sharedRead } = await vi.importActual<typeof import("@/lib/engine/poll")>("@/lib/engine/poll");
-  return { listIncomplete: () => false, readMarketItems: async (ctx: { conn: Connection }) => { await rentFor(ctx.conn, 272); return sharedRead("gpa:test", 60_000, () => ctx.conn.getProgramAccounts(PROG)); } };
+  const { sharedRead, readsOf } = await vi.importActual<typeof import("@/lib/engine/poll")>("@/lib/engine/poll");
+  return { listIncomplete: () => false, readMarketItems: async (ctx: { conn: Connection }) => { await rentFor(ctx.conn, 272); made.conn = ctx.conn; await sharedRead(`${readsOf(ctx.conn)}own`, 3_600_000, async () => 1); return sharedRead("gpa:test", 60_000, () => ctx.conn.getProgramAccounts(PROG)); } };
 });
 vi.mock("@/lib/engine/addons/token-launch", () => ({ tokenLaunchEnv: (ctx: { conn: Connection }) => ctx.conn.getAccountInfo(PROG) }));
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
@@ -19,6 +20,14 @@ it("the second file built within a minute holds the program scans and the rent s
   const rpc = (async (_u: unknown, i?: RequestInit) => { const q = JSON.parse(String(i?.body)) as { id: string; method: string }; return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: q.method === "getMinimumBalanceForRentExemption" ? 2_032_000 : [] }), { headers: { "content-type": "application/json" } }); }) as typeof fetch;
   const build = () => buildSnapshot({ connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never }), manifest: {} });
   for (const snap of [await build(), await build()]) for (const m of ["getProgramAccounts:", "getMinimumBalanceForRentExemption:"]) expect(Object.keys(snap.entries).some((k) => k.startsWith(m)), m).toBe(true);
+});
+
+it("what a file read for itself is let go when the file is built, also when it fails: a server that builds one every 3 s must not keep them all (aw13, note 4)", async () => {
+  const { readsOf, sharedRead } = await import("@/lib/engine/poll"), kept = async () => { let asked = false; await sharedRead(`${readsOf(made.conn!)}own`, 3_600_000, async () => { asked = true; return 1; }); return !asked; };
+  const rpc = (async (_u: unknown, i?: RequestInit) => { const q = JSON.parse(String(i?.body)) as { id: string; method: string }; return new Response(JSON.stringify({ jsonrpc: "2.0", id: q.id, result: [] }), { headers: { "content-type": "application/json" } }); }) as unknown as typeof fetch;
+  await buildSnapshot({ connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(rpc) as never }), manifest: {} }); expect(await kept()).toBe(false);
+  const no = (async (_u: unknown, i?: RequestInit) => (String(i?.body).includes("getProgramAccounts") ? new Response("{}", { status: 500 }) : rpc(_u as never, i))) as unknown as typeof fetch;
+  await buildSnapshot({ deadline: 0, connect: (wrap) => new Connection("http://rpc.test", { fetch: wrap(no) as never, disableRetryOnRateLimit: true }), manifest: {} }).catch(() => null); expect(await kept()).toBe(false);
 });
 
 it("a read the RPC refuses for a moment is asked again: the file is built with one call more, not started over", async () => {

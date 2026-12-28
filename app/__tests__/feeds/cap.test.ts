@@ -81,7 +81,9 @@ describe("which pools are listed: two must agree all the time, of three the midd
   });
   it("three when there are three, another dex before the same one", () => {
     const [a, b, c, d] = [usd(400_000, "wp"), usd(300_000, "wp"), usd(200_000, "m2"), usd(100_000, "rc")];
-    expect(run([a, b, c, d]).pools).toEqual([a, c, d]);
+    expect(run([a, b, c, d]).pools).toEqual([a, c, b]); // the two beside the first hold as much as it does: whoever owns both could else set the middle price for less
+    const e = usd(200_000, "rc"); expect(run([a, b, c, e]).pools).toEqual([a, c, e]);
+    expect(run([a, c, d]).pools).toEqual([a]); expect(run([usd(60_000, "wp"), usd(16_000, "m2"), usd(16_000, "rc")]).pools).toHaveLength(2);
     expect(run([a, b, c]).pools).toEqual([a, c, b]);
     expect(run([a, b, usd(99_999, "m2")]).pools).toEqual([a]); // under a quarter of the first: no source
     expect(run([a, b, usd(200_000, "m2", { priceUsd: 0.0103 })]).pools).toEqual([a]);

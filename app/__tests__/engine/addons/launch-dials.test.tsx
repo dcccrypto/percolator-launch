@@ -107,7 +107,7 @@ describe("the picture follows the dials", () => {
   });
   it("with a part for the liquidity the page says all four, and the net counts the liquidity's part", () => {
     render(<LaunchSettings terms={terms} depthUsd={null} lp="1000" setLp={vi.fn()} buf="200" setBuf={vi.fn()} spreadBps={100} setSpread={vi.fn()} maxLevX100={undefined} setMaxLev={vi.fn()} split={{ protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n, bufDelay: 100n, bufCooldown: 100n }} busy={false} />);
-    expect(screen.getByTestId("launch-split").textContent).toBe("Fees: your liquidity 48%, you 16%, buffer 16%, protocol 20%");
+    expect(screen.getByTestId("launch-split").textContent).toBe("Fees: your vault 48%, you 16%, insurance fund 16%, protocol 20%");
     expect(screen.getByTestId("launch-earn-net").textContent).toBe("+$10.28"); // $10 spread + $0.32 to claim + $0.96 into the liquidity - $1 of fee the liquidity pays
   });
   it("no place for a choice of where the fees go: there is one split (decided 26 Dec)", () => {
@@ -121,7 +121,7 @@ describe("how much traders can hold, in words", () => {
   const help = () => { fireEvent.click(screen.getByRole("button", { name: /traders can hold/i })); return text("launch-cap"); };
   it("follows what the token's pools hold and trade, starts small and grows", () => {
     open(); const t = help();
-    expect(t).toContain("It follows what the token's own pools hold and trade."); expect(t).toContain("The room starts small and grows by a tenth of its target each hour."); expect(t).toContain("On devnet $200 is open at once, for test only.");
+    expect(t).toContain("It follows what the token's own pools hold and trade."); expect(t).toContain("The room starts small and grows by a tenth of its target each hour."); expect(t).toContain("On devnet up to $200 is open at once, for test only.");
     expect(t).not.toMatch(/[—–]|Jupiter/); expect(t).not.toContain("test only:");
   });
   it("says test only when the test floor is what decided", () => {

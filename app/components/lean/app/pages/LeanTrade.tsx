@@ -139,7 +139,6 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
           : it && looking && it.trading?.stage === "no-risk" && it.markPrice === 0n && !it.riskCfg ? <Pad><Empty testid="lean-trade-opening" title="Your market is open. It shows up here within a few seconds." /></Pad>
           : it === null && want && there === undefined ? <TradeFrame />
-          : it === null && there === "before" ? <Pad><Empty testid="lean-trade-before" title="This market is not open any more." action={<ButtonLink kind="act" href="/portfolio">Portfolio</ButtonLink>}>If you have money in it, you can take it out from your portfolio.</Empty></Pad>
           : it === null && looking && there !== "nothing" ? <Pad><Empty testid="lean-trade-looking" title="This market is new. It opens here within a few seconds." /></Pad>
           : it === null ? <Pad><Empty mascot testid="lean-trade-not-found" title={want ? "There is no market at this address." : listPartial(m.items) ? "Markets could not be loaded right now. Retrying." : "No markets yet."} action={<ButtonLink kind="act" href={want ? "/markets" : "/create"}>{want ? "Browse markets" : "Launch the first one"}</ButtonLink>} /></Pad>
           : <Terminal page={page} it={it} />}

@@ -31,16 +31,17 @@ afterEach(() => { cleanup(); __forgetTypedForTest(); });
 
 describe("01: the liquidation price is called that", () => {
   it("4x long with $100: 'Liquidation at', and nowhere that everything is lost there", () => {
-    show(); fireEvent.change(el("seat-lever"), { target: { value: "4" } });
+    show(); fireEvent.change(el("seat-money"), { target: { value: "100" } }); fireEvent.change(el("seat-lever"), { target: { value: "4" } });
     expect(rowName("seat-liq")).toBe("Liquidation at");
     expect(screen.getByTestId("seat-ticket").textContent).not.toMatch(/lose everything/i);
     // why: at that price the account still holds the maintenance margin, about a third of the money put in
-    const liq = num("seat-liq"), size = Number(el("seat-size-input").value) / (Number(P) / 1e6), left = num("seat-margin") - size * (Number(P) / 1e6 - liq);
+    const liq = num("seat-liq"), size = Number(/\$([\d,.]+)/.exec(text("seat-size"))![1]!.replace(/,/g, "")) / (Number(P) / 1e6), left = num("seat-margin") - size * (Number(P) / 1e6 - liq);
     expect(left).toBeGreaterThan(30);
     expect(Math.abs(left - 0.1 * size * liq)).toBeLessThan(1);
   });
   it("where the money covers the whole position there is no such price, and it is not called a total loss either", () => {
-    show(); fireEvent.change(el("seat-size-input"), { target: { value: "50" } });
+    show(); fireEvent.change(el("seat-money"), { target: { value: "50" } });
+    expect(text("seat-size")).toMatch(/^\$(49|50)\./);
     expect(text("seat-liq")).toBe("none");
     expect(rowName("seat-liq")).toBe("Liquidation price");
   });
@@ -50,7 +51,7 @@ describe("04: how far the fill is from the price now stands beside 'You get in a
   it("long: above, on the page from the start, and it is the distance of the price shown from the price now", () => {
     show();
     for (const start of [true, false]) {
-      if (!start) fireEvent.change(el("seat-lever"), { target: { value: "4" } });
+      if (!start) { fireEvent.change(el("seat-money"), { target: { value: "100" } }); fireEvent.change(el("seat-lever"), { target: { value: "4" } }); }
       expect(visible(screen.getByTestId("seat-off"))).toBe(true);
       expect(rowName("seat-off")).toBe("You get in at");
       expect(screen.getByTestId("seat-off").closest("dd")).toBe(screen.getByTestId("seat-expected").closest("dd"));

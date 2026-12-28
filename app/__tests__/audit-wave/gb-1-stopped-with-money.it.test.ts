@@ -19,7 +19,7 @@ import { SDK, U, realWorld } from "../engine/addons/real-world";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world has no types here */
 type Any = any;
-const { launcher: L } = companions, STEPS = ["make the market's accounts", "create the market and its loss buffer", "set its price", "open the market"], HAS = 5_000n * U, LP = 1_000n * TU;
+const { launcher: L } = companions, STEPS = ["make the market's accounts", "create the market and its insurance fund", "set its price", "open the market"], HAS = 5_000n * U, LP = 1_000n * TU;
 const people = async () => {
   const s = await realWorld(), { w, x, conn, ctx } = s, creator = Keypair.generate(), mint = ctx.lean.deployment.quoteMint; w.fund(creator.publicKey);
   const ata = getAssociatedTokenAddressSync(mint, creator.publicKey); w.send([createAssociatedTokenAccountIdempotentInstruction(creator.publicKey, ata, creator.publicKey, mint), createTransferInstruction(w.tokenAccount(creator.publicKey, HAS), ata, creator.publicKey, HAS)], [creator]).must();
@@ -52,7 +52,7 @@ describe.skipIf(!SDK)("a stopped launch that has money in it", () => {
 
   it("silent price servers: it says that the market is there, and Finish launch opens that one", async () => {
     const { p, u, record, had } = await stopped(); p.w.warp(400n); const r = await p.press({ resume: record, deps: clock() });
-    expect(r.stage).toBe(`The price servers have not agreed on a price for this token yet. ${GO_ON_BUFFERED}`); expect(p.usdc()).toBe(had);
+    expect(r.stage).toBe(`No agreed price yet. ${GO_ON_BUFFERED}`); expect(p.usdc()).toBe(had);
     alive(p); expect(await p.press({ resume: record, deps: clock() })).toMatchObject({ stage: "ready", record }); expect(had - p.usdc()).toBe(LP); expect(p.shares(new PublicKey(u.launch.market))).toBeGreaterThan(0n);
   }, 60_000);
   it("the page is left in the wait: the same", async () => {
@@ -70,7 +70,7 @@ describe.skipIf(!SDK)("a stopped launch that has money in it", () => {
   }, 60_000);
   it("only its accounts are there: no word of a buffer, and none of a new launch", async () => {
     const p = await people(); stopAt(p, 1); await p.press(); const [u] = await p.left(); expect(u!.state.stage).toBe("made"); p.w.warp(400n); const record = u!.launch.record;
-    expect((await p.press({ resume: record, deps: clock() })).stage).toBe(`The price servers have not agreed on a price for this token yet. ${GO_ON_MADE}`);
+    expect((await p.press({ resume: record, deps: clock() })).stage).toBe(`No agreed price yet. ${GO_ON_MADE}`);
     expect((await p.press({ resume: record, deps: { feed: async () => ({ status: "refused", reasons: ["No."] }) } })).stage).toBe(`No. ${REFUSED_MADE}`);
     alive(p); expect((await token(p, u!.launch.mint, clock())).stage).toBe("ready"); // no money of theirs is in the first one: Launch is free to make another
   }, 60_000);

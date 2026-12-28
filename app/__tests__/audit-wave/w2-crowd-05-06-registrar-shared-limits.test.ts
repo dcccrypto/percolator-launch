@@ -1,7 +1,7 @@
 // @vitest-environment node
 // aw2-app-crowd-1225-05: preflight refusals of one creator do not stop everybody's launches for 10 minutes.
 // aw2-app-crowd-1225-06: callers whose address cannot be read do not share one hourly limit.
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
 import { registerFeed, warmFeed, resetRegistrar, deriveFeedKey, FEED_REST_MS, WARM_EVERY_MS, MAX_REJECTIONS, PAUSE_MS } from "@/lib/feeds/registrar";
 import type { FeedEvent } from "@/lib/feeds/user-policy";
@@ -44,7 +44,10 @@ describe("aw2-crowd-05 & 06: Feed registrar 10-min global circuit breaker on 3 l
   const rentFeed = 5_000_000;
   const rentTicket = 890_880;
 
+  // in the first half minute of an hour nobody may start a feed (TURN_MS): the clock of the machine must not decide that here
+  afterEach(() => { vi.useRealTimers(); });
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-27T10:20:00Z") });
     resetRegistrar();
     resetFeedLog();
     resetCollectCache();

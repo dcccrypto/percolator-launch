@@ -27,7 +27,7 @@ describe("liquidation price and health", () => {
   });
   it("health is a word, and how much of the money is used one tap away", () => {
     render(<HealthWord h={h()} testid="w" />); expect(text("w")).toContain("Healthy"); expect(usedPct(h())).toBe(8);
-    expect([usedPct(h({ liquidatable: true })), usedPct(h({ equity: 0n })), usedPct(h({ equity: 1n }))]).toEqual([100, 100, 100]);
+    expect([usedPct(h({ liquidatable: true })), usedPct(h({ equity: 0n })), usedPct(h({ equity: 1n }))]).toEqual([100, 100, 99]);
   });
   it("not known is a dash, with no word and no price", () => {
     cell("health", row(null)); expect(text("lean-position-health")).toBe("–"); cleanup(); cell("liq", row(null)); expect(text("lean-position-liq")).toBe("–");

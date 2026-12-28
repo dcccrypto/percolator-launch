@@ -103,7 +103,7 @@ describe("the transaction: op 5, 11 accounts, only lpAuth, the wallet's own USDC
   it("a wallet that is not the lpAuth is refused 1028 in words, with no test run and nothing sent", async () => {
     const r = await press(5n, stranger);
     expect(r).toMatchObject({ kind: "refused", code: 1028 });
-    expect((r as { text: string }).text).toMatch(/Only the wallet that owns this market's liquidity can withdraw it/);
+    expect((r as { text: string }).text).toMatch(/Only the wallet that owns this market's vault can withdraw from it/);
     expect(sim).not.toHaveBeenCalled(); expect(sender).not.toHaveBeenCalled();
   });
 });
@@ -349,7 +349,7 @@ describe("what the page says about the lock, beside the button", () => {
 
 describe("the lock rule is shown before the deposit", () => {
   it("any open position holds all of it, with no time limit", () => {
-    expect(beforeDepositLine).toMatch(/whenever nobody has an open position on the market\. While someone does, all of it stays in, with no time limit/);
+    expect(beforeDepositLine).toMatch(/whenever nobody has an open position on the market and the price is current\. While someone does, all of it stays in, with no time limit/);
   });
   it("says that records left behind by finished positions hold it too (the lock counts records, not positions)", () => {
     expect(beforeDepositLine).toMatch(/records? left behind/i);

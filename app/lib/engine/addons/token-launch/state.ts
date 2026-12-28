@@ -1,18 +1,17 @@
 /** Where a launch stands, read from the chain. Nothing the page remembers decides what is sent next: a record, a relay account and a risk controller each exist or do not. */
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { STATUS, companions, discoverReceipts, parseInsPool, parseMarket } from "@percolator/lean";
+import { STATUS, companions, discoverReceipts, parseInsPool, parseMarket, parseModuleInsReceipt } from "@percolator/lean";
 import nacl from "tweetnacl";
 import type { AddonsContext } from "../context";
 import { scanAccounts } from "../../scan";
 import { RECORD_MAGIC, isOurs, ourCfgs } from "../launcher/reads";
-import { LAUNCH_SOL_LAMPORTS } from "../launcher/open";
 import { marketCostsMore } from "../launcher/token-costs";
 import type { TokenChoices } from "./terms";
 
 const { launcher: L, feedRelay: F } = companions;
 /** nothing | its accounts are there and empty | the market exists without a price | it has a price and its buffer, and is not open | it ended before it opened */
 export type TokenLaunchStage = "none" | "made" | "market" | "priced" | "closed";
-export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; /** the launcher config its record names (from "market" on) */ cfg?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey; /** the creator's loss buffer is in */ buffered?: boolean; /** made with terms this app does not show a market with: nobody would find it */ oldTerms?: boolean }
+export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; /** the launcher config its record names (from "market" on) */ cfg?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey; /** the creator's loss buffer went in */ buffered?: boolean; /** ... and was taken out again since: none of their USDC is in this launch */ taken?: boolean; /** ... and its withdrawal is asked for */ leaving?: boolean; /** made with terms this app does not show a market with: nobody would find it */ oldTerms?: boolean }
 
 /** `receipt`: the account that the creator's loss buffer is written on, when its address is known: it is looked at itself. Without it the wallet's receipts are searched, which a node may answer some seconds late */
 export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, record: PublicKey, receipt?: PublicKey): Promise<TokenLaunchState> {
@@ -27,8 +26,10 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
   const priced = !!ci && ci.owner.equals(prog), ended = !m || m.status !== STATUS.ACTIVE;
   // the price comes after the buffer, so a market with a price has it. Before that: a launch begun by an earlier version of this app puts it in together with the price
   const buffered = priced || (receipt ? !!got && got.owner.equals(ctx.lean.deployment.programs.insuranceModule) && got.data.some((b) => b !== 0) : await hasBuffer(ctx, creator, rec.market));
-  if (!m || ended) return { stage: "closed", market: rec.market, buffered };
-  const base = { market: rec.market, cfg: rec.cfg, maxOi: m.maxOi, relay, buffered, ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
+  // its own receipt is there and empty, or gone although the price, which comes later, is there: the stake was withdrawn, as the page advises for a launch that is not to go on
+  const taken = !!receipt && buffered && (got ? sharesOf(got.data) === 0n : priced);
+  if (!m || ended) return { stage: "closed", market: rec.market, buffered: receipt && !taken ? buffered : await hasBuffer(ctx, creator, rec.market) };
+  const base = { market: rec.market, cfg: rec.cfg, maxOi: m.maxOi, relay, buffered, ...(taken ? { taken } : {}), ...(receipt && got && asksOut(got.data) ? { leaving: true } : {}), ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
   return ci && priced ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
 }
 /**
@@ -46,8 +47,11 @@ export async function stoppedOnChain(ctx: AddonsContext, creator: PublicKey): Pr
   }
   return out;
 }
+/** null = not a receipt that can be read: that says nothing */
+const sharesOf = (d: Uint8Array): bigint | null => { try { return parseModuleInsReceipt(Buffer.from(d)).shares; } catch { return null; } };
+const asksOut = (d: Uint8Array): boolean => { try { return parseModuleInsReceipt(Buffer.from(d)).pendingWithdrawShares > 0n; } catch { return false; } };
 /** has this wallet a part of the market's loss buffer? */
-async function hasBuffer(ctx: AddonsContext, owner: PublicKey, market: PublicKey): Promise<boolean> {
+export async function hasBuffer(ctx: AddonsContext, owner: PublicKey, market: PublicKey): Promise<boolean> {
   const rows = (await discoverReceipts(ctx.conn, ctx.lean.deployment.programs.insuranceModule, { owner })).filter((r) => r.data.shares > 0n);
   for (let i = 0; i < rows.length; i += 100) {
     const pools = await ctx.conn.getMultipleAccountsInfo(rows.slice(i, i + 100).map((r) => r.data.pool), "confirmed");
@@ -96,8 +100,30 @@ export function dropPending(store: PendingStore, cfg: Books, wallet: PublicKey, 
   }
 }
 
-/** rent of the market's seven accounts and the fees, with room for a busy network. The feed's own rent comes on top when it has none yet */
-export const TOKEN_LAUNCH_SOL = LAUNCH_SOL_LAMPORTS;
+/**
+ * Two tabs of one browser that wait for the same price see it in the same moment. The one that says here first that it makes the market goes on, the other stops. It is held from the last look at
+ * the chain until the launch is written down (keepPending) and answered; a page that is gone lets it go by getting old. Where the browser has locks of its own they decide alone, without a gap: they
+ * end with their page, so whoever reloads goes on at once.
+ */
+export const CLAIM_MS = 45_000, CLAIM_SETTLE_MS = 150;
+/** is a note of `at` younger than `ms`? One from the future is old: the computer's clock was set back since, and waiting for it could take hours */
+export const isFresh = (at: number, now: number, ms: number): boolean => now - at < ms && at - now < 1_000;
+type Locks = { request: (name: string, o: { ifAvailable: true }, f: (lock: unknown) => Promise<void>) => Promise<unknown> };
+/** null = another tab is at it. Else: call it to let go */
+export async function claimLaunch(store: PendingStore, wallet: PublicKey, mint: string, now: () => number, sleep: (ms: number) => Promise<void>, locks: Locks | null = (typeof navigator === "undefined" ? undefined : (navigator as unknown as { locks?: Locks }).locks) ?? null): Promise<(() => void) | null> {
+  const k = `percolator:launching:v1:${wallet.toBase58()}:${mint}`, me = `${Math.random().toString(36).slice(2)}`;
+  const theirs = (): boolean => { const [who, at] = (store.get(k) ?? "").split(":"); return !lock && !!who && who !== me && isFresh(Number(at), now(), CLAIM_MS); };
+  let free = () => {}, lock = false;
+  if (locks) {
+    // locks that do not work here, also those that throw at once, decide nothing: this is called with the price feed's rent paid
+    const got = await (async () => new Promise<boolean>((ok, no) => { locks.request(k, { ifAvailable: true }, (l) => { if (!l) { ok(false); return Promise.resolve(); } lock = true; return new Promise<void>((done) => { free = done; ok(true); }); }).catch(no); }))().catch(() => true);
+    if (!got) return null;
+  }
+  if (theirs()) { free(); return null; }
+  store.set(k, `${me}:${now()}`); await sleep(CLAIM_SETTLE_MS); // two that wrote at once: the later word stands
+  if (theirs()) { free(); return null; }
+  return () => { if (store.get(k)?.startsWith(`${me}:`)) store.remove(k); free(); };
+}
 
 /** the rent of a token's price feed is on its way (or waits for the wallet): until this block it is not paid a second time */
 const rentKey = (feed: PublicKey) => `percolator:feed-rent:v1:${feed.toBase58()}`;

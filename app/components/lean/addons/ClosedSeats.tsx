@@ -2,7 +2,7 @@
 
 /**
  * Portfolio: the wallet's money in markets that are on no list any more: ended and closed, or taken off. It is theirs, so it is found on the
- * chain, and here it can be got out: close the position, then withdraw. Neither needs a price server, only the wallet.
+ * chain, and here it can be got out: close the position, then send the money to the wallet. Neither needs a price server, only the wallet.
  */
 import { useEffect, type FC, type ReactNode } from "react";
 import useSWR from "swr";
@@ -17,6 +17,8 @@ import { readLeft, type Left } from "@/lib/engine/addons/my-money";
 import { planOf } from "@/lib/engine/addons/seat/plans";
 import { heldOf } from "@/lib/engine/addons/seat/entry";
 import { readSeatView, seatAfter } from "@/lib/engine/addons/seat/read";
+import type { EnginePlan } from "@/lib/engine/types";
+import { sendLeave } from "@/lib/engine/addons/seat/send-leave";
 import { ownWish, waitsNear, type Step } from "@/lib/engine/addons/seat/way-out";
 import { ASK_LIMIT, ASKED, askSaid, closeSaid, droppedText, NO_PRICE_ENDS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { slotsToText } from "@/lib/engine/slot-time";
@@ -34,13 +36,13 @@ const AFTER_PRESS = [1_500, 4_000, 8_000, 14_000, 22_000];
 const BUTTON: Record<Step, { id: string; label: string; said: string }> = {
   close: { id: "close", label: "Close position", said: ASKED }, again: { id: "close", label: "Close position", said: ASKED },
   all: { id: "all", label: "Close all of it", said: ASKED },
-  finish: { id: "finish", label: "Finish the close", said: "Your position is closed. Now withdraw." }, cancel: { id: "cancel", label: "Cancel the close", said: "The close you asked for is cancelled." },
-  clear: { id: "clear", label: "Clear the position", said: "Cleared away. Now withdraw." }, end: { id: "end", label: "End the market and leave", said: "The market has ended and your position is out. Now withdraw." },
-  take: { id: "take", label: "Withdraw all", said: "Withdrawn to your wallet." }, part: { id: "take", label: "Withdraw free", said: "Withdrawn to your wallet." },
+  finish: { id: "finish", label: "Finish the close", said: "Your position is closed. Now send your money to your wallet." }, cancel: { id: "cancel", label: "Cancel the close", said: "The close you asked for is cancelled." },
+  clear: { id: "clear", label: "Clear the position", said: "Cleared away. Now send your money to your wallet." }, end: { id: "end", label: "End the market and leave", said: "The market has ended and your position is out. Now send your money to your wallet." },
+  take: { id: "take", label: "Send to wallet", said: "It is in your wallet." }, part: { id: "take", label: "Send what is free to wallet", said: "It is in your wallet." },
 };
 
 /** without a position there is nothing to leave with */
-const buttonOf = (step: Step, holds: boolean) => (step === "end" && !holds ? { id: "end", label: "End the market", said: "The market has ended. Now withdraw." } : BUTTON[step]);
+const buttonOf = (step: Step, holds: boolean) => (step === "end" && !holds ? { id: "end", label: "End the market", said: "The market has ended. Now send your money to your wallet." } : BUTTON[step]);
 /** why it waits, and what can be done about it */
 const whyOf = (s: Pick<Left, "wait" | "steps" | "endIn">): string | null => {
   const ends = s.steps.includes("end"), left = s.endIn !== undefined ? slotsToText(s.endIn) : null;
@@ -80,7 +82,8 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
     try {
       // what closes all of a position is for the one that stood here at the press, and is read again for every plan
       const ends = CLOSES.has(step), p = bind(ends ? s.held : undefined);
-      const { plan, signature } = await runPlan({ ctx, ...p.deps(w, wallet) }, "Waiting for your wallet…", async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(ctx, s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step]({ ctx, pool: s.pool, wallet }); });
+      const go = (plan: () => Promise<EnginePlan>) => runPlan({ ctx, ...p.deps(w, wallet) }, "Waiting for your wallet…", plan), base = { ctx, pool: s.pool, wallet };
+      const { plan, signature } = step === "take" ? await sendLeave(base, go) : await go(async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(ctx, s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step](base); });
       // the program may end an asked close without a fill, and that is no error
       const now = step === "finish" || step === "cancel" ? await seatAfter(ctx, s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, now, s.forced && !ownWish(s), s.forced && ownWish(s)) : step === "cancel" ? { bad: false, text: droppedText(now) } : null;
       setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : buttonOf(step, !!s.position).said, ...(BUTTON[step].said === ASKED && s.held !== undefined ? { ask: { of: s.address.toBase58(), was: s.held } } : {}) });

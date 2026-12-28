@@ -63,9 +63,9 @@ describe("why there is no more", () => {
     const rising = { ...five, cfg: { ...five.cfg, ceilX100: 300n } };
     expect(why(rising)).toBe("The limit is 3x now. It rises 1x at a time, up to 5x.");
     const young = { ...five, cfg: { ...five.cfg, lLaunch: 200n, lev: [300n, 500n, 1_000n] }, lpEquity: 1_000n * U };
-    expect(why(young)).toBe("The limit is 2x. 3x needs about $5,000 of liquidity in this market; it has $1,000.");
+    expect(why(young)).toBe("The limit is 2x. 3x needs about $5,000 in this market's vault; it has $1,000.");
     const oi = 60n * U, crowded = { ...five, lpSigned: -oi, market: { ...five.market, oiLong: oi, oiShort: oi }, cfg: { ...five.cfg, rcLong: oi } };
-    expect(why(crowded, { money: 500n * U })).toMatch(/side is large for the pool, so a larger position needs more of your money/);
+    expect(why(crowded, { money: 500n * U })).toMatch(/side is large for the vault, so a larger position needs more of your money/);
     expect(why(five, { money: U / 100n })).toBe("This is too little money for any position here. Add more.");
   });
 });
@@ -74,7 +74,8 @@ describe("little room is not a leverage limit", () => {
   it("the pool's room or Core's own holds the order back: how much is left, in dollars; else null", () => {
     expect(roomLeft(lever(), largestOpen(lever()))).toBeNull(); // the money
     const tight = lever({ room: 800_000n }), most = largestOpen(tight); // Core lets this side grow by 0.8 units at $100
-    expect(most).toBeLessThanOrEqual(800_000n); expect(roomLeft(tight, most)).toBe(80n * U); expect(whyNoMore(tight, most)).toBe("This market can only take about $80 more on this side right now. It takes more as liquidity grows.");
+    expect(most).toBeLessThanOrEqual(800_000n); expect(roomLeft(tight, most)).toBe(80n * U); expect(whyNoMore(tight, most)).toBe("This market can only take about $80 more on this side right now. Its limit for each side was fixed at launch, so there is more room only when others close.");
+    expect(whyNoMore(lever({ room: 0n }), 0n)).toBe("This side of the market is full right now. More room opens only when others close.");
     const rich = lever({ money: 1_000_000n * U }), top = largestOpen(rich), left = roomLeft(rich, top)!; // more money than the pool can take
     expect(left).toBeGreaterThan(0n); expect((top * P) / U).toBeLessThanOrEqual(left); expect(whyNoMore(rich, top)).toContain(`$${(left / U).toLocaleString("en-US")} more on this side`);
   });

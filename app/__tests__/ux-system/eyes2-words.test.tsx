@@ -15,7 +15,7 @@ vi.mock("@/hooks/lean/addons/useSeat", () => ({ useSeat: () => ({ view: undefine
 vi.mock("@/hooks/lean/useLeanIndexer", () => ({ useIndexerTrades: () => ({ rows: undefined, error: null, enabled: m.history }), useIndexerEvents: () => ({ rows: undefined, error: null, enabled: m.history }) }));
 vi.mock("@/components/lean/addons/ClosedSeats", () => ({ ClosedSeats: () => null, useLeft: () => ({ data: { left: [], unread: 0 } }) }));
 vi.mock("@/components/lean/addons/BufferPanel", () => ({ useBuffers: () => ({ data: { rows: [], unread: 0 } }) }));
-vi.mock("@/components/lean/addons/CreatorEarnings", () => ({ useEarnings: () => ({ data: new Map() }) }));
+vi.mock("@/components/lean/addons/CreatorEarnings", async (real) => ({ ...(await real<object>()), useEarnings: () => ({ data: new Map() }) }));
 vi.mock("@/components/lean/app/pages/portfolio/names", () => ({ useNamed: () => () => ({ name: "PENGU", per: 1n, mint: null }) }));
 vi.mock("@/hooks/lean/addons/useLivePrice", async (real) => ({ ...(await real<object>()), useLivePrices: () => () => null }));
 vi.mock("@/lib/engine/addons/seat/way-out", async (real) => ({ ...(await real<object>()), waysHere: () => ({ steps: ["take"] }) }));
@@ -83,12 +83,11 @@ describe("eyes2", () => {
     cleanup(); render(<OwnerNotices />); await new Promise((r) => setTimeout(r, 50)); expect(calls().join()).not.toContain(words);
   });
 
-  it("L2: more than is free: the reason under Withdraw is the withdrawal's", () => {
-    m.wallet = me;
-    render(<SeatMoney d={desk({ view: seat() })} it={item()} />);
-    fireEvent.change(screen.getByTestId("seat-amount"), { target: { value: "600" } });
-    expect((screen.getByTestId("seat-withdraw") as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId("seat-money-free").textContent).toBe("At most $500.00 can be taken out.");
+  it("L2: more than can go: the button that sends it says the most; without a position there is no box, one press sends all of it", () => {
+    m.wallet = me; const button = () => screen.getByTestId("seat-withdraw") as HTMLButtonElement;
+    const r = render(<SeatMoney d={desk({ view: seat({ size: U, side: "long" }) })} it={item()} />); fireEvent.click(screen.getByTestId("seat-money-open")); const most = screen.getByTestId("seat-free").textContent!; expect(most).toMatch(/^\$\d+\.\d\d$/);
+    fireEvent.change(screen.getByTestId("seat-amount"), { target: { value: "600" } }); expect(button().disabled).toBe(true); expect(button().textContent).toBe(`At most ${most}`);
+    r.unmount(); render(<SeatMoney d={desk({ view: seat() })} it={item()} />); expect(screen.queryByTestId("seat-amount")).toBeNull(); expect(button().textContent).toBe("Send to wallet"); expect(button().disabled).toBe(false);
   });
 
   it("L3: a smaller order against a short is called a close", () => {
@@ -129,9 +128,9 @@ describe("eyes2", () => {
     expect(featuresets("terminal").disabled).not.toContain("mouse_wheel_scroll");
   });
 
-  it("L9 cents: what is free is the sum of the amounts the rows show", () => {
+  it("L9 cents: what waits is the sum of the amounts the rows show", () => {
     m.wallet = me; m.items = [item({ seat: seat({ capital: 51_515_000n }) }), item({ seat: seat({ capital: 51_515_000n }) })];
-    expect(renderHook(() => usePortfolio()).result.current.free).toBe(103_020_000n);
+    expect(renderHook(() => usePortfolio()).result.current.waits).toBe(103_020_000n);
   });
 
   it("L9 launch: the SOL beside 'You pay' is a ceiling, not the price", () => {

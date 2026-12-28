@@ -16,9 +16,9 @@
  *   if (!result.allowed) return NextResponse.json({ error: "Rate limited" }, { status: 429 });
  */
 
-import { Redis } from "@upstash/redis";
 import { Ratelimit } from "@upstash/ratelimit";
 import * as Sentry from "@sentry/nextjs";
+import { askStore, limitStore, STORE_AWAY_MS, STORE_TIMEOUT_MS } from "./limit-store";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -31,6 +31,11 @@ export interface UpstashRateLimiterOptions {
   prefix: string;
   /** Callers the in-memory fallback can hold at once (default 500). When it is full, a new caller is refused: give a route that a whole crowd uses room for all of it. */
   maxKeys?: number;
+  /**
+   * For routes that give something away: while a configured store is away, refuse instead of counting per instance
+   * (many instances would each hand out the whole allowance). Without a configured store (local, CI) nothing changes.
+   */
+  closedWhenAway?: boolean;
 }
 
 export interface RateLimitResult {
@@ -54,7 +59,7 @@ export interface UpstashRateLimiter {
 export function createUpstashRateLimiter(
   options: UpstashRateLimiterOptions
 ): UpstashRateLimiter {
-  const { limit, windowMs, prefix, maxKeys = 500 } = options;
+  const { limit, windowMs, prefix, maxKeys = 500, closedWhenAway = false } = options;
 
   // Lazy-init Upstash limiter (singleton per factory call)
   let _ratelimit: Ratelimit | null | undefined;
@@ -68,12 +73,13 @@ export function createUpstashRateLimiter(
       return null;
     }
     try {
-      const redis = new Redis({ url, token });
+      const redis = limitStore(url, token);
       _ratelimit = new Ratelimit({
         redis,
         limiter: Ratelimit.slidingWindow(limit, `${windowMs / 1000} s`),
         prefix,
         analytics: false,
+        timeout: STORE_TIMEOUT_MS,
       });
       return _ratelimit;
     } catch {
@@ -180,6 +186,8 @@ export function createUpstashRateLimiter(
     try { Sentry.captureMessage(msg, "error"); } catch { /* best-effort */ }
   }
 
+  const refused = (): RateLimitResult => ({ allowed: false, remaining: 0, retryAfterSecs: Math.ceil(STORE_AWAY_MS / 1000) });
+
   return {
     async check(key: string, cost: number = 1): Promise<RateLimitResult> {
       // A non-integer / non-positive cost is treated as 1, never 0, so a caller
@@ -189,8 +197,8 @@ export function createUpstashRateLimiter(
 
       if (limiter) {
         try {
-          const result =
-            units === 1 ? await limiter.limit(key) : await limiter.limit(key, { rate: units });
+          const result = await askStore(() =>
+            units === 1 ? limiter.limit(key) : limiter.limit(key, { rate: units }));
           return {
             allowed: result.success,
             remaining: result.remaining,
@@ -200,14 +208,20 @@ export function createUpstashRateLimiter(
             ),
           };
         } catch (err) {
-          // Redis/network error — fall through to per-instance in-memory fallback.
+          // Redis/network error — closed, or the per-instance in-memory fallback.
           console.warn(
-            `[rate-limit] ${prefix}: Redis error, falling back to in-memory limiter (per-instance only).`,
+            `[rate-limit] ${prefix}: Redis error, ${closedWhenAway ? "refusing until it answers" : "falling back to in-memory limiter (per-instance only)"}.`,
             err instanceof Error ? err.message : err,
           );
           alertDegradedOnce("Redis unreachable");
-          return checkLocal(key, units);
+          return closedWhenAway ? refused() : checkLocal(key, units);
         }
+      }
+
+      // a store that is set up but could not even be opened (a bad URL) is away too
+      if (closedWhenAway && process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
+        alertDegradedOnce("Redis could not be opened");
+        return refused();
       }
 
       // limiter === null → Upstash is not configured.

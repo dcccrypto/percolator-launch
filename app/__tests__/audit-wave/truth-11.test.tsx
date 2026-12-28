@@ -39,7 +39,7 @@ function makeSeat(opts: { capital: bigint; equity: bigint; mark: bigint; live: b
     lastOracleSlot: 100n, maxStaleness: 4500n, realizedPool: 0n, kLong: 0n, kShort: 0n,
   };
   const limitsInput: any = {
-    cfg: { spreadBps: 100n, ceilX100: 500n, maxLevX100: 500n, initLevX100: 500n, rampSlots: 1n, startSlot: 0n, lambdaBps: 5000n, alphaBps: 0n, kCrowdBps: 0n, lpPortfolio: pk(), rcLong: opts.size, rcShort: 0n },
+    cfg: { bump: 255, venueMode: 0, attMaxTier: 1, version: 1, kinkBps: 5_000n, utilMaxBps: 200n, lLaunch: 500n, lTier: 2_000n, thr: [5_000n * U, 20_000n * U, 100_000n * U], lev: [500n, 1_000n, 2_000n], epochSlots: 12n, minAgeSlots: 0n, t0Slot: 0n, ceilSlot: 0n, bufferSeen: 0n, badDebtSlot: 0n, repLCap: 0n, repNMult: 0n, repDepth: 0n, repSlot: 0n, reportTtl: 216_000n, nFloorAtoms: 200n * U, lastTarget: 500n, padBps: 2_000n, spreadBps: 100n, ceilX100: 500n, maxLevX100: 500n, initLevX100: 500n, rampSlots: 1n, startSlot: 0n, lambdaBps: 5000n, alphaBps: 0n, kCrowdBps: 0n, lpPortfolio: pk(), rcLong: opts.size, rcShort: 0n },
     market: coreMarket, lpEquity: 50_000n * U, lpSigned: -opts.size, nowSlot: 105n,
   };
   const view: any = {
@@ -68,12 +68,12 @@ function makeSeat(opts: { capital: bigint; equity: bigint; mark: bigint; live: b
 afterEach(cleanup);
 
 describe("aw-app-truth-1225-11: SeatMoney zero-free button, SeatClose 2% gap amount, and -0.00% sign", () => {
-  it("REPRO: SeatMoney enables 'Withdraw free' at $0.00 free, SeatClose shows mark $100 instead of live $98, and offBps=0 shows '−0.00%'", () => {
+  it("REPRO: SeatMoney offers to send money at $0.00 free, SeatClose shows mark $100 instead of live $98, and offBps=0 shows '−0.00%'", () => {
     // 1) Free === 0n (capital $10 + locked $10 = $20 == 20% IM on $100 position)
     const zeroFree = makeSeat({ capital: 10n * U, equity: 20n * U, mark: 100n * U, live: 98n * U, size: 1n * U });
     render(<><SeatMoney d={zeroFree.d} it={zeroFree.it} /><SeatClose d={zeroFree.d} it={zeroFree.it} /></>);
-    const freeText = screen.getByTestId("seat-free").textContent;
-    const withdrawBtn = screen.getByTestId("seat-withdraw") as HTMLButtonElement;
+    const freeText = screen.queryByTestId("seat-free");
+    const withdrawBtn = screen.queryByTestId("seat-withdraw");
     const closeBtnText = screen.getByTestId("seat-close").textContent;
     const closeAboutText = screen.getByTestId("seat-close-about").textContent;
     cleanup();
@@ -85,9 +85,10 @@ describe("aw-app-truth-1225-11: SeatMoney zero-free button, SeatClose 2% gap amo
     render(<SeatTicket it={even.it} d={even.d} buys={false} setBuys={vi.fn()} />);
     const offDisplay = screen.getByTestId("seat-off").textContent;
 
-    console.log("REPRO-11:", { freeText, withdrawDisabled: withdrawBtn.disabled, closeBtnText, closeAboutText, offDisplay });
-    expect(freeText).toBe("$0.00");
-    expect(withdrawBtn.disabled).toBe(true);
+    console.log("REPRO-11:", { freeText, withdrawBtn, closeBtnText, closeAboutText, offDisplay });
+    // nothing is free: no figure and no button that could only fail
+    expect(freeText).toBeNull();
+    expect(withdrawBtn).toBeNull();
     expect(closeBtnText).toContain("$98");
     expect(offDisplay).not.toMatch(/[+−]0\.00%/);
   });

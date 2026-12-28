@@ -32,6 +32,12 @@ describe("the table of markets", () => {
     table([item("BTC", 1_000_000n)], { brief: true }); expect(screen.queryByTestId("market-status")).toBeNull();
     cleanup(); table([item("BTC", 1_000_000n, { halted: true })], { brief: true }); expect(within(rows()[0]!).getByTestId("market-status").textContent).toMatch(/Closes only|Paused/);
   });
+  // F38 (David, 26 Dec: "a lot of info missing on the live markets list on the landing page")
+  it("the start page's list carries open interest, funding and the vault beside price, 24 h, volume and leverage", () => {
+    table([item("BTC", 1_000_000n)], { brief: true });
+    expect(screen.getAllByRole("columnheader").map((c) => c.textContent!.replace("↓", ""))).toEqual(["Market", "Price", "24h", "Last 24h", "Volume 24h", "Open interest", "Funding 1h", "Vault", "Leverage"]);
+    expect(rows()[0]!.querySelector('[data-label="Funding 1h"]')!.className).not.toContain("max-md:hidden");
+  });
   it("marks the deployment's own markets", () => {
     table([item("BTC", 1_000_000n, { official: true }), item("ETH", 1_000_000n)]);
     expect(rows().map((r) => within(r).queryByTestId("market-official") !== null)).toEqual([true, false]);

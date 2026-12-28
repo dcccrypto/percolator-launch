@@ -75,7 +75,7 @@ const useInSight = (): [React.RefObject<HTMLLIElement | null>, boolean] => {
 
 const Row: FC<{ it: MarketItem; worth?: bigint; name: string; here: boolean; twin: boolean; more: boolean; /** say whose market it is */ by: boolean; star: boolean; change: number | null | undefined; onStar: (k: string) => void; intent: ReturnType<typeof useMarketIntent>; onPicked?: () => void }> = memo(function Row({ it, worth, name, here, twin, more, by, star, change, onStar, intent, onPicked }) {
   const k = key(it), [at, seen] = useInSight(), pool = it.limitsInput?.lpEquity;
-  const facts = <>Pool <span className="fig">{moneyText(pool ?? null, { whole: true, short: true })}</span>{twin && by && it.creator ? <> · by <span className="fig">{it.creator.toBase58().slice(0, 4)}</span></> : null}</>;
+  const facts = <>Vault <span className="fig">{moneyText(pool ?? null, { whole: true, short: true })}</span>{twin && by && it.creator ? <> · by <span className="fig">{it.creator.toBase58().slice(0, 4)}</span></> : null}</>;
   const mine = it.position ? <span className={it.position.side === "long" ? "text-long" : "text-short"}>{it.position.side === "long" ? "Long" : "Short"} <span className="fig">{moneyText(worth ?? it.position.notional)}</span></span> : null;
   const note = marketGroup(it) !== "live" ? "Not trading" : openBlockLine(it) ? "Closes only" : null;
   return (

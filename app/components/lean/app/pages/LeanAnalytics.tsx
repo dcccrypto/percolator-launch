@@ -6,7 +6,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
+import { listPartial, closeLineOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { withinCore } from "../../addons/seat-ticket/pool";
 import { useLeanApp } from "../LeanAppProvider";
@@ -14,7 +14,6 @@ import { FUNDING_SAYS, StatusBadge, fundingText, maxLevText, openInterestNotiona
 import { Liquidations, Trades } from "../terminal/Trades";
 import { DeploymentGate, Empty, Retrying, PageShell, Panel, Stat, StatGrid, shortKey, usd } from "../ui";
 import { tokenPxText, tokenQtyText, tokensPer, type Per } from "@/lib/engine/per-token";
-import { closeLine } from "@/lib/engine/addons/seat/read";
 import { MarketImg } from "../TokenImg";
 import { DataTable, Figure, Skeleton, type Column } from "../../kit";
 import { MarkPx } from "../displayMarks";
@@ -59,7 +58,7 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
   const t = useIndexerTrades({ market: addr, limit: 500 });
   const day = t.rows?.filter(within24h);
   const vol = day?.reduce((s, r) => s + notionalOf(r), 0);
-  const line = it.margins ? (it.bySeat ? closeLine(it.margins, !!it.limitsInput?.book) : it.margins.mmBps) : null;
+  const line = closeLineOf(it);
   const lim = it.limits && withinCore(it.limits, it), unit = it.asset ?? "tokens";
   const oiNote = (v: bigint | undefined) => (v === undefined ? "–" : usd((v * it.markPrice) / 1_000_000n, 0));
   return (
@@ -68,8 +67,8 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
         <StatGrid cols={4}>
           <Stat label="Mark" testid="lean-analytics-mark" value={<MarkPx it={it} />} />
           <Stat label="Funding 8h" testid="lean-analytics-funding" value={fundingText(it)} hint={FUNDING_SAYS} />
-          <Stat label="Open interest long" testid="lean-analytics-oi-long" value={lim ? `${tokenQtyText(lim.usersLong, tokensPer(it), 3)} ${unit} (${oiNote(lim.usersLong)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
-          <Stat label="Open interest short" testid="lean-analytics-oi-short" value={lim ? `${tokenQtyText(lim.usersShort, tokensPer(it), 3)} ${unit} (${oiNote(lim.usersShort)})` : "–"} hint="What traders hold. The market's liquidity takes the other side of the difference" />
+          <Stat label="Open interest long" testid="lean-analytics-oi-long" value={lim ? `${tokenQtyText(lim.usersLong, tokensPer(it), 3)} ${unit} (${oiNote(lim.usersLong)})` : "–"} hint="What traders hold. The market's vault takes the other side of the difference" />
+          <Stat label="Open interest short" testid="lean-analytics-oi-short" value={lim ? `${tokenQtyText(lim.usersShort, tokensPer(it), 3)} ${unit} (${oiNote(lim.usersShort)})` : "–"} hint="What traders hold. The market's vault takes the other side of the difference" />
           <Stat label="Max leverage" testid="lean-analytics-maxlev" value={maxLevText(it)} />
           <Stat label="Your money: to open / to keep" testid="lean-analytics-margins" value={it.margins ? `${(Number(it.margins.imBps) / 100).toFixed(1)}% / ${(Number(line) / 100).toFixed(1)}%` : "–"} />
           <Stat label="Trade fee" testid="lean-analytics-fee" value={it.margins ? pct(it.margins.tradeFeeBps) : "–"} />

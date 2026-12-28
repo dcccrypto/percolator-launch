@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { Keypair } from "@solana/web3.js";
 import { Lane, PRICE_OLD_MS, QUIET_MS, type Socket } from "@/lib/engine/addons/seat/servers";
 import { largestOpen, roomLeft, whyNoMore, type Lever } from "@/lib/engine/addons/seat/leverage";
-import { capLine } from "@/lib/engine/addons/views/user-price";
 import type { LimitsInput } from "@/lib/engine/addons/views/limits";
 import { fixtureLimits } from "../engine/addons/limits-fixture";
 
@@ -27,14 +26,11 @@ describe("room that grows with the market's age", () => {
   const lever = (o: Partial<Lever> = {}): Lever => ({ limits: five, mark: P, base: P, capUsd: null, held: 0n, buys: true, money: 100_000n * U, feeBps: 10n, ...o });
   it("the servers' limit stops the order: the hours raise it, not more liquidity", () => {
     const l = lever({ capUsd: 200n * U }), most = largestOpen(l); expect(roomLeft(l, most)! <= 200n * U).toBe(true);
-    expect(whyNoMore(l, most)).toMatch(/^This market can only take about \$\d+ more on this side right now\. A new market takes more each hour\.$/);
-    const full = lever({ capUsd: 1n }); expect(whyNoMore(full, largestOpen(full))).toBe("This side of the market is full right now. More room opens as others close, and each hour while the market is new.");
+    expect(whyNoMore(l, most)).toMatch(/^This market can only take about \$\d+ more on this side right now\. The limit follows the token's own pools, and on a new market it grows each hour\.$/);
+    const full = lever({ capUsd: 1n }); expect(whyNoMore(full, largestOpen(full))).toBe("This side of the market is full right now. More room opens as others close. The limit follows the token's own pools, and on a new market it grows each hour.");
   });
   it("control: the pool stops it, with or without a servers' limit above that", () => {
-    for (const capUsd of [null, 1_000_000n * U]) { const l = lever({ capUsd }); expect(whyNoMore(l, largestOpen(l))).toMatch(/It takes more as liquidity grows\.$/); }
+    for (const capUsd of [null, 1_000_000n * U]) { const l = lever({ capUsd }); expect(whyNoMore(l, largestOpen(l))).toMatch(/It takes more as the vault grows\.$/); }
   });
-  it("control: the market's own cap stops it, below the servers' limit", () => { const l = lever({ capUsd: 200n * U, room: 100_000n }); expect(whyNoMore(l, largestOpen(l))).toMatch(/It takes more as liquidity grows\.$/); });
-  it("an order over the servers' limit is told that a new market starts small", () => {
-    expect(capLine({ capUsd: 200n * U }, U, 200n * U, 80n * U)).toContain("starts small on a new market"); expect(capLine({ capUsd: 200n * U }, U, 150n * U, 80n * U)).toContain("starts small on a new market");
-  });
+  it("control: the market's own cap stops it, below the servers' limit", () => { const l = lever({ capUsd: 200n * U, room: 100_000n }); expect(whyNoMore(l, largestOpen(l))).toMatch(/Its limit for each side was fixed at launch, so there is more room only when others close\.$/); });
 });

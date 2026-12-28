@@ -47,12 +47,12 @@ function useLookFor(address: string | null, refresh: () => Promise<void>): boole
   return !!address && given !== address;
 }
 
-/** what stands at an address that no list has: nothing, a market of this exchange that is not in the list yet, or one from before. undefined = not read yet, null = it could not be read */
-export type There = "nothing" | "new" | "before";
+/** what stands at an address that no list has: a market of this exchange that is not in the list yet, or nothing of ours (one of another exchange is none here: no page of this app reads it). undefined = not read yet, null = it could not be read */
+export type There = "nothing" | "new";
 export async function readThere(ctx: AddonsContext, address: string): Promise<There> {
   const a = await ctx.conn.getAccountInfo(new PublicKey(address), "confirmed"), { programs, dex } = ctx.lean.deployment;
   if (!a || !a.owner.equals(programs.percolator)) return "nothing";
-  try { return parseMarket(Buffer.from(a.data)).dex.equals(dex) ? "new" : "before"; } catch { return "nothing"; }
+  try { return parseMarket(Buffer.from(a.data)).dex.equals(dex) ? "new" : "nothing"; } catch { return "nothing"; }
 }
 function useAt(ctx: AddonsContext | null, address: string | null): There | null | undefined {
   const r = useSWR(ctx && address ? ["market-at", address] : null, () => readThere(ctx!, address!), { revalidateOnFocus: false });
@@ -78,9 +78,9 @@ export function useTradePage(marketProp?: string) {
   const valid = useMemo(() => { try { return market ? new PublicKey(market).toBase58() : null; } catch { return undefined; } }, [market]);
   // /trade without an address opens on the first market that trades now and STAYS there: the list changes its order with every trade, and a price can go quiet, but the
   // person has typed a size for the market they see
-  const typedFor = useTypedOwner("order");
+  const typedFor = useTypedOwner("seat-first", "order");
   const [opened, setOpened] = useState<string | null>(null);
-  const want = valid ?? opened ?? typedFor; // typedFor: a size was typed, the page was left and opened again
+  const want = valid ?? opened ?? typedFor; // typedFor: an amount or a size was typed, the page was left and opened again
   const unanswered = useAfter(!app.adapter, UNANSWERED_MS);
   const it = useMemo(() => {
     if (!m.items) return undefined;

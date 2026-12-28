@@ -86,7 +86,7 @@ describe("validateEnable names every refusal the program would give (no wallet p
 describe("trading state and the reason Buy / Sell are off", () => {
   const cfg = { lpAuth: creator } as never;
   it("no cfg -> not open", () => { const s = tradingStateOf({ cfg: null, lpEquity: 0n }); expect(s.stage).toBe("no-risk"); expect(s.lpAuth).toBeNull(); expect(tradeBlockReason(s)).toMatch(/not open for trading yet/i); });
-  it("cfg but no LP money -> no liquidity", () => { const s = tradingStateOf({ cfg, lpEquity: 0n }); expect(s.stage).toBe("no-liquidity"); expect(tradeBlockReason(s)).toMatch(/no liquidity/i); });
+  it("cfg but no LP money -> no liquidity", () => { const s = tradingStateOf({ cfg, lpEquity: 0n }); expect(s.stage).toBe("no-liquidity"); expect(tradeBlockReason(s)).toMatch(/vault is empty/i); });
   it("cfg and LP money -> ready; no reason", () => { const s = tradingStateOf({ cfg, lpEquity: 500n * U }); expect(s.stage).toBe("ready"); expect(s.lpAuth?.equals(creator)).toBe(true); expect(tradeBlockReason(s)).toBeNull(); });
   it("legacy items without a trading state are not blocked (base deployment markets)", () => expect(tradeBlockReason(undefined)).toBeNull());
 });
@@ -216,7 +216,7 @@ describe("openTradingFlow is chain-driven", () => {
   it("Add liquidity on an emptied market: one deposit of the chosen amount into its LP portfolio, no InitRisk", async () => {
     const h = harness([{ stage: "no-liquidity" }, { stage: "ready" }]);
     await h.run({ lpAmount: 1234n * U, refill: true });
-    expect(h.sent.map((x) => x.label)).toEqual(["add liquidity"]);
+    expect(h.sent.map((x) => x.label)).toEqual(["add to your vault"]);
     expect(h.sent[0].instructions).toHaveLength(1);
     expect(h.sent[0].instructions[0].keys[0].pubkey.equals(h.lpPortfolio)).toBe(true);
     expect(amountOf(h.sent[0].instructions[0])).toBe(1234n * U);
@@ -274,7 +274,7 @@ describe("openTradingFlow is chain-driven", () => {
   // PRE-READ 1 of council r3: a late read makes an opened market look empty; the press then paid the liquidity a second time
   it("a press on Finish opening never sends a plain deposit: a controller that exists ends the press", async () => {
     const h = harness([{ stage: "no-liquidity" }, { stage: "ready" }]);
-    await expect(h.run()).rejects.toThrow(/was opened before and has no liquidity now. Nothing was sent/);
+    await expect(h.run()).rejects.toThrow(/was opened before and has an empty vault now. Nothing was sent/);
     expect(h.sender).not.toHaveBeenCalled();
   });
   it("a deposit whose result is not shown yet blocks the next one until it can no longer land; a declined one does not", async () => {

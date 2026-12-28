@@ -2,9 +2,9 @@
 
 /**
  * /my-markets/<market>: one market for the person whose money is its pool. The pool meter, what the liquidity made, who is on the other side, what a price move would do, the fees,
- * the loss buffer, and taking out and adding. There is no staking for others: only the creator provides liquidity and loss buffer.
+ * the insurance fund, and taking out and adding. Others can stake in the fund (/stake); only the owner moves the vault.
  */
-import { useEffect, useState, type FC, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import useSWR from "swr";
 import { useParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
@@ -16,15 +16,17 @@ import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
 import { closedMarketsOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { readBuffer } from "@/lib/engine/addons/buffer";
+import { TWO_POTS } from "@/lib/engine/addons/views/stake";
 import { sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { stageLine } from "@/lib/engine/addons/views/enable";
-import { behind, EVENTS_ASKED, holdersOf, moneyInOut, paidIn, poolResult, poolWorth } from "@/lib/engine/addons/views/pool-book";
+import { behind, EVENTS_ASKED, holdersOf, feesOf, moneyInOut, paidIn, poolResult, poolWorth } from "@/lib/engine/addons/views/pool-book";
 import { FILLS_LIMIT } from "@/lib/engine/entry";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { tokenPxText, tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { BufferBlock, BufferPanel } from "../../addons/BufferPanel";
 import { LiquidityWithdrawPanel } from "../../addons/LiquidityWithdrawPanel";
 import { withinCore } from "../../addons/seat-ticket/pool";
+import { pct } from "../../addons/fee-words";
 import { MarketEarnings, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { ButtonLink, Card, Fact, Facts, Help, MarketLabel, Notice, Page, PoolFacts, PoolMeter, Rows, Segmented, Stat, moneyText, percentText } from "../../kit";
@@ -43,29 +45,41 @@ const toneOf = (v: bigint | null | undefined) => (typeof v !== "bigint" || v ===
 /** the two columns of the page; on a phone one, with what is pressed second */
 const col = "flex min-w-0 flex-col gap-1 max-lg:contents";
 
+/**
+ * The list's figure for the pool, while it is of the same moment as the pool's own balance. After a deposit or a withdrawal the balance is read at once and the list some seconds later: until then the list still
+ * counts the money that has left, and the difference is no money "not paid in yet". The balance stands in for it
+ */
+export function useSameMoment(worth: bigint | null | undefined, pool: bigint | null): bigint | null {
+  // a read that is on its way says nothing (undefined): the balance before it is still the last one known
+  const last = useRef<{ worth?: bigint; /** what the list said when the balance moved */ then?: bigint | null }>({});
+  if (typeof worth === "bigint" && last.current.worth !== worth) last.current = { worth, ...(last.current.worth === undefined ? {} : { then: pool }) };
+  return typeof worth === "bigint" && last.current.then !== undefined && last.current.then === pool ? worth : pool;
+}
+
 /** what the liquidity made: from the chain's own record of what went in and came out, and the fees beside it */
-const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; fees: bigint | null | undefined; chart: ReactNode }> = ({ sent, pool, worth, lpPortfolio, fees, chart }) => {
+export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: readonly string[]; /** the meter's figure */ pool: bigint | null; worth: bigint | null | undefined; lpPortfolio: string | null; /** the program that pays the fees out */ launcher: string | null; fees: bigint | null | undefined; /** the vault's part of the fees that is not paid in yet */ waits?: bigint | null; chart: ReactNode }> = ({ sent, pool, worth, lpPortfolio, launcher, fees, waits = 0n, chart }) => {
   const [late, setLate] = useState(false);
   const events = useIndexerEvents({ actor: lpPortfolio, limit: EVENTS_ASKED }, late ? 3_000 : undefined);
   const missing = !!events.rows && behind(events.rows, sent);
   useEffect(() => setLate(missing), [missing]);
-  const io = !lpPortfolio || !events.enabled ? null : missing ? undefined : events.rows ? moneyInOut(events.rows, lpPortfolio) : events.error ? null : undefined;
+  const io = !lpPortfolio || !events.enabled ? null : missing ? undefined : events.rows ? moneyInOut(events.rows, lpPortfolio, launcher) : events.error ? null : undefined;
   const result = worth === undefined || io === undefined ? undefined : worth === null || io === null ? null : poolResult(worth, io);
-  const net = result === undefined || fees === undefined ? undefined : result === null || fees === null ? null : result + fees;
+  const net = result === undefined || fees === undefined ? undefined : result === null || fees === null || waits === null ? null : result + fees + waits;
   const money = (v: bigint | null | undefined) => (v === undefined ? "…" : moneyText(v));
   const due = typeof worth === "bigint" && pool !== null ? worth - pool : null;
   return (
-    <Card title="Your liquidity" testid="creator-result" pad className="max-lg:order-3">
+    <Card title="Your vault" testid="creator-result" pad className="max-lg:order-3">
       <div className="flex flex-wrap gap-x-10 gap-y-3">
         <Stat label="Net, with your fees"><span data-testid="creator-result-net" className={`fig text-price font-semibold ${toneOf(net) === "long" ? "text-long" : toneOf(net) === "short" ? "text-short" : ""}`}>{signed(net)}</span></Stat>
-        <Stat label="In the pool"><span data-testid="creator-result-worth" className="fig text-xl font-medium">{money(pool ?? worth)}</span></Stat>
+        <Stat label="In the vault"><span data-testid="creator-result-worth" className="fig text-xl font-medium">{money(pool ?? worth)}</span></Stat>
       </div>
       <Facts className="mt-3">
         <Fact label="You put in" testid="creator-result-put">{money(io === undefined ? undefined : io?.put ?? null)}</Fact>
         <Fact label="Taken out" testid="creator-result-taken">{money(io === undefined ? undefined : io?.taken ?? null)}</Fact>
-        {due !== null && (due >= 10_000n || due <= -10_000n) ? <Fact label="Not paid in yet" testid="creator-result-due" help="What open positions owe the pool at this price. It is yours in the result and is paid in as they close or settle.">{signed(due)}</Fact> : null}
-        <Fact label="Pool result" tone={toneOf(result)} testid="creator-result-pool" help="What is in the pool and what is not paid in yet, plus what you took out, less what you put in: what traders' wins and losses and the spread did to it.">{signed(result)}</Fact>
+        {due !== null && (due >= 10_000n || due <= -10_000n) ? <Fact label="Not paid in yet" testid="creator-result-due" help="What open positions owe the vault at this price. It is yours in the result and is paid in as they close or settle.">{signed(due)}</Fact> : null}
+        <Fact label="Vault result" tone={toneOf(result)} testid="creator-result-pool" help="What is in the vault and what is not paid in yet, plus what you took out, less what you put in: what traders' wins and losses, the spread and the vault's part of the trading fees did to it. That part counts from the day it is paid in.">{signed(result)}</Fact>
         <Fact label="Fees to you" testid="creator-result-fees" help="Your part of the trading fees: paid and waiting.">{money(fees)}</Fact>
+        {waits !== null && waits >= 10_000n ? <Fact label="Fees on their way to the vault" testid="creator-result-waits" help="The vault's part of the trading fees that is not paid in yet. It goes in with the next payout.">{money(waits)}</Fact> : null}
       </Facts>
       {chart}
     </Card>
@@ -90,7 +104,8 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   const claiming = useClaim(ctx, wallet, (fresh) => (fresh ? earnings.mutate((old) => new Map([...(old ?? []), ...fresh]), { revalidate: false }) : earnings.mutate()));
 
   const worth = liq.data?.book ? poolWorth(liq.data.book) : liq.error ? null : liq.data ? null : !wallet || !cfg ? null : undefined;
-  const fees = !it.record || !wallet ? 0n : earned ? earned.claimable + earned.claimed : mine ? 0n : earnings.data || earnings.error ? null : undefined;
+  const fees = !it.record || !wallet ? 0n : earned ? feesOf(earned).toYou : mine ? 0n : earnings.data || earnings.error ? null : undefined;
+  const pool = useSameMoment(worth, input ? input.lpEquity : null);
   const lpSigned = input?.lpSigned ?? null, held = view ? { long: view.usersLong, short: view.usersShort } : null;
   const line = lpPortfolio ? poolLine(trades.rows, id, marks.data, { at: Date.now(), px: mark }) : null;
   const holders = held ? holdersOf(trades.rows, id, mark, held) : null;
@@ -108,14 +123,14 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
       <div className={col}>
         {it.trading && it.trading.stage !== "ready" ? <div data-testid="creator-stage" className="max-lg:order-1">{needsEnable && lm.enableTrading ? <EnableTradingBox item={it} id={id} busy={busy} connected wallet={wallet!} onEnable={(...a) => void lm.enableTrading!(...a)} walletBalance={account.tokenBalance} /> : <Notice tone="warn">{stageLine(it.trading)}</Notice>}</div> : null}
         <Card testid="creator-pool" pad className="max-lg:order-1">
-          <PoolMeter size="l" title="Pool" pool={input ? input.lpEquity : null} longUsed={held ? worthOf(held.long, mark) : null} longRoom={room(view?.roomBuy)} shortUsed={held ? worthOf(held.short, mark) : null} shortRoom={room(view?.roomSell)}>
+          <PoolMeter size="l" title="Vault" pool={pool} longUsed={held ? worthOf(held.long, mark) : null} longRoom={room(view?.roomBuy)} shortUsed={held ? worthOf(held.short, mark) : null} shortRoom={room(view?.roomSell)}>
             <PoolFacts spread={view ? percentText(Number(view.spreadBps) / 100) : null} sizeCost={crowd ? percentText(Number(crowd.bps) / 100) : null} sizeSide={crowd && crowd.bps > 0n ? crowd.side : null} sizeHelp={sizeCostHelp({ terms: input?.cfg })} costs={!!crowd && crowd.bps > 0n} buffer={buffer.data ? buffer.data.money : null} />
           </PoolMeter>
           {closesOnly && !ended ? <p className="mt-2 text-warn">{openBlockLine(it) ?? "No new positions now: traders can only close."}</p> : null}
-          {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={input ? input.lpEquity : null} /></div> : null}
+          {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={pool} /></div> : null}
         </Card>
-        {lp ? <Result sent={sent} pool={input ? input.lpEquity : null} worth={worth} lpPortfolio={lpPortfolio} fees={fees} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
-        <Card title="Against the pool" testid="creator-against" className="max-lg:order-4">
+        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} waits={mine ? feesOf(mine).toVault : 0n} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
+        <Card title="Against the vault" testid="creator-against" className="max-lg:order-4">
           <div className="px-3 pb-2">
             <Facts>
               <Fact label={<span className="text-long">Long</span>} testid="creator-long">{held ? moneyText(worthOf(held.long, mark)) : "–"}</Fact>
@@ -135,24 +150,24 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
               ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={cfg} wallet={wallet!} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} onEnd={lm.endMarket} onSettle={lm.settleOthers} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} />
               : <div className="mt-3"><AddLiquidity key={wallet!.toBase58()} ctx={ctx} wallet={wallet!} market={it.address} disabled={busy} onSent={noteSent} after={() => { void liq.mutate(); void lm.refresh(); }} /></div>}
           </Card>
-        ) : <div className="max-lg:order-2">{wallet ? <Card pad testid="creator-readonly"><p className="text-soft">Only the wallet that provides this market&apos;s liquidity can move it.</p></Card> : <ConnectPrompt what="see this market's result and move your money" testid="creator-connect" />}</div>}
+        ) : <div className="max-lg:order-2">{wallet ? <Card pad testid="creator-readonly"><p className="text-soft">Only the wallet that owns this market&apos;s vault can move it.</p></Card> : <ConnectPrompt what="see this market's result and move your money" testid="creator-connect" />}</div>}
         {creator && earned ? (
           <Card title="Fees" testid="creator-fees" pad className="max-lg:order-5">
             <Facts className="mb-3">
-              <Fact label="Spread and size cost, into the pool" testid="creator-paid-in" help="What traders paid so far when they opened a position. It is in the pool already, and in the pool result.">{paid === undefined ? "…" : moneyText(paid)}</Fact>
+              <Fact label="Spread and size cost, into the vault" testid="creator-paid-in" help="What traders paid so far when they opened a position. It is in the vault already, and in the vault result.">{paid === undefined ? "…" : moneyText(paid)}</Fact>
             </Facts>
             <MarketEarnings e={earned} c={claiming} disabled={busy} />
             <Facts className="mt-3">
-              <Fact label="To you">{percentText(Number(earned.shareBps) / 100, { dp: 0 })}</Fact>
-              {earned.liquidityBps > 0n && <Fact label="Into your liquidity">{percentText(Number(earned.liquidityBps) / 100, { dp: 0 })}</Fact>}
-              <Fact label="To the loss buffer">{percentText(Number(earned.bufferBps) / 100, { dp: 0 })}</Fact>
+              <Fact label="To you">{pct(earned.shareBps)}</Fact>
+              {earned.liquidityBps > 0n && <Fact label="Into your vault">{pct(earned.liquidityBps)}</Fact>}
+              <Fact label="To the insurance fund">{pct(earned.bufferBps)}</Fact>
             </Facts>
           </Card>
         ) : null}
-        {ctx ? <Card title="Loss buffer" testid="creator-buffer" pad className="max-lg:order-6"><BufferBlock ctx={ctx} wallet={creator ? wallet : null} market={it.address} balance={account.tokenBalance} />{!creator && wallet ? <BufferPanel ctx={ctx} wallet={wallet} market={it.address} disabled={busy} title="Your part" /> : null}</Card> : null}
+        {ctx ? <Card title="Insurance fund" testid="creator-buffer" pad className="max-lg:order-6"><BufferBlock ctx={ctx} wallet={creator ? wallet : null} market={it.address} balance={account.tokenBalance} name={name} />{lp ? <p data-testid="creator-two-pots" className="mt-3 text-label text-soft">{TWO_POTS}</p> : null}{!creator && wallet ? <BufferPanel ctx={ctx} wallet={wallet} market={it.address} disabled={busy} title="Your stake" /> : null}</Card> : null}
         <Card title="When it ends" testid="creator-ends" pad className="max-lg:order-7">
-          {ended ? <p className="text-soft">It has ended or is ending: positions settle at its last price, and what is left in the pool is yours to take out.</p>
-            : <p className="flex items-center gap-1 text-soft">You can end it only after a day without a price. <Help label="when a market ends" align="right">It ends when a trader owes more than the loss buffer can pay, or, after a day without a price, when somebody ends it. Then everybody leaves at its last price.</Help></p>}
+          {ended ? <p className="text-soft">It has ended or is ending: positions settle at its last price, and the vault's owner can take out what is left in it.</p>
+            : <p className="flex items-center gap-1 text-soft">You can end it only after a day without a price. <Help label="when a market ends" align="right">It ends when a trader owes more than the insurance fund can pay, or, after a day without a price, when somebody ends it. Then everybody leaves at its last price.</Help></p>}
         </Card>
       </div>
     </div>
@@ -172,8 +187,8 @@ export default function LeanCreatorMarket() {
         {it ? <Running key={`${id}:${wallet?.toBase58() ?? ""}`} it={it} name={n.name} wallet={wallet} />
           : gone && wallet && ctx ? (
             <Card pad testid="creator-closed">
-              <p className="text-soft">This market is closed. Liquidity left in it may still be paid: press Withdraw to find out.</p>
-              <BufferPanel ctx={ctx} wallet={wallet} market={gone.market} disabled={busy} title="Loss buffer" />
+              <p className="text-soft">This market is closed. Money left in its vault may still be paid: press Withdraw to find out.</p>
+              <BufferPanel ctx={ctx} wallet={wallet} market={gone.market} disabled={busy} title="Insurance fund" />
               {gone.riskCfg && gone.lpAuth?.equals(wallet) ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={gone.riskCfg} wallet={wallet} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} onEnd={lm.endMarket} onSettle={lm.settleOthers} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} /> : null}
             </Card>
           ) : !m.items ? (m.error || m.addonsError ? <Notice tone="warn" testid="creator-error">The market could not be read. Trying again.</Notice> : <Card testid="creator-loading"><Rows n={3} /></Card>)

@@ -224,7 +224,7 @@ describe("the read an opening press decides on", () => {
     addCfg(P.creator);
     expect(await read()).toMatchObject({ stage: "ready", lpEquity: 5000n * U, walletBalance: 7n * U });
     rows = rows.filter((r) => !r.data.subarray(0, 2).equals(Buffer.from("lp")));
-    await expect(read()).rejects.toThrow(/has not shown this market's liquidity yet, so nothing was sent/);
+    await expect(read()).rejects.toThrow(/has not shown this market's vault yet, so nothing was sent/);
   });
   it("only a missing token account is an empty wallet; a read that failed is an error", async () => {
     expect((await read(async () => { throw new Error("Invalid param: could not find account"); })).walletBalance).toBe(0n);

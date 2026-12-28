@@ -4,7 +4,7 @@
  * What stands between a person and a first trade, as one line with one button that fixes it where they are: test money, or SOL for fees. Nothing when there is nothing
  * to do, while it is not known, and without a wallet (the header's Connect button is that step).
  */
-import { useState, type FC } from "react";
+import { useEffect, useState, type FC } from "react";
 import useSWR from "swr";
 import { Button, ButtonLink, NextStep } from "../../kit";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
@@ -12,6 +12,7 @@ import { useLeanAccount, useLeanApp, useLeanAppFaucet } from "../LeanAppProvider
 
 /** a first trade and its account rent cost less than this (lamports) */
 export const LOW_SOL = 10_000_000;
+export const LOOK_AGAIN_MS = 2_500;
 /** the faucet gives nothing, SOL included, to a wallet that already holds half a grant (app/api/lean/faucet/core.ts) */
 const HALF_GRANT = 1_250_000_000n;
 
@@ -28,9 +29,12 @@ export const Onboard: FC = () => {
   const w = a.wallet?.toBase58() ?? null;
   // the faucet gives SOL in the same transaction as the USDC, also from the button in the order box: once there is money, only a read from after it counts
   const sol = useSWR(w && typeof app.connection?.getBalance === "function" ? ["lean-wallet-sol", w, !!a.tokenBalance] : null, () => app.connection.getBalance(a.wallet!, "confirmed"), { /* SOL is only the next step once there is test money */ refreshInterval: a.tokenBalance ? 30_000 : 0, dedupingInterval: 10_000, revalidateOnFocus: false });
+  // a node or a proxy that is a second behind shows the money without the SOL that came with it: only a second look says that it is missing
+  const low = !!a.tokenBalance && sol.data !== undefined && sol.data < LOW_SOL, [sure, setSure] = useState<string | null>(null);
+  useEffect(() => { if (!low || !w) { setSure(null); return; } let on = true; const t = setTimeout(() => void sol.mutate().then((v) => { if (on && v !== undefined && v < LOW_SOL) setSure(w); }, () => {}), LOOK_AGAIN_MS); return () => { on = false; clearTimeout(t); }; }, [low, w]); // eslint-disable-line react-hooks/exhaustive-deps
   const [claimed, setClaimed] = useState(false);
   // before the faucet has said whether it is on, no step is named: it would change under the finger
-  const step = !faucet.checked ? null : onboardStep({ wallet: !!w, usdc: a.tokenBalance, lamports: sol.data, faucet: faucet.enabled });
+  const step = !faucet.checked ? null : onboardStep({ wallet: !!w, usdc: a.tokenBalance, lamports: low && sure !== w ? undefined : sol.data, faucet: faucet.enabled });
   const claim = () => void faucet.claim().then(() => { setClaimed(true); void a.refresh(); void sol.mutate(); });
   if (!step) return claimed && faucet.msg ? <NextStep testid="lean-onboard-done" action={<ButtonLink href="/trade" kind="act" size="s">Trade</ButtonLink>}><span role="status">{faucet.msg}</span></NextStep> : null;
   return (

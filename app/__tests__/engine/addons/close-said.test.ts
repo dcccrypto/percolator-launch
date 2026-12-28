@@ -25,5 +25,5 @@ it("a refused close: Core's margin codes are the pool's there, every other code 
   expect(whyNotFilled(new Error("finish the close: risk.notYet (1052)"), true)).toBe(TOO_FAR); expect(whyNotFilled(new Error("finish the close: core.margin (107)"), true)).toBe(NO_ROOM);
 });
 it("a withdrawal: what went out, and whether to press again", () => {
-  expect(leftText({ amount: 5n })).toBe("Withdrawn to your wallet."); expect(leftText({ claims: true })).toMatch(/Withdraw once more/); expect(leftText({ more: true, amount: 0n })).toMatch(/^The market still owes you a gain/); expect(leftText({ more: true, amount: 5n })).toMatch(/^Withdrawn to your wallet\. .*Withdraw once more\.$/);
+  expect(leftText({ amount: 5_000_000n })).toBe("$5.00 went to your wallet."); expect(leftText({ amount: 9_999n })).toBe("Less than a cent went to your wallet."); expect(leftText({ claims: true })).toMatch(/Press Send to wallet once more\.$/); expect(leftText({})).toBe("Your account here is closed, and what it held in SOL is back in your wallet."); expect(leftText({ more: true, amount: 0n })).toMatch(/^The market still owes you a gain/); expect(leftText({ more: true, amount: 5_000_000n })).toMatch(/^\$5\.00 went to your wallet\. The market still owes you a gain.*Press Send to wallet once more\.$/);
 });

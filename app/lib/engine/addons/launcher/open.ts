@@ -82,6 +82,3 @@ export const signAndSendFirst = (d: OpenDeps, rest: EnginePlan[], keep: (b: Sign
     }
   }
 };
-
-/** rent of the six new accounts and the fees of three transactions: 0.009 SOL measured, with room for a busy network */
-export const LAUNCH_SOL_LAMPORTS = 15_000_000;

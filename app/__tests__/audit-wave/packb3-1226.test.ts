@@ -41,11 +41,11 @@ describe("F1: DexScreener's allowance", () => {
     many(40);
     const good = w.add({ symbol: "GOOD", pools: GOOD }).mint, HD = (ip: string) => ({ origin: "http://app.test", host: "app.test", "x-forwarded-for": ip, "content-type": "application/json" });
     type Row = { check: { status: string; reasons: string[]; later?: boolean } };
-    const search = async (q: string, ip: string) => ((await (await GET(new NextRequest(`http://app.test/api/lean/tokens?q=${q}`, { headers: HD(ip) }))).json()) as { results: Row[] }).results;
+    const search = async (q: string, ip: string) => ((await (await GET(new NextRequest(`http://app.test/api/lean/tokens?q=${q}`, { headers: HD(ip) }))).json()) as { results?: Row[] }).results ?? []; // busy: no rows, and the page asks again
     const rows = (await Promise.all(Array.from({ length: 40 }, (_, i) => search(`q${String(i).padStart(3, "0")}x`, i % 2 ? "5.5.5.5" : "5.5.5.6")))).flat();
     // every row is a good token: it is shown as good, or as one to be looked at again, never with a reason against it
-    for (const r of rows) if (r.check.status !== "ok") expect(r.check).toMatchObject({ later: true, reasons: ["Checked again in a moment."] });
-    expect(rows.filter((r) => r.check.status === "ok").length).toBeGreaterThan(100);
+    for (const r of rows) if (r.check.status !== "ok") expect(r.check).toMatchObject({ later: true, reasons: ["Not checked yet. Pick it, and it is checked at once."] });
+    expect(rows.filter((r) => r.check.status === "ok").length).toBeGreaterThan(60); // each of the two gets a dozen words, what they send beyond that is theirs to wait for
     expect(asked).toBeLessThanOrEqual(200); // two thirds of the allowance, at most
     const q = await POST(new NextRequest("http://app.test/api/lean/feeds", { method: "POST", headers: HD("9.9.9.9"), body: JSON.stringify({ mint: good, quote: true }) }));
     expect([q.status, ((await q.json()) as { status?: string }).status]).toEqual([200, "unfunded"]);

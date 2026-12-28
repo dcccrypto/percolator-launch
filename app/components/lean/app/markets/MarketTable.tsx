@@ -50,9 +50,8 @@ function stateOf(it: MarketItem): { group: ReturnType<typeof marketGroup>; word:
 
 const NameCell: FC<{ line: MarketLine; brief?: boolean; intent: ReturnType<typeof useMarketIntent> }> = ({ line: { it, name, more, open, onMore, under, twin }, brief, intent }) => {
   const s = stateOf(it), { volumeOf } = useIndexStats(), v = volumeOf(it);
-  // the start page says what stands behind a market; the full list also says which token it is (anyone can launch under any name)
-  const pool = it.limitsInput?.lpEquity ?? it.trading?.lpEquity ?? null;
-  const facts = [brief && pool !== null ? `pool ${moneyText(pool, { whole: true, short: true })}` : null, it.flags?.length ? flagWords(it.flags).join(", ") : null, twin && it.creator ? `by ${it.creator.toBase58().slice(0, 4)}` : null].filter(Boolean).join(" · ");
+  // the full list also says which token it is (anyone can launch under any name)
+  const facts = [it.flags?.length ? flagWords(it.flags).join(", ") : null, twin && it.creator ? `by ${it.creator.toBase58().slice(0, 4)}` : null].filter(Boolean).join(" · ");
   return (
     <span className={`flex min-w-0 items-center gap-2 ${under ? "md:pl-6" : ""}`} {...intent(it)}>
       <MarketImg it={it} size={24} />
@@ -64,7 +63,7 @@ const NameCell: FC<{ line: MarketLine; brief?: boolean; intent: ReturnType<typeo
         </span>
         <span data-testid="lean-row-facts" className="truncate text-label text-soft">
           {s.word !== "Trading" ? <span className={`md:hidden ${s.tone === "warn" ? "text-warn" : ""}`}>{s.word} · </span> : null}
-          {v === null ? null : <span className="md:hidden"><span className="fig">{moneyText(v, { short: true, whole: true })}</span> vol{facts ? " · " : ""}</span>}
+          {brief || v === null ? null : <span className="md:hidden"><span className="fig">{moneyText(v, { short: true, whole: true })}</span> vol{facts ? " · " : ""}</span>}
           {/* a phone has no room for it: cut in the middle of a word it says nothing */}
           {!brief && it.mint ? <span className="max-md:hidden">mint {shortMint(it.mint)}{facts ? " · " : ""}</span> : null}{facts}
         </span>
@@ -72,9 +71,9 @@ const NameCell: FC<{ line: MarketLine; brief?: boolean; intent: ReturnType<typeo
       </span>
       {more && onMore ? (
         <button data-k="more" type="button" data-testid="lean-markets-more" aria-expanded={!!open} onClick={(e) => { e.preventDefault(); e.stopPropagation(); onMore(); }}
-          title={`${open ? "Hide" : "Show"} ${more} more ${more === 1 ? "market" : "markets"} on this token, with less liquidity`}
+          title={`${open ? "Hide" : "Show"} ${more} more ${more === 1 ? "market" : "markets"} on this token, with smaller vaults`}
           data-n={`${open ? "−" : "+"}${more}`} className="relative z-[1] shrink-0 cursor-pointer rounded-[3px] bg-raised px-1.5 text-label text-soft before:content-[attr(data-n)] after:absolute after:-inset-2.5 after:content-[''] hover:text-ink focus-visible:outline-2 focus-visible:outline-act">
-          <span className="sr-only">{open ? "Hide" : "Show"} {more} more {more === 1 ? "market" : "markets"} on this token, with less liquidity</span>
+          <span className="sr-only">{open ? "Hide" : "Show"} {more} more {more === 1 ? "market" : "markets"} on this token, with smaller vaults</span>
         </button>
       ) : null}
     </span>
@@ -91,7 +90,7 @@ const Pool: FC<{ it: MarketItem }> = ({ it }) => {
   );
 };
 
-/** `brief`: the start page's few rows, without the columns that are for comparing many */
+/** `brief`: the start page's few rows, without stars */
 export const MarketTable: FC<{
   lines: readonly MarketLine[] | undefined; brief?: boolean; sort?: SortState | null; onSort?: (s: SortState | null) => void; label: string; testid?: string; empty?: ReactNode; loading?: number;
   /** the line that stands across the table before this row */ before?: (line: MarketLine) => ReactNode;
@@ -101,16 +100,18 @@ export const MarketTable: FC<{
   const odd = !!brief && !!lines?.some((l) => stateOf(l.it).word !== "Trading");
   const columns = useMemo(() => {
     const change = (it: MarketItem) => forMarket(it)?.change24h ?? null, day = (it: MarketItem) => (pending ? undefined : change(it)), traded = (it: MarketItem) => (pending ? undefined : volumeOf(it));
+    // the start page carries all of them too (F38): on a phone as labelled figures under the name, on a narrower desk without the line of the day
+    const fig = brief ? "fact" as const : "hide" as const, /* below 1280 the names need the place */ wide = "xl" as const;
     const all: (Column<MarketLine> & { brief?: boolean })[] = [
       { id: "market", label: "Market", align: "left", phone: "lead", brief: true, sort: (r) => r.name, cell: (r) => <NameCell line={r} brief={brief} intent={intent} /> },
       { id: "price", label: "Price", testid: "lean-sort-price", phone: "side", brief: true, sort: (r) => tokenUsd(r.it.markPrice, tokensPer(r.it)), cell: (r) => <span className="inline-grid justify-items-end leading-4"><Price it={r.it} /><span className="flex h-4 items-center md:hidden"><Figure kind="change" v={day(r.it)} className="text-label" /></span></span> },
       { id: "change", label: "24h", testid: "lean-sort-change", phone: "hide", brief: true, sort: (r) => change(r.it), cell: (r) => { const note = forMarket(r.it)?.note; return <span title={note} className={note ? "underline decoration-dotted decoration-soft underline-offset-4" : undefined}><Figure testid="lean-row-day" kind="change" v={day(r.it)} /></span>; } },
-      { id: "line", label: "Last 24h", phone: "hide", brief: true, from: "lg", cell: (r) => <Spark points={sparkOf?.(r.it)} /> },
-      { id: "volume", label: "Volume 24h", testid: "lean-sort-volume", phone: "hide", brief: true, from: brief ? "lg" : undefined, sort: (r) => volumeOf(r.it), cell: (r) => <Figure testid="lean-row-volume" kind="money" short whole v={traded(r.it)} /> },
-      { id: "oi", label: "Open interest", phone: "hide", from: "xl", sort: (r) => openInterestNotional(r.it), cell: (r) => <Figure kind="money" short whole v={openInterestNotional(r.it)} /> },
-      { id: "funding", label: "Funding 1h", title: FUNDING_SAYS, phone: "hide", from: "xl", sort: (r) => (r.it.funding.kind === "relay" ? r.it.funding.rateE6 : null), cell: (r) => <span className="fig">{fundingText(r.it, 1)}</span> },
-      { id: "pool", label: "Pool", title: "Room long and short, and the money in the pool", phone: "hide", from: "lg", sort: (r) => r.it.limitsInput?.lpEquity ?? r.it.trading?.lpEquity ?? null, cell: (r) => <Pool it={r.it} /> },
-      { id: "lev", label: "Leverage", phone: "hide", brief: true, sort: (r) => (r.it.limits ? Number(r.it.limits.maxLevX100) : r.it.margins && r.it.margins.imBps > 0n ? 1e6 / Number(r.it.margins.imBps) : null), cell: (r) => <span className="fig">{maxLevText(r.it)}</span> },
+      { id: "line", label: "Last 24h", phone: "hide", brief: true, from: wide, cell: (r) => <Spark points={sparkOf?.(r.it)} /> },
+      { id: "volume", label: "Volume 24h", testid: "lean-sort-volume", phone: fig, brief: true, from: brief ? "lg" : undefined, sort: (r) => volumeOf(r.it), cell: (r) => <Figure testid="lean-row-volume" kind="money" short whole v={traded(r.it)} /> },
+      { id: "oi", label: "Open interest", phone: fig, brief: true, from: wide, sort: (r) => openInterestNotional(r.it), cell: (r) => <Figure kind="money" short whole v={openInterestNotional(r.it)} /> },
+      { id: "funding", label: "Funding 1h", title: FUNDING_SAYS, phone: brief ? "foot" : "hide", brief: true, from: wide, sort: (r) => (r.it.funding.kind === "relay" ? r.it.funding.rateE6 : null), cell: (r) => <span className="fig">{brief ? <span className="mr-2 font-sans text-soft md:hidden">Funding 1h</span> : null}{fundingText(r.it, 1)}</span> },
+      { id: "pool", label: "Vault", title: "Room long and short, and the money in the vault", phone: fig, brief: true, from: "lg", sort: (r) => r.it.limitsInput?.lpEquity ?? r.it.trading?.lpEquity ?? null, cell: (r) => <Pool it={r.it} /> },
+      { id: "lev", label: "Leverage", phone: fig, brief: true, sort: (r) => (r.it.limits ? Number(r.it.limits.maxLevX100) : r.it.margins && r.it.margins.imBps > 0n ? 1e6 / Number(r.it.margins.imBps) : null), cell: (r) => <span className="fig">{maxLevText(r.it)}</span> },
       { id: "state", label: "State", phone: "hide", cell: (r) => { const s = stateOf(r.it); return <span data-testid="market-status" data-group={s.group}><StatusWord tone={s.tone} title={s.why}>{s.word}</StatusWord></span>; } },
     ];
     if (brief) return all.filter((c) => c.brief || (odd && c.id === "state"));
@@ -118,7 +119,7 @@ export const MarketTable: FC<{
     return [star, ...all];
   }, [brief, odd, pending, forMarket, volumeOf, sparkOf, intent, stars]);
   // no list yet: the rows the server drew stay (EarlyRows), not bars in their place
-  if (!lines) return <EarlyRows />;
+  if (!lines) return <EarlyRows tall={brief} />;
   return (
     <DataTable testid={testid} label={label} rows={lines} columns={columns} rowKey={(r) => key(r.it)} sort={sort} onSort={onSort} before={before} loading={loading} empty={empty}
       href={(r) => `/trade/${key(r.it)}`} rowTestid="lean-market-row" rowProps={(r) => ({ "data-market": key(r.it), "data-group": marketGroup(r.it) })} />

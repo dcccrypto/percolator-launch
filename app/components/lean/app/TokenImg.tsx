@@ -34,7 +34,7 @@ export const MarketName: FC<{ name: string }> = ({ name }) => {
 /** what two markets on one token differ in: the money behind it and who made it */
 export const marketFacts = (it: Partial<Pick<MarketItem, "limitsInput" | "trading" | "creator">>): string => {
   const pool = it.limitsInput?.lpEquity ?? it.trading?.lpEquity, by = it.creator?.toBase58();
-  return [pool !== undefined && pool > 0n ? `pool $${(pool / 1_000_000n).toLocaleString("en-US")}` : null, by ? `by ${by.slice(0, 4)}…${by.slice(-4)}` : null].filter(Boolean).join(" · ");
+  return [pool !== undefined && pool > 0n ? `vault $${(pool / 1_000_000n).toLocaleString("en-US")}` : null, by ? `by ${by.slice(0, 4)}…${by.slice(-4)}` : null].filter(Boolean).join(" · ");
 };
 
 /** the token's picture for a market */

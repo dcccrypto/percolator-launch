@@ -41,19 +41,21 @@ test("a new wallet: from the start page to its first trade", async ({ page, cont
   await expect(page.getByRole("link", { name: /start trading/i }).first()).toBeVisible({ timeout: 60_000 }); await mark(page, r, "start page");
   await press(r, page.getByRole("link", { name: /start trading/i }).first());
   await expect(id(page, "seat-ticket").or(id(page, "lean-trade-side")).or(id(page, "lean-order-bar")).first()).toBeVisible({ timeout: 120_000 }); await mark(page, r, "trade page");
+  // without a wallet an amount can be typed and read; the page stays (27 Dec: it was gone). Not counted: this journey does not need it
+  if (await id(page, "seat-money").isVisible()) { await id(page, "seat-money").fill("100"); await expect(id(page, "seat-size")).toContainText("$", { timeout: 30_000 }); await expect(id(page, "seat-money")).toHaveValue("100"); await id(page, "seat-money").fill(""); console.log("OK   a visitor typed an amount"); }
   await connect(page, r, "seat-ticket"); await mark(page, r, "connected");
   // on a phone the ticket stands behind Long and Short
   const side = process.env.LONGTAIL_SIDE === "short" ? "short" : "long";
   if (await id(page, "lean-order-bar").isVisible() && !(await id(page, "seat-ticket").isVisible())) await press(r, id(page, `phone-${side}`));
   const faucet = id(page, "seat-faucet").or(id(page, "lean-onboard-claim")).or(id(page, "lean-faucet")).first();
-  await press(r, faucet); await expect(id(page, "seat-size-input")).toBeVisible({ timeout: 60_000 });
+  await press(r, faucet); await expect(id(page, "seat-money")).toBeVisible({ timeout: 60_000 });
   // the old faucet button stays on screen after its press: no waiting for it to go, the next wait is for the order button
   await mark(page, r, "test money");
   if (side === "short" && (await id(page, "seat-side-short").getAttribute("aria-checked")) !== "true") await id(page, "seat-side-short").click();
   // the busiest market can be full on this side: the ticket names another market of the token that has room, and a person follows it
-  const room = id(page, "seat-elsewhere"); if (await room.waitFor({ timeout: 5_000 }).then(() => true, () => false)) { await press(r, room); await expect(id(page, "seat-size-input")).toBeVisible({ timeout: 60_000 }); }
-  // the smallest order: a busy market of a shared chain has little room
-  await type(r, id(page, "seat-size-input"), process.env.LONGTAIL_SIZE || "5");
+  const room = id(page, "seat-elsewhere"); if (await room.waitFor({ timeout: 5_000 }).then(() => true, () => false)) { await press(r, room); await expect(id(page, "seat-money")).toBeVisible({ timeout: 60_000 }); }
+  // about the smallest order (it is $5, and the fees are inside the amount): a busy market of a shared chain has little room
+  await type(r, id(page, "seat-money"), process.env.LONGTAIL_SIZE || "6");
   await expect(id(page, "seat-submit")).toBeEnabled({ timeout: 90_000 }); await mark(page, r, "ready to press");
   await press(r, id(page, "seat-submit"));
   await expect(id(page, "seat-position").or(id(page, "lean-position-strip")).or(id(page, "lean-position-row")).first()).toBeVisible({ timeout: 90_000 }); await mark(page, r, "in the trade");

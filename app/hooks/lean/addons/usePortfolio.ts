@@ -10,6 +10,8 @@ import { useBuffers } from "@/components/lean/addons/BufferPanel";
 import { useLeft } from "@/components/lean/addons/ClosedSeats";
 import { useEarnings } from "@/components/lean/addons/CreatorEarnings";
 import { freeOf } from "@/lib/engine/addons/seat/free";
+import { feesOf } from "@/lib/engine/addons/views/pool-book";
+import { stakeNow } from "@/lib/engine/addons/buffer";
 import { waysHere } from "@/lib/engine/addons/seat/way-out";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
 import { useLeanAccount, useLeanApp } from "@/components/lean/app/LeanAppProvider";
@@ -46,10 +48,12 @@ export function usePortfolio() {
   // what a market that could not be read holds is not known
   const lost = wallet ? closedMarketsOf(items).some((c) => c.holds && !!c.lpAuth?.equals(wallet)) : false; // its account is gone: what the pool still holds only the withdrawal finds out
   const liquidity: Sum = !items ? wait : unread || lost || run.some((it) => !it.trading) ? null : run.reduce((s, it) => s + plus(it.trading!.lpEquity), 0n);
-  const buffer = !ctx ? 0n : whole(buffers, (d) => d.rows.reduce((s, x) => s + plus(x.worth), 0n), (d) => d.unread > 0);
+  const buffer = !ctx ? 0n : whole(buffers, (d) => d.rows.reduce((s, x) => s + plus(stakeNow(x)), 0n), (d) => d.unread > 0);
   const hasRecords = mine.some((it) => it.record);
   // a read leaves out what it could not get (readEarnings): fees of a market of one's own that are not in the answer are not known. A closed market has none
-  const feesKnown = [...(fees.data?.values() ?? [])].reduce((s, e) => s + (wallet && e.creator.equals(wallet) ? e.claimable : 0n), 0n), feesShort = !!fees.data && mine.some((it) => it.record && isCreator(it, wallet) && !fees.data!.has(it.address.toBase58()));
+  // the vault's part that is not paid in yet belongs to whoever owns the vault
+  const vaults = new Set(mine.flatMap((it) => (isLpAuth(it, wallet) ? [it.address.toBase58()] : [])));
+  const feesKnown = [...(fees.data ?? [])].reduce((s, [at, e]) => s + (wallet && e.creator.equals(wallet) ? e.claimable : 0n) + (vaults.has(at) ? feesOf(e).toVault : 0n), 0n), feesShort = !!fees.data && mine.some((it) => it.record && !fees.data!.has(it.address.toBase58()));
   const waiting: Sum = !items ? wait : !hasRecords || !ctx ? 0n : fees.data && !feesShort ? feesKnown : fees.error || (fees.data && !fees.isLoading) ? null : undefined;
 
   const inWallet: Sum = a.tokenBalance ?? (a.error ? null : undefined), inTrades = addUp([listed, unlisted]), inMarkets = addUp([liquidity, buffer, waiting]), parts = [inWallet, inTrades, inMarkets];
@@ -58,7 +62,7 @@ export function usePortfolio() {
   const known = !!p.rows && p.rows.every((r) => r.since), pnl: Sum = !p.rows ? wait : unread ? null : !p.rows.length && leftWaits ? undefined : !p.rows.length && (leftHeld || !leftKnown) ? null : p.rows.reduce<bigint | null>((s, r) => { const v = known ? r.since!.pnl : r.pnl; return s === null || v === null ? null : s + v; }, 0n);
   return {
     app, account: a, positions: p, left, buffers, seats, unread: unread || failed, inWallet, inTrades, inMarkets,
-    /** what can be taken out of trades now */ free: addUp([!items ? wait : unread ? null : addUp(seats.map((x) => wholeCents(outOf(x.it, x.seat)))), !asks ? 0n : left.data ? (left.data.unread ? null : addUp(left.data.left.map((x) => wholeCents(x.free ?? null)))) : left.error ? null : wait]),
+    /** what waits to go to the wallet: in markets without a position. What a position does not need leaves when it closes */ waits: addUp([!items ? wait : unread ? null : addUp(seats.filter((x) => !x.seat.account.positions.length).map((x) => wholeCents(outOf(x.it, x.seat)))), !asks ? 0n : left.data ? (left.data.unread ? null : addUp(left.data.left.filter((x) => !x.position).map((x) => wholeCents(x.free ?? null)))) : left.error ? null : wait]),
     total: addUp(parts), least: atLeast([inWallet, listed, unlisted, liquidity, buffer, waiting ?? (feesKnown > 0n ? feesKnown : waiting)]), pnl, leftKnown, /** positions that `pnl` does not know the result of */ pnlShort: !!p.rows?.length && !leftWaits && (leftHeld || !leftKnown), /** the funding of some position is not known, so it is not in `pnl` */ beforeFunding: known && !!p.rows?.some((r) => (r.parts?.funding ?? null) === null), /** false: only what the chain has not settled yet */ sinceEntry: known,
   };
 }

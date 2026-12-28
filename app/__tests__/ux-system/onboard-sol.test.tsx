@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** The line over the order box, when the test money came from the box's own button: it said for up to 30 s that the wallet needs SOL, which had come in the same transaction, and then went away under the finger. */
 import { afterEach, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { Keypair } from "@solana/web3.js";
 
@@ -11,7 +11,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanAccount: () => ({ wallet: h.wallet, tokenBalance: h.usdc, refresh: async () => {} }),
   useLeanAppFaucet: () => ({ checked: true, enabled: true, busy: false, msg: null, claim: async () => {} }),
 }));
-import { LOW_SOL, Onboard } from "@/components/lean/app/start/Onboard";
+import { LOW_SOL, LOOK_AGAIN_MS, Onboard } from "@/components/lean/app/start/Onboard";
 
 afterEach(cleanup);
 const tick = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
@@ -23,7 +23,12 @@ it("money from the order box: SOL is asked for again, and nothing old is said me
   const r = render(page()); await tick(); expect(screen.getByTestId("lean-onboard").textContent).toContain("no test USDC");
   h.usdc = 2_500_000_000n; h.lamports = 6 * LOW_SOL; r.rerender(page()); expect(screen.queryByTestId("lean-onboard")).toBeNull(); await tick(); expect(screen.queryByTestId("lean-onboard")).toBeNull(); expect(h.reads).toBe(2);
 });
-it("control: money without SOL is still said", async () => {
+it("a node that is a second behind shows the money without its SOL: nothing is said, so nothing leaves from over the order box later (27 Dec: the button moved by 102 px at the first fill)", async () => {
   cache = new Map(); Object.assign(h, { usdc: 0n, lamports: 0, reads: 0, wallet: Keypair.generate().publicKey });
-  const r = render(page()); await tick(); h.usdc = 2_500_000_000n; r.rerender(page()); await tick(); expect(screen.getByTestId("lean-onboard").textContent).toContain("needs a little devnet SOL");
+  const r = render(page()); await tick(); h.usdc = 2_500_000_000n; r.rerender(page()); await tick(); expect(h.reads).toBe(2); expect(screen.queryByTestId("lean-onboard")).toBeNull();
+  h.lamports = 6 * LOW_SOL; await waitFor(() => expect(h.reads).toBe(3), { timeout: LOOK_AGAIN_MS + 1_000 }); await tick(); expect(screen.queryByTestId("lean-onboard")).toBeNull();
+});
+it("control: money without SOL is still said, after a second look", async () => {
+  cache = new Map(); Object.assign(h, { usdc: 0n, lamports: 0, reads: 0, wallet: Keypair.generate().publicKey });
+  const r = render(page()); await tick(); h.usdc = 2_500_000_000n; r.rerender(page()); await waitFor(() => expect(screen.getByTestId("lean-onboard").textContent).toContain("needs a little devnet SOL"), { timeout: LOOK_AGAIN_MS + 1_000 });
 });

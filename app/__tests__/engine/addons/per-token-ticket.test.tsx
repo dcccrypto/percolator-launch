@@ -18,32 +18,43 @@ const U = 1_000_000n, k = () => Keypair.generate().publicKey, me = k(), at = k()
 const item = { address: at, label: "PENGU", asset: "PENGU", unitExp: -9, mint: k().toBase58(), markPrice: P, limitsInput: fixtureLimits, limits: { spreadBps: 20n, roomBuy: 1_000n * U, roomSell: 1_000n * U }, margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n }, riskCfg: k(), position: null, status: 0, funding: { kind: "none" }, trading: { stage: "ready" } } as unknown as MarketItem;
 let sent: Parameters<SeatDesk["trade"]>[0][] = [];
 const desk = () => ({ view: { address: at, seat: { asked: false, askTime: 0n, askSlot: 0n, keys: [], portfolio: at }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: [] } }, readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, trade: async (w: Parameters<SeatDesk["trade"]>[0]) => { sent.push(w); return true; } }) as unknown as SeatDesk;
+/** long 5 units (5,000 tokens): only on the other side of a position is a size typed */
+const held = () => { const d = desk(); return { ...d, view: { ...d.view!, account: { ...d.view!.account, positions: [{ side: "long", size: 5n * U, notional: 500n * U, pnl: 0n }] } } } as unknown as SeatDesk; };
 const box = () => screen.getByTestId("seat-size-input") as HTMLInputElement, text = (id: string) => screen.getByTestId(id).textContent!;
 const type = (v: string) => fireEvent.change(box(), { target: { value: v } });
 afterEach(() => { cleanup(); __forgetTypedForTest(); sent = []; });
 
 describe("a market of 1,000 tokens a unit", () => {
   it("is named by its ticker alone", () => { expect(marketName(item, [item])).toBe("PENGU"); });
-  it("tokens in, units signed; one token's price shown, and the limit shown is never stricter than the signed one", () => {
+  it("money in: the size is said in tokens, units are signed; one token's price shown, and the limit shown is never stricter than the signed one", () => {
     acc.wallet = me; render(<SeatTicket it={item} d={desk()} buys setBuys={() => {}} />);
     expect(text("seat-price")).toBe("$0.1");
-    fireEvent.click(screen.getByTestId("seat-size-unit")); type("2500"); // 2,500 tokens = 2.5 units = $250
-    expect(text("seat-size-other")).toBe("≈ $250.00"); expect(text("seat-expected")).toBe("$0.1002");
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "250" } }); // $250 at 1x: a little under 2,500 tokens, fee and spread inside
+    expect(text("seat-expected")).toBe("$0.1002");
     fireEvent.click(screen.getByTestId("seat-submit"));
-    expect(sent[0]!.qty).toBe(2_500_000n);
+    const { qty } = sent[0]!; expect(qty).toBeGreaterThan(2_480_000n); expect(qty).toBeLessThan(2_500_000n);
+    expect(Number(screen.getByTestId("seat-size").parentElement!.textContent!.split("≈")[1]!.replace(/[^0-9.]/g, ""))).toBeCloseTo(Number(qty) / 1_000, 0); // 1,000 tokens are 1,000,000 units
     expect(Number(text("seat-worst").slice(1)) * 1e6 * 1000).toBeGreaterThanOrEqual(Number(sent[0]!.worst));
   });
-  it("with a unit that could not be read nothing opens, in tokens or in dollars, and no price is guessed", () => {
-    acc.wallet = me; render(<SeatTicket it={{ ...item, unitExp: null } as never} d={desk()} buys setBuys={() => {}} />);
-    for (const press of [() => {}, () => fireEvent.click(screen.getByTestId("seat-size-unit"))]) {
-      press(); fireEvent.change(screen.getByTestId("seat-size-input"), { target: { value: "100" } });
-      expect((screen.getByTestId("seat-submit") as HTMLButtonElement).disabled).toBe(true);
-      expect(screen.getByTestId("seat-expected").textContent).not.toMatch(/\d\.\d{3}/);
-    }
-    expect(screen.getByTestId("seat-stop").textContent).toBe(NO_UNIT);
+  it("tokens in, units signed: how much of a position goes", () => {
+    acc.wallet = me; render(<SeatTicket it={item} d={held()} buys={false} setBuys={() => {}} />);
+    fireEvent.click(screen.getByTestId("seat-size-unit")); type("2500"); // 2,500 of 5,000 tokens = 2.5 units = $250
+    expect(text("seat-size-other")).toBe("≈ $250.00"); expect(text("seat-expected")).toBe("$0.1"); // closing pays no spread
+    fireEvent.click(screen.getByTestId("seat-submit"));
+    expect(sent[0]!.qty).toBe(2_500_000n);
+    expect(Number(text("seat-worst").slice(1)) * 1e6 * 1000).toBeLessThanOrEqual(Number(sent[0]!.worst));
+  });
+  it("with a unit that could not be read nothing opens and nothing is sized in tokens or in dollars, and no price is guessed", () => {
+    const off = () => (screen.getByTestId("seat-submit") as HTMLButtonElement).disabled, unread = { ...item, unitExp: null } as never;
+    acc.wallet = me; render(<SeatTicket it={unread} d={desk()} buys setBuys={() => {}} />);
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "100" } });
+    expect(off()).toBe(true); expect(text("seat-stop")).toBe(NO_UNIT); expect(text("seat-expected")).not.toMatch(/\d\.\d{3}/); cleanup(); __forgetTypedForTest();
+    render(<SeatTicket it={unread} d={held()} buys setBuys={() => {}} />); // adding to a position is opening
+    fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "100" } });
+    expect(off()).toBe(true); expect(text("seat-stop")).toBe(NO_UNIT); expect(text("seat-expected")).not.toMatch(/\d\.\d{3}/);
   });
   it("switching from dollars gives the size in tokens, and it signs as the same units", () => {
-    acc.wallet = me; render(<SeatTicket it={item} d={desk()} buys setBuys={() => {}} />);
+    acc.wallet = me; render(<SeatTicket it={item} d={held()} buys={false} setBuys={() => {}} />);
     type("100"); expect(text("seat-size-other")).toBe("≈ 1,000 PENGU");
     fireEvent.click(screen.getByTestId("seat-size-unit")); expect(box().value).toBe("1000");
     fireEvent.click(screen.getByTestId("seat-submit")); expect(sent[0]!.qty).toBe(1n * U);

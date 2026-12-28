@@ -199,9 +199,8 @@ describe("money shown wrong", () => {
     }];
 
     render(<LeanDashboard />);
-    // Open positions shows 1, so summary must NOT claim "no account yet" / "–" for equity & collateral
+    // Open positions shows 1, so summary must NOT claim "no account yet" / "–" for equity
     expect(screen.getByTestId("lean-summary-positions").textContent).toBe("1");
-    expect(screen.getByTestId("lean-summary-collateral").textContent).not.toBe("no account yet");
     expect(screen.getByTestId("lean-summary-equity").textContent).not.toBe("–");
   });
 });

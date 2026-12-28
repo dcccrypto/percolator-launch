@@ -5,7 +5,6 @@
 import type { PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 import { readFeedAccount } from "@/lib/feeds/client";
-import { formatUnits } from "../../units";
 import { slotsToSecs } from "../../slot-time";
 
 const { riskController: RC } = companions;
@@ -49,21 +48,9 @@ export function priceAgeText(p: Pick<TokenPrice, "ageSlots">): string {
   return s < 2 ? "just now" : s < 120 ? `${s} s ago` : s < 7_200 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3_600)} h ago`;
 }
 
-const usd0 = (atoms: bigint) => `$${Number(formatUnits(atoms, 6, 0)).toLocaleString("en-US")}`;
-/** Room for new positions on one side before the token's cap, quote atoms. The market's own limit (contracts) may be lower: the order preview knows that one */
-export const capRoom = (p: Pick<TokenPrice, "capUsd">, mark: bigint, sideOi: bigint): bigint => { const used = (sideOi * mark + 999_999n) / 1_000_000n; return p.capUsd > used ? p.capUsd - used : 0n; };
-/** an order that would take a side above the token's cap, in words; null = it fits */
-export function capLine(p: Pick<TokenPrice, "capUsd"> | undefined, mark: bigint, sideOi: bigint, qty: bigint): string | null {
-  if (!p) return null;
-  const room = capRoom(p, mark, sideOi);
-  if ((qty * mark) / 1_000_000n <= room) return null;
-  return room === 0n ? `This side of the market is full: ${usd0(p.capUsd)} of positions. The limit follows the token's own pools and starts small on a new market. You can close, or take the other side.`
-    : `Only ${usd0(room)} of the ${usd0(p.capUsd)} limit on this side is free. The limit follows the token's own pools and starts small on a new market. Try a smaller size.`;
-}
-
 /** the feed and the settings were read, and they cost traders more than the markets of this app may */
-export const DEAR_BLOCK_LINE = "This market is not listed: its terms can cost traders more than this app allows. You cannot open here. Closing and withdrawing work.";
-export const UNLISTED_BLOCK_LINE = "This market is not listed: its settings or its price feed could not be checked. Opening is paused. This does not stop closing or withdrawing.";
+export const DEAR_BLOCK_LINE = "This market is not listed: its terms can cost traders more than this app allows. You cannot open here. You can always close and send your money to your wallet.";
+export const UNLISTED_BLOCK_LINE = "This market is not listed: its settings or its price feed could not be checked. Opening is paused. You can always close and send your money to your wallet.";
 const SHORT: Record<PriceCheck, string> = { far: "price is catching up", old: "no fresh price", "no-price": "no price", halted: "paused", cap: "full", ended: "ending", asleep: "price is waking up" };
 
 /** The price on chain is old. The price servers may still have one, and then a close fills at once; with the token's pools drained nobody has, and nothing fills. The SDK's "You can close, not open" is not true then */

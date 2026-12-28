@@ -12,8 +12,8 @@ import { slotSeconds } from "../../slot-time";
 
 export const LIMIT_TOLERANCE_BPS = 100n;
 /**
- * The program reads the LP's equity as `freshEquity`, the app as capital + locked margin, so near the kink the program's capacity (and with it its
- * utilisation fee) can differ. The limit is therefore also priced with the LP's equity cut by this share; the shown price stays the plain one.
+ * The vault's money (rc.ts vaultNow) can fall between this read and the fill, and near the kink the program's capacity, and with it the size cost, moves with it.
+ * The limit is therefore also priced with that money cut by this share; the shown price stays the plain one.
  */
 export const STRESS_EQUITY_PCT = 90n;
 const BPS = 10_000n;
@@ -23,7 +23,7 @@ export function poolLostLine(equity: bigint, loss: bigint): string {
   // hours until what is not forgotten is under a tenth
   const h = equity > 0n ? Math.floor((Number((loss * 2_160_000n) / equity - 216_000n) * Math.round(slotSeconds() * 1000)) / 3_600_000) : null;
   const when = h === null ? "" : h < 1 ? " It opens again by itself in about an hour." : h < 48 ? ` It opens again by itself in about ${h + 1} hours.` : ` It opens again by itself in about ${Math.ceil(h / 24)} days.`;
-  return `The liquidity here lost a lot in a short time, so this market takes no new positions for now.${when} You can always close.`;
+  return `The vault here lost a lot in a short time, so this market takes no new positions for now.${when} You can always close.`;
 }
 export interface RcQuote { px: bigint; limitPx: bigint }
 export type TradeGate = { quote: RcQuote | null; block: string | null };

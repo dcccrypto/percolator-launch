@@ -42,9 +42,9 @@ export function Tabs<T extends string>({ tabs, value, onChange, label, right, /*
 }
 
 /** shares of what there is: 10%, 25%, 50%, Max. A press each, none stays chosen */
-export const Quick: FC<{ items: readonly { label: ReactNode; onPick: () => void; testid?: string; disabled?: boolean; say?: string }[]; disabled?: boolean; label: string }> = ({ items, disabled, label }) => (
+export const Quick: FC<{ items: readonly { label: ReactNode; onPick: () => void; testid?: string; disabled?: boolean; say?: string; /** one of them is chosen: said, and drawn */ on?: boolean }[]; disabled?: boolean; label: string }> = ({ items, disabled, label }) => (
   <div role="group" aria-label={label} className="grid auto-cols-fr grid-flow-col gap-1">
-    {items.map((o, i) => <button key={i} data-k="quick" type="button" data-testid={o.testid} aria-label={o.say} disabled={disabled || o.disabled} onClick={o.onPick} className={`relative h-[26px] cursor-pointer rounded-panel bg-raised text-[12px] text-soft transition-colors duration-[120ms] before:absolute before:inset-x-0 before:-inset-y-[7px] before:content-[''] hover:bg-line hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 max-md:h-8 ${ringIn}`}>{o.label}</button>)}
+    {items.map((o, i) => <button key={i} data-k="quick" type="button" data-testid={o.testid} aria-label={o.say} aria-pressed={o.on} disabled={disabled || o.disabled} onClick={o.onPick} className={`relative h-[26px] cursor-pointer rounded-panel text-[12px] ${o.on ? "bg-line text-ink" : "bg-raised text-soft"} transition-colors duration-[120ms] before:absolute before:inset-x-0 before:-inset-y-[7px] before:content-[''] hover:bg-line hover:text-ink disabled:cursor-not-allowed disabled:opacity-50 max-md:h-8 ${ringIn}`}>{o.label}</button>)}
   </div>
 );
 
@@ -52,13 +52,13 @@ export const Quick: FC<{ items: readonly { label: ReactNode; onPick: () => void;
  * A point on a line, for leverage. The line has a second mark: `room` is where it ends for now (what the pool can take), `max` where the market ends. It can be drawn to `room` and not past it.
  * `text` is the value in words, for a screen reader.
  */
-export const Slider: FC<Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "value" | "min" | "max" | "step"> & { label: ReactNode; value: number; min: number; max: number; room?: number; step?: number; onChange: (v: number) => void; text?: string; /** the figure on the right of the label */ shown?: ReactNode; /** the two ends, under the line */ from?: ReactNode; to?: ReactNode; testid?: string; shownTestid?: string }> = ({ label, value, min, max, room, step = 0.1, onChange, text, shown, from, to, testid, shownTestid, id, disabled, className = "", ...rest }) => {
+export const Slider: FC<Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" | "value" | "min" | "max" | "step"> & { label: ReactNode; value: number; min: number; max: number; room?: number; step?: number; onChange: (v: number) => void; text?: string; /** the figure on the right of the label */ shown?: ReactNode; /** the two ends, under the line */ from?: ReactNode; to?: ReactNode; testid?: string; shownTestid?: string; /** its name and figure stand over it already: the label is for screen readers only */ bare?: boolean }> = ({ label, value, min, max, room, step = 0.1, onChange, text, shown, from, to, testid, shownTestid, bare, id, disabled, className = "", ...rest }) => {
   const own = useId(), at = id ?? own, box = useRef<HTMLInputElement>(null), end = Math.max(min, Math.min(room ?? max, max)), v = Math.min(end, Math.max(min, value));
   // the middle of the thumb, not the edge of the line: it is 16 px wide and stays inside
   const share = (x: number) => (max > min ? (x - min) / (max - min) : 1), pos = (x: number) => `calc(${(share(x) * 100).toFixed(2)}% + ${(8 - 16 * share(x)).toFixed(2)}px)`;
   return (
     <div className={className}>
-      <div className="flex items-baseline justify-between gap-2"><label htmlFor={at} className="text-soft">{label}</label>{shown !== undefined ? <output data-testid={shownTestid} htmlFor={at} className="fig text-lead font-medium">{shown}</output> : null}</div>
+      <div className={bare ? "sr-only" : "flex items-baseline justify-between gap-2"}><label htmlFor={at} className="text-soft">{label}</label>{shown !== undefined ? <output data-testid={shownTestid} htmlFor={at} className="fig text-lead font-medium">{shown}</output> : null}</div>
       <input {...rest} ref={box} id={at} data-testid={testid} type="range" min={min} max={max} step={step} value={v} disabled={disabled || end <= min} aria-valuetext={text} aria-valuemax={end}
         onChange={(e) => { const x = Math.min(end, Number(e.target.value)); if (box.current && Number(e.target.value) > end) box.current.value = String(end); onChange(x); }}
         className="k-slider block w-full cursor-pointer" style={{ "--at": pos(v), "--room": pos(end) } as CSSProperties} />

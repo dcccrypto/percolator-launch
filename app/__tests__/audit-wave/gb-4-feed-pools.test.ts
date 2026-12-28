@@ -28,15 +28,16 @@ describe("4: a feed whose pools are empty", () => {
     const { mint, pools } = w.add({ pools: [{ dex: "ps", liq: 16_000 }, { dex: "rc", liq: 70_000, ageH: 30 }, { dex: "r4", liq: 65_000, ageH: 30 }] }); c.fund(mint);
     expect((await ask(mint)).status).toBe("created"); return { mint, own: pools[0]!, theirs: pools.slice(1) };
   };
-  const WHY = { status: "refused", reasons: [expect.stringMatching(/made from pools that hold less than \$5,000 on a side now, and a feed keeps its pools for good\. .*cannot get a new market for now\.$/)] };
+  const WHY = { status: "refused", reasons: [expect.stringMatching(/reads pools of which too many hold less than \$5,000 on a side now, and a feed keeps its pools for good\. .*cannot get a new market for now\.$/)] };
   it.each(["emptied", "gone from every list"])("%s: said at once, in the quote and the press, and nothing is sent", async (how) => {
     const { mint, own, theirs } = await made(), n = c.sent.length;
     if (how === "emptied") theirs.forEach((p) => change(mint, p, 0.01)); else { w.pairs.set(mint, (w.pairs.get(mint) as Pair[]).filter((p) => p.pairAddress === own)); resetCollectCache(); }
     t += 24 * HOUR; c.slot += 200_000; expect(await ask(mint, true)).toMatchObject(WHY); expect(await ask(mint)).toMatchObject(WHY); expect(c.sent).toHaveLength(n);
   });
-  it("one of the two still holds enough: it is woken; a feed that has a price is not asked about its pools", async () => {
-    const { mint, theirs } = await made(); change(mint, theirs[0]!, 0.01); t += 24 * HOUR; c.slot += 200_000; expect((await ask(mint)).status).toBe("woken");
-    change(mint, theirs[1]!, 0.01); account(mint).writeBigUInt64LE(BigInt(c.slot), 24); expect((await ask(mint)).status).toBe("ready");
+  it("one of the two still holds enough: the two have to agree, so it is refused as well; and so is a feed that runs", async () => {
+    const { mint, theirs } = await made(); change(mint, theirs[0]!, 0.01); t += 24 * HOUR; c.slot += 200_000; const n = c.sent.length; expect(await ask(mint)).toMatchObject(WHY);
+    account(mint).writeBigUInt64LE(BigInt(c.slot), 24); expect(await ask(mint)).toMatchObject(WHY); expect(await ask(mint, true)).toMatchObject(WHY); expect(c.sent).toHaveLength(n);
+    change(mint, theirs[0]!, 100); expect((await ask(mint)).status).toBe("ready");
   });
 });
 
@@ -46,11 +47,11 @@ describe("5: a deeper pool that is off the price", () => {
     const { v, at } = await verdict([...own, off(62_000, by)]); expect(v.status).toBe("ok"); expect(v.pools.map((p) => p.pool)).toEqual(at.slice(0, 2)); expect(v.liquidityUsd).toBe(110_000);
   });
   it("never a price that has less behind it than what disagrees with it", async () => {
-    expect((await verdict([...own, off(110_000)])).v.reasons[0]).toMatch(/deepest pool and Jupiter disagree/); // as much as both
+    expect((await verdict([...own, off(110_000)])).v.reasons[0]).toMatch(/deepest pool's price is .* away from the pools a market would read/); // as much as both
     expect((await verdict([...own, off(62_000), off(62_000)])).v.status).toBe("refused"); // two that are off, together
     expect((await verdict([own[0]!, off(62_000)])).v.status).toBe("refused"); // one pool alone
     expect((await verdict([own[0]!, { dex: "rc", liq: 14_000 }, off(62_000)])).v.status).toBe("refused"); // a second one too small to be a source
-    expect((await verdict([{ ...own[0]!, price: 0.01 * 1.015 }, { ...own[1]!, price: 0.01 * 0.985 }, off(62_000)])).v.status).toBe("refused"); // two that disagree with each other: the servers would post nothing
+    expect((await verdict([{ ...own[0]!, price: 0.01 * 1.015 }, { ...own[1]!, price: 0.01 * 0.985 }, off(62_000, 1.05)])).v.status).toBe("refused"); // two that disagree with each other and a deeper one on neither: one of them holds less than the other two
   });
 });
 
@@ -64,5 +65,25 @@ describe("7: room above what the servers need", () => {
     const { mint, pools } = w.add({ pools: [side(5_500), side(5_500), side(5_500)] }); c.fund(mint); expect((await ask(mint)).status).toBe("created");
     pools.forEach((p) => change(mint, p, 0.96)); expect((await ask(mint)).status).toBe("ready"); // $5,280
     pools.forEach((p) => change(mint, p, 0.98)); expect(await ask(mint)).toMatchObject({ status: "refused" }); // $5,174: the next slip would stop the price
+  });
+});
+
+describe("F37: the token's own pools decide, Jupiter's number stops nothing", () => {
+  const two: PoolSpec[] = [{ dex: "ps", liq: 60_000, price: 0.01 }, { dex: "rc", liq: 50_000, price: 0.01 }];
+  const sleep = () => { t += 24 * HOUR; c.slot += 200_000; resetCollectCache(); };
+  const reprice = (mint: string, pool: string, by: number) => { const p = (w.pairs.get(mint) as (Pair & { priceUsd: string; priceNative: string })[]).find((x) => x.pairAddress === pool)!; p.priceUsd = String(Number(p.priceUsd) * by); p.priceNative = String(Number(p.priceNative) * by); resetCollectCache(); };
+  it.each([1.026, 0.97, 3])("with Jupiter at %s of the pools' price a feed is made, at the pools' price, and a sleeping one is woken", async (by) => {
+    const { mint } = w.add({ price: 0.01 * by, pools: two }); c.fund(mint);
+    expect(await ask(mint)).toMatchObject({ status: "created", priceUsd: 0.01 });
+    sleep(); expect((await ask(mint)).status).toBe("woken");
+  });
+  it("a sleeping feed whose two pools have parted is not woken: the servers would post nothing", async () => {
+    const { mint, pools } = w.add({ pools: two }); c.fund(mint); expect((await ask(mint)).status).toBe("created");
+    reprice(mint, pools[1]!, 1.03); sleep(); const n = c.sent.length;
+    expect(await ask(mint)).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/more than 2% from .* from each other/)] }); expect(c.sent).toHaveLength(n);
+  });
+  it("of three the servers take the middle one, so one that has parted does not keep the feed asleep", async () => {
+    const { mint, pools } = w.add({ pools: [...two, { dex: "r4", liq: 45_000, price: 0.01 }] }); c.fund(mint); expect((await ask(mint)).status).toBe("created");
+    reprice(mint, pools[2]!, 1.03); sleep(); expect((await ask(mint)).status).toBe("woken");
   });
 });

@@ -8,6 +8,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Notices } from "./Notices";
+import { PositionsRoom } from "./PositionsRoom";
 import { PhoneBar, RISK_TEXT, StatusLine } from "./StatusLine";
 import { TopBar } from "./TopBar";
 import { isBare, isTerminal } from "./places";
@@ -22,6 +23,7 @@ export const Shell: FC<{ children: ReactNode }> = ({ children }) => {
     <div data-testid="shell" data-frame={full ? "terminal" : "page"} className={`flex flex-col ${full ? "h-dvh overflow-hidden" : "min-h-dvh"}`}>
       <Notices />
       <TopBar />
+      {full ? null : <PositionsRoom />}
       <main className={full ? "relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden" : "flex-1"}>{children}</main>
       {full ? null : <p data-testid="lean-beta-footnote" className="px-4 pb-5 pt-1 text-label text-soft md:hidden">{RISK_TEXT()} <Link href="/earn/risk" className="text-act">Risks</Link></p>}
       <StatusLine />

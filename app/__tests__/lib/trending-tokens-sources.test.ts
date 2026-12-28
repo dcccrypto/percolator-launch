@@ -207,10 +207,12 @@ describe("getTrendingTokens — sources", () => {
 
   it("sends the CoinGecko key only server-side, to the CoinGecko host, when configured", async () => {
     vi.stubEnv("COINGECKO_API_KEY", "test-key");
-    routes.gecko = () => json(geckoBody(["aaa"]));
+    // the open address is asked first, without the key, and refuses
+    routes.gecko = (url) => (url.includes("api.coingecko.com") ? json(geckoBody(["aaa"])) : json({}, 429));
     routes.dex = () => json({ pairs: [dPair("aaa")] });
     await getTrendingTokens();
-    const g = calls.find((c) => c.url.includes("trending_pools"))!;
+    const [open, g] = calls.filter((c) => c.url.includes("trending_pools"));
+    expect(open.url.startsWith("https://api.geckoterminal.com/")).toBe(true);
     expect(g.url.startsWith("https://api.coingecko.com/api/v3/onchain/networks/solana/trending_pools")).toBe(true);
     expect(g.headers["x-cg-demo-api-key"]).toBe("test-key");
     for (const c of calls.filter((c) => !c.url.includes("coingecko"))) {

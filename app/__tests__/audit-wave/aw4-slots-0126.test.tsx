@@ -10,7 +10,6 @@ import { STATUS } from "@percolator/lean";
 const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000_000n as bigint | null }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({ ...acc, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
-import { SeatMoney } from "@/components/lean/addons/SeatTicket";
 import { LaunchRisk } from "@/components/lean/addons/LaunchSettings";
 import { useSlotSeconds } from "@/hooks/lean/useSlotSeconds";
 import { __slotSecondsForTest, learnSlotSeconds, perEightHours, slotSeconds } from "@/lib/engine/slot-time";
@@ -18,7 +17,6 @@ import { poolLostLine } from "@/lib/engine/addons/views/quote";
 import * as flow from "@/lib/engine/addons/token-launch/flow";
 import * as words from "@/lib/engine/addons/seat/words";
 import { waysOut, type Stand } from "@/lib/engine/addons/seat/way-out";
-import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { fixtureLimits } from "../engine/addons/limits-fixture";
 
@@ -36,14 +34,6 @@ const TRUTH = [
 
 describe.each(TRUTH)("-02 at $ms ms a slot, the waits are said as they are", (t) => {
   beforeEach(() => __slotSecondsForTest(t.ms / 1000));
-  it("a trading key: 1,512,000 slots", () => {
-    const item = { address: at, asset: "NEET", label: "NEET", markPrice: P, margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n }, funding: { kind: "none" } } as unknown as MarketItem;
-    const view = { address: at, seat: { asked: false, askTime: 0n, askSlot: 0n, ownSlot: 0n, askQty: 0n, keys: [], portfolio: at, seq: 1n }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: [] } };
-    const d = { view, readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: null, minUsd: null }, mayTrade: false, knows: true, myKey: null, busy: null, status: null, enter: async () => true, leave: async () => true } as unknown as SeatDesk;
-    render(<SeatMoney it={item} d={d} />);
-    fireEvent.change(screen.getByTestId("seat-amount"), { target: { value: "10" } });
-    expect(screen.getByTestId("seat-deposit-allows").textContent).toContain(`to trade here for about ${t.days} days.`);
-  });
   it("a pool that lost a fifth opens again after 216,000 slots", () => expect(poolLostLine(1_000n * U, 200n * U)).toContain(`in about ${t.pool}.`));
   it("a feed goes 10% of its price in 150 slots", () => {
     render(<LaunchRisk />);

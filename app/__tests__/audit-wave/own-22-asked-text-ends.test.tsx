@@ -15,7 +15,7 @@ vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o<object>(
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { seatKey, tellSeat } from "@/lib/engine/addons/seat/live";
-import { ASKED, askSaid, PART_ONLY, PAST_LIMIT } from "@/lib/engine/addons/seat/words";
+import { ASKED, askSaid, PART_ONLY, ASK_GONE } from "@/lib/engine/addons/seat/words";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey;
 const wrap = ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig>;
@@ -48,10 +48,10 @@ it("a fill that is seen at once, and one that took a part only", async () => {
 });
 it("a close that the chain showed and that is gone with the position as it was: the price was past the limit, and that is said (aw9-app-money-1226)", async () => {
   const { chain, text, h } = await mount(); chain(7n * U, true); await waitFor(() => expect(text()).toBeNull());
-  chain(7n * U, false); await waitFor(() => expect(text()).toBe(PAST_LIMIT)); expect(h.result.current.status?.tone).toBe("bad");
+  chain(7n * U, false); await waitFor(() => expect(text()).toBe(ASK_GONE)); expect(h.result.current.status?.tone).toBe("bad");
 });
 it("the rule alone", () => {
-  expect(askSaid(5n, { held: 5n, asked: false }, true)).toEqual({ bad: true, text: PAST_LIMIT }); expect(askSaid(5n, { held: 5n, asked: true }, true)).toBeNull();
+  expect(askSaid(5n, { held: 5n, asked: false }, true)).toEqual({ bad: true, text: ASK_GONE }); expect(askSaid(5n, { held: 5n, asked: true }, true)).toBeNull();
   expect(askSaid(5n, { held: 5n, asked: false })).toBeNull(); expect(askSaid(-5n, { held: -5n, asked: true })).toBeNull(); expect(askSaid(-5n, { held: -2n, asked: true })).toBeNull();
   expect(askSaid(-5n, { held: 0n, asked: false })).toEqual({ bad: false, text: "Closed." }); expect(askSaid(-5n, { held: -2n, asked: false })).toEqual({ bad: true, text: PART_ONLY });
 });

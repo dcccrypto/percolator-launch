@@ -20,7 +20,8 @@ function open() {
 const visible = (el: Element): boolean => { for (let e: Element | null = el; e; e = e.parentElement) if ((e.tagName === "DETAILS" && !(e as HTMLDetailsElement).open) || (e as HTMLElement).hidden) return false; return true; };
 
 it("02: the earnings say what they count, beside the number", () => {
-  open(); const plain = [...screen.getByTestId("launch-earn").querySelectorAll("dd")].filter(visible).map((d) => d.textContent).join(" | ");
+  open(); (screen.getByTestId("launch-know") as HTMLDetailsElement).open = true; // the tile is under "Details": opened, its own words count
+  const plain = [...screen.getByTestId("launch-earn").querySelectorAll("dd")].filter(visible).map((d) => d.textContent).join(" | ");
   expect(plain).toContain("per $1,000 traders open");
 });
 

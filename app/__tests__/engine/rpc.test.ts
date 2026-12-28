@@ -19,6 +19,11 @@ describe("rateLimitRetryFetch", () => {
   it("does not retry success or 4xx other than 429", async () => {
     for (const s of [200, 400, 404]) { const { f, calls } = run([s]); expect((await f("http://x")).status).toBe(s); expect(calls()).toBe(1); }
   });
+  it("a node that takes a read and never answers: asked once more, then it is an error; a send is never given up", async () => {
+    let n = 0; const hangs = (async (_: unknown, init?: RequestInit) => { n++; return new Promise<Response>((_ok, no) => { init?.signal?.addEventListener("abort", () => no(init.signal!.reason)); }); }) as typeof fetch, f = rateLimitRetryFetch({ readMs: 20, sleep: async () => {}, fetchImpl: hangs });
+    await expect(f("http://x", { method: "POST", body: '{"method":"getAccountInfo"}' })).rejects.toThrow(); expect(n).toBe(2);
+    let ended = false; void f("http://x", { method: "POST", body: '{"method":"sendTransaction"}' }).finally(() => { ended = true; }); await new Promise((x) => setTimeout(x, 80)); expect(ended).toBe(false); expect(n).toBe(3);
+  });
   it("retries a dropped socket (fetch throws) and rethrows it once the retries are used up", async () => {
     let n = 0;
     const flaky = rateLimitRetryFetch({ retries: 3, baseMs: 1, sleep: async () => {}, fetchImpl: (async () => { if (n++ < 2) throw new TypeError("fetch failed"); return res(200); }) as typeof fetch });

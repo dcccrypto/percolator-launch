@@ -62,15 +62,13 @@ describe("the row shows both numbers", () => {
     const { CreateStart: Fresh } = await import("@/components/lean/addons/CreateStart");
     render(<Fresh onPick={() => {}} hasMarket={() => false} latest={[]} />);
 
-    // wait for the rows themselves: the rules above the list say "in pools" too, so a plain text
-    // query would answer before the tokens have arrived
     await screen.findByTestId("start-token-traded-Mint1111111111111111111111111111111111111111");
     const rows = within(screen.getByTestId("start-qualifying"));
 
     // both rows say what is in their pools
-    expect(rows.getAllByText(/in pools/).length).toBe(2);
+    expect(rows.getAllByText(/pool$/).length).toBe(2);
     // only the one with a figure says what was traded
-    expect(rows.getAllByText(/traded today/).length).toBe(1);
+    expect(rows.getAllByText(/traded$/).length).toBe(1);
     expect(screen.queryByTestId("start-token-traded-Mint2222222222222222222222222222222222222222")).toBeNull();
   });
 });

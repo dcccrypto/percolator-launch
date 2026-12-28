@@ -186,7 +186,7 @@ describe("an answer is not lost, and what is not known is not said", () => {
   });
   it("another wallet: its sum waits for its own fees, and has none of the wallet before it", async () => {
     const other = key(), a = market("RAY", { mine: true, more: { record: key() } }), b = market("WIF", { more: { record: key(), creator: other, lpAuth: other, trading: { stage: "ready", lpEquity: 1_000n * U, lpAuth: other } } }); h.items = [a, b];
-    h.earnings = async (rs) => (rs[0] === undefined || String(rs[0]) === String(a.record) ? new Map([[a.address.toBase58(), { record: a.record, market: a.address, creator: me, claimable: 5n * U, claimed: 0n }]]) : new Promise(() => {}));
+    h.earnings = async (rs) => (rs[0] === undefined || String(rs[0]) === String(a.record) ? new Map([[a.address.toBase58(), { record: a.record, market: a.address, creator: me, claimable: 5n * U, claimed: 0n, liquidityWaits: 0n }]]) : new Promise(() => {}));
     const r = render(page()); await waitFor(() => expect(text("portfolio-total")).toBe("$2,005.00"));
     h.wallet = other; r.rerender(page()); await waitFor(() => expect(screen.getByTestId("portfolio-total").getAttribute("aria-label")).toBe("Loading")); await new Promise((x) => setTimeout(x, 30)); expect(screen.getByTestId("portfolio-total").getAttribute("aria-label")).toBe("Loading");
   });
@@ -199,22 +199,22 @@ describe("an answer is not lost, and what is not known is not said", () => {
 describe("what the page says is true (aw4-dashtruth-0126)", () => {
   const limits = (rcLong = 0n) => ({ cfg: { ceilX100: 500n, rcLong, rcShort: 0n, epochSlots: 12n, lastEpoch: 0n, lLaunch: 200n, lev: [300n, 600n, 500n], thr: [1n, 2n, 3n] }, market: { markPrice: 100n * U, imBps: 2_000n, mmBps: 1_000n, status: 0, oiLong: rcLong, oiShort: 0n }, nowSlot: 1_000n });
   const seated = (account: object, o: object = {}, seat: object = {}) => { const m = market("RAY", { long: true, more: { limitsInput: limits(), ...o } }); return { ...m, seat: { ...m.seat!, ...seat, account: { ...m.seat!.account, ...account } } }; };
-  const fee = (m: { address: PublicKey; record?: unknown }, claimable: bigint, claimed = 0n) => [m.address.toBase58(), { market: m.address, record: m.record, creator: me, claimable, claimed, shareBps: 5_000n }] as const;
+  const fee = (m: { address: PublicKey; record?: unknown }, claimable: bigint, claimed = 0n) => [m.address.toBase58(), { market: m.address, record: m.record, creator: me, claimable, claimed, liquidityWaits: 0n, shareBps: 5_000n }] as const;
 
-  it("01 free to withdraw is what the withdrawal pays: nothing behind a full position or a loss, all of a settled gain, and markets off the list count", async () => {
-    const pos = market("X", { long: true }).seat!.account.positions[0]!;
-    // $500 at 5x on $100: capital $50, and all of it has to stay
-    h.items = [seated({ capital: 50n * U, lockedMargin: 50n * U, equity: 100n * U, positions: [{ ...pos, size: 5n * U, notional: 500n * U }] })]; show();
-    await waitFor(() => expect(text("lean-summary-equity")).toBe("$100.00")); expect(text("lean-summary-collateral")).toBe("$0.00"); expect(said()).toMatch(/free to withdraw/); expect(said()).not.toMatch(/not in use/); cleanup();
-    // a loss that is not settled: $60 of capital, $50 of worth
-    h.items = [seated({ capital: 60n * U, lockedMargin: 40n * U, equity: 50n * U, positions: [{ ...pos, size: 4n * U, notional: 400n * U }] })]; show(); await waitFor(() => expect(text("lean-summary-collateral")).toBe("$0.00")); cleanup();
-    // a small position: $20 of margin at 5x with 1% on top stays
-    h.items = [seated({ capital: 90n * U, lockedMargin: 10n * U, equity: 100n * U, positions: [{ ...pos, size: U, notional: 100n * U }] })]; show(); await waitFor(() => expect(text("lean-summary-collateral")).toBe("$79.80")); cleanup();
+  it("01 what waits is the money of markets without a position, all of a settled gain and of markets off the list; what stands behind a position is not called free, nothing there can send it", async () => {
+    const pos = market("X", { long: true }).seat!.account.positions[0]!, none = async (worth: string) => { await waitFor(() => expect(text("lean-summary-equity")).toBe(worth)); expect(screen.queryByTestId("lean-summary-waits")).toBeNull(); expect(said()).not.toMatch(/free to withdraw|not in use/); cleanup(); };
+    h.items = [seated({ capital: 90n * U, lockedMargin: 10n * U, equity: 100n * U, positions: [{ ...pos, size: U, notional: 100n * U }] })]; show(); await none("$100.00");
     const at = key(); h.items = [{ ...seated({ capital: 0n, lockedMargin: 0n, equity: 300n * U, positions: [] }, { status: STATUS.RESOLVED, position: null }, { core: { key: at, slot: 1_000n, market: { status: STATUS.RESOLVED, resolvedNum: 1n, resolvedDen: 1n }, portfolio: { capital: 0n, totalLockedMm: 0n, legs: [{ market: at, posPnl: 300n * U }] } } }) }];
-    h.left = [{ ...old(key()), free: 7n * U }]; show(); await waitFor(() => expect(text("lean-summary-collateral")).toBe("$307.00")); cleanup();
-    // the pool's rules were not read, or a market off the list does not say: not known
-    h.items = [seated({}, { limitsInput: null })]; h.left = []; show(); await waitFor(() => expect(text("lean-summary-equity")).toBe("$100.00")); expect(text("lean-summary-collateral")).toBe("–"); cleanup();
-    h.items = []; h.left = [{ ...old(key()), free: null }]; show(); await waitFor(() => expect(text("lean-summary-equity")).toBe("$90.00")); expect(text("lean-summary-collateral")).toBe("–");
+    h.left = [{ ...old(key()), position: undefined, free: 7n * U }]; show(); await waitFor(() => expect(text("lean-summary-waits")).toBe("$307.00")); expect(said()).toMatch(/\$307\.00 waiting for you/); cleanup();
+    // a market off the list that still has a position, or does not say: no figure
+    h.items = []; h.left = [{ ...old(key()), free: 7n * U }]; show(); await none("$90.00");
+    h.left = [{ ...old(key()), position: undefined, free: null }]; show(); await none("$90.00");
+  });
+  it("01 a market just emptied is not said to have $0.00 waiting while its box is open, and under a cent is said as that", async () => {
+    const m = market("WIF", { equity: 25n * U }); h.items = [m]; const r = render(page()); fireEvent.click(await screen.findByTestId("portfolio-idle-withdraw"));
+    h.items = [{ ...m, seat: { ...m.seat!, account: { ...m.seat!.account, capital: 0n, equity: 0n } } }]; r.rerender(page());
+    await waitFor(() => expect(screen.queryByTestId("portfolio-idle-withdraw")).toBeNull()); expect(text("portfolio-idle")).not.toMatch(/Waiting for you|\$/); expect(screen.getByTestId("portfolio-desk")).toBeTruthy(); cleanup();
+    h.items = [market("WIF", { equity: 4_000n })]; show(); await waitFor(() => expect(text("portfolio-idle")).toContain("under $0.01"));
   });
 
   it("02 liquidity is only called free in a market that runs, whose records were read", async () => {
@@ -269,7 +269,7 @@ describe("what the page says is true (aw4-dashtruth-0126)", () => {
   });
   it("the loss buffer says how long it takes to leave, without a press", async () => {
     const at = key(); h.items = [market("RAY", { mine: true, more: { address: at } })]; h.buffers = [{ address: key(), worth: 5n * U, request: null, cooldownUntil: 0n, receipt: { shares: 1n }, pool: { market: at, pool: { dex: key() }, slot: 100n, withdrawDelaySlots: 1_500n } }]; show();
-    const row = await screen.findByTestId("buffer-row"); const seen = row.cloneNode(true) as HTMLElement; seen.querySelectorAll("[role=note]").forEach((x) => x.remove()); expect(seen.textContent).toContain("Leaves 10 min after you ask");
+    const row = await screen.findByTestId("buffer-row"); const seen = row.cloneNode(true) as HTMLElement; seen.querySelectorAll("[role=note]").forEach((x) => x.remove()); expect(seen.textContent).toContain("Withdraw takes 10 min");
   });
 });
 
@@ -289,5 +289,25 @@ describe("sums and names", () => {
     const feed = key(), relay = { sourceAccount: feed, sourceFeedId: Buffer.alloc(32, 7) } as never, f = { feed: feed.toBase58(), mint: "M", displaySymbol: "1000Fartcoin", unitExp: -9, flags: [] };
     expect(nameOfRelay(relay, { feeds: [f] } as never)).toMatchObject({ name: "Fartcoin", mint: "M", unitExp: -9 });
     expect(nameOfRelay(relay, { feeds: [] })).toBeNull(); expect(nameOfRelay(relay, null)).toBeNull();
+  });
+});
+
+describe("money that waits in a market without a position goes to the wallet with one press (F47)", () => {
+  const flat = () => ({ account: { positions: [] } }), stand = (o: object = {}) => ({ view: flat(), busy: null as string | null, status: null as unknown, leave: vi.fn(async () => true), ...o });
+  const tree = () => <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><LeanPortfolio /></SWRConfig>;
+  const press = async (d: object) => { h.items = [market("RAY", { equity: 50n * U })]; h.desk = d; const r = render(tree()); const b = await screen.findByTestId("portfolio-idle-withdraw"); expect(b.textContent).toBe("Send to wallet"); fireEvent.click(b); return r; };
+  it("asks the wallet once, for all of it, however often the page is drawn, also after the wallet said no", async () => {
+    const d = stand(), r = await press(d); expect(d.leave.mock.calls).toEqual([[]]);
+    h.desk = { ...d, busy: "withdraw" }; r.rerender(tree()); h.desk = { ...d, busy: null, status: { tone: "bad", text: "You closed the wallet's window." } }; r.rerender(tree()); r.rerender(tree());
+    expect(d.leave).toHaveBeenCalledTimes(1); expect(screen.getByTestId("seat-money-stub")).toBeTruthy(); // the box with its own button stays
+  });
+  it("waits for the account to be read and for a press that is out", async () => {
+    const d = stand({ view: undefined }), r = await press(d); expect(d.leave).not.toHaveBeenCalled();
+    h.desk = { ...d, view: flat(), busy: "close" }; r.rerender(tree()); expect(d.leave).not.toHaveBeenCalled(); h.desk = { ...d, view: flat(), busy: null }; r.rerender(tree()); expect(d.leave).toHaveBeenCalledTimes(1);
+  });
+  it("a position that the read finds after all: nothing is sent, its close is shown", async () => { const d = stand({ view: { account: { positions: [{}] } } }); await press(d); expect(d.leave).not.toHaveBeenCalled(); expect(screen.getByTestId("seat-close-stub")).toBeTruthy(); });
+  it("opening the box of a position sends nothing", async () => {
+    const d = stand({ view: { account: { positions: [{}] } } }); h.items = [market("RAY", { long: true })]; h.desk = d; const r = render(tree()); fireEvent.click(within(await screen.findByTestId("lean-position-row")).getByRole("button", { name: /Close/ })); expect(screen.getByTestId("portfolio-desk")).toBeTruthy();
+    h.desk = { ...d, view: flat() }; r.rerender(tree()); expect(d.leave).not.toHaveBeenCalled();
   });
 });

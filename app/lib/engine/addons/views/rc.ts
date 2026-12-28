@@ -4,7 +4,7 @@
  * Plans return EnginePlan; flows go through runPlan (one wallet prompt per call).
  */
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { STATUS, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, type Market, type Portfolio } from "@percolator/lean";
+import { STATUS, parseMarket, parsePortfolio, companions, readMarketCreator, readRiskCfg, simulateRefresh, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { runPlan } from "../context";
 import type { EnginePlan } from "../../types";
@@ -64,9 +64,14 @@ export type PoolAt = Pick<companions.poolOrders.Pool, "cfg" | "lpPortfolio">;
 const poolAt = async (ctx: AddonsContext, market: PublicKey): Promise<PoolAt | null> => { const r = await discoverRiskCfg(ctx, market); return r && { cfg: r.address, lpPortfolio: r.cfg.lpPortfolio }; };
 /**
  * A price update of a token's market names the pool behind it: the relay holds the market's price while that pool is at its stop, and with positions in the market it refuses an update without them (984).
- * The relay before that takes them and does not look
+ * On a token's market the look at the pool goes right before it, in the same transaction (c51): somebody can make the pool smaller straight in Core, and until the loss up to then is written down the
+ * market's price stands still both ways.
  */
-const namingPool = (ix: TransactionInstruction, pool: PoolAt | null): TransactionInstruction => { if (pool) for (const pubkey of [pool.cfg, pool.lpPortfolio]) ix.keys.push({ pubkey, isSigner: false, isWritable: false }); return ix; };
+const priceUpdate = (ctx: AddonsContext, relayCfg: PublicKey, c: { sourceType: number; market: PublicKey; sourceAccount: PublicKey }, relayPda: PublicKey, pool: PoolAt | null): TransactionInstruction[] => {
+  const crank = F.crank(ctx.dep.feedRelay!, { cfg: relayCfg, market: c.market, source: c.sourceAccount, relayPda, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot });
+  if (!pool) return [crank]; for (const pubkey of [pool.cfg, pool.lpPortfolio]) crank.keys.push({ pubkey, isSigner: false, isWritable: false });
+  return c.sourceType === F.USER_MARKET.relay.sourceType && ctx.dep.risk ? [companions.poolOrders.look({ program: ctx.dep.risk.program, market: c.market, cfg: pool.cfg, lpPortfolio: pool.lpPortfolio } as companions.poolOrders.Pool), crank] : [crank];
+};
 
 /** Relay op 3 (permissionless): price + premium funding CPI into Core UpdateOracle. Keeper-style: anyone may press it. Takes the relay root and, on a token's market, its pool. */
 export async function planCrankRelay(ctx: AddonsContext, a: { cfg: PublicKey }): Promise<EnginePlan> {
@@ -78,7 +83,7 @@ export async function planCrankRelay(ctx: AddonsContext, a: { cfg: PublicKey }):
   const [pda] = F.deriveRelayPda(prog, a.cfg), pool = c.sourceType === F.USER_MARKET.relay.sourceType ? await poolAt(ctx, c.market) : null;
   return {
     label: "update price and funding", signers: [],
-    instructions: [namingPool(F.crank(prog, { cfg: a.cfg, market: c.market, source: c.sourceAccount, relayPda: pda, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot }), pool)],
+    instructions: priceUpdate(ctx, a.cfg, c, pda, pool),
   };
 }
 /**
@@ -129,26 +134,39 @@ export function recSigned(rec: { isLong: boolean; mag: bigint }, m: { oiLong: bi
   return rec.isLong ? RC.effCeil(rec.mag, m.oiLong, m.rawBasisLong) : -RC.effCeil(rec.mag, m.oiShort, m.rawBasisShort);
 }
 
+/**
+ * The vault as the next fill finds it: the servers send a Core Refresh of the trader's account, where it holds something, and of the vault's right in front of the fill. A loss since the vault's
+ * last settlement (price and funding) is off its money then; a gain is in it only if the market can pay it, and what the trader lost (`first`) can be what pays it. Every figure of the vault's
+ * money and all that is counted from it (size cost, room, leverage) comes from here.
+ */
+export function vaultNow(m: Market, address: PublicKey, lp: Portfolio, first?: Portfolio | null): Portfolio {
+  const bring = (p: Portfolio, at: Market) => { try { return simulateRefresh(p, new Map([[address.toBase58(), at]]), m.lastOracleSlot); } catch { return null; } }; // null: it holds something in another market
+  const own = first?.legs.length ? bring(first, m) : null, r = bring(lp, own?.ok ? own.markets.get(address.toBase58())! : m);
+  // it owes more than it has (107): the program counts nothing (`settledEq`)
+  return r?.ok ? r.portfolio : r?.code === 107 ? { ...lp, capital: 0n, totalLockedMm: 0n } : lp;
+}
+
 /** everything limitsView / previewOrder need, read from chain */
 export async function readLimitsInput(ctx: AddonsContext, cfgAddress: PublicKey, takerPortfolio?: PublicKey | null): Promise<{ input: LimitsInput; marketAddress: PublicKey }> {
   const cfgInfo = await ctx.conn.getAccountInfo(cfgAddress, "confirmed"), rawCfg = parseOwnedRiskCfg(ctx, cfgInfo), cfgBytes = cfgInfo!.data;
   const [mi, pi, slot] = await Promise.all([ctx.conn.getAccountInfo(rawCfg.market, "confirmed"), ctx.conn.getAccountInfo(rawCfg.lpPortfolio, "confirmed"), ctx.conn.getSlot("confirmed")]);
   const m = parseMarket(bytes(mi, "market"));
   // the wallet's own position on this market and its record (what it opened through this market's liquidity)
-  let taker: LimitsInput["taker"];
+  let taker: LimitsInput["taker"], own: Portfolio | null = null;
   if (takerPortfolio) {
     const prog = ctx.dep.risk!.program, [recKey] = RC.deriveTakerRec(prog, cfgAddress, takerPortfolio);
     const [pi2, ri] = await Promise.all([ctx.conn.getAccountInfo(takerPortfolio, "confirmed"), ctx.conn.getAccountInfo(recKey, "confirmed")]);
     let rs = 0n;
     if (ri && ri.data.length === RC.REC_SIZE) { try { rs = recSigned(RC.parseTakerRec(Buffer.from(ri.data)), m); } catch { /* not a record */ } }
-    taker = { signed: signedOf(pi2 ? parsePortfolio(Buffer.from(pi2.data)) : null, m, rawCfg.market), recSigned: rs };
+    own = pi2 ? parsePortfolio(Buffer.from(pi2.data)) : null;
+    taker = { signed: signedOf(own, m, rawCfg.market), recSigned: rs };
   }
-  return { marketAddress: rawCfg.market, input: limitsFrom(ctx, { cfg: rawCfg, cfgBytes, market: m, lp: parsePortfolio(bytes(pi, "LP portfolio")), slot: BigInt(slot), taker }) };
+  return { marketAddress: rawCfg.market, input: limitsFrom(ctx, { cfg: rawCfg, cfgBytes, market: m, lp: parsePortfolio(bytes(pi, "LP portfolio")), slot: BigInt(slot), taker, own }) };
 }
 
 /** the same from accounts that were read already */
-export function limitsFrom(ctx: AddonsContext, a: { cfg: RiskCfg; cfgBytes: Uint8Array; market: Market; lp: Portfolio; slot: bigint; taker?: LimitsInput["taker"] }): LimitsInput {
-  const { cfg: rawCfg, cfgBytes, market: m, lp, slot, taker } = a;
+export function limitsFrom(ctx: AddonsContext, a: { cfg: RiskCfg; cfgBytes: Uint8Array; market: Market; lp: Portfolio; slot: bigint; taker?: LimitsInput["taker"]; /** the wallet's own account there, which is settled first */ own?: Portfolio | null }): LimitsInput {
+  const { cfg: rawCfg, cfgBytes, market: m, slot, taker } = a, lp = vaultNow(m, rawCfg.market, a.lp, a.own);
   RC.assertCfgBound(rawCfg, { percolator: ctx.lean.deployment.programs.percolator, dex: ctx.lean.deployment.dex, market: rawCfg.market, marketId: m.marketId });
   // the record totals are raw basis on chain: in contracts at each side's live ratio from here on
   const cfg: RiskCfg = { ...rawCfg, rcLong: RC.effCeil(rawCfg.rcLong, m.oiLong, m.rawBasisLong), rcShort: RC.effCeil(rawCfg.rcShort, m.oiShort, m.rawBasisShort) };
@@ -158,17 +176,19 @@ export function limitsFrom(ctx: AddonsContext, a: { cfg: RiskCfg; cfgBytes: Uint
   const lpGain = !!leg && (leg.posPnl > 0n || (leg.rawBasis > 0n && sideK > leg.entryK));
   // gains that the market still owes the pool count before winners are closed (the program's G-2)
   const owed = lp.legs.find((l) => l.rawBasis > 0n && l.market.equals(cfg.market))?.posPnl ?? 0n;
-  const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot, equity: lpEquity, owed, position: lpSigned }) : null;
+  // the programs count what the pool holds rounded down (`contractsOf`); what this page counts against a limit is rounded up
+  const units = leg && leg.sideName !== "flat" ? leg.rawBasis : 0n, poolHeld = !units ? 0n : leg!.sideName === "short" ? -companions.poolOrders.contractsOf(units, m.oiShort, m.rawBasisShort) : companions.poolOrders.contractsOf(units, m.oiLong, m.rawBasisLong);
+  const book = rawCfg.version === companions.riskController.RC_CFG_ORDERS && RC.isUserMarket(m) ? companions.poolOrders.lossBook(cfgBytes, { maxMoveBps: m.maxMoveBps, mark: m.markPrice, slot, equity: lpEquity, owed, position: poolHeld }) : null;
   return {
     cfg, nowSlot: slot, lpEquity, lpGain, lpSigned, taker, lpLock, ...(book ? { book: { loss: book.loss, closeWinners: book.closeWinners } } : {}),
     market: { markPrice: m.markPrice, imBps: m.imBps, mmBps: m.mmBps, minMm: m.minMm, tradeFeeBps: m.tradeFeeBps, liqFeeBps: m.liqFeeBps, fundingCfg: m.fundingCfg, status: m.status, oiLong: m.oiLong, oiShort: m.oiShort, rawBasisLong: m.rawBasisLong, rawBasisShort: m.rawBasisShort },
   };
 }
 /** the pool behind an open seat page, all of one slot; null when an account is missing or not this pool's */
-export function limitsOfSeat(ctx: AddonsContext, r: { cfg: { owner: PublicKey; data: Uint8Array } | null; lp: { data: Uint8Array } | null; market: Market; slot: bigint; held: bigint }): LimitsInput | null {
+export function limitsOfSeat(ctx: AddonsContext, r: { cfg: { owner: PublicKey; data: Uint8Array } | null; lp: { data: Uint8Array } | null; market: Market; slot: bigint; held: bigint; /** the seat's own account */ portfolio?: Portfolio }): LimitsInput | null {
   if (!r.cfg || !r.lp) return null;
   // the program counts a seat's position as its record: it can only be opened through the pool
-  try { return limitsFrom(ctx, { cfg: parseOwnedRiskCfg(ctx, r.cfg as Parameters<typeof parseOwnedRiskCfg>[1]), cfgBytes: r.cfg.data, market: r.market, lp: parsePortfolio(Buffer.from(r.lp.data)), slot: r.slot, taker: { signed: r.held, recSigned: r.held } }); } catch { return null; }
+  try { return limitsFrom(ctx, { cfg: parseOwnedRiskCfg(ctx, r.cfg as Parameters<typeof parseOwnedRiskCfg>[1]), cfgBytes: r.cfg.data, market: r.market, lp: parsePortfolio(Buffer.from(r.lp.data)), slot: r.slot, taker: { signed: r.held, recSigned: r.held }, own: r.portfolio }); } catch { return null; }
 }
 
 /** RC op 2, permissionless: ratchet the leverage ceiling towards the live target */
@@ -190,8 +210,8 @@ async function poolKeys(ctx: AddonsContext, cfgAddress: PublicKey): Promise<{ ke
   return { cfg, m, keys: { program, cfg: cfgAddress, percolator, dex, market: cfg.market, lpPortfolio: cfg.lpPortfolio, rcPda: RC.deriveRcPda(program, cfgAddress)[0], feedProof } };
 }
 
-/** the price accounts of a market never change once they exist, but another market can be made at its address later; `crank` = its price update */
-type Priced = companions.riskController.FeedProof & { crank: TransactionInstruction };
+/** the price accounts of a market never change once they exist, but another market can be made at its address later; `crank` = its price update, with the look at the pool before it */
+type Priced = companions.riskController.FeedProof & { crank: TransactionInstruction[] };
 const proofs = new Map<string, Priced>();
 export const __clearProofsForTest = () => proofs.clear();
 /**
@@ -207,7 +227,7 @@ export async function feedProofOf(ctx: AddonsContext, market: PublicKey, /** the
   const auth = parseMarket(bytes(info, "market")).oracleAuth, hit = rows.find((r) => F.deriveRelayPda(prog, r.pubkey)[0].equals(auth));
   if (!hit) return undefined;
   const cfg = F.parseRelayCfg(Buffer.from(hit.account.data)), proof: Priced = { relayCfg: hit.pubkey, feed: cfg.sourceAccount,
-    crank: namingPool(F.crank(prog, { cfg: hit.pubkey, market, source: cfg.sourceAccount, relayPda: auth, percolator: ctx.lean.deployment.programs.percolator, root: ctx.dep.relayRoot }), pool ?? await poolAt(ctx, market)) };
+    crank: priceUpdate(ctx, hit.pubkey, { sourceType: cfg.sourceType, market, sourceAccount: cfg.sourceAccount }, auth, pool ?? await poolAt(ctx, market)) };
   proofs.set(key, proof);
   return proof;
 }
@@ -223,7 +243,7 @@ const UNCHANGED_LINE = "Your position is unchanged.";
 /** The price is too old and the pool does not take the position at it. The client's planner would end the market here, for everybody; this app never does: the holder waits for a price. */
 export class NoPriceError extends Error {
   constructor(readonly slots: bigint | null = null) {
-    super(`Your position cannot be closed now: the market's price is ${slots === null ? "too" : slotsAge(slots)} old, and the pool does not take it at that price. Nothing was sent and your position is unchanged. Try again when a new price arrives.`);
+    super(`Your position cannot be closed now: the market's price is ${slots === null ? "too" : slotsAge(slots)} old, and the vault does not take it at that price. Nothing was sent and your position is unchanged. Try again when a new price arrives.`);
     this.name = "NoPriceError";
   }
 }
@@ -280,7 +300,7 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
 /** the same code means something else when the call is a set-up / settings change (InitRisk, SetDials): 1023 is badParams there */
 export const RC_SETUP_REFUSAL_TEXT: Record<number, string> = {
   1023: "the risk controller's settings were refused: the spread must be at least twice the market's trading fee, and the spread plus the size cost must stay below the gap between the market's initial and maintenance margin",
-  1036: "the liquidity cannot be withdrawn, and the risk settings cannot be lowered, while traders still have open positions on this active market: try again once they have closed, or when the market winds down",
+  1036: "the vault cannot be withdrawn from, and the risk settings cannot be lowered, while traders still have open positions on this active market: try again once they have closed, or when the market winds down",
 };
 /** 1023 is badParams on many paths; the spread wording is right only for InitRisk / SetDials, so other set-up steps get the generic one */
 export const RC_SETUP_OTHER_1023_TEXT = "the step was refused because a setting was not accepted";

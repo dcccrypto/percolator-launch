@@ -12,7 +12,7 @@ import { Skeleton } from "./state";
 
 export interface Column<R> {
   id: string; label: ReactNode; cell: (row: R) => ReactNode; /** what it is sorted by; null = not known */ sort?: (row: R) => number | string | bigint | null | undefined;
-  align?: "left" | "right" | "center"; phone?: "lead" | "side" | "fact" | "end" | "foot" | "hide"; /** gone below this width: what few need */ from?: "lg" | "xl"; /** any CSS width */ width?: string; title?: string; testid?: string;
+  align?: "left" | "right" | "center"; phone?: "lead" | "side" | "fact" | "end" | "foot" | "hide"; /** gone below this width: what few need */ from?: "lg" | "xl"; /** any CSS width */ width?: string; /** stays in sight on the right when the table is wider than its place: a button that must always be there */ stick?: boolean; title?: string; testid?: string;
 }
 export interface SortState { id: string; down: boolean }
 export const nextSortState = (cur: SortState | null, id: string): SortState | null => (cur?.id !== id ? { id, down: true } : cur.down ? { id, down: false } : null);
@@ -26,6 +26,7 @@ export function sortRows<R>(rows: readonly R[], cols: readonly Column<R>[], s: S
 
 const PHONE = { lead: "max-md:order-1 max-md:justify-self-start max-md:min-w-0 max-md:max-w-full", side: "max-md:order-2 max-md:justify-self-end max-md:text-right", fact: "max-md:order-3 max-md:flex max-md:min-w-0 max-md:justify-between max-md:gap-2 max-md:before:font-sans max-md:before:tracking-normal max-md:before:text-soft max-md:before:content-[attr(data-label)]", end: "max-md:order-4 max-md:col-start-2 max-md:justify-self-end", foot: "max-md:order-4 max-md:col-span-2", hide: "max-md:hidden" } as const;
 const FROM = { lg: "max-lg:md:hidden", xl: "max-xl:md:hidden" } as const;
+const STICK = "md:sticky md:right-0 md:bg-panel";
 const ALIGN = { left: "md:text-left", right: "md:text-right", center: "md:text-center" } as const;
 
 export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen, sort, onSort, start = null, before, empty, loading = 6, foot, sticky, testid, rowTestid, rowProps, className = "" }: {
@@ -45,7 +46,7 @@ export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen
           {columns.map((c, i) => {
             const on = by?.id === c.id, a = c.align ?? (i === 0 ? "left" : "right");
             return (
-              <th key={c.id} role="columnheader" scope="col" aria-sort={c.sort ? (on ? (by.down ? "descending" : "ascending") : "none") : undefined} title={c.title} style={{ width: c.width }} className={`h-8 whitespace-nowrap px-3 text-label font-normal text-soft ${ALIGN[a]} ${c.from ? FROM[c.from] : ""}`}>
+              <th key={c.id} role="columnheader" scope="col" aria-sort={c.sort ? (on ? (by.down ? "descending" : "ascending") : "none") : undefined} title={c.title} style={{ width: c.width }} className={`h-8 whitespace-nowrap px-3 text-label font-normal text-soft ${ALIGN[a]} ${c.from ? FROM[c.from] : ""} ${c.stick ? STICK : ""}`}>
                 {c.sort ? <button data-k="sort" type="button" data-testid={c.testid} onClick={() => set(nextSortState(by, c.id))} className={`group inline-flex h-8 cursor-pointer items-center gap-1 rounded-[3px] hover:text-ink ${on ? "text-ink" : ""} ${a === "right" ? "flex-row-reverse" : ""} ${ringIn}`}>{c.label}<span aria-hidden="true" className={`text-[10px] ${on ? "" : "opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60"}`}>{on && !by.down ? "↑" : "↓"}</span></button> : c.label}
               </th>
             );
@@ -63,7 +64,7 @@ export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen
               {columns.map((c, i) => {
                 const p = place(c), body = r === null ? <Skeleton w={c === lead ? "9ch" : "6ch"} /> : c.cell(r);
                 return (
-                  <td key={c.id} role="cell" data-label={typeof c.label === "string" ? c.label : undefined} className={`whitespace-nowrap max-md:p-0 md:px-3 ${ALIGN[c.align ?? (i === 0 ? "left" : "right")]} ${PHONE[p]} ${c.from ? FROM[c.from] : ""} ${to && c !== lead ? "[&_button]:relative [&_button]:z-[1] [&_a]:relative [&_a]:z-[1]" : ""}`}>
+                  <td key={c.id} role="cell" data-label={typeof c.label === "string" ? c.label : undefined} className={`whitespace-nowrap max-md:p-0 md:px-3 ${ALIGN[c.align ?? (i === 0 ? "left" : "right")]} ${PHONE[p]} ${c.from ? FROM[c.from] : ""} ${c.stick ? STICK : ""} ${to && c !== lead ? "[&_button]:relative [&_button]:z-[1] [&_a]:relative [&_a]:z-[1]" : ""}`}>
                     {to && c === lead ? <Link href={to} className={`static outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-act`}>{body}</Link> : body}
                   </td>
                 );

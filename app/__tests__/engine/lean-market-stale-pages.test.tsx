@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
+import { SWRConfig } from "swr";
 import { tradingStateOf, RX_DEPOSIT } from "@/lib/engine/addons/views/enable";
 import { fundingView, PREM_ZERO } from "@/lib/engine/addons/views/funding";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -189,6 +190,23 @@ describe("pages", () => {
   });
 });
 
+describe("the start page under its list (F38)", () => {
+  const FREE = Keypair.generate().publicKey.toBase58(), TAKEN = Keypair.generate().publicKey.toBase58();
+  const tok = (mint: string, symbol: string) => ({ mint, symbol, name: symbol, icon: null, decimals: 6, priceUsd: 0.5, liquidityUsd: 80_000, holders: 1, ageHours: 100, check: { status: "ok", tier: "thin", flags: [], reasons: [] } });
+  const open = (onboard: boolean) => render(<SWRConfig value={{ provider: () => new Map() }}><LeanHomeMarkets onboard={onboard} /></SWRConfig>);
+  it("trending tokens without a market, each with Launch; one that has a market is not offered; the portfolio's short list has no such block", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(String(url).includes("qualifying") ? { results: [tok(FREE, "FREE"), tok(TAKEN, "TAKEN")] } : {}))));
+    try {
+      state.items = [{ ...mk(1, FRESH), mint: TAKEN }];
+      open(true);
+      const link = await screen.findByTestId(`start-token-${FREE}`);
+      expect(link.textContent).toBe("Launch"); expect(link.getAttribute("href")).toBe(`/create?mint=${FREE}`); expect(screen.queryByTestId(`trending-${TAKEN}`)).toBeNull();
+      cleanup(); open(false); await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByTestId("start-qualifying")).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+});
+
 describe("status badge words", () => {
   it("no live price reads Paused; a market the operator halted (fresh price) still reads Closes only", () => {
     state.items = [mk(1, FRESH)];
@@ -199,6 +217,6 @@ describe("status badge words", () => {
   it("a market whose liquidity was all taken out reads No liquidity, not Setting up", () => {
     const base = mk(1, FRESH);
     const words = (stage: "no-risk" | "no-liquidity") => statusOf({ ...base, trading: { stage, lpEquity: 0n, lpAuth: null } }).text;
-    expect([words("no-liquidity"), words("no-risk")]).toEqual(["No liquidity", "Setting up"]);
+    expect([words("no-liquidity"), words("no-risk")]).toEqual(["Empty vault", "Setting up"]);
   });
 });

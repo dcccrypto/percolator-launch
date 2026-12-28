@@ -59,6 +59,10 @@ describe("useOrderToast", () => {
     r.rerender(<Page d={desk(null, { tone: "good", text: "Closed." })} />);
     expect(now()[1]).toContain("Close with your wallet · RAY"); expect(now()[1]).toContain("Closed."); expect(now()[0]).toBe("done");
   });
+  it("the chain shows the ask before the page has said that it was asked: the end still bears the name of its press", () => {
+    const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("ask")} />); r.rerender(<Page d={desk(null)} />); r.rerender(<Page d={desk(null, { tone: "good", text: "Closed." })} />);
+    const last = toasts().at(-1)!.textContent ?? ""; expect(last).toContain("Close with your wallet · RAY"); expect(last).not.toContain("Your order");
+  });
   it("the long words about an asked close stand beside the close: the toast has one line", () => {
     const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("ask")} />); r.rerender(<Page d={desk(null, { tone: "good", text: ASKED, was: 5n })} />);
     expect(now()[1]).toContain("Asked. It fills at the next price, usually in 10 to 20 seconds."); expect(now()[1]).not.toContain("goes in parts");
@@ -72,7 +76,7 @@ describe("useOrderToast", () => {
     ["The market did not accept one of the numbers. No money moved. Check the amount and try again.", undefined, "No money moved."],
     ["This device may no longer trade. Nothing happened. Sign once with your wallet.", undefined, "No money moved."],
     ["This may still land. Nothing happened yet.", undefined, "It may still go through."],
-    ["Your deposit is in, the order was refused.", undefined, "Money moved: look at your position."],
+    ["Your deposit is in, the order was refused.", undefined, "Money moved. Look at what you have in this market."],
     ["The answer got lost. Look before you press again.", true, "It may still go through."],
     ["Something went wrong.", undefined, "It may still go through."],
   ])("a failure: %s", (text, unsure, says) => {
@@ -82,7 +86,7 @@ describe("useOrderToast", () => {
     if (says !== "No money moved.") expect(now()[1]).not.toContain("No money moved");
   });
   it("a wallet window that was shut without a word takes its toast with it", () => {
-    const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("deposit")} />); expect(one().textContent).toContain("Deposit · RAY");
+    const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("deposit")} />); expect(one().textContent).toContain("Add money · RAY");
     r.rerender(<Page d={desk(null)} />); expect(toasts()).toHaveLength(0);
   });
   it.each([["You declined in your wallet.", 1], ["The answer got lost. Look before you press again.", 2]])("the next press: %s", (text, left) => {

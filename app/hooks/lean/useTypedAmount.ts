@@ -50,10 +50,10 @@ const find = (f: (t: Typed) => boolean): Typed | undefined => { for (const t of 
 const useMe = (): string => { const me = useWalletCompat()?.publicKey?.toBase58() ?? ""; shown = me; return me; };
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 export const __forgetTypedForTest = () => { slots.clear(); shown = ""; tell(); };
-/** the market (or other owner) somebody last typed or pressed on in this box, and it has not gone through; null = none */
-export function useTypedOwner(box: string): string | null {
+/** the market (or other owner) somebody last typed or pressed on in this box (or these), and it has not gone through; null = none */
+export function useTypedOwner(...boxes: string[]): string | null {
   const me = useMe();
-  return useSyncExternalStore(subscribe, () => { let last: Typed | null = null; for (const t of slots.values()) if (t.box === box && t.touched && (!t.by || t.by === me) && t.n > (last?.n ?? -1)) last = t; return last ? last.of : null; }, () => null);
+  return useSyncExternalStore(subscribe, () => { let last: Typed | null = null; for (const t of slots.values()) if (boxes.includes(t.box) && t.touched && (!t.by || t.by === me) && t.n > (last?.n ?? -1)) last = t; return last ? last.of : null; }, () => null);
 }
 
 export interface TypedAmount {
@@ -88,9 +88,10 @@ export function useTypedAmount(box: string, of = "", emptyActs = false): TypedAm
     if (held.by !== t.by) slots.set(idOf(t.box, t.of), { ...NOTHING, box, of, usd: t.usd }); // what stays for the next wallet is empty, in the same unit
     put(held);
     return (o) => {
-      const cur = find((x) => x.press === press);
+      // "landed" can come after an unclear answer too: then the box that waited is empty like any other
+      const cur = find((x) => x.press === press) ?? (o === "landed" ? find((x) => x.wait === press) : undefined);
       if (!cur) return;
-      const free: Typed = { ...cur, press: undefined }, typedSince = cur.n !== held.n; // typed again since: that amount belongs to the next press
+      const free: Typed = { ...cur, press: undefined, wait: undefined }, typedSince = cur.n !== held.n; // typed again since: that amount belongs to the next press
       if (o === "unknown" && emptyActs) { put({ ...free, wait: press }); setTimeout(() => { const w = find((x) => x.wait === press); if (w) back({ ...w, wait: undefined }); }, UNCLEAR_MS); }
       else if (o === "failed" || typedSince) back(free);
       else if (o === "unknown") put({ ...free, text: "", other: undefined, n: ++edits });
