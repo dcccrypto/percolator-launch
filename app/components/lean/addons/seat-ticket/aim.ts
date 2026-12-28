@@ -85,7 +85,8 @@ export function useAim(aim: Aim | null, typed: string, name: string): { /** a fi
     if (was && was.aim.at === aim.at && !sameAim(was.aim, aim) && (!last.current || last.current.typed === typed)) calm.current = performance.now() + CALM_MS;
     last.current = { aim, typed }; fresh.current = false;
   } else if (last.current) leave(name, last.current.aim, calm.current); // off: another button may stand in its place now
-  useEffect(() => () => { const x = last.current; if (x) leave(name, x.aim, calm.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // a line that goes with its page as the sheet opens has not become another button: the person asked for the sheet
+  useEffect(() => () => { const x = last.current; if (x && x.aim.kind !== "sheet") leave(name, x.aim, calm.current); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!heldAt.why) return; const t = setTimeout(() => setHeld((h) => ({ ...h, why: null })), SAID_MS); return () => clearTimeout(t); }, [heldAt]);
   const quiet = () => performance.now() >= calm.current;
   return {

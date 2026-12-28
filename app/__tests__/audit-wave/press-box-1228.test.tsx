@@ -10,7 +10,7 @@ vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <butt
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { SeatTicket } from "@/components/lean/addons/SeatTicket";
+import { SeatClose, SeatTicket } from "@/components/lean/addons/SeatTicket";
 import { CALM_MS, __forgetSaidForTest } from "@/components/lean/addons/seat-ticket/aim";
 import { tokenLimitText, tokensPer } from "@/lib/engine/per-token";
 import { fixtureLimits as F } from "../engine/addons/limits-fixture";
@@ -57,6 +57,10 @@ describe("the very order that stood there", () => {
   });
   it("the line 'Close', which opens a sheet, becomes the whole close box by itself: a tap on its way closes nothing", () => {
     const closed: number[] = [], w = { ...start, held: U, free: 100n * U }, page = (o: object = {}) => <SeatTicket it={item(w)} d={{ ...desk(w), close: async (_: bigint, s: number) => { closed.push(s); return true; }, ...o } as unknown as SeatDesk} buys setBuys={() => {}} onClose={() => {}} />, r = render(page()); clock += 5_000; expect(q("seat-open-close")).not.toBeNull(); r.rerender(page({ stuck: true })); clock += 100; const tap = () => { fireEvent.pointerDown(q("seat-close")!, { clientX: (spot += 200), clientY: spot }); fireEvent.click(q("seat-close")!); }; tap(); expect(closed).toEqual([]); expect(text("seat-close-held")).toMatch(/nothing was sent/); clock += CALM_MS; tap(); expect(closed).toEqual([100]);
+  });
+  it("the same line pressed by the person, and its page goes as the sheet opens: the close in the sheet waits for nobody", () => {
+    const closed: number[] = [], w = { ...start, held: U, free: 100n * U }, d = { ...desk(w), close: async (_: bigint, s: number) => { closed.push(s); return true; } } as unknown as SeatDesk, r = render(<SeatTicket it={item(w)} d={d} buys setBuys={() => {}} onClose={() => {}} />); clock += 5_000;
+    fireEvent.click(q("seat-open-close")!); r.rerender(<SeatClose it={item(w)} d={d} />); clock += 450; fireEvent.pointerDown(q("seat-close")!, { clientX: (spot += 200), clientY: spot }); fireEvent.click(q("seat-close")!); expect(closed).toEqual([100]);
   });
   it("a double tap that is held back is called one", () => {
     render(<><button data-testid="bar">Long</button><Page w={start} /></>); type("seat-money", "100"); clock += 5_000; const t = (id: string) => { fireEvent.pointerDown(q(id)!, { clientX: 5, clientY: 5 }); fireEvent.click(q(id)!); }; t("bar"); clock += 200; t("seat-submit"); expect(sent).toEqual([]); expect(text("seat-held")).toBe("That was the second tap of a double tap, so nothing was sent. Press again.");
