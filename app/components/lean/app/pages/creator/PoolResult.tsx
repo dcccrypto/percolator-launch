@@ -7,7 +7,7 @@ import Link from "next/link";
 import { describeEntryPrice } from "@/lib/entry-price-display";
 import { indexerUrl } from "@/lib/engine/indexer-url";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
-import { againstTraders, onMove, type Holder, type MarkAt, type Point, type Sides } from "@/lib/engine/addons/views/pool-book";
+import { againstTraders, EVENTS_ASKED, onMove, type Holder, type MarkAt, type Point, type Sides } from "@/lib/engine/addons/views/pool-book";
 import { DataTable, Figure, Help, TwoLines, moneyText, type Column } from "../../kit";
 
 /** hourly mark prices of one market as the indexer keeps them, in the unit of the mark itself; null when there is no indexer or no answer */
@@ -19,6 +19,21 @@ export function useMarks(market: string) {
     const j = (await r.json()) as { candles?: { t?: unknown; c?: unknown }[] };
     return (j.candles ?? []).flatMap((c) => (typeof c.t === "number" && typeof c.c === "string" && /^\d{1,20}$/.test(c.c) ? [{ at: c.t, px: BigInt(c.c) }] : [])).sort((a, b) => a.at - b.at);
   }, { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
+}
+
+/** closes without a row are not in the feed of trades, so they are asked for this often */
+const TOLD_MS = 15_000;
+/**
+ * What the indexer tells of closes that may have no row among the trades: `unresolved_fill` of all markets (one can name no market), and `dead_leg_cleared` of this one: a position taken away without a
+ * trade, in a market that ends or when nothing was left of it. Both or neither: a list that does not answer leaves an error, and is asked again
+ */
+export function useTold(market: string) {
+  const base = indexerUrl();
+  return useSWR<{ slab_address: string | null }[]>(base ? `${base}/lean/events?told=${market}` : null, async () => (await Promise.all(["kind=unresolved_fill", `kind=dead_leg_cleared&market=${market}`].map(async (q) => {
+    const r = await fetch(`${base}/lean/events?${q}&limit=${EVENTS_ASKED}`, { cache: "no-store" }), j = r.ok ? ((await r.json()) as { events?: unknown }).events : null;
+    if (!Array.isArray(j)) throw new Error(`indexer HTTP ${r.status}`);
+    return j as { slab_address: string | null }[];
+  }))).flat(), { refreshInterval: TOLD_MS, onErrorRetry: (_e, _k, _c, again, o) => { setTimeout(() => void again(o), TOLD_MS); } });
 }
 
 const signed = (v: bigint | null | undefined) => (v == null ? "–" : moneyText(v, { signed: true }));

@@ -82,7 +82,7 @@ export interface Sides { long: bigint; short: bigint }
 /** rounding, in units */
 const NEAR = 100n;
 /**
- * The market's record, or nothing when the indexer tells of a trade or a close there that it has no row for (`unresolved_fill`, `told`: of all markets, newest first): such a close cannot be placed, so
+ * The market's record, or nothing when the indexer tells of a trade or a close there that it has no row for (`told`, see useTold): such a close cannot be placed, so
  * no sum over the rows is whole. One that names no market could be any market's, and a list that is cut or not read could hide one.
  */
 export const rowsIfWhole = <F>(fills: readonly F[] | undefined, told: readonly { slab_address: string | null }[] | undefined, market: string): readonly F[] | undefined =>

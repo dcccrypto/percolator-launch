@@ -35,7 +35,7 @@ import { StatusBadge, isCreator, isLpAuth, useOrderedMarkets } from "../shared";
 import { ConnectPrompt, DeploymentGate } from "../ui";
 import { useNamed } from "./portfolio/names";
 import { AddLiquidity } from "./creator/AddLiquidity";
-import { AgainstChart, HelpOnLine, Holders, NotKnown, PriceRisk, poolLine, useMarks } from "./creator/PoolResult";
+import { AgainstChart, HelpOnLine, Holders, NotKnown, PriceRisk, poolLine, useMarks, useTold } from "./creator/PoolResult";
 
 const keyOf = (s: string): PublicKey | null => { try { return new PublicKey(s); } catch { return null; } };
 const worthOf = (units: bigint, mark: bigint) => ((units < 0n ? -units : units) * mark) / 1_000_000n;
@@ -57,12 +57,12 @@ export function useSameMoment(worth: bigint | null | undefined, pool: bigint | n
 }
 
 /**
- * A market's trades, for what is worked out over all of them ("Against traders", who holds what). `fills`: only while the record can be whole. In a market that has ended or is ending positions are taken
- * away without a trade (Core's ClearDeadLeg), and what was read before a list stopped answering says nothing about what came after. `read`: enough is known to say that it is not known
+ * A market's trades, for what is worked out over all of them ("Against traders", who holds what). `fills`: only while both lists answer and no close is told of there that has no row; what was read before a
+ * list stopped answering says nothing about what came after. `read`: enough is known to say that it is not known
  */
-export function useRecord(market: string, ended: boolean) {
-  const trades = useIndexerTrades({ market, limit: FILLS_LIMIT }), told = useIndexerEvents({ kind: "unresolved_fill", limit: EVENTS_ASKED });
-  return { trades, fills: ended || trades.error || told.error ? undefined : rowsIfWhole(trades.rows, told.rows, market), read: !!trades.rows && (ended || !!told.rows || !!told.error) };
+export function useRecord(market: string) {
+  const trades = useIndexerTrades({ market, limit: FILLS_LIMIT }), told = useTold(market);
+  return { trades, fills: trades.error || told.error ? undefined : rowsIfWhole(trades.rows, told.data, market), read: !!(trades.rows || trades.error) && !!(told.data || told.error) };
 }
 
 /** what the liquidity made: from the chain's own record of what went in and came out, and the fees beside it */
@@ -106,7 +106,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   const liq = useSWR(ctx && cfg && wallet ? ["lp-liquidity", cfg.toBase58(), wallet.toBase58(), lm.pressCount] : null, () => readLiquidity(ctx!, { cfgAddress: cfg!, wallet: wallet! }), { revalidateOnFocus: false, refreshInterval: LEAN_SLOW_POLL_MS });
   const buffer = useSWR(ctx ? ["loss-buffer", id] : null, () => readBuffer(ctx!, it.address), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
   const events = useIndexerEvents({ market: id, limit: EVENTS_ASKED }), paid = !input || !events.enabled ? null : events.rows ? paidIn(events.rows, input.cfg) : events.error ? null : undefined;
-  const { trades, fills, read } = useRecord(id, ended), marks = useMarks(id);
+  const { trades, fills, read } = useRecord(id), marks = useMarks(id);
   const earnings = useEarnings(ctx, it.record ? [it.record] : []), mine = earnings.data?.get(id), earned = mine && wallet && mine.creator.equals(wallet) ? mine : null;
   // the list names no creator for a market that is not verified; the launch record that the fees are read from does
   const creator = !!wallet && (isCreator(it, wallet) || !!earned);
