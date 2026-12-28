@@ -56,6 +56,11 @@ describe("the pools of the feeds that run", () => {
       mint.writeBigUInt64LE(10n, 36); now += HELD_LOOK_MS; await real(); expect(isHeld(e)).toBe(false); up = false; now += OWNERS_MS; await real(); up = true; mint.writeBigUInt64LE(1_000n, 36); now += 5 * MIN; await real(); now += SECOND_LOOK_MS; await real(); expect(isHeld(e)).toBe(true);
     } finally { vi.unstubAllGlobals(); resetOwners(); }
   });
+  it("every look is a new one: a kept answer, good or bad, neither carries a feed for six hours nor holds it", async () => { const e = feed("wp"); await look([e]); now += OWNERS_MS; await look([e]); expect(asked.map(([, most]) => most < SECOND_LOOK_MS)).toEqual([true, true]); });
+  it("a node that has no look for a day: we are told once, nothing is held, and it is over with the next answer", async () => {
+    const e = feed("wp"); await look([e]); is[at(e)] = new Error("no node"); for (let i = 0; i < 400; i++) { now += 5 * MIN; await look([e]); } expect(isHeld(e)).toBe(false); expect(said).toEqual([expect.stringMatching(new RegExp(`ALERT kind=pool_owners_unread feed=${e.f} token=TKN`))]);
+    is[at(e)] = GOOD; now += 5 * MIN; await look([e]); is[at(e)] = new Error("no node"); now += OWNERS_MS; await look([e]); expect(said).toHaveLength(1);
+  });
   it("the lower line: a pool that a new feed could not use, but an old one keeps, is not held", async () => {
     const e = feed("wp"); is[at(e)] = { one: 0.34, three: 0.11 }; await look([e]); now += SECOND_LOOK_MS; await look([e]); expect(isHeld(e)).toBe(false); expect(asked).toHaveLength(1);
     const x = feed("wp"); is[at(x)] = { one: 0.6, three: 0.09 }; await look([x]); now += SECOND_LOOK_MS; await look([x]); expect(isHeld(x)).toBe(true);

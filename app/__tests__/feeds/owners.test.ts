@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { POOL_PROGRAMS, UpstreamError } from "@/lib/feeds/collect";
 import { evenLiquidity, type Step } from "@/lib/feeds/depth";
-import { checkOwners, knownStays, OWNERS_MS, OWNERS_STALE_MS, readStays, resetOwners, staysNear, staysOf } from "@/lib/feeds/owners";
+import type { PoolFact } from "@/lib/feeds/rules";
+import { checkOwners, knownStays, markOf, OWNERS_MS, OWNERS_NOW_MS, readStays, resetOwners, staysNear, staysOf } from "@/lib/feeds/owners";
 import { key } from "./world";
 
 const FARM = "EhhTKczWMGQt46ynNeRX1WfeagwwJd7ufHvCDjRxjo5Q", RAY_LOCK = "3f7GcQFG397GAaEnv51zR6tsTVihYRydnydDD1cXekxH", RAY_LOCK_CL = "kN1kEznaF5Xbd8LYuqtEFcxzWSBk5Fv6ygX6SqEGJVy", BURN = "1nc1nerator11111111111111111111111111111111", TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -60,6 +61,8 @@ class Node {
   }) as unknown as typeof fetch;
 }
 let n: Node; beforeEach(() => { n = new Node(); resetOwners(); });
+/** the node answers this question, with nothing in it */
+const blank = (method: string) => (async (u: string, i: RequestInit) => { const b = JSON.parse(String(i.body)); if (b.method !== method) return n.fetch(u, i); return new Response(JSON.stringify({ result: method === "getTokenLargestAccounts" ? { value: [] } : [] })); }) as typeof fetch;
 const near = (s: { one: number; three: number }, one: number, three: number) => { expect(s.one).toBeCloseTo(one, 2); expect(s.three).toBeCloseTo(three, 2); };
 const people = (k: number, each: number): [string, number][] => Array.from({ length: k }, () => [key(), each]);
 
@@ -86,6 +89,11 @@ describe("ordinary pools: who holds the LP tokens", () => {
     const pool = n.shares("r4", 1000, people(10, 38)), lp = new PublicKey(n.accounts.get(pool)!.data.subarray(464, 496)).toBase58(); n.accounts.get(lp)!.data.writeBigUInt64LE(1000n, 36);
     n.farm(lp, people(10, 10), 620); near(await readStays(pool, n.fetch), 0.38, 0.304);
   });
+  it.each([99, 101, 20])("what somebody has in a small farm (%i of a thousand) is added to what they hold themselves", async (staked) => {
+    const whale = key(), pool = n.shares("r4", 1000, [[whale, 450], ...people(20, 20)]), lp = new PublicKey(n.accounts.get(pool)!.data.subarray(464, 496)).toBase58(); n.accounts.get(lp)!.data.writeBigUInt64LE(1000n, 36);
+    n.farm(lp, [[whale, staked]]); const s = await readStays(pool, n.fetch); expect((s.seen ?? s).one).toBeCloseTo(0.55 - staked / 1000, 3);
+  });
+  it("a farm whose stakers are not named is no answer", async () => { const pool = n.shares("r4", 1000, people(10, 40)), lp = new PublicKey(n.accounts.get(pool)!.data.subarray(464, 496)).toBase58(); n.accounts.get(lp)!.data.writeBigUInt64LE(1000n, 36); n.farm(lp, [], 600); await expect(readStays(pool, n.fetch)).rejects.toBeInstanceOf(UpstreamError); });
 });
 
 describe("everybody is counted, and what cannot be counted is not nobody's", () => {
@@ -103,6 +111,13 @@ describe("everybody is counted, and what cannot be counted is not nobody's", () 
   });
   it("a question for the holders that fails: cannot check now", async () => { n.down.add("getProgramAccounts"); await expect(readStays(n.shares("ps", 4_100, many(key, 41)), n.fetch)).rejects.toBeInstanceOf(UpstreamError); });
   it("holders that do not add up to what there is: the rest is somebody's", async () => { const pool = n.shares("ps", 1_000, people(10, 50)); n.accounts.get(lpOf(pool))!.data.writeBigUInt64LE(1_000n, 36); const s = await readStays(pool, n.fetch); near(s, 0.45, 0.35); near(s.seen!, 0.95, 0.85); });
+  it("LP tokens that are there and nobody who holds them, or fewer than half: no answer, not a bad one", async () => {
+    await expect(readStays(n.shares("ps", 1_000, people(10, 50)), blank("getTokenLargestAccounts"))).rejects.toBeInstanceOf(UpstreamError); await expect(readStays(n.shares("ps", 4_100, many(key, 41)), blank("getProgramAccounts"))).rejects.toBeInstanceOf(UpstreamError);
+    const pool = n.shares("ps", 1_000, people(10, 40)); n.accounts.get(lpOf(pool))!.data.writeBigUInt64LE(1_000n, 36); await expect(readStays(pool, n.fetch)).rejects.toBeInstanceOf(UpstreamError);
+  });
+  it("Meteora DAMM v2: a pool that states liquidity, and no positions: no answer. All of it locked for good: all of it stays", async () => {
+    await expect(readStays(n.damm(100, [{ owner: key(), free: 900 }]), blank("getProgramAccounts"))).rejects.toBeInstanceOf(UpstreamError); near(await readStays(n.damm(1_000, []), n.fetch), 1, 1);
+  });
   it("staysOf: what nobody was found for counts as the largest owner's", () => { expect(staysOf([["a", 0.25], ["b", 0.25], [undefined, 0.25]])).toEqual({ one: 0.5, three: 0.25, seen: { one: 0.75, three: 0.5 } }); expect(staysOf([["a", 0.25]], 0.5)).toEqual({ one: 0.25, three: 0.25, seen: { one: 0.75, three: 0.75 } }); });
 });
 
@@ -119,7 +134,7 @@ describe("Meteora DAMM v2: positions over one range", () => {
   });
   it("a thousand small owners are a thousand owners, none of them unknown", async () => { const s = await readStays(n.damm(0, people(1_000, 100).map(([owner, free]) => ({ owner, free }))), n.fetch); expect(s.one).toBeGreaterThan(0.99); });
   it("liquidity that no position explains is somebody's", async () => {
-    const pool = n.damm(100, people(9, 50).map(([owner, free]) => ({ owner, free }))); put(n.accounts.get(pool)!.data, 360, 1_100n); const s = await readStays(pool, n.fetch); near(s, 0.455, 0.364); near(s.seen!, 0.955, 0.864);
+    const pool = n.damm(100, people(12, 50).map(([owner, free]) => ({ owner, free }))); put(n.accounts.get(pool)!.data, 360, 1_100n); const s = await readStays(pool, n.fetch); near(s, 0.591, 0.5); near(s.seen!, 0.955, 0.864);
   });
   it("what the pool says is locked for good stays; what is locked for a time is its owner's", async () => {
     near(await readStays(n.damm(950, [{ owner: key(), free: 50 }]), n.fetch), 0.95, 0.95);
@@ -182,8 +197,19 @@ for (const dex of ["wp", "rl"] as const) describe(`${dex}: positions, near the p
   it("none of it is left, but somebody can make another, or its mint is gone: that is not nobody", async () => {
     for (const how of ["again", "gone"]) { const p = n.positions(dex, [{ owner: null, l: 6e12 }, ...Array.from({ length: 4 }, () => ({ owner: key(), l: 1e12 }))]), nft = p.nfts[0]!; if (how === "gone") n.accounts.delete(nft); else n.accounts.get(nft)!.data.writeUInt32LE(1, 0); const s = await readStays(p.pool, n.fetch); near(s, 0.3, 0.1); near(s.seen!, 0.9, 0.7); }
   });
-  it("many that nobody names, with an answer: they may all be one owner's", async () => {
-    const p = n.positions(dex, Array.from({ length: 100 }, () => ({ owner: key(), l: 1e12 }))); for (const x of p.nfts) n.silent.add(x); const s = await readStays(p.pool, n.fetch); near(s, 0.59, 0.57); near(s.seen!, 0.99, 0.97);
+  it("many that nobody names, among more that are named: they may all be one owner's", async () => {
+    const p = n.positions(dex, Array.from({ length: 200 }, () => ({ owner: key(), l: 1e12 }))); for (const x of p.nfts.slice(0, 100)) n.silent.add(x); const s = await readStays(p.pool, n.fetch); near(s, 0.795, 0.785); near(s.seen!, 0.995, 0.985);
+  });
+  it("an asset API that answers and names nobody, or fewer than half: no answer, not a bad one", async () => {
+    for (const named of [0, 60]) { const p = n.positions(dex, Array.from({ length: 200 }, () => ({ owner: key(), l: 1e12 }))); for (const x of p.nfts.slice(named)) n.silent.add(x); await expect(readStays(p.pool, n.fetch), `${named} named`).rejects.toBeInstanceOf(UpstreamError); }
+  });
+  it("... and when the holder's own account is not named either, also for a few", async () => {
+    const p = n.positions(dex, Array.from({ length: 5 }, () => ({ owner: key(), l: 1e12 }))); for (const x of p.nfts) n.silent.add(x); near(await readStays(p.pool, n.fetch), 0.8, 0.4);
+    await expect(readStays(p.pool, blank("getTokenLargestAccounts"))).rejects.toBeInstanceOf(UpstreamError);
+  });
+  it("a list of positions that is empty while the pool states liquidity: no answer. Empty and nothing stated: nothing stays", async () => {
+    const p = n.positions(dex, Array.from({ length: 10 }, () => ({ owner: key(), l: 1e12 }))); await expect(readStays(p.pool, blank("getProgramAccounts"))).rejects.toBeInstanceOf(UpstreamError);
+    near(await readStays(n.positions(dex, []).pool, n.fetch), 0, 0);
   });
   it("more liquidity at the price than the positions add up to: read once more, then it is somebody's", async () => {
     const p = n.positions(dex, Array.from({ length: 10 }, () => ({ owner: key(), l: 1e12 }))), d = n.accounts.get(p.pool)!.data, at = dex === "wp" ? 49 : 237; put(d, at, 20_000_000_000_000n); const s = await readStays(p.pool, n.fetch); near(s, 0.45, 0.35); near(s.seen!, 0.95, 0.85);
@@ -191,6 +217,10 @@ for (const dex of ["wp", "rl"] as const) describe(`${dex}: positions, near the p
   });
   it("a list of positions that is too long: nobody is counted, so nothing is safe", async () => { const p = n.positions(dex, [{ owner: key(), l: 1e12 }]); n.long.add("getProgramAccounts"); expect(await readStays(p.pool, n.fetch)).toEqual({ one: 0, three: 0, seen: { one: 1, three: 1 } }); });
   it("nothing near the price: nothing stays", async () => near(await readStays(n.positions(dex, [{ owner: key(), l: 1e12, from: 9_000, to: 12_000 }]).pool, n.fetch), 0, 0));
+});
+
+it("a pool that is even stays even at every tick, also where the price and a position's end are the same number but for the rounding", () => {
+  const ps = Array.from({ length: 10 }, () => ({ l: 1e12, low: 0, high: 0 })); for (let now = -60; now <= 60; now++) for (const wide of [1, 8, 64]) for (const root of [1.0001 ** (now / 2), Math.sqrt(1.0001 ** now), Math.exp((now * Math.log(1.0001)) / 2)]) { const s = staysNear(root, now, ps.map((p) => ({ ...p, low: now, high: now + 9_000 })).concat(ps.map((p) => ({ ...p, low: now - 9_000, high: now + wide - wide }))), [...ps.map((_, i) => `a${i}`), ...ps.map((_, i) => `b${i}`)]); expect(s.one, `${now}`).toBeGreaterThan(0.85); }
 });
 
 it("without the largest one, and any three: the same as trying everybody with the count of depth.ts, on pools of all shapes", () => {
@@ -204,16 +234,30 @@ it("without the largest one, and any three: the same as trying everybody with th
 });
 
 describe("the kept answer", () => {
-  it("one check for all who ask, kept for hours; then asked again, and while that fails the old one counts for two days, no longer", async () => {
-    const pool = n.shares("ps", 1000, [[key(), 100]]), t = 1_000_000; expect(knownStays(pool, t)).toBeUndefined();
-    const all = await Promise.all([1, 2, 3].map(() => checkOwners(pool, n.fetch, t))); near(all[2]!, 0.9, 0.9); const asked = n.asked.length;
-    await checkOwners(pool, n.fetch, t + OWNERS_MS - 1); expect(n.asked.length).toBe(asked); expect(knownStays(pool, t + 1)).toEqual(all[0]);
-    n.down.add("getMultipleAccounts"); near(await checkOwners(pool, n.fetch, t + OWNERS_MS), 0.9, 0.9); expect(n.asked.length).toBeGreaterThan(asked);
-    await expect(checkOwners(pool, n.fetch, t + OWNERS_STALE_MS)).rejects.toBeInstanceOf(UpstreamError); expect(knownStays(pool, t + OWNERS_STALE_MS)).toBeUndefined();
+  const mark = { price: 2, depth: 100_000 };
+  it("one check for all who ask, kept for hours; then asked again, and when that fails nobody gets the old one", async () => {
+    const pool = n.shares("ps", 1000, [[key(), 100]]), t = 1_000_000; expect(knownStays(pool, t, mark)).toBeUndefined();
+    const all = await Promise.all([1, 2, 3].map(() => checkOwners(pool, n.fetch, t, OWNERS_MS, mark))); near(all[2]!, 0.9, 0.9); const asked = n.asked.length;
+    await checkOwners(pool, n.fetch, t + OWNERS_MS - 1, OWNERS_MS, mark); expect(n.asked.length).toBe(asked); expect(knownStays(pool, t + OWNERS_MS - 1, mark)).toEqual(all[0]);
+    n.down.add("getMultipleAccounts"); await expect(checkOwners(pool, n.fetch, t + OWNERS_MS, OWNERS_MS, mark)).rejects.toBeInstanceOf(UpstreamError); expect(n.asked.length).toBeGreaterThan(asked); expect(knownStays(pool, t + OWNERS_MS, mark)).toBeUndefined();
   });
-  it("who wants to know how it is now gets no old answer when the question fails", async () => {
-    const pool = n.shares("ps", 1000, [[key(), 950], [key(), 50]]), t = 1_000_000; near(await checkOwners(pool, n.fetch, t), 0.05, 0); n.down.add("getMultipleAccounts");
-    await expect(checkOwners(pool, n.fetch, t + 60_000, 30_000)).rejects.toBeInstanceOf(UpstreamError); await expect(checkOwners(pool, n.fetch, t + OWNERS_MS, OWNERS_MS, 0)).rejects.toBeInstanceOf(UpstreamError); near(await checkOwners(pool, n.fetch, t + OWNERS_MS + 10_000), 0.05, 0);
+  it.each<[string, object, boolean]>([["the price 4 % up", { price: 2.08 }, true], ["the price 6 % up", { price: 2.12 }, false], ["the price 6 % down", { price: 1.88 }, false], ["9 % less in it", { depth: 92_000 }, true], ["12 % less in it", { depth: 88_000 }, false], ["12 % more in it", { depth: 112_000 }, false], ["the price 1.58 times", { price: 3.16 }, false]])("%s since the look: is the kept answer still one (%s)", async (_, is, still) => {
+    const pool = n.shares("ps", 1000, [[key(), 100]]), t = 1_000_000, now = { ...mark, ...is }; await checkOwners(pool, n.fetch, t, OWNERS_MS, mark); const asked = n.asked.length; expect(knownStays(pool, t + 1, now) !== undefined).toBe(still);
+    await checkOwners(pool, n.fetch, t + 1, OWNERS_MS, now); expect(n.asked.length > asked).toBe(!still);
+    // looked at anew, it is the answer for what the pool is now
+    const again = n.asked.length; await checkOwners(pool, n.fetch, t + 2, OWNERS_MS, still ? mark : now); expect(n.asked.length).toBe(again);
+  });
+  it("who does not say what the pool is like now gets only a young one, and so does whoever makes a feed", async () => {
+    const pool = n.shares("ps", 1000, [[key(), 100]]), t = 1_000_000; await checkOwners(pool, n.fetch, t, OWNERS_MS, mark); const asked = n.asked.length;
+    await checkOwners(pool, n.fetch, t + OWNERS_NOW_MS - 1); await checkOwners(pool, n.fetch, t + OWNERS_NOW_MS - 1, OWNERS_NOW_MS, mark); expect(n.asked.length).toBe(asked); expect(knownStays(pool, t + OWNERS_NOW_MS)).toBeUndefined();
+    await checkOwners(pool, n.fetch, t + OWNERS_NOW_MS); const more = n.asked.length; expect(more).toBeGreaterThan(asked); await checkOwners(pool, n.fetch, t + 2 * OWNERS_NOW_MS, OWNERS_NOW_MS, mark); expect(n.asked.length).toBeGreaterThan(more);
+    expect(markOf({ pool } as PoolFact)).toBeUndefined(); expect(markOf({ pool, priceUsd: 2, liquidityUsd: 100_000, quoteSideUsd: 40_000 } as PoolFact)).toEqual({ price: 2, depth: 80_000 });
+  });
+  it.each(["wp", "rl"] as const)("%s, twenty owners at the first price and one wallet alone from 26 %% above: at 1.58 times the price the kept answer is not used, and while no look succeeds there is none", async (dex) => {
+    const { pool } = n.positions(dex, [...Array.from({ length: 20 }, () => ({ owner: key(), l: 1e12, from: -9_000, to: 2_311 })), { owner: key(), l: 1e12, from: 2_311, to: 30_000 }]), d = n.accounts.get(pool)!.data, t = 1_000_000; near(await checkOwners(pool, n.fetch, t, OWNERS_MS, mark), 0.95, 0.85);
+    put(d, dex === "wp" ? 49 : 237, 1_000_000_000_000n); put(d, dex === "wp" ? 65 : 253, BigInt(Math.round(1.0001 ** (4_574 / 2) * 2 ** 32)) << 32n); put(d, dex === "wp" ? 81 : 269, 4_574); const later = t + 5.9 * 3_600_000, now = { ...mark, price: 3.16 };
+    n.down.add("getMultipleAccounts"); await expect(checkOwners(pool, n.fetch, later, OWNERS_MS, now)).rejects.toBeInstanceOf(UpstreamError); await expect(checkOwners(pool, n.fetch, later + 60_000)).rejects.toBeInstanceOf(UpstreamError); expect(knownStays(pool, later, now)).toBeUndefined();
+    n.down.clear(); near(await checkOwners(pool, n.fetch, later + 120_000, OWNERS_MS, now), 0, 0);
   });
   it("a check that failed is not repeated at once by the next who ask", async () => {
     const pool = n.shares("ps", 1000, []); n.down.add("getMultipleAccounts"); await expect(checkOwners(pool, n.fetch, 1e6)).rejects.toThrow(); const asked = n.asked.length;

@@ -372,7 +372,7 @@ describe("opening is held, exits are not", () => {
     world(); const [fine] = await items(); expect([fine.held, openBlockLine(fine)]).toEqual([undefined, null]);
     api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: P.set.toBase58(), feeds: [{ ...listed, held: true }] }))); resetFeedCache(); forgetScans();
     const [it0] = await items(), line = openBlockLine(it0);
-    expect([it0.held, line, marketWarnings(it0), it0.unlisted]).toEqual([true, HELD_BLOCK_LINE, ["few owners hold its pool"], undefined]); expect(line).toMatch(/You can close/);
+    expect([it0.held, line, marketWarnings(it0), it0.unlisted]).toEqual([true, HELD_BLOCK_LINE, ["few owners may hold its pool"], undefined]); expect(line).toMatch(/You can close/);
     expect(tradeGate(long, false, 1_000_000n, false, true, false, line).block).toBeNull(); expect(tradeGate(long, true, 1_000_000n, false, true, false, line).block).toBe(line);
   });
   it("blocks an order that opens or grows, with the reason; a reduction goes", () => {

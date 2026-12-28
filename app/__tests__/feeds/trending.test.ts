@@ -27,13 +27,13 @@ describe("trending tokens", () => {
     const f = (async (url: string, init?: RequestInit) => (String(url).includes(dark) && !String(url).includes(up) ? new Response("no", { status: 503 }) : w.fetch(url as never, init as never))) as typeof w.fetch;
     const part = await qualifyingTokens(RULES.devnet, f, NOW); expect(part.partial).toBe(true); expect(part.unchecked).toEqual([dark]); expect(part.map((t) => t.mint)).toEqual([up]);
   });
-  it("one whose pool one owner can empty is not offered; one that cannot be read, or takes too long, still is: the quote looks again", async () => {
+  it("one whose pool one owner can empty is not offered; one that cannot be read, or takes too long, is not known yet and named so: the next list has it", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const of: Record<string, Stays | "slow"> = {}, add = (symbol: string, s?: Stays | "slow") => { const t = w.add({ symbol, pools: [{ liq: 900_000 }] }); if (s) of[t.pools[0]!] = s; return t.mint; };
       const good = add("GOOD", { one: 0.7, three: 0.4 }), unread = add("UNREAD"), slow = add("SLOW", "slow"); add("BAD", { one: 0.07, three: 0.02 });
       const r = qualifyingTokens(RULES.devnet, w.fetch, NOW, (p) => (of[p] === "slow" ? new Promise(() => {}) : of[p] ? Promise.resolve(of[p] as Stays) : Promise.reject(new Error("no node"))));
-      await vi.advanceTimersByTimeAsync(OWNERS_LOOK_MS + 1); expect((await r).map((t) => t.mint)).toEqual([good, unread, slow]);
+      await vi.advanceTimersByTimeAsync(OWNERS_LOOK_MS + 1); expect((await r).map((t) => t.mint)).toEqual([good]); expect((await r).partial).toBe(true); expect([...(await r).unchecked!].sort()).toEqual([unread, slow].sort());
     } finally { vi.useRealTimers(); }
   });
   it("a search asks nobody who owns a pool, but says what is known already", async () => {

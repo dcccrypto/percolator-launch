@@ -15,7 +15,7 @@ import { isMint } from "@/lib/feeds/collect";
 import { feedListJson } from "@/lib/feeds/list-json";
 import { NOT_HERE, readAdmin, readIds, registerFeed, WARM_ENV, warmFeed, type Deps } from "@/lib/feeds/registrar";
 import { placesNow } from "@/lib/feeds/places";
-import { checkOwners, knownStays } from "@/lib/feeds/owners";
+import { checkOwners, OWNERS_NOW_MS } from "@/lib/feeds/owners";
 import { watchOwners } from "@/lib/feeds/owners-watch";
 import { seenFeeds } from "@/lib/feeds/feed-log";
 import { observed } from "@/lib/obs/report/server";
@@ -56,7 +56,7 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
     if (seen !== "devnet") return fail(503, { error: seen === "other" ? NOT_HERE : NO_NETWORK });
     const ip = getClientIp(req), deps: Deps = { conn, admin, ids, send: (c, tx, s) => sendAndConfirmServerTx(c, tx, s, { skipPreflight: false }), places: () => placesNow(),
       // a check that this request no longer waits for goes on after its answer: the page asks again
-      owners: { known: (pool) => knownStays(pool), check: (pool) => { const c = checkOwners(pool), done = c.then(() => {}, () => {}); after(() => done); return c; } } };
+      owners: { check: (pool, mark) => { const c = checkOwners(pool, fetch, Date.now(), OWNERS_NOW_MS, mark), done = c.then(() => {}, () => {}); after(() => done); return c; } } };
     // after the answer, so the quote is no slower
     if (process.env[WARM_ENV] === "1") deps.warm = (event) => after(() => warmFeed(deps, event, ip));
     const r = await registerFeed(deps, mint, ip, quote);

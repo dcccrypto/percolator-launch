@@ -1,6 +1,6 @@
 /** Token search with the verdict for each result (GET /api/lean/tokens). */
 import { collectFacts, isMint, jupByMints, jupSearch, jupTrending, knownByName, UpstreamError, type Fetch, type JupToken } from "./collect";
-import { knownStays } from "./owners";
+import { knownStays, markOf, type Mark } from "./owners";
 import { judge, unlooked, type RuleConfig, type Stays, type TokenFacts } from "./rules";
 import { SOL_MINT, USDC_MINT, USDT_MINT, type DexCode } from "./user-policy";
 
@@ -29,7 +29,7 @@ export async function searchTokens(q: string, cfg: RuleConfig, f: Fetch = fetch,
 }
 
 function resultOf(t: TokenFacts, cfg: RuleConfig, now: number) {
-  for (const p of t.pools) p.stays ??= knownStays(p.pool); // who owns a pool is not asked for a search, but what is known counts
+  for (const p of t.pools) p.stays ??= knownStays(p.pool, now, markOf(p)); // who owns a pool is not asked for a search, but what is known and still true counts
   const v = judge(t, cfg, now);
   return {
     mint: t.mint, symbol: t.symbol, name: t.name, icon: t.icon, decimals: t.spl?.decimals ?? null, priceUsd: t.jupPriceUsd,
@@ -42,20 +42,21 @@ function resultOf(t: TokenFacts, cfg: RuleConfig, now: number) {
 export const QUALIFY_CHECKED = 16, QUALIFY_KEPT = 12, OWNERS_LOOK_MS = 12_000;
 /**
  * tokens traded a lot today that can have a market right now, judged by the same rule as a search and a launch. `partial` on the answer = not every token could be
- * checked (an outside service failed), so tokens may be missing that pass: it is not to be kept as long as a whole look. `unchecked` names them
+ * checked (an outside service failed, or who owns its pools was not found out in time), so tokens may be missing that pass: it is not to be kept as long as a whole look. `unchecked` names them
  */
-export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = Date.now(), owners?: (pool: string) => Promise<Stays>): Promise<ReturnType<typeof resultOf>[] & { partial?: boolean; unchecked?: string[] }> {
+export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = Date.now(), owners?: (pool: string, mark?: Mark) => Promise<Stays>): Promise<ReturnType<typeof resultOf>[] & { partial?: boolean; unchecked?: string[] }> {
   const found = (await jupTrending(f)).filter((t) => !([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(t.id)).slice(0, QUALIFY_CHECKED);
   if (!found.length) return [];
   const facts = await collectFacts(found.map((t) => t.id), f, found, true);
-  // what the list offers is not refused on the next page: who owns the pools is looked at here too, for so long. What is not known by then is offered, and the quote looks
+  // what the list offers is not refused on the next page: who owns the pools is looked at here too, for so long. What is not known by then is not offered: the look goes on, and the next list has it
+  const open = new Set(owners ? facts : []);
   if (owners) {
-    const each = facts.map(async (t) => { for (;;) { const need = unlooked(judge(t, cfg, now), cfg); if (!need.length) return; await Promise.all(need.map(async (p) => { p.stays = await owners(p.pool); })); } });
+    const each = facts.map(async (t) => { for (;;) { const need = unlooked(judge(t, cfg, now), cfg); if (!need.length) return open.delete(t); await Promise.all(need.map(async (p) => { p.stays = await owners(p.pool, markOf(p)); })); } });
     let late: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([Promise.allSettled(each), new Promise((ok) => { late = setTimeout(ok, OWNERS_LOOK_MS); })]).finally(() => clearTimeout(late));
   }
-  const passed = facts.map((t) => resultOf(t, cfg, now)).filter((r) => r.check.status === "ok").slice(0, QUALIFY_KEPT)
+  const passed = facts.filter((t) => !open.has(t)).map((t) => resultOf(t, cfg, now)).filter((r) => r.check.status === "ok").slice(0, QUALIFY_KEPT)
     .map((r) => ({ ...r, change24h: found.find((t) => t.id === r.mint)?.change24h ?? null }));
-  const unchecked = facts.filter((t) => t.unchecked).map((t) => t.mint);
+  const unchecked = facts.filter((t) => t.unchecked || open.has(t)).map((t) => t.mint);
   return unchecked.length ? Object.defineProperties(passed, { partial: { value: true }, unchecked: { value: unchecked } }) : passed;
 }

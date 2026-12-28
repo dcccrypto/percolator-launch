@@ -3,13 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
 import { resetFeedLog } from "@/lib/feeds/feed-log";
+import { OWNERS_NOW_MS } from "@/lib/feeds/owners";
 import { OWNERS_UNREAD, resetRegistrar } from "@/lib/feeds/registrar";
 import { resetWatch, SECOND_LOOK_MS } from "@/lib/feeds/owners-watch";
 import { Chain, World, NOW } from "./world";
 
-const h = vi.hoisted(() => ({ chain: null as unknown as import("./world").Chain, sendOptions: [] as unknown[], owners: null as unknown as (pool: string) => Promise<{ one: number; three: number }>, asked: [] as string[], later: [] as Promise<unknown>[] }));
+const h = vi.hoisted(() => ({ chain: null as unknown as import("./world").Chain, sendOptions: [] as unknown[], owners: null as unknown as (pool: string) => Promise<{ one: number; three: number }>, asked: [] as string[], how: [] as unknown[][], later: [] as Promise<unknown>[] }));
 // who owns a pool is read by owners.ts, which has rows of its own (owners.test.ts): here every pool is spread over many, unless a row says otherwise
-vi.mock("@/lib/feeds/owners", async (o) => ({ ...(await o<object>()), checkOwners: (pool: string) => { h.asked.push(pool); return h.owners(pool); } }));
+vi.mock("@/lib/feeds/owners", async (o) => ({ ...(await o<object>()), checkOwners: (pool: string, ...how: unknown[]) => { h.asked.push(pool); h.how.push(how.slice(2)); return h.owners(pool); } }));
 vi.mock("@/lib/server-rpc", () => ({ getServerConnection: () => h.chain.conn, sendAndConfirmServerTx: (...a: [...Parameters<import("./world").Chain["send"]>, unknown?]) => { h.sendOptions.push(a[3]); return h.chain.send(a[0], a[1], a[2]); } }));
 // Next runs what is handed to after() once the answer is out; there is no such request here
 vi.mock("next/server", async (o) => ({ ...(await o<object>()), after: (f: () => unknown) => { h.later.push(Promise.resolve().then(f)); } }));
@@ -50,6 +51,8 @@ describe("routes", () => {
   it("422 for a token whose pool one owner can empty, 503 when that cannot be read: nothing is made", async () => {
     const { mint, pools } = w.add(); h.owners = async () => ({ one: 0.07, three: 0.02 });
     const r = await post(mint); expect(r.status).toBe(422); expect((await r.json()).reasons[0]).toMatch(/^One owner has most of the pool/); expect(pools).toContain(h.asked[0]);
+    // no answer that is older than ten minutes makes a feed, nor one from another price or another depth
+    expect(h.how.at(-1)).toEqual([OWNERS_NOW_MS, { price: expect.any(Number), depth: expect.any(Number) }]);
     h.owners = async () => { throw new UpstreamError("no node"); }; const u = await post(mint); expect(u.status).toBe(503); expect((await u.json()).error).toBe(OWNERS_UNREAD);
     expect(h.chain.sent).toHaveLength(0);
   });

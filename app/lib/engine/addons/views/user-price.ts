@@ -51,8 +51,8 @@ export function priceAgeText(p: Pick<TokenPrice, "ageSlots">): string {
 /** the feed and the settings were read, and they cost traders more than the markets of this app may */
 export const DEAR_BLOCK_LINE = "This market is not listed: its terms can cost traders more than this app allows. You cannot open here. You can always close and send your money to your wallet.";
 export const UNLISTED_BLOCK_LINE = "This market is not listed: its settings or its price feed could not be checked. Opening is paused. You can always close and send your money to your wallet.";
-/** one owner, or three, can empty the pools of this market's price feed (feeds/owners-watch.ts) */
-export const HELD_BLOCK_LINE = "Most of this token's pool belongs to one owner or a few, and they could stop its price. So this market takes no new positions for now. You can close, and send your money to your wallet.";
+/** one owner, or three, can empty the pools of this market's price feed, or who could was not to be found out (feeds/owners-watch.ts): "may" is true of both */
+export const HELD_BLOCK_LINE = "Most of this token's pool may belong to one owner or a few, who could stop its price. So this market takes no new positions for now. You can close, and send your money to your wallet.";
 const SHORT: Record<PriceCheck, string> = { far: "price is catching up", old: "no fresh price", "no-price": "no price", halted: "paused", cap: "full", ended: "ending", asleep: "price is waking up" };
 
 /** The price on chain is old. The price servers may still have one, and then a close fills at once; with the token's pools drained nobody has, and nothing fills. The SDK's "You can close, not open" is not true then */
@@ -61,4 +61,4 @@ export const OLD_PRICE_LINE = "No fresh price on chain right now, so nothing can
 export const openBlockLine = (it: { priceCheck?: PriceCheck; unlisted?: boolean; dear?: boolean; held?: boolean }): string | null =>
   it.priceCheck === "old" ? OLD_PRICE_LINE : it.priceCheck ? RC.REFUSAL_TEXT[it.priceCheck] : it.unlisted ? (it.dear ? DEAR_BLOCK_LINE : UNLISTED_BLOCK_LINE) : it.held ? HELD_BLOCK_LINE : null;
 /** the short words a list puts beside a market's name */
-export const marketWarnings = (it: { priceCheck?: PriceCheck; unlisted?: boolean; held?: boolean }): string[] => [...(it.priceCheck ? [SHORT[it.priceCheck]] : []), ...(it.unlisted ? ["not listed"] : []), ...(it.held ? ["few owners hold its pool"] : [])];
+export const marketWarnings = (it: { priceCheck?: PriceCheck; unlisted?: boolean; held?: boolean }): string[] => [...(it.priceCheck ? [SHORT[it.priceCheck]] : []), ...(it.unlisted ? ["not listed"] : []), ...(it.held ? ["few owners may hold its pool"] : [])];

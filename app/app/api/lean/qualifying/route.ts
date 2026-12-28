@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { getServerConnection } from "@/lib/server-rpc";
 import { clusterAllowsFaucet, isDevnet } from "@/app/api/lean/faucet/core";
 import { NOT_HERE, readAdmin, readIds } from "@/lib/feeds/registrar";
-import { checkOwners } from "@/lib/feeds/owners";
+import { checkOwners, OWNERS_MS } from "@/lib/feeds/owners";
 import { RULES } from "@/lib/feeds/rules";
 import { QUALIFY_KEPT, qualifyingTokens } from "@/lib/feeds/tokens";
 import { failedName } from "@/lib/feeds/collect";
@@ -28,7 +28,7 @@ async function handleGet(): Promise<NextResponse> {
     looking ??= (async () => {
       try {
         if (!(await isDevnet(getServerConnection()))) return;
-        const got = await qualifyingTokens(RULES.devnet, fetch, Date.now(), process.env.LEAN_MAINNET_READ_RPC?.trim() ? (pool) => checkOwners(pool) : undefined);
+        const got = await qualifyingTokens(RULES.devnet, fetch, Date.now(), process.env.LEAN_MAINNET_READ_RPC?.trim() ? (pool, mark) => checkOwners(pool, fetch, Date.now(), OWNERS_MS, mark) : undefined);
         // what a look found out counts; only the tokens it could not check stay as they were
         const now = Date.now(), open = new Set(got.unchecked ?? []), old = still().filter((x) => open.has(x.row.mint));
         kept = { at: now, told: now, rows: [...got.map((row) => ({ row, checked: now })), ...old].slice(0, QUALIFY_KEPT), whole: !got.partial };

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { canBeEmptied, judge, MAX_SPREAD_BPS, MIN_SPREAD_BPS, proposedSpreadBps, RULES, unlooked, type PoolFact, type Stays, type TokenFacts } from "@/lib/feeds/rules";
+import { canBeEmptied, emptiedBy, judge, MAX_SPREAD_BPS, MIN_SPREAD_BPS, proposedSpreadBps, RULES, unlooked, type PoolFact, type Stays, type TokenFacts } from "@/lib/feeds/rules";
+import { KEPT_STAYS as KEPT } from "@/lib/feeds/registrar";
 import { followsOf } from "@/lib/feeds/collect";
 import { SOL_MINT } from "@/lib/feeds/user-policy";
 import { HOUR, NOW, key } from "./world";
@@ -239,5 +240,10 @@ describe("a pool that its owners can empty is no source", () => {
     const v = run({ pools: [owned(0, 0, { pool: "deep", liquidityUsd: 900_000 }), owned(1, 1, { pool: "off", liquidityUsd: 150_000, priceUsd: 0.0105 })] }); expect(v.status).toBe("refused");
   });
   it("with too little left in the good ones the reason is the owner, not a sum nobody understands", () => expect(run({ pools: [owned(0, 0, { liquidityUsd: 900_000 }), owned(1, 1, { liquidityUsd: 12_000 })] }).reasons).toEqual([expect.stringMatching(/^One owner has most/)]));
+  it("the words: the part that is not known is the one that decided, and no share is said to be under itself", () => {
+    const say = (stays: Stays, cfg: { stayOne: number; stayThree: number } = RULES.devnet) => emptiedBy(pool({ stays }), cfg);
+    expect(say({ one: 0.5, three: 0.1, seen: { one: 0.5, three: 0.4 } })).toMatch(/who owns 30% of/); expect(say({ one: 0.45, three: 0.1, seen: { one: 0.7, three: 0.35 } })).toMatch(/who owns 25% of/); expect(say({ one: 0.49, three: 0.39, seen: { one: 0.501, three: 0.4 } })).toMatch(/who owns 2% of/);
+    expect(say({ one: 0.3329, three: 0.3 }, KEPT)).toMatch(/One owner has .* a little under 33% of it stays\. A market needs at least 33%/); expect(say({ one: 0.32, three: 0.3 }, KEPT)).toMatch(/, 32% of it stays/); expect(say({ one: 0.6, three: 0.0999 }, KEPT)).toMatch(/Three owners have .* 9% of it stays/);
+  });
   it("nobody has looked yet: no word against the pool", () => { expect(canBeEmptied(pool(), RULES.devnet)).toBe(false); expect(run().status).toBe("ok"); });
 });

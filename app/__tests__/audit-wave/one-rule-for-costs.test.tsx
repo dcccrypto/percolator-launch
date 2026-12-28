@@ -94,7 +94,7 @@ describe("one rule for what a token's market may cost", () => {
   });
 
   it.each([["a spread of 75%", 7_500n, {}, COSTS_MORE], ["the same on a listed feed (no token of its own)", 7_500n, { mint: undefined }, COSTS_MORE],
-    ["a margin of 90% on a listed feed", 100n, { mint: undefined, limitsInput: { cfg: POOL, market: { ...TERMS, imBps: 9_000n } } }, COSTS_MORE], ["terms that are not read yet", null, {}, /still loading/], ["a market that is not listed", 100n, { unlisted: true }, /./], ["a market whose pool one owner can empty", 100n, { held: true }, /belongs to one owner or a few/]] as const)("order: %s is not opened on, and nothing goes to the wallet", async (_n, spread, more, said) => {
+    ["a margin of 90% on a listed feed", 100n, { mint: undefined, limitsInput: { cfg: POOL, market: { ...TERMS, imBps: 9_000n } } }, COSTS_MORE], ["terms that are not read yet", null, {}, /still loading/], ["a market that is not listed", 100n, { unlisted: true }, /./], ["a market whose pool one owner can empty", 100n, { held: true }, /may belong to one owner or a few/]] as const)("order: %s is not opened on, and nothing goes to the wallet", async (_n, spread, more, said) => {
     const { result } = seatOn(spread, more);
     await waitFor(() => expect(result.current.view).toBeTruthy());
     let ok = true;

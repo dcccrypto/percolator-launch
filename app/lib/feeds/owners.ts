@@ -8,17 +8,23 @@
  * - A multisig, a managed vault, a lock that ends, a program we do not know: ONE owner. Somebody can take all of it out.
  * - A farm that only its stakers can take from (Raydium's): its stakers.
  * WHAT COULD NOT BE COUNTED is never nobody's: it counts as the largest owner's (`one`, `three`), and what it would be without it is said beside that (`seen`), so that the page can say which it was.
+ * AN ANSWER WITHOUT ITS DATA is no answer: LP tokens, liquidity and position NFTs that are there have somebody who holds them. A node that names less than half of them has not counted them, and nothing is said.
  * NOT SEEN: one person with several wallets.
  * READ ONLY, on the mainnet read RPC. A question that fails is "cannot check now", never a pass and never a refusal.
  */
 import { PublicKey } from "@solana/web3.js";
 import { mainnetRpc, POOL_PROGRAMS, UpstreamError, type Account, type Fetch } from "./collect";
 import { BAND } from "./depth";
-import type { Stays } from "./rules";
+import { counted, type PoolFact, type Stays } from "./rules";
 import { readU64LE } from "@/lib/u64le";
 
-/** an answer is good for this long; an older one still counts while a new one cannot be had, up to OWNERS_STALE_MS */
-export const OWNERS_MS = 6 * 3_600_000, OWNERS_STALE_MS = 48 * 3_600_000;
+/** a kept answer is good for this long in a list of tokens, and for this long where a feed is made or a market starts on one. Older ones are never used, whatever a new look says or does not say */
+export const OWNERS_MS = 6 * 3_600_000, OWNERS_NOW_MS = 10 * 60_000;
+/** the pool when it was looked at, as the one who asked saw it */
+export interface Mark { price: number; depth: number }
+/** and only while the pool is about the same: who owns what lies near the price depends on where the price is, and how much an owner's part is on what the others have in it */
+const PRICE_NEAR = 0.05, DEPTH_NEAR = 0.1;
+export const markOf = (p: PoolFact): Mark | undefined => (p.priceUsd > 0 ? { price: p.priceUsd, depth: counted(p) } : undefined);
 /** a check that failed is not tried again before this */
 const REST_MS = 5_000;
 /** positions whose holder the one big question does not name are asked one by one: the largest first, so many at most. And so many questions at once */
@@ -27,6 +33,10 @@ const ONE_BY_ONE = 60, AT_ONCE = 8;
 const UNNAMED = 0.05;
 /** the smallest holders need no look when together they have no more than this: they are left uncounted. And so many accounts at most are looked at */
 const TOO_SMALL = 0.005, LOOKED_AT = 3_000;
+/** the least that an answer has to account for of what the chain says there is */
+const HALF = 0.5;
+/** vaults with at least this part of the LP tokens may be a farm's: the largest so many are asked for their stakers */
+const FARM_FROM = 0.001, FARMS = 20;
 const NAMES_A_CALL = 1_000, KEPT = 5_000;
 const BYTES = 16_000_000, WAIT_MS = 15_000;
 
@@ -86,22 +96,25 @@ export function staysOf(parts: readonly (readonly [Owner, number])[], unseen = 0
  * was found for. That API names the last holder of a burnt one too: whether it is burnt the mint says, there is none of it and nobody can make another
  */
 async function holders(ask: Ask, positions: { nft: string; worth: number }[]): Promise<Map<string, Owner>> {
-  const out = new Map<string, Owner>(), sum = (ps: typeof positions) => ps.reduce((s, p) => s + p.worth, 0), without = () => positions.filter((p) => !out.has(p.nft)); let failed = false;
+  const out = new Map<string, Owner>(), sum = (ps: typeof positions) => ps.reduce((s, p) => s + p.worth, 0), without = (ps = positions) => ps.filter((p) => !out.has(p.nft)), parts: { ps: typeof positions; none: boolean }[] = [];
   for (let i = 0; i < positions.length; i += NAMES_A_CALL) {
     // without that API (another node): all of them one by one, and if those are too many nothing is said
-    const rows = await ask("getAssetBatch", { ids: positions.slice(i, i + NAMES_A_CALL).map((p) => p.nft) }).catch(() => null); if (!Array.isArray(rows)) failed = true;
+    const ps = positions.slice(i, i + NAMES_A_CALL), rows = await ask("getAssetBatch", { ids: ps.map((p) => p.nft) }).catch(() => null); parts.push({ ps, none: !Array.isArray(rows) });
     for (const r of Array.isArray(rows) ? rows : []) { const owner = obj(obj(r).ownership).owner, id = obj(r).id; if (typeof owner === "string" && owner && typeof id === "string" && obj(r).burnt !== true) out.set(id, owner); }
   }
   const rest = without().slice(0, LOOKED_AT), mints = await accountsOf(ask, rest.map((p) => p.nft), 82), there = new Set<string>();
   rest.forEach((p, i) => { const m = mints[i]?.data; if (!m || m.length < 82) return; if (readU64LE(m, 36) > 0n) there.add(p.nft); else if (m.readUInt32LE(0) === 0) out.set(p.nft, null); });
   const asked = without().filter((p) => there.has(p.nft)).slice(0, ONE_BY_ONE), named = new Set(asked);
-  if (failed && sum(without().filter((p) => !named.has(p))) > UNNAMED * sum(positions)) throw new UpstreamError("mainnet RPC: too many positions without a named holder");
+  // an answer that leaves out most of the NFTs that are there is that of a node without the data. A few that it leaves out are somebody's whom we do not see
+  const failed = parts.some(({ ps, none }) => none || without(ps).length > HALF * ps.length), enough = (left: typeof positions) => { if (failed && sum(left) > UNNAMED * sum(positions)) throw new UpstreamError("mainnet RPC: too many positions without a named holder"); };
+  enough(without().filter((p) => !named.has(p)));
   await each(asked, async (p) => {
     const at = list(obj(await ask("getTokenLargestAccounts", [p.nft])).value).find((x) => obj(x).amount !== "0"); if (!at) return;
     const [a] = await accountsOf(ask, [String(obj(at).address)]);
     if (!a || a.data.length < 72) throw new UpstreamError("mainnet RPC: a holder that cannot be read");
     out.set(p.nft, pk(a.data, 32));
   });
+  enough(without());
   return out;
 }
 
@@ -113,20 +126,23 @@ async function ofShares(ask: Ask, dex: string, d: Buffer): Promise<Stays> {
   const supply = Number(readU64LE(a.data, 36)), whole = Math.max(Number(readU64LE(d, i)), supply);
   if (!(whole > 0)) return { one: 0, three: 0 };
   if (!supply) return { one: 1, three: 1 };
-  const first = list(obj(await ask("getTokenLargestAccounts", [mint])).value).map(obj).filter((x) => x.amount !== "0"), sum = (rows: { n: number }[]) => rows.reduce((s, r) => s + r.n, 0);
+  const first = list(obj(await ask("getTokenLargestAccounts", [mint])).value).map(obj).filter((x) => x.amount !== "0"), sum = (rows: { n: number }[]) => rows.reduce((s, r) => s + r.n, 0), none = () => new UpstreamError("mainnet RPC: LP tokens without holders");
+  if (!first.length) throw none();
   let rows = first.map((x) => ({ at: String(x.address), n: Number(x.amount), owner: "" }));
   // the 20 largest accounts are all that this question names, and one owner can have a hundred small ones: unless next to nothing is left, everybody is counted
   const everybody = supply - sum(rows) <= TOO_SMALL * whole ? null : await ofProgram(ask, a.owner, [...(a.owner === TOKEN ? [{ dataSize: 165 }] : []), same(0, mint)], 32, 40).catch((e: unknown) => { if (tooLarge(e)) return null; throw e; });
-  if (everybody) rows = everybody.map((x) => ({ at: x.key, n: Number(readU64LE(x.data, 32)), owner: pk(x.data, 0) })).filter((x) => x.n > 0);
+  if (everybody) { rows = everybody.map((x) => ({ at: x.key, n: Number(readU64LE(x.data, 32)), owner: pk(x.data, 0) })).filter((x) => x.n > 0); if (sum(rows) < HALF * supply) throw none(); }
   else { const at = await accountsOf(ask, rows.map((x) => x.at)); rows.forEach((x, n) => { const h = at[n]; if (!h || h.data.length < 72) throw new UpstreamError("mainnet RPC: a holder that cannot be read"); x.owner = pk(h.data, 32); }); }
-  // a farm is worth a look where it would decide
-  const parts = await each(rows, async ({ at, n, owner }): Promise<[Owner, number][]> => (n / whole < 0.1 || NOBODY.has(owner) || PublicKey.isOnCurve(new PublicKey(owner).toBytes()) ? [[owner, n / whole]] : (await stakers(ask, at, n / whole, n)) ?? [[owner, n / whole]]));
+  // what somebody has in a farm is added to what they hold themselves, so a small farm can decide too
+  const vaults = new Set(rows.filter((x) => x.n >= FARM_FROM * whole && !NOBODY.has(x.owner) && !PublicKey.isOnCurve(new PublicKey(x.owner).toBytes())).sort((x, y) => y.n - x.n).slice(0, FARMS).map((x) => x.at));
+  const parts = await each(rows, async ({ at, n, owner }): Promise<[Owner, number][]> => (vaults.has(at) && (await stakers(ask, at, n / whole, n))) || [[owner, n / whole]]);
   return staysOf(parts.flat(), (supply - sum(rows)) / whole);
 }
 /** the stakers behind a farm's vault; null = this is no farm we know, or its records do not add up to what lies in it */
 async function stakers(ask: Ask, vault: string, part: number, held: number): Promise<[Owner, number][] | null> {
   const [farm] = await ofProgram(ask, FARM, [same(FARM_VAULT, vault)], 0, 0); if (!farm) return null;
   const rows = (await ofProgram(ask, FARM, [same(8, farm.key)], 40, 40)).map((r): [Owner, number] => [pk(r.data, 0), Number(readU64LE(r.data, 32))]), sum = rows.reduce((s, r) => s + r[1], 0);
+  if (!sum) throw new UpstreamError("mainnet RPC: a farm without stakers");
   return Math.abs(sum / held - 1) > 0.01 ? null : rows.map(([o, n]) => [o, (part * n) / sum]);
 }
 
@@ -136,7 +152,7 @@ async function ofDamm(ask: Ask, pool: string, a: Account): Promise<Stays> {
   // what is locked for a time (168) can be taken out one day, so it is its owner's like the rest
   const all = (await ofProgram(ask, a.owner, [{ dataSize: 408 }, same(8, pool)], 40, 144)).map((p) => ({ nft: new PublicKey(p.data.subarray(0, 32)), worth: Number(u128(p.data, 112)) + Number(u128(p.data, 128)) })).filter((p) => p.worth > 0).sort((x, y) => y.worth - x.worth);
   // one owner can have a thousand small ones: they are looked at until next to nothing is left
-  let left = all.reduce((s, p) => s + p.worth, 0), n = 0; const missing = whole - Number(u128(a.data, 552)) - left; while (n < Math.min(all.length, LOOKED_AT) && left > TOO_SMALL * whole) left -= all[n++]!.worth;
+  let left = all.reduce((s, p) => s + p.worth, 0), n = 0; const open = whole - Number(u128(a.data, 552)), missing = open - left; if (left < HALF * open) throw new UpstreamError("mainnet RPC: a pool without its positions"); while (n < Math.min(all.length, LOOKED_AT) && left > TOO_SMALL * whole) left -= all[n++]!.worth;
   const top = all.slice(0, n), at = await accountsOf(ask, top.map((p) => PublicKey.findProgramAddressSync([Buffer.from("position_nft_account"), p.nft.toBuffer()], new PublicKey(a.owner))[0].toBase58()), 72);
   // an NFT that was sent on lies somewhere else, and the account where it was is empty or gone: its holder is asked for
   const here = at.map((x) => (x && x.data.length >= 72 && readU64LE(x.data, 64) > 0n ? pk(x.data, 32) : null)), moved = await holders(ask, top.flatMap((p, i) => (here[i] ? [] : [{ nft: p.nft.toBase58(), worth: p.worth }])));
@@ -156,7 +172,7 @@ const TWO_READS = 0.01;
  */
 export function staysNear(root: number, now: number, ps: readonly Pick<Position, "l" | "low" | "high">[], who: readonly Owner[], unseen = 0): Stays {
   const far = Math.sqrt(BAND), rootAt = (t: number) => 1.0001 ** (t / 2), a = ps.map((p) => rootAt(p.low)), b = ps.map((p) => rootAt(p.high));
-  const points = [...new Set([root, root / far, root * far, ...a, ...b])].filter((r) => r >= root / far && r <= root * far);
+  const points = [...new Set([root, root / far, root * far, ...a, ...b])].filter((r) => r >= root / far && r <= root * far && (r === root || Math.abs(r / root - 1) > 1e-9 /* the price itself, but for the rounding: there is no way between the two to measure on */));
   const ids = new Map<string, number>(), owner = who.map((o) => { if (o === undefined) return -1; if (o === null || NOBODY.has(o)) return -2; if (!ids.has(o)) ids.set(o, ids.size); return ids.get(o)!; });
   const has = new Float64Array(ids.size), least = { whole: Infinity, no1: Infinity, no3: Infinity, all1: Infinity, all3: Infinity };
   for (const r of points) {
@@ -180,11 +196,12 @@ async function ofPositions(ask: Ask, dex: "wp" | "rl", pool: string, first: Acco
       return { ...p, worth: p.l * ((y > 1 ? 1 / Math.max(x, 1) - 1 / y : 0) + (x < 1 ? Math.min(y, 1) - x : 0)) };
     }).filter((p) => p.l > 0 && p.worth > 0).sort((x, y) => y.worth - x.worth);
     const states = Number(u128(a.data, L.states)), missing = states - near.reduce((s, p) => (p.low <= now && now < p.high ? s + p.l : s), 0);
-    return { a, now, near, missing: missing > TWO_READS * states ? missing : 0 };
+    return { a, now, near, missing: missing > TWO_READS * states ? missing : 0, none: missing > HALF * states };
   };
   let got = await read(first);
   // a position that was opened or closed between the two reads: once more, and what is missing then belongs to somebody whom we do not see
   if (got.missing) { const [again] = await accountsOf(ask, [pool]); if (!again) throw new UpstreamError("mainnet RPC: a pool that cannot be read"); got = await read(again); }
+  if (got.none) throw new UpstreamError("mainnet RPC: a pool without its positions");
   const { a, now, near, missing } = got; if (!near.length) return { one: 0, three: 0 };
   // Orca: a position locked for good has an account that says so (its pool at 72, the position at 8)
   const locked = dex === "wp" ? new Set((await ofProgram(ask, a.owner, [{ dataSize: 241 }, same(72, pool)], 8, 32)).map((x) => pk(x.data, 0))) : new Set<string>();
@@ -199,20 +216,25 @@ export async function readStays(pool: string, f: Fetch = fetch): Promise<Stays> 
   return (dex === "wp" || dex === "rl" ? ofPositions(ask, dex, pool, a) : dex === "m2" ? ofDamm(ask, pool, a) : ofShares(ask, dex, a.data)).catch((e: unknown) => { if (tooLarge(e)) return { one: 0, three: 0, seen: { one: 1, three: 1 } }; throw e; });
 }
 
-interface Known { at: number; stays?: Stays; going?: Promise<Stays>; failedAt?: number }
+interface Known { at: number; stays?: Stays; /** what it was like at that look */ mark?: Mark; going?: Promise<Stays>; failedAt?: number }
 const known = new Map<string, Known>();
 export const resetOwners = (): void => known.clear();
-/** what is known of a pool's owners without asking anybody; undefined = nothing yet */
-export const knownStays = (pool: string, now = Date.now()): Stays | undefined => { const k = known.get(pool); return k?.stays && now - k.at < OWNERS_STALE_MS ? k.stays : undefined; };
-/** a pool's owners: the kept answer, or a check that all who ask meanwhile share. It goes on when nobody waits any more */
-export function checkOwners(pool: string, f: Fetch = fetch, now = Date.now(), /** as old may a kept answer be */ most = OWNERS_MS, /** and so old when a new one cannot be had: whoever wants to know how it is NOW gets no old one */ old_ = most < OWNERS_MS ? most : OWNERS_STALE_MS): Promise<Stays> {
+const near = (a: number, b: number, part: number): boolean => Math.abs(a - b) <= part * Math.min(a, b);
+/** may the kept answer speak for the pool as it is now? Who does not say what it is like now (or nobody said it then) gets only a young one */
+const holds = (k: Known, now: number, most: number, mark?: Mark): boolean => !!k.stays && now - k.at < most && (mark && k.mark ? near(mark.price, k.mark.price, PRICE_NEAR) && near(mark.depth, k.mark.depth, DEPTH_NEAR) : now - k.at < OWNERS_NOW_MS);
+/** what is known of a pool's owners without asking anybody; undefined = nothing that would still be true */
+export const knownStays = (pool: string, now = Date.now(), mark?: Mark): Stays | undefined => { const k = known.get(pool); return k && holds(k, now, OWNERS_MS, mark) ? k.stays : undefined; };
+/**
+ * A pool's owners: the kept answer while it holds, or a look that all who ask meanwhile share. It goes on when nobody waits any more. A look that fails is no answer, and no older one takes its place.
+ * `most`: as old may a kept answer be. `mark`: the pool as the asker sees it now
+ */
+export function checkOwners(pool: string, f: Fetch = fetch, now = Date.now(), most = OWNERS_MS, mark?: Mark): Promise<Stays> {
   const k: Known = known.get(pool) ?? { at: 0 };
-  if (k.stays && now - k.at < most) return Promise.resolve(k.stays);
-  const old = (e: unknown): Stays => { if (k.stays && now - k.at < old_) return k.stays; throw e; };
-  if (k.going) return k.going.catch(old);
-  if (k.failedAt !== undefined && now - k.failedAt < REST_MS) return Promise.reject(new UpstreamError("mainnet RPC: the owners could not be read a moment ago")).catch(old);
-  k.going = readStays(pool, f).then((stays) => { k.stays = stays; k.at = now; k.failedAt = undefined; return stays; }, (e: unknown) => { k.failedAt = now; throw e; }).finally(() => { k.going = undefined; });
+  if (holds(k, now, most, mark)) return Promise.resolve(k.stays!);
+  if (k.going) return k.going;
+  if (k.failedAt !== undefined && now - k.failedAt < REST_MS) return Promise.reject(new UpstreamError("mainnet RPC: the owners could not be read a moment ago"));
+  k.going = readStays(pool, f).then((stays) => { k.stays = stays; k.at = now; k.mark = mark; k.failedAt = undefined; return stays; }, (e: unknown) => { k.failedAt = now; throw e; }).finally(() => { k.going = undefined; });
   known.delete(pool); known.set(pool, k);
   if (known.size > KEPT) known.delete(known.keys().next().value!);
-  return k.going.catch(old);
+  return k.going;
 }
