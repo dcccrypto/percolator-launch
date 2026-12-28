@@ -6,6 +6,7 @@ import { readFeedLog, resetFeedLog } from "@/lib/feeds/feed-log";
 import { deriveFeedKey, readAdmin, CHECKING, KEPT_STAYS, OWNERS_UNREAD, OWNERS_WAIT_MS, registerFeed as ask, resetRegistrar, WARM_EVERY_MS, WARM_PER_IP, warmFeed, type Deps } from "@/lib/feeds/registrar";
 import { createFeedTx, deriveFeedLog, policyHash, wakeFeedTx } from "@/lib/feeds/pushfeed";
 import { RULES, type RuleConfig, type Stays } from "@/lib/feeds/rules";
+import { namedPools } from "@/lib/feeds/by-name";
 import { feedEventsInMemo, FLAGS, memoText, type FeedEvent } from "@/lib/feeds/user-policy";
 import { Chain, FEED_RENT, HOUR, NOW, World, key } from "./world";
 
@@ -657,6 +658,26 @@ describe("who owns the pools (owners.ts)", () => {
     const { mint, pools } = w.add({ pools: [{ liq: 900_000 }] }), at = (one: number, three: number) => ({ owners: owners({ [pools[0]!]: { one, three } }) });
     expect((await ask(deps(at(0.46, 0.19)), mint, "a", true)).status).toBe("refused"); expect((await registerFeed(deps(at(0.44, 0.19)), mint, "a")).status).toBe("refused"); expect(c.sent).toHaveLength(0);
     expect((await registerFeed(deps(at(0.46, 0.19)), mint, "a")).status).toBe("created");
+  });
+  describe("a pool that we let in by name (PENGU, by-name.ts)", () => {
+    const [[mint, named]] = Object.entries(namedPools()) as [[string, string[]]];
+    it("a new feed on it: nobody is asked who owns it. A deeper pool of the same token that one owner can empty stays out", async () => {
+      const x = w.add({ mint, pools: [{ liq: 2_000_000 }, { address: named[0], liq: 90_000 }, { address: named[1], dex: "ps", liq: 70_000 }] }), asked: string[] = [];
+      expect((await registerFeed(deps({ owners: owners({ [x.pools[0]!]: bad }, asked) }), mint, "a")).status).toBe("created"); expect(asked).toEqual([x.pools[0]]); expect((feedEventsInMemo(c.sigs[0]!.memo) as FeedEvent[])[0]!.p.map((p) => p[1])).toEqual(named);
+    });
+    it("it skips the owner rule and nothing else: too thin, too young, or two of its feed's pools apart is refused as ever", async () => {
+      const ask1 = async (p: object, q: object = {}) => { resetCollectCache(); w = new World(); w.add({ mint, pools: [{ address: named[0], liq: 900_000, ...p }, { address: named[1], dex: "ps", liq: 700_000, ...q }] }); return ask(deps({ owners: owners({}) }), mint, "a", true); };
+      expect((await ask1({})).status).toBe("unfunded"); expect(await ask1({ liq: 12_000 }, { liq: 12_000 })).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/A market needs at least \$25,000/)] });
+      expect(await ask1({ ageH: 3 }, { ageH: 3 })).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/at least 24 hours/)] });
+      // its feed exists and sleeps: its two pools say different things now
+      await ask1({ liq: 90_000 }, { liq: 70_000 }); expect((await registerFeed(deps({ owners: owners({}) }), mint, "a")).status).toBe("created"); expect((await ask1({ liq: 90_000 }, { liq: 70_000 })).status).toBe("ready"); expect(await ask1({ liq: 90_000 }, { liq: 70_000, price: 0.0104 })).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/more than 2% from/)] });
+    });
+    it("the running feed takes new markets, asleep or awake, also while the token services are used up; the same pools under another token do not", async () => {
+      w.add({ mint, pools: [{ address: named[0], liq: 900_000 }] }); expect((await registerFeed(deps({ owners: owners({}) }), mint, "a")).status).toBe("created"); expect((await registerFeed(deps({ owners: owners({}) }), mint, "a", true)).status).toBe("ready");
+      const push = (m: string) => { const a = c.accounts.get(deriveFeedKey(c.admin, c.set, m).publicKey.toBase58())!; a.data.writeBigUInt64LE(BigInt(c.slot), 24); a.data.writeBigUInt64LE(10_000_000n, 8); a.data.writeBigUInt64LE(10_000_000n, 512); }; push(mint);
+      expect((await registerFeed(deps({ owners: owners({}) }), mint, "a", true)).status).toBe("ready"); resetCollectCache(); expect((await registerFeed(deps({ fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch, owners: owners({}) }), mint, "a", true)).status).toBe("ready");
+      resetCollectCache(); const y = w.add({ pools: [{ address: named[1], dex: "ps", liq: 900_000 }] }); expect((await registerFeed(deps({ owners: owners({ [named[1]!]: bad }) }), y.mint, "a", true)).status).toBe("refused");
+    });
   });
   describe("a feed that exists", () => {
     const made = async (pools: Parameters<World["add"]>[0], mostPools: 2 | 3 = 2) => { const t0 = w.add(pools); expect((await registerFeed(deps({ cfg: { ...RULES.devnet, mostPools } }), t0.mint, "a")).status).toBe("created"); return t0; };

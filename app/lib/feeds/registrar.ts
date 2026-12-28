@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { Keypair, PublicKey, type Connection, type Signer, type Transaction } from "@solana/web3.js";
 import { collectFacts, daySwing, feedSymbol, UpstreamError, type Fetch } from "./collect";
 import { markOf, type Mark } from "./owners";
+import { byName } from "./by-name";
 import { apart, canBeEmptied, capFor, emptiedBy, judge, LEAST_MARKET_CAP_USD, ownPrice, proposedSpreadBps, RULES, SERVERS_SIDE_USD, TOO_LITTLE, unlooked, usd, type PoolFact, type RuleConfig, type Stays, type TokenFacts, type Verdict } from "./rules";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
 import { rentFor } from "@/lib/engine/rent";
@@ -382,6 +383,8 @@ export async function registerFeed(d: Deps, mint: string, ip: string, quote = fa
   return r.status === "created" || r.status === "woken" ? { ...r, status: "ready", signature: undefined } : r;
 }
 
+/** whose owners do not decide anything are not looked at: a pool that we let in by name (by-name.ts) */
+const undecided = (mint: string, pools: PoolFact[]): PoolFact[] => pools.filter((p) => !byName(mint, p.pool));
 /** the owners of these pools, written on them. false = not all of them in time: the check goes on, and the next question finds its answer. Throws UpstreamError when one cannot be read */
 async function lookAtOwners(d: Deps, pools: PoolFact[], until: number): Promise<boolean> {
   const all = Promise.all(pools.map(async (p) => { p.stays = await d.owners!.check(p.pool, markOf(p)); })).then(() => true); let late: ReturnType<typeof setTimeout> | undefined;
@@ -489,7 +492,7 @@ function isApart(e: FeedEvent, f: TokenFacts, cfg: RuleConfig, now: number): boo
 const listedOf = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] => pools.filter((p) => p.dex !== "md" && e.p.some(([, at]) => p.pool === at));
 /** more than the feed can do without of its pools can be emptied by one owner or by three: one of one, one of two, two of three. null = no, or nobody has looked */
 export function emptiable(e: FeedEvent, pools: readonly PoolFact[], stays: (pool: string) => Stays | undefined): string | null {
-  const own = e.p.filter(([dex]) => dex !== "md"), bad = own.flatMap(([, at]) => { const p = { ...(pools.find((x) => x.pool === at) ?? ({ pool: at } as PoolFact)), stays: stays(at) }; return canBeEmptied(p, KEPT_STAYS) ? [p] : []; });
+  const own = e.p.filter(([dex]) => dex !== "md"), bad = own.flatMap(([, at]) => { const p = { ...(pools.find((x) => x.pool === at) ?? ({ pool: at } as PoolFact)), stays: stays(at), ...(byName(e.m, at) ? { byName: true as const } : {}) }; return canBeEmptied(p, KEPT_STAYS) ? [p] : []; });
   return bad.length && own.length - bad.length < Math.floor(own.length / 2) + 1 ? `${emptiedBy(bad[0]!, KEPT_STAYS)} A price feed keeps its pools for good, so this token cannot get a new market for now.` : null;
 }
 const APART = "The pools that this token's price feed reads are more than 2% from the token's price in its other pools, or from each other, right now, so a market would start at the wrong one. Try again later.";
@@ -527,7 +530,7 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   const look = (ttl?: number): Promise<Look | null> => collectFacts([e.m], d.fetch, [], false, { who: ip, now: says, ttl }).then(async ([f]) => {
     if (f!.unchecked) return null;
     const pools = f!.pools, /* all the pools that the feed reads, also one that the lists of pools leave out today */ mine = e.p.filter(([dex]) => dex !== "md").map(([, at]) => pools.find((p) => p.pool === at) ?? ({ pool: at } as PoolFact));
-    if (d.owners && !(await lookAtOwners(d, mine, Date.now() + OWNERS_WAIT_MS))) return null;
+    if (d.owners && !(await lookAtOwners(d, undecided(e.m, mine), Date.now() + OWNERS_WAIT_MS))) return null;
     const held = emptiable(e, pools, (at) => mine.find((p) => p.pool === at)?.stays), v = judge(f!, half, now), own = capFor(listedOf(e, pools), cfg), price = ownPrice(pools.filter((p) => p.dex !== "md"), half, now).ref?.priceUsd ?? null;
     // whoever asks would pay, or wait three minutes, for a price that cannot come; and a feed that runs is at whatever price its pools have: a market would start at that one
     const no = held ? [held] : v.status === "refused" ? v.reasons : isDry(e, pools) ? [DRY] : isEmpty(e, pools) && !live ? [EMPTY] : !says && isApart(e, f!, half, now) ? [APART] : Math.min(own.oiCapUsd, most) < LEAST_MARKET_CAP_USD ? [TOO_LITTLE]
@@ -545,7 +548,7 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   // the look came too late, or failed: the owners are asked for alone, which takes none of the token services. Without their answer there is no yes
   if (d.owners && !v && !no) {
     const own = e.p.filter(([dex]) => dex !== "md").map(([, at]) => ({ pool: at }) as PoolFact);
-    try { if (!(await lookAtOwners(d, own, began + OWNERS_WAIT_MS))) return unavailable(CHECKING); } catch (x) { if (x instanceof UpstreamError) return unavailable(OWNERS_UNREAD); throw x; }
+    try { if (!(await lookAtOwners(d, undecided(e.m, own), began + OWNERS_WAIT_MS))) return unavailable(CHECKING); } catch (x) { if (x instanceof UpstreamError) return unavailable(OWNERS_UNREAD); throw x; }
     const held = emptiable(e, own, (at) => own.find((p) => p.pool === at)?.stays); if (held) return { status: "refused", reasons: [held] };
   }
   if (v?.status === "refused") return { status: "refused", reasons: v.no ?? v.reasons };

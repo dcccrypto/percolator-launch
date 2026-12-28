@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type FC, type ReactNode } from "react";
 import { feedUnchecked, listIncomplete, listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
-import { openBlockLine } from "@/lib/engine/addons/views/user-price";
+import { ONE_OWNER_LINE, openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
 import { flagWords } from "@/lib/feeds/client";
 import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/market-stale";
@@ -56,6 +56,7 @@ const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they sta
       </>}
     {/* one reason is said once: "no live price" above says what an old price means, and the ticket says it at the button */}
     {openBlockLine(noted(it)) && !(isMarketStale(it) && noted(it).priceCheck === "old") && <Notice tone="warn" testid="lean-price-warning">{openBlockLine(noted(it))}</Notice>}
+    {it.oneOwner ? <p data-testid="lean-one-owner" className="px-1.5 text-label text-warn">{ONE_OWNER_LINE}</p> : null}
     {flags && it.mint && it.flags?.length ? <p data-testid="lean-token-flags" className="px-1.5 text-label text-warn">This token: {flagWords(it.flags).join(", ")}</p> : null}
     {/* the lines above name the first reason only: a second one, "not listed", gets its short word */}
     {noted(it).unlisted && noted(it).priceCheck ? <MarketWarnings it={{ unlisted: true }} /> : null}

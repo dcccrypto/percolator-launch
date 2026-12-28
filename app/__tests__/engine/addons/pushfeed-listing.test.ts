@@ -368,6 +368,9 @@ describe("a feed the server cannot say anything about yet", () => {
 
 describe("opening is held, exits are not", () => {
   const flat = { ...fixtureLimits, taker: { signed: 0n, recSigned: 0n } }, long = { ...fixtureLimits, taker: { signed: 5_000_000n, recSigned: 5_000_000n } };
+  it("a feed that we let in by name: its market says so, and opens like any other", async () => {
+    world(); api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: P.set.toBase58(), feeds: [{ ...listed, oneOwner: true }] }))); resetFeedCache(); forgetScans(); const [it0] = await items(); expect([it0.oneOwner, it0.held, openBlockLine(it0), marketWarnings(it0)]).toEqual([true, undefined, null, []]);
+  });
   it("a feed whose pool one owner can empty: its market stays on the list, opens nothing, and closes as ever", async () => {
     world(); const [fine] = await items(); expect([fine.held, openBlockLine(fine)]).toEqual([undefined, null]);
     api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: P.set.toBase58(), feeds: [{ ...listed, held: true }] }))); resetFeedCache(); forgetScans();

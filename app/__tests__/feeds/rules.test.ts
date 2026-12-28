@@ -1,7 +1,8 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { canBeEmptied, emptiedBy, judge, MAX_SPREAD_BPS, MIN_SPREAD_BPS, proposedSpreadBps, RULES, unlooked, type PoolFact, type Stays, type TokenFacts } from "@/lib/feeds/rules";
 import { KEPT_STAYS as KEPT } from "@/lib/feeds/registrar";
+import { byName, namedPools } from "@/lib/feeds/by-name";
 import { followsOf } from "@/lib/feeds/collect";
 import { SOL_MINT } from "@/lib/feeds/user-policy";
 import { HOUR, NOW, key } from "./world";
@@ -244,6 +245,11 @@ describe("a pool that its owners can empty is no source", () => {
     const say = (stays: Stays, cfg: { stayOne: number; stayThree: number } = RULES.devnet) => emptiedBy(pool({ stays }), cfg);
     expect(say({ one: 0.5, three: 0.1, seen: { one: 0.5, three: 0.4 } })).toMatch(/who owns 30% of/); expect(say({ one: 0.45, three: 0.1, seen: { one: 0.7, three: 0.35 } })).toMatch(/who owns 25% of/); expect(say({ one: 0.49, three: 0.39, seen: { one: 0.501, three: 0.4 } })).toMatch(/who owns 2% of/);
     expect(say({ one: 0.3329, three: 0.3 }, KEPT)).toMatch(/One owner has .* a little under 33% of it stays\. A market needs at least 33%/); expect(say({ one: 0.32, three: 0.3 }, KEPT)).toMatch(/, 32% of it stays/); expect(say({ one: 0.6, three: 0.0999 }, KEPT)).toMatch(/Three owners have .* 9% of it stays/);
+  });
+  it("pools let in by name: PENGU's two on devnet, and none at all on mainnet, whatever is asked or set", () => {
+    const [mint, pools] = Object.entries(namedPools())[0]!; expect(Object.entries(namedPools())).toEqual([["2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv", ["FAqh648xeeaTqL7du49sztp9nfj5PjRQrfvaMccyd9cz", "9qKxzRejsV6Bp2zkefXWCbGvg61c3hHei7ShXJ4FythA"]]]);
+    const v = (cfg = RULES.devnet) => judge(facts({ mint, pools: [owned(0.05, 0.02, { pool: pools[0], liquidityUsd: 900_000 })] }), cfg, NOW).status; expect(v()).toBe("ok"); expect(RULES.mainnet.byName).toBe(false); expect(v(RULES.mainnet)).toBe("refused"); expect(byName("toString", "x")).toBe(false);
+    try { for (const net of ["mainnet", "mainnet-beta"]) { vi.stubEnv("NEXT_PUBLIC_LEAN_CLUSTER", net); vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", net); expect(namedPools()).toEqual({}); expect(byName(mint, pools[0]!)).toBe(false); expect(v()).toBe("refused"); expect(v({ ...RULES.mainnet, byName: true })).toBe("refused"); } } finally { vi.unstubAllEnvs(); }
   });
   it("nobody has looked yet: no word against the pool", () => { expect(canBeEmptied(pool(), RULES.devnet)).toBe(false); expect(run().status).toBe("ok"); });
 });

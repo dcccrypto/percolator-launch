@@ -5,7 +5,7 @@ import { resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
 import { resetFeedLog } from "@/lib/feeds/feed-log";
 import { OWNERS_NOW_MS } from "@/lib/feeds/owners";
 import { OWNERS_UNREAD, resetRegistrar } from "@/lib/feeds/registrar";
-import { resetWatch, SECOND_LOOK_MS } from "@/lib/feeds/owners-watch";
+import { BAD_FOR_MS, resetWatch } from "@/lib/feeds/owners-watch";
 import { Chain, World, NOW } from "./world";
 
 const h = vi.hoisted(() => ({ chain: null as unknown as import("./world").Chain, sendOptions: [] as unknown[], owners: null as unknown as (pool: string) => Promise<{ one: number; three: number }>, asked: [] as string[], how: [] as unknown[][], later: [] as Promise<unknown>[] }));
@@ -56,12 +56,12 @@ describe("routes", () => {
     h.owners = async () => { throw new UpstreamError("no node"); }; const u = await post(mint); expect(u.status).toBe(503); expect((await u.json()).error).toBe(OWNERS_UNREAD);
     expect(h.chain.sent).toHaveLength(0);
   });
-  it("GET looks at who owns the pools of the feeds that run, after its answer and only with a node of our own; a feed found bad twice is marked", async () => {
+  it("GET looks at who owns the pools of the feeds that run, after its answer and only with a node of our own; a feed found bad for an hour is marked", async () => {
     const { mint, pools } = w.add(); expect((await post(mint)).status).toBe(200); h.asked = []; h.later = []; h.owners = async () => ({ one: 0.07, three: 0.02 });
     await get(); expect(h.later).toHaveLength(0); vi.stubEnv("LEAN_MAINNET_READ_RPC", "http://node.test"); vi.spyOn(console, "error").mockImplementation(() => {});
     const held = async () => { const r = (await (await get()).json()).feeds[0].held; await Promise.all(h.later); return r; };
     expect(await held()).toBeUndefined(); expect(pools).toContain(h.asked[0]); expect(await held()).toBeUndefined();
-    vi.setSystemTime(NOW + SECOND_LOOK_MS + 1_000); expect(await held()).toBeUndefined(); expect(await held()).toBe(true);
+    let t = 0; for (; t < BAD_FOR_MS; t += 16 * 60_000) { vi.setSystemTime(NOW + t); expect(await held()).toBeUndefined(); } vi.setSystemTime(NOW + t); await held(); expect(await held()).toBe(true);
   });
   it("402 with the address and the lamports until the rent is there; a quote is a 200 and starts nothing", async () => {
     const { mint } = w.add(), r = await send({ mint }), q = await send({ mint, quote: true });

@@ -116,6 +116,10 @@ describe("/trade", () => {
     state.items = [mk({ priceCheck: "halted", unlisted: true, bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />);
     expect(screen.getByTestId("lean-price-warning").textContent).toContain(RC.REFUSAL_TEXT.halted); expect(screen.getByTestId("market-warning").textContent).toBe("Warning: not listed");
   });
+  it("a pool that we let in by name: one true sentence over the chart, and the order box as ever. No such sentence anywhere else", () => {
+    state.items = [mk({ oneOwner: true, bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />); expect(screen.getByTestId("lean-one-owner").textContent).toBe("One owner (a multisig) holds most of the pool that this price comes from, and could empty it.");
+    expect(screen.getByTestId("seat-ticket")).toBeTruthy(); expect(screen.queryByTestId("lean-price-warning")).toBeNull(); cleanup(); state.items = [mk({ bySeat: true, seat: null })]; render(<LeanTrade market={K(1).toBase58()} />); expect(screen.queryByTestId("lean-one-owner")).toBeNull();
+  });
   it("a market near its feed has no warning over it", () => {
     state.items = [mk({ bySeat: true, seat: null })];
     render(<LeanTrade market={K(1).toBase58()} />);
