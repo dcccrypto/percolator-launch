@@ -58,3 +58,4 @@ When a market's insurance fund runs out, the market closes and everyone is settl
 - After a very deep fall (more than about 90 %) a market has little room left. Holders can still leave.
 - If a token falls by about 99.9 % after its market was launched (99 % for one that was very cheap then) while somebody has a position, the market's price stops moving. It does not come back, even if the token does. No new positions can open, and the way out is for the market to end.
 - The price servers see an order before it fills.
+- The history, the 24-hour volume and a vault's **Against traders** line can miss a close that the network filled, such as a liquidation or one made with **Close with your wallet**; your position and your money are read from the chain and stay right.
