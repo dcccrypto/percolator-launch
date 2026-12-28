@@ -9,13 +9,14 @@ import { Keypair } from "@solana/web3.js";
 import { SWRConfig } from "swr";
 
 const U = 1_000_000n, HOUR = 3_600_000;
-const h = vi.hoisted(() => ({ wallet: null as unknown, items: [] as unknown[], trades: [] as unknown[], events: [] as unknown[], asked: [] as string[], id: "" }));
+const h = vi.hoisted(() => ({ wallet: null as unknown, items: [] as unknown[], trades: [] as unknown[], events: [] as unknown[], market: [] as unknown[], earned: null as unknown, asked: [] as string[], id: "" }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ market: h.id }), useRouter: () => ({ push: () => {}, prefetch: () => {} }), usePathname: () => "/x" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: h.wallet, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => {
   const real = await o<typeof import("@/hooks/lean/useLeanIndexer")>();
-  return { ...real, useIndexerTrades: () => { h.asked.push("trades"); return { rows: real.tradeRowsOf({ trades: h.trades }), error: null, enabled: true }; }, useIndexerEvents: (f: { actor?: string | null }) => ({ rows: f.actor ? h.events : [], error: null, enabled: true }) };
+  return { ...real, useIndexerTrades: () => { h.asked.push("trades"); return { rows: real.tradeRowsOf({ trades: h.trades }), error: null, enabled: true }; }, useIndexerEvents: (f: { actor?: string | null }) => ({ rows: f.actor ? h.events : h.market, error: null, enabled: true }) };
 });
+vi.mock("@/components/lean/addons/CreatorEarnings", async (o) => ({ ...(await o<object>()), useEarnings: () => ({ data: h.earned ? new Map([[h.id, h.earned]]) : undefined, error: null, mutate: () => {} }) }));
 vi.mock("@/hooks/lean/addons/useMarketNames", async (o) => ({ ...(await o<object>()), useOldNames: () => () => undefined }));
 vi.mock("@/components/lean/app/LeanAppProvider", async (o) => ({
   ...(await o<object>()),
@@ -23,7 +24,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", async (o) => ({
   useLeanMarkets: () => ({ items: h.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null, lpResults: [], pressCount: 0 }),
   useLeanAccount: () => ({ actions: { busy: null }, wallet: h.wallet, quoteDecimals: 6, vault: null, account: null }),
 }));
-import LeanCreatorMarket from "@/components/lean/app/pages/LeanCreatorMarket";
+import LeanCreatorMarket, { Result } from "@/components/lean/app/pages/LeanCreatorMarket";
 import { fixtureLimits } from "../engine/addons/limits-fixture";
 
 let n = 0;
@@ -38,7 +39,7 @@ const show = async (status: number, open: bigint, trades: () => object[]) => {
 };
 const text = (id: string) => screen.getByTestId(id).textContent;
 beforeEach(() => {
-  Object.assign(h, { asked: [] }); vi.stubEnv("NEXT_PUBLIC_LEAN_INDEXER_URL", "https://indexer.test");
+  Object.assign(h, { asked: [], market: [], earned: null }); vi.stubEnv("NEXT_PUBLIC_LEAN_INDEXER_URL", "https://indexer.test");
   vi.stubGlobal("fetch", async (u: string) => { h.asked.push(String(u)); return new Response(JSON.stringify(String(u).includes("/lean/candles") ? { candles: [4, 2, 1].map((x) => ({ t: Date.now() - x * HOUR, c: "90000000" })) } : {}), { status: 200 }); });
 });
 afterEach(() => { cleanup(); vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
@@ -57,3 +58,17 @@ it("the other figures are as before: the vault, what was put in and taken out, i
   expect([text("creator-long"), text("creator-short")].join()).toMatch(/\$1,000\.00,.*\$0\.00$/); expect([text("pool-risk-up"), text("pool-risk-down")]).toEqual(["$100.00", "$100.00"]); expect(text("creator-pool")).toMatch(/^Vault\$10,000\.00/);
 });
 it("nobody holds a position: that is said from the chain, not from the trades", async () => { await show(0, 0n, () => [row("A", "long", 100, 5)]); expect(text("creator-against")).toMatch(/Nobody holds a position now\./); });
+
+/** figures that need the chain: given to the card as the page gives them */
+it("Vault result, Net and Fees to you are the sums of their parts; one that is not known is a dash, one that is read a \"…\", never $0.00", () => {
+  const lp = Keypair.generate().publicKey.toBase58(), move = (kind: string, usd: bigint) => ({ kind, subject: lp, amount: `${usd * U}`, signature: kind, detail: {} }); h.events = [move("collateral_withdraw", 500n), move("collateral_deposit", 9_000n)];
+  const says = (worth: bigint | null | undefined, fees: bigint | null | undefined) => { render(<Result sent={[]} pool={10_000n * U} worth={worth} lpPortfolio={lp} launcher={null} fees={fees} waits={3n * U} />); const t = ["creator-result-pool", "creator-result-fees", "creator-result-net"].map((id) => text(id)!.match(/([+−-]?\$[\d,.]+|–|…)$/)![1]); cleanup(); return t; };
+  expect(says(10_000n * U, 12n * U)).toEqual(["+$1,500.00", "$12.00", "+$1,515.00"]); expect(says(8_000n * U, 12n * U)[0]).toMatch(/^[−-]\$500\.00$/); expect(says(null, null)).toEqual(["–", "–", "–"]); expect(says(undefined, undefined)).toEqual(["…", "…", "…"]);
+});
+it("Spread and size cost: what the fills say, and a dash when one of them cannot be told", async () => {
+  // 10 bought at $100.20 with this market's spread of 0.2 %: $2 of it is the vault's (pool-book.test.ts has the rule itself)
+  const fill = (d: object = {}) => ({ kind: "fill", subject: "p", amount: `${10n * U}`, detail: { taker_buys: true, fill_qty: `${10n * U}`, exec_price_e6: "100200000", evt_gate: { w_after: `${10n * U}`, n_cap: `${1_000n * U}`, rc_long: `${10n * U}`, rc_short: "0" }, ...d } }), born = { kind: "market_created", subject: null, amount: null };
+  const earn = () => { h.earned = { market: Keypair.generate().publicKey, get creator() { return h.wallet; }, claimable: 2n * U, claimed: 5n * U, intoLiquidity: 0n, liquidityWaits: 0n, liquidityBps: 0n, shareBps: 1_000n }; };
+  earn(); h.market = [fill(), born]; await show(0, 10n * U, () => []); expect(text("creator-paid-in")).toMatch(/\$2\.00$/); cleanup();
+  earn(); h.market = [fill({ fill_qty: null }), born]; await show(0, 10n * U, () => []); expect(text("creator-paid-in")).toMatch(/–$/);
+});

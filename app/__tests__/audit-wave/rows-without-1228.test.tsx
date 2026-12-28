@@ -97,7 +97,10 @@ describe("sums over trades", () => {
   });
   it("a trader's page", () => {
     h.raw = [broke(), row()]; const one = render(<LeanTrader />); expect([text("lean-trader-trades"), text("lean-trader-volume")].join()).toMatch(/1,.*\$1,000$/); expect(text("lean-trader-trades")).not.toMatch(/2/); one.unmount();
-    h.raw = [row({ size: null }), row()]; render(<LeanTrader />); expect(text("lean-trader-volume")).toMatch(/–$/);
+    h.raw = [row({ size: null }), row()]; render(<LeanTrader />); expect(text("lean-trader-volume")).toMatch(/–$/); cleanup();
+    // closed by the program an hour ago in a market where they never traded: neither a market they traded in nor their last trade
+    h.raw = [broke({ slab_address: OTHER, created_at: ago(1) }), row()]; render(<LeanTrader />); const when = (id: string) => screen.getByTestId(id).querySelector(".font-sans")!.textContent;
+    expect(text("lean-trader-markets")).toMatch(/1$/); expect(when("lean-trader-last")).toBe(when("lean-trader-first"));
   });
   it("analytics", () => {
     h.raw = [broke(), row()]; const one = render(<LeanAnalytics />); expect(text("lean-analytics-total-volume")).toMatch(/\$1,000$/); expect(text("lean-analytics-total-trades")).toMatch(/1$/); one.unmount();
@@ -107,8 +110,8 @@ describe("sums over trades", () => {
 
 describe("signs on the chart", () => {
   const theme = { upColor: "up", downColor: "down", bg: "#000000" } as ChartTheme, marks = (...raw: object[]) => fillMarks(tradeRowsOf({ trades: raw }), 1n, theme).map((m) => [m.label, m.text, m.color.border]);
-  it("a liquidation is on the chart also without side, size and price", () => {
-    expect(marks(broke())).toEqual([["L", "Liquidated 10", "down"]]); expect(marks(broke({ size: null }))).toEqual([["L", "Liquidated", "down"]]);
+  it("a liquidation is on the chart also without side, size and price, and in no side's colour (chart-signs-1228.test.tsx)", () => {
+    expect(marks(broke())).toEqual([["L", "Liquidated 10", expect.stringMatching(/^#/)]]); expect(marks(broke({ size: null }))).toEqual([["L", "Liquidated", expect.stringMatching(/^#/)]]);
   });
   it("a long that is liquidated is sold, a short is bought back", () => expect([marks(row({ is_liquidation: true })), marks(row({ is_liquidation: true, side: "short" }))].flat().map((x) => x[2])).toEqual(["down", "up"]));
 });
@@ -118,4 +121,5 @@ describe("the list of liquidations", () => {
     h.events = [{ signature: "e1", kind: "liquidation", slab_address: M, actor: null, subject: "SEAT", amount: null }]; h.raw = [broke({ tx_signature: "e2" })];
     expect(renderHook(() => useLiquidations({})).result.current.rows?.map((r) => [r.signature, r.portfolios])).toEqual([["e1", ["SEAT"]], ["e2", []]]);
   });
+  it("bears an event whose list of accounts is none", () => { h.events = [told({}, { portfolios: "LOSER" })]; expect(renderHook(() => useLiquidations({})).result.current.rows?.map((r) => r.portfolios)).toEqual([[]]); });
 });
