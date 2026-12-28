@@ -4,5 +4,6 @@ export { leverTo, rulerMap, rulerTicks, tickText, type PriceView, type RulerMap 
 export { RangeRow, rangeAt, rangeSpan, type RangeFigures } from "./RangeRow";
 export { ValueRuler, type ValueMark } from "./ValueRuler";
 export { ShareStrip, sharesOf, type SharePart } from "./ShareStrip";
+export { SidesBar, type Sides } from "./SidesBar";
 export { MoveStrip } from "./MoveStrip";
 export { inMove, logAt, logTicks, logValue, moveAt, moveBins, moveOf, nextStop, roundTwo, type MoveRange } from "./strip-math";

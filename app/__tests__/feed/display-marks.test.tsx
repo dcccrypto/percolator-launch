@@ -14,12 +14,12 @@ describe("MarkPx", () => {
   it("chain mark until a newer pushed one; back to the chain mark when the feed is gone, the mark is older, of unknown age, or taken back", () => {
     let readAt: number | null = Date.now() - 5_000;
     const r = render(<ListReadAt.Provider value={() => readAt}><MarkPx it={it0} /></ListReadAt.Provider>), shown = () => r.container.textContent;
-    expect(shown()).toBe("$100.00");
-    act(() => setConnected(true)); push("90000000", 1); expect(shown()).toBe("$100.00"); // no beat yet
-    act(() => applyFeedEvent({ kind: "beat", asOf: 0, slot: 1, passAgeMs: 1, ws: "up" })); expect(shown()).toBe("$90.00");
-    push("80000000", 60_000); expect(shown()).toBe("$100.00"); push("80000000", null); expect(shown()).toBe("$100.00");
-    push("80000000", 1); expect(shown()).toBe("$80.00"); push(null, null); expect(shown()).toBe("$100.00");
-    push("80000000", 1); expect(shown()).toBe("$80.00"); act(() => setConnected(false)); expect(shown()).toBe("$100.00");
-    readAt = null; act(() => { setConnected(true); applyFeedEvent({ kind: "beat", asOf: 0, slot: 1, passAgeMs: 1, ws: "up" }); }); push("80000000", 1); expect(shown()).toBe("$100.00");
+    expect(shown()).toBe("100.00");
+    act(() => setConnected(true)); push("90000000", 1); expect(shown()).toBe("100.00"); // no beat yet
+    act(() => applyFeedEvent({ kind: "beat", asOf: 0, slot: 1, passAgeMs: 1, ws: "up" })); expect(shown()).toBe("90.000");
+    push("80000000", 60_000); expect(shown()).toBe("100.00"); push("80000000", null); expect(shown()).toBe("100.00");
+    push("80000000", 1); expect(shown()).toBe("80.000"); push(null, null); expect(shown()).toBe("100.00");
+    push("80000000", 1); expect(shown()).toBe("80.000"); act(() => setConnected(false)); expect(shown()).toBe("100.00");
+    readAt = null; act(() => { setConnected(true); applyFeedEvent({ kind: "beat", asOf: 0, slot: 1, passAgeMs: 1, ws: "up" }); }); push("80000000", 1); expect(shown()).toBe("100.00");
   });
 });

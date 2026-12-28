@@ -1,20 +1,20 @@
 "use client";
 
-/** /earn/risk on a Lean build: the known risks in plain words (text in LeanEarnRiskText.ts). */
+/** /earn/risk on a Lean build: the known risks in plain words (text in LeanEarnRiskText.ts). To be read: one column, no boxes. */
 import { Link } from "@/components/lean/kit/link";
-import { PageShell, Panel } from "../ui";
+import { Card, Notice, Page } from "../../kit";
 import { READ_FIRST, RISK_SECTIONS } from "./LeanEarnRiskText";
 
 export default function LeanEarnRisk() {
   return (
-    <PageShell testid="lean-risk-page" title="Risks" subtitle="What can go wrong, in plain words.">
-      <div data-testid="lean-risk-read-first" role="note" className="rounded-panel border border-warn/40 bg-panel p-3 text-ink">{READ_FIRST}</div>
+    <Page testid="lean-risk-page" title="Risks" width="text">
+      <Notice tone="warn" testid="lean-risk-read-first" className="px-4 pb-5 text-lead">{READ_FIRST}</Notice>
       {RISK_SECTIONS.map((s, si) => (
-        <Panel key={s.title} testid={`lean-risk-section-${si + 1}`} title={s.title}>
-          <ul className="flex list-disc flex-col gap-2 pl-5 text-soft">{s.items.map((t) => <li key={t}>{t}</li>)}</ul>
-        </Panel>
+        <Card key={s.title} testid={`lean-risk-section-${si + 1}`} title={s.title} pad>
+          <ul className="flex list-disc flex-col gap-2.5 pl-4 text-lead leading-[22px] text-soft marker:text-line-strong">{s.items.map((t) => <li key={t}>{t}</li>)}</ul>
+        </Card>
       ))}
-      <p className="text-soft">The full engine rules are in <a className="underline" href="https://github.com/dcccrypto/percolator-lean" target="_blank" rel="noreferrer noopener">percolator-lean</a>. Back to <Link href="/markets" className="underline">Markets</Link>.</p>
-    </PageShell>
+      <p className="border-t border-line px-4 py-4 text-soft">The full engine rules are in <a className="text-act hover:underline" href="https://github.com/dcccrypto/percolator-lean" target="_blank" rel="noreferrer noopener">percolator-lean</a>. Back to <Link href="/markets" className="text-act hover:underline">Markets</Link>.</p>
+    </Page>
   );
 }

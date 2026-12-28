@@ -79,3 +79,5 @@ export function liqAway(side: "long" | "short", liq: bigint, px: bigint): bigint
   if (px <= 0n || (side === "long" ? px <= liq : px >= liq)) return null;
   return ((px > liq ? px - liq : liq - px) * 10_000n) / px;
 }
+/** the live price has gone past the liquidation price; the chain, which decides, has not followed yet */
+export const pastLiq = (h: { side: "long" | "short"; status: string; liqPrice: bigint | null; liquidatable: boolean }, live: Live | null): boolean => !h.liquidatable && h.status !== "unknown" && h.liqPrice !== null && live?.state === "live" && liqAway(h.side, h.liqPrice, live.px) === null;

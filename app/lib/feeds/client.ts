@@ -51,12 +51,12 @@ export async function searchTokens(q: string, f: Fetch = fetch): Promise<TokenRe
   return (j.results as TokenResult[]).filter((x) => B58.test(x.mint) && !!x.check).map((x) => ({ ...x, check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } }));
 }
 
-/** tokens that can have a market now, for the start page; empty when the server cannot say (the search still works) */
+/** tokens that can have a market now; an answer that did not come is an error, not an empty list */
 export async function qualifyingTokens(f: Fetch = fetch): Promise<TokenResult[]> {
-  const r = await f("/api/lean/qualifying", { signal: timeout(20_000) }).catch(() => null);
-  if (!r?.ok) return [];
+  const r = await f("/api/lean/qualifying", { signal: timeout(20_000) }).catch(() => { throw new BusyError("The token service did not answer."); });
   const j = await body(r);
-  return Array.isArray(j.results) ? (j.results as TokenResult[]).filter((x) => B58.test(x.mint) && x.check?.status === "ok").map((x) => ({ ...x, check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } })) : [];
+  if (!r.ok || !Array.isArray(j.results)) throw failure(r.status, j);
+  return (j.results as TokenResult[]).filter((x) => B58.test(x.mint) && x.check?.status === "ok").map((x) => ({ ...x, check: { ...x.check, flags: flagsOf(x.check.flags), reasons: x.check.reasons ?? [] } }));
 }
 
 /** create (or wake) the feed of a mint, or (`quote`) only ask what it would take; a refusal is an answer, not an error */

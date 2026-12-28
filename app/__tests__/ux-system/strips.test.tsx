@@ -1,5 +1,5 @@
 /** the three rulers that lie down: the vault, where the money is, and every market by its move */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MoveStrip, ShareStrip, ValueRuler, inMove, logAt, logTicks, logValue, moveAt, moveBins, moveOf, nextStop, roundTwo, sharesOf, type MoveRange } from "@/components/lean/scale";
@@ -20,6 +20,14 @@ describe("the vault's ruler", () => {
   it("walks from stop to stop, also from between two, and leaves a typed amount beyond an end alone", () => {
     expect(nextStop(STOPS, 700, 1)).toBe(1_000); expect(nextStop(STOPS, 700, -1)).toBe(500); expect(nextStop(STOPS, 250_000, 1)).toBe(250_000); expect(nextStop(STOPS, 50, -1)).toBe(50);
   });
+  it("a scroll whose last move and cancel arrive together leaves the amount as it was; a pencil is like a finger (money review H3, H6)", () => {
+    const Page = () => { const [v, setV] = useState(1_000); return <><output data-testid="now">{v}</output><ValueRuler label="Vault" testid="v" min={100} max={100_000} stops={STOPS} value={v} onChange={setV} /></>; };
+    render(<Page />); const el = screen.getByTestId("v"); wide(el, 1_056); const now = () => screen.getByTestId("now").textContent;
+    for (const pointerType of ["touch", "pen"]) {
+      act(() => { fireEvent.pointerDown(el, { ...at(700), pointerType }); }); expect(now(), pointerType).toBe("1000");
+      act(() => { fireEvent.pointerMove(el, { ...at(730), pointerType }); fireEvent.pointerCancel(el, { ...at(730), pointerType }); }); expect(now(), pointerType).toBe("1000");
+    }
+  });
   it("is pulled, keyed, and silent when it is locked", () => {
     const got = vi.fn(), ui = (o: { value: number; disabled?: boolean }) => <ValueRuler label="Vault" testid="v" min={100} max={100_000} stops={STOPS} onChange={got} marks={[{ at: 5_000, title: "3×", text: "from $5,000" }]} {...o} />;
     const r = render(ui({ value: 1_000 })), el = screen.getByTestId("v"); wide(el, 1_056); // 28 px stay free on both sides: 1,000 px for the scale
@@ -27,6 +35,12 @@ describe("the vault's ruler", () => {
     fireEvent.keyDown(el, { key: "ArrowRight" }); expect(got).toHaveBeenLastCalledWith(5_000); fireEvent.keyDown(el, { key: "Home" }); expect(got).toHaveBeenLastCalledWith(100);
     fireEvent.pointerDown(el, at(28 + 1_000)); expect(got).toHaveBeenLastCalledWith(100_000); fireEvent.pointerMove(el, at(0)); expect(got).toHaveBeenLastCalledWith(100);
     fireEvent.pointerUp(el, at(0)); got.mockClear(); fireEvent.pointerMove(el, at(500)); expect(got).not.toHaveBeenCalled();
+    // a finger on its way down the page changes no amount (money review G1): it pulls after 8 px to the side, and what it moved goes back when the browser scrolls after all
+    const finger = (x: number) => ({ ...at(x), pointerType: "touch" });
+    fireEvent.pointerDown(el, finger(800)); fireEvent.pointerMove(el, finger(805)); fireEvent.pointerCancel(el, finger(805)); expect(got).not.toHaveBeenCalled();
+    fireEvent.pointerDown(el, finger(800)); fireEvent.pointerUp(el, finger(800)); expect(got).not.toHaveBeenCalled();
+    fireEvent.pointerDown(el, finger(800)); fireEvent.pointerMove(el, finger(28 + 1_000)); expect(got).toHaveBeenLastCalledWith(100_000); r.rerender(ui({ value: 100_000 })); fireEvent.pointerCancel(el, finger(0)); expect(got).toHaveBeenLastCalledWith(1_000);
+    fireEvent.pointerDown(el, finger(800)); fireEvent.pointerMove(el, finger(0)); expect(got).toHaveBeenLastCalledWith(100); fireEvent.pointerUp(el, finger(0)); got.mockClear();
     r.rerender(ui({ value: 1_000, disabled: true })); fireEvent.keyDown(el, { key: "End" }); fireEvent.pointerDown(el, at(900)); expect(got).not.toHaveBeenCalled(); expect(el.getAttribute("tabindex")).toBe("-1");
   });
 });

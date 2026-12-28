@@ -18,17 +18,18 @@ import { Stage } from "../trade/Stage";
 import type { PositionRow } from "../shared";
 import { MarketFigures } from "./InfoSheet";
 import { OrderSheet, useSeen } from "./OrderSheet";
-import { HealthWord, Positions, Profit, openProfit, type OpenPositions } from "./Positions";
+import { beforeFunding, dangerOf } from "../PositionCells";
+import { DangerWord, Positions, Profit, nowOf, openProfit, type OpenPositions } from "./Positions";
 import { Liquidations, MINE, Trades } from "./Trades";
 
 /** the position of this market in one line: what it is, what one would get for it now, and the way out. Entry and liquidation stand on the ruler */
 export const Card: FC<{ r: PositionRow; /** a close is asked for and not filled yet */ asked: boolean; onClose: () => void }> = ({ r, asked, onClose }) => {
-  const a = r.item?.seat?.account, danger = r.health && r.health.status !== "ok" && r.health.status !== "unknown";
+  const a = r.item?.seat?.account;
   return (
     <section data-testid="lean-position-strip" data-side={r.side} aria-label="Your position here" className="flex shrink-0 items-center gap-3 border-t border-line bg-panel px-4 py-2">
-      <div className="min-w-0 flex-1"><div className="flex items-center gap-2"><Side side={r.side} lever={r.leverX10 === undefined ? null : leverText(r.leverX10 / 10)} /><span className="font-medium">{moneyText(r.notional)}</span></div>
-        <div className="truncate text-label text-soft">You would get <span data-testid="lean-phone-worth" className={r.live?.state === "stopped" ? "" : "text-ink"}>{a ? moneyText(seatWorth(a, r.live)) : "–"}</span></div>{danger ? <div className="text-label"><HealthWord h={r.health} /></div> : null}</div>
-      <Profit r={r} under={false} />
+      <div className="min-w-0 flex-1"><div className="flex items-center gap-2"><Side side={r.side} lever={r.leverX10 === undefined ? null : leverText(r.leverX10 / 10)} /><span className="font-medium">{nowOf(r) === null ? "no price" : moneyText(r.notional)}</span></div>
+        <div className="truncate text-label text-soft">You would get <span data-testid="lean-phone-worth" className={r.live?.state === "stopped" ? "" : "text-ink"}>{a && nowOf(r) !== null ? moneyText(seatWorth(a, r.live)) : "–"}</span></div>{dangerOf(r) ? <div className="text-label"><DangerWord r={r} /></div> : null}</div>
+      <span className="text-right"><Profit r={r} brief /></span>
       <Button className="h-10!" data-testid="lean-phone-close" onClick={onClose}>{asked ? "Closing…" : "Close"}</Button>
     </section>
   );
@@ -63,7 +64,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
       <Stage chart={chart} ruler={ruler(open)} low={open} /* one height while the order is open: a line that comes or goes in the box must not move the button under the finger */ className={!open ? "flex-1" : seen?.tight ? "h-[150px] shrink-0" : "h-[max(150px,30%)] shrink-0"} />
       {open ? null : <>
         {row ? <Card r={row} asked={stillClosing(d.view)} onClose={onClose} /> : others > 0 ? (
-          <button type="button" data-k="others" onClick={() => look("positions")} className="flex min-h-10 shrink-0 cursor-pointer items-center justify-between gap-3 border-t border-line bg-panel px-4 text-soft"><span>{others === 1 ? "1 position" : `${others} positions`} in other markets</span><span className="text-ink">{moneyText(openProfit(p.rows), { signed: true })}</span></button>
+          <button type="button" data-k="others" onClick={() => look("positions")} className="flex min-h-10 shrink-0 cursor-pointer items-center justify-between gap-3 border-t border-line bg-panel px-4 text-soft"><span>{others === 1 ? "1 position" : `${others} positions`} in other markets{p.rows?.some(beforeFunding) ? ", before funding" : ""}</span><span className="text-ink">{moneyText(openProfit(p.rows), { signed: true })}</span></button>
         ) : null}
         {/* where nothing new can be opened the two colours would promise it: the box behind them has the money that lies here */}
         {shut ? (

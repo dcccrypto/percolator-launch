@@ -16,6 +16,6 @@ afterEach(cleanup);
 it("named and counted by its token; one that nobody knows shows a dash, never an address or a number in a wrong unit", () => {
   render(<Trades trader="me" limit={10} testid="h" />);
   const [a, b] = screen.getAllByTestId("h-row").map((r) => r.textContent!);
-  expect(a).toContain("RAY"); expect(a).toMatch(/2,000/); expect(a).toContain("$0.0015");
+  expect(a).toContain("RAY"); expect(a).toMatch(/2,000/); expect(a).toContain("0.001500");
   expect(b).toContain("–"); expect(b).not.toContain(lost.slice(0, 4)); expect(b).not.toContain("1.5");
 });

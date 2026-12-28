@@ -1,6 +1,7 @@
 "use client";
 
 /** /create on the Lean engine: launch a market on any token (LaunchTokenPanel), with the wallet's USDC, the faucet and the wallet's markets that are not open yet. `?mint=` looks a token up at once. */
+import { useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
@@ -17,7 +18,7 @@ export default function LeanCreate() {
   const a = useLeanAccount();
   const faucet = useLeanAppFaucet();
   const mint = useSearchParams()?.get("mint") ?? null;
-  const { ctx, caps } = app.addons;
+  const { ctx, caps } = app.addons, [title, setTitle] = useState<string | null>(null);
   // only a market that was never opened: one whose creator took the liquidity out is on My markets
   const unopened = m.ordered.flatMap((it) => (it.record && it.mint && it.trading?.stage === "no-risk" && marketGroup(it) !== "ended" && isCreator(it, wallet)
     ? [{ market: it.address.toBase58(), record: it.record.toBase58(), mint: it.mint, symbol: m.nameOf(it) }] : []));
@@ -33,10 +34,10 @@ export default function LeanCreate() {
     </div>
   ) : undefined;
   return (
-    <Page testid="lean-create-page" title="Launch a market" width="text">
+    <Page testid="lean-create-page" title={title ?? "Launch a market"}>
       <DeploymentGate error={app.error} ready={!!app.adapter && app.addons.loaded}>
         {!ctx || !caps?.tokenMarkets ? <Notice tone="warn" testid="lean-create-unavailable">Launching a market is not available right now.</Notice> : (
-          <LaunchTokenPanel ctx={ctx} mint={mint} marketsOn={marketsOn} unopened={unopened} latest={latest} usdcBalance={wallet ? a.tokenBalance : undefined} faucet={testUsdc} onOpened={() => { void m.refresh(); void a.refresh(); }} />
+          <LaunchTokenPanel ctx={ctx} mint={mint} marketsOn={marketsOn} unopened={unopened} latest={latest} usdcBalance={wallet ? a.tokenBalance : undefined} faucet={testUsdc} onTitle={setTitle} onOpened={() => { void m.refresh(); void a.refresh(); }} />
         )}
       </DeploymentGate>
     </Page>

@@ -89,7 +89,7 @@ export default function LeanStake() {
   const young = (r: Row) => { const born = history.data?.born.get(r.id); return !!r.week && born !== undefined && history.data!.now - born < WEEK_MS; };
   const most = Math.max(1, ...(rows ?? []).map((r) => Math.max(Number(r.v.money), Number(r.open ?? 0n))));
   const cols: Column<Row>[] = [
-    { id: "market", label: "Market", phone: "lead", cell: (r) => market(r, "fund-market", <span className="md:hidden"><span className="fig text-ink">{moneyText(r.v.money)}</span> in the fund</span>) },
+    { id: "market", label: "Market", phone: "lead", cell: (r) => market(r, "fund-market", <span className="md:hidden"><span className="fig text-ink">{moneyText(r.v.money)}</span> in the fund{r.mine ? <>, <span className="fig text-ink">{moneyText(r.mine)}</span> yours</> : null}</span>) },
     { id: "money", label: "In the fund", phone: "hide", sort: (r) => r.v.money, cell: (r) => <span data-testid="fund-money" className="fig font-medium">{moneyText(r.v.money)}</span> },
     { id: "against", label: <>against open positions <span aria-hidden="true" className="ml-1 inline-block h-3 w-px bg-ink align-[-2px]" /></>, align: "left", width: "32%", phone: "hide", from: "lg", cell: (r) => <FundBar money={r.v.money} mine={r.mine ?? null} open={r.open} most={most} /> },
     ...(paid ? [
@@ -98,7 +98,7 @@ export default function LeanStake() {
     ] : []),
     ...(rows && share === null ? [{ id: "share", label: "Share of fees", sort: (r: Row) => r.v.shareBps, cell: (r: Row) => <span data-testid="fund-share" className="fig">{r.v.shareBps === null ? "–" : pct(r.v.shareBps)}</span> }] : []),
     ...(rows && wait === null ? [{ id: "wait", label: "Withdraw takes", from: "lg" as const, title: "The least time that money staked now stays: it counts from when you ask, and from your last stake", sort: (r: Row) => waitOf(r.v), cell: (r: Row) => <span data-testid="fund-wait">{slotsToText(waitOf(r.v))}</span> }] : []),
-    ...(held ? [{ id: "mine", label: "Your stake", sort: (r: Row) => r.mine ?? null, cell: (r: Row) => <span data-testid="fund-mine" className="fig font-medium">{r.mine === undefined ? "…" : r.mine === null ? "–" : r.mine > 0n ? moneyText(r.mine) : "–"}</span> }] : []),
+    ...(held ? [{ id: "mine", label: "Your stake", phone: "hide" as const, sort: (r: Row) => r.mine ?? null, cell: (r: Row) => <span data-testid="fund-mine" className="fig font-medium">{r.mine === undefined ? "…" : r.mine === null ? "–" : r.mine > 0n ? moneyText(r.mine) : "–"}</span> }] : []),
     { id: "go", label: <span className="sr-only">Stake</span>, phone: "side", stick: true, cell: (r) => <Button size="s" className="min-w-[64px]" kind={r.v.shut ? "quiet" : "plain"} data-testid="fund-open" onClick={() => setOpen(r.id)}>{r.v.shut ? "Open" : r.mine ? "Manage" : "Stake"}</Button> },
   ];
   const chosen = rows?.find((r) => r.id === open);
@@ -111,9 +111,9 @@ export default function LeanStake() {
     return [{ id, name: n.name, mint: n.mint ?? it.mint ?? null, asset: it.asset, size, ended: it.status !== undefined && it.status !== STATUS.ACTIVE, who: wallet && owner.equals(wallet) ? "you" : it.creator?.equals(owner) ? "creator" : "other", owner: owner.toBase58(), item: it }];
   }).sort((a, b) => Number(a.ended) - Number(b.ended) || ((b.size ?? -1n) > (a.size ?? -1n) ? 1 : (b.size ?? -1n) < (a.size ?? -1n) ? -1 : 0));
   const vaultCols: Column<VaultRow>[] = [
-    { id: "market", label: "Market", phone: "lead", cell: (r) => market(r, "vault-market") },
+    { id: "market", label: "Market", phone: "lead", cell: (r) => market(r, "vault-market", r.who === "creator" ? undefined : <span className="md:hidden">{r.who === "you" ? "yours" : "from another wallet"}</span>) },
     { id: "size", label: "Vault", phone: "side", sort: (r) => r.size, cell: (r) => <span data-testid="vault-size" className="fig">{r.size === null ? "–" : moneyText(r.size)}<span className="block font-sans text-label text-soft md:hidden">vault</span></span> },
-    { id: "who", label: "Provided by", cell: (r) => <span data-testid="vault-who">{r.who === "you" ? "You" : r.who === "creator" ? "The market's creator" : <AddressLine bare address={r.owner} label="wallet" />}</span> },
+    { id: "who", label: "Provided by", phone: "hide", cell: (r) => <span data-testid="vault-who">{r.who === "you" ? "You" : r.who === "creator" ? "The market's creator" : <AddressLine bare address={r.owner} label="wallet" />}</span> },
     { id: "go", label: "", phone: "end", cell: (r) => (r.who === "you" ? <ButtonLink href={`/my-markets/${r.id}`} size="s"><span data-testid="vault-manage">Manage</span></ButtonLink> : null) },
   ];
 
@@ -137,9 +137,9 @@ export default function LeanStake() {
         </Card>
         {/* nothing can be done here with a vault but one's own: it stays shut until it is asked for */}
         {vaults?.length ? (
-          <details data-testid="stake-vaults" open={vaults.some((v) => v.who === "you") || undefined} className="group border-t border-line">
-            <summary className={`flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 [&::-webkit-details-marker]:hidden ${ringIn}`}><Icon name="down" size={12} className="-rotate-90 text-soft group-open:rotate-0" /><span className="font-semibold">Vaults</span><span className="fig text-soft">{vaults.length}</span><span data-testid="vaults-says" className="min-w-0 text-label text-soft">{VAULTS_SAYS}</span></summary>
-            <p className="px-4 pb-2 text-label text-soft">{TWO_POTS}</p>
+          <details data-testid="stake-vaults" className="group border-t border-line">
+            <summary className={`flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 [&::-webkit-details-marker]:hidden ${ringIn}`}><Icon name="down" size={12} className="-rotate-90 text-soft group-open:rotate-0" /><span className="font-semibold">Vaults</span><span className="fig text-soft">{vaults.length}</span></summary>
+            <p className="max-w-3xl px-4 pb-3 text-soft"><span data-testid="vaults-says">{VAULTS_SAYS}</span> {TWO_POTS}</p>
             <DataTable label="Vaults" rows={vaults} columns={vaultCols} rowKey={(r) => r.id} rowTestid="vault-row" rowProps={(r) => ({ "data-market": r.id })} loading={3} />
           </details>
         ) : null}

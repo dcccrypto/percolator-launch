@@ -160,11 +160,11 @@ describe("money shown wrong", () => {
     render(<LeanAnalytics market={mkt.toBase58()} />);
 
     // Mark stat correctly displays $0.5 (per token)
-    expect(screen.getByTestId("lean-analytics-mark").textContent).toBe("$0.5");
+    expect(screen.getByTestId("lean-analytics-mark").textContent).toBe("0.5000"); // no $, as every price
     // Expected: PriceLine low/high must be per token ($0.5 / $0.52), NOT 1,000x too high ($500 / $520)!
     const pricePanel = screen.getByTestId("lean-analytics-price").textContent ?? "";
-    expect(pricePanel).toContain("low $0.5");
-    expect(pricePanel).not.toContain("low $500");
+    expect(pricePanel).toContain("low 0.5000");
+    expect(pricePanel).not.toContain("low 500");
     // Expected: Margins on a user-token seat show the real 12.5% closeLine, NOT 10.0%
     expect(screen.getByTestId("lean-analytics-margins").textContent).toContain("12.5%");
   });

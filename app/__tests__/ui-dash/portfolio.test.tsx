@@ -192,7 +192,7 @@ describe("an answer is not lost, and what is not known is not said", () => {
   });
   it("a stopped live price is said in words, and a token's flags stay beside its name", async () => {
     h.live = { state: "stopped", px: 100n * U }; h.items = [market("RAY", { long: true, more: { flags: ["copycat"] } })]; show();
-    await waitFor(() => expect(text("lean-position-stopped")).toMatch(/^The live price has stopped\. On chain it is \$100/)); expect(text("lean-position-flags")).toBe(flagWords(["copycat"]).join(", "));
+    await waitFor(() => expect(text("lean-position-stopped")).toMatch(/^The live price has stopped\. On chain it is 100/)); expect(text("lean-position-flags")).toBe(flagWords(["copycat"]).join(", "));
   });
 });
 
@@ -248,7 +248,7 @@ describe("what the page says is true (aw4-dashtruth-0126)", () => {
 
   it("05 a market that only its feed names counts in the feed's unit, in the history and in its row; without one there is no count", async () => {
     const m = market(null, { long: true, more: { unlisted: true } }), k = m.address.toBase58(); h.items = [m]; h.trades = [{ slab_address: k, side: "long", size: "10000000", price: 1, tx_signature: "s", leg_index: 0, created_at: new Date().toISOString(), is_liquidation: false }];
-    h.names = new Map([[k, { name: "Fartcoin", mint: "M", unitExp: -9 }]]); show(); await waitFor(() => expect(text("lean-portfolio-history-row")).toContain("10,000 at $0.001")); expect(text("lean-position-size")).toBe("$200.00"); expect(text("lean-position-row")).toContain("2,000"); expect(text("lean-position-mark")).toBe("$0.1"); cleanup();
+    h.names = new Map([[k, { name: "Fartcoin", mint: "M", unitExp: -9 }]]); show(); await waitFor(() => expect(text("lean-portfolio-history-row")).toContain("10,000 at 0.001000")); expect(text("lean-position-size")).toBe("$200.00"); expect(text("lean-position-row")).toContain("2,000"); expect(text("lean-position-mark")).toBe("0.1000"); cleanup();
     h.names = new Map(); show(); await waitFor(() => expect(text("lean-position-name")).toBe("Unnamed market")); expect(text("lean-portfolio-history-row")).toMatch(/\$10\.00–$/); expect(screen.queryByTestId("lean-position-mark")).toBeNull();
   });
 
@@ -265,7 +265,7 @@ describe("what the page says is true (aw4-dashtruth-0126)", () => {
   });
 
   it("the profit says when funding is not in it", async () => {
-    const m = market("RAY", { long: true }); h.items = [m]; h.entry = 90n * U; h.live = { state: "live", px: 100n * U }; show(); await waitFor(() => expect(text("lean-position-before-funding")).toBe("before funding")); expect(text("lean-position-pnl")).toMatch(/before funding$/);
+    const m = market("RAY", { long: true }); h.items = [m]; h.entry = 90n * U; h.live = { state: "live", px: 100n * U }; show(); await waitFor(() => expect(screen.getByText("Profit before funding")).toBeTruthy()); expect(screen.queryByTestId("lean-position-before-funding")).toBeNull();
   });
   it("the loss buffer says how long it takes to leave, without a press", async () => {
     const at = key(); h.items = [market("RAY", { mine: true, more: { address: at } })]; h.buffers = [{ address: key(), worth: 5n * U, request: null, cooldownUntil: 0n, receipt: { shares: 1n }, pool: { market: at, pool: { dex: key() }, slot: 100n, withdrawDelaySlots: 1_500n } }]; show();

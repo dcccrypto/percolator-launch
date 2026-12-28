@@ -41,8 +41,8 @@ describe("the pushed mark against the list", () => {
     act(() => { setConnected(true); beat(); applyFeedEvent({ kind: "marks", asOf: 0, marks: [{ market: M.toBase58(), markE6: "80000000", ageMs: 20_000 + movedBeforeRead }] }); });
     return r.container.textContent;
   };
-  it.each([500, 2_000, 5_000])("a mark that moved %i ms before the read was asked for is drawn: the RPC (or an answer shared by two reads) can be that far behind", (ms) => expect(shown(ms)).toBe("$80.00"));
-  it("one from well before the read is not", () => expect(shown(20_000)).toBe("$100.00"));
+  it.each([500, 2_000, 5_000])("a mark that moved %i ms before the read was asked for is drawn: the RPC (or an answer shared by two reads) can be that far behind", (ms) => expect(shown(ms)).toBe("80.000"));
+  it("one from well before the read is not", () => expect(shown(20_000)).toBe("100.00"));
   it("the time of a list is when its read started, less the file's age for a visitor", async () => {
     h.read = async () => { await new Promise((ok) => setTimeout(ok, 12_000)); return [item(1n)]; };
     const t0 = Date.now(), w = list(A, false), v = list(null, false); await wait(12_500);

@@ -26,6 +26,7 @@ describe("a position on the ruler", () => {
     expect(liqFlag(held({ side: "short", liq: null }), 0.11)).toMatchObject({ price: Infinity, quiet: true });
     expect(liqFlag(held({ liq: U / 2n }), 0.11)).toMatchObject({ text: "near 0" });
     expect(liqFlag(held({ liq: null, liquidatable: true }), 0.11)).toBeNull();
+    const closing = seat({ liq: null }); (closing.account.positions[0]!.health as { status?: string }).status = "unknown"; expect(liqFlag(heldOrder("M", closing, 100n * U, 1_000n, 110n * U)!, 0.11)).toBeNull(); // a market that is closing: not known is not "never"
   });
   it("is nothing without a position, or where the unit of the market is not known", () => { expect(heldOrder("M", null, 1n, 1n, 1n)).toBeNull(); expect(heldOrder("M", { account: { equity: 1n, positions: [] } }, 1n, 1n, 1n)).toBeNull(); expect(heldOrder("M", seat(), 1n, null, 1n)).toBeNull(); });
   it("the same position reads the same with the order box open and folded away, and never further from its liquidation than it is", () => {
@@ -87,5 +88,18 @@ describe("the range of the chart", () => {
   });
   it("the mark is apart from the price at more than 0.1 %, never without a price", () => {
     expect([[1_001n, 1_000n], [1_002n, 1_000n], [998n, 1_000n], [999n, 1_000n], [0n, 1_000n], [1_000n, 0n]].map(([m, n]) => markApart(m!, n!))).toEqual([false, true, true, false, false, false]);
+  });
+});
+
+describe("a ruler without a chart", () => {
+  it("finds a range of its own after a while, stands still while the price moves in it, and goes when the chart comes", async () => {
+    const { renderHook, act } = await import("@testing-library/react"), { useOwnView } = await import("@/components/lean/app/trade/ChartRuler"); vi.useFakeTimers();
+    try {
+      const { result, rerender } = renderHook((p: { key: string; missing: boolean; px: number }) => useOwnView(p.key, p.missing, p.px, 500), { initialProps: { key: "A", missing: true, px: 100 } });
+      act(() => void vi.advanceTimersByTime(7_000)); expect(result.current).toBeNull(); act(() => void vi.advanceTimersByTime(1_500)); const v = result.current!; expect([v.hi, v.lo]).toEqual([expect.closeTo(110, 9), 90]);
+      rerender({ key: "A", missing: true, px: 105 }); expect(result.current).toBe(v); rerender({ key: "A", missing: true, px: 108 }); expect(result.current!.hi).toBeCloseTo(118.8, 6);
+      rerender({ key: "B", missing: true, px: 3 }); expect(result.current).toBeNull(); act(() => void vi.advanceTimersByTime(8_500)); expect(result.current!.hi).toBeCloseTo(3.3, 9); // another market waits anew
+      rerender({ key: "B", missing: false, px: 3 }); expect(result.current).toBeNull(); rerender({ key: "B", missing: true, px: 0 }); act(() => void vi.advanceTimersByTime(9_000)); expect(result.current).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 });

@@ -16,6 +16,7 @@ const ALLOWED = new Set([
   "hooks/lean/useFeed.ts", "hooks/lean/usePolled.ts", "hooks/lean/useLeanEngine.ts", "hooks/lean/useLeanIndexer.ts", "hooks/lean/addons/useMarketLimits.ts",
   "components/lean/app/LeanAppProvider.tsx", "components/lean/app/DataAgeStrip.tsx", "components/lean/app/displayMarks.tsx",
   "components/lean/app/trade/LiveMark.tsx", "components/lean/app/pages/LeanAnalytics.tsx",
+  "components/lean/app/markets/Day.tsx", // the price in a row of the market list: text and a mark on its axis, nothing else reads it
   "components/lean/app/trade/LeanChart.tsx", // only when the list was read, so an old chain mark is not drawn as current
 ]);
 
@@ -37,7 +38,7 @@ describe("the feed is not an input to anything signed", () => {
     }
     // of the leaf file, only the components that draw text are used elsewhere
     const users = files.filter((f) => /useDisplayMark|MarkPx/.test(readFileSync(join(ROOT, f), "utf8")));
-    expect(users.sort()).toEqual(["components/lean/app/displayMarks.tsx", "components/lean/app/pages/LeanAnalytics.tsx", "components/lean/app/trade/LiveMark.tsx"]);
+    expect(users.sort()).toEqual(["components/lean/app/displayMarks.tsx", "components/lean/app/markets/Day.tsx", "components/lean/app/pages/LeanAnalytics.tsx", "components/lean/app/trade/LiveMark.tsx"]);
   });
   it("an event of the feed never reads over a read in flight: its callbacks may only kick(), settle and amend", () => {
     const users = files.filter((f) => /useFeed(OwnKick|MarkKick|Rows)\(/.test(readFileSync(join(ROOT, f), "utf8")) && f !== "hooks/lean/useFeed.ts");

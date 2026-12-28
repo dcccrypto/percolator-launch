@@ -22,16 +22,20 @@ beforeEach(() => { vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("n
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("the open positions under the header", () => {
-  it.each(["/", "/markets", "/portfolio", "/create", "/faucet", "/analytics", "/developers"])("are on %s: market, side, profit, health, and a press goes there", (path) => {
+  it.each(["/", "/markets", "/portfolio", "/create", "/faucet", "/analytics", "/developers"])("are on %s: market, side, profit, no word while nothing is wrong, and a press goes there", (path) => {
     h.path = path; const r = row("PENGU", { side: "short", since: { pnl: -2_140_000n, bps: -175n } }); have(r); show();
-    const c = chips()[0]!; expect(c.getAttribute("href")).toBe(`/trade/${r.key}`); expect(c.textContent).toBe("PENGUShort-$2.14Healthy");
+    const c = chips()[0]!; expect(c.getAttribute("href")).toBe(`/trade/${r.key}`); expect(c.textContent).toBe("PENGUShort-$2.14");
   });
   it("are not on the trade page, which shows them itself", () => { h.path = "/trade/abc"; have(row("RAY")); show(); expect(screen.queryByTestId("positions-room")).toBeNull(); });
   it("nothing without a wallet, and nothing without a position", () => { h.wallet = null; show(); expect(screen.queryByTestId("positions-bar")).toBeNull(); cleanup(); h.wallet = PublicKey.default; have(); show(); expect(screen.getByTestId("positions-room").textContent).toBe(""); expect(kept()).toBe(false); });
   it("what is in danger stands first and says so, then the largest; a price that moves changes no place", () => {
     const a = row("AAA", { notional: 10n * U }), b = row("BBB", { notional: 90n * U }), c = row("CCC", { notional: 5n * U, health: { status: "near" } }); have(a, b, c); const v = show();
-    const names = () => chips().map((x) => x.textContent!.slice(0, 3)); expect(names()).toEqual(["CCC", "BBB", "AAA"]); expect(chips()[0]!.textContent).not.toMatch(/Healthy/);
+    const names = () => chips().map((x) => x.textContent!.slice(0, 3)); expect(names()).toEqual(["CCC", "BBB", "AAA"]); expect(chips()[0]!.textContent).toMatch(/liquidation/i);
     have({ ...a, notional: 500n * U }, b, { ...c, health: { status: "ok" } }); v.rerender(<Shell><p>page</p></Shell>); expect(names()).toEqual(["CCC", "BBB", "AAA"]);
+  });
+  it("says once that funding is not in the profits, and a live price past the liquidation is a danger here too", () => {
+    have(row("AAA", { live: { state: "live", px: 55n * U, at: 0 }, health: { status: "ok", side: "long", liqPrice: 60n * U, liquidatable: false } }), row("BBB")); show(); expect(chips()[0]!.textContent).toBe("AAALong+$2.00Price past liquidation"); expect(screen.getAllByTestId("positions-bar-before-funding")).toHaveLength(1); expect(screen.getByTestId("positions-bar-before-funding").compareDocumentPosition(chips()[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); cleanup(); // before what scrolls out of sight
+    have(row("AAA", { parts: { funding: 1n } })); show(); expect(screen.queryByTestId("positions-bar-before-funding")).toBeNull();
   });
   it("a profit that is not known is a dash, and no sum is made of it", () => { have(row("AAA"), row("BBB", { since: null, pnl: null })); show(); expect(chips()[1]!.textContent + chips()[0]!.textContent).toContain("–"); expect(screen.getByTestId("positions-bar-all").textContent).toBe("Your positions2"); });
 });

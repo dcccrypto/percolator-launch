@@ -43,7 +43,7 @@ afterEach(() => { cleanup(); m.items = []; });
 describe("the room of a market whose own cap is smaller than its pool's", () => {
   it("the statistics say what the market still takes", () => {
     const x = small(); m.items = [x]; render(<LeanAnalytics market={x.address.toBase58()} />);
-    const said = screen.getByTestId("lean-analytics-room").textContent!; expect(said).toContain("60"); expect(said).toContain("100"); expect(said).not.toContain("1,000");
+    const said = `${screen.getByTestId("lean-analytics-room").textContent!} ${screen.getByTestId("lean-analytics-room-short").textContent!}`; expect(said).toContain("60"); expect(said).toContain("100"); expect(said).not.toContain("1,000");
   });
   it("so do the lines about the market", () => {
     render(<MarketInfo it={small()} m={{ busy: null } as never} />);

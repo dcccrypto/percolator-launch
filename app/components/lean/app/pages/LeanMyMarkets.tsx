@@ -1,7 +1,7 @@
 "use client";
 
 /** The part of the portfolio about the markets a wallet runs: what they earned, its vault and its insurance fund in them, and Enable trading where setup is unfinished. */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { stageLine } from "@/lib/engine/addons/views/enable";
@@ -18,11 +18,11 @@ import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { CLAIM_ALL_FLOOR, EarningsTotal, MarketEarnings, Said, useClaim, useEarnings } from "../../addons/CreatorEarnings";
 import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { AddressLine, Button, ButtonLink, Card, Help, Icon, buttonCls, MarketLabel, NextStep, Rows, StatTile, ring } from "../../kit";
+import { AddressLine, Button, ButtonLink, Card, Help, MarketLabel, NextStep, Rows, StatTile, priceText } from "../../kit";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { StatusBadge, isCreator, isLpAuth, openInterestNotional, useOrderedMarkets } from "../shared";
 import { ActionStatus, DeploymentGate, Notice, Retrying, usd } from "../ui";
-import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
+import { tokenUsd, tokensPer } from "@/lib/engine/per-token";
 import type { Named } from "./portfolio/names";
 
 type Wallet = NonNullable<ReturnType<typeof useWalletCompat>["publicKey"]>;
@@ -31,7 +31,7 @@ type Withdraw = { ctx: AddonsContext | null; lm: MarketLimitsData; busy: boolean
 const WithdrawPanel = ({ w, cfg, wallet }: { w: Withdraw; cfg: ClosedMarket["riskCfg"]; wallet: Wallet }) =>
   w.ctx && cfg ? <LiquidityWithdrawPanel ctx={w.ctx} cfgAddress={cfg} wallet={wallet} busy={w.busy} status={w.lm.status} onWithdraw={w.lm.lpWithdraw} onEnd={w.lm.endMarket} onSettle={w.lm.settleOthers} pressCount={w.lm.pressCount} results={w.lm.lpResults} onDismiss={w.lm.dismissLpResult} /> : null;
 
-const block = "border-t border-line p-3", tiles = "mt-3 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4";
+const block = "border-t border-line px-4 py-3", tiles = "mt-3 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4";
 
 /** a market whose account is gone (closed): the network may still pay what the settlement accounts and the LP hold; the test run before sending says whether it does */
 function ClosedMarketCard({ c, wallet, w, named }: { c: ClosedMarket; wallet: Wallet; w: Withdraw; named: Named }) {
@@ -47,7 +47,9 @@ function ClosedMarketCard({ c, wallet, w, named }: { c: ClosedMarket; wallet: Wa
 }
 
 function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance }: { balance?: bigint | null; /** the creator's fees of this market */ fees?: ReactNode; it: MarketItem; name: string; mint: string | null; busy: boolean; wallet: Wallet; onEnable?: Parameters<typeof EnableTradingBox>[0]["onEnable"]; w: Withdraw }) {
-  const id = it.address.toBase58(), group = marketGroup(it), oi = openInterestNotional(it), lp = isLpAuth(it, wallet);
+  const [taking, setTaking] = useState(false), id = it.address.toBase58(), group = marketGroup(it), oi = openInterestNotional(it), lp = isLpAuth(it, wallet);
+  // an answer that comes while it is folded opens it
+  const said = w.lm.lpResults.filter((r) => r.cfg === it.riskCfg?.toBase58()).length; useEffect(() => { if (said) setTaking(true); }, [said]);
   const needsEnable = !!it.trading && it.trading.stage !== "ready" && group !== "ended" && isCreator(it, wallet); // only the creator can enable (enable.ts); a market listed only because this wallet can withdraw from it gets the withdraw panel alone
   const held = !!it.limitsInput && lpLockedByRecords(it.limitsInput.cfg, it.status ?? null), out = holdsLiquidity(it) && lp, /** in a market that ends a part can stay as cover, and without its records nobody knows */ free = !!it.limitsInput && it.status === STATUS.ACTIVE && !held;
   return (
@@ -63,15 +65,14 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
       {it.trading && it.trading.stage !== "ready" && !needsEnable ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-2 text-warn">{stageLine(it.trading)}</p> : null}
       <div className={tiles}>
         {fees}
-        <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : free ? "Free to withdraw" : null) : null} />
+        <div className="flex min-w-0 flex-col items-start gap-2"><StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : free ? "Free to withdraw" : null) : null} />
+          {out ? <Button data-testid={`lean-my-market-take-${id}`} aria-expanded={taking} onClick={() => setTaking((v) => !v)}>{taking ? "Hide" : "Withdraw"}</Button> : null}</div>
         {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} disabled={w.busy} /> : null}
-        <StatTile label="Open interest" testid={`lean-my-market-oi-${id}`} value={oi == null ? null : usd(oi)} sub={<>Price <span data-testid={`lean-my-market-mark-${id}`} className="fig text-ink">{tokenPxText(it.markPrice, tokensPer(it))}</span></>} />
+        <StatTile label="Open interest" testid={`lean-my-market-oi-${id}`} value={oi == null ? null : usd(oi)} sub={<>Price <span data-testid={`lean-my-market-mark-${id}`} className="fig text-ink">{it.markPrice > 0n && tokensPer(it) !== null ? priceText(tokenUsd(it.markPrice, tokensPer(it)!)) : "–"}</span></>} />
       </div>
       {out ? (
-        <details className="group">
-          <summary className={`${buttonCls("quiet")} -ml-3.5 list-none [&::-webkit-details-marker]:hidden ${ring}`}><Icon name="right" size={16} className="transition-transform duration-[120ms] group-open:rotate-90 motion-reduce:transition-none" />Take out of your vault</summary>
-          <WithdrawPanel w={w} cfg={it.riskCfg} wallet={wallet} />
-        </details>
+        /* it stays there while it is folded: what a press in it has answered is not lost */
+        <div hidden={!taking}><WithdrawPanel w={w} cfg={it.riskCfg} wallet={wallet} /></div>
       ) : null}
       {needsEnable ? <EnableTradingBox item={it} id={id} busy={busy} connected wallet={wallet} onEnable={onEnable} walletBalance={balance} /> : null}
     </div>

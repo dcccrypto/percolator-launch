@@ -35,8 +35,8 @@ afterEach(() => { cleanup(); st.stats = {}; st.volume = {}; });
 describe("position row", () => {
   it("entry, mark and profit since entry, not the part the chain has not settled yet", () => {
     setup({ entry: 100 }); render(<PositionsTable />);
-    expect(text("lean-position-entry")).toBe("$100.00"); expect(text("lean-position-mark")).toBe("$110.00");
-    expect(text("lean-position-pnl")).toBe("+$20.00+10.00%");
+    expect(text("lean-position-entry")).toBe("100.00"); expect(text("lean-position-mark")).toBe("110.00");
+    expect(text("lean-position-pnl")).toBe("+$20.00+10.00%"); expect(screen.getByText("Profit before funding")).toBeTruthy(); // said once, over the column, where it is so in every row
   });
   it("no proven entry: a dash, and the chain's figure under its own name", () => {
     setup(); render(<PositionsTable />);
@@ -48,11 +48,18 @@ describe("position row", () => {
   });
 });
 
+describe("without any price", () => {
+  it("the result is not known, in the row and in every sum: never a loss of everything", () => {
+    const P = () => <output data-testid="p">{JSON.stringify(usePositions().rows?.map((r) => [r.pnl, r.since, r.parts ?? null]), (_, v) => (typeof v === "bigint" ? `${v}` : v))}</output>;
+    setup({ entry: 100, leg: { pnl: -200n * U } }); st.items = st.items!.map((it) => ({ ...it, markPrice: 0n })); render(<P />); expect(text("p")).toBe("[[null,null,null]]");
+  });
+});
+
 describe("phone position card", () => {
   const Cards = ({ asked, onClose }: { asked: boolean; onClose: () => void }) => <>{usePositions().rows?.map((r) => <Card key={r.key} r={r} asked={asked} onClose={onClose} />)}</>;
   it("side, size and profit; Close opens the close", () => {
     setup({ entry: 100 }); const onClose = vi.fn(); render(<Cards asked={false} onClose={onClose} />);
-    const s = screen.getByTestId("lean-position-strip"); expect(s.getAttribute("data-side")).toBe("long"); expect(s.textContent).toContain("long"); expect(s.textContent).toMatch(/\$20\.00/);
+    const s = screen.getByTestId("lean-position-strip"); expect(s.getAttribute("data-side")).toBe("long"); expect(s.textContent).toContain("long"); expect(s.textContent).toMatch(/\$20\.00/); expect(text("lean-position-before-funding")).toBe("before funding");
     expect(text("lean-phone-close")).toBe("Close"); fireEvent.click(screen.getByTestId("lean-phone-close")); expect(onClose).toHaveBeenCalledOnce();
   });
   it("a close that is asked for and not filled yet is said on the card", () => { setup({ entry: 100 }); render(<Cards asked onClose={() => {}} />); expect(text("lean-phone-close")).toBe("Closing…"); });

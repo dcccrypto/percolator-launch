@@ -20,13 +20,11 @@ function open() {
 const visible = (el: Element): boolean => { for (let e: Element | null = el; e; e = e.parentElement) if ((e.tagName === "DETAILS" && !(e as HTMLDetailsElement).open) || (e as HTMLElement).hidden) return false; return true; };
 
 it("02: the earnings say what they count, beside the number", () => {
-  open(); (screen.getByTestId("launch-know") as HTMLDetailsElement).open = true; // the tile is under "Details": opened, its own words count
-  const plain = [...screen.getByTestId("launch-earn").querySelectorAll("dd")].filter(visible).map((d) => d.textContent).join(" | ");
-  expect(plain).toContain("per $1,000 traders open");
+  open(); const s = screen.getByTestId("launch-sentence"); expect(visible(s)).toBe(true); expect(s.textContent).toMatch(/You earn \$1\.0\d for every \$100 they open, before the price moves/);
 });
 
 describe("03: what stands between a creator and a loss is on the page without a press", () => {
-  it("one small position keeps the liquidity in, for every token", () => { render(<LaunchRisk />); const p = screen.getByTestId("launch-risk"); expect(visible(p)).toBe(true); expect(p.textContent).toContain("One open position, however small, keeps it locked in."); expect(screen.queryByTestId("launch-wild")).toBeNull(); });
+  it("one small position keeps the liquidity in, for every token", () => { render(<LaunchRisk />); const p = screen.getByTestId("launch-risk"); expect(visible(p)).toBe(true); expect(p.textContent).toContain("One open position, however small, keeps your vault locked in."); expect(screen.queryByTestId("launch-wild")).toBeNull(); });
   it("the losses in the tests, for a young or wild one", () => { render(<LaunchRisk wild />); const p = screen.getByTestId("launch-wild"); expect(visible(p)).toBe(true); expect(p.textContent).toBe("In 2 of 5 tests the creator lost money."); expect((screen.getByTestId("launch-know") as HTMLDetailsElement).open).toBe(false); });
 });
 

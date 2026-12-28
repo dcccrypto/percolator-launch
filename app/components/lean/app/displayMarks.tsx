@@ -10,7 +10,8 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { getFeed, isLive, subscribeFeed } from "@/lib/feed/store";
 import { READ_LAG_MS } from "@/lib/feed/limits";
 import { overlayMarks } from "@/lib/feed/overlay";
-import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
+import { tokenUsd, tokensPer } from "@/lib/engine/per-token";
+import { priceText } from "../kit/figures";
 
 /** the market list is at least as new as this: when its read started, less the age of a visitor's file (LeanAppProvider); null = not known: no pushed mark is shown */
 export const ListReadAt = createContext<() => number | null>(() => null);
@@ -21,4 +22,4 @@ export function useDisplayMark(it: Pick<MarketItem, "address" | "markPrice">): b
   return useSyncExternalStore(subscribeFeed, get, () => it.markPrice);
 }
 /** per token, as every price in the app */
-export const MarkPx: FC<{ it: Pick<MarketItem, "address" | "markPrice" | "unitExp"> }> = ({ it }) => <>{tokenPxText(useDisplayMark(it), tokensPer(it))}</>;
+export const MarkPx: FC<{ it: Pick<MarketItem, "address" | "markPrice" | "unitExp"> }> = ({ it }) => <>{priceText(tokenUsd(useDisplayMark(it), tokensPer(it)))}</>;

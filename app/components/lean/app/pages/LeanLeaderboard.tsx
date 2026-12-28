@@ -48,8 +48,8 @@ export default function LeanLeaderboard() {
   ];
 
   return (
-    <Page testid="lean-leaderboard-page" title="Leaderboard" sub={<span data-testid="lean-leaderboard-note">By trading volume, not profit, in the latest 1,000 trades.</span>}>
-      {!t.enabled ? <Notice tone="warn" testid="lean-leaderboard-off">The trade history is not available here.</Notice>
+    <Page testid="lean-leaderboard-page" title="Leaderboard" sub={t.enabled ? <span data-testid="lean-leaderboard-note">By trading volume, not profit, in the latest 1,000 trades.</span> : undefined}>
+      {!t.enabled ? <Notice testid="lean-leaderboard-off" className="border-t border-line px-4 py-3">The ranking comes from the trade history. There is none on this network.</Notice>
         : t.error && !rows ? <Notice testid="lean-leaderboard-error">{t.error}</Notice>
         : !rows ? <Card><Rows n={5} h={40} testid="lean-leaderboard-loading" /></Card>
         : rows.length === 0 ? <Card><Empty testid="lean-leaderboard-empty" title="No trades yet." action={<ButtonLink href="/trade" kind="act">Trade now</ButtonLink>} /></Card>

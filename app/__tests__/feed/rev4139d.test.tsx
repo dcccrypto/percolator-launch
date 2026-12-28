@@ -44,7 +44,7 @@ async function wrongFor(owner: PublicKey | null, at: number, live: boolean, chai
     if (live && t % 5_000 === 0) act(() => beat());
     if (t === at && !before) { chain.mark = 80_000_000n; if (live) act(() => applyFeedEvent({ kind: "marks", asOf: Date.now(), marks: [{ market: M.toBase58(), markE6: "80000000", ageMs: 0 }] })); }
     await wait(t0 + t + 1_000 - Date.now());
-    if (t >= at && r.container.querySelector("[data-testid=px]")?.textContent === "$100.00") { secs++; strip ||= !!r.queryByTestId("data-age-strip"); }
+    if (t >= at && r.container.querySelector("[data-testid=px]")?.textContent === "100.00") { secs++; strip ||= !!r.queryByTestId("data-age-strip"); }
   }
   r.unmount(); return { secs, strip };
 }

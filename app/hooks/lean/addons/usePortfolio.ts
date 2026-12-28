@@ -43,7 +43,9 @@ export function usePortfolio() {
 
   const unread = walletUnread(items, w58);
   // at the same price as the rows of the positions
-  const listed: Sum = !items ? wait : unread ? null : seats.reduce((s, x) => s + seatWorth(x.seat.account, p.rows?.find((r) => r.item === x.it)?.live), 0n);
+  const liveAt = (it: MarketItem) => p.rows?.find((r) => r.item === it)?.live;
+  // a position without any price is not worth nothing: it is not known
+  const listed: Sum = !items ? wait : unread || seats.some((x) => x.seat.account.positions.length > 0 && (liveAt(x.it)?.px ?? x.it.markPrice) <= 0n) ? null : seats.reduce((s, x) => s + seatWorth(x.seat.account, liveAt(x.it)), 0n);
   const unlisted = whole(left, (d) => d.left.reduce((s, x) => s + plus(x.worth), 0n), (d) => d.unread > 0);
   // what a market that could not be read holds is not known
   const lost = wallet ? closedMarketsOf(items).some((c) => c.holds && !!c.lpAuth?.equals(wallet)) : false; // its account is gone: what the pool still holds only the withdrawal finds out

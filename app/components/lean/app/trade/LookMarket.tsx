@@ -4,7 +4,8 @@
 import type { FC } from "react";
 import { Link } from "@/components/lean/kit/link";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
+import { priceText } from "../../kit/figures";
+import { tokenUsd, tokensPer } from "@/lib/engine/per-token";
 import { StatusBadge, fundingText, maxLevText, openInterestNotional } from "../shared";
 import { MarketImg, MarketName } from "../TokenImg";
 import { LookNote, Panel, Stat, StatGrid, mono, shortKey, usd } from "../ui";
@@ -25,7 +26,7 @@ export const LookMarket: FC<{ it: MarketItem; name: string; m: Parameters<typeof
           <StatusBadge it={it} />
         </div>
         <StatGrid>
-          <Stat label="Mark" testid="lean-look-price" value={tokenPxText(it.markPrice, tokensPer(it))} />
+          <Stat label="Mark" testid="lean-look-price" value={priceText(tokenUsd(it.markPrice, tokensPer(it)))} />
           <Stat label="Funding 8h" value={fundingText(it)} />
           <Stat label="Open interest" value={oi === null ? "–" : usd(oi, 0)} />
           <Stat label="Max leverage" value={maxLevText(it)} />

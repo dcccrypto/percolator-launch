@@ -12,7 +12,7 @@ import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { closedMarketsOf } from "@/lib/engine/addons/views/read";
 import { useLeanAccount, useLeanAppFaucet } from "../LeanAppProvider";
 import { isCreator, isLpAuth } from "../shared";
-import { ConnectPrompt, DeploymentGate, Notice, PageShell } from "../ui";
+import { DeploymentGate, Notice, PageShell } from "../ui";
 import LeanHomeMarkets from "./LeanHomeMarkets";
 import LeanMyMarkets from "./LeanMyMarkets";
 import { History } from "./portfolio/History";
@@ -40,6 +40,9 @@ const WIDE = "(min-width: 1280px)";
 const onWide = (changed: () => void) => { const m = window.matchMedia?.(WIDE); m?.addEventListener("change", changed); return () => m?.removeEventListener("change", changed); };
 const useWide = () => useSyncExternalStore(onWide, () => !!window.matchMedia?.(WIDE).matches, () => false);
 
+/** for who has nothing here yet: what could be traded now */
+const TopMarkets: FC = () => <section aria-labelledby="top-markets"><div className="flex min-h-10 items-center justify-between px-4"><h2 id="top-markets" className="text-lead font-semibold">Markets</h2><Link href="/markets" className="text-act hover:underline">All markets</Link></div><LeanHomeMarkets /></section>;
+
 const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   const a = p.account, items = p.positions.markets.items, w = a.wallet!, faucet = useLeanAppFaucet();
   const trades = useIndexerTrades({ trader: wallet, limit: 50 }), gone = closedMarketsOf(items).filter((c) => c.creator?.equals(w) || c.lpAuth?.equals(w));
@@ -58,7 +61,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   const mine = (
     <div key="markets" className={`flex min-w-0 flex-col gap-1 ${history ? "xl:col-span-2" : ""}`}>
       <LeanMyMarkets named={named} />
-      {fresh ? <section aria-labelledby="top-markets"><div className="flex min-h-10 items-center justify-between px-4"><h2 id="top-markets" className="text-lead font-semibold">Markets</h2><Link href="/markets" className="text-act hover:underline">All markets</Link></div><LeanHomeMarkets /></section> : null}
+      {fresh ? <TopMarkets /> : null}
     </div>
   );
   return (
@@ -85,7 +88,7 @@ function Page() {
     <PageShell testid="lean-portfolio-page" title="Portfolio">
       <DeploymentGate error={p.app.error} ready={!!p.app.adapter}>
         {/* as tall as the screen from the start: what arrives later then pushes nothing that is in sight */}
-        {!wallet ? <ConnectPrompt what="see your portfolio" testid="lean-portfolio-connect" /> : <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1"><Body p={p} wallet={wallet} /></div>}
+        {!wallet ? <><p data-testid="lean-portfolio-connect" className="px-4 pb-4 text-soft">Connect a wallet to see your positions and the markets you run.</p><TopMarkets /></> : <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1"><Body p={p} wallet={wallet} /></div>}
       </DeploymentGate>
     </PageShell>
   );
