@@ -135,6 +135,10 @@ describe("too much money for the room, with a position", () => {
     const r = render(page(desk().lane)); type("4000"); expect(screen.queryByTestId("seat-use-less")).not.toBeNull(); r.rerender(page(lane));
     expect(text("seat-stop")).toContain("There is room for less"); expect(screen.getByTestId("seat-stop").className).not.toContain("sr-only"); expect(text("seat-pays")).toBe("–"); expect(text("seat-size")).not.toContain("$4");
   });
+  it("turning round is not told of while nothing can go", () => {
+    const wide = (lane: object) => <TicketPage onClose={() => {}} d={desk({ view: held("long", U), mayTrade: true, lane })} />, r = render(wide(desk().lane));
+    fireEvent.click(el("seat-side-short")); type("150", "seat-size-input"); expect(text("seat-flip")).not.toBeNull(); r.rerender(wide(AWAY)); expect(text("seat-flip")).toBeNull();
+  });
   it("closing a part while they are away names no rest", () => {
     const r = render(page(desk().lane)); fireEvent.click(el("seat-side-short")); type("50", "seat-size-input"); expect(text("seat-rest")).toContain("$50"); r.rerender(page(AWAY)); expect(text("seat-rest")).not.toContain("$");
   });
