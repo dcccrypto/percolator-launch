@@ -12,7 +12,7 @@ import { INDEX_SYMBOLS, indexCandles, statsOf, type IndexCandle, type IndexStats
 import { observed } from "@/lib/obs/report/server";
 
 export const dynamic = "force-dynamic";
-type Day = { stats: Record<string, IndexStats | null>; tokens: Record<string, number>; lines: Record<string, [number, number][]>; volume: Record<string, number> | null };
+type Day = { stats: Record<string, IndexStats | null>; tokens: Record<string, number>; lines: Record<string, [number, number][]>; volume: Record<string, number | null> | null };
 let last: { at: number; p: Promise<Day> } | null = null;
 
 /** the last 24 h of a major, a point an hour, each against the last one */

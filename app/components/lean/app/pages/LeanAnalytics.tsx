@@ -15,14 +15,14 @@ import { Liquidations, Trades } from "../terminal/Trades";
 import { DeploymentGate, Empty, Retrying, PageShell, Panel, Stat, StatGrid, shortKey, usd } from "../ui";
 import { tokenPxText, tokenQtyText, tokensPer, type Per } from "@/lib/engine/per-token";
 import { MarketImg } from "../TokenImg";
+import { tradedOf, withRow, type Traded } from "@/lib/engine/index/trade-rows";
 import { DataTable, Figure, Skeleton, type Column } from "../../kit";
 import { MarkPx } from "../displayMarks";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
 const DAY = 24 * 3600 * 1000;
-const notionalOf = (t: IndexerTrade): number => (t.size === null || t.price === null ? 0 : (Math.abs(Number(t.size)) / 1e6) * t.price);
 const within24h = (t: IndexerTrade): boolean => !!t.created_at && Date.now() - Date.parse(t.created_at) <= DAY;
-const money = (v: number): string => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+const money = (v: number | null): string => (v === null ? "–" : `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`);
 const pct = (v: bigint): string => `${(Number(v) / 100).toFixed(2)}%`;
 
 const when = (t: number): string => new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -56,8 +56,7 @@ function PriceLine({ rows, per }: { rows: IndexerTrade[]; /** tokens in one unit
 function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
   const addr = it.address.toBase58();
   const t = useIndexerTrades({ market: addr, limit: 500 });
-  const day = t.rows?.filter(within24h);
-  const vol = day?.reduce((s, r) => s + notionalOf(r), 0);
+  const day = t.rows && tradedOf(t.rows.filter(within24h));
   const line = closeLineOf(it);
   const lim = it.limits && withinCore(it.limits, it), unit = it.asset ?? "tokens";
   const oiNote = (v: bigint | undefined) => (v === undefined ? "–" : usd((v * it.markPrice) / 1_000_000n, 0));
@@ -78,8 +77,8 @@ function MarketAnalytics({ it, name }: { it: MarketItem; name: string }) {
       <Panel testid="lean-analytics-activity" title="Activity (24 h)">
         {!t.enabled ? <p className="text-body text-soft">There is no trade history on this network.</p> : (
           <StatGrid cols={4}>
-            <Stat label="Volume 24h" testid="lean-analytics-volume" value={vol === undefined ? (t.error ? "–" : "…") : money(vol)} hint="From the latest 500 trades" />
-            <Stat label="Trades 24h" testid="lean-analytics-trades" value={day === undefined ? (t.error ? "–" : "…") : day.length} />
+            <Stat label="Volume 24h" testid="lean-analytics-volume" value={day === undefined ? (t.error ? "–" : "…") : money(day.usd)} hint="From the latest 500 trades" />
+            <Stat label="Trades 24h" testid="lean-analytics-trades" value={day === undefined ? (t.error ? "–" : "…") : day.n} />
           </StatGrid>
         )}
         {t.error && <p className="mt-2 text-body text-short">{t.error}</p>}
@@ -100,26 +99,25 @@ function Overview() {
   const liq = useLiquidations({});
   const live = m.ordered.filter((x) => marketGroup(x) === "live");
   const stats = useMemo(() => {
-    const per = new Map<string, { vol: number; n: number }>();
+    const per = new Map<string, Traded>();
     for (const r of t.rows ?? []) {
       if (!within24h(r)) continue;
-      const e = per.get(r.slab_address) ?? { vol: 0, n: 0 };
-      e.vol += notionalOf(r); e.n += 1; per.set(r.slab_address, e);
+      per.set(r.slab_address, withRow(per.get(r.slab_address), r));
     }
     return per;
   }, [t.rows]);
-  const totalVol = [...stats.values()].reduce((s, e) => s + e.vol, 0), totalN = [...stats.values()].reduce((s, e) => s + e.n, 0);
+  const totalVol = [...stats.values()].reduce<number | null>((s, e) => (s === null || e.usd === null ? null : s + e.usd), 0), totalN = [...stats.values()].reduce((s, e) => s + e.n, 0);
   const oi = live.reduce((s, it) => s + (openInterestNotional(it) ?? 0n), 0n);
   const count = (g: string) => m.ordered.filter((x) => marketGroup(x) === g).length;
   const settingUp = m.ordered.filter((x) => marketGroup(x) === "pending" && x.trading).length;
   const shownRows = m.ordered.filter((x) => marketGroup(x) === "live" || (stats.get(x.address.toBase58())?.n ?? 0) > 0);
   const hidden = m.ordered.length - shownRows.length;
-  const of = (it: MarketItem) => (t.rows ? stats.get(it.address.toBase58()) ?? { vol: 0, n: 0 } : null);
+  const of = (it: MarketItem) => (t.rows ? stats.get(it.address.toBase58()) ?? { usd: 0, n: 0 } : null);
   const columns: Column<MarketItem>[] = [
     { id: "market", label: "Market", phone: "lead", sort: (it) => m.nameOf(it), cell: (it) => <span className="flex min-w-0 items-center gap-2"><MarketImg it={it} size={18} /><span className="truncate font-medium">{m.nameOf(it)}</span><MarketNotes it={it} /></span> },
     { id: "mark", label: "Mark", phone: "side", cell: (it) => <span className="fig"><MarkPx it={it} /></span> },
     { id: "oi", label: "Open interest", sort: openInterestNotional, cell: (it) => <Figure kind="money" whole v={openInterestNotional(it)} /> },
-    { id: "volume", label: "Volume 24h", sort: (it) => of(it)?.vol, cell: (it) => <Figure kind="money" whole v={of(it)?.vol ?? null} /> },
+    { id: "volume", label: "Volume 24h", sort: (it) => of(it)?.usd, cell: (it) => <Figure kind="money" whole v={of(it)?.usd ?? null} /> },
     { id: "trades", label: "Trades 24h", sort: (it) => of(it)?.n, cell: (it) => <span className="fig">{of(it)?.n ?? "–"}</span> },
     { id: "status", label: "Status", cell: (it) => <StatusBadge it={it} /> },
   ];
