@@ -1,4 +1,5 @@
 import { PublicKey } from "@solana/web3.js";
+import { isFreshAge } from "@/lib/cache-age";
 import { getServiceClient, getServerNetwork } from "@/lib/supabase";
 import { getServerConnection } from "@/lib/server-rpc";
 import { getConfig } from "@/lib/config";
@@ -90,7 +91,7 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
  * Never throws; [] means "no filter".
  */
 export async function getRetiredSlabs(): Promise<string[]> {
-  if (cache && Date.now() - cache.at < CACHE_TTL_MS) return cache.slabs;
+  if (cache && isFreshAge(cache.at, CACHE_TTL_MS)) return cache.slabs;
   if (inflight) return inflight;
   inflight = (async () => {
     try {

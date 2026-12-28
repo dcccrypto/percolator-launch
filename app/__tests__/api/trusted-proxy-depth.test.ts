@@ -93,8 +93,8 @@ describe("getClientIp", () => {
     expect(await ip("0", `${SPOOF}, ${REAL}`, SPOOF)).toBe("unknown");
   });
 
-  it("behind a proxy with no X-Forwarded-For, x-real-ip is still the fallback (#2194)", async () => {
-    expect(await ip(undefined, null, REAL)).toBe(REAL);
+  it("behind a proxy with no X-Forwarded-For, caller-settable x-real-ip is ignored (#3853)", async () => {
+    expect(await ip(undefined, null, REAL)).toBe("unknown");
   });
 });
 

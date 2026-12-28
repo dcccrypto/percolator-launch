@@ -2,10 +2,10 @@
  * Trusted-proxy-aware client IP extractor.
  *
  * Uses `TRUSTED_PROXY_DEPTH` (parsed by lib/trusted-proxy-depth.ts, the same parser
- * middleware.ts uses) to determine how many hops to peel off the `x-forwarded-for` chain
- * (rightmost hop is most-trusted). Behind a proxy (depth > 0) it falls back to `x-real-ip`
- * if the forwarded-for header is absent (and only then), then "unknown". Depth 0 means no proxy, so no
- * forwarded header is trusted at all (#3483) and the result is "unknown".
+ * middleware.ts uses) to pick the client hop from `x-forwarded-for` (rightmost hop is
+ * most-trusted). Fails closed to "unknown" when depth is 0 (#3483), when the chain is
+ * shorter than PROXY_DEPTH, or when the chosen hop is not a valid IP; never reads
+ * caller-settable `x-real-ip` (#3853).
  *
  * What comes back names a CALLER: over IPv6 one connection is given a whole /64, so all of those addresses are one (normalizeAddress).
  */
@@ -29,20 +29,13 @@ export function getClientIp(req: NextRequest): string {
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded) {
     const ips = forwarded.split(",").map((s) => s.trim()).filter(Boolean);
-    // Peel PROXY_DEPTH trusted hops from the right (rightmost = most-trusted,
-    // see file doc comment). Correct index: length - PROXY_DEPTH, clamped to 0.
-    if (ips.length > 0) {
-      const clientIdx = Math.max(0, ips.length - PROXY_DEPTH);
-      const candidate = ips[clientIdx];
+    // Peel PROXY_DEPTH trusted hops from the right; never clamp a short chain to hop 0 (#3853).
+    if (ips.length >= PROXY_DEPTH) {
+      const candidate = ips[ips.length - PROXY_DEPTH];
       const ip = candidate ? bare(candidate) : "";
       if (isValidIp(ip)) return normalizeAddress(ip);
     }
-    // the proxy wrote something here that is no address: another header, which the caller may have written, does not stand in for it
-    return "unknown";
   }
-
-  const realIp = req.headers.get("x-real-ip");
-  if (realIp && isValidIp(realIp)) return normalizeAddress(realIp);
 
   return "unknown";
 }

@@ -5,6 +5,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import type { Redis } from "@upstash/redis";
 import { limitStore } from "@/lib/limit-store";
+import { gateEnabled } from "@/lib/playground-access";
 import {
   SESSION_COOKIE,
   SESSION_COOKIE_OPTIONS,
@@ -31,10 +32,10 @@ function getRedis(): Redis | null {
 }
 
 /**
- * Cross-instance single use via Redis SET NX when configured; otherwise (or on
- * a Redis error) the per-instance memory guard. Falling back rather than
- * refusing is deliberate: replay is already bounded by the 90s token life, and
- * a Redis blip must not lock the cohort out.
+ * Cross-instance single use via Redis SET NX (#3626, crediting #3384 by @Bayyan16).
+ * Fails closed while PLAYGROUND_GATE_ENABLED=true if Redis is missing or unavailable
+ * so a handoff token cannot be replayed across serverless instances; preserves local
+ * memory fallback when the gate is disabled.
  */
 const replayGuard: ReplayGuard = async (mac, ttl) => {
   const r = getRedis();
@@ -46,6 +47,7 @@ const replayGuard: ReplayGuard = async (mac, ttl) => {
       /* fall through */
     }
   }
+  if (gateEnabled()) return false;
   return memoryGuard(mac, ttl);
 };
 
