@@ -8,7 +8,6 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FC 
 import dynamic from "next/dynamic";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
 import { useChartTheme } from "@/hooks/useChartTheme";
-import { chartQueryParam } from "@/lib/chart-engine";
 import { tokenUsd, tokensPer, type Per } from "@/lib/engine/per-token";
 import { expectedFill, priceNow } from "@/lib/engine/addons/seat/cost";
 import { laneFor, pricesKnown } from "@/lib/engine/addons/seat/servers";
@@ -16,7 +15,6 @@ import { mayFast, slotHere } from "@/lib/engine/addons/seat/way-out";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { FEED_AGE } from "@/lib/engine/addons/views/user-price";
-import { selectChartEngine, tvLibraryVersion } from "@/lib/tv/config";
 import { leanLines } from "@/lib/tv/lean/lines";
 import { PriceFeed, candleKind, createLeanProvider, type ChartMarket, type HistoryState } from "@/lib/tv/lean/provider";
 import { chartMarketOf, historyFetch, prefetchHistory } from "@/lib/tv/lean/early";
@@ -28,14 +26,17 @@ import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { fillMarks } from "@/lib/tv/lean/marks";
 import { tokenPxText } from "@/lib/engine/per-token";
+import { engineHere, lightOn, plainChart, tvPanel } from "./chart/ahead";
+import { PHONE, useMedia } from "../terminal/kept";
 import { ChartKey } from "./chart/ChartKey";
 import { ChartPicture } from "./chart/ChartPicture";
 import { MINE } from "../terminal/Trades";
 
 /** the chart's frame at its full size, with the row over it already in its place */
-const Skeleton: FC<{ mint?: string | null }> = ({ mint = null }) => <div data-testid="chart-skeleton" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel md:rounded-panel"><div className="h-[35px] shrink-0 border-b border-line max-md:h-7 max-md:border-0" /><div className="relative min-h-0 flex-1"><ChartPicture mint={mint} /></div></div>;
-const tvPanel = () => import("./chart/LeanTvPanel"), plainChart = () => import("./chart/LeanPlainChart");
+const Skeleton: FC<{ mint?: string | null }> = ({ mint = null }) => <div data-testid="chart-skeleton" className="flex h-full min-h-0 flex-col overflow-hidden bg-panel"><div className="h-[35px] shrink-0 border-b border-line max-md:h-7 max-md:border-0" /><div className="relative min-h-0 flex-1"><ChartPicture mint={mint} /></div></div>;
 const TvPanel = dynamic(() => tvPanel().then((m) => m.LeanTvPanel), { ssr: false, loading: () => <Skeleton /> });
+/** the sheet with every tool, from a phone's light chart. Its code and the library come with the press */
+const FullChart = dynamic(() => tvPanel().then((m) => m.FullChart), { ssr: false, loading: () => <div role="status" aria-label="Opening the full chart" className="fixed inset-0 z-[100] bg-panel" /> });
 const PlainChart = dynamic(() => plainChart().then((m) => m.LeanPlainChart), { ssr: false, loading: () => <Skeleton /> });
 
 /** the feed account's price is repeated as live this long after its read started (reads come every 30 s) */
@@ -132,19 +133,22 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
   const held = pos ? entry : null;
   const lines = useMemo(() => leanLines({ mark: it.markPrice, entry: held, liq, close }, per, kind, theme), [it.markPrice, held, liq, close, per, kind, theme]);
 
-  const [engine, setEngine] = useState(() => selectChartEngine({ libraryVersion: tvLibraryVersion(), envEngine: process.env.NEXT_PUBLIC_CHART_ENGINE, query: chartQueryParam() }));
+  const [engine, setEngine] = useState(engineHere), light = lightOn(engine, useMedia(PHONE)), [full, setFull] = useState(false);
   // the chart's code, the library and the first page of history are asked for side by side, at once: one after the other they took seconds (chart, not money: the bars only)
   useEffect(() => {
-    if (engine === "tv") { void tvPanel().catch(() => {}); void loadTradingView().catch(() => {}); prefetchHistory(market); }
+    if (light) { void plainChart().catch(() => {}); prefetchHistory(market); }
+    else if (engine === "tv") { void tvPanel().catch(() => {}); void loadTradingView().catch(() => {}); prefetchHistory(market); }
     else { void plainChart().catch(() => {}); prefetchHistory(market, "15"); }
-  }, [engine, market]);
-  const fallBack = useCallback((reason: string) => { console.warn(`[chart] TradingView unavailable (${reason}), plain chart shown`); setEngine("lwc"); }, []);
+  }, [engine, light, market]);
+  const fallBack = useCallback((reason: string) => { console.warn(`[chart] TradingView unavailable (${reason}), plain chart shown`); setFull(false); setEngine("lwc"); }, []);
+  // turned to a wide screen with the sheet open: the page's own chart has a sheet of its own
+  useEffect(() => { if (!light) setFull(false); }, [light]);
 
   // the trader's own fills in this market, as signs on the bars. The same read as the table under the chart
   const wallet = useLeanAccount().wallet?.toBase58() ?? null, fills = useIndexerTrades({ trader: wallet, limit: MINE }).rows;
   const marks = useMemo(() => fillMarks(fills?.filter((t) => t.slab_address === slab), per, theme), [fills, slab, per, theme]);
 
-  if (!go) return <Skeleton mint={it.mint} />;
+  if (!go && !light) return <Skeleton mint={it.mint} />;
   const head = <ChartKey kind={ownOnly ? "mark" : kind} history={history} mark={it.markPrice > 0n ? tokenPxText(it.markPrice, per) : undefined} still={stale} />;
   // bars of our own record only are said to be that. CoinGecko's terms: visible wherever its bars are shown
   const foot = ownOnly ? (
@@ -154,8 +158,10 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
       <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener noreferrer" data-testid="coingecko-attribution" className="underline decoration-dotted underline-offset-2">Pool history: Powered by CoinGecko</a>
     </div>
   ) : null;
-  const plain = <PlainChart slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} marks={marks} head={head} foot={foot} />;
+  const plain = <PlainChart slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} marks={marks} head={head} foot={foot} onFull={light ? () => setFull(true) : undefined} />;
   if (engine === "lwc") return plain;
+  // one chart at a time reads the bars: behind the sheet there is none
+  if (light) return full ? <ErrorBoundary label="Chart" fallback={plain}><FullChart slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} marks={marks} head={head} foot={foot} atMark={history === "at-mark"} onFailure={fallBack} onClose={() => setFull(false)} /></ErrorBoundary> : plain;
   return <ErrorBoundary label="Chart" fallback={plain}><TvPanel slab={slab} mint={it.mint ?? null} provider={provider} lines={lines} marks={marks} head={head} foot={foot} atMark={history === "at-mark"} onFailure={fallBack} /></ErrorBoundary>;
 };
 

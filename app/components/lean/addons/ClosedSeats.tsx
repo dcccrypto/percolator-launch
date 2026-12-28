@@ -22,7 +22,7 @@ import { sendLeave } from "@/lib/engine/addons/seat/send-leave";
 import { ownWish, waitsNear, type Step } from "@/lib/engine/addons/seat/way-out";
 import { ASK_LIMIT, ASKED, askSaid, closeSaid, droppedText, NO_PRICE_ENDS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { slotsToText } from "@/lib/engine/slot-time";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 import { AddressLine, BusyButton, MarketLabel, Side } from "@/components/lean/app/kit";
 import { Notice, usd } from "@/components/lean/app/ui";

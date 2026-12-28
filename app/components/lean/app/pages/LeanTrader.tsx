@@ -2,7 +2,7 @@
 
 /** /trader/<wallet> on the Lean engine: public profile of any wallet, from the indexer */
 import { useMemo } from "react";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { useParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
@@ -50,12 +50,12 @@ function Profile({ wallet }: { wallet: string }) {
       </Panel>
       <Panel title="Trades" pad={false}><Trades trader={wallet} limit={50} testid="lean-trader-history" label="Trades of this wallet" /></Panel>
       <Panel title="Markets launched" testid="lean-trader-created" pad={false}>
-        {!m.items ? <p className="px-3 pb-3 text-soft">{m.error ? RETRYING_TEXT : "Loading…"}</p> : created.length === 0 && (listIncomplete(m.items) || feedUnchecked(m.items, wallet)) ? (
-          <p data-testid="lean-trader-created-unread" className="px-3 pb-3 text-soft">This wallet's markets could not be loaded right now. It retries on its own.</p>
+        {!m.items ? <p className="px-4 pb-3 text-soft">{m.error ? RETRYING_TEXT : "Loading…"}</p> : created.length === 0 && (listIncomplete(m.items) || feedUnchecked(m.items, wallet)) ? (
+          <p data-testid="lean-trader-created-unread" className="px-4 pb-3 text-soft">This wallet's markets could not be loaded right now. It retries on its own.</p>
         ) : created.length === 0 ? (
-          <p data-testid="lean-trader-created-empty" className="px-3 pb-3 text-soft">No markets launched by this wallet.</p>
+          <p data-testid="lean-trader-created-empty" className="px-4 pb-3 text-soft">No markets launched by this wallet.</p>
         ) : created.map((it) => (
-          <div key={it.address.toBase58()} data-testid="lean-trader-created-row" className="flex items-center justify-between gap-3 min-h-10 border-t border-line px-3 py-2">
+          <div key={it.address.toBase58()} data-testid="lean-trader-created-row" className="flex items-center justify-between gap-3 min-h-10 border-t border-line px-4 py-2">
             <Link className="font-medium text-ink hover:text-act" href={`/trade/${it.address.toBase58()}`}>{m.nameOf(it)}</Link>
             <div className="min-w-0 flex-1"><MarketNotes it={it} /></div>
             <StatusBadge it={it} />

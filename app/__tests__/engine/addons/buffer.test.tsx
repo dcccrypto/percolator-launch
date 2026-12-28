@@ -72,7 +72,7 @@ it("adding: what is in, the risk and the wait are said before the press, and too
   h.pool = stake({ worth: 250n }).pool; box(); await screen.findByTestId("buffer-amount"); const all = screen.getByTestId("buffer-add").textContent!;
   expect(screen.getByTestId("buffer-total").textContent).toBe("$250.00"); expect(all).toContain("A crash can take all of it."); expect(all).toContain("it pays 60 s after you ask, and not before 10 min after you stake."); expect(submit().disabled).toBe(true);
   typed("0.5"); expect(screen.getByTestId("buffer-problem").textContent).toBe("Stake at least $1."); typed("501"); expect(screen.getByTestId("buffer-problem").textContent).toBe("That is more than your wallet has."); expect(submit().disabled).toBe(true);
-  typed("20"); fireEvent.click(submit()); fireEvent.click(submit()); await waitFor(() => expect(screen.getByTestId("buffer-add-said").textContent).toBe("$20.00 staked.")); expect(h.args.map((a) => a.amount)).toEqual([20n * U]);
+  expect(submit().textContent).toBe("Stake"); typed("20.123456"); expect(submit().textContent).toBe("Stake 20.123456 USDC"); typed("20"); expect(submit().textContent).toBe("Stake $20.00"); fireEvent.click(submit()); fireEvent.click(submit()); await waitFor(() => expect(screen.getByTestId("buffer-add-said").textContent).toBe("$20.00 staked.")); expect(h.args.map((a) => a.amount)).toEqual([20n * U]);
 });
 it("the wait counts from the request; the time a deposit has to stay is only said where it is the longer one", async () => {
   h.pool = stake({ delay: 4_500n }).pool; box(); await screen.findByTestId("buffer-amount"); const all = screen.getByTestId("buffer-add").textContent!;

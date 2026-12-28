@@ -111,6 +111,7 @@ const nextConfig = {
     "192.168.1.*",
     "100.98.227.2", // Tailscale (tailnet) address of the dev machine
     "100.64.*",
+    "devnet.percolator.trade", // the local test rig: this name is mapped to 127.0.0.1 inside its own browser
     "localhost",
     "127.0.0.1",
   ],

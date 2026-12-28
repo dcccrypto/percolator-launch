@@ -6,7 +6,7 @@ import { FC, useCallback, useMemo, useState, useRef, useEffect, useSyncExternalS
 import { useToast } from "@/hooks/useToast";
 import { useMenuDismiss } from "@/hooks/useMenuDismiss";
 import { copyAddress } from "@/lib/copy-address";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { getNetwork } from "@/lib/config";
 import { WalletReadyState } from "@solana/wallet-adapter-base";

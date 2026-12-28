@@ -23,9 +23,9 @@ export const PageShell: FC<{ title: ReactNode; subtitle?: ReactNode; actions?: R
   <Page {...p} sub={subtitle} width={wide === "full" ? "full" : "page"} />;
 
 export const Panel: FC<{ title?: ReactNode; right?: ReactNode; children: ReactNode; testid?: string; className?: string; pad?: boolean }> = ({ title, right, children, testid, className = "", pad = true }) => (
-  <section data-testid={testid} className={`rounded-panel bg-panel ${pad ? "p-3" : ""} ${className}`}>
+  <section data-testid={testid} className={`${pad ? "p-4" : ""} ${className}`}>
     {title || right ? (
-      <div className={`flex items-center justify-between gap-2 ${pad ? "mb-2" : "px-3 pt-3 pb-2"}`}>
+      <div className={`flex items-center justify-between gap-2 ${pad ? "mb-2" : "px-4 pt-3 pb-2"}`}>
         {title ? <h2 className="text-lead font-semibold text-ink">{title}</h2> : <span />}
         {right}
       </div>
@@ -54,10 +54,10 @@ export const ActionStatus: FC<{ status: string | null; error: string | null; /**
     </div>
   ) : null;
 
-export const Empty: FC<{ title: string; children?: ReactNode; testid?: string }> = (p) => <KitEmpty {...p} className="rounded-panel bg-panel" />;
+export const Empty: FC<{ title: string; children?: ReactNode; testid?: string }> = (p) => <KitEmpty {...p} />;
 
 export const ConnectPrompt: FC<{ what: string; testid?: string }> = ({ what, testid = "lean-connect-prompt" }) => (
-  <div data-testid={testid} className="flex flex-col items-center gap-3 rounded-panel bg-panel px-6 py-10 text-center">
+  <div data-testid={testid} className="flex flex-col items-center gap-3 px-6 py-10 text-center">
     <p className="text-soft">Connect a wallet to {what}.</p>
     <ConnectButton />
   </div>
@@ -92,7 +92,7 @@ export const LoadingBox: FC<{ what?: string }> = ({ what = "Loading…" }) => {
   return (
     <>
       {slow && <Notice testid="lean-loading-slow">The network is busy. Still trying.</Notice>}
-      <div data-testid="lean-loading" role="status" className={`${slow ? "mt-3 " : ""}grid h-40 place-items-center rounded-panel bg-panel text-soft`}><span className="animate-pulse motion-reduce:animate-none">{what}</span></div>
+      <div data-testid="lean-loading" role="status" className={`${slow ? "mt-3 " : ""}grid h-40 place-items-center text-soft`}><span className="animate-pulse motion-reduce:animate-none">{what}</span></div>
     </>
   );
 };
@@ -117,7 +117,7 @@ export const LookNote: FC<{ m: { isEarly?: boolean; earlyAt?: number | undefined
   const age = now - m.earlyAt;
   if (!m.failing && age < MAX_TOTAL_AGE_MS) return null;
   // no role="status": the age changes every second and a screen reader would read it out every second
-  return <div data-testid="lean-updating" className="rounded-panel bg-panel px-3 py-1.5 text-label text-soft">Updating. Prices from {spanWords(age)} ago.</div>;
+  return <div data-testid="lean-updating" className="px-4 py-1.5 text-label text-soft">Updating. Prices from {spanWords(age)} ago.</div>;
 };
 
 /** shown by every Lean page while the deployment manifest loads or when it fails */

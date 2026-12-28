@@ -79,7 +79,7 @@ const Row: FC<{ it: MarketItem; worth?: bigint; name: string; here: boolean; twi
   const mine = it.position ? <span className={it.position.side === "long" ? "text-long" : "text-short"}>{it.position.side === "long" ? "Long" : "Short"} <span className="fig">{moneyText(worth ?? it.position.notional)}</span></span> : null;
   const note = marketGroup(it) !== "live" ? "Not trading" : openBlockLine(it) ? "Closes only" : null;
   return (
-    <li ref={at} className={`group relative grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-2 px-3 ${more ? "py-1" : "py-[7px]"} transition-colors duration-[120ms] ${here ? "bg-act-soft shadow-[inset_2px_0_var(--act)]" : "hover:bg-raised"}`}>
+    <li ref={at} className={`group relative grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-2 px-3 ${more ? "py-1" : "py-[7px]"} transition-colors duration-[120ms] ${here ? "bg-raised shadow-[inset_3px_0_var(--text)]" : "hover:bg-raised"}`}>
       <span className="relative size-6">
         {more ? <span aria-hidden="true" className="absolute inset-y-[-4px] left-1/2 w-px bg-line-strong" /> : <MarketImg it={it} size={24} />}
         {/* the star lies over the picture while the row is pointed at, so the row needs no place for it */}

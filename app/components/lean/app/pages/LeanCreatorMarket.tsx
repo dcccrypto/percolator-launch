@@ -131,14 +131,14 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
         </Card>
         {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} waits={mine ? feesOf(mine).toVault : 0n} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
         <Card title="Against the vault" testid="creator-against" className="max-lg:order-4">
-          <div className="px-3 pb-2">
+          <div className="px-4 pb-2">
             <Facts>
               <Fact label={<span className="text-long">Long</span>} testid="creator-long">{held ? moneyText(worthOf(held.long, mark)) : "–"}</Fact>
               <Fact label={<span className="text-short">Short</span>} testid="creator-short">{held ? moneyText(worthOf(held.short, mark)) : "–"}</Fact>
             </Facts>
           </div>
           {holders?.length ? <Holders rows={holders} tokens={(u) => `${tokenQtyText(u, per)} ${it.asset ?? "tokens"}`} price={(p) => tokenPxText(p, per)} value={(u) => worthOf(u, mark)} you={wallet?.toBase58() ?? null} />
-            : held && held.long === 0n && held.short === 0n ? <p className="px-3 pb-3 text-soft">Nobody holds a position now.</p> : trades.enabled && !trades.rows && !trades.error ? <Rows n={2} h={40} /> : null}
+            : held && held.long === 0n && held.short === 0n ? <p className="px-4 pb-3 text-soft">Nobody holds a position now.</p> : trades.enabled && !trades.rows && !trades.error ? <Rows n={2} h={40} /> : null}
         </Card>
       </div>
 

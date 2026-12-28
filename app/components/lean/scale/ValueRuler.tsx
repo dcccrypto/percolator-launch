@@ -1,0 +1,45 @@
+"use client";
+/**
+ * The ruler lying down, for one amount of money: the vault of a new market. Pulled anywhere on it, with the arrow keys, or set by what is typed elsewhere on the page (then `value` may lie
+ * between two stops or beyond the ends: the mark stands at the end and the figure stays what was typed).
+ */
+import { useRef, type FC, type PointerEvent as Press } from "react";
+import { ringIn } from "../kit/base";
+import { moneyText } from "../kit/figures";
+import { logAt, logTicks, logValue, nextStop, roundTwo } from "./strip-math";
+
+export interface ValueMark { at: number; title: string; /** beside a wide screen's title */ text?: string }
+export const ValueRuler: FC<{
+  label: string; min: number; max: number; value: number; onChange: (v: number) => void; /** where the arrow keys stop */ stops: readonly number[];
+  /** what begins at an amount: 3× from $5,000 */ marks?: readonly ValueMark[]; /** from here on it warns */ warnFrom?: number; say?: (v: number) => string; disabled?: boolean; testid: string; className?: string;
+}> = ({ label, min, max, value, onChange, stops, marks = [], warnFrom, say = (v) => moneyText(v, { whole: true }), disabled, testid, className = "" }) => {
+  const held = useRef<number | null>(null), at = (v: number) => logAt(v, min, max);
+  // the scale keeps 28 px (left-7, right-7) on both sides so that the figures of its ends are whole
+  const under = (e: Press<HTMLElement>) => { const b = e.currentTarget.getBoundingClientRect(), pad = 28; return roundTwo(logValue((e.clientX - b.left - pad) / Math.max(1, b.width - 2 * pad), min, max), min, max); };
+  const send = (v: number) => { if (v !== value && !disabled) onChange(v); };
+  const keys: Record<string, () => number> = { ArrowRight: () => nextStop(stops, value, 1), ArrowUp: () => nextStop(stops, value, 1), ArrowLeft: () => nextStop(stops, value, -1), ArrowDown: () => nextStop(stops, value, -1), Home: () => min, End: () => max };
+  const mine = at(value), warm = warnFrom !== undefined && value > warnFrom;
+  return (
+    <div role="slider" tabIndex={disabled ? -1 : 0} data-testid={testid} aria-label={label} aria-valuemin={min} aria-valuemax={max} aria-valuenow={Math.min(max, Math.max(min, value))} aria-valuetext={say(value)} aria-disabled={disabled || undefined}
+      onKeyDown={(e) => { const k = keys[e.key]; if (!k || disabled) return; e.preventDefault(); send(k()); }}
+      onPointerDown={(e) => { if (disabled || e.button > 0) return; held.current = e.pointerId; try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ } send(under(e)); }}
+      onPointerMove={(e) => { if (held.current === e.pointerId) send(under(e)); }} onPointerUp={() => { held.current = null; }} onPointerCancel={() => { held.current = null; }}
+      style={{ touchAction: "pan-y" }} className={`relative h-[124px] w-full select-none overflow-hidden bg-rule text-rule-ink max-md:h-[104px] ${disabled ? "cursor-not-allowed opacity-60" : "cursor-ew-resize"} ${ringIn} ${className}`}>
+      <div aria-hidden="true" className="absolute inset-y-0 left-7 right-7">
+        {warnFrom !== undefined && at(warnFrom) < 1 ? <span data-mark="warn" className="k-dead absolute inset-y-0 -right-7" style={{ left: `${at(warnFrom) * 100}%` }} /> : null}
+        {logTicks(min, max).map(({ v, lead }) => {
+          const p = at(v), near = Math.abs(p - mine) < 0.035;
+          return (
+            <span key={v}>
+              <span className={`absolute top-0 w-px -translate-x-1/2 ${lead ? "h-6 bg-rule-ink max-md:h-5" : "h-3 bg-rule-soft max-md:h-2"}`} style={{ left: `${p * 100}%` }} />
+              {/* the figure under the mark gives way: the amount is written large on the page already. On a phone only the tens */}
+              {lead ? <span className={`fig absolute top-7 -translate-x-1/2 text-label font-medium max-md:top-6 ${near ? "opacity-0" : ""} ${String(v).startsWith("1") ? "" : "max-md:hidden"}`} style={{ left: `${p * 100}%` }}>{moneyText(v, { short: true, whole: true })}</span> : null}
+            </span>
+          );
+        })}
+        {marks.map((m) => <span key={m.title} data-mark={m.title} className={`absolute bottom-0 flex h-10 flex-col justify-end border-l pb-1.5 pl-2 ${value >= m.at ? "border-rule-ink" : "border-rule-soft text-rule-soft"}`} style={{ left: `${at(m.at) * 100}%` }}><b className="text-lead font-semibold leading-tight">{m.title}</b>{m.text ? <span className="whitespace-nowrap text-label max-md:hidden">{m.text}</span> : null}</span>)}
+        <span data-mark="value" className={`absolute inset-y-0 w-1 -translate-x-1/2 ${warm ? "bg-rule-short" : "bg-rule-you"}`} style={{ left: `${mine * 100}%` }}><span className="absolute left-1/2 top-11 size-5 -translate-x-1/2 bg-inherit max-md:top-9 max-md:size-6" /></span>
+      </div>
+    </div>
+  );
+};

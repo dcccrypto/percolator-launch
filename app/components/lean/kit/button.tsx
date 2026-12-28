@@ -6,19 +6,19 @@
  * It never changes its size: while it works its label keeps the place, and what stops it is said in it (`why`), not beside it.
  */
 import { forwardRef, type ButtonHTMLAttributes, type FC, type ReactNode } from "react";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { Icon, Spinner, reach, ring, type IconName } from "./base";
 
 export type ButtonKind = "act" | "long" | "short" | "plain" | "quiet" | "danger";
 export type ButtonSize = "s" | "m" | "l";
 const KIND: Record<ButtonKind, string> = {
   act: "bg-act text-on-act hover:bg-act-hover", long: "bg-long text-on-long hover:bg-long-hover", short: "bg-short text-on-short hover:bg-short-hover",
-  plain: "border border-line-strong text-ink hover:bg-raised hover:border-mark", quiet: "text-soft hover:text-ink hover:bg-raised", danger: "border border-short/40 text-short hover:bg-short/10",
+  plain: "border border-line text-ink hover:border-mark", quiet: "text-soft hover:text-ink hover:bg-raised", danger: "border border-short/40 text-short hover:bg-short/10",
 };
 const OFF = "disabled:cursor-not-allowed disabled:border-transparent disabled:bg-raised disabled:text-soft";
-/** s 28 px for a row of a table (its press area is 40), m 36 (40 on a phone), l 44 for the one that decides */
+/** s 28 px for a row of a table (its press area is 40), m 36 (40 on a phone), l 50 for the one that decides */
 const SIZE: Record<ButtonSize, string> = {
-  s: "h-7 px-2.5 text-[12px] font-medium relative before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-['']", m: "h-9 px-3.5 text-body font-medium max-md:h-10", l: "h-11 px-4 text-[14px] leading-5 font-semibold",
+  s: "h-7 px-2.5 text-[12px] font-medium relative before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-['']", m: "h-9 px-3.5 text-body font-medium max-md:h-10", l: "h-[50px] px-4 text-[16px] leading-5 font-semibold",
 };
 export const buttonCls = (kind: ButtonKind = "plain", size: ButtonSize = "m", full?: boolean): string =>
   `inline-flex shrink-0 cursor-pointer select-none items-center font-sans tracking-normal justify-center gap-1.5 whitespace-nowrap rounded-btn transition-[background-color,border-color,color,opacity] duration-[120ms] active:opacity-85 ${KIND[kind]} ${SIZE[size]} ${full ? "w-full min-w-0" : ""} ${ring}`;
@@ -29,11 +29,13 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   /** why it cannot be pressed, in the button instead of its label: "Enter an amount". Given = off */ why?: string | null;
 }
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(({ kind, size, full, icon, busy = false, busyText, busyLabel = "Working", why, disabled, children, className = "", type = "button", ...rest }, ref) => (
-  <button data-k="button" {...rest} ref={ref} type={type} disabled={disabled || busy || !!why} aria-busy={busy || undefined} className={`${buttonCls(kind, size, full)} ${busy ? "cursor-progress" : OFF} ${className}`}>
+  <button data-k="button" {...rest} ref={ref} type={type} disabled={disabled || busy || !!why} aria-busy={busy || undefined} className={`${buttonCls(kind, size, full)} ${busy ? "relative cursor-progress" : OFF} ${className}`}>
     <span className="grid min-w-0 place-items-center [&>*]:col-start-1 [&>*]:row-start-1">
       <span className={`inline-flex min-w-0 max-w-full items-center gap-1.5 ${busy ? "invisible" : ""}`}>{icon ? <Icon name={icon} size={size === "s" ? 14 : 16} /> : null}<span className={full ? "truncate" : undefined}>{why || children}</span></span>
-      {busy ? <span className="flex min-w-0 max-w-full items-center justify-center gap-2"><Spinner />{busyText ? <span className="truncate">{busyText}</span> : <span className="sr-only">{busyLabel}</span>}</span> : null}
+      {busy ? <span className="flex min-w-0 max-w-full items-center justify-center gap-2">{busyText ? <span className="truncate">{busyText}</span> : <><Spinner /><span className="sr-only">{busyLabel}</span></>}</span> : null}
     </span>
+    {/* work is on its way: ticks run along its lower edge, on the ruler's own measure */}
+    {busy && busyText ? <span aria-hidden="true" className="k-ticks pointer-events-none absolute inset-x-0 bottom-0 rounded-b-btn opacity-70" /> : null}
   </button>
 ));
 Button.displayName = "Button";

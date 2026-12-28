@@ -5,7 +5,7 @@
  * cannot have a market is said beside that token (TokenPicker).
  */
 import { FC } from "react";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { type TokenResult } from "@/lib/feeds/client";
 import { RULES } from "@/lib/feeds/rules";
 import { slotsToText } from "@/lib/engine/slot-time";

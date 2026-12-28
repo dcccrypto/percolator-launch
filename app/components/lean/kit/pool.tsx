@@ -1,6 +1,7 @@
 "use client";
 /**
- * The pool meter: how much room each side of a market has now. One bar for all the pool can stand behind: long from the left, short from the right, bright what is taken, pale what is free.
+ * The vault bar: how much room each side of a market has now. Zero is in the middle; what is taken grows outward from it, long to the left, short to the right, and pale beyond it stands what is free.
+ * Both halves have one measure: a side with less room is a shorter bar. An order that is being typed (`own`) grows on top of what is taken, in purple: it is yours.
  * What is not known is grey and a dash. Never computes a limit: the page hands in what the program allows.
  */
 import type { FC, ReactNode } from "react";
@@ -10,27 +11,39 @@ import { Fact, Facts } from "./figure";
 
 export interface PoolFigures { /** all in atoms of USDC; null = not known, undefined = on its way */ longUsed: bigint | null | undefined; longRoom: bigint | null | undefined; shortUsed: bigint | null | undefined; shortRoom: bigint | null | undefined }
 const n = (v: bigint | null | undefined): number => (v == null || v < 0n ? 0 : Number(v));
-/** the four parts of the bar in per cent; null when a side is not known. What is there but tiny keeps a sliver */
-export function poolParts(p: PoolFigures): [number, number, number, number] | null {
-  const v = [p.longUsed, p.longRoom, p.shortRoom, p.shortUsed];
-  if (v.some((x) => x == null)) return null;
-  const all = v.map(n), sum = all.reduce((a, b) => a + b, 0);
-  if (sum === 0) return null;
-  const least = all.map((x) => (x === 0 ? 0 : Math.max(2, (x / sum) * 100))), over = least.reduce((a, b) => a + b, 0);
-  return least.map((x) => (x / over) * 100) as [number, number, number, number];
+/** the order being typed, for its side */
+export interface OwnSize { long: boolean; size: bigint }
+/** a half of the bar in per cent of it: taken, the own order, free. What is there but tiny keeps a sliver */
+export type PoolHalf = readonly [taken: number, own: number, free: number];
+/** both halves; null when a side is not known, or when there is nothing on either */
+export function poolParts(p: PoolFigures, own?: OwnSize | null): { long: PoolHalf; short: PoolHalf } | null {
+  if ([p.longUsed, p.longRoom, p.shortUsed, p.shortRoom].some((x) => x == null)) return null;
+  const most = Math.max(n(p.longUsed) + n(p.longRoom), n(p.shortUsed) + n(p.shortRoom));
+  if (most === 0) return null;
+  const half = (used: number, room: number, mine: number): PoolHalf => {
+    // an order over the room takes the room and no more: the button says what fits
+    const o = Math.min(mine, room), least = [used, o, room - o].map((x) => (x <= 0 ? 0 : Math.max(2, (x / most) * 100))), over = Math.max(100, least.reduce((a, b) => a + b, 0)) / 100;
+    return [least[0]! / over, least[1]! / over, least[2]! / over];
+  };
+  return { long: half(n(p.longUsed), n(p.longRoom), own?.long ? n(own.size) : 0), short: half(n(p.shortUsed), n(p.shortRoom), own && !own.long ? n(own.size) : 0) };
 }
 /** the bar alone: small in a list */
-export const PoolBar: FC<PoolFigures & { h?: number; className?: string }> = ({ h = 8, className = "", ...p }) => {
-  const parts = poolParts(p), wait = p.longRoom === undefined;
-  const words = parts ? `Long ${moneyText(p.longUsed)} taken, room ${moneyText(p.longRoom)}. Short ${moneyText(p.shortUsed)} taken, room ${moneyText(p.shortRoom)}.` : wait ? "Loading" : "Room not known";
+export const PoolBar: FC<PoolFigures & { own?: OwnSize | null; h?: number; className?: string }> = ({ h = 8, className = "", own, ...p }) => {
+  const parts = poolParts(p, own), wait = p.longRoom === undefined;
+  const words = parts ? `Long ${moneyText(p.longUsed)} taken, room ${moneyText(p.longRoom)}. Short ${moneyText(p.shortUsed)} taken, room ${moneyText(p.shortRoom)}.${own && own.size > 0n ? ` This order: ${moneyText(own.size)}.` : ""}` : wait ? "Loading" : "Room not known";
+  const side = (half: PoolHalf, long: boolean) => (
+    <span className={`flex w-1/2 bg-raised ${long ? "flex-row-reverse" : ""}`}>
+      {half.map((w, i) => (w > 0 ? <span key={i} data-part={["taken", "own", "free"][i]} style={{ width: `${w}%` }} className={`transition-[width] duration-200 motion-reduce:transition-none ${i === 1 ? "bg-act" : long ? (i === 0 ? "bg-long" : "bg-long/25") : i === 0 ? "bg-short" : "bg-short/25"}`} /> : null))}
+    </span>
+  );
   return (
-    <span role="img" aria-label={words} title={parts ? words : undefined} style={{ height: h }} className={`flex w-full gap-0.5 ${className}`}>
-      {parts ? parts.map((w, i) => (w > 0 ? <span key={i} style={{ width: `${w}%` }} className={`rounded-[2px] transition-[width] duration-200 ${["bg-long", "bg-long/25", "bg-short/25", "bg-short"][i]} ${i === 2 ? "ml-0.5" : ""}`} /> : null)) : <span className={`w-full rounded-[2px] bg-line ${wait ? "animate-pulse motion-reduce:animate-none" : ""}`} />}
+    <span role="img" aria-label={words} title={parts ? words : undefined} style={{ height: h }} className={`relative flex w-full ${className}`}>
+      {parts ? <>{side(parts.long, true)}{side(parts.short, false)}<span aria-hidden="true" data-mark="zero" className="absolute -inset-y-0.5 left-1/2 w-px -translate-x-1/2 bg-ink" /></> : <span className={`w-full bg-line ${wait ? "animate-pulse motion-reduce:animate-none" : ""}`} />}
     </span>
   );
 };
 /** the whole meter. `size` s: bar and room, for a row or a card; m: on the ticket; l: the creator's page, with what is taken */
-export const PoolMeter: FC<PoolFigures & { pool: bigint | null | undefined; size?: "s" | "m" | "l"; /** what else stands under it: spread, size cost, loss buffer, as Fact rows */ children?: ReactNode; testid?: string; title?: ReactNode }> = ({ pool, size = "m", children, testid, title = "Vault", ...p }) => {
+export const PoolMeter: FC<PoolFigures & { own?: OwnSize | null; pool: bigint | null | undefined; size?: "s" | "m" | "l"; /** what else stands under it: spread, size cost, loss buffer, as Fact rows */ children?: ReactNode; testid?: string; title?: ReactNode }> = ({ pool, size = "m", children, testid, title = "Vault", ...p }) => {
   const room = (v: bigint | null | undefined) => (v !== null && v !== undefined && v <= 0n ? "full" : <span className="fig">{moneyText(v, { whole: true })}</span>);
   return (
     <div data-testid={testid}>

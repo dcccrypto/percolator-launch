@@ -1,7 +1,7 @@
 "use client";
 
 /** /earn/risk on a Lean build: the known risks in plain words (text in LeanEarnRiskText.ts). */
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { PageShell, Panel } from "../ui";
 import { READ_FIRST, RISK_SECTIONS } from "./LeanEarnRiskText";
 

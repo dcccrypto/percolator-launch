@@ -1,24 +1,24 @@
 "use client";
 
 /**
- * /stake: the wallet's stakes on top, then every market's insurance fund, then the vaults. Stake and Withdraw are the loss buffer's own panel (BufferPanel.tsx), opened from a row.
+ * /stake: the wallet's stakes on top if it has any, then every market's insurance fund as a length against what traders hold there, then the vaults, folded. Stake and Withdraw are the loss buffer's own panel (BufferPanel.tsx), opened from a row.
  * A vault is the money traders trade against; only its owner moves it (/my-markets/<market>). Fees and the yearly figure come from the recorded history and are shown or left out,
  * never guessed (lib/engine/addons/views/stake.ts).
  */
-import { useMemo, useState } from "react";
+import { useMemo, useState, type FC, type ReactNode } from "react";
 import useSWR from "swr";
 import { STATUS } from "@percolator/lean";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { indexerUrl } from "@/lib/engine/indexer-url";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { slotsToText } from "@/lib/engine/slot-time";
-import { FUND_FINE, PAST_SAYS, ROWS_ASKED, STAKE_SAYS, TWO_POTS, VAULTS_SAYS, feesOfWeek, readFunds, bornOf, yearlyPct, waitOf, type FeeRow, type Fund } from "@/lib/engine/addons/views/stake";
+import { FUND_FINE, PAST_SAYS, ROWS_ASKED, STAKE_SAYS, TWO_POTS, VAULTS_SAYS, WEEK_MS, feesOfWeek, readFunds, bornOf, yearlyPct, waitOf, type FeeRow, type Fund } from "@/lib/engine/addons/views/stake";
 import { BufferBlock, BufferStakes, useBuffers } from "../../addons/BufferPanel";
 import { pct } from "../../addons/fee-words";
 import { stakeNow } from "@/lib/engine/addons/buffer";
-import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, Empty, Help, MarketLabel, Notice, Page, Rows, moneyText, percentText, type Column } from "../../kit";
+import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, Empty, Icon, Help, MarketLabel, Page, moneyText, percentText, ringIn, type Column } from "../../kit";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
-import { StatusBadge, useOrderedMarkets } from "../shared";
+import { StatusBadge, openInterestNotional, useOrderedMarkets } from "../shared";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { DeploymentGate } from "../ui";
 import { useNamed } from "./portfolio/names";
@@ -47,8 +47,21 @@ function useFundHistory(funds: readonly Fund[] | undefined) {
 }
 
 type Item = Parameters<typeof StatusBadge>[0]["it"];
-interface Row { v: Fund; id: string; name: string; mint: string | null; asset?: string | null; ended: boolean; item: Item; /** undefined = on its way */ mine: bigint | null | undefined; week: Week | undefined; yearly: number | null }
+interface Row { v: Fund; id: string; name: string; mint: string | null; asset?: string | null; ended: boolean; item: Item; /** undefined = on its way */ mine: bigint | null | undefined; week: Week | undefined; yearly: number | null; /** what traders hold in this market now, on the larger side; null = not known */ open: bigint | null }
 interface VaultRow { id: string; name: string; mint: string | null; asset?: string | null; size: bigint | null; ended: boolean; who: "you" | "creator" | "other"; owner: string; item: Item }
+/** a fund as a length, all funds with one measure: the bar is what is in it, purple what of it is yours; the mark is what traders hold in its market, on the larger side */
+const FundBar: FC<{ money: bigint; mine: bigint | null; open: bigint | null; most: number }> = ({ money, mine, open, most }) => {
+  const at = (v: bigint) => `${Math.min(100, (Number(v) / most) * 100).toFixed(2)}%`, own = mine && mine > 0n ? (mine < money ? mine : money) : 0n;
+  const say = `${moneyText(money)} in the fund${own > 0n ? `, ${moneyText(own)} of it yours` : ""}. ${open === null ? "Open positions are not known." : `Open positions: ${moneyText(open)} on the larger side.`}`;
+  return (
+    <span data-testid="fund-bar" role="img" aria-label={say} title={say} className="relative block h-5">
+      <span className="absolute inset-x-0 top-1/2 h-px bg-line" />
+      <span className="absolute left-0 top-1/2 h-1.5 -translate-y-1/2 bg-soft" style={{ width: at(money) }} />
+      {own > 0n ? <span className="absolute left-0 top-1/2 h-1.5 -translate-y-1/2 bg-act" style={{ width: at(own) }} /> : null}
+      {open === null ? null : <span data-mark="open" className="absolute inset-y-0 w-px -translate-x-1/2 bg-ink" style={{ left: at(open) }} />}
+    </span>
+  );
+};
 const ask = (undef: unknown) => (undef === undefined ? "…" : "–");
 
 export default function LeanStake() {
@@ -66,19 +79,27 @@ export default function LeanStake() {
     const n = named(id), held = stakes.data?.rows.filter((s) => s.pool.market.equals(v.market));
     const mine = !wallet ? 0n : !held ? (stakes.error ? null : undefined) : !held.length && stakes.data!.unread ? null : held.reduce((a, s) => a + stakeNow(s), 0n);
     const week = !v.payer || history.unknown ? null : history.data ? history.data.week.get(id) : undefined;
-    return [{ v, id, name: n.name, mint: n.mint ?? it.mint ?? null, asset: it.asset, ended: v.shut === "ending", item: it, mine, week, yearly: yearlyPct(week, v.money, history.data?.born.get(id), history.data?.now ?? 0) }];
+    return [{ v, id, name: n.name, mint: n.mint ?? it.mint ?? null, asset: it.asset, ended: v.shut === "ending", item: it, mine, week, yearly: yearlyPct(week, v.money, history.data?.born.get(id), history.data?.now ?? 0), open: openInterestNotional(it) }];
   }).sort((a, b) => Number(a.ended) - Number(b.ended) || (b.v.money > a.v.money ? 1 : b.v.money < a.v.money ? -1 : 0)) : undefined;
 
-  const market = (r: { id: string; name: string; mint: string | null; asset?: string | null; ended: boolean; item: Item }, testid: string) => <MarketLabel it={{ mint: r.mint ?? undefined, asset: r.asset ?? r.name }} name={r.name} href={`/trade/${r.id}`} size={24} testid={testid} side={r.ended ? <StatusBadge it={r.item} /> : undefined} />;
+  const market = (r: { id: string; name: string; mint: string | null; asset?: string | null; ended: boolean; item: Item }, testid: string, sub?: ReactNode) => <MarketLabel it={{ mint: r.mint ?? undefined, asset: r.asset ?? r.name }} name={r.name} href={`/trade/${r.id}`} size={24} testid={testid} sub={sub} side={r.ended ? <StatusBadge it={r.item} /> : undefined} />;
+  // what is the same for every fund is said once under the list, not eight times in it; a column in which nobody has a figure is not drawn
+  const one = (of: (f: Fund) => bigint | null): bigint | null => { const l = (rows ?? []).filter((r) => !r.ended).map((r) => of(r.v)); return l.length && l.every((x) => x !== null && x === l[0]) ? l[0]! : null; };
+  const share = one((f) => f.shareBps), wait = one(waitOf), paid = !rows || rows.some((r) => r.week !== null), held = !!wallet && !!rows?.some((r) => r.mine === null || (r.mine !== undefined && r.mine > 0n));
+  const young = (r: Row) => { const born = history.data?.born.get(r.id); return !!r.week && born !== undefined && history.data!.now - born < WEEK_MS; };
+  const most = Math.max(1, ...(rows ?? []).map((r) => Math.max(Number(r.v.money), Number(r.open ?? 0n))));
   const cols: Column<Row>[] = [
-    { id: "market", label: "Market", phone: "lead", cell: (r) => market(r, "fund-market") },
-    { id: "money", label: "In the fund", phone: "side", sort: (r) => r.v.money, cell: (r) => <span data-testid="fund-money" className="fig">{moneyText(r.v.money)}<span className="block font-sans text-label text-soft md:hidden">in the fund</span></span> },
-    ...(wallet ? [{ id: "mine", label: "Your stake", sort: (r: Row) => r.mine ?? null, cell: (r: Row) => <span data-testid="fund-mine" className="fig">{r.mine === undefined ? "…" : r.mine === null ? "–" : r.mine > 0n ? moneyText(r.mine) : "–"}</span> }] : []),
-    { id: "share", label: "Share of fees", sort: (r) => r.v.shareBps, cell: (r) => <span data-testid="fund-share" className="fig">{r.v.shareBps === null ? "–" : pct(r.v.shareBps)}</span> },
-    { id: "week", label: "Fees, 7 days", sort: (r) => r.week?.sum ?? null, cell: (r) => <span data-testid="fund-week" className="fig">{r.week ? `${r.week.atLeast ? "over " : ""}${moneyText(r.week.sum)}` : ask(r.week)}</span> },
-    { id: "yearly", label: "Yearly, past", title: PAST_SAYS, sort: (r) => r.yearly, cell: (r) => <span data-testid="fund-yearly" className="fig">{r.yearly === null ? "–" : percentText(r.yearly, { dp: 1 })}</span> },
-    { id: "wait", label: "Withdraw takes", from: "lg", title: "The least time that money staked now stays: it counts from when you ask, and from your last stake", sort: (r) => waitOf(r.v), cell: (r) => <span data-testid="fund-wait">{slotsToText(waitOf(r.v))}</span> },
-    { id: "go", label: "", phone: "end", cell: (r) => <Button size="s" kind={r.v.shut ? "quiet" : "plain"} data-testid="fund-open" onClick={() => setOpen(r.id)}>{r.v.shut ? "Open" : "Stake"}</Button> },
+    { id: "market", label: "Market", phone: "lead", cell: (r) => market(r, "fund-market", <span className="md:hidden"><span className="fig text-ink">{moneyText(r.v.money)}</span> in the fund</span>) },
+    { id: "money", label: "In the fund", phone: "hide", sort: (r) => r.v.money, cell: (r) => <span data-testid="fund-money" className="fig font-medium">{moneyText(r.v.money)}</span> },
+    { id: "against", label: <>against open positions <span aria-hidden="true" className="ml-1 inline-block h-3 w-px bg-ink align-[-2px]" /></>, align: "left", width: "32%", phone: "hide", from: "lg", cell: (r) => <FundBar money={r.v.money} mine={r.mine ?? null} open={r.open} most={most} /> },
+    ...(paid ? [
+      { id: "week", label: "Fees, 7 days", sort: (r: Row) => r.week?.sum ?? null, cell: (r: Row) => <span data-testid="fund-week" className="fig">{r.week ? `${r.week.atLeast ? "over " : ""}${moneyText(r.week.sum)}` : ask(r.week)}</span> },
+      { id: "yearly", label: "A year at that rate", title: PAST_SAYS, sort: (r: Row) => r.yearly, cell: (r: Row) => <span data-testid="fund-yearly" className="fig">{r.yearly !== null ? percentText(r.yearly, { dp: 1 }) : young(r) ? <span className="text-soft">after 7 days</span> : ask(r.week)}</span> },
+    ] : []),
+    ...(rows && share === null ? [{ id: "share", label: "Share of fees", sort: (r: Row) => r.v.shareBps, cell: (r: Row) => <span data-testid="fund-share" className="fig">{r.v.shareBps === null ? "–" : pct(r.v.shareBps)}</span> }] : []),
+    ...(rows && wait === null ? [{ id: "wait", label: "Withdraw takes", from: "lg" as const, title: "The least time that money staked now stays: it counts from when you ask, and from your last stake", sort: (r: Row) => waitOf(r.v), cell: (r: Row) => <span data-testid="fund-wait">{slotsToText(waitOf(r.v))}</span> }] : []),
+    ...(held ? [{ id: "mine", label: "Your stake", sort: (r: Row) => r.mine ?? null, cell: (r: Row) => <span data-testid="fund-mine" className="fig font-medium">{r.mine === undefined ? "…" : r.mine === null ? "–" : r.mine > 0n ? moneyText(r.mine) : "–"}</span> }] : []),
+    { id: "go", label: <span className="sr-only">Stake</span>, phone: "side", stick: true, cell: (r) => <Button size="s" className="min-w-[64px]" kind={r.v.shut ? "quiet" : "plain"} data-testid="fund-open" onClick={() => setOpen(r.id)}>{r.v.shut ? "Open" : r.mine ? "Manage" : "Stake"}</Button> },
   ];
   const chosen = rows?.find((r) => r.id === open);
 
@@ -99,26 +120,34 @@ export default function LeanStake() {
   return (
     <Page testid="stake-page" title="Stake" sub={<span data-testid="stake-says">{STAKE_SAYS}</span>} width="page">
       <DeploymentGate error={app.error} ready={!!app.adapter}>
-        {!wallet ? <Notice testid="stake-connect" action={<ConnectButton />}>Connect a wallet to see your stakes.</Notice>
-          : !stakes.data && !stakes.error ? <Card title="Your stakes" testid="stake-mine-loading"><Rows n={1} /></Card>
-          : <BufferStakes ctx={ctx} wallet={wallet} named={named} heading="Your stakes" empty={<Card title="Your stakes" testid="stake-mine-none" pad><p className="text-soft">You have no stake in an insurance fund yet.</p></Card>} />}
+        {/* a wallet with a stake sees it first, with its buttons; without one there is nothing to say */}
+        {wallet ? <BufferStakes ctx={ctx} wallet={wallet} named={named} heading="Your stakes" /> : null}
         <Card title={<>Insurance funds <Help label="how a fund works" testid="stake-fine">{FUND_FINE}</Help></>} testid="stake-funds">
-          {(read.error && !read.data) || (m.error && !items) ? <p data-testid="stake-error" className="px-3 pb-3 text-warn">The insurance funds could not be read. Trying again.</p>
+          {(read.error && !read.data) || (m.error && !items) ? <p data-testid="stake-error" className="px-4 pb-3 text-warn">The insurance funds could not be read. Trying again.</p>
             : <DataTable label="Insurance funds" rows={rows} columns={cols} rowKey={(r) => r.id} rowTestid="fund-row" rowProps={(r) => ({ "data-market": r.id })} onRow={(r) => setOpen(r.id)} loading={3}
                 empty={<Empty testid="stake-none" title="No market has an insurance fund yet." action={<ButtonLink href="/create" size="s">Launch a market</ButtonLink>} />} />}
-          {read.data?.unread ? <p data-testid="stake-unread" className="px-3 pb-3 text-label text-warn">Some insurance funds could not be read. Trying again.</p> : null}
-          {rows?.length ? <p data-testid="stake-past" className="border-t border-line px-3 py-2 text-label text-soft">Yearly is the past 7 days, not a promise.<span className="ml-1 inline-flex align-middle"><Help label="how the yearly figure is made">{PAST_SAYS} A market younger than 7 days has none.</Help></span></p> : null}
+          {read.data?.unread ? <p data-testid="stake-unread" className="border-t border-line px-4 py-3 text-label text-warn">Some insurance funds could not be read. Trying again.</p> : null}
+          {rows?.length ? (
+            <div className="border-t border-line px-4 py-3"><p data-testid="stake-foot" className="max-w-3xl text-soft">
+              {share !== null ? <>{rows.length > 1 ? "Each fund" : "The fund"} gets <span data-testid="fund-share" className="fig text-ink">{pct(share)}</span> of its market&apos;s fees. </> : null}
+              {wait !== null ? <>Money you stake now stays at least <span data-testid="fund-wait" className="text-ink">{slotsToText(wait)}</span>: you ask, wait, and withdraw. </> : null}
+              {paid ? <span data-testid="stake-past">A year at that rate is the past 7 days, not a promise.<span className="ml-1 inline-flex align-middle"><Help label="how the yearly figure is made">{PAST_SAYS} A market younger than 7 days has none.</Help></span></span> : null}
+            </p></div>
+          ) : null}
         </Card>
-        <Card title={<>Vaults <Help label="what a vault is">{TWO_POTS}</Help></>} testid="stake-vaults">
-          <p data-testid="vaults-says" className="px-3 pb-2 text-label text-soft">{VAULTS_SAYS}</p>
-          <DataTable label="Vaults" rows={vaults} columns={vaultCols} rowKey={(r) => r.id} rowTestid="vault-row" rowProps={(r) => ({ "data-market": r.id })} loading={3} empty={<p className="px-3 pb-3 text-soft">No market has a vault yet.</p>} />
-        </Card>
+        {/* nothing can be done here with a vault but one's own: it stays shut until it is asked for */}
+        {vaults?.length ? (
+          <details data-testid="stake-vaults" open={vaults.some((v) => v.who === "you") || undefined} className="group border-t border-line">
+            <summary className={`flex min-h-11 cursor-pointer list-none items-center gap-2 px-4 [&::-webkit-details-marker]:hidden ${ringIn}`}><Icon name="down" size={12} className="-rotate-90 text-soft group-open:rotate-0" /><span className="font-semibold">Vaults</span><span className="fig text-soft">{vaults.length}</span><span data-testid="vaults-says" className="min-w-0 text-label text-soft">{VAULTS_SAYS}</span></summary>
+            <p className="px-4 pb-2 text-label text-soft">{TWO_POTS}</p>
+            <DataTable label="Vaults" rows={vaults} columns={vaultCols} rowKey={(r) => r.id} rowTestid="vault-row" rowProps={(r) => ({ "data-market": r.id })} loading={3} />
+          </details>
+        ) : null}
         <Dialog open={!!chosen} onClose={() => setOpen(null)} title={chosen ? `${chosen.name} insurance fund` : "Insurance fund"} testid="fund-box" width={440}>
           {chosen && ctx ? (
-            <div className="text-label text-soft">
-              <BufferBlock key={`${chosen.id}:${wallet?.toBase58() ?? ""}`} ctx={ctx} wallet={wallet} market={chosen.v.market} balance={account.tokenBalance} name={chosen.name} />
+            <div className="text-soft">
+              <BufferBlock key={`${chosen.id}:${wallet?.toBase58() ?? ""}`} ctx={ctx} wallet={wallet} market={chosen.v.market} balance={account.tokenBalance} name={chosen.name} explain={false} />
               {!wallet ? <div className="mt-3 flex flex-wrap items-center gap-3"><span>Connect a wallet to stake.</span><ConnectButton /></div> : null}
-              <p className="mt-3">{FUND_FINE}</p>
             </div>
           ) : null}
         </Dialog>

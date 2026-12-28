@@ -5,7 +5,7 @@
  * what they did last. A block with nothing in it takes one line or none. The older addresses (/portfolio?tab=..., #positions, /my-markets, /dashboard) lead to the part they meant.
  */
 import { useEffect, useRef, useSyncExternalStore, type FC } from "react";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
 import { usePortfolio, type Portfolio } from "@/hooks/lean/addons/usePortfolio";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
@@ -58,7 +58,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   const mine = (
     <div key="markets" className={`flex min-w-0 flex-col gap-1 ${history ? "xl:col-span-2" : ""}`}>
       <LeanMyMarkets named={named} />
-      {fresh ? <section aria-labelledby="top-markets"><div className="flex min-h-10 items-center justify-between px-3"><h2 id="top-markets" className="text-lead font-semibold">Markets</h2><Link href="/markets" className="text-act hover:underline">All markets</Link></div><LeanHomeMarkets /></section> : null}
+      {fresh ? <section aria-labelledby="top-markets"><div className="flex min-h-10 items-center justify-between px-4"><h2 id="top-markets" className="text-lead font-semibold">Markets</h2><Link href="/markets" className="text-act hover:underline">All markets</Link></div><LeanHomeMarkets /></section> : null}
     </div>
   );
   return (

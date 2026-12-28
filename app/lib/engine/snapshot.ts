@@ -56,8 +56,8 @@ export interface Snapshot {
 }
 /** k = address, n = name, p = one token's price as the list writes it, c = our own 24 h change ("" = not known) */
 export interface EarlyRow { k: string; n: string; p: string; c?: string }
-/** n = the name as the page writes it, p = one token's price as the page writes it ("" = too old to show); then `o` is that old price and `q` the word that says so. l = the highest leverage */
-export interface MarketHead { n: string; p: string; o?: string; q?: string; l?: string }
+/** n = the name as the page writes it, p = one token's price as the page writes it ("" = too old to show); then `o` is that old price and `q` the word that says so. l = the highest leverage. b = the route of its candles (provider.ts historyPath) */
+export interface MarketHead { n: string; p: string; o?: string; q?: string; l?: string; b?: string }
 /** GET /api/lean/snapshot?head=<market>: what the trade page's frame draws, about 1 KB. c = our own 24 h change, pts = the points of our own 24 h price line in a 100 x 40 box */
 export interface HeadFile { v: 1; at: number; seenAt?: number; head?: MarketHead & { k: string; c?: string; pts?: string } }
 
@@ -296,10 +296,10 @@ const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;var r=b.list&&b.l
 export const HELD_KEY = "lean-held", HELD_ATTR = "data-held";
 const HELD = `try{if(localStorage.getItem(${js(HELD_KEY)}))document.documentElement.setAttribute(${js(HELD_ATTR)},"")}catch(e){}`;
 
-/** the inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. */
-export function bootScript(manifestUrl: string | undefined): string {
+/** the inline <head> script: starts both fetches before the JS is parsed (Lean builds only). Plain ES5, no dependencies. `more`: what the trade page asks for besides (lib/tv/lean/head-bars.ts) */
+export function bootScript(manifestUrl: string | undefined, more = ""): string {
   const m = manifestUrl ? `,manifest:fetch(${js(manifestUrl)},{cache:"no-store"}).then(function(r){return r.ok?r.json():null}).catch(function(){return null})` : "";
   // a time limit: a request that never ends would hold the page's first reads back for good
   return `${HELD}try{var g=function(u){return(window.AbortSignal&&AbortSignal.timeout?fetch(u,{signal:AbortSignal.timeout(8000)}):fetch(u)).then(function(r){if(!r.ok)return null;var h=r.headers,d=h?Date.parse(h.get("date")):0,a=h?Number(h.get("age")||0):0;return r.json().then(function(j){if(j&&typeof j.at==="number")j.seenAt=Date.now()-Math.max(0,d?d+a*1000-j.at:Date.now()-j.at);return j})}).catch(function(){return null})};`
-    + `var t=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);var b=window.${BOOT}={head:t?g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||"")):0,rows:/^\\/(markets\\/?)?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?rows=1")}):0,snap:g(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:""))${m}};${PAINT}}catch(e){}`;
+    + `var t=/^\\/trade(?:\\/([^\\/]+))?\\/?$/.exec(location.pathname);var b=window.${BOOT}={head:t?g(${js(SNAPSHOT_PATH + "?head=")}+(t[1]||"")):0,rows:/^\\/(markets\\/?)?$/.test(location.pathname)?g(${js(SNAPSHOT_PATH + "?rows=1")}):0,snap:g(${js(SNAPSHOT_PATH)}+((/^\\/(${SNAPSHOT_PAGES.join("|")})(\\/|$)/.exec(location.pathname)||[])[1]?"?page="+location.pathname.split("/")[1]:""))${m}};${PAINT}${more}}catch(e){}`;
 }

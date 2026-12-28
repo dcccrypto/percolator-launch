@@ -12,7 +12,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ addons: { ctx: { dep: {} } } }),
   useLeanAccount: () => ({ wallet, account: { positions: [] } }),
 }));
-vi.mock("@/components/lean/app/trade/chart/LeanPlainChart", () => ({ LeanPlainChart: () => <div data-testid="plain-chart" /> }));
+vi.mock("@/components/lean/app/trade/chart/LeanPlainChart", () => ({ LeanPlainChart: ({ onFull }: { onFull?: () => void }) => <div data-testid="plain-chart">{onFull ? <button data-testid="chart-expand" onClick={onFull} /> : null}</div> }));
 vi.mock("@/hooks/useIsLargeScreen", () => ({ useIsLargeScreen: () => true }));
 vi.mock("@/lib/tv/config", async (orig) => ({ ...(await orig<typeof import("@/lib/tv/config")>()), tvLibraryVersion: () => version }));
 const someWallet = () => ({ toBase58: () => "So11111111111111111111111111111111111111112" });
@@ -149,6 +149,26 @@ describe("LeanChart", () => {
     await waitFor(() => expect(built.map((o) => o.theme)).toEqual(["dark", "light"]), wait);
     await waitFor(() => expect(shapes.map((s) => s.text)).toEqual([""]), wait);
     document.documentElement.removeAttribute("data-theme");
+  });
+  describe("on a phone", () => {
+    const width = (phone: boolean) => vi.stubGlobal("matchMedia", (q: string) => ({ matches: phone && q.includes("max-width: 767px"), addEventListener() {}, removeEventListener() {} }));
+    afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
+    it("our light chart stands in the page and nothing of TradingView is built; the full chart opens over it, alone, and closes again", async () => {
+      width(true); render(<LeanChart it={market()} />);
+      fireEvent.click(await screen.findByTestId("chart-expand", {}, wait).then((b) => { expect(built).toHaveLength(0); return b; }));
+      await waitFor(() => expect(built).toHaveLength(1), wait);
+      expect(screen.getByTestId("chart-sheet")).toBeDefined(); expect(screen.queryByTestId("plain-chart")).toBeNull();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(await screen.findByTestId("plain-chart", {}, wait)).toBeDefined(); expect(screen.queryByTestId("chart-sheet")).toBeNull();
+    });
+    it("?chart=tv still asks for TradingView in the page", async () => {
+      width(true); window.history.replaceState(null, "", "/trade?chart=tv"); render(<LeanChart it={market()} />);
+      await waitFor(() => expect(built).toHaveLength(1), wait); expect(screen.queryByTestId("plain-chart")).toBeNull();
+    });
+    it("without the library there is no full chart to open", async () => {
+      version = ""; width(true); render(<LeanChart it={market()} />);
+      await screen.findByTestId("plain-chart", {}, wait); expect(screen.queryByTestId("chart-expand")).toBeNull();
+    });
   });
   it("without the library the plain chart is shown", async () => {
     version = "";

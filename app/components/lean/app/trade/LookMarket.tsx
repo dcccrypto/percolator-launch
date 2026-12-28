@@ -2,7 +2,7 @@
 
 /** The trade page while its live reads are refused and only the last known list is there: the market as it was read, how old that is, and no ticket (nothing is sized or signed from it). */
 import type { FC } from "react";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
 import { StatusBadge, fundingText, maxLevText, openInterestNotional } from "../shared";

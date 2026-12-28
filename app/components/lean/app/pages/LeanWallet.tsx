@@ -17,7 +17,7 @@ export const WalletBlock: FC<{ beside?: boolean; inTrades?: bigint | null }> = (
   if (!w) return null;
   return (
     <Card testid="lean-wallet-balances" id="wallet" title="Wallet">
-      <div className="flex flex-wrap items-end gap-x-10 gap-y-3 px-3 pb-3">
+      <div className="flex flex-wrap items-end gap-x-10 gap-y-3 px-4 pb-3">
         {beside ? null : <StatTile size="lg" label="Test USDC" testid="lean-wallet-usdc" value={a.tokenBalance == null ? (a.error ? null : undefined) : moneyText(a.tokenBalance)} help="What you trade with. It has no real value." />}
         <StatTile size="sm" label="Devnet SOL" testid="lean-wallet-sol" value={solText} help="Pays the network fee of every transaction." sub={sol.error && sol.data === undefined ? <span data-testid="lean-wallet-sol-error" className="text-warn">Could not be read. Trying again.</span> : null} />
         {beside ? null : <StatTile size="sm" label="In trades" testid="lean-wallet-in-markets" value={inTrades == null ? inTrades : moneyText(inTrades)} />}
@@ -28,7 +28,7 @@ export const WalletBlock: FC<{ beside?: boolean; inTrades?: bigint | null }> = (
           </div>
         ) : null}
       </div>
-      <div data-testid="lean-wallet-addresses" className="flex flex-wrap gap-x-8 gap-y-3 border-t border-line px-3 py-2">
+      <div data-testid="lean-wallet-addresses" className="flex flex-wrap gap-x-8 gap-y-3 border-t border-line px-4 py-2">
         <AddressLine address={w} label="Your wallet" testid="lean-wallet-address-copy" />
         {mint ? <AddressLine address={mint} label="Test USDC mint" testid="lean-wallet-mint-copy" /> : null}
       </div>

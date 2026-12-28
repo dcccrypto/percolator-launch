@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Button, DataTable, Dialog, Field, Figure, Menu, PoolMeter, SearchField, Segmented, Sheet, Slider, Tabs, Toaster, amountText, leverText, moneyText, orderToast, percentText, poolParts, pricePlain, priceText, say, sortRows, type Column } from "@/components/lean/kit";
-import { __clearToastsForTest } from "@/components/lean/kit/toast";
+import { __clearToastsForTest, besideDialog } from "@/components/lean/kit/toast";
 
 afterEach(() => { cleanup(); act(() => __clearToastsForTest()); vi.useRealTimers(); });
 
@@ -81,9 +81,33 @@ describe("pieces", () => {
     expect(all()).toBe("abLc"); expect(screen.getByText("Launched by users").getAttribute("colspan")).toBe("2"); fireEvent.click(screen.getByTestId("sort")); expect(all()).toBe("cab"); expect(screen.queryByText("Launched by users")).toBeNull();
   });
   it("the pool meter: parts add up, a tiny one can be seen, unknown is a dash and no bar", () => {
-    const p = poolParts({ longUsed: 1n, longRoom: 1_000_000_000n, shortRoom: 1_000_000_000n, shortUsed: 0n })!; expect(p.reduce((a, b) => a + b, 0)).toBeCloseTo(100); expect(p[0]).toBeGreaterThan(1.5); expect(p[3]).toBe(0);
+    // zero is in the middle and both halves have one measure: here the short side has half as much
+    const p = poolParts({ longUsed: 1n, longRoom: 1_000_000_000n, shortRoom: 500_000_000n, shortUsed: 0n })!; expect(p.long[0]).toBeGreaterThan(1.5); expect(p.long[0] + p.long[1] + p.long[2]).toBeCloseTo(100); expect(p.short).toEqual([0, 0, expect.closeTo(50, 1)]);
+    // the order being typed takes its place from the room, and never more than there is
+    const o = poolParts({ longUsed: 200n, longRoom: 800n, shortRoom: 1_000n, shortUsed: 0n }, { long: true, size: 300n })!; expect(o.long).toEqual([20, 30, 50]); expect(o.short).toEqual([0, 0, 100]);
+    expect(poolParts({ longUsed: 200n, longRoom: 800n, shortRoom: 1_000n, shortUsed: 0n }, { long: true, size: 9_000n })!.long).toEqual([20, 80, 0]);
     expect(poolParts({ longUsed: null, longRoom: 1n, shortRoom: 1n, shortUsed: 1n })).toBeNull(); expect(poolParts({ longUsed: 0n, longRoom: 0n, shortRoom: 0n, shortUsed: 0n })).toBeNull();
     render(<PoolMeter testid="m" pool={null} longUsed={null} longRoom={null} shortUsed={0n} shortRoom={0n} />); expect(screen.getByTestId("m").textContent).toBe("Vault–Long room –Short room full");
+  });
+});
+
+describe("a toast while a dialog is open", () => {
+  it("covers nothing of it: beside it, left of a sheet at the edge, at the top where both have no room", () => {
+    expect(besideDialog({ left: 500, right: 940 }, 1440)).toEqual({ right: 8 }); expect(besideDialog({ left: 1060, right: 1440 }, 1440)).toEqual({ right: 388 });
+    expect(besideDialog({ left: 292, right: 732 }, 1024)).toMatchObject({ right: 8, bottom: "auto" });
+  });
+});
+
+describe("an amount that cannot go", () => {
+  it("is marked without a line of its own, so nothing moves", () => {
+    render(<Field label="You put in" testid="f" errorTestid="e" value="9" invalid onChange={() => {}} />); expect(screen.getByTestId("f").getAttribute("aria-invalid")).toBe("true"); expect(screen.queryByTestId("e")).toBeNull();
+  });
+});
+
+describe("a side that can do nothing now", () => {
+  it("is grey when it is chosen, and can still be left", () => {
+    const go = vi.fn(); render(<Segmented label="Side" value="long" onChange={go} options={[{ id: "long", label: "Long", tone: "long", dull: true, testid: "l" }, { id: "short", label: "Short", tone: "short", testid: "s" }]} />);
+    expect(screen.getByTestId("l").className).not.toContain("bg-long"); expect(screen.getByTestId("l").getAttribute("aria-checked")).toBe("true"); fireEvent.click(screen.getByTestId("s")); expect(go).toHaveBeenCalledWith("short");
   });
 });
 

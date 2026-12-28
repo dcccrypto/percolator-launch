@@ -94,7 +94,7 @@ export default function LeanMarkets() {
       <DeploymentGate error={m.isEarly ? null : app.error} ready={!!app.adapter || m.isEarly} loading={<EarlyListPanel />}>
         <LookNote m={m} />
         {wallet ? <Onboard /> : null}
-        <div className="rounded-panel bg-panel">
+        <div>
           <div className="md:flex md:items-stretch">
             <Tabs tabs={TABS} value={tab} onChange={setTab} label="Which markets" className="min-w-0 flex-1" />
             {/* beside the tabs, on a phone under them: the state that is shown, and the search */}
@@ -118,8 +118,8 @@ export default function LeanMarkets() {
             </div>
           )}
         </div>
-        {filter === "paused" && !own && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="px-3 pt-1 text-label text-soft">{m.ordered.every((it) => pageGroup(it) !== "paused" || isMarketStale(it)) ? "These have no live price right now. Trading resumes when one lands." : "Nothing new can be opened in these now. You can still close, and your money then goes to your wallet."}</p> : null}
-        {m.ordered.some((it) => it.mint) ? <p className="px-3 pt-1 text-label text-soft">Anyone can launch a market. Check the mint, not the name.</p> : null}
+        {filter === "paused" && !own && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="px-4 pt-1 text-label text-soft">{m.ordered.every((it) => pageGroup(it) !== "paused" || isMarketStale(it)) ? "These have no live price right now. Trading resumes when one lands." : "Nothing new can be opened in these now. You can still close, and your money then goes to your wallet."}</p> : null}
+        {m.ordered.some((it) => it.mint) ? <p className="px-4 pt-1 text-label text-soft">Anyone can launch a market. Check the mint, not the name.</p> : null}
       </DeploymentGate>
     </Page>
   );

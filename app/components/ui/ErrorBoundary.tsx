@@ -1,7 +1,7 @@
 "use client";
 
 import { Component, type ReactNode } from "react";
-import * as Sentry from "@sentry/nextjs";
+import * as Sentry from "@/lib/obs/sentry-later";
 
 interface Props {
   children: ReactNode;

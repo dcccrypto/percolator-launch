@@ -60,15 +60,25 @@ export const ToastCard: FC<{ t: ToastState; onClose?: () => void }> = ({ t, onCl
     </div>
   );
 };
-/** where they stand: above the status line on the right, on a phone under the header */
-/** on a phone: over whatever says `data-toast-above` (the card and the two buttons of the trade page), so that name, price and tabs stay free; at the top while a sheet is open or where nothing says so */
-function usePhoneFoot(on: boolean): number | null {
-  const [foot, setFoot] = useState<number | null>(null);
+/** beside or over an open dialog of a desk (its place, the window, the room a toast takes with its margins): to the left of a sheet at the edge, else in the lower right corner, and where the window is too narrow for both, at the top */
+export function besideDialog(d: { left: number; right: number }, w: number): Place { return d.right >= w - 1 ? { right: Math.round(w - d.left) + 8 } : d.right <= w - WIDE ? { right: 8 } : { right: 8, top: "calc(var(--shell-top) + 8px)", bottom: "auto" }; }
+interface Place { bottom?: number | "auto"; right?: number; top?: string }
+const WIDE = 324;
+/**
+ * From a tablet up: in the lower right corner of whatever says `data-toast-in` (the chart), so that it covers neither the order box and the vault that the order just changed nor a Close; without one above the status line.
+ * While a dialog is open beside it: it covers no figure and no button of the dialog.
+ * On a phone: over whatever says `data-toast-above` (the card and the two buttons of the trade page), so that name, price and tabs stay free; at the top while a sheet is open or where nothing says so
+ */
+function usePlace(on: boolean): Place | null {
+  const [foot, setFoot] = useState<Place | null>(null);
   useEffect(() => {
     if (!on) return;
     const look = () => {
-      const at = document.querySelector("[data-toast-above]"), sheet = document.querySelector('[role="dialog"][aria-modal="true"]:not([hidden] *):not([hidden])');
-      setFoot(at && !sheet && window.innerWidth < 768 ? Math.round(window.innerHeight - at.getBoundingClientRect().top) + 8 : null);
+      const at = document.querySelector("[data-toast-above]"), sheet = document.querySelector('[role="dialog"][aria-modal="true"]:not([hidden] *):not([hidden])'), desk = window.innerWidth >= 768;
+      const box = desk ? document.querySelector("[data-toast-in]")?.getBoundingClientRect() : null;
+      const next: Place | null = desk && sheet ? besideDialog(sheet.getBoundingClientRect(), window.innerWidth) : box && box.width >= 330 ? { bottom: Math.round(window.innerHeight - box.bottom) + 8, right: Math.round(window.innerWidth - box.right) + 8 }
+        : at && !sheet && !desk ? { bottom: Math.round(window.innerHeight - at.getBoundingClientRect().top) + 8 } : null;
+      setFoot((was) => (was?.bottom === next?.bottom && was?.right === next?.right && was?.top === next?.top ? was : next));
     };
     look(); const t = setInterval(look, 250); // a sheet that shuts and a card that comes with the fill tell nobody
     return () => clearInterval(t);
@@ -76,6 +86,6 @@ function usePhoneFoot(on: boolean): number | null {
   return foot;
 }
 export const Toaster: FC<{ link?: (tx: string) => string }> = ({ link }) => {
-  const toasts = useSyncExternalStore((f) => { ears.add(f); return () => { ears.delete(f); }; }, () => list, () => EMPTY), foot = usePhoneFoot(toasts.length > 0);
-  return <div style={foot === null ? undefined : { top: "auto", bottom: foot }} aria-live="polite" aria-relevant="additions text" data-testid="toaster" className="pointer-events-none fixed right-2 z-[70] flex w-[308px] flex-col gap-2 max-md:inset-x-2 max-md:top-[calc(var(--shell-top)+8px)] max-md:w-auto md:bottom-[calc(var(--shell-line)+8px)]">{toasts.map((t) => <ToastCard key={t.id} t={t.tx && link && !t.href ? { ...t, href: link(t.tx) } : t} onClose={() => { shut.add(t.id); dismissToast(t.id); }} />)}</div>;
+  const toasts = useSyncExternalStore((f) => { ears.add(f); return () => { ears.delete(f); }; }, () => list, () => EMPTY), foot = usePlace(toasts.length > 0);
+  return <div style={foot === null ? undefined : { top: "auto", ...foot }} aria-live="polite" aria-relevant="additions text" data-testid="toaster" className="pointer-events-none fixed right-2 z-[70] flex w-[308px] flex-col gap-2 max-md:inset-x-2 max-md:top-[calc(var(--shell-top)+8px)] max-md:w-auto md:bottom-[calc(var(--shell-line)+8px)]">{toasts.map((t) => <ToastCard key={t.id} t={t.tx && link && !t.href ? { ...t, href: link(t.tx) } : t} onClose={() => { shut.add(t.id); dismissToast(t.id); }} />)}</div>;
 };
