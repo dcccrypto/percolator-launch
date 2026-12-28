@@ -1,7 +1,7 @@
 /** Token search with the verdict for each result (GET /api/lean/tokens). */
 import { collectFacts, isMint, jupByMints, jupSearch, jupTrending, knownByName, UpstreamError, type Fetch, type JupToken } from "./collect";
 import { knownStays } from "./owners";
-import { judge, type RuleConfig, type Stays, type TokenFacts } from "./rules";
+import { judge, unlooked, type RuleConfig, type Stays, type TokenFacts } from "./rules";
 import { SOL_MINT, USDC_MINT, USDT_MINT, type DexCode } from "./user-policy";
 
 const POOL_NAMES: Record<DexCode, string> = { wp: "Orca", rc: "Raydium", r4: "Raydium", rl: "Raydium", ps: "PumpSwap", md: "Meteora", m2: "Meteora" };
@@ -50,7 +50,7 @@ export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = 
   const facts = await collectFacts(found.map((t) => t.id), f, found, true);
   // what the list offers is not refused on the next page: who owns the pools is looked at here too, for so long. What is not known by then is offered, and the quote looks
   if (owners) {
-    const each = facts.map(async (t) => { for (;;) { const v = judge(t, cfg, now), need = v.status === "ok" ? v.pools.filter((p) => !p.stays) : []; if (!need.length) return; await Promise.all(need.map(async (p) => { p.stays = await owners(p.pool); })); } });
+    const each = facts.map(async (t) => { for (;;) { const need = unlooked(judge(t, cfg, now), cfg); if (!need.length) return; await Promise.all(need.map(async (p) => { p.stays = await owners(p.pool); })); } });
     let late: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([Promise.allSettled(each), new Promise((ok) => { late = setTimeout(ok, OWNERS_LOOK_MS); })]).finally(() => clearTimeout(late));
   }

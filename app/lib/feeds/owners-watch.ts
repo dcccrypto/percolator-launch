@@ -29,7 +29,7 @@ const heldStays = (pool: string): Stays => { const s = seen.get(pool); return s 
 export const isHeld = (e: FeedEvent): boolean => emptiable(e, [], heldStays) !== null;
 
 /** looks at the pools that are due. Never throws; one round at a time */
-export async function watchOwners(feeds: readonly FeedEvent[], check: (pool: string, most: number) => Promise<Stays> = (pool, most) => checkOwners(pool, fetch, Date.now(), most), now: () => number = Date.now): Promise<void> {
+export async function watchOwners(feeds: readonly FeedEvent[], check: (pool: string, most: number) => Promise<Stays> = /* a look that failed is none: it is not answered with an old one */ (pool, most) => checkOwners(pool, fetch, Date.now(), most, 0), now: () => number = Date.now): Promise<void> {
   if (busy) return; busy = true;
   try {
     const pools = [...new Set(feeds.flatMap((e) => e.p.filter(([dex]) => dex !== "md").map(([, at]) => at)))], due = pools.filter((p) => (seen.get(p)?.next ?? 0) <= now()).slice(0, A_ROUND);
@@ -46,7 +46,7 @@ export async function watchOwners(feeds: readonly FeedEvent[], check: (pool: str
     for (const e of feeds) {
       const held = isHeld(e); if (held === told.has(e.f)) continue;
       if (held) told.add(e.f); else told.delete(e.f);
-      const msg = `ALERT kind=pool_owners feed=${e.f} token=${e.s} new_positions=${held ? "paused" : "back"} ${e.p.map(([, at]) => { const s = heldStays(at); return `${at.slice(0, 6)}:${Math.floor(100 * s.one)}/${Math.floor(100 * s.three)}`; }).join(" ")}`;
+      const msg = `ALERT kind=pool_owners feed=${e.f} token=${e.s} new_positions=${held ? "paused" : "back"} ${e.p.map(([, at]) => { const s = heldStays(at); return `${at.slice(0, 6)}:${Math.floor(100 * s.one)}/${Math.floor(100 * s.three)}${s.seen ? "?" : ""}`; }).join(" ")}`;
       console.error(`[lean-feeds] ${msg}`); noteServer({ route: "/api/lean/feeds", msg, level: held ? "error" : "info" });
     }
   } finally { busy = false; }

@@ -12,7 +12,7 @@ import { createHmac, createHash, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { Keypair, PublicKey, type Connection, type Signer, type Transaction } from "@solana/web3.js";
 import { collectFacts, daySwing, feedSymbol, UpstreamError, type Fetch } from "./collect";
-import { apart, canBeEmptied, capFor, emptiedBy, judge, LEAST_MARKET_CAP_USD, ownPrice, proposedSpreadBps, RULES, SERVERS_SIDE_USD, TOO_LITTLE, usd, type PoolFact, type RuleConfig, type Stays, type TokenFacts, type Verdict } from "./rules";
+import { apart, canBeEmptied, capFor, emptiedBy, judge, LEAST_MARKET_CAP_USD, ownPrice, proposedSpreadBps, RULES, SERVERS_SIDE_USD, TOO_LITTLE, unlooked, usd, type PoolFact, type RuleConfig, type Stays, type TokenFacts, type Verdict } from "./rules";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
 import { rentFor } from "@/lib/engine/rent";
 import { createFeedTx, deriveCallerMark, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, warmFeedTx, type FeedRecord, type Ticket } from "./pushfeed";
@@ -389,7 +389,7 @@ async function lookAtOwners(d: Deps, pools: PoolFact[], until: number): Promise<
 /** judge(), and the owners of the pools that it would read: when one of those can be emptied, the next best is looked at. A string = not known, and why */
 async function judgeOwned(d: Deps, f: TokenFacts, cfg: RuleConfig, now: number, until: number): Promise<Verdict | string> {
   for (;;) {
-    const v = judge(f, cfg, now), need = d.owners && v.status === "ok" ? v.pools.filter((p) => !p.stays) : [];
+    const v = judge(f, cfg, now), need = d.owners ? unlooked(v, cfg) : [];
     if (!need.length) return v;
     try { if (!(await lookAtOwners(d, need, until))) return CHECKING; } catch (e) { if (e instanceof UpstreamError) return OWNERS_UNREAD; throw e; }
   }
@@ -525,7 +525,7 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   const most = Number(account.capUsd / 1_000_000n), chainPrice = Number(account.limPrice) * 10 ** e.u; let ownBusy = false;
   const look = (ttl?: number): Promise<Look | null> => collectFacts([e.m], d.fetch, [], false, { who: ip, now: says, ttl }).then(async ([f]) => {
     if (f!.unchecked) return null;
-    const pools = f!.pools, mine = pools.filter((p) => p.dex !== "md" && e.p.some(([, at]) => p.pool === at));
+    const pools = f!.pools, /* all the pools that the feed reads, also one that the lists of pools leave out today */ mine = e.p.filter(([dex]) => dex !== "md").map(([, at]) => pools.find((p) => p.pool === at) ?? ({ pool: at } as PoolFact));
     if (d.owners && !(await lookAtOwners(d, mine, Date.now() + OWNERS_WAIT_MS))) return null;
     const held = emptiable(e, pools, (at) => mine.find((p) => p.pool === at)?.stays), v = judge(f!, half, now), own = capFor(listedOf(e, pools), cfg), price = ownPrice(pools.filter((p) => p.dex !== "md"), half, now).ref?.priceUsd ?? null;
     // whoever asks would pay, or wait three minutes, for a price that cannot come; and a feed that runs is at whatever price its pools have: a market would start at that one

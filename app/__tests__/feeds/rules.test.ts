@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { canBeEmptied, judge, MAX_SPREAD_BPS, MIN_SPREAD_BPS, proposedSpreadBps, RULES, type PoolFact, type TokenFacts } from "@/lib/feeds/rules";
+import { canBeEmptied, judge, MAX_SPREAD_BPS, MIN_SPREAD_BPS, proposedSpreadBps, RULES, type PoolFact, type Stays, type TokenFacts } from "@/lib/feeds/rules";
 import { followsOf } from "@/lib/feeds/collect";
 import { SOL_MINT } from "@/lib/feeds/user-policy";
 import { HOUR, NOW, key } from "./world";
@@ -215,6 +215,12 @@ describe("a pool that its owners can empty is no source", () => {
     expect(run({ pools: [owned(0.4999, 0.4)] }).reasons).toEqual(["One owner has most of the pool that this token's price comes from: if they take their money out, 49% of it stays. A market needs at least 50% to stay, or they could stop its price, or push it."]);
     expect(run({ pools: [owned(0.58, 0.1)] }).reasons).toEqual(["Three owners have most of the pool that this token's price comes from: if they take their money out, 10% of it stays. A market needs at least 20% to stay, or they could stop its price, or push it."]);
     expect(run({ pools: [owned(0.6, 0.5, { liquidityUsd: 40_000 })] }).reasons).toEqual(["If its largest owner takes their money out, the pool that this token's price comes from holds $24,000. A market needs at least $25,000 to stay, because a thin pool lets one person move the price."]);
+  });
+  it("what could not be counted is said as that, and not as somebody's; where what was seen is too much already, that is the reason", () => {
+    const some = (one: number, three: number, seen: Stays, o: Partial<PoolFact> = {}) => run({ pools: [pool({ stays: { one, three, seen }, ...o })] });
+    expect(some(0.3, 0.25, { one: 0.8, three: 0.75 })).toMatchObject({ status: "refused", reasons: ["We could not find out who owns 50% of the pool that this token's price comes from. It may all belong to one person, who could take it out and stop the price, or push it. We cannot call this pool safe, so no market can start from it."] });
+    expect(some(0.55, 0.19, { one: 0.57, three: 0.21 }).reasons[0]).toMatch(/^We could not find out who owns 2% of/); expect(some(0.6, 0.5, { one: 0.95, three: 0.9 }, { liquidityUsd: 40_000 }).reasons[0]).toMatch(/^We could not find out who owns 35% of/);
+    expect(some(0.1, 0.05, { one: 0.4, three: 0.35 }).reasons[0]).toMatch(/^One owner has most of the pool .* 40% of it stays/); expect(some(0.6, 0.4, { one: 0.61, three: 0.41 }).status).toBe("ok");
   });
   it("the floor without the largest owner: not for a pool that has none to speak of", () => {
     expect(run({ pools: [owned(0.6, 0.5, { liquidityUsd: 42_000 })] }).status).toBe("ok");

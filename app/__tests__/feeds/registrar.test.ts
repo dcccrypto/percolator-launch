@@ -636,6 +636,14 @@ describe("who owns the pools (owners.ts)", () => {
     const next: string[] = []; await registerFeed(deps({ owners: owners({ [pools[0]!]: bad, [pools[1]!]: good }, next) }), mint, "a"); expect(next).toEqual([pools[0], pools[1]]);
     expect((feedEventsInMemo(c.sigs[0]!.memo) as FeedEvent[])[0]!.p).toEqual([["m2", pools[1], "SOL"]]);
   });
+  it("the floor rests only on pools whose owners are known: one that can be emptied does not fill it up", async () => {
+    const all: Stays = { one: 0.95, three: 0.9 }, spec = { pools: [{ liq: 12_000 }, { liq: 11_900, dex: "m2" as const }, { liq: 11_800, dex: "rc" as const }] }, x = w.add(spec), asked: string[] = [];
+    expect(await ask(deps({ owners: owners({ [x.pools[0]!]: all, [x.pools[1]!]: all, [x.pools[2]!]: bad }, asked) }), x.mint, "a", true)).toMatchObject({ status: "refused" }); expect(asked).toEqual(x.pools);
+    const y = w.add(spec); expect(await registerFeed(deps({ owners: owners({ [y.pools[0]!]: all, [y.pools[1]!]: all, [y.pools[2]!]: all }) }), y.mint, "a", true)).toMatchObject({ status: "unfunded" });
+  });
+  it("an owner's share that cannot be known: refused in plain words, and nobody is accused", async () => {
+    const { mint, pools } = w.add({ pools: [{ liq: 900_000 }] }); expect(await ask(deps({ owners: owners({ [pools[0]!]: { one: 0.38, three: 0.3, seen: { one: 0.9, three: 0.82 } } }) }), mint, "a", true)).toEqual({ status: "refused", reasons: [expect.stringMatching(/^We could not find out who owns 52% of the pool .* no market can start from it\.$/)] });
+  });
   it("cannot be read: neither a yes nor a no", async () => {
     const { mint } = w.add({ pools: [{ liq: 900_000 }] }); expect(await registerFeed(deps({ owners: owners({}) }), mint, "a")).toEqual({ status: "unavailable", error: OWNERS_UNREAD }); expect(c.sent).toHaveLength(0);
   });
@@ -665,6 +673,13 @@ describe("who owns the pools (owners.ts)", () => {
       const two = await made({ pools: [{ liq: 90_000 }, { dex: "m2", liq: 80_000 }] }); expect((await registerFeed(deps({ owners: owners({ [two.pools[0]!]: good, [two.pools[1]!]: bad }) }), two.mint, "a", true)).status).toBe("refused");
       const three = await made({ pools: [{ liq: 90_000 }, { dex: "m2", liq: 80_000 }, { dex: "rc", liq: 70_000 }] }, 3), is = (...s: Stays[]) => deps({ owners: owners(Object.fromEntries(three.pools.map((p, i) => [p, s[i]!]))) });
       expect((await registerFeed(is(good, good, bad), three.mint, "a", true)).status).toBe("ready"); expect((await registerFeed(is(good, bad, bad), three.mint, "a", true)).status).toBe("refused");
+    });
+    it("a pool of the feed that the lists of pools leave out today is looked at like the others", async () => {
+      const x = await made({ pools: [{ liq: 90_000 }, { dex: "m2", liq: 80_000 }, { dex: "rc", liq: 70_000 }] }, 3), is = (...s: (Stays | Error)[]) => owners(Object.fromEntries(x.pools.map((p, i) => [p, s[i]!]))); push(x.mint);
+      const without = (async (u: string, i?: RequestInit) => { const r = await w.fetch(u, i); return String(u).includes("dexscreener.com") ? new Response(JSON.stringify(((await r.json()) as { pairAddress: string }[]).filter((p) => p.pairAddress !== x.pools[2]))) : r; }) as typeof fetch;
+      const now = async (o: Deps["owners"]) => { resetCollectCache(); return registerFeed(deps({ fetch: without, owners: o }), x.mint, "a", true); };
+      expect(await now(is(bad, good, bad))).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/A price feed keeps its pools for good/)] }); expect((await now(is(good, bad, good))).status).toBe("ready");
+      expect((await now(is(good, good, new Error("no")))).status).not.toBe("ready");
     });
     it("a running feed is not waved through when the owners cannot be read", async () => {
       const { mint } = await made({ pools: [{ liq: 900_000 }] }); push(mint); expect(await registerFeed(deps({ owners: owners({}) }), mint, "a", true)).toEqual({ status: "unavailable", error: CHECKING });
