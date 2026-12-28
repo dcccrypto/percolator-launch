@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, SendTransactionError } from "@solana/web3.js";
 import { resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
 import { readFeedLog, resetFeedLog } from "@/lib/feeds/feed-log";
-import { deriveFeedKey, readAdmin, CHECKING, KEPT_STAYS, OWNERS_UNREAD, OWNERS_WAIT_MS, registerFeed as ask, resetRegistrar, WARM_EVERY_MS, WARM_PER_IP, warmFeed, type Deps } from "@/lib/feeds/registrar";
+import { deriveFeedKey, emptiable, readAdmin, CHECKING, KEPT_STAYS, OWNERS_UNREAD, OWNERS_WAIT_MS, registerFeed as ask, resetRegistrar, WARM_EVERY_MS, WARM_PER_IP, warmFeed, type Deps } from "@/lib/feeds/registrar";
 import { createFeedTx, deriveFeedLog, policyHash, wakeFeedTx } from "@/lib/feeds/pushfeed";
 import { RULES, type RuleConfig, type Stays } from "@/lib/feeds/rules";
 import { namedPools } from "@/lib/feeds/by-name";
@@ -677,6 +677,10 @@ describe("who owns the pools (owners.ts)", () => {
       const push = (m: string) => { const a = c.accounts.get(deriveFeedKey(c.admin, c.set, m).publicKey.toBase58())!; a.data.writeBigUInt64LE(BigInt(c.slot), 24); a.data.writeBigUInt64LE(10_000_000n, 8); a.data.writeBigUInt64LE(10_000_000n, 512); }; push(mint);
       expect((await registerFeed(deps({ owners: owners({}) }), mint, "a", true)).status).toBe("ready"); resetCollectCache(); expect((await registerFeed(deps({ fetch: (async () => new Response("", { status: 500 })) as unknown as typeof fetch, owners: owners({}) }), mint, "a", true)).status).toBe("ready");
       resetCollectCache(); const y = w.add({ pools: [{ address: named[1], dex: "ps", liq: 900_000 }] }); expect((await registerFeed(deps({ owners: owners({ [named[1]!]: bad }) }), y.mint, "a", true)).status).toBe("refused");
+    });
+    it("... and when somebody does know who owns its pools, its feed is still not one that can be emptied; under another token, or with another pool, it is", () => {
+      const e = (m: string, p: string[]) => ({ m, p: p.map((at) => ["wp", at, "SOL"]) }) as unknown as FeedEvent; expect(emptiable(e(mint, named), [], () => bad)).toBeNull();
+      expect(emptiable(e(key(), named), [], () => bad)).not.toBeNull(); expect(emptiable(e(mint, [key()]), [], () => bad)).not.toBeNull();
     });
   });
   describe("a feed that exists", () => {

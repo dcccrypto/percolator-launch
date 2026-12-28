@@ -334,5 +334,9 @@ describe("the kept answer: only ever for the pool as it was when it was given", 
     const pool = n.shares("ps", 1000, []); n.down.add("getMultipleAccounts"); await expect(checkOwners(pool, n.fetch, 1e6)).rejects.toThrow(); const asked = n.asked.length;
     await expect(checkOwners(pool, n.fetch, 1e6 + 1)).rejects.toThrow(); expect(n.asked.length).toBe(asked); n.down.clear(); near(await checkOwners(pool, n.fetch, 1e6 + 6_000), 1, 1);
   });
+  it("... also where an answer is kept that the pool has moved away from: the list of holders is not asked for again at once", async () => {
+    const pool = n.shares("ps", 1000, [[key(), 100]]), t = 1e6; await checkOwners(pool, n.fetch, t); n.accounts.get(pool)!.data.writeBigUInt64LE(1_200n, 203); n.down.add("getTokenLargestAccounts");
+    await expect(checkOwners(pool, n.fetch, t + 1)).rejects.toThrow(); expect(looks()).toBe(2); await expect(checkOwners(pool, n.fetch, t + 4_000)).rejects.toThrow(); expect(looks()).toBe(2); await expect(checkOwners(pool, n.fetch, t + 5_001)).rejects.toThrow(); expect(looks()).toBe(3);
+  });
   it("parts that belong to nobody are not missed", () => { expect(staysOf([])).toEqual({ one: 1, three: 1 }); expect(staysOf([[null, 0.6], ["a", 0.4]])).toEqual({ one: 0.6, three: 0.6 }); });
 });
