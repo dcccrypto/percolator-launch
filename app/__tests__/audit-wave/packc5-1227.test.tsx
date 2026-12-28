@@ -10,7 +10,7 @@ const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({ ...acc, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
-import { SeatTicket } from "@/components/lean/addons/SeatTicket";
+import { CALM_MS, SeatTicket } from "@/components/lean/addons/SeatTicket";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { freeOf } from "@/lib/engine/addons/seat/free";
@@ -41,6 +41,7 @@ describe("1: the box by dice", () => {
   it("what stands on the page is what is signed; 'Put in X' is taken and more is not", () => {
     const r = dice(9173), pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!, between = (a: number, b: number) => a + r() * (b - a);
     const seen: Record<string, number> = {}, count = (x: string) => { seen[x] = (seen[x] ?? 0) + 1; }, bad: string[] = [], $ = (t: string | null) => BigInt(Math.round(Number((t ?? "0").split("≈")[0]!.replace(/[^0-9.]/g, "")) * 1e6));
+    let clock = performance.now(); const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
     for (let i = 0; i < 400; i++) {
       const kind = pick(["first", "flat", "adds"] as const), buys = r() < 0.5, side = buys ? "long" : "short", money = BigInt(Math.round(between(1, 600) * 1e6)), had = kind === "adds" ? BigInt(Math.round((Number(money) / 1e8) * between(0.1, 1.5) * 1e6)) : 0n;
       const px = P + (P * BigInt(Math.round(between(-60, 60)))) / 10_000n, capUsd = BigInt(Math.round(between(0, 1) < 0.6 ? between(6, 400) : 10_000)) * U, maxOi = pick([0n, 0n, BigInt(Math.round(between(0.05, 6) * 1e6))]);
@@ -49,7 +50,7 @@ describe("1: the box by dice", () => {
       const name = `#${i} ${JSON.stringify({ kind, buys, money: `${money}`, had: `${had}`, px: `${px}`, capUsd: `${capUsd}`, maxOi: `${maxOi}`, typed, x, wallet: `${acc.tokenBalance}` })}`;
       sent = []; show(d, it0, buys); set("seat-money", typed); if (screen.queryByTestId("seat-lever")) set("seat-lever", x);
       let less = screen.queryByTestId("seat-use-less");
-      if (less) { count("less offered"); const say = less.textContent!; fireEvent.click(less); if (el("seat-submit").disabled) bad.push(`LESS REFUSED ${say} -> ${text("seat-submit")} / ${text("seat-stop")} ${name}`); else { const v0 = el("seat-money").value, up = (Number(v0) * 1.03 + 0.05).toFixed(2); const lev = text("seat-lever-now"), sz = text("seat-size"); set("seat-money", up); if (!el("seat-submit").disabled) count("3 % more also taken"); void lev; void sz; set("seat-money", v0); } }
+      if (less) { count("less offered"); const say = less.textContent!; fireEvent.click(less); clock += CALM_MS; /* a press within that time is the second tap of a double tap */ if (el("seat-submit").disabled) bad.push(`LESS REFUSED ${say} -> ${text("seat-submit")} / ${text("seat-stop")} ${name}`); else { const v0 = el("seat-money").value, up = (Number(v0) * 1.03 + 0.05).toFixed(2); const lev = text("seat-lever-now"), sz = text("seat-size"); set("seat-money", up); if (screen.queryByTestId("seat-submit") && !el("seat-submit").disabled) count("3 % more also taken"); void lev; void sz; set("seat-money", v0); } }
       if (!el("seat-submit").disabled) {
         const pays = $(text("seat-pays")), size_ = $(text("seat-size")), liq = text("seat-liq"), btn = text("seat-submit")!; press("seat-submit"); const s = sent[0]!; count("sent " + kind);
         if ((s.money ?? 0n) !== pays) bad.push(`PAYS shown ${pays} signed ${s.money} ${name}`);
@@ -59,7 +60,7 @@ describe("1: the box by dice", () => {
       } else count("off: " + (text("seat-submit") ?? "").replace(/[\d.,]+/g, "N"));
       cleanup(); __forgetTypedForTest();
     }
-    expect(seen["less offered"]).toBeGreaterThan(20); expect(bad).toEqual([]);
+    now.mockRestore(); expect(seen["less offered"]).toBeGreaterThan(20); expect(bad).toEqual([]);
   }, 60_000);
 });
 

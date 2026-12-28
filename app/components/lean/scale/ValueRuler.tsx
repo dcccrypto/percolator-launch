@@ -24,14 +24,14 @@ export const ValueRuler: FC<{
       onKeyDown={(e) => { const k = keys[e.key]; if (!k || disabled) return; e.preventDefault(); send(k()); }}
       onPointerDown={(e) => { if (disabled || e.button > 0) return; held.current = e.pointerId; try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ } send(under(e)); }}
       onPointerMove={(e) => { if (held.current === e.pointerId) send(under(e)); }} onPointerUp={() => { held.current = null; }} onPointerCancel={() => { held.current = null; }}
-      style={{ touchAction: "pan-y" }} className={`relative h-[124px] w-full select-none overflow-hidden bg-rule text-rule-ink max-md:h-[104px] ${disabled ? "cursor-not-allowed opacity-60" : "cursor-ew-resize"} ${ringIn} ${className}`}>
+      style={{ touchAction: "pan-y" }} className={`relative h-[108px] w-full select-none overflow-hidden bg-rule text-rule-ink max-md:h-[96px] ${disabled ? "cursor-not-allowed opacity-60" : "cursor-ew-resize"} ${ringIn} ${className}`}>
       <div aria-hidden="true" className="absolute inset-y-0 left-7 right-7">
         {warnFrom !== undefined && at(warnFrom) < 1 ? <span data-mark="warn" className="k-dead absolute inset-y-0 -right-7" style={{ left: `${at(warnFrom) * 100}%` }} /> : null}
         {logTicks(min, max).map(({ v, lead }) => {
           const p = at(v), near = Math.abs(p - mine) < 0.035;
           return (
             <span key={v}>
-              <span className={`absolute top-0 w-px -translate-x-1/2 ${lead ? "h-6 bg-rule-ink max-md:h-5" : "h-3 bg-rule-soft max-md:h-2"}`} style={{ left: `${p * 100}%` }} />
+              <span className={`absolute top-0 w-px -translate-x-1/2 ${lead ? "h-5 bg-rule-ink/60 max-md:h-4" : "h-2 bg-rule-soft/60"}`} style={{ left: `${p * 100}%` }} />
               {/* the figure under the mark gives way: the amount is written large on the page already. On a phone only the tens */}
               {lead ? <span className={`fig absolute top-7 -translate-x-1/2 text-label font-medium max-md:top-6 ${near ? "opacity-0" : ""} ${String(v).startsWith("1") ? "" : "max-md:hidden"}`} style={{ left: `${p * 100}%` }}>{moneyText(v, { short: true, whole: true })}</span> : null}
             </span>

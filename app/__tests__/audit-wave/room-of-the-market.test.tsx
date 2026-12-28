@@ -78,7 +78,7 @@ describe("the order box on a side that is full", () => {
   const type = (id: string, value: string) => fireEvent.change(screen.getByTestId(id), { target: { value } });
   it("room for $3 where the smallest order is $5: full, at the slider and at the button", () => {
     render(<SeatTicket it={small({ maxOi: usd(3n), oiLong: 0n, oiShort: 0n })} d={desk()} buys setBuys={() => {}} />); type("seat-money", "20");
-    expect(text("seat-stop")).toMatch(/^This side of the market is full right now\./); expect(text("seat-ticket")).not.toMatch(/can only take|little money/); expect(text("seat-submit")).toContain("No room right now");
+    expect(text("seat-stop")).toMatch(/^This side of the market is full right now\./); expect(text("seat-ticket")).not.toMatch(/can only take|little money/); expect(text("seat-submit")).toContain("No room to long now");
   });
   it("a long turned round into a full side: no figure, and the way on is said", () => {
     const view = { address: me, seat: { asked: false, askTime: 0n, askSlot: 990n, ownSlot: 990n, askQty: 1n << 63n, keys: [], portfolio: me }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: [{ side: "long", size: usd(100n), notional: 100n * U, pnl: 0n, health: null }] }, core: null, slot: 1000n, at: Date.now() };

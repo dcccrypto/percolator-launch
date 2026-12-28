@@ -50,7 +50,7 @@ export function useClosePress(it: CloseItem, d: SeatDesk): { it: CloseItem; d: S
 }
 export type CloseFacts = NonNullable<ReturnType<typeof closeFacts>>;
 
-export type MoneyItem = Pick<MarketItem, "limitsInput"> & Partial<Pick<MarketItem, "coreState" | "official" | "mint">>;
+export type MoneyItem = Pick<MarketItem, "limitsInput"> & Partial<Pick<MarketItem, "coreState" | "official" | "mint" | "status" | "unlisted">>;
 /** the money of a seat: what it is worth, what of it may leave; null = no wallet or no seat */
 export function useSeatMoney(d: SeatDesk, it: MoneyItem, live?: Live) {
   const v = d.view, a = useLeanAccount(), box = useTypedAmount("seat-money", v?.address.toBase58() ?? "", true), text = box.text ?? "", shown = useRef<{ of: string; free: bigint | null }>(undefined);

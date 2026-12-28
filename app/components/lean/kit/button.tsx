@@ -52,6 +52,11 @@ export const IconButton = forwardRef<HTMLButtonElement, Omit<ButtonHTMLAttribute
 ));
 IconButton.displayName = "IconButton";
 
+/** a word in a line of words that does something here (a link goes somewhere): it has the size and colour of its line, and a press area as high as a finger */
+export const WordButton: FC<Omit<ButtonHTMLAttributes<HTMLButtonElement>, "type">> = ({ className = "", children, ...rest }) => (
+  <button data-k="word" {...rest} type="button" className={`relative cursor-pointer rounded-[2px] before:absolute before:-inset-x-2 before:-inset-y-3 before:content-[''] hover:text-ink ${ring} ${className}`}>{children}</button>
+);
+
 /** the button of the older pages, by its older words. New pages: Button with `busy` */
 export const BusyButton: FC<Omit<ButtonProps, "kind" | "size" | "full"> & { variant?: "primary" | "secondary" | "destructive" | "glow"; size?: "sm" | "md" | "lg"; fullWidth?: boolean }> = ({ variant = "secondary", size = "md", fullWidth, ...rest }) => (
   <Button {...rest} kind={variant === "primary" ? "act" : variant === "destructive" ? "danger" : "plain"} size={size === "sm" ? "s" : size === "lg" ? "l" : "m"} full={fullWidth} />

@@ -67,17 +67,16 @@ const WIDE = 324;
 /**
  * From a tablet up: in the lower right corner of whatever says `data-toast-in` (the chart), so that it covers neither the order box and the vault that the order just changed nor a Close; without one above the status line.
  * While a dialog is open beside it: it covers no figure and no button of the dialog.
- * On a phone: over whatever says `data-toast-above` (the card and the two buttons of the trade page), so that name, price and tabs stay free; at the top while a sheet is open or where nothing says so
+ * On a phone: always at the top, under the header, whether a sheet is open or not. Lower down it lay over the liquidation on the ruler just as the order came through, and it jumped when the sheet shut
  */
 function usePlace(on: boolean): Place | null {
   const [foot, setFoot] = useState<Place | null>(null);
   useEffect(() => {
     if (!on) return;
     const look = () => {
-      const at = document.querySelector("[data-toast-above]"), sheet = document.querySelector('[role="dialog"][aria-modal="true"]:not([hidden] *):not([hidden])'), desk = window.innerWidth >= 768;
+      const sheet = document.querySelector('[role="dialog"][aria-modal="true"]:not([hidden] *):not([hidden])'), desk = window.innerWidth >= 768;
       const box = desk ? document.querySelector("[data-toast-in]")?.getBoundingClientRect() : null;
-      const next: Place | null = desk && sheet ? besideDialog(sheet.getBoundingClientRect(), window.innerWidth) : box && box.width >= 330 ? { bottom: Math.round(window.innerHeight - box.bottom) + 8, right: Math.round(window.innerWidth - box.right) + 8 }
-        : at && !sheet && !desk ? { bottom: Math.round(window.innerHeight - at.getBoundingClientRect().top) + 8 } : null;
+      const next: Place | null = desk && sheet ? besideDialog(sheet.getBoundingClientRect(), window.innerWidth) : box && box.width >= 330 ? { bottom: Math.round(window.innerHeight - box.bottom) + 8, right: Math.round(window.innerWidth - box.right) + 8 } : null;
       setFoot((was) => (was?.bottom === next?.bottom && was?.right === next?.right && was?.top === next?.top ? was : next));
     };
     look(); const t = setInterval(look, 250); // a sheet that shuts and a card that comes with the fill tell nobody

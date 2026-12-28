@@ -19,13 +19,14 @@ import { getEngineKind, leanRpcUrl } from "@/lib/engine/config";
 import { createEngineAdapter } from "@/lib/engine/loader";
 import type { EngineAdapter, EngineInfo, EngineMarket } from "@/lib/engine/types";
 import { rateLimitRetryFetch } from "@/lib/engine/rpc";
+import { plainReads } from "@/lib/engine/plain-reads";
 
 export function useLeanConnection(): Connection {
   const { connection: shared } = useConnectionCompat();
   return useMemo(() => {
     const u = leanRpcUrl();
     // identical reads of the page's hooks (same markets, same slot, same scan) are one request (poll.ts)
-    return dedupeConnection(u ? new Connection(u, { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: rateLimitRetryFetch({ sendsOnce: true }) }) : shared);
+    return dedupeConnection(u ? plainReads(new Connection(u, { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: rateLimitRetryFetch({ sendsOnce: true }) })) : shared);
   }, [shared]);
 }
 

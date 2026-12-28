@@ -14,7 +14,7 @@ import { isMarketStale, staleLine, slotsAge } from "@/lib/engine/addons/views/ma
 import { MarketWarnings } from "../../addons/UserTokenNotes";
 import { SeatClose, SeatMoney, SeatTicket } from "../../addons/SeatTicket";
 import { roomElsewhere } from "../../addons/seat-ticket/pool";
-import { ButtonLink, Dialog, Empty, Notice, isTyping } from "../../kit";
+import { Button, ButtonLink, Dialog, Empty, Notice } from "../../kit";
 import { usePositions } from "../shared";
 import { Dock, useDockHeight } from "../terminal/Dock";
 import { InfoSheet } from "../terminal/InfoSheet";
@@ -24,10 +24,12 @@ import { useLostOrder } from "../terminal/lost-order";
 import { openMarket } from "../terminal/open-market";
 import { Phone } from "../terminal/Phone";
 import { Rail } from "../terminal/Rail";
+import { ChartRuler } from "../trade/ChartRuler";
 import { LeanChart } from "../trade/LeanChart";
 import { LookMarket } from "../trade/LookMarket";
 import { MarketBar } from "../trade/MarketBar";
-import { MarketInfo } from "../trade/MarketInfo";
+import { MarketInfo } from "../trade/later";
+import { Stage } from "../trade/Stage";
 import { useTradePage } from "../trade/page";
 import { TERMINAL, TradeFrame } from "../trade/TradeFrame";
 import { DeploymentGate, Retrying } from "../ui";
@@ -46,7 +48,7 @@ const noted = (x: MarketItem): MarketItem => (x.bySeat && x.priceCheck === "far"
 
 /** what has to be read before money is lost, over the chart. Nothing to say: nothing stands there */
 const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they stand in the bar, beside the name */ flags: boolean }> = ({ it, away, flags }) => (
-  <div className="flex max-h-[30%] shrink-0 flex-col gap-1 overflow-y-auto empty:hidden max-md:bg-panel max-md:px-2">
+  <div className="flex max-h-[30%] shrink-0 flex-col gap-1 overflow-y-auto border-line bg-panel px-2 empty:hidden md:border-b md:px-4">
     {isMarketStale(it)
       ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
       : <>
@@ -62,18 +64,6 @@ const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they sta
   </div>
 );
 
-/** L and S choose the side, as long as nobody is typing. The key presses the button of the order box, so a box that is locked stays locked */
-function useSideKeys() {
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      const side = e.key === "l" || e.key === "L" ? "long" : e.key === "s" || e.key === "S" ? "short" : null;
-      if (!side || e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || isTyping(e.target) || document.querySelector('[role="dialog"][aria-modal="true"]:not([hidden] *)')) return;
-      document.querySelector<HTMLButtonElement>(`[data-testid="seat-side-${side}"],[data-testid="lean-side-${side}"]`)?.click();
-    };
-    document.addEventListener("keydown", key); return () => document.removeEventListener("keydown", key);
-  }, []);
-}
-
 /** the line at the foot of the window: whether orders are answered here, and how long the last fill took. Nothing measured: nothing said */
 function useFootLine(it: MarketItem, seat: Page["seat"]) {
   const { away, prices } = seat.lane, price = !it.bySeat ? null : away ? "stopped" : prices.length ? "live" : null, ms = seat.status?.tone === "good" ? seat.status.ms : undefined;
@@ -86,7 +76,7 @@ type Page = ReturnType<typeof useTradePage>;
 const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
   const { m, w, buys, setBuys, seat, entry, live, name, nameOf, drawn, now } = page, key = it.address.toBase58(), wallet = w.publicKey?.toBase58() ?? null;
   const phone = useMedia(PHONE), wide = useMedia(RAIL), held = usePositions(), positions = { ...held, rows: held.rows?.map((r) => (r.item ? { ...r, name: nameOf(r.item) } : r)) }, [info, setInfo] = useState(false), said = useRef(""), middle = useRef<HTMLDivElement>(null), dock = useDockHeight(middle);
-  useSideKeys(); useFootLine(it, seat);
+  useFootLine(it, seat);
   useOrderToast(seat, name, () => said.current, key); useLostOrder(seat);
   const settingUp = !!it.trading && it.trading.stage !== "ready", rules = <MarketInfo it={it} m={m} />;
   // the close has one sheet, whichever Close was pressed: the row's, the order box's, the card's on a phone. It goes when the close is filled. One that is only asked for: beside the chart the order box says how long it takes, on a phone, where that box is folded away, the sheet stays and says it
@@ -100,13 +90,13 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">
       {/* the one step between this wallet and an order, with its button: nothing when nothing is missing */}
       {w.publicKey ? <Onboard /> : null}
-      {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} onClose={close} row={mineHere} elsewhere={other ? <button type="button" data-testid="seat-elsewhere" className="cursor-pointer underline" onClick={() => openMarket(other.address.toBase58())}>{nameOf(other)} has room for a {buys ? "long" : "short"}</button> : null} />
+      {it.bySeat ? <SeatTicket key={key} it={it} d={seat} buys={buys} setBuys={setBuys} quiet onSend={(words) => { said.current = words; }} money={<SeatMoney d={seat} it={it} live={now} folded />} onClose={close} row={mineHere} elsewhere={other ? <Button kind="quiet" size="s" data-testid="seat-elsewhere" className="h-auto! whitespace-normal! px-0! text-left underline" onClick={() => openMarket(other.address.toBase58())}>{nameOf(other)} has room for a {buys ? "long" : "short"}</Button> : null} />
         : <section data-testid="lean-ticket" aria-label="Order" className="bg-panel p-3"><p data-testid="lean-ticket-blocked" className="text-label text-warn">{tradeBlockReason(it.trading) ?? "This market takes no orders."}</p></section>}
     </div>
   );
   const sheet = <Dialog open={closing} onClose={() => setClosing(false)} title={`Close ${name}`} testid="close-here">{closing ? (seat.view?.account.positions[0] ? <SeatClose it={it} d={seat} /> : <p className="text-soft">This position is closed.</p>) : null}</Dialog>;
   const chart = <LeanChart it={it} d={seat} entry={entry} />;
-  if (phone) return <><Phone key={key} bar={bar} it={it} d={seat} p={positions} wallet={wallet} notices={notices} chart={chart} ticket={ticket} info={rules} buys={buys} setBuys={setBuys} closing={closing} onClose={close} />{sheet}</>;
+  if (phone) return <><Phone key={key} bar={bar} it={it} d={seat} p={positions} wallet={wallet} notices={notices} chart={chart} ticket={ticket} ruler={(open) => <ChartRuler it={it} d={seat} entry={entry} order={open} />} info={rules} buys={buys} setBuys={setBuys} closing={closing} onClose={close} />{sheet}</>;
   return (
     <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_308px] gap-px bg-line min-[90rem]:grid-cols-[216px_minmax(0,1fr)_308px]">
       {wide ? <aside aria-label="Markets" className="min-h-0 overflow-hidden bg-panel"><Rail it={shown.it} live={shown.live} all={shown.all} wallet={w.publicKey ?? null} nameOf={nameOf} worth={worth} /></aside> : null}
@@ -114,7 +104,7 @@ const Terminal: FC<{ page: Page; it: MarketItem }> = ({ page, it }) => {
         <MarketBar {...bar} beside={wide} onInfo={() => setInfo(true)} />
         <div className="h-px shrink-0" />
         {notices}
-        <div data-toast-in className="min-h-[200px] flex-1">{chart}</div>
+        <Stage chart={chart} ruler={<ChartRuler it={it} d={seat} entry={entry} order />} className="min-h-[200px] flex-1" />
         {dock.handle}
         <div style={{ height: dock.height }} className="min-h-0 max-h-[calc(100%-300px)] shrink-0"><Dock key={settingUp ? key : "dock"} it={it} d={seat} p={positions} wallet={wallet} onClose={close} info={settingUp ? rules : undefined} /></div>
       </div>

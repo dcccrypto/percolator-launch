@@ -1,6 +1,6 @@
 "use client";
 
-/** The strip over the chart: which market, its price, and the few figures that matter. What there is no room for, and all the rest, stands behind "Info". */
+/** The strip over the chart: which market, what holding it costs, and how much there is of it. Its price stands beside the name, and on the tag of the ruler (ChartRuler). What there is no room for, and all the rest, stands behind "Info". */
 import type { Worth } from "../terminal/Rail";
 import { useRef, useState, type FC, type ReactNode } from "react";
 import type { PublicKey } from "@solana/web3.js";
@@ -10,12 +10,11 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { flagWords } from "@/lib/feeds/client";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
 import { useTokenDay } from "@/hooks/lean/useTokenDay";
-import { useLivePrice } from "@/hooks/lean/addons/useLivePrice";
-import { PagePrice } from "@/lib/live/PagePrice";
-import { tokenPxText, tokenUsd, tokensPer, usdPxText } from "@/lib/engine/per-token";
-import { Chip, Figure, Icon, IconButton, MarketImg, MarketName, Menu, Sheet, Stat, moneyText, ring } from "../../kit";
+import { tokenUsd, tokensPer } from "@/lib/engine/per-token";
+import { Button, Chip, Icon, IconButton, MarketImg, MarketName, Menu, Sheet, Stat, moneyText, ring } from "../../kit";
 import { StatusBadge, fundingText, maxLevText, openInterestSides, volumeText } from "../shared";
 import { Rail, StarButton } from "../terminal/Rail";
+import { HeadPrice } from "./HeadPrice";
 
 export interface BarProps { it: MarketItem; /** the markets that trade */ list: MarketItem[]; /** every market, for the search */ all?: MarketItem[]; wallet?: PublicKey | null; nameOf: (it: MarketItem) => string; worth?: Worth; onInfo?: () => void }
 /** the day of a market and what its token does elsewhere */
@@ -56,41 +55,37 @@ export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | 
 /** nothing new can be opened here now */
 export const closed = (it: MarketItem) => marketGroup(it) !== "live" || it.halted || !!openBlockLine(it);
 export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ beside?: boolean }> = ({ it, list, all, wallet, nameOf, worth, onInfo, beside }) => {
-  const { change, note, index, own, dex } = useMarketDay(it), live = useLivePrice(it), on = live.state === "live", name = nameOf(it);
+  const { own, dex } = useMarketDay(it), name = nameOf(it);
   return (
-    <div data-testid="lean-market-header" className="relative z-20 flex h-[52px] shrink-0 items-center gap-[22px] rounded-panel bg-panel px-3">
+    <div data-testid="lean-market-header" className="relative z-20 flex h-[52px] shrink-0 items-center gap-[22px] bg-panel px-4">
       <div className="flex min-w-0 shrink-0 items-center gap-1"><MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} worth={worth} beside={beside} /><StarButton market={it.address.toBase58()} name={name} />{it.mint && it.flags?.length ? <span data-testid="lean-token-flags" className="ml-1 max-w-[180px] truncate" title="Read from the token itself"><Chip soft tone="warn">{flagWords(it.flags).join(", ")}</Chip></span> : null}</div>
-      <PagePrice it={it} className="text-price tracking-[-0.04em]" />
+      <HeadPrice it={it} />
       {closed(it) ? <StatusBadge it={it} /> : null}
       {/* one line: what does not fit is cut as a whole, and stands behind Info */}
       <div role="group" aria-label="Market figures" className="flex h-9 min-w-0 flex-1 flex-wrap items-center gap-x-[22px] gap-y-3 overflow-hidden">
         {/* so that the first figure, too, goes to the next line when there is no room for it */}
         <span aria-hidden="true" className="-mr-[22px] h-9 w-0" />
-        <S label="24h" title={note ?? "The market's own price over the last 24 h"}><Figure kind="change" v={change} /></S>
-        {dex !== undefined ? <S label="Volume, all DEXs" className="max-xl:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
+        <S label="Funding, an hour" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds"><Funding it={it} /></S>
         <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The vault takes the other side of the difference"><OpenInterest it={it} /></S>
-        <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds"><Funding it={it} /></S>
+        {it.mint && own === null ? null : <S label="Volume here, 24 h" testid="lean-volume" title="Traded on this market in the last 24 hours">{volumeText(own)}</S>}
         <S label="Vault" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
-        {live.state === "none" ? null : <S label="Mark" testid="lean-chain-mark" title="The price on chain: liquidations are decided at it, profit is shown at the live price. It follows the live price in steps">{tokenPxText(it.markPrice, tokensPer(it))}</S>}
-        {/* a token's live price comes from these same pools: the figure would stand here twice */}
-        {it.mint && on ? null : <S label="Index" testid="lean-index" title={it.mint ? "Price in the token's own pools" : "The price on public exchanges"}>{index ? usdPxText(index) : "–"}</S>}
-        {it.mint && own === null ? null : <S label="Volume here" testid="lean-volume" title="Traded on this market in the last 24 hours">{volumeText(own)}</S>}
+        {dex !== undefined ? <S label="Volume, all DEXs" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
       </div>
       {onInfo ? <IconButton icon="list" label="Info: rules, limits and addresses of this market" data-testid="lean-market-more" onClick={onInfo} /> : null}
     </div>
   );
 };
 
-/** the same on a phone: two lines, the price on the right */
-export const PhoneBar: FC<BarProps> = ({ it, list, all, wallet, nameOf, worth }) => {
-  const { change } = useMarketDay(it);
+/** why nothing new can be opened, short enough for a button */
+export const closedWord = (it: MarketItem): string => (marketGroup(it) === "ended" ? "This market has ended" : it.halted ? "Opening is paused" : it.priceCheck === "old" || it.priceCheck === "no-price" ? "Waiting for a price" : "Closes only");
+
+/** the same on a phone: the name, and on the right its price. A press on the price opens all the rest: vault, funding, trades, positions, rules */
+export const PhoneBar: FC<BarProps> = ({ it, list, all, wallet, nameOf, worth, onInfo }) => {
+  const figures = <span className="flex items-center gap-2.5">{closed(it) ? <StatusBadge it={it} /> : null}<HeadPrice it={it} phone /></span>;
   return (
-    <div data-testid="lean-market-header" className="flex h-[62px] shrink-0 items-center gap-2.5 bg-panel px-3.5">
-      <div className="min-w-0 flex-1">
-        <MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} worth={worth} phone />
-        <div className="-mt-1.5 truncate pl-[39px] text-label text-soft">{closed(it) ? <StatusBadge it={it} /> : <>Vault <span data-testid="lean-pool" className="fig">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</span> · {fundingText(it, 1).includes(" pay ") ? <><span data-testid="lean-funding" className="fig"><Funding it={it} /></span>/h</> : <>Funding <span data-testid="lean-funding" className="fig">{fundingText(it, 1)}</span></>}</>}</div>
-      </div>
-      <div className="shrink-0 text-right"><PagePrice it={it} className="text-price tracking-[-0.04em]" align="right" /><Figure kind="change" v={change} className="text-label" /></div>
+    <div data-testid="lean-market-header" className="flex h-[54px] shrink-0 items-center gap-2.5 border-b border-line bg-panel px-4">
+      <div className="min-w-0 flex-1"><MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} worth={worth} phone /></div>
+      {onInfo ? <Button kind="quiet" data-testid="phone-figures" aria-label="About this market: vault, trades, positions, rules" onClick={onInfo} className="h-11! px-0! text-right"><span className="flex items-center gap-1.5">{figures}<Icon name="down" size={14} /></span></Button> : figures}
     </div>
   );
 };

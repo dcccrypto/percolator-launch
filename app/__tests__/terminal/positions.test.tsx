@@ -32,9 +32,9 @@ describe("what a row says", () => {
   it("the price now with the digits of the price over the chart", () => {
     render(<Positions p={p()} />); expect(screen.getByTestId("lean-position-mark").textContent).toBe("$0.068123");
   });
-  it("a position in danger says so under its liquidation price too, for where the health column has no room; a healthy one does not", () => {
+  it("a position in danger says so under its liquidation price; a healthy one says nothing, and there is no column for it", () => {
     const health = (status: string) => ({ status, side: "long", liqPrice: 60_000n, liquidatable: false, equity: 3_000_000n, mm: 2_800_000n, maintenance: 2_800_000n }) as never;
-    render(<Positions p={p(row({ health: health("near") }))} />); expect(within(screen.getByTestId("lean-position-liq")).getByText(/liquidation/i).closest(".xl\\:hidden")).toBeTruthy(); cleanup();
-    render(<Positions p={p(row({ health: health("ok") }))} />); expect(screen.getByTestId("lean-position-liq").querySelector(".xl\\:hidden")).toBeNull();
+    render(<Positions p={p(row({ health: health("near") }))} />); expect(within(screen.getByTestId("lean-position-liq")).getByText(/liquidation/i)).toBeTruthy(); expect(screen.queryByTestId("lean-position-health")).toBeNull(); cleanup();
+    render(<Positions p={p(row({ health: health("ok") }))} />); expect(within(screen.getByTestId("lean-position-liq")).queryByText(/liquidation|healthy/i)).toBeNull();
   });
 });

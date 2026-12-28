@@ -31,7 +31,7 @@ const watch = (page: Page) => page.evaluate(() => {
   const was = t(ROW), money = t("seat-equity"), line = t("seat-status");
   const look = () => {
     const row = document.querySelector(`[data-testid="${ROW}"]`), s = document.querySelector('[data-testid="seat-status"]') as HTMLElement | null;
-    const cells = card ? [t(ROW).includes("–") ? "" : t(ROW)] : row ? ["lean-position-entry", "lean-position-mark", "lean-position-pnl", "lean-position-liq", "lean-position-health"].map((x) => t(x, row)) : [];
+    const cells = card ? [t(ROW).includes("–") ? "" : t(ROW)] : row ? ["lean-position-entry", "lean-position-mark", "lean-position-pnl", "lean-position-liq"].map((x) => t(x, row)) : [];
     const box = (document.querySelector('[data-testid="seat-money"]') as HTMLInputElement | null)?.value;
     // the position and the money are there; the entry price follows once the chain has said it (a price server's word is not enough for that)
     if (!g.__first && row && t(ROW) !== was && t("seat-equity") !== money && /filled|confirmed/.test(s?.dataset.stage ?? "")) g.__first = Date.now();

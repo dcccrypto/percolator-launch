@@ -77,6 +77,10 @@ const EXEMPT: Record<string, string> = {
     "Lean position row as a distance: the same PER-POSITION figure as terminal/Positions.tsx, drawn as a mark and said in words (none / not known) for a screen reader. It works nothing out.",
   "components/lean/addons/SeatTicket.tsx":
     "Lean engine order ticket: the same per-position rule as terminal/Positions.tsx (each market holds its own money for a wallet; lib/engine/after-order.ts works the price out), so describeLiqPrice's cross-account tooltip would be false. A covered position reads 'none: your money covers it'; the dash is only shown while no order can be priced.",
+  "components/lean/app/trade/ruler-figures.ts":
+    "What the price ruler says of a held position: the program's PER-POSITION price (lib/engine/leg-health.ts) as terminal/Positions.tsx shows it, for the same reason; none is said as 'never', an unknown one makes no mark (ux-system/ruler-page.test.ts). It works no liquidation price out.",
+  "components/lean/addons/seat-ticket/tell.ts":
+    "What the order box tells the price ruler (seat-ticket/shown.ts): the PER-POSITION figures of SeatTicket.tsx handed on as they stand. It draws nothing and works no liquidation price out.",
   "components/lean/app/terminal/Positions.tsx":
     "Lean engine rows: the liquidation price is the program's PER-POSITION rule (lib/engine/leg-health.ts, Core a653dcf TradeAndLiqOps.lean:251-254), not a cross-margin account price. describeLiqPrice's premise and tooltip ('all collateral backs every position, the price is only exact when this is your only position') is the false statement this surface exists to replace (Toly #265). Unknown / none states are explicit text from lib/engine/leg-health-copy.ts liqPriceCell ('–', 'none' + why), never a bare dash that reads as safe. The text comes from lib/engine/leg-health-copy.ts liqPriceCell; 'None' opens its reason.",
 };

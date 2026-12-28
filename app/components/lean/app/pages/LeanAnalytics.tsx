@@ -162,7 +162,7 @@ export default function LeanAnalytics({ market: marketProp }: { market?: string 
   const it = useMemo(() => (valid && m.items ? m.items.find((x) => x.address.toBase58() === valid) ?? null : undefined), [valid, m.items]);
   const name = it ? m.nameOf(it) : valid ? shortKey(valid) : "All markets";
   return (
-    <PageShell wide testid="lean-analytics-page" title={valid ? <>{name}<span className="font-normal"> analytics</span></> : "Analytics"}
+    <PageShell testid="lean-analytics-page" title={valid ? <>{name}<span className="font-normal"> analytics</span></> : "Analytics"}
       subtitle={valid ? <Link className="text-act hover:underline" href="/analytics">All markets</Link> : "What is held and traded in all markets now, and in the last 24 hours."}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {valid === undefined ? <Empty testid="lean-analytics-bad-address" title="That is not a market address."><Link className="text-act hover:underline" href="/analytics">All markets</Link></Empty>

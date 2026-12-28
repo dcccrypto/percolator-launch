@@ -97,7 +97,7 @@ describe("A7, A10: the money an order was made for, and money that is added", ()
   });
   it("the box says what money its order was made for", () => {
     const sent: { of?: bigint }[] = []; acc.wallet = k(); acc.tokenBalance = 5_000n * U; render(<SeatTicket it={item({ limitsInput: F })} d={desk({ mayTrade: true, view: seat(), trade: (w: never) => { sent.push(w); return new Promise(() => {}); } })} buys setBuys={() => {}} />); fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "100" } });
-    expect(document.body.textContent).toContain("$1,000.00 waits here and is used first. All of it stands behind this position, not only what you type"); fireEvent.click(screen.getByTestId("seat-submit")); expect(sent).toMatchObject([{ of: 1_000n * U }]);
+    expect(document.body.textContent).toContain("$1,000.00 waits here and is used first."); expect(screen.getByTestId("seat-money-all").textContent).toContain("All $1,000.00 that waits here stands behind this position, not only what you type."); fireEvent.click(screen.getByTestId("seat-submit")); expect(sent).toMatchObject([{ of: 1_000n * U }]);
   });
   it.each([[0n, "gone"], [100n * U, "there"]])("money is added and the position is %s by then", async (left) => {
     const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }); m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => { const p = await plan(); chain = { ...chain, size: left, equity: 90n * U }; return { signature: "in", plan: p }; });

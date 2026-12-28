@@ -38,7 +38,7 @@ it.each([
   ["the pool closes a part", () => d(asked(5n, { forced: true, askQty: 0n })), "seat-ask-all"],
 ] as const)("a long, %s: 10%% under the lower of the two prices, on the page and in the wallet", (_, on, button) => {
   const it0 = apart(8_000n), limit = ((P * 8_000n) / 10_000n) * 9n / 10n; render(<SeatClose it={it0} d={on()} />);
-  expect(screen.getAllByTestId("seat-ask-worst")).toHaveLength(1); expect(screen.getByTestId("seat-ask-worst").textContent).toBe(`Never below ${tokenLimitText(limit, false, tokensPer(it0))}. If the next price is past that, nothing is closed.`);
+  expect(screen.getAllByTestId("seat-ask-worst")).toHaveLength(1); expect(screen.getByTestId("seat-ask-worst").textContent).toBe(`Never below ${tokenLimitText(limit, false, tokensPer(it0)).replace("$", "")}. If the next price is past that, nothing is closed.`);
   fireEvent.click(screen.getByTestId(button)); expect(signed).toEqual([limit]);
 });
 it("a short: 10% above the higher one", () => {

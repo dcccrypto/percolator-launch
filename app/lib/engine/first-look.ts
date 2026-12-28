@@ -9,12 +9,13 @@ import { createAddonsContext } from "./addons/loader";
 import { listIncomplete, mapAside, readMarketItems, sameRead, visibleItems, type MarketItem } from "./addons/views/read";
 import { bootFile, readsAt, replayFetch, type Snapshot } from "./snapshot";
 import { dropReads, ownReads } from "./poll";
+import { plainReads } from "./plain-reads";
 import { keepFile } from "./kept";
 
 /** a connection that answers from the file and from nothing else */
 export function fileConnection(snap: Snapshot): Connection {
   const none = (async () => { throw new Error("not in the page file"); }) as unknown as typeof fetch;
-  return ownReads(new Connection("https://page-file.invalid", { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: replayFetch(none, () => snap, () => true) as never }), snap.feeds ?? null);
+  return ownReads(plainReads(new Connection("https://page-file.invalid", { commitment: "confirmed", disableRetryOnRateLimit: true, fetch: replayFetch(none, () => snap, () => true) as never })), snap.feeds ?? null);
 }
 /** a list to look at: it says nothing about the wallet, and nothing can be sent on it */
 const bare = ({ seat: _seat, ...it }: MarketItem): MarketItem => ({ ...it, position: null, walletUnknown: true });

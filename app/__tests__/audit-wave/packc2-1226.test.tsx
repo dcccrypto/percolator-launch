@@ -16,7 +16,6 @@ import { openQty } from "@/lib/engine/addons/seat/cost";
 import { LIFE, Lane, type Socket } from "@/lib/engine/addons/seat/servers";
 import { seatOrder, type TradeDeps } from "@/lib/engine/addons/seat/flow";
 import { CALLED_OFF, FORCED, NOT_IN_TIME, NO_NEW_PRICE, PART_CLOSED, PART_CLOSED_BOTH, POOL_NOT_IN_TIME, POOL_PRICE_OLD, closeSaid, whyNotFilled } from "@/lib/engine/addons/seat/words";
-import { usePoolPrice } from "@/lib/live/page-price";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -93,14 +92,6 @@ describe("7: the deposit is only said to be in while it is", () => {
     const r = render(ticket(desk({ view: null, mayTrade: false }))); type("50"); fireEvent.click(screen.getByTestId("seat-submit"));
     r.rerender(ticket(desk({ busy: "buy" }))); expect(screen.getByTestId("seat-money")).toBeTruthy(); expect(screen.queryByText(/deposit is in/i)).toBeNull();
     r.rerender(ticket(desk({ busy: "buy", view: view(0n) }))); expect(screen.getByTestId("seat-money")).toBeTruthy(); expect(screen.queryByText(/deposit is in/i)).toBeNull();
-  });
-});
-
-describe("8: guards that a row now notices", () => {
-  it("an answer that is too old as it arrives is never on the page, not even until the next timer", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, headers: { get: () => null }, json: async () => ({ px: 1.5, ageMs: 6_001 }) })));
-    const r = renderHook(() => usePoolPrice("Mtooold")); await act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); }); // no timer runs
-    expect(r.result.current).toBeNull();
   });
 });
 

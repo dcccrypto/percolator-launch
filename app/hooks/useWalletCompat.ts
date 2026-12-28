@@ -9,6 +9,7 @@ import { isLeanEngine } from "@/lib/engine/config";
 import { mutate as swrMutate } from "swr";
 import { armSnapshot, pageSnapshotFetch, setReplayEndHandler } from "@/lib/engine/snapshot";
 import { readEpoch } from "@/lib/engine/poll";
+import { plainReads } from "@/lib/engine/plain-reads";
 import { guardWsReconnect } from "@/lib/ws-backoff";
 
 /**
@@ -82,6 +83,7 @@ function getSharedConnection(): Connection {
   });
   _sharedConnectionKey = key;
   if (isClient && isLeanEngine() && !hasDedicatedWs()) disableWsSubscriptions(_sharedConnection);
+  if (isClient && isLeanEngine()) plainReads(_sharedConnection); // the lists of accounts, read without the library's slow row checker
   // RC6: a refused (429) websocket handshake backs off instead of retrying every second.
   if (isClient) guardWsReconnect(_sharedConnection);
   return _sharedConnection;

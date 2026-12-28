@@ -159,7 +159,7 @@ export function marketLeverage(input: LimitsInput): { x100: bigint; why: string 
   if (x100 >= core && core < c.lTier) return say(`${xs(core)} is the most this market allows.`);
   if (x100 >= c.lTier) return say(`${xs(c.lTier)} is this market's maximum.`);
   if (v.stress > 0) return say(`The limit is ${xs(x100)} for now, while the market recovers from losses.`);
-  if (v.maxLevX100 < v.targetX100) return say(`The limit is ${xs(x100)} now. It rises 1x at a time, up to ${xs(v.targetX100)}.`);
+  if (v.maxLevX100 < v.targetX100) return say(`The limit is ${xs(x100)} now. It rises 1x at a time as people trade, up to ${xs(v.targetX100)}.`);
   const lt = liveTarget(input), nextLev = lt.tier < 3 ? c.lev[lt.tier] : undefined, lambda = c.lambdaBps < BPS ? c.lambdaBps : BPS;
   if (nextLev !== undefined && nextLev > x100 && lt.bookDepth < c.thr[lt.tier]! && lambda > 0n) return say(`The limit is ${xs(x100)}. ${xs(nextLev < core ? nextLev : core)} needs about ${dollars(cdiv(c.thr[lt.tier]! * BPS, lambda))} in this market's vault; it has ${dollars(input.lpEquity)}.`);
   return say(`The limit is ${xs(x100)} right now. It depends on the market's vault and on how deep the token's own pools are.`);

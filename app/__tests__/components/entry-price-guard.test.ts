@@ -70,6 +70,9 @@ const EXEMPT: Record<string, string> = {
     "derived through displayEntryE6(resolvedEntry.entry, resolvedEntry.source) (pinned by the hook guard " +
     "below) and is null for an unknown source; setLine removes the line for null/<=0. An absent line makes " +
     "no claim and never falls back to the mark.",
+  "components/lean/app/trade/ChartRuler.tsx":
+    "The price ruler marks the entry at its price only where one is proven: the same row.entry as terminal/Positions.tsx (null for an entry that is not, never the mark), and ruler-figures.ts " +
+    "heldOrder makes no mark of null or <= 0 (ux-system/ruler-page.test.ts). An absent mark makes no claim.",
 };
 
 describe("the entry-price surface list is discovered, not hand-maintained", () => {
@@ -90,7 +93,8 @@ describe("the entry-price surface list is discovered, not hand-maintained", () =
     // 10: + components/trade/perp/PerpChart.tsx (exempt above), + the public trader profile (#3479).
     // 9: the old Lean positions table is gone. The one that stands (components/lean/app/terminal/Positions.tsx) heads its cell "Entry → now" and draws a dash for an entry that is not proven (engine/lean-trader-view.test.tsx).
     // 10: + components/lean/app/pages/creator/PoolResult.tsx, who holds against a creator's pool: through describeEntryPrice, its entry from the indexer's fills (views/pool-book.ts holdersOf; a dash without one).
-    expect(names.length).toBe(10); // OrderTicket no longer shows an "Entry" label: its quote is "Est. fill" (Council r4 N7)
+    // 11: + components/lean/app/trade/ChartRuler.tsx (exempt above).
+    expect(names.length).toBe(11); // OrderTicket no longer shows an "Entry" label: its quote is "Est. fill" (Council r4 N7)
   });
 
   it("every exemption still names a discovered surface, with a real reason", () => {

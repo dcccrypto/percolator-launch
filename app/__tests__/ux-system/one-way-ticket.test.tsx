@@ -112,10 +112,10 @@ describe("F39: money, then leverage, and the size comes out", () => {
     expect([el("seat-money").value, text("seat-size"), text("seat-pays"), el("seat-submit").disabled]).toEqual(["", "–", "–", true]); expect(text("seat-submit")).toContain("Enter an amount");
   });
   it("money that waits here goes first and the wallet adds the rest, and both are said", () => {
-    show(); expect(document.body.textContent).toContain("Wallet $5,000.00"); expect(document.body.textContent).toContain("$100.00 waits here and is used first");
+    show(); expect(document.body.textContent).toContain("Wallet $5,000.00"); expect(text("seat-money-from")).toContain("$100.00 waits here and is used first"); expect(text("seat-money-from")).toContain(" + $100.00 here");
     press("seat-money-pct-100"); expect(el("seat-money").value).toBe("5100");
-    set("seat-money", "60"); expect(worthShown()).toBeGreaterThan(59); expect(worthShown()).toBeLessThan(60); expect(text("seat-submit")).toMatch(/^Buy \$59\.\d\d NEET/); expect(text("seat-pays")).toBe("$0.00"); press("seat-submit"); expect(sent[0]!.money).toBeNull(); cleanup(); __forgetTypedForTest();
-    show(); set("seat-money", "160"); expect(text("seat-pays")).toBe("$60.00"); expect(text("seat-submit")).toMatch(/^Buy \$\d+\.\d\d NEET/); press("seat-submit"); expect(sent[1]!.money).toBe(60n * U);
+    set("seat-money", "60"); expect(worthShown()).toBeGreaterThan(59); expect(worthShown()).toBeLessThan(60); expect(text("seat-submit")).toMatch(/^Long NEET · \$59\.\d\d$/); expect(text("seat-pays")).toBe("$0.00"); press("seat-submit"); expect(sent[0]!.money).toBeNull(); cleanup(); __forgetTypedForTest();
+    show(); set("seat-money", "160"); expect(text("seat-pays")).toBe("$60.00"); expect(text("seat-submit")).toMatch(/^Long NEET · \$\d+\.\d\d$/); press("seat-submit"); expect(sent[1]!.money).toBe(60n * U);
     const cost = 160n * U - (sent[1]!.qty * P) / U; expect(cost).toBeGreaterThan(0n); expect(cost).toBeLessThan(2n * U); // 1x: the money less its fee and spread
   });
   it("leverage and money move the size", () => {
@@ -123,13 +123,13 @@ describe("F39: money, then leverage, and the size comes out", () => {
     set("seat-money", "200"); expect(worthShown()).toBeGreaterThan(one * 5.9); expect(text("seat-lever-now")).toBe("3×");
   });
   it("more than there is: said at the box, and nothing goes out", () => {
-    show(); set("seat-money", "6000"); expect(text("seat-money-short")).toBe("You have $5,100.00 to use."); expect(el("seat-submit").disabled).toBe(true); expect(text("seat-submit")).toContain("Not enough in your wallet"); press("seat-submit"); expect(sent).toEqual([]);
+    show(); set("seat-money", "6000"); expect(text("seat-money-short")).toBe("You have $5,100.00 to use"); expect(el("seat-submit").disabled).toBe(true); expect(text("seat-submit")).toBe("You have $5,100.00 to use"); press("seat-submit"); expect(sent).toEqual([]);
   });
   it("a wallet that was not read yet is asked for nothing", () => {
     acc.tokenBalance = null; show(desk({ view: null, mayTrade: false })); set("seat-money", "100"); expect(el("seat-submit").disabled).toBe(true); expect(text("seat-submit")).toContain("Reading your wallet"); press("seat-submit"); expect(sent).toEqual([]);
   });
   it("money that stands behind a position is not used for adding: the whole amount comes from the wallet", () => {
-    acc.tokenBalance = 50n * U; show(desk({ view: view({ side: "long", size: 3n * U / 10n }) })); expect(document.body.textContent).not.toContain("waits here"); press("seat-money-pct-100"); expect(el("seat-money").value).toBe("50");
+    acc.tokenBalance = 50n * U; show(desk({ view: view({ side: "long", size: 3n * U / 10n }) })); expect(document.body.textContent).not.toContain("waits here"); expect(screen.queryByTestId("seat-money-from")).toBeNull(); press("seat-money-pct-100"); expect(el("seat-money").value).toBe("50");
     expect(text("seat-pays")).toBe("$50.00"); press("seat-submit"); expect(sent[0]).toMatchObject({ money: 50n * U, reduceOnly: false, buys: true });
   });
   it("taking out is the same thought: how much of it, 0 to all, and all is all to the last unit", () => {
@@ -172,7 +172,7 @@ describe("All, typed sizes, zero and a moving price", () => {
   it("a price that moves during a press changes neither the button's words nor the amount", () => {
     const trade = vi.fn(() => new Promise<boolean>(() => {})), at_ = (px: bigint, busy: "buy" | null) => desk({ view: null, mayTrade: false, busy, trade, lane: { alive: 3, away: false, slot: 1000n, prices: [px, px, px], capUsd: 10_000n * U, minUsd: 5n * U } });
     const page = (d: SeatDesk) => <SeatTicket it={item()} d={d} buys setBuys={() => {}} />, { rerender } = render(page(at_(P, null))), words = () => el("seat-submit").querySelector("span > span")!.textContent;
-    set("seat-money", "100"); set("seat-lever", 2); const said = words(), pays = text("seat-pays"); expect(said).toMatch(/^Buy \$1\d\d\.\d\d NEET$/);
+    set("seat-money", "100"); set("seat-lever", 2); const said = words(), pays = text("seat-pays"); expect(said).toMatch(/^Long NEET · \$1\d\d\.\d\d$/);
     press("seat-submit"); expect(trade).toHaveBeenCalledTimes(1);
     for (const px of [(P * 103n) / 100n, (P * 97n) / 100n]) { rerender(page(at_(px, "buy"))); expect([words(), el("seat-money").value, text("seat-pays")]).toEqual([said, "100", pays]); }
   });
@@ -189,7 +189,7 @@ describe("F40: no leverage now, said before anything is typed", () => {
   // the local chain, 27 Dec: a pool of $1,012 and $199 of room said "With $106.66 of your money it is 2×", and with $100 the slider ended at 1.4×
   it("the leverage that less money would get is what that money then gets", () => {
     show(desk({ lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 200n * U, minUsd: 5n * U } }), item({ limitsInput: limitsOf(200n) })); set("seat-money", "625"); const said = text("seat-lever-none")!; expect(said).toMatch(/can only take about \$(19\d|200) more/);
-    const [, less, to] = /With \$([\d.]+) of your money it is ([\d.]+)×\.$/.exec(said)!; set("seat-money", less!); expect([to, text("seat-lever-max")]).toEqual(["2", "market 2×"]); // all that the market gives, so "now" is not said beside it
+    const [, less, to] = /With \$([\d.]+) of your money it is ([\d.]+)×\.$/.exec(said)!; set("seat-money", less!); expect([to, text("seat-lever-max")]).toEqual(["2", "2×"]); // all that the market gives, so "now" is not said beside it
   });
   it("money that adds nothing to a position any more: the reason, an empty size and the button say so, and no most of $0.00", () => {
     show(desk({ view: view({ side: "long", size: 4_850_000n }) })); set("seat-money", "0.4");

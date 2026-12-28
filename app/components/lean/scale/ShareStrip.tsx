@@ -5,7 +5,7 @@ import { moneyText } from "../kit/figures";
 import { Skeleton } from "../kit/state";
 
 export interface SharePart { id: string; label: ReactNode; /** null: could not be read. undefined: on its way */ v: bigint | null | undefined; /** one line under the figure */ sub?: ReactNode; testid?: string }
-const TONE = ["bg-rule-ink", "bg-rule-you", "bg-rule-soft", "bg-rule-soft/50"] as const;
+const TONE = ["bg-rule-ink/75", "bg-rule-you", "bg-rule-soft/60", "bg-rule-soft/30"] as const;
 /** the parts in 1/10,000 of what is known and above nothing */
 export function sharesOf(parts: readonly { v: bigint | null | undefined }[]): number[] {
   const sum = parts.reduce((a, p) => a + (p.v && p.v > 0n ? p.v : 0n), 0n);
@@ -18,7 +18,7 @@ export const ShareStrip: FC<{ parts: readonly SharePart[]; label: string; testid
   return (
     <div data-testid={testid} role="group" aria-label={label} className="bg-rule pt-4 text-rule-ink">
       {/* inside the strip, not at its edge: the darkest part would melt into a dark page */}
-      <div aria-hidden="true" data-testid={some ? barTestid : undefined} className="mx-4 flex h-3 gap-px bg-rule-far">{parts.map((p, i) => (share[i]! > 0 ? <span key={p.id} data-part={p.id} className={`min-w-[2px] ${TONE[i % 4]}`} style={{ flex: `${share[i]} 0 0` }} /> : null))}</div>
+      <div aria-hidden="true" data-testid={some ? barTestid : undefined} className="mx-4 flex h-2 gap-px bg-rule-far">{parts.map((p, i) => (share[i]! > 0 ? <span key={p.id} data-part={p.id} className={`min-w-[2px] ${TONE[i % 4]}`} style={{ flex: `${share[i]} 0 0` }} /> : null))}</div>
       <dl className={`grid gap-3 px-4 py-3 ${parts.length === 3 ? "max-md:grid-cols-3" : "max-md:grid-cols-2"} md:auto-cols-fr md:grid-flow-col`}>
         {parts.map((p, i) => (
           <div key={p.id} className="min-w-0">

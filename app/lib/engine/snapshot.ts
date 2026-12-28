@@ -56,8 +56,8 @@ export interface Snapshot {
 }
 /** k = address, n = name, p = one token's price as the list writes it, c = our own 24 h change ("" = not known) */
 export interface EarlyRow { k: string; n: string; p: string; c?: string }
-/** n = the name as the page writes it, p = one token's price as the page writes it ("" = too old to show); then `o` is that old price and `q` the word that says so. l = the highest leverage. b = the route of its candles (provider.ts historyPath) */
-export interface MarketHead { n: string; p: string; o?: string; q?: string; l?: string; b?: string }
+/** n = the name as the page writes it, p = one token's price as the page writes it ("" = too old to show); then `o` is that old price and `q` the word that says so. l = the highest leverage. b = the route of its candles (provider.ts historyPath). r = the pool the price servers know it by, when orders go through them (app/trade/prices-ahead.ts) */
+export interface MarketHead { n: string; p: string; o?: string; q?: string; l?: string; b?: string; r?: string }
 /** GET /api/lean/snapshot?head=<market>: what the trade page's frame draws, about 1 KB. c = our own 24 h change, pts = the points of our own 24 h price line in a 100 x 40 box */
 export interface HeadFile { v: 1; at: number; seenAt?: number; head?: MarketHead & { k: string; c?: string; pts?: string } }
 
@@ -125,9 +125,11 @@ export function parseSnapshot(j: unknown): Snapshot | null {
 }
 
 // ------------------------------------------------------------------------------------------------ page state
-interface BootGlobal { snap?: Promise<unknown>; manifest?: Promise<unknown> }
+interface BootGlobal { snap?: Promise<unknown>; manifest?: Promise<unknown>; /** on the trade page only */ head?: Promise<HeadFile | null> | 0 }
 const BOOT = "__LEAN_BOOT__";
 const boot = (): BootGlobal | undefined => (typeof window === "undefined" ? undefined : (window as unknown as Record<string, BootGlobal | undefined>)[BOOT]);
+/** what the <head> asked for about the market in the address; undefined = not the trade page */
+export const bootHead = (): Promise<HeadFile | null> | undefined => boot()?.head || undefined;
 
 /** this device's time at which a file's reads were made */
 export const readsAt = (snap: Snapshot, now: number = Date.now()): number => Math.min(now, typeof snap.seenAt === "number" ? snap.seenAt : snap.at);
@@ -286,9 +288,9 @@ const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;var r=b.list&&b.l
   + `if(f==="p"){if(!h.p&&h.o)a.setAttribute("data-old","")}if(f==="c"&&v)a.setAttribute("data-dir",v.charAt(0)==="-"?"down":"up")}`
   // nothing to open there (closes only, setting up, ended, not on offer): the two buttons do not offer it
   + `a=document.querySelectorAll("[data-early-side]");for(i=0;i<a.length;i++)a[i].disabled=!!h.q;b.mark&&b.mark();if(e.length&&!m[1])b.said=H?H.k:s.first;return e.length};`
-  // Long and Short answer from the first picture: the choice is kept and the page takes it over (early-paint.ts)
-  + `b.mark=function(){var e=document.querySelectorAll("[data-early-side]"),i;for(i=0;i<e.length;i++)e[i].setAttribute("aria-pressed",String(e[i].getAttribute("data-early-side")===b.side))};`
-  + `document.addEventListener("click",function(ev){var t=ev.target&&ev.target.closest&&ev.target.closest("[data-early-side]");if(!t)return;b.side=t.getAttribute("data-early-side");b.open=1;b.mark()});`
+  // Long and Short answer from the first picture: the choice is kept with the address it was made at, and the page takes it over there (early-paint.ts)
+  + `b.mark=function(){var e=document.querySelectorAll("[data-early-side]"),i;for(i=0;i<e.length;i++)e[i].setAttribute("aria-pressed",String(b.sideAt===location.pathname&&e[i].getAttribute("data-early-side")===b.side))};`
+  + `document.addEventListener("click",function(ev){var t=ev.target&&ev.target.closest&&ev.target.closest("[data-early-side]");if(!t)return;b.side=t.getAttribute("data-early-side");b.sideAt=location.pathname;b.open=1;b.mark()});`
   + `b.go=function(){var n=0;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()};b.snap.then(function(j){b.file=j;b.go()});`
   + `if(b.rows)b.rows.then(function(j){b.list=j;b.go()});if(b.head)b.head.then(function(j){b.head=j;b.go()});`;
 

@@ -165,15 +165,20 @@ describe("pages", () => {
     expect(new Set(rows.slice(0, 2))).toEqual(new Set([K(2).toBase58(), K(3).toBase58()]));
     expect(rows.slice(2)).toEqual(["users", K(1).toBase58()]);
   });
-  it("a paused market the wallet holds a position in stays under Trading on /markets and on home", () => {
+  // part 3, judge's finding 22 (one state, one tab): a paused market is not under Trading on /markets, held or not; it is under Closes only and under Yours, and the start page still shows it
+  it("a paused market the wallet holds a position in is under Closes only and Yours on /markets, and stays on home", () => {
     const held = { ...mk(4, STALE), position: { side: "short" as const, notional: 5n * U } };
     state.items = [mk(1, STALE), mk(2, FRESH), held];
     const a = render(<LeanMarkets />);
-    expect(screen.getByTestId("lean-markets-filter-live").textContent).toContain("Trading 2");
-    expect(screen.getByTestId("lean-markets-filter-paused").textContent).toContain("Closes only 1");
+    const ids = () => screen.getAllByTestId("lean-market-row").map((r) => r.getAttribute("data-market"));
+    expect(screen.getByTestId("lean-markets-filter-live").textContent).toContain("Trading 1");
+    expect(screen.getByTestId("lean-markets-filter-paused").textContent).toContain("Closes only 2");
+    expect(ids()).toEqual([K(2).toBase58()]);
+    fireEvent.click(screen.getByTestId("lean-markets-tab-yours")); expect(ids()).toContain(K(4).toBase58());
     a.unmount();
     render(<LeanHomeMarkets />);
-    expect(screen.getAllByTestId("lean-market-row").map((r) => r.getAttribute("data-market"))).toEqual([K(4).toBase58(), K(2).toBase58()]);
+    // the design owner, part 3: markets one can trade on come first, the held paused one stands under them
+    expect(screen.getAllByTestId("lean-market-row").map((r) => r.getAttribute("data-market"))).toEqual([K(2).toBase58(), K(4).toBase58()]);
   });
   it("a market that only closes is not counted as trading, held or not; with nothing that trades the page opens on all of them", () => {
     state.items = [{ ...mk(1, FRESH), unlisted: true, position: { side: "long" as const, notional: 5n * U } }, { ...mk(2, FRESH), halted: true }];

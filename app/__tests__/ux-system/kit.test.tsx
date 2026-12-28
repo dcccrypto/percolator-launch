@@ -75,6 +75,11 @@ describe("pieces", () => {
     fireEvent.click(screen.getByTestId("sort")); expect(names()).toBe("acb"); fireEvent.click(screen.getByTestId("sort")); expect(names()).toBe("abc"); expect(screen.getAllByRole("link")).toHaveLength(3);
     expect(sortRows(rows, cols, { id: "v", down: true }).map((r) => r.n)).toEqual(["c", "a", "b"]); expect(rows.map((r) => r.n)).toEqual(["a", "b", "c"]);
   });
+  it("the last column in sight keeps the page's margin, also where the ones after it are hidden", () => {
+    const wide = [{ id: "n", label: "N" }, { id: "v", label: "V" }, { id: "f", label: "F", from: "lg" as const }, { id: "o", label: "O", from: "xl" as const }].map((c) => ({ ...c, cell: () => c.id }));
+    render(<DataTable label="T" rows={[{ n: "a" }]} columns={wide} rowKey={(r) => r.n} />);
+    for (const cells of [screen.getAllByRole("columnheader"), screen.getAllByRole("cell")]) expect(cells.map((c) => /\S*md:pr-4/.exec(c.className.replace(/md:last:pr-4/g, ""))?.[0] ?? "")).toEqual(["", "max-lg:md:pr-4", "max-xl:md:pr-4", ""]);
+  });
   it("a line above a row crosses the whole table, and hears when the reader has sorted", () => {
     render(<DataTable label="T" rows={rows} columns={cols} rowKey={(r) => r.n} before={(r, _i, sorted) => (r.n === "c" && !sorted ? "Launched by users" : null)} />);
     const all = () => screen.getAllByRole("row").slice(1).map((r) => r.textContent![0]).join("");
@@ -132,13 +137,13 @@ describe("over the page", () => {
     act(() => { orderToast("Long ZEC").fail("No answer.", { moved: null }); }); // the refusal in which nothing moved is over with the next press
     expect(screen.getAllByRole("alert").map((x) => x.textContent)).toEqual([expect.stringContaining("It may still go through")]); act(() => { orderToast("Long ZEC"); }); expect(screen.getByRole("alert").textContent).toContain("It may still go through");
   });
-  it("on a phone it stands over the order buttons, and at the top while a sheet is open", () => {
+  it("on a phone it stands at the top, and stays there when a sheet opens and shuts", () => {
     vi.useFakeTimers(); vi.stubGlobal("innerWidth", 390); vi.stubGlobal("innerHeight", 844);
-    render(<><div data-toast-above ref={(e) => { if (e) e.getBoundingClientRect = () => ({ top: 700 }) as DOMRect; }} /><Toaster /></>); const at = () => screen.getByTestId("toaster").style.bottom;
-    act(() => { orderToast("Long RAY"); }); expect(at()).toBe("152px");
+    render(<Toaster />); const at = () => screen.getByTestId("toaster").getAttribute("style") ?? "";
+    act(() => { orderToast("Long RAY"); }); expect(at()).toBe(""); expect(screen.getByTestId("toaster").className).toContain("max-md:top-[calc(var(--shell-top)+8px)]");
     const sheet = document.createElement("div"); sheet.setAttribute("role", "dialog"); sheet.setAttribute("aria-modal", "true"); document.body.append(sheet);
     act(() => { vi.advanceTimersByTime(300); }); expect(at()).toBe("");
-    sheet.remove(); act(() => { vi.advanceTimersByTime(300); }); expect(at()).toBe("152px"); vi.unstubAllGlobals();
+    sheet.remove(); act(() => { vi.advanceTimersByTime(300); }); expect(at()).toBe(""); vi.unstubAllGlobals();
   });
   it("one that was shut by hand comes back only with its last word", () => {
     render(<Toaster />); let t!: ReturnType<typeof orderToast>; act(() => { t = orderToast("Long RAY"); }); fireEvent.click(screen.getByLabelText("Dismiss")); act(() => t.sent()); expect(screen.queryByTestId("order-toast")).toBeNull(); act(() => t.fail("Refused.", { moved: false })); expect(screen.getByTestId("order-toast")).toBeTruthy();

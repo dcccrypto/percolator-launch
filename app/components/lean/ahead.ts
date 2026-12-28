@@ -11,5 +11,6 @@ if (isLeanEngine() && typeof window !== "undefined") {
   if (/^\/trade(\/|$)/.test(window.location.pathname)) {
     quiet(import("./app/pages/LeanTrade"));
     quiet(import("./app/trade/chart/ahead").then((m) => m.chartAhead()));
+    quiet(import("./app/trade/prices-ahead").then((m) => m.pricesAhead()));
   }
 }

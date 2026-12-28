@@ -43,18 +43,18 @@ describe("the leverage slider", () => {
   });
   it("little room is said as room, not as a lower maximum", () => {
     show(desk(), item({ coreState: { maxOi: 800_000n, oiLong: 0n, oiShort: 0n } }));
-    money("50"); slide(5); expect(text("seat-lever-why-button")).toBe("this side has room for $80 why?"); expect(text("seat-lever-why")).toMatch(/can only take about \$80 more/); expect(text("seat-lever-max")).toMatch(/^1\.6× now · market 5×$/);
+    money("50"); slide(5); expect(text("seat-lever-short")).toBe("this side has room for $80"); expect(text("seat-lever-why")).toMatch(/can only take about \$80 more/); expect(text("seat-lever-max")).toBe("up to 1.6× now");
     // with room, the reason comes when the slider is at its end, not before
-    cleanup(); __forgetTypedForTest(); show(); money("100"); expect(screen.queryByTestId("seat-lever-why-button")).toBeNull(); slide(5); expect([text("seat-lever-max"), text("seat-lever-why-button")]).toEqual(["market 5×", "this market's limit why?"]);
+    cleanup(); __forgetTypedForTest(); show(); money("100"); expect(text("seat-lever-short")).toBe("1×"); slide(5); expect([text("seat-lever-max"), text("seat-lever-why")]).toEqual(["5×", "5x is the most this market allows."]);
   });
   it("with an empty box: the leverage that was chosen, 1x until then; with a position it is the leverage of what is added, and the figure beside the added size says what all of it comes to", () => {
     show(); expect(text("seat-lever-now")).toBe("1×"); slide(3); expect(text("seat-lever-now")).toBe("3×"); expect(text("seat-size")).toBe("–"); cleanup(); __forgetTypedForTest();
     show(desk({ view: view({ size: (60n * U * U) / P }) })); expect(screen.getByTestId("seat-lever-block").textContent).toContain("Leverage of what you add");
-    money("20"); slide(2); expect(text("seat-lever-now")).toBe("2×"); expect(text("seat-size-all")).toMatch(/^\$\d+\.\d\d$/); expect(screen.getByTestId("seat-size-all").parentElement!.textContent).toMatch(/0\.8×$/); /* the wallet's $20 stands behind it too */ expect(document.body.textContent).toContain("Adds to your position");
+    money("20"); slide(2); expect(text("seat-lever-now")).toBe("2×"); expect(text("seat-size-all")).toMatch(/^\$\d+\.\d\d$/); expect(screen.getByTestId("seat-size-all").parentElement!.textContent).toMatch(/0\.8×$/); /* the wallet's $20 stands behind it too */ expect(screen.getByText("Adds")).toBeTruthy();
   });
   it("short: the price above", () => { show(desk(), item(), false); money("100"); slide(3); expect(text("seat-lever-now")).toBe("3×"); expect(num("seat-liq")).toBeGreaterThan(120); expect(num("seat-liq")).toBeLessThan(122); });
   it("the largest order is one the program carries after its own costs, by the slider, and the reason is shown there", () => {
-    show(); money("100"); slide(5); expect(text("seat-lever-now")).toBe("5×"); expect(text("seat-lever-why-button")).toBe("this market's limit why?"); fireEvent.click(el("seat-lever-why-button")); expect(text("seat-lever-why")).toBe("5x is the most this market allows.");
+    show(); money("100"); slide(5); expect(text("seat-lever-now")).toBe("5×"); fireEvent.click(el("seat-lever-why-button")); expect(text("seat-lever-why")).toBe("5x is the most this market allows.");
     fireEvent.click(el("seat-submit")); const q = sent[0]!.qty, px = (P * 10_020n) / 10_000n;
     const left = 100n * U - (q * px * 10n) / (U * 10_000n) - (q * (px - P)) / U; expect(left).toBeGreaterThanOrEqual((q * P) / U / 5n);
     expect(q).toBeGreaterThan(4_890_000n);
@@ -65,6 +65,6 @@ describe("the leverage slider", () => {
   });
   it("closing has no leverage; without a wallet the same boxes can be tried, up to the market's limit", () => {
     show(desk({ view: view({ side: "long", size: U }) }), item(), false); expect(screen.queryByTestId("seat-lever")).toBeNull(); expect(screen.queryByTestId("seat-lever-none")).toBeNull(); cleanup(); __forgetTypedForTest();
-    acc.wallet = null; show(desk({ view: null })); expect(text("seat-lever-max")).toBe("market 5×"); money("100"); slide(2); expect(size()).toBeGreaterThan(198);
+    acc.wallet = null; show(desk({ view: null })); expect(text("seat-lever-max")).toBe("5×"); money("100"); slide(2); expect(size()).toBeGreaterThan(198);
   });
 });

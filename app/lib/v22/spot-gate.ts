@@ -13,7 +13,7 @@
  * Caching: a hit is kept 60 s (the pin can be re-pointed), a miss (no pin / inactive) for ~20 s, a failed read is never cached.
  * A market once seen pinned stays "known pinned" until a read says otherwise: a CLOSE there is never sent without the tail (throws instead).
  */
-import { UserFacingError } from "@/lib/errorMessages";
+import { UserFacingError } from "@/lib/error-kinds";
 import { SPOT_GATE_COPY } from "./lev-guard-copy";
 import { PublicKey, type AccountMeta, type Connection, type TransactionInstruction } from "@solana/web3.js";
 

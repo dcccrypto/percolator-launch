@@ -35,6 +35,8 @@ import { stakeProgramIdOrNull } from "@/lib/v22/program-ids";
 import { V21_ENGINE_LOCK_CODES } from "@/lib/v21/wrapper-errors";
 import { V22_CUSTOM9_GENERIC, V22_CUSTOM9_OFF_TICKET } from "@/lib/v22/trade-refusal-9-copy";
 import { WALLET_BUSY_COPY, WALLET_REQUEST_CLOSED_COPY } from "./wallet-request-copy";
+import { UserFacingError, WALLET_LOCKED_MESSAGE, detectWalletError, extractErrorCode, isTransientError } from "./error-kinds";
+export { USER_DECLINED_RE, UserFacingError, WALLET_LOCKED_MESSAGE, detectWalletError, extractErrorCode, isTransientError, type WalletErrorKind } from "./error-kinds";
 import { isRateLimitText } from "@/lib/rate-limit-text";
 export { isRateLimitText };
 const LIGHTHOUSE_PROGRAM_ID_STR = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
@@ -269,37 +271,6 @@ const SPL_TOKEN_INSUFFICIENT_FUNDS_MESSAGE =
   "Insufficient balance - you're trying to deposit more than your wallet holds. " +
   "Reduce the amount or add more funds and try again.";
 
-// ── Wallet-side errors (Phantom / Solflare / Privy) ─────────────────────────
-// A wallet that is LOCKED or has not authorised this site is not a program
-// "Unauthorized". Shapes observed/documented:
-//   Phantom  : {code: 4100, message: "The requested method and/or account has not been authorized by the user."}
-//              {code: 4001, message: "User rejected the request."}
-//   Solflare : "Wallet is locked" / "WalletNotConnectedError" / "User rejected the request"
-//   Privy    : "User rejected request" / "User exited the modal before submitting the transaction"
-//   adapters : WalletNotConnectedError, WalletSignTransactionError: "Wallet not connected"
-export const WALLET_LOCKED_MESSAGE =
-  "Your wallet is locked or hasn't authorised this site. Unlock Phantom / Solflare, reconnect it from the header, and try again. Nothing was sent.";
-export type WalletErrorKind = "locked" | "rejected";
-
-/**
- * Text that means the USER declined a wallet prompt. Deliberately narrow: it does not match a policy or
- * rate-limit refusal ("Transaction rejected by policy", "429 ... request rejected") or a bare "4001"
- * inside another message ("Custom(4001)"); the numeric `code === 4001` is checked on the error object
- * by `isWalletRejection` (lib/privy-batch-sign.ts) instead. 0x6985 is a Ledger "denied by the user".
- */
-export const USER_DECLINED_RE =
-  /user rejected|rejected the request|rejected by the user|user declined|user denied|user disapproved|request declined|signing cancell?ed by user|transaction cancell?ed|user exited the modal|\b0x6985\b/i;
-
-export function detectWalletError(msg: string): WalletErrorKind | null {
-  if (/has not been authori[sz]ed by the user|\b4100\b.*authori[sz]|wallet is locked|locked wallet|WalletNotConnected|wallet not connected|please unlock/i.test(msg)) {
-    return "locked";
-  }
-  if (USER_DECLINED_RE.test(msg) || /transaction rejected|request rejected|\b4001\b/i.test(msg)) {
-    return "rejected";
-  }
-  return null;
-}
-
 /**
  * Program id of the FIRST "Program <id> failed: custom program error" log line
  * — the innermost failing program (a CPI failure is logged by the callee
@@ -313,20 +284,6 @@ export function failingProgramId(msg: string): string | null {
 const MATCHER_PROGRAM_ID = resolveDevnetProgramIds().matcher;
 const WRAPPER_PROGRAM_ID = resolveDevnetProgramIds().wrapper;
 
-export function extractErrorCode(msg: string): number | null {
-  const m = msg.match(/(?:custom program error|Error Code)[:\s]+0x([0-9a-fA-F]+)/i);
-  if (m) return parseInt(m[1], 16);
-  // Match JSON format from getSignatureStatuses: {"Custom":14}
-  const mJson = msg.match(/"Custom"\s*:\s*(\d+)/);
-  if (mJson) return parseInt(mJson[1], 10);
-  // Percolator is NOT Anchor — no +6000 offset. Custom(N) maps directly to ERROR_CODE_MAP.
-  const m2 = msg.match(/Custom\((\d+)\)/);
-  if (m2) return parseInt(m2[1], 10);
-  const m3 = msg.match(/\b0x([0-9a-fA-F]+)\b/);
-  if (m3) return parseInt(m3[1], 16);
-  return null;
-}
-
 function extractCustomIndex(msg: string): number | null {
   const m = msg.match(/Custom\((\d+)\)/);
   if (m) return parseInt(m[1], 10);
@@ -334,42 +291,6 @@ function extractCustomIndex(msg: string): number | null {
   const mJson = msg.match(/"Custom"\s*:\s*(\d+)/);
   if (mJson) return parseInt(mJson[1], 10);
   return null;
-}
-
-// Transient = worth auto-retrying (a fresh price push / crank clears it).
-// v17 codes: EngineBStale=20, OracleInvalid=26, OracleStale=27.
-// LF1 (2026-07-08): EngineStale=19 and EngineLockActive=21 used to be listed
-// here too, on the theory (BUG 16) that 21 self-clears via the keeper's ~20s
-// Refresh crank. Live-devnet verification disproved that: SOL/JUP/TRUMP sat
-// 273k-283k slots past the ~500-slot accrue cliff, permanently reverting
-// EngineStale(19)/EngineLockActive(21) on every trade/close - no amount of
-// retrying clears them, only a market re-seed does. Removed both from this
-// set (and 21 from LONG_WINDOW_RETRY below) so withTransientRetry stops
-// silently retrying a dead market 8x before finally telling the user. See
-// ERROR_CODE_MAP[19]/[21] and useEngineFreshness.ts for the corrected model.
-const TRANSIENT_CODES = new Set<number>([WRAPPER_ERR.EngineBStale, WRAPPER_ERR.OracleInvalid, WRAPPER_ERR.OracleStale]);
-
-export function isTransientError(msg: string): boolean {
-  // A confirmation timeout must NEVER classify as transient: the tx may have
-  // already landed, and withTransientRetry callers (OrderTicket handleTrade,
-  // useClosePosition) REBUILD AND RESEND the transaction — retrying a landed
-  // trade double-fills. pollConfirmation's message also embeds a base58
-  // signature whose digit runs ("429") used to false-positive the old
-  // substring rate-limit check. Guard first, before any other match.
-  if (/confirmation timeout|may still land/i.test(msg)) return false;
-  const code = extractErrorCode(msg);
-  if (code !== null && TRANSIENT_CODES.has(code)) return true;
-  if (msg.includes("Blockhash not found")) return true;
-  if (msg.includes("block height exceeded")) return true;
-  if (msg.includes("has expired")) return true;
-  // HTTP 429 rate limit → safe to retry (the tx was never accepted). A bare
-  // "429" substring is NOT enough — base58 signatures and arbitrary numbers
-  // can contain it — so require explicit rate-limit phrasing, optionally
-  // alongside a word-bounded 429 status code.
-  if (/too many requests/i.test(msg)) return true;
-  if (isRateLimitText(msg)) return true;
-  if (/\b429\b/.test(msg) && /rate.?limit/i.test(msg)) return true;
-  return false;
 }
 
 export function isOracleStaleError(msg: string): boolean {
@@ -615,19 +536,6 @@ export function humanizeError(rawMsg: string, context?: "trade" | "close", opts:
  * that sent and then threw), and "nothing was sent" then invites a second open or deposit.
  */
 export const UNMAPPED_MESSAGE = "Something went wrong. It may still have gone through, so check your positions and balances before you try again.";
-
-/**
- * An error whose message was written for the user: plain, actionable, no raw codes. Hooks throw
- * it for their own explanations (an open position blocks a withdrawal, the market can only absorb
- * N% of a close); `userFacingMessage` passes it through where humanizeError would show the
- * unmapped line. Runtime / RPC / wallet text is never one of these, so it stays unmapped (18f85ba9).
- */
-export class UserFacingError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "UserFacingError";
-  }
-}
 
 /** The message of a UserFacingError, else null (the caller then humanizes as before). */
 export function userFacingMessage(e: unknown): string | null {

@@ -2,7 +2,7 @@
  * Builds the active adapter. Kept apart from index.ts so the rust path never imports @percolator/lean: this module
  * is only loaded (dynamic import) when the engine is "lean".
  */
-import type { Connection } from "@solana/web3.js";
+import { PublicKey, type AccountInfo, type Connection } from "@solana/web3.js";
 import { getEngineKind, leanDeploymentInline, leanDeploymentUrl } from "./config";
 import { takeBootManifest } from "./snapshot";
 import type { EngineAdapter } from "./types";
@@ -34,6 +34,8 @@ export async function createEngineAdapter(connection: Connection, manifest?: unk
   connectionChecked.catch(() => {}); // a rejection is raised below, where it is awaited; this only stops an unhandled-rejection report meanwhile
   const rawLoading = manifest ?? loadLeanDeploymentJson();
   Promise.resolve(rawLoading).catch(() => {});
+  // the dollar token is read beside that check too, as soon as the manifest names it: one round trip less before the page's first own data. It counts only in an adapter that passed every check below
+  const early = Promise.resolve(rawLoading).then(async (m): Promise<{ of: string; info: AccountInfo<Buffer> | null } | null> => { const of = (m as { mint?: unknown } | null)?.mint; return typeof of === "string" ? { of, info: await connection.getAccountInfo(new PublicKey(of), "confirmed") } : null; }).catch(() => null);
   const { LeanAdapter, leanDeploymentOf } = await import("./lean");
   const raw = await rawLoading;
   assertManifestCluster(raw, cluster);
@@ -46,7 +48,7 @@ export async function createEngineAdapter(connection: Connection, manifest?: unk
   // and so must its account-level ids (markets, price feed accounts, AMM vault): pin.accounts, mandatory on mainnet-beta when listed
   assertAccountPin(lean, cluster);
   if (!isClosedDex(raw, deployment)) throw new Error(NOT_CLOSED);
-  return new LeanAdapter(connection, deployment);
+  return new LeanAdapter(connection, deployment, early);
 }
 
 /** a stack manifest (e2e/stack, schema percolator-lean-stack/1) carries the base deployment in its `legacy` block; any other manifest is the Toly v2 shape already */

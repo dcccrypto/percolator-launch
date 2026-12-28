@@ -47,6 +47,7 @@ async function walk(o: { live: boolean; held: boolean; prices: bigint[] }) {
   const urls = o.live ? [0, 1, 2].map((i) => `wss://live${++runs}-${i}.test`) : null, ui = (k = "") => <LiveServers.Provider value={urls}><LeanTrade key={k} market={at.toBase58()} /></LiveServers.Provider>;
   h.desk = desk(o.held, o.prices); page.wallet = me; const it0 = market(o.held); page.data = { items: [it0] };
   const r = render(ui());
+  await act(async () => { await import("@/components/lean/app/trade/MarketInfo"); }); // its code comes after the page: there in both walks, so that every button of the page is compared
   const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   const push = async () => { if (o.live) await act(async () => { WS.all.slice(0, 3).forEach((s) => s.onmessage!({ data: JSON.stringify({ t: "ready", pool: it0.riskCfg!.toBase58(), slot: "1000", price: `${HOSTILE}`, capUsd: "10000000000", minUsd: "5000000", ageMs: 10 }) })); }); await tick(150); };
   await tick(700);

@@ -5,8 +5,8 @@
  * accounts onto the engine-neutral view types and turns a Lean market (a symbol of the deployment) into the adapter's market id.
  */
 import { noteCore } from "./send";
-import { PublicKey, type Connection } from "@solana/web3.js";
-import { getAssociatedTokenAddress, getMint } from "@solana/spl-token";
+import { PublicKey, type AccountInfo, type Connection } from "@solana/web3.js";
+import { getAssociatedTokenAddress, getMint, unpackMint } from "@solana/spl-token";
 import {
   LeanClient, deploymentFromManifest, legCloseCapU64, unsettledPnl, legEffQty, legNotional, leanErrorName, explainLeanError, claimable, SIDE, STATUS as CORE,
   type LeanProgramKind, type LeanDeployment, type Market, type Portfolio,
@@ -54,13 +54,14 @@ export class LeanAdapter implements EngineAdapter {
   readonly client: LeanClient;
   private infoCache: EngineInfo | null = null;
 
-  constructor(readonly conn: Connection, readonly deployment: AppDeployment) {
+  constructor(readonly conn: Connection, readonly deployment: AppDeployment, /** a read of the dollar token that is out already (loader.ts); used once */ private early?: Promise<{ of: string; info: AccountInfo<Buffer> | null } | null>) {
     noteCore(deployment.programs.percolator); // the send step knows Core by it
     this.client = new LeanClient(conn, deployment as LeanDeployment); // the client reads the optional ids only to trade against the matcher
   }
   async info(): Promise<EngineInfo> {
     if (this.infoCache) return this.infoCache;
-    const mint = await getMint(this.conn, this.deployment.quoteMint, "confirmed");
+    const at = this.deployment.quoteMint, early = await this.early?.catch(() => null); this.early = undefined;
+    const mint = early?.info && early.of === at.toBase58() ? unpackMint(at, early.info) : await getMint(this.conn, at, "confirmed");
     this.infoCache = {
       kind: "lean", quoteMint: this.deployment.quoteMint, quoteDecimals: mint.decimals, cluster: this.deployment.cluster,
       programs: (({ percolator, oracleAdapter, insuranceModule }) => ({ percolator, oracleAdapter, insuranceModule }))(this.deployment.programs), dex: this.deployment.dex,

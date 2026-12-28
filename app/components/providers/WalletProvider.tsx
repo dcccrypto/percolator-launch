@@ -5,6 +5,7 @@ import { AutoFundProvider } from "./AutoFundProvider";
 import { PrivyBridgeHost } from "./PrivyBridgeHost";
 import { PrivyAvailableContext } from "@/hooks/usePrivySafe";
 import { WalletAdapterAvailableContext } from "@/hooks/useWalletAdapterAvailable";
+import { androidWallet } from "@/lib/wallet/android-wallet";
 import { DevnetFaucetModal } from "@/components/devnet/DevnetFaucetModalLazy";
 import {
   PreferredWalletContext,
@@ -36,7 +37,7 @@ function clientOnlyProvider<P extends { children?: ReactNode }>(LazyProvider: Co
   return ClientOnlyProvider;
 }
 
-const WalletAdapterProviderClient = clientOnlyProvider(lazy(() => import("./WalletAdapterProviderClient")));
+const WalletAdapterProviderClient = clientOnlyProvider(lazy(() => Promise.all([import("./WalletAdapterProviderClient"), androidWallet()]).then(([m]) => m)));
 
 export const WalletProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const appId = process.env.NEXT_PUBLIC_PRIVY_APP_ID;

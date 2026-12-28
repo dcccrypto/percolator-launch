@@ -35,6 +35,10 @@ describe("price formatter (memecoin precision)", () => {
     expect(f.format(-0.0000001)).toBe("0.000000"); // rounds to zero: no "-0.000000"
     expect(f.format(NaN)).toBe("");
   });
+  it("counts the zeros of a very small price, as the rest of the page does, and keeps every digit", () => {
+    const f = priceFormatterFactory({ pricescale: 1e9 });
+    expect([f.format(0.000001234), f.format(-0.000000004), f.format(0.000001234, true), f.format(0), f.format(-0.0000000001), f.format(0.000123456)]).toEqual(["0.0₅1234", "-0.0₈4", "+0.0₅1234", "0.000000000", "0.000000000", "0.000123456"]);
+  });
   it("is wired into the widget options, and the default interval is intraday", () => {
     const opts = buildWidgetOptions({
       container: {} as HTMLElement, datafeed: {} as never, slab: SLAB, interval: DEFAULT_INTERVAL, themeName: "dark",

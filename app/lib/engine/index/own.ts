@@ -20,9 +20,13 @@ export function ownBars(body: unknown, per: bigint): ProviderBar[] {
   return normalizeBars((rows as Record<string, unknown>[]).flatMap((r) => (typeof r?.t === "number" ? [{ timeSec: Math.floor(r.t / 1000), open: px(r.o), high: px(r.h), low: px(r.l), close: px(r.c), volume: 0 }] : [])));
 }
 
-/** one series of the two: ours from our first bar to our last, the outside one before and after. Both ascending, in one unit */
+/**
+ * One series of the two: ours from our first bar to our last, the outside one before and after. Both ascending, in one unit.
+ * The volume under a bar of ours is the pool's for the same time: ours has none (ownBars), and nought there would say that nobody traded
+ */
 export function joinBars(outside: readonly ProviderBar[], own: readonly ProviderBar[], secs: number): ProviderBar[] {
   if (!own.length) return [...outside];
   const bucket = (b: ProviderBar) => Math.floor(b.timeSec / secs), from = bucket(own[0]!), to = bucket(own.at(-1)!);
-  return [...outside.filter((b) => bucket(b) < from), ...own, ...outside.filter((b) => bucket(b) > to)];
+  const theirs = new Map(outside.map((b) => [bucket(b), b.volume]));
+  return [...outside.filter((b) => bucket(b) < from), ...own.map((b) => ({ ...b, volume: theirs.get(bucket(b)) ?? b.volume })), ...outside.filter((b) => bucket(b) > to)];
 }

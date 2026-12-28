@@ -28,3 +28,8 @@ it("the first rows: the list page has one market for each token (the deepest), t
   expect(r.rows!.map((x) => x.k)).toEqual([second, quiet].map(at));
   expect(r.rows![0]).toEqual({ k: at(second), n: r.heads[at(second)]!.n, p: "$1.2346" });
 });
+it("a market whose orders go through the price servers names its pool there; one without, or one that is not open, does not", () => {
+  const risk = Keypair.generate().publicKey, seat = mk("SEAT", { bySeat: true, riskCfg: risk }), plain = mk("PLAIN", { riskCfg: risk });
+  const { heads } = marketHeads([seat, plain], true);
+  expect([heads[at(seat)]!.r, heads[at(plain)]!.r]).toEqual([risk.toBase58(), undefined]);
+});

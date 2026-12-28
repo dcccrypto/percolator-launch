@@ -88,11 +88,11 @@ export function foldPrice(last: ProviderBar | null, price: number, nowSec: numbe
   return { ...last, high: Math.max(last.high, price), low: Math.min(last.low, price), close: price };
 }
 
-/** A fresh history bar meets the forming one. `ticked`: a live price has been folded into the forming bar, which is newer than any history read, so its close stands. */
+/** A fresh history bar meets the forming one. `ticked`: a live price has been folded into the forming bar, which is newer than any history read, so its close stands. A read without a volume does not take away one that is known. */
 export function mergeBar(last: ProviderBar | null, fresh: ProviderBar, ticked: boolean): ProviderBar | null {
   if (!last || fresh.timeSec > last.timeSec) return fresh;
   if (fresh.timeSec < last.timeSec) return null;
-  return { timeSec: fresh.timeSec, open: fresh.open, high: Math.max(fresh.high, last.high), low: Math.min(fresh.low, last.low), close: ticked ? last.close : fresh.close, volume: fresh.volume };
+  return { timeSec: fresh.timeSec, open: fresh.open, high: Math.max(fresh.high, last.high), low: Math.min(fresh.low, last.low), close: ticked ? last.close : fresh.close, volume: fresh.volume || last.volume };
 }
 
 /** a stream that was silent this long may have missed trades: the history is read again */

@@ -18,6 +18,9 @@ vi.mock("@/lib/tv/config", async (orig) => ({ ...(await orig<typeof import("@/li
 const someWallet = () => ({ toBase58: () => "So11111111111111111111111111111111111111112" });
 let version = "v32.2.0", wallet: object | null = someWallet();
 
+/** the price now, away from the mark: only then has the mark a line of its own beside the ruler */
+const live = vi.hoisted(() => ({ px: 35_100_000n }));
+vi.mock("@/lib/live/page-price", async (o) => ({ ...(await o<object>()), usePagePrice: () => ({ px: live.px, state: "live", from: "servers" }) }));
 const shapes: { price: number; text: string }[] = [];
 const built: Record<string, unknown>[] = [];
 /** the drawings the chart still has */
@@ -81,20 +84,27 @@ describe("LeanChart", () => {
     expect(full.save_load_adapter).toBeDefined();
     expect(full.disabled_features).toContain("header_symbol_search");
   });
-  it("draws the mark and the entry per token on a market that counts in 1,000", async () => {
+  // the liquidation stands on the ruler beside the chart, once: it is no line of the chart any more. The full screen has no ruler and keeps it
+  it("draws the mark and the entry per token on a market that counts in 1,000, and in the full screen the liquidation too", async () => {
     const it_ = market({ bySeat: true, seat: { account: { positions: [{ side: "long", size: 1_000_000n, health: { liqPrice: 20_000_000n } }] } } } as never);
     render(<LeanChart it={it_} entry={35_000_000n} />);
-    await waitFor(() => expect(shapes.map((s) => s.text).sort()).toEqual(["", "Your entry", "Your liquidation"]), wait);
-    expect(Object.fromEntries(shapes.map((s) => [s.text, s.price]))).toEqual({ "": 0.0346, "Your entry": 0.035, "Your liquidation": 0.02 });
+    // no words on a line beside the ruler: it names the entry, the key over the chart the mark
+    await waitFor(() => expect(shapes.map((s) => [s.text, s.price]).sort()).toEqual([["", 0.0346], ["", 0.035]]), wait);
+    shapes.length = 0; fireEvent.click(screen.getByTestId("chart-expand"));
+    await waitFor(() => expect(Object.fromEntries(shapes.map((s) => [s.text, s.price]))).toEqual({ "": 0.0346, "Your entry": 0.035, "Your liquidation": 0.02 }), wait);
+  });
+  it("the mark has no line where the price is the same: two lines would say one thing", async () => {
+    live.px = 34_600_000n;
+    try { render(<LeanChart it={market({ bySeat: true, seat: { account: { positions: [{ side: "long", size: 1_000_000n, health: { liqPrice: 20_000_000n } }] } } } as never)} entry={35_000_000n} />); await waitFor(() => expect(shapes.length).toBeGreaterThan(0), wait); expect(shapes.map((s) => [s.text, s.price])).toEqual([["", 0.035]]); } finally { live.px = 35_100_000n; }
   });
   it("no position, no entry line, even while an old entry is still handed in", async () => {
     render(<LeanChart it={market()} entry={35_000_000n} />);
     await waitFor(() => expect(shapes.length).toBeGreaterThan(0), wait);
-    expect(shapes.map((s) => s.text)).toEqual([""]);
+    expect(shapes.map((s) => [s.text, s.price])).toEqual([["", 0.0346]]);
   });
-  it("a mark the page calls not moving is said over the chart, and no words lie over the candles", async () => {
+  it("a mark the page calls not moving is said over the chart, and the mark keeps its line", async () => {
     render(<LeanChart it={market({ funding: { kind: "relay", dtSlots: 1_500n } } as never)} />);
-    await waitFor(() => expect(shapes.map((s) => s.text)).toEqual([""]), wait);
+    await waitFor(() => expect(shapes.map((s) => [s.text, s.price])).toEqual([["", 0.0346]]), wait);
     expect(screen.getByTestId("chart-mark-still").textContent).toBe("not moving");
   });
   it("a flagged look-alike keeps its mint in the chart's title", async () => {
@@ -108,7 +118,7 @@ describe("LeanChart", () => {
     render(<LeanChart it={market()} />);
     await waitFor(() => expect(shapes.length).toBe(1), wait);
     shapes.length = 0; alive.clear();
-    await waitFor(() => expect(shapes.map((s) => s.text)).toEqual([""]), wait);
+    await waitFor(() => expect(shapes.map((s) => [s.text, s.price])).toEqual([["", 0.0346]]), wait);
   });
   describe("a price from the page's list is live only while the read behind it is young", () => {
     const seen = async (readAt: () => number | null, more: object = {}) => {
@@ -147,7 +157,7 @@ describe("LeanChart", () => {
     shapes.length = 0; alive.clear();
     document.documentElement.setAttribute("data-theme", "light");
     await waitFor(() => expect(built.map((o) => o.theme)).toEqual(["dark", "light"]), wait);
-    await waitFor(() => expect(shapes.map((s) => s.text)).toEqual([""]), wait);
+    await waitFor(() => expect(shapes.map((s) => [s.text, s.price])).toEqual([["", 0.0346]]), wait);
     document.documentElement.removeAttribute("data-theme");
   });
   describe("on a phone", () => {

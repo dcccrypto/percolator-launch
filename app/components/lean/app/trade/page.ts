@@ -8,18 +8,21 @@ import { parseMarket } from "@percolator/lean";
 import { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
-import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
+import { livePxText, tokensPer, type Per } from "@/lib/engine/per-token";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
-import { useLivePrices } from "@/hooks/lean/addons/useLivePrice";
+import { useLivePrices, type Live } from "@/hooks/lean/addons/useLivePrice";
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { opensOn, tradesNow } from "@/lib/engine/market-heads";
-import { earlySide, saidEarly } from "@/lib/engine/early-paint";
-import { useChoice, useTypedOwner } from "@/hooks/lean/useTypedAmount";
+import { saidEarly } from "@/lib/engine/early-paint";
+import { useCarry, useTypedOwner } from "@/hooks/lean/useTypedAmount";
+import { heldIn, holdsHere, setHeld } from "../../shell/held";
+import { usePrivyBridge } from "@/hooks/usePrivyBridge";
+import { useSide } from "./side";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
-import { isCreator, useOrderedMarkets, usePositions } from "../shared";
+import { isCreator, useOrderedMarkets, usePositions, walletUnread } from "../shared";
 import { shortKey } from "../ui";
 import { useNamed } from "../pages/portfolio/names";
 import { marketInPath } from "../terminal/open-market";
@@ -67,6 +70,8 @@ const useAfter = (on: boolean, ms: number): boolean => {
   return on && due;
 };
 
+/** the tab says the price of the header. One that stopped is none: a tab in the background has no room to say how old it is. While the servers are still answering the title waits as it is */
+export const tabTitle = (name: string, now: Live, per: Per): string | null => (now.state === "wait" ? null : `${name}${now.state === "stopped" ? "" : ` ${livePxText(now.px, per)}`} | Percolator`);
 const NONE: readonly string[] = [];
 export function useTradePage(marketProp?: string) {
   // the address first: another market is another address on the same page (terminal/open-market.ts), which the page's own parameters do not follow
@@ -96,7 +101,12 @@ export function useTradePage(marketProp?: string) {
   const lookOnly = !!m.isEarly && !(!!it && m.fromLive(it)) && (!!app.error || !!m.failing || unanswered || (m.earlyAt !== undefined && Date.now() - m.earlyAt >= MAX_TOTAL_AGE_MS));
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
-  const [side, setSide] = useChoice<"long" | "short">("order", seen ?? "", earlySide() ?? "long"), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
+  // the bar of positions, which keeps the mark on the other pages, is not on this one
+  const some = heldIn(m.isEarly ? null : m.items, !!w.publicKey, walletUnread(m.items, w.publicKey?.toBase58())); useEffect(() => { if (some !== null) setHeld(some); }, [some]);
+  // from one market to another on this page (a row, the search, Back)
+  useCarry(seen, holdsHere(it, w, usePrivyBridge().authenticated));
+  // without an address the first picture names the first market of the list, and the page may open on the one typed in before: a press on that picture was not for this market
+  const [side, setSide] = useSide(seen, valid || !typedFor ? path : null), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
   const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, lookOnly ? null : it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
   const row = usePositions().rows?.find((r) => r.key === it?.address.toBase58()), entry = row?.entry ?? null;
   // a market made a moment ago is in the list before its pool is (just-launched.ts): it is looked for until the pool is there too
@@ -108,7 +118,7 @@ export function useTradePage(marketProp?: string) {
   const nameOf = (x: MarketItem) => (plain(x) ? m.nameOf(x) : named(x.address.toBase58()).name);
   const drawn = (x: MarketItem): MarketItem => { const mint = plain(x) || x.mint ? null : named(x.address.toBase58()).mint; return mint ? { ...x, mint } : x; };
   const name = it ? nameOf(it) : want ? shortKey(want) : "Trade";
-  const liveOf = useLivePrices(it ? [it] : []), now = it ? liveOf(it) : undefined, title = it && now ? `${name} ${tokenPxText(now.px, tokensPer(it))} | Percolator` : null;
+  const liveOf = useLivePrices(it ? [it] : []), now = it ? liveOf(it) : undefined, title = it && now ? tabTitle(name, now, tokensPer(it)) : null;
   useEffect(() => { if (title) document.title = title; }, [title]);
   return { app, m, w, valid, want, unanswered, it, there, lookOnly, buys, setBuys, seat, row, entry, looking, live, name, nameOf, drawn, now };
 }

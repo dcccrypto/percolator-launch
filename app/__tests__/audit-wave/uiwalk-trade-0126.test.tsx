@@ -84,7 +84,7 @@ describe("6: what stops an order, and what a money press says", () => {
   });
   it("a working 'Add money' says what it waits for, also to a screen reader", () => {
     render(<SeatMoney d={desk({ view: seat(10n * U), busy: "deposit" })} it={item()} />);
-    expect(text("seat-deposit")).toContain("Confirm in wallet");
+    expect(text("seat-deposit")).toContain("Confirm in your wallet");
   });
   it("what this browser is allowed to do is said under 'More about this order' before the first press", () => {
     render(ticket(desk()));

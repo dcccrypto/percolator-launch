@@ -9,13 +9,14 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { AddressLine, Fact, Facts, Sheet, moneyText } from "../../kit";
 import { maxLevText, volumeText, type useOrderedMarkets } from "../shared";
 import { Funding, OpenInterest, useMarketDay } from "../trade/MarketBar";
-import { MarketInfo } from "../trade/MarketInfo";
+import { MarketInfo } from "../trade/later";
 
 export const MarketFigures: FC<{ it: MarketItem }> = ({ it }) => {
-  const { s, own, dex } = useMarketDay(it), per = tokensPer(it);
+  const { s, index, own, dex } = useMarketDay(it), per = tokensPer(it);
   return (
     <Facts boxed>
       <Fact label="Mark, on chain" help="Liquidations are decided at it. It follows the live price in steps, so a short spike cannot close yours. Profit is shown at the live price.">{tokenPxText(it.markPrice, per)}</Fact>
+      <Fact label="Index" testid="lean-index" help={it.mint ? "The price in the token's own pools." : "The price on public exchanges."}>{index ? usdPxText(index) : "–"}</Fact>
       <Fact label="24h high" testid="lean-high">{s?.high24h ? usdPxText(s.high24h) : "–"}</Fact>
       <Fact label="24h low" testid="lean-low">{s?.low24h ? usdPxText(s.low24h) : "–"}</Fact>
       {dex !== undefined ? <Fact label="Volume, all DEXs" help="Traded in the token's own pools in the last 24 hours, not on this market.">{volumeText(dex)}</Fact> : null}

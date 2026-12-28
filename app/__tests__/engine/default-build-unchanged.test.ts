@@ -1,5 +1,8 @@
 // @vitest-environment node
 /** With NEXT_PUBLIC_PERCOLATOR_ENGINE unset the build config is what it was before the Lean engine: no Buffer alias, no ProvidePlugin. */
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
 const load = async (engine: string | undefined) => {
@@ -25,6 +28,19 @@ describe("next.config webpack hook (next build --webpack)", () => {
     (await load(engine)).webpack!(c, { isServer, webpack: { ProvidePlugin } } as never);
     return c;
   };
+  it("the Android wallet package has an address that is there, for the browser and for the server; only the browser gets our stand-in for its own name", async () => {
+    for (const isServer of [false, true]) {
+      const alias = (await run("lean", isServer)).resolve.alias;
+      expect(existsSync(String(alias["android-wallet-package$"])), `server ${isServer}`).toBe(true);
+      expect("@solana-mobile/wallet-adapter-mobile$" in alias).toBe(!isServer);
+    }
+  });
+  it.each([["under the library that asks for it (npm)", "@solana/wallet-adapter-react/node_modules"], ["beside it", "."]])("the Android wallet package is found %s", async (_n, at) => {
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "layout-"))), lib = path.join(root, "node_modules", at, "@solana-mobile/wallet-adapter-mobile/lib/esm");
+    mkdirSync(path.join(root, "node_modules/@solana/wallet-adapter-react"), { recursive: true }); mkdirSync(lib, { recursive: true }); writeFileSync(path.join(lib, "index.js"), "");
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
+    try { expect((await run("lean", true)).resolve.alias["android-wallet-package$"]).toBe(path.join(lib, "index.js")); } finally { cwd.mockRestore(); rmSync(root, { recursive: true }); }
+  });
   it("unset / rust / empty: no ProvidePlugin for Buffer on the client", async () => {
     for (const e of [undefined, "rust", ""]) expect((await run(e)).plugins, String(e)).toHaveLength(0);
   });
