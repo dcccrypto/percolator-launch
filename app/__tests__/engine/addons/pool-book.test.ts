@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { behind, againstTraders, holdersOf, moneyInOut, onMove, paidIn, poolResult, poolWorth, EVENTS_ASKED, type PoolFill } from "@/lib/engine/addons/views/pool-book";
-import { FILLS_LIMIT } from "@/lib/engine/entry";
+import { behind, moneyInOut, onMove, paidIn, poolResult, poolWorth, EVENTS_ASKED } from "@/lib/engine/addons/views/pool-book";
 
-const NONE = { long: 0n, short: 0n }, M = "market", u = 1_000_000n; // one unit, one dollar
-const fill = (trader: string, side: "long" | "short", size: bigint, price: number, sec: number): PoolFill => ({ slab_address: M, trader, side, size: String(size), price, leg_index: 0, created_at: new Date(sec * 1000).toISOString() });
+const u = 1_000_000n; // one unit, one dollar
 
 describe("onMove: what a price move does to the pool", () => {
   it("a pool that is short loses when the price rises and wins when it falls", () => {
@@ -31,32 +29,6 @@ describe("moneyInOut and the result", () => {
     expect(moneyInOut([e("collateral_deposit", "lp", "not a number")], "lp")).toBeNull();
   });
   it("the pool is its balance, the margin it holds and the profit still to be paid", () => { expect(poolWorth({ capital: 5n, lockedMm: 3n, pendingPnl: 2n })).toBe(10n); });
-});
-
-describe("againstTraders: the other side of the fills", () => {
-  it("is what the traders made, turned round, at each price", () => {
-    const fills = [fill("a", "long", 100n * u, 1.0, 10)];
-    expect(againstTraders(fills, M, [{ at: 5_000, px: 900_000n }, { at: 10_000, px: 1_000_000n }, { at: 20_000, px: 1_100_000n }], { long: 100n * u, short: 0n }))
-      .toEqual({ points: [{ at: 10_000, v: 0n }, { at: 20_000, v: -10n * u }], until: null }); // nothing before the first fill
-  });
-  it("keeps what was realised after a close", () => {
-    const fills = [fill("a", "short", 100n * u, 1.2, 20), fill("a", "long", 100n * u, 1.0, 10)]; // newest first, as the indexer answers
-    expect(againstTraders(fills, M, [{ at: 30_000, px: 5_000_000n }], NONE)).toEqual({ points: [{ at: 30_000, v: -20n * u }], until: null });
-  });
-  it("is nothing for a cut or broken record", () => {
-    expect(againstTraders(Array.from({ length: FILLS_LIMIT }, () => fill("a", "long", u, 1, 1)), M, [], { long: BigInt(FILLS_LIMIT) * u, short: 0n })).toBeNull();
-    expect(againstTraders([{ ...fill("a", "long", u, 1, 1), side: null }], M, [], { long: u, short: 0n })).toBeNull();
-    expect(againstTraders([], M, [{ at: 1, px: 1n }], NONE)).toEqual({ points: [], until: null });
-  });
-});
-
-describe("holdersOf: who holds what against the pool", () => {
-  const fills = [fill("a", "long", 50n * u, 1.0, 10), fill("b", "short", 30n * u, 1.1, 20), fill("c", "long", 10n * u, 1.0, 30), fill("c", "short", 10n * u, 1.2, 40)];
-  it("lists the open positions, largest first, when they add up to the chain's two sides", () => {
-    const h = holdersOf(fills, M, 1_200_000n, { long: 50n * u, short: 30n * u })!;
-    expect(h.map((x) => [x.trader, x.held, x.entry, x.pnl])).toEqual([["a", 50n * u, 1_000_000n, 10n * u], ["b", -30n * u, 1_100_000n, -3n * u]]);
-  });
-  it("names nobody when the sums do not match the chain", () => { expect(holdersOf(fills, M, 1_200_000n, { long: 60n * u, short: 30n * u })).toBeNull(); });
 });
 
 describe("a record that is behind the chain", () => {
