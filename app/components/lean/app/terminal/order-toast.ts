@@ -33,11 +33,11 @@ interface Open { t: OrderToast; busy: string | null; /** the wallet and market o
 function finish(t: OrderToast, s: SeatStatus): void { if (s.tone === "bad") t.fail(s.text, { moved: moneyMoved(s), tx: s.tx }); else t.done(`${s.text}${took(s)}`, { tx: s.tx }); }
 /** `order`: what the order's button said, "Long RAY · $139". `market`: another one ends what was being said about the last */
 export function useOrderToast(d: SeatDesk, name: string, order: () => string, market = name): void {
-  const open = useRef<Open | null>(null), before = useRef<{ busy: string | null; status: SeatStatus | null }>({ busy: null, status: null });
+  const open = useRef<Open | null>(null), before = useRef<{ busy: string | null; status: SeatStatus | null }>({ busy: null, status: null }), /** what was pressed last: a close asked with the wallet can be on the chain before the page has said that it was asked, and its end belongs to that press */ pressed = useRef<string | null>(null);
   const { busy, status } = d;
   // another market, another wallet, or the page goes away: a close that is only asked for is told by its own page, and a press that is still out ends in its own toast (lib/engine/press-end)
   useEffect(() => () => {
-    const o = open.current; open.current = null; before.current = { busy: null, status: null }; if (!o) return;
+    const o = open.current; open.current = null; pressed.current = null; before.current = { busy: null, status: null }; if (!o) return;
     if (o.waits) { clearTimeout(o.waits); o.t.dismiss(); }
     else if (!o.over) { if (o.of) waitForEnd<SeatStatus>(o.of, o, (s) => finish(o.t, s)); else o.t.dismiss(); }
   }, [market, d.of]);
@@ -45,13 +45,14 @@ export function useOrderToast(d: SeatDesk, name: string, order: () => string, ma
     if (status?.told) { before.current = { busy, status }; return; }
     const was = before.current; before.current = { busy, status };
     const title = (b: string | null) => (b === "buy" || b === "sell" ? order() || `${b === "buy" ? "Long" : "Short"} ${name}` : b ? `${WHAT[b] ?? "Working"} · ${name}` : `Your order · ${name}`);
+    if (busy) pressed.current = busy;
     if (busy && busy !== was.busy) { const back = d.of ? takeBack<Open>(d.of) : undefined; open.current = back ?? { t: orderToast(title(busy)), busy, of: d.of }; if (!back && !signed(d)) open.current.t.sent(); }
     // the desk may say its last word twice, once when the button is free and once when the press is over
     if (status && (status !== was.status || busy !== was.busy) && (busy || !open.current || open.current.last !== `${status.tone} ${status.text}`)) {
-      const o = (open.current ??= { t: orderToast(title(busy)), busy }); o.last = `${status.tone} ${status.text}`;
+      const o = (open.current ??= { t: orderToast(title(busy ?? pressed.current)), busy }); o.last = `${status.tone} ${status.text}`;
       // "filled" is the servers' word, "confirmed" the chain's: the person has the position with the first
       clearTimeout(o.waits); o.waits = undefined;
-      if (status.tone === "good" && status.was !== undefined) { o.t.sent(status.tx, status.text === ASKED ? ASKED_SHORT : status.text); o.waits = setTimeout(() => o.t.dismiss(), WAITS); }
+      if (status.tone === "good" && status.was !== undefined) { o.t.sent(status.tx, status.text.replace(ASKED, ASKED_SHORT)); o.waits = setTimeout(() => o.t.dismiss(), WAITS); }
       else if (status.tone !== "busy") { o.over = true; finish(o.t, status); }
       else if (status.stage === "filled" || status.stage === "confirmed") o.t.done(`${status.text}${took(status)}`, { tx: status.tx });
       else if (status.stage) o.t.sent(status.tx, status.stage === "held" ? status.text : undefined);

@@ -139,7 +139,9 @@ describe("only money on the other side of a pool counts", () => {
     for (const [mine, depth] of [[[main], 60_000], [[main, also], 110_000]] as const) for (const liquidityUsd of [15_500, 900_000]) {
       const strange = pool({ liquidityUsd, dex: "ps", createdAtMs: NOW - HOUR / 60 }), v = run({ pools: [...mine, strange] });
       expect(v.status).toBe("ok"); expect(v.pools.map((p) => p.pool)).toEqual(mine.map((p) => p.pool)); expect(v.liquidityUsd).toBe(depth);
-      expect(run({ pools: [...mine, { ...strange, createdAtMs: NOW - 25 * HOUR }] }).pools.map((p) => p.pool)).toContain(strange.pool);
+      expect(run({ pools: [...mine, { ...strange, createdAtMs: NOW - 8 * 24 * HOUR }] }).pools.map((p) => p.pool)).toContain(strange.pool);
+      // a day old, beside pools that are weeks old: only as the deepest one of all
+      expect(run({ pools: [...mine, { ...strange, createdAtMs: NOW - 25 * HOUR }] }).pools.some((p) => p.pool === strange.pool)).toBe(liquidityUsd === 900_000);
     }
     // it does not lift a token over the floor either
     expect(run({ pools: [pool({ liquidityUsd: 15_000 }), pool({ liquidityUsd: 900_000, createdAtMs: NOW - HOUR })] }).status).toBe("refused");

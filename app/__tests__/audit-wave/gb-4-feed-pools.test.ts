@@ -28,15 +28,16 @@ describe("4: a feed whose pools are empty", () => {
     const { mint, pools } = w.add({ pools: [{ dex: "ps", liq: 16_000 }, { dex: "rc", liq: 70_000, ageH: 30 }, { dex: "r4", liq: 65_000, ageH: 30 }] }); c.fund(mint);
     expect((await ask(mint)).status).toBe("created"); return { mint, own: pools[0]!, theirs: pools.slice(1) };
   };
-  const WHY = { status: "refused", reasons: [expect.stringMatching(/made from pools that hold less than \$5,000 on a side now, and a feed keeps its pools for good\. .*cannot get a new market for now\.$/)] };
+  const WHY = { status: "refused", reasons: [expect.stringMatching(/reads pools of which too many hold less than \$5,000 on a side now, and a feed keeps its pools for good\. .*cannot get a new market for now\.$/)] };
   it.each(["emptied", "gone from every list"])("%s: said at once, in the quote and the press, and nothing is sent", async (how) => {
     const { mint, own, theirs } = await made(), n = c.sent.length;
     if (how === "emptied") theirs.forEach((p) => change(mint, p, 0.01)); else { w.pairs.set(mint, (w.pairs.get(mint) as Pair[]).filter((p) => p.pairAddress === own)); resetCollectCache(); }
     t += 24 * HOUR; c.slot += 200_000; expect(await ask(mint, true)).toMatchObject(WHY); expect(await ask(mint)).toMatchObject(WHY); expect(c.sent).toHaveLength(n);
   });
-  it("one of the two still holds enough: it is woken; a feed that has a price is not asked about its pools", async () => {
-    const { mint, theirs } = await made(); change(mint, theirs[0]!, 0.01); t += 24 * HOUR; c.slot += 200_000; expect((await ask(mint)).status).toBe("woken");
-    change(mint, theirs[1]!, 0.01); account(mint).writeBigUInt64LE(BigInt(c.slot), 24); expect((await ask(mint)).status).toBe("ready");
+  it("one of the two still holds enough: the two have to agree, so it is refused as well; and so is a feed that runs", async () => {
+    const { mint, theirs } = await made(); change(mint, theirs[0]!, 0.01); t += 24 * HOUR; c.slot += 200_000; const n = c.sent.length; expect(await ask(mint)).toMatchObject(WHY);
+    account(mint).writeBigUInt64LE(BigInt(c.slot), 24); expect(await ask(mint)).toMatchObject(WHY); expect(await ask(mint, true)).toMatchObject(WHY); expect(c.sent).toHaveLength(n);
+    change(mint, theirs[0]!, 100); expect((await ask(mint)).status).toBe("ready");
   });
 });
 

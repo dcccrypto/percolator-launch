@@ -29,7 +29,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("1: the loss line says its condition", () => {
   it("$276 is the worst run with nobody pushing the price, in the same sentence", () => {
-    render(<LaunchRisk />); expect(screen.getByTestId("launch-loss-tests").textContent).toContain("In our tests with nobody pushing the price, the worst run lost $276 of $1,000.");
+    render(<LaunchRisk />); expect(screen.getByTestId("launch-loss-tests").textContent).toContain("Worst test, price not pushed: lost $276 of $1,000.");
   });
 });
 

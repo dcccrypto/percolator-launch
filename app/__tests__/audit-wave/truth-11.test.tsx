@@ -39,7 +39,7 @@ function makeSeat(opts: { capital: bigint; equity: bigint; mark: bigint; live: b
     lastOracleSlot: 100n, maxStaleness: 4500n, realizedPool: 0n, kLong: 0n, kShort: 0n,
   };
   const limitsInput: any = {
-    cfg: { spreadBps: 100n, ceilX100: 500n, maxLevX100: 500n, initLevX100: 500n, rampSlots: 1n, startSlot: 0n, lambdaBps: 5000n, alphaBps: 0n, kCrowdBps: 0n, lpPortfolio: pk(), rcLong: opts.size, rcShort: 0n },
+    cfg: { bump: 255, venueMode: 0, attMaxTier: 1, version: 1, kinkBps: 5_000n, utilMaxBps: 200n, lLaunch: 500n, lTier: 2_000n, thr: [5_000n * U, 20_000n * U, 100_000n * U], lev: [500n, 1_000n, 2_000n], epochSlots: 12n, minAgeSlots: 0n, t0Slot: 0n, ceilSlot: 0n, bufferSeen: 0n, badDebtSlot: 0n, repLCap: 0n, repNMult: 0n, repDepth: 0n, repSlot: 0n, reportTtl: 216_000n, nFloorAtoms: 200n * U, lastTarget: 500n, padBps: 2_000n, spreadBps: 100n, ceilX100: 500n, maxLevX100: 500n, initLevX100: 500n, rampSlots: 1n, startSlot: 0n, lambdaBps: 5000n, alphaBps: 0n, kCrowdBps: 0n, lpPortfolio: pk(), rcLong: opts.size, rcShort: 0n },
     market: coreMarket, lpEquity: 50_000n * U, lpSigned: -opts.size, nowSlot: 105n,
   };
   const view: any = {

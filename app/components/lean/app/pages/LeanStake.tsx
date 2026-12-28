@@ -12,8 +12,10 @@ import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { indexerUrl } from "@/lib/engine/indexer-url";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { slotsToText } from "@/lib/engine/slot-time";
-import { FUND_FINE, PAST_SAYS, ROWS_ASKED, STAKE_SAYS, TWO_POTS, VAULTS_SAYS, feesOfWeek, readFunds, bornOf, yearlyPct, type FeeRow, type Fund } from "@/lib/engine/addons/views/stake";
+import { FUND_FINE, PAST_SAYS, ROWS_ASKED, STAKE_SAYS, TWO_POTS, VAULTS_SAYS, feesOfWeek, readFunds, bornOf, yearlyPct, waitOf, type FeeRow, type Fund } from "@/lib/engine/addons/views/stake";
 import { BufferBlock, BufferStakes, useBuffers } from "../../addons/BufferPanel";
+import { pct } from "../../addons/fee-words";
+import { stakeNow } from "@/lib/engine/addons/buffer";
 import { AddressLine, Button, ButtonLink, Card, DataTable, Dialog, Empty, Help, MarketLabel, Notice, Page, Rows, moneyText, percentText, type Column } from "../../kit";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { StatusBadge, useOrderedMarkets } from "../shared";
@@ -62,7 +64,7 @@ export default function LeanStake() {
     const id = v.market.toBase58(), it = items.find((x) => x.address.toBase58() === id);
     if (!it) return [];
     const n = named(id), held = stakes.data?.rows.filter((s) => s.pool.market.equals(v.market));
-    const mine = !wallet ? 0n : !held ? (stakes.error ? null : undefined) : !held.length && stakes.data!.unread ? null : held.reduce((a, s) => a + s.worth, 0n);
+    const mine = !wallet ? 0n : !held ? (stakes.error ? null : undefined) : !held.length && stakes.data!.unread ? null : held.reduce((a, s) => a + stakeNow(s), 0n);
     const week = !v.payer || history.unknown ? null : history.data ? history.data.week.get(id) : undefined;
     return [{ v, id, name: n.name, mint: n.mint ?? it.mint ?? null, asset: it.asset, ended: v.shut === "ending", item: it, mine, week, yearly: yearlyPct(week, v.money, history.data?.born.get(id), history.data?.now ?? 0) }];
   }).sort((a, b) => Number(a.ended) - Number(b.ended) || (b.v.money > a.v.money ? 1 : b.v.money < a.v.money ? -1 : 0)) : undefined;
@@ -72,10 +74,10 @@ export default function LeanStake() {
     { id: "market", label: "Market", phone: "lead", cell: (r) => market(r, "fund-market") },
     { id: "money", label: "In the fund", phone: "side", sort: (r) => r.v.money, cell: (r) => <span data-testid="fund-money" className="fig">{moneyText(r.v.money)}<span className="block font-sans text-label text-soft md:hidden">in the fund</span></span> },
     ...(wallet ? [{ id: "mine", label: "Your stake", sort: (r: Row) => r.mine ?? null, cell: (r: Row) => <span data-testid="fund-mine" className="fig">{r.mine === undefined ? "…" : r.mine === null ? "–" : r.mine > 0n ? moneyText(r.mine) : "–"}</span> }] : []),
-    { id: "share", label: "Share of fees", sort: (r) => r.v.shareBps, cell: (r) => <span data-testid="fund-share" className="fig">{r.v.shareBps === null ? "–" : percentText(Number(r.v.shareBps) / 100, { dp: 0 })}</span> },
+    { id: "share", label: "Share of fees", sort: (r) => r.v.shareBps, cell: (r) => <span data-testid="fund-share" className="fig">{r.v.shareBps === null ? "–" : pct(r.v.shareBps)}</span> },
     { id: "week", label: "Fees, 7 days", sort: (r) => r.week?.sum ?? null, cell: (r) => <span data-testid="fund-week" className="fig">{r.week ? `${r.week.atLeast ? "over " : ""}${moneyText(r.week.sum)}` : ask(r.week)}</span> },
     { id: "yearly", label: "Yearly, past", title: PAST_SAYS, sort: (r) => r.yearly, cell: (r) => <span data-testid="fund-yearly" className="fig">{r.yearly === null ? "–" : percentText(r.yearly, { dp: 1 })}</span> },
-    { id: "wait", label: "Withdraw takes", from: "lg", sort: (r) => r.v.withdrawDelaySlots, cell: (r) => <span data-testid="fund-wait">{slotsToText(r.v.withdrawDelaySlots)}</span> },
+    { id: "wait", label: "Withdraw takes", from: "lg", title: "The least time that money staked now stays: it counts from when you ask, and from your last stake", sort: (r) => waitOf(r.v), cell: (r) => <span data-testid="fund-wait">{slotsToText(waitOf(r.v))}</span> },
     { id: "go", label: "", phone: "end", cell: (r) => <Button size="s" kind={r.v.shut ? "quiet" : "plain"} data-testid="fund-open" onClick={() => setOpen(r.id)}>{r.v.shut ? "Open" : "Stake"}</Button> },
   ];
   const chosen = rows?.find((r) => r.id === open);

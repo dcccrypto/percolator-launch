@@ -101,7 +101,7 @@ export const MarketTable: FC<{
   const columns = useMemo(() => {
     const change = (it: MarketItem) => forMarket(it)?.change24h ?? null, day = (it: MarketItem) => (pending ? undefined : change(it)), traded = (it: MarketItem) => (pending ? undefined : volumeOf(it));
     // the start page carries all of them too (F38): on a phone as labelled figures under the name, on a narrower desk without the line of the day
-    const fig = brief ? "fact" as const : "hide" as const, wide = brief ? "lg" as const : "xl" as const;
+    const fig = brief ? "fact" as const : "hide" as const, /* below 1280 the names need the place */ wide = "xl" as const;
     const all: (Column<MarketLine> & { brief?: boolean })[] = [
       { id: "market", label: "Market", align: "left", phone: "lead", brief: true, sort: (r) => r.name, cell: (r) => <NameCell line={r} brief={brief} intent={intent} /> },
       { id: "price", label: "Price", testid: "lean-sort-price", phone: "side", brief: true, sort: (r) => tokenUsd(r.it.markPrice, tokensPer(r.it)), cell: (r) => <span className="inline-grid justify-items-end leading-4"><Price it={r.it} /><span className="flex h-4 items-center md:hidden"><Figure kind="change" v={day(r.it)} className="text-label" /></span></span> },

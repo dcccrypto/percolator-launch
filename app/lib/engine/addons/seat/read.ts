@@ -12,7 +12,7 @@ type RiskCfg = companions.riskController.RiskCfg;
 export interface SeatView {
   address: PublicKey; seat: Seat; account: EngineAccount;
   /** ms, when this read was started; `slot`: what the chain's answer is of. Of two reads with one order number the later one counts (live.ts) */ at?: number; slot?: bigint;
-  /** what `account` was worked out from */ core?: { portfolio: Portfolio; /** the market's address and state */ key: PublicKey; market: Market; slot: bigint };
+  /** what `account` was worked out from */ core?: { portfolio: Portfolio; /** the market's address and state */ key: PublicKey; market: Market; slot: bigint; /** the vault's account, of the same answer; the list does not read it */ lp?: Portfolio };
   /** a gain that only the end of the market can pay (held.ts gainStuck) */ stuck?: true;
   /** worked out from a fill (after-fill.ts); the chain's own state has not been read yet */ ahead?: true;
 }
@@ -61,7 +61,7 @@ export async function readSeatView(ctx: AddonsContext, p: Pool, wallet: PublicKe
   const ask = (pf: PublicKey | undefined) => ctx.conn.getMultipleAccountsInfoAndContext([address, p.market, p.cfg, p.lpPortfolio, ...(pf ? [pf] : [])], from ? { commitment: "confirmed", minContextSlot: Number(from) } : "confirmed");
   let known = portfolios.get(id), r = await ask(known);
   let seat = seatIn(p, wallet, address, r.value[0]);
-  const tell = (market: Market, held: bigint) => onPool?.({ cfg: r.value[2] ?? null, lp: r.value[3] ?? null, market, slot: BigInt(r.context.slot), held });
+  const tell = (market: Market, held: bigint, portfolio?: Portfolio) => onPool?.({ cfg: r.value[2] ?? null, lp: r.value[3] ?? null, market, slot: BigInt(r.context.slot), held, ...(portfolio ? { portfolio } : {}) });
   if (!seat) { const m = r.value[1]; if (m?.owner.equals(core)) tell(parseMarket(Buffer.from(m.data)), 0n); return null; }
   if (!known?.equals(seat.portfolio)) { known = seat.portfolio; r = await ask(known); seat = seatIn(p, wallet, address, r.value[0]) ?? seat; }
   const [, mi, , , pi] = r.value;
@@ -69,9 +69,10 @@ export async function readSeatView(ctx: AddonsContext, p: Pool, wallet: PublicKe
   const portfolio = parsePortfolio(Buffer.from(pi.data)), market = parseMarket(Buffer.from(mi.data)), slot = BigInt(r.context.slot);
   if (!portfolio.owner.equals(address)) throw new Error(UNREAD);
   portfolios.set(id, known);
+  const li = r.value[3]; let lp: Portfolio | undefined; try { lp = li?.owner.equals(core) ? parsePortfolio(Buffer.from(li.data)) : undefined; } catch { /* only what a close pays is not said without it */ }
   const account = seatAccount(ctx, known, portfolio, new Map([[p.market.toBase58(), market]]), slot), pos = account.positions[0];
-  tell(market, !pos ? 0n : pos.side === "long" ? pos.size : -pos.size);
-  return { address, seat, at, slot, core: { portfolio, key: p.market, market, slot }, account, ...((await stuckNow(ctx, p, known, portfolio, market, slot)) ? { stuck: true as const } : {}) };
+  tell(market, !pos ? 0n : pos.side === "long" ? pos.size : -pos.size, portfolio);
+  return { address, seat, at, slot, core: { portfolio, key: p.market, market, slot, ...(lp ? { lp } : {}) }, account, ...((await stuckNow(ctx, p, known, portfolio, market, slot)) ? { stuck: true as const } : {}) };
 }
 /** that look goes through every account at the pool, and a page reads its seat every few seconds: an answer is kept for about a minute, while the gain is the same */
 const looked = new Map<string, { is: string; slot: bigint; stuck: boolean }>(), LOOK_AGAIN = 150n;
@@ -81,7 +82,7 @@ async function stuckNow(ctx: AddonsContext, p: Pool, account: PublicKey, book: P
   if (was && was.is === is && slot >= was.slot && slot < was.slot + LOOK_AGAIN) return was.stuck;
   const stuck = await gainStuck(ctx, p, account, book, new Map([[p.market.toBase58(), market]]), slot); looked.set(k, { is, slot, stuck }); return stuck;
 }
-export interface PoolRead { cfg: { owner: PublicKey; data: Uint8Array } | null; lp: { owner: PublicKey; data: Uint8Array } | null; market: Market; slot: bigint; held: bigint }
+export interface PoolRead { cfg: { owner: PublicKey; data: Uint8Array } | null; lp: { owner: PublicKey; data: Uint8Array } | null; market: Market; slot: bigint; held: bigint; /** the wallet's own account: a fill settles it before the vault's */ portfolio?: Portfolio }
 const UNREAD = "Your account in this market could not be read. Try again in a moment.";
 /** the wallet's seats in all of these pools, by risk config: two requests for up to 50 of them, however many markets there are */
 export async function readSeats(ctx: AddonsContext, pools: readonly { cfg: PublicKey; market: PublicKey }[], wallet: PublicKey): Promise<Map<string, SeatView>> {

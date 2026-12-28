@@ -17,6 +17,8 @@ import { readLeft, type Left } from "@/lib/engine/addons/my-money";
 import { planOf } from "@/lib/engine/addons/seat/plans";
 import { heldOf } from "@/lib/engine/addons/seat/entry";
 import { readSeatView, seatAfter } from "@/lib/engine/addons/seat/read";
+import type { EnginePlan } from "@/lib/engine/types";
+import { sendLeave } from "@/lib/engine/addons/seat/send-leave";
 import { ownWish, waitsNear, type Step } from "@/lib/engine/addons/seat/way-out";
 import { ASK_LIMIT, ASKED, askSaid, closeSaid, droppedText, NO_PRICE_ENDS, noPriceYet, endsIn, OWED, OWED_ENDS, OWED_NO_PRICE, leftText, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { slotsToText } from "@/lib/engine/slot-time";
@@ -80,7 +82,8 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
     try {
       // what closes all of a position is for the one that stood here at the press, and is read again for every plan
       const ends = CLOSES.has(step), p = bind(ends ? s.held : undefined);
-      const { plan, signature } = await runPlan({ ctx, ...p.deps(w, wallet) }, "Waiting for your wallet…", async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(ctx, s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step]({ ctx, pool: s.pool, wallet }); });
+      const go = (plan: () => Promise<EnginePlan>) => runPlan({ ctx, ...p.deps(w, wallet) }, "Waiting for your wallet…", plan), base = { ctx, pool: s.pool, wallet };
+      const { plan, signature } = step === "take" ? await sendLeave(base, go) : await go(async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(ctx, s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step](base); });
       // the program may end an asked close without a fill, and that is no error
       const now = step === "finish" || step === "cancel" ? await seatAfter(ctx, s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, now, s.forced && !ownWish(s), s.forced && ownWish(s)) : step === "cancel" ? { bad: false, text: droppedText(now) } : null;
       setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : buttonOf(step, !!s.position).said, ...(BUTTON[step].said === ASKED && s.held !== undefined ? { ask: { of: s.address.toBase58(), was: s.held } } : {}) });

@@ -15,7 +15,7 @@ import { heldOf } from "./entry";
 import { sameSize } from "../../press";
 import { askOver, endSlots, mayAll, owesGain, ownWish, paysOut, poolAlive, type Step } from "./way-out";
 import { FRONT, UNREAD, freeing, gainStuck, readCrowd, unpaid, wayOf, type Way } from "../held";
-import { FORCED, NOT_AS_SHOWN, GAIN_COMES, NOT_NEEDED, GAIN_WAITS, laterEmpty, noPriceYet, NO_NEW_PRICE, NOT_IN_TIME, OWES_MORE, PRICE_IS_BACK, codeText } from "./words";
+import { FORCED, NOT_AS_SHOWN, GAIN_COMES, NOT_NEEDED, GAIN_WAITS, OUT_ALREADY, laterEmpty, noPriceYet, NO_NEW_PRICE, NOT_IN_TIME, OWES_MORE, PRICE_IS_BACK, TOO_MUCH_NOW, codeText } from "./words";
 import { slotsToText } from "../../slot-time";
 
 /** how long a trading key works, in slots: 7 days at 0.4 s a slot, about 4 where slots are shorter (the words say which) */
@@ -60,7 +60,7 @@ export async function planEnter(a: Base & { key?: PublicKey; amount: bigint }): 
   return { label: seat ? (a.amount > 0n ? "deposit" : "allow this browser") : "open your account here", instructions: ixs, signers, portfolio, ...(replaces ? { replaces } : {}) };
 }
 
-const mustSeat = async (a: Base) => { const s = await readSeat(a.ctx, a.pool, a.wallet); if (!s.seat) throw new Error("You have no account in this market."); return { address: s.address, seat: s.seat }; };
+const mustSeat = async (a: Base, none = "You have no account in this market.") => { const s = await readSeat(a.ctx, a.pool, a.wallet); if (!s.seat) throw new Error(none); return { address: s.address, seat: s.seat }; };
 
 /** Takes this device off the seat: from then on the program takes nothing that it signed. (What another device signed for the seat's next number can fill after it: percolator-lean#106. This app never signs ahead.) */
 export async function planRemoveKey(a: Base & { key: PublicKey }): Promise<EnginePlan> {
@@ -98,21 +98,22 @@ async function dropWhenDue(a: Base, address: PublicKey, seat: O.Seat, tries = 20
  * back first: until then the program pays nothing out (1042). While the pool closes the seat it does pay, and only the empty account stays until that has run out. `claims`: a gain comes
  * into the account with it, for the next withdrawal.
  */
-export async function planLeave(a: Base & { amount?: bigint; /** the position that has to be left then, signed: an answer from before a close is not taken for the state after it */ held?: bigint }): Promise<Leave> {
+export async function planLeave(a: Base & { amount?: bigint; /** the account is not closed with it (sendLeave) */ stays?: boolean; /** nor is a gain asked for that the market still owes: the person's own money alone, unless it is next to nothing beside that gain */ own?: boolean; /** the position that has to be left then, signed: an answer from before a close is not taken for the state after it */ held?: bigint }): Promise<Leave> {
   const p = await leave(a, true); if (!p.helped) return p;
   // what is done for others in front of it must never keep a person's own money: if the chain would not take it, the withdrawal goes without
   return (await wouldLand(a.ctx, a.wallet, p.instructions).catch(() => true)) ? p : leave(a, false);
 }
-type Leave = EnginePlan & { amount: bigint; closes: boolean; claims: boolean; /** not all of the gain is paid by it, and the next press goes on */ more: boolean; /** so many of the others are still to be settled then */ left: number; /** steps for a gain that is owed are in it */ helped: boolean; /** what of the gain the market could not pay */ cut?: bigint };
-async function leave(a: Base & { amount?: bigint; held?: bigint }, helps: boolean): Promise<Leave> {
-  const { ctx, pool, wallet } = a, { address, seat } = await mustSeat(a), c = ctx.lean.client;
+export type Leave = EnginePlan & { amount: bigint; closes: boolean; claims: boolean; /** not all of the gain is paid by it, and the next press goes on */ more: boolean; /** so many of the others are still to be settled then */ left: number; /** steps for a gain that is owed are in it */ helped: boolean; /** what of the gain the market could not pay */ cut?: bigint; /** the money went alone: the account is still there. "changed": and not because somebody put money into it */ kept?: boolean | "changed" | "gain"; /** a gain is in it, or steps for one: as with `closes`, others can make the chain refuse that */ others?: boolean };
+async function leave(a: Base & { amount?: bigint; stays?: boolean; own?: boolean; held?: bigint }, helps: boolean): Promise<Leave> {
+  const { ctx, pool, wallet } = a, { address, seat } = await mustSeat(a, OUT_ALREADY), c = ctx.lean.client;
   const isOther = (x: Awaited<ReturnType<typeof c.snapshot>>) => a.held !== undefined && (a.held !== 0n) !== x.portfolio(seat.portfolio).legs.some((l) => l.rawBasis > 0n);
   let [s, dex] = await Promise.all([c.snapshot([seat.portfolio]), c.getDex()]);
   for (let i = 0; i < 4 && isOther(s); i++) { await new Promise((r) => setTimeout(r, 400)); s = await c.snapshot([seat.portfolio]); } // a node that is not there yet
   if (isOther(s)) throw new Error(NOT_AS_SHOWN);
   const book = s.portfolio(seat.portfolio), open = book.legs.some((l) => l.rawBasis > 0n), owed = !open && owesGain(book, s.markets, s.slot);
-  // an amount that is there already needs none of it
-  const way = owed && helps && (a.amount === undefined || a.amount > withdrawable(book, s.markets, s.slot).amount) ? await releaseGain(ctx, pool, seat.portfolio, book, s.markets, s.slot) : null;
+  const alone = !!a.own && !open && a.amount === undefined && book.capital * 100n >= book.legs.reduce((n, l) => (l.posPnl > 0n ? n + l.posPnl : n), 0n);
+  // an amount that is there already needs none of it, and neither does the person's own money when it goes alone
+  const way = owed && helps && !alone && (a.amount === undefined || a.amount > withdrawable(book, s.markets, s.slot).amount) ? await releaseGain(ctx, pool, seat.portfolio, book, s.markets, s.slot) : null;
   // others are settled in it as well: what the claim brings goes out with the next press, when the chain has said how much it is
   const claims = !!way?.claims, sure = claims && !way!.who.length, help = { ixs: way?.steps ?? [], markets: way && !claims ? new Map([...s.markets, ...way.markets]) : s.markets, claims, pays: sure ? way!.pays : 0n, more: !claims && !!way?.who.length && (way.left > 0 || way.book.legs.some((l) => l.posPnl > 0n)), left: way?.left ?? 0, cut: way?.cut ?? 0n };
   // a claim empties the account's place in the market: then there is nothing left to refresh before the money goes out
@@ -124,16 +125,18 @@ async function leave(a: Base & { amount?: bigint; held?: bigint }, helps: boolea
   let [now, rules] = open ? await Promise.all([readSeatView(ctx, pool, wallet), readLimitsInput(ctx, pool.cfg, seat.portfolio)]) : [null, null];
   for (let i = 0; i < 4 && isNot(now); i++) { await new Promise((r) => setTimeout(r, 400)); [now, rules] = await Promise.all([readSeatView(ctx, pool, wallet), readLimitsInput(ctx, pool.cfg, seat.portfolio)]); }
   if (isNot(now)) throw new Error(NOT_AS_SHOWN);
-  const most = now && rules ? freeOf(now.account, rules.input, now.core)! : free.amount, top = most < free.amount ? most : free.amount;
+  // an amount that was worked out a moment ago had its reserve for a price that moves taken off then: it is held to what the program lets go now, not to that with a second reserve
+  const most = now && rules ? freeOf(now.account, rules.input, now.core, a.amount === undefined ? undefined : 0n)! : free.amount, top = most < free.amount ? most : free.amount;
   // the pool's close is on it and still young: the money goes, the account can only be closed later (1042)
   const held = seat.forced && paysOut(seat, s.slot) && !askOver(seat, s.slot);
-  const amount = a.amount ?? top, closes = a.amount === undefined && !open && empty && !held;
+  const mine = alone && book.capital > 0n && book.capital < top; // what is owed and unpaid is not in `capital`
+  const amount = a.amount ?? (mine ? book.capital : top), all = a.amount === undefined && !open && empty && !held, closes = all && !((a.stays || alone) && amount > 0n);
   if (held && amount <= 0n && !help.claims && !help.more && !open) throw new Error(laterEmpty());
   if (amount <= 0n && !closes && !help.claims && !help.more) throw new Error(!open ? GAIN_WAITS : [...s.markets.values()].some((m) => m.status === STATUS.ACTIVE && s.slot > m.lastOracleSlot + m.maxStaleness) ? "No money can go out while this market's price is too old: with a position open, the program first needs a fresh price." : "No money can go out right now: all of it stands behind your position.");
-  if (amount > top) throw new Error("That is more than you can take out right now.");
+  if (amount > top) throw new Error(TOO_MUCH_NOW);
   const dest = getAssociatedTokenAddressSync(dex.quoteMint, wallet), taken = seat.asked && !open && !held ? await dropWhenDue(a, address, seat) : null;
   return {
-    label: "withdraw", signers: [], amount, closes, claims: claims && !sure, more: help.more, left: help.left, helped: help.ixs.length > 0, ...(help.cut ? { cut: help.cut } : {}),
+    label: "withdraw", signers: [], amount, closes, claims: claims && !sure, more: help.more, left: help.left, helped: help.ixs.length > 0, others: help.ixs.length > 0 || (!open && a.amount === undefined && amount > book.capital), ...(help.cut ? { cut: help.cut } : {}), ...(alone && (mine || (owed && amount <= book.capital)) ? { kept: "gain" as const } : all && !closes ? { kept: true } : {}),
     instructions: [
       ...(taken ? [taken] : []),
       ...help.ixs,

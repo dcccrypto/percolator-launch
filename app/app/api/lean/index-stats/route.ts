@@ -5,7 +5,7 @@ import { indexerUrl } from "@/lib/engine/indexer-url";
 import { readDayVolume } from "@/lib/engine/index/volume";
 import { getServerConnection } from "@/lib/server-rpc";
 import { clusterAllowsFaucet } from "@/app/api/lean/faucet/core";
-import { jupSearch } from "@/lib/feeds/collect";
+import { jupByMints } from "@/lib/feeds/collect";
 import { readFeedLog } from "@/lib/feeds/feed-log";
 import { readIds } from "@/lib/feeds/registrar";
 import { INDEX_SYMBOLS, indexCandles, statsOf, type IndexCandle, type IndexStats } from "@/lib/engine/index/candles";
@@ -23,11 +23,11 @@ const lineOf = (rows: IndexCandle[], nowSec = Math.floor(Date.now() / 1000)): [n
 const majors = async () => Promise.all(INDEX_SYMBOLS.map(async (s) => ({ s, rows: await indexCandles(s, 900, null).then((r) => r.candles).catch(() => null) })));
 /** a token's line from the changes Jupiter gives with the same answer: the price 24 h, 6 h, 1 h and 5 min ago, and now. No other read goes out for it */
 const AGO = [["change24h", 86_400], ["change6h", 21_600], ["change1h", 3_600], ["change5m", 300]] as const;
-/** one request for all of them, and only for mints from our own feed log: nothing the caller says goes out */
+/** one lookup for all of them, and only for mints from our own feed log: nothing the caller says goes out */
 const tokens = async (): Promise<Pick<Day, "tokens" | "lines">> => {
   const ids = readIds(); if (!ids || !clusterAllowsFaucet()) return { tokens: {}, lines: {} };
   const mints = [...new Set((await readFeedLog(getServerConnection(), ids)).map((f) => f.event.m))].slice(-100).sort();
-  const found = mints.length ? await jupSearch(mints.join(",")) : [];
+  const found = mints.length ? await jupByMints(mints) : [];
   return {
     tokens: Object.fromEntries(found.flatMap((t) => (t.change24h == null ? [] : [[t.id, t.change24h]]))),
     lines: Object.fromEntries(found.flatMap((t) => {

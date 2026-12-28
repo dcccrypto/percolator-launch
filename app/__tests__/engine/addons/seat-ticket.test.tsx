@@ -44,9 +44,12 @@ describe("one press", () => {
     show(desk({ view: null, mayTrade: false })); expect(box("seat-money").value).toBe(""); type("seat-money", "200"); expect(btn("seat-submit").textContent).toMatch(/^Buy \$19\d\.\d\d NEET$/); expect(screen.getByTestId("seat-pays").textContent).toBe("$200.00"); expect(screen.getByTestId("seat-consent").textContent).toBe(CONSENT); expect(screen.getByTestId("seat-more").contains(screen.getByTestId("seat-consent"))).toBe(true); expect(CONSENT).toMatch(/never take money out/);
     type("seat-money", "6000"); expect(btn("seat-submit").disabled).toBe(true); expect(screen.getByTestId("seat-money-short")).toBeTruthy(); type("seat-money", "200"); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first!.amount).toBe(200n * U);
   });
+  it("a visitor, whose seat is not known (undefined, not null), can type an amount and read what it would be", () => {
+    acc.wallet = null; acc.tokenBalance = null; show(desk({ view: undefined, mayTrade: false, knows: false })); type("seat-money", "100"); expect(box("seat-money").value).toBe("100"); expect(screen.getByTestId("seat-size").textContent).toMatch(/^\$9\d\.\d\d/); expect(sent).toEqual([]);
+  });
   it("until this browser has looked for its key nobody is asked to allow anything, and nothing is sent", () => {
     show(desk({ mayTrade: false, knows: false })); type("seat-money", "50"); expect(screen.queryByTestId("seat-consent")).toBeNull(); expect(btn("seat-submit").textContent).toMatch(/^Buy \$\d+\.\d\d NEET/); expect(btn("seat-submit").disabled).toBe(true); fireEvent.click(btn("seat-submit")); expect(sent).toEqual([]);
-    cleanup(); __forgetTypedForTest(); show(desk({ mayTrade: false })); expect(screen.getByTestId("seat-consent")).toBeTruthy(); type("seat-money", "50"); expect(btn("seat-submit").textContent).toMatch(/^Buy \$\d+\.\d\d NEET/); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first).toEqual({ amount: 0n, of: 50n * U });
+    cleanup(); __forgetTypedForTest(); show(desk({ mayTrade: false })); expect(screen.getByTestId("seat-consent")).toBeTruthy(); type("seat-money", "50"); expect(btn("seat-submit").textContent).toMatch(/^Buy \$\d+\.\d\d NEET/); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first).toEqual({ amount: 0n, of: 500n * U /* all that waits here, which the page counted */ });
   });
 });
 
@@ -93,7 +96,7 @@ describe("the amount and size boxes keep what was typed", () => {
     type("seat-amount", "299"); expect(btn("seat-withdraw").disabled).toBe(true); fireEvent.click(btn("seat-withdraw")); expect(money).toEqual([]); expect(screen.getByTestId("seat-free").textContent).toBe("$298.00"); type("seat-amount", "298"); expect(btn("seat-withdraw").disabled).toBe(false); expect(btn("seat-withdraw").textContent).toBe("Send $298.00");
   });
   it("an empty box sends all that is free; '1.5' sends 1.5; 'abc', '1.2.3', '0' and a 7-decimal amount disable the button, never a full withdrawal", async () => {
-    render(<SeatMoney it={item()} d={held()} />); expect(btn("seat-withdraw").disabled).toBe(false); fireEvent.click(btn("seat-withdraw")); expect(money[0]).toMatchObject({ what: "out" }); expect(money[0]!.amount).toBeUndefined(); await end(money[0]!.done, "landed");
+    render(<SeatMoney it={item()} d={held()} />); expect(btn("seat-withdraw").disabled).toBe(false); fireEvent.click(btn("seat-withdraw")); expect(money[0]).toMatchObject({ what: "out", amount: 449_500_000n }); /* the figure that is shown, not what is free at the press */ await end(money[0]!.done, "landed");
     await act(async () => { await new Promise((x) => setTimeout(x, 750)); }); type("seat-amount", "1.5"); expect(btn("seat-withdraw").disabled).toBe(false); fireEvent.click(btn("seat-withdraw")); expect(money[1]!.amount).toBe(1_500_000n); await end(money[1]!.done, "failed");
     for (const bad of ["abc", "1.2.3", "0", "1.1234567", "-1"]) { type("seat-amount", bad); expect(btn("seat-withdraw").disabled, bad).toBe(true); fireEvent.click(btn("seat-withdraw")); }
     expect(money).toHaveLength(2);
@@ -225,6 +228,11 @@ describe("close", () => {
     render(<SeatClose it={item()} d={desk({ view })} />); expect(screen.queryByTestId("seat-stuck")).toBeNull(); cleanup();
     render(<SeatClose it={item()} d={desk({ view, stuck: true })} />); expect(screen.getByTestId("seat-close")).toBeTruthy(); fireEvent.click(btn("seat-ask-close")); expect(closed).toEqual([["ask"]]); cleanup();
     render(<SeatClose it={item()} d={desk({ view: { ...view, seat: { ...view.seat, asked: true } }, stuck: true })} />); expect(screen.queryByTestId("seat-stuck")).toBeNull();
+  });
+  it("the servers are there and have no price: no price, no sum and no 'at once' is promised, and the wallet's way stands there before anything is pressed", () => {
+    const view = seat({ side: "long", size: U }), d = desk({ view }), dark = { ...d, lane: { ...d.lane, slot: 1000n, prices: [] } } as typeof d;
+    const { container } = render(<SeatClose it={item()} d={d} />); expect(container.textContent).toMatch(/Closes at about/); expect(screen.queryByTestId("seat-stuck")).toBeNull(); cleanup();
+    const now = render(<SeatClose it={item()} d={dark} />).container.textContent!; expect(now).not.toMatch(/at once;|Closes at about|You get about/); expect(now).toMatch(/There is no live price right now, so nothing fills at once\. Your wallet can ask the network/); fireEvent.click(btn("seat-ask-close")); expect(closed.at(-1)).toEqual(["ask"]);
   });
   it("a position that was closed for its margin is not just gone", () => {
     const under = { sig: "S", broke: false, px: P, qty: U }; show(desk({ under })); expect(screen.getByTestId("seat-under").textContent).toMatch(/margin fell below 10%/); cleanup();

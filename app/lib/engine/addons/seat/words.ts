@@ -34,6 +34,8 @@ export const NOTHING_LEFT = "Nothing is left of this position. An account on the
 /** the market has ended with a position in it (Core: winding down or later): no order is taken any more, everybody leaves at the last price */
 export const ENDED = "This market has ended. No order is taken any more: take your position out at the market's last price, and your money goes to your wallet.";
 /** a gain that the market has not paid yet */
+/** pressed in a tab that still shows the money, after another one sent it out: only its owner closes an account, and only an empty one */
+export const OUT_ALREADY = "Your account here is closed already, and what was in it went to your wallet. Reload the page.";
 export const GAIN_WAITS = "Nothing can go to your wallet right now: the market still owes you your gain. It is paid as others settle their losses.";
 export const OWED = "The market still owes you a gain. It is paid as others settle their losses: come back for it later, it stays yours.";
 /** nobody has priced the market for longer than Core allows */
@@ -93,15 +95,23 @@ export const askSaid = (was: bigint, now: { held: bigint; asked: boolean }, seen
 export const droppedText = (now: { held: bigint; asked: boolean } | null): string => !now ? "The close you asked for is cancelled." : now.held === 0n ? "Your position is closed already." : now.asked ? "What you asked for is cancelled. The market's own close still stands and can close your position, or a part of it, at the next price." : "The close is cancelled. Your position is unchanged.";
 /** the pool's close is still on the seat: the money is out, the empty account goes later */
 export const laterEmpty = (): string => `Your money is out. The empty account can be closed in about ${slotsToText(PUSH_LIFE)}, and the SOL it holds comes back then.`;
+/** the money went alone, because the account was not empty any more (send-leave.ts) */
+export const KEPT = "Somebody had put a little money into your account here meanwhile, so it stays open. Press Send to wallet once more to close it and get its SOL back.";
+/** the same when the chain gave another reason than money in it */
+export const KEPT_OPEN = "Your account here changed meanwhile, so it stays open. Press Send to wallet once more to close it and get its SOL back.";
+/** the wallet is asked a second time */
+export const ALONE = "This market or your account in it changed meanwhile. Confirm once more";
+/** the same money alone, while the market still owes a gain */
+export const KEPT_GAIN = "The gain that this market owes you is still to come, so your account here stays open. Press Send to wallet once more for it.";
 /** what a withdrawal came to. `claims`: a gain came into the account with it; `more`: others' losses were booked for it, and there are more */
 /** a market that ended shares out what the losers left: with somebody broke in it that is less than the gains */
 export const cutText = (cut: bigint | undefined): string => (cut && cut >= 10_000n ? ` It is ${usdText(cut)} less than you had won: others lost more than they had.` : "");
 const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-export const leftText = (p: { claims?: boolean; more?: boolean; left?: number; amount?: bigint; cut?: bigint }): string => {
+export const leftText = (p: { claims?: boolean; more?: boolean; left?: number; amount?: bigint; cut?: bigint; kept?: boolean | "changed" | "gain" }): string => {
   const out = !p.amount || p.amount <= 0n ? "" : p.amount < 10_000n ? "Less than a cent went to your wallet." : `${usdText(p.amount)} went to your wallet.`;
   if (p.claims) return `${out ? `${out} ` : ""}Your gain is in your account here now.${cutText(p.cut)} Press Send to wallet once more.`;
   if (p.more) return `${out ? `${out} ` : ""}The market still owes you a gain, and part of what others owe is settled now. ${p.left ? `${p.left} of them ${p.left === 1 ? "is" : "are"} left: press Send to wallet again.` : "Press Send to wallet once more."}`;
-  return `${out || "Your account here is closed, and what it held in SOL is back in your wallet."}${cutText(p.cut)}`;
+  return `${out || "Your account here is closed, and what it held in SOL is back in your wallet."}${cutText(p.cut)}${p.kept && out ? ` ${p.kept === "gain" ? KEPT_GAIN : p.kept === "changed" ? KEPT_OPEN : KEPT}` : ""}`;
 };
 /** the money went in and the order after it did not fill: what to do with it. `why`: the reason, whose "nothing happened" is about the order alone */
 export const orderNot = (why: string, /** there is a position: the money stands behind it then, and the next order takes none of it */ holds = false): string => `${why.replace(/\s*(?:Nothing happened|No money moved|Nothing was sent)[^.]*\./g, "").trim()} ${holds ? MONEY_BEHIND : MONEY_WAITS}`.trim();
@@ -109,6 +119,19 @@ export const MONEY_WAITS = "Your money is in this market and waits for you: the 
 export const MONEY_BEHIND = "Your money is in and stands behind your position now. What the position does not need can go back to your wallet, under Add money.";
 /** a pay-out after a close that did not go through: the close stands */
 export const STAYS_HERE = "The money waits for you here: press Send to wallet.";
+/** the same after a part of a close: there is no "Send to wallet" beside a position, and the money takes part in it. `amount`: what that part came to; not given = not known */
+export const partStays = (amount?: bigint): string => amount ? `The part is closed, and its ${usdText(amount)} stands behind what is still open. To take it out, press Add money on this market's page, type the amount and press Send.` : "The part is closed, and its money stands behind what is still open. What that does not need can go to your wallet, under Add money on this market's page.";
+/** the pay-out of a part that was not sent, since a later close took its place: said with what became of that one */
+export const earlierStays = (amount: bigint): string => `The part you closed before is closed, and its ${usdText(amount)} stands behind what is still open. To take it out, press Add money on this market's page, type the amount and press Send.`;
+/** the same, when the wallet has just asked for the rest: nothing is paid out until that is over */
+export const earlierLost = (amount: bigint): string => `The part you closed before is closed. Whether its ${usdText(amount)} went to your wallet is not known, because the answer got lost: what is not in your wallet is still in your account here.`;
+export const EARLIER_WAITS = "The money of the part you closed before can go to your wallet once the rest is closed, or once you cancel it.";
+/** "finish the close" filled a part, and the rest is still asked for: the program pays nothing out until that is over (1042) */
+export const PART_WAITS = "The money of that part can go to your wallet once the rest is closed, or once you cancel it.";
+/** no read shows the close, so nobody can say which of the two it is */
+export const CLOSE_UNSEEN = "The network does not show the close yet, so nothing was sent. Once it does: with nothing open press Send to wallet, with a part still open the money is under Add money on this market's page.";
+/** beside "You get about": a gain that the market cannot pay with the close itself. The pay-out settles others first where that helps (plans.ts), so it can come with it: nobody knows before */
+export const owedText = (v: bigint): string => `About ${usdText(v)} more of your gain is paid once others have settled their losses. That can be right away or later.`;
 /** money was to go out, and the position is not the one that the page had when it was pressed (another tab or device) */
 export const NOT_AS_SHOWN = "Your position here is not the one that this page showed, so no money was sent.";
 /** "finish the close" was refused by Core for want of margin (107, 108): a close pays no fee and needs none of the trader's, so it is the pool's */
@@ -131,6 +154,7 @@ const BY_WORD: Record<string, string> = {
   over: BY_CODE[1046], long: WRONG, number: BY_CODE[1045], key: BY_CODE[1044], asked: BY_CODE[1042],
   far: BY_CODE[1050], worst: BY_CODE[1049],
   busy: "The price servers are busy. Nothing happened. Press again in a moment.",
+  /* the page's own word */ wait: "Your last order here can still fill for a few seconds, so nothing new was sent. Look at your position, then press again.",
   small: "This order is too small for the price servers. Nothing happened. Try a larger size. A full close can be any size.",
   price: "There is no live price right now. Nothing happened. Try again in a moment.",
   twice: "Two orders went out at once, from another tab or device, and this one did nothing. Look at your position and try again.",
@@ -183,12 +207,21 @@ export const awayText = (unknown: boolean | undefined, holds: boolean): string =
   unknown ? `The price servers are still picking up this market. After a launch that takes a moment, and trading starts by itself.${holds ? " You can close with your wallet." : ""}` : holds ? SERVERS_AWAY : "Fast trading is down, so nothing can be opened right now.";
 export const UNSURE = "The answer got lost. Look at your position before you press again.";
 /** a withdrawal beside a position that the program refused (1025): its words for an order would say something else */
+/** the same for the pay-out of a part, which says next where that money is */
+export const STAYS_BEHIND = "The price moved, so what is still open needs more money behind it. Nothing went out.";
 export const STAYS = "The price moved, so a little more has to stay behind your position. Nothing went out. Press again, or take out less.";
 export const AGAIN = "That was too slow and nothing filled. Sending it once more…";
+/** more than the chain lets go at this moment. Beside a position it is the price that moved since the figure on the page: STAYS */
+export const TOO_MUCH_NOW = "That is more than you can take out right now.";
+/** what stood behind the position was taken out while the wallet's window was open (another tab): the order was made for more */
+export const LESS_BEHIND = "Money behind your position has left since you pressed, so no order was sent.";
 /** a price server says that the order filled; the price is the chain's to say */
 export const SENT_FILLED = "A price server says it filled. Checking the price on the chain…";
 export const LATE = "Nothing happened: no price server filled the order in time. Try again.";
 
 /** "Long 0.02 BTC at $49,476.49"; an order that made the position smaller: "Closed 0.02 BTC at …" */
 /** `per`: the size and the price are said per token, whatever the market counts in */
-export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }, buys: boolean, asset: string, per: Per = 1n) => `${f.exit ? "Closed" : buys ? "Long" : "Short"} ${tokenFillText(f.qty, per)}${asset ? ` ${asset}` : ""} at ${tokenPxText(f.px, per)}`;
+export const filledText = (f: { px: bigint; qty: bigint; exit: boolean }, buys: boolean, asset: string, per: Per = 1n, /** signed size before it: an order that turned that round is said as the position it left */ was = 0n) => {
+  const size = (v: bigint) => `${tokenFillText(v, per)}${asset ? ` ${asset}` : ""}`, shut = !f.exit && was !== 0n && (was < 0n) === buys ? (was < 0n ? -was : was) : 0n, turned = shut > 0n && shut < f.qty;
+  return `${f.exit ? "Closed" : buys ? "Long" : "Short"} ${size(turned ? f.qty - shut : f.qty)} at ${tokenPxText(f.px, per)}${turned ? `. Your ${buys ? "short" : "long"} of ${size(shut)} is closed` : ""}`;
+};

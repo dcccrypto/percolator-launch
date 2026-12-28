@@ -186,7 +186,7 @@ describe("an answer is not lost, and what is not known is not said", () => {
   });
   it("another wallet: its sum waits for its own fees, and has none of the wallet before it", async () => {
     const other = key(), a = market("RAY", { mine: true, more: { record: key() } }), b = market("WIF", { more: { record: key(), creator: other, lpAuth: other, trading: { stage: "ready", lpEquity: 1_000n * U, lpAuth: other } } }); h.items = [a, b];
-    h.earnings = async (rs) => (rs[0] === undefined || String(rs[0]) === String(a.record) ? new Map([[a.address.toBase58(), { record: a.record, market: a.address, creator: me, claimable: 5n * U, claimed: 0n }]]) : new Promise(() => {}));
+    h.earnings = async (rs) => (rs[0] === undefined || String(rs[0]) === String(a.record) ? new Map([[a.address.toBase58(), { record: a.record, market: a.address, creator: me, claimable: 5n * U, claimed: 0n, liquidityWaits: 0n }]]) : new Promise(() => {}));
     const r = render(page()); await waitFor(() => expect(text("portfolio-total")).toBe("$2,005.00"));
     h.wallet = other; r.rerender(page()); await waitFor(() => expect(screen.getByTestId("portfolio-total").getAttribute("aria-label")).toBe("Loading")); await new Promise((x) => setTimeout(x, 30)); expect(screen.getByTestId("portfolio-total").getAttribute("aria-label")).toBe("Loading");
   });
@@ -199,7 +199,7 @@ describe("an answer is not lost, and what is not known is not said", () => {
 describe("what the page says is true (aw4-dashtruth-0126)", () => {
   const limits = (rcLong = 0n) => ({ cfg: { ceilX100: 500n, rcLong, rcShort: 0n, epochSlots: 12n, lastEpoch: 0n, lLaunch: 200n, lev: [300n, 600n, 500n], thr: [1n, 2n, 3n] }, market: { markPrice: 100n * U, imBps: 2_000n, mmBps: 1_000n, status: 0, oiLong: rcLong, oiShort: 0n }, nowSlot: 1_000n });
   const seated = (account: object, o: object = {}, seat: object = {}) => { const m = market("RAY", { long: true, more: { limitsInput: limits(), ...o } }); return { ...m, seat: { ...m.seat!, ...seat, account: { ...m.seat!.account, ...account } } }; };
-  const fee = (m: { address: PublicKey; record?: unknown }, claimable: bigint, claimed = 0n) => [m.address.toBase58(), { market: m.address, record: m.record, creator: me, claimable, claimed, shareBps: 5_000n }] as const;
+  const fee = (m: { address: PublicKey; record?: unknown }, claimable: bigint, claimed = 0n) => [m.address.toBase58(), { market: m.address, record: m.record, creator: me, claimable, claimed, liquidityWaits: 0n, shareBps: 5_000n }] as const;
 
   it("01 what waits is the money of markets without a position, all of a settled gain and of markets off the list; what stands behind a position is not called free, nothing there can send it", async () => {
     const pos = market("X", { long: true }).seat!.account.positions[0]!, none = async (worth: string) => { await waitFor(() => expect(text("lean-summary-equity")).toBe(worth)); expect(screen.queryByTestId("lean-summary-waits")).toBeNull(); expect(said()).not.toMatch(/free to withdraw|not in use/); cleanup(); };

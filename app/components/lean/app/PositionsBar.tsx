@@ -36,13 +36,15 @@ const Chip: FC<{ r: PositionRow; name: string }> = ({ r, name }) => {
 export default function PositionsBar() {
   const app = useLeanApp(), p = usePositions(), named = useNamed(app.addons.ctx, p.markets.items, []), rows = useOrder(p.rows), site = useSiteOnly();
   // none: only when all of the wallet has been read. A read that is short of a market keeps the room it had
-  const some = rows.length > 0 && !site, none = site || (!!p.rows && !p.rows.length && !walletUnread(p.markets.items, p.account.wallet?.toBase58()));
+  const unread = walletUnread(p.markets.items, p.account.wallet?.toBase58()), some = rows.length > 0 && !site, none = site || (!!p.rows && !p.rows.length && !unread);
   useEffect(() => { if (some) setHeld(true); else if (none) setHeld(false); }, [some, none]);
   if (!some) return none ? null : <div data-testid="positions-bar-waits" aria-hidden="true" className="flex h-8 items-center px-3"><i className="h-3 w-40 animate-pulse rounded-[3px] bg-line motion-reduce:animate-none" /></div>;
-  const all = rows.some((r) => !r.since) ? null : rows.reduce((s, r) => s + r.since!.pnl, 0n);
+  // of a part there is no sum, like in the portfolio: the one that is missing may be the loss
+  const all = unread || rows.some((r) => !r.since) ? null : rows.reduce((s, r) => s + r.since!.pnl, 0n);
   return (
     <nav data-testid="positions-bar" aria-label="Your open positions" className="flex h-8 items-center gap-1 px-1 max-md:px-1.5">
-      <Link href="/portfolio#positions" data-testid="positions-bar-all" className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-panel px-2 text-soft hover:text-ink ${rows.length === 1 ? "max-md:hidden" : ""} ${ringIn}`}><span className="max-md:hidden">{rows.length === 1 ? "Your position" : "Your positions"}</span>{rows.length > 1 ? <><span className="fig font-semibold text-ink">{rows.length}</span>{all !== null ? <span className="fig text-cell max-md:hidden">{moneyText(all, { signed: true })}</span> : null}</> : null}</Link>
+      <Link href="/portfolio#positions" data-testid="positions-bar-all" className={`flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-panel px-2 text-soft hover:text-ink ${rows.length === 1 ? "max-md:hidden" : ""} ${ringIn}`}><span className="max-md:hidden">{rows.length === 1 && !unread ? "Your position" : "Your positions"}</span>{rows.length > 1 || unread ? <><span className="fig font-semibold text-ink">{rows.length}</span>{all !== null ? <span className="fig text-cell max-md:hidden">{moneyText(all, { signed: true })}</span> : null}</> : null}</Link>
+      {unread ? <span data-testid="positions-bar-unread" className="shrink-0 whitespace-nowrap px-1 text-label text-warn">Some could not be read</span> : null}
       <span aria-hidden="true" className={`h-4 w-px shrink-0 bg-line ${rows.length === 1 ? "max-md:hidden" : ""}`} />
       <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden overscroll-x-contain [mask-image:linear-gradient(to_right,black_calc(100%-24px),transparent)] [scrollbar-width:none]">{rows.map((r) => <Chip key={r.key} r={r} name={r.item ? named(r.key).name : r.name} />)}<span aria-hidden="true" className="w-4 shrink-0" /></div>
     </nav>

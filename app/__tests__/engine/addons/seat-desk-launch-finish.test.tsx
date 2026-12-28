@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { SWRConfig } from "swr";
 import { Keypair } from "@solana/web3.js";
 
-const S = vi.hoisted(() => ({ wallet: null as unknown, stored: null as unknown, seat: null as unknown, orders: [] as unknown[], unfinished: [] as unknown[], launched: [] as unknown[][], terms: null as unknown, slowPool: 0 }));
+const S = vi.hoisted(() => ({ wallet: null as unknown, stored: null as unknown, seat: null as unknown, orders: [] as unknown[], unfinished: [] as unknown[], launched: [] as unknown[][], terms: null as unknown, slowPool: 0, stakes: [] as bigint[] }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: S.wallet, signTransaction: async (x: unknown) => x, signAllTransactions: async (x: unknown) => x }) }));
 vi.mock("@/lib/engine/addons/seat/keys", () => ({ browserKeys: () => ({ get: async () => S.stored, make: async () => S.stored, put: async () => {}, drop: async () => {} }) }));
 vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o() as object), runPlan: async (_d: unknown, _l: string, plan: () => Promise<unknown>) => ({ plan: await plan(), signature: "S" }) }));
@@ -52,18 +52,18 @@ describe("finishing a launch after a reload", () => {
     S.wallet = k(); S.unfinished = [{ record: "R", market: "M", mint: "T", symbol: "PUMPY", unsure: false, chose: { spreadBps: 250n, lpAmount: 60n * U, bufAmount: 70n * U }, buffered: false }];
     render(<LaunchTokenPanel ctx={{} as never} usdcBalance={5_000n * U} />); const line = screen.getByTestId("launch-unfinished-R").textContent;
     fireEvent.click(screen.getByTestId("launch-finish"));
-    expect(line).toMatch(/Finishing puts 60 USDC into your vault and 70 USDC into the insurance fund, with a spread of 2.5%/); expect(S.launched[0]![0]).toEqual({ spreadBps: 250n, lpAmount: 60n * U, bufAmount: 70n * U });
+    expect(line).toMatch(/Finish: 60 USDC vault, 70 USDC insurance, spread 2.5%/); expect(S.launched[0]![0]).toEqual({ spreadBps: 250n, lpAmount: 60n * U, bufAmount: 70n * U });
   });
 });
 
 import { readTokenLaunch } from "@/lib/engine/addons/token-launch/state";
 import { companions } from "@percolator/lean";
-vi.mock("@percolator/lean", async (o) => { const m = (await o()) as Record<string, any>; return { ...m, parseMarket: () => ({ status: 2, maxOi: 1n }), companions: { ...m.companions, launcher: { ...m.companions.launcher, parseMarketRecord: () => ({ creator: S.wallet, oracleClass: m.companions.launcher.ORACLE_CLASS.feedRelay, market: K.market, adapterCfg: K.at }) } } }; });
+vi.mock("@percolator/lean", async (o) => { const m = (await o()) as Record<string, any>; return { ...m, parseMarket: () => ({ status: 2, maxOi: 1n }), /** the wallet's stakes, as the chain has them */ discoverReceipts: async () => S.stakes.map((shares) => ({ data: { shares, pool: K.at } })), parseInsPool: () => ({ market: K.market }), companions: { ...m.companions, launcher: { ...m.companions.launcher, parseMarketRecord: () => ({ creator: S.wallet, oracleClass: m.companions.launcher.ORACLE_CLASS.feedRelay, market: K.market, adapterCfg: K.at }) } } }; });
 describe("a market that ended after its price and loss buffer were set", () => {
-  it("is not said to hold none of the creator's money", async () => {
-    S.wallet = k(); const relay = k(), launcher = k(), acc = (owner: unknown) => ({ owner, data: Buffer.alloc(400, 1) });
-    const ctx = { dep: { launcher: { program: launcher, cfg: k() }, feedRelay: relay }, conn: { getAccountInfo: async () => acc(launcher), getMultipleAccountsInfo: async () => [acc(K.program), acc(relay)] } } as never;
+  it.each([[[7n], true], [[], false], [[0n], false]])("says whether the creator's money is in it: the chain is asked for the stake (%s: %s)", async (stakes, has) => {
+    S.wallet = k(); S.stakes = stakes; const relay = k(), launcher = k(), acc = (owner: unknown) => ({ owner, data: Buffer.alloc(400, 1) });
+    const ctx = { dep: { launcher: { program: launcher, cfg: k() }, feedRelay: relay }, lean: { deployment: { programs: { insuranceModule: k() } } }, conn: { getAccountInfo: async () => acc(launcher), getMultipleAccountsInfo: async () => [acc(K.program), acc(relay)] } } as never;
     const st = await readTokenLaunch(ctx, S.wallet as never, k());
-    expect(companions).toBeTruthy(); expect(st).toMatchObject({ stage: "closed", buffered: true });
+    expect(companions).toBeTruthy(); expect(st).toMatchObject({ stage: "closed", buffered: has });
   });
 });

@@ -22,6 +22,7 @@ vi.mock("@/lib/engine/addons/seat/plans", async (o) => {
   const orig = await o<any>();
   return {
     ...orig,
+    planLeave: (...a: unknown[]) => mocks.planOfStep("take", ...a),
     planOf: new Proxy(orig.planOf, {
       get: (_t, prop) => (...a: unknown[]) => mocks.planOfStep(String(prop), ...a),
     }),

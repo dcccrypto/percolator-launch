@@ -28,7 +28,7 @@ const view = (o: { side?: "long" | "short"; size?: bigint; money?: bigint } = {}
 type Sent = { qty: bigint; worst: bigint; buys: boolean; reduceOnly: boolean; money: bigint | null };
 let sent: Sent[];
 const desk = (o: object = {}) => ({ view: view(), readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null,
-  trade: async (w: Omit<Sent, "money">, first?: { amount: bigint }) => { sent.push({ ...w, money: first ? first.amount : null }); return true; }, close: async () => true, ...o }) as unknown as SeatDesk;
+  trade: async ({ of: _of, ...w }: Omit<Sent, "money"> & { of?: bigint }, first?: { amount: bigint }) => { sent.push({ ...w, money: first ? first.amount : null }); return true; }, close: async () => true, ...o }) as unknown as SeatDesk;
 const show = (d = desk(), it0 = item(), buys = true) => render(<SeatTicket it={it0} d={d} buys={buys} setBuys={() => {}} />);
 const el = (id: string) => screen.getByTestId(id) as HTMLInputElement, text = (id: string) => screen.queryByTestId(id)?.textContent ?? null, set = (id: string, value: string | number) => fireEvent.change(el(id), { target: { value: String(value) } }), press = (id: string) => fireEvent.click(el(id));
 const size = () => Number(el("seat-size-input").value), worthShown = () => Number((text("seat-size") ?? "").split("≈")[0]!.replace(/[^0-9.]/g, ""));
@@ -189,7 +189,7 @@ describe("F40: no leverage now, said before anything is typed", () => {
   // the local chain, 27 Dec: a pool of $1,012 and $199 of room said "With $106.66 of your money it is 2×", and with $100 the slider ended at 1.4×
   it("the leverage that less money would get is what that money then gets", () => {
     show(desk({ lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 200n * U, minUsd: 5n * U } }), item({ limitsInput: limitsOf(200n) })); set("seat-money", "625"); const said = text("seat-lever-none")!; expect(said).toMatch(/can only take about \$(19\d|200) more/);
-    const [, less, to] = /With \$([\d.]+) of your money it is ([\d.]+)×\.$/.exec(said)!; set("seat-money", less!); expect(text("seat-lever-max")).toBe(`${to}× now · market 2×`);
+    const [, less, to] = /With \$([\d.]+) of your money it is ([\d.]+)×\.$/.exec(said)!; set("seat-money", less!); expect([to, text("seat-lever-max")]).toEqual(["2", "market 2×"]); // all that the market gives, so "now" is not said beside it
   });
   it("money that adds nothing to a position any more: the reason, an empty size and the button say so, and no most of $0.00", () => {
     show(desk({ view: view({ side: "long", size: 4_850_000n }) })); set("seat-money", "0.4");

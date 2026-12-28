@@ -118,7 +118,7 @@ export default function LeanMarkets() {
             </div>
           )}
         </div>
-        {filter === "paused" && !own && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="px-3 pt-1 text-label text-soft">{m.ordered.every((it) => pageGroup(it) !== "paused" || isMarketStale(it)) ? "These have no live price right now. Trading resumes when one lands." : "Nothing new can be opened in these now. Closing and withdrawing work."}</p> : null}
+        {filter === "paused" && !own && counts.paused > 0 ? <p data-testid="lean-markets-paused-note" className="px-3 pt-1 text-label text-soft">{m.ordered.every((it) => pageGroup(it) !== "paused" || isMarketStale(it)) ? "These have no live price right now. Trading resumes when one lands." : "Nothing new can be opened in these now. You can still close, and your money then goes to your wallet."}</p> : null}
         {m.ordered.some((it) => it.mint) ? <p className="px-3 pt-1 text-label text-soft">Anyone can launch a market. Check the mint, not the name.</p> : null}
       </DeploymentGate>
     </Page>

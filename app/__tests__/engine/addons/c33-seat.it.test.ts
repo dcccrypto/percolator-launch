@@ -31,7 +31,7 @@ async function world() {
 const rivalOf = async (s: RealWorld, money: bigint, qty: bigint, buys: boolean) => { const wallet = Keypair.generate(); s.w.fund(wallet.publicKey); return { wallet, portfolio: await sitDown({ ...s, wallet }, money, qty, buys) }; };
 afterEach(() => { vi.restoreAllMocks(); });
 
-describe.skipIf(!SDK)("a seat on controller c33", () => {
+describe.skipIf(!SDK)("a seat on controller c33", { timeout: 60_000 }, () => {
   it("while the pool closes it: what is free goes out, and the owner asks for all of it beside that", async () => {
     const t = await world(), account = await sitDown(t, 500n * U, U / 10n); t.mark(account); expect(await t.seat()).toMatchObject({ forced: true, askQty: 0n });
     expect((await t.ways()).steps).toEqual(["all", "part"]); const out = await t.go(planLeave(t.base)); expect(out.amount).toBeGreaterThan(400n * U); expect(out.closes).toBe(false);

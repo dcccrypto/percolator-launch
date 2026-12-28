@@ -19,7 +19,7 @@ export const AWAY_MS = 3_000, HELLO_MS = 1_000, PRICE_LIVES_MS = 10_000, NEED = 
 /** a server that did not know a pool is asked again every HELLO_MS; its last answer counts this long */
 const UNKNOWN_MS = 6_000;
 /** pools greeted at most per HELLO_MS. A server takes 10 messages a second from one page, orders included: greetings must never be why an order is told "busy" */
-export const GREET_MAX = 4;
+export const GREET_MAX = 6;
 /**
  * A price on show is called stopped when two servers have not spoken of it for this long, or say themselves that it is this old. The servers look at a token's pools each 3 s and date a look 3.6 s back
  * (whoever came before that is served by it), so a good price is 3.6 to 7.5 s old; at 12 s, where they stop using it themselves, one look has failed and the next too
@@ -29,13 +29,15 @@ export const QUIET_MS = 4_000, PRICE_OLD_MS = 12_000;
 export const LIFE = 40n;
 /** an order without any answer is given up after this long when no server tells the slot either */
 const SILENT_MS = 30_000;
+/** two servers said "never" for different reasons: so long the third may still say which of the two it is */
+const THIRD_MS = 400;
 const isNumber = (w: string | undefined) => w === "number" || w === "1045";
 
 interface Said { slot: bigint | null; price: bigint; capUsd: bigint; minUsd: bigint; at: number; /** how old the price was at the server when it said so; 0 = it does not say */ old: number }
 interface Line { url: string; ws: Socket | null; up: boolean; downAt: number; tries: number; slot: bigint | null; slotAt: number; pools: Map<string, Said>; /** when it last answered a greeting with "I do not serve that pool" (it does not say which) */ unknownAt: number }
 /** `held`: two servers refuse it with this word, but it may still fill */
 type Hear = (s: "sent" | "filling" | "held", sig?: string, steps?: unknown) => void;
-type Running = { /** `<id>/<first 8 bytes of the signature>`: a refused number is used again, and a late answer to the order before must not end this one */ job: string; no: Map<number, string>; /** the servers that said "never": they have not signed it and will not */ never: Set<number>; last: bigint; stage?: Hear; end: (o: Outcome) => void };
+type Running = { /** `<id>/<first 8 bytes of the signature>`: a refused number is used again, and a late answer to the order before must not end this one */ job: string; no: Map<number, string>; /** the servers that said "never": they have not signed it and will not */ never: Set<number>; /** one says that it has sent it, so that two have signed */ sent?: boolean; last: bigint; stage?: Hear; end: (o: Outcome) => void };
 
 const big = (v: unknown): bigint | null => { try { return typeof v === "string" && /^\d{1,20}$/.test(v) ? BigInt(v) : typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null; } catch { return null; } };
 const sorted = (v: bigint[]) => v.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
@@ -120,13 +122,14 @@ export class Lane {
     if (x.t === "no" && x.id === "" && x.code === "pool") l.unknownAt = this.now();
     const r = typeof x.id === "string" ? this.running.get(x.id) : undefined;
     if (r && (x.job === undefined || x.job === r.job)) {
-      if (x.t === "sent") r.stage?.("filling", typeof x.sig === "string" ? x.sig : undefined, x.steps);
+      if (x.t === "sent") { r.sent = true; r.stage?.("filling", typeof x.sig === "string" ? x.sig : undefined, x.steps); }
       else if (x.t === "done") { const px = big(x.px), qty = big(x.qty); if (typeof x.sig === "string" && px !== null && qty !== null) r.end({ kind: "filled", fill: { sig: x.sig, slot: slot ?? 0n, px, qty, exit: x.exit === true } }); }
-      // any two signatures fill an order, and a server can refuse after it has signed: only three times "never" ends it early. Else the chain has to be past its last slot (flow.ts)
+      // a fill needs two signatures of three, and a server can refuse after it has signed. "never" is: not signed and never will be. Two of them leave one signature at most, so nothing can fill, whatever the third says or when it is
+      // down; not when one says that it was sent, because then somebody is wrong. Else the chain has to be past its last slot (flow.ts)
       else if (x.t === "no" || x.t === "failed") {
         r.no.set(from, String(x.t === "no" ? x.code : x.error)); if (x.t === "no" && x.never === true && x.job === r.job) r.never.add(from); else r.never.delete(from); const words = [...r.no.values()], why = shared(words);
         if (words.filter(isNumber).length >= NEED) r.end({ kind: "refused", why: "number", text: noText("number") });
-        else if (r.never.size === this.lines.length) r.end({ kind: "refused", why: why ?? "none", text: whyText(why) });
+        else if (r.never.size >= NEED && !r.sent) { const id = x.id as string, end = () => { const w = shared([...r.no.values()]); r.end({ kind: "refused", why: w ?? "none", text: whyText(w) }); }; if (why || r.no.size === this.lines.length) end(); else setTimeout(() => { if (this.running.get(id) === r && r.never.size >= NEED && !r.sent) end(); }, THIRD_MS); }
         else if (why) r.stage?.("held", why);
       }
     }
@@ -137,20 +140,20 @@ export class Lane {
   /** the slot that at least two servers have reached */
   slot(): bigint | null { const v = sorted(this.lines.flatMap((l) => (l.up && l.slot !== null && this.now() - l.slotAt < PRICE_LIVES_MS ? [l.slot] : []))); return v.length >= NEED ? v[v.length - NEED] : null; }
   /** how long a server's word on a pool counts: longer when many pools are asked for in turn */
-  private quiet(): number { return Math.max(QUIET_MS, 3 * Math.ceil(this.shown.size / GREET_MAX) * HELLO_MS); }
+  private quiet(): number { return Math.max(QUIET_MS, 3 * Math.ceil(this.shown.size / Math.max(1, GREET_MAX - this.desks.size)) * HELLO_MS); }
   /**
    * What the price servers say a pool's price is now, in rising order: the ONE reading that the number on the page, the chart, the ticket and the limit of a signed order come from. A word counts
    * while it and the price in it are young and another server says nearly the same; fewer than two such words are no price.
    */
-  pricesNow(pool: PublicKey): bigint[] {
-    // a seat's pool is asked for at every turn, however many pools are only shown: nothing is stretched for it. A price the server itself calls old never counts
+  pricesNow(pool: PublicKey, /** for the eye alone: so much older may it be */ more = 0): bigint[] {
+    // a seat's pool is asked for at every turn, however many pools are only shown: nothing is stretched for it. What is stretched is how long a word may stand, never how old its price may be
     const k = pool.toBase58(), t = this.now(), quiet = this.held(k) ? QUIET_MS : this.quiet();
-    const v = agreed(sorted(this.lines.flatMap((l) => { const s = l.up ? l.pools.get(k) : undefined; return s && s.price > 0n && s.old < PRICE_OLD_MS && t - s.at < quiet && s.old + (t - s.at) < Math.max(PRICE_OLD_MS, quiet) ? [s.price] : []; })));
+    const v = agreed(sorted(this.lines.flatMap((l) => { const s = l.up ? l.pools.get(k) : undefined; return s && s.price > 0n && s.old < PRICE_OLD_MS && t - s.at < quiet && s.old + (t - s.at) < PRICE_OLD_MS + more ? [s.price] : []; })));
     return v.length >= NEED ? v : [];
   }
-  /** the price for the eye: the middle one of those. "stopped" as soon as there is none */
+  /** The price for the eye: the middle one of those. "stopped" as soon as there is none. With so many pools in sight that each has its turn more seldom, the word on one may be older by as much: a price is not called stopped because of how many positions somebody has. No order reads it: `state` keeps the limit */
   live(pool: PublicKey): { px: bigint | null; state: "live" | "wait" | "stopped" | "none" } {
-    const k = pool.toBase58(), t = this.now(), v = this.pricesNow(pool);
+    const k = pool.toBase58(), t = this.now(), v = this.pricesNow(pool, this.held(k) ? 0 : Math.max(0, this.quiet() / 3 - QUIET_MS));
     if (v.length) return { px: middle(v), state: "live" };
     if (t - (this.shown.get(k)?.since ?? t) < this.quiet() && !this.lines.some((l) => l.pools.has(k))) return { px: null, state: "wait" };
     // two servers are there and none has ever named this pool: it is not one of theirs
@@ -167,7 +170,7 @@ export class Lane {
     return { alive, away: unknown || this.lines.length - down < NEED, ...(unknown ? { unknown } : {}), slot: this.slot(), prices: this.pricesNow(pool), capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
   }
 
-  /** Signs and sends one order; ends when it filled, when all three servers say that they never signed it and never will, or when it can no longer land. */
+  /** Signs and sends one order; ends when it filled, when two of the three servers say that they never signed it and never will, or when it can no longer land. */
   async send(d: Desk & { portfolio: PublicKey }, o: Order, key: TradeKey, stage?: Hear): Promise<Outcome> {
     const id = `${o.seat.toBase58()}/${o.seq}`;
     if (this.running.has(id)) return { kind: "refused", why: "number", text: noText("number") };

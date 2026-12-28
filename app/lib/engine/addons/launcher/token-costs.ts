@@ -22,13 +22,13 @@ const fundingOf = (m: { fundingCfg: bigint }): bigint => (m.fundingCfg >> 32n) &
 /** does one trade set who pays for longer than in the markets made here, or (0) for good? A market is made once: Core never changes this again */
 export const fundingStays = (m: { fundingCfg: bigint }): boolean => fundingOf(m) > 0n && (fadeOf(m) === 0n || fadeOf(m) > FUNDING_FADE_SLOTS);
 /** said at an order that opens in one, and where its creator would open it or add liquidity */
-export const FUNDING_STAYS = "In this market one trade can set who pays funding for good, so this app opens nothing in it any more. You can always close and withdraw.";
+export const FUNDING_STAYS = "In this market one trade can set who pays funding for good, so this app opens nothing in it any more. You can always close and send your money to your wallet.";
 /** THE rule for the spread that a creator chooses for a token's pool: the form (terms.ts) and the opening (views/enable.ts) go by it. Null = fine */
 export const spreadProblem = (spreadBps: bigint): string | null =>
   spreadBps < BigInt(MIN_SPREAD_BPS) ? `The spread must be at least ${MIN_SPREAD_BPS / 100}%. With less, whoever watches the token's pools takes money from your vault.`
     : spreadBps > POOL_COSTS.spreadBps ? `The spread can be at most ${MAX_SPREAD_BPS / 100}%.` : null;
 /** said at an order that opens on a pool that costs more than any made here */
-export const COSTS_MORE = "This market charges more than this app allows, so nothing was sent. You can always close and withdraw.";
+export const COSTS_MORE = "This market charges more than this app allows, so nothing was sent. You can always close and send your money to your wallet.";
 type Costs = { [K in keyof typeof TOKEN_COSTS]: bigint };
 const costsNoMore = (m: Costs): boolean => (Object.keys(TOKEN_COSTS) as (keyof Costs)[]).every((k) => m[k] <= TOKEN_COSTS[k]);
 /** THE question, for the market itself and (where it has one, and it was read) for its pool. `null` for a pool that is not there yet */

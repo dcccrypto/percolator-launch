@@ -29,6 +29,9 @@ export interface Fund {
   /** why no new stake is taken now, as far as the accounts say it */ shut: "used" | "ending" | null;
 }
 
+/** how long the money of a stake made now stays at least: the program wants both, so long after the request and so long after the last deposit */
+export const waitOf = (f: Pick<Fund, "withdrawDelaySlots" | "cooldownSlots">): bigint => (f.cooldownSlots > f.withdrawDelaySlots ? f.cooldownSlots : f.withdrawDelaySlots);
+
 /** the insurance funds of `markets`, in their order. A market without one is left out; one that cannot be read is counted and left out */
 export async function readFunds(ctx: AddonsContext, markets: readonly PublicKey[]): Promise<{ funds: Fund[]; unread: number }> {
   const read = async (keys: readonly PublicKey[]) => { const out = []; for (let i = 0; i < keys.length; i += 100) out.push(...(await ctx.conn.getMultipleAccountsInfo(keys.slice(i, i + 100), "confirmed"))); return out; };

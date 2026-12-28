@@ -76,7 +76,7 @@ export const positionCols = ({ here, closeOf, nameOf = (r) => r.name, perOf = (r
   { id: "profit", label: "Profit", sort: (r) => r.since?.pnl ?? null, cell: (r) => <div data-testid="lean-position-pnl"><Profit r={r} funding={funding} /></div> },
   { id: "liq", label: "Liquidation", cell: (r) => { const c = liqOf(r, perOf(r)); return <div data-testid="lean-position-liq">{!c ? "–" : c.none ? <span className="inline-flex items-center gap-1.5">None{c.sub ? <Help label="why there is no liquidation price" testid="lean-liq-why" align="right">{c.sub[0]!.toUpperCase() + c.sub.slice(1)}. This holds while your other positions stay as they are.</Help> : null}</span> : <TwoLines top={<span className="fig text-cell">{c.main}</span>} under={c.sub ? <span className="tabular-nums">{c.sub}</span> : null} />}{/* where the column beside it has no room; a phone's card shows that column */ r.health && r.health.status !== "ok" && r.health.status !== "unknown" ? <span className="text-label max-md:hidden xl:hidden"><StatusWord tone={TONE[r.health.status]}>{statusLabel(r.health)}</StatusWord></span> : null}</div>; } },
   { id: "health", label: "Health", align: "left", from: "xl", cell: (r) => <div data-testid="lean-position-health">{r.health ? <HealthWord h={r.health} /> : r.mm === null ? "–" : <span className="text-label text-soft">needs {moneyText(r.mm)}</span>}</div> },
-  { id: "close", label: <span className="sr-only">Close</span>, phone: "end", cell: closeOf },
+  { id: "close", label: <span className="sr-only">Close</span>, phone: "end", stick: true, cell: closeOf },
 ];
 
 /** `market`, `d`, `onClose`: the market on screen, its desk and the page's own sheet for the close. A position of another market, and all of them on a page without a market, closes in a sheet over the page, with its own desk */
@@ -85,9 +85,9 @@ export const Positions: FC<{ p: OpenPositions; market?: string; d?: SeatDesk; on
   const asked = rows?.find((r) => r.key === at);
   if (!account.wallet) return <p className="px-3 py-3 text-soft">Connect a wallet to see your positions.</p>;
   const closeOf = (r: PositionRow): ReactNode => {
-    const B = (o: { off?: boolean; busy?: boolean; /** a close is asked for and not filled yet */ asked?: boolean; run: () => void }) => <Button size="s" data-testid="lean-position-close" disabled={o.off} busy={o.busy} onClick={o.run}>{o.asked ? "Closing…" : "Close"}</Button>;
-    if (d && onClose && r.key === market && r.item?.bySeat) return B({ off: d.busy !== null, busy: d.busy === "close", asked: stillClosing(d.view), run: onClose });
-    if (r.item?.bySeat) return <Button size="s" data-testid="lean-position-manage" aria-label={`Close ${r.name}`} onClick={() => setAt(r.key)}>{stillClosing(r.item.seat) ? "Closing…" : "Close"}</Button>;
+    const B = (o: { off?: boolean; busy?: boolean; /** a close is asked for and not filled yet */ asked?: boolean; run: () => void }) => <Button size="s" className="min-w-[58px]" data-testid="lean-position-close" disabled={o.off} busy={o.busy} onClick={o.run}>{o.asked ? "Closing…" : "Close"}</Button>;
+    if (d && onClose && r.key === market && r.item?.bySeat) return B({ off: d.busy !== null && !d.outWaits, busy: d.busy === "close", asked: stillClosing(d.view), run: onClose });
+    if (r.item?.bySeat) return <Button size="s" className="min-w-[58px]" data-testid="lean-position-manage" aria-label={`Close ${r.name}`} onClick={() => setAt(r.key)}>{stillClosing(r.item.seat) ? "Closing…" : "Close"}</Button>;
     return <span className="text-label text-soft">no close here</span>;
   };
   const cols = positionCols({ here: market, closeOf });

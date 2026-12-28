@@ -253,7 +253,7 @@ describe("the Jupiter key", () => {
   it("a good one is trimmed and sent", async () => {
     vi.stubEnv("JUPITER_API_KEY", "  k-123 \n");
     await collectFacts([w.add().mint], w.fetch);
-    expect(w.requests[0]).toMatchObject({ url: expect.stringContaining("https://api.jup.ag/"), headers: { "x-api-key": "k-123" } });
+    expect(w.requests.find((r) => r.url.includes("jup.ag"))).toMatchObject({ url: expect.stringContaining("https://api.jup.ag/"), headers: { "x-api-key": "k-123" } });
   });
 });
 
