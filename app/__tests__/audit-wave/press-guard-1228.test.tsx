@@ -120,4 +120,12 @@ describe("a press orders what the button said when the finger went down, or noth
     const d = (away: boolean) => desk({ view: held("long", U), mayTrade: true, lane: { ...desk().lane, ...(away ? { alive: 0, away: true, prices: [] } : {}) } }), r = render(<SeatClose it={item()} d={d(false)} />), was = el("seat-close");
     r.rerender(<SeatClose it={item()} d={d(true)} />); expect(el("seat-ask-close")).not.toBe(was); expect(was.isConnected).toBe(false);
   });
+  it("the same amount typed again after an order is a new order: other money behind it does not hold it back", () => {
+    const r = render(<Page d={desk({ mayTrade: true })} />); type("50"); wait(); type(""); const p = (P * 11n) / 10n;
+    r.rerender(<Page d={desk({ mayTrade: true, lane: { ...desk().lane, prices: [p, p, p] } })} it={item({ markPrice: p })} />); type("50"); fireEvent.click(el("seat-submit")); expect(sent).toHaveLength(1); expect(text("seat-held")).toBeNull();
+  });
+  it("off and on again with nothing typed is no new order: a pause where it became another one", () => {
+    const r = render(<Page d={long(U)} />); reduce("50"); r.rerender(<Page d={{ ...long((U * 4n) / 10n), busy: "deposit" } as SeatDesk} />); r.rerender(<Page d={long((U * 4n) / 10n)} />);
+    fireEvent.click(el("seat-submit")); expect(sent).toEqual([]); wait(); fireEvent.click(el("seat-submit")); expect(sent).toHaveLength(1);
+  });
 });

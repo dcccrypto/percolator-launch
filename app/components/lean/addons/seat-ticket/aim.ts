@@ -37,7 +37,9 @@ export function useFirstTap(off: boolean, price = 0n): { down: (own: Element) =>
 
 /** `aim`: null while the button is off. `typed`: all that the person has set (side, amount, leverage): when that has changed, the button changed because of them */
 export function useAim(aim: Aim | null, typed: string): { /** a finger goes down on it, or a key (without the button) */ down: (button?: Element) => void; /** and comes up: may it order? */ may: () => boolean; /** the offer was taken: the amount changes, but nobody typed it */ took: () => void; /** a press was held back a moment ago */ held: boolean } {
-  const last = useRef<{ aim: Aim; typed: string } | null>(null), begun = useRef<{ aim: Aim | null } | null>(null), calm = useRef(0), offered = useRef(false), [heldAt, setHeld] = useState(0);
+  const last = useRef<{ aim: Aim; typed: string } | null>(null), begun = useRef<{ aim: Aim | null } | null>(null), calm = useRef(0), offered = useRef(false), said = useRef(typed), [heldAt, setHeld] = useState(0);
+  // typed while the button was off (the box is empty after an order): what comes is a new order, not the last one changed
+  if (said.current !== typed) { said.current = typed; if (!aim && !offered.current) last.current = null; }
   if (aim) {
     const was = last.current;
     // another wallet or market is what the person went to, not a change under a finger; one that is down all the same is measured by `may`
