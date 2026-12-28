@@ -1,6 +1,6 @@
 # Risks and limits
 
-**This is a beta on a test network. Nobody outside the project has audited it. Test money only.**
+**This is a beta on a test network (Solana devnet), with test money only. Nobody outside the project has audited it. Nothing here is advice.**
 
 The figures on this page come from our own tests. They are measurements, not limits, and they can change before launch and after it.
 
@@ -28,11 +28,11 @@ Under the margin line you can lose everything left, if the token's price is far 
 ## A close can wait
 
 - **After a jump of more than 10 % against you**, a close can be refused until the market's price has caught up. In 16 test runs on real prices of thin tokens this happened to 6 of 6,929 closes, for one to six minutes each. A part can be refused where closing all of it works.
-- While positions are open, the market's price moves at most about 10 % in 150 slots (roughly 36 to 60 seconds). After a pause it can be more: up to 13.4 % in our tests, and the rule allows 14.3 %.
+- While positions are open, the market's price moved by up to 12.4 % in 150 slots (roughly 36 to 60 seconds) in our tests, and once by 13.4 %. The rule allows 14.3 %.
 - **After a jump of more than 1 %, opening waits.**
 - **If fast trading is down**, you can close with your wallet, but that still needs prices to arrive.
 - **The price can stop.** Our price servers read Solana through the same few providers. While the main one is away there can be no price: nobody can open, and closes wait.
-- **If Solana's nodes do not answer**, a page you open anew cannot show your position or its **Close** button until they do. Keep a trade page open that you already have: its **Close** goes through our price servers. If it keeps saying "Waiting for the fill", reload when the network is back. Do not order again.
+- **If Solana's nodes do not answer**, your position stands, but you may not be able to close it until they do. A page you open anew cannot show your position or its **Close** button. A trade page that is already open can still send a **Close** for about 12 seconds after it last read the network. After that it says that nothing was sent. **Close with your wallet** needs the network too. If a close went out and you do not know what became of it, look at your position when the network is back, before you press again.
 - **If no price arrives for 9,000 slots** (over half an hour, on a token market launched now), anyone can end the market on the network. The app offers it for a market that others trade in only after a day. Everyone then leaves at the last price. It cannot be undone.
 
 ## Devices and orders
@@ -59,4 +59,4 @@ When a market's insurance fund runs out, the market closes and everyone is settl
 - After a very deep fall (more than about 90 %) a market has little room left. Holders can still leave.
 - If a token falls by about 99.9 % after its market was launched (99 % for one that was very cheap then) while somebody has a position, the market's price stops moving. It does not come back, even if the token does. No new positions can open, and the way out is for the market to end.
 - The price servers see an order before it fills.
-- The history, the 24-hour volume and a vault's **Against traders** line can miss a close that the network filled, such as a liquidation or one made with **Close with your wallet**; your position and your money are read from the chain and stay right.
+- Some closes that you did not ask for are missing in the history, or stand there without side, size and price: when an account lost more than it had, and one of the two when positions are closed against each other. The vault's page then says that what the vault made against traders is not known. Your position and your money are read from the chain and stay right.

@@ -1,6 +1,6 @@
 # Trading
 
-Everything here is on Solana devnet, with test money.
+Everything here is on Solana devnet, with test money. Nothing here is advice.
 
 ## One amount
 
@@ -23,7 +23,7 @@ Your first order in a market also takes a little SOL for your account there. Mos
 - **Size cost:** nothing while your side stays under half of its room. Above that the whole order costs more, at most 2 %. The first trader of a market can pay it too, with a big order.
 - **Closing:** no spread, no size cost, no trading fee. It fills at the price that is worst for you out of the two the price servers signed and the market's own price.
 - **Turning round:** an order on the other side that is larger than your position closes it and opens the new one. The spread is then paid on all of it. Close first to pay it only on the new position.
-- **Funding:** paid between longs and shorts while a position is open. It can change direction. The market's page shows it.
+- **Funding:** paid between longs and shorts while a position is open. It can change direction. The market's page shows it. While you pay it, it lowers the money behind your position and moves the liquidation price closer.
 
 ## Your position
 
@@ -48,7 +48,7 @@ If the token's own pool is far from the price on the page, the app shows you wha
 
 **"… is waiting for you".** If money stays in a market, for example because you said no in your wallet, press **Send to wallet**. It is also listed under **Portfolio**. Your next order in that market uses it first. A gain the market still owes you cannot be sent yet.
 
-**If fast trading is down**, or the price servers refuse your close, press **Close with your wallet**. The wallet asks the network instead, and the close usually fills in 10 to 20 seconds. It fills at the next price. The limit is 10 % past the market's price or the token's price, whichever is worse for you; past that nothing is closed and you can ask again. If it does not fill, you can cancel it after about 30 seconds. Afterwards press **Send to wallet** for your money. You cannot open a position while fast trading is down.
+**If fast trading is down**, or the price servers refuse your close, press **Close with your wallet**. It always closes all of the position. The wallet asks the network instead, and the close usually fills in 10 to 20 seconds. It fills at the next price. The limit is 10 % past the market's price or the token's price, whichever is worse for you; past that nothing is closed and you can ask again. If it does not fill, you can cancel it after about 30 seconds. Afterwards press **Send to wallet** for your money. You cannot open a position while fast trading is down.
 
 **If an asked close does not fill**, the page offers **Finish it myself** (one more wallet approval). If it ran out, press **Ask again** or **Cancel the close**. While your asked close is open, no money can go to your wallet.
 

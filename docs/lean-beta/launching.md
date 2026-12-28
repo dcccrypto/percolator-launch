@@ -1,6 +1,6 @@
 # Launching, your vault and the insurance fund
 
-Everything here is on Solana devnet, with test money.
+Everything here is on Solana devnet, with test money. Nothing here is advice.
 
 A market has one source of liquidity: the person who launches it. That money is the market's **vault**. **The vault is the other side of every trade and earns or loses with it; the insurance fund only pays when a trader cannot.** You can lose all of your vault. Read [risks and limits](risks.md) first.
 

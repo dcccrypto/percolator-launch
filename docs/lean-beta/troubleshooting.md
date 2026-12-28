@@ -1,5 +1,7 @@
 # Trouble shooting
 
+Everything here is on Solana devnet, with test money. Nothing here is advice.
+
 Most refusals say what to do.
 
 | What you see | What to do |
@@ -14,8 +16,10 @@ Most refusals say what to do.
 | "Too much leverage for this market." | A smaller size, or more money behind it |
 | "The price has just jumped, and the market's own price is still catching up." | Wait a few minutes and try again |
 | "There is not enough margin for this order, on your side or the vault's." | Try **Close all**, or wait |
-| "Fast trading is down." | Press **Close with your wallet**. Opening waits |
-| "Your positions could not be read. Trying again." | Solana's nodes do not answer. Your position stands. Wait, or use a trade page that is still open. See [a close can wait](risks.md#a-close-can-wait) |
+| "Fast trading is down." | Press **Close with your wallet**. It closes all of the position. Opening waits |
+| "Your positions could not be read. Trying again." or "… could not be read just now." | Solana's nodes do not answer. Your position stands, and there is no **Close** button until they do. Wait. See [a close can wait](risks.md#a-close-can-wait) |
+| "The network does not show the newest state of your account here yet. Nothing was sent." | Wait a moment, look at your position and press again |
+| The bar at the bottom says **Reconnecting to Solana** or **Live price stopped** | Solana's nodes or our price servers do not answer now. Your position stands. Opening waits |
 | "The answer got lost." | Look at your position before you press again |
 | "This device may no longer trade." | Sign once with your wallet |
 | "… is waiting for you" | Press **Send to wallet** |
