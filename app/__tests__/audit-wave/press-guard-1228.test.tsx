@@ -128,4 +128,39 @@ describe("a press orders what the button said when the finger went down, or noth
     const r = render(<Page d={long(U)} />); reduce("50"); r.rerender(<Page d={{ ...long((U * 4n) / 10n), busy: "deposit" } as SeatDesk} />); r.rerender(<Page d={long((U * 4n) / 10n)} />);
     fireEvent.click(el("seat-submit")); expect(sent).toEqual([]); wait(); fireEvent.click(el("seat-submit")); expect(sent).toHaveLength(1);
   });
+  // the size of an opening is counted from the money, the room and the price: it is nothing that the person typed
+  const small = item({ coreState: { maxOi: 6_000_000n, oiLong: 0n, oiShort: 0n } }), large = item({ coreState: { maxOi: 60_000_000n, oiLong: 0n, oiShort: 0n } });
+  const press = () => { fireEvent.pointerDown(el("seat-submit"), { clientX: 200, clientY: 500 }); fireEvent.click(el("seat-submit"), { clientX: 200, clientY: 500 }); };
+  const four = () => fireEvent.change(el("seat-lever"), { target: { value: "4" } }), usd = () => Number((sent[0]!.qty * P) / U) / 1e6;
+  it("room that comes back just before the tap: a pause first, and then the order that the button says", () => {
+    const r = render(<Page d={desk()} it={large} />); type("500"); four(); r.rerender(<Page d={desk()} it={small} />); expect(text("seat-submit")).toMatch(/\$59\d|\$600/); wait();
+    r.rerender(<Page d={desk()} it={large} />); expect(text("seat-submit")).toMatch(/\$1,9\d\d/); clock += 50; press(); expect(sent).toEqual([]); expect(text("seat-held")).toMatch(/nothing was sent/);
+    wait(); press(); expect(sent).toHaveLength(1); expect(usd()).toBeGreaterThan(1_900);
+  });
+  it("room that goes away just before the tap, and room that comes back while the button is off: the same pause", () => {
+    const r = render(<Page d={desk()} it={large} />); type("500"); four(); wait(); r.rerender(<Page d={desk()} it={small} />); clock += 50; press(); expect(sent).toEqual([]); wait();
+    r.rerender(<Page d={desk({ busy: "deposit" })} it={small} />); r.rerender(<Page d={desk({ busy: "deposit" })} it={large} />); clock += 5_000; r.rerender(<Page d={desk()} it={large} />); clock += 50; press(); expect(sent).toEqual([]);
+    wait(); press(); expect(sent).toHaveLength(1);
+  });
+  const gone = (o: object = {}) => { const h = held("long", U); return desk({ view: { ...h, account: { ...h.account, positions: [] } }, mayTrade: true, ...o }); };
+  it.each([["at once", false], ["while the button was off", true]])("a position closed elsewhere just before the tap (%s): the close opens no short of the money that was typed before", (_, off) => {
+    const r = render(<Page d={long(U)} />); type("100"); reduce("50"); expect(text("seat-submit")).toBe("Close $50.00 of your long");
+    if (off) { r.rerender(<Page d={{ ...long(U), busy: "deposit" } as SeatDesk} />); r.rerender(<Page d={gone({ busy: "deposit" })} />); }
+    r.rerender(<Page d={gone()} />); expect(text("seat-submit")).toMatch(/^Short NEET · \$99|^Short \$99/); clock += 50; press(); expect(sent).toEqual([]);
+    wait(); press(); expect(sent).toHaveLength(1);
+  });
+  it("a position that opens elsewhere just before the tap: an opening does not become a close or a turn", () => {
+    const r = render(<Page d={gone()} />); fireEvent.click(el("seat-side-short")); type("100"); wait(); expect(text("seat-submit")).toMatch(/^Short/);
+    r.rerender(<Page d={long(U)} />); clock += 50; if (!el("seat-submit").disabled) press(); expect(sent).toEqual([]);
+  });
+  it.each([["up", 110n], ["down", 90n]])("the price jumps %s just before the tap: a pause, and then the order at the new price", (_, to) => {
+    const r = render(<Page d={desk()} />); type("100"); wait(); const p = (P * to) / 100n; r.rerender(<Page d={desk({ lane: { ...desk().lane, prices: [p, p, p] } })} it={item({ markPrice: p })} />);
+    clock += 50; press(); expect(sent).toEqual([]); wait(); press(); expect(sent).toHaveLength(1);
+  });
+  it.each<[string, SeatDesk, () => void]>([
+    ["the amount", desk(), () => type("300")], ["the leverage", desk(), four], ["the side", desk(), () => fireEvent.click(el("seat-side-short"))], ["a share of the money", desk(), () => fireEvent.click(el("seat-money-pct-25"))],
+    ["a close", long(U), () => { fireEvent.click(el("seat-side-short")); type("50", "seat-size-input"); }], ["a turn", long(U), () => { fireEvent.click(el("seat-side-short")); type("150", "seat-size-input"); }],
+  ])("what the person changes themselves makes no pause: %s", (_, d, change) => {
+    render(<Page d={d} it={large} />); type("100"); wait(); const was = text("seat-submit"); change(); expect(text("seat-submit")).not.toBe(was); clock += 1; press(); expect(sent).toHaveLength(1); expect(text("seat-held")).toBeNull();
+  });
 });

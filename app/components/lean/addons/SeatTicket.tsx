@@ -52,7 +52,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   // what stands above the button at the press keeps its height when the order is through and the box is empty again: the button must not move under a finger
   const roomAt = useRef<HTMLDivElement>(null), of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, [kept, setKept] = useState<{ of: string; high: number } | null>(null);
   /** the finger that went down on another order sends nothing (seat-ticket/aim.ts) */
-  const aim = useAim(canSend ? { kind: adds ? "open" : flip ? "turn" : "close", at: of, buys, q: q ?? 0n, turns, opens: added, pays: paying } : null, `${buys} ${moneyBox.text} ${size} ${x}`);
+  const aim = useAim(canSend ? { kind: adds ? "open" : flip ? "turn" : "close", at: of, buys, q: q ?? 0n, turns, opens: added, pays: paying } : null, `${buys} ${moneyBox.text} ${box.text ?? ""} ${x}`);
   const press = () => { if (!aim.may()) return; if (roomAt.current) setKept({ of, high: roomAt.current.offsetHeight }); onSend?.(named); send(); };
   // a wallet that does not say its network shows it by the way it refuses
   const { networkWarning, reportTxError, clearNetworkWarning } = useWalletNetworkGuard(), tone = d.status?.tone, told = d.status?.text;
