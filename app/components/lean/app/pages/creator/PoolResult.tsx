@@ -3,7 +3,7 @@
 /** A market's liquidity as its creator sees it: what the pool holds and what it made, who is on the other side, and what a price move would do. Display only (views/pool-book.ts). */
 import { type FC, type ReactNode } from "react";
 import useSWR from "swr";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { describeEntryPrice } from "@/lib/entry-price-display";
 import { indexerUrl } from "@/lib/engine/indexer-url";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";

@@ -2,7 +2,7 @@
 
 /** /analytics (overview of all markets) and /analytics/<market> on the Lean engine: market stats, a price line from the indexer's fills, volume, trades, liquidations. */
 import { useMemo } from "react";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { useParams } from "next/navigation";
 import { PublicKey } from "@solana/web3.js";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
@@ -169,7 +169,7 @@ export default function LeanAnalytics({ market: marketProp }: { market?: string 
           : valid === null ? <Overview />
           : it === undefined ? <div data-testid="lean-analytics-loading"><Skeleton className="h-64 w-full" /></div>
           : it === null ? <Empty testid="lean-analytics-not-found" title="There is no market at this address."><Link className="text-act hover:underline" href="/analytics">All markets</Link></Empty>
-          : <><div className="px-3 pb-1 empty:hidden"><MarketNotes it={it} /></div><MarketAnalytics it={it} name={name} /></>}
+          : <><div className="px-4 pb-1 empty:hidden"><MarketNotes it={it} /></div><MarketAnalytics it={it} name={name} /></>}
       </DeploymentGate>
     </PageShell>
   );

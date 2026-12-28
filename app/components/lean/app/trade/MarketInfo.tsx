@@ -5,7 +5,7 @@
  * The funding and limit updates are sent by the keeper on its own (relay crank and RiskController crank), so only the market's creator is offered them.
  */
 import type { FC, ReactNode } from "react";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
 import { limitsLines, limitsView, withCap, xs, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";

@@ -2,7 +2,7 @@
 
 /** The wallet's latest trades, newest first, narrowed by market or kind, and written out as a file. Nothing at all while there are none. */
 import { useState, type FC } from "react";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { tradeRowsOf, useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { indexerUrl } from "@/lib/engine/indexer-url";
 import { tokenQtyText, unitUsdText } from "@/lib/engine/per-token";
@@ -44,7 +44,7 @@ export const History: FC<{ trader: string; named: Named; /** how many are shown 
     <Card id="history" testid="lean-portfolio-history" title="History" className={className}
       right={loaded ? <Button size="s" kind="quiet" data-testid="history-export" busy={wanted} onClick={() => void take()}>Export CSV</Button> : undefined}>
       {loaded ? (
-        <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
+        <div className="flex flex-wrap items-center gap-2 px-4 pb-2">
           <Segmented<TradeWhat> size="s" label="Which trades" testid="history-what" value={what} onChange={(v) => { setWhat(v); setFiltering(true); }} className="min-w-0 flex-1"
             options={[{ id: "all", label: "All" }, { id: "long", label: "Long" }, { id: "short", label: "Short" }, { id: "ended", label: "Forced" }]} />
           {markets.length > 1 || market ? (
@@ -57,13 +57,13 @@ export const History: FC<{ trader: string; named: Named; /** how many are shown 
           ) : null}
         </div>
       ) : null}
-      {rows && !rows.length ? <p data-testid="history-none" className="border-t border-line px-3 py-3 text-soft">No trades like that.</p> : null}
-      {!rows ? (h.error ? <p data-testid="lean-portfolio-history-unread" className="border-t border-line px-3 py-3 text-warn">Your trades could not be read. Trying again.</p> : <Rows n={4} />) : (
+      {rows && !rows.length ? <p data-testid="history-none" className="border-t border-line px-4 py-3 text-soft">No trades like that.</p> : null}
+      {!rows ? (h.error ? <p data-testid="lean-portfolio-history-unread" className="border-t border-line px-4 py-3 text-warn">Your trades could not be read. Trying again.</p> : <Rows n={4} />) : (
         <ul>
           {rows.slice(0, all ? rows.length : first).map((t, i) => {
             const n = named(t.slab_address), special = kindOf(t);
             return (
-              <li key={`${t.tx_signature ?? i}-${t.leg_index}-${i}`} data-testid="lean-portfolio-history-row" data-liq={t.is_liquidation ? "1" : "0"} className="flex items-center justify-between gap-3 border-t border-line px-3 py-1.5">
+              <li key={`${t.tx_signature ?? i}-${t.leg_index}-${i}`} data-testid="lean-portfolio-history-row" data-liq={t.is_liquidation ? "1" : "0"} className="flex items-center justify-between gap-3 border-t border-line px-4 py-1.5">
                 <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name, official: n.official }} name={n.name} href={n.listed ? `/trade/${t.slab_address}` : undefined} text="s" size={20} side={t.side ? <Side side={t.side} /> : null}
                   sub={<>{special ? <span className="text-warn">{special} · </span> : null}{t.tx_signature ? <a href={explorerTx(t.tx_signature)} target="_blank" rel="noreferrer" title="Open the transaction" className={`-my-3 inline-block rounded-[3px] py-3 hover:text-act ${ring}`}>{ago(t.created_at)} ↗</a> : ago(t.created_at)}</>} />
                 <div className="fig shrink-0 text-right">

@@ -3,7 +3,7 @@
  * less than a screen and a half.
  */
 import Image from "next/image";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { getNetwork } from "@/lib/config";
 import { ButtonLink, Icon, ring } from "../../kit";
 import { LeanHomeMarkets } from "../pages";
@@ -22,7 +22,7 @@ const HOW = [
 ];
 const Points = ({ items }: { items: readonly { title: string; body: string }[] }) => (
   <div className="grid gap-1 sm:grid-cols-2 lg:grid-cols-4">
-    {items.map((p) => <div key={p.title} className="rounded-panel bg-panel p-3"><h3 className="mb-1 font-semibold text-ink">{p.title}</h3><p className="text-soft">{p.body}</p></div>)}
+    {items.map((p) => <div key={p.title} className="p-4"><h3 className="mb-1 font-semibold text-ink">{p.title}</h3><p className="text-soft">{p.body}</p></div>)}
   </div>
 );
 /** opens without a script */
@@ -37,7 +37,7 @@ export function LeanHome() {
   const devnet = getNetwork() === "devnet";
   return (
     <div data-testid="lean-home" data-engine="lean" className="mx-auto flex w-full max-w-[1200px] flex-col gap-1 px-1 pb-6">
-      <section className="grid items-end gap-x-8 px-3 pb-4 pt-6 sm:pt-10 lg:grid-cols-[minmax(0,1fr)_380px]">
+      <section className="grid items-end gap-x-8 px-4 pb-4 pt-6 sm:pt-10 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="min-w-0">
           <h1 className="max-w-[20ch] text-balance font-display text-3xl font-semibold text-ink sm:text-4xl lg:text-5xl lg:leading-[1.1]">
             Trade Solana tokens with leverage, or launch a market for one.
@@ -54,13 +54,13 @@ export function LeanHome() {
         </div>
         <Image src="/landing/char-markets.webp" unoptimized width={1626} height={369} priority alt="" aria-hidden="true" className="pointer-events-none -mb-6 h-auto w-full max-lg:hidden" />
       </section>
-      <div className="flex items-baseline justify-between gap-3 px-3">
+      <div className="flex items-baseline justify-between gap-3 px-4">
         <h2 className="text-lead font-semibold text-ink">Live markets</h2>
         <Link href="/markets" data-testid="landing-all-markets" className="-my-2.5 py-2.5 text-act hover:underline">All markets</Link>
       </div>
       <LeanHomeMarkets onboard />
       {/* what a person should know before money is at stake, closed until it is asked for */}
-      <section className="px-3 pt-6">
+      <section className="px-4 pt-6">
         <h2 className="sr-only">About Percolator</h2>
         <More title="Why it's different" items={WHY} />
         <More title="How it works" items={HOW} />

@@ -2,7 +2,7 @@
 
 /** The open positions of the wallet in one line under the header: the market, the side, the profit, its health. One press goes to the market. The figures are the rows' of the portfolio. */
 import { useEffect, useRef, type FC } from "react";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { statusLabel } from "@/lib/engine/leg-health-copy";
 import { MarketImg, moneyText, ringIn } from "../kit";
 import { setHeld } from "../shell/held";

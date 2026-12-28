@@ -1,7 +1,7 @@
 "use client";
 
 import "./globals.css";
-import * as Sentry from "@sentry/nextjs";
+import * as Sentry from "@/lib/obs/sentry-later";
 import { reportClientError } from "@/lib/obs/client-error-browser";
 import { useEffect } from "react";
 

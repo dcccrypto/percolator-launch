@@ -5,6 +5,7 @@ if (typeof globalThis.Buffer === "undefined") {
   globalThis.Buffer = Buffer;
 }
 
+import "@/components/lean/ahead";
 import { FC, ReactNode } from "react";
 import { WalletProvider } from "@/components/providers/WalletProvider";
 import { ToastProvider } from "@/hooks/useToast";

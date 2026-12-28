@@ -9,7 +9,7 @@ export const Skeleton: FC<{ w?: number | string; h?: number | string; round?: bo
 );
 /** rows on their way: the same height as what comes */
 export const Rows: FC<{ n?: number; /** 40 for a table, 64 for a list with pictures */ h?: number; testid?: string }> = ({ n = 2, h = 64, testid }) => (
-  <div data-testid={testid} aria-busy="true" aria-label="Loading" role="status">{Array.from({ length: n }, (_, i) => <div key={i} style={{ height: h }} className="flex items-center gap-3 border-t border-line px-3"><span className="animate-pulse rounded-full bg-line motion-reduce:animate-none" style={{ width: Math.min(32, h - 16), height: Math.min(32, h - 16) }} /><span className="h-3 w-32 animate-pulse rounded-[3px] bg-line motion-reduce:animate-none" /></div>)}</div>
+  <div data-testid={testid} aria-busy="true" aria-label="Loading" role="status">{Array.from({ length: n }, (_, i) => <div key={i} style={{ height: h }} className="flex items-center gap-3 border-t border-line px-4"><span className="animate-pulse rounded-full bg-line motion-reduce:animate-none" style={{ width: Math.min(32, h - 16), height: Math.min(32, h - 16) }} /><span className="h-3 w-32 animate-pulse rounded-[3px] bg-line motion-reduce:animate-none" /></div>)}</div>
 );
 
 /** nothing here: what would stand here in one line, and the next step. `mascot` where a whole page is empty */
@@ -23,12 +23,12 @@ export const Empty: FC<{ title: string; children?: ReactNode; action?: ReactNode
 );
 /** nothing here yet, inside a page that has other things: one line and the next step */
 export const NextStep: FC<{ children: ReactNode; action?: ReactNode; testid?: string }> = ({ children, action, testid }) => (
-  <div data-testid={testid} className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-dashed border-line-strong px-3 py-2.5 text-ink">{children}{action}</div>
+  <div data-testid={testid} className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-2.5 text-ink">{children}{action}</div>
 );
 
 /** one line that has to be read. warn: before money is lost; error: something did not work. The next step stands on the right */
 export const Notice: FC<{ children: ReactNode; tone?: "info" | "warn" | "error"; action?: ReactNode; testid?: string; className?: string }> = ({ children, tone = "info", action, testid, className = "" }) => (
-  <div data-testid={testid} data-obs={tone === "info" ? undefined : tone} role={tone === "error" ? "alert" : "note"} className={`flex items-start gap-2 rounded-panel border px-3 py-2 ${tone === "warn" ? "border-warn/40" : tone === "error" ? "border-short/40" : "border-line text-soft"} ${className}`}>
+  <div data-testid={testid} data-obs={tone === "info" ? undefined : tone} role={tone === "error" ? "alert" : "note"} className={`flex items-start gap-2 py-1.5 ${tone === "warn" ? "text-warn" : tone === "error" ? "text-short" : "text-soft"} ${className}`}>
     {tone === "info" ? null : <Icon name="warn" className={`mt-px ${tone === "warn" ? "text-warn" : "text-short"}`} />}
     <div className="min-w-0 flex-1">{children}</div>{action}
   </div>
@@ -40,10 +40,10 @@ export const StatusWord: FC<{ tone?: Tone; children: ReactNode; testid?: string;
 );
 
 /** a small frame around a word or a figure: Devnet, a filter, the money that is free */
-export const Chip: FC<{ children: ReactNode; tone?: Tone; /** without a frame, on its own tint: leverage beside a name */ soft?: boolean; testid?: string; title?: string; className?: string }> = ({ children, tone, soft, testid, title, className = "" }) => (
-  <span data-testid={testid} title={title} className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap ${soft ? `rounded-[3px] px-1.5 py-px text-label font-semibold ${tone === "act" || !tone ? "bg-act-soft text-act" : tone === "long" ? "bg-long/10 text-long" : tone === "short" ? "bg-short/12 text-short" : tone === "warn" ? "bg-warn/12 text-warn" : "bg-raised text-soft"}` : `h-7 rounded-panel border px-2.5 ${tone === "warn" ? "border-warn/35 text-warn" : `border-line ${toneCls(tone)}`}`} ${className}`}>{children}</span>
+export const Chip: FC<{ children: ReactNode; tone?: Tone; /** a word without a frame: leverage beside a name */ soft?: boolean; testid?: string; title?: string; className?: string }> = ({ children, tone, soft, testid, title, className = "" }) => (
+  <span data-testid={testid} title={title} className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap ${soft ? `text-label font-medium ${tone === "act" || !tone || tone === "dim" ? "text-soft" : toneCls(tone)}` : `h-7 rounded-panel border px-2.5 ${tone === "warn" ? "border-warn/35 text-warn" : `border-line ${toneCls(tone)}`}`} ${className}`}>{children}</span>
 );
 /** long and short with their colour, and the leverage beside it */
 export const Side: FC<{ side: "long" | "short"; lever?: string | null; testid?: string }> = ({ side, lever, testid }) => (
-  <span data-testid={testid} data-side={side} className={`inline-flex shrink-0 items-center gap-1 rounded-[3px] px-1.5 py-px text-label font-semibold capitalize ${side === "long" ? "bg-long/10 text-long" : "bg-short/12 text-short"}`}>{side}{lever ? <span className="tabular-nums">{lever}</span> : null}</span>
+  <span data-testid={testid} data-side={side} className={`inline-flex shrink-0 items-center gap-1 font-medium ${side === "long" ? "text-long" : "text-short"}`}>{side}{lever ? <span className="tabular-nums">{lever}</span> : null}</span>
 );

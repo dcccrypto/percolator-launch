@@ -18,7 +18,7 @@ import type { TvColorRamp, TvThemeColors } from "./types";
 export type SiteThemeName = "dark" | "light";
 
 /** Brand accent (globals.css --accent). */
-export const ACCENT = "#9945FF";
+export const ACCENT = "#A679FF";
 
 function parseHex(hex: string): [number, number, number] {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
@@ -54,14 +54,14 @@ export function colorRamp(base: string, lightEnd = "#FFFFFF", darkEnd = "#000000
 }
 
 /** Page background per theme (globals.css --bg). The grey ramp ends here so dark UI surfaces match the site. */
-const PAGE_BG: Record<SiteThemeName, string> = { dark: "#08080D", light: "#EDEDF3" };
+const PAGE_BG: Record<SiteThemeName, string> = { dark: "#131216", light: "#FAF9FC" };
 
 function themeColors(name: SiteThemeName, t: ChartTheme): TvThemeColors {
   const darkEnd = PAGE_BG.dark;
   return {
     color1: colorRamp(ACCENT, "#FFFFFF", darkEnd),
     // Greys: TradingView picks dark-theme surfaces from the deep end of this ramp.
-    color2: colorRamp(name === "dark" ? "#6B6F86" : "#8A8DA3", "#FFFFFF", darkEnd),
+    color2: colorRamp(name === "dark" ? "#736E7F" : "#8E879E", "#FFFFFF", darkEnd),
     color3: colorRamp(t.downColor, "#FFFFFF", darkEnd),
     color4: colorRamp(t.upColor, "#FFFFFF", darkEnd),
     color5: colorRamp("#F59E0B", "#FFFFFF", darkEnd),
@@ -114,8 +114,8 @@ export function chartOverrides(t: ChartTheme): Record<string, string | number | 
     "mainSeriesProperties.barStyle.downColor": t.downColor,
     "mainSeriesProperties.lineStyle.color": t.upColor,
     "mainSeriesProperties.areaStyle.linecolor": ACCENT,
-    "mainSeriesProperties.areaStyle.color1": "rgba(153,69,255,0.40)",
-    "mainSeriesProperties.areaStyle.color2": "rgba(153,69,255,0)",
+    "mainSeriesProperties.areaStyle.color1": "rgba(166,121,255,0.40)",
+    "mainSeriesProperties.areaStyle.color2": "rgba(166,121,255,0)",
     // New drawings default to the brand accent instead of TradingView blue.
     "linetooltrendline.linecolor": ACCENT,
     "linetoolhorzline.linecolor": ACCENT,

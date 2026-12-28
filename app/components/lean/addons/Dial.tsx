@@ -66,7 +66,7 @@ export const Dial: FC<DialProps> = ({ label, stops, value, onChange, say, childr
     ArrowUp: () => stepFrom(stops, value, 1), ArrowRight: () => stepFrom(stops, value, 1), ArrowDown: () => stepFrom(stops, value, -1), ArrowLeft: () => stepFrom(stops, value, -1),
     PageUp: () => stepFrom(stops, value, 3), PageDown: () => stepFrom(stops, value, -3), Home: () => Math.min(value, stops[0]!), End: () => Math.max(value, stops[last]!),
   };
-  const [hx, hy] = xy(R, now), warn = warnFrom !== undefined && warnFrom < stops[last]! ? deg(placeOf(stops, warnFrom)) : null, hot = warnFrom !== undefined && value > warnFrom;
+  const [hx, hy] = xy(R - 10, now), [ox, oy] = xy(R + 10, now), warn = warnFrom !== undefined && warnFrom < stops[last]! ? deg(placeOf(stops, warnFrom)) : null, hot = warnFrom !== undefined && value > warnFrom;
   return (
     <div data-testid={testid} className="flex min-w-0 flex-col items-center">
       <div className={`flex items-center gap-1.5 ${labelCls} !text-body !text-ink`}>{label}{help ? <Help label={label.toLowerCase()} align={helpAlign} testid={`${testid}-help`}>{help}</Help> : null}</div>
@@ -76,14 +76,13 @@ export const Dial: FC<DialProps> = ({ label, stops, value, onChange, say, childr
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up}
           className={`aspect-square w-full select-none rounded-full ${disabled ? "cursor-not-allowed opacity-50" : "cursor-grab active:cursor-grabbing"} ${ring}`} style={{ touchAction: "pan-y" }}>
           <svg viewBox="0 0 176 176" className="block h-full w-full" aria-hidden="true">
-            <circle cx={C} cy={C} r={R - 10} fill="var(--bg-elevated)" stroke="var(--border)" />
-            <path d={arc(R, FROM, FROM + SWEEP)} fill="none" stroke="var(--border-hover)" strokeWidth={8} strokeLinecap="round" />
-            {warn !== null && <path data-testid={`${testid}-warns`} d={arc(R + 8, warn, FROM + SWEEP)} fill="none" stroke="var(--warning)" strokeWidth={2} strokeLinecap="round" />}
-            {at > 0 && <path d={arc(R, FROM, now)} fill="none" stroke={hot ? "var(--warning)" : "var(--accent)"} strokeWidth={8} strokeLinecap="round" />}
-            {stops.map((s, i) => { const [x0, y0] = xy(R - 9, deg(i)), [x1, y1] = xy(R - 14, deg(i)); return <line key={s} x1={x0} y1={y0} x2={x1} y2={y1} stroke={i <= at ? "var(--accent-text)" : "var(--border-hover)"} strokeWidth={1.5} strokeLinecap="round" />; })}
-            {marks.map((m) => { const a = deg(placeOf(stops, m.at)), [x0, y0] = xy(R - 4, a), [x1, y1] = xy(R + 4, a), [tx, ty] = xy(R + 20, a); return (
-              <g key={m.text}><line x1={x0} y1={y0} x2={x1} y2={y1} stroke="var(--bg)" strokeWidth={2.5} /><text x={tx} y={ty} textAnchor="middle" dominantBaseline="central" fontSize={12} fontWeight={600} className="fig" fill={value >= m.at ? "var(--text)" : "var(--text-secondary)"}>{m.text}</text></g>); })}
-            <circle cx={hx} cy={hy} r={8} fill="var(--dial-readout-text)" stroke={hot ? "var(--warning)" : "var(--accent)"} strokeWidth={3} />
+            {/* the ruler, bent: its ticks are the stops, what is set is the one mark across it */}
+            <path d={arc(R, FROM, FROM + SWEEP)} fill="none" stroke="var(--rule)" strokeWidth={20} />
+            {warn !== null && <path data-testid={`${testid}-warns`} d={arc(R + 12.5, warn, FROM + SWEEP)} fill="none" stroke="var(--warning)" strokeWidth={3} />}
+            {stops.map((s, i) => { const end = i === 0 || i === last, [x0, y0] = xy(R + 10, deg(i)), [x1, y1] = xy(end ? R - 4 : R + 4, deg(i)); return <line key={s} x1={x0} y1={y0} x2={x1} y2={y1} stroke={end ? "var(--rule-ink)" : "var(--rule-soft)"} strokeWidth={1} />; })}
+            {marks.map((m) => { const a = deg(placeOf(stops, m.at)), [x0, y0] = xy(R - 4, a), [x1, y1] = xy(R + 10, a), [tx, ty] = xy(R + 22, a); return (
+              <g key={m.text}><line x1={x0} y1={y0} x2={x1} y2={y1} stroke="var(--rule-ink)" strokeWidth={1.5} /><text x={tx} y={ty} textAnchor="middle" dominantBaseline="central" fontSize={12} fontWeight={600} className="fig" fill={value >= m.at ? "var(--text)" : "var(--text-secondary)"}>{m.text}</text></g>); })}
+            <line x1={hx} y1={hy} x2={ox} y2={oy} stroke={hot ? "var(--rule-short)" : "var(--rule-you)"} strokeWidth={5} />
           </svg>
         </div>
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">

@@ -12,6 +12,7 @@ import type { ChartDataProvider } from "@/lib/tv/data/provider";
 import type { LiqEdge } from "@/lib/tv/liqEdge";
 import type { DesiredLines } from "@/lib/tv/positionLines";
 import type { TvMark } from "@/lib/tv/types";
+import { mainShown } from "@/lib/quiet";
 import { Button, IconButton } from "../../../kit";
 import { PHONE, useMedia } from "../../terminal/kept";
 import { ChartBar } from "./ChartBar";
@@ -21,7 +22,7 @@ import { useSize } from "./sizes";
 
 interface Props { slab: string; mint: string | null; provider: ChartDataProvider; lines: DesiredLines; marks: readonly TvMark[]; head: ReactNode; foot: ReactNode; /** only the mark can be shown: the chart is made anew so that its title says so */ atMark: boolean; onFailure(reason: string): void }
 
-const Sheet: FC<Props & { onClose(): void }> = ({ slab, provider, lines, marks, head, atMark, onClose, onFailure }) => {
+export const FullChart: FC<Props & { onClose(): void }> = ({ slab, provider, lines, marks, head, atMark, onClose, onFailure }) => {
   const [off, setOff] = useState<{ edge: LiqEdge; price: number | null }>({ edge: null, price: null });
   useLockBodyScroll();
   useEffect(() => {
@@ -54,13 +55,13 @@ export const LeanTvPanel: FC<Props> = (p) => {
   useEffect(() => { if (ready) handle.current?.setResolution(size); }, [ready, size]);
   const close = () => { setFull(false); setRound((r) => r + 1); }, edge = <LiqEdgeChip edge={off.edge} price={off.price} />;
   return (
-    <div data-testid="lean-chart" data-engine="tv" className="relative flex h-full min-h-0 flex-col overflow-hidden bg-panel md:rounded-panel">
+    <div data-testid="lean-chart" data-engine="tv" className="relative flex h-full min-h-0 flex-col overflow-hidden bg-panel">
       <ChartBar head={p.head} edge={edge} ready={ready} onIndicators={() => handle.current?.indicators()} onFull={() => setFull(true)} />
       {mode === "compact" ? <div className="flex h-7 shrink-0 items-center justify-between gap-2 px-3">{p.head}<span className="flex items-center gap-2">{edge}<IconButton icon="out" size="s" label="Full-screen chart with drawing tools and indicators" data-testid="chart-expand" onClick={() => setFull(true)} /></span></div> : null}
       <div className="relative min-h-0 flex-1 overflow-hidden [contain:paint]">
         {full ? null : (
           <LeanTvChart key={`${mode}:${round}:${p.atMark}`} slab={p.slab} provider={p.provider} lines={p.lines} marks={p.marks} mode={mode} handleRef={handle} onFailure={p.onFailure}
-            onReady={() => setReady(true)} onLiqEdge={(edge, price) => setOff({ edge, price })} onDataError={(e) => setFailed(e !== null)} className="h-full w-full" />
+            onReady={() => { setReady(true); mainShown(); }} onLiqEdge={(edge, price) => setOff({ edge, price })} onDataError={(e) => setFailed(e !== null)} className="h-full w-full" />
         )}
         {!ready && !full && <ChartPicture mint={p.mint} />}
         {failed && (
@@ -71,7 +72,7 @@ export const LeanTvPanel: FC<Props> = (p) => {
         )}
       </div>
       {p.foot}
-      {full && <Sheet {...p} onClose={close} />}
+      {full && <FullChart {...p} onClose={close} />}
     </div>
   );
 };

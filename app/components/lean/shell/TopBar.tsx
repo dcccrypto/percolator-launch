@@ -2,13 +2,13 @@
 import { useEffect, useState, type FC } from "react";
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { usePathname } from "next/navigation";
 import { useMaintenance } from "@/components/layout/MaintenanceBanner";
 import { useTheme } from "@/components/ui/ThemeToggle";
 import { ConnectButton } from "@/components/wallet/ConnectButtonLazy";
 import { getNetwork } from "@/lib/config";
-import { Figure, Icon, IconButton, Menu, MenuItem, Sheet, menuItemCls, ring, say } from "../kit";
+import { Figure, Icon, IconButton, Menu, MenuItem, Sheet, menuItemCls, ring, ringIn, say } from "../kit";
 import { useLeanAccount } from "../app/LeanAppProvider";
 import { buildLine } from "./Notices";
 import { MAIN, MORE, OUTSIDE, TOKEN, isAt, open } from "./places";
@@ -39,7 +39,7 @@ const NetworkChip: FC = () => {
   if (getNetwork() !== "devnet") return null;
   return (
     <span className="flex items-center gap-1"><Menu label="About this network" align="left" width={280} testid="devnet-note" button={({ props }) => (
-      <button data-k="chip" type="button" data-testid="devnet-chip" {...props} className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-panel border border-warn/35 px-2.5 text-warn transition-colors duration-[120ms] hover:border-warn/70 max-md:h-7 max-md:px-2 max-md:relative max-md:before:absolute max-md:before:-inset-1.5 max-md:before:content-[''] ${ring}`}><b className="font-semibold">Devnet</b><span className="max-lg:hidden">test money</span></button>
+      <button data-k="chip" type="button" data-testid="devnet-chip" {...props} className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-panel px-2.5 text-warn transition-colors duration-[120ms] hover:bg-raised max-md:h-10 max-md:px-1 max-md:relative max-md:before:absolute max-md:before:-inset-0.5 max-md:before:content-[''] ${ring}`}><b className="font-semibold">Devnet</b><span className="max-lg:hidden">test money</span></button>
     )}>
       {(close) => <div className="p-2 text-soft">
         <p className="text-ink">{line ?? "This is Solana devnet: test money only. Prices are real, nothing here is worth anything."}</p>
@@ -48,7 +48,7 @@ const NetworkChip: FC = () => {
       </div>}
     </Menu>
     {/* on a phone the way to test money is in sight, not in a menu */}
-    <Link href="/faucet" data-testid="phone-faucet" className={`relative flex h-7 items-center rounded-panel px-1.5 text-label font-medium text-act before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] whitespace-nowrap md:hidden ${ring}`}>Faucet</Link></span>
+    <Link href="/faucet" data-testid="phone-faucet" className={`relative flex h-10 items-center rounded-panel px-1.5 text-label font-medium text-act before:absolute before:-inset-y-0.5 before:inset-x-0 before:content-[''] whitespace-nowrap md:hidden ${ring}`}>Faucet</Link></span>
   );
 };
 
@@ -56,7 +56,7 @@ const NetworkChip: FC = () => {
 const Free: FC = () => {
   const a = useLeanAccount();
   if (!a.wallet) return null;
-  return <Link href="/portfolio" title="USDC in your wallet, free to use" className={`flex h-8 shrink-0 items-center gap-2 rounded-panel border border-line px-2.5 transition-colors duration-[120ms] hover:border-line-strong max-lg:hidden ${ring}`}><span className="text-soft">Wallet</span><Figure testid="shell-free" kind="money" v={a.tokenBalance} /></Link>;
+  return <Link href="/portfolio" title="USDC in your wallet, free to use" className={`flex h-8 shrink-0 items-center gap-2 rounded-panel px-2.5 transition-colors duration-[120ms] hover:bg-raised max-lg:hidden ${ring}`}><span className="text-soft">Wallet</span><Figure testid="shell-free" kind="money" v={a.tokenBalance} /></Link>;
 };
 
 export const TopBar: FC = () => {
@@ -64,13 +64,13 @@ export const TopBar: FC = () => {
   useEffect(() => setMenu(false), [path]);
   const other = theme === "dark" ? "light" : "dark";
   return (
-    <header className="sticky top-0 z-50 flex h-12 shrink-0 items-center gap-1 border-b border-page bg-panel px-3 max-md:gap-2.5 max-md:px-3.5">
+    <header className="sticky top-0 z-50 flex h-12 shrink-0 items-center gap-1 border-b border-line bg-page px-4 max-md:gap-2.5 max-md:px-3.5">
       <Link href="/" aria-label="Percolator, start page" className={`flex h-10 shrink-0 items-center gap-2 rounded-panel md:mr-3 ${ring}`}>
-        <Image src="/images/logo-icon.png" unoptimized alt="" width={20} height={20} priority /><span className="font-display text-lead font-semibold max-lg:hidden">Percolator</span>
+        <Image src="/images/logo-icon.png" unoptimized alt="" width={22} height={22} priority /><span className="text-lead font-semibold max-lg:hidden">Percolator</span>
       </Link>
       <nav aria-label="Main navigation" className="flex items-center gap-1 max-md:hidden">
-        {site ? null : open(MAIN).map((p) => { const on = isAt(path, p.on); return <Link key={p.href} href={p.href} aria-current={on ? "page" : undefined} className={`flex h-[30px] items-center rounded-panel px-[11px] font-medium transition-colors duration-[120ms] ${on ? "bg-raised text-ink" : "text-soft hover:text-ink"} ${ring}`}>{p.label}</Link>; })}
-        <Menu label="More pages" width={250} button={({ open: on, props }) => <button data-k="nav" type="button" {...props} className={`flex h-[30px] cursor-pointer items-center gap-1 rounded-panel px-[11px] font-medium transition-colors duration-[120ms] ${on || isAt(path, MORE.map((p) => p.href)) ? "bg-raised text-ink" : "text-soft hover:text-ink"} ${ring}`}>More<Icon name="down" size={12} /></button>}>{(close) => <MoreItems path={path} close={close} site={site} />}</Menu>
+        {site ? null : open(MAIN).map((p) => { const on = isAt(path, p.on); return <Link key={p.href} href={p.href} aria-current={on ? "page" : undefined} className={`flex h-12 items-center border-b-2 px-2.5 text-body font-medium transition-colors duration-[120ms] ${on ? "border-ink text-ink" : "border-transparent text-soft hover:text-ink"} ${ringIn}`}>{p.label}</Link>; })}
+        <Menu label="More pages" width={250} button={({ open: on, props }) => <button data-k="nav" type="button" {...props} className={`flex h-12 cursor-pointer items-center gap-1 border-b-2 px-2.5 text-body font-medium transition-colors duration-[120ms] ${on || isAt(path, MORE.map((p) => p.href)) ? "border-ink text-ink" : "border-transparent text-soft hover:text-ink"} ${ringIn}`}>More<Icon name="down" size={12} /></button>}>{(close) => <MoreItems path={path} close={close} site={site} />}</Menu>
       </nav>
       <div className="flex-1 max-md:order-2" />
       <div className="max-md:order-1"><NetworkChip /></div>

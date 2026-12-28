@@ -2,7 +2,7 @@
 
 /** The one place in the header for what an owner has to hear: nothing while there is nothing. The list is views/owner-notices.ts; this only gathers its facts from reads the app has already. */
 import { type FC } from "react";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { STATUS } from "@percolator/lean";
 import { useBuffers } from "../addons/BufferPanel";
 import { useEarnings } from "../addons/CreatorEarnings";

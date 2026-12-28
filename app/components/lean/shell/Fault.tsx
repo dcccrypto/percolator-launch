@@ -1,7 +1,7 @@
 "use client";
 /** A page that stopped, or is not there: what happened in one line, that nothing was lost, and the next step. The number for a report, if there is one, stands under it. */
 import { useEffect, type FC, type ReactNode } from "react";
-import * as Sentry from "@sentry/nextjs";
+import * as Sentry from "@/lib/obs/sentry-later";
 import { reportClientError } from "@/lib/obs/client-error-browser";
 import { Button, ButtonLink } from "../kit";
 

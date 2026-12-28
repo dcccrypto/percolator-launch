@@ -30,11 +30,11 @@ export default function LeanHomeMarkets({ onboard }: { onboard?: boolean }) {
   return (
     <>
       {onboard ? <OnboardConnected /> : null}
-      <div data-testid="lean-home-markets" className="rounded-panel bg-panel">
+      <div data-testid="lean-home-markets">
         <LookNote m={m} />
         {!m.items ? (
-          m.error || m.addonsError ? <p data-obs="error" data-testid="lean-home-markets-error" className="px-3 py-6 text-soft">Markets are not reachable right now. They load again on their own.</p>
-            : <div data-testid="lean-home-markets-loading">{waited && <p className="px-3 pt-3 text-soft">{RETRYING_TEXT}</p>}<MarketTable brief label="Live markets" lines={undefined} loading={ROWS} /></div>
+          m.error || m.addonsError ? <p data-obs="error" data-testid="lean-home-markets-error" className="px-4 py-6 text-soft">Markets are not reachable right now. They load again on their own.</p>
+            : <div data-testid="lean-home-markets-loading">{waited && <p className="px-4 pt-3 text-soft">{RETRYING_TEXT}</p>}<MarketTable brief label="Live markets" lines={undefined} loading={ROWS} /></div>
         ) : top.length === 0 ? (
           <Empty testid="lean-home-markets-empty" mascot title="No market is trading yet." action={<ButtonLink href="/create" kind="act">Launch the first one</ButtonLink>} />
         ) : <MarketTable brief label="Live markets" lines={top.map((it) => ({ it, name: m.nameOf(it) }))} />}

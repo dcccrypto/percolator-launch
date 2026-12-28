@@ -2,7 +2,7 @@
 
 /** What was traded: in this market by everybody, by the wallet everywhere, and what was liquidated here. Read from the indexer; without one the tabs are not there. */
 import type { FC } from "react";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { useIndexerTrades, type IndexerTrade } from "@/hooks/lean/useLeanIndexer";
 import { tokenQtyText, unitUsdText, type Per } from "@/lib/engine/per-token";
 import { DataTable, Icon, ring, type Column } from "../../kit";

@@ -6,7 +6,7 @@
  */
 import { FC, useEffect, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { LaunchDone, type Launched } from "./LaunchDone";
 import { LEVERAGE_CHOICES } from "@/lib/engine/addons/token-launch/explain";
 import { CreateStart, type LatestLaunch } from "./CreateStart";

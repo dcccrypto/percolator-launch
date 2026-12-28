@@ -46,7 +46,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
   };
   const mineLabel = typeof title === "string" ? "Worth now" : "Your stake";
   return (
-    <div data-testid={`buffer-${id}`} className={row ? "border-t border-line px-3 py-3" : title ? "mt-3 rounded-btn border border-line p-3" : "min-w-0"}>
+    <div data-testid={`buffer-${id}`} className={row ? "border-t border-line px-4 py-3" : title ? "mt-3 border-y border-line py-3" : "min-w-0"}>
       <div className={row ? "flex flex-wrap items-center justify-between gap-x-6 gap-y-3" : "contents"}>
         {typeof title === "string" ? <p className="font-medium">{title}</p> : title}
         <div className={title && !row ? "mt-2 flex flex-col gap-3" : "flex flex-col gap-3"}>
@@ -88,7 +88,7 @@ export const BufferStakes: FC<{ ctx: AddonsContext | null; wallet: PublicKey | n
   const me = wallet?.toBase58() ?? "", seen = useRef({ of: me, keys: new Set<string>() }); if (seen.current.of !== me) seen.current = { of: me, keys: new Set() }; at.forEach((k) => seen.current.keys.add(k));
   const unread = r.data ? r.data.unread : r.error ? 1 : 0, rows = [...seen.current.keys].filter((k) => !except?.has(k));
   if (!ctx || !wallet || (!rows.length && !unread)) return r.data && empty ? <>{empty}</> : null;
-  const missing = unread > 0 && <p data-testid="buffer-stakes-unread" className={`text-label text-warn ${rows.length ? "border-t border-line px-3 py-3" : ""}`}>{r.data ? "Some of your stakes" : "Your stakes"} could not be read. Trying again.</p>;
+  const missing = unread > 0 && <p data-testid="buffer-stakes-unread" className={`text-label text-warn ${rows.length ? "border-t border-line px-4 py-3" : ""}`}>{r.data ? "Some of your stakes" : "Your stakes"} could not be read. Trying again.</p>;
   if (!rows.length) return missing || <>{empty ?? null}</>;
   return (
     <Card testid="buffer-stakes" title={heading}>
@@ -121,10 +121,10 @@ export const BufferBlock: FC<{ ctx: AddonsContext; wallet: PublicKey | null; mar
       {wallet && r.data && !leaving && !p.data.closed && (
         <div className="mt-3 flex flex-col gap-2">
           <p data-testid="buffer-risk" className="text-warn">A crash can take all of it. Stake only what you can lose.</p>
-          <Field label="Stake" unit="USDC" testid="buffer-amount" value={text} readOnly={amountBox.locked} onChange={amountBox.type}
+          <Field label={into ? "Stake more" : "Stake"} unit="USDC" testid="buffer-amount" value={text} readOnly={amountBox.locked} onChange={amountBox.type}
             note={typeof balance === "bigint" ? `${usd(balance)} in wallet` : undefined} onMax={balance ? () => amountBox.type(formatUnits(balance, 6, 6)) : undefined} />
           <p className="text-label text-soft">One approval. You can ask to withdraw at any time; it pays {slotsToText(p.data.withdrawDelaySlots)} after you ask{p.data.cooldownSlots > p.data.withdrawDelaySlots ? `, and not before ${slotsToText(p.data.cooldownSlots)} after you stake${into ? "; staking more starts that time again for all of it" : ""}` : ""}. Until then it still pays losses.</p>
-          <Button kind="act" full data-testid="buffer-add-submit" disabled={busy || amountBox.resting || !!problem} busy={busy} onClick={() => void add()}>Stake</Button>
+          <Button kind="act" full data-testid="buffer-add-submit" disabled={busy || amountBox.resting || !!problem} busy={busy} onClick={() => void add()}>{amount !== null && amount > 0n && !problem ? (amount % 10_000n === 0n ? `Stake ${usd(amount)}` : `Stake ${formatUnits(amount, 6, 6)} USDC`) : "Stake"}</Button>
           {text && problem && <span data-testid="buffer-problem" className="text-label text-warn">{problem}</span>}
           <BoxNote boxes={[amountBox]} busy={busy} testid="buffer-wait" />
         </div>

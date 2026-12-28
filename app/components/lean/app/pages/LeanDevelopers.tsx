@@ -47,7 +47,7 @@ export default function LeanDevelopers() {
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         <Card title={`Programs${app.info?.cluster ? ` (${app.info.cluster})` : ""}`} testid="lean-dev-programs">
           <DataTable label="Programs" rows={programs} columns={COLUMNS} rowKey={(p) => p.name} rowTestid="lean-dev-program" rowProps={(p) => ({ "data-name": p.name })}
-            empty={<p className="px-3 pb-3 text-soft">No program ids in this deployment.</p>} />
+            empty={<p className="px-4 pb-3 text-soft">No program ids in this deployment.</p>} />
         </Card>
         <Card title="Quote token" testid="lean-dev-mint" pad>
           <p className="text-soft">Test USDC ({app.info?.quoteDecimals ?? 6} decimals), the collateral for every market.</p>

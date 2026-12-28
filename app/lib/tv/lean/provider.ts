@@ -26,13 +26,16 @@ export interface ChartMarket {
 export type CandleKind = "dex" | "index" | "mark";
 export const candleKind = (m: ChartMarket): CandleKind => (m.index ? "index" : m.mint ? "dex" : "mark");
 
-const QUERY: Record<ProviderResolution, string> = { "1": "minute:1", "5": "minute:5", "15": "minute:15", "60": "hour:1", "240": "hour:4", "1D": "day:1" };
+/** timeframe and aggregate of each bar size, as the history routes take them */
+export const QUERY: Record<ProviderResolution, string> = { "1": "minute:1", "5": "minute:5", "15": "minute:15", "60": "hour:1", "240": "hour:4", "1D": "day:1" };
 
+/** the route that has this market's outside history; null = none (the mark's own candles) */
+export const historyPath = (m: Pick<ChartMarket, "mint" | "index">): string | null => (m.index ? `/api/lean/candles/${m.index}` : m.mint ? `/api/chart/${m.mint}` : null);
 export function historyUrl(m: ChartMarket, res: ProviderResolution, beforeSec: number | null): string | null {
   const [timeframe, aggregate] = QUERY[res].split(":");
   const q = `timeframe=${timeframe}&aggregate=${aggregate}`, before = beforeSec === null ? "" : `&before=${Math.floor(beforeSec)}`;
-  if (m.index) return `/api/lean/candles/${m.index}?${q}${before}`;
-  return m.mint ? `/api/chart/${m.mint}?${q}&limit=1000${before}` : null;
+  const path = historyPath(m);
+  return path && `${path}?${q}${m.index ? "" : "&limit=1000"}${before}`;
 }
 
 /** our own candles of this market; null = not to be had (no indexer in this build, or the market's unit is not known) */

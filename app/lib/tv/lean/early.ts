@@ -14,14 +14,25 @@ import type { ProviderResolution } from "../data/provider";
 /** an answer asked for longer ago than this is not shared */
 export const EARLY_MS = 15_000;
 const early = new Map<string, { at: number; p: Promise<Response> }>();
+/** what the <head> script asked for (head-bars.ts) is taken over, once. Its age counts from the answer: on a slow line our code comes long after the question */
+function adopt(url: string): void {
+  const b = (window as unknown as { __LEAN_BOOT__?: { bars?: Record<string, { at: number; p: Promise<Response> } | undefined> } }).__LEAN_BOOT__?.bars, x = b?.[url];
+  if (!b || !x) return;
+  delete b[url];
+  if (!early.has(url)) keepWhileGood(url, x);
+}
+function keepWhileGood(url: string, entry: { at: number; p: Promise<Response> }): void {
+  const drop = () => { if (early.get(url) === entry) early.delete(url); };
+  early.set(url, entry);
+  entry.p.then((r) => { if (!worthSharing(r)) drop(); }, drop);
+}
 /** only a good answer that may be kept is shared: a refused one, or an empty one the server says not to keep, is asked for again */
 const worthSharing = (r: Response): boolean => r.ok && !r.headers.get("cache-control")?.includes("no-store");
 
 function ask(url: string, now: number): Promise<Response> {
   for (const [k, v] of early) if (now - v.at >= EARLY_MS) early.delete(k);
-  const p = fetch(url), entry = { at: now, p }, drop = () => { if (early.get(url) === entry) early.delete(url); };
-  early.set(url, entry);
-  p.then((r) => { if (!worthSharing(r)) drop(); }, drop);
+  const p = fetch(url);
+  keepWhileGood(url, { at: now, p });
   return p;
 }
 
@@ -47,6 +58,7 @@ export function prefetchHistory(m: ChartMarket, res: ProviderResolution = openin
   if (typeof window === "undefined") return;
   for (const url of [historyUrl(m, res, null), ownHistoryUrl(m, res, null)]) {
     if (!url) continue;
+    adopt(url);
     const had = early.get(url);
     if (!had || now - had.at >= EARLY_MS) ask(url, now).catch(() => {});
   }
@@ -54,6 +66,7 @@ export function prefetchHistory(m: ChartMarket, res: ProviderResolution = openin
 
 /** the fetch of the chart and of the bar above it: one request between them for the same bars, also the one asked for before either was there */
 export async function historyFetch(url: string, now = Date.now()): Promise<Response> {
+  adopt(url);
   const had = early.get(url);
   if (had && now - had.at < EARLY_MS) {
     const r = await had.p.catch(() => null);

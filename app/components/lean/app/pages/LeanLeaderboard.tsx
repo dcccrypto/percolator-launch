@@ -57,7 +57,7 @@ export default function LeanLeaderboard() {
           // the head of the table is not there on a phone, so the order is chosen beside the title there
           <Card title="Traders" count={rows.length} testid="lean-leaderboard"
             right={<div className="md:hidden"><Segmented label="Sort by" value={sort} onChange={(id) => setOrder({ id, down: true })} options={[{ id: "volume", label: "Volume", testid: "lean-leaderboard-sort-volume" }, { id: "trades", label: "Trades", testid: "lean-leaderboard-sort-trades" }]} /></div>}>
-            {me && <p data-testid="lean-leaderboard-me" className="px-3 pb-2 text-ink">{myRank ? `You are #${myRank} by ${sort}.` : "You are not on it yet."}</p>}
+            {me && <p data-testid="lean-leaderboard-me" className="px-4 pb-2 text-ink">{myRank ? `You are #${myRank} by ${sort}.` : "You are not on it yet."}</p>}
             <DataTable label="Traders" rows={rows} columns={columns} rowKey={(r) => r.trader} href={(r) => `/trader/${r.trader}`} chosen={(r) => r.trader === me}
               sort={order} onSort={(s) => setOrder(s ?? { id: order.id, down: true })} rowTestid="lean-leaderboard-row" rowProps={(r) => ({ "data-trader": r.trader, "data-me": r.trader === me ? "1" : "0" })} />
           </Card>

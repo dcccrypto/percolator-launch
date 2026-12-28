@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { usePrivy } from "@privy-io/react-auth";
 import { useWallets } from "@privy-io/react-auth/solana";
-import * as Sentry from "@sentry/nextjs";
+import * as Sentry from "@/lib/obs/sentry-later";
 
 /**
  * Sets the Sentry user context based on the connected wallet.

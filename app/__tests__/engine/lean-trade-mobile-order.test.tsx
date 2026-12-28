@@ -51,7 +51,7 @@ describe("/trade layout order", () => {
     expect(before(chart, dock)).toBe(true);
     expect(before(dock, side)).toBe(true); // never behind the market's history
     const column = side.parentElement!, grid = column.parentElement!;
-    expect(grid.className).toContain("grid-cols-[minmax(0,1fr)_316px]");
+    expect(grid.className).toContain("grid-cols-[minmax(0,1fr)_308px]");
     expect(column.previousElementSibling!.contains(chart)).toBe(true);
     expect(column.previousElementSibling!.contains(dock)).toBe(true);
     expect(side.className).not.toMatch(/(^|\s)order-/);

@@ -5,7 +5,7 @@
  * trade page's own (terminal/Positions positionCols, useSeat, SeatClose): the same order, the same checks and the same words, only without leaving the page.
  */
 import { useEffect, useRef, useState, type FC, type MouseEvent } from "react";
-import Link from "next/link";
+import { Link } from "@/components/lean/kit/link";
 import { underLine, useClosedUnder } from "@/hooks/lean/addons/useClosedUnder";
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import type { Portfolio } from "@/hooks/lean/addons/usePortfolio";
@@ -67,7 +67,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
   const off = open !== null && !here && kept.current && !rows?.some((r) => r.key === open) ? [{ it: kept.current.it, worth: null }] : [];
   const idle: { it: MarketItem; worth: bigint | null }[] = [...(markets.items ?? []).flatMap((it) => { const worth = it.seat ? seatWorth(it.seat.account) : 0n; return !it.position && !rows?.some((r) => r.item === it) && (worth > 0n || open === it.address.toBase58()) ? [{ it, worth: worth || null }] : []; }), ...off];
   const none = !!rows && p.leftKnown && !rows.length && !idle.length && !left.length;
-  const unread = p.unread && <p data-testid="lean-positions-unread" className="border-t border-line px-3 py-3 text-warn">{rows?.length ? "Some of your positions" : "Your positions"} could not be read. Trying again.</p>;
+  const unread = p.unread && <p data-testid="lean-positions-unread" className="border-t border-line px-4 py-3 text-warn">{rows?.length ? "Some of your positions" : "Your positions"} could not be read. Trying again.</p>;
   const [send, setSend] = useState(false), toggle = (k: string, from: HTMLElement, pay = false) => { opener.current = from; setSend(pay); setOpen((x) => (x === k ? null : k)); };
   const nameOf = (r: PositionRow) => (r.item ? named(r.key).name : r.name), perOf = (r: PositionRow) => (r.item ? named(r.key).per : perOfRow(r));
   const closeOf = (r: PositionRow) => {
@@ -90,11 +90,11 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
           {unread}
           {!rows.length && !idle.length && p.left.data === undefined && !p.left.error ? <Rows n={1} testid="portfolio-left-loading" /> : null}
           {rows.length ? <DataTable rows={rows} columns={cols} rowKey={(r) => r.key} label={`Open positions, ${count}`} rowTestid="lean-position-row" rowProps={(r) => ({ "data-market": r.key, "data-side": r.side, "data-health": r.health?.status ?? "none" })} /> : null}
-          {rows.map((r) => { const per = perOf(r), px = r.live?.px ?? r.item?.markPrice; return r.live?.state === "stopped" && px !== undefined ? <p key={r.key} className="border-t border-line px-3 py-2 text-label text-warn">{rows.length > 1 ? `${nameOf(r)}: ` : ""}<span data-testid="lean-position-stopped">The live price has stopped.{per === null ? null : <> On chain it is <span className="fig">{tokenPxText(r.item?.markPrice ?? px, per)}</span>.</>}</span></p> : null; })}
+          {rows.map((r) => { const per = perOf(r), px = r.live?.px ?? r.item?.markPrice; return r.live?.state === "stopped" && px !== undefined ? <p key={r.key} className="border-t border-line px-4 py-2 text-label text-warn">{rows.length > 1 ? `${nameOf(r)}: ` : ""}<span data-testid="lean-position-stopped">The live price has stopped.{per === null ? null : <> On chain it is <span className="fig">{tokenPxText(r.item?.markPrice ?? px, per)}</span>.</>}</span></p> : null; })}
           {idle.length ? (
             <ul aria-label="Money in markets without a position">
               {idle.map(({ it, worth }) => { const k = it.address.toBase58(), n = worth === null && kept.current ? kept.current.as : named(k), name = n.name; return (
-                <li key={k} data-testid="portfolio-idle" data-market={k} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-3 py-1.5">
+                <li key={k} data-testid="portfolio-idle" data-market={k} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-4 py-1.5">
                   <MarketLabel text="s" size={20} it={{ ...it, mint: n.mint ?? it.mint }} name={name} href={`/trade/${k}`} sub={<>{worth === null ? null : "Waiting for you"}{name === UNNAMED ? <>{worth === null ? null : " · "}<AddressLine bare address={k} label="address" /></> : null}</>} />
                   {worth === null ? null : <span className="flex items-center gap-2"><span className="fig text-cell">{money(worth)}</span><Button size="s" aria-label={`Send the money in ${name} to your wallet`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={(e) => toggle(k, e.currentTarget, true)}>Send to wallet</Button></span>}
                 </li>
@@ -106,17 +106,17 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
       {closed.length ? (
         <ul data-testid="portfolio-closed" aria-label="Closed for you" className="border-t border-line">
           {closed.map(({ it, under }) => { const k = it.address.toBase58(), n = named(k); return (
-            <li key={k} data-testid="portfolio-closed-row" data-market={k} className="px-3 py-1.5 text-label text-warn">
+            <li key={k} data-testid="portfolio-closed-row" data-market={k} className="px-4 py-1.5 text-label text-warn">
               <Link href={`/trade/${k}`} className="font-semibold underline">{n.name}</Link>: {underLine(it, under, n.per)} <a className="underline" href={explorerTx(under.sig)} target="_blank" rel="noreferrer">View</a>
             </li>
           ); })}
         </ul>
       ) : null}
-      <div key="old" className={quiet ? "mt-1 rounded-panel bg-panel empty:hidden" : "contents"}>
+      <div key="old" className={quiet ? "mt-1 empty:hidden" : "contents"}>
         <ClosedSeats ctx={p.app.addons.ctx} wallet={account.wallet ?? null} items={markets.items ?? null} named={named} />
       </div>
       {at && open !== null ? <Desk key={`${w58}-${open}`} it={inUnit(at, atRow ? perOf(atRow) : named(open).per)} p={p} live={atRow?.live ?? null} send={send && !atRow} name={atName} onShut={() => { shut.current = true; setOpen(null); }} onBusy={setSending} /> : null}
-      <div className="px-3 pb-3 empty:hidden"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /></div>
+      <div className="px-4 pb-3 empty:hidden"><ActionStatus status={markets.status} tx={markets.statusTx} error={markets.actionError} testid="lean-trade-status" /></div>
     </Card>
   );
 };

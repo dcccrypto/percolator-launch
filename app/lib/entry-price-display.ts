@@ -34,7 +34,7 @@ export function isExactEntrySource(source: EntryPriceSource | null | undefined):
 }
 
 /** Calm suffix for any figure computed from a back-solved entry. */
-export const ESTIMATE_LABEL = "est.";
+export { ESTIMATE_LABEL } from "./estimate-label";
 
 /**
  * True when `entryE6` is a RECORDED entry (server or this device's cache) that may be shown as the entry and used for a displayed PnL.

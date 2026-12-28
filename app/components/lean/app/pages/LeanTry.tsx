@@ -57,7 +57,7 @@ export default function LeanTry() {
       <Panel title="4. Launch your own market" testid="lean-try-launch" right={<ButtonLink href="/create" size="s">Launch</ButtonLink>}>
         <p className="text-soft">Pick a token and set the dials. It opens for trading in about a minute.</p>
       </Panel>
-      <details data-testid="lean-try-limits" className="group rounded-panel bg-panel px-3 text-soft">
+      <details data-testid="lean-try-limits" className="group px-4 text-soft">
         <summary className={`flex min-h-10 cursor-pointer select-none list-none items-center gap-1.5 rounded-[3px] text-lead font-semibold text-ink hover:text-act [&::-webkit-details-marker]:hidden ${ring}`}><Icon name="right" size={14} className="transition-transform duration-[120ms] group-open:rotate-90 motion-reduce:transition-none" />Good to know</summary>
         <ul className="list-disc space-y-1 pb-3 pl-5">
           <li>Test network only. Balances and markets can be reset without notice. Beta software, not audited.</li>
@@ -69,7 +69,7 @@ export default function LeanTry() {
       <Panel title="Tell us what broke" testid="lean-try-feedback">
         <FeedbackBox />
       </Panel>
-      <p className="px-3 pt-2 text-soft">Questions or ideas in public: <a className="text-act hover:underline" href="https://x.com/PercolatorTrade" target="_blank" rel="noreferrer">@PercolatorTrade</a> on X.</p>
+      <p className="px-4 pt-2 text-soft">Questions or ideas in public: <a className="text-act hover:underline" href="https://x.com/PercolatorTrade" target="_blank" rel="noreferrer">@PercolatorTrade</a> on X.</p>
     </PageShell>
   );
 }

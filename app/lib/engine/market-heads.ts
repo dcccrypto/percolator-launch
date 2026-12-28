@@ -9,6 +9,8 @@ import { isMarketStale } from "./addons/views/market-stale";
 import { openBlockLine } from "./addons/views/user-price";
 import { isOffered } from "./offer";
 import { livePxText, tokensPer } from "./per-token";
+import { chartMarketOf } from "@/lib/tv/lean/early";
+import { historyPath } from "@/lib/tv/lean/provider";
 import { foldSameToken } from "./addons/views/same-token";
 import type { EarlyRow, MarketHead } from "./snapshot";
 
@@ -42,8 +44,8 @@ export function marketHeads(read: MarketItem[], tokenMarkets: boolean): { heads:
   const head = (it: MarketItem): MarketHead => {
     const px = it.markPrice > 0n ? livePxText(it.markPrice, tokensPer(it)) : "", stale = isMarketStale(it), imBps = it.margins ? Number(it.margins.imBps) : 0;
     const lev = it.limits ? Number(it.limits.maxLevX100) / 100 : imBps > 0 ? Math.floor(10_000 / imBps) : 0;
-    const word = marketGroup(it) === "pending" ? "Setting up" : marketGroup(it) === "ended" ? "Ended" : stale || openBlockLine(it) || it.halted ? "Closes only" : "";
-    return { n: marketName(it, items), p: stale ? "" : px, ...(stale && px ? { o: px } : {}), ...(word ? { q: word } : {}), ...(lev ? { l: `${Number.isInteger(lev) ? lev : lev.toFixed(1)}×` } : {}) };
+    const word = marketGroup(it) === "pending" ? "Setting up" : marketGroup(it) === "ended" ? "Ended" : stale || openBlockLine(it) || it.halted ? "Closes only" : "", bars = historyPath(chartMarketOf(it));
+    return { n: marketName(it, items), p: stale ? "" : px, ...(stale && px ? { o: px } : {}), ...(word ? { q: word } : {}), ...(lev ? { l: `${Number.isInteger(lev) ? lev : lev.toFixed(1)}×` } : {}), ...(bars ? { b: bars } : {}) };
   };
   const byKey = (list: MarketItem[]) => Object.fromEntries(list.map((it) => [it.address.toBase58(), head(it)]));
   const heads = byKey(items.filter((it) => marketGroup(it) === "live"));
