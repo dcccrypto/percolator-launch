@@ -147,7 +147,7 @@ export function useLiquidations(f: { market?: string | null; portfolio?: string 
       if (out.some((o) => o.signature === e.signature)) continue;
       const op = (e.detail as { op?: unknown } | undefined)?.op;
       if (op !== "Liquidate" && e.kind !== "liquidation") continue;
-      const ps = Array.isArray((e.detail as { portfolios?: unknown }).portfolios) ? ((e.detail as { portfolios: unknown[] }).portfolios.filter((x) => typeof x === "string") as string[]) : [];
+      const named = (e.detail as { portfolios?: unknown } | undefined)?.portfolios, ps = Array.isArray(named) ? (named.filter((x) => typeof x === "string") as string[]) : e.kind === "liquidation" && e.subject ? [e.subject] : [];
       if (f.portfolio && !ps.includes(f.portfolio) && e.subject !== f.portfolio) continue;
       out.push({ signature: e.signature, market: e.slab_address, at: (e as { block_time?: string }).block_time ?? e.created_at, portfolios: ps });
     }

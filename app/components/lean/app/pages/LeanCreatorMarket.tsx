@@ -35,7 +35,7 @@ import { StatusBadge, isCreator, isLpAuth, useOrderedMarkets } from "../shared";
 import { ConnectPrompt, DeploymentGate } from "../ui";
 import { useNamed } from "./portfolio/names";
 import { AddLiquidity } from "./creator/AddLiquidity";
-import { AgainstChart, HelpOnLine, Holders, PriceRisk, poolLine, useMarks } from "./creator/PoolResult";
+import { AgainstLine, Holders, PriceRisk, poolLine, useMarks } from "./creator/PoolResult";
 
 const keyOf = (s: string): PublicKey | null => { try { return new PublicKey(s); } catch { return null; } };
 const worthOf = (units: bigint, mark: bigint) => ((units < 0n ? -units : units) * mark) / 1_000_000n;
@@ -107,7 +107,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   const fees = !it.record || !wallet ? 0n : earned ? feesOf(earned).toYou : mine ? 0n : earnings.data || earnings.error ? null : undefined;
   const pool = useSameMoment(worth, input ? input.lpEquity : null);
   const lpSigned = input?.lpSigned ?? null, held = view ? { long: view.usersLong, short: view.usersShort } : null;
-  const line = lpPortfolio ? poolLine(trades.rows, id, marks.data, { at: Date.now(), px: mark }) : null;
+  const line = lpPortfolio ? poolLine(trades.rows, id, marks.data, { at: Date.now(), px: mark }, held) : null;
   const holders = held ? holdersOf(trades.rows, id, mark, held) : null;
   // the bar shows what is taken of the pool; that nothing new opens is said once, under it
   const room = (units: bigint | undefined) => (view === null || view === undefined || input?.lpEquity === 0n ? null : worthOf(units!, mark));
@@ -129,7 +129,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
           {closesOnly && !ended ? <p className="mt-2 text-warn">{openBlockLine(it) ?? "No new positions now: traders can only close."}</p> : null}
           {lpSigned !== null ? <div className="mt-3 border-t border-line pt-3"><PriceRisk name={name} lpSigned={lpSigned} mark={mark} worth={pool} /></div> : null}
         </Card>
-        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} waits={mine ? feesOf(mine).toVault : 0n} chart={line && line.length > 1 ? <div className="mt-3 border-t border-line pt-3"><p className="flex items-center gap-1 text-label text-soft">Against traders <HelpOnLine /></p><AgainstChart points={line} /></div> : null} /> : null}
+        {lp ? <Result sent={sent} pool={pool} worth={worth} lpPortfolio={lpPortfolio} launcher={ctx?.dep.launcher?.program.toBase58() ?? null} fees={fees} waits={mine ? feesOf(mine).toVault : 0n} chart={<AgainstLine line={line} />} /> : null}
         <Card title="Against the vault" testid="creator-against" className="max-lg:order-4">
           <div className="px-3 pb-2">
             <Facts>

@@ -4,14 +4,15 @@
 import { useMemo, useState } from "react";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useIndexerTrades } from "@/hooks/lean/useLeanIndexer";
+import { noTrade, withRow, type Traded } from "@/lib/engine/index/trade-rows";
 import { ButtonLink, Card, Chip, DataTable, Empty, Notice, Page, Rows, Segmented, type Column, type SortState } from "../../kit";
 import { ago, shortKey } from "../ui";
 
 type SortKey = "volume" | "trades";
-interface Row { trader: string; volume: number; trades: number; markets: number; last: string | undefined }
+interface Row { trader: string; /** null = one of the trades has no size or price */ volume: number | null; trades: number; markets: number; last: string | undefined }
 type Ranked = Row & { rank: number };
 
-const money = (v: number): string => `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+const money = (v: number | null): string => (v === null ? "–" : `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`);
 
 export default function LeanLeaderboard() {
   const w = useWalletCompat();
@@ -21,19 +22,17 @@ export default function LeanLeaderboard() {
   const sort = order.id as SortKey;
   const rows = useMemo<Ranked[] | undefined>(() => {
     if (!t.rows) return undefined;
-    const by = new Map<string, { volume: number; trades: number; markets: Set<string>; last?: string }>();
+    const by = new Map<string, { sum: Traded; markets: Set<string>; last?: string }>();
     for (const r of t.rows) {
-      if (!r.trader) continue;
-      const e = by.get(r.trader) ?? { volume: 0, trades: 0, markets: new Set<string>() };
-      const size = r.size === null ? 0 : Math.abs(Number(r.size)) / 1e6;
-      if (r.price !== null && Number.isFinite(size)) e.volume += size * r.price;
-      e.trades += 1;
+      if (!r.trader || noTrade(r)) continue; // closed by the program: not a trade of theirs
+      const e = by.get(r.trader) ?? { sum: { usd: 0, n: 0 }, markets: new Set<string>() };
+      e.sum = withRow(e.sum, r);
       e.markets.add(r.slab_address);
       if (r.created_at && (!e.last || Date.parse(r.created_at) > Date.parse(e.last))) e.last = r.created_at;
       by.set(r.trader, e);
     }
-    return [...by.entries()].map(([trader, e]) => ({ trader, volume: e.volume, trades: e.trades, markets: e.markets.size, last: e.last }))
-      .sort((a, b) => (sort === "volume" ? b.volume - a.volume || b.trades - a.trades : b.trades - a.trades || b.volume - a.volume))
+    return [...by.entries()].map(([trader, e]) => ({ trader, volume: e.sum.usd, trades: e.sum.n, markets: e.markets.size, last: e.last }))
+      .sort((a, b) => (sort === "volume" ? (b.volume ?? -1) - (a.volume ?? -1) || b.trades - a.trades : b.trades - a.trades || (b.volume ?? -1) - (a.volume ?? -1)))
       .map((r, i) => ({ ...r, rank: i + 1 }));
   }, [t.rows, sort]);
   const myRank = me && rows ? rows.findIndex((r) => r.trader === me) + 1 : 0;
