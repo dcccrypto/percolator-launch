@@ -99,6 +99,8 @@ function MarketAnalytics({ it }: { it: MarketItem }) {
           {t.enabled ? <Stat label="Volume 24h" testid="lean-analytics-volume" help="From the latest 500 trades."><Figure kind="money" whole v={soon(day && day.usd)} /></Stat> : null}
           {t.enabled ? <Stat label="Trades 24h" testid="lean-analytics-trades"><Count n={soon(day?.n)} /></Stat> : null}
         </Row>
+        {/* the figures of the last answer stay; without any the box below says why */}
+        {t.error && t.rows ? <p data-testid="lean-analytics-trades-error" className="px-4 pb-4 text-soft">{t.error}</p> : null}
       </div>
       {!t.enabled ? <NoHistory /> : (
         <>

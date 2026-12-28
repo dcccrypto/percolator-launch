@@ -8,6 +8,7 @@ import { SWRConfig } from "swr";
 const state = vi.hoisted(() => ({
   items: [] as unknown[],
   trades: null as unknown[] | null,
+  tradesError: null as string | null,
   wallet: null as PublicKey | null,
   funds: [] as unknown[],
   params: {} as Record<string, string>,
@@ -25,7 +26,7 @@ vi.mock("@/components/wallet/ConnectButton", () => ({
   ConnectButton: () => <button type="button" data-testid="mock-connect-btn">Connect</button>,
 }));
 vi.mock("@/hooks/lean/useLeanIndexer", () => ({
-  useIndexerTrades: () => ({ rows: state.trades ?? undefined, error: null, enabled: state.trades !== null }),
+  useIndexerTrades: () => ({ rows: state.trades ?? undefined, error: state.tradesError, enabled: state.trades !== null || !!state.tradesError }),
   useIndexerEvents: () => ({ rows: state.trades ? [] : undefined, error: null, enabled: state.trades !== null }),
   tradeRowsOf: (x: { trades?: unknown }) => (Array.isArray(x.trades) ? x.trades : []),
 }));
@@ -95,6 +96,7 @@ afterEach(() => {
   cleanup();
   state.items = [];
   state.trades = null;
+  state.tradesError = null;
   state.wallet = null;
   state.funds = [];
   state.params = {};
@@ -116,6 +118,12 @@ describe("funding", () => {
 describe("analytics", () => {
   it("shows the warnings of a market to the eye", () => {
     state.items = [makeItem("RISKY", { unlisted: true, priceCheck: "far" })]; render(<LeanAnalytics />); const w = screen.getByTestId("market-warning"); expect(w.textContent).toBe("Warning: price is catching up · not listed"); expect(w.closest(".sr-only")).toBeNull();
+  });
+  it("says that the trades of a market are not read any more beside what was read before, and once", () => {
+    const it0 = makeItem("OLD"), a = it0.address.toBase58(), said = "Trade history is not reachable right now."; state.items = [it0]; state.tradesError = said;
+    state.trades = [{ tx_signature: "1", slab_address: a, size: "5000000", price: 2, created_at: new Date().toISOString(), side: "long", leg_index: 0 }]; const r = render(<LeanAnalytics market={a} />);
+    expect(screen.getByTestId("lean-analytics-trades").textContent).toContain("1"); expect(screen.getByTestId("lean-analytics-trades-error").textContent).toBe(said);
+    state.trades = null; r.rerender(<LeanAnalytics market={a} />); r.unmount(); render(<LeanAnalytics market={a} />); expect(screen.queryByTestId("lean-analytics-trades-error")).toBeNull(); expect(screen.getByTestId("lean-analytics-price").textContent).toContain(said);
   });
   it("writes the price of a very cheap token, not a dash", () => {
     const it0 = makeItem("MICRO", { markPrice: 1n }), a = it0.address.toBase58(), t = (price: number, ago: number) => ({ tx_signature: `${price}`, slab_address: a, size: "1000000", price, created_at: new Date(Date.now() - ago).toISOString(), side: "long", leg_index: 0 });
