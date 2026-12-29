@@ -11,7 +11,7 @@ import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { SeatClose, SeatTicket } from "@/components/lean/addons/SeatTicket";
-import { CALM_MS, __forgetSaidForTest } from "@/components/lean/addons/seat-ticket/aim";
+import { CALM_MS } from "@/components/lean/addons/seat-ticket/aim";
 import { tokenLimitText, tokensPer } from "@/lib/engine/per-token";
 import { fixtureLimits as F } from "../engine/addons/limits-fixture";
 
@@ -31,7 +31,7 @@ const money = (s: string | null): number => Number(/\$([\d,]+\.?\d*)/.exec(s ?? 
 const says = () => { const b = q("seat-submit"); if (!b || b.disabled) return null; const words = b.textContent!; return { words, kind: /^(Close|Flip|Buy|Short)/.exec(words)?.[1] ?? "?", usd: money(words), worst: text("seat-worst")!, pays: money(text("seat-pays")) }; };
 const down = () => { spot += 200; const b = q("seat-submit")!; fireEvent.pointerDown(b, { clientX: spot, clientY: spot }); return b; };
 beforeEach(() => { sent = []; acc.wallet = k(); acc.tokenBalance = 5_000n * U; clock += 1_000_000; vi.spyOn(performance, "now").mockImplementation(() => clock); vi.spyOn(HTMLElement.prototype, "getClientRects").mockImplementation(() => [{}] as unknown as DOMRectList); });
-afterEach(() => { cleanup(); __forgetTypedForTest(); __forgetSaidForTest(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); __forgetTypedForTest(); vi.restoreAllMocks(); });
 
 describe("the very order that stood there", () => {
   it("an opening: size, limit and money are those of the finger, also when the price has moved a little for the better", () => {
@@ -39,7 +39,7 @@ describe("the very order that stood there", () => {
     expect(sent).toHaveLength(1); expect(tokenLimitText(sent[0]!.worst, true, per)).toBe(said.worst); expect(Number((sent[0]!.qty * P) / U) / 1e6).toBeCloseTo(said.usd, 1); expect(sent[0]!.paid).toBe(100n * U);
   });
   it("an opening whose limit the price has passed: nothing goes, and no money before it", () => {
-    const r = render(<Page w={start} />); type("seat-money", "100"); clock += CALM_MS; const b = down(); r.rerender(<Page w={{ ...start, px: (P * 1019n) / 1000n }} />); fireEvent.click(b); expect(sent).toEqual([]); expect(text("seat-held")).toMatch(/nothing was sent/);
+    const r = render(<Page w={start} />); type("seat-money", "100"); clock += CALM_MS; const b = down(); r.rerender(<Page w={{ ...start, px: (P * 1019n) / 1000n }} />); fireEvent.click(b); expect(sent).toEqual([]); expect(text("seat-held")).toBe("The price has just moved past this order's limit, so nothing was sent. Look at it and press again.");
   });
   it("the size cost jumps under the finger (the vault is a tenth): the order would fill past its limit, so it is asked again", () => {
     const r = render(<Page w={start} />); type("seat-money", "500"); clock += CALM_MS; const said = says()!, b = down(); r.rerender(<Page w={{ ...start, lp: limits.lpEquity / 10n }} />); fireEvent.click(b); for (const o of sent) expect(tokenLimitText(o.worst, true, per)).toBe(said.worst);
@@ -55,17 +55,36 @@ describe("the very order that stood there", () => {
     const w = { ...start, held: U, free: 100n * U, buys: false }, r = render(<Page w={w} />); type("seat-size-input", "50"); clock += 5_000; expect(says()!.words).toBe("Close $50.00 of your long"); r.rerender(<Page w={{ ...w, here: false }} />); clock += 300; r.rerender(<Page w={{ ...w, held: (U * 4n) / 10n }} />); expect(says()!.kind).toBe("Flip");
     clock += 100; fireEvent.click(down()); expect(sent).toEqual([]); clock += CALM_MS; fireEvent.click(down()); expect(sent).toHaveLength(1);
   });
-  it("the line 'Close', which opens a sheet, becomes the whole close box by itself: a tap on its way closes nothing", () => {
-    const closed: number[] = [], w = { ...start, held: U, free: 100n * U }, page = (o: object = {}) => <SeatTicket it={item(w)} d={{ ...desk(w), close: async (_: bigint, s: number) => { closed.push(s); return true; }, ...o } as unknown as SeatDesk} buys setBuys={() => {}} onClose={() => {}} />, r = render(page()); clock += 5_000; expect(q("seat-open-close")).not.toBeNull(); r.rerender(page({ stuck: true })); clock += 100; const tap = () => { fireEvent.pointerDown(q("seat-close")!, { clientX: (spot += 200), clientY: spot }); fireEvent.click(q("seat-close")!); }; tap(); expect(closed).toEqual([]); expect(text("seat-close-held")).toMatch(/nothing was sent/); clock += CALM_MS; tap(); expect(closed).toEqual([100]);
+  it("the line of a position opens the sheet and is never the close itself, whatever has become of the close", () => {
+    const w = { ...start, held: U, free: 100n * U }, page = (o: object = {}, i: object = {}) => <SeatTicket it={{ ...item(w), ...i } as MarketItem} d={{ ...desk(w), ...o } as unknown as SeatDesk} buys setBuys={() => {}} />, r = render(page()), asked = { asked: true, forced: false, askQty: 0n, askTime: 0n, askSlot: 990n, ownSlot: 990n, keys: [], portfolio: at, seq: 1n }, v = desk(w).view!;
+    for (const [o, i, word] of [[{}, {}, null], [{ stuck: true }, {}, "not closed"], [{ byWallet: true }, {}, "servers away"], [{ view: { ...v, seat: asked } }, {}, "close is asked"], [{ view: { ...v, seat: { ...asked, askSlot: 700n, ownSlot: 700n } } }, {}, "close did not fill"], [{}, { status: 2, coreState: { ...F.market, maxOi: U, oiLong: U, oiShort: U, rawBasisLong: U, rawBasisShort: U, status: 2 } }, "has ended"], [{ stuck: true }, { unlisted: true }, "not closed"]] as const) {
+      r.rerender(page(o, i)); expect([text("seat-open-word"), !!q("seat-open-close"), document.querySelectorAll("[data-testid^=seat-close],[data-testid^=seat-ask],[data-testid=seat-clear]").length]).toEqual([word, true, 0]); }
   });
-  it("the market is taken from the list under the finger, and the close box is another one from one picture to the next: the part and the pause are kept", () => {
-    const closed: number[] = [], w = { ...start, held: U, free: 100n * U }, page = (o: Partial<World>, unlisted = false) => { const x = { ...w, ...o }; return <SeatTicket it={{ ...item(x), unlisted } as unknown as MarketItem} d={{ ...desk(x), close: async (_: bigint, s: number) => { closed.push(s); return true; } } as unknown as SeatDesk} buys setBuys={() => {}} />; }, r = render(page({}));
+  it("the market is taken from the list while a part is chosen: the same box, the same part, and a pause for the price", () => {
+    const closed: number[] = [], w = { ...start, held: U, free: 100n * U }, page = (o: Partial<World>, unlisted = false) => { const x = { ...w, ...o }; return <SeatClose it={{ ...item(x), unlisted } as unknown as MarketItem} d={{ ...desk(x), close: async (_: bigint, s: number) => { closed.push(s); return true; } } as unknown as SeatDesk} />; }, r = render(page({}));
     const tap = () => { fireEvent.pointerDown(q("seat-close")!, { clientX: (spot += 200), clientY: spot }); fireEvent.click(q("seat-close")!); }; fireEvent.click(q("seat-close-50")!); clock += 5_000; expect(text("seat-close")).toBe("Close 50%, $50.00"); const was = q("seat-close");
-    r.rerender(page({ px: (P * 9n) / 10n }, true)); expect(q("seat-close")).not.toBe(was); expect(text("seat-close")).toBe("Close 50%, $45.00"); clock += 100; tap(); expect(closed).toEqual([]); clock += CALM_MS; tap(); expect(closed).toEqual([50]);
+    r.rerender(page({ px: (P * 9n) / 10n }, true)); expect(q("seat-close")).toBe(was); expect(text("seat-close")).toBe("Close 50%, $45.00"); clock += 100; tap(); expect(closed).toEqual([]); clock += CALM_MS; tap(); expect(closed).toEqual([50]);
   });
   it("the same line pressed by the person, and its page goes as the sheet opens: the close in the sheet waits for nobody", () => {
     const closed: number[] = [], w = { ...start, held: U, free: 100n * U }, d = { ...desk(w), close: async (_: bigint, s: number) => { closed.push(s); return true; } } as unknown as SeatDesk, r = render(<SeatTicket it={item(w)} d={d} buys setBuys={() => {}} onClose={() => {}} />); clock += 5_000;
     fireEvent.click(q("seat-open-close")!); r.rerender(<></>); r.rerender(<SeatClose it={item(w)} d={d} />); clock += 450; fireEvent.pointerDown(q("seat-close")!, { clientX: (spot += 200), clientY: spot }); fireEvent.click(q("seat-close")!); expect(closed).toEqual([100]);
+  });
+  it.each([["a finger that slides off", (b: Element) => { fireEvent.pointerDown(b, { pointerId: 7, clientX: (spot += 200), clientY: spot }); fireEvent.pointerUp(document.body, { pointerId: 7 }); }], ["a finger that the page takes for a scroll", (b: Element) => { fireEvent.pointerDown(b, { pointerId: 7, clientX: (spot += 200), clientY: spot }); fireEvent.pointerCancel(b, { pointerId: 7 }); }], ["a key that is let go elsewhere", (b: Element) => { fireEvent.keyDown(b, { key: " " }); fireEvent.keyUp(document.body, { key: " " }); }]])("%s has begun nothing: a press by a switch or a screen reader later has the limit that stands there then", async (_, away) => {
+    const w = { ...start, held: U, free: 100n * U, buys: false }, page = (px: bigint) => <Page w={{ ...w, px }} />, r = render(page(P)); type("seat-size-input", "50"); clock += 5_000; away(q("seat-submit")!); await new Promise((x) => setTimeout(x, 600)); r.rerender(page((P * 1_015n) / 1_000n)); clock += 5_000;
+    fireEvent.click(q("seat-submit")!); expect(sent).toHaveLength(1); expect(tokenLimitText(sent[0]!.worst, false, per)).toBe(text("seat-worst")); expect(sent[0]!.worst).toBeGreaterThan((P * 98n) / 100n);
+  });
+  it.each([["Space is held and another key goes up", (b: Element) => { fireEvent.keyDown(b, { key: " " }); fireEvent.keyUp(b, { key: "Shift" }); }], ["a finger is down and another one goes up", (b: Element) => { fireEvent.pointerDown(b, { pointerId: 7, clientX: (spot += 200), clientY: spot }); fireEvent.pointerUp(document.body, { pointerId: 8 }); }],
+    ["a finger slid off and is down again within half a second", (b: Element) => { for (const up of [true, false]) { fireEvent.pointerDown(b, { pointerId: 7, clientX: (spot += 200), clientY: spot }); if (up) fireEvent.pointerUp(document.body, { pointerId: 7 }); } }]])("%s: it is still down, and what was said then is what is sent", async (_, press) => {
+    const w = { ...start, held: U, free: 100n * U, buys: false }, page = (px: bigint) => <Page w={{ ...w, px }} />, r = render(page(P)); type("seat-size-input", "50"); clock += 5_000; const said = text("seat-worst"); press(q("seat-submit")!); await new Promise((x) => setTimeout(x, 600)); r.rerender(page((P * 1_015n) / 1_000n)); expect(text("seat-worst")).not.toBe(said);
+    fireEvent.click(q("seat-submit")!); expect(tokenLimitText(sent[0]!.worst, false, per)).toBe(said);
+  });
+  it("a click that comes a moment after the finger went up is still its press", async () => {
+    const w = { ...start, held: U, free: 100n * U, buys: false }, page = (px: bigint) => <Page w={{ ...w, px }} />, r = render(page(P)); type("seat-size-input", "50"); clock += 5_000; const said = text("seat-worst"), b = q("seat-submit")!; fireEvent.pointerDown(b, { pointerId: 7, clientX: (spot += 200), clientY: spot }); fireEvent.pointerUp(b, { pointerId: 7 }); r.rerender(page((P * 1_015n) / 1_000n)); await new Promise((x) => setTimeout(x, 100));
+    fireEvent.click(b); expect(tokenLimitText(sent[0]!.worst, false, per)).toBe(said);
+  });
+  it("what the person turns or types while the button is off is no change of its own: no pause", () => {
+    const r = render(<Page w={start} />); type("seat-money", "100"); clock += 5_000; r.rerender(<Page w={{ ...start, buys: false }} />); clock += 50; fireEvent.click(down()); expect(sent).toMatchObject([{ buys: false }]); sent = [];
+    r.rerender(<Page w={{ ...start, room: 1n }} />); expect(q("seat-submit")!.disabled).toBe(true); type("seat-money", "50"); clock += 5_000; r.rerender(<Page w={start} />); clock += 50; fireEvent.click(down()); expect(sent).toMatchObject([{ paid: 50n * U }]);
   });
   it("a double tap that is held back is called one", () => {
     render(<><button data-testid="bar">Long</button><Page w={start} /></>); type("seat-money", "100"); clock += 5_000; const t = (id: string) => { fireEvent.pointerDown(q(id)!, { clientX: 5, clientY: 5 }); fireEvent.click(q(id)!); }; t("bar"); clock += 200; t("seat-submit"); expect(sent).toEqual([]); expect(text("seat-held")).toBe("That was the second tap of a double tap, so nothing was sent. Press again.");
@@ -102,7 +121,7 @@ describe("whatever changes, in any order: what was said is what is sent, or noth
         }
       }
       // nobody is kept waiting: when nothing changes any more, a press on a button that is on goes out
-      clock += 5_000; if (says()) { sent = []; fireEvent.click(down()); if (sent.length !== 1) bad.push(`${run}: held back, "${says()?.words}" ${text("seat-held")}`); } cleanup(); __forgetTypedForTest(); __forgetSaidForTest(); acc.tokenBalance = 5_000n * U;
+      clock += 5_000; if (says()) { sent = []; fireEvent.click(down()); if (sent.length !== 1) bad.push(`${run}: held back, "${says()?.words}" ${text("seat-held")}`); } cleanup(); __forgetTypedForTest(); acc.tokenBalance = 5_000n * U;
     }
     if (process.env.PRESS_LOG) appendFileSync(process.env.PRESS_LOG, `the order box, runs ${part}, ${part + 4} ... below ${runs}: ${JSON.stringify({ ...n, wrong: bad.length })}\n`); expect(bad.slice(0, 12)).toEqual([]); expect(Math.min(n.went, n.Close, n.Flip, n.paid, n.calm)).toBeGreaterThan(0);
   }, 120_000);

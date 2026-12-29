@@ -24,7 +24,7 @@ import { mayFast, paysOut, poolAlive, slotHere, ownWish } from "@/lib/engine/add
 import { ASKED, ASKED_YOURS, ASKED_FLAT, ENDED, FORCED, FORCED_ALL, NO_PRICE_ENDS, NOTHING_LEFT, NOT_IN_TIME, POOL_NOT_IN_TIME, ASK_STAYS, noPriceYet, endsIn, OWED, owedText, OWED_ENDS, OWED_NO_PRICE, CONSENT, awayText, underText } from "@/lib/engine/addons/seat/words";
 import { marketLeverage, moneyFor, roomLeft, tenths, whyNoMore } from "@/lib/engine/addons/seat/leverage";
 import { closeFacts, useClosePress, useSeatMoney, type CloseFacts, type CloseItem, type MoneyItem } from "./seat-ticket/close";
-import { guards, useAim, usePart, type Aim, type Held } from "./seat-ticket/aim";
+import { guards, useAim, type Aim, type Held, type Kind } from "./seat-ticket/aim";
 import { useSeatOrder } from "./seat-ticket/order";
 import { poolSide } from "./seat-ticket/pool";
 import { nearCent, stopSaid, typedFault } from "./seat-ticket/typed";
@@ -43,17 +43,15 @@ const shareOf = (v: bigint, p: number): string => formatUnits(p >= 100 ? v : ((v
 const ACCOUNT_SOL = rentSol(SEAT_SIZE, PORTFOLIO_SIZE, 80).toFixed(3);
 /** the position as the positions table shows it */
 export type ShownRow = Pick<PositionRow, "side" | "notional" | "since" | "pnl" | "leverX10">;
-export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** the money already here, between the side and the size */ money?: ReactNode; /** this side is full: where the same token still has room */ elsewhere?: ReactNode; /** what became of a press is said in a toast by the page (terminal/order-toast.ts): not a second time here */ quiet?: boolean; /** told what the button said when it was pressed */ onSend?: (words: string) => void; /** opens the close, which has a sheet of its own: the box then only says that there is a position */ onClose?: () => void }> = ({ it, row, d, buys, setBuys, money: moneyRow, quiet: silent, onSend, onClose, elsewhere }) => {
+export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** the money already here, between the side and the size */ money?: ReactNode; /** this side is full: where the same token still has room */ elsewhere?: ReactNode; /** what became of a press is said in a toast by the page (terminal/order-toast.ts): not a second time here */ quiet?: boolean; /** told what the button said when it was pressed */ onSend?: (words: string) => void; /** opens the close, which has a sheet of its own: the box only says that there is a position */ onClose?: () => void }> = ({ it, row, d, buys, setBuys, money: moneyRow, quiet: silent, onSend, onClose = () => {}, elsewhere }) => {
   const o = useSeatOrder({ it, d, buys });
   const { stepQ, a, faucet, connected, late, box, cashBox, inUsd, per, px, asset, view, noSeat, pos, held, base, walletMoney, chosen, paying, short, max, size, q, notional, range, x, bet, lever, adds, added, turns, was, all, after, over, room, worst, cost, from, busy, gate, stop, why, away, canSend, send, typeSize, setLever, swap, takeShare, moneyBox, liq, go, sending, said, closing, lost, flip, press: named, shown, reach, behind } = o;
   const [l, s] = [poolSide(it, d.lane, true), poolSide(it, d.lane, false)];
   // the first press also lets this browser send orders here: said under "More about this order". That another device loses its place for it stays in sight
   const asks = view !== undefined && d.knows && !d.mayTrade && !away, uses = shown?.uses ?? 0n;
-  // what stands above the button at the press keeps its height when the order is through and the box is empty again: the button must not move under a finger
-  const roomAt = useRef<HTMLDivElement>(null), of = `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, [kept, setKept] = useState<{ of: string; high: number } | null>(null);
   /** what the button says, and all that a press on it sends (seat-ticket/aim.ts) */
-  const aim = useAim(canSend ? { kind: adds ? "open" : flip ? "turn" : "close", at: of, buys, q: q ?? 0n, turns, opens: added, pays: paying, usd: notional ?? 0n, px: base, worst: worst ?? undefined, ...(adds || flip ? { fill: cost?.px } : {}), of: behind, words: named } : null, `${buys} ${moneyBox.text} ${box.text ?? ""} ${x}`, "order");
-  const press = () => { const order = aim.up(); if (!order) return; if (roomAt.current) setKept({ of, high: roomAt.current.offsetHeight }); onSend?.(order.words ?? named); send(order); };
+  const aim = useAim(canSend ? { kind: adds ? "open" : flip ? "turn" : "close", at: `${it.address.toBase58()}:${a.wallet?.toBase58() ?? ""}`, buys, q: q ?? 0n, turns, opens: added, pays: paying, usd: notional ?? 0n, px: base, worst: worst ?? undefined, ...(adds || flip ? { fill: cost?.px } : {}), of: behind, words: named } : null, `${buys} ${moneyBox.text} ${box.text ?? ""} ${x}`, true);
+  const press = () => { const order = aim.up(); if (!order) return; onSend?.(order.words ?? named); send(order); };
   // a wallet that does not say its network shows it by the way it refuses
   const { networkWarning, reportTxError, clearNetworkWarning } = useWalletNetworkGuard(), tone = d.status?.tone, told = d.status?.text;
   useEffect(() => { if (tone === "bad" && told) reportTxError(told); else if (tone === "good") clearNetworkWarning(); }, [tone, told, reportTxError, clearNetworkWarning]);
@@ -80,7 +78,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
     <section data-testid="seat-ticket" aria-label="Order" className="flex flex-col gap-2.5 bg-panel p-3 md:rounded-panel">
       <div><h2 className="font-semibold">Closes only</h2><p data-testid="seat-stop" className="mt-1 text-soft">Nothing new can be opened in this market.</p></div>
       {moneyRow}
-      {!pos ? <ButtonLink href="/markets" full>Other markets</ButtonLink> : onClose ? <SeatCloseLine it={it} d={d} onClose={onClose} row={row} /> : <SeatClose it={it} d={d} />}
+      {!pos ? <ButtonLink href="/markets" full>Other markets</ButtonLink> : <SeatCloseLine it={it} d={d} onClose={onClose} row={row} />}
       {d.under && (!pos || d.under.two || d.under.forced) && <Notice tone="warn" testid="seat-under">{underText(d.under, closeLineOf({ ...it, bySeat: true }), per, asset)} <a className="underline" href={explorerTx(d.under.sig)} target="_blank" rel="noreferrer">View</a></Notice>}
       {d.status && (silent ? <div hidden data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage}>{d.status.text}</div> : <SeatStatusLine d={d} />)}
       <div className="border-t border-line pt-2.5"><PoolMeter testid="seat-pool" pool={it.limitsInput?.lpEquity ?? null} longUsed={l.used} longRoom={l.room} shortUsed={s.used} shortRoom={s.room} /></div>
@@ -90,19 +88,15 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   return (
     <section data-testid="seat-ticket" aria-label="Order" className="flex flex-col gap-2.5 bg-panel p-3 md:rounded-panel">
       <Segmented label="Side" value={buys ? "long" : "short"} onChange={(x) => setBuys(x === "long")} options={[{ id: "long", label: "Long", tone: "long", testid: "seat-side-long", hint: "Key L", disabled: box.locked }, { id: "short", label: "Short", tone: "short", testid: "seat-side-short", hint: "Key S", disabled: box.locked }]} />
-      <div ref={roomAt} data-testid="seat-room-above" className="flex flex-col gap-2.5" style={kept?.of === of ? { minHeight: kept.high } : undefined}>
+      {/* as high as an opening or a close can be, and no row of it wraps, whatever the figures: the button under it has one place. What comes and goes by itself stands below that */}
+      <div data-testid="seat-room-above" className="flex min-h-[347px] flex-col gap-2.5 max-md:min-h-[353px]">
       {adds ? <>
         <div className="flex flex-col gap-1.5">
           <Field id="seat-money" label="Amount" testid="seat-money" unit="USDC" placeholder="0" room note={connected ? (a.tokenBalance == null ? "…" : `Wallet ${usd(walletMoney)}`) : undefined} value={sending && shown ? formatUnits(shown.uses, 6, 2) : moneyBox.text} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={moneyBox.usable > 0n ? () => moneyBox.type(formatUnits(moneyBox.usable, 6, 2)) : undefined} maxTestid="seat-money-max"
-            error={typedFault(moneyBox.text) ?? (short ? `You have ${usd(moneyBox.usable)} to use.` : undefined)} errorTestid={short || typedFault(moneyBox.text) ? "seat-money-short" : "seat-money-from"} hint={connected && moneyBox.freeHere > 0n ? `${usd(moneyBox.freeHere)} waits here and is used first.${chosen !== null && chosen < moneyBox.freeHere ? " All of it stands behind this position, not only what you type: send the rest to your wallet first if you want to keep it apart." : ""}` : undefined} />
+            error={typedFault(moneyBox.text) ?? (short ? `You have ${usd(moneyBox.usable)} to use.` : undefined)} errorTestid={short || typedFault(moneyBox.text) ? "seat-money-short" : "seat-money-from"} hint={connected && moneyBox.freeHere > 0n ? `${usd(moneyBox.freeHere)} waits here and is used first.` : undefined} />
           <Quick label="A share of your money" disabled={moneyBox.locked || moneyBox.usable <= 0n} items={[25, 50, 75, 100].map((p) => ({ label: p === 100 ? "All" : `${p}%`, testid: `seat-money-pct-${p}`, say: p === 100 ? "All of your money" : `${p}% of your money`, onPick: () => moneyBox.type(shareOf(moneyBox.usable, p)) }))} />
-          {faucet.enabled && connected && (walletMoney === 0n || !!faucet.msg) && moneyBox.freeHere === 0n && a.tokenBalance != null && (
-            <div className="flex flex-wrap items-center gap-2 text-label text-soft">
-              <Button size="s" kind="act" data-testid="seat-faucet" busy={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>{faucet.msg}
-            </div>
-          )}
         </div>
-        {range ? <LeverSlider label={held !== 0n ? "Leverage of what you add" : undefined} max={range.max} chosen={x} now={shown?.lev ?? null} over={over} disabled={box.locked} market={market ?? undefined} why={atEnd} none={noLever} onPick={setLever} /> : null}
+        {range && !noLever ? <LeverSlider label={held !== 0n ? "Leverage of what you add" : undefined} max={range.max} chosen={x} now={shown?.lev ?? null} over={over} disabled={box.locked} market={market ?? undefined} why={atEnd} onPick={setLever} /> : null}
       </> : (
         <div className="flex flex-col gap-1.5">
           <Field id="seat-size" label={`How much of your ${was}`} testid="seat-size-input" placeholder="0" value={size} readOnly={box.locked} onChange={typeSize} room
@@ -115,41 +109,45 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         </div>
       )}
 
-      {/* always there, so that the button stays where it is when the box empties */}
-      <Facts boxed>
+      <Facts boxed className="mt-auto whitespace-nowrap [&_dd]:flex-nowrap [&_dd>span+span]:truncate">
         {adds ? <Fact label={held !== 0n ? "Adds to your position" : "Position"} testid="seat-size" sub={q ? <>≈ {tokenQtyText(q, per)} {asset}</> : undefined}>{notional ? usd(nearCent(notional)) : "–"}</Fact> : null}
-        {inAll && held !== 0n ? <Fact label="In all" testid="seat-size-all" sub={leverText(tenths(inAll.levX100))}>{usd(inAll.value)}</Fact> : null}
         <Fact label={closing ? "You get out at" : "You get in at"} testid="seat-expected" sub={cost ? <span data-testid="seat-off" title={`${offText(cost, buys)}. The price can move until it fills`} className={cost.offBps !== 0n && !closing ? "text-warn" : undefined}>{cost.offBps === 0n ? "" : cost.offBps > 0n === buys ? "+" : "−"}{pct(cost.offBps < 0n ? -cost.offBps : cost.offBps)}</span> : undefined}>{cost ? <>{from}{px(cost.px)}</> : "–"}</Fact>
         <Fact label={closing ? "Cost to close" : flip ? "Cost of this order" : "Cost to open"} testid="seat-cost">{cost ? <><span className="text-soft">{from}{pct(cost.totalBps)}</span>{q ? <><span className="text-soft"> · </span>{usd(cost.usd)}</> : null}</> : "–"}</Fact>
-        {lost && <Fact label={liq === "none" ? "Liquidation price" : "Liquidation at"} testid="seat-liq">{adds && held !== 0n && liq !== null && pos?.health ? `${pos.health.liqPrice === null ? "none" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "none" : px(liq)}</Fact>}
+        {(adds || lost) && <Fact label={liq === "none" ? "Liquidation price" : "Liquidation at"} testid="seat-liq">{adds && held !== 0n && liq !== null && pos?.health ? `${pos.health.liqPrice === null ? "none" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "none" : px(liq)}</Fact>}
         {/* what the wallet will show, to the cent: the fees are inside the amount, the SOL is on top of it and comes back */}
-        {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={paying > 0n && !short && q ? "fees included" : undefined}>{uses > 0n && !short && q ? usd(paying) : "–"}</Fact> : null}
-        {closing && gets !== null ? <Fact label="You get about" testid="seat-gets" sub="in your wallet">{usd(gets.out)}</Fact> : null}
-        {closing && gets && gets.owed >= 10_000n ? <div data-testid="seat-gets-owed" className="text-right text-label text-soft">{owedText(gets.owed)}</div> : null}
-        {adds && noSeat && connected ? <div data-testid="seat-rent" className="text-right text-label text-soft">and about {ACCOUNT_SOL} SOL, most of it comes back</div> : null}
+        {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={paying > 0n && !short && q ? <span className="font-sans">with fees</span> : undefined}>{uses > 0n && !short && q ? usd(paying) : "–"}</Fact> : null}
+        {closing ? <Fact label="You get about" testid="seat-gets" sub="in your wallet">{gets ? usd(gets.out) : "–"}</Fact> : null}
         <div className="flex items-center justify-end gap-1 text-label text-soft"><span data-testid="seat-cost-parts" className="tabular-nums">{cost ? <>spread {(Number(cost.spreadBps) / 100).toFixed(2)}% + <span className={cost.crowdBps > 0n ? "text-warn" : undefined}>size cost {(Number(cost.crowdBps) / 100).toFixed(2)}%</span> + fee {pct(cost.feeBps)}</> : "–"}</span>{cost ? <Help label={SIZE_COST} testid="seat-size-cost-more" align="right">{sizeHelp}</Help> : null}</div>
       </Facts>
       </div>
 
       {!connected ? <div className="[&_button]:w-full"><ConnectButton /></div> : (
-        <div>
-          {asks ? <Loses d={d} /> : null}
+        <div className="relative">
           {/* it may grow with its words; being busy changes neither (kit) */}
           <Button kind={buys ? "long" : "short"} size="l" full data-testid="seat-submit" className="h-auto! min-h-11 scroll-mb-20 whitespace-normal py-2 [&_.truncate]:whitespace-normal" disabled={!canSend} why={canSend || sending ? null : why} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : d.mayTrade && paying === 0n ? "Sending" : "Confirm in wallet"} {...guards(aim)} onClick={press}>{sending ? said.current : go}</Button>
           <HeldBack why={aim.held} testid="seat-held" />
-          {flip && !stop && <p data-testid="seat-flip" className="mt-1.5 text-label text-warn">{flip}</p>}
-          <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
-          {/* below the button: it comes and goes with the price, and must not move it under a finger */}
-          {stop && !(it.walletUnknown && view === undefined && !late) && <p data-testid="seat-stop" className="mt-1.5 text-label text-warn">{stopSaid(stop, inUsd && max !== null && max > 0n ? usd((max * base) / 1_000_000n) : null)}</p>}
-          {moneyBox.less !== null && !moneyBox.locked ? <Button size="s" className="mt-1.5" data-testid="seat-use-less" onClick={() => moneyBox.type(formatUnits(moneyBox.less!, 6, 2))}>Put in {usd(moneyBox.less)}</Button> : null}
-          {networkWarning && <p data-testid="seat-wrong-network" role="alert" className="mt-1.5 text-label text-warn">{networkWarning}</p>}
         </div>
       )}
-      {/* with a wallet or without: whoever looks at a full side sees where there is room */}
-      {elsewhere && <p className="text-label">{elsewhere}</p>}
-      {onClose ? <SeatCloseLine it={it} d={d} onClose={onClose} row={row} /> : <SeatClose it={it} d={d} />}
+      <SeatCloseLine it={it} d={d} onClose={onClose} row={row} />
       {/* the money that lies here: to take it out, or to put more behind a position without an order. What an order takes is chosen above */}
       {moneyRow}
+      {/* below the buttons: all of this comes and goes with the price and the account, and must not move them under a finger */}
+      {connected && <div className="flex flex-col items-start gap-1.5 empty:hidden">
+        {moneyBox.less !== null && !moneyBox.locked ? <Button size="s" data-testid="seat-use-less" onClick={() => moneyBox.type(formatUnits(moneyBox.less!, 6, 2))}>Put in {usd(moneyBox.less)}</Button> : null}
+        {adds && faucet.enabled && (walletMoney === 0n || !!faucet.msg) && moneyBox.freeHere === 0n && a.tokenBalance != null ? <div className="flex flex-wrap items-center gap-2 text-label text-soft"><Button size="s" kind="act" data-testid="seat-faucet" busy={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>{faucet.msg}</div> : null}
+        {adds && noSeat ? <p data-testid="seat-rent" className="text-label text-soft">A first order here also takes about {ACCOUNT_SOL} SOL, most of it comes back.</p> : null}
+        {inAll && held !== 0n ? <p className="text-label text-soft">Your position is then <span data-testid="seat-size-all" className="fig">{usd(inAll.value)}</span>, {leverText(tenths(inAll.levX100))}</p> : null}
+        {closing && gets && gets.owed >= 10_000n ? <p data-testid="seat-gets-owed" className="text-label text-soft">{owedText(gets.owed)}</p> : null}
+        {adds && chosen !== null && chosen < moneyBox.freeHere ? <p className="text-label text-soft">All of the money here stands behind this position, not only what you type: send the rest to your wallet first if you want to keep it apart.</p> : null}
+        {noLever ? <p data-testid="seat-lever-none" className="text-label text-warn">{noLever}</p> : null}
+        {asks ? <Loses d={d} /> : null}
+        {flip && !stop && <p data-testid="seat-flip" className="text-label text-warn">{flip}</p>}
+        <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
+        {stop && !(it.walletUnknown && view === undefined && !late) && <p data-testid="seat-stop" className="text-label text-warn">{stopSaid(stop, inUsd && max !== null && max > 0n ? usd((max * base) / 1_000_000n) : null)}</p>}
+        {networkWarning && <p data-testid="seat-wrong-network" role="alert" className="text-label text-warn">{networkWarning}</p>}
+      </div>}
+      {/* with a wallet or without: whoever looks at a full side sees where there is room */}
+      {elsewhere && <p className="text-label">{elsewhere}</p>}
       {d.under && (!pos || d.under.two || d.under.forced) && <Notice tone="warn" testid="seat-under">{underText(d.under, closeLineOf({ ...it, bySeat: true }), per, asset)} <a className="underline" href={explorerTx(d.under.sig)} target="_blank" rel="noreferrer">View</a></Notice>}
       {d.status && (silent ? <div hidden data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage}>{d.status.text}</div> /* read by the journeys (e2e); people and screen readers have the toast */ : <SeatStatusLine d={d} />)}
 
@@ -175,8 +173,8 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   );
 };
 
-/** below the button, which it must not move */
-const HeldBack: FC<{ why: Held; testid: string }> = ({ why, testid }) => why ? <p data-testid={testid} role="alert" className="mt-1.5 text-label text-soft">{why === "twice" ? "That was the second tap of a double tap, so nothing was sent. Press again." : "The button had just changed, so nothing was sent. Look at it and press again."}</p> : null;
+/** over what stands below the button, for a few seconds: it moves nothing */
+const HeldBack: FC<{ why: Held; testid: string }> = ({ why, testid }) => why ? <p data-testid={testid} role="alert" className="absolute inset-x-0 top-full z-10 mt-1 rounded-btn border border-line-strong bg-raised px-2.5 py-1.5 text-label">{why === "twice" ? "That was the second tap of a double tap, so nothing was sent. Press again." : why === "past" ? "The price has just moved past this order's limit, so nothing was sent. Look at it and press again." : "The button had just changed, so nothing was sent. Look at it and press again."}</p> : null;
 
 export const SeatStatusLine: FC<{ d: Pick<SeatDesk, "status"> }> = ({ d }) => d.status ? (
   <div data-testid="seat-status" data-kind={d.status.tone} data-stage={d.status.stage} role="status" aria-live="polite" className={`rounded-btn border px-3 py-2 text-label ${d.status.tone === "bad" ? "border-short/40 text-short" : d.status.tone === "good" ? "border-line text-long" : "border-line text-soft"}`}>
@@ -185,135 +183,97 @@ export const SeatStatusLine: FC<{ d: Pick<SeatDesk, "status"> }> = ({ d }) => d.
   </div>
 ) : null;
 
-/** the token's pool is far from the price on the page: what a close pays now, and a second press. The price in the button is the one that is agreed to */
-const FarClose: FC<{ share: 25 | 50 | 100; base: bigint; mark: bigint; worth: bigint; buys: boolean; per: Per; d: SeatDesk; aim: Aim }> = ({ share, base, mark, worth, buys, per, d, aim }) => {
-  const px = (v: bigint) => tokenPxText(v, per);
-  const at = useRef<HTMLDivElement>(null), off = d.busy !== null && !d.outWaits, first = useAim(off ? null : aim, String(share), "far");
-  useEffect(() => { at.current?.scrollIntoView?.({ block: "nearest" }); }, []); // the row's Close can be a screen away
-  return (
-    <div ref={at} data-testid="seat-far" role="alert">
-      <Notice tone="warn">
-        The token&apos;s own pool is at {px(base)}, {buys ? "above" : "below"} the {px(mark)} shown here, which has not caught up. Closing {share === 100 ? "everything" : `${share}%`} now fills near {px(base)}, about {usd(worth)}.
-        <span className="mt-2 flex flex-wrap gap-2">
-          <Button size="s" data-testid="seat-far-yes" disabled={off} {...guards(first)} onClick={() => { const order = first.up(); if (order) void d.close(mark, order.part, order.px, order.px); }}>Close near {px(base)}</Button>
-          <Button size="s" data-testid="seat-far-no" disabled={off} onClick={d.dropFar}>Keep it</Button>
-        </span>
-        <HeldBack why={first.held} testid="seat-far-held" />
-      </Notice>
-    </div>
-  );
-};
-
-/** opening and closing are two moods: in the order box a position is one line. Only where something has to be done about it (the servers are away, a close is asked for or did not come) does the whole of it stand here */
+/** opening and closing are two moods: in the order box a position is one line, whatever is to be said about it. What can be done with it is in its sheet, and only there */
 const SeatCloseLine: FC<{ it: CloseItem; d: SeatDesk; onClose: () => void; row?: ShownRow }> = ({ it, d, onClose, row }) => {
-  const f = closeFacts(it, d), whole = !!f && (f.steps.includes("clear") || f.s.asked || f.byWallet || f.winners || f.endIn !== undefined || !!d.stuck);
-  // its button only opens the sheet. When the whole of it comes in its place by itself, a tap on its way to this one closes nothing
-  useAim(f && !whole ? { kind: "sheet", at: d.view!.address.toBase58(), buys: f.buys, q: 0n, turns: 0n, opens: 0n, pays: 0n } : null, "", "close");
-  if (!f) return null;
-  if (whole) return <SeatClose it={it} d={d} />;
+  const f = closeFacts(it, d); if (!f) return null;
   // the row of the positions table, where there is one: what a close would come to stands in its sheet
-  const of = row && row.side === f.pos.side ? row : null, worth = of ? of.notional : f.worth(100), gain = of ? of.since?.pnl ?? of.pnl : f.comes;
+  const of = row && row.side === f.pos.side ? row : null, worth = of ? of.notional : f.worth(100), gain = of ? of.since?.pnl ?? of.pnl : f.comes, word = f.steps.includes("clear") ? "has ended" : f.steps.includes("again") ? "close did not fill" : f.s.asked ? "close is asked" : f.byWallet ? "servers away" : d.stuck ? "not closed" : null;
   return (
     <div data-testid="seat-open-line" className="flex items-center justify-between gap-3 border-t border-line pt-2">
-      <span className="min-w-0 truncate"><span className={`font-semibold ${f.pos.side === "long" ? "text-long" : "text-short"}`}>{f.pos.side === "long" ? "Long" : "Short"}</span> <span data-testid="seat-open-worth" className="fig">{moneyText(worth)}</span>{gain !== null ? <span data-testid="seat-open-gain" className="fig ml-2" style={{ color: pnlTone(gain) }}>{pnlText(gain)}</span> : null}</span>
-      <Button size="s" data-testid="seat-open-close" busy={d.busy === "close"} busyText="Closing" disabled={f.off} onClick={onClose}>Close</Button>
+      <span className="min-w-0 truncate"><span className={`font-semibold ${f.pos.side === "long" ? "text-long" : "text-short"}`}>{f.pos.side === "long" ? "Long" : "Short"}</span> <span data-testid="seat-open-worth" className="fig">{moneyText(worth)}</span>{word ? <span data-testid="seat-open-word" className="ml-2 text-warn">{word}</span> : gain !== null ? <span data-testid="seat-open-gain" className="fig ml-2" style={{ color: pnlTone(gain) }}>{pnlText(gain)}</span> : null}</span>
+      <Button size="s" data-testid="seat-open-close" busy={d.busy === "close"} busyText="Closing" disabled={f.off} onClick={onClose}>{word ? "Show" : "Close"}</Button>
     </div>
   );
 };
 
-/** close: at once through the servers, else on the chain with the wallet */
-export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it: itNow, d: desk }) => {
-  const { it, d } = useClosePress(itNow, desk), f = closeFacts(it, d);
-  if (!f) return null;
-  return <CloseBox it={it} d={d} f={f} />;
-};
-const CloseBox: FC<{ it: CloseItem; d: SeatDesk; f: CloseFacts }> = ({ it, d, f }) => {
-  const { per, px, pos, s, steps, endIn, ended, buys, base, worst, askLimit, off, gap, far, way, worth, winners, cost, byWallet, dark, so, comes, at, entry } = f;
-  // all of it, until somebody chooses a part. A part that the servers would not take is not offered
-  const parts = ([25, 50, 100] as const).filter((x) => x === 100 || !partTooSmall(worth(x), d.lane.minUsd)), [picked, setShare] = usePart(d.view!.address.toBase58(), `${d.view!.seat.seq}:${pos.side}:${pos.size}`), share = picked, /** the price has made the chosen part too small: it never becomes all of it by itself */ tiny = !byWallet && !parts.includes(picked), box = useRef<HTMLDivElement>(null);
+/** a button of the close box, and what a press on it does with the order that it said */
+interface Act { id: string; words: string; aim: Aim | null; busy?: boolean; busyText?: string; go: (order: Aim) => void }
+type Part = 25 | 50 | 100;
+/** the three places for a button in the close box, and what stands in each now */
+function actsOf(it: CloseItem, d: SeatDesk, f: CloseFacts, share: Part): { main: Act | null; left: Act | null; right: Act | null; parts: Part[]; /** the servers can close it now */ fast: boolean; far: boolean; tiny: boolean } {
+  const { px, pos, s, steps, ended, buys, base, askLimit, gap, worth, byWallet, dark } = f, at = d.view!.address.toBase58(), is = (x: (typeof steps)[number]) => steps.includes(x);
+  const plain = (kind: Kind): Aim => ({ kind, at, buys, q: 0n, turns: 0n, opens: 0n, pays: 0n });
   /** what a press closes: so much of the position at the price that is said. A position that got smaller elsewhere is closed as far as it is still there; one that grew, or stands on the other side by now, is not what was pressed for */
-  const closes = (part: 25 | 50 | 100, at_: bigint): Aim => ({ kind: "close", at: d.view!.address.toBase58(), buys, q: (pos.size * BigInt(part)) / 100n, turns: 0n, opens: 0n, pays: 0n, usd: worth(part), px: at_, part }), /** the wallet's close: all of it, at the limit that stands beside it */ byAsk: Aim = { ...closes(100, askLimit ?? 0n), kind: "ask" };
-  const first = useAim(off || tiny ? null : byWallet ? byAsk : closes(share, base), String(share), "close"), ask = useAim(off ? null : byAsk, "", "ask"), wallet = (order: Aim | null) => { if (order) void d.askClose(order.px || undefined); }, asks = { disabled: off, busy: d.busy === "ask", ...guards(ask), onClick: () => wallet(ask.up()) }, askHeld = <HeldBack why={ask.held} testid="seat-ask-held" />;
+  const closes = (kind: Kind, part: Part, at_: bigint): Aim => ({ ...plain(kind), q: (pos.size * BigInt(part)) / 100n, usd: worth(part), px: at_, part });
+  const act = (id: string, words: string, kind: Kind, go: () => unknown): Act => ({ id, words, aim: plain(kind), busy: d.busy === ({ cancel: "drop", finish: "settle" } as Record<string, string>)[kind] || d.busy === kind, go: () => void go() });
+  /** the wallet asks for all of it, at the limit that stands in the box */
+  const ask = (id: string, words: string): Act => ({ id, words, aim: closes("ask", 100, askLimit ?? 0n), busy: d.busy === "ask", busyText: "Confirm in wallet", go: (o) => void d.askClose(o.px || undefined) });
+  // a part that the servers would not take cannot be chosen. The price can make the chosen one too small: it never becomes all of it by itself
+  const parts = ([25, 50, 100] as const).filter((x) => x === 100 || !partTooSmall(worth(x), d.lane.minUsd)), tiny = !parts.includes(share), clear = is("clear"), again = is("again"), own = byWallet && !s.asked;
+  // the pool closes this one: the owner may be quicker, through the servers
+  const fast = !clear && !again && !byWallet && mayFast(s, slotHere(d.view!, d.lane.slot)), far = fast && !!d.far && gap >= 100n, out = { busy: d.busy === "close" || (d.busy === "withdraw" && !d.outWaits), busyText: d.busy === "close" ? "Closing" : "Confirm in wallet" };
+  const finish = is("finish") ? act("seat-settle", "Finish it myself", "finish", d.settleClose) : null;
+  return {
+    parts, fast, far, tiny,
+    main: clear ? act("seat-clear", ended ? "Take it out" : "Clear it away", "clear", d.clear) : again ? ask("seat-ask-again", "Ask again") : own ? ask("seat-ask-close", "Close with your wallet")
+      : far ? { id: "seat-far-yes", words: tiny ? TINY : `Close ${share === 100 ? "" : `${share}% `}near ${px(base)}`, aim: tiny ? null : closes("far", share, base), ...out, go: (o) => void d.close(it.markPrice, o.part, o.px, o.px) }
+      : fast ? { id: "seat-close", words: tiny ? TINY : `Close ${share === 100 ? "all" : `${share}%,`} ${usd(worth(share), worth(share) < 1_000_000_000n ? 2 : 0)}`, aim: tiny ? null : closes("close", share, base), ...out, go: (o) => void d.close(it.markPrice, o.part, undefined, o.px) } : null,
+    left: is("all") ? ask("seat-ask-all", "Close all of it") : is("end") ? act("seat-end", "End the market and leave", "end", d.end) : finish ?? (!s.asked && !clear && !byWallet && (d.stuck || dark) ? ask("seat-ask-close", "Close with your wallet") : null),
+    right: is("cancel") ? act("seat-drop", "Cancel the close", "cancel", d.dropClose) : is("all") ? finish : far ? act("seat-far-no", "Keep it", "keep", async () => d.dropFar()) : null,
+  };
+}
+const TINY = "That part is too small now";
+
+/**
+ * Close: at once through the servers, else on the chain with the wallet. It is in the page once, and stays there while its sheet is shut. Its buttons have three places, all above whatever is to be read, and
+ * the places are there when nothing stands in them: so nothing that comes or goes by itself moves a button, and a place where another one has come takes no press for a moment (aim.ts).
+ */
+export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it: itNow, d: desk }) => {
+  const { it, d } = useClosePress(itNow, desk), f = closeFacts(it, d), [share, setShare] = useState<Part>(100), box = useRef<HTMLDivElement>(null), acts = f && actsOf(it, d, f, share);
+  // the part that was chosen stays chosen, also while one read of the node finds no account. Without a position it is over: the next one starts with all of it
+  const flat = !!desk.view && !desk.view.account.positions[0]; useEffect(() => { if (flat) setShare(100); }, [flat]);
+  const on = (a?: Act | null) => (a && !f!.off ? a.aim : null), main = useAim(on(acts?.main), String(share)), left = useAim(on(acts?.left), ""), right = useAim(on(acts?.right), "");
+  if (!f || !acts) return null;
+  const { per, px, pos, s, steps, endIn, ended, buys, base, worst, askLimit, off, gap, far: apart, way, worth, winners, cost, byWallet, dark, so, comes, at, entry } = f, { parts, fast, far } = acts, slot = slotHere(d.view!, d.lane.slot), has = (x: (typeof steps)[number]) => steps.includes(x), asks = [acts.main, acts.left].some((a) => a?.aim?.kind === "ask");
   const gets = cost ? d.comes?.((pos.size * BigInt(share)) / 100n, cost.px) ?? null : null;
-  if (steps.includes("clear")) return (
-    <div data-testid={ended ? "seat-ended" : "seat-nothing-left"}>
-      <Notice tone="warn">{ended ? ENDED : NOTHING_LEFT}<Button size="s" className="mt-2" data-testid="seat-clear" disabled={off} busy={d.busy === "clear"} onClick={() => void d.clear()}>{ended ? "Take it out" : "Clear it away"}</Button></Notice>
-    </div>
-  );
-  const noPrice = endIn !== undefined && <p data-testid="seat-end-in" className="mt-2 text-label text-warn">{noPriceYet(slotsToText(endIn))}</p>;
-  /** always beside a button that asks: the very limit that it signs */
-  const limit = askLimit !== undefined && <p data-testid="seat-ask-worst" className="mt-1">{buys ? "Never above" : "Never below"} {tokenLimitText(askLimit, buys, per)}. If the next price is past that, nothing is closed.</p>;
-  let asked: ReactNode = null;
-  if (s.asked) {
-    if (steps.includes("again")) return (
-      <div data-testid="seat-ask-over">
-        <Notice tone="warn">
-          {steps.includes("end") ? NO_PRICE_ENDS : `${ownWish(s) ? NOT_IN_TIME : POOL_NOT_IN_TIME}${paysOut(s, slotHere(d.view!, d.lane.slot)) ? "" : ` ${ASK_STAYS}`}`}{limit}
-          <span className="mt-2 flex flex-wrap gap-2">
-            <Button size="s" data-testid="seat-ask-again" {...asks}>Ask again</Button>
-            {steps.includes("end") && <Button size="s" data-testid="seat-end" disabled={off} busy={d.busy === "end"} onClick={() => void d.end()}>End the market and leave</Button>}
-            {steps.includes("cancel") && <Button size="s" data-testid="seat-drop" disabled={off} busy={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>}
-          </span>
-          {askHeld}{noPrice}
-        </Notice>
-      </div>
-    );
-    asked = (
-      <div data-testid="seat-asked">
-        <Notice tone="warn">
-          {poolAlive(s, slotHere(d.view!, d.lane.slot)) ? FORCED : steps.includes("finish") ? ASKED_YOURS : ASKED}{steps.includes("all") ? <> {FORCED_ALL}{limit}</> : ""}
-          <span className="mt-2 flex flex-wrap gap-2">
-            {steps.includes("all") && <Button size="s" data-testid="seat-ask-all" {...asks}>Close all of it</Button>}
-            {steps.includes("finish") && <Button size="s" data-testid="seat-settle" disabled={off} busy={d.busy === "settle"} onClick={() => void d.settleClose()}>Finish it myself</Button>}
-            {steps.includes("cancel") && <Button size="s" data-testid="seat-drop" disabled={off} busy={d.busy === "drop"} onClick={() => void d.dropClose()}>Cancel the close</Button>}
-          </span>
-          {askHeld}
-        </Notice>
-      </div>
-    );
-    // the pool closes this one: the owner may be quicker, through the servers
-    if (!mayFast(s, slotHere(d.view!, d.lane.slot)) || byWallet) return asked;
-  }
+  const button = (a: Act, g: typeof main, full: boolean) => <Button key={a.id} /* two ways, two buttons: one does not become the other under a finger */ full size={full ? undefined : "s"} className="min-w-0 px-2!" data-testid={a.id} disabled={off || !a.aim} busy={a.busy} busyText={a.busyText} {...guards(g, () => box.current)} onClick={() => { const order = g.up(); if (order) a.go(order); }}>{a.words}</Button>;
   return (
-    <div ref={box} className="flex flex-col gap-2 border-t border-line pt-2.5">
-      {asked}
-      {winners && !asked && <Notice tone="warn" testid="seat-winners">The vault of this market lost a lot in a short time, or is small for the positions that are open. While that is so, a position in profit may be closed at the next price, at most 10% worse than the market&apos;s price, without the spread. The profit is yours.</Notice>}
-      {d.lane.away && <Notice tone="warn" testid="seat-away">{awayText(d.lane.unknown, true)}</Notice>}
-      {d.far && gap >= 100n && !byWallet && <FarClose share={d.far.share} base={base} mark={it.markPrice} worth={worth(d.far.share)} buys={buys} per={per} d={d} aim={closes(d.far.share, base)} />}
-      {!byWallet && (entry !== null || comes !== null) && (
-        <div data-testid="seat-open">
-          <div className="flex items-baseline justify-between gap-3 text-soft">
-            <span>Your <span className={`font-semibold ${pos.side === "long" ? "text-long" : "text-short"}`}>{pos.side}</span></span>
-            {entry !== null && <span>got in at <span data-testid="seat-entry" className="fig text-ink">{px(entry)}</span></span>}
-          </div>
-          {comes !== null && <p data-testid="seat-close-result" className="fig mt-0.5 text-right text-lead font-medium"><span className="font-sans text-label font-normal tracking-normal text-soft">All of it: about </span><span style={{ color: pnlTone(comes) }}>{pnlText(comes)}</span><span className="font-sans text-label font-normal tracking-normal text-soft"> {so!.funding === null ? "before funding" : "net"}</span></p>}
-          {at && <SplitLine p={at} testid="seat-split" className="mt-0.5 justify-end" />}
-        </div>
-      )}
-      {!byWallet && (parts.length > 1 || tiny) && <Quick label="How much of the position" disabled={off} items={parts.map((x) => ({ label: x === 100 ? "All" : `${x}%`, testid: `seat-close-${x}`, say: x === 100 ? "Close all of it" : `Close ${x}% of the position`, on: x === share, onPick: () => setShare(x) }))} />}
-      <Button key={byWallet ? "wallet" : "servers"} /* two ways, two buttons: one does not become the other under a finger */ full className="min-w-0 px-2!" {...guards(first, () => box.current)} data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off || tiny} busy={d.busy === "close" || d.busy === "ask" || (d.busy === "withdraw" && !d.outWaits)} busyText={d.busy === "close" ? "Closing" : "Confirm in wallet"} onClick={() => { const order = first.up(); if (order?.kind === "ask") wallet(order); else if (order) void d.close(it.markPrice, order.part, undefined, order.px); }}>
-        {byWallet ? "Close with your wallet" : tiny ? "That part is too small now" : `Close ${share === 100 ? "all" : `${share}%,`} ${usd(worth(share), worth(share) < 1_000_000_000n ? 2 : 0)}`}
-      </Button>
-      <HeldBack why={first.held} testid="seat-close-held" />
-      {!byWallet && !dark && gets !== null ? <p data-testid="seat-close-gets" className="text-right">You get about <span className="fig font-medium">{usd(gets.out)}</span> in your wallet{gets.owed >= 10_000n ? <span data-testid="seat-close-owed" className="block text-label text-soft">{owedText(gets.owed)}</span> : null}</p> : null}
-      <div className="text-right text-label text-soft">
-        {!byWallet && !dark && cost && <p data-testid="seat-close-about">Closes at about {px(cost.px)}, {offText(cost, buys)}. No spread or fee to close. {d.mayTrade ? "It fills at once; then your wallet asks once, to send you the money." : "Your wallet asks twice: this browser may trade, and the money to you."}</p>}
-        {!byWallet && <p data-testid="seat-close-worst" className={far ? "text-warn" : undefined}>{buys ? "Never above" : "Never below"} {tokenLimitText(worst, buys, per)}{far ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>}
+    <div ref={box} className="flex flex-col gap-2">
+      <div data-testid="seat-open" className="overflow-hidden whitespace-nowrap">
+        <div className="flex h-5 items-baseline justify-between gap-3 text-soft"><span>Your <span className={`font-semibold ${pos.side === "long" ? "text-long" : "text-short"}`}>{pos.side}</span></span><span>got in at <span data-testid="seat-entry" className="fig text-ink">{entry === null ? "–" : px(entry)}</span></span></div>
+        <p className="h-6 text-right text-label text-soft">All of it: {comes === null ? "–" : <span data-testid="seat-close-result">about <span className="fig text-lead font-medium" style={{ color: pnlTone(comes) }}>{pnlText(comes)}</span> {so!.funding === null ? "before funding" : "net"}</span>}</p>
       </div>
-      {byWallet && !s.asked && <div className="text-right text-label text-soft">{limit}</div>}
-      {!s.asked && noPrice}
-      {(d.stuck || dark) && !byWallet && !s.asked && (
-        <div data-testid="seat-stuck" className="text-label text-soft">
-          {dark ? "There is no live price right now, so nothing fills at once. Your wallet can ask the network: it closes all of it at the next agreed price, as soon as there is one." : "The price servers did not close it. Your wallet can ask the network instead: it closes all of it at the next agreed price, usually in 10 to 20 seconds."}{limit}
-          <div><Button size="s" className="mt-2" data-testid="seat-ask-close" {...asks}>Close with your wallet</Button>{askHeld}</div>
-        </div>
-      )}
+      <div className={fast ? undefined : "invisible"}><Quick label="How much of the position" disabled={off || !fast} items={([25, 50, 100] as const).map((x) => ({ label: x === 100 ? "All" : `${x}%`, testid: `seat-close-${x}`, say: x === 100 ? "Close all of it" : `Close ${x}% of the position`, disabled: !parts.includes(x), on: x === share, onPick: () => setShare(x) }))} /></div>
+      <div className="relative">
+        {acts.main ? button(acts.main, main, true) : <Button full disabled>The close is asked</Button>}
+        <div data-testid="seat-close-more" className="mt-2 grid grid-cols-2 gap-2">{acts.left ? button(acts.left, left, false) : <span />}{acts.right ? button(acts.right, right, false) : <span />}</div>
+        <HeldBack why={main.held ?? left.held ?? right.held} testid="seat-close-held" />
+      </div>
+
+      {has("clear") ? <Notice tone="warn" testid={ended ? "seat-ended" : "seat-nothing-left"}>{ended ? ENDED : NOTHING_LEFT}</Notice> : null}
+      {has("again") ? <Notice tone="warn" testid="seat-ask-over">{has("end") ? NO_PRICE_ENDS : `${ownWish(s) ? NOT_IN_TIME : POOL_NOT_IN_TIME}${paysOut(s, slot) ? "" : ` ${ASK_STAYS}`}`}</Notice>
+        : s.asked && !has("clear") ? <Notice tone="warn" testid="seat-asked">{poolAlive(s, slot) ? FORCED : has("finish") ? ASKED_YOURS : ASKED}{has("all") ? ` ${FORCED_ALL}` : ""}</Notice> : null}
+      {far && <Notice tone="warn" testid="seat-far">The token&apos;s own pool is at {px(base)}, {buys ? "above" : "below"} the {px(it.markPrice)} shown here, which has not caught up. Closing {share === 100 ? "everything" : `${share}%`} now fills near {px(base)}, about {usd(worth(share))}.</Notice>}
+      {fast && !s.asked && winners && <Notice tone="warn" testid="seat-winners">The vault of this market lost a lot in a short time, or is small for the positions that are open. While that is so, a position in profit may be closed at the next price, at most 10% worse than the market&apos;s price, without the spread. The profit is yours.</Notice>}
+      {d.lane.away && !s.asked && !has("clear") && <Notice tone="warn" testid="seat-away">{awayText(d.lane.unknown, true)}</Notice>}
+      {fast && !dark && gets !== null ? <p data-testid="seat-close-gets" className="text-right">You get about <span className="fig font-medium">{usd(gets.out)}</span> in your wallet{gets.owed >= 10_000n ? <span data-testid="seat-close-owed" className="block text-label text-soft">{owedText(gets.owed)}</span> : null}</p> : null}
+      {fast && <div className="text-right text-label text-soft">
+        {at && <SplitLine p={at} testid="seat-split" className="mb-0.5 justify-end" />}
+        {!dark && cost && <p data-testid="seat-close-about">Closes at about {px(cost.px)}, {offText(cost, buys)}. No spread or fee to close. {d.mayTrade ? "It fills at once; then your wallet asks once, to send you the money." : "Your wallet asks twice: this browser may trade, and the money to you."}</p>}
+        <p data-testid="seat-close-worst" className={apart ? "text-warn" : undefined}>{buys ? "Never above" : "Never below"} {tokenLimitText(worst, buys, per)}{apart ? `. The token's pool is ${(Number(gap) / 100).toFixed(0)}% ${way} the price shown` : ""}</p>
+      </div>}
+      {/* what the wallet's close is, and the very limit that it signs */}
+      {asks && <div data-testid={fast && !s.asked ? "seat-stuck" : undefined} className="text-label text-soft">
+        {!fast || s.asked ? null : dark ? "There is no live price right now, so nothing fills at once. Your wallet can ask the network: it closes all of it at the next agreed price, as soon as there is one." : "The price servers did not close it. Your wallet can ask the network instead: it closes all of it at the next agreed price, usually in 10 to 20 seconds."}
+        {askLimit !== undefined && <p data-testid="seat-ask-worst" className="mt-1">{buys ? "Never above" : "Never below"} {tokenLimitText(askLimit, buys, per)}. If the next price is past that, nothing is closed.</p>}
+      </div>}
+      {endIn !== undefined && !has("clear") && <p data-testid="seat-end-in" className="text-label text-warn">{noPriceYet(slotsToText(endIn))}</p>}
     </div>
   );
 };
 
 /** four devices may trade at most: a fifth takes the place of the one that ends first, and says so before it is signed */
-const Loses: FC<{ d: SeatDesk }> = ({ d }) => { const k = d.view ? loses(d.view.seat, d.myKey) : null; return k ? <span data-testid="seat-loses" className="mb-2 block text-label text-warn">Four devices may trade already, so {shortKey(k)} loses its place.</span> : null; };
+const Loses: FC<{ d: SeatDesk }> = ({ d }) => { const k = d.view ? loses(d.view.seat, d.myKey) : null; return k ? <span data-testid="seat-loses" className="block text-label text-warn">Four devices may trade already, so {shortKey(k)} loses its place.</span> : null; };
 
 /**
  * The money that is in this market. Without a position nothing should be: what is (a close somebody else made, a pay-out that was not signed, an order that did not fill) waits for its owner in one line, with

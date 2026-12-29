@@ -35,10 +35,11 @@ const Desk: FC<{ it: MarketItem; p: Portfolio; live: PositionRow["live"]; /** op
   // the answer of a press is told here: the box stays until it is
   const sending = d.busy != null; useEffect(() => { onBusy(sending); return () => onBusy(false); }, [sending]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Dialog open onClose={onShut} closable={!sending} title={held ? `Close ${name}` : `${name}: your money`} testid="portfolio-close"
+    <Dialog open onClose={onShut} closable={!sending} title={held ? `Close ${name}` : `${name}: your money`} testid="portfolio-close" high="half"
       footer={<Button kind="quiet" full data-testid="portfolio-desk-shut" disabled={sending} onClick={onShut}>{held && !d.status ? "Keep it open" : "Done"}</Button>}>
       <div data-testid="portfolio-desk" data-market={it.address.toBase58()}>
-        {d.view === undefined ? (d.readError ? <p role="status" className="py-2 text-soft">{d.readError}</p> : <Rows n={2} h={40} />) : held ? <SeatClose it={it} d={d} /> : d.view ? <SeatMoney d={d} it={it} live={live ?? undefined} /> : <p className="py-2">Nothing is left in this market.</p>}
+        {d.view === undefined ? (d.readError ? <p role="status" className="py-2 text-soft">{d.readError}</p> : <Rows n={2} h={40} />) : held ? null : d.view ? <SeatMoney d={d} it={it} live={live ?? undefined} /> : <p className="py-2">Nothing is left in this market.</p>}
+        <SeatClose it={it} d={d} />
         {/* people and screen readers have the toast, as on the trade page; read by the journeys (e2e) */}
         <div hidden><SeatStatusLine d={d} /></div>
       </div>

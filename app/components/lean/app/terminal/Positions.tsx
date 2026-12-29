@@ -61,8 +61,9 @@ const CloseThere: FC<{ r: PositionRow; onClose: () => void; refresh: () => Promi
   const app = useLeanApp(), a = useLeanAccount(), it = r.item!, d = useSeat(app.addons.ctx, it, () => Promise.all([refresh(), a.refresh()])), held = !!d.view?.account.positions[0];
   useOrderToast(d, r.name, () => "");
   return (
-    <Dialog open onClose={onClose} title={held ? `Close ${r.name}` : `${r.name}: your money`} testid="close-there">
-      {d.view === undefined ? (d.readError ? <p className="py-2 text-soft">{d.readError}</p> : <Rows n={2} h={40} />) : held ? <SeatClose it={it} d={d} /> : <><p className="pb-2">This position is closed.</p><SeatMoney d={d} it={it} live={r.live ?? undefined} /></>}
+    <Dialog open onClose={onClose} title={held ? `Close ${r.name}` : `${r.name}: your money`} testid="close-there" high="half">
+      {d.view === undefined ? (d.readError ? <p className="py-2 text-soft">{d.readError}</p> : <Rows n={2} h={40} />) : held ? null : <><p className="pb-2">This position is closed.</p><SeatMoney d={d} it={it} live={r.live ?? undefined} /></>}
+      <SeatClose it={it} d={d} />
     </Dialog>
   );
 };
