@@ -68,9 +68,10 @@ describe("useOrderToast", () => {
     const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("ask")} />); r.rerender(<Page d={desk(null, { tone: "good", text: ASKED, was: 5n })} />);
     expect(now()[1]).toContain("Asked. It fills at the next price, usually in 10 to 20 seconds."); expect(now()[1]).not.toContain("goes in parts");
   });
-  it("a browser that may trade signs nothing: its order starts as sent", () => {
+  it("a browser that may trade signs nothing: its order is prepared, and sent once the desk says so", () => {
     const r = render(<Page d={desk(null, null, true)} />); r.rerender(<Page d={desk("buy", null, true)} />);
-    expect(now()[0]).toBe("sent");
+    expect(now()[0]).toBe("sign"); expect(now()[1]).toContain("Preparing…"); expect(now()[1]).not.toMatch(/wallet|sent/i);
+    r.rerender(<Page d={desk("buy", { tone: "busy", stage: "sent", text: "Sent to the price servers" }, true)} />); expect(now()[0]).toBe("sent");
   });
   it.each([
     ["Nothing was sent. Try again.", undefined, "No money moved."],

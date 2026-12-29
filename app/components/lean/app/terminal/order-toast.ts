@@ -22,8 +22,6 @@ export function moneyMoved(s: Pick<SeatStatus, "text" | "unsure" | "moved">): bo
   return /\bnothing\b|^not enough (?:sol|usdc)\b|unchanged|did not take|not sent|refused|declined|rejected|cancell?ed|connect a wallet|still loading|no position here|smallest|fast trading is down|take no more of them/i.test(s.text) ? false : null;
 }
 const WHAT: Record<string, string> = { deposit: "Add money", withdraw: "To your wallet", close: "Close", ask: "Close with your wallet", settle: "Finish the close", drop: "Cancel the close", clear: "Clear the position", end: "End the market", remove: "Remove a device" };
-/** the wallet has a window for these; an order of a browser that may trade, and a close through the servers, have none */
-const signed = (d: Pick<SeatDesk, "busy" | "mayTrade">): boolean => d.busy !== "close" && !((d.busy === "buy" || d.busy === "sell") && d.mayTrade);
 const took = (s: SeatStatus): string => (s.ms === undefined || / in \d/.test(s.text) ? "" : `${/[.!…]$/.test(s.text) ? "" : "."} In ${(s.ms / 1000).toFixed(1)} s.`);
 
 /** a close with the wallet that is not filled yet: the toast waits with it this long, then the page alone says it */
@@ -48,7 +46,7 @@ export function useOrderToast(d: SeatDesk, name: string, order: () => string, ma
     const was = before.current; before.current = { busy, status };
     const title = (b: string | null) => (b === "buy" || b === "sell" ? order() || `${b === "buy" ? "Long" : "Short"} ${name}` : b ? `${WHAT[b] ?? "Working"} · ${name}` : `Your order · ${name}`);
     if (busy) pressed.current = busy;
-    if (busy && busy !== was.busy) { const back = d.of ? takeBack<Open>(d.of) : undefined; open.current = back ?? { t: orderToast(title(busy)), busy, of: d.of }; if (!back) { if (d.of) keepPress(d.of, title(busy)); if (signed(d)) open.current.t.sign(PREPARING); else open.current.t.sent(undefined, PREPARING); } }
+    if (busy && busy !== was.busy) { const back = d.of ? takeBack<Open>(d.of) : undefined; open.current = back ?? { t: orderToast(title(busy)), busy, of: d.of }; if (!back) { if (d.of) keepPress(d.of, title(busy)); open.current.t.sign(PREPARING); /* "sent" only once the desk says so */ } }
     // the desk may say its last word twice, once when the button is free and once when the press is over
     if (status && (status !== was.status || busy !== was.busy) && (busy || !open.current || open.current.last !== `${status.tone} ${status.text}`)) {
       const o = (open.current ??= { t: orderToast(title(busy ?? pressed.current)), busy }); o.last = `${status.tone} ${status.text}`;

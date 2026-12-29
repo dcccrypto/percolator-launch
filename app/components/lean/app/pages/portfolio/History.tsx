@@ -9,7 +9,8 @@ import { tokenQtyText, unitUsdText } from "@/lib/engine/per-token";
 import { shownTrades, tradesCsv, type TradeWhat } from "@/lib/engine/addons/views/history-export";
 import { Button, Card, MarketLabel, Menu, MenuItem, Rows, Segmented, Side, ring, say } from "../../../kit";
 import { ago, explorerTx } from "../../ui";
-import { COMES, type Named } from "./names";
+import { useLeanApp, useLeanMarkets } from "../../LeanAppProvider";
+import { COMES, readNamed, useNamed } from "./names";
 
 /** what happened, when it was not an order of the person */
 const kindOf = (t: IndexerTrade): string | null => (t.kind === "wind_down_close" ? "market ended" : t.is_liquidation ? "liquidated" : null);
@@ -22,11 +23,12 @@ function download(text: string, name: string) {
 }
 const worth = (t: IndexerTrade): string => (t.size === null || t.price === null ? "–" : `$${((Math.abs(Number(t.size)) / 1e6) * t.price).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
 
-export const History: FC<{ trader: string; named: Named; /** how many are shown before the rest is asked for */ first?: number; className?: string }> = ({ trader, named, first = 6, className }) => {
+export const History: FC<{ trader: string; /** how many are shown before the rest is asked for */ first?: number; className?: string }> = ({ trader, first = 6, className }) => {
   const [market, setMarket] = useState<string | null>(null), [what, setWhat] = useState<TradeWhat>("all"), [wanted, setWanted] = useState(false), [filtering, setFiltering] = useState(false); // narrowed: the long list is asked for, else the last 50
   const h = useIndexerTrades({ trader, limit: filtering ? ALL : 50 }), [all, setAll] = useState(false), loaded = h.rows;
   const rows = loaded && shownTrades(loaded, { market, what }) as IndexerTrade[] | undefined;
-  const markets = [...new Set((loaded ?? []).map((t) => t.slab_address))], /** the file would keep a name that is only on its way */ naming = markets.some((k) => named(k).pending);
+  // the long list has markets that no other part of the page speaks of: their names are asked for here
+  const marketsOf = (l: readonly IndexerTrade[] | undefined) => [...new Set((l ?? []).map((t) => t.slab_address))], markets = marketsOf(loaded), ctx = useLeanApp().addons.ctx, { items } = useLeanMarkets(), named = useNamed(ctx, items, markets), /** the file would keep a name that is only on its way */ naming = markets.some((k) => named(k).pending);
   /** the file holds the long list, asked for at the press */
   const take = async () => {
     const base = indexerUrl(); if (!base || wanted) return;
@@ -35,7 +37,8 @@ export const History: FC<{ trader: string; named: Named; /** how many are shown 
       const r = await fetch(`${base}/lean/trades?${new URLSearchParams({ trader, limit: String(ALL) })}`, { cache: "no-store" });
       if (!r.ok) throw new Error(`indexer HTTP ${r.status}`);
       const list = shownTrades(tradeRowsOf((await r.json()) as { trades?: unknown }), { market, what }) as IndexerTrade[];
-      download(tradesCsv(list, (m) => { const n = named(m); return { name: n.name, per: n.per }; }), "percolator-history.csv");
+      const called = await readNamed(ctx, items ?? [], marketsOf(list));
+      download(tradesCsv(list, (m) => { const n = called(m); return { name: n.name, per: n.per }; }), "percolator-history.csv");
     } catch { say("Your history could not be read. Try again.", "failed"); }
     finally { setWanted(false); }
   };

@@ -5,8 +5,8 @@
 export const PREPARING = "Preparing…", APPROVED = "Approved. Sending…";
 /** a line that sends the person to the wallet: "Waiting for your wallet…", "… Confirm once more" */
 export const asksWallet = (text: string): boolean => /\bwallet\b|\bconfirm\b/i.test(text);
-/** the button of a press that is out and that the wallet signs. `text`: what the press says now */
-export const buttonWord = (text: string | undefined): string => (text === APPROVED ? "Sending" : text !== undefined && asksWallet(text) ? "Confirm in wallet" : "Preparing");
+/** the button of a press that is out and that the wallet signs. `wallet`: it is asked now; its words alone do not say so ("Closed. Working out what goes to your wallet…") */
+export const buttonWord = (s: { text: string; wallet?: true } | null | undefined): string => (s?.wallet ? "Confirm in wallet" : s?.text === APPROVED ? "Sending" : "Preparing");
 
 type Call<T> = ((x: T) => Promise<unknown>) | undefined;
 /** the wallet, which tells when it is asked and when it has answered. A refusal is told by whoever pressed */

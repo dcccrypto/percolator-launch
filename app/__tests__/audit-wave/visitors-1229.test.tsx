@@ -11,21 +11,27 @@ import type { ReactNode } from "react";
 
 const m = vi.hoisted(() => ({
   wallet: null as any, account: { wallet: null as unknown, tokenBalance: 5_000_000_000n as bigint | null }, lane: null as any, items: undefined as unknown[] | undefined, old: (_: string): unknown => undefined, trades: undefined as unknown[] | undefined,
-  readSeatView: vi.fn(), readPool: vi.fn(), plan: vi.fn(), asks: vi.fn(), sends: vi.fn(), rows: undefined as unknown[] | undefined,
+  readSeatView: vi.fn(), readPool: vi.fn(), plan: vi.fn(), asks: vi.fn(), sends: vi.fn(), fees: vi.fn(), names: vi.fn(), holds: vi.fn(), together: false, rows: undefined as unknown[] | undefined,
 }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => m.wallet ?? { publicKey: null } }));
 vi.mock("@/lib/engine/addons/seat/read", async (o) => ({ ...(await o<object>()), readPool: (...a: unknown[]) => m.readPool(...a), readSeatView: (...a: unknown[]) => m.readSeatView(...a) }));
 vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o<Record<string, unknown>>()), laneFor: () => m.lane }));
 vi.mock("@/lib/engine/addons/seat/plans", async (o) => ({ ...(await o<object>()), planEnter: (...a: unknown[]) => m.plan(...a), planDropClose: (...a: unknown[]) => m.plan(...a) }));
+vi.mock("@/lib/engine/addons/launcher/earnings", async (o) => ({ ...(await o<object>()), readEarnings: (...a: unknown[]) => m.fees(...a), planClaim: (...a: unknown[]) => m.plan(...a) }));
+/** one approval for all of them, as open.ts asks for it */
+vi.mock("@/lib/engine/addons/launcher/open", async (o) => ({ ...(await o<object>()), canSignTogether: () => m.together, sendStep: async () => { await m.sends(); return "sig"; }, signTogether: async (d: { wallet: { signAllTransactions(t: unknown[]): Promise<unknown> } }, plans: unknown[]) => { await m.holds(); return d.wallet.signAllTransactions(plans); } }));
 /** plan, then the wallet, then the network: as send.ts does it */
 vi.mock("@/lib/engine/send", async (o) => ({ ...(await o<object>()), sendWithRetry: async (a: { check?(): void; plan(): Promise<unknown>; wallet: { signTransaction(t: unknown): Promise<unknown> } }) => { for (;;) { a.check?.(); const plan = await a.plan(); await a.wallet.signTransaction({}); try { await m.sends(); } catch (e) { if (e instanceof Error && e.message === "transient") continue; throw e; } return { signature: "sig", plan }; } } }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerTrades: () => ({ enabled: true, error: null, rows: m.trades }) }));
+vi.mock("@/lib/engine/addons/views/market-names", async (o) => ({ ...(await o<object>()), namesOf: (...a: unknown[]) => m.names(...a) }));
 vi.mock("@/hooks/lean/addons/useMarketNames", () => ({ useOldNames: () => (k: string) => m.old(k) }));
-const app = { addons: { ctx: { conn: {}, dep: {} }, caps: { tokenMarkets: {} } } };
+const app = { addons: { ctx: { conn: {}, dep: {} }, caps: { tokenMarkets: {} }, loaded: true } };
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanApp: () => app, useLeanMarkets: () => ({ items: m.items, refresh: async () => {} }), useLeanAccount: () => ({ ...m.account, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
 
 import { SeatClose, SeatMoney, SeatTicket } from "@/components/lean/addons/SeatTicket";
+import { useClaim } from "@/components/lean/addons/CreatorEarnings";
+import { moneyToast } from "@/components/lean/addons/money-toast";
 import { TradeFramePage } from "@/components/lean/app/trade/TradeFrame";
 import * as pages from "@/components/lean/app/pages";
 import { Positions } from "@/components/lean/app/terminal/Positions";
@@ -47,7 +53,7 @@ import { fixtureLimits } from "../engine/addons/limits-fixture";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey, P = fixtureLimits.market.markPrice, calm = (ms = 20) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const text = (id: string) => screen.getByTestId(id).textContent ?? "";
-beforeEach(() => { vi.clearAllMocks(); m.wallet = null; m.account = { wallet: null, tokenBalance: 5_000n * U }; m.items = undefined; m.old = () => undefined; m.trades = undefined; m.sends.mockResolvedValue(undefined); });
+beforeEach(() => { vi.clearAllMocks(); m.wallet = null; m.account = { wallet: null, tokenBalance: 5_000n * U }; m.items = undefined; m.old = () => undefined; m.trades = undefined; m.together = false; m.sends.mockResolvedValue(undefined); });
 afterEach(() => { cleanup(); act(() => __clearToastsForTest()); __forgetTypedForTest(); window.sessionStorage.clear(); window.localStorage.clear(); });
 
 const item = (o: object = {}) => ({ address: k(), label: "WIF", asset: "WIF", markPrice: P, limitsInput: fixtureLimits, limits: { spreadBps: 100n, roomBuy: 1_000n * U, roomSell: 1_000n * U }, margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n }, riskCfg: k(), bySeat: true, funding: { kind: "none" }, trading: { stage: "ready" }, ...o }) as unknown as MarketItem;
@@ -86,7 +92,7 @@ describe("1: what is on its way says so, it is never an empty box", () => {
 describe("2: a trade just made is not an 'Older market' without a price", () => {
   const mk = k(), at = mk.toBase58(), trade = { slab_address: at, side: "long", size: "2000000", price: 1.5, fee: 0, tx_signature: "s1", asset_index: 0, leg_index: 0, is_liquidation: false, created_at: new Date().toISOString(), kind: "trade", trader: "me" };
   const listed = () => [item({ address: mk, unitExp: -6 })];
-  const Past = () => { const named = useNamed(app.addons.ctx as never, m.items as never, [at]); return <History trader="me" named={named} />; };
+  const Past = () => <History trader="me" />;
   const both = [["portfolio", "lean-portfolio-history-row", () => <Past />], ["trade page", "h-row", () => <Trades trader="me" limit={10} testid="h" />]] as const;
   it.each(both)("%s: while the list of markets is on its way", (_, row, ui) => {
     m.trades = [trade]; const r = render(ui()); expect(text(row)).toContain("Loading…"); expect(text(row)).not.toContain("Older market"); expect(text(row)).not.toContain("–");
@@ -100,8 +106,29 @@ describe("2: a trade just made is not an 'Older market' without a price", () => 
     m.items = [item({ address: mk, asset: null, official: false, label: "Market 7xKq…1a" })]; let named!: ReturnType<typeof useNamed>; const X = () => { named = useNamed(app.addons.ctx as never, m.items as never, []); return null; };
     const r = render(<X />); expect(named(at)).toMatchObject({ name: "Loading…", pending: true }); m.old = () => null; r.rerender(<X />); expect(named(at).name).toBe("Unnamed market"); expect(named(at).pending).toBeUndefined();
   });
+  it("a list kept from the last visit, drawn before the chain can be read: nobody could be asked yet", () => {
+    m.items = [item({ address: mk, asset: null, official: false, label: "Market 7xKq…1a" })]; m.old = () => null; const other = k().toBase58(); let named!: ReturnType<typeof useNamed>; const X = ({ ctx }: { ctx: unknown }) => { named = useNamed(ctx as never, m.items as never, [other]); return null; };
+    const over = () => { expect(named(at).name).toBe("Unnamed market"); expect(named(other).name).toBe("Older market"); };
+    app.addons.loaded = false; try { const r = render(<X ctx={null} />); expect(named(at).name).toBe("Loading…"); expect(named(other).name).toBe("Loading…"); app.addons.loaded = true; r.rerender(<X ctx={app.addons.ctx} />); over(); /* the chain could not be read at all: it does not wait for ever */ r.rerender(<X ctx={null} />); over(); } finally { app.addons.loaded = true; }
+  });
   it("a market that the page did not ask for is not waited for", () => {
     m.items = []; let named!: ReturnType<typeof useNamed>; const X = () => { named = useNamed(app.addons.ctx as never, m.items as never, []); return null; }; render(<X />); expect(named(at)).toMatchObject({ name: "Older market" }); expect(named(at).pending).toBeUndefined();
+  });
+  it("a market that only the older trades know, once the long list is on the page, is looked up and not called 'Older' meanwhile", () => {
+    m.items = listed(); m.trades = [trade]; const far = k().toBase58(), r = render(<Past />); expect(text("lean-portfolio-history-row")).toContain("WIF");
+    m.trades = [{ ...trade, slab_address: far, tx_signature: "s0" }]; r.rerender(<Past />); expect(text("lean-portfolio-history-row")).toContain("Loading…"); expect(text("lean-portfolio-history-row")).not.toContain("Older market"); m.old = () => ({ name: "RAY", mint: null, unitExp: -6 }); r.rerender(<Past />); expect(text("lean-portfolio-history-row")).toContain("RAY");
+  });
+  describe("the file holds the long list, so it asks for the names of all of it", () => {
+    const far = k().toBase58(); let file: Blob | null = null; const saved = { make: URL.createObjectURL, drop: URL.revokeObjectURL };
+    beforeEach(() => { file = null; vi.stubEnv("NEXT_PUBLIC_LEAN_INDEXER_URL", "https://index.test"); URL.createObjectURL = (b) => { file = b as Blob; return "blob:x"; }; URL.revokeObjectURL = () => {}; vi.stubGlobal("fetch", async () => ({ ok: true, json: async () => ({ trades: [trade, { ...trade, slab_address: far, tx_signature: "s0" }] }) })); m.items = listed(); m.trades = [trade]; });
+    afterEach(() => { URL.createObjectURL = saved.make; URL.revokeObjectURL = saved.drop; vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+    const press = async () => { render(<><Past /><Toaster /></>); await act(async () => { fireEvent.click(screen.getByTestId("history-export")); }); await calm(); };
+    it("a market that is not on the page stands in it with its name and its number of tokens", async () => {
+      m.names.mockResolvedValue(new Map([[far, { name: "RAY", mint: null, unitExp: -6 }]])); await press(); expect(m.names.mock.calls[0]![1]).toEqual([far]); const lines = (await file!.text()).split("\r\n"); expect(lines[1]).toContain(",WIF,"); expect(lines[2]).toContain(",RAY,"); const numbers = (l: string) => l.split(",").slice(2, 7); expect(numbers(lines[2]!)).toEqual(numbers(lines[1]!)); expect(numbers(lines[2]!)[2]).not.toBe("");
+    });
+    it("a name that could not be asked for: no file, and it is said", async () => { m.names.mockRejectedValue(new Error("busy")); await press(); expect(file).toBeNull(); expect(document.body.textContent).toContain("Your history could not be read. Try again."); });
+    it("nobody there who could be asked: no file either", async () => { const { ctx } = app.addons; m.names.mockResolvedValue(new Map()); (app.addons as { ctx: unknown }).ctx = null; try { await press(); expect(file).toBeNull(); expect(document.body.textContent).toContain("Your history could not be read. Try again."); } finally { app.addons.ctx = ctx; } });
+    it("control: nobody knows the name", async () => { m.names.mockResolvedValue(new Map()); await press(); expect((await file!.text()).split("\r\n")[2]).toContain(",Older market,"); });
   });
   it("the file is not written with names that are still on their way", () => {
     m.trades = [trade]; const r = render(<Past />); expect((screen.getByTestId("history-export") as HTMLButtonElement).disabled).toBe(true); m.items = listed(); r.rerender(<Past />); expect((screen.getByTestId("history-export") as HTMLButtonElement).disabled).toBe(false);
@@ -145,7 +172,7 @@ describe("3: the wallet is spoken of while it is asked, not before and not after
 
 describe("3b: the other buttons and presses", () => {
   const held = (o: object = {}, flat = false) => still({ view: { address: k(), seat: { asked: false, askTime: 0n, askSlot: 990n, ownSlot: 990n, askQty: 1n << 63n, keys: [], portfolio: k(), seq: 3n }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 100n * U, positions: flat ? [] : [{ side: "long", size: 10n * U, notional: 10n * P, pendingFunding: 0n, market: k() }] }, slot: 1000n, at: Date.now() }, ...o });
-  const WAIT = { tone: "busy", text: "Waiting for your wallet…" }, SENT = { tone: "busy", text: "Approved. Sending…" };
+  const WAIT = { tone: "busy", text: "Waiting for your wallet…", wallet: true }, SENT = { tone: "busy", text: "Approved. Sending…" };
   it.each([
     ["seat-deposit", "deposit", (d: SeatDesk) => <SeatMoney it={item()} d={d} />], ["seat-withdraw", "withdraw", (d: SeatDesk) => <SeatMoney it={item()} d={d} />],
     ["seat-ask-close", "ask", (d: SeatDesk) => <SeatClose it={item()} d={d} />],
@@ -163,8 +190,31 @@ describe("3b: the other buttons and presses", () => {
     const once = ["Preparing…", "Waiting for your wallet…", "(asked)", "Approved. Sending…"]; expect(said).toEqual([...once, ...once]); expect(seenAtPlan).toEqual(["Preparing…", "Preparing…"]);
     said.length = 0; await runPlan(d, "Creating the market…", async () => ({ label: "x" }) as never); expect(said).toEqual(["Creating the market…", "(asked)"]);
   });
+  it("a stake, a claim, money for the vault: their toast opens as prepared", () => { render(<Toaster />); act(() => { moneyToast("Add to your vault"); }); expect(spoken()).toBe("Add to your vaultPreparing…"); });
+  it.each([[true, "several fees with one approval"], [false, "one after the other"]])("claiming fees (together: %s): %s", async (together) => {
+    const read = later<Map<string, unknown>>(), test = later<void>(), answer = later<unknown[]>(), net = later<void>(), me = k(), e = () => ({ market: k(), record: k(), creator: me, claimable: 2n * U, claimed: 0n }), list = [e(), e()], at = (x: object) => new Map(list.map((y) => [y.market.toBase58(), { ...y, ...x }]));
+    m.together = together; m.fees.mockReturnValueOnce(read.p).mockResolvedValue(at({ claimable: 0n, claimed: 2n * U })); m.holds.mockReturnValue(test.p); m.plan.mockImplementation(() => test.p.then(() => ({ label: "claim" }))); if (together) m.plan.mockResolvedValue({ label: "claim" }); m.asks.mockReturnValue(answer.p); m.sends.mockReturnValue(net.p);
+    m.wallet = { publicKey: me, signTransaction: (t: unknown) => m.asks(t), signAllTransactions: (t: unknown) => m.asks(t) }; let c!: ReturnType<typeof useClaim>; const X = () => { c = useClaim({ conn: {}, lean: { isTransientError: () => false }, dep: {} } as never, me, async () => {}); return <Toaster />; }; render(<X />);
+    act(() => { void c.claim("all", list as never); }); await calm(); expect(spoken()).toBe("Claim all feesPreparing…"); await act(async () => { read.ok(at({})); }); await calm(); expect(m.asks).not.toHaveBeenCalled(); expect(spoken()).toBe("Claim all feesPreparing…");
+    await act(async () => { test.ok(); }); await calm(); expect(m.asks).toHaveBeenCalledTimes(1); expect(spoken()).toContain("Waiting for your wallet…"); await act(async () => { answer.ok([]); }); await calm(); expect(spoken()).toContain("Approved. Sending…"); await act(async () => { net.ok(); }); await calm(); expect(spoken()).toContain("in your wallet.");
+  });
+  it("claiming several fees, and another wallet is chosen before it is asked: nobody is sent to either", async () => {
+    const test = later<void>(), me = k(), e = () => ({ market: k(), record: k(), creator: me, claimable: 2n * U, claimed: 0n }), list = [e(), e()], step: string[] = []; m.together = true; m.fees.mockResolvedValue(new Map(list.map((y) => [y.market.toBase58(), y]))); m.holds.mockReturnValue(test.p); m.plan.mockResolvedValue({ label: "claim" });
+    const w = (key: PublicKey) => ({ publicKey: key, signTransaction: (t: unknown) => m.asks(t), signAllTransactions: (t: unknown) => m.asks(t) }); m.wallet = w(me); let c!: ReturnType<typeof useClaim>; const X = () => { c = useClaim({ conn: {}, lean: { isTransientError: () => false }, dep: {} } as never, me, async () => {}); return <Toaster />; }, r = render(<X />);
+    const eyes = new MutationObserver(() => { step.push(spoken()); }); eyes.observe(document.body, { subtree: true, childList: true, characterData: true }); act(() => { void c.claim("all", list as never); }); await calm(); expect(m.holds).toHaveBeenCalled(); m.wallet = w(k()); r.rerender(<X />); await act(async () => { test.ok(); }); await calm(); eyes.disconnect();
+    expect(m.asks).not.toHaveBeenCalled(); expect(step.join(" ")).toContain("Preparing…"); expect(step.join(" ")).not.toContain("Waiting for your wallet"); expect(spoken()).toContain("You switched wallets after you pressed.");
+  });
   it("asked a second time because the account changed: the line that says so is the wallet's too", () => {
-    expect(asksWallet(ALONE)).toBe(true); expect(buttonWord(ALONE)).toBe("Confirm in wallet"); for (const t of [PREPARING, APPROVED, "The network is busy. Trying again…", "Creating the market…", "Sent to the price servers"]) expect(asksWallet(t), t).toBe(false);
+    expect(asksWallet(ALONE)).toBe(true); expect(buttonWord({ text: ALONE, wallet: true })).toBe("Confirm in wallet"); for (const t of [PREPARING, APPROVED, "The network is busy. Trying again…", "Creating the market…", "Sent to the price servers"]) expect(asksWallet(t), t).toBe(false);
+  });
+  it.each(["Closed. Working out what goes to your wallet…", "Closed. The network is still confirming what went to your wallet before…"])("after a close, '%s' sends nobody to a wallet that is not asked", (said) => {
+    m.account = { wallet: k(), tokenBalance: 5_000n * U }; const r = render(<SeatClose it={item()} d={held({ busy: "withdraw", status: { tone: "busy", text: said } })} />); expect(text("seat-close")).toContain("Preparing"); expect(text("seat-close")).not.toContain("Confirm");
+    r.rerender(<SeatClose it={item()} d={held({ busy: "withdraw", status: { tone: "busy", text: "Confirm in your wallet: the money goes to it", wallet: true } })} />); expect(text("seat-close")).toContain("Confirm in wallet");
+  });
+  it.each([[null, true], ["You switched wallets after you pressed.", false]])("a press that no longer holds (%s) is stopped before its wallet opens, and nobody is sent there", async (changed, named) => {
+    const said: string[] = [], opened = vi.fn(); let gone = false; const press = { changed: () => (gone ? changed : null), check: () => {} };
+    const d = { ctx: { conn: {}, lean: { isTransientError: () => false } }, press, wallet: { publicKey: k(), signTransaction: async (t: unknown) => { if (press.changed()) throw new Error(changed!); opened(); return t; } }, onStatus: (t: string) => said.push(t) } as never;
+    await runPlan(d, "Waiting for your wallet…", async () => { gone = true; return { label: "x" } as never; }).catch(() => {}); expect(opened).toHaveBeenCalledTimes(named ? 1 : 0); expect(said.includes("Waiting for your wallet…")).toBe(named); expect(said[0]).toBe("Preparing…");
   });
   it("cancelling a close says nothing of the wallet before it is asked either", async () => {
     const plan = later<object>(), answer = later<object>(); m.plan.mockReturnValue(plan.p); m.asks.mockReturnValue(answer.p); const t = market(); render(t.ui(true)); await waitFor(() => expect(t.desk().view).toBeNull()); let over!: Promise<boolean>;

@@ -68,10 +68,11 @@ export { STOPPED };
 /**
  * plan -> send (one wallet prompt per call), re-planning on the base adapter's transient refusals (`attempts` 1: the sender repeats by itself); refusals become EngineRefusal(code, name).
  * A label that sends the person to the wallet is said when the wallet is asked; until then the press is being prepared, also when it is planned a second time.
+ * A press that no longer holds is stopped by its own wallet before that one opens: then nobody is sent there.
  */
 export function runPlan(from: AddonFlowDeps, label: string, make: () => Promise<EnginePlan>, attempts?: number) {
   const say = from.onStatus, later = !!say && asksWallet(label);
-  const d = later ? { ...from, wallet: tellAsked(from.wallet, () => say(label), () => say(APPROVED)) } : from, plan = later ? () => { say(PREPARING); return make(); } : make;
+  const d = later ? { ...from, wallet: tellAsked(from.wallet, () => { if (!from.press?.changed()) say(label); }, () => say(APPROVED)) } : from, plan = later ? () => { say(PREPARING); return make(); } : make;
   if (!later) say?.(label);
   return sendWithRetry({
     // a press's wallet checks itself, and says what changed

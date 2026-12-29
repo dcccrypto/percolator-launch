@@ -15,6 +15,7 @@ import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { NO_MONEY } from "@/lib/engine/program-errors";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
+import { APPROVED, tellAsked } from "@/lib/engine/wallet-words";
 import { EngineRefusal, errorCodeOf } from "@/lib/engine/send";
 import type { EnginePlan } from "@/lib/engine/types";
 import { canSignTogether, sendStep, signTogether } from "@/lib/engine/addons/launcher/open";
@@ -60,7 +61,7 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
         for (const e of due) { try { plans.push(await planClaim(ctx, { record: e.record, payer: wallet })); planned.push(e); } catch (x) { if (!empty(x)) throw x; } }
         due = planned;
         if (plans.length) {
-          const batch = await signTogether(deps, plans);
+          const batch = await signTogether({ ...deps, wallet: tellAsked(deps.wallet, () => { if (!deps.press.changed()) t.step("Waiting for your wallet…"); }, () => t.step(APPROVED)) }, plans);
           for (let i = 0; i < plans.length; i++) {
             // the others are signed too: one that the program refuses (the keeper paid it out a moment before) does not hold them up
             try { await sendStep(deps, batch, i, "Claiming…"); done++; } catch (x) { if (!refused(x)) { tried++; throw x; } error = x; }
