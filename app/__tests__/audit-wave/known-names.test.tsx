@@ -204,6 +204,17 @@ describe("a page that is drawn all the time still asks", () => {
     const ctx = w.ctx() as never, cache = new Map(), P = { provider: () => cache }; h.app = { addons: { ctx, loaded: true } }; let named!: Named; const Part = ({ of, last }: { of: string[]; last?: boolean }) => { const n = useNamed(ctx, [], of); if (last) named = n; return <>{of.map((k) => n(k).name)}</>; }, ui = (first: string[] | null) => <SWRConfig value={P}>{first ? <Part key="a" of={first} /> : null}<Part key="b" of={[one.at]} last /></SWRConfig>;
     const r = render(ui([one.at])); await on(100); r.rerender(ui([one.at, far])); await on(100); go(); await on(100); r.rerender(ui(null)); const n = asks.length; await on(10 * MIN); expect(asks.length - n).toBeGreaterThanOrEqual(9); now = full; await on(MIN + 1_000); expect(named(one.at).name).toBe(one.name);
   });
+  it.each([[1], [2]])("%i part(s) of the page, there from the start, with the same question; some failed, then the list cannot speak of the feed: one question a minute, none every few seconds", async (parts) => {
+    const w = world(1, rng(1)), one = w.all[0]!; one.place = "none"; let now = NONE; const p = open(w, () => now, parts === 2), sec = async (n: number) => { for (let i = 0; i < n; i++) await on(1_000); }; await sec(20); now = { ...NONE, kind: "unread", unread: [one.feed] }; await sec(70); const n = p.asks.length; await sec(600); expect(p.asks.length - n).toBeGreaterThanOrEqual(9); expect(p.asks.length - n).toBeLessThanOrEqual(11);
+  });
+  it("who comes back to the page while the list cannot be read does not wait a whole minute for the next question", async () => {
+    const w = world(1, rng(1)), one = w.all[0]!; one.place = "none"; let now: Answer = { ...NONE, kind: "unread", unread: [one.feed] }; const asks: number[] = []; w.chain(now); vi.stubGlobal("fetch", async () => { asks.push(Date.now()); return w.reply(now, 2); }); const ctx = w.ctx() as never, cache = new Map(), P = { provider: () => cache }; h.app = { addons: { ctx, loaded: true } };
+    const Page = () => <>{useNamed(ctx, [], [one.at])(one.at).name}</>, ui = (there: boolean) => <SWRConfig value={P}>{there ? <Page /> : null}</SWRConfig>, r = render(ui(true)), sec = async (n: number) => { for (let i = 0; i < n; i++) await on(1_000); }; await sec(5); r.rerender(ui(false)); await sec(20); window.localStorage.clear(); resetFeedCache(); now = NONE; r.rerender(ui(true)); await sec(30); expect(asks.length).toBeGreaterThanOrEqual(3); expect(asks[2]! - asks[1]!).toBeLessThan(20_000);
+  });
+  it("a name that a file found to be in doubt is asked for again by the page", async () => {
+    const w = world(1, rng(1)), one = w.all[0]!; one.place = "none"; const full: Answer = { ...NONE, kind: "full", names: [one.feed] }; let now = full; const p = open(w, () => now); await on(1_000); expect(p.name(one)).toBe(one.name); const n = p.asks.length; await on(5 * MIN); expect(p.asks.length).toBe(n);
+    now = { ...full, split: [one.at] }; w.chain(now); await act(async () => { await readNamed(h.app.addons.ctx, [], [one.at]); }); p.draw(); expect(p.name(one)).toBe("Older market"); now = full; w.chain(now); await on(MIN + 1_000); p.draw(); expect(p.name(one)).toBe(one.name);
+  });
   it("an answer ends the row of failed questions: the next one that fails is again followed by one soon", async () => {
     const w = world(1, rng(1)), one = w.all[0]!; one.place = "none"; let now = NONE; const p = open(w, () => now), sec = async (n: number) => { for (let i = 0; i < n; i++) await on(1_000); }; await sec(40); now = { ...NONE, kind: "unread", unread: [one.feed] }; await sec(100); window.localStorage.clear(); resetFeedCache(); now = NONE; const n = p.asks.length; await sec(80); expect(p.asks.length).toBeGreaterThan(n + 1); expect(p.asks[n + 1]! - p.asks[n]!).toBeLessThan(20_000);
   });
@@ -212,14 +223,15 @@ describe("a page that is drawn all the time still asks", () => {
     const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden"); const n = p.asks.length; for (let i = 0; i < 20; i++) await on(30_000); expect(p.asks.length).toBe(n); seen.mockReturnValue("visible"); await on(MIN + 1_000); expect(p.asks.length).toBeGreaterThan(n);
   });
   it("40 drawn sequences of 20 minutes, drawn at any time: a name that every answer has is there within two minutes, and none that stood there goes", async () => {
-    let looks = 0, late = 0; for (let s = 0; s < 40; s++) {
+    let looks = 0, late = 0, most = 0; for (let s = 0; s < 40; s++) {
       const R = rng(SEED * 5_000 + s), w = world(1 + R.int(3), R), /** what the list lacks it cannot speak of yet: a full list without a feed is an answer, and that one is not asked again */ next = (): Answer => { const a = draw(R, w.all); return { ...a, unread: w.all.map((m) => m.feed).filter((f) => !a.names.includes(f)), split: [], three: [], anew: [] }; }; resetFeedCache(); forgetNames(); window.localStorage.clear(); let now: Answer = next(), full = 0; const p = open(w, () => now, R.chance(0.4)), knew = new Set<M>();
       for (let t = 1; t <= 240; t++) { await on(5_000); if (R.chance(0.6)) p.draw(); full = now.kind === "full" && w.all.every((m) => now.names.includes(m.feed) && !now.out.includes(m.at)) ? full + 5_000 : 0;
         for (const m of w.all) { looks++; const n = p.name(m), at = `seed ${SEED} sequence ${s}, ${m.name} after ${t * 5} s`; expect([m.name, "Loading…", "Older market", "Unnamed market"], at).toContain(n); if (knew.has(m)) expect(n, at).toBe(m.name); if (n === m.name) knew.add(m); if (full >= 125_000) { late++; expect(n, at).toBe(m.name); } }
         if (t % 40 === 0) { now = next(); if (R.chance(0.4)) now = { ...NONE, kind: "full", names: w.all.map((m) => m.feed) }; w.chain(now); for (const m of w.all) if (R.chance(0.2)) m.place = R.pick(["list", "aside", "none"] as const); p.draw(); full = 0; } }
-      p.unmount();
+      // and never many at once: a failed question is followed by 5, 10, 20 and 40 s, else it is one a minute (the two parts of this page start together; parts that start at different times each keep their own minute)
+      p.asks.forEach((t, i) => { const later = p.asks[i + 5]; if (later !== undefined) expect(later - t, `seed ${SEED} sequence ${s}, question ${i}`).toBeGreaterThan(MIN); }); most = Math.max(most, p.asks.length); p.unmount();
     }
-    process.stderr.write(`looks: ${looks}, of them ${late} with a list that has had the name for two minutes\n`); expect(late).toBeGreaterThan(200);
+    process.stderr.write(`looks: ${looks}, of them ${late} with a list that has had the name for two minutes; at most ${most} questions in 20 minutes\n`); expect(late).toBeGreaterThan(200);
   }, 120_000);
 });
 
