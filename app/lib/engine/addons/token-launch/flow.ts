@@ -378,7 +378,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
 
   const margins = { imBps: TOKEN_TERMS.imBps, mmBps: TOKEN_TERMS.mmBps, tradeFeeBps: TOKEN_TERMS.tradeFeeBps, maxMoveBps: TOKEN_TERMS.maxMoveBps };
   const chosen = { spreadBps: a.choices.spreadBps, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: a.choices.maxLevX100 }) };
-  // the vault is filled only while the token has a price, and the market takes that price in the same transaction. One without the other moves nothing. The same for every way there
+  // the vault is filled only while the token has a price, and the market takes that price in the same transaction. One without the other moves nothing, as long as the market is active: on an ended one the price step does nothing (#4255). The same for a new launch and a finished one
   const openPlan = (market: PublicKey, rec: PublicKey, relayAt: PublicKey, feed: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, chosen), lpAmount: a.choices.lpAmount, before: [priceNow(env, relayAt, market, feed)] });
   if (first || st.stage === "made") {
     await noneStopped(d, a, false, !first); // also before a yes to a second market is asked for. A Finish that was given that yes is stopped by it all the same: another tab may have put the money in since

@@ -55,7 +55,7 @@ export async function planBufferAdd(ctx: AddonsContext, a: { market: PublicKey; 
 }
 /** the launcher: nothing waits to be paid out */
 const PAID_ALREADY = 909;
-/** Stakes. Two who stake within seconds both put the pay-out of the waiting fees in front: the second one's finds nothing left and is refused, before the wallet is asked. Then the stake goes in alone. A wallet that was asked is not asked again by itself, whatever ended it */
+/** Stakes. Two who stake within seconds both put the pay-out of the waiting fees in front: the second one's finds nothing left and is refused, before the wallet is asked. Then the stake goes in alone. A wallet that was asked is not asked again on 909. (Its window left open until the block hash is too old is another matter: sendTx opens it again) */
 export async function sendBufferAdd(d: AddonFlowDeps, label: string, a: Parameters<typeof planBufferAdd>[1]): ReturnType<typeof runPlan> {
   const { wallet, asked } = knowsAsked(d.wallet);
   try { return await runPlan({ ...d, wallet }, label, () => planBufferAdd(d.ctx, a)); }

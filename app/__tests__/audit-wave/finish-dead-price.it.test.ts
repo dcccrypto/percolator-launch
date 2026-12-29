@@ -81,8 +81,8 @@ describe.skipIf(!SDK)("every way to an open market: the money goes in with a pri
   const relayOf = (p: { relay: number[] }) => Keypair.fromSeed(Uint8Array.from(p.relay)).publicKey;
   const hide = (h: Awaited<ReturnType<typeof setup>>, key: PublicKey) => { const read = h.conn.getAccountInfo.bind(h.conn); h.conn.getAccountInfo = async (k: PublicKey, ...o: unknown[]) => (k.equals(key) ? null : read(k, ...o)); };
   /** `late`: the slots that pass before the opening is signed (one at a time) or sent (signed together) */
-  const world = async (at: TokenStage | null, together: boolean, late: bigint, /** the node does not show the price step */ behind = false) => {
-    const h = await setup(); let clock = 1_000, stage = "", waited = false; const sizes: number[] = [], landed = new Set<string>(), refused = new Map<string, Error>(), feed = vi.fn(async () => ({ status: "ready" as const, feed: h.x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, flags: [] }));
+  const world = async (at: TokenStage | null, together: boolean, late: bigint, /** the node does not show the price step */ behind = false, /** slots between the market and its price step */ gap = 0n) => {
+    const h = await setup(); let clock = 1_000, stage = "", waited = false; const markets: PublicKey[] = [], sizes: number[] = [], landed = new Set<string>(), refused = new Map<string, Error>(), feed = vi.fn(async () => ({ status: "ready" as const, feed: h.x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, flags: [] }));
     const base = { ctx: h.fctx, wallet: h.wallet, store: h.store, feed, sleep: async (ms: number) => { clock += ms; }, now: () => clock };
     if (at) await launchTokenFlow({ ...base, sender: async ({ plan }: any) => h.put(plan), onStage: stopAt(at) } as never, h.args).catch(() => {});
     const p = pendingLaunches(h.store, h.w.lcfg.publicKey, h.creator.publicKey)[0], before = await h.bal(), wait = (newHash: boolean) => { if (stage !== "open" || waited) return; waited = true; h.w.warp(late); if (newHash) h.w.svm.expireBlockhash(); };
@@ -92,12 +92,12 @@ describe.skipIf(!SDK)("every way to an open market: the money goes in with a pri
       sendRawTransaction: async (b: Uint8Array) => { if (together) wait(false); const t = Transaction.from(b); if (t.recentBlockhash !== h.w.svm.latestBlockhash()) throw bad("Blockhash not found");
         const id = bs58.encode(t.signature!), was = refused.get(id); if (was) throw was; // a node tests it again; this one keeps what it refused as "sent already"
         const r = h.w.svm.sendTransaction(getTransactionDecoder().decode(b) as never) as any; if (typeof r.err === "function" && r.err()) { const code = /custom program error: (0x[0-9a-f]+)/.exec(r.meta().logs().slice().reverse().join(" "))?.[1], no = bad(code ? `Error processing Instruction 0: custom program error: ${code}` : "failed"); refused.set(id, no); throw no; }
-        sizes.push(b.length); landed.add(id); return id; } });
+        sizes.push(b.length); landed.add(id); const k = pendingLaunches(h.store, h.w.lcfg.publicKey, h.creator.publicKey)[0]?.market; if (k) markets[0] = new PublicKey(k); return id; } });
     if (behind) hide(h, relayOf(p!));
     const sign = async (t: Transaction) => { t.partialSign(h.creator); return t; };
     const wallet = { publicKey: h.creator.publicKey, signTransaction: async (t: Transaction) => { wait(true); return sign(t); }, ...(together ? { signAllTransactions: async (l: Transaction[]) => Promise.all(l.map(sign)) } : {}) };
-    const said = await launchTokenFlow({ ...base, wallet, onStage: (x: string) => { stage = x; } } as never, { ...h.args, ...(p ? { resume: new PublicKey(p.record) } : {}) }).then((x) => x.state.stage as string, (e: Error) => e.message);
-    return { h, said, waited, sizes, spent: (before - (await h.bal())) / U };
+    const said = await launchTokenFlow({ ...base, wallet, onStage: (x: string) => { if (x === "price" && stage !== x) h.w.warp(gap); stage = x; } } as never, { ...h.args, ...(p ? { resume: new PublicKey(p.record) } : {}) }).then((x) => x.state.stage as string, (e: Error) => e.message);
+    return { h, said, waited, sizes, spent: (before - (await h.bal())) / U, market: markets[0] };
   };
   const BUFFER = DEFAULT_BUFFER / U;
   for (const together of [false, true]) for (const at of [null, "price", ...(together ? [] : ["open"])] as (TokenStage | null)[]) {
@@ -109,6 +109,9 @@ describe.skipIf(!SDK)("every way to an open market: the money goes in with a pri
       const r = await world(at, together, 0n); expect(r.said).toBe("ready"); expect(r.spent).toBe(first + 1_000n); expect(Math.max(...r.sizes)).toBeLessThanOrEqual(MAX_TX_BYTES);
     }, 60_000);
   }
+  it.each([[null, false], [null, true], ["price", false], ["price", true]] as const)("a slot between the market and its price step (left before: %s, signed together: %s): it opens at the feed's price, not at none", async (at, together) => {
+    const r = await world(at, together, 0n, false, 1n); expect(r.said).toBe("ready"); const m = r.h.w.market(r.market!); expect(m.markPrice).toBe(100n * U + 37n); expect(m.statusName).toBe("Active");
+  }, 60_000);
   it("the price step landed and the node does not show it yet: it opens all the same", async () => { const r = await world("price", false, 0n, true); expect(r.said).toBe("ready"); expect(r.spent).toBe(1_000n); }, 60_000);
   it("the market's own page before the price step, with a stranger's SOL at the address of its price account: that is no price, and nothing is sent", async () => {
     const h = await setup(), base = { ctx: h.fctx, wallet: h.wallet, store: h.store, feed: async () => ({ status: "ready" as const, feed: h.x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, flags: [] }), sleep: async () => {}, sender: async ({ plan }: any) => h.put(plan) };
