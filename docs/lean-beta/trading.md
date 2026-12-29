@@ -38,7 +38,7 @@ Each market is separate. The money behind a position in one market does not prot
 
 Each market has its own top leverage, at most 5×. A new market starts at 2× and can rise if its vault is large enough.
 
-Room is limited. Each side of a market can be worth at most a fifth of the vault behind it, and less after the vault has lost money. It also depends on how much the token's own pools hold and trade, and it grows hour by hour from a small start. The order box says when there is less room than your order needs.
+Room is limited. Each side of a market can be worth at most a fifth of the vault behind it, and less after the vault has lost money. It also depends on how much the token's own pools hold and trade. The order box says when there is less room than your order needs.
 
 ## Closing
 
