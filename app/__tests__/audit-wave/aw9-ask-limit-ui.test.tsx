@@ -26,7 +26,7 @@ const desk = (o: object = {}) => ({ view: seat(), readError: null, lane: { alive
   close: async (...a: unknown[]) => { closed.push(a); return true; }, askClose: async () => { closed.push(["ask"]); return true; }, removeKey: async () => true, settleClose: async () => true, dropClose: async () => true, clear: async () => { closed.push(["clear"]); return true; }, ...o }) as unknown as SeatDesk;
 
 let signed: unknown[] = [];
-beforeEach(() => { signed = []; sent = []; money = []; closed = []; }); afterEach(() => { cleanup(); });
+beforeEach(() => { signed = []; sent = []; money = []; closed = []; }); afterEach(cleanup);
 const d = (view: unknown, o: object = {}) => desk({ view, askClose: async (worst: unknown) => { signed.push(worst); return true; }, ...o });
 /** the token's own price is 20% behind or ahead of the market's */
 const apart = (bps: bigint) => item({ tokenPrice: { price: (P * bps) / 10_000n, ageSlots: 3n, capUsd: 10_000n * U } });

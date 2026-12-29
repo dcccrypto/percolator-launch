@@ -105,5 +105,7 @@ describe("the small file of one market (?head=)", () => {
     expect([earlySide(`/trade/${A}`), earlySide(`/trade/${B}`), earlySide(null)]).toEqual(["short", undefined, undefined]); // it belongs to the address it was pressed at
     expect(takeEarlyOpen()).toBe(true);
     expect(takeEarlyOpen()).toBe(false); // the sheet opens once
+    window.history.replaceState(null, "", `/trade/${B}`); (window as unknown as { __LEAN_BOOT__: { mark(): void } }).__LEAN_BOOT__.mark(); // the first picture of the next market
+    expect([...document.querySelectorAll('[data-early-side]')].map((e) => e.getAttribute("aria-pressed"))).toEqual(["false", "false", "false", "false"]);
   });
 });

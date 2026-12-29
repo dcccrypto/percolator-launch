@@ -61,11 +61,11 @@ export interface SeatDesk {
   /** the order; `first`: what the wallet signs before it (money and this browser's key). True = filled */
   trade: (w: Wish, first?: { amount: bigint; /** the money of this order in all, with what waits here already */ of?: bigint; done?: Settle }, done?: Settle) => Promise<boolean>;
   /** `share`: percent of the position, 100 = all of it */
-  close: (mark: bigint, share?: 25 | 50 | 100, /** the price the trader has just agreed to */ sure?: bigint, /** the price the button was worked out at when it was pressed: the limit counts from this one */ said?: bigint) => Promise<boolean>;
+  close: (mark: bigint, share?: 25 | 50 | 100, /** the price the trader has just agreed to */ sure?: bigint) => Promise<boolean>;
   /** what the wallet gets when `qty` contracts are closed at `px`, worked out with the program's own trade; null = not known. `owed`: a gain that the market cannot pay then */ comes?: (qty: bigint, px: bigint) => { out: bigint; owed: bigint } | null;
   /** a close that would fill far from the price on the page: nothing is sent until the trader agrees to a price */ far: { share: 25 | 50 | 100 } | null;
   dropFar: () => void;
-  /** a price server refused a close that it has to take: the wallet does it */ byWallet: boolean;
+  /** the price servers take no close of this seat for a while: the wallet does it */ byWallet: boolean;
   /** the last close was refused, and not because of its own price: the wallet can ask the chain for it too */ stuck?: boolean;
   /** somebody else closed the position, or a part of it, and nothing has happened here since */ under: Closed | null;
   leave: (amount?: bigint, done?: Settle) => Promise<boolean>;
@@ -380,11 +380,9 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       return fill(p, v, w, clock.again(), done, undefined, lacks).then((s) => (paid.current && s.tone === "bad" && !s.unsure ? { ...s, text: orderNot(s.text, holds) } : s), (e) => { if (paid.current && e instanceof PressChanged) throw new PressChanged(orderNot(`No order was sent. ${e.message.replace(" Nothing more was sent.", "")}`, holds)); throw e; });
     }, done, !!w.reduceOnly && !first).finally(() => cash("failed")); return w.reduceOnly ? thenOut(go) : go(); },
     far, dropFar: () => setFar(null), byWallet, stuck, under: under.data ?? null,
-    close: async (mark, share = 100, sure, said) => {
-      const now = closeFrom(lane && cfg ? lane.state(cfg).prices : [], mark, view?.account.positions[0]?.side === "short", sure);
-      if (now === null) { setStatus(null); setFar({ share }); return false; }
-      // the servers may have another price by now than the page has drawn: the limit stays the one that stood there
-      const from = said ?? now;
+    close: async (mark, share = 100, sure) => {
+      const from = closeFrom(lane && cfg ? lane.state(cfg).prices : [], mark, view?.account.positions[0]?.side === "short", sure);
+      if (from === null) { setStatus(null); setFar({ share }); return false; }
       setFar(null); const clock = new OrderClock();
       return thenOut(() => act("close", async (p) => {
       if (!lane || lane.state(cfg!).away) return { tone: "bad", text: awayText(lane?.state(cfg!).unknown, !!view?.account.positions.length) };

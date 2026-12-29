@@ -172,7 +172,7 @@ describe("the quick close in the positions table", () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     // the order box's line and the table both open the page's close sheet, and the quick close stands in it
     fireEvent.click(screen.getByTestId("seat-open-close"));
-    expect(sheet().getByTestId("seat-close")).toBeTruthy(); shut(); expect(screen.getByTestId("close-here").hidden).toBe(true);
+    expect(sheet().getByTestId("seat-close")).toBeTruthy(); shut(); expect(screen.queryByTestId("close-here")).toBeNull();
     fireEvent.click(screen.getByTestId("lean-position-close")); expect(h.closeCalls).toBe(0);
     fireEvent.click(sheet().getByTestId("seat-close")); expect(h.closeCalls).toBe(1);
   });

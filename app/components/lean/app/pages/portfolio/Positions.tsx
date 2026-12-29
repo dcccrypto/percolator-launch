@@ -35,11 +35,10 @@ const Desk: FC<{ it: MarketItem; p: Portfolio; live: PositionRow["live"]; /** op
   // the answer of a press is told here: the box stays until it is
   const sending = d.busy != null; useEffect(() => { onBusy(sending); return () => onBusy(false); }, [sending]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <Dialog open onClose={onShut} closable={!sending} title={held ? `Close ${name}` : `${name}: your money`} testid="portfolio-close" high="half"
+    <Dialog open onClose={onShut} closable={!sending} title={held ? `Close ${name}` : `${name}: your money`} testid="portfolio-close"
       footer={<Button kind="quiet" full data-testid="portfolio-desk-shut" disabled={sending} onClick={onShut}>{held && !d.status ? "Keep it open" : "Done"}</Button>}>
       <div data-testid="portfolio-desk" data-market={it.address.toBase58()}>
-        {d.view === undefined ? (d.readError ? <p role="status" className="py-2 text-soft">{d.readError}</p> : <Rows n={2} h={40} />) : held ? null : d.view ? <SeatMoney d={d} it={it} live={live ?? undefined} /> : <p className="py-2">Nothing is left in this market.</p>}
-        <SeatClose it={it} d={d} />
+        {d.view === undefined ? (d.readError ? <p role="status" className="py-2 text-soft">{d.readError}</p> : <Rows n={2} h={40} />) : held ? <SeatClose it={it} d={d} /> : d.view ? <SeatMoney d={d} it={it} live={live ?? undefined} /> : <p className="py-2">Nothing is left in this market.</p>}
         {/* people and screen readers have the toast, as on the trade page; read by the journeys (e2e) */}
         <div hidden><SeatStatusLine d={d} /></div>
       </div>
@@ -97,7 +96,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
               {idle.map(({ it, worth }) => { const k = it.address.toBase58(), n = worth === null && kept.current ? kept.current.as : named(k), name = n.name; return (
                 <li key={k} data-testid="portfolio-idle" data-market={k} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line px-3 py-1.5">
                   <MarketLabel text="s" size={20} it={{ ...it, mint: n.mint ?? it.mint }} name={name} href={`/trade/${k}`} sub={<>{worth === null ? null : "Waiting for you"}{name === UNNAMED ? <>{worth === null ? null : " · "}<AddressLine bare address={k} label="address" /></> : null}</>} />
-                  {worth === null ? null : <span className="flex items-center gap-2"><span className="fig text-cell">{money(worth)}</span><Button size="s" aria-label={`Send to wallet: the money in ${name}`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={(e) => toggle(k, e.currentTarget, true)}>Send to wallet</Button></span>}
+                  {worth === null ? null : <span className="flex items-center gap-2"><span className="fig text-cell">{money(worth)}</span><Button size="s" aria-label={`Send the money in ${name} to your wallet`} aria-expanded={open === k} disabled={sending} data-testid="portfolio-idle-withdraw" onClick={(e) => toggle(k, e.currentTarget, true)}>Send to wallet</Button></span>}
                 </li>
               ); })}
             </ul>
