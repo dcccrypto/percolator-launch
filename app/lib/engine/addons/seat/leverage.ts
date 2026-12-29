@@ -140,9 +140,9 @@ export function whyNoMore(l: Lever, most: bigint, fewest = 0n): string {
   if (room !== null) {
     // Core's own limit for a side, set at launch, holds it back: neither a larger vault nor deeper pools raise it
     if (l.room !== undefined && l.room < pool) return full ? "This side of the market is full right now. More room opens only when others close." : `This market can only take about ${dollars(room)} more on this side right now. Its limit for each side was fixed at launch, so there is more room only when others close.`;
-    // the price servers' limit follows the token's own pools and starts small on a new market (a tenth of its target an hour): more liquidity here would not raise it
-    const free = l.capUsd == null ? null : limitsView(priced({ ...l, limits: { ...l.limits, capUsd: undefined }, capUsd: undefined })), young = free !== null && (l.buys ? free.roomBuy : free.roomSell) > pool;
-    if (young) return full ? "This side of the market is full right now. More room opens as others close. The limit follows the token's own pools, and on a new market it grows each hour." : `This market can only take about ${dollars(room)} more on this side right now. The limit follows the token's own pools, and on a new market it grows each hour.`;
+    // the price servers' limit follows the token's own pools: more liquidity here would not raise it
+    const free = l.capUsd == null ? null : limitsView(priced({ ...l, limits: { ...l.limits, capUsd: undefined }, capUsd: undefined })), pools = free !== null && (l.buys ? free.roomBuy : free.roomSell) > pool;
+    if (pools) return full ? "This side of the market is full right now. More room opens as others close. The limit follows the token's own pools." : `This market can only take about ${dollars(room)} more on this side right now. The limit follows the token's own pools.`;
     return full ? "This side of the market is full right now. More room opens as others close or as the vault grows." : `This market can only take about ${dollars(room)} more on this side right now. It takes more as the vault grows.`;
   }
   if (most === 0n) return l.held > 0n ? "Your position already uses all the leverage your money allows. Add money to make it larger." : turns > 0n ? "After closing, there is too little money to open the other side. Add more." : "This is too little money for any position here. Add more.";
