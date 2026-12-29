@@ -300,15 +300,20 @@ describe.each(["wp", "rl"] as const)("%s: what the pool counts for without its l
       const ps = [{ o: names[0]!, l: 1e12, low: mid - 6_000, high: mid + 6_000 }, ...Array.from({ length: 3 + rnd(12) }, (): P => { const kind = rnd(4), o = names[rnd(names.length)]!, l = 1e10 * (1 + rnd(300)); return kind === 0 ? { o, l, low: -400_000, high: 400_000 } : kind === 1 ? { o, l: 3 * l, low: mid - wide(300), high: mid + SPACING + wide(300) } : kind === 2 ? { o, l, low: mid + 3_000, high: mid + 3_000 + wide(2_000) } : { o, l, low: mid - 3_000 - wide(2_000), high: mid - 3_000 }; })];
       n = new Node(); const got = await readStays(build(ps, tick).pool, n.fetch), whole = counts(got); let least = whole;
       for (const o of names) { n = new Node(); const left = ps.filter((p) => p.o !== o); least = Math.min(least, left.some((p) => p.low <= tick && tick < p.high) ? counts(await readStays(build(left, tick).pool, n.fetch)) : 0); }
-      const off = Math.abs(got.money! - least / whole); expect(off, `round ${round}: the smallest positions far away, half a per cent together, are left out`).toBeLessThan(0.006); if (off < 1e-5) exact++; if (got.money! < got.one - 0.02) less++; if (got.money! > got.one + 0.02) more++; if (got.holds!.quoteSide !== got.holds!.tokenSide) sides++;
+      const off = Math.abs(got.money! - least / whole); expect(off, `round ${round}: nobody is asked for the smallest positions far away, half a per cent of a side`).toBeLessThan(0.006); expect(got.money!, `round ${round}: never more than the truth`).toBeLessThan(least / whole + 1e-6); if (off < 1e-5) exact++; if (got.money! < got.one - 0.02) less++; if (got.money! > got.one + 0.02) more++; if (got.holds!.quoteSide !== got.holds!.tokenSide) sides++;
     }
     expect(less).toBeGreaterThan(5); expect(more).toBeGreaterThan(5); expect(sides).toBeGreaterThan(5); expect(exact).toBeGreaterThan(20);
   }, 120_000);
+  /** so many owners with so much liquidity together, in dollars, between two ticks */
+  const crowd = (many: number, l: number, low: number, high: number): P[] => Array.from({ length: many }, () => ({ o: key(), l: Math.round((l * 1e6) / many), low, high })), twelve = (l: number, half: number) => crowd(12, l, -half, half);
+  /** the liquidity that so many dollars are between two ticks on one side of the price 1 */
+  const worth = (usd: number, low: number, high: number): number => { const [a, b] = [low, high].map((t) => 1.0001 ** (Math.abs(t) / 2)) as [number, number]; return usd / Math.abs(1 / a - 1 / b); };
+  /** `aside`: dollars in each vault that no position explains */
+  const go = async (ps: P[], aside = 0) => {
+    n = new Node(); const w = new World(), c = new Chain(), a = build(ps, 0); if (aside) (wp ? [133, 213] : [137, 169]).forEach((o) => { const v = n.accounts.get(new PublicKey(a.data.subarray(o, o + 32)).toBase58())!.data; v.writeBigUInt64LE(v.readBigUInt64LE(64) + BigInt(aside * 1e6), 64); }); resetCollectCache(); resetFeedLog(); resetRegistrar(); resetOwners(); const s = await readStays(a.pool, n.fetch); w.add({ mint: a.mint, price: 1, pools: [{ dex, quote: "USDC", price: 1, address: a.pool, liq: counts(s), account: { owner: programOf(dex), data: a.data } }] }); c.fund(a.mint);
+    const r = await registerFeed({ conn: c.conn, admin: c.admin, ids: { program: c.program, set: c.set }, send: c.send, fetch: w.fetch, now: () => NOW, owners: { check: (p, m) => checkOwners(p, n.fetch, NOW, OWNERS_NOW_MS, m) } } as Deps, a.mint, "a", false); return { pool: a.pool, s, whole: counts(s), r, why: (r as { reasons?: string[] }).reasons?.[0] };
+  };
   it("the council's pool: one owner over all prices, twelve near the price. $26,000 seemed to stay, $5,541 do: refused, with that number; and an honest one of whose money more stays than of its liquidity is in", async () => {
-    const twelve = (l: number, half: number): P[] => Array.from({ length: 12 }, () => ({ o: key(), l: (l * 1e6) / 12, low: -half, high: half })), go = async (ps: P[]) => {
-      n = new Node(); const w = new World(), c = new Chain(), a = build(ps, 0); resetCollectCache(); resetFeedLog(); resetRegistrar(); resetOwners(); const s = await readStays(a.pool, n.fetch); w.add({ mint: a.mint, price: 1, pools: [{ dex, quote: "USDC", price: 1, address: a.pool, liq: counts(s), account: { owner: programOf(dex), data: a.data } }] }); c.fund(a.mint);
-      const r = await registerFeed({ conn: c.conn, admin: c.admin, ids: { program: c.program, set: c.set }, send: c.send, fetch: w.fetch, now: () => NOW, owners: { check: (p, m) => checkOwners(p, n.fetch, NOW, OWNERS_NOW_MS, m) } } as Deps, a.mint, "a", false); return { s, whole: counts(s), r, why: (r as { reasons?: string[] }).reasons?.[0] };
-    };
     const bad = await go([{ o: key(), l: 21_000 * 1e6, low: -440_000, high: 440_000 }, ...twelve(26_250, 2_240)]); expect(bad.whole).toBeGreaterThan(47_000); expect(bad.s.one).toBeGreaterThan(0.5); expect(bad.s.three).toBeGreaterThan(0.4); expect(bad.whole * bad.s.one).toBeGreaterThan(25_000);
     expect(bad.whole * bad.s.money!).toBeLessThan(5_700); expect(bad.r.status).toBe("refused"); expect(bad.why).toMatch(/^If its largest owner takes their money out, the pool that this token's price comes from holds \$5,\d{3}\. A market needs at least \$25,000 to stay/);
     // the other way round: the largest has two fifths of the liquidity in a narrow strip, and little of the money
@@ -321,11 +326,44 @@ describe.each(["wp", "rl"] as const)("%s: what the pool counts for without its l
     n.assets = true; n.down.clear(); const nfts = [...n.accounts].filter(([, x]) => x.owner === TOKEN && x.data.length === 165 && x.data.subarray(32, 64).equals(new PublicKey(a).toBuffer())); expect(nfts).toHaveLength(2); for (const [at, x] of nfts) { n.silent.add(new PublicKey(x.data.subarray(0, 32)).toBase58()); n.accounts.delete(at); }
     const some = await readStays(with_.pool, n.fetch); expect(some.one).toBeGreaterThan(0.9); expect(some.money).toBeLessThan(0.3); expect(some.seen!.money).toBeGreaterThan(0.9);
   });
-  it("nobody is asked who has the smallest of the positions far away, half a per cent of the money together; whoever has a large one there is", async () => {
+  it("nobody is asked who has the smallest of the positions far away, half a per cent of the money on their side together, and that part is not known; whoever has a large one there is", async () => {
     const at = (o: string, l: number, from: number, to: number) => ({ owner: o, l, from, to }), who = key(), near = Array.from({ length: 10 }, () => at(key(), 1e12, -9_000, 9_000)), tiny = Array.from({ length: 40 }, () => at(key(), 1e8, 20_000, 60_000));
     const { pool, nfts } = n.positions(dex, [...near, at(who, 1e12, 20_000, 60_000), ...tiny]), ids: string[] = [], f = (async (u: string, i: RequestInit) => { const b = JSON.parse(String(i.body)) as { method: string; params: { ids?: string[] } }; if (b.method === "getAssetBatch") ids.push(...b.params.ids!); return n.fetch(u, i); }) as typeof fetch;
-    const s = await readStays(pool, f); expect(new Set(ids)).toEqual(new Set(nfts.slice(0, 11))); expect(s.seen).toBeUndefined(); expect(s.one).toBeCloseTo(0.9, 6);
+    const s = await readStays(pool, f); expect(new Set(ids)).toEqual(new Set(nfts.slice(0, 11))); expect(s.one).toBeCloseTo(0.9, 6); expect(s.seen!.one).toBeCloseTo(0.9, 6);
   });
+  // council round 7: which positions far away are left out, and how much each weighs (O1, O3, O4); fees in the vaults (O2)
+  it("O1: money on one side does not hide who has the other: $25,000 of one owner's bids beside $6,000,000 of tokens of thirty others", async () => {
+    const near = twelve(28_000, 2_240), whale: P = { o: key(), l: Math.round(worth(25_000e6, -12_000, -3_000)), low: -12_000, high: -3_000 }, asks = (usd: number) => crowd(30, worth(usd, 3_000, 20_000), 3_000, 20_000);
+    const alone = await go([...near, ...asks(6e6)]); expect(alone.whole).toBeGreaterThan(5_900); expect(alone.whole).toBeLessThan(6_000);
+    for (const usd of [4e6, 6e6, 60e6]) { const g = await go([...near, whale, ...asks(usd)]); expect(g.whole).toBeGreaterThan(55_000); expect(g.s.one).toBeGreaterThan(0.9); expect(g.whole * g.s.money!, `$${usd}`).toBeCloseTo(alone.whole, 0); expect(g.r.status).toBe("refused"); expect(g.why).toMatch(/^If its largest owner takes their money out, the pool that this token's price comes from holds \$5,9\d\d\./); }
+    // and the other way round: the small bids of many are in the count, so what stays is not said too small
+    const many = await go([...near, ...crowd(60, worth(25_000, -12_000, -3_000), -12_000, -3_000), ...asks(6e6)]); expect(many.whole * many.s.money!).toBeGreaterThan(50_000); expect(many.r.status, many.why).toBe("created");
+  }, 60_000);
+  it("O4: six thousand small bids of one wallet are more than are looked at: the rest counts as the largest owner's, not as nobody's", async () => {
+    const whale = key(), near = twelve(22_000 / 0.211, 2_240), ps = [...near, ...crowd(20, worth(60_000, 3_000, 20_000), 3_000, 20_000), ...Array.from({ length: 6_000 }, (): P => ({ o: whale, l: Math.round(worth(10e6, -20_000, -3_000)), low: -20_000, high: -3_000 }))];
+    const alone = await go(ps.filter((p) => p.o !== whale)); n = new Node(); const { pool } = build(ps, 0), owners = new Map<string, string>(); for (const x of n.accounts.values()) if (x.owner === TOKEN && x.data.length === 165) owners.set(new PublicKey(x.data.subarray(0, 32)).toBase58(), new PublicKey(x.data.subarray(32, 64)).toBase58());
+    let asked = 0; const quick = (async (u: string, i: RequestInit) => { const b = JSON.parse(String(i.body)) as { method: string; params: { ids: string[] } }; if (b.method !== "getAssetBatch") return n.fetch(u, i); asked += b.params.ids.length; return new Response(JSON.stringify({ result: b.params.ids.map((id) => ({ id, ownership: { owner: owners.get(id) } })) })); }) as typeof fetch;
+    const s = await readStays(pool, quick); expect(asked).toBeGreaterThan(3_000); expect(asked).toBeLessThan(3_100); expect(counts(s)).toBeGreaterThan(80_000); expect(s.one).toBeGreaterThan(0.9); expect(counts(s) * s.money!).toBeCloseTo(alone.whole, 0); expect(s.seen!.money!).toBeGreaterThan(s.money! + 0.1);
+  }, 120_000);
+  it("O3: the asset API fails for one question and more than sixty have to be asked for: names that are missing far away are missing too, so it is no answer, and nothing is kept", async () => {
+    const ps = [...crowd(30, 30_000, -2_240, 2_240), ...crowd(45, 90_000, -9_000, -3_000), ...crowd(45, 90_000, 3_000, 9_000)], g = await go(ps); expect(g.r.status, g.why).toBe("created"); resetOwners();
+    let lost = 1; const f = (async (u: string, i: RequestInit) => { if (lost && JSON.parse(String(i.body)).method === "getAssetBatch") { lost--; return new Response(JSON.stringify({ error: { code: -32000, message: "no" } })); } return n.fetch(u, i); }) as typeof fetch;
+    await expect(checkOwners(g.pool, f, NOW, OWNERS_NOW_MS)).rejects.toThrow("too many positions without a named holder"); expect(lost).toBe(0); const s = await checkOwners(g.pool, f, NOW + 6_000, OWNERS_NOW_MS); expect(s.money!).toBeCloseTo(g.s.money!, 9); expect(s.seen).toBeUndefined();
+  }, 60_000);
+  it("O2: fees that nobody has fetched lie in the vaults and in no position: they go with the positions, and make nobody's part larger", async () => {
+    const whale: P = { o: key(), l: 9_900e6, low: -4_000, high: 4_000 }, rest = twelve(10_100, 440_000);
+    for (const fee of [0, 3_000, 7_000, 15_000]) { const g = await go([whale, ...rest], fee), alone = await go(rest, fee); expect(alone.whole).toBeGreaterThan(20_100); expect(g.whole * g.s.money!, `$${fee}`).toBeLessThan(alone.whole + 1); expect(g.whole * g.s.money!, `$${fee}`).toBeGreaterThan(20_100); expect(g.r.status).toBe("refused"); if (fee) expect(g.whole).toBeGreaterThan(29_000); }
+    // what is bound by a side goes down with the owner's part of that side, his fees with it: somebody who has half of the bids
+    const wide = crowd(12, 60_000, -2_240, 2_240), half: P = { o: key(), l: Math.round(worth(6_000e6, -9_000, -3_000)), low: -9_000, high: -3_000 }, g = await readStays((await go([...wide, half], 2_000)).pool, n.fetch), sum = 60_000 * (1 - 1.0001 ** -1_120) + 6_000; expect(counts(g) * g.money!).toBeCloseTo((2 * (sum + 2_000) * (sum - 6_000)) / sum, -1);
+  }, 60_000);
+  it("O5: the others take their money far from the price out, and price and depth stay: who asks for dollars gets a new look, the watch keeps its answer", async () => {
+    const whale: P = { o: key(), l: 40_000e6, low: -440_000, high: 440_000 }, far = [...crowd(10, worth(60_000, -12_000, -3_000), -12_000, -3_000), ...crowd(10, worth(60_000, 3_000, 12_000), 3_000, 12_000)], g = await go([whale, ...twelve(60_000, 2_240), ...far]), mark = { price: 1, depth: 100_000 }, looks = () => n.asked.filter((x) => x === "getAssetBatch").length; expect(g.whole * g.s.money!).toBeGreaterThan(100_000);
+    resetOwners(); n.asked = []; await checkOwners(g.pool, n.fetch, NOW, OWNERS_NOW_MS, mark); await checkOwners(g.pool, n.fetch, NOW + 1, OWNERS_NOW_MS, mark); expect(looks()).toBe(1);
+    const at = (wp ? [133, 213] : [137, 169]).map((o) => n.accounts.get(new PublicKey(n.accounts.get(g.pool)!.data.subarray(o, o + 32)).toBase58())!.data); for (const v of at) v.writeBigUInt64LE(v.readBigUInt64LE(64) - 60_000_000_000n, 64);
+    for (const [where, x] of [...n.accounts]) if (x.owner === programOf(dex) && x.data.length === (wp ? 216 : 281) && Math.abs(x.data.readInt32LE(wp ? 88 : 73)) !== 2_240 && Math.abs(x.data.readInt32LE(wp ? 88 : 73)) !== 440_000) n.accounts.delete(where);
+    const watch = await checkOwners(g.pool, n.fetch, NOW + 2, OWNERS_NOW_MS); expect(looks()).toBe(1); expect(watch.one).toBeCloseTo(g.s.one, 9);
+    const now = await checkOwners(g.pool, n.fetch, NOW + 3, OWNERS_NOW_MS, mark); expect(looks()).toBe(2); expect(counts(now) * now.money!).toBeLessThan(13_000);
+  }, 60_000);
 });
 
 describe("what lies in the pool, from its own accounts", () => {

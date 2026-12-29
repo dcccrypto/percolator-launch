@@ -238,6 +238,9 @@ describe("a pool that its owners can empty is no source", () => {
     expect(money(0.8, 0.5).reasons).toEqual(["If its largest owner takes their money out, the pool that this token's price comes from holds $21,000. A market needs at least $25,000 to stay, because a thin pool lets one person move the price."]);
     expect(money(0.55, 0.7).status).toBe("ok"); expect(money(0.95, 0.5).status, "no owner of the liquidity to speak of, but of the money").toBe("refused"); expect(money(0.95, 0.95).status).toBe("ok"); expect(money(0.49, 0.9).reasons[0]).toMatch(/^One owner has most of the pool .* 49% of it stays/);
     expect(money(0.8, 0.3, { one: 0.85, three: 0.6, money: 0.75 }).reasons[0]).toMatch(/^We could not find out who owns 45% of/);
+    // round 7, O6: the lines go by the liquidity alone, however little of the money stays; and the dollars that are said are those that were seen to stay, without what nobody was found for
+    expect(run({ pools: [pool({ liquidityUsd: 900_000, stays: { one: 0.55, three: 0.25, money: 0.1 } })] }).status).toBe("ok");
+    expect(money(0.8, 0.3, { one: 0.85, three: 0.6, money: 0.5 }).reasons[0]).toContain("holds $21,000.");
     // $26,000, and the other way round: somebody has a fifth of the liquidity, but only a twentieth of the money
     expect(run({ pools: [pool({ liquidityUsd: 26_000, stays: { one: 0.8, three: 0.5, money: 0.95 } })] }).reasons[0]).toContain("holds $24,700.");
   });

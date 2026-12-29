@@ -34,6 +34,9 @@ describe("the pools of the feeds that run", () => {
     expect(first).toBeGreaterThanOrEqual(AGAIN_MS[0]); await pass([e], 16 * MIN); expect(isHeld(e)).toBe(true); expect(asked.length).toBeGreaterThanOrEqual(5); expect(asked.slice(1).every(([, most]) => most === 0), "each one new").toBe(true);
     expect(said).toEqual([expect.stringMatching(new RegExp(`ALERT kind=pool_owners feed=${e.f} token=TKN new_positions=paused ${at(e).slice(0, 6)}:7/2$`))]); await pass([e], 5 * HOUR); expect(isHeld(e)).toBe(true); expect(said).toHaveLength(1);
   });
+  it("a running feed goes by the liquidity: little of the money stays, enough of the liquidity does, and nothing is paused; the other way round it is", async () => {
+    const e = feed("wp"), f = feed("wp"); is[at(e)] = { one: 0.4, three: 0.15, money: 0.02 }; is[at(f)] = { one: 0.3, three: 0.15, money: 0.9 }; await pass([e, f], 3 * HOUR); expect([isHeld(e), isHeld(f)]).toEqual([false, true]);
+  });
   it("a stranger with twice the money of the pool: a minute of it, or fifty, pauses nothing; and when he has paused it, it is over a quarter of an hour after his money is gone", async () => {
     for (const minutes of [1, 2, 50]) for (let i = 0; i < 6; i++) { const e = feed("wp"); is[at(e)] = BAD; await pass([e], minutes * MIN); is[at(e)] = GOOD; await pass([e], 2 * HOUR); expect(isHeld(e)).toBe(false); } expect(said).toEqual([]);
     const e = feed("wp"); is[at(e)] = BAD; await pass([e], 90 * MIN); expect(isHeld(e)).toBe(true); is[at(e)] = GOOD; await pass([e], 16 * MIN); expect(isHeld(e)).toBe(false); expect(said).toHaveLength(2); expect(said[1]).toContain("new_positions=back");

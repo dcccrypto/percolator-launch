@@ -38,7 +38,7 @@ export const SHARED_MS = 30_000;
 const ONE_BY_ONE = 60, AT_ONCE = 8;
 /** ... and when that question failed, and more than this part of the money is without a name, nothing is said */
 const UNNAMED = 0.05;
-/** the smallest holders need no look when together they have no more than this: they are left uncounted. And so many accounts at most are looked at */
+/** the smallest holders need no look when together they have no more than this, of each thing that is counted (Position): nobody is asked for them, and they count as not found out. And so many accounts at most are looked at */
 const TOO_SMALL = 0.005, LOOKED_AT = 3_000;
 /** the least that an answer has to account for of what the chain says there is */
 const HALF = 0.5;
@@ -102,11 +102,11 @@ export function staysOf(parts: readonly (readonly [Owner, number])[], unseen = 0
 }
 
 /**
- * Who holds the position NFTs, for the positions sorted by what they are worth. A node with the asset API names nearly all of them in one answer; an NFT that is not in the answer here is one nobody
+ * Who holds the position NFTs, for the positions sorted by what they are worth: the largest first. `worth`: of each thing that is counted (Position), so that a name that is missing counts where it matters. A node with the asset API names nearly all of them in one answer; an NFT that is not in the answer here is one nobody
  * was found for. That API names the last holder of a burnt one too: whether it is burnt the mint says, there is none of it and nobody can make another
  */
-async function holders(ask: Ask, positions: { nft: string; worth: number }[]): Promise<Map<string, Owner>> {
-  const out = new Map<string, Owner>(), sum = (ps: typeof positions) => ps.reduce((s, p) => s + p.worth, 0), without = (ps = positions) => ps.filter((p) => !out.has(p.nft)), parts: { ps: typeof positions; none: boolean }[] = [];
+async function holders(ask: Ask, positions: { nft: string; worth: readonly number[] }[]): Promise<Map<string, Owner>> {
+  const out = new Map<string, Owner>(), sum = (ps: typeof positions, i: number) => ps.reduce((s, p) => s + p.worth[i]!, 0), without = (ps = positions) => ps.filter((p) => !out.has(p.nft)), parts: { ps: typeof positions; none: boolean }[] = [];
   for (let i = 0; i < positions.length; i += NAMES_A_CALL) {
     // without that API (another node): all of them one by one, and if those are too many nothing is said
     const ps = positions.slice(i, i + NAMES_A_CALL), rows = await ask("getAssetBatch", { ids: ps.map((p) => p.nft) }).catch(() => null); parts.push({ ps, none: !Array.isArray(rows) });
@@ -116,7 +116,7 @@ async function holders(ask: Ask, positions: { nft: string; worth: number }[]): P
   rest.forEach((p, i) => { const m = mints[i]?.data; if (!m || m.length < 82) return; if (readU64LE(m, 36) > 0n) there.add(p.nft); else if (m.readUInt32LE(0) === 0) out.set(p.nft, null); });
   const asked = without().filter((p) => there.has(p.nft)).slice(0, ONE_BY_ONE), named = new Set(asked);
   // an answer that leaves out most of the NFTs that are there is that of a node without the data. A few that it leaves out are somebody's whom we do not see
-  const failed = parts.some(({ ps, none }) => none || without(ps).length > HALF * ps.length), enough = (left: typeof positions) => { if (failed && sum(left) > UNNAMED * sum(positions)) throw new UpstreamError("mainnet RPC: too many positions without a named holder"); };
+  const failed = parts.some(({ ps, none }) => none || without(ps).length > HALF * ps.length), enough = (left: typeof positions) => { if (failed && positions[0]?.worth.some((_, i) => sum(left, i) > UNNAMED * sum(positions, i))) throw new UpstreamError("mainnet RPC: too many positions without a named holder"); };
   enough(without().filter((p) => !named.has(p)));
   await each(asked, async (p) => {
     const at = list(obj(await ask("getTokenLargestAccounts", [p.nft])).value).find((x) => obj(x).amount !== "0"); if (!at) return;
@@ -167,14 +167,18 @@ async function ofDamm(ask: Ask, pool: string, a: Account): Promise<Stays> {
   let left = all.reduce((s, p) => s + p.worth, 0), n = 0; const open = whole - Number(u128(a.data, 552)), missing = open - left; if (left < HALF * open) throw new UpstreamError("mainnet RPC: a pool without its positions"); while (n < Math.min(all.length, LOOKED_AT) && left > TOO_SMALL * whole) left -= all[n++]!.worth;
   const top = all.slice(0, n), at = await accountsOf(ask, top.map((p) => PublicKey.findProgramAddressSync([Buffer.from("position_nft_account"), p.nft.toBuffer()], new PublicKey(a.owner))[0].toBase58()), 72);
   // an NFT that was sent on lies somewhere else, and the account where it was is empty or gone: its holder is asked for
-  const here = at.map((x) => (x && x.data.length >= 72 && readU64LE(x.data, 64) > 0n ? pk(x.data, 32) : null)), moved = await holders(ask, top.flatMap((p, i) => (here[i] ? [] : [{ nft: p.nft.toBase58(), worth: p.worth }])));
+  const here = at.map((x) => (x && x.data.length >= 72 && readU64LE(x.data, 64) > 0n ? pk(x.data, 32) : null)), moved = await holders(ask, top.flatMap((p, i) => (here[i] ? [] : [{ nft: p.nft.toBase58(), worth: [p.worth] }])));
   return staysOf(top.map((p, i) => [here[i] ?? moved.get(p.nft.toBase58()), p.worth / whole] as const), (left + Math.max(0, missing)) / whole);
 }
 
 /** where a position names its pool, its NFT, its liquidity and its two ticks */
 const POSITION = { wp: { size: 216, pool: 8, nft: 40, liquidity: 72, low: 88, high: 92, tick: 81, root: 65, states: 49 }, rl: { size: 281, pool: 41, nft: 9, liquidity: 81, low: 73, high: 77, tick: 269, root: 253, states: 237 } } as const;
 const BAND_TICKS = Math.ceil(Math.log(BAND) / Math.log(1.0001));
-interface Position { nft: string; key: string; l: number; low: number; high: number; /** of what counts near the price */ worth: number; /** all that is in it, both sides in one measure */ money: number }
+/**
+ * `worth`: what is in it of the three things that are counted: of the liquidity near the price, of all the money below the price, and of all the money above it. Each is weighed against the same thing of all
+ * the others and never one against another: the thinner side bounds what the pool counts for (holdsOf), and a position that is nothing beside the other side can be most of that one
+ */
+interface Position { nft: string; key: string; l: number; low: number; high: number; worth: readonly [near: number, below: number, above: number] }
 /** the questions of one look come one after the other. A pool that is another one after the last than it was at the first belongs to no answer */
 class Moved extends UpstreamError { constructor() { super("mainnet RPC: the pool moved while it was looked at"); } }
 const near2 = (a: bigint, b: bigint): boolean => near(Number(a), Number(b), DEPTH_NEAR);
@@ -186,52 +190,56 @@ const TWO_READS = 0.01;
  * hold it together, is found however small they are in the rest of the pool.
  * ITS MONEY is counted as holdsOf counts the pool's: what that liquidity stands for, and no more than lies in the positions on either side, wherever they reach (a wide position has far more money in the
  * pool for the same liquidity than a narrow one). Either side is one more such plain sum, so the same least is what the pool counts for WITHOUT the positions of any one owner.
- * `who`: undefined = not found out; `unseen`: liquidity that no position explains, taken to lie everywhere
+ * `who`: undefined = not found out; `unseen`: liquidity that no position explains, taken to lie everywhere. `vaults`: what lies in the pool's two vaults. That is more than the positions add up to: fees that nobody
+ * has fetched yet. They are counted with the pool (holdsOf), so here they go with the positions of that side, to each its part
  */
-export function staysNear(root: number, now: number, ps: readonly Pick<Position, "l" | "low" | "high">[], who: readonly Owner[], unseen = 0): Stays {
+export function staysNear(root: number, now: number, ps: readonly Pick<Position, "l" | "low" | "high">[], who: readonly Owner[], unseen = 0, vaults?: Sides): Stays {
   const far = Math.sqrt(BAND), rootAt = (t: number) => 1.0001 ** (t / 2), a = ps.map((p) => rootAt(p.low)), b = ps.map((p) => rootAt(p.high));
   const points = [...new Set([root, root / far, root * far, ...a, ...b])].filter((r) => r >= root / far && r <= root * far && (r === root || Math.abs(r / root - 1) > 1e-9 /* the price itself, but for the rounding: there is no way between the two to measure on */));
   const ids = new Map<string, number>(), owner = who.map((o) => { if (o === undefined) return -1; if (o === null || NOBODY.has(o)) return -2; if (!ids.has(o)) ids.set(o, ids.size); return ids.get(o)!; });
   const has = new Float64Array(ids.size), fresh = () => ({ whole: Infinity, no1: Infinity, no3: Infinity, all1: Infinity, all3: Infinity }), near = fresh(), count = fresh();
   /** one bound of the count: `of` = each position's part of it; all in the second mint, at the price of now */
-  const bound = (of: (p: Pick<Position, "l" | "low" | "high">, i: number) => number, into: ReturnType<typeof fresh>[]) => {
+  const bound = (of: (p: Pick<Position, "l" | "low" | "high">, i: number) => number, into: ReturnType<typeof fresh>[], vault?: number) => {
     let sum = unseen * root, not = sum; has.fill(0);
     ps.forEach((p, i) => { const part = of(p, i); if (!part) return; sum += part; const o = owner[i]!; if (o === -1) not += part; else if (o >= 0) has[o]! += part; });
     let x = 0, y = 0, z = 0; for (const h of has) if (h > x) { z = y; y = x; x = h; } else if (h > y) { z = y; y = h; } else if (h > z) z = h;
-    for (const least of into) { least.whole = Math.min(least.whole, sum); least.all1 = Math.min(least.all1, sum - x); least.all3 = Math.min(least.all3, sum - x - y - z); least.no1 = Math.min(least.no1, sum - x - not); least.no3 = Math.min(least.no3, sum - x - y - z - not); }
+    const k = vault !== undefined && sum > 0 ? vault / sum : 1, put = (least: ReturnType<typeof fresh>, what: keyof typeof least, n: number) => { least[what] = Math.min(least[what], k * n); };
+    for (const least of into) { put(least, "whole", sum); put(least, "all1", sum - x); put(least, "all3", sum - x - y - z); put(least, "no1", sum - x - not); put(least, "no3", sum - x - y - z - not); }
   };
   for (const r of points) {
     const down = r < root, width = down ? root - r : 1 / root - 1 / r;
     bound((p, i) => root * (r === root ? (p.low <= now && now < p.high ? p.l : 0) : (p.l * Math.max(0, down ? Math.min(b[i]!, root) - Math.max(a[i]!, r) : 1 / Math.max(a[i]!, root) - 1 / Math.min(b[i]!, r))) / width), [near, count]);
   }
-  bound((p, i) => p.l * Math.max(0, Math.min(b[i]!, root) - a[i]!), [count]);
-  bound((p, i) => root * root * p.l * Math.max(0, 1 / Math.max(a[i]!, root) - 1 / b[i]!), [count]);
+  bound((p, i) => p.l * Math.max(0, Math.min(b[i]!, root) - a[i]!), [count], vaults?.[1]);
+  bound((p, i) => root * root * p.l * Math.max(0, 1 / Math.max(a[i]!, root) - 1 / b[i]!), [count], vaults && root * root * vaults[0]);
   if (!(near.whole > 0)) return { one: 0, three: 0 };
   return answer((n, all) => (all ? (n === 1 ? near.all1 : near.all3) : n === 1 ? near.no1 : near.no3) / near.whole, unseen > 0 || owner.includes(-1), (all) => (count.whole > 0 ? (all ? count.all1 : count.no1) / count.whole : 0));
 }
 /** a concentrated pool: only what lies near the price counts. What lies elsewhere helps nobody, but it is in the vaults with the rest, so whose that is is asked too, the largest first */
-async function ofPositions(ask: Ask, dex: "wp" | "rl", pool: string, first: Account): Promise<Stays> {
+async function ofPositions(ask: Ask, dex: "wp" | "rl", pool: string, first: Account, vaults?: Sides): Promise<Stays> {
   const L = POSITION[dex], from = Math.min(L.nft, L.pool), to = Math.max(L.high + 4, L.liquidity + 16);
   const read = async (a: Account) => {
     const now = a.data.readInt32LE(L.tick), every = (await ofProgram(ask, a.owner, [{ dataSize: L.size }, same(L.pool, pool)], from, to - from)).map(({ key, data: d }): Position => {
       const p = { key, nft: pk(d, L.nft - from), l: Number(u128(d, L.liquidity - from)), low: d.readInt32LE(L.low - from), high: d.readInt32LE(L.high - from) }, root = (t: number) => 1.0001 ** ((Math.min(now + BAND_TICKS, Math.max(now - BAND_TICKS, t)) - now) / 2), [x, y] = [root(p.low), root(p.high)];
-      const of = (x: number, y: number) => p.l * ((y > 1 ? 1 / Math.max(x, 1) - 1 / y : 0) + (x < 1 ? Math.min(y, 1) - x : 0)), end = (t: number) => 1.0001 ** ((t - now) / 2);
-      return { ...p, worth: of(x, y), money: of(end(p.low), end(p.high)) };
-    }).filter((p) => p.l > 0 && p.money > 0), near = every.filter((p) => p.worth > 0).sort((x, y) => y.worth - x.worth), far = every.filter((p) => !(p.worth > 0)).sort((x, y) => y.money - x.money);
+      const above = (x: number, y: number) => p.l * (y > 1 ? 1 / Math.max(x, 1) - 1 / y : 0), below = (x: number, y: number) => p.l * (x < 1 ? Math.min(y, 1) - x : 0), [from_, to_] = [p.low, p.high].map((t) => 1.0001 ** ((t - now) / 2)) as [number, number];
+      return { ...p, worth: [above(x, y) + below(x, y), below(from_, to_), above(from_, to_)] };
+    }).filter((p) => p.l > 0 && p.worth.some((x) => x > 0)), all = [0, 1, 2].map((i) => every.reduce((s, p) => s + p.worth[i]!, 0)), part = (p: Position) => Math.max(...p.worth.map((x, i) => (all[i]! > 0 ? x / all[i]! : 0)));
+    // the largest first, whichever of the three it is large in
+    every.sort((x, y) => part(y) - part(x)); const near = every.filter((p) => p.worth[0] > 0);
     const states = Number(u128(a.data, L.states)), missing = states - near.reduce((s, p) => (p.low <= now && now < p.high ? s + p.l : s), 0);
-    return { a, now, near, far, missing: missing > TWO_READS * states ? missing : 0, none: missing > HALF * states };
+    return { a, now, near, every, all, missing: missing > TWO_READS * states ? missing : 0, none: missing > HALF * states };
   };
   let got = await read(first);
   // a position that was opened or closed between the two reads: once more, and what is missing then belongs to somebody whom we do not see
   if (got.missing) { const [again] = await accountsOf(ask, [pool]); if (!again) throw new UpstreamError("mainnet RPC: a pool that cannot be read"); if (!near2(u128(first.data, L.states), u128(again.data, L.states))) throw new Moved(); got = await read(again); }
   if (got.none) throw new UpstreamError("mainnet RPC: a pool without its positions");
-  const { a, now, near, far, missing } = got; if (!near.length) return { one: 0, three: 0 };
+  const { a, now, near, every, all, missing } = got; if (!near.length) return { one: 0, three: 0 };
   // Orca: a position locked for good has an account that says so (its pool at 72, the position at 8)
   const locked = dex === "wp" ? new Set((await ofProgram(ask, a.owner, [{ dataSize: 241 }, same(72, pool)], 8, 32)).map((x) => pk(x.data, 0))) : new Set<string>();
-  const sum = (ps: Position[]) => ps.reduce((s, p) => s + p.money, 0), small = TOO_SMALL * sum([...near, ...far]); let left = sum(far), n = 0; while (n < Math.min(far.length, LOOKED_AT) && left > small) left -= far[n++]!.money;
-  // the smallest of the far ones, whom nobody is asked about, are left out altogether. One whose holder is not found out is the largest owner's
-  const all = [...near, ...far.slice(0, n)], who = await holders(ask, all.filter((p) => !locked.has(p.key)));
-  return staysNear(Number(u128(a.data, L.root)) / 2 ** 64, now, all, all.map((p) => (locked.has(p.key) ? null : who.get(p.nft))), missing);
+  // of those far from the price nobody is asked for the smallest. They stay in the count as not found out, like everybody whose holder is not found: they may be the largest owner's
+  const far = every.filter((p) => !(p.worth[0] > 0)), left = [1, 2].map((i) => far.reduce((s, p) => s + p.worth[i]!, 0)); let n = 0; while (n < Math.min(far.length, LOOKED_AT) && left.some((x, i) => x > TOO_SMALL * all[i + 1]!)) { [1, 2].forEach((i) => { left[i - 1]! -= far[n]!.worth[i]!; }); n++; }
+  const skip = new Set(far.slice(n)), who = await holders(ask, every.filter((p) => !locked.has(p.key) && !skip.has(p)));
+  return staysNear(Number(u128(a.data, L.root)) / 2 ** 64, now, every, every.map((p) => (locked.has(p.key) ? null : skip.has(p) ? undefined : who.get(p.nft))), missing, vaults);
 }
 
 const askOf = (f: Fetch): Ask => (method, params) => mainnetRpc(method, params, f, BYTES, WAIT_MS);
@@ -242,7 +250,7 @@ const LOOKS = 3;
  * right ones, the same is asked again with those that it names now. A concentrated pool: its price, and how
  * much lies near it (depth.ts). In every other kind an owner has a share of everything that is in it, the same at any price: there only the number of shares can make an answer old
  */
-interface Sight { a: Account; dex: DexCode; keys: string[]; price: number; depth: number; holds: Look["holds"] }
+interface Sight { a: Account; dex: DexCode; keys: string[]; price: number; depth: number; /** a concentrated pool's: money far from the price comes and goes, and the depth says nothing of it */ vaults?: Sides; holds: Look["holds"] }
 async function sightOf(ask: Ask, pool: string, keys?: string[]): Promise<Sight> {
   const readable = (a: Account | null | undefined): DexCode | undefined => { const dex = a ? POOL_PROGRAMS[a.owner]?.dex : undefined; return dex === "md" ? undefined : dex; }, bad = (what: string) => new UpstreamError(`mainnet RPC: ${what} that cannot be read`);
   const rest = (a: Account, dex: DexCode): string[] => [...VAULTS[dex]!.map((o) => pk(a.data, o)), ...(dex === "wp" || dex === "rl" ? tickArrayKeys(dex, pool, a, u128(a.data, POSITION[dex].root)) : [])];
@@ -252,15 +260,18 @@ async function sightOf(ask: Ask, pool: string, keys?: string[]): Promise<Sight> 
     const now = rest(a, dex); if (now.join() !== keys.join()) { if (i === LOOKS) throw new Moved(); keys = now; continue; } // the price has gone on to other tick arrays
     if (![x, y].every((v) => v && v.data.length >= 72)) throw bad("a pool's vault");
     const ticks = arrays.map((t) => readTicks(t ?? null, a.owner, dex === "wp" ? a.data.readUInt16LE(41) : 0)); if (ticks.includes(null)) throw bad("a tick array");
-    const at = atPrice(a), near = at && depthLiquidity(dex as "wp" | "rl" | "m2", a, at.root, at.liquidity, (ticks as Tick[][]).flat()), holds = holdsOf(a, dex, [x!, y!].map((v, n) => Math.max(0, Number(readU64LE(v.data, 64)) - (ASIDE[dex] ?? []).reduce((s, o) => s + Number(readU64LE(a.data, o + 8 * n)), 0))) as [number, number], near);
-    if (dex === "wp" || dex === "rl") return { a, dex, keys, holds, price: (Number(at!.root) / 2 ** 64) ** 2, depth: Number(near) };
+    const at = atPrice(a), near = at && depthLiquidity(dex as "wp" | "rl" | "m2", a, at.root, at.liquidity, (ticks as Tick[][]).flat());
+    const vaults = [x!, y!].map((v, n) => Math.max(0, Number(readU64LE(v.data, 64)) - (ASIDE[dex] ?? []).reduce((s, o) => s + Number(readU64LE(a.data, o + 8 * n)), 0))) as unknown as Sides, holds = holdsOf(a, dex, vaults, near);
+    if (dex === "wp" || dex === "rl") return { a, dex, keys, holds, vaults, price: (Number(at!.root) / 2 ** 64) ** 2, depth: Number(near) };
     return { a, dex, keys, holds, price: 1, depth: dex === "m2" ? Number(u128(a.data, 360)) : Number(readU64LE(a.data, LP[dex]![1])) };
   }
 }
 /** Meteora DAMM v2 keeps the fees that nobody has fetched yet in the same vaults, and they can be nearly as much as the pool has: what is the pool's follows from its liquidity and the two ends of its range */
 const ofRange = (d: Uint8Array): [number, number] => { const l = Number(u128(d, 360)) / 2 ** 64, [low, high, now] = [424, 440, 456].map((o) => Number(u128(d, o)) / 2 ** 64) as [number, number, number]; return now > 0 && high > 0 ? [Math.max(0, l * (1 / now - 1 / high)), Math.max(0, l * (now - low))] : [0, 0]; };
+/** what is in a pool's two vaults, in the order of its two mints */
+type Sides = readonly [number, number];
 /** what lies in the pool near its price, as collect.ts counts it, but from its own two vaults. In an ordinary pool both sides are worth the same at its price. In the others: what the liquidity near the price stands for, and no more than there is */
-function holdsOf(a: Account, dex: DexCode, has: [number, number], near: bigint | null): Look["holds"] {
+function holdsOf(a: Account, dex: DexCode, has: Sides, near: bigint | null): Look["holds"] {
   const range = dex === "m2" ? ofRange(a.data) : has, vaults = has.map((n, i) => Math.min(n, range[i]!));
   const at = POOL_PROGRAMS[a.owner]!.mints.map((o) => pk(a.data, o)), quote = (Object.keys(QUOTES) as QuoteCode[]).find((q) => at.includes(QUOTES[q].mint)); if (!quote) return null;
   const first = at[0] === QUOTES[quote].mint, one = 10 ** QUOTES[quote].decimals, mine = vaults[first ? 0 : 1]! / one; if (near === null) return { quoteSide: mine, tokenSide: mine };
@@ -268,19 +279,19 @@ function holdsOf(a: Account, dex: DexCode, has: [number, number], near: bigint |
   return { quoteSide: Math.min(side, mine), tokenSide: Math.min(side, other) };
 }
 export const readStays = async (pool: string, f: Fetch = fetch): Promise<Look> => { const ask = askOf(f), s = await sightOf(ask, pool); return { ...(await staysAt(ask, pool, s)), holds: s.holds }; };
-async function staysAt(ask: Ask, pool: string, { a, dex }: Sight): Promise<Stays> {
+async function staysAt(ask: Ask, pool: string, { a, dex, vaults }: Sight): Promise<Stays> {
   // so many positions that their list is too long for us: nobody is counted
-  return (dex === "wp" || dex === "rl" ? ofPositions(ask, dex, pool, a) : dex === "m2" ? ofDamm(ask, pool, a) : ofShares(ask, dex, a.data)).catch((e: unknown) => { if (tooLarge(e)) return { one: 0, three: 0, seen: { one: 1, three: 1 } }; throw e; });
+  return (dex === "wp" || dex === "rl" ? ofPositions(ask, dex, pool, a, vaults) : dex === "m2" ? ofDamm(ask, pool, a) : ofShares(ask, dex, a.data)).catch((e: unknown) => { if (tooLarge(e)) return { one: 0, three: 0, seen: { one: 1, three: 1 } }; throw e; });
 }
 
 /**
- * A look counts only when the pool reads the same after the last of its questions as before the first: the same price and depth (LP tokens, liquidity), within the bounds that a kept answer has. Else it
+ * A look counts only when the pool reads the same after the last of its questions as before the first: the same price and depth (LP tokens, liquidity), and in a concentrated one the same in both vaults, within the bounds that a kept answer has. Else it
  * is no look, and there is another one from where the pool stands now (`again`), a few times; then nothing is said. So whoever began it gets the answer of the last one, whole: its owners and its money
  */
 async function stillPool(ask: Ask, pool: string, sight: Sight, again: (s: Sight) => void): Promise<Look> {
   for (let i = 1; ; i++) {
     // what went wrong can be the move itself: LP tokens that nobody holds any more
-    const got = await staysAt(ask, pool, sight).catch((e: unknown) => ({ failed: e })), after = await sightOf(ask, pool, sight.keys), stood = same2(sight, after) && !("failed" in got && got.failed instanceof Moved);
+    const got = await staysAt(ask, pool, sight).catch((e: unknown) => ({ failed: e })), after = await sightOf(ask, pool, sight.keys), stood = same2(sight, after) && sameSides(sight, after) && !("failed" in got && got.failed instanceof Moved);
     if (stood && !("failed" in got)) return { ...got, holds: sight.holds };
     if (i === LOOKS || stood) throw "failed" in got ? got.failed : new Moved();
     sight = after; again(after);
@@ -288,7 +299,7 @@ async function stillPool(ask: Ask, pool: string, sight: Sight, again: (s: Sight)
 }
 
 /** what is known of a pool: the last answer, with the pool as it was at that look (as it says itself, and as the asker saw it); and a look that is out now */
-interface At { price: number; depth: number; mark?: Mark }
+interface At { price: number; depth: number; vaults?: Sides; mark?: Mark }
 interface Known { last?: At & { at: number; stays: Stays }; going?: At & { at: number; look: Promise<Look> }; failedAt?: number; /** the accounts that belong to the pool, when it was read last */ keys?: string[] }
 const known = new Map<string, Known>();
 export const resetOwners = (): void => known.clear();
@@ -296,8 +307,13 @@ export const resetOwners = (): void => known.clear();
 const recordOf = (pool: string): Known => { const k = known.get(pool) ?? {}; known.delete(pool); known.set(pool, k); if (known.size > KEPT) known.delete(known.keys().next().value!); return k; };
 const near = (a: number, b: number, part: number): boolean => Math.abs(a - b) <= part * Math.min(a, b);
 const same2 = (a: Mark, b: Mark): boolean => near(a.price, b.price, PRICE_NEAR) && near(a.depth, b.depth, DEPTH_NEAR);
-/** THE RULE: an answer is only ever used for the pool as it was when it was given. By the pool's own word, and by the asker's own prices too where he has some: one that was given without those is none for him */
-const speaksFor = (then: At, now: At): boolean => same2(then, now) && (!now.mark || (!!then.mark && same2(then.mark, now.mark)));
+/** in both vaults of a concentrated pool about as much as then */
+const sameSides = (a: At, b: At): boolean => !a.vaults || !b.vaults || ([0, 1] as const).every((i) => near(a.vaults![i], b.vaults![i], DEPTH_NEAR));
+/**
+ * THE RULE: an answer is only ever used for the pool as it was when it was given. By the pool's own word, and by the asker's own prices too where he has some: one that was given without those is none for him.
+ * Who has prices asks for dollars as well, and those hang on what lies in the vaults; the watch has none and asks for the owners' parts of the liquidity only
+ */
+const speaksFor = (then: At, now: At): boolean => same2(then, now) && (!now.mark || (!!then.mark && same2(then.mark, now.mark) && sameSides(then, now)));
 /** for a list of tokens, without asking anybody: what is known of a pool's owners and was given at this price and depth; undefined = nothing */
 export const knownStays = (pool: string, now = Date.now(), mark?: Mark): Stays | undefined => { const k = known.get(pool)?.last; return k && mark && k.mark && now - k.at < OWNERS_MS && same2(k.mark, mark) ? k.stays : undefined; };
 /**
@@ -309,15 +325,15 @@ export const knownStays = (pool: string, now = Date.now(), mark?: Mark): Stays |
 export async function checkOwners(pool: string, f: Fetch = fetch, now = Date.now(), most = OWNERS_MS, mark?: Mark): Promise<Look> {
   const ask = askOf(f), k = recordOf(pool), rests = (): boolean => !k.going && k.failedAt !== undefined && now - k.failedAt < REST_MS, rest = () => new UpstreamError("mainnet RPC: the owners could not be read a moment ago");
   if (rests() && !k.last) throw rest();
-  const sight = await sightOf(ask, pool, k.keys).catch((e: unknown) => { k.failedAt = now; throw e; }), here = { price: sight.price, depth: sight.depth, mark, at: now }; k.keys = sight.keys;
+  const sight = await sightOf(ask, pool, k.keys).catch((e: unknown) => { k.failedAt = now; throw e; }), here = { price: sight.price, depth: sight.depth, vaults: sight.vaults, mark, at: now }; k.keys = sight.keys;
   if (k.last && now - k.last.at < most && speaksFor(k.last, here)) return { ...k.last.stays, holds: sight.holds };
   const out = k.going;
   // a look that was made again meanwhile speaks for another pool than the one he asked about
   if (out && now - out.at < SHARED_MS && speaksFor(out, here)) return out.look.then((seen) => (speaksFor(out, here) ? seen : checkOwners(pool, f, now, most, mark)));
   if (rests()) throw rest();
   // the answer, the price and depth it is for and the moment it began are one thing: they come from the look itself, and are written down together
-  const over = (): boolean => { const last = k.going === mine; if (last) k.going = undefined; return last; }, mine: NonNullable<Known["going"]> = { ...here, look: stillPool(ask, pool, sight, (s) => { Object.assign(mine, { price: s.price, depth: s.depth, mark: undefined }); }).then(
-    (seen) => { over(); if (!k.last || k.last.at <= now) { const { holds: _, ...stays } = seen; k.last = { price: mine.price, depth: mine.depth, mark: mine.mark, at: now, stays }; k.failedAt = undefined; } return seen; },
+  const over = (): boolean => { const last = k.going === mine; if (last) k.going = undefined; return last; }, mine: NonNullable<Known["going"]> = { ...here, look: stillPool(ask, pool, sight, (s) => { Object.assign(mine, { price: s.price, depth: s.depth, vaults: s.vaults, mark: undefined }); }).then(
+    (seen) => { over(); if (!k.last || k.last.at <= now) { const { holds: _, ...stays } = seen; k.last = { price: mine.price, depth: mine.depth, vaults: mine.vaults, mark: mine.mark, at: now, stays }; k.failedAt = undefined; } return seen; },
     (e: unknown) => { if (over()) k.failedAt = now; throw e; },
   ) };
   k.going = mine; return mine.look;
