@@ -40,7 +40,13 @@ export interface RuleConfig {
  * How much of a pool stays without its largest owner, and without the three largest (0 to 1). Burnt and locked for good: always there. What nobody was found for counts as the largest owner's;
  * `seen` = the same without that part, and only there when there is such a part
  */
-export interface Stays { one: number; three: number; seen?: { one: number; three: number } }
+export interface Part {
+  one: number; three: number;
+  /** concentrated pools: what the pool counts for without the owner whose leaving costs it most money, as a part of what it counts for now (owners.ts staysNear). Absent = the same part as `one` */
+  money?: number;
+}
+export interface Stays extends Part { seen?: Part }
+const moneyStays = (s: Part): number => s.money ?? s.one;
 /** so much of it, and it does not matter how large the rest is: no owner to speak of */
 const NO_OWNER = 0.9;
 /** a pool with less than this on either side is pushed for next to nothing: no feed is made from it, and none is woken on it. (The price servers have no such floor any more: such a pool still prices the markets that are there, with next to no room) */
@@ -112,18 +118,18 @@ export function seenBy(p: PoolFact, { holds, ...stays }: Look): boolean {
 }
 /** one owner, or three, can empty this pool; false as long as nobody has looked, and of a pool that we let in by name. `least`: dollars that have to be left without the largest */
 export const canBeEmptied = (p: PoolFact, cfg: Pick<RuleConfig, "stayOne" | "stayThree">, least = 0): boolean =>
-  !p.byName && !!p.stays && (p.stays.one < cfg.stayOne - 1e-9 || p.stays.three < cfg.stayThree - 1e-9 || (p.stays.one < NO_OWNER && counted(p) * p.stays.one < least));
+  !p.byName && !!p.stays && (p.stays.one < cfg.stayOne - 1e-9 || p.stays.three < cfg.stayThree - 1e-9 || (Math.min(p.stays.one, moneyStays(p.stays)) < NO_OWNER && counted(p) * moneyStays(p.stays) < least));
 /** a share as people read it: rounded down, so that it never shows the number that it fails to reach */
 const share = (x: number): string => `${Math.floor(x * 100 + 1e-6)}%`;
 /** why, for the pool that a market would have read first */
 export function emptiedBy(p: PoolFact, cfg: Pick<RuleConfig, "stayOne" | "stayThree">, least = 0): string {
   // what we have seen would do: it is what we could not see that decides, and that is not said to be anybody's
-  const all = p.stays!, s = all.seen ?? all, three = all.three < cfg.stayThree - 1e-9 ? s.three - all.three : 0, one = all.one < cfg.stayOne - 1e-9 || !three ? s.one - all.one : 0; /* in a concentrated pool the two can lie at different prices, and the part that is not known differs with them */
+  const all = p.stays!, s = all.seen ?? all, three = all.three < cfg.stayThree - 1e-9 ? s.three - all.three : 0, one = all.one < cfg.stayOne - 1e-9 ? s.one - all.one : three ? 0 : Math.max(s.one - all.one, moneyStays(s) - moneyStays(all)); /* in a concentrated pool the two can lie at different prices, and the part that is not known differs with them */
   if (!canBeEmptied({ ...p, stays: s }, cfg, least)) return `We could not find out who owns ${Math.min(100, Math.max(1, Math.ceil(100 * Math.max(one, three) - 1e-6)))}% of the pool that this token's price comes from. It may all belong to one person, who could take it out and stop the price, or push it. We cannot call this pool safe, so no market can start from it.`;
   const most = (who: string, stays: number, needs: number) => `${who} most of the pool that this token's price comes from: if they take their money out, ${share(stays) === share(needs) ? `a little under ${share(needs)}` : share(stays)} of it stays. A market needs at least ${share(needs)} to stay, or they could stop its price, or push it.`;
   if (s.one < cfg.stayOne - 1e-9) return most("One owner has", s.one, cfg.stayOne);
   if (s.three < cfg.stayThree - 1e-9) return most("Three owners have", s.three, cfg.stayThree);
-  return `If its largest owner takes their money out, the pool that this token's price comes from holds ${usd(counted(p) * s.one)}. A market needs at least ${usd(least)} to stay, because a thin pool lets one person move the price.`;
+  return `If its largest owner takes their money out, the pool that this token's price comes from holds ${usd(counted(p) * moneyStays(s))}. A market needs at least ${usd(least)} to stay, because a thin pool lets one person move the price.`;
 }
 const total = (pools: PoolFact[]): number => pools.reduce((s, p) => s + counted(p), 0);
 

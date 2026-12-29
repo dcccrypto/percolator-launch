@@ -39,6 +39,14 @@ const text = (id: string) => screen.queryByTestId(id)?.textContent ?? null, subm
 beforeEach(() => { vi.useFakeTimers(); resetFeedCache(); flags = []; funded = true; searches.length = 0; offers.length = 0; h.flow.mockReset(); h.unfinished = []; h.chain = null; h.split = null; h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t, signAllTransactions: async (t: unknown) => t }; api.mockClear(); vi.stubGlobal("fetch", api); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+describe("the sentence about the look at the pool's owners", () => {
+  const PENGU = "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv";
+  it("stands in Details for a token whose pools are looked at, and not for one that is let in by name", async () => {
+    await open({ mint: good }); await tick(400); expect(text("launch-pool-look")).toMatch(/^We check that no single owner, and no three together/); cleanup();
+    searches.push(async () => json({ results: [token(PENGU, "PENGU", "ok")] })); await open({ mint: PENGU }); await tick(400); expect(screen.getByTestId("launch-token").textContent).toContain("PENGU"); expect(screen.getByTestId("launch-know")).toBeTruthy(); expect(text("launch-pool-look")).toBeNull();
+  });
+});
+
 describe("choosing a token", () => {
   it("each result shows its pool, age and holders; a refused one says why in one sentence and cannot be picked", async () => {
     await open(); await search("bonk"); expect(text(`token-facts-${good}`)).toBe("Pool $80,000Age 4 daysHolders 1,234");

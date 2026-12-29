@@ -233,6 +233,12 @@ describe("a pool that its owners can empty is no source", () => {
     expect(run({ pools: [owned(0.6, 0.5, { liquidityUsd: 42_000 })] }).status).toBe("ok");
     expect(run({ pools: [owned(1, 1, { liquidityUsd: 13_000 }), owned(0.99, 0.98, { liquidityUsd: 12_500 })] }).status).toBe("ok");
   });
+  it("the floor is of the money that stays, where that is another part than that of the liquidity; the lines stay what they are", () => {
+    const money = (one: number, m: number, seen?: Stays) => run({ pools: [pool({ liquidityUsd: 42_000, stays: { one, three: 0.5, money: m, ...(seen ? { seen } : {}) } })] });
+    expect(money(0.8, 0.5).reasons).toEqual(["If its largest owner takes their money out, the pool that this token's price comes from holds $21,000. A market needs at least $25,000 to stay, because a thin pool lets one person move the price."]);
+    expect(money(0.55, 0.7).status).toBe("ok"); expect(money(0.95, 0.5).status, "no owner of the liquidity to speak of, but of the money").toBe("refused"); expect(money(0.95, 0.95).status).toBe("ok"); expect(money(0.49, 0.9).reasons[0]).toMatch(/^One owner has most of the pool .* 49% of it stays/);
+    expect(money(0.8, 0.3, { one: 0.85, three: 0.6, money: 0.75 }).reasons[0]).toMatch(/^We could not find out who owns 45% of/);
+  });
   it("RAY: the next pool is read when the deepest can be emptied, and only it counts for the cap", () => {
     const v = run({ pools: [owned(0.44, 0.34, { pool: "usdc", liquidityUsd: 5_600_000 }), owned(0.93, 0.82, { pool: "sol", liquidityUsd: 3_200_000 })] });
     expect(v).toMatchObject({ status: "ok", oiCapUsd: 3520, liquidityUsd: 3_200_000 }); expect(v.pools.map((p) => p.pool)).toEqual(["sol"]);

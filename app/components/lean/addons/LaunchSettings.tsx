@@ -68,7 +68,7 @@ export interface LaunchSettingsProps {
   spreadBps: number; setSpread: (v: number) => void;
   /** undefined = automatic */ maxLevX100: bigint | undefined; setMaxLev: (v: bigint | undefined) => void;
   /** from the launcher's config on chain; null while it is not read */ split: FeeSplit | null;
-  busy: boolean;
+  busy: boolean; /** LaunchRisk */ named?: boolean;
   /** the press and what it costs: between the vault and "Details" */ children?: ReactNode;
   /** more for "Details": the steps, the wallet approvals, the token's facts */ more?: ReactNode;
 }
@@ -92,7 +92,7 @@ const Tile: FC<{ label: string; help?: ReactNode; helpAlign?: "left" | "right"; 
 );
 const big = "fig mt-1 text-price font-semibold text-ink";
 
-export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, children, more }) => {
+export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, named, children, more }) => {
   const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), next = steps.find((s) => s.from > lpAtoms), trades = stepsUp(lpAtoms, dials);
   const most = terms ? (terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000 : null, side = most === null ? null : Math.min(most, Number(poolRoom(lpAtoms)) / 1e6);
   const money = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split) : null;
@@ -173,13 +173,13 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
   );
   return (
     <div data-testid="launch-settings" className="flex flex-col gap-1">
-      <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} busy={busy} above={above} more={settings}>{children}</LaunchRisk>
+      <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} busy={busy} above={above} named={named} more={settings}>{children}</LaunchRisk>
     </div>
   );
 };
 
 /** what can be lost, in short and always on the page, with the input it belongs to (`above`); after the press (`children`), everything else behind one "Details" */
-export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean; busy?: boolean; above?: ReactNode; children?: ReactNode; more?: ReactNode }> = ({ wild = false, busy = false, above, children, more }) => (
+export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean; busy?: boolean; /** its pools are let in by name (lib/feeds/by-name.ts): nobody looks at their owners, so nothing is said about such a look */ named?: boolean; above?: ReactNode; children?: ReactNode; more?: ReactNode }> = ({ wild = false, busy = false, named = false, above, children, more }) => (
   <>
     <div className={busy ? "hidden" : "rounded-panel bg-panel px-3 py-3 sm:px-5"}>
       {above}
@@ -201,7 +201,7 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
         <li data-testid="launch-worst">In our tests at 1%, with nobody pushing the token&apos;s price, 2 of 90 runs on ordinary tokens, up to a week long, ended in a loss for the creator, the worst $53 down on a vault of $1,000. On wild or young ones about 2 in 5 did, the worst $276 down, and 2% does not change that. How much people will trade is not known, so nor is what you earn.</li>
         <li>Small tokens are risky for a vault. Somebody can push a thin token&apos;s price on its DEX, and win a part of your vault with it, again and again: then even $1,000 is not safe, and all of it can be lost. Put in only what you can lose.</li>
         <li>To limit that, each side can hold positions worth a fifth of your vault, and less after a loss. When a fifth of it is lost in a short time, winning positions may be closed at the next price.</li>
-        <li data-testid="launch-pool-look">{POOL_LOOK_LINE}</li>
+        {!named && <li data-testid="launch-pool-look">{POOL_LOOK_LINE}</li>}
         <li>The insurance fund pays when a trader owes more than they have. If it runs out, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
         <li>The price moves at most 10% every {slotsToText(150n)}. When the token moves faster, new positions wait until it has caught up. After a very large move a big position may have to be closed in parts.</li>
       </ul>

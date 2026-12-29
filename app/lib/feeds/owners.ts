@@ -19,7 +19,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { atPrice, mainnetRpc, POOL_PROGRAMS, quoteAtPrice, UpstreamError, type Account, type Fetch } from "./collect";
 import { BAND, depthLiquidity, readTicks, TICK_SLICE, tickArrayKeys, type Tick } from "./depth";
-import { counted, type Look, type PoolFact, type Stays } from "./rules";
+import { counted, type Look, type Part, type PoolFact, type Stays } from "./rules";
 import { QUOTES, type DexCode, type QuoteCode } from "./user-policy";
 import { readU64LE } from "@/lib/u64le";
 
@@ -88,9 +88,9 @@ const ofProgram = async (ask: Ask, program: string, filters: object[], from: num
   list(await ask("getProgramAccounts", [program, { encoding: "base64", filters, dataSlice: { offset: from, length } }])).map((x) => ({ key: String(obj(x).pubkey), data: bytes(obj(x).account) })).filter((x) => x.data.length === length);
 
 const FINE = 1e-6;
-/** `left(without)`: how much stays without the largest one or three, and without what is not known or (`all`) with it */
-const answer = (left: (owners: 1 | 3, all: boolean) => number, unseen: boolean): Stays => {
-  const at = (all: boolean) => ({ one: Math.min(1, Math.max(0, left(1, all))), three: Math.min(1, Math.max(0, left(3, all))) });
+/** `left(without)`: how much stays without the largest one or three, and without what is not known or (`all`) with it; `money`: how much of the pool's money, where that is another part */
+const answer = (left: (owners: 1 | 3, all: boolean) => number, unseen: boolean, money?: (all: boolean) => number): Stays => {
+  const part = (x: number) => Math.min(1, Math.max(0, x)), at = (all: boolean): Part => ({ one: part(left(1, all)), three: part(left(3, all)), ...(money ? { money: part(money(all)) } : {}) });
   return unseen ? { ...at(false), seen: at(true) } : at(true);
 };
 /** `parts`: who can take which part of the whole (all of it together = 1; what is missing belongs to nobody). `unseen`: a part that nobody was found for */
@@ -174,7 +174,7 @@ async function ofDamm(ask: Ask, pool: string, a: Account): Promise<Stays> {
 /** where a position names its pool, its NFT, its liquidity and its two ticks */
 const POSITION = { wp: { size: 216, pool: 8, nft: 40, liquidity: 72, low: 88, high: 92, tick: 81, root: 65, states: 49 }, rl: { size: 281, pool: 41, nft: 9, liquidity: 81, low: 73, high: 77, tick: 269, root: 253, states: 237 } } as const;
 const BAND_TICKS = Math.ceil(Math.log(BAND) / Math.log(1.0001));
-interface Position { nft: string; key: string; l: number; low: number; high: number; worth: number }
+interface Position { nft: string; key: string; l: number; low: number; high: number; /** of what counts near the price */ worth: number; /** all that is in it, both sides in one measure */ money: number }
 /** the questions of one look come one after the other. A pool that is another one after the last than it was at the first belongs to no answer */
 class Moved extends UpstreamError { constructor() { super("mainnet RPC: the pool moved while it was looked at"); } }
 const near2 = (a: bigint, b: bigint): boolean => near(Number(a), Number(b), DEPTH_NEAR);
@@ -183,45 +183,55 @@ const TWO_READS = 0.01;
 /**
  * How much stays of a concentrated pool, as depth.ts counts it: the liquidity from the price to any point within the band, evened out over that way, down and up, and the least of all those. For one
  * such point what an owner takes is a plain sum. So for each point the largest owners OF THAT POINT are taken off, and the least of what is left is the answer: who holds one side only, or three who
- * hold it together, is found however small they are in the rest of the pool. `who`: undefined = not found out; `unseen`: liquidity that no position explains, taken to lie everywhere
+ * hold it together, is found however small they are in the rest of the pool.
+ * ITS MONEY is counted as holdsOf counts the pool's: what that liquidity stands for, and no more than lies in the positions on either side, wherever they reach (a wide position has far more money in the
+ * pool for the same liquidity than a narrow one). Either side is one more such plain sum, so the same least is what the pool counts for WITHOUT the positions of any one owner.
+ * `who`: undefined = not found out; `unseen`: liquidity that no position explains, taken to lie everywhere
  */
 export function staysNear(root: number, now: number, ps: readonly Pick<Position, "l" | "low" | "high">[], who: readonly Owner[], unseen = 0): Stays {
   const far = Math.sqrt(BAND), rootAt = (t: number) => 1.0001 ** (t / 2), a = ps.map((p) => rootAt(p.low)), b = ps.map((p) => rootAt(p.high));
   const points = [...new Set([root, root / far, root * far, ...a, ...b])].filter((r) => r >= root / far && r <= root * far && (r === root || Math.abs(r / root - 1) > 1e-9 /* the price itself, but for the rounding: there is no way between the two to measure on */));
   const ids = new Map<string, number>(), owner = who.map((o) => { if (o === undefined) return -1; if (o === null || NOBODY.has(o)) return -2; if (!ids.has(o)) ids.set(o, ids.size); return ids.get(o)!; });
-  const has = new Float64Array(ids.size), least = { whole: Infinity, no1: Infinity, no3: Infinity, all1: Infinity, all3: Infinity };
-  for (const r of points) {
-    let sum = unseen, not = unseen; has.fill(0); const down = r < root, width = down ? root - r : 1 / root - 1 / r;
-    ps.forEach((p, i) => {
-      const part = r === root ? (p.low <= now && now < p.high ? p.l : 0) : (p.l * Math.max(0, down ? Math.min(b[i]!, root) - Math.max(a[i]!, r) : 1 / Math.max(a[i]!, root) - 1 / Math.min(b[i]!, r))) / width;
-      if (!part) return; sum += part; const o = owner[i]!; if (o === -1) not += part; else if (o >= 0) has[o]! += part;
-    });
+  const has = new Float64Array(ids.size), fresh = () => ({ whole: Infinity, no1: Infinity, no3: Infinity, all1: Infinity, all3: Infinity }), near = fresh(), count = fresh();
+  /** one bound of the count: `of` = each position's part of it; all in the second mint, at the price of now */
+  const bound = (of: (p: Pick<Position, "l" | "low" | "high">, i: number) => number, into: ReturnType<typeof fresh>[]) => {
+    let sum = unseen * root, not = sum; has.fill(0);
+    ps.forEach((p, i) => { const part = of(p, i); if (!part) return; sum += part; const o = owner[i]!; if (o === -1) not += part; else if (o >= 0) has[o]! += part; });
     let x = 0, y = 0, z = 0; for (const h of has) if (h > x) { z = y; y = x; x = h; } else if (h > y) { z = y; y = h; } else if (h > z) z = h;
-    least.whole = Math.min(least.whole, sum); least.all1 = Math.min(least.all1, sum - x); least.all3 = Math.min(least.all3, sum - x - y - z); least.no1 = Math.min(least.no1, sum - x - not); least.no3 = Math.min(least.no3, sum - x - y - z - not);
+    for (const least of into) { least.whole = Math.min(least.whole, sum); least.all1 = Math.min(least.all1, sum - x); least.all3 = Math.min(least.all3, sum - x - y - z); least.no1 = Math.min(least.no1, sum - x - not); least.no3 = Math.min(least.no3, sum - x - y - z - not); }
+  };
+  for (const r of points) {
+    const down = r < root, width = down ? root - r : 1 / root - 1 / r;
+    bound((p, i) => root * (r === root ? (p.low <= now && now < p.high ? p.l : 0) : (p.l * Math.max(0, down ? Math.min(b[i]!, root) - Math.max(a[i]!, r) : 1 / Math.max(a[i]!, root) - 1 / Math.min(b[i]!, r))) / width), [near, count]);
   }
-  if (!(least.whole > 0)) return { one: 0, three: 0 };
-  return answer((n, all) => (all ? (n === 1 ? least.all1 : least.all3) : n === 1 ? least.no1 : least.no3) / least.whole, unseen > 0 || owner.includes(-1));
+  bound((p, i) => p.l * Math.max(0, Math.min(b[i]!, root) - a[i]!), [count]);
+  bound((p, i) => root * root * p.l * Math.max(0, 1 / Math.max(a[i]!, root) - 1 / b[i]!), [count]);
+  if (!(near.whole > 0)) return { one: 0, three: 0 };
+  return answer((n, all) => (all ? (n === 1 ? near.all1 : near.all3) : n === 1 ? near.no1 : near.no3) / near.whole, unseen > 0 || owner.includes(-1), (all) => (count.whole > 0 ? (all ? count.all1 : count.no1) / count.whole : 0));
 }
-/** a concentrated pool: only what lies near the price counts, so what lies elsewhere helps nobody */
+/** a concentrated pool: only what lies near the price counts. What lies elsewhere helps nobody, but it is in the vaults with the rest, so whose that is is asked too, the largest first */
 async function ofPositions(ask: Ask, dex: "wp" | "rl", pool: string, first: Account): Promise<Stays> {
   const L = POSITION[dex], from = Math.min(L.nft, L.pool), to = Math.max(L.high + 4, L.liquidity + 16);
   const read = async (a: Account) => {
-    const now = a.data.readInt32LE(L.tick), near = (await ofProgram(ask, a.owner, [{ dataSize: L.size }, same(L.pool, pool)], from, to - from)).map(({ key, data: d }): Position => {
+    const now = a.data.readInt32LE(L.tick), every = (await ofProgram(ask, a.owner, [{ dataSize: L.size }, same(L.pool, pool)], from, to - from)).map(({ key, data: d }): Position => {
       const p = { key, nft: pk(d, L.nft - from), l: Number(u128(d, L.liquidity - from)), low: d.readInt32LE(L.low - from), high: d.readInt32LE(L.high - from) }, root = (t: number) => 1.0001 ** ((Math.min(now + BAND_TICKS, Math.max(now - BAND_TICKS, t)) - now) / 2), [x, y] = [root(p.low), root(p.high)];
-      return { ...p, worth: p.l * ((y > 1 ? 1 / Math.max(x, 1) - 1 / y : 0) + (x < 1 ? Math.min(y, 1) - x : 0)) };
-    }).filter((p) => p.l > 0 && p.worth > 0).sort((x, y) => y.worth - x.worth);
+      const of = (x: number, y: number) => p.l * ((y > 1 ? 1 / Math.max(x, 1) - 1 / y : 0) + (x < 1 ? Math.min(y, 1) - x : 0)), end = (t: number) => 1.0001 ** ((t - now) / 2);
+      return { ...p, worth: of(x, y), money: of(end(p.low), end(p.high)) };
+    }).filter((p) => p.l > 0 && p.money > 0), near = every.filter((p) => p.worth > 0).sort((x, y) => y.worth - x.worth), far = every.filter((p) => !(p.worth > 0)).sort((x, y) => y.money - x.money);
     const states = Number(u128(a.data, L.states)), missing = states - near.reduce((s, p) => (p.low <= now && now < p.high ? s + p.l : s), 0);
-    return { a, now, near, missing: missing > TWO_READS * states ? missing : 0, none: missing > HALF * states };
+    return { a, now, near, far, missing: missing > TWO_READS * states ? missing : 0, none: missing > HALF * states };
   };
   let got = await read(first);
   // a position that was opened or closed between the two reads: once more, and what is missing then belongs to somebody whom we do not see
   if (got.missing) { const [again] = await accountsOf(ask, [pool]); if (!again) throw new UpstreamError("mainnet RPC: a pool that cannot be read"); if (!near2(u128(first.data, L.states), u128(again.data, L.states))) throw new Moved(); got = await read(again); }
   if (got.none) throw new UpstreamError("mainnet RPC: a pool without its positions");
-  const { a, now, near, missing } = got; if (!near.length) return { one: 0, three: 0 };
+  const { a, now, near, far, missing } = got; if (!near.length) return { one: 0, three: 0 };
   // Orca: a position locked for good has an account that says so (its pool at 72, the position at 8)
   const locked = dex === "wp" ? new Set((await ofProgram(ask, a.owner, [{ dataSize: 241 }, same(72, pool)], 8, 32)).map((x) => pk(x.data, 0))) : new Set<string>();
-  const who = await holders(ask, near.filter((p) => !locked.has(p.key)));
-  return staysNear(Number(u128(a.data, L.root)) / 2 ** 64, now, near, near.map((p) => (locked.has(p.key) ? null : who.get(p.nft))), missing);
+  const sum = (ps: Position[]) => ps.reduce((s, p) => s + p.money, 0), small = TOO_SMALL * sum([...near, ...far]); let left = sum(far), n = 0; while (n < Math.min(far.length, LOOKED_AT) && left > small) left -= far[n++]!.money;
+  // the smallest of the far ones, whom nobody is asked about, are left out altogether. One whose holder is not found out is the largest owner's
+  const all = [...near, ...far.slice(0, n)], who = await holders(ask, all.filter((p) => !locked.has(p.key)));
+  return staysNear(Number(u128(a.data, L.root)) / 2 ** 64, now, all, all.map((p) => (locked.has(p.key) ? null : who.get(p.nft))), missing);
 }
 
 const askOf = (f: Fetch): Ask => (method, params) => mainnetRpc(method, params, f, BYTES, WAIT_MS);
