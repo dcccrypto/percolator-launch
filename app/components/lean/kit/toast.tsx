@@ -36,8 +36,8 @@ export function orderToast(title: string): OrderToast {
   go({});
   return { id, sign: (text) => go({ stage: "sign", text }), sent: (tx, text) => go({ stage: "sent", text, tx: tx ?? s.tx }), done: (text, o) => go({ stage: "done", text, tx: o?.tx ?? s.tx }), fail: (text, o) => go({ stage: "failed", text, moved: o.moved, next: o.next, tx: o.tx ?? s.tx }), dismiss: () => dismissToast(id) };
 }
-/** one line that something happened, or did not */
-export const say = (title: string, tone: "done" | "failed" = "done", text?: string): void => put({ id: `say-${++n}`, title, text, stage: tone, plain: true });
+/** one line that something happened, or did not. Gives its name back, for dismissToast */
+export const say = (title: string, tone: "done" | "failed" = "done", text?: string): string => { const id = `say-${++n}`; put({ id, title, text, stage: tone, plain: true }); return id; };
 export const __clearToastsForTest = () => { timers.forEach((t) => clearTimeout(t)); timers.clear(); shut.clear(); tell(EMPTY); };
 
 const STEP: { id: ToastStage; text: string }[] = [{ id: "sign", text: "Approve in wallet" }, { id: "sent", text: "Sent" }, { id: "done", text: "Filled" }];

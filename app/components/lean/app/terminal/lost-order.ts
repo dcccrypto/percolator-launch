@@ -6,6 +6,7 @@ import { depositLeft, depositSaid, dropDeposit } from "@/lib/engine/addons/seat/
 import { MONEY_BEHIND, MONEY_WAITS } from "@/lib/engine/addons/seat/words";
 import { moneyText } from "../../kit/figures";
 import { say } from "../../kit/toast";
+import { knownNow } from "./LeftPress";
 
 export const lostOrderText = (amount: bigint, buys: boolean, /** beside a position */ holds = false): [string, string] => [
   "The order was not sent.",
@@ -16,6 +17,6 @@ export function useLostOrder(d: Pick<SeatDesk, "of" | "view" | "mayTrade" | "kno
   useEffect(() => {
     const n = of && d.knows ? depositLeft(of) : null; if (!of || !n) return;
     const s = depositSaid(n, v ? { capital: v.account.capital, seq: v.seat.seq } : v, d.mayTrade); if (!s) return;
-    dropDeposit(of); if (s === "in") { const [title, text] = lostOrderText(BigInt(n.amount), n.buys, !!v?.account.positions.length); say(title, "failed", text); }
+    dropDeposit(of); if (s === "in") { knownNow(of); const [title, text] = lostOrderText(BigInt(n.amount), n.buys, !!v?.account.positions.length); say(title, "failed", text); }
   }, [of, d.knows, d.mayTrade, v === undefined, capital, seq]); // eslint-disable-line react-hooks/exhaustive-deps
 }

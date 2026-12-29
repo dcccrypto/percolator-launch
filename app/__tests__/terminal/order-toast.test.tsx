@@ -35,7 +35,8 @@ describe("useOrderToast", () => {
   it("one toast through sign, sent and done", () => {
     const r = render(<Page d={desk(null)} />); expect(toasts()).toHaveLength(0);
     r.rerender(<Page d={desk("buy")} />);
-    expect(now()[0]).toBe("sign"); expect(now()[1]).toContain("Long RAY · $139"); expect(now()[1]).toContain("Approve in your wallet");
+    expect(now()[0]).toBe("sign"); expect(now()[1]).toContain("Long RAY · $139"); expect(now()[1]).toContain("Preparing…"); expect(now()[1]).not.toMatch(/wallet/i); // the wallet has not been asked yet
+    r.rerender(<Page d={desk("buy", { tone: "busy", text: "Waiting for your wallet…" })} />); expect(now()[0]).toBe("sign"); expect(now()[1]).toContain("Waiting for your wallet…");
     r.rerender(<Page d={desk("buy", { tone: "busy", stage: "sent", text: "Sending" })} />);
     expect(now()[0]).toBe("sent");
     r.rerender(<Page d={desk(null, { tone: "good", text: "Filled at $1.42.", ms: 1300 })} />);

@@ -39,8 +39,8 @@ export const TradeFrame: FC = () => (
           <span className="flex gap-2 text-label"><Early what="c" className="fig data-[dir=down]:text-short data-[dir=up]:text-long" /><Early what="q" className="text-warn" /></span>
         </span>
       </div>
-      <div className={`${box} relative min-h-0 flex-1`}><Line /><span className="absolute bottom-2 left-3 hidden text-label text-soft [svg[data-painted]~&]:block">24 h, our own record. The chart is loading.</span></div>
-      <div className={`${box} h-[208px] shrink-0 max-md:hidden`} />
+      <div className={`${box} relative min-h-0 flex-1`}><Line /><span className="absolute bottom-2 left-3 text-label text-soft"><span className="hidden [svg[data-painted]~span_&]:inline">24 h, our own record. </span>The chart is loading.</span></div>
+      <div data-testid="lean-early-positions" className={`${box} h-[208px] shrink-0 max-md:hidden`}><div className="flex h-[35px] items-center border-b border-line px-3 text-ink">Positions</div><p className="px-3 py-3 text-soft">Your positions are loading.</p></div>
       <div className="grid h-[60px] shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2 md:hidden"><Side side="long" /><Side side="short" /></div>
     </div>
     <div className={`${box} hidden flex-col gap-2.5 p-3 md:flex`}>

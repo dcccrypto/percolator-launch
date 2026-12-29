@@ -12,6 +12,7 @@ import dynamic from "next/dynamic";
 import { ObsSelftest } from "@/components/obs/ObsSelftest";
 import { Toaster } from "@/components/lean/kit/toast";
 import { OneToast } from "@/components/lean/shell/OneToast";
+import { LeftPress } from "@/components/lean/app/terminal/LeftPress";
 import { explorerTx } from "@/components/lean/app/words";
 import { isLeanEngine } from "@/lib/engine/config";
 
@@ -36,7 +37,7 @@ export const Providers: FC<{ children: ReactNode }> = ({ children }) => {
     <WalletProvider>
       <ToastProvider>
         {LEAN ? <LeanAppProvider>{children}</LeanAppProvider> : children}
-        {LEAN ? <><OneToast /><Toaster link={explorerTx} /></> : <ToastContainer />}
+        {LEAN ? <><OneToast /><LeftPress /><Toaster link={explorerTx} /></> : <ToastContainer />}
         {LEAN ? null : <ResumeKeeperRegistrations />}
         {LEAN ? null : <LotExpLoaderBridge />}
         <ObsSelftest />

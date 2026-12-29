@@ -15,6 +15,8 @@ import { RELAY_CFG_SIZE } from "./rc";
 const { feedRelay: F, launcher: L } = companions;
 /** what is said when the name cannot be known: plain words, and never an address */
 export const NAMELESS = "Older market";
+/** stands where a name comes: the list or the answer is still on its way, and nothing is known about the market yet */
+export const NAME_COMES = "Loading…";
 export interface KnownName { /** the token's ticker */ name: string; /** its mint, for its picture; null = not known */ mint: string | null; /** how many tokens one unit of the market counts (per-token.ts); null = not known */ unitExp?: number | null }
 /** the same for a market that is listed, while nothing says what it follows */
 export const UNNAMED = "Unnamed market";

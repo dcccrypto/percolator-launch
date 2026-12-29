@@ -8,8 +8,8 @@ export const Skeleton: FC<{ w?: number | string; h?: number | string; round?: bo
   <span data-testid={testid} role="img" aria-label="Loading" className={`inline-block max-w-full animate-pulse bg-line align-middle motion-reduce:animate-none ${round ? "rounded-full" : "rounded-[3px]"} ${h === undefined ? "h-[0.8em]" : ""} ${className}`} style={{ width: w, height: h }} />
 );
 /** rows on their way: the same height as what comes */
-export const Rows: FC<{ n?: number; /** 40 for a table, 64 for a list with pictures */ h?: number; testid?: string }> = ({ n = 2, h = 64, testid }) => (
-  <div data-testid={testid} aria-busy="true" aria-label="Loading" role="status">{Array.from({ length: n }, (_, i) => <div key={i} style={{ height: h }} className="flex items-center gap-3 border-t border-line px-3"><span className="animate-pulse rounded-full bg-line motion-reduce:animate-none" style={{ width: Math.min(32, h - 16), height: Math.min(32, h - 16) }} /><span className="h-3 w-32 animate-pulse rounded-[3px] bg-line motion-reduce:animate-none" /></div>)}</div>
+export const Rows: FC<{ n?: number; /** 40 for a table, 64 for a list with pictures */ h?: number; testid?: string; /** what is on its way, in the first row */ words?: string }> = ({ n = 2, h = 64, testid, words }) => (
+  <div data-testid={testid} aria-busy="true" aria-label={words ?? "Loading"} role="status">{Array.from({ length: n }, (_, i) => <div key={i} style={{ height: h }} className="flex items-center gap-3 border-t border-line px-3"><span className="animate-pulse rounded-full bg-line motion-reduce:animate-none" style={{ width: Math.min(32, h - 16), height: Math.min(32, h - 16) }} />{words && i === 0 ? <span className="text-soft">{words}</span> : <span className="h-3 w-32 animate-pulse rounded-[3px] bg-line motion-reduce:animate-none" />}</div>)}</div>
 );
 
 /** nothing here: what would stand here in one line, and the next step. `mascot` where a whole page is empty */
