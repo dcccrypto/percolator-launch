@@ -78,6 +78,10 @@ describe("from the chain alone", () => {
     noteFill(view(7n, 0n), f(true, 10n, 100n)); const now = view(10n, 10n);
     expect(await lookBack(chain([{ seq: 9n, px: 300n, qty: 10n, buys: true }, { seq: 8n, px: 200n, qty: 10n, buys: false }, { seq: 7n, px: 100n, qty: 10n, buys: true }]), program, now)).toBe(true); expect(seatEntry(now)).toBe(300n);
   });
+  it("smaller than this browser's book, and the list does not have what made it so: no answer, and the book is not moved on", async () => {
+    noteFill(view(7n, 0n), f(true, 10n, 100n)); const now = view(9n, 6n);
+    expect(await lookBack(chain([{ op: 12 }, { seq: 7n, px: 100n, qty: 10n, buys: true }]), program, now)).toBe(false); expect(bookOf(address.toBase58())!.seq).toBe(8n); expect(seatEntry(now)).toBeNull();
+  });
   it("numbers that no fill took: this browser's book stays, with its market price, also when the whole history is not there; not while a fill can be missing in the list", async () => {
     const book = { seq: 8n, held: 10n, cost: 1_000n, mark: 990n, k: 5n }, old: Tx = { seq: 7n, px: 100n, qty: 3n, buys: true }, now = view(10n, 10n), id = address.toBase58();
     put(id, book); expect(await lookBack(chain([{ op: 12 }, old]), program, now)).toBe(false); expect(seatEntry(now)).toBeNull(); // one number is not accounted for

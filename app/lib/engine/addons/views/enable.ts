@@ -16,6 +16,7 @@ import { plainRcSetupRefusal } from "./rc";
 import type { EnginePlan } from "../../types";
 import { discoverRiskCfg, RC_CFG_SIZE, vaultNow } from "./rc";
 import { rentFor } from "../../rent";
+import { priceNow, relayRootOf } from "../token-launch/plans";
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { atomicSendMayHaveBroadcast, isNotBroadcast } from "@/lib/tx";
 import { formatUnits } from "../../units";
@@ -250,16 +251,19 @@ export const OPENED_BEFORE = "This market was opened before and has an empty vau
 export const MARKET_CLOSED = "This market has closed, so nothing was sent. You can launch a new one.";
 export const NO_PRICE_YET = "This market has no price yet, so nothing was sent. Press Finish launch on the Create page first.";
 export const MARKET_NOT_SHOWN = "The network has not shown this market yet, so nothing was sent. Try again in a moment.";
-/** a launched market whose second step (price feed, first price, activation) has not landed */
-async function withoutPrice(ctx: AddonsContext, record: PublicKey): Promise<boolean> {
+/**
+ * What goes in front of the money when a launched market is opened. A token's market takes its feed's price in the same transaction: refused when the feed has none that is fresh, and then no money
+ * moves. null = its second step (price feed, first price, activation) has not landed
+ */
+async function priceBeside(ctx: AddonsContext, record: PublicKey): Promise<TransactionInstruction[] | null> {
   const info = await ctx.conn.getAccountInfo(record, "confirmed");
   if (!info) throw new Error(MARKET_NOT_SHOWN);
   let rec: ReturnType<typeof companions.launcher.parseMarketRecord>;
-  try { rec = companions.launcher.parseMarketRecord(Buffer.from(info.data)); } catch { return false; } // not a record this app can read: the program decides
-  if (rec.verified !== 0) return false;
+  try { rec = companions.launcher.parseMarketRecord(Buffer.from(info.data)); } catch { return []; } // not a record this app can read: the program decides
   // a token's market is never activated: it has its price as soon as its relay exists (both are made in one transaction)
-  const relay = rec.oracleClass === companions.launcher.ORACLE_CLASS.feedRelay && ctx.dep.feedRelay ? await ctx.conn.getAccountInfo(rec.adapterCfg, "confirmed") : null;
-  return !relay?.owner.equals(ctx.dep.feedRelay!);
+  const prog = ctx.dep.feedRelay, relay = rec.oracleClass === companions.launcher.ORACLE_CLASS.feedRelay && prog ? await ctx.conn.getAccountInfo(rec.adapterCfg, "confirmed") : null;
+  if (!prog || !relay?.owner.equals(prog)) return rec.verified !== 0 ? [] : null;
+  return [priceNow({ feedRelay: prog, percolator: ctx.lean.deployment.programs.percolator, relayRoot: relayRootOf(ctx, prog) }, rec.adapterCfg, rec.market, companions.feedRelay.parseRelayCfg(Buffer.from(relay.data)).sourceAccount)];
 }
 
 /**
@@ -295,9 +299,9 @@ export const depositUnclear = (market: PublicKey): boolean => Date.now() - refil
 
 /**
  * Open a market that exists, or (`refill`) put liquidity back into one that was emptied: one wallet prompt, decided by what the chain shows now. An open market is left alone.
- * `priced`: the caller has just seen the price step confirmed.
+ * `before`: the price that goes in with the money (priceBeside), from a caller that has just seen the price step confirmed: a node that is behind may not show it yet.
  */
-export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { read?: Read; priced?: boolean; before?: TransactionInstruction[] } = {}): Promise<EnableResult> {
+export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { read?: Read; before?: TransactionInstruction[] } = {}): Promise<EnableResult> {
   if (!d.wallet.publicKey.equals(a.creator)) throw new Error("Only the market's creator can open it: this wallet did not create the market.");
   const read = deps.read ?? readEnableChain, st = await readAgain(d, () => read(d.ctx, a.market, a.creator));
   if (st.closed) throw new Error(MARKET_CLOSED);
@@ -305,11 +309,12 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   if (st.stage === "ready") return { signatures: [], state: st };
   if (st.cfg && !st.cfg.lpAuth.equals(a.creator)) throw new Error(`This market's vault belongs to another wallet (${st.cfg.lpAuth.toBase58().slice(0, 6)}…), so this app will not add any.`);
   if (st.cfg && !a.refill) throw new Error(OPENED_BEFORE);
-  if (!st.cfg && a.record && !deps.priced && await readAgain(d, () => withoutPrice(d.ctx, a.record!))) throw new Error(NO_PRICE_YET);
+  const before = deps.before ?? (!st.cfg && a.record ? await readAgain(d, () => priceBeside(d.ctx, a.record!)) : []);
+  if (!before) throw new Error(NO_PRICE_YET);
   const dials = defaultDials(st.market, a.creator, a), bad = validateEnable({ market: st.market, dials, lpAmount: a.lpAmount, walletBalance: st.walletBalance });
   const relevant = st.stage === "no-risk" ? bad : bad.filter((r) => r.name === "walletBalanceLow" || r.name === "lpAmountZero" || r.name === "lpAmountLow");
   if (relevant.length) throw refusalError(relevant);
-  const plan = () => readAgain(d, () => st.cfg ? planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record, before: deps.before }));
+  const plan = () => readAgain(d, () => st.cfg ? planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record, before }));
   if (!st.cfg) {
     const { signature } = await runPlan(d, "Opening the market…", plan).catch(plainSetupRefusal("init-risk"));
     return { signatures: [signature], state: await waitOpen(d, a.market, read) };

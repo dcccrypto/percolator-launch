@@ -133,7 +133,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
       </div>
 
       <dl data-testid="launch-what" className="grid grid-cols-2 border-t border-line sm:grid-cols-3">
-        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green). It is a fifth of the vault you put in, and less after a loss. It follows what the token's own pools hold and trade. The room starts small and grows by a tenth of its target each hour. On devnet up to $200 is open at once, for test only.">
+        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green). It is a fifth of the vault you put in, and less after a loss. It follows what the token's own pools hold and trade. “Test only”: devnet allows a small amount whatever the pools hold.">
           <dd className={big}>{side === null ? "…" : side > 0 && side < 1 ? "under $1" : dollars(side)} <span className="text-body font-normal text-soft">a side</span></dd>
           {terms?.testOnly && side === most ? <dd data-testid="launch-test-only" className="text-label text-soft">test only</dd> : null}
           <dd aria-hidden="true" className="mt-3 grid grid-cols-2 gap-0.5">

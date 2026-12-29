@@ -49,3 +49,12 @@ it("A pressed Finish launch, B launches another token on the same page: A's seco
   await launchesB(); finish(); await tick(50); expect(another()).toBe(true); expect(h.flow).toHaveBeenCalledTimes(3);
   await launchesB(); expect(h.flow).toHaveBeenCalledTimes(4); expect(screen.getByTestId("launch-finishing").textContent).toMatch(/^Finishing BONK: /);
 });
+
+it("A's launch of BONK still runs, B picks WIF, back to A: the page names what runs, not what B picked; then BONK is finished", async () => {
+  let end: (x: object) => void = () => {}; h.flow.mockImplementationOnce((d: { onStage: (s: string) => void }) => { d.onStage("open"); return new Promise((ok) => { end = ok; }); });
+  const r = render(ui()), panel = () => screen.getByTestId("launch-panel").textContent!; await tick(1); await pick(good); fireEvent.click(screen.getByTestId("launch-submit")); await tick(50);
+  expect(screen.getByTestId("launch-token").textContent).toContain("BONK"); expect(screen.queryByTestId("launch-finishing")).toBeNull();
+  h.wallet = as(B); r.rerender(ui()); await tick(50); fireEvent.click(screen.getByTestId("launch-change")); await tick(50); await pick(other); expect(panel()).toContain("WIF");
+  h.wallet = as(A); r.rerender(ui()); await tick(50); expect(screen.getByTestId("launch-finishing").textContent).toBe("Launching BONK."); expect(panel()).not.toContain("WIF"); expect(screen.getAllByTestId("launch-steps")).toHaveLength(1);
+  end({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] }); await tick(50); expect(screen.getByTestId("launch-done").textContent).toContain("BONK");
+});
