@@ -44,7 +44,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
   const fee = it.margins?.tradeFeeBps, spread = limits?.spreadBps, forced = it.coreState?.liqFeeBps;
   return (
     <div data-testid="lean-market-info" className="p-4 text-body">
-      {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox walletBalance={acct.tokenBalance} item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} /></div>}
+      {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox walletBalance={acct.tokenBalance} item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} status={m.status} /></div>}
       <dl className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))]">
         <Answer q="Vault" testid="info-liquidity" more="A larger vault means more room to trade and more leverage, both only up to the market's limit and what the token's own pools allow.">
           {input ? <>{usd(input.lpEquity, 0)} takes the other side of your trades</> : "–"}

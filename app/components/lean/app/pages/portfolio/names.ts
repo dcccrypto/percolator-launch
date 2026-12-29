@@ -18,7 +18,7 @@ const unlisted = (items: MarketItem[], markets: readonly string[]): string[] => 
 const feedless = (items: MarketItem[]): string[] => items.flatMap((it) => (it.asset || it.official ? [] : [it.address.toBase58()]));
 
 export function useNamed(ctx: AddonsContext | null, items: MarketItem[] | undefined, /** every market the page speaks of */ markets: readonly string[]): Named {
-  const asked = items ? [...unlisted(items, markets), ...feedless(items)] : [], old = useOldNames(ctx, asked), early = !ctx && !useLeanApp().addons.loaded;
+  const asked = items ? [...unlisted(items, markets), ...feedless(items)] : [], old = useOldNames(ctx, asked), { loaded } = useLeanApp().addons, early = !ctx && !loaded;
   /** asked for and no answer yet, or nobody there to ask yet (`early`: a list kept from the last visit is drawn before the chain can be read); a market that this page did not ask for has none to wait for */
   const waits = (k: string): boolean => !items || ((early || old(k) === undefined) && asked.includes(k));
   return namesWith(items, old, waits);
@@ -26,7 +26,7 @@ export function useNamed(ctx: AddonsContext | null, items: MarketItem[] | undefi
 /** the same, asked once and waited for: for a file, where no name can come later. Throws when it cannot be read */
 export async function readNamed(ctx: AddonsContext | null, items: MarketItem[], markets: readonly string[]): Promise<Named> {
   const ask = [...unlisted(items, markets), ...feedless(items).filter((k) => markets.includes(k))]; if (ask.length && !ctx) throw new Error("the chain cannot be read yet");
-  const got = ask.length ? await namesOf(ctx!, ask) : null; return namesWith(items, (k) => got?.get(k) ?? null, () => false);
+  const unsure = new Set<string>(), got = ask.length ? await namesOf(ctx!, ask, unsure) : null; if (unsure.size) throw new Error("a name cannot be read yet"); return namesWith(items, (k) => got?.get(k) ?? null, () => false);
 }
 function namesWith(items: MarketItem[] | undefined, old: (k: string) => KnownName | null | undefined, waits: (k: string) => boolean): Named {
   const by = new Map((items ?? []).map((it) => [it.address.toBase58(), it]));

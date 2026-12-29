@@ -20,7 +20,8 @@ export const EarlyRows: FC<{ tall?: boolean }> = ({ tall }) => (
     {Array.from({ length: EARLY_ROWS }, (_, i) => (
       <a key={i} data-early-row="" suppressHydrationWarning className={`flex items-center gap-2 border-t border-line px-3 md:h-10 ${tall ? "h-[120px]" : "h-[53px]"}`}>
         <span aria-hidden="true" className="size-6 shrink-0 rounded-full bg-line" />
-        <Slot what="n" className={`min-w-0 truncate font-semibold text-ink [&:empty]:w-24 ${bar}`} />
+        <Slot what="n" className={`min-w-0 truncate font-semibold text-ink ${i === 0 ? "[&:empty]:hidden" : `[&:empty]:w-24 ${bar}`}`} />
+        {i === 0 ? <span className="hidden text-soft [[data-early=n]:empty+&]:inline">The markets are loading.</span> : null}
         <span className="ml-auto flex shrink-0 flex-col items-end md:flex-row md:items-center md:gap-4">
           <Slot what="p" className={`fig text-ink [&:empty]:w-14 ${bar}`} />
           <Slot what="c" className="fig text-label data-[dir=down]:text-short data-[dir=up]:text-long md:w-[9ch] md:text-right" />

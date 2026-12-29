@@ -8,13 +8,14 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
+import { asksWallet, busyWord } from "@/lib/engine/wallet-words";
 import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { Button, ButtonLink, Field, TextField, moneyText } from "@/components/lean/kit";
 
 
 /** Opens a launched market whose opening did not finish, or puts liquidity back into an empty one: one approval, resumable from where the chain is. */
-export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs, settle: Settle) => void; /** the wallet's USDC; null or absent: not read */ walletBalance?: bigint | null }> = ({ item, id, busy, connected, wallet, onEnable, walletBalance }) => {
+export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs, settle: Settle) => void; /** the wallet's USDC; null or absent: not read */ walletBalance?: bigint | null; /** what its press says now */ status?: string | null }> = ({ item, id, busy, connected, wallet, onEnable, walletBalance, status }) => {
   const t = item.trading!, m = item.margins;
   const isCreator = !!wallet && !!item.creator && wallet.equals(item.creator);
   // an unclear answer keeps the amount where the program takes the opening once per market; more liquidity is a plain deposit, so there the box is emptied
@@ -49,7 +50,7 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
       {isCreator && m && (
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
           <Field label="Vault" unit="USDC" testid={`enable-lp-${id}`} value={lp} readOnly={lpBox.locked} onChange={lpBox.type} note={typeof walletBalance === "bigint" ? `${moneyText(walletBalance)} in wallet` : undefined} />
-          <Button kind="act" full data-testid={`enable-submit-${id}`} disabled={!canSend} busy={busy && lpBox.locked} busyText={t.stage === "no-liquidity" ? "Adding" : "Opening"} title={t.stage === "no-liquidity" ? "Adds USDC to your vault." : "Fills your vault and opens the market."}
+          <Button kind="act" full data-testid={`enable-submit-${id}`} disabled={!canSend} busy={busy && lpBox.locked} busyText={busyWord(!!status && asksWallet(status), t.stage === "no-liquidity" ? "Adding" : "Opening")} title={t.stage === "no-liquidity" ? "Adds USDC to your vault." : "Fills your vault and opens the market."}
             onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100!, refill: t.stage === "no-liquidity" }, lpBox.sending(lp))}>{t.stage === "no-liquidity" ? "Add to your vault" : "Finish opening"}</Button>
           <BoxNote boxes={[lpBox]} busy={busy} testid={`enable-wait-${id}`} />
           <p data-testid={`enable-lock-${id}`} className="text-label text-soft">You cannot take money out of your vault while anyone has an open position here. There is no time limit.</p>

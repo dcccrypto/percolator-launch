@@ -6,12 +6,12 @@
  */
 import dynamic from "next/dynamic";
 import { isLeanEngine } from "@/lib/engine/config";
+import { PageLoading } from "./PageLoading";
 import { TradeFramePage } from "./trade/TradeFrame";
 import { EarlyHomeList, EarlyMarketsPage } from "./markets/EarlyRows";
 
-/** while a page's own code is on its way, on a slow line half a minute: never a box without a word */
-const words = (what: string) => () => <div data-testid="lean-page-loading" role="status" aria-busy="true" className="mx-auto mt-6 grid h-[60vh] max-w-[1100px] place-items-center rounded-sm border border-[var(--border)] bg-[var(--panel-bg)] px-4 text-center text-soft"><span className="animate-pulse motion-reduce:animate-none">{what}</span></div>;
-const skeleton = words("This page is loading.");
+const words = (what?: string) => () => <PageLoading what={what} />;
+const skeleton = words();
 /** `at` = the route's path. The page the visitor is on is fetched as soon as this file runs, not after the whole app has started (about half a second sooner). */
 const page = <P extends object>(at: string, load: () => Promise<{ default: React.ComponentType<P> }>, loading: () => React.ReactElement = skeleton) => {
   if (isLeanEngine() && typeof window !== "undefined" && `${window.location.pathname}/`.startsWith(`/${at}/`)) load().catch(() => {}); // a failed early fetch is asked again by the page itself

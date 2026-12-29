@@ -1,6 +1,9 @@
+import { TradeFramePage } from "@/components/lean/app/trade/TradeFrame";
+import { isLeanEngine } from "@/lib/engine/config";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
 
 export default function TradingPageLoading() {
+  if (isLeanEngine()) return <TradeFramePage />;
   return (
     <div className="mx-auto max-w-[1920px] min-h-[calc(100dvh-48px)]">
       {/* Mobile: Sticky header skeleton */}

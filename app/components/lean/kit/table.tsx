@@ -29,7 +29,7 @@ const FROM = { lg: "max-lg:md:hidden", xl: "max-xl:md:hidden" } as const;
 const STICK = "md:sticky md:right-0 md:bg-panel";
 const ALIGN = { left: "md:text-left", right: "md:text-right", center: "md:text-center" } as const;
 
-export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen, sort, onSort, start = null, before, empty, loading = 6, words, foot, sticky, testid, rowTestid, rowProps, className = "" }: {
+export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen, sort, onSort, start = null, before, empty, loading = 6, words = "Loading…", foot, sticky, testid, rowTestid, rowProps, className = "" }: {
   /** undefined = on their way */ rows: readonly R[] | undefined; columns: readonly Column<R>[]; rowKey: (row: R) => string; /** what the table lists, for a screen reader */ label: string;
   href?: (row: R) => string | undefined; onRow?: (row: R) => void; chosen?: (row: R) => boolean; /** the page holds the order itself */ sort?: SortState | null; onSort?: (s: SortState | null) => void; start?: SortState | null;
   /** a line across the whole table above this row, e.g. the name of a group; `sorted`: the reader has put the rows in another order, so groups may no longer hold */ before?: (row: R, i: number, sorted: boolean) => ReactNode;

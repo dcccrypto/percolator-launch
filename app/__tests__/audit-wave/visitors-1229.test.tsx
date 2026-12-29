@@ -132,7 +132,7 @@ describe("2: a trade just made is not an 'Older market' without a price", () => 
   });
   it("a name that could not be read is no answer: it is still coming, and asked for again until somebody answers", async () => {
     const { useOldNames } = await vi.importActual<typeof import("@/hooks/lean/addons/useMarketNames")>("@/hooks/lean/addons/useMarketNames"), ctx = { conn: {}, dep: { feedRelay: k() } } as never; m.names.mockRejectedValueOnce(new Error("busy")).mockResolvedValue(new Map()); const seen: unknown[] = [];
-    const X = () => { seen.push(useOldNames(ctx, [at])(at)); return null; }; render(<SWRConfig value={{ provider: () => new Map(), errorRetryInterval: 30 }}><X /></SWRConfig>); await calm(); expect(m.names).toHaveBeenCalledTimes(1); expect(new Set(seen)).toEqual(new Set([undefined])); await waitFor(() => expect(seen.at(-1)).toBeNull()); expect(m.names.mock.calls.length).toBeGreaterThan(1);
+    const X = () => { seen.push(useOldNames(ctx, [at])(at)); return null; }; render(<SWRConfig value={{ provider: () => new Map(), errorRetryInterval: 300 }}><X /></SWRConfig>); await calm(); expect(m.names).toHaveBeenCalledTimes(1); expect(new Set(seen)).toEqual(new Set([undefined])); await waitFor(() => expect(seen.at(-1)).toBeNull(), { timeout: 3_000 }); expect(m.names.mock.calls.length).toBeGreaterThan(1);
   });
   it("the file cannot be asked for before the list of markets is there", () => {
     m.trades = [trade]; const r = render(<Past />); expect((screen.getByTestId("history-export") as HTMLButtonElement).disabled).toBe(true); m.items = listed(); r.rerender(<Past />); expect((screen.getByTestId("history-export") as HTMLButtonElement).disabled).toBe(false);
@@ -192,7 +192,7 @@ describe("3b: the other buttons and presses", () => {
     const said: string[] = [], seenAtPlan: string[] = [], d = { ctx: { conn: {}, lean: { isTransientError: () => true } }, wallet: { publicKey: k(), signTransaction: async (t: unknown) => { said.push("(asked)"); return t; } }, onStatus: (t: string) => said.push(t) } as never;
     m.sends.mockRejectedValueOnce(new Error("transient")); await runPlan(d, "Waiting for your wallet…", async () => { seenAtPlan.push(said.at(-1)!); return { label: "x" } as never; });
     const once = ["Preparing…", "Waiting for your wallet…", "(asked)", "Approved. Sending…"]; expect(said).toEqual([...once, ...once]); expect(seenAtPlan).toEqual(["Preparing…", "Preparing…"]);
-    said.length = 0; await runPlan(d, "Creating the market…", async () => ({ label: "x" }) as never); expect(said).toEqual(["Creating the market…", "(asked)"]);
+    said.length = 0; await runPlan(d, "Creating the market…", async () => ({ label: "x" }) as never); expect(said).toEqual(["Creating the market…", "Waiting for your wallet…", "(asked)", "Creating the market…"]);
   });
   it("a stake, a claim, money for the vault: their toast opens as prepared", () => { render(<Toaster />); act(() => { moneyToast("Add to your vault"); }); expect(spoken()).toBe("Add to your vaultPreparing…"); });
   it.each([[true, "several fees with one approval"], [false, "one after the other"]])("claiming fees (together: %s): %s", async (together) => {
@@ -262,16 +262,16 @@ describe("5: a page that goes away in the middle of a press is told about on the
   /** what this load noted, as an earlier one would have */
   const before = () => { const s = window.sessionStorage; for (let i = 0; i < s.length; i++) { const key = s.key(i)!; s.setItem(key, s.getItem(key)!.replace(/"by":"[^"]*"/, '"by":"before"')); } };
   it("back on the market's page, where the chain shows that the money came in and no order followed: that is said, and the unknown word goes", async () => {
-    const f = await fresh(); f.keepPress("w/s/9", "Buy $5 WIF"); f.keepDeposit("w/s", { buys: true, amount: 5n * U, capital: 0n, seq: 65_536n }); before();
+    m.wallet = { publicKey: { toBase58: () => "w" } }; const f = await fresh(); f.keepPress("w/s/9", "Buy $5 WIF"); f.keepDeposit("w/s", { buys: true, amount: 5n * U, capital: 0n, seq: 65_536n }); before();
     const X = ({ view }: { view: unknown }) => { f.useLostOrder({ of: "w/s/4", knows: true, mayTrade: true, view } as never); return <><f.LeftPress /><f.Toaster /></>; }, r = render(<X view={undefined} />); await calm(); expect(spoken()).toContain("You left the page before this was over");
     r.rerender(<X view={{ account: { capital: 5n * U, positions: [] }, seat: { seq: 65_536n } }} />); await calm(); expect(spoken()).toContain("The order was not sent."); expect(spoken()).not.toContain("You left the page");
   });
   it("an old note, one that is broken and one of this page say nothing", async () => {
-    const { keepPress, takeLeft } = await import("@/lib/engine/press-left"); const now = Date.now(); keepPress("a/b/1", "Old", now - 11 * 60_000); window.sessionStorage.setItem("pco-press:c/d", "{"); expect(takeLeft(now, "another page")).toEqual([]);
-    keepPress("a/b/1", "Mine", now); expect(takeLeft(now)).toEqual([]); expect(takeLeft(now, "another page")).toEqual([{ of: "a/b/1", title: "Mine" }]);
+    const { keepPress, takeLeft } = await import("@/lib/engine/press-left"); const now = Date.now(); keepPress("a/b/1", "Old", now - 11 * 60_000); window.sessionStorage.setItem("pco-press:c/d", "{"); expect(takeLeft("a", now, "another page")).toEqual([]);
+    keepPress("a/b/1", "Mine", now); expect(takeLeft("a", now)).toEqual([]); expect(takeLeft("a", now, "another page")).toEqual([{ of: "a/b/1", title: "Mine" }]);
   });
   it("another market's news does not take the word away", async () => {
-    const f = await fresh(); f.keepPress("w/s/9", "Buy $5 WIF"); before(); render(<><f.LeftPress /><f.Toaster /></>); await calm(); expect(spoken()).toContain(f.LEFT_TEXT); act(() => f.knownNow("other/seat")); expect(spoken()).toContain(f.LEFT_TEXT); act(() => f.knownNow("w/s")); expect(spoken()).toBe("");
+    m.wallet = { publicKey: { toBase58: () => "w" } }; const f = await fresh(); f.keepPress("w/s/9", "Buy $5 WIF"); before(); render(<><f.LeftPress /><f.Toaster /></>); await calm(); expect(spoken()).toContain(f.LEFT_TEXT); act(() => f.knownNow("other/seat")); expect(spoken()).toContain(f.LEFT_TEXT); act(() => f.knownNow("w/s")); expect(spoken()).toBe("");
   });
 
 });
