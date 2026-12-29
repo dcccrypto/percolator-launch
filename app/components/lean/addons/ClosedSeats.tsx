@@ -12,6 +12,7 @@ import { usePress } from "@/hooks/lean/usePress";
 import { useOfWallet, useOnePress } from "@/hooks/lean/useOfWallet";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
+import { PREPARING } from "@/lib/engine/wallet-words";
 import { listPartial, type MarketItem } from "@/lib/engine/addons/views/read";
 import { readLeft, type Left } from "@/lib/engine/addons/my-money";
 import { planOf } from "@/lib/engine/addons/seat/plans";
@@ -64,7 +65,7 @@ export const useLeft = (p: Of) => useMoney("closed-seats", p, readLeft);
 
 /** rows of the positions block; nothing while there are none */
 export const ClosedSeats: FC<Of & { /** what the market is called; without it, plain words */ named?: (market: string) => { name: string; mint: string | null } }> = ({ ctx, wallet, items, named = () => ({ name: NAMELESS, mint: null }) }) => {
-  const w = useWalletCompat(), me = wallet?.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string; /** a close was asked: of which seat and size, and whether the chain has shown it since */ ask?: { of: string; was: bigint; seen?: true } } | null>(me, null), pressed = useOnePress(me);
+  const w = useWalletCompat(), me = wallet?.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), /** what the press that is out says now */ [now, setNow] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string; /** a close was asked: of which seat and size, and whether the chain has shown it since */ ask?: { of: string; was: bigint; seen?: true } } | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null);
   const r = useLeft({ ctx, wallet, items });
   const rows = r.data?.left ?? [], closing = rows.some((s) => s.wait === "fill" || s.wait === "ask");
@@ -78,18 +79,18 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
   const unread = r.data ? r.data.unread : r.error ? 1 : 0;
   if (!ctx || !wallet || (!rows.length && !unread && !said)) return null;
   const act = async (s: Left, step: Step) => {
-    if (!pressed.take()) return; setBusy(s.address.toBase58()); setSaid(null);
+    if (!pressed.take()) return; setBusy(s.address.toBase58()); setNow(PREPARING); setSaid(null);
     try {
       // what closes all of a position is for the one that stood here at the press, and is read again for every plan
       const ends = CLOSES.has(step), p = bind(ends ? s.held : undefined);
-      const go = (plan: () => Promise<EnginePlan>) => runPlan({ ctx, ...p.deps(w, wallet) }, "Waiting for your wallet…", plan), base = { ctx, pool: s.pool, wallet };
+      const go = (plan: () => Promise<EnginePlan>) => runPlan({ ctx, ...p.deps(w, wallet), onStatus: setNow }, "Waiting for your wallet…", plan), base = { ctx, pool: s.pool, wallet };
       const { plan, signature } = step === "take" ? await sendLeave(base, go) : await go(async () => { if (ends && s.held !== undefined) p.holds(await readSeatView(ctx, s.pool, wallet).then((v) => (v ? heldOf(v) : 0n))); return planOf[step](base); });
       // the program may end an asked close without a fill, and that is no error
-      const now = step === "finish" || step === "cancel" ? await seatAfter(ctx, s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, now, s.forced && !ownWish(s), s.forced && ownWish(s)) : step === "cancel" ? { bad: false, text: droppedText(now) } : null;
+      const then = step === "finish" || step === "cancel" ? await seatAfter(ctx, s.pool, wallet, signature).catch(() => null) : null, end = step === "finish" ? closeSaid(s.held, then, s.forced && !ownWish(s), s.forced && ownWish(s)) : step === "cancel" ? { bad: false, text: droppedText(then) } : null;
       setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : buttonOf(step, !!s.position).said, ...(BUTTON[step].said === ASKED && s.held !== undefined ? { ask: { of: s.address.toBase58(), was: s.held } } : {}) });
     }
     catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, waitsNear(s, s.slot), s.forced && !ownWish(s)) : whyNot(e) }); }
-    finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate().catch(() => {}); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
+    finally { pressed.free(); setBusy(null); setNow(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate().catch(() => {}); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
   };
   const line = "flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-line px-3 py-1.5";
   const label = (market: PublicKey, side?: ReactNode) => { const k = market.toBase58(), n = named(k); return <MarketLabel text="s" size={20} it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} testid="closed-name" side={side} sub={<>Not listed any more · <AddressLine bare address={k} label="address" testid="closed-address" /></>} />; };
@@ -117,6 +118,7 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
     <div data-testid="closed-seats">
       {rows.map(row)}
       {unread > 0 && <p data-testid="closed-seats-unread" className="border-t border-line px-3 py-3 text-label text-warn">{unread === 1 ? "One account" : `${unread} accounts`} of yours could not be read. Trying again.</p>}
+      {busy !== null && now ? <p data-testid="closed-seats-now" role="status" className="border-t border-line px-3 py-3 text-soft">{now}</p> : null}
       {said && <p data-testid="closed-seats-said" role="status" className={`border-t border-line px-3 py-3 text-body ${said.bad ? "text-short" : "text-long"}`}>{said.text}</p>}
     </div>
   );

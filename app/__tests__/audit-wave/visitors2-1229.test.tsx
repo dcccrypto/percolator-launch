@@ -8,13 +8,13 @@ import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import type { FC } from "react";
 
-const h = vi.hoisted(() => ({ relays: [] as unknown[], byKey: new Map<string, unknown>(), trades: [] as unknown[], app: null as any, items: [] as unknown[] | undefined, wallet: null as any, flow: vi.fn() }));
+const h = vi.hoisted(() => ({ relays: [] as unknown[], byKey: new Map<string, unknown>(), trades: [] as unknown[], app: null as any, items: [] as unknown[] | undefined, wallet: null as any, acct: null as any, flow: vi.fn() }));
 vi.mock("next/navigation", async (o) => ({ ...(await o<object>()), useParams: () => ({}), usePathname: () => "/", useRouter: () => ({ push() {}, replace() {}, prefetch() {} }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("@percolator/lean", async (o) => { const m = await o<{ companions: Record<string, object> }>(); return { ...m, companions: { ...m.companions, feedRelay: { ...m.companions.feedRelay, parseRelayCfg: (b: Buffer) => h.byKey.get(b.toString()) } } }; });
 vi.mock("@/lib/engine/scan", async (o) => ({ ...(await o<object>()), scanAccounts: async () => h.relays }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => h.wallet ?? { publicKey: null } }));
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerTrades: () => ({ enabled: true, error: null, rows: h.trades }) }));
-vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanApp: () => h.app, useLeanMarkets: () => ({ items: h.items }), useLeanAccount: () => ({ wallet: null, tokenBalance: null, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
+vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanApp: () => h.app, useLeanMarkets: () => ({ items: h.items }), useLeanAccount: () => ({ wallet: h.acct, tokenBalance: h.acct ? 5_000_000_000n : null, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
 vi.mock("@/lib/engine/addons/views/add-liquidity", async (o) => ({ ...(await o<object>()), addLiquidityFlow: (...a: unknown[]) => h.flow(...a) }));
 vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readEnableChain: async () => ({ closed: false, stays: false, cfg: { lpAuth: h.wallet.publicKey }, walletBalance: 5_000_000_000n }) }));
@@ -38,7 +38,7 @@ import { fixtureLimits } from "../engine/addons/limits-fixture";
 const key = () => Keypair.generate().publicKey, wait = (ms = 60) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const prog = key(), feed = key(), mk = key(), at = mk.toBase58(), text = (id: string) => screen.getByTestId(id).textContent ?? "";
 const spoken = () => [...document.querySelectorAll('[data-testid^="toast"], [role="alert"], [role="status"]')].map((x) => x.textContent).join(" ");
-beforeEach(() => { vi.clearAllMocks(); resetFeedCache(); h.items = []; h.wallet = null; h.app = { addons: { ctx: { conn: { rpcEndpoint: `x${Math.random()}`, getMultipleAccountsInfo: async (a: unknown[]) => a.map(() => null) }, dep: { feedRelay: prog } }, caps: { tokenMarkets: {} }, loaded: true } }; });
+beforeEach(() => { vi.clearAllMocks(); resetFeedCache(); h.items = []; h.wallet = null; h.acct = null; h.app = { addons: { ctx: { conn: { rpcEndpoint: `x${Math.random()}`, getMultipleAccountsInfo: async (a: unknown[]) => a.map(() => null) }, dep: { feedRelay: prog } }, caps: { tokenMarkets: {} }, loaded: true } }; });
 afterEach(() => { cleanup(); act(() => __clearToastsForTest()); __setEngineForTest(null); vi.unstubAllGlobals(); vi.unstubAllEnvs(); window.localStorage.clear(); window.sessionStorage.clear(); });
 
 describe("F1: a list of tokens that was never readable is no answer, neither on the page nor in the file", () => {
@@ -109,6 +109,11 @@ describe("F3, F4, F8: the wallet is named while it is asked, by every press and 
     render(<SeatTicket it={item} d={CLOSING({ tone: "busy", text: "Waiting for your wallet…", wallet: true })} buys setBuys={() => {}} onClose={() => {}} />); expect(text("seat-open-close")).toContain("Confirm in wallet"); cleanup(); render(<SeatTicket it={item} d={CLOSING(null)} buys setBuys={() => {}} onClose={() => {}} />); expect(text("seat-open-close")).toContain("Closing");
   });
   const at0 = key(), CLOSING = (status: object | null) => ({ view: { address: at0, seat: { asked: false, askTime: 0n, askSlot: 990n, ownSlot: 990n, askQty: 1n << 63n, keys: [], portfolio: at0 }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: [{ side: "long", size: 10n * U, notional: 10n * P, pnl: 0n }] } }, readError: null, lane: { alive: 3, away: false, slot: 1000n, prices: [P, P, P], capUsd: 10_000n * U, minUsd: 5n * U }, mayTrade: false, knows: true, myKey: null, busy: "close", status, close: async () => true, askClose: async () => true }) as unknown as SeatDesk;
+  it("a trusted browser: the button of an order never runs ahead of its toast", () => {
+    h.wallet = { publicKey: key(), connected: true, signTransaction: async () => {} }; h.acct = h.wallet.publicKey;
+    const d = (status: object | null) => ({ ...CLOSING(status), mayTrade: true, busy: "buy" }) as unknown as SeatDesk, ui = (status: object | null) => <SeatTicket it={item} d={d(status)} buys setBuys={() => {}} />, r = render(ui({ tone: "busy", text: "Preparing…" }));
+    expect(text("seat-submit")).not.toContain("Sending"); expect(text("seat-submit")).toContain("Preparing"); r.rerender(ui({ tone: "busy", text: "Approved. Sending…" })); expect(text("seat-submit")).toContain("Sending");
+  });
   it("adding to the vault: the button too", async () => {
     h.wallet = { publicKey: key(), signTransaction: async () => {} }; let step!: (s: string) => void, over!: (x: unknown) => void; h.flow.mockImplementation((d: { onStatus: (s: string) => void }) => { step = d.onStatus; return new Promise((y) => { over = y; }); });
     render(<SWRConfig value={{ provider: () => new Map() }}><AddLiquidity ctx={h.app.addons.ctx} wallet={h.wallet.publicKey} market={mk} after={() => {}} /></SWRConfig>); await wait(); fireEvent.change(screen.getByTestId("add-liquidity-amount"), { target: { value: "15" } }); fireEvent.click(screen.getByTestId("add-liquidity-submit")); await wait(5);
@@ -130,6 +135,10 @@ describe("F5, F6: whose press was left, and a page that comes back as it was", (
   it("another wallet's old note is cleared away, its young one waits", async () => { note(`${A.toBase58()}/m/1`, "Old", Date.now() - 11 * 60_000); note(`${A.toBase58()}/m/2`, "Young"); const p = await load(); await p.as(B); expect(kept()).toEqual([`pco-press:${A.toBase58()}/m/2`]); p.end(); });
   it("Back brings an earlier page back as it was: it tells what was left since", async () => {
     const p = await load(); await p.as(A); note(`${A.toBase58()}/m/1`, "Buy $15 WIF"); back(false); await wait(5); expect(document.body.textContent).not.toContain("WIF"); back(true); await wait(5); expect(document.body.textContent).toContain("Buy $15 WIF"); expect(kept()).toEqual([]); p.end();
+  });
+  it("two presses left in one market: both lines go with the wallet, and both when their market answers", async () => {
+    const two = () => { note(`${A.toBase58()}/m/order`, "Buy $15 WIF"); note(`${A.toBase58()}/m/close`, "Close WIF"); }; two(); const p = await load(); await p.as(A); expect(document.body.textContent).toContain("Buy $15 WIF"); expect(document.body.textContent).toContain("Close WIF");
+    await p.as(B); await wait(300); expect(document.body.textContent).not.toMatch(/WIF|left the page/); await p.as(A); two(); back(true); await wait(5); expect(document.body.textContent).toContain("Close WIF"); act(() => p.knownNow(`${A.toBase58()}/m`)); await wait(300); expect(document.body.textContent).not.toMatch(/WIF|left the page/); p.end();
   });
   it("who knows better before it was said: it is not said any more", async () => { note(`${A.toBase58()}/m/1`, "Buy $15 WIF"); note(`${A.toBase58()}/n/1`, "Buy $5 RAY"); const p = await load(); act(() => p.knownNow(`${A.toBase58()}/m`)); await p.as(A); expect(document.body.textContent).not.toContain("WIF"); expect(document.body.textContent).toContain("RAY"); p.end(); });
 });

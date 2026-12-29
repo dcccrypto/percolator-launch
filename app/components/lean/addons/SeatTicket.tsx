@@ -133,7 +133,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         <div>
           {asks ? <Loses d={d} /> : null}
           {/* it may grow with its words; being busy changes neither (kit) */}
-          <Button kind={buys ? "long" : "short"} size="l" full data-testid="seat-submit" className="h-auto! min-h-11 scroll-mb-20 whitespace-normal py-2 [&_.truncate]:whitespace-normal" disabled={!canSend} why={canSend || sending ? null : why} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : d.mayTrade && paying === 0n ? "Sending" : buttonWord(d.status)} onClick={press}>{sending ? said.current : go}</Button>
+          <Button kind={buys ? "long" : "short"} size="l" full data-testid="seat-submit" className="h-auto! min-h-11 scroll-mb-20 whitespace-normal py-2 [&_.truncate]:whitespace-normal" disabled={!canSend} why={canSend || sending ? null : why} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : buttonWord(d.status)} onClick={press}>{sending ? said.current : go}</Button>
           {flip && !stop && <p data-testid="seat-flip" className="mt-1.5 text-label text-warn">{flip}</p>}
           <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
           {/* below the button: it comes and goes with the price, and must not move it under a finger */}

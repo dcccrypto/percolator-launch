@@ -104,7 +104,7 @@ export function useTradePage(marketProp?: string) {
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
   const mine = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want)), live = it && !mine.some((x) => x.address.equals(it.address)) ? [...mine, it] : mine;
   // a market off the list has its token's name and picture here too, as on /markets, never its address. `drawn` is for pictures and names only: an order is made from the market as it was read
-  const named = useNamed(app.addons.ctx, m.items, NONE), plain = (x: MarketItem) => !!x.asset || !!x.official;
+  const named = useNamed(app.addons.ctx, m.items, it ? [it.address.toBase58()] : NONE), plain = (x: MarketItem) => !!x.asset || !!x.official;
   const nameOf = (x: MarketItem) => (plain(x) ? m.nameOf(x) : named(x.address.toBase58()).name);
   const drawn = (x: MarketItem): MarketItem => { const mint = plain(x) || x.mint ? null : named(x.address.toBase58()).mint; return mint ? { ...x, mint } : x; };
   const name = it ? nameOf(it) : want ? shortKey(want) : "Trade";

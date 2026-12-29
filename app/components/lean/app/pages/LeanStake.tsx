@@ -55,9 +55,10 @@ export default function LeanStake() {
   const app = useLeanApp(), w = useWalletCompat(), m = useOrderedMarkets(), account = useLeanAccount();
   const ctx = app.addons.ctx, wallet = w.publicKey ?? null, items = m.items;
   const ids = useMemo(() => items?.map((it) => it.address.toBase58()) ?? [], [items]);
-  const named = useNamed(ctx, items, ids);
   const read = useSWR(ctx && items ? ["insurance-funds", ids.join()] : null, () => readFunds(ctx!, items!.map((i) => i.address)), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false, keepPreviousData: true });
-  const stakes = useBuffers(ctx, wallet), history = useFundHistory(read.data?.funds);
+  const stakes = useBuffers(ctx, wallet), history = useFundHistory(read.data?.funds), staked = stakes.data?.rows;
+  // a stake can be in a market that is on no list any more: its name is asked for too
+  const named = useNamed(ctx, items, useMemo(() => [...ids, ...(staked ?? []).map((x) => x.pool.market.toBase58())], [ids, staked]));
   const [open, setOpen] = useState<string | null>(null);
 
   const rows: Row[] | undefined = read.data && items ? read.data.funds.flatMap((v): Row[] => {

@@ -19,7 +19,7 @@ import { BufferAdd } from "../../addons/BufferPanel";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import type { useOrderedMarkets } from "../shared";
-import { shortKey, usd } from "../ui";
+import { ActionStatus, shortKey, usd } from "../ui";
 import { withinCore } from "../../addons/seat-ticket/pool";
 import { Button, Fact, Facts, Help, ring } from "../../kit";
 
@@ -83,6 +83,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
             {it.relayCfg && <Button size="s" data-testid="lean-update-funding" disabled={busy} onClick={() => void m.updateFunding(it.relayCfg!)}>Update funding</Button>}
             {it.riskCfg && <Button size="s" data-testid="lean-update-limits" disabled={busy} onClick={() => void m.updateLimits(it.riskCfg!)}>Refresh limits</Button>}
             <span>Sent automatically; for you as creator, if they ever fall behind.</span>
+            <ActionStatus status={m.status} tx={m.statusTx} error={m.actionError} testid="lean-market-status" />
           </div>
         )}
       </details>

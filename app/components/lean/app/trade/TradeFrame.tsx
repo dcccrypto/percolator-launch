@@ -30,7 +30,7 @@ const box = "bg-panel md:rounded-panel", bar = "animate-pulse rounded-[3px] bg-l
 /** every box where it will be, at its size: nothing moves when the page comes */
 export const TradeFrame: FC = () => (
   <div data-testid="lean-trade-loading" aria-busy="true" className="grid min-h-0 flex-1 gap-1 max-md:flex max-md:flex-col max-md:gap-0.5 md:grid-cols-[minmax(0,1fr)_316px] min-[90rem]:grid-cols-[232px_minmax(0,1fr)_316px]">
-    <div className={`${box} hidden pt-[52px] min-[90rem]:block`}>{Array.from({ length: 9 }, (_, i) => <div key={i} className="flex h-12 items-center gap-2 px-3"><i className={`${bar} size-6 rounded-full!`} /><i className={`${bar} h-3 w-20`} /><i className={`${bar} ml-auto h-3 w-12`} /></div>)}</div>
+    <div className={`${box} hidden pt-[52px] min-[90rem]:block`}>{Array.from({ length: 9 }, (_, i) => <div key={i} className="flex h-12 items-center gap-2 px-3"><i className={`${bar} size-6 rounded-full!`} />{i === 0 ? <span className="truncate text-soft">The markets are loading.</span> : <><i className={`${bar} h-3 w-20`} /><i className={`${bar} ml-auto h-3 w-12`} /></>}</div>)}</div>
     <div className="flex min-h-0 flex-1 flex-col gap-1 max-md:gap-0.5">
       <div className={`${box} flex h-[52px] shrink-0 items-center gap-[22px] px-3 max-md:h-[62px] max-md:gap-3 max-md:px-3.5`}>
         <span className="flex items-center gap-[9px]"><i aria-hidden="true" className={`${bar} size-6 shrink-0 rounded-full!`} /><Early what="n" testid="lean-early-name" className="min-w-10 max-w-[34vw] truncate font-display text-market font-semibold text-ink md:max-w-[220px]" /></span>

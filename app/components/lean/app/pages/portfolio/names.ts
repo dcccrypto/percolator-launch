@@ -13,8 +13,8 @@ export type Named = (market: string) => NamedMarket;
 /** the place of a figure whose market is still being read */
 export const COMES = "…";
 
-/** those of `markets` whose name the list does not give */
-const unlisted = (items: MarketItem[], markets: readonly string[]): string[] => { const by = new Set(items.map((it) => it.address.toBase58())); return markets.filter((k) => !by.has(k) && !asideOf(items, k)); };
+/** those of `markets` whose name the list does not give, also one that it only keeps aside: what is aside mostly is so because its feed could not be read or is not listed */
+const unlisted = (items: MarketItem[], markets: readonly string[]): string[] => { const by = new Set(items.map((it) => it.address.toBase58())); return markets.filter((k) => { const a = asideOf(items, k); return !by.has(k) && !a?.asset && !a?.official; }); };
 const feedless = (items: MarketItem[]): string[] => items.flatMap((it) => (it.asset || it.official ? [] : [it.address.toBase58()]));
 
 export function useNamed(ctx: AddonsContext | null, items: MarketItem[] | undefined, /** every market the page speaks of */ markets: readonly string[]): Named {
