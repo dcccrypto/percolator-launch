@@ -361,11 +361,19 @@ describe.each(["wp", "rl"] as const)("%s: what the pool counts for without its l
     // what is bound by a side goes down with the owner's part of that side, his fees with it: somebody who has half of the bids
     const wide = crowd(12, 60_000, -2_240, 2_240), half: P = { o: key(), l: Math.round(worth(6_000e6, -9_000, -3_000)), low: -9_000, high: -3_000 }, g = await readStays((await go([...wide, half], 2_000)).pool, n.fetch), sum = 60_000 * (1 - 1.0001 ** -1_120) + 6_000; expect(counts(g) * g.money!).toBeCloseTo((2 * (sum + 2_000) * (sum - 6_000)) / sum, -1);
   }, 60_000);
-  it("O5: the others take their money far from the price out, and price and depth stay: who asks for dollars gets a new look, the watch keeps its answer", async () => {
+  /** the money far from the price goes, but for the whale's: $60,000 on each side, or only what lies below the price, positions and vaults */
+  const others = (pool: string, sides = [0, 1]) => {
+    for (const i of sides) { const o = (wp ? [133, 213] : [137, 169])[i]!; const v = n.accounts.get(new PublicKey(n.accounts.get(pool)!.data.subarray(o, o + 32)).toBase58())!.data; v.writeBigUInt64LE(v.readBigUInt64LE(64) - 60_000_000_000n, 64); }
+    for (const [where, x] of [...n.accounts]) if (x.owner === programOf(dex) && x.data.length === (wp ? 216 : 281) && ![2_240, 440_000].includes(Math.abs(x.data.readInt32LE(wp ? 88 : 73))) && sides.includes(x.data.readInt32LE(wp ? 88 : 73) < 0 ? 1 : 0)) n.accounts.delete(where);
+  };
+  it("O5: ... or during the look itself, once their positions have been read: that is no look, and the next one says what is left", async () => {
+    const whale: P = { o: key(), l: 40_000e6, low: -440_000, high: 440_000 }, g = await go([whale, ...twelve(60_000, 2_240), ...crowd(10, worth(60_000, -12_000, -3_000), -12_000, -3_000), ...crowd(10, worth(60_000, 3_000, 12_000), 3_000, 12_000)]); resetOwners(); let gone = false;
+    const s = await checkOwners(g.pool, (async (u: string, i: RequestInit) => { const r = await n.fetch(u, i); if (!gone && JSON.parse(String(i.body)).method === "getAssetBatch") { gone = true; others(g.pool); } return r; }) as typeof fetch, NOW, OWNERS_NOW_MS, { price: 1, depth: 100_000 }); expect(gone).toBe(true); expect(counts(s) * s.money!).toBeLessThan(13_000);
+  }, 60_000);
+  it.each([[[0, 1]], [[1]], [[0]]])("O5: the others take their money far from the price out, on the sides %j, and price and depth stay: who asks for dollars gets a new look, the watch keeps its answer", async (sides) => {
     const whale: P = { o: key(), l: 40_000e6, low: -440_000, high: 440_000 }, far = [...crowd(10, worth(60_000, -12_000, -3_000), -12_000, -3_000), ...crowd(10, worth(60_000, 3_000, 12_000), 3_000, 12_000)], g = await go([whale, ...twelve(60_000, 2_240), ...far]), mark = { price: 1, depth: 100_000 }, looks = () => n.asked.filter((x) => x === "getAssetBatch").length; expect(g.whole * g.s.money!).toBeGreaterThan(100_000);
     resetOwners(); n.asked = []; await checkOwners(g.pool, n.fetch, NOW, OWNERS_NOW_MS, mark); await checkOwners(g.pool, n.fetch, NOW + 1, OWNERS_NOW_MS, mark); expect(looks()).toBe(1);
-    const at = (wp ? [133, 213] : [137, 169]).map((o) => n.accounts.get(new PublicKey(n.accounts.get(g.pool)!.data.subarray(o, o + 32)).toBase58())!.data); for (const v of at) v.writeBigUInt64LE(v.readBigUInt64LE(64) - 60_000_000_000n, 64);
-    for (const [where, x] of [...n.accounts]) if (x.owner === programOf(dex) && x.data.length === (wp ? 216 : 281) && Math.abs(x.data.readInt32LE(wp ? 88 : 73)) !== 2_240 && Math.abs(x.data.readInt32LE(wp ? 88 : 73)) !== 440_000) n.accounts.delete(where);
+    others(g.pool, sides);
     const watch = await checkOwners(g.pool, n.fetch, NOW + 2, OWNERS_NOW_MS); expect(looks()).toBe(1); expect(watch.one).toBeCloseTo(g.s.one, 9);
     const now = await checkOwners(g.pool, n.fetch, NOW + 3, OWNERS_NOW_MS, mark); expect(looks()).toBe(2); expect(counts(now) * now.money!).toBeLessThan(13_000);
   }, 60_000);

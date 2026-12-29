@@ -308,7 +308,7 @@ const recordOf = (pool: string): Known => { const k = known.get(pool) ?? {}; kno
 const near = (a: number, b: number, part: number): boolean => Math.abs(a - b) <= part * Math.min(a, b);
 const same2 = (a: Mark, b: Mark): boolean => near(a.price, b.price, PRICE_NEAR) && near(a.depth, b.depth, DEPTH_NEAR);
 /** in both vaults of a concentrated pool about as much as then */
-const sameSides = (a: At, b: At): boolean => !a.vaults || !b.vaults || ([0, 1] as const).every((i) => near(a.vaults![i], b.vaults![i], DEPTH_NEAR));
+const sameSides = (a: At, b: At): boolean => (a.vaults ?? []).every((x, i) => near(x, b.vaults?.[i] ?? 0, DEPTH_NEAR));
 /**
  * THE RULE: an answer is only ever used for the pool as it was when it was given. By the pool's own word, and by the asker's own prices too where he has some: one that was given without those is none for him.
  * Who has prices asks for dollars as well, and those hang on what lies in the vaults; the watch has none and asks for the owners' parts of the liquidity only
