@@ -57,6 +57,9 @@ describe("program errors in plain words", () => {
     expect(whyNot(new Error("order: Core refused: price band (130)"))).toMatch(/price has just jumped.*Nothing happened/);
     expect(friendlyRpcError(new Error("launcher.nothingAccrued (909)"))).toBe("There are no earnings to claim yet. No money moved. Come back after more trading.");
   });
+  it("a feed that was stopped by hand has no price for now: nobody is told to pick another token (#4239, round 9)", () => {
+    expect(friendlyRpcError(new Error("open the market: relay.badSource (973)"))).toBe("The price source has no price right now. No money moved. Try again in a few minutes.");
+  });
   it("a number none of the programs has still shows no code", () => {
     for (const m of ["token refused: custom 17 (17)", "x: custom program error: 0x1900", '{"InstructionError":[2,{"Custom":6001}]}']) expect(friendlyRpcError(new Error(m))).toBe(UNKNOWN_REFUSAL);
   });

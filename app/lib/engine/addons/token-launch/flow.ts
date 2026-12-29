@@ -90,7 +90,7 @@ export const byFinish = (text: string): string => text.replace("press Launch aga
 export const FINISH_AGAIN = (): string[] => [byFinish(OPEN_ELSEWHERE), byFinish(JUST_OPENED), SECOND_BY_FINISH, UNTOLD_BY_FINISH];
 /** the refusals a creator can meet in the price step, in plain words */
 const PLAIN: Record<number, string> = {
-  983: ROSE, 300: PRICE_GONE, 965: PRICE_GONE, 301: "The price servers disagree by too much right now. Nothing more was sent. Press Finish launch again in a minute.",
+  983: ROSE, 300: PRICE_GONE, 965: PRICE_GONE, 973: PRICE_GONE, 301: "The price servers disagree by too much right now. Nothing more was sent. Press Finish launch again in a minute.",
   108: "Not enough USDC or SOL in this wallet. Nothing more was sent. Add some, then press again.",
 };
 
@@ -272,8 +272,8 @@ export async function waitForPrice(d: Pick<TokenLaunchDeps, "ctx" | "sleep" | "s
 /** `first` for the first call, a new reading for every other */
 const once = <T>(first: Promise<T> | undefined, read: () => Promise<T>) => { let f = first; return () => { const x = f; f = undefined; return x ?? read(); }; };
 const plain = (e: unknown, buffered: boolean): never => { if (e instanceof BufferSpoilt) throw new Error(BUFFER_SPOILT, { cause: e }); throw e instanceof EngineRefusal && e.code !== null && PLAIN[e.code] ? new LaunchPaused(buffered && e.code === 983 ? ROSE_BUFFERED : PLAIN[e.code], { cause: e }) : e; };
-/** the price that goes in with the money is not there any more */
-const noPrice = (e: unknown): boolean => e instanceof EngineRefusal && [300, 301, 965].includes(e.code ?? 0);
+/** the price that goes in with the money is not there any more (973: the feed was stopped by hand and reads 0) */
+const noPrice = (e: unknown): boolean => e instanceof EngineRefusal && [300, 301, 965, 973].includes(e.code ?? 0);
 
 const ASK_AGAIN_MS = 2_000, ASK_OLD_MS = 6_000, LOOK_MS = 1_000, LOOK_SERVER_MS = 10_000;
 export const ASKED_ELSEWHERE = "Your wallet asks for this in another window of this browser. Answer it there.";

@@ -11,6 +11,7 @@ import { PRICE_GONE } from "@/lib/engine/addons/token-launch/flow";
 import { memoryLaunchStore } from "@/lib/engine/addons/launcher/store";
 import { DEFAULT_BUFFER, U as TU } from "@/lib/engine/addons/token-launch/terms";
 import { MAX_TX_BYTES, NO_PRICE_YET, openTradingFlow, planWireSize } from "@/lib/engine/addons/views/enable";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { SDK, U, realWorld } from "../engine/addons/real-world";
 
 async function setup() {
@@ -23,7 +24,7 @@ async function setup() {
     getLatestBlockhash: async () => ({ blockhash: w.svm.latestBlockhash(), lastValidBlockHeight: Number(w.slot) + 150 }), getRecentPrioritizationFees: async () => [{ prioritizationFee: 1000 }],
   });
   const fctx = { ...ctx, conn: full, dep: { ...ctx.dep, pushFeed: { program: w.addons.pushFeed, set: w.set.publicKey, registrar: w.registrar.publicKey } } } as any;
-  const labels: string[] = [];
+  const labels: string[] = [], pushFeed = await import(/* @vite-ignore */ `${SDK}/src/companions/pushfeed.ts`);
   const put = (plan: any) => {
     labels.push(plan.label);
     const tx = new Transaction({ feePayer: creator.publicKey, recentBlockhash: w.svm.latestBlockhash() }).add(...plan.instructions); tx.sign(creator, ...plan.signers);
@@ -32,8 +33,14 @@ async function setup() {
   };
   const wallet = { publicKey: creator.publicKey, signTransaction: async (t: Transaction) => t }, store = memoryLaunchStore();
   const args = { mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", choices: { spreadBps: 150n, lpAmount: 1_000n * TU, bufAmount: DEFAULT_BUFFER } };
-  return { w, x, conn: full, fctx, creator, bal, labels, put, wallet, store, args };
+  return { w, x, pushFeed, conn: full, fctx, creator, bal, labels, put, wallet, store, args };
 }
+/** the guardian stops the token's feed, or lets it go on: while it is stopped its price reads 0, and the relay refuses with 973 */
+const pause = (h: Awaited<ReturnType<typeof setup>>, on = true) => {
+  const tx = new Transaction({ feePayer: h.creator.publicKey, recentBlockhash: h.w.svm.latestBlockhash() }).add(h.pushFeed.setPause(h.w.addons.pushFeed, { signer: h.w.feedAdmin.publicKey, feeds: [h.x.source], on })); tx.sign(h.creator, h.w.feedAdmin);
+  const r = h.w.svm.sendTransaction(getTransactionDecoder().decode(tx.serialize()) as never) as any; if (typeof r.err === "function" && r.err()) throw new Error(`pause: ${r.err()}`); // not w.send: that one ends the block hash, and with it what is signed already
+};
+const PRICE_NOW = 100n * U + 37n;
 const stopAt = (at: TokenStage) => (s: TokenStage) => { if (s === at) throw new Error(`closed at ${s}`); };
 
 describe.skipIf(!SDK)("Finish launch after a wait", () => {
@@ -50,7 +57,7 @@ describe.skipIf(!SDK)("Finish launch after a wait", () => {
 });
 
 describe.skipIf(!SDK)("the vault is filled together with a price, or not at all", () => {
-  const PRICE = 100n * U + 37n;
+  const PRICE = PRICE_NOW;
   const left = async (sender?: (h: Awaited<ReturnType<typeof setup>>, plan: any) => string, /** the feed has stopped too, until the server is asked for it */ sleeps = false, /** the first look at the feed after that */ look?: (info: any) => unknown) => {
     const h = await setup(); let clock = 1_000; const feed = vi.fn(async () => ({ status: "ready" as const, feed: h.x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, flags: [] }));
     const base = { ctx: h.fctx, wallet: h.wallet, store: h.store, feed, sleep: async (ms: number) => { clock += ms; }, now: () => clock };
@@ -81,11 +88,11 @@ describe.skipIf(!SDK)("every way to an open market: the money goes in with a pri
   const relayOf = (p: { relay: number[] }) => Keypair.fromSeed(Uint8Array.from(p.relay)).publicKey;
   const hide = (h: Awaited<ReturnType<typeof setup>>, key: PublicKey) => { const read = h.conn.getAccountInfo.bind(h.conn); h.conn.getAccountInfo = async (k: PublicKey, ...o: unknown[]) => (k.equals(key) ? null : read(k, ...o)); };
   /** `late`: the slots that pass before the opening is signed (one at a time) or sent (signed together) */
-  const world = async (at: TokenStage | null, together: boolean, late: bigint, /** the node does not show the price step */ behind = false, /** slots between the market and its price step */ gap = 0n) => {
+  const world = async (at: TokenStage | null, together: boolean, late: bigint, /** the node does not show the price step */ behind = false, /** slots between the market and its price step */ gap = 0n, /** what else happens at that moment */ then?: (h: Awaited<ReturnType<typeof setup>>) => void) => {
     const h = await setup(); let clock = 1_000, stage = "", waited = false; const markets: PublicKey[] = [], sizes: number[] = [], landed = new Set<string>(), refused = new Map<string, Error>(), feed = vi.fn(async () => ({ status: "ready" as const, feed: h.x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, flags: [] }));
     const base = { ctx: h.fctx, wallet: h.wallet, store: h.store, feed, sleep: async (ms: number) => { clock += ms; }, now: () => clock };
     if (at) await launchTokenFlow({ ...base, sender: async ({ plan }: any) => h.put(plan), onStage: stopAt(at) } as never, h.args).catch(() => {});
-    const p = pendingLaunches(h.store, h.w.lcfg.publicKey, h.creator.publicKey)[0], before = await h.bal(), wait = (newHash: boolean) => { if (stage !== "open" || waited) return; waited = true; h.w.warp(late); if (newHash) h.w.svm.expireBlockhash(); };
+    const p = pendingLaunches(h.store, h.w.lcfg.publicKey, h.creator.publicKey)[0], before = await h.bal(), wait = (newHash: boolean) => { if (stage !== "open" || waited) return; waited = true; h.w.warp(late); then?.(h); if (newHash) h.w.svm.expireBlockhash(); };
     const bad = (m: string) => new SendTransactionError({ action: "send", signature: "", transactionMessage: `Transaction simulation failed: ${m}`, logs: [] });
     Object.assign(h.conn, { rpcEndpoint: "https://api.devnet.solana.com", getSlot: async () => Number(h.w.slot), getBlockTime: async () => Math.floor(Date.now() / 1000), isBlockhashValid: async (b: string) => ({ value: b === h.w.svm.latestBlockhash() }),
       simulateTransaction: async () => ({ value: { err: null, logs: [], unitsConsumed: 300_000 } }), getSignatureStatuses: async (l: string[]) => ({ value: l.map((x) => (landed.has(x) ? { confirmationStatus: "confirmed", err: null } : null)) }),
@@ -109,6 +116,26 @@ describe.skipIf(!SDK)("every way to an open market: the money goes in with a pri
       const r = await world(at, together, 0n); expect(r.said).toBe("ready"); expect(r.spent).toBe(first + 1_000n); expect(Math.max(...r.sizes)).toBeLessThanOrEqual(MAX_TX_BYTES);
     }, 60_000);
   }
+  /** round 9, T1: "This token's price source cannot be used. Pick another token." to somebody whose market and stake are there */
+  it.each([[null, false], [null, true], ["price", false], ["price", true], ["open", false]] as const)("the token's feed is stopped by hand before the last one (left before: %s, signed together: %s): nothing goes in, and Finish launch goes on later", async (at, together) => {
+    const r = await world(at, together, 0n, false, 0n, (h) => pause(h)); expect(r.waited).toBe(true); expect(r.spent).toBe(at ? 0n : BUFFER); expect(r.said).toBe(PRICE_GONE);
+  }, 60_000);
+  it("stopped before the price step, and still stopped at the next press: both say that the market is there; let go on, it opens", async () => {
+    const h = await setup(); let clock = 1_000, stopped = false; const feed = async () => ({ status: "ready" as const, feed: h.x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, flags: [] });
+    const base = { ctx: h.fctx, wallet: h.wallet, store: h.store, feed, sleep: async (ms: number) => { clock += ms; }, now: () => clock, sender: async ({ plan }: any) => { if (stopped) pause(h); stopped = false; return h.put(plan); } };
+    await launchTokenFlow({ ...base, onStage: stopAt("price") } as never, h.args).catch(() => {});
+    const p = pendingLaunches(h.store, h.w.lcfg.publicKey, h.creator.publicKey)[0]!, before = await h.bal(), press = () => launchTokenFlow(base as never, { ...h.args, resume: new PublicKey(p.record) }).then((x) => x.state.stage as string, (e: Error) => friendlyRpcError(e));
+    stopped = true; expect(await press()).toBe(PRICE_GONE);
+    const again = await press(); expect(again).toContain("Your market and insurance stake are there. Press Finish launch later."); expect(again).not.toContain("another token"); expect(await h.bal()).toBe(before);
+    pause(h, false); h.w.warp(2n); h.w.post(h.x, PRICE_NOW); expect(await press()).toBe("ready"); expect((before - (await h.bal())) / U).toBe(1_000n);
+  }, 60_000);
+  it("the feed is stopped by hand, opened from the market's own page: no money moves, and it does not say to pick another token", async () => {
+    const h = await setup(), base = { ctx: h.fctx, wallet: h.wallet, store: h.store, feed: async () => ({ status: "ready" as const, feed: h.x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, flags: [] }), sleep: async () => {}, sender: async ({ plan }: any) => h.put(plan) };
+    await launchTokenFlow({ ...base, onStage: stopAt("open") } as never, h.args).catch(() => {});
+    const p = pendingLaunches(h.store, h.w.lcfg.publicKey, h.creator.publicKey)[0]!, before = await h.bal(); pause(h);
+    const said = await openTradingFlow(base as never, { market: new PublicKey(p.market), record: new PublicKey(p.record), creator: h.creator.publicKey, lpAmount: 1_000n * U, spreadBps: 150n }).then((x) => x.state.stage as string, (e: Error) => friendlyRpcError(e));
+    expect(said).toBe("The price source has no price right now. No money moved. Try again in a few minutes."); expect(await h.bal()).toBe(before);
+  }, 60_000);
   it.each([[null, false], [null, true], ["price", false], ["price", true]] as const)("a slot between the market and its price step (left before: %s, signed together: %s): it opens at the feed's price, not at none", async (at, together) => {
     const r = await world(at, together, 0n, false, 1n); expect(r.said).toBe("ready"); const m = r.h.w.market(r.market!); expect(m.markPrice).toBe(100n * U + 37n); expect(m.statusName).toBe("Active");
   }, 60_000);

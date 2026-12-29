@@ -109,7 +109,7 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   970: say("The price feed is not set up for this.", RELOAD),
   971: say("The price was updated a moment ago.", "Wait a few seconds and try again."),
   972: say("The price feed is not switched on yet.", "Wait a minute, then try again."),
-  973: BAD_SOURCE,
+  973: say("The price source has no price right now.", "Try again in a few minutes."), // it reads 0: stopped by hand, or never priced
   974: FEED_ADMIN,
   975: FEED_NOT_READY, 976: FEED_NOT_READY,
   977: SOURCE_CHANGED, 978: SOURCE_CHANGED,
