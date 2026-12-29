@@ -279,6 +279,14 @@ describe("what lies in the pool, from its own accounts", () => {
     // at 1.44 times the price the token's vault is worth 1.44 times as much, or 1.44 times less when SOL is the first of the two
     const d = n.accounts.get(pool)!.data, set = () => { put(d, dex === "wp" ? 65 : 253, (12n << 64n) / 10n); put(d, dex === "wp" ? 81 : 269, 3_646); }; set(); const up = (await holds(pool, dex, [key(), SOL], [1e12, 1e15]))!; expect(up[1]).toBeCloseTo(1_440, 0); const down = (await holds(pool, dex, [SOL, key()], [1e15, 1e12]))!; expect(down[1]).toBeCloseTo(694.4, 0);
   });
+  it("a vault that the node does not give, or something else in its place: no answer", async () => {
+    const pool = n.shares("ps", 1000, [[key(), 100]]), at = new PublicKey(n.accounts.get(pool)!.data.subarray(171, 203)).toBase58(), was = n.accounts.get(at)!; n.accounts.delete(at); await expect(readStays(pool, n.fetch)).rejects.toBeInstanceOf(UpstreamError); n.accounts.set(at, { ...was, data: Buffer.alloc(8) }); await expect(readStays(pool, n.fetch)).rejects.toBeInstanceOf(UpstreamError);
+    n.accounts.set(at, was); near(await readStays(pool, n.fetch), 0.9, 0.9);
+  });
+  it("a price that is among other tick arrays each time it is read: asked three times, then nothing is said", async () => {
+    const { pool } = n.positions("wp", [{ owner: key(), l: 1e12 }]), d = n.accounts.get(pool)!.data; d.writeUInt16LE(8, 41); let k = 0; const f = (async (u: string, i: RequestInit) => { k++; put(d, 65, BigInt(Math.round(1.0001 ** ((k * 3_000) / 2) * 2 ** 32)) << 32n); put(d, 81, k * 3_000); return n.fetch(u, i); }) as typeof fetch;
+    await expect(readStays(pool, f)).rejects.toThrow(/moved/); expect(k).toBe(4);
+  });
   it("m2: a pool that ends at a price, and more fees in its vaults than money (MET, read on 29 Dec: 1,514,763 USDC in the vault, 844,523 of them the pool's)", async () => {
     const l = 3_445e9, d = n.accounts.get(n.damm(0, [{ owner: key(), free: 1 }]))!.data, [pool] = [...n.accounts].find(([, a]) => a.data === d)!, q = (x: number) => BigInt(Math.round(x * 2 ** 40)) << 24n; put(d, 360, BigInt(l) << 64n); put(d, 424, q(Math.sqrt(0.025))); put(d, 440, q(Math.sqrt(10))); put(d, 456, q(Math.sqrt(0.162225))); const mine = [...n.accounts.values()].find((a) => a.data.length === 408)!.data; put(mine, 152, BigInt(l) << 64n);
     const h = (await holds(pool, "m2", [key(), USDC], [7.479e12, 1.5147e12]))!; expect(h[0] / 842_900).toBeCloseTo(1, 2); expect(h[1] / 1_210_800).toBeCloseTo(1, 2); expect((await holds(pool, "m2", [key(), USDC], [7.479e12, 5e11]))![0], "and no more than there is").toBe(500_000);

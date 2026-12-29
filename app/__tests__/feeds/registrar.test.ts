@@ -5,7 +5,7 @@ import { resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
 import { readFeedLog, resetFeedLog } from "@/lib/feeds/feed-log";
 import { deriveFeedKey, emptiable, readAdmin, CHECKING, KEPT_STAYS, OWNERS_UNREAD, OWNERS_WAIT_MS, registerFeed as ask, resetRegistrar, WARM_EVERY_MS, WARM_PER_IP, warmFeed, type Deps } from "@/lib/feeds/registrar";
 import { createFeedTx, deriveFeedLog, policyHash, wakeFeedTx } from "@/lib/feeds/pushfeed";
-import { RULES, type RuleConfig, type Stays } from "@/lib/feeds/rules";
+import { RULES, seenBy, type PoolFact, type RuleConfig, type Stays } from "@/lib/feeds/rules";
 import { namedPools } from "@/lib/feeds/by-name";
 import { feedEventsInMemo, FLAGS, memoText, type FeedEvent } from "@/lib/feeds/user-policy";
 import { Chain, FEED_RENT, HOUR, NOW, World, key } from "./world";
@@ -640,6 +640,13 @@ describe("who owns the pools (owners.ts)", () => {
     const all: Stays = { one: 0.95, three: 0.9 }, spec = { pools: [{ liq: 12_000 }, { liq: 11_900, dex: "m2" as const }, { liq: 11_800, dex: "rc" as const }] }, x = w.add(spec), asked: string[] = [];
     expect(await ask(deps({ owners: owners({ [x.pools[0]!]: all, [x.pools[1]!]: all, [x.pools[2]!]: bad }, asked) }), x.mint, "a", true)).toMatchObject({ status: "refused" }); expect(asked).toEqual(x.pools);
     const y = w.add(spec); expect(await registerFeed(deps({ owners: owners({ [y.pools[0]!]: all, [y.pools[1]!]: all, [y.pools[2]!]: all }) }), y.mint, "a", true)).toMatchObject({ status: "unfunded" });
+  });
+  it("what the look finds in the pool counts, not what a token service says: less on either side, and the floor is of that; a pool without SOL or dollars is none that was looked at", async () => {
+    const spec = { pools: [{ liq: 900_000 }] }, seen = (holds: { quoteSide: number; tokenSide: number } | null) => ({ owners: { check: async () => ({ ...good, holds }) } }), go = async (holds: Parameters<typeof seen>[0]) => { const x = w.add(spec); return ask(deps(seen(holds)), x.mint, "a", true); };
+    expect((await go({ quoteSide: 4_500, tokenSide: 4_500 })).status).toBe("unfunded"); expect((await go({ quoteSide: 4_500, tokenSide: 30 })).status).toBe("refused"); expect((await go({ quoteSide: 30, tokenSide: 4_500 })).status).toBe("refused");
+    expect(await go({ quoteSide: 100, tokenSide: 100 }), "73 % of $20,000 stay").toEqual({ status: "refused", reasons: [expect.stringMatching(/holds \$14,600.*at least \$25,000/)] }); expect(await go(null)).toEqual({ status: "unavailable", error: OWNERS_UNREAD }); expect(c.sent).toHaveLength(0);
+    const p = { pool: "p", quoteUsd: 100, quoteSideUsd: 1, tokenSideUsd: 1, liquidityUsd: 2 } as PoolFact; expect(seenBy(p, { ...good, holds: { quoteSide: 30, tokenSide: 40 } })).toBe(true); expect(p).toMatchObject({ quoteSideUsd: 3_000, tokenSideUsd: 4_000, liquidityUsd: 7_000, stays: good }); expect(p.stays).toEqual(good);
+    const plain = { pool: "p" } as PoolFact; expect(seenBy(plain, { ...good, holds: null }), "a running feed's, known by its address alone").toBe(true); expect(plain.stays).toEqual(good);
   });
   it("the check is told what the pool is like now: its price and what counts of its depth", async () => {
     const { mint, pools } = w.add({ pools: [{ liq: 900_000 }] }), told: unknown[] = []; await registerFeed(deps({ owners: { check: async (p, mark) => { told.push(p, mark); return w.look(p, good); } } }), mint, "a", true); expect(told).toEqual([pools[0], { price: expect.closeTo(0.01, 4), depth: 900_000 }]);

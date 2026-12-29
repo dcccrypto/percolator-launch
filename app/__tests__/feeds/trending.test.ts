@@ -36,6 +36,10 @@ describe("trending tokens", () => {
       await vi.advanceTimersByTimeAsync(OWNERS_LOOK_MS + 1); expect((await r).map((t) => t.mint)).toEqual([good]); expect((await r).partial).toBe(true); expect([...(await r).unchecked!].sort()).toEqual([unread, slow].sort());
     } finally { vi.useRealTimers(); }
   });
+  it("one whose pool holds less than the token services say is not offered", async () => {
+    const full = w.add({ symbol: "FULL", pools: [{ liq: 900_000 }] }), gone = w.add({ symbol: "GONE", pools: [{ liq: 900_000 }] }), odd = w.add({ symbol: "ODD", pools: [{ liq: 900_000 }] }), good = { one: 0.7, three: 0.4 };
+    const r = await qualifyingTokens(RULES.devnet, w.fetch, NOW, async (p) => (p === gone.pools[0] ? { ...good, holds: { quoteSide: 45, tokenSide: 45 } } : p === odd.pools[0] ? { ...good, holds: null } : w.look(p, good))); expect(r.map((t) => t.mint)).toEqual([full.mint]); expect(r.unchecked).toEqual([odd.mint]);
+  });
   it("a search asks nobody who owns a pool, but says what is known already", async () => {
     const { pools } = w.add({ symbol: "KNOWN", pools: [{ liq: 900_000 }] }), search = async () => (await searchTokens("KNOWN", RULES.devnet, w.fetch, NOW))[0]!.check;
     expect((await search()).status).toBe("ok"); known.of.set(pools[0]!, { one: 0.07, three: 0.02 });
