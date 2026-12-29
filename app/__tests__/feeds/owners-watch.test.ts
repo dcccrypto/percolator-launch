@@ -72,6 +72,8 @@ describe("the pools of the feeds that run", () => {
       const e = feed("wp"); is[at(e)] = BAD; await pass([e], 80 * MIN); expect(isHeld(e)).toBe(true); expect([...h.store.keys()]).toEqual([expect.stringContaining(at(e))]); expect(h.ttl).toBeGreaterThan((2 * AGAIN_MS[1]) / 1000);
       resetWatch(); await look([e]); expect(isHeld(e)).toBe(true); resetWatch(); is[at(e)] = GOOD; await look([e]); expect(isHeld(e), "its own look has to be bad too").toBe(false);
       is[at(e)] = BAD; resetWatch(); h.away = true; await look([e]); expect(isHeld(e)).toBe(false); await pass([e], 80 * MIN); expect(isHeld(e)).toBe(true); h.away = false; is[at(e)] = GOOD; await pass([e], 16 * MIN); expect(h.store.size).toBe(0);
+      // paused by another one's word and a bad look of its own; then the store is away: it stays paused, though its own hour is not over
+      const o = feed("wp"); h.store.set(`lean:pool-held:${at(o)}`, 1); is[at(o)] = BAD; await look([o]); expect(isHeld(o)).toBe(true); h.away = true; await pass([o], 20 * MIN); expect(isHeld(o)).toBe(true);
     } finally { vi.unstubAllEnvs(); h.away = false; h.store.clear(); }
   });
   it("a good look takes back what another instance has said, also when that one is gone: the next bad look begins an hour of its own", async () => {

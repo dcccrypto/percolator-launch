@@ -716,9 +716,11 @@ describe("who owns the pools (owners.ts)", () => {
       const { mint, pools } = await made({ pools: [{ liq: 900_000 }] }); push(mint); const none = (async () => new Response("", { status: 500 })) as unknown as typeof fetch, ask = (s: Stays, f = none) => { resetCollectCache(); return registerFeed(deps({ fetch: f, owners: owners({ [pools[0]!]: s }) }), mint, "a", true); };
       expect((await ask(bad, w.fetch)).status).toBe("refused"); expect((await ask(good)).status).toBe("ready");
       // the feed's own price is far from its pool's: that stays said for some minutes, and the owners do not change it
-      c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.data.writeBigUInt64LE(20_000_000n, 512); const off = await ask(good, w.fetch); expect(off).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/more than 5% from the price/)] }); expect((await ask(bad, w.fetch)).status).toBe("refused"); expect(await ask(good)).toEqual(off);
+      const price = c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.data, right = price.readBigUInt64LE(512); price.writeBigUInt64LE(20_000_000n, 512); const off = await ask(good, w.fetch); expect(off).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/more than 5% from the price/)] }); expect((await ask(bad, w.fetch)).status).toBe("refused"); expect(await ask(good)).toEqual(off);
       // both at once in the first look of all: both are said, and the other reason stands when the owners are good again
       resetRegistrar(); expect(await ask(bad, w.fetch)).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/One owner has most/), expect.stringMatching(/more than 5% from the price/)] }); expect(await ask(good)).toEqual(off);
+      // the price is right again and a look has seen it: nothing is left of the refusal
+      price.writeBigUInt64LE(right, 512); expect((await ask(good, w.fetch)).status).toBe("ready"); expect((await ask(good)).status).toBe("ready");
     });
     it("a running feed is not waved through when the owners cannot be read", async () => {
       const { mint } = await made({ pools: [{ liq: 900_000 }] }); push(mint); expect(await registerFeed(deps({ owners: owners({}) }), mint, "a", true)).toEqual({ status: "unavailable", error: OWNERS_UNREAD });
