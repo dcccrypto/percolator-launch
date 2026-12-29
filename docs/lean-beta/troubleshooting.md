@@ -7,12 +7,18 @@ Most refusals say what to do.
 | What you see | What to do |
 |---|---|
 | The wallet does not connect, or balances look empty | Set your wallet to **devnet** |
+| "Your wallet is set to another network." | Switch it to devnet in the wallet's settings ([how](README.md#1-get-a-wallet-and-put-it-on-devnet)), then connect again |
+| On a phone your wallet is not in the list | Press **Connect wallet**, then **Open in Phantom** or **Open in Solflare** |
+| "The network is busy. Still trying." or "Some prices or balances are taking long to load" | Wait, the page goes on by itself |
+| Your position is not on the page yet, or a part of the page is empty or grey | On a slow line that can take up to a minute. Your position stands |
 | "Your wallet has no test USDC yet." | Open **More**, then **Get test money** |
 | The faucet says no | A wallet that still holds half a grant cannot claim again. There are also daily and hourly limits |
 | "The price passed your limit." / "Too slow." | Nothing happened. Press again |
 | "This market's price is still catching up with the token's pools." | Opening waits. Closing still works |
 | "This market's own price was last updated … ago." | Opening waits for the next price |
 | "This market is full." | Try a smaller size |
+| "No room right now" | This side can take nothing more at the moment. Wait, or pick another market. Closing works |
+| "More than there is room for" | Press **Put in $…** under it, or type that amount or less |
 | "Too much leverage for this market." | A smaller size, or more money behind it |
 | "The price has just jumped, and the market's own price is still catching up." | Wait a few minutes and try again |
 | "There is not enough margin for this order, on your side or the vault's." | Try **Close all**, or wait |

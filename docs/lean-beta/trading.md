@@ -10,7 +10,7 @@ You type an **Amount** and choose the leverage. There is no separate account to 
 |---|---|
 | **Position** | How large the position is |
 | **You get in at** | The price your order is expected to fill at |
-| **Cost to open** | How much worse than the price now that is, fee included |
+| **Cost to open** | How much worse than the price now that is, fee included. It can be more than the spread, the size cost and the fee under it: the order fills from the market's own price or the price servers', whichever is worse for you, and that can be off the price now |
 | **Liquidation at** | The price at which your position is closed. A small position with enough money behind it can have none: the box then says **Liquidation price** none |
 | **Leaves your wallet** | The USDC your wallet will show, fees included |
 | **You pay at most** / **You get at least** (under **More about this order**) | A worse price than this is refused |
@@ -20,7 +20,7 @@ Your first order in a market also takes a little SOL for your account there. Mos
 ## Costs
 
 - **Opening:** a spread, a size cost, and a trading fee of 0.1 %. The spread of a market is between 1 % and 3 %, set when it was launched.
-- **Size cost:** nothing while your side stays under half of its room. Above that the whole order costs more, at most 2 %. The first trader of a market can pay it too, with a big order.
+- **Size cost:** nothing while your side stays under half of what the vault and the token's own pools allow (see [leverage and size](#leverage-and-size)). Above that the whole order costs more, at most 2 %. The limit a market got at launch can be smaller; it does not count here. The first trader of a market can pay it too, with a big order.
 - **Closing:** no spread, no size cost, no trading fee. It fills at the price that is worst for you out of the two the price servers signed and the market's own price.
 - **Turning round:** an order on the other side that is larger than your position closes it and opens the new one. The spread is then paid on all of it. Close first to pay it only on the new position.
 - **Funding:** paid between longs and shorts while a position is open. It can change direction. The market's page shows it. While you pay it, it lowers the money behind your position and moves the liquidation price closer.
@@ -29,7 +29,7 @@ Your first order in a market also takes a little SOL for your account there. Mos
 
 Each market is separate. The money behind a position in one market does not protect a position in another. You hold one position in a market, long or short.
 
-- **Add money**, at your position, puts more money behind it without making it larger. That moves the liquidation price further away. It comes back when you close.
+- **Add money**, at your position (on a phone: tap **Long** or **Short**, it is in the order box), puts more money behind it without making it larger. That moves the liquidation price further away. It comes back when you close.
 - What the position does not need can go back to your wallet, also under **Add money**.
 - **Money that waits in a market goes behind your next position there, all of it**, also if you type a smaller Amount. To keep it apart, press **Send to wallet** first.
 - Up to four devices may trade a market for you. **Browsers that may send orders here** lists them, and you can remove any of them. Whoever can use such a browser can trade your money in that market, and can lose it. Remove one you do not trust.

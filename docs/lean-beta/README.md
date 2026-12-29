@@ -2,7 +2,11 @@
 
 Percolator lets you trade a token with leverage, long or short, or launch a market for a token yourself. Everything here runs on Solana devnet with test money. Nothing here is advice. Test USDC has no value, and test markets can be reset at any time. This is beta software that nobody outside the project has audited.
 
-## 1. Put your wallet on devnet
+## 1. Get a wallet and put it on devnet
+
+No wallet yet? Install Phantom, Solflare or Backpack: on a computer as a browser extension, on a phone as an app. **On a phone, open this site inside the wallet's own browser:** press **Connect wallet**, then **Open in Phantom** or **Open in Solflare**.
+
+Then switch the wallet to devnet:
 
 - **Phantom:** Settings, Developer Settings, Testnet Mode, Solana Devnet.
 - **Solflare:** Settings, Network, Devnet.
