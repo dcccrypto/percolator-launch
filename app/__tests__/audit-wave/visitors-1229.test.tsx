@@ -23,7 +23,7 @@ vi.mock("@/lib/engine/addons/launcher/open", async (o) => ({ ...(await o<object>
 /** plan, then the wallet, then the network: as send.ts does it */
 vi.mock("@/lib/engine/send", async (o) => ({ ...(await o<object>()), sendWithRetry: async (a: { check?(): void; plan(): Promise<unknown>; wallet: { signTransaction(t: unknown): Promise<unknown> } }) => { for (;;) { a.check?.(); const plan = await a.plan(); await a.wallet.signTransaction({}); try { await m.sends(); } catch (e) { if (e instanceof Error && e.message === "transient") continue; throw e; } return { signature: "sig", plan }; } } }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
-vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerTrades: () => ({ enabled: true, error: null, rows: m.trades }) }));
+vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerTrades: () => ({ enabled: true, error: null, rows: m.trades }), useIndexerEvents: () => ({ enabled: true, error: null, rows: undefined }) }));
 vi.mock("@/lib/engine/addons/views/market-names", async (o) => ({ ...(await o<object>()), namesOf: (...a: unknown[]) => m.names(...a) }));
 vi.mock("@/hooks/lean/addons/useMarketNames", () => ({ useOldNames: (_c: unknown, _m: unknown, coming?: boolean) => (k: string) => (coming ? undefined : m.old(k)) }));
 const app = { addons: { ctx: { conn: {}, dep: {} }, caps: { tokenMarkets: {} }, loaded: true } };
@@ -35,7 +35,7 @@ import { moneyToast } from "@/components/lean/addons/money-toast";
 import { TradeFramePage } from "@/components/lean/app/trade/TradeFrame";
 import * as pages from "@/components/lean/app/pages";
 import { Positions } from "@/components/lean/app/terminal/Positions";
-import { Trades } from "@/components/lean/app/terminal/Trades";
+import { Liquidations, Trades } from "@/components/lean/app/terminal/Trades";
 import { useLostOrder } from "@/components/lean/app/terminal/lost-order";
 import { useOrderToast } from "@/components/lean/app/terminal/order-toast";
 import { History } from "@/components/lean/app/pages/portfolio/History";
@@ -85,6 +85,10 @@ describe("1: what is on its way says so, it is never an empty box", () => {
   it("the same on the portfolio", () => {
     render(<PortfolioPositions p={{ positions: { rows: undefined, markets: { items: undefined, status: null, actionError: null, refresh: async () => {} }, account: { wallet: k() } }, left: { data: undefined }, leftKnown: false, unread: false, app } as never} named={() => ({ name: "WIF", per: 1n, mint: null, listed: true })} />);
     expect(text("portfolio-positions-loading")).toBe("Loading your positions…");
+  });
+  it("a wallet's history, everybody's trades and the liquidations each say what is coming", () => {
+    render(<><History trader="me" /><Trades limit={10} testid="a" /><Liquidations testid="l" /></>);
+    for (const w of ["Loading your trades…", "Loading trades…", "Loading liquidations…"]) expect(document.body.textContent!.split(w)).toHaveLength(2);
   });
   it("control: read and none there is said as such", () => {
     render(<Positions p={{ rows: [], markets: { items: [], refresh: async () => {} }, account: { wallet: k() } } as never} />); expect(text("lean-positions")).toBe("No open positions.");
