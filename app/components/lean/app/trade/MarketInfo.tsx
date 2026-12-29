@@ -83,7 +83,8 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
             {it.relayCfg && <Button size="s" data-testid="lean-update-funding" disabled={busy} onClick={() => void m.updateFunding(it.relayCfg!)}>Update funding</Button>}
             {it.riskCfg && <Button size="s" data-testid="lean-update-limits" disabled={busy} onClick={() => void m.updateLimits(it.riskCfg!)}>Refresh limits</Button>}
             <span>Sent automatically; for you as creator, if they ever fall behind.</span>
-            <ActionStatus status={m.status} tx={m.statusTx} error={m.actionError} testid="lean-market-status" />
+            {/* the owner's last press can have been on another market of theirs */}
+            {[it.address, it.riskCfg, it.relayCfg].some((x) => x?.toBase58() === m.statusOf) && <ActionStatus status={m.status} tx={m.statusTx} error={m.actionError} testid="lean-market-status" />}
           </div>
         )}
       </details>

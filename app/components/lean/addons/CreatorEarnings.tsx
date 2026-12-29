@@ -38,6 +38,8 @@ export function useEarnings(ctx: AddonsContext | null, records: readonly PublicK
   return useSWR(ctx && key.length ? ["creator-earnings", ...key] : null, () => readEarnings(ctx!, key.map((k) => new PublicKey(k))), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false, keepPreviousData: true, compare: same });
 }
 
+/** a press that failed, the wallet's no too, until the records say what was paid */
+export const CHECKING = "Checking what was paid…";
 /** the program said no: that is about this one market */
 const refused = (e: unknown): boolean => (e instanceof EngineRefusal && e.code !== null) || errorCodeOf(e) !== null;
 /** claims one market or several with one approval; `said` is the answer of the last press */
@@ -72,7 +74,7 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
         for (const e of due) { tried++; try { await runPlan(deps, "Waiting for your wallet…", () => planClaim(ctx, { record: e.record, payer: wallet })); done++; } catch (x) { if (empty(x)) continue; if (!refused(x)) throw x; error = x; } } // the same here, one approval each
       }
       if (error) { const now = await paidBy().catch(() => null); if (now && due.every((e) => !now.get(e.market.toBase58())?.claimable)) error = null; }
-    } catch (e) { error = e; }
+    } catch (e) { error = e; t.step(CHECKING); }
     let paid = 0n, fresh: Map<string, Earnings> | undefined;
     for (let tries = 0; before && tries < 3; tries++) {
       const after = await paidBy().catch(() => null);

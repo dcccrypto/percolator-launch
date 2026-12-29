@@ -62,8 +62,11 @@ describe("a press that says nothing", () => {
   });
   it("the creator's own updates in the market's box", () => {
     const me = key(); h.wallet = { publicKey: me }; const P = fixtureLimits.market.markPrice, it0 = { address: key(), label: "WIF", asset: "WIF", markPrice: P, creator: me, relayCfg: key(), riskCfg: key(), limitsInput: fixtureLimits, limits: null, margins: null, funding: { kind: "none" }, trading: { stage: "ready" } } as unknown as MarketItem;
-    const ui = (m: object) => fresh(<MarketInfo it={it0} m={{ busy: null, status: null, statusTx: null, actionError: null, ...m } as never} />), r = render(ui({})); expect(screen.queryByTestId("lean-market-status")).toBeNull();
+    const ui = (m: object) => fresh(<MarketInfo it={it0} m={{ busy: null, status: null, statusTx: null, actionError: null, statusOf: it0.riskCfg!.toBase58(), ...m } as never} />), r = render(ui({})); expect(screen.queryByTestId("lean-market-status")).toBeNull();
     r.rerender(ui({ busy: "limits", status: "Waiting for your wallet…" })); expect(screen.getByTestId("lean-market-status").textContent).toBe("Waiting for your wallet…"); r.rerender(ui({ actionError: "You declined in your wallet." })); expect(screen.getByTestId("lean-market-status").textContent).toContain("You declined");
+    // the owner's last press was on another market of theirs, or on this one by its other names
+    const ended = { status: "The market has ended. Now withdraw.", statusTx: "sig" }; for (const m of [{ ...ended, statusOf: key().toBase58() }, { ...ended, statusOf: null }, { actionError: "You declined in your wallet.", statusOf: key().toBase58() }]) { r.rerender(ui(m)); expect(screen.queryByTestId("lean-market-status")).toBeNull(); }
+    for (const of of [it0.address, it0.relayCfg!, it0.riskCfg!]) { r.rerender(ui({ ...ended, statusOf: of.toBase58() })); expect(screen.getByTestId("lean-market-status").textContent).toContain("The market has ended."); }
   });
 });
 
