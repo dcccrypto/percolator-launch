@@ -289,7 +289,7 @@ describe("what lies in the pool, from its own accounts", () => {
   });
   it("m2: a pool that ends at a price, and more fees in its vaults than money (MET, read on 29 Dec: 1,514,763 USDC in the vault, 844,523 of them the pool's)", async () => {
     const l = 3_445e9, d = n.accounts.get(n.damm(0, [{ owner: key(), free: 1 }]))!.data, [pool] = [...n.accounts].find(([, a]) => a.data === d)!, q = (x: number) => BigInt(Math.round(x * 2 ** 40)) << 24n; put(d, 360, BigInt(l) << 64n); put(d, 424, q(Math.sqrt(0.025))); put(d, 440, q(Math.sqrt(10))); put(d, 456, q(Math.sqrt(0.162225))); const mine = [...n.accounts.values()].find((a) => a.data.length === 408)!.data; put(mine, 152, BigInt(l) << 64n);
-    const h = (await holds(pool, "m2", [key(), USDC], [7.479e12, 1.5147e12]))!; expect(h[0] / 842_900).toBeCloseTo(1, 2); expect(h[1] / 1_210_800).toBeCloseTo(1, 2); expect((await holds(pool, "m2", [key(), USDC], [7.479e12, 5e11]))![0], "and no more than there is").toBe(500_000);
+    const h = (await holds(pool, "m2", [key(), USDC], [7.479e12, 1.5147e12]))!; expect(h[0] / 842_900).toBeCloseTo(1, 2); expect(h[1] / 1_210_800).toBeCloseTo(1, 2); expect((await holds(pool, "m2", [key(), USDC], [1e15, 1e15]))!.map(Math.round), "however many fees there are").toEqual(h.map(Math.round)); expect((await holds(pool, "m2", [key(), USDC], [7.479e12, 5e11]))![0], "and no more than there is").toBe(500_000);
   });
 });
 
@@ -469,8 +469,8 @@ describe("the kept answer: only ever for the pool as it was when it was given", 
   });
   it("which vaults and tick arrays a pool has is asked once: a kept answer costs one question, two when the price has gone on to other arrays", async () => {
     const { pool } = n.positions("wp", Array.from({ length: 10 }, () => ({ owner: key(), l: 1e12, from: -90_000, to: 90_000 }))), d = n.accounts.get(pool)!.data; d.writeUInt16LE(8, 41); const cost = async (t: number) => { const was = n.asked.length; await checkOwners(pool, n.fetch, t); return n.asked.length - was; };
-    const first = await cost(1e6); expect(first).toBeGreaterThan(4); expect(await cost(1e6 + 1)).toBe(1); expect(await cost(1e6 + 2)).toBe(1); move(pool, "wp", 400, 1e13); expect(await cost(1e6 + 3)).toBe(2); expect(await cost(1e6 + 4)).toBe(1);
-    move(pool, "wp", 40_000, 1e13); expect(await cost(1e6 + 5), "a new look").toBe(first); expect(await cost(1e6 + 6)).toBe(1);
+    const first = await cost(1e6); expect(first, "the pool, all of it, three about its owners, all of it once more").toBe(6); expect(await cost(1e6 + 1)).toBe(1); expect(await cost(1e6 + 2)).toBe(1); move(pool, "wp", 400, 1e13); expect(await cost(1e6 + 3)).toBe(2); expect(await cost(1e6 + 4)).toBe(1);
+    move(pool, "wp", 40_000, 1e13); expect(await cost(1e6 + 5), "a new look").toBe(6); expect(await cost(1e6 + 6)).toBe(1);
   });
   it("three looks at a pool that goes on moving, and no fourth: also when it stands still after them", async () => {
     const pool = n.shares("ps", 1000, people(20, 50)), d = n.accounts.get(pool)!.data; let moves = 0; const f = (async (u: string, i: RequestInit) => { const r = await n.fetch(u, i); if (String(i.body).includes("getTokenLargestAccounts") && ++moves <= 3) d.writeBigUInt64LE(BigInt(1_000 + 200 * moves), 203); return r; }) as typeof fetch;
