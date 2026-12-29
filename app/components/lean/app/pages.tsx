@@ -6,10 +6,12 @@
  */
 import dynamic from "next/dynamic";
 import { isLeanEngine } from "@/lib/engine/config";
+import { PageLoading } from "./PageLoading";
 import { TradeFramePage } from "./trade/TradeFrame";
 import { EarlyHomeList, EarlyMarketsPage } from "./markets/EarlyRows";
 
-const skeleton = () => <div className="mx-auto mt-6 h-[60vh] max-w-[1100px] animate-pulse rounded-sm border border-[var(--border)] bg-[var(--panel-bg)]" aria-busy="true" />;
+const words = (what?: string) => () => <PageLoading what={what} />;
+const skeleton = words();
 /** `at` = the route's path. The page the visitor is on is fetched as soon as this file runs, not after the whole app has started (about half a second sooner). */
 const page = <P extends object>(at: string, load: () => Promise<{ default: React.ComponentType<P> }>, loading: () => React.ReactElement = skeleton) => {
   if (isLeanEngine() && typeof window !== "undefined" && `${window.location.pathname}/`.startsWith(`/${at}/`)) load().catch(() => {}); // a failed early fetch is asked again by the page itself
@@ -21,7 +23,7 @@ if (isLeanEngine() && typeof window !== "undefined" && window.location.pathname 
 export const LeanHomeMarkets = dynamic(homeMarkets, { ssr: false, loading: () => <EarlyHomeList /> });
 export const LeanMarkets = page("markets", () => import("./pages/LeanMarkets"), () => <EarlyMarketsPage />);
 export const LeanTrade = page<{ market?: string }>("trade", () => import("./pages/LeanTrade"), () => <TradeFramePage />);
-export const LeanPortfolio = page("portfolio", () => import("./pages/LeanPortfolio"));
+export const LeanPortfolio = page("portfolio", () => import("./pages/LeanPortfolio"), words("Your portfolio is loading."));
 export const LeanDashboard = page("dashboard", () => import("./pages/LeanDashboard"));
 export const LeanWallet = page("wallet", () => import("./pages/LeanToWallet")); // a part of the portfolio
 export const LeanTrader = page<{ wallet?: string }>("trader", () => import("./pages/LeanTrader"));

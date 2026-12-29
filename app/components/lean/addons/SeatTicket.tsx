@@ -34,6 +34,7 @@ import type { PositionRow } from "@/components/lean/app/shared";
 import { pnlText, pnlTone } from "@/components/lean/app/PositionCells";
 import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText, type Per, tokenBoxText } from "@/lib/engine/per-token";
 import { explorerTx, shortKey, usd } from "@/components/lean/app/ui";
+import { busyWord, buttonWord } from "@/lib/engine/wallet-words";
 import { Button, ButtonLink, Fact, Facts, Field, Icon, Notice, Help, PoolFacts, PoolMeter, Quick, Segmented, Slider, leverText, moneyText, ring } from "../kit";
 
 /** a share of an amount as it is typed: whole cents, all of it for 100 */
@@ -120,7 +121,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         <Fact label={closing ? "Cost to close" : flip ? "Cost of this order" : "Cost to open"} testid="seat-cost">{cost ? <><span className="text-soft">{from}{pct(cost.totalBps)}</span>{q ? <><span className="text-soft"> · </span>{usd(cost.usd)}</> : null}</> : "–"}</Fact>
         {lost && <Fact label={liq === "none" ? "Liquidation price" : "Liquidation at"} testid="seat-liq">{adds && held !== 0n && liq !== null && pos?.health ? `${pos.health.liqPrice === null ? "none" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "none" : px(liq)}</Fact>}
         {/* what the wallet will show, to the cent: the fees are inside the amount, the SOL is on top of it and comes back */}
-        {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={paying > 0n && !short && q ? "fees included" : undefined}>{uses > 0n && !short && q ? usd(paying) : "–"}</Fact> : null}
+        {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={paying > 0n && !short && q ? "fees included" : undefined}>{connected && uses > 0n && !short && q ? usd(paying) : "–"}</Fact> : null}
         {closing && gets !== null ? <Fact label="You get about" testid="seat-gets" sub="in your wallet">{usd(gets.out)}</Fact> : null}
         {closing && gets && gets.owed >= 10_000n ? <div data-testid="seat-gets-owed" className="text-right text-label text-soft">{owedText(gets.owed)}</div> : null}
         {adds && noSeat && connected ? <div data-testid="seat-rent" className="text-right text-label text-soft">and about {ACCOUNT_SOL} SOL, most of it comes back</div> : null}
@@ -132,7 +133,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         <div>
           {asks ? <Loses d={d} /> : null}
           {/* it may grow with its words; being busy changes neither (kit) */}
-          <Button kind={buys ? "long" : "short"} size="l" full data-testid="seat-submit" className="h-auto! min-h-11 scroll-mb-20 whitespace-normal py-2 [&_.truncate]:whitespace-normal" disabled={!canSend} why={canSend || sending ? null : why} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : d.mayTrade && paying === 0n ? "Sending" : "Confirm in wallet"} onClick={press}>{sending ? said.current : go}</Button>
+          <Button kind={buys ? "long" : "short"} size="l" full data-testid="seat-submit" className="h-auto! min-h-11 scroll-mb-20 whitespace-normal py-2 [&_.truncate]:whitespace-normal" disabled={!canSend} why={canSend || sending ? null : why} busy={sending} busyText={d.status?.stage === "held" ? "Checking" : d.status?.stage ? "Filling" : buttonWord(d.status)} onClick={press}>{sending ? said.current : go}</Button>
           {flip && !stop && <p data-testid="seat-flip" className="mt-1.5 text-label text-warn">{flip}</p>}
           <BoxNote boxes={[box, cashBox]} busy={busy} testid="seat-wait" />
           {/* below the button: it comes and goes with the price, and must not move it under a finger */}
@@ -205,7 +206,7 @@ const SeatCloseLine: FC<{ it: CloseItem; d: SeatDesk; onClose: () => void; row?:
   return (
     <div data-testid="seat-open-line" className="flex items-center justify-between gap-3 border-t border-line pt-2">
       <span className="min-w-0 truncate"><span className={`font-semibold ${f.pos.side === "long" ? "text-long" : "text-short"}`}>{f.pos.side === "long" ? "Long" : "Short"}</span> <span data-testid="seat-open-worth" className="fig">{moneyText(worth)}</span>{gain !== null ? <span data-testid="seat-open-gain" className="fig ml-2" style={{ color: pnlTone(gain) }}>{pnlText(gain)}</span> : null}</span>
-      <Button size="s" data-testid="seat-open-close" busy={d.busy === "close"} busyText="Closing" disabled={f.off} onClick={onClose}>Close</Button>
+      <Button size="s" data-testid="seat-open-close" busy={d.busy === "close"} busyText={busyWord(d.status?.wallet, "Closing")} disabled={f.off} onClick={onClose}>Close</Button>
     </div>
   );
 };
@@ -276,7 +277,7 @@ const CloseBox: FC<{ it: CloseItem; d: SeatDesk; f: CloseFacts }> = ({ it, d, f 
         </div>
       )}
       {!byWallet && parts.length > 1 && <Quick label="How much of the position" disabled={off} items={parts.map((x) => ({ label: x === 100 ? "All" : `${x}%`, testid: `seat-close-${x}`, say: x === 100 ? "Close all of it" : `Close ${x}% of the position`, on: x === share, onPick: () => setShare(x) }))} />}
-      <Button full className="min-w-0 px-2!" data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off} busy={d.busy === "close" || d.busy === "ask" || (d.busy === "withdraw" && !d.outWaits)} busyText={d.busy === "close" ? "Closing" : "Confirm in wallet"} onClick={() => void (byWallet ? d.askClose(askLimit) : d.close(it.markPrice, share))}>
+      <Button full className="min-w-0 px-2!" data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off} busy={d.busy === "close" || d.busy === "ask" || (d.busy === "withdraw" && !d.outWaits)} busyText={d.busy === "close" ? busyWord(d.status?.wallet, "Closing") : buttonWord(d.status)} onClick={() => void (byWallet ? d.askClose(askLimit) : d.close(it.markPrice, share))}>
         {byWallet ? "Close with your wallet" : `Close ${share === 100 ? "all" : `${share}%,`} ${usd(worth(share), worth(share) < 1_000_000_000n ? 2 : 0)}`}
       </Button>
       {!byWallet && !dark && gets !== null ? <p data-testid="seat-close-gets" className="text-right">You get about <span className="fig font-medium">{usd(gets.out)}</span> in your wallet{gets.owed >= 10_000n ? <span data-testid="seat-close-owed" className="block text-label text-soft">{owedText(gets.owed)}</span> : null}</p> : null}
@@ -335,7 +336,7 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
     <section data-testid="seat-money-panel" aria-label="Your money in this market" className={frame}>
       <div data-testid="seat-waiting" className="flex flex-wrap items-center justify-between gap-2">
         {worth > 0n ? <span><span data-testid="seat-equity" className="fig font-medium">{worth < 10_000n ? "Less than $0.01" : usd(worth)}</span> is waiting for you</span> : <span className="text-soft">Your empty account here holds a little SOL</span>}
-        <Button size="s" kind={worth > 0n ? "act" : undefined} data-testid="seat-withdraw" disabled={off || !out} busy={d.busy === "withdraw"} busyText="Confirm in wallet" onClick={() => void d.leave()}>Send to wallet</Button>
+        <Button size="s" kind={worth > 0n ? "act" : undefined} data-testid="seat-withdraw" disabled={off || !out} busy={d.busy === "withdraw"} busyText={buttonWord(d.status)} onClick={() => void d.leave()}>Send to wallet</Button>
       </div>
       {worth > 0n ? <p className="mt-1 text-label text-soft">Your next order here uses it first.</p> : null}
       {notes}
@@ -353,14 +354,14 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
       <div hidden={!shown} className="pt-2">
         <div className="mb-2 flex items-baseline justify-between gap-2"><span className="text-soft">Position</span><span data-testid="seat-position" data-side={pos.side} className={`fig ${pos.side === "long" ? "text-long" : "text-short"}`}>{pos.side} {usd(posNow)}</span></div>
         <Field label="Amount" testid="seat-amount" unit="USDC" note={a.tokenBalance == null ? undefined : `Wallet ${usd(a.tokenBalance)}`} aria-label="Amount in USDC" placeholder="0.00" value={text} readOnly={box.locked} onChange={box.type} className={folded ? "bg-panel" : ""} error={typedFault(text) ?? (over ? `Your wallet has ${usd(a.tokenBalance ?? 0n)}.` : undefined)} />
-        <Button full className="mt-1.5" data-testid="seat-deposit" disabled={still || !amount || over} busy={d.busy === "deposit"} busyText="Confirm in wallet" onClick={() => amount && void d.enter(amount, d.knows && !d.mayTrade, box.sending())}>{amount && !over ? `Add ${usd(amount)}` : "Add money"}</Button>
+        <Button full className="mt-1.5" data-testid="seat-deposit" disabled={still || !amount || over} busy={d.busy === "deposit"} busyText={buttonWord(d.status)} onClick={() => amount && void d.enter(amount, d.knows && !d.mayTrade, box.sending())}>{amount && !over ? `Add ${usd(amount)}` : "Add money"}</Button>
         <p className="mt-1.5 text-label text-soft">More money behind it moves the liquidation price away. It comes back when you close.</p>
         {d.knows && !d.mayTrade && !!amount && !over && <p data-testid="seat-deposit-allows" className="mt-1.5 text-label text-soft">{CONSENT}<Loses d={d} /></p>}
         <BoxNote boxes={[box]} busy={off} testid="seat-money-wait" />
         {out && free !== null && free >= 10_000n ? (
           <div className="mt-1.5 flex items-center justify-between gap-2 text-label text-soft">
             <span>Up to <span data-testid="seat-free" className="fig">{usd(free)}</span> can go back to your wallet</span>
-            <Button size="s" kind="quiet" data-testid="seat-withdraw" disabled={still || (text.trim() !== "" && (!amount || tooMuch))} busy={d.busy === "withdraw"} busyText="Confirm in wallet" onClick={() => void d.leave(text.trim() ? amount ?? undefined : free, box.sending())}>{amount ? (tooMuch ? `At most ${usd(free)}` : `Send ${usd(amount)}`) : "Send all of that"}</Button>
+            <Button size="s" kind="quiet" data-testid="seat-withdraw" disabled={still || (text.trim() !== "" && (!amount || tooMuch))} busy={d.busy === "withdraw"} busyText={buttonWord(d.status)} onClick={() => void d.leave(text.trim() ? amount ?? undefined : free, box.sending())}>{amount ? (tooMuch ? `At most ${usd(free)}` : `Send ${usd(amount)}`) : "Send all of that"}</Button>
           </div>
         ) : null}
         {notes}

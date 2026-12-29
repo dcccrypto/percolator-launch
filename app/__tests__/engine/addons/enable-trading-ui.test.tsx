@@ -61,6 +61,11 @@ describe("Enable trading on /trade", () => {
     expect(screen.queryByTestId("lean-ticket-blocked")).toBeNull();
     expect(screen.queryByTestId(`enable-${id}`)).toBeNull();
   });
+  it.each([["no-liquidity", "Adding"], ["no-risk", "Opening"]] as const)("while its press is out (%s) the button names the wallet when it is asked, and only then", (s, own) => {
+    const ui = (busy: boolean, status: string | null) => <EnableTradingBox item={item(s)} id={id} busy={busy} connected wallet={creator} onEnable={() => {}} walletBalance={5_000n * U} status={status} />, r = render(ui(false, null)), button = () => byId(`enable-submit-${id}`).textContent;
+    fireEvent.change(byId(`enable-lp-${id}`), { target: { value: "1000" } }); fireEvent.click(byId(`enable-submit-${id}`));
+    r.rerender(ui(true, "Adding to your vault…")); expect(button()).toContain(own); r.rerender(ui(true, "Waiting for your wallet…")); expect(button()).toContain("Confirm in wallet"); r.rerender(ui(true, null)); expect(button()).toContain(own);
+  });
   it("the box itself on an open market says the liquidity and offers no form", () => {
     render(<EnableTradingBox item={item("ready")} id={id} busy={false} connected wallet={creator} onEnable={() => {}} />);
     expect(byId(`enable-state-${id}`).textContent).toBe("Open. Vault 1000 USDC");

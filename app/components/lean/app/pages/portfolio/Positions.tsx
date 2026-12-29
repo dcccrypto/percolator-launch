@@ -85,7 +85,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
   return (
     // one frame for both: what a press on a row below has answered stays when the last row goes
     <Card id="positions" testid={quiet ? undefined : "lean-positions"} bare={quiet} title={quiet ? undefined : <>Positions</>} right={quiet ? undefined : <span data-testid="lean-summary-positions" className="sr-only">{rows ? String(rows.length) : "…"}</span>}>
-      {quiet ? <NextStep testid="lean-no-positions" action={<ButtonLink href="/trade" kind="act">Trade</ButtonLink>}>No open positions.</NextStep> : !rows ? (p.unread ? unread : <Rows n={2} testid="portfolio-positions-loading" />) : (
+      {quiet ? <NextStep testid="lean-no-positions" action={<ButtonLink href="/trade" kind="act">Trade</ButtonLink>}>No open positions.</NextStep> : !rows ? (p.unread ? unread : <Rows n={2} testid="portfolio-positions-loading" words="Loading your positions…" />) : (
         <>
           {unread}
           {!rows.length && !idle.length && p.left.data === undefined && !p.left.error ? <Rows n={1} testid="portfolio-left-loading" /> : null}

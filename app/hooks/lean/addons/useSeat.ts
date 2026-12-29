@@ -37,6 +37,7 @@ import { usePress } from "@/hooks/lean/usePress";
 import { endAway } from "@/lib/engine/press-end";
 import { PressChanged, positionChanged, sameSize, type Press } from "@/lib/engine/press";
 import { markNotBroadcast } from "@/lib/tx";
+import { asksWallet } from "@/lib/engine/wallet-words";
 import { notePress } from "@/lib/obs/report/client";
 import { txFailure } from "@/lib/obs/report/press";
 
@@ -44,7 +45,7 @@ let store: KeyStore | null = null;
 const keysOf = () => (store ??= browserKeys());
 const idle: LaneState = { alive: 0, away: false, slot: null, prices: [], capUsd: null, minUsd: null };
 
-export type SeatStatus = { tone: "busy" | "good" | "bad"; text: string; stage?: Stage["at"]; ms?: number; /** the transaction behind it */ tx?: string; /** the order's number was already used when it got there */ used?: true; /** the answer got lost: it may have happened */ unsure?: true; /** false: this press ended before the wallet was asked and before an order went out, whatever its words say */ moved?: false; /** it is about a press made on a page that is gone, whose toast has said it already */ told?: true; /** a close was asked, for this signed size */ was?: bigint; /** and the chain has shown the ask since */ seen?: true; /** it says more than the ticket's own notice of the ask */ more?: true };
+export type SeatStatus = { tone: "busy" | "good" | "bad"; text: string; stage?: Stage["at"]; ms?: number; /** the transaction behind it */ tx?: string; /** the order's number was already used when it got there */ used?: true; /** the answer got lost: it may have happened */ unsure?: true; /** false: this press ended before the wallet was asked and before an order went out, whatever its words say */ moved?: false; /** it is about a press made on a page that is gone, whose toast has said it already */ told?: true; /** a close was asked, for this signed size */ was?: bigint; /** and the chain has shown the ask since */ seen?: true; /** it says more than the ticket's own notice of the ask */ more?: true; /** the wallet is asked now and has not answered */ wallet?: true };
 export interface SeatDesk {
   /** the wallet and market this desk is about, and which desk it is: a row and the order box can both have one for the same market */ of?: string | null;
   /** undefined = loading; null = no seat yet */ view: SeatView | null | undefined;
@@ -195,7 +196,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   /** the wallet, which notes that this press has asked it */
   const watched = (p: Press): typeof wallet => { const halt = () => { if (passed.current.has(p)) throw markNotBroadcast(new PressChanged("You closed more of your position.")); };
     const note = <A extends unknown[], R>(f: ((...a: A) => Promise<R>) | undefined, /** what comes back is not sent yet */ ours = false) => f && (async (...a: A): Promise<R> => { const sent = (to: "asks" | "has it") => { const g = gate(); if (outs.current.has(p) && !passed.current.has(p)) g.sent = to === "asks" ? undefined : g.run; }; halt(); out.current.add(p); sent("asks"); const r = await f(...a); if (ours) halt(); sent("has it"); return r; }); return { ...wallet, signTransaction: note(wallet.signTransaction, true), signAndSendTransaction: note(wallet.signAndSendTransaction) }; };
-  const sendTx = async <P extends EnginePlan>(p: Press, label: string, plan: () => Promise<P>) => { const r = await runPlan({ ctx: ctx!, ...p.deps(watched(p), me!), onStatus: (text) => { if (!passed.current.has(p)) say({ tone: "busy", text }); } }, label, plan); if (!passed.current.has(p)) gate().sig = r.signature; return { plan: r.plan as P, signature: r.signature }; };
+  const sendTx = async <P extends EnginePlan>(p: Press, label: string, plan: () => Promise<P>) => { const r = await runPlan({ ctx: ctx!, ...p.deps(watched(p), me!), onStatus: (text) => { if (!passed.current.has(p)) say({ tone: "busy", text, ...(asksWallet(text) ? { wallet: true as const } : {}) }); } }, label, plan); if (!passed.current.has(p)) gate().sig = r.signature; return { plan: r.plan as P, signature: r.signature }; };
   const send = async <P extends EnginePlan>(p: Press, label: string, plan: () => Promise<P>) => (await sendTx(p, label, plan)).plan;
   const base = () => ({ ctx: ctx!, pool: pools.current.get(cfg58!)!, wallet: me! });
   /** the wallet's one approval: seat, key and money. The key is kept before the wallet opens, so an answer that gets lost does not lose the key */
@@ -397,7 +398,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     // it closes all of it, so only of the position that was on the screen: read again for every plan, a repeated one too
     askClose: (worst) => act("ask", async (p) => { let was = 0n; await send(p, "Waiting for your wallet…", async () => { p.holds(was = heldOf(await freshSeat())); return planAskClose({ ...base(), worst }); }); const g = gate(), sent = !!g.sent, { stays, unknown } = parts(g), more = sent ? "" : `${unknown > 0n ? ` ${earlierLost(unknown)}` : ""}${stays > 0n ? ` ${EARLIER_WAITS}` : ""}`; return { tone: "good", text: ASKED + more, was, ...(more ? { more: true as const } : {}) }; }, undefined, true),
     settleClose: () => thenOut(() => act("settle", async (p) => { const pools = !!view && view.seat.forced && !ownWish(view.seat), both = !!view && view.seat.forced && ownWish(view.seat), { signature } = await sendTx(p, "Waiting for your wallet…", () => planSettleClose(base())).catch((e: unknown) => { const t = whyNotFilled(e, !!view && waitsNear(view.seat, slotHere(view, lane?.slot() ?? null)), pools); throw t === NO_ROOM || t === TOO_FAR ? new Error(t, { cause: e }) : e; }); const x = closeSaid(p.held, await seatAfter(ctx!, base().pool, me!, signature).catch(() => null), pools, both); return { tone: x.bad ? "bad" : "good", text: x.text }; })),
-    dropClose: () => act("drop", async (p) => { const { signature } = await sendTx(p, "One moment, then your wallet asks…", () => planDropClose(base())); return { tone: "good", text: droppedText(await seatAfter(ctx!, base().pool, me!, signature).catch(() => null)) }; }),
+    dropClose: () => act("drop", async (p) => { const { signature } = await sendTx(p, "Waiting for your wallet…", () => planDropClose(base())); return { tone: "good", text: droppedText(await seatAfter(ctx!, base().pool, me!, signature).catch(() => null)) }; }),
     clear: () => thenOut(() => act("clear", async (p) => { await send(p, "Waiting for your wallet…", () => planOf.clear(base())); return { tone: "good", text: "Cleared away." }; })),
     end: () => thenOut(() => act("end", async (p) => { await send(p, "Waiting for your wallet…", () => planOf.end(base())); return { tone: "good", text: p.held === 0n ? "The market has ended." : "The market has ended and your position is out." }; })),
   };

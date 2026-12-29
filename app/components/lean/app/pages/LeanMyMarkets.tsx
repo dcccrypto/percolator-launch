@@ -73,7 +73,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
           <WithdrawPanel w={w} cfg={it.riskCfg} wallet={wallet} />
         </details>
       ) : null}
-      {needsEnable ? <EnableTradingBox item={it} id={id} busy={busy} connected wallet={wallet} onEnable={onEnable} walletBalance={balance} /> : null}
+      {needsEnable ? <EnableTradingBox item={it} id={id} busy={busy} connected wallet={wallet} onEnable={onEnable} walletBalance={balance} status={w.lm.status} /> : null}
     </div>
   );
 }

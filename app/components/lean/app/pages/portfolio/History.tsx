@@ -58,7 +58,7 @@ export const History: FC<{ trader: string; named: Named; /** how many are shown 
         </div>
       ) : null}
       {rows && !rows.length ? <p data-testid="history-none" className="border-t border-line px-3 py-3 text-soft">No trades like that.</p> : null}
-      {!rows ? (h.error ? <p data-testid="lean-portfolio-history-unread" className="border-t border-line px-3 py-3 text-warn">Your trades could not be read. Trying again.</p> : <Rows n={4} />) : (
+      {!rows ? (h.error ? <p data-testid="lean-portfolio-history-unread" className="border-t border-line px-3 py-3 text-warn">Your trades could not be read. Trying again.</p> : <Rows n={4} words="Loading your trades…" />) : (
         <ul>
           {rows.slice(0, all ? rows.length : first).map((t, i) => {
             const n = named(t.slab_address), special = kindOf(t);

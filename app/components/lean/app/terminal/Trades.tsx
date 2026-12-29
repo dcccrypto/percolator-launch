@@ -39,7 +39,7 @@ export const Trades: FC<{ trader?: string | null; market?: string | null; limit:
     ...(trader ? [] : [{ id: "who", label: "Trader", phone: "hide", cell: (t: IndexerTrade) => t.trader ? <Link prefetch={false} href={`/trader/${t.trader}`} className={`fig text-cell text-soft ${link}`}>{shortKey(t.trader)}</Link> : "–" } as Column<IndexerTrade>]),
     { id: "tx", label: <span className="sr-only">Transaction</span>, phone: "hide", width: "44px", cell: (t) => <Tx sig={t.tx_signature} /> },
   ];
-  return <DataTable testid={testid} rowTestid={`${testid}-row`} rows={h.rows} columns={cols} rowKey={(t) => `${t.tx_signature}-${t.leg_index}-${t.slab_address}`} label={label} sticky loading={4}
+  return <DataTable testid={testid} rowTestid={`${testid}-row`} rows={h.rows} columns={cols} rowKey={(t) => `${t.tx_signature}-${t.leg_index}-${t.slab_address}`} label={label} sticky loading={4} words="Loading trades…"
     rowProps={(t) => ({ "data-kind": t.kind, "data-liq": t.is_liquidation ? "1" : "0" })} empty={<p data-testid={`${testid}-empty`} className="px-3 py-3 text-soft">No trades yet.</p>} />;
 };
 
@@ -55,5 +55,5 @@ export const Liquidations: FC<{ market?: string; testid?: string }> = ({ market,
     { id: "who", label: "Account", cell: (r) => <span className="fig text-cell">{r.portfolios[0] ? shortKey(r.portfolios[0]) : "–"}</span> },
     { id: "tx", label: <span className="sr-only">Transaction</span>, phone: "side", width: "44px", cell: (r) => <Tx sig={r.signature} /> },
   ];
-  return <DataTable testid={testid} rowTestid={`${testid}-row`} rows={l.rows} columns={cols} rowKey={(r) => r.signature} label={market ? "Liquidations in this market" : "Liquidations"} sticky loading={2} empty={<p data-testid={`${testid}-empty`} className="px-3 py-3 text-soft">{market ? "Nobody has been liquidated here." : "Nobody has been liquidated yet."}</p>} />;
+  return <DataTable testid={testid} rowTestid={`${testid}-row`} rows={l.rows} columns={cols} rowKey={(r) => r.signature} label={market ? "Liquidations in this market" : "Liquidations"} sticky loading={2} words="Loading liquidations…" empty={<p data-testid={`${testid}-empty`} className="px-3 py-3 text-soft">{market ? "Nobody has been liquidated here." : "Nobody has been liquidated yet."}</p>} />;
 };

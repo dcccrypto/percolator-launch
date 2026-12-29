@@ -95,7 +95,7 @@ export const Positions: FC<{ p: OpenPositions; market?: string; d?: SeatDesk; on
   return (
     <div data-testid="lean-positions">
       {unread ? said : null}
-      {rows?.length === 0 && unread ? null : <DataTable rows={rows} columns={cols} rowKey={(r) => r.key} label="Your open positions" sticky loading={2} rowTestid="lean-position-row" chosen={(r) => r.key === market && (rows?.length ?? 0) > 1}
+      {rows?.length === 0 && unread ? null : <DataTable rows={rows} columns={cols} rowKey={(r) => r.key} label="Your open positions" sticky loading={2} words="Loading your positions…" rowTestid="lean-position-row" chosen={(r) => r.key === market && (rows?.length ?? 0) > 1}
         rowProps={(r) => ({ "data-market": r.key, "data-side": r.side, "data-health": r.health?.status ?? "none" })} empty={<p data-testid="lean-no-positions" className="px-3 py-3 text-soft">No open positions.</p>} />}
       {asked?.item ? <CloseThere key={asked.key} r={asked} onClose={() => setAt(null)} refresh={markets.refresh} /> : null}
     </div>
