@@ -153,6 +153,10 @@ export function readFeedAccount(data: Uint8Array, nowSlot: bigint): FeedRead | n
 export const feedIsLive = (r: FeedRead | null, nowSlot: bigint): boolean =>
   !!r && !r.paused && r.price > 0n && r.limPrice > 0n && nowSlot - r.publishSlot <= FEED_MAX_AGE_SLOTS && r.conf * 10_000n <= r.price * FEED_MAX_CONF_BPS;
 
+/** the least a market can start on, a cent a unit: the relay refuses less as a first price (973), because Core's steps round to nothing there. A market that has a price follows it below that */
+export const LEAST_START = 10_000n;
+export const startsTooLow = (r: FeedRead): boolean => r.limPrice < LEAST_START;
+
 /** why there is still no usable price, for the person waiting */
 export function feedProblem(r: FeedRead | null, nowSlot: bigint): string {
   if (!r) return "The new price feed has not appeared on chain.";
