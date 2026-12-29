@@ -3,9 +3,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
+import { useState } from "react";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 
-vi.mock("@/hooks/lean/addons/useSeat", () => ({ useSeat: () => ({ view: undefined, readError: null, busy: null, status: null, mayTrade: true }) }));
+vi.mock("@/hooks/lean/addons/useSeat", () => ({ useSeat: () => ({ view: h.view, readError: null, busy: null, status: null, mayTrade: true }) }));
+vi.mock("@/components/lean/addons/SeatTicket", () => ({ SeatMoney: () => null, SeatClose: () => { const [of] = useState(() => ++h.boxes); return <p data-testid="box">{of}</p>; } }));
+const h = vi.hoisted(() => ({ view: undefined as unknown, boxes: 0 }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanApp: () => ({ addons: { ctx: {} } }), useLeanAccount: () => ({ wallet: PublicKey.default, refresh: async () => {} }), useLeanMarkets: () => ({ items: [] }), useLeanAppFaucet: () => ({ enabled: false }) }));
 
 import { Positions, type OpenPositions } from "@/components/lean/app/terminal/Positions";
@@ -25,6 +28,11 @@ describe("close in the row", () => {
   it("a page without a market: every row opens a sheet of its own", () => {
     render(<Positions p={p()} />); expect(screen.queryByTestId("lean-position-close")).toBeNull();
     fireEvent.click(screen.getByTestId("lean-position-manage")); expect(screen.getByTestId("close-there")).toBeTruthy();
+  });
+  it("one read that finds no account does not take the close box away, with the part that is chosen in it", () => {
+    h.view = { account: { positions: [{}] } }; const r = render(<Positions p={p()} />); fireEvent.click(screen.getByTestId("lean-position-manage")); const was = screen.getByTestId("box").textContent;
+    for (const v of [null, { account: { positions: [{}] } }, undefined, { account: { positions: [{}] } }]) { h.view = v; r.rerender(<Positions p={p()} />); expect(screen.getByTestId("box").textContent).toBe(was); }
+    h.view = undefined;
   });
 });
 

@@ -55,16 +55,16 @@ const second = (own: Element): boolean => {
   return (tap.no = !!tapBefore.no || !(tapBefore.on instanceof Node && own.contains(tapBefore.on)));
 };
 /** a finger or a key that goes down on a button with such a guard. `own`: what belongs to it, for a share that is chosen and then pressed */
-export const guards = (aim: { down: (button?: Element, finger?: number) => void }, own?: () => Element | null) => ({
+export const guards = (aim: { down: (button?: Element, by?: number | string) => void }, own?: () => Element | null) => ({
   onPointerDown: (e: { currentTarget: Element; pointerId?: number }) => aim.down(own?.() ?? e.currentTarget, e.pointerId),
-  onKeyDown: (e: { key: string; repeat: boolean; preventDefault: () => void }) => { if (e.key !== "Enter" && e.key !== " ") return; if (!e.repeat) aim.down(); else if (e.key === "Enter") e.preventDefault(); },
+  onKeyDown: (e: { key: string; repeat: boolean; preventDefault: () => void }) => { if (e.key !== "Enter" && e.key !== " ") return; if (!e.repeat) aim.down(undefined, e.key); else if (e.key === "Enter") e.preventDefault(); },
 });
 
 /** why a press was held back a moment ago: the button had changed, the price was past the order's limit, or it was the second tap of a double one */
 export type Held = "changed" | "past" | "twice" | null;
 /** `aim`: null while the button is off. `typed`: all that the person has set (side, amount, leverage): when that has changed, the button changed because of them. `fresh`: a button that is there with its page, with what was typed before, waits for the pause too */
-export function useAim(aim: Aim | null, typed: string, fresh = false): { /** a finger goes down on it, or a key (without the button) */ down: (button?: Element, finger?: number) => void; /** and comes up: the order that is to go out, null = none */ up: () => Aim | null; held: Held } {
-  const last = useRef<Aim | null>(null), begun = useRef<{ aim: Aim | null; twice: boolean; finger?: number } | null>(null), calm = useRef<number | null>(null), said = useRef(typed), [heldAt, setHeld] = useState<{ why: Held }>({ why: null });
+export function useAim(aim: Aim | null, typed: string, fresh = false): { /** a finger goes down on it, or a key (without the button). `by`: which one */ down: (button?: Element, by?: number | string) => void; /** and comes up: the order that is to go out, null = none */ up: () => Aim | null; held: Held } {
+  const last = useRef<Aim | null>(null), begun = useRef<{ aim: Aim | null; twice: boolean; by?: number | string } | null>(null), calm = useRef<number | null>(null), said = useRef(typed), [heldAt, setHeld] = useState<{ why: Held }>({ why: null });
   if (calm.current === null) calm.current = fresh && aim ? performance.now() + CALM_MS : 0;
   // another wallet or market is what the person went to, not a change under a finger; one that is down all the same is measured when it comes up
   if (aim && last.current && last.current.at === aim.at && said.current === typed && !sameAim(last.current, aim)) calm.current = performance.now() + CALM_MS;
@@ -74,13 +74,13 @@ export function useAim(aim: Aim | null, typed: string, fresh = false): { /** a f
   useEffect(() => { if (!heldAt.why) return; const t = setTimeout(() => setHeld({ why: null }), SAID_MS); return () => clearTimeout(t); }, [heldAt]);
   // a finger that slid off the button, or a key that was let go elsewhere, has begun nothing
   useEffect(() => {
-    const off = (e: Event) => { const b = begun.current; if (b && b.finger === (e as PointerEvent).pointerId) setTimeout(() => { if (begun.current === b) begun.current = null; }, LIFTED_MS); }, on = ["pointerup", "pointercancel", "keyup"];
+    const off = (e: Event) => { const b = begun.current; if (b && b.by === ((e as PointerEvent).pointerId ?? (e as KeyboardEvent).key)) setTimeout(() => { if (begun.current === b) begun.current = null; }, LIFTED_MS); }, on = ["pointerup", "pointercancel", "keyup"];
     for (const x of on) document.addEventListener(x, off, true); return () => { for (const x of on) document.removeEventListener(x, off, true); };
   }, []);
   const quiet = () => performance.now() >= calm.current!;
   return {
     // begun while it was off, in the pause, or as a second tap: it was not meant for this order, however long it lasts
-    down: (button, finger) => { const twice = !!button && second(button); begun.current = { aim: quiet() && !twice ? aim : null, twice, finger }; }, held: heldAt.why,
+    down: (button, by) => { const twice = !!button && second(button); begun.current = { aim: quiet() && !twice ? aim : null, twice, by }; }, held: heldAt.why,
     // a press without a beginning comes from a keyboard's helper, a switch or a screen reader: it is what the button says now, after the pause
     up: () => {
       const from = begun.current ?? { aim, twice: false }; begun.current = null; const same = !!aim && quiet() && !!from.aim && sameAim(from.aim, aim), ok = same && !past(from.aim!, aim!);

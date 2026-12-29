@@ -246,7 +246,7 @@ export const SeatClose: FC<{ it: CloseItem; d: SeatDesk }> = ({ it: itNow, d: de
       <div className={fast ? undefined : "invisible"}><Quick label="How much of the position" disabled={off || !fast} items={([25, 50, 100] as const).map((x) => ({ label: x === 100 ? "All" : `${x}%`, testid: `seat-close-${x}`, say: x === 100 ? "Close all of it" : `Close ${x}% of the position`, disabled: !parts.includes(x), on: x === share, onPick: () => setShare(x) }))} /></div>
       <div className="relative">
         {acts.main ? button(acts.main, main, true) : <Button full disabled>The close is asked</Button>}
-        <div data-testid="seat-close-more" className="mt-2 grid h-7 grid-cols-2 gap-2 max-md:h-10">{acts.left ? button(acts.left, left, false) : <span />}{acts.right ? button(acts.right, right, false) : <span />}</div>
+        <div data-testid="seat-close-more" className="mt-2 grid grid-cols-2 gap-2">{acts.left ? button(acts.left, left, false) : <span />}{acts.right ? button(acts.right, right, false) : <span />}</div>
         <HeldBack why={main.held ?? left.held ?? right.held} testid="seat-close-held" />
       </div>
 

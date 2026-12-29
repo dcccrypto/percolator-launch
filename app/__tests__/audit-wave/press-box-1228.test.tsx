@@ -73,6 +73,19 @@ describe("the very order that stood there", () => {
     const w = { ...start, held: U, free: 100n * U, buys: false }, page = (px: bigint) => <Page w={{ ...w, px }} />, r = render(page(P)); type("seat-size-input", "50"); clock += 5_000; away(q("seat-submit")!); await new Promise((x) => setTimeout(x, 600)); r.rerender(page((P * 1_015n) / 1_000n)); clock += 5_000;
     fireEvent.click(q("seat-submit")!); expect(sent).toHaveLength(1); expect(tokenLimitText(sent[0]!.worst, false, per)).toBe(text("seat-worst")); expect(sent[0]!.worst).toBeGreaterThan((P * 98n) / 100n);
   });
+  it.each([["Space is held and another key goes up", (b: Element) => { fireEvent.keyDown(b, { key: " " }); fireEvent.keyUp(b, { key: "Shift" }); }], ["a finger is down and another one goes up", (b: Element) => { fireEvent.pointerDown(b, { pointerId: 7, clientX: (spot += 200), clientY: spot }); fireEvent.pointerUp(document.body, { pointerId: 8 }); }],
+    ["a finger slid off and is down again within half a second", (b: Element) => { for (const up of [true, false]) { fireEvent.pointerDown(b, { pointerId: 7, clientX: (spot += 200), clientY: spot }); if (up) fireEvent.pointerUp(document.body, { pointerId: 7 }); } }]])("%s: it is still down, and what was said then is what is sent", async (_, press) => {
+    const w = { ...start, held: U, free: 100n * U, buys: false }, page = (px: bigint) => <Page w={{ ...w, px }} />, r = render(page(P)); type("seat-size-input", "50"); clock += 5_000; const said = text("seat-worst"); press(q("seat-submit")!); await new Promise((x) => setTimeout(x, 600)); r.rerender(page((P * 1_015n) / 1_000n)); expect(text("seat-worst")).not.toBe(said);
+    fireEvent.click(q("seat-submit")!); expect(tokenLimitText(sent[0]!.worst, false, per)).toBe(said);
+  });
+  it("a click that comes a moment after the finger went up is still its press", async () => {
+    const w = { ...start, held: U, free: 100n * U, buys: false }, page = (px: bigint) => <Page w={{ ...w, px }} />, r = render(page(P)); type("seat-size-input", "50"); clock += 5_000; const said = text("seat-worst"), b = q("seat-submit")!; fireEvent.pointerDown(b, { pointerId: 7, clientX: (spot += 200), clientY: spot }); fireEvent.pointerUp(b, { pointerId: 7 }); r.rerender(page((P * 1_015n) / 1_000n)); await new Promise((x) => setTimeout(x, 100));
+    fireEvent.click(b); expect(tokenLimitText(sent[0]!.worst, false, per)).toBe(said);
+  });
+  it("what the person turns or types while the button is off is no change of its own: no pause", () => {
+    const r = render(<Page w={start} />); type("seat-money", "100"); clock += 5_000; r.rerender(<Page w={{ ...start, buys: false }} />); clock += 50; fireEvent.click(down()); expect(sent).toMatchObject([{ buys: false }]); sent = [];
+    r.rerender(<Page w={{ ...start, room: 1n }} />); expect(q("seat-submit")!.disabled).toBe(true); type("seat-money", "50"); clock += 5_000; r.rerender(<Page w={start} />); clock += 50; fireEvent.click(down()); expect(sent).toMatchObject([{ paid: 50n * U }]);
+  });
   it("a double tap that is held back is called one", () => {
     render(<><button data-testid="bar">Long</button><Page w={start} /></>); type("seat-money", "100"); clock += 5_000; const t = (id: string) => { fireEvent.pointerDown(q(id)!, { clientX: 5, clientY: 5 }); fireEvent.click(q(id)!); }; t("bar"); clock += 200; t("seat-submit"); expect(sent).toEqual([]); expect(text("seat-held")).toBe("That was the second tap of a double tap, so nothing was sent. Press again.");
   });

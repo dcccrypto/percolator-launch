@@ -78,6 +78,10 @@ describe("a press orders what the button said when the finger went down, or noth
     down(yes()); r.rerender(at_(130n)); clock += 1_000; fireEvent.click(yes()); expect(closed).toEqual([]); down(yes()); r.rerender(at_(131n)); fireEvent.click(yes()); expect(closed, "the price that was said, not the one of a moment later").toEqual([(P * 130n) / 100n]);
     r.rerender(at_(131n, false)); clock += 5_000; down(el("seat-close")); r.rerender(at_(131n)); /* it stands where "Close all" stood */ clock += 200; down(yes()); fireEvent.click(yes()); expect(closed).toHaveLength(1);
   });
+  it("'Close near X' of a part that has become too small: it says so, and closes neither that part nor all of it", () => {
+    const closed: number[] = [], far = (P * 120n) / 100n, page = (minUsd: bigint) => <SeatClose it={item()} d={desk({ view: held("short", U), mayTrade: true, lane: { ...desk().lane, prices: [far, far, far], minUsd }, far: { share: 25 }, close: async (_: bigint, s: number) => { closed.push(s); return true; } })} />, r = render(page(U)); fireEvent.click(el("seat-close-25")); clock += 5_000; r.rerender(page(200n * U));
+    expect([el("seat-far-yes").textContent, (el("seat-far-yes") as HTMLButtonElement).disabled]).toEqual(["That part is too small now", true]); fireEvent.click(el("seat-far-yes")); expect(closed).toEqual([]);
+  });
   it("a close whose button was off when the finger went down closes nothing", () => {
     const closed: number[] = [], d = (busy: string | null) => desk({ view: held("long", U), mayTrade: true, busy, close: async (_: bigint, s: number) => { closed.push(s); return true; } }), r = render(<SeatClose it={item()} d={d("deposit")} />);
     clock += 5_000; fireEvent.pointerDown(el("seat-close")); r.rerender(<SeatClose it={item()} d={d(null)} />); clock += 1_000; fireEvent.click(el("seat-close")); expect(closed).toEqual([]); fireEvent.pointerDown(el("seat-close")); fireEvent.click(el("seat-close")); expect(closed).toEqual([100]);

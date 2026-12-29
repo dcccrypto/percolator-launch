@@ -24,6 +24,7 @@ vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => null
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerEvents: () => ({ rows: [], error: null, enabled: true }), useIndexerTrades: () => ({ rows: [], error: null, enabled: true }) }));
 vi.mock("@/hooks/lean/addons/useSeat", async (o) => ({ ...(await o<object>()), useSeat: () => h.desk }));
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
+import { __forgetEntriesForTest, put } from "@/lib/engine/addons/seat/entry";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 
 const U = 1_000_000n, P = fixtureLimits.market.markPrice, k = () => Keypair.generate().publicKey, me = k(), A = k(), seatAt = k();
@@ -37,9 +38,9 @@ let drawn: ReturnType<typeof render>, now = 5_000_000, seen: Record<string, stri
 /** the page as it is now, under a name */
 const look = (name: string) => { seen[name] = document.body.innerHTML; };
 /** the same page, with something of it changed that nobody pressed for */
-const by = async (name: string, o: { desk?: object; item?: object; acc?: object; faucet?: object }) => { h.desk = seatDesk({ lane: lane(), view: view(0n), ...o.desk }); h.acc = o.acc ?? {}; h.faucet = o.faucet ?? {}; page.data = { items: [market(o.item)] }; now += 5_000; await act(async () => { drawn.rerender(<LeanTrade />); await new Promise((r) => setTimeout(r, 0)); }); look(name); };
+const by = async (name: string, o: { desk?: object; item?: object; acc?: object; faucet?: object; /** its entry price is known */ entry?: true }) => { if (o.entry) put(seatAt.toBase58(), { seq: 1n, held: U, cost: U * P }); else __forgetEntriesForTest(); h.desk = seatDesk({ lane: lane(), view: view(0n), ...o.desk }); h.acc = o.acc ?? {}; h.faucet = o.faucet ?? {}; page.data = { items: [market(o.item)] }; now += 5_000; await act(async () => { drawn.rerender(<LeanTrade />); await new Promise((r) => setTimeout(r, 0)); }); look(name); };
 const start = async (phone: boolean, o: Parameters<typeof by>[1]) => { vi.stubGlobal("matchMedia", (x: string) => ({ matches: /max-width: 767/.test(x) === phone, media: x, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} })); drawn = render(<LeanTrade />); await by("start", o); };
-const places = (phone: boolean): Record<string, Record<string, number[]>> => { const dir = mkdtempSync(join(tmpdir(), "places-")); try { writeFileSync(join(dir, "in.json"), JSON.stringify({ ...(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }), pictures: seen })); return JSON.parse(execFileSync(process.execPath, [join(process.cwd(), "__tests__/ux-system/places.mjs"), dir], { encoding: "utf8", maxBuffer: 1 << 28 })); } finally { if (!process.env.PLACES_LOG) rmSync(dir, { recursive: true, force: true }); } };
+const places = (width: number): Record<string, Record<string, number[]>> => { const dir = mkdtempSync(join(tmpdir(), "places-")); try { writeFileSync(join(dir, "in.json"), JSON.stringify({ width, height: { 390: 844, 430: 932, 1440: 900 }[width], pictures: seen })); return JSON.parse(execFileSync(process.execPath, [join(process.cwd(), "__tests__/ux-system/places.mjs"), dir], { encoding: "utf8", maxBuffer: 1 << 28 })); } finally { if (!process.env.PLACES_LOG) rmSync(dir, { recursive: true, force: true }); } };
 
 beforeEach(() => { vi.stubGlobal("fetch", vi.fn(async () => new Response("{}"))); vi.spyOn(performance, "now").mockImplementation(() => now); __forgetTypedForTest(); localStorage.clear(); seen = {}; page.wallet = me; h.path = `/trade/${A.toBase58()}`; window.history.replaceState(null, "", h.path); h.desk = seatDesk({ lane: lane(), view: view(0n) }); h.acc = {}; h.faucet = {}; page.data = { items: [market()] }; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
@@ -49,8 +50,8 @@ const held = view(U), keys = [1, 2, 3, 4].map((place) => ({ key: k(), until: 1n 
 const CLOSE: Record<string, Parameters<typeof by>[1]> = {
   calm: { desk: { view: held } }, "the price falls": { desk: { view: held, lane: lane({}, (P * 97n) / 100n) } }, "the pool is far off": { desk: { view: held, lane: lane({}, P / 2n) } }, "and that is asked about": { desk: { view: held, lane: lane({}, P / 2n), far: { share: 100 } } },
   "it did not fill": { desk: { view: held, stuck: true } }, "no live price": { desk: { view: held, lane: lane({ prices: [] }) } }, "the servers are away": { desk: { view: held, byWallet: true, lane: lane({ away: true, alive: 0, prices: [] }) } }, "one read finds nothing": { desk: { view: null } }, "a small vault": { desk: { view: held }, item: { limitsInput: { ...fixtureLimits, lpEquity: fixtureLimits.lpEquity / 200n } } },
-  "it is going out": { desk: { view: held, busy: "close" } }, "a part is too small": { desk: { view: held, lane: lane({ minUsd: 60n * U }) } }, "asked": { desk: { view: view(U, asked(5n)) } }, "asked for long": { desk: { view: view(U, asked(80n)) } }, "the ask ran out": { desk: { view: view(U, asked(200n)) } }, "the pool closes a part": { desk: { view: view(U, asked(5n, { forced: true, askQty: 0n })) } },
-  "the pool is slow": { desk: { view: view(U, asked(60n, { forced: true, askQty: 0n })) } }, "the market has ended": { desk: { view: held }, item: { status: 2, coreState: { ...fixtureLimits.market, maxOi: 60_000_000n, oiLong: U, oiShort: U, rawBasisLong: U, rawBasisShort: U, status: 2 } } }, "money to come later": { desk: { view: held, comes: () => ({ out: 50n * U, owed: 9n * U }) } },
+  "it is going out": { desk: { view: held, busy: "close" } }, "a part is too small": { desk: { view: held, lane: lane({ minUsd: 600n * U }) } }, "asked": { desk: { view: view(U, asked(5n)) } }, "asked for long": { desk: { view: view(U, asked(80n)) } }, "the ask ran out": { desk: { view: view(U, asked(200n)) } }, "the pool closes a part": { desk: { view: view(U, asked(5n, { forced: true, askQty: 0n })) } },
+  "the pool is slow": { desk: { view: view(U, asked(60n, { forced: true, askQty: 0n })) } }, "the market has ended": { desk: { view: held }, item: { status: 2, coreState: { ...fixtureLimits.market, maxOi: 60_000_000n, oiLong: U, oiShort: U, rawBasisLong: U, rawBasisShort: U, status: 2 } } }, "what it cost is known": { desk: { view: held }, entry: true }, "money to come later": { desk: { view: held, comes: () => ({ out: 50n * U, owed: 9n * U }) } },
 };
 /** and of an order that is typed and not pressed yet */
 const flat = view(0n, {}, { equity: 0n, capital: 0n }), ORDER: Record<string, Parameters<typeof by>[1]> = {
@@ -62,10 +63,10 @@ describe.each([["on a wide screen", false], ["on a phone", true]] as const)("%s"
   it("the close: three shares, one button, two small ones, each in its one place whatever is said below", async () => {
     await start(phone, CLOSE.calm!); fireEvent.click(q("seat-open-close")); expect(q("close-here").hidden).toBe(false); seen = {};
     for (const [name, o] of Object.entries(CLOSE)) { await by(name, o); if (name !== "one read finds nothing") expect(screen.getAllByTestId("seat-open"), name).toHaveLength(1); }
-    const at = places(phone), all = Object.entries(at).map(([name, b]) => [name, Object.fromEntries(Object.entries(b).filter(([id]) => ["seat-close", "seat-close-25", "seat-close-50", "seat-close-100", "seat-far-yes", "seat-far-no", "seat-ask-close", "seat-ask-again", "seat-ask-all", "seat-settle", "seat-end", "seat-drop", "seat-clear"].includes(id)))] as const);
-    if (process.env.PLACES_LOG) writeFileSync(`${process.env.PLACES_LOG}-close-${phone ? "phone" : "wide"}.json`, JSON.stringify(Object.fromEntries(all), null, 1));
+    for (const width of phone ? [390, 430] : [1440]) { const at = places(width), all = Object.entries(at).map(([name, b]) => [name, Object.fromEntries(Object.entries(b).filter(([id]) => ["seat-close", "seat-close-25", "seat-close-50", "seat-close-100", "seat-far-yes", "seat-far-no", "seat-ask-close", "seat-ask-again", "seat-ask-all", "seat-settle", "seat-end", "seat-drop", "seat-clear"].includes(id)))] as const);
+    if (process.env.PLACES_LOG) writeFileSync(`${process.env.PLACES_LOG}-close-${width}.json`, JSON.stringify(Object.fromEntries(all), null, 1));
     const spots = new Map<string, string[]>(); for (const [name, b] of all) for (const [id, r] of Object.entries(b)) spots.set(String(r), [...(spots.get(String(r)) ?? []), `${id}: ${name}`]);
-    expect(all.filter(([, b]) => Object.keys(b).length > 1).length).toBeGreaterThan(12); expect(spots.size, JSON.stringify([...spots], null, 1)).toBeLessThanOrEqual(6);
+    expect(all.filter(([, b]) => Object.keys(b).length > 1).length).toBeGreaterThan(12); expect(spots.size, JSON.stringify([...spots], null, 1)).toBeLessThanOrEqual(6); }
   }, 120_000);
   it("there is one close box, and it stays: half is chosen, the sheet is shut or a read finds nothing, much happens, and it is half", async () => {
     await start(phone, CLOSE.calm!); const boxes = () => document.querySelectorAll("[data-testid=seat-open]").length; fireEvent.click(q("seat-open-close")); fireEvent.click(q("seat-close-50")); expect(q("seat-close").textContent).toBe("Close 50%, $50.00");
@@ -75,8 +76,8 @@ describe.each([["on a wide screen", false], ["on a phone", true]] as const)("%s"
   it.each([["an order", true], ["an order that closes", false]] as const)("%s: the sides, the shares and the button that sends it", async (_, buys) => {
     const first = buys ? ORDER.calm! : { desk: { view: held } }, all = buys ? ORDER : { ...CLOSE, "it is closed elsewhere": { desk: { view: flat } } };
     await start(phone, first); if (phone) fireEvent.click(q(buys ? "phone-long" : "phone-short")); else if (!buys) fireEvent.click(q("seat-side-short")); fireEvent.change(q(buys ? "seat-money" : "seat-size-input"), { target: { value: "100" } }); seen = {}; for (const [name, o] of Object.entries(all)) { await by(name, o); expect(q("seat-submit"), name).toBeTruthy(); }
-    const at = places(phone), moved: string[] = []; if (process.env.PLACES_LOG) writeFileSync(`${process.env.PLACES_LOG}-order-${buys}-${phone ? "phone" : "wide"}.json`, JSON.stringify(at));
+    for (const width of phone ? [390, 430] : [1440]) { const at = places(width), moved: string[] = []; if (process.env.PLACES_LOG) writeFileSync(`${process.env.PLACES_LOG}-order-${buys ? "opens" : "closes"}-${width}.json`, JSON.stringify(at));
     for (const id of ["seat-side-long", "seat-side-short", ...["25", "50", "75", "100"].map((x) => `seat-${buys ? "money-pct" : "share"}-${x}`), "seat-submit"]) { expect(at.calm![id], id).toBeTruthy(); for (const [name, b] of Object.entries(at)) if (b[id] && String(b[id]!.slice(0, 2)) !== String(at.calm![id]!.slice(0, 2))) moved.push(`${id}: ${at.calm![id]} -> ${b[id]}, ${name}`); }
-    expect(moved).toEqual([]);
+    expect(moved, `${width}`).toEqual([]); }
   }, 120_000);
 });
