@@ -28,9 +28,9 @@ export const forgetNames = (): void => { book.clear(); asked = 0; };
 /** how a market counts, as far as it is known; null = not known */
 export const unitOf = (market: string): number | null | undefined => { const v = book.get(market); return v?.n ? v.n.unitExp : v?.unit ?? null; };
 
-/** how a market of the list counts: as somebody read it now, else as it is known, if what is known is not of another token; null = nobody read it (a guess of the list does not count) */
+/** how a market counts that the list names: as the list says, else as it is known, if what is known is not of another token (a guess only ever stands at a market without a name) */
 export function unitIn(it: MarketItem): number | null {
-  if (it.unitExp != null && !it.unitGuess) return it.unitExp;
+  if (it.unitExp !== null) return it.unitExp;
   const k = it.address.toBase58(), of = book.get(k)?.n?.mint; return !of || of === (it.mint ?? null) ? unitOf(k) ?? null : null;
 }
 

@@ -2,8 +2,8 @@
 import { expect, it, vi } from "vitest";
 import { Keypair, type PublicKey } from "@solana/web3.js";
 
-const h = vi.hoisted(() => ({ say: (_split: Set<string>): Map<string, unknown> | Promise<Map<string, unknown>> => new Map<string, unknown>() }));
-vi.mock("@/lib/engine/addons/views/market-names", async (o) => ({ ...(await o<object>()), namesOf: async (_c: unknown, _m: unknown, _u: unknown, split: Set<string>) => h.say(split) }));
+const h = vi.hoisted(() => ({ say: (_split: Set<string>, _unsure: Set<string>): Map<string, unknown> | Promise<Map<string, unknown>> => new Map<string, unknown>() }));
+vi.mock("@/lib/engine/addons/views/market-names", async (o) => ({ ...(await o<object>()), namesOf: async (_c: unknown, _m: unknown, unsure: Set<string>, split: Set<string>) => h.say(split, unsure) }));
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { askNames, drawn, forgetNames, known, learn, unitOf, type Known } from "@/lib/engine/addons/views/known-names";
 import type { KnownName } from "@/lib/engine/addons/views/market-names";
@@ -29,24 +29,29 @@ const MINT = "MINT", item = (address: PublicKey, asset: string | null, o: Partia
 it("3,000 sequences of answers and of lists of markets, each with its own time, heard and drawn in any order: the latest word counts, and a unit that nobody read is never known", async () => {
   const at = Keypair.generate().publicKey, k = at.toBase58(), met = new Set<string>();
   for (let s = 0; s < 3_000; s++) {
-    const R = rng(SEED * 300_000 + s), t0 = 1_000_000 * (s + 1), said: { list: boolean; n: string | null; at: number }[] = [], log: string[] = [], read = new Set<number>(); forgetNames(); let knew = false;
-    const events = [1, 2, 3, 4, 5, 6, 7].map((i) => { // every question is asked at its time, in order; its answer comes when it comes
-      const t = t0 + i * 1_000, what = R.pick(["answer", "answer", "contradiction", "list", "list", "list without a name", "guess"] as const), n = R.pick(["RAY", "WIF"]), unit = R.pick([-9, -12, null]); let come = () => {}, out: Promise<void> | null = null;
-      if (what === "answer" || what === "contradiction") { const now = vi.spyOn(Date, "now").mockReturnValue(t), gate = new Promise<void>((y) => { come = y; }); h.say = async (split) => { await gate; return what === "contradiction" ? (split.add(k), new Map()) : new Map([[k, { name: n, mint: MINT, unitExp: unit ?? -9 }]]); }; out = askNames({} as never, [k]); now.mockRestore(); }
+    const R = rng(SEED * 300_000 + s), t0 = 1_000_000 * (s + 1), said: { by: number; n: string | null; at: number }[] = [], log: string[] = [], read = new Set<number>(); forgetNames(); let knew = false;
+    const kinds = R.chance(0.5) ? (["answer", "contradiction", "list", "list without a name", "guess"] as const) : (["old copy", "old copy", "nowhere", "list", "list without a name"] as const), events = [1, 2, 3, 4, 5, 6, 7].map((i) => { // every question is asked at its time, in order; its answer comes when it comes
+      const t = t0 + i * 1_000, what = R.pick(kinds), n = R.pick(["RAY", "WIF"]), unit = R.pick([-9, -12, null]); let come = () => {}, out: Promise<void> | null = null;
+      if (["answer", "contradiction", "old copy", "nowhere"].includes(what)) { const now = vi.spyOn(Date, "now").mockReturnValue(t), gate = new Promise<void>((y) => { come = y; }); h.say = async (split, unsure) => { await gate; if (what === "old copy") unsure.add(k); return what === "nowhere" ? new Map() : what === "contradiction" ? (split.add(k), new Map()) : new Map([[k, { name: n, mint: MINT, unitExp: unit ?? -9 }]]); }; out = askNames({} as never, [k]); now.mockRestore(); }
       return { i, t, what, n, unit, come, out };
     });
     for (const { i, t, what, n, unit, come, out } of events.sort(() => (R.chance(0.3) ? 1 : -1))) {
       const before = unitOf(k); log.push(`${i} ${what} ${n} ${unit}`);
-      if (what === "answer" || what === "contradiction") { come(); await out; said.push({ list: false, n: what === "answer" ? n : null, at: t }); if (what === "answer") read.add(unit ?? -9);
-      } else if (what === "list") { drawn(item(at, n, { mint: MINT, unitExp: unit, readAt: t }), []); said.push({ list: true, n, at: t }); if (unit !== null) read.add(unit); }
+      if (out) { come(); await out; said.push({ by: what === "nowhere" ? 1 : what === "old copy" ? 2 : 3, n: what === "answer" || what === "old copy" ? n : null, at: t }); if (what === "answer" || what === "old copy") read.add(unit ?? -9);
+      } else if (what === "list") { drawn(item(at, n, { mint: MINT, unitExp: unit, readAt: t }), []); said.push({ by: 3, n, at: t }); if (unit !== null) read.add(unit); }
       else drawn(item(at, null, what === "guess" ? { unitExp: -6, unitGuess: true, readAt: t } : { unitExp: unit, readAt: t })); if (what === "list without a name" && unit !== null) read.add(unit);
-      const last = [...said].sort((a, b) => b.at - a.at)[0], tell = `seed ${SEED} sequence ${s}: ${log.join("; ")}`; expect(known(k)?.n?.name ?? null, tell).toBe(last?.n ?? null); if (last && known(k)) expect(known(k)!.by, tell).toBe(3);
-      const u = unitOf(k) ?? null; if (u !== null) { expect([...read], tell).toContain(u); knew = true; } if (what === "guess") expect(u, tell).toBe(before ?? null); if (before != null && u === null) expect(what, tell).toBe("contradiction"); // only that takes away how it counts
+      const last = [...said].sort((a, b) => b.by - a.by || b.at - a.at)[0], tell = `seed ${SEED} sequence ${s}: ${log.join("; ")}`; expect(known(k)?.n?.name ?? null, tell).toBe(last?.n ?? null); expect(known(k)?.by ?? 0, tell).toBe(last?.by ?? 0);
+      const u = unitOf(k) ?? null; if (u !== null) { expect([...read], tell).toContain(u); knew = true; } if (what === "guess" || (what.startsWith("list") && before != null && last && last.by === 3 && last.at > t)) expect(u, tell).toBe(before ?? null); // an earlier list changes nothing that is known
+       if (before != null && u === null) expect(what, tell).toBe("contradiction"); // only that takes away how it counts
       met.add(`${what} ${last && last.at > t ? "late" : "in time"}`);
     }
     if (log.some((x) => / list( without a name)? \w+ -/.test(x))) expect(knew, `seed ${SEED} sequence ${s}: ${log.join("; ")}`).toBe(true); // what a list read is known, whenever it is drawn
   }
   expect(met.size).toBeGreaterThanOrEqual(10);
+});
+it("two questions in one millisecond, or with the device's clock set back between them: the later one counts", async () => {
+  const at = Keypair.generate().publicKey, k = at.toBase58(), t = Date.now(), ask = async (name: string, now: number) => { const c = vi.spyOn(Date, "now").mockReturnValue(now); h.say = () => new Map([[k, { name, mint: name, unitExp: -6 }]]); await askNames({} as never, [k]); c.mockRestore(); return known(k)!.n!.name; }; forgetNames();
+  expect([await ask("A", t), await ask("B", t), await ask("C", t - 3_600_000)]).toEqual(["A", "B", "C"]);
 });
 it("J1: a list that lacks the market's price relay guesses how it counts: the guess is not remembered, and what was read stays", () => {
   const at = Keypair.generate().publicKey, k = at.toBase58(), guess = item(at, null, { unitExp: -6, unitGuess: true, readAt: 9 }); forgetNames(); drawn(guess); expect(unitOf(k)).toBeNull(); expect(known(k)).toBeUndefined();

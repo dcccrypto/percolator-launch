@@ -174,7 +174,7 @@ describe("market list", () => {
     const c = ctx(); (c.lean as unknown as { getMarkets: () => Promise<unknown[]> }).getMarkets = async () => [{ address: major.market, symbol: "BONK-PERP" }];
     invalidateReads(); const all = await readMarketItems(c, null);
     expect(all.find((x) => x.address.equals(user.market))).toMatchObject({ asset: `BONK (${mint.slice(0, 4)})`, label: `BONK (${mint.slice(0, 4)})` });
-    expect(all.find((x) => x.address.equals(major.market))?.asset).toBe("BONK");
+    expect(all.find((x) => x.address.equals(major.market))?.asset).toBe("BONK"); expect(all.find((x) => x.address.equals(major.market))).not.toHaveProperty("unitGuess"); // one of ours counts one token, and that is no guess
   });
   it("a stranger's class-0 market stays hidden, risk controller or not", async () => {
     world({ feed: k(), riskCfg: true });
