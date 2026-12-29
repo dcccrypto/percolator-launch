@@ -163,6 +163,10 @@ let cache = new Map();
 beforeEach(() => { cache = new Map(); });
 
 describe("an answer is not lost, and what is not known is not said", () => {
+  it("one read that finds no account does not take the close out of the open box, with the part that is chosen in it", async () => {
+    h.items = [market("RAY", { long: true })]; const r = render(page()); fireEvent.click((await screen.findAllByTestId("lean-position-close"))[0]!); const was = screen.getByTestId("seat-close-stub");
+    for (const v of [null, { account: { positions: [{}] } }, undefined, { account: { positions: [{}] } }]) { h.desk = { view: v, status: null, busy: null } as never; r.rerender(page()); expect(screen.getByTestId("seat-close-stub")).toBe(was); }
+  });
   it("the open close box stays the same box when its position is gone, and when the money is out", async () => {
     const a = market("RAY", { long: true }), b = market("WIF", { long: true }); h.items = [a, b]; const r = render(page());
     fireEvent.click((await screen.findAllByTestId("lean-position-close"))[0]!); const box = screen.getByTestId("portfolio-desk");
