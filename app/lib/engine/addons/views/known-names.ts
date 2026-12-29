@@ -12,9 +12,9 @@ import type { AddonsContext } from "../context";
 import type { MarketItem } from "./read";
 import { namesOf, type KnownName } from "./market-names";
 
-/** by market: what was last said of it (null: nobody knows it), and by which question. 0 = an older copy of the list, -1 = nobody said anything */
+/** by market: what was last said of it (null: nobody knows it), and how much that counts: the number of the question, 1 and up; less than 1 for what an older copy of the list said, the later one more; -1 = nobody said anything */
 export type Known = Map<string, { n: KnownName | null; ask: number }>;
-let asks = 0;
+let asks = 1;
 const books = new WeakMap<object, Known>();
 export const bookOf = (ctx: AddonsContext): Known => { let b = books.get(ctx); if (!b) books.set(ctx, (b = new Map())); return b; };
 
@@ -23,10 +23,9 @@ export function put(book: Known, k: string, n: KnownName | null, ask: number): v
 /** one answer into the book. `names`, `unsure` and `split` as namesOf gives them */
 export function learn(book: Known, ask: number, asked: readonly string[], names: ReadonlyMap<string, KnownName>, unsure: ReadonlySet<string>, split: ReadonlySet<string>): void {
   for (const k of asked) {
-    const n = names.get(k) ?? null;
-    if (!n && split.has(k)) put(book, k, null, ask);
-    else if (!unsure.has(k)) put(book, k, n, n ? ask : -1);
-    else if (n) put(book, k, n, 0);
+    const n = names.get(k) ?? null, old = unsure.has(k);
+    if (n || split.has(k)) put(book, k, n, old ? 1 - 1 / ask : ask);
+    else if (!old) put(book, k, null, -1);
   }
 }
 /** the markets that the list itself names, as it names them now: known too, should the list lose the name later. Newer than every question so far */
