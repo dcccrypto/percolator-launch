@@ -394,6 +394,13 @@ describe("the kept answer: only ever for the pool as it was when it was given", 
     const a = checkOwners(pool, node, t); await new Promise((ok) => setTimeout(ok, 5)); slow = false; let b: object | undefined; void checkOwners(pool, node, t + SHARED_MS - 1, 0).then((s) => { b = s; }); await new Promise((ok) => setTimeout(ok, 5)); expect(b, "shares it").toBeUndefined();
     d2(pool); const c = await checkOwners(pool, node, t + SHARED_MS, 0); near(c, 0.5, 0.4); go(); const old = await a; expect(old).not.toBe(c); expect(await checkOwners(pool, node, t + SHARED_MS + 1)).toBe(c);
   });
+  it("half a minute is what it says; an older look that comes back leaves the younger one shared; and a good answer ends the rest after a failure", async () => {
+    expect(SHARED_MS).toBe(30_000); const pool = n.shares("ps", 1000, people(20, 50)), t = 1e6, held: (() => void)[] = [], tick = () => new Promise((ok) => setTimeout(ok, 5)); let dead = false;
+    const node = (async (u: string, i: RequestInit) => { const m = JSON.parse(String(i.body)).method; if (m === "getTokenLargestAccounts") { const now = await n.fetch(u, i); await new Promise<void>((ok) => { held.push(ok); }); return now; } if (dead) throw new TypeError("fetch failed"); return n.fetch(u, i); }) as typeof fetch;
+    const a = checkOwners(pool, node, t); await tick(); const b = checkOwners(pool, node, t + 30_000, 0); await tick(); expect(looks()).toBe(2); held[0]!(); const old = await a;
+    const c = checkOwners(pool, node, t + 30_001, 0); await tick(); expect(looks(), "shares the younger one").toBe(2); dead = true; await expect(checkOwners(pool, node, t + 30_002, 0)).rejects.toBeInstanceOf(UpstreamError); dead = false;
+    held[1]!(); expect(await c).toBe(await b); expect(await c).not.toBe(old); const d = checkOwners(pool, node, t + 30_003, 0); await tick(); expect(looks(), "a new look at once").toBe(3); held[2]!(); near(await d, 0.95, 0.85);
+  });
   it("a check that failed is not repeated at once by the next who ask", async () => {
     const pool = n.shares("ps", 1000, []); n.down.add("getMultipleAccounts"); await expect(checkOwners(pool, n.fetch, 1e6)).rejects.toThrow(); const asked = n.asked.length;
     await expect(checkOwners(pool, n.fetch, 1e6 + 1)).rejects.toThrow(); expect(n.asked.length).toBe(asked); n.down.clear(); near(await checkOwners(pool, n.fetch, 1e6 + 6_000), 1, 1);
