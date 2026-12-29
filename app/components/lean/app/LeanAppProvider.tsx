@@ -41,7 +41,7 @@ export interface LeanApp {
   /** the deployment could not be loaded (plain sentence) */
   error: string | null;
   connection: Connection;
-  addons: { ctx: AddonsContext | null; caps: AddonCapabilities | null; error: string | null; loaded: boolean };
+  addons: { ctx: AddonsContext | null; caps: AddonCapabilities | null; error: string | null; loaded: boolean; /** it said that it could not be read, and is still trying */ retrying?: boolean };
 }
 
 type LeanAccount = LeanData & { wallet: PublicKey | null; quoteDecimals: number };

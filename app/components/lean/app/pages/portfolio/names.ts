@@ -2,7 +2,8 @@
 
 /** One way to name a market on the portfolio, listed or not: name, picture and unit. Never an address. */
 import { tokensPer, type Per } from "@/lib/engine/per-token";
-import { NAMELESS, NAME_COMES, UNNAMED, namesOf, type KnownName } from "@/lib/engine/addons/views/market-names";
+import { askNames, bookOf } from "@/lib/engine/addons/views/known-names";
+import { NAMELESS, NAME_COMES, UNNAMED, type KnownName } from "@/lib/engine/addons/views/market-names";
 import { asideOf, marketName, type MarketItem } from "@/lib/engine/addons/views/read";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { useLeanApp } from "../../LeanAppProvider";
@@ -18,15 +19,17 @@ const unlisted = (items: MarketItem[], markets: readonly string[]): string[] => 
 const feedless = (items: MarketItem[]): string[] => items.flatMap((it) => (it.asset || it.official ? [] : [it.address.toBase58()]));
 
 export function useNamed(ctx: AddonsContext | null, items: MarketItem[] | undefined, /** every market the page speaks of */ markets: readonly string[]): Named {
-  const asked = items ? [...unlisted(items, markets), ...feedless(items)] : [], old = useOldNames(ctx, asked), { loaded } = useLeanApp().addons, early = !ctx && !loaded;
-  /** asked for and no answer yet, or nobody there to ask yet (`early`: a list kept from the last visit is drawn before the chain can be read); a market that this page did not ask for has none to wait for */
-  const waits = (k: string): boolean => !items || ((early || old(k) === undefined) && asked.includes(k));
+  const asked = items ? [...unlisted(items, markets), ...feedless(items)] : [], { loaded, retrying } = useLeanApp().addons, old = useOldNames(ctx, asked, items, !ctx && (!loaded || !!retrying));
+  /** asked for and no answer yet, also when there is nobody to ask yet (a list kept from the last visit is drawn before the chain can be read); a market that this page did not ask for has none to wait for */
+  const waits = (k: string): boolean => !items || (old(k) === undefined && asked.includes(k));
   return namesWith(items, old, waits);
 }
-/** the same, asked once and waited for: for a file, where no name can come later. Throws when it cannot be read */
+/** the same, asked once and waited for: for a file, where no name can come later. Throws when a market is in it of which nothing is known yet */
 export async function readNamed(ctx: AddonsContext | null, items: MarketItem[], markets: readonly string[]): Promise<Named> {
   const ask = [...unlisted(items, markets), ...feedless(items).filter((k) => markets.includes(k))]; if (ask.length && !ctx) throw new Error("the chain cannot be read yet");
-  const unsure = new Set<string>(), got = ask.length ? await namesOf(ctx!, ask, unsure) : null; if (unsure.size) throw new Error("a name cannot be read yet"); return namesWith(items, (k) => got?.get(k) ?? null, () => false);
+  const book = ctx ? bookOf(ctx) : null;
+  if (ask.length) await askNames(ctx!, ask).catch((e: unknown) => { if (!ask.every((k) => book!.has(k))) throw e; }); if (!ask.every((k) => book!.has(k))) throw new Error("a name cannot be read yet");
+  return namesWith(items, (k) => book?.get(k)?.n ?? null, () => false);
 }
 function namesWith(items: MarketItem[] | undefined, old: (k: string) => KnownName | null | undefined, waits: (k: string) => boolean): Named {
   const by = new Map((items ?? []).map((it) => [it.address.toBase58(), it]));

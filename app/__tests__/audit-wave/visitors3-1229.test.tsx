@@ -30,8 +30,8 @@ import { fixtureLimits } from "../engine/addons/limits-fixture";
 
 const key = () => Keypair.generate().publicKey, wait = (ms = 40) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const fresh = (x: React.ReactNode) => <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{x}</SWRConfig>;
-const ctx = { conn: { rpcEndpoint: "x" }, dep: { risk: key(), feedRelay: key() }, lean: { isTransientError: () => false } } as any;
-beforeEach(() => { vi.clearAllMocks(); h.wallet = null; h.items = []; h.stakes = undefined; h.left = []; h.app = { adapter: {}, addons: { ctx, caps: { tokenMarkets: {} }, loaded: true } }; });
+const anew = () => ({ conn: { rpcEndpoint: "x" }, dep: { risk: key(), feedRelay: key() }, lean: { isTransientError: () => false } }) as any; let ctx = anew();
+beforeEach(() => { vi.clearAllMocks(); ctx = anew(); /* what is known is kept with it */ h.wallet = null; h.items = []; h.stakes = undefined; h.left = []; h.app = { adapter: {}, addons: { ctx, caps: { tokenMarkets: {} }, loaded: true } }; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("a market whose name nobody asked for", () => {

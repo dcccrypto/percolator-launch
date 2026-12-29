@@ -1,17 +1,26 @@
 "use client";
 
-/** Names for markets that are on no list any more (lib/engine/addons/views/market-names.ts). For showing only. */
+/** Names for markets that are on no list any more (lib/engine/addons/views/known-names.ts has the rule). For showing only. */
 import { useRef } from "react";
 import useSWR from "swr";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { namesOf, type KnownName } from "@/lib/engine/addons/views/market-names";
+import { askNames, bookOf, learnItems, put, type Known } from "@/lib/engine/addons/views/known-names";
+import type { KnownName } from "@/lib/engine/addons/views/market-names";
+import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 
-/** a name does not change: only what has none yet is asked again. undefined = not looked up yet, or it could not be read and is tried again; null = nobody knows it */
-export function useOldNames(ctx: AddonsContext | null, markets: readonly string[]): (market: string) => KnownName | null | undefined {
-  const keys = [...new Set(markets)].sort(), on = !!ctx?.dep.feedRelay, /** what a full answer has said once stays said while a later one falls short */ answered = useRef(new Set<string>());
-  // plain data, no Map and no Set: SWR takes any two of those for equal, and an answer after the first would never reach the screen
-  // the names of the last list stay while a longer one is asked; "nobody knows it" is only said of a market that was asked for
-  const r = useSWR(on && keys.length ? ["old-market-names", ...keys] : null, async () => { const unsure = new Set<string>(), names = await namesOf(ctx!, keys, unsure); for (const k of keys) if (!unsure.has(k)) answered.current.add(k); return { names: Object.fromEntries(names) as Record<string, KnownName>, asked: [...answered.current] }; }, { revalidateOnFocus: false, keepPreviousData: true, refreshInterval: (x) => (x && keys.every((k) => x.names[k]) ? 0 : LEAN_SLOW_POLL_MS) });
-  return (k) => r.data?.names[k] ?? (!on || r.data?.asked.includes(k) ? null : undefined);
+/**
+ * undefined = no answer has spoken of it yet, it is asked again; null = nobody knows it. Only what has no name yet is asked again.
+ * `items`: the list on screen, whose own names are known too. `coming`: there is nobody to ask yet, but there will be
+ */
+export function useOldNames(ctx: AddonsContext | null, markets: readonly string[], items?: readonly MarketItem[], coming = false): (market: string) => KnownName | null | undefined {
+  const keys = [...new Set(markets)].sort(), on = !!ctx?.dep.feedRelay, held = useRef<Known>(new Map());
+  // what was known stays known when the way to the chain is made anew
+  if (ctx && held.current !== bookOf(ctx)) { const book = bookOf(ctx); for (const [k, v] of held.current) put(book, k, v.n, v.ask); held.current = book; }
+  if (items) learnItems(held.current, items);
+  // the answer goes into the book; SWR gets a plain copy, so that it sees a difference (it takes any two Maps for equal) and the page is drawn again
+  const { data: said } = useSWR(on && keys.length ? ["old-market-names", ...keys] : null, async () => { const book = await askNames(ctx!, keys); return keys.flatMap((k) => { const v = book.get(k); return v ? [{ k, ...v }] : []; }); }, { revalidateOnFocus: false, keepPreviousData: true, refreshInterval: (x) => (x?.filter((v) => v.n).length === keys.length ? 0 : LEAN_SLOW_POLL_MS) });
+  // also one that was asked for before the way to the chain was made anew
+  for (const v of said ?? []) put(held.current, v.k, v.n, v.ask);
+  return (k) => { const v = held.current.get(k); return v ? v.n : on || coming ? undefined : null; };
 }

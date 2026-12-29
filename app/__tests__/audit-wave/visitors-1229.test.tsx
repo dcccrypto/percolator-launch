@@ -25,7 +25,7 @@ vi.mock("@/lib/engine/send", async (o) => ({ ...(await o<object>()), sendWithRet
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerTrades: () => ({ enabled: true, error: null, rows: m.trades }) }));
 vi.mock("@/lib/engine/addons/views/market-names", async (o) => ({ ...(await o<object>()), namesOf: (...a: unknown[]) => m.names(...a) }));
-vi.mock("@/hooks/lean/addons/useMarketNames", () => ({ useOldNames: () => (k: string) => m.old(k) }));
+vi.mock("@/hooks/lean/addons/useMarketNames", () => ({ useOldNames: (_c: unknown, _m: unknown, _i: unknown, coming?: boolean) => (k: string) => (coming ? undefined : m.old(k)) }));
 const app = { addons: { ctx: { conn: {}, dep: {} }, caps: { tokenMarkets: {} }, loaded: true } };
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanApp: () => app, useLeanMarkets: () => ({ items: m.items, refresh: async () => {} }), useLeanAccount: () => ({ ...m.account, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
 
@@ -120,7 +120,7 @@ describe("2: a trade just made is not an 'Older market' without a price", () => 
   });
   describe("the file holds the long list, so it asks for the names of all of it", () => {
     const far = k().toBase58(); let file: Blob | null = null; const saved = { make: URL.createObjectURL, drop: URL.revokeObjectURL };
-    beforeEach(() => { file = null; vi.stubEnv("NEXT_PUBLIC_LEAN_INDEXER_URL", "https://index.test"); URL.createObjectURL = (b) => { file = b as Blob; return "blob:x"; }; URL.revokeObjectURL = () => {}; vi.stubGlobal("fetch", async () => ({ ok: true, json: async () => ({ trades: [trade, { ...trade, slab_address: far, tx_signature: "s0" }] }) })); m.items = listed(); m.trades = [trade]; });
+    beforeEach(() => { file = null; app.addons.ctx = { conn: {}, dep: {} }; /* nothing is known yet */ vi.stubEnv("NEXT_PUBLIC_LEAN_INDEXER_URL", "https://index.test"); URL.createObjectURL = (b) => { file = b as Blob; return "blob:x"; }; URL.revokeObjectURL = () => {}; vi.stubGlobal("fetch", async () => ({ ok: true, json: async () => ({ trades: [trade, { ...trade, slab_address: far, tx_signature: "s0" }] }) })); m.items = listed(); m.trades = [trade]; });
     afterEach(() => { URL.createObjectURL = saved.make; URL.revokeObjectURL = saved.drop; vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
     const press = async () => { render(<><Past /><Toaster /></>); await act(async () => { fireEvent.click(screen.getByTestId("history-export")); }); await calm(); };
     it("a market that is not on the page stands in it with its name and its number of tokens", async () => {

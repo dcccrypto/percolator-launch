@@ -32,20 +32,20 @@ export const History: FC<{ trader: string; /** how many are shown before the res
   /** the file holds the long list, asked for at the press */
   const take = async () => {
     const base = indexerUrl(); if (!base || wanted) return;
-    setWanted(true);
+    setWanted(true); let names = false;
     try {
       const r = await fetch(`${base}/lean/trades?${new URLSearchParams({ trader, limit: String(ALL) })}`, { cache: "no-store" });
       if (!r.ok) throw new Error(`indexer HTTP ${r.status}`);
       const list = shownTrades(tradeRowsOf((await r.json()) as { trades?: unknown }), { market, what }) as IndexerTrade[];
-      const called = await readNamed(ctx, items ?? [], marketsOf(list));
+      names = true; const called = await readNamed(ctx, items ?? [], marketsOf(list));
       download(tradesCsv(list, (m) => { const n = called(m); return { name: n.name, per: n.per }; }), "percolator-history.csv");
-    } catch { say("Your history could not be read. Try again.", "failed"); }
+    } catch { say("Your history could not be read. Try again.", "failed", names ? "The name of a market in it is still missing." : undefined); }
     finally { setWanted(false); }
   };
   if (!h.enabled || (loaded && !loaded.length)) return null;
   return (
     <Card id="history" testid="lean-portfolio-history" title="History" className={className}
-      right={loaded ? <Button size="s" kind="quiet" data-testid="history-export" busy={wanted} disabled={!items /* the file asks for the names itself, and there is none when they cannot be read */} onClick={() => void take()}>Export CSV</Button> : undefined}>
+      right={loaded ? <Button size="s" kind="quiet" data-testid="history-export" busy={wanted} why={items ? null : "The markets are loading"} onClick={() => void take()}>Export CSV</Button> : undefined}>
       {loaded ? (
         <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
           <Segmented<TradeWhat> size="s" label="Which trades" testid="history-what" value={what} onChange={(v) => { setWhat(v); setFiltering(true); }} className="min-w-0 flex-1"
