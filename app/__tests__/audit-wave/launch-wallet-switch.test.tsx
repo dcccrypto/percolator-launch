@@ -12,6 +12,7 @@ vi.mock("@/lib/engine/addons/token-launch", async (o) => ({ ...(await o<object>(
 import { SWRConfig } from "swr";
 import { LaunchTokenPanel } from "@/components/lean/addons/LaunchTokenPanel";
 import { U } from "@/lib/engine/addons/token-launch";
+import { FINISH_AGAIN } from "@/lib/engine/addons/token-launch/flow";
 import { resetFeedCache } from "@/lib/feeds/client";
 const key = () => Keypair.generate().publicKey, A = key(), B = key(), good = key().toBase58(), other = key().toBase58(), feed = key().toBase58(), ctx = { conn: {}, dep: { launcher: {}, pushFeed: {} } } as never;
 const token = (mint: string, symbol: string) => ({ mint, symbol, name: `${symbol} coin`, icon: null, decimals: 5, priceUsd: 0.000023, liquidityUsd: 80_000, holders: 1_234, topHoldersPct: 31.4, pools: ["Raydium SOL"], ageHours: 100, check: { status: "ok", tier: "thin", flags: [], reasons: [] } });
@@ -26,7 +27,7 @@ const as = (k: typeof A) => ({ publicKey: k, signTransaction: async (t: unknown)
 beforeEach(() => { vi.useFakeTimers(); resetFeedCache(); h.flow.mockReset(); h.wallet = as(A); vi.stubGlobal("fetch", api); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 const pick = async (mint: string) => { fireEvent.change(screen.getByTestId("token-search"), { target: { value: "tok" } }); await tick(400); fireEvent.click(screen.getByTestId(`token-pick-${mint}`)); await tick(50); };
-const ui = () => <SWRConfig value={{ provider: () => new Map() }}><LaunchTokenPanel ctx={ctx} usdcBalance={5_000n * U} /></SWRConfig>;
+const ui = (unopened?: Parameters<typeof LaunchTokenPanel>[0]["unopened"]) => <SWRConfig value={{ provider: () => new Map() }}><LaunchTokenPanel ctx={ctx} usdcBalance={5_000n * U} unopened={unopened} /></SWRConfig>;
 
 for (const withB of [false, true]) it(`A launched BONK; B ${withB ? "launched WIF" : "only looked"}; back to A`, async () => {
   const market = key().toBase58(); h.flow.mockResolvedValueOnce({ market, record: key().toBase58(), state: {}, signatures: [] }).mockRejectedValueOnce(new Error("User rejected the request."));
@@ -38,4 +39,13 @@ for (const withB of [false, true]) it(`A launched BONK; B ${withB ? "launched WI
   const done = screen.getByTestId("launch-done");
   const now = done.textContent!; console.log(`${withB ? "B launched WIF" : "B only looked"}: "${was.slice(0, 24)}" then "${now.slice(0, 24)}"; the market behind it is A's: ${done.getAttribute("data-market") === market}`);
   expect(done.getAttribute("data-market")).toBe(market); expect(now).toBe(was); expect(screen.getByTestId("done-mint").textContent).toContain(good.slice(0, 4));
+});
+
+it("A pressed Finish launch, B launches another token on the same page: A's second press is still its yes, and what runs for A is still a finish", async () => {
+  const half = [{ record: key().toBase58(), market: key().toBase58(), mint: good, symbol: "BONK" }], finish = () => fireEvent.click(screen.getByTestId("launch-finish")), another = () => (h.flow.mock.calls.at(-1)![1] as { another?: boolean }).another;
+  h.flow.mockRejectedValueOnce(new Error(FINISH_AGAIN()[0]!)).mockRejectedValueOnce(new Error("User rejected the request.")).mockReturnValueOnce(new Promise(() => {})).mockRejectedValueOnce(new Error("User rejected the request."));
+  const r = render(ui(half)); await tick(1); finish(); await tick(50); expect(another()).toBeUndefined();
+  const launchesB = async () => { h.wallet = as(B); r.rerender(ui()); await tick(50); if (!screen.queryByTestId("launch-submit")) await pick(other); fireEvent.click(screen.getByTestId("launch-submit")); await tick(50); h.wallet = as(A); r.rerender(ui(half)); await tick(50); };
+  await launchesB(); finish(); await tick(50); expect(another()).toBe(true); expect(h.flow).toHaveBeenCalledTimes(3);
+  await launchesB(); expect(h.flow).toHaveBeenCalledTimes(4); expect(screen.getByTestId("launch-finishing").textContent).toMatch(/^Finishing BONK: /);
 });

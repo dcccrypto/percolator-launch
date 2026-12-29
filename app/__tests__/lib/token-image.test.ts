@@ -37,7 +37,7 @@ describe("what is served", () => {
     for (const status of [408, 425, 429, 500, 503]) expect(await fetchImage("https://a.com/1", answers({ "https://a.com/1": { status } }))).toBeUndefined();
   });
   it("no picture, never an error: a name that does not exist, refused, a loop, an SVG", async () => {
-    expect(await fetchImage("https://a.com/1", async () => { throw Object.assign(new Error("getaddrinfo"), { code: "ENOTFOUND" }); })).toBeNull();
+    for (const code of ["ENOTFOUND", "ENODATA"]) expect(await fetchImage("https://a.com/1", async () => { throw Object.assign(new Error("getaddrinfo"), { code }); })).toBeNull();
     expect(await fetchImage("https://a.com/1", answers({ "https://a.com/1": { status: 410 } }))).toBeNull();
     expect(await fetchImage("https://a.com/1", answers({ "https://a.com/1": { status: 404 } }))).toBeNull();
     expect(await fetchImage("https://a.com/1", answers({ "https://a.com/1": { status: 302, location: "/1" } }))).toBeNull();

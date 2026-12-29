@@ -23,3 +23,9 @@ it("later looks cannot check one token: what they say of the others counts, and 
   const l = await day("unchecked"); expect(l[1]).toBe("11 min on: A 0.2, C 1"); expect(l[2]).toBe("30 min on: A 0.2, C 1"); expect(l[4]).toBe("720 min on: A 0.2");
 });
 it("later looks fail as a whole: the list goes after an hour", async () => { const l = await day("all fails"); expect(l[2]).toBe("30 min on: A 1, B 1, C 1"); expect(l[4]).toBe("720 min on: 503"); });
+it("a look that could not check every token is tried again after a minute, a whole one after ten; never more than 12 rows", async () => {
+  let looks = 0; const twelve = (px: number) => Array.from({ length: 12 }, (_, i) => row(`T${i}`, px)); s.look = async () => { looks++; return [row("C", 1)]; }; await ask();
+  s.look = async () => { looks++; return part(twelve(2), ["C"]); }; await vi.advanceTimersByTimeAsync(5 * 60_000); await ask(); expect(looks).toBe(1);
+  await vi.advanceTimersByTimeAsync(6 * 60_000); expect((await ask()).split(", ")).toEqual(twelve(2).map((x) => `${x.mint} 2`)); expect(looks).toBe(2);
+  await vi.advanceTimersByTimeAsync(61_000); await ask(); expect(looks).toBe(3);
+});

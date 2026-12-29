@@ -50,11 +50,12 @@ describe.skipIf(!SDK)("Finish launch after a wait", () => {
 
 describe.skipIf(!SDK)("the vault is filled together with a price, or not at all", () => {
   const PRICE = 100n * U + 37n;
-  const left = async (sender?: (h: Awaited<ReturnType<typeof setup>>, plan: any) => string, /** the feed has stopped too, until the server is asked for it */ sleeps = false) => {
+  const left = async (sender?: (h: Awaited<ReturnType<typeof setup>>, plan: any) => string, /** the feed has stopped too, until the server is asked for it */ sleeps = false, /** the first look at the feed after that */ look?: (info: any) => unknown) => {
     const h = await setup(); let clock = 1_000; const feed = vi.fn(async () => ({ status: "ready" as const, feed: h.x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, flags: [] }));
     const base = { ctx: h.fctx, wallet: h.wallet, store: h.store, feed, sleep: async (ms: number) => { clock += ms; }, now: () => clock };
     await launchTokenFlow({ ...base, sender: async ({ plan }: any) => h.put(plan), onStage: stopAt("open") } as never, h.args).catch(() => {});
     const p = pendingLaunches(h.store, h.w.lcfg.publicKey, h.creator.publicKey)[0]!, before = await h.bal(); h.w.warp(9_100n); if (!sleeps) h.w.post(h.x, PRICE); feed.mockClear(); let asked = 0; const wake = feed.getMockImplementation()!; if (sleeps) feed.mockImplementation(async () => { if (!asked++) h.w.post(h.x, PRICE); return wake(); });
+    if (look) { const read = h.fctx.conn.getAccountInfo.bind(h.fctx.conn); let n = 0; h.fctx.conn.getAccountInfo = async (k: PublicKey, ...o: unknown[]) => { const got = await read(k, ...o); return k.equals(h.x.source) && !n++ ? look(got) : got; }; }
     const said = await launchTokenFlow({ ...base, sender: async ({ plan }: any) => (sender ? sender(h, plan) : h.put(plan)) } as never, { ...h.args, resume: new PublicKey(p.record) }).then((x) => x.state.stage as string, (e: Error) => e.message);
     return { h, said, feed, paid: (before - (await h.bal())) / U, m: h.w.market(new PublicKey(p.market)), market: new PublicKey(p.market) };
   };
@@ -68,5 +69,8 @@ describe.skipIf(!SDK)("the vault is filled together with a price, or not at all"
   }, 60_000);
   it("the feed has stopped too: the server is asked to start it, and the launch goes on by itself when there is a price", async () => {
     const r = await left(undefined, true); expect(r.said).toBe("ready"); expect(r.paid).toBe(1_000n); expect(r.feed).toHaveBeenCalled(); expect(r.h.w.slot - r.m.lastOracleSlot).toBe(0n);
+  }, 60_000);
+  it.each([["a read that fails", () => { throw new Error("429"); }], ["an account of another program", (i: object) => ({ ...i, owner: PublicKey.default })]] as const)("%s is no price: the server is asked, and the launch goes on", async (_n, look) => {
+    const r = await left(undefined, false, look); expect(r.said).toBe("ready"); expect(r.feed).toHaveBeenCalled();
   }, 60_000);
 });

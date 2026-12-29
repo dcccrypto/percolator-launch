@@ -37,6 +37,10 @@ describe("adding up", () => {
     expect(seatEntry(withKeys(9n, 10n, []))).toBeNull(); expect(seatEntry(withKeys(9n, 10n, [], { asked: true, forced: true }))).toBeNull(); // (the pool's own close takes no number)
     noteFill(withKeys(9n, 10n, []), f(true, 10n, 300n)); expect(seatEntry(withKeys(10n, 20n, []))).toBeNull(); // nor is it built upon
   });
+  it("a key that took another one's place is another key; it stands for one number and not for two", () => {
+    const first = k(), second = k(); noteFill(withKeys(7n, 0n, [first]), f(true, 10n, 100n)); expect(seatEntry(withKeys(8n, 10n, [first]))).toBe(100n);
+    expect(seatEntry(withKeys(10n, 10n, [second]))).toBeNull(); expect(seatEntry(withKeys(9n, 10n, [second]))).toBe(100n);
+  });
   it("anything this browser did not see leaves no price rather than a wrong one", () => {
     noteFill(view(7n, 0n), f(true, 10n, 100n));
     expect(seatEntry(view(8n, 11n))).toBeNull(); expect(seatEntry(view(10n, 10n))).toBeNull(); // closed and opened again elsewhere: same size, two numbers on
@@ -69,6 +73,10 @@ describe("from the chain alone", () => {
   it("a part closed by somebody else and bought back on another device is the old size one number on: the fills on the chain give the price, not this browser's book", async () => {
     noteFill(view(7n, 0n), f(true, 10n, 100n)); const first: Tx = { seq: 7n, px: 100n, qty: 10n, buys: true }, now = view(9n, 10n);
     expect(await lookBack(chain([{ seq: 8n, px: 200n, qty: 4n, buys: true }, { op: 23, two: 4n, px: 300n }, first]), program, now)).toBe(true); expect(seatEntry(now)).toBe(140n);
+  });
+  it("closed and opened again at the same size on another device: the newer fills give the price, not this browser's book", async () => {
+    noteFill(view(7n, 0n), f(true, 10n, 100n)); const now = view(10n, 10n);
+    expect(await lookBack(chain([{ seq: 9n, px: 300n, qty: 10n, buys: true }, { seq: 8n, px: 200n, qty: 10n, buys: false }, { seq: 7n, px: 100n, qty: 10n, buys: true }]), program, now)).toBe(true); expect(seatEntry(now)).toBe(300n);
   });
   it("numbers that no fill took: this browser's book stays, with its market price, also when the whole history is not there; not while a fill can be missing in the list", async () => {
     const book = { seq: 8n, held: 10n, cost: 1_000n, mark: 990n, k: 5n }, old: Tx = { seq: 7n, px: 100n, qty: 3n, buys: true }, now = view(10n, 10n), id = address.toBase58();
