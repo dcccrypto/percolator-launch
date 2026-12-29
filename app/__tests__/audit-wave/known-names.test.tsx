@@ -266,7 +266,7 @@ describe("a load that is still being tried is no answer", () => {
     const a = key(), b = key().toBase58(); h.app = { addons }; const items = [{ address: a, asset: null, official: false, label: "Market 7xKq…1a" }] as unknown as MarketItem[]; let named!: Named; const X = () => { named = useNamed(null, items, [a.toBase58(), b]); return null; }; render(<X />); expect([named(a.toBase58()).name, named(b).name]).toEqual([listed, other]);
   });
   it("J5: a name that is known stays, listed or not, when the way to the chain is refused for good", () => {
-    const a = key(), at = a.toBase58(), item = (asset: string | null) => [{ address: a, asset, official: false, unitExp: -9, mint: "M", label: asset ?? "Market 7xKq…1a", readAt: 1 }] as unknown as MarketItem[]; h.app = { addons: { ctx: null, loaded: true } }; let named!: Named; const X = ({ items }: { items: MarketItem[] }) => { named = useNamed(null, items, [at]); return null; }, r = render(<X items={item("RAY")} />);
+    const a = key(), at = a.toBase58(), item = (asset: string | null) => [{ address: a, asset, official: false, unitExp: -9, mint: "M", label: asset ?? "Market 7xKq…1a", readAt: 1 }] as unknown as MarketItem[]; h.app = { addons: { ctx: null, loaded: true } }; let named!: Named; const X = ({ items }: { items: MarketItem[] }) => { named = useNamed(null, items, [at]); return <>{named(at).name}</>; }, r = render(<X items={item("RAY")} />);
     for (const items of [item(null), []]) { r.rerender(<X items={items} />); expect(named(at)).toMatchObject({ name: "RAY", per: 1_000n }); expect(named(at).pending).toBeUndefined(); } expect(named(key().toBase58()).name).toBe("Older market");
   });
   it("a short answer is asked for again by the page itself, a name is not", async () => {

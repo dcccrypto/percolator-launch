@@ -37,7 +37,7 @@ function namesWith(items: MarketItem[] | undefined, old: (k: string) => KnownNam
   return (k) => {
     const unit = () => tokensPer({ unitExp: unitOf(k) }), it = by.get(k) ?? asideOf(items, k), was = it && !it.asset && !it.official ? old(k) : undefined, called = was?.name === NAMELESS ? undefined : was, stands = it && drawn(it, items);
     // its feed could not be read or is not listed: the label is then only its address
-    if (it && !it.asset && !it.official && /^Market /.test(it.label)) return { name: called?.name ?? (waits(k) ? NAME_COMES : UNNAMED), mint: called?.mint ?? it.mint ?? null, listed: true, per: unit() ?? tokensPer(it), ...(waits(k) ? { pending: true as const } : {}) };
+    if (it && !it.asset && !it.official && /^Market /.test(it.label)) return { name: called?.name ?? (waits(k) ? NAME_COMES : UNNAMED), mint: called?.mint ?? it.mint ?? null, listed: true, per: unit() ?? (it.unitExp == null ? null : tokensPer(it)), ...(waits(k) ? { pending: true as const } : {}) };
     // its own unit goes with its own name: what the book says can be of a later answer, and of another token
     if (it) return { name: stands!, mint: it.mint ?? null, official: it.official, listed: true, per: tokensPer({ unitExp: unitIn(it) }) ?? tokensPer(it) };
     const n = old(k);
