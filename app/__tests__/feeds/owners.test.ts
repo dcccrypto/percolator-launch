@@ -459,6 +459,11 @@ describe("the kept answer: only ever for the pool as it was when it was given", 
       if (still) { expect(still).toMatch(/moved|without|cannot be read/); await expect(checkOwners(w.pool, n.fetch, 1e9 + 1)).rejects.toThrow(/a moment ago/); }
     }
   });
+  it("which vaults and tick arrays a pool has is asked once: a kept answer costs one question, two when the price has gone on to other arrays", async () => {
+    const { pool } = n.positions("wp", Array.from({ length: 10 }, () => ({ owner: key(), l: 1e12, from: -90_000, to: 90_000 }))), d = n.accounts.get(pool)!.data; d.writeUInt16LE(8, 41); const cost = async (t: number) => { const was = n.asked.length; await checkOwners(pool, n.fetch, t); return n.asked.length - was; };
+    const first = await cost(1e6); expect(first).toBeGreaterThan(4); expect(await cost(1e6 + 1)).toBe(1); expect(await cost(1e6 + 2)).toBe(1); move(pool, "wp", 400, 1e13); expect(await cost(1e6 + 3)).toBe(2); expect(await cost(1e6 + 4)).toBe(1);
+    move(pool, "wp", 40_000, 1e13); expect(await cost(1e6 + 5), "a new look").toBe(first); expect(await cost(1e6 + 6)).toBe(1);
+  });
   it("three looks at a pool that goes on moving, and no fourth: also when it stands still after them", async () => {
     const pool = n.shares("ps", 1000, people(20, 50)), d = n.accounts.get(pool)!.data; let moves = 0; const f = (async (u: string, i: RequestInit) => { const r = await n.fetch(u, i); if (String(i.body).includes("getTokenLargestAccounts") && ++moves <= 3) d.writeBigUInt64LE(BigInt(1_000 + 200 * moves), 203); return r; }) as typeof fetch;
     await expect(checkOwners(pool, f, 1e6)).rejects.toThrow(/moved/); expect(looks()).toBe(3);

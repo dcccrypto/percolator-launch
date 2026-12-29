@@ -228,22 +228,23 @@ const askOf = (f: Fetch): Ask => (method, params) => mainnetRpc(method, params, 
 /** a look at a pool that moves is made so many times at most */
 const LOOKS = 3;
 /**
- * The pool as it is now, by its own accounts: which others belong to it, then all of them in one answer, the pool once more among them, so that they are of one moment. A concentrated pool: its price, and how
+ * The pool as it is now, by its own accounts, all of them in one answer, so that they are of one moment. Which they are the pool says: `keys` are those of the last time, and when they are not (or no more) the
+ * right ones, the same is asked again with those that it names now. A concentrated pool: its price, and how
  * much lies near it (depth.ts). In every other kind an owner has a share of everything that is in it, the same at any price: there only the number of shares can make an answer old
  */
-interface Sight { a: Account; dex: DexCode; price: number; depth: number; holds: Look["holds"] }
-async function sightOf(ask: Ask, pool: string): Promise<Sight> {
+interface Sight { a: Account; dex: DexCode; keys: string[]; price: number; depth: number; holds: Look["holds"] }
+async function sightOf(ask: Ask, pool: string, keys?: string[]): Promise<Sight> {
   const readable = (a: Account | null | undefined): DexCode | undefined => { const dex = a ? POOL_PROGRAMS[a.owner]?.dex : undefined; return dex === "md" ? undefined : dex; }, bad = (what: string) => new UpstreamError(`mainnet RPC: ${what} that cannot be read`);
   const rest = (a: Account, dex: DexCode): string[] => [...VAULTS[dex]!.map((o) => pk(a.data, o)), ...(dex === "wp" || dex === "rl" ? tickArrayKeys(dex, pool, a, u128(a.data, POSITION[dex].root)) : [])];
-  const [first] = await accountsOf(ask, [pool]), was = readable(first); if (!first || !was) throw bad("a pool");
-  for (let i = 1, keys = rest(first, was); ; i++) {
+  if (!keys) { const [first] = await accountsOf(ask, [pool]), was = readable(first); if (!first || !was) throw bad("a pool"); keys = rest(first, was); }
+  for (let i = 1; ; i++) {
     const [a, x, y, ...arrays] = await accountsOf(ask, [pool, ...keys], TICK_SLICE), dex = readable(a); if (!a || !dex) throw bad("a pool");
     const now = rest(a, dex); if (now.join() !== keys.join()) { if (i === LOOKS) throw new Moved(); keys = now; continue; } // the price has gone on to other tick arrays
     if (![x, y].every((v) => v && v.data.length >= 72)) throw bad("a pool's vault");
     const ticks = arrays.map((t) => readTicks(t ?? null, a.owner, dex === "wp" ? a.data.readUInt16LE(41) : 0)); if (ticks.includes(null)) throw bad("a tick array");
     const at = atPrice(a), near = at && depthLiquidity(dex as "wp" | "rl" | "m2", a, at.root, at.liquidity, (ticks as Tick[][]).flat()), holds = holdsOf(a, dex, [x!, y!].map((v, n) => Math.max(0, Number(readU64LE(v.data, 64)) - (ASIDE[dex] ?? []).reduce((s, o) => s + Number(readU64LE(a.data, o + 8 * n)), 0))) as [number, number], near);
-    if (dex === "wp" || dex === "rl") return { a, dex, holds, price: (Number(at!.root) / 2 ** 64) ** 2, depth: Number(near) };
-    return { a, dex, holds, price: 1, depth: dex === "m2" ? Number(u128(a.data, 360)) : Number(readU64LE(a.data, LP[dex]![1])) };
+    if (dex === "wp" || dex === "rl") return { a, dex, keys, holds, price: (Number(at!.root) / 2 ** 64) ** 2, depth: Number(near) };
+    return { a, dex, keys, holds, price: 1, depth: dex === "m2" ? Number(u128(a.data, 360)) : Number(readU64LE(a.data, LP[dex]![1])) };
   }
 }
 /** Meteora DAMM v2 keeps the fees that nobody has fetched yet in the same vaults, and they can be nearly as much as the pool has: what is the pool's follows from its liquidity and the two ends of its range */
@@ -269,7 +270,7 @@ async function staysAt(ask: Ask, pool: string, { a, dex }: Sight): Promise<Stays
 async function stillPool(ask: Ask, pool: string, sight: Sight, again: (s: Sight) => void): Promise<Look> {
   for (let i = 1; ; i++) {
     // what went wrong can be the move itself: LP tokens that nobody holds any more
-    const got = await staysAt(ask, pool, sight).catch((e: unknown) => ({ failed: e })), after = await sightOf(ask, pool), stood = same2(sight, after) && !("failed" in got && got.failed instanceof Moved);
+    const got = await staysAt(ask, pool, sight).catch((e: unknown) => ({ failed: e })), after = await sightOf(ask, pool, sight.keys), stood = same2(sight, after) && !("failed" in got && got.failed instanceof Moved);
     if (stood && !("failed" in got)) return { ...got, holds: sight.holds };
     if (i === LOOKS || stood) throw "failed" in got ? got.failed : new Moved();
     sight = after; again(after);
@@ -278,7 +279,7 @@ async function stillPool(ask: Ask, pool: string, sight: Sight, again: (s: Sight)
 
 /** what is known of a pool: the last answer, with the pool as it was at that look (as it says itself, and as the asker saw it); and a look that is out now */
 interface At { price: number; depth: number; mark?: Mark }
-interface Known { last?: At & { at: number; stays: Stays }; going?: At & { at: number; look: Promise<Look> }; failedAt?: number }
+interface Known { last?: At & { at: number; stays: Stays }; going?: At & { at: number; look: Promise<Look> }; failedAt?: number; /** the accounts that belong to the pool, when it was read last */ keys?: string[] }
 const known = new Map<string, Known>();
 export const resetOwners = (): void => known.clear();
 /** THE record of a pool: made once and then changed in place, never copied. A look that is out writes into it when it comes back, however many asked or failed meanwhile */
@@ -298,7 +299,7 @@ export const knownStays = (pool: string, now = Date.now(), mark?: Mark): Stays |
 export async function checkOwners(pool: string, f: Fetch = fetch, now = Date.now(), most = OWNERS_MS, mark?: Mark): Promise<Look> {
   const ask = askOf(f), k = recordOf(pool), rests = (): boolean => !k.going && k.failedAt !== undefined && now - k.failedAt < REST_MS, rest = () => new UpstreamError("mainnet RPC: the owners could not be read a moment ago");
   if (rests() && !k.last) throw rest();
-  const sight = await sightOf(ask, pool).catch((e: unknown) => { k.failedAt = now; throw e; }), here = { price: sight.price, depth: sight.depth, mark, at: now };
+  const sight = await sightOf(ask, pool, k.keys).catch((e: unknown) => { k.failedAt = now; throw e; }), here = { price: sight.price, depth: sight.depth, mark, at: now }; k.keys = sight.keys;
   if (k.last && now - k.last.at < most && speaksFor(k.last, here)) return { ...k.last.stays, holds: sight.holds };
   const out = k.going;
   // a look that was made again meanwhile speaks for another pool than the one he asked about
