@@ -12,7 +12,7 @@ interface Early { side?: string; /** the address it was pressed at */ sideAt?: s
 const early = (): Early | undefined => (typeof window === "undefined" ? undefined : (window as unknown as { __LEAN_BOOT__?: Early }).__LEAN_BOOT__);
 /** Long or Short pressed on the frame at this address before the page was there; undefined = nothing was pressed here. The frame also stands for a market that is still looked for, so the address is all that says what a press was for */
 export function earlySide(path: string | null): "long" | "short" | undefined {
-  const b = early(), s = b && path !== null && b.sideAt === path ? b.side : undefined;
+  const b = early(), s = b && b.sideAt === path ? b.side : undefined;
   return s === "long" || s === "short" ? s : undefined;
 }
 /** the page has taken it over. With an address: only a press that was made at another one goes, and with it the sheet it asked for */

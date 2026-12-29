@@ -88,6 +88,15 @@ describe.skipIf(!SDK)("the vault is filled together with a price, or not at all"
   it.each([["a read that fails", () => { throw new Error("429"); }], ["an account of another program", (i: object) => ({ ...i, owner: PublicKey.default })]] as const)("%s is no price: the server is asked, and the launch goes on", async (_n, look) => {
     const r = await left(undefined, false, look); expect(r.said).toBe("ready"); expect(r.feed).toHaveBeenCalled();
   }, 60_000);
+  it.each([[false], [true]])("the server names another feed, one that runs, and the market's own is stopped: the launch waits for its own (it comes back: %s)", async (back) => {
+    const h = await setup(); let clock = 1_000, named = h.x.source, naps = 0, asked = 0; const feed = vi.fn(async () => ({ status: "ready" as const, feed: named.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, flags: [] }));
+    const base = { ctx: h.fctx, wallet: h.wallet, store: h.store, feed, sleep: async (ms: number) => { clock += ms; if (back && ++naps >= 3) { if (naps === 3) pause(h, false); h.w.warp(2n); h.w.post(h.x, PRICE); } }, now: () => clock };
+    await launchTokenFlow({ ...base, sender: async ({ plan }: any) => h.put(plan), onStage: stopAt("open") } as never, h.args).catch(() => {}); naps = 0; feed.mockClear();
+    const p = pendingLaunches(h.store, h.w.lcfg.publicKey, h.creator.publicKey)[0]!, before = await h.bal(); h.w.warp(9_100n); h.w.post(h.x, PRICE);
+    const read = h.conn.getAccountInfo.bind(h.conn), runs = await read(h.x.source); named = Keypair.generate().publicKey; h.conn.getAccountInfo = async (k: PublicKey, ...o: unknown[]) => (k.equals(named) ? runs : read(k, ...o)); pause(h);
+    const said = await launchTokenFlow({ ...base, sender: async ({ plan }: any) => { asked++; return h.put(plan); } } as never, { ...h.args, resume: new PublicKey(p.record) }).then((x) => x.state.stage as string, (e: Error) => e.message), paid = (before - (await h.bal())) / U;
+    expect(feed).toHaveBeenCalled(); if (back) { expect(said).toBe("ready"); expect(paid).toBe(1_000n); expect(naps).toBeGreaterThan(2); } else { expect(said).not.toBe("ready"); expect(asked).toBe(0); expect(paid).toBe(0n); expect(clock).toBeGreaterThan(180_000); }
+  }, 60_000);
 });
 
 /** the first two written by the attacker's seat of round 5: the last approval stays open for an hour. The app's own runPlan, sendPlan and sendTx; the node refuses what has an old block hash */
