@@ -121,7 +121,7 @@ describe("how much traders can hold, in words", () => {
   const help = () => { fireEvent.click(screen.getByRole("button", { name: /traders can hold/i })); return text("launch-cap"); };
   it("follows what the token's pools hold and trade; nobody is told that it grows by the hour", () => {
     open(); const t = help();
-    expect(t).toContain("It follows what the token's own pools hold and trade."); expect(t).not.toMatch(/hour|starts small/); expect(t).toContain("On devnet that gives at least $200, for test only.");
+    expect(t).toContain("It follows what the token's own pools hold and trade."); expect(t).not.toMatch(/hour|starts small/); expect(t).toContain("“Test only”: devnet allows a small amount whatever the pools hold."); expect(t).not.toMatch(/at least/);
     expect(t).not.toMatch(/[—–]|Jupiter/); expect(t).not.toContain("test only:");
   });
   it("says test only when the test floor is what decided", () => {

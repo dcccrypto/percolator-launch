@@ -19,7 +19,7 @@ import { rentFor } from "../../rent";
 import { slotsToText } from "../../slot-time";
 import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
 import { BufferSpoilt, planAccounts, planFeedRent, planMarket, planPrice, planRehearsal, priceNow, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
-import type { Transaction, TransactionInstruction } from "@solana/web3.js";
+import type { Transaction } from "@solana/web3.js";
 import { atomicSendMayHaveBroadcast, isNotBroadcast, markNotBroadcast, prewarmTxLanding } from "@/lib/tx";
 import { isRefusedAfterSigning } from "@/lib/error-text";
 import { launchSol, rentPerByte, solUp } from "./cost";
@@ -186,13 +186,13 @@ export async function unfinishedHere(d: Pick<TokenLaunchDeps, "ctx" | "store"> &
 
 interface Made { record: PublicKey; market: PublicKey; relay: Keypair; signatures: string[]; /** the steps after it, signed in the same approval */ batch?: SignedBatch; /** the transaction that made the market is known to be in */ sure: boolean }
 /** The market with its loss buffer: its empty accounts first, then everything that makes it a market in one transaction. `from`: a launch whose accounts are there already */
-async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLaunchArgs, feed: PublicKey, maxOi: bigint, openPlan: (market: PublicKey, record: PublicKey) => Promise<EnginePlan>, from: Keypair | null): Promise<Made> {
+async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLaunchArgs, feed: PublicKey, maxOi: bigint, openPlan: (market: PublicKey, record: PublicKey, relay: PublicKey, feed: PublicKey) => Promise<EnginePlan>, from: Keypair | null): Promise<Made> {
   const { conn } = d.ctx, creator = d.wallet.publicKey, relay = from ?? Keypair.generate(), keys: LaunchKeys = launchKeys(relay), record = keys.record.publicKey, market = keys.market.publicKey;
   const note: PendingLaunch = { record: record.toBase58(), market: market.toBase58(), mint: a.mint, symbol: a.symbol, relay: relaySeedOf(relay), at: (d.now ?? Date.now)(), until: null,
     chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}`, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: `${a.choices.maxLevX100}` }) } };
   const together = canSignTogether(d.wallet), what = { creator, keys, relay: relay.publicKey, maxOi }, marketPlan = () => planMarket(d.ctx, env, { ...what, bufAmount: a.choices.bufAmount });
   const [plans, test] = await readAgain(d, () => Promise.all([
-    Promise.all([...(from ? [] : [planAccounts(d.ctx, env, { creator, keys })]), marketPlan(), ...(together ? [planPrice(d.ctx, env, { creator, relay, market, feed }), openPlan(market, record)] : [])]),
+    Promise.all([...(from ? [] : [planAccounts(d.ctx, env, { creator, keys })]), marketPlan(), ...(together ? [planPrice(d.ctx, env, { creator, relay, market, feed }), openPlan(market, record, relay.publicKey, feed)] : [])]),
     from ? undefined : planRehearsal(d.ctx, env, what),
   ]));
   let batch: SignedBatch | undefined; const signatures: string[] = [], done = (sure: boolean): Made => ({ record, market, relay, signatures, batch, sure });
@@ -272,6 +272,8 @@ export async function waitForPrice(d: Pick<TokenLaunchDeps, "ctx" | "sleep" | "s
 /** `first` for the first call, a new reading for every other */
 const once = <T>(first: Promise<T> | undefined, read: () => Promise<T>) => { let f = first; return () => { const x = f; f = undefined; return x ?? read(); }; };
 const plain = (e: unknown, buffered: boolean): never => { if (e instanceof BufferSpoilt) throw new Error(BUFFER_SPOILT, { cause: e }); throw e instanceof EngineRefusal && e.code !== null && PLAIN[e.code] ? new LaunchPaused(buffered && e.code === 983 ? ROSE_BUFFERED : PLAIN[e.code], { cause: e }) : e; };
+/** the price that goes in with the money is not there any more */
+const noPrice = (e: unknown): boolean => e instanceof EngineRefusal && [300, 301, 965].includes(e.code ?? 0);
 
 const ASK_AGAIN_MS = 2_000, ASK_OLD_MS = 6_000, LOOK_MS = 1_000, LOOK_SERVER_MS = 10_000;
 export const ASKED_ELSEWHERE = "Your wallet asks for this in another window of this browser. Answer it there.";
@@ -376,7 +378,8 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
 
   const margins = { imBps: TOKEN_TERMS.imBps, mmBps: TOKEN_TERMS.mmBps, tradeFeeBps: TOKEN_TERMS.tradeFeeBps, maxMoveBps: TOKEN_TERMS.maxMoveBps };
   const chosen = { spreadBps: a.choices.spreadBps, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: a.choices.maxLevX100 }) };
-  const openPlan = (market: PublicKey, rec: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, chosen), lpAmount: a.choices.lpAmount });
+  // the vault is filled only while the token has a price, and the market takes that price in the same transaction. One without the other moves nothing. The same for every way there
+  const openPlan = (market: PublicKey, rec: PublicKey, relayAt: PublicKey, feed: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, chosen), lpAmount: a.choices.lpAmount, before: [priceNow(env, relayAt, market, feed)] });
   if (first || st.stage === "made") {
     await noneStopped(d, a, false, !first); // also before a yes to a second market is asked for. A Finish that was given that yes is stopped by it all the same: another tab may have put the money in since
     const before = st, quote = await goingOn(before, true, async () => offer(await (early?.quote ?? d.feed(a.mint, true)))), need = needs + (quote.status === "unfunded" ? quote.lamports : 0);
@@ -402,16 +405,16 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     if (st.stage === "closed") { forget(); throw new Error(st.buffered ? ENDED_BUFFERED : endedLine()); }
   }
 
-  const market = st.market!;
+  const market = st.market!; let feedAt = st.feed;
   if (st.stage === "market") {
     const buffered = !!st.buffered, label = buffered ? "Setting its price…" : "Setting its price and insurance fund…";
     let step: Promise<{ signature: string }>, openAt = batch ? batch.plans.length - 1 : 1;
     if (batch) { on("price"); step = sendStep(d, batch, openAt - 1, label).then((signature) => ({ signature })); }
     else {
-      const o = await goingOn(st, true, async () => offer(await d.feed(a.mint, true))), { offer: got, read } = await goingOn(st, false, () => readyFeed(d, env, a.mint, o, signatures, true)), feed = new PublicKey(got.feed);
+      const o = await goingOn(st, true, async () => offer(await d.feed(a.mint, true))), { offer: got, read } = await goingOn(st, false, () => readyFeed(d, env, a.mint, o, signatures, true)), feed = feedAt = new PublicKey(got.feed);
       if (!capFits(st.maxOi!, read.limPrice, read.capUsd)) throw new Error(buffered ? ROSE_BUFFERED : ROSE);
       on("price");
-      const sender: AddonFlowDeps["sender"] = canSignTogether(d.wallet) ? async (x) => signAndSendFirst(d, [await readAgain(d, () => openPlan(market, record!))], (b) => { batch = b; })(x) : d.sender;
+      const sender: AddonFlowDeps["sender"] = canSignTogether(d.wallet) ? async (x) => signAndSendFirst(d, [await readAgain(d, () => openPlan(market, record!, relay!.publicKey, feed))], (b) => { batch = b; })(x) : d.sender;
       step = runPlan({ ...d, sender }, label, () => readAgain(d, () => planPrice(ctx, env, { creator, relay: relay!, market, feed, ...(buffered ? {} : { bufAmount: a.choices.bufAmount }) })));
     }
     signatures.push(await step.then((x) => x.signature, async (e) => {
@@ -423,28 +426,23 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     if (batch) {
       on("open");
       try { signatures.push(await sendStep(d, batch, openAt, "Opening the market…")); } catch (e) {
-        if ((await readEnableChain(ctx, market, creator).catch(() => null))?.stage !== "ready") return plainSetupRefusal("init-risk")(e);
+        if ((await readEnableChain(ctx, market, creator).catch(() => null))?.stage !== "ready") return noPrice(e) ? plain(e, true) : plainSetupRefusal("init-risk")(e);
       }
       return finish(await waitOpen(d, market));
     }
   }
-  let before: TransactionInstruction[] = [];
-  if (st.stage === "priced") {
-    // left with its price set, perhaps yesterday: the vault is filled only while the token has a price, and the market takes that price in the same transaction. One without the other moves nothing
-    if (!(await feedLives(d, st.feed!, env.pushFeed))) {
-      on("feed");
-      const o = await goingOn(st, true, async () => offer(await d.feed(a.mint, true)));
-      await goingOn(st, false, async () => { await readyFeed(d, env, a.mint, o, signatures, true); await waitForPrice(d, st.feed!, env.pushFeed); });
-    }
-    before = [priceNow(env, st.relay!, market, st.feed!)];
+  if (st.stage === "priced" && !(await feedLives(d, st.feed!, env.pushFeed))) { // left with its price set, perhaps yesterday
+    on("feed");
+    const o = await goingOn(st, true, async () => offer(await d.feed(a.mint, true)));
+    await goingOn(st, false, async () => { await readyFeed(d, env, a.mint, o, signatures, true); await waitForPrice(d, st.feed!, env.pushFeed); });
   }
   on("open");
-  const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, ...chosen }, { priced: true, before }).catch(async (e) => {
+  const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, ...chosen }, { before: [priceNow(env, st.relay!, market, feedAt!)] }).catch(async (e) => {
     // another tab opened it while this one was at it: the chain opens a market once, so nothing was paid here
     const now = await readEnableChain(ctx, market, creator).catch(() => null);
     if (now?.stage === "ready") return { signatures: [], state: now };
     // the price that goes in with the money stopped in the last moment
-    return e instanceof EngineRefusal && [300, 301, 965].includes(e.code ?? 0) ? plain(e, true) : Promise.reject(e);
+    return noPrice(e) ? plain(e, true) : Promise.reject(e);
   });
   signatures.push(...opened.signatures);
   return finish(opened.state);

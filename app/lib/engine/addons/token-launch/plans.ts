@@ -35,7 +35,7 @@ export async function tokenLaunchEnv(ctx: AddonsContext, of?: PublicKey): Promis
   const { key: cfgKey, cfg } = await launchCfg(ctx, of), p = ctx.lean.deployment.programs, v = await ctx.lean.client.vaultAccounts();
   return {
     launcher: l.program, cfgKey, cfg, percolator: p.percolator, dex: v.dex, quoteMint: v.mint, vault: v.vault, insuranceModule: p.insuranceModule,
-    feedRelay, relayRoot: ctx.dep.relayRoot ?? F.deriveRelayRoot(feedRelay)[0], pushSet: pushFeed.set, pushFeed: pushFeed.program, registrar: pushFeed.registrar ?? cfg.protocolOwner,
+    feedRelay, relayRoot: relayRootOf(ctx, feedRelay), pushSet: pushFeed.set, pushFeed: pushFeed.program, registrar: pushFeed.registrar ?? cfg.protocolOwner,
   };
 }
 
@@ -114,6 +114,7 @@ export function leastShares(now: BufferNow | null, amount: bigint): bigint {
   return (got * 99n) / 100n; // the market is not open: only another deposit can come between
 }
 
+export const relayRootOf = (ctx: AddonsContext, feedRelay: PublicKey): PublicKey => ctx.dep.relayRoot ?? F.deriveRelayRoot(feedRelay)[0];
 /** The market takes its feed's price: refused when the feed has none that is fresh, and without effect when it took one in this very slot. Only for a market without positions (one with them wants its pool beside it) */
 export const priceNow = (env: Pick<TokenLaunchEnv, "feedRelay" | "percolator" | "relayRoot">, relay: PublicKey, market: PublicKey, feed: PublicKey): TransactionInstruction =>
   F.crank(env.feedRelay, { cfg: relay, market, source: feed, relayPda: F.deriveRelayPda(env.feedRelay, relay)[0], percolator: env.percolator, root: env.relayRoot });

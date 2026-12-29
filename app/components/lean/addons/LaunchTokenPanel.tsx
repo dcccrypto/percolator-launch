@@ -147,8 +147,10 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const newFeed = terms?.status === "unfunded", together = !!wallet.signAllTransactions, approvals = (newFeed ? 1 : 0) + (together ? 1 : 4);
   const canLaunch = !!wallet.publicKey && !!token && T.offer?.phase === "ready" && problems.length === 0 && (!mustTick || ticked) && !T.busy;
 
-  /** the box of a new launch is not there (none picked, or a token that is refused): what a Finish does is said by itself */
-  const alone = !token || T.offer?.phase === "refused";
+  /** a launch of this wallet runs, and another wallet has picked another token meanwhile: what is on the page is not what runs */
+  const other = T.busy && !finishing && !!sent && sent.mint !== token?.mint;
+  /** the box of a new launch is not there (none picked, or a token that is refused): what runs is said by itself */
+  const alone = !token || other || T.offer?.phase === "refused";
 
   // devnet SOL, only to offer the free test money where it is missing: it blocks nothing. Not known = nothing is said
   const perByte = useSWR("launch-rent", () => rentPerByte(ctx.conn), { revalidateOnFocus: false }).data, takes = launchSol(perByte);
@@ -193,7 +195,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
         </Notice>
       ))}
 
-      {!token ? (T.busy ? null : (
+      {!token || other ? (T.busy ? null : (
         <Card pad>
           <div className="flex flex-col gap-2">
             <TokenPicker onPick={pick} initial={mint && mint !== left ? mint : undefined} />
@@ -220,11 +222,11 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           )}
         </Card>
       )}
-      {alone && T.busy && <Card pad><p data-testid="launch-finishing" className="text-ink">Finishing {sent?.symbol}.</p></Card>}
+      {alone && T.busy && <Card pad><p data-testid="launch-finishing" className="text-ink">{other ? "Launching" : "Finishing"} {sent?.symbol}.</p></Card>}
 
       {!token && !T.busy && <CreateStart onPick={pick} hasMarket={(x) => !!marketsOn?.(x).length} latest={latest} />}
 
-      {token && T.offer?.phase !== "refused" && (
+      {token && !other && T.offer?.phase !== "refused" && (
         <LaunchSettings terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
           more={<div className="flex flex-col gap-3 border-t border-line pt-3">
             {!T.busy && <Steps steps={steps} at={null} note={null} />}

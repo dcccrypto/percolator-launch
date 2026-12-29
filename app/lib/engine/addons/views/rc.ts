@@ -301,6 +301,7 @@ export async function planRcExit(ctx: AddonsContext, a: { owner: PublicKey; acco
 export const RC_SETUP_REFUSAL_TEXT: Record<number, string> = {
   1023: "the risk controller's settings were refused: the spread must be at least twice the market's trading fee, and the spread plus the size cost must stay below the gap between the market's initial and maintenance margin",
   1036: "the vault cannot be withdrawn from, and the risk settings cannot be lowered, while traders still have open positions on this active market: try again once they have closed, or when the market winds down",
+  300: "the token's price is not fresh right now, so no money moved. Try again in a minute",
 };
 /** 1023 is badParams on many paths; the spread wording is right only for InitRisk / SetDials, so other set-up steps get the generic one */
 export const RC_SETUP_OTHER_1023_TEXT = "the step was refused because a setting was not accepted";

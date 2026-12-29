@@ -10,7 +10,7 @@ import { rentFor } from "../rent";
 import { slotsToText } from "../slot-time";
 import { mergePlans, runPlan, type AddonFlowDeps, type AddonsContext } from "./context";
 import { errorCodeOf } from "../send";
-import { isRefusedAfterSigning } from "@/lib/error-text";
+import { knowsAsked } from "../stopped";
 import { MAX_TX_BYTES, planWireSize } from "./views/enable";
 import { planPayoutFirst } from "./launcher/earnings";
 
@@ -55,10 +55,11 @@ export async function planBufferAdd(ctx: AddonsContext, a: { market: PublicKey; 
 }
 /** the launcher: nothing waits to be paid out */
 const PAID_ALREADY = 909;
-/** Stakes. Two who stake within seconds both put the pay-out of the waiting fees in front: the second one's finds nothing left and is refused, before the wallet is asked. Then the stake goes in alone */
+/** Stakes. Two who stake within seconds both put the pay-out of the waiting fees in front: the second one's finds nothing left and is refused, before the wallet is asked. Then the stake goes in alone. A wallet that was asked is not asked again by itself, whatever ended it */
 export async function sendBufferAdd(d: AddonFlowDeps, label: string, a: Parameters<typeof planBufferAdd>[1]): ReturnType<typeof runPlan> {
-  try { return await runPlan(d, label, () => planBufferAdd(d.ctx, a)); }
-  catch (e) { if (errorCodeOf(e) !== PAID_ALREADY || isRefusedAfterSigning(e)) throw e; return runPlan(d, label, () => planBufferAdd(d.ctx, a, true)); }
+  const { wallet, asked } = knowsAsked(d.wallet);
+  try { return await runPlan({ ...d, wallet }, label, () => planBufferAdd(d.ctx, a)); }
+  catch (e) { if (errorCodeOf(e) !== PAID_ALREADY || asked()) throw e; return runPlan(d, label, () => planBufferAdd(d.ctx, a, true)); }
 }
 type At = { receipt: PublicKey; owner: PublicKey };
 export const planBufferAsk = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "ask to withdraw from the insurance fund", signers: [], instructions: await poolRequestIxs(ctx.conn, keys(ctx), a) });
