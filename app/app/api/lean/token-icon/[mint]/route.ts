@@ -8,29 +8,19 @@ import { resolveTokenLogo } from "@/lib/token-logo";
 
 export const dynamic = "force-dynamic";
 
-const HOUR = 3_600_000, KEEP_MS = 24 * HOUR, MISS_MS = 10 * 60_000, AWAY_MS = 60_000, MAX_KEPT_BYTES = 40_000_000, MAX_ENTRIES = 500;
+const HOUR = 3_600_000, KEEP_MS = 24 * HOUR, MISS_MS = 10 * 60_000, MAX_KEPT_BYTES = 40_000_000, MAX_ENTRIES = 500;
 const kept = new Map<string, { at: number; image: TokenImage }>();
-/** `AWAY`: the host of the picture did not answer */
-const AWAY = "away"; type Found = TokenImage | null | undefined;
-const asked = new Map<string, Promise<Found>>();
+const asked = new Map<string, Promise<TokenImage | null | undefined>>();
 let bytes = 0;
 /** tokens without a picture: apart, so that made-up addresses push no picture out */
-const missed = new Map<string, { until: number; wait: number; none: boolean }>(), MAX_MISSED = 2_000;
-/** until when the second source is not asked again about a token that it had no picture of: its few questions are for the others too. One that it had is asked for again as soon as it is pushed out of `kept` */
-const rests = new Map<string, number>();
-/** "none" for ten minutes; a host that is away for one, and twice as long each time it still is, but never past the moment when the second source may be asked again */
-function miss(mint: string, none: boolean) {
-  const was = missed.get(mint), wait = none ? MISS_MS : was && !was.none ? Math.min(2 * was.wait, MISS_MS) : AWAY_MS;
-  missed.delete(mint); missed.set(mint, { until: Math.min(Date.now() + wait, rests.get(mint) ?? Infinity), wait, none });
-  if (missed.size > MAX_MISSED) missed.delete(missed.keys().next().value!);
-}
+const missed = new Map<string, number>(), MAX_MISSED = 2_000;
 /** the second source shares its small allowance with the charts: this many questions a minute, whoever asks */
 const SECOND_PER_MIN = 10, SECOND_PER_CALLER = 3; let second: { at: number; who: string }[] = [];
 /** one caller gets a part of it, so nobody can use it up for everybody with made-up addresses */
 const maySecond = (who: string, now = Date.now()): boolean => { second = second.filter((t) => now - t.at < 60_000); return second.length < SECOND_PER_MIN && (who === "unknown" || second.filter((t) => t.who === who).length < SECOND_PER_CALLER) && second.push({ at: now, who }) > 0; };
 /** pictures not held yet that one caller may have looked up a minute: far more than the lists show, far fewer than would keep the line full */
 const firstLooks = callerAllowance(200);
-export function __resetIconsForTest() { kept.clear(); missed.clear(); rests.clear(); asked.clear(); bytes = 0; second = []; firstLooks.reset(); }
+export function __resetIconsForTest() { kept.clear(); missed.clear(); asked.clear(); bytes = 0; second = []; firstLooks.reset(); }
 
 function keep(mint: string, image: TokenImage) {
   bytes -= kept.get(mint)?.image.body.length ?? 0;
@@ -44,36 +34,29 @@ function keep(mint: string, image: TokenImage) {
 }
 
 /** undefined: not looked everywhere, so not known */
-async function find(mint: string, who: string): Promise<Found | typeof AWAY> {
+async function find(mint: string, who: string): Promise<TokenImage | null | undefined> {
   if (!firstLooks.take(who)) return undefined;
   let failed = false;
   const url = await tokenIconUrl(mint).catch(() => { failed = true; return null; });
   const first = url ? await fetchImage(url) : null;
   if (first) return first;
-  const away = first === undefined;
-  if (Date.now() < (rests.get(mint) ?? 0)) return failed ? undefined : AWAY;
-  // its turn did not come: no wait for that, it is asked at the next look
   if (!maySecond(who)) return undefined;
-  for (const [k, t] of rests) if (t <= Date.now()) rests.delete(k);
-  if (!failed) rests.set(mint, Date.now() + MISS_MS);
   const other = await resolveTokenLogo(mint, who);
   const second = other ? await fetchImage(other) : null;
-  if (second) rests.delete(mint);
   // "none" is not said when the first source could not be asked
-  return second ?? (failed ? undefined : away || second === undefined ? AWAY : null);
+  return second ?? (failed ? undefined : null);
 }
 
 /** undefined: none was found, but not everything was asked */
-function iconFor(mint: string, who: string): Promise<Found> {
+function iconFor(mint: string, who: string): Promise<TokenImage | null | undefined> {
   const hit = kept.get(mint);
   if (hit && Date.now() - hit.at < KEEP_MS) return Promise.resolve(hit.image);
-  const none = missed.get(mint);
-  if (!hit && none && Date.now() < none.until) return Promise.resolve(none.none ? null : undefined);
+  if (!hit && Date.now() - (missed.get(mint) ?? -Infinity) < MISS_MS) return Promise.resolve(null);
   let p = asked.get(mint);
   if (!p) {
-    p = find(mint, who).then((got) => {
-      const image = got === AWAY ? undefined : got, now = image ?? hit?.image ?? image;
-      if (now) { keep(mint, now); missed.delete(mint); } else if (got === null || got === AWAY) miss(mint, got === null);
+    p = find(mint, who).then((image) => {
+      const now = image ?? hit?.image ?? image;
+      if (now) keep(mint, now); else if (image === null) { missed.delete(mint); missed.set(mint, Date.now()); if (missed.size > MAX_MISSED) missed.delete(missed.keys().next().value!); }
       return now;
     }).finally(() => asked.delete(mint));
     asked.set(mint, p);

@@ -14,7 +14,7 @@ import { rememberAccount } from "@/lib/engine/scan";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { browserLaunchStore } from "@/lib/engine/addons/launcher";
 import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
-import { choicesOf, forgetLaunch, GO_ON_BUFFERED, GO_ON_MADE, GO_ON_MARKET, launchTokenFlow, LaunchPaused, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
+import { choicesOf, forgetLaunch, launchTokenFlow, LaunchPaused, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { BusyError, FullError, requestFeed, type FeedOffer, type FeedRead, type TokenResult } from "@/lib/feeds/client";
 import { notePress } from "@/lib/obs/report/client";
 import { txFailure } from "@/lib/obs/report/press";
@@ -32,9 +32,6 @@ export interface TokenLaunch {
   launch: (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string; another?: boolean }) => Promise<void>;
   /** a launch whose fate is not known is not waited for any longer */ forget: (record: string) => void;
 }
-
-/** what is on the chain and how it goes on stands behind the reason (flow.ts goingOn): only the reason is put in other words, that stays */
-const inWords = (e: unknown): string => { const on = e instanceof LaunchPaused ? [GO_ON_MADE, GO_ON_BUFFERED, GO_ON_MARKET].find((x) => e.message.endsWith(` ${x}`)) : undefined, says = (x: unknown) => friendlyRpcError(x).replace(NO_MONEY, "This step moved no money."); return on ? `${says((e as Error).message.slice(0, -on.length - 1))} ${on}` : says(e); };
 
 let shared: PendingStore | null = null;
 const defaultStore = (): PendingStore => (shared ??= browserLaunchStore());
@@ -94,7 +91,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
       invalidateReads(); await rememberAccount(ctx.conn, ctx.dep.launcher!.program, new PublicKey(r.record)).catch(() => {}); // without it the list finds the market some seconds later
     } catch (e) {
       // a refusal here may follow steps that did move money: only this step is said to have moved none
-      const said = e instanceof TokenRefused ? e.message : inWords(e), x = txFailure(e) ?? txFailure((e as { cause?: unknown } | null)?.cause);
+      const said = e instanceof TokenRefused ? e.message : friendlyRpcError(e).replace(NO_MONEY, "This step moved no money."), x = txFailure(e) ?? txFailure((e as { cause?: unknown } | null)?.cause);
       notePress({ ...x, action: "launch", stage: now.stage ?? "check", msg: said });
       put({ busy: false, stage: null, error: said, paused: e instanceof LaunchPaused });
     } finally {

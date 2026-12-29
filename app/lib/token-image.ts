@@ -34,13 +34,11 @@ export function imageUrl(raw: string): URL | null {
   return u;
 }
 
-/** the answer is no, and asking again would not change it */
-class NoPicture extends Error {}
 const publicOnly: LookupFunction = (host, options, done) => {
   lookup(host, { ...options, all: true }, (err, list) => {
     if (err) return done(err, "", 0);
     const all = list as { address: string; family: number }[];
-    if (!all.length || all.some((a) => !isPublicAddress(a.address))) return done(new NoPicture("not a public address"), "", 0);
+    if (!all.length || all.some((a) => !isPublicAddress(a.address))) return done(new Error("not a public address"), "", 0);
     if (options.all) return (done as unknown as (e: null, a: typeof all) => void)(null, all);
     done(null, all[0]!.address, all[0]!.family);
   });
@@ -66,7 +64,7 @@ const askHttps: Ask = (u) => new Promise((done, fail) => {
     const status = res.statusCode ?? 0;
     if (status !== 200) { res.resume(); done({ status, location: res.headers.location, body: Buffer.alloc(0) }); return; }
     const parts: Buffer[] = []; let size = 0;
-    res.on("data", (c: Buffer) => { size += c.length; if (size > MAX_IMAGE_BYTES) { req.destroy(); fail(new NoPicture("image too large")); return; } parts.push(c); });
+    res.on("data", (c: Buffer) => { size += c.length; if (size > MAX_IMAGE_BYTES) { req.destroy(); fail(new Error("image too large")); return; } parts.push(c); });
     res.on("end", () => done({ status, body: Buffer.concat(parts) }));
     res.on("error", fail);
   });
@@ -74,21 +72,16 @@ const askHttps: Ask = (u) => new Promise((done, fail) => {
   req.end();
 });
 
-/** an answer that says "not now" */
-const NOT_NOW = (status: number): boolean => status >= 500 || status === 408 || status === 425 || status === 429;
-/** a name that does not exist, a private address and a file that is too large stay so; a connection that broke or took too long does not */
-const forGood = (e: unknown): boolean => e instanceof NoPicture || ["ENOTFOUND", "ENODATA"].includes((e as { code?: string } | null)?.code ?? "");
-/** null = there is no picture to show: the caller falls back to the token's letter. undefined = its host could not be asked now, so that is not known. Never throws */
-export async function fetchImage(raw: string, ask: Ask = askHttps): Promise<TokenImage | null | undefined> {
+/** null = there is no picture to show: the caller falls back to the token's letter. Never throws */
+export async function fetchImage(raw: string, ask: Ask = askHttps): Promise<TokenImage | null> {
   let u = imageUrl(raw);
   try {
     for (let i = 0; u && i <= MAX_REDIRECTS; i++) {
       const res = await ask(u);
       if (res.status >= 300 && res.status < 400 && res.location) { u = imageUrl(new URL(res.location, u).href); continue; }
-      if (NOT_NOW(res.status)) return undefined;
       const type = res.status === 200 ? imageType(res.body) : null;
       return type ? { type, body: res.body } : null;
     }
-  } catch (e) { if (!forGood(e)) return undefined; }
+  } catch { /* unreachable, too slow or too large: no picture */ }
   return null;
 }

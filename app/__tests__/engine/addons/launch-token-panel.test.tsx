@@ -14,9 +14,7 @@ import { LaunchTokenPanel, type LaunchTokenPanelProps } from "@/components/lean/
 import { SEARCH_AGAIN_MS, TokenPicker } from "@/components/lean/addons/TokenPicker";
 import { OFFER_AGAIN_MS } from "@/hooks/lean/addons/useTokenLaunch";
 import { LaunchPaused, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
-import { friendlyRpcError } from "@/lib/engine/friendly-error";
-import { NO_MONEY } from "@/lib/engine/program-errors";
-import { GO_ON_BUFFERED, GO_ON_MADE, GO_ON_MARKET, OPEN_ELSEWHERE, SECOND_BY_FINISH, UNTOLD_BY_FINISH, byFinish } from "@/lib/engine/addons/token-launch/flow";
+import { OPEN_ELSEWHERE, SECOND_BY_FINISH, UNTOLD_BY_FINISH, byFinish } from "@/lib/engine/addons/token-launch/flow";
 import { resetFeedCache } from "@/lib/feeds/client";
 
 const key = () => Keypair.generate().publicKey, me = key(), good = key().toBase58(), other = key().toBase58(), bad = key().toBase58(), feed = key().toBase58(), ctx = { conn: {}, dep: { launcher: {}, pushFeed: {} } } as never;
@@ -232,14 +230,6 @@ describe("the press", () => {
     funded = false; await picked(); expect(screen.getByTestId("launch-why").querySelectorAll("li")).toHaveLength(2); expect(text("launch-why")).toContain("Pay for BONK's price feed"); expect(text("launch-why")).toContain("four transactions"); cleanup();
     funded = true; h.flow.mockReturnValue(new Promise(() => {})); await picked(); expect(screen.getByTestId("launch-why").querySelectorAll("li")).toHaveLength(1);
     fireEvent.click(submit()); await tick(3_100); expect(text("launch-elapsed")).toContain("Working: 3 s");
-  });
-  it("round 8, S2: what stopped it is said in the page's words, and what the flow says of the vault stays behind it", async () => {
-    const heads = ["Too many requests. Try again in 40 seconds.", "Rate limited after retries", "Upstream RPC request failed", "Failed to fetch", "The price servers are busy.", "InstructionError: custom 1", "No agreed price yet."];
-    for (const end of [GO_ON_MADE, GO_ON_BUFFERED, GO_ON_MARKET]) for (const head of heads) {
-      h.flow.mockRejectedValueOnce(new LaunchPaused(`${head} ${end}`)); await picked(); fireEvent.click(submit()); await tick(20);
-      const says = text("launch-error")!; expect(says.endsWith(` ${end}`)).toBe(true); expect(says.split(end)).toHaveLength(2); expect(says).toBe(`${friendlyRpcError(head).replace(NO_MONEY, "This step moved no money.")} ${end}`); cleanup();
-    }
-    expect([GO_ON_BUFFERED, GO_ON_MARKET].every((x) => x.includes("This press put no USDC in the vault."))).toBe(true);
   });
   it("sends what the page shows; the boxes keep it when the launch stops, and the next press sends the same", async () => {
     h.flow.mockRejectedValueOnce(new LaunchPaused("Stopped. The price feed is paid for: press Launch to go on.")); await picked(); fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "2500" } }); fireEvent.click(submit()); await tick(20);
