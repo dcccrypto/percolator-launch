@@ -38,9 +38,11 @@ export async function namesOf(ctx: AddonsContext, markets: readonly string[], un
   const list = await feedsFor(ctx.conn);
   if (!list) throw new BusyError("The list of tokens could not be read."); // feedsFor never throws: null is a list that was never readable. One that is known to be empty is a list
   // two relays that name one market differently (`split`): neither is believed here, the launch record below says which is the market's own
+  // those with a relay whose feed the list cannot speak of yet (an older copy of it cannot of any feed that it lacks): until it can, that two relays contradict each other does not end the wait. Which one is the market's own the launch record says, then only that one counts
+  const late = new Set(list.unread ?? []), waits = new Set<string>();
   // a feed that no list names still says in its own account how it counts: what was traded there is then shown per token, and never a thousand times too high
   const feeds = new Map<string, PublicKey>();
-  const take = (data: Uint8Array, own = false) => { try { const c = F.parseRelayCfg(Buffer.from(data)), k = c.market.toBase58(), n = want.has(k) ? nameOfRelay(c, list) : null, was = out.get(k); if (!n) { if (want.has(k) && c.sourceType === F.USER_MARKET.relay.sourceType && (own || !feeds.has(k))) feeds.set(k, c.sourceAccount); return; } if (own || (!was && !split.has(k))) out.set(k, n); else if (was && (was.name !== n.name || was.mint !== n.mint)) { out.delete(k); split.add(k); } } catch { /* not a relay */ } };
+  const take = (data: Uint8Array, own = false) => { try { const c = F.parseRelayCfg(Buffer.from(data)), k = c.market.toBase58(), n = want.has(k) ? nameOfRelay(c, list) : null, was = out.get(k); if (!n) { if (want.has(k) && c.sourceType === F.USER_MARKET.relay.sourceType) { if (own || !feeds.has(k)) feeds.set(k, c.sourceAccount); if (list.stale || late.has(c.sourceAccount.toBase58())) waits.add(k); else if (own) waits.delete(k); } return; } if (own || (!was && !split.has(k))) out.set(k, n); else if (was && (was.name !== n.name || was.mint !== n.mint)) { out.delete(k); split.add(k); } } catch { /* not a relay */ } };
   // the same list that the market list reads (views/read.ts), shared for a minute
   for (const r of await sharedRead(`${readsOf(ctx.conn)}gpa:relay:${prog.toBase58()}`, LEAN_SLOW_POLL_MS, () => scanAccounts(ctx.conn, prog, [{ dataSize: RELAY_CFG_SIZE }]))) take(r.account.data);
   // a list can come back short (scan.ts): what a market's launch record names is read by its address
@@ -51,7 +53,6 @@ export async function namesOf(ctx: AddonsContext, markets: readonly string[], un
   }
   const bare = [...feeds].filter(([k]) => !out.has(k)).slice(0, 100);
   if (bare.length) (await ctx.conn.getMultipleAccountsInfo(bare.map(([, at]) => at), "confirmed")).forEach((a, i) => { const unitExp = feedUnit(a); if (unitExp !== null) out.set(bare[i]![0], { name: NAMELESS, mint: null, unitExp }); });
-  const late = new Set(list.unread ?? []);
-  for (const m of want) { const n = out.get(m); const none = !n || n.name === NAMELESS; if (list.stale || (none && late.has(feeds.get(m)?.toBase58() ?? ""))) { unsure.add(m); if (none) out.delete(m); } }
+  for (const m of want) { const n = out.get(m); const none = !n || n.name === NAMELESS; if (list.stale || (none && waits.has(m))) { unsure.add(m); if (none) out.delete(m); } if (waits.has(m)) split.delete(m); }
   return out;
 }

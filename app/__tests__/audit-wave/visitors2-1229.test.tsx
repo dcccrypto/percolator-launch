@@ -30,6 +30,7 @@ import { Toaster, __clearToastsForTest } from "@/components/lean/kit/toast";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { __setEngineForTest } from "@/lib/engine/config";
 import { runPlan } from "@/lib/engine/addons/context";
+import { forgetNames } from "@/lib/engine/addons/views/known-names";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { tellAsked } from "@/lib/engine/wallet-words";
 import { resetFeedCache } from "@/lib/feeds/client";
@@ -38,7 +39,7 @@ import { fixtureLimits } from "../engine/addons/limits-fixture";
 const key = () => Keypair.generate().publicKey, wait = (ms = 60) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const prog = key(), feed = key(), mk = key(), at = mk.toBase58(), text = (id: string) => screen.getByTestId(id).textContent ?? "";
 const spoken = () => [...document.querySelectorAll('[data-testid^="toast"], [role="alert"], [role="status"]')].map((x) => x.textContent).join(" ");
-beforeEach(() => { vi.clearAllMocks(); resetFeedCache(); h.items = []; h.wallet = null; h.acct = null; h.app = { addons: { ctx: { conn: { rpcEndpoint: `x${Math.random()}`, getMultipleAccountsInfo: async (a: unknown[]) => a.map(() => null) }, dep: { feedRelay: prog } }, caps: { tokenMarkets: {} }, loaded: true } }; });
+beforeEach(() => { vi.clearAllMocks(); resetFeedCache(); forgetNames(); h.items = []; h.wallet = null; h.acct = null; h.app = { addons: { ctx: { conn: { rpcEndpoint: `x${Math.random()}`, getMultipleAccountsInfo: async (a: unknown[]) => a.map(() => null) }, dep: { feedRelay: prog } }, caps: { tokenMarkets: {} }, loaded: true } }; });
 afterEach(() => { cleanup(); act(() => __clearToastsForTest()); __setEngineForTest(null); vi.unstubAllGlobals(); vi.unstubAllEnvs(); window.localStorage.clear(); window.sessionStorage.clear(); });
 
 describe("F1: a list of tokens that was never readable is no answer, neither on the page nor in the file", () => {

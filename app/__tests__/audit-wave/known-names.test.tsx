@@ -18,36 +18,39 @@ import { companions } from "@percolator/lean";
 import { readNamed, useNamed, type Named } from "@/components/lean/app/pages/portfolio/names";
 import * as loader from "@/lib/engine/addons/loader";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
-import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { forgetNames } from "@/lib/engine/addons/views/known-names";
+import { asideOf, visibleItems, type MarketItem } from "@/lib/engine/addons/views/read";
+import { tokensPer } from "@/lib/engine/per-token";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 import { resetFeedCache } from "@/lib/feeds/client";
 
 const SEQS = Number(process.env.SEQS ?? 60), SEED = Number(process.env.SEED ?? 1), key = () => Keypair.generate().publicKey, prog = key(), REAL = Date.now;
 const rng = (seed: number) => { let a = (seed * 0x9e3779b1) >>> 0; const f = () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; return { int: (n: number) => Math.floor(f() * n), chance: (p: number) => f() < p, pick: <T,>(l: readonly T[]): T => l[Math.floor(f() * l.length)]! }; };
 /** a feed's own account: how it counts */
-const account = () => { const b = Buffer.alloc(576); b.write("PFR2", 0); b.write("PFDA", 32); b.writeInt8(-9, 38); return { data: b }; };
+const account = (unit: number) => { const b = Buffer.alloc(576); b.write("PFR2", 0); b.write("PFDA", 32); b.writeInt8(unit, 38); return { data: b }; };
 
-interface M { at: string; feed: string; name: string; /** on the list of markets */ listed: boolean; /** the name that list gives it now */ own: string | null }
+interface M { at: string; feed: string; name: string; /** how its token counts */ unit: number; /** on the list of markets, kept aside by it, or not in it */ place: "list" | "aside" | "none"; /** the name that list gives it now */ own: string | null; /** the unit that list gives it now; null = it does not say */ ownUnit: number | null }
 /** what may stand there: undefined = still coming, null = nobody knows it, "" = no name, but how it counts */
 type Know = string | null | undefined;
-/** `names`: feeds the list has. `out`: markets that are nowhere in what the chain gives. `split`: markets with a second relay that follows another token, one that every list has. `anew`: feeds that this list calls something else */
-interface Answer { kind: "full" | "unread" | "fails" | "chain fails"; names: string[]; unread: string[]; out: string[]; split: string[]; anew: string[] }
-const NONE: Answer = { kind: "fails", names: [], unread: [], out: [], split: [], anew: [] }, OTHER = "ELSE", called = (m: M, a: Pick<Answer, "anew">) => (a.anew.includes(m.feed) ? `${m.name}X` : m.name);
+/** `names`: feeds the list has. `three`: those of `split` with two such relays, for two other tokens. `out`: markets that are nowhere in what the chain gives. `split`: markets with a second relay that follows another token, one that every list has. `anew`: feeds that this list calls something else */
+interface Answer { kind: "full" | "unread" | "fails" | "chain fails"; names: string[]; unread: string[]; out: string[]; split: string[]; three: string[]; anew: string[] }
+const NONE: Answer = { kind: "fails", names: [], unread: [], out: [], split: [], three: [], anew: [] }, OTHER = "ELSE", THIRD = "THIRD", UNIT: Record<string, number> = { [OTHER]: -12, [THIRD]: -6 }, called = (m: M, a: Pick<Answer, "anew">) => (a.anew.includes(m.feed) ? `${m.name}X` : m.name);
 
 let clock = 0;
-beforeEach(() => { clock = 0; vi.spyOn(Date, "now").mockImplementation(() => REAL() + clock); resetFeedCache(); window.localStorage.clear(); h.byKey.clear(); });
+beforeEach(() => { clock = 0; vi.spyOn(Date, "now").mockImplementation(() => REAL() + clock); resetFeedCache(); forgetNames(); window.localStorage.clear(); h.byKey.clear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const world = (n: number, R: ReturnType<typeof rng>) => {
-  const all: M[] = Array.from({ length: n }, (_, i) => ({ at: key().toBase58(), feed: key().toBase58(), name: `TOK${i}`, listed: R.chance(0.5), own: null })), other = key().toBase58(), mints = new Map([...all.map((m) => m.feed), other].map((f) => [f, key().toBase58()]));
-  let broken = false; const ctx = () => ({ conn: { rpcEndpoint: "x", getMultipleAccountsInfo: async (a: unknown[]) => { if (broken) throw new Error("busy"); return a.map(account); } }, dep: { feedRelay: prog } });
-  const relay = (id: string, m: M, feed: string) => { h.byKey.set(id, { market: { toBase58: () => m.at }, sourceAccount: { toBase58: () => feed }, sourceType: companions.feedRelay.USER_MARKET.relay.sourceType }); return { m, row: { pubkey: key(), account: { data: Buffer.from(id) } } }; };
-  const rows = all.map((m, i) => relay(`a${i}`, m, m.feed)), second = all.map((m, i) => relay(`b${i}`, m, other));
-  const chain = (a: Answer) => { broken = a.kind === "chain fails"; h.relays = [...rows.filter((r) => !a.out.includes(r.m.at)), ...second.filter((r) => a.split.includes(r.m.at))].map((r) => r.row); };
+  const all: M[] = Array.from({ length: n }, (_, i) => ({ at: key().toBase58(), feed: key().toBase58(), name: `TOK${i}`, unit: R.pick([-6, -9]), place: R.pick(["list", "aside", "none"] as const), own: null, ownUnit: null })), other = key().toBase58(), third = key().toBase58(), mints = new Map([...all.map((m) => m.feed), other, third].map((f) => [f, key().toBase58()]));
+  let broken = false; const ctx = () => ({ conn: { rpcEndpoint: "x", getMultipleAccountsInfo: async (a: unknown[]) => { if (broken) throw new Error("busy"); return a.map((k) => account(all.find((m) => m.feed === String(k))?.unit ?? -6)); } }, dep: { feedRelay: prog } });
+  const relay = (id: string, m: M, feed: string) => { h.byKey.set(id, { market: { toBase58: () => m.at }, sourceAccount: { toBase58: () => feed, toString: () => feed }, sourceType: companions.feedRelay.USER_MARKET.relay.sourceType }); return { m, row: { pubkey: key(), account: { data: Buffer.from(id) } } }; };
+  const rows = all.map((m, i) => relay(`a${i}`, m, m.feed)), second = all.map((m, i) => relay(`b${i}`, m, other)), more = all.map((m, i) => relay(`c${i}`, m, third));
+  const chain = (a: Answer) => { broken = a.kind === "chain fails"; h.relays = [...rows.filter((r) => !a.out.includes(r.m.at)), ...second.filter((r) => a.split.includes(r.m.at)), ...more.filter((r) => a.three.includes(r.m.at))].map((r) => ({ r, by: R.int(1_000) })).sort((x, y) => x.by - y.by).map((x) => x.r.row); }; // the chain gives them in any order
   const reply = (a: Answer, how: number): Response => { if (a.kind === "fails") { if (how === 0) throw new TypeError("Failed to fetch"); return how === 1 ? new Response("<html>") : new Response("{}", { status: how === 2 ? 503 : 429 }); }
-    const feed = (at: string, name: string) => ({ feed: at, mint: mints.get(at), displaySymbol: name, unitExp: -6, flags: [] }); return new Response(JSON.stringify({ program: prog.toBase58(), set: "s", unread: a.unread, feeds: [feed(other, OTHER), ...all.filter((m) => a.names.includes(m.feed)).map((m) => feed(m.feed, called(m, a)))] })); };
-  const items = () => all.filter((m) => m.listed).map((m) => ({ address: { toBase58: () => m.at }, asset: m.own, official: false, label: m.own ?? `Market ${m.at.slice(0, 4)}`, ...(m.own ? { mint: mints.get(m.feed), unitExp: -6 } : {}) })) as unknown as MarketItem[];
-  /** the token whose picture belongs to what stands there */ const mintOf = (m: M, name: string) => mints.get(name === OTHER ? other : m.feed);
+    const feed = (at: string, name: string, unit: number) => ({ feed: at, mint: mints.get(at), displaySymbol: `${{ [-6]: "", [-9]: "1000", [-12]: "1M" }[unit]}${name}`, unitExp: unit, flags: [] }); return new Response(JSON.stringify({ program: prog.toBase58(), set: "s", unread: a.unread, feeds: [feed(other, OTHER, UNIT[OTHER]!), feed(third, THIRD, UNIT[THIRD]!), ...all.filter((m) => a.names.includes(m.feed)).map((m) => feed(m.feed, called(m, a), m.unit))] })); };
+  /** as the page gets it: what is on no list is kept aside by the real visibleItems */
+  const items = () => visibleItems(all.filter((m) => m.place !== "none").map((m) => ({ address: { toBase58: () => m.at }, asset: m.own, official: false, unlisted: m.place === "aside", label: m.own ?? `Market ${m.at.slice(0, 4)}`, unitExp: m.ownUnit, ...(m.own ? { mint: mints.get(m.feed) } : {}) })) as unknown as MarketItem[], null);
+  /** the token whose picture belongs to what stands there */ const mintOf = (m: M, name: string) => mints.get(name === OTHER ? other : name === THIRD ? third : m.feed);
   return { all, ctx, chain, reply, items, mintOf };
 };
 /**
@@ -55,65 +58,76 @@ const world = (n: number, R: ReturnType<typeof rng>) => {
  * question, by an answer that had read the market; else what the browser's old copy of the token list knew when it was last needed; else nobody knows it, once an answer was there that had it nowhere; else it is coming
  */
 const model = () => {
-  const said = new Map<string, { by: "read" | "copy" | "nowhere"; v: string; asked: number }[]>(); let copy: Answer | null = null;
-  const note = (m: M, by: "read" | "copy" | "nowhere", v: string, asked: number) => said.set(m.at, [...(said.get(m.at) ?? []), { by, v, asked }]);
+  const said = new Map<string, { by: "read" | "copy" | "nowhere"; v: string; asked: number; /** and how it counts */ unit: boolean }[]>(); let copy: Answer | null = null;
+  const note = (m: M, by: "read" | "copy" | "nowhere", v: string, asked: number, unit = v !== "nobody" && by !== "nowhere") => said.set(m.at, [...(said.get(m.at) ?? []), { by, v, asked, unit }]);
   return {
-    of(m: M): Know {
-      const l = said.get(m.at) ?? [], read = l.filter((x) => x.by === "read").sort((a, b) => b.asked - a.asked)[0]; if (m.own) return m.own;
-      const old = l.filter((x) => x.by === "copy").sort((a, b) => b.asked - a.asked)[0], v = (read ?? old)?.v; return v === undefined ? (l.length ? null : undefined) : v === "nobody" ? null : v;
-    },
+    /** the word that counts */
+    last(m: M) { const l = said.get(m.at) ?? [], of = (by: string) => l.filter((x) => x.by === by).sort((a, b) => b.asked - a.asked)[0]; return of("read") ?? of("copy") ?? l[0]; },
+    of(m: M): Know { if (m.own) return m.own; const x = this.last(m); return x === undefined ? undefined : x.by === "nowhere" || x.v === "nobody" ? null : x.v; },
     /** the list of markets had this name until now */
-    lost: (m: M, own: string, asked: number) => note(m, "read", own, asked + 0.5),
+    lost: (m: M, own: string, asked: number, unit: boolean) => note(m, "read", own, asked + 0.5, unit),
     /** the page is loaded anew: only the browser's copy is left */ reload: () => said.clear(),
     hear(a: Answer, asked: number, of: readonly M[]) {
       const failed = a.kind === "fails"; if (!failed) copy = a; const list = copy; if (!list) return;
-      if (a.kind === "chain fails" && of.some((m) => !a.out.includes(m.at) && !list.names.includes(m.feed) && !a.split.includes(m.at))) return; // how one of them counts could not be read: there is no answer at all
+      if (a.kind === "chain fails" && of.some((m) => !a.out.includes(m.at) && !list.names.includes(m.feed) && (!a.split.includes(m.at) || a.three.includes(m.at)))) return; // how one of them counts could not be read: there is no answer at all
       for (const m of of) {
         const there = !a.out.includes(m.at), named = there && list.names.includes(m.feed), by = failed ? "copy" as const : "read" as const;
-        if (a.split.includes(m.at)) note(m, by, named ? "nobody" : OTHER, asked); /* two relays: they contradict each other only when the list knows both */ else if (named) note(m, by, called(m, list), asked);
+        const two = named || a.three.includes(m.at);
+        if (a.split.includes(m.at) && (!two || named || !(failed || list.unread.includes(m.feed)))) note(m, by, !two ? OTHER : named ? "nobody" : "", asked); /* relays contradict each other only when the list knows two of them, and that is a word only while it can speak of the market's own */ else if (a.split.includes(m.at)) continue; else if (named) note(m, by, called(m, list), asked);
         else if (failed || (there && a.unread.includes(m.feed))) continue; // nothing is said about this one
         else if (there) note(m, "read", "", asked); else note(m, "nowhere", "", asked);
       }
     },
   };
 };
-const word = (m: M, v: Know): string => (v ? `${v} 1` : v === undefined ? "Loading… …" : `${m.listed ? "Unnamed market" : "Older market"} ${v === "" ? "0.001" : "–"}`);
-const stands = (m: M, named: Named): string => { const n = named(m.at); return `${n.name} ${n.per !== null ? (n.per === 1n ? "1" : "0.001") : n.pending ? "…" : "–"}`; };
+const word = (m: M, v: Know): string => v || (v === undefined ? "Loading…" : m.place === "none" ? "Older market" : "Unnamed market");
+const figure = (n: ReturnType<Named>): string => (n.per !== null ? `x${n.per}` : n.pending ? "…" : "–");
 const draw = (R: ReturnType<typeof rng>, all: readonly M[]): Answer => {
   const kind = R.pick(["full", "full", "unread", "unread", "fails", "fails", "chain fails"] as const), some = (p: number) => all.filter(() => R.chance(p)), names = some(0.6).map((m) => m.feed), rest = all.map((m) => m.feed).filter((f) => !names.includes(f)), out = R.chance(0.25) ? some(0.5).map((m) => m.at) : [];
-  return { kind, names, unread: kind === "unread" ? rest.filter(() => R.chance(0.8)) : [], out, split: all.filter((m) => !out.includes(m.at) && R.chance(0.12)).map((m) => m.at), anew: some(0.2).map((m) => m.feed) };
+  const split = all.filter((m) => !out.includes(m.at) && R.chance(0.2)).map((m) => m.at); return { kind, names, unread: kind === "unread" ? rest.filter(() => R.chance(0.8)) : [], out, split, three: split.filter(() => R.chance(0.6)), anew: some(0.2).map((m) => m.feed) };
 };
 
 describe("what is known stays known", () => {
   it(`${SEQS} drawn sequences: the page and the file say what the answers so far allow, and nothing else`, async () => {
     const met = new Map<string, number>(), meet = (k: string) => met.set(k, (met.get(k) ?? 0) + 1), rest = (ms: number) => new Promise((y) => setTimeout(y, ms)), dead = async () => { throw new TypeError("Failed to fetch"); };
     for (let s = 0; s < SEQS; s++) {
-      const R = rng(SEED * 1_000 + s), w = world(1 + R.int(3), R), truth = model(), log: string[] = [], twin = R.chance(0.3); let ctx: unknown = w.ctx(), items = w.items(), markets = w.all.map((m) => m.at), named!: Named, again!: () => Promise<unknown>, asked = 0;
-      resetFeedCache(); window.localStorage.clear(); h.app = { addons: { ctx, loaded: true } };
-      const Page = () => { named = useNamed(ctx as never, items, markets); const { mutate } = useSWRConfig(); again = () => mutate(() => true); return null; }, Twin = () => { useNamed(ctx as never, items, [w.all[0]!.at]); return null; }; // another part of the page, with a shorter list
+      const R = rng(SEED * 1_000 + s), w = world(1 + R.int(3), R), truth = model(), log: string[] = [], twin = R.chance(0.3); /** a market that only the other part has: the two never ask the very same question here (then SWR leaves it to the one that asked first; the rows with a clock have that) */ const beside = key().toBase58(); let ctx: unknown = w.ctx(), items = w.items(), markets = w.all.map((m) => m.at), named!: Named, again!: () => Promise<unknown>, asked = 0;
+      resetFeedCache(); forgetNames(); window.localStorage.clear(); h.app = { addons: { ctx, loaded: true } };
+      const Page = () => { named = useNamed(ctx as never, items, markets); const { mutate } = useSWRConfig(); again = () => mutate(() => true); return <>{w.all.map((m) => named(m.at).name)}</>; }, Twin = () => { const n = useNamed(ctx as never, items, [w.all[0]!.at, beside]); return <>{n(w.all[0]!.at).name}</>; }; // another part of the page, with a shorter list
       const cache = new Map(), ui = () => <SWRConfig value={{ provider: () => cache, dedupingInterval: 0, shouldRetryOnError: false }}>{twin ? <Twin /> : null}<Page /></SWRConfig>;
       /** those that the page has to ask for: the list gives them no name. Without one there is no question */
       const open = () => w.all.filter((m) => !m.own), keys = () => [...open().map((m) => m.at), ...markets.slice(w.all.length)].join(), 
-        /** the other part's own question, asked a moment before: about fewer markets, so it can have an answer where the longer one has none */ short = () => (twin ? open().filter((m) => m.listed || m === w.all[0]) : []),
-        hear = (a: Answer, n: number, of = open(), too = short()) => { if (too.length) truth.hear(a, n - 0.25, too); if (of.length || markets.length > w.all.length) truth.hear(a, n, of); };
+        /** the other part's own question, asked a moment before: about fewer markets, so it can have an answer where the longer one has none */ short = () => (twin ? open().filter((m) => m.place === "list" || m === w.all[0]) : []),
+        hear = (a: Answer, n: number, of: M[] | null = open(), too: M[] | null = twin ? short() : null) => { if (too) truth.hear(a, n - 0.25, too); if (of && (of.length || markets.length > w.all.length)) truth.hear(a, n, of); };
       const answers = (a: Answer, how: number) => { w.chain(a); vi.stubGlobal("fetch", async () => w.reply(a, how)); };
-      const names = (l: string[], by: "feed" | "at") => l.map((x) => w.all.find((m) => m[by] === x)!.name).join() || "-", tell = (a: Answer) => `${a.kind} | names ${names(a.names, "feed")} | unread ${names(a.unread, "feed")} | nowhere ${names(a.out, "at")} | two relays ${names(a.split, "at")} | called anew ${names(a.anew, "feed")}`;
-      const look = (what: string) => { log.push(what); for (const m of w.all) { const want = word(m, truth.of(m)); expect(stands(m, named), `seed ${SEED} sequence ${s}${twin ? " (two parts)" : ""}, ${m.name}${m.listed ? " (listed)" : ""} after:\n${log.join("\n")}`).toBe(want); if (/^(TOK|ELSE)/.test(want)) expect(named(m.at).mint).toBe(w.mintOf(m, want.split(" ")[0]!)); meet(want.replace(/(TOK\dX?|ELSE)( \(4k3D\))?/, "a name")); } };
+      const names = (l: string[], by: "feed" | "at") => l.map((x) => w.all.find((m) => m[by] === x)!.name).join() || "-", tell = (a: Answer) => `${a.kind} | names ${names(a.names, "feed")} | unread ${names(a.unread, "feed")} | nowhere ${names(a.out, "at")} | two relays ${names(a.split, "at")} | three ${names(a.three, "at")} | called anew ${names(a.anew, "feed")}`;
+      /** what stood there last, and how it counted */ const stood = new Map<string, ReturnType<Named>>(); /** those of which somebody said how they count, and of which the market itself did while it had no name */ const ever = new Set<string>(), itself = new Set<string>();
+      const holds = (from: Named, where: string) => { for (const m of w.all) {
+        const v = truth.of(m), want = word(m, v), n = from(m.at), at = `${where}, seed ${SEED} sequence ${s}${twin ? " (two parts)" : ""}, ${m.name} (${m.place}) after:\n${log.join("\n")}`, token = /^(TOK|ELSE|THIRD)/.test(want), was = stood.get(m.at); expect(n.name, at).toBe(want); if (token) expect(n.mint, at).toBe(w.mintOf(m, want));
+        // a true pair: the unit of the token that stands there, or what the market itself says
+        if (!m.own && m.ownUnit !== null) itself.add(m.at); const right = [...(UNIT[want] ? [UNIT[want]!] : [m.unit]), ...(itself.has(m.at) ? [m.unit] : [])].map((u) => tokensPer({ unitExp: u })); if (n.per !== null) expect(right, at).toContain(n.per);
+        // and what was said of it, or stood there, is still known: only relays that contradict each other take it away
+        const last = truth.last(m), said = m.ownUnit !== null || (!m.own && !!last?.unit); if (said) { ever.add(m.at); expect(n.per, at).not.toBeNull(); } else if (!ever.has(m.at)) expect(n.per, at).toBeNull(); else if (was && was.per !== null && (m.own || last?.v !== "nobody") && (was.mint === n.mint || !was.mint)) expect(n.per, at).toBe(was.per);
+        stood.set(m.at, n); meet(`${token ? "a name" : want} ${figure(n)}`); if (m.place === "aside") meet(token ? "aside, a name" : "aside, none");
+      } };
+      const look = (what: string) => { log.push(what); holds(named, "the page"); };
       answers(NONE, 0); let r = render(ui()); await act(() => rest(2)); look("nothing yet");
       for (let i = 0; i < 9; i++) {
-        const step = R.pick(["ask", "ask", "ask", "late", "list", "away", "moved", "new page", "reload", "file"] as const); clock += 11_000;
+        const step = R.pick(["ask", "ask", "ask", "late", "list", "list", "drawn", "away", "moved", "new page", "reload", "file"] as const); clock += 11_000;
+        if (step === "drawn") { for (let k = 0; k < 3; k++) { items = w.items(); act(() => r.rerender(ui())); look("only drawn again"); } continue; }
         if (step === "away") { // the way to the chain is lost for a while, and made anew
           const was = ctx; ctx = null; h.app = { addons: { ctx: null, loaded: R.chance(0.5), retrying: true } }; r.rerender(ui()); look("no way to the chain"); ctx = R.chance(0.5) ? was : w.ctx(); h.app = { addons: { ctx, loaded: true } }; answers(NONE, 0); await act(async () => { r.rerender(ui()); await rest(2); }); hear(NONE, ++asked); look("the way is there again, the list is not"); continue;
         }
         if (step === "list") { // the list of markets gives a name, another one, or loses it; whoever has none then is asked for
-          const a = draw(R, w.all), before = keys(); answers(a, R.int(4)); for (const m of w.all.filter((x) => x.listed)) { const own = R.pick([null, null, m.name, `${m.name} (4k3D)`]); if (m.own && !own) truth.lost(m, m.own, asked); m.own = own; } items = w.items(); await act(async () => { r.rerender(ui()); await rest(3); }); const told = `the list of markets: ${w.all.map((m) => `${m.name} ${m.own ?? "without a name"}`).join()}`;
-          if (keys() !== before && keys()) { hear(a, ++asked); look(`${told}. Then ${tell(a)}`); } else look(told); continue;
+          const a = draw(R, w.all), before = keys(), shorter = () => short().map((m) => m.at).join(), wasShort = shorter(); answers(a, R.int(4)); for (const m of w.all) { if (R.chance(0.3)) m.place = R.pick(["list", "aside", "none"] as const); const there = m.place !== "none", own = there ? R.pick([null, null, m.name, `${m.name} (4k3D)`]) : null; if (m.own && !own) truth.lost(m, m.own, asked, stood.get(m.at)!.per !== null); m.own = own; m.ownUnit = there && R.chance(own ? 0.7 : 0.4) ? m.unit : null; } items = w.items(); await act(async () => { r.rerender(ui()); await rest(3); }); const told = `the list of markets: ${w.all.map((m) => `${m.name} ${m.place} ${m.own ?? "without a name"} ${m.ownUnit}`).join()}`;
+          const long = keys() !== before && !!keys(), brief = twin && shorter() !== wasShort; // each part asks when its own question is another one
+          if (long || brief) { hear(a, ++asked, long ? open() : null, brief ? short() : null); look(`${told}. Then ${tell(a)}`); } else look(told); continue;
         }
         if (step === "late") { // two questions out at once, the first one answered last. Each has its own answer of the list and of the chain
-          const first = draw(R, w.all), second = draw(R, w.all), how = R.int(4), of = open(), too = short(), any = !!keys(); w.chain(second); let go!: () => void; const gate = new Promise<void>((y) => { go = y; });
+          const first = draw(R, w.all), second = draw(R, w.all), how = R.int(4), of = keys() ? open() : null, too = twin ? short() : null; w.chain(second); let go!: () => void; const gate = new Promise<void>((y) => { go = y; });
           vi.stubGlobal("fetch", async () => { await gate; return w.reply(first, how); }); let one!: Promise<unknown>; act(() => { one = again(); }); const n = ++asked; await act(() => rest(1)); clock += 11_000;
-          vi.stubGlobal("fetch", async () => w.reply(second, how)); markets = [...markets, key().toBase58()]; await act(async () => { r.rerender(ui()); await rest(3); }); hear(second, ++asked, open(), []); look(`asked twice, the second answers: ${tell(second)}`);
-          w.chain(first); await act(async () => { go(); await one; await rest(1); }); if (any) hear(first, n, of, too); r.rerender(ui()); look(`then the first: ${tell(first)}`); continue;
+          vi.stubGlobal("fetch", async () => w.reply(second, how)); markets = [...markets, key().toBase58()]; await act(async () => { r.rerender(ui()); await rest(3); }); hear(second, ++asked, open(), null); look(`asked twice, the second answers: ${tell(second)}`);
+          w.chain(first); await act(async () => { go(); await one; await rest(1); }); hear(first, n, of, too); r.rerender(ui()); look(`then the first: ${tell(first)}`); continue;
         }
         const a = draw(R, w.all), how = R.int(4);
         if (step === "moved") { // the way to the chain is made anew while a question is out
@@ -121,9 +135,9 @@ describe("what is known stays known", () => {
           ctx = w.ctx(); h.app = { addons: { ctx, loaded: true } }; r.rerender(ui()); look("the way is made anew, a question is out"); await act(async () => { go(); await one; await rest(1); }); hear(a, n); look(`its answer: ${tell(a)}`); continue;
         }
         answers(a, how);
-        if (step === "file") { const f = await readNamed(ctx as never, items, w.all.map((m) => m.at)).catch(() => null); if (open().length) truth.hear(a, ++asked, open()); const can = open().every((m) => truth.of(m) !== undefined); expect(!!f, `a file, seed ${SEED} sequence ${s}, after:\n${[...log, tell(a)].join("\n")}`).toBe(can); if (f) for (const m of w.all) expect(stands(m, f)).toBe(word(m, truth.of(m))); meet(can ? "a file" : "no file"); r.rerender(ui()); look(`a file: ${tell(a)}`); continue; }
+        if (step === "file") { const f = await readNamed(ctx as never, items, w.all.map((m) => m.at)).catch(() => null); if (open().length) truth.hear(a, ++asked, open()); const can = open().every((m) => truth.of(m) !== undefined); expect(!!f, `a file, seed ${SEED} sequence ${s}, after:\n${[...log, tell(a)].join("\n")}`).toBe(can); if (f) { log.push(`the file: ${tell(a)}`); holds(f, "the file"); } meet(can ? "a file" : "no file"); r.rerender(ui()); look(`a file: ${tell(a)}`); continue; }
         if (step === "reload") { // nothing is left but what the browser keeps
-          r.unmount(); resetFeedCache(); cache.clear(); ctx = w.ctx(); h.app = { addons: { ctx, loaded: true } }; truth.reload(); await act(async () => { r = render(ui()); await rest(4); }); hear(a, ++asked); look(`loaded anew: ${tell(a)}`); continue;
+          r.unmount(); resetFeedCache(); forgetNames(); stood.clear(); ever.clear(); itself.clear(); cache.clear(); ctx = w.ctx(); h.app = { addons: { ctx, loaded: true } }; truth.reload(); await act(async () => { r = render(ui()); await rest(4); }); hear(a, ++asked); look(`loaded anew: ${tell(a)}`); continue;
         }
         if (step === "new page") { r.unmount(); await act(async () => { r = render(ui()); await rest(4); }); hear(a, ++asked); look(`another page: ${tell(a)}`); continue; }
         await act(async () => { await again(); }); hear(a, ++asked); look(tell(a));
@@ -131,7 +145,81 @@ describe("what is known stays known", () => {
       r.unmount();
     }
     process.stderr.write(`what stood there: ${[...met].sort().map(([k, n]) => `${k}: ${n}`).join("; ")}\n`);
-    for (const k of ["a name 1", "Loading… …", "Older market 0.001", "Unnamed market 0.001", "Older market –", "Unnamed market –", "a file", "no file"]) if (SEQS >= 60) expect(met.get(k) ?? 0, k).toBeGreaterThan(0);
+    for (const k of ["a name x1", "a name x1000", "a name x1000000", "a name –", "Loading… …", "Loading… x1000", "Older market x1000", "Unnamed market x1000", "Older market –", "Unnamed market –", "aside, a name", "aside, none", "a file", "no file"]) if (SEQS >= 60) expect(met.get(k) ?? 0, k).toBeGreaterThan(0);
+  }, 120_000);
+});
+
+/** each of the findings by itself */
+describe("what the page has drawn is known, and other relays do not end the wait", () => {
+  const show = (w: ReturnType<typeof world>, a: Answer) => {
+    w.chain(a); vi.stubGlobal("fetch", async () => w.reply(a, 2)); const ctx = w.ctx() as never, one = w.all[0]!, P = { provider: () => cache, shouldRetryOnError: false }, cache = new Map(); h.app = { addons: { ctx, loaded: true } }; let named!: Named, items = w.items();
+    const X = () => { named = useNamed(ctx, items, [one.at]); return <>{named(one.at).name}</>; }, ui = () => <SWRConfig value={P}><X /></SWRConfig>, r = render(ui()), wait = () => act(async () => { await new Promise((y) => setTimeout(y, 10)); });
+    return { one, wait, says: () => named(one.at), list: async (to: Partial<M>) => { Object.assign(one, to); items = w.items(); r.rerender(ui()); await wait(); }, file: () => readNamed(ctx, items, [one.at]).then((f) => f(one.at).name, () => "no file") };
+  };
+  it.each((["aside", "list"] as const).flatMap((place) => ([place, "none"] as const).flatMap((then) => (["unread", "fails"] as const).map((kind) => [place, then, kind] as const))))("a name of a market (%s) stays when it is there without one, or gone (%s), and the list of tokens says nothing (%s)", async (place, then, kind) => {
+    const w = world(1, rng(1)), one = w.all[0]!; Object.assign(one, { place, own: "RAY", unit: -9, ownUnit: -9 }); expect(!!asideOf(w.items(), one.at)).toBe(place === "aside"); const p = show(w, { ...NONE, kind, unread: [one.feed] }); await p.wait(); expect(p.says()).toMatchObject({ name: "RAY", per: 1_000n });
+    await p.list({ place: then, own: null, ownUnit: null }); expect(p.says()).toMatchObject({ name: "RAY", per: 1_000n }); expect(await p.file()).toBe("RAY");
+  });
+  it("how a market without a name counts is known too, once it was drawn", async () => {
+    const w = world(1, rng(1)), one = w.all[0]!; Object.assign(one, { place: "list", own: null, unit: -9, ownUnit: -9 }); const p = show(w, { ...NONE, kind: "unread", unread: [one.feed] }); await p.wait(); expect(p.says()).toMatchObject({ name: "Loading…", per: 1_000n, pending: true });
+    await p.list({ ownUnit: null }); expect(p.says()).toMatchObject({ name: "Loading…", per: 1_000n }); await p.list({ place: "none" }); expect(p.says()).toMatchObject({ name: "Loading…", per: 1_000n }); await p.list({ place: "list", own: "RAY" }); expect(p.says()).toMatchObject({ name: "RAY", per: 1_000n });
+    // gone from the list, and nobody knows it
+    cleanup(); forgetNames(); resetFeedCache(); Object.assign(one, { place: "list", own: null, ownUnit: -9 }); const q = show(w, { ...NONE, kind: "full", out: [one.at] }); await q.wait(); await q.list({ place: "none", ownUnit: null }); expect(q.says()).toMatchObject({ name: "Older market", per: 1_000n }); expect(q.says().pending).toBeUndefined();
+  });
+  it("an older copy of the token list in which two relays contradict each other does not take away how a market counts", async () => {
+    const w = world(1, rng(1)), one = w.all[0]!, copy = { ...NONE, names: [one.feed], split: [one.at] }; Object.assign(one, { place: "list", own: null, unit: -9, ownUnit: -9 }); window.localStorage.setItem("percolator:lean:feeds:v1", await w.reply({ ...copy, kind: "full" }, 0).text());
+    const p = show(w, copy); await p.wait(); await p.list({ ownUnit: null }); expect(p.says()).toMatchObject({ name: "Unnamed market", per: 1_000n });
+  });
+  it("a name stays while the list of markets itself is being read again", () => {
+    const w = world(1, rng(1)), one = w.all[0]!, ctx = w.ctx() as never; Object.assign(one, { place: "list", own: "RAY", unit: -9, ownUnit: -9 }); h.app = { addons: { ctx, loaded: true } }; vi.stubGlobal("fetch", async () => w.reply(NONE, 2));
+    let named!: Named; const X = ({ items }: { items?: MarketItem[] }) => { named = useNamed(ctx, items, [one.at]); return <>{named(one.at).name}</>; }, r = render(<X items={w.items()} />); r.rerender(<X />); expect(named(one.at)).toMatchObject({ name: "RAY", per: 1_000n, mint: w.mintOf(one, "RAY") }); expect(named(key().toBase58())).toMatchObject({ name: "Loading…", pending: true });
+  });
+  it("two relays of others contradict each other: no word while the list cannot speak of the market's own feed, one when it can", async () => {
+    const w = world(1, rng(1)), one = w.all[0]!, two = { ...NONE, kind: "unread" as const, split: [one.at], three: [one.at] }; one.place = "none"; const p = show(w, { ...two, unread: [one.feed] }); await p.wait(); expect(p.says()).toMatchObject({ name: "Loading…", pending: true }); expect(await p.file()).toBe("no file");
+    // the same with an older copy of the list, which does not have that feed at all
+    cleanup(); forgetNames(); resetFeedCache(); window.localStorage.setItem("percolator:lean:feeds:v1", await w.reply({ ...two, kind: "full" }, 0).text()); const o = show(w, { ...two, kind: "fails" }); await o.wait(); expect(o.says()).toMatchObject({ name: "Loading…", pending: true }); expect(await o.file()).toBe("no file");
+    cleanup(); forgetNames(); resetFeedCache(); const q = show(w, { ...two, kind: "full" }); await q.wait(); expect(q.says().name).toBe("Older market"); expect(await q.file()).toBe("Older market");
+  });
+});
+
+/** the clock runs, and the page is drawn again and again, as a page with a price on it is: that must not put off the next question */
+describe("a page that is drawn all the time still asks", () => {
+  const MIN = 60_000, on = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  /** the app's own page, with a second part that asks too. `draw` draws it again as a new price does, `asks` are the times of the questions */
+  const open = (w: ReturnType<typeof world>, now: () => Answer, two = false) => {
+    const asks: number[] = [], shown = new Set<string>(); vi.stubGlobal("fetch", async () => { asks.push(Date.now()); return w.reply(now(), 0); }); w.chain(now()); const ctx = w.ctx() as never; h.app = { addons: { ctx, loaded: true } };
+    let named!: Named; const all = w.all.map((m) => m.at), P = { provider: () => cache }, cache = new Map(), Page = ({ of }: { of: string[] }) => { const n = useNamed(ctx, w.items(), of); if (of === all) named = n; return <>{of.map((k) => n(k).name).join()}</>; }, ui = () => <SWRConfig value={P}>{two ? <Page of={[all[0]!]} /> : null}<Page of={all} /></SWRConfig>;
+    const r = render(ui()); return { asks, shown, draw: () => act(() => r.rerender(ui())), name: (m: M) => named(m.at).name, unmount: () => r.unmount() };
+  };
+  beforeEach(() => { vi.useFakeTimers(); vi.mocked(Date.now).mockRestore?.(); }); afterEach(() => { vi.useRealTimers(); });
+  it.each((["unread", "nowhere", "older copy", "fails"] as const).flatMap((first) => [3, 30].flatMap((every) => (["list", "aside", "none"] as const).map((place) => [first, every, place] as const))))("first %s, drawn every %i s for 30 minutes (%s): asked once a minute, and the name is there a minute after the list has it", async (first, every, place) => {
+    const w = world(1, rng(1)), one = w.all[0]!; one.place = place; const full: Answer = { ...NONE, kind: "full", names: [one.feed] }, short: Answer = { unread: { ...NONE, kind: "unread" as const, unread: [one.feed] }, nowhere: { ...NONE, kind: "full" as const, out: [one.at] }, "older copy": NONE, fails: NONE }[first];
+    if (first === "older copy") window.localStorage.setItem("percolator:lean:feeds:v1", await w.reply({ ...full, anew: [one.feed] }, 0).text());
+    let now = short; const p = open(w, () => now, true); await on(1_000); const none = place === "none" ? "Older market" : "Unnamed market", want = { unread: "Loading…", nowhere: none, "older copy": `${one.name}X`, fails: "Loading…" }[first]; expect(p.name(one)).toBe(want);
+    const go = async (ms: number) => { for (let t = 0; t < ms; t += every * 1_000) { await on(every * 1_000); p.draw(); } }; await go(15 * MIN); expect(p.name(one)).toBe(want); const gaps = p.asks.slice(1).map((t, i) => t - p.asks[i]!); expect(Math.max(...gaps, Date.now() - p.asks.at(-1)!)).toBeLessThanOrEqual(MIN + 2_000); expect(p.asks.length).toBeLessThan(24);
+    now = full; w.chain(now); await go(MIN + every * 1_000); expect(p.name(one)).toBe(one.name); const last = p.asks.length; await go(14 * MIN); expect(p.name(one)).toBe(one.name); expect(p.asks.length).toBeLessThanOrEqual(last + 1);
+  });
+  it("two parts with the same question: the one that asked is at another question when it fails, and then leaves. The other one asks on", async () => {
+    const w = world(1, rng(1)), one = w.all[0]!, far = key().toBase58(), full: Answer = { ...NONE, kind: "full", names: [one.feed] }; one.place = "none"; let now = NONE, go!: () => void; const gate = new Promise<void>((y) => { go = y; }), asks: number[] = []; w.chain(full); vi.stubGlobal("fetch", async () => { asks.push(Date.now()); await gate; return w.reply(now, 2); });
+    const ctx = w.ctx() as never, cache = new Map(), P = { provider: () => cache }; h.app = { addons: { ctx, loaded: true } }; let named!: Named; const Part = ({ of, last }: { of: string[]; last?: boolean }) => { const n = useNamed(ctx, [], of); if (last) named = n; return <>{of.map((k) => n(k).name)}</>; }, ui = (first: string[] | null) => <SWRConfig value={P}>{first ? <Part key="a" of={first} /> : null}<Part key="b" of={[one.at]} last /></SWRConfig>;
+    const r = render(ui([one.at])); await on(100); r.rerender(ui([one.at, far])); await on(100); go(); await on(100); r.rerender(ui(null)); const n = asks.length; await on(10 * MIN); expect(asks.length - n).toBeGreaterThanOrEqual(9); now = full; await on(MIN + 1_000); expect(named(one.at).name).toBe(one.name);
+  });
+  it("an answer ends the row of failed questions: the next one that fails is again followed by one soon", async () => {
+    const w = world(1, rng(1)), one = w.all[0]!; one.place = "none"; let now = NONE; const p = open(w, () => now), sec = async (n: number) => { for (let i = 0; i < n; i++) await on(1_000); }; await sec(40); now = { ...NONE, kind: "unread", unread: [one.feed] }; await sec(100); window.localStorage.clear(); resetFeedCache(); now = NONE; const n = p.asks.length; await sec(80); expect(p.asks.length).toBeGreaterThan(n + 1); expect(p.asks[n + 1]! - p.asks[n]!).toBeLessThan(20_000);
+  });
+  it("after a failed question the next ones come soon, and none while nobody looks", async () => {
+    const w = world(1, rng(1)); w.all[0]!.place = "none"; const p = open(w, () => NONE), t0 = Date.now(); for (let i = 0; i < 80; i++) await on(1_000); /* asked after 5, 10, 20 and 40 s; the list's own client keeps a failed answer for 10 s, so the one after 5 s does not reach the server */ expect(p.asks.map((t) => Math.round((t - t0) / 1_000))).toEqual([0, 16, 36, 76]);
+    const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden"); const n = p.asks.length; for (let i = 0; i < 20; i++) await on(30_000); expect(p.asks.length).toBe(n); seen.mockReturnValue("visible"); await on(MIN + 1_000); expect(p.asks.length).toBeGreaterThan(n);
+  });
+  it("40 drawn sequences of 20 minutes, drawn at any time: a name that every answer has is there within two minutes, and none that stood there goes", async () => {
+    let looks = 0, late = 0; for (let s = 0; s < 40; s++) {
+      const R = rng(SEED * 5_000 + s), w = world(1 + R.int(3), R), /** what the list lacks it cannot speak of yet: a full list without a feed is an answer, and that one is not asked again */ next = (): Answer => { const a = draw(R, w.all); return { ...a, unread: w.all.map((m) => m.feed).filter((f) => !a.names.includes(f)), split: [], three: [], anew: [] }; }; resetFeedCache(); forgetNames(); window.localStorage.clear(); let now: Answer = next(), full = 0; const p = open(w, () => now, R.chance(0.4)), knew = new Set<M>();
+      for (let t = 1; t <= 240; t++) { await on(5_000); if (R.chance(0.6)) p.draw(); full = now.kind === "full" && w.all.every((m) => now.names.includes(m.feed) && !now.out.includes(m.at)) ? full + 5_000 : 0;
+        for (const m of w.all) { looks++; const n = p.name(m), at = `seed ${SEED} sequence ${s}, ${m.name} after ${t * 5} s`; expect([m.name, "Loading…", "Older market", "Unnamed market"], at).toContain(n); if (knew.has(m)) expect(n, at).toBe(m.name); if (n === m.name) knew.add(m); if (full >= 125_000) { late++; expect(n, at).toBe(m.name); } }
+        if (t % 40 === 0) { now = next(); if (R.chance(0.4)) now = { ...NONE, kind: "full", names: w.all.map((m) => m.feed) }; w.chain(now); for (const m of w.all) if (R.chance(0.2)) m.place = R.pick(["list", "aside", "none"] as const); p.draw(); full = 0; } }
+      p.unmount();
+    }
+    process.stderr.write(`looks: ${looks}, of them ${late} with a list that has had the name for two minutes\n`); expect(late).toBeGreaterThan(200);
   }, 120_000);
 });
 
@@ -147,10 +235,10 @@ describe("a load that is still being tried is no answer", () => {
     const a = key(), b = key().toBase58(); h.app = { addons }; const items = [{ address: a, asset: null, official: false, label: "Market 7xKq…1a" }] as unknown as MarketItem[]; let named!: Named; const X = () => { named = useNamed(null, items, [a.toBase58(), b]); return null; }; render(<X />); expect([named(a.toBase58()).name, named(b).name]).toEqual([listed, other]);
   });
   it("a short answer is asked for again by the page itself, a name is not", async () => {
-    const w = world(1, rng(1)), one = w.all[0]!, short: Answer = { kind: "unread", names: [], unread: [one.feed], out: [], split: [], anew: [] }; w.chain(short);
+    const w = world(1, rng(1)), one = w.all[0]!, short: Answer = { kind: "unread", names: [], unread: [one.feed], out: [], split: [], three: [], anew: [] }; w.chain(short);
     vi.useFakeTimers(); try { let n = 0, a: Answer = short; vi.stubGlobal("fetch", async () => { n++; return w.reply(a, 0); }); const ctx = w.ctx() as never; h.app = { addons: { ctx, loaded: true } }; let named!: Named; const X = () => { named = useNamed(ctx, [], [one.at]); return null; };
       const on = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); }); render(<SWRConfig value={{ provider: () => new Map() }}><X /></SWRConfig>); await on(50); expect(named(one.at).name).toBe("Loading…"); const first = n; await on(LEAN_SLOW_POLL_MS + 100); expect(n).toBeGreaterThan(first); expect(named(one.at).name).toBe("Loading…");
-      a = { kind: "full", names: [one.feed], unread: [], out: [], split: [], anew: [] }; await on(LEAN_SLOW_POLL_MS + 100); expect(named(one.at).name).toBe(one.name); const last = n; await on(3 * LEAN_SLOW_POLL_MS); expect(n).toBe(last);
+      a = { kind: "full", names: [one.feed], unread: [], out: [], split: [], three: [], anew: [] }; await on(LEAN_SLOW_POLL_MS + 100); expect(named(one.at).name).toBe(one.name); const last = n; await on(3 * LEAN_SLOW_POLL_MS); expect(n).toBe(last);
     } finally { vi.useRealTimers(); }
   });
   it("after an hour without the list of tokens it is still asked for about once a minute, and the name is there a minute after the list is", async () => {
@@ -160,14 +248,14 @@ describe("a load that is still being tried is no answer", () => {
     } finally { vi.useRealTimers(); }
   });
   it("what the list of markets called it last counts, also when an answer that was asked for before that comes later", async () => {
-    const w = world(1, rng(1)), one = w.all[0]!; Object.assign(one, { listed: true }); const ctx = w.ctx() as never; h.app = { addons: { ctx, loaded: true } }; let named!: Named, items = w.items(); const X = () => { named = useNamed(ctx, items, [one.at]); return null; }, ui = () => <SWRConfig value={{ provider: () => cache, dedupingInterval: 0, shouldRetryOnError: false }}><X /></SWRConfig>, cache = new Map(), calls = (own: string | null) => { one.own = own; items = w.items(); };
+    const w = world(1, rng(1)), one = w.all[0]!; Object.assign(one, { place: "list", unit: -6, ownUnit: -6 }); const ctx = w.ctx() as never; h.app = { addons: { ctx, loaded: true } }; let named!: Named, items = w.items(); const X = () => { named = useNamed(ctx, items, [one.at]); return <>{named(one.at).name}</>; }, ui = () => <SWRConfig value={{ provider: () => cache, dedupingInterval: 0, shouldRetryOnError: false }}><X /></SWRConfig>, cache = new Map(), calls = (own: string | null) => { one.own = own; items = w.items(); };
     const full: Answer = { ...NONE, kind: "full", names: [one.feed] }; w.chain(full); let go!: () => void; const gate = new Promise<void>((y) => { go = y; }); vi.stubGlobal("fetch", async () => { await gate; return w.reply(full, 0); }); const r = render(ui()); await act(async () => { await Promise.resolve(); });
     calls("TOK0"); r.rerender(ui()); expect(named(one.at).name).toBe("TOK0"); calls("TOK0 (4k3D)"); r.rerender(ui()); clock += 11_000; vi.stubGlobal("fetch", async () => w.reply(NONE, 2)); calls(null); await act(async () => { r.rerender(ui()); await new Promise((y) => setTimeout(y, 3)); }); expect(named(one.at).name).toBe("TOK0 (4k3D)");
     await act(async () => { go(); await new Promise((y) => setTimeout(y, 3)); }); r.rerender(ui()); expect(named(one.at).name).toBe("TOK0 (4k3D)");
   });
   it("a name that the list of markets itself gave stays, when the list comes back without it", async () => {
     const a = key(), at = a.toBase58(), item = (asset: string | null) => [{ address: a, asset, official: false, unitExp: -6, mint: "M", label: asset ?? "Market 7xKq…1a" }] as unknown as MarketItem[]; h.relays = []; vi.stubGlobal("fetch", async () => new Response("{}", { status: 503 })); const ctx = { conn: { rpcEndpoint: "x", getMultipleAccountsInfo: async () => [] }, dep: { feedRelay: prog } } as never; h.app = { addons: { ctx, loaded: true } };
-    let named!: Named; const X = ({ items }: { items: MarketItem[] }) => { named = useNamed(ctx, items, [at]); return null; }, r = render(<X items={item("RAY")} />); expect(named(at).name).toBe("RAY"); r.rerender(<X items={item(null)} />); expect(named(at)).toMatchObject({ name: "RAY", per: 1n }); await act(async () => { await new Promise((y) => setTimeout(y, 20)); }); expect(named(at).name).toBe("RAY");
+    let named!: Named; const X = ({ items }: { items: MarketItem[] }) => { named = useNamed(ctx, items, [at]); return <>{named(at).name}</>; }, r = render(<X items={item("RAY")} />); expect(named(at).name).toBe("RAY"); r.rerender(<X items={item(null)} />); expect(named(at)).toMatchObject({ name: "RAY", per: 1n }); await act(async () => { await new Promise((y) => setTimeout(y, 20)); }); expect(named(at).name).toBe("RAY");
     // how it counts is known too: a list that has the name and not the unit does not take that away
     const how = (unitExp: number | null) => item("WIF").map((x) => ({ ...x, unitExp })) as unknown as MarketItem[]; r.rerender(<X items={how(-9)} />); expect(named(at)).toMatchObject({ name: "WIF", per: 1_000n }); r.rerender(<X items={how(null)} />); const bare = item(null).map((x) => ({ ...x, unitExp: null })) as unknown as MarketItem[]; r.rerender(<X items={bare} />); expect(named(at)).toMatchObject({ name: "WIF", per: 1_000n });
   });

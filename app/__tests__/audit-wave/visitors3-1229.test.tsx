@@ -25,13 +25,14 @@ import { readNamed, useNamed } from "@/components/lean/app/pages/portfolio/names
 import { ChartPicture } from "@/components/lean/app/trade/chart/ChartPicture";
 import { MarketInfo } from "@/components/lean/app/trade/MarketInfo";
 import { TradeFrame } from "@/components/lean/app/trade/TradeFrame";
+import { forgetNames } from "@/lib/engine/addons/views/known-names";
 import { visibleItems, type MarketItem } from "@/lib/engine/addons/views/read";
 import { fixtureLimits } from "../engine/addons/limits-fixture";
 
 const key = () => Keypair.generate().publicKey, wait = (ms = 40) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const fresh = (x: React.ReactNode) => <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{x}</SWRConfig>;
 const anew = () => ({ conn: { rpcEndpoint: "x" }, dep: { risk: key(), feedRelay: key() }, lean: { isTransientError: () => false } }) as any; let ctx = anew();
-beforeEach(() => { vi.clearAllMocks(); ctx = anew(); /* what is known is kept with it */ h.wallet = null; h.items = []; h.stakes = undefined; h.left = []; h.app = { adapter: {}, addons: { ctx, caps: { tokenMarkets: {} }, loaded: true } }; });
+beforeEach(() => { vi.clearAllMocks(); ctx = anew(); forgetNames(); h.wallet = null; h.items = []; h.stakes = undefined; h.left = []; h.app = { adapter: {}, addons: { ctx, caps: { tokenMarkets: {} }, loaded: true } }; });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("a market whose name nobody asked for", () => {

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** Five strangers walked the app on 28 and 29 December (gem-visitors-1229): one block for each finding that cost trust. A press runs through the real desk (useSeat), the real runPlan, the real toast and box; only the network is made here. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { SWRConfig } from "swr";
@@ -25,7 +25,7 @@ vi.mock("@/lib/engine/send", async (o) => ({ ...(await o<object>()), sendWithRet
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerTrades: () => ({ enabled: true, error: null, rows: m.trades }) }));
 vi.mock("@/lib/engine/addons/views/market-names", async (o) => ({ ...(await o<object>()), namesOf: (...a: unknown[]) => m.names(...a) }));
-vi.mock("@/hooks/lean/addons/useMarketNames", () => ({ useOldNames: (_c: unknown, _m: unknown, _i: unknown, coming?: boolean) => (k: string) => (coming ? undefined : m.old(k)) }));
+vi.mock("@/hooks/lean/addons/useMarketNames", () => ({ useOldNames: (_c: unknown, _m: unknown, coming?: boolean) => (k: string) => (coming ? undefined : m.old(k)) }));
 const app = { addons: { ctx: { conn: {}, dep: {} }, caps: { tokenMarkets: {} }, loaded: true } };
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanApp: () => app, useLeanMarkets: () => ({ items: m.items, refresh: async () => {} }), useLeanAccount: () => ({ ...m.account, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
 
@@ -41,11 +41,13 @@ import { useOrderToast } from "@/components/lean/app/terminal/order-toast";
 import { History } from "@/components/lean/app/pages/portfolio/History";
 import { Positions as PortfolioPositions } from "@/components/lean/app/pages/portfolio/Positions";
 import { useNamed } from "@/components/lean/app/pages/portfolio/names";
+import { useOrderedMarkets } from "@/components/lean/app/shared";
 import { Toaster, __clearToastsForTest } from "@/components/lean/kit/toast";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { runPlan } from "@/lib/engine/addons/context";
+import { forgetNames, known } from "@/lib/engine/addons/views/known-names";
 import { ALONE } from "@/lib/engine/addons/seat/words";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { APPROVED, PREPARING, asksWallet, buttonWord } from "@/lib/engine/wallet-words";
@@ -53,7 +55,7 @@ import { fixtureLimits } from "../engine/addons/limits-fixture";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey, P = fixtureLimits.market.markPrice, calm = (ms = 20) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
 const text = (id: string) => screen.getByTestId(id).textContent ?? "";
-beforeEach(() => { vi.clearAllMocks(); m.wallet = null; m.account = { wallet: null, tokenBalance: 5_000n * U }; m.items = undefined; m.old = () => undefined; m.trades = undefined; m.together = false; m.sends.mockResolvedValue(undefined); });
+beforeEach(() => { vi.clearAllMocks(); forgetNames(); m.wallet = null; m.account = { wallet: null, tokenBalance: 5_000n * U }; m.items = undefined; m.old = () => undefined; m.trades = undefined; m.together = false; m.sends.mockResolvedValue(undefined); });
 afterEach(() => { cleanup(); act(() => __clearToastsForTest()); __forgetTypedForTest(); window.sessionStorage.clear(); window.localStorage.clear(); });
 
 const item = (o: object = {}) => ({ address: k(), label: "WIF", asset: "WIF", markPrice: P, limitsInput: fixtureLimits, limits: { spreadBps: 100n, roomBuy: 1_000n * U, roomSell: 1_000n * U }, margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n }, riskCfg: k(), bySeat: true, funding: { kind: "none" }, trading: { stage: "ready" }, ...o }) as unknown as MarketItem;
@@ -110,6 +112,9 @@ describe("2: a trade just made is not an 'Older market' without a price", () => 
     m.items = [item({ address: mk, asset: null, official: false, label: "Market 7xKq…1a" })]; m.old = () => null; const other = k().toBase58(); let named!: ReturnType<typeof useNamed>; const X = ({ ctx }: { ctx: unknown }) => { named = useNamed(ctx as never, m.items as never, [other]); return null; };
     const over = () => { expect(named(at).name).toBe("Unnamed market"); expect(named(other).name).toBe("Older market"); };
     app.addons.loaded = false; try { const r = render(<X ctx={null} />); expect(named(at).name).toBe("Loading…"); expect(named(other).name).toBe("Loading…"); app.addons.loaded = true; r.rerender(<X ctx={app.addons.ctx} />); over(); /* the chain could not be read at all: it does not wait for ever */ r.rerender(<X ctx={null} />); over(); } finally { app.addons.loaded = true; }
+  });
+  it("a name that another page has shown (trade page, lists, home) is known on the portfolio", () => {
+    const it_ = item({ address: mk, asset: "RAY", official: false, unitExp: -9, mint: "M" }), twin = item({ address: k(), asset: "RAY", official: false }); m.items = [it_, twin]; const r = renderHook(() => useOrderedMarkets()), name = r.result.current.nameOf(it_ as never); expect(name).toBe(`RAY · ${at.slice(0, 4)}`); expect(known(at)?.n).toEqual({ name, mint: "M", unitExp: -9 });
   });
   it("a market that the page did not ask for is not waited for", () => {
     m.items = []; let named!: ReturnType<typeof useNamed>; const X = () => { named = useNamed(app.addons.ctx as never, m.items as never, []); return null; }; render(<X />); expect(named(at)).toMatchObject({ name: "Older market" }); expect(named(at).pending).toBeUndefined();

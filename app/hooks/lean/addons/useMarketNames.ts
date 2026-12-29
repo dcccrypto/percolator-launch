@@ -2,28 +2,19 @@
 
 /** Names for markets that are on no list any more (lib/engine/addons/views/known-names.ts has the rule). For showing only. */
 import { useRef } from "react";
-import useSWR, { type SWRConfiguration } from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { askNames, bookOf, learnItems, put, type Known } from "@/lib/engine/addons/views/known-names";
+import { askNames, known } from "@/lib/engine/addons/views/known-names";
 import type { KnownName } from "@/lib/engine/addons/views/market-names";
-import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 
-/** after a failed question the next one comes soon and then once a minute. SWR by itself asks less and less often: after a long outage the name would come half an hour late */
-const again: NonNullable<SWRConfiguration["onErrorRetry"]> = (_e, _k, c, ask, o) => { setTimeout(() => void ask(o), Math.min(LEAN_SLOW_POLL_MS, c.errorRetryInterval * 2 ** Math.min(o.retryCount - 1, 8))); };
-
-/**
- * undefined = no answer has spoken of it yet, it is asked again; null = nobody knows it. Only what has no name yet is asked again.
- * `items`: the list on screen, whose own names are known too. `coming`: there is nobody to ask yet, but there will be
- */
-export function useOldNames(ctx: AddonsContext | null, markets: readonly string[], items?: readonly MarketItem[], coming = false): (market: string) => KnownName | null | undefined {
-  const keys = [...new Set(markets)].sort(), on = !!ctx?.dep.feedRelay, held = useRef<Known>(new Map());
-  // what was known stays known when the way to the chain is made anew
-  if (ctx && held.current !== bookOf(ctx)) { const book = bookOf(ctx); for (const [k, v] of held.current) put(book, k, v.n, v.ask); held.current = book; }
-  if (items) learnItems(held.current, items);
-  // the answer goes into the book; SWR gets a plain copy, so that it sees a difference (it takes any two Maps for equal) and the page is drawn again
-  const { data: said } = useSWR(on && keys.length ? ["old-market-names", ...keys] : null, async () => { const book = await askNames(ctx!, keys); return keys.flatMap((k) => { const v = book.get(k); return v ? [{ k, ...v }] : []; }); }, { revalidateOnFocus: false, keepPreviousData: true, onErrorRetry: again, refreshInterval: (x) => (x?.filter((v) => v.n).length === keys.length ? 0 : LEAN_SLOW_POLL_MS) });
-  // also one that was asked for before the way to the chain was made anew
-  for (const v of said ?? []) put(held.current, v.k, v.n, v.ask);
-  return (k) => { const v = held.current.get(k); return v ? v.n : on || coming ? undefined : null; };
+/** undefined = no answer has spoken of it yet; null = nobody knows it. As long as one of `markets` has no name they are asked for again; that a feed is on no list ("Older market", with how it counts) is an answer. `coming`: there is nobody to ask yet, but there will be */
+export function useOldNames(ctx: AddonsContext | null, markets: readonly string[], coming = false): (market: string) => KnownName | null | undefined {
+  const keys = [...new Set(markets)].sort(), on = !!ctx?.dep.feedRelay, /** one of them has no name yet, or only from an older copy of the list */ open = keys.some((k) => { const v = known(k); return !v?.n || v.ask < 1; });
+  /** failed questions in a row: the next one comes soon, and then once a minute */ const failed = useRef(0), { errorRetryInterval } = useSWRConfig(), next = failed.current ? Math.min(LEAN_SLOW_POLL_MS, errorRetryInterval * 2 ** (failed.current - 1)) : LEAN_SLOW_POLL_MS;
+  // The interval is a number: SWR starts its clock anew for every new function, and a page that is drawn more often than once a minute would never ask again. A failed question is no error to SWR either: its
+  // clock stands still on one, and it asks again only if the part of the page that asked is still at the same question. The answer goes into the book; SWR gets a plain copy, so that it sees a
+  // difference (it takes any two Maps for equal) and the page is drawn again
+  void useSWR(on && keys.length ? ["old-market-names", ...keys] : null, async () => { try { await askNames(ctx!, keys); failed.current = 0; } catch { failed.current++; } return { failed: failed.current, said: keys.map((k) => ({ k, ...known(k) })) }; }, { revalidateOnFocus: false, keepPreviousData: true, refreshInterval: open ? next : 0 }).data;
+  return (k) => { const n = known(k)?.n; return n !== undefined || on || coming ? n : null; };
 }

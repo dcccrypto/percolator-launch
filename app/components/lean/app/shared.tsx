@@ -8,7 +8,8 @@ import { perEightHours } from "@/lib/engine/slot-time";
 import { useMemo, type FC } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
-import { feedUnchecked, listIncomplete, marketName, type MarketItem, sameRead, asideOf } from "@/lib/engine/addons/views/read";
+import { drawn } from "@/lib/engine/addons/views/known-names";
+import { feedUnchecked, listIncomplete, type MarketItem, sameRead, asideOf } from "@/lib/engine/addons/views/read";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { pctOfE6 } from "@/lib/engine/addons/views/funding";
 import { stageLine } from "@/lib/engine/addons/views/enable";
@@ -84,7 +85,7 @@ export function useOrderedMarkets(early = false) {
   const ordered = useMemo(() => offeredInOrder(m.items ?? [], { tokenMarkets, wallet, volumeOf }), [m.items, tokenMarkets, wallet, volumeOf]);
   /** a market by its address: also one that is on no list, which only its address opens */
   const at = (k: string | null | undefined): MarketItem | undefined => m.items?.find((x) => x.address.toBase58() === k) ?? asideOf(read.items, k) ?? asideOf(read.early, k);
-  return { ...m, isEarly, ordered, at, nameOf: (it: MarketItem) => marketName(it, m.items), fromLive: (it: MarketItem) => !isEarly || live.has(it.address.toBase58()) || !!asideOf(read.items, it.address.toBase58()) };
+  return { ...m, isEarly, ordered, at, nameOf: (it: MarketItem) => drawn(it, m.items), fromLive: (it: MarketItem) => !isEarly || live.has(it.address.toBase58()) || !!asideOf(read.items, it.address.toBase58()) };
 }
 
 /** a part of the wallet's money could not be read: a market says so itself, or the list is short of markets it may be in. Nothing is then said to be zero or none */

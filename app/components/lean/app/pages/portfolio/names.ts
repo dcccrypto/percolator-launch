@@ -2,9 +2,9 @@
 
 /** One way to name a market on the portfolio, listed or not: name, picture and unit. Never an address. */
 import { tokensPer, type Per } from "@/lib/engine/per-token";
-import { askNames, bookOf } from "@/lib/engine/addons/views/known-names";
+import { askNames, drawn, known, unitOf } from "@/lib/engine/addons/views/known-names";
 import { NAMELESS, NAME_COMES, UNNAMED, type KnownName } from "@/lib/engine/addons/views/market-names";
-import { asideOf, marketName, type MarketItem } from "@/lib/engine/addons/views/read";
+import { asideOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { useLeanApp } from "../../LeanAppProvider";
 import { useOldNames } from "@/hooks/lean/addons/useMarketNames";
@@ -19,7 +19,7 @@ const unlisted = (items: MarketItem[], markets: readonly string[]): string[] => 
 const feedless = (items: MarketItem[]): string[] => items.flatMap((it) => (it.asset || it.official ? [] : [it.address.toBase58()]));
 
 export function useNamed(ctx: AddonsContext | null, items: MarketItem[] | undefined, /** every market the page speaks of */ markets: readonly string[]): Named {
-  const asked = items ? [...unlisted(items, markets), ...feedless(items)] : [], { loaded, retrying } = useLeanApp().addons, old = useOldNames(ctx, asked, items, !ctx && (!loaded || !!retrying));
+  const asked = items ? [...unlisted(items, markets), ...feedless(items)] : [], { loaded, retrying } = useLeanApp().addons, old = useOldNames(ctx, asked, !ctx && (!loaded || !!retrying));
   /** asked for and no answer yet, also when there is nobody to ask yet (a list kept from the last visit is drawn before the chain can be read); a market that this page did not ask for has none to wait for */
   const waits = (k: string): boolean => !items || (old(k) === undefined && asked.includes(k));
   return namesWith(items, old, waits);
@@ -27,19 +27,20 @@ export function useNamed(ctx: AddonsContext | null, items: MarketItem[] | undefi
 /** the same, asked once and waited for: for a file, where no name can come later. Throws when a market is in it of which nothing is known yet */
 export async function readNamed(ctx: AddonsContext | null, items: MarketItem[], markets: readonly string[]): Promise<Named> {
   const ask = [...unlisted(items, markets), ...feedless(items).filter((k) => markets.includes(k))]; if (ask.length && !ctx) throw new Error("the chain cannot be read yet");
-  const book = ctx ? bookOf(ctx) : null;
-  if (ask.length) await askNames(ctx!, ask).catch((e: unknown) => { if (!ask.every((k) => book!.has(k))) throw e; }); if (!ask.every((k) => book!.has(k))) throw new Error("a name cannot be read yet");
-  return namesWith(items, (k) => book?.get(k)?.n ?? null, () => false);
+  const all = () => ask.every((k) => known(k)?.n !== undefined);
+  if (ask.length) await askNames(ctx!, ask).catch((e: unknown) => { if (!all()) throw e; }); if (!all()) throw new Error("a name cannot be read yet");
+  return namesWith(items, (k) => known(k)?.n ?? null, () => false);
 }
+/** the one place where a page or a file names a market. How it counts, if nobody says it now, is what was known of it */
 function namesWith(items: MarketItem[] | undefined, old: (k: string) => KnownName | null | undefined, waits: (k: string) => boolean): Named {
   const by = new Map((items ?? []).map((it) => [it.address.toBase58(), it]));
   return (k) => {
-    const it = by.get(k) ?? asideOf(items, k), was = it && !it.asset && !it.official ? old(k) : undefined, known = was?.name === NAMELESS ? undefined : was;
+    const unit = () => tokensPer({ unitExp: unitOf(k) }), it = by.get(k) ?? asideOf(items, k), was = it && !it.asset && !it.official ? old(k) : undefined, known = was?.name === NAMELESS ? undefined : was, stands = it && drawn(it, items);
     // its feed could not be read or is not listed: the label is then only its address
-    if (it && !it.asset && !it.official && /^Market /.test(it.label)) return { name: known?.name ?? (waits(k) ? NAME_COMES : UNNAMED), mint: known?.mint ?? it.mint ?? null, listed: true, per: it.unitExp != null ? tokensPer(it) : was ? tokensPer(was) : null, ...(waits(k) ? { pending: true as const } : {}) };
-    if (it) return { name: marketName(it, items), mint: it.mint ?? null, official: it.official, listed: true, per: tokensPer(it) };
-    if (waits(k)) return { name: NAME_COMES, mint: null, listed: false, per: null, pending: true };
+    if (it && !it.asset && !it.official && /^Market /.test(it.label)) return { name: known?.name ?? (waits(k) ? NAME_COMES : UNNAMED), mint: known?.mint ?? it.mint ?? null, listed: true, per: it.unitExp != null ? tokensPer(it) : was ? tokensPer(was) : unit(), ...(waits(k) ? { pending: true as const } : {}) };
+    if (it) return { name: stands!, mint: it.mint ?? null, official: it.official, listed: true, per: unit() };
     const n = old(k);
-    return n ? { name: n.name, mint: n.mint, official: !n.mint && n.name !== NAMELESS, listed: false, per: tokensPer(n) } : { name: NAMELESS, mint: null, listed: false, per: null };
+    if (waits(k)) return { name: n && n.name !== NAMELESS ? n.name : NAME_COMES, mint: n?.mint ?? null, listed: false, per: unit(), pending: true };
+    return n ? { name: n.name, mint: n.mint, official: !n.mint && n.name !== NAMELESS, listed: false, per: tokensPer(n) } : { name: NAMELESS, mint: null, listed: false, per: unit() };
   };
 }
