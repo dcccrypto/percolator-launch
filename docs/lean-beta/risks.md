@@ -30,7 +30,7 @@ Under the margin line you can lose everything left, if the token's price is far 
 - **After a jump of more than 10 % against you**, a close can be refused until the market's price has caught up. In 16 test runs on real prices of thin tokens this happened to 6 of 6,929 closes, for one to six minutes each. A part can be refused where closing all of it works.
 - While positions are open, the market's price moved by up to 12.4 % in 150 slots (roughly 36 to 60 seconds) in our tests, and once by 13.4 %. The rule allows 14.3 %.
 - **After a jump of more than 1 %, opening waits.**
-- **If fast trading is down**, you can close with your wallet, but that still needs prices to arrive.
+- **If fast trading is down**, you can close with your wallet, but that still needs prices to arrive. **It may not get you out.** After a sharp move it can end with nothing closed, or only a part: it does not wait for the market's price to catch up. Look at your position and ask again. See [closing](trading.md#closing).
 - **The price can stop.** Our price servers read Solana through the same few providers. While the main one is away there can be no price: nobody can open, and closes wait.
 - **If Solana's nodes do not answer**, your position stands, but you may not be able to close it until they do. A page you open anew cannot show your position or its **Close** button. A trade page that is already open can still send a **Close** for about 12 seconds after it last read the network. After that it says that nothing was sent. **Close with your wallet** needs the network too. If a close went out and you do not know what became of it, look at your position when the network is back, before you press again.
 - **If no price arrives for 9,000 slots** (over half an hour, on a token market launched now), anyone can end the market on the network. The app offers it for a market that others trade in only after a day. Everyone then leaves at the last price. It cannot be undone.
@@ -41,7 +41,7 @@ Adding or removing a device cancels an order of yours that has not filled yet, a
 
 ## Gains are not promised
 
-A market pays only from its own money. A gain waits until the losing side has paid, and it cannot go to your wallet until then. The losers may not be able to pay in full.
+A market pays only from its own money. A gain waits until the losing side has paid. Until then it cannot go to your wallet, and you cannot use it to open a position or make one larger. The losers may not be able to pay in full.
 
 When a market's insurance fund runs out, the market closes and everyone is settled. What a stake in it can lose is in [staking in the insurance fund](launching.md#staking-in-the-insurance-fund).
 

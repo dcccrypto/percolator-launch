@@ -22,7 +22,7 @@ Most refusals say what to do.
 | "Too much leverage for this market." | A smaller size, or more money behind it |
 | "The price has just jumped, and the market's own price is still catching up." | Wait a few minutes and try again |
 | "There is not enough margin for this order, on your side or the vault's." | Try **Close all**, or wait |
-| "Fast trading is down." | Press **Close with your wallet**. It closes all of the position. Opening waits |
+| "Fast trading is down." | Press **Close with your wallet**, then look at your position: after a sharp move [all or a part of it can stay open](trading.md#closing). Opening waits |
 | "Your positions could not be read. Trying again." or "… could not be read just now." | Solana's nodes do not answer. Your position stands, and there is no **Close** button until they do. Wait. See [a close can wait](risks.md#a-close-can-wait) |
 | "The network does not show the newest state of your account here yet. Nothing was sent." | Wait a moment, look at your position and press again |
 | The bar at the bottom says **Reconnecting to Solana** or **Live price stopped** | Solana's nodes or our price servers do not answer now. Your position stands. Opening waits |
@@ -32,15 +32,15 @@ Most refusals say what to do.
 | "Money can go to your wallet once the close is done." | Finish or cancel the close you asked for |
 | "The money waits for you here: press Send to wallet." | The close stands. Press **Send to wallet** |
 | "The part is closed, …" and its money stands behind what is still open | Press **Add money**, type the amount and press **Send** |
-| "The market still owes you a gain." | Come back for it later. It stays yours |
+| "The market still owes you a gain." | Come back for it later. It stays yours. Until it is paid you cannot use it for a new or larger position |
 | A market says **Closes only** | Nothing new can be opened there. Closing works as usual |
 | "An order of yours failed because something was changed in your account meanwhile." | Opening waits: 10 seconds the first time, at most 15 minutes if it happens again and again. Closing works |
-| "The price servers are busy." | Press again in a moment. After 20 failed orders within an hour they take one from you every ten seconds, closes too. To get out meanwhile, press **Close with your wallet** |
+| "The price servers are busy." | Press again in a moment. After 20 failed orders within an hour they take one from you every ten seconds, closes too. To get out meanwhile, press **Close with your wallet**, then look at your position: after a sharp move it can stay open |
 | "Your close is asked, and nobody has filled it yet." | Press **Finish it myself** and confirm in your wallet |
 | "No price was agreed in time, so this close did not fill." | Press **Ask again** or **Cancel the close** |
 | "This market has ended." | Press **Take it out**. The money goes to your wallet |
 | "Your … market is not open yet." | Press **Finish launch**. See [launching](launching.md#if-a-launch-stops-half-way) |
-| "Your close ended without a fill" | The price moved past your limit. Your position is unchanged. Ask again |
+| "Your close ended without a fill" | The price went past your limit, or more than 10 % worse for you than the market's price. Your position, or what is left of it, is still open. Ask again. Until the market's price has caught up, the same can happen again |
 | "This fund cannot take that amount now." | The insurance fund may be nearly emptied. See [staking in the insurance fund](launching.md#staking-in-the-insurance-fund) |
 | You cannot take money out of your vault | Someone still has an open position. See [your vault](launching.md#your-vault-liquidity) |
 

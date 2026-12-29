@@ -38,6 +38,14 @@ Each market is separate. The money behind a position in one market does not prot
 
 Each market has its own top leverage, at most 5×. A new market starts at 2× and can rise if its vault is large enough.
 
+The top leverage can also fall, at once:
+
+- when the vault holds less money;
+- for a short time after the insurance fund got smaller;
+- while positions are cut down because another account lost more than it had.
+
+This does not close a position you have. It counts for new orders, and for how much money you can take out beside a position.
+
 Room is limited. Each side of a market can be worth at most a fifth of the vault behind it, and less after the vault has lost money. It also depends on how much the token's own pools hold and trade. The order box says when there is less room than your order needs.
 
 ## Closing
@@ -46,9 +54,16 @@ Press **Close**, choose **All**, **50%** or **25%** (small parts are not offered
 
 If the token's own pool is far from the price on the page, the app shows you what a close pays now and asks again.
 
-**"… is waiting for you".** If money stays in a market, for example because you said no in your wallet, press **Send to wallet**. It is also listed under **Portfolio**. Your next order in that market uses it first. A gain the market still owes you cannot be sent yet.
+**"… is waiting for you".** If money stays in a market, for example because you said no in your wallet, press **Send to wallet**. It is also listed under **Portfolio**. Your next order in that market uses it first. A gain the market still owes you cannot be sent yet, and you cannot use it to open a position or make one larger.
 
-**If fast trading is down**, or the price servers refuse your close, press **Close with your wallet**. It always closes all of the position. The wallet asks the network instead, and the close usually fills in 10 to 20 seconds. It fills at the next price. The limit is 10 % past the market's price or the token's price, whichever is worse for you; past that nothing is closed and you can ask again. If it does not fill, you can cancel it after about 30 seconds. Afterwards press **Send to wallet** for your money. You cannot open a position while fast trading is down.
+**If fast trading is down**, or the price servers refuse your close, press **Close with your wallet**. Your wallet asks the network to close all of the position at the next price, usually in 10 to 20 seconds. You cannot open a position while fast trading is down.
+
+**Pressing it does not mean you are out.** After a sharp move, all or a part of your position can stay open:
+
+- The next price is past your limit: nothing is closed. The limit is 10 % past the market's price or the token's price when you press, whichever is worse for you.
+- The next price is more than 10 % worse for you than the market's price: only a part may close, or nothing.
+
+Look at your position. If it is still there, ask again. The market's price catches up with the token's, usually in a few minutes, and until then the same can happen again. If your close is still waiting after about 30 seconds, you can cancel it. Once the position is closed, press **Send to wallet** for your money.
 
 **If an asked close does not fill**, the page offers **Finish it myself** (one more wallet approval). If it ran out, press **Ask again** or **Cancel the close**. While your asked close is open, no money can go to your wallet.
 
