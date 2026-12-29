@@ -43,7 +43,7 @@ describe("the leverage slider", () => {
   });
   it("little room is said as room, not as a lower maximum", () => {
     show(desk(), item({ coreState: { maxOi: 800_000n, oiLong: 0n, oiShort: 0n } }));
-    money("50"); slide(5); expect(text("seat-lever-why-button")).toBe("this side has room for $80 why?"); fireEvent.click(el("seat-lever-why-button")); expect(text("seat-lever-why")).toMatch(/can only take about \$80 more/); expect(text("seat-lever-max")).toMatch(/^1\.6× now · market 5×$/);
+    money("50"); slide(5); expect(text("seat-lever-why-button")).toBe("this side has room for $80 why?"); expect(text("seat-lever-why")).toMatch(/can only take about \$80 more/); expect(text("seat-lever-max")).toMatch(/^1\.6× now · market 5×$/);
     // with room, the reason comes when the slider is at its end, not before
     cleanup(); __forgetTypedForTest(); show(); money("100"); expect(screen.queryByTestId("seat-lever-why-button")).toBeNull(); slide(5); expect([text("seat-lever-max"), text("seat-lever-why-button")]).toEqual(["market 5×", "this market's limit why?"]);
   });

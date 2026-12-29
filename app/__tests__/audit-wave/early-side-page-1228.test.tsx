@@ -20,7 +20,6 @@ vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => null
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerEvents: () => ({ rows: [], error: null, enabled: true }), useIndexerTrades: () => ({ rows: [], error: null, enabled: true }) }));
 vi.mock("@/hooks/lean/addons/useSeat", async (o) => ({ ...(await o<object>()), useSeat: () => h.desk }));
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
-import { CALM_MS } from "@/components/lean/addons/seat-ticket/aim";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { bootScript } from "@/lib/engine/snapshot";
 import { dropEarlySide, earlySide, takeEarlyOpen } from "@/lib/engine/early-paint";
@@ -35,7 +34,7 @@ const to = async (m: typeof A) => { h.path = `/trade/${m.toBase58()}`; window.hi
 const early = (side: string) => { let b = document.querySelector<HTMLElement>(`[data-early-side="${side}"]`), own: HTMLElement | null = null; if (!b) { own = b = document.createElement("button"); b.setAttribute("data-early-side", side); document.body.append(b); } b.click(); own?.remove(); };
 const button = () => screen.getByTestId("seat-submit") as HTMLButtonElement, long25 = () => { fireEvent.click(screen.getByTestId("seat-side-long")); fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "25" } }); };
 /** a box that is there with its page takes no press for a moment */
-const press = async () => { await act(async () => { await new Promise((r) => setTimeout(r, CALM_MS)); }); fireEvent.click(button()); await settle(); return sent.map((w) => w.buys); };
+const press = async () => { fireEvent.click(button()); await settle(); return sent.map((w) => w.buys); };
 
 beforeEach(async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}"))); __forgetTypedForTest(); localStorage.clear(); document.documentElement.removeAttribute("data-held"); sent = []; view = undefined as never;

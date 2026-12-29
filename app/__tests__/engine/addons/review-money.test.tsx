@@ -7,7 +7,7 @@ const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({ ...acc, actions: { busy: null }, refresh: async () => {} }), useLeanAppFaucet: () => ({ enabled: false, busy: false, msg: null, claim: async () => {} }) }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
-import { SeatClose, SeatTicket } from "@/components/lean/addons/SeatTicket";
+import { SeatTicket } from "@/components/lean/addons/SeatTicket";
 import { leverRange, opening, whyNoMore, type Lever } from "@/lib/engine/addons/seat/leverage";
 import { tokenQtyText } from "@/lib/engine/per-token";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
@@ -20,7 +20,7 @@ const item = (o: object = {}) => ({ address: at, label: "NEET", asset: "NEET", m
 let sent: { qty: bigint; buys: boolean }[];
 const view = (o: { side?: "long" | "short"; size?: bigint; money?: bigint } = {}) => ({ address: at, seat: { asked: false, askTime: 0n, askSlot: 0n, keys: [], portfolio: at }, account: { equity: o.money ?? 100n * U, capital: o.money ?? 100n * U, lockedMargin: 0n, positions: o.size ? [{ side: o.side ?? "long", size: o.size, notional: (o.size * P) / U, pnl: 0n }] : [] } });
 const desk = (o: object = {}, prices = [P, P, P], capUsd = 10_000n * U) => ({ view: view(), readError: null, lane: { alive: 3, away: false, slot: 1000n, prices, capUsd, minUsd: 5n * U }, mayTrade: true, knows: true, myKey: null, busy: null, status: null, trade: async (w: { qty: bigint; buys: boolean }) => { sent.push(w); return true; }, close: async () => true, ...o }) as unknown as SeatDesk;
-const show = (d = desk(), it0 = item(), buys = true) => render(<><SeatTicket it={it0} d={d} buys={buys} setBuys={() => {}} /><SeatClose it={it0} d={d} /></>);
+const show = (d = desk(), it0 = item(), buys = true) => render(<SeatTicket it={it0} d={d} buys={buys} setBuys={() => {}} />);
 const el = (id: string) => screen.getByTestId(id) as HTMLInputElement, text = (id: string) => screen.queryByTestId(id)?.textContent ?? null;
 const set = (id: string, value: string) => fireEvent.change(el(id), { target: { value } });
 /** more money than the room of the side takes at 1x: the order is then the largest there is */
@@ -53,7 +53,7 @@ describe("what the old page showed and is back", () => {
     put(at.toBase58(), { seq: 3n, held: U, cost: U * P });
     show(desk({ view: held }, [market.markPrice, market.markPrice, market.markPrice]), item({ markPrice: market.markPrice }));
     // bought at $100, the price is $110: $10 less the $0.10 fee; the position was not opened with the side's counter known
-    expect(text("seat-close-result")).toBe("about $9.90 before funding");
+    expect(text("seat-close-result")).toBe("All of it: about $9.90 before funding");
     set("seat-money", "100"); expect(text("seat-liq")).toMatch(/^none → /);
     __forgetEntriesForTest();
   });

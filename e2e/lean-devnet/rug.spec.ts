@@ -45,7 +45,7 @@ test("the pool is pulled, the price crashes, the pushers go away: openings wait 
     // somebody sells everything into it: a twentieth of the price
     pool(4.47, 1 / 4.47); await able(false, 90_000); await state("5-crash"); await page.waitForTimeout(25_000); await state("6-crash-25s");
     // the price here still stands where it was: the first press asks, nothing is sent, and the second agrees to the price in the button
-    const was = await tokens(); expect(was).toBeGreaterThan(0); await quiet(page); await openClose(page); await expect(box.getByTestId("seat-close-25")).toBeDisabled(); /* worth under a dollar now: the servers would refuse it */
+    const was = await tokens(); expect(was).toBeGreaterThan(0); await quiet(page); await openClose(page); await expect(box.getByTestId("seat-close-25")).toHaveCount(0); /* worth under a dollar now: the servers would refuse it */
     await box.getByTestId("seat-close-50").click(); await box.getByTestId("seat-close").click(); await expect(box.getByTestId("seat-far")).toBeVisible(); await page.waitForTimeout(2_000); expect(await tokens()).toBe(was); await state("6b-asked"); console.log(`ASK  ${await words(box.getByTestId("seat-far"))}`);
     await box.getByTestId("seat-far-yes").click(); await told(page, "done", /[Cc]losed/); await expect.poll(async () => (await tokens()) / was, { timeout: 15_000 }).toBeLessThan(0.53); expect((await tokens()) / was).toBeGreaterThan(0.47); await state("7-closed-in-the-crash"); await shut();
     pool(1, 1); await able(true, 240_000); await state("8-back-again");

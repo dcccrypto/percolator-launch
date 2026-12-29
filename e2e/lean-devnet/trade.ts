@@ -42,7 +42,7 @@ export async function openClose(page: Page): Promise<void> {
 export const paid = (page: Page): Promise<string> => told(page, "done", /\$[\d,.]+ went to your wallet/, 60_000);
 /** the close: the row's button, on a phone the card's; then the sheet, which is the same everywhere; then its money in the wallet */
 export async function close(page: Page, share?: 25 | 50): Promise<string> {
-  await quiet(page); await openClose(page); const box = page.getByTestId("close-here"); /* the part of the last time is still chosen */ await box.getByTestId(`seat-close-${share ?? 100}`).click({ timeout: 45_000 });
+  await quiet(page); await openClose(page); const box = page.getByTestId("close-here"); if (share) await box.getByTestId(`seat-close-${share}`).click({ timeout: 45_000 });
   await expect(box.getByTestId("seat-close-gets")).toContainText("$", { timeout: 45_000 }); await box.getByTestId("seat-close").click({ timeout: 45_000 });
   const [a, b] = await Promise.all([told(page, "done", /[Cc]losed/), paid(page)]); return `${a} | ${b}`;
 }

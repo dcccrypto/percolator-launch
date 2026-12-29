@@ -148,9 +148,7 @@ describe("All, typed sizes, zero and a moving price", () => {
   });
   it.each([105n, 95n])("All pressed, and then the price moves by a twentieth (to %s hundredths): it is still all of it, never less and never a turn to the other side", (to) => {
     const at_ = (px: bigint) => desk({ view: view({ side: "long", size: had }), lane: { alive: 3, away: false, slot: 1000n, prices: [px, px, px], capUsd: 10_000n * U, minUsd: U } }), page = (px: bigint) => <SeatTicket it={item({ markPrice: px })} d={at_(px)} buys={false} setBuys={() => {}} />, { rerender } = render(page(P));
-    press("seat-size-max"); rerender(page((P * to) / 100n)); expect(screen.queryByTestId("seat-flip")).toBeNull();
-    // the dollars on the button jumped: a tap that was on its way sends nothing (press-guard-1228), and the next one closes all of it
-    press("seat-submit"); expect(sent).toEqual([]); const later = performance.now() + 700, now = vi.spyOn(performance, "now").mockImplementation(() => later); press("seat-submit"); now.mockRestore(); expect(sent).toHaveLength(1); expect(sent[0]).toMatchObject({ qty: had, reduceOnly: true, buys: false });
+    press("seat-size-max"); rerender(page((P * to) / 100n)); expect(screen.queryByTestId("seat-flip")).toBeNull(); press("seat-submit"); expect(sent).toHaveLength(1); expect(sent[0]).toMatchObject({ qty: had, reduceOnly: true, buys: false });
   });
   it("All pressed by one wallet: nothing of it applies to the next wallet's other position", () => {
     const a = desk({ view: view({ side: "long", size: had }) }), page = (d: SeatDesk) => <SeatTicket it={item()} d={d} buys={false} setBuys={() => {}} />, { rerender } = render(page(a));
