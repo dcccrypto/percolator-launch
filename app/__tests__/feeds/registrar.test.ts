@@ -717,6 +717,8 @@ describe("who owns the pools (owners.ts)", () => {
       expect((await ask(bad, w.fetch)).status).toBe("refused"); expect((await ask(good)).status).toBe("ready");
       // the feed's own price is far from its pool's: that stays said for some minutes, and the owners do not change it
       c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.data.writeBigUInt64LE(20_000_000n, 512); const off = await ask(good, w.fetch); expect(off).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/more than 5% from the price/)] }); expect((await ask(bad, w.fetch)).status).toBe("refused"); expect(await ask(good)).toEqual(off);
+      // both at once in the first look of all: both are said, and the other reason stands when the owners are good again
+      resetRegistrar(); expect(await ask(bad, w.fetch)).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/One owner has most/), expect.stringMatching(/more than 5% from the price/)] }); expect(await ask(good)).toEqual(off);
     });
     it("a running feed is not waved through when the owners cannot be read", async () => {
       const { mint } = await made({ pools: [{ liq: 900_000 }] }); push(mint); expect(await registerFeed(deps({ owners: owners({}) }), mint, "a", true)).toEqual({ status: "unavailable", error: OWNERS_UNREAD });

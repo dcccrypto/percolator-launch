@@ -18,22 +18,26 @@ import { noteServer } from "@/lib/obs/report/server";
 
 /** is the pool still at the price and the depth of its last answer? */
 export const STILL_MS = 10 * 60_000;
-/** bad looks for so long, one after the other, and the pool is held */
+/** so long after the first bad look, with no good one since, however far apart they are, the next bad one holds the pool */
 export const BAD_FOR_MS = 60 * 60_000;
-/** after a bad look comes the next one so long after it, at random. Two looks further apart than the last number do not say what was between them: the hour starts again */
-export const AGAIN_MS = [5 * 60_000, 15 * 60_000] as const, GAP_MS = 30 * 60_000;
+/** after a bad look comes the next one so long after it, at random; later when nobody visits */
+export const AGAIN_MS = [5 * 60_000, 15 * 60_000] as const;
+/** a pool that had no look for so long: we are told */
+export const UNLOOKED_MS = 60 * 60_000;
 /** a look that failed says nothing, and is repeated after this. When none has answered since the first that failed, for this long, we are told */
 const FAILED_MS = 5 * 60_000, UNREAD_MS = 24 * 3_600_000;
 /** pools looked at after one answer, and how many at once: the rest has its turn after the next */
 const A_ROUND = 12, AT_ONCE = 3;
 const FINE: Stays = { one: 1, three: 1 };
 
-interface Seen { next: number; /** the last look that answered, and what it said */ last?: number; stays?: Stays; /** since then every look was bad */ bad?: number; held?: boolean; /** since then every look failed */ failing?: number }
+interface Seen { next: number; /** what the last look that answered said */ stays?: Stays; /** since then every look was bad */ bad?: number; held?: boolean; /** since then every look failed */ failing?: number }
+/** when each pool had its last look, or was first heard of; and whether we were told that some wait too long */
+const looked = new Map<string, number>(); let behind = false;
 const seen = new Map<string, Seen>(), told = new Set<string>(), unread = new Set<string>();
 /** those who have waited longest come first, or few visits would always look at the same ones */
 const dueAt = (pool: string): number => seen.get(pool)?.next ?? 0;
 let busy = false;
-export const resetWatch = (): void => { seen.clear(); told.clear(); unread.clear(); busy = false; };
+export const resetWatch = (): void => { seen.clear(); looked.clear(); behind = false; told.clear(); unread.clear(); busy = false; };
 
 /** what nobody has seen yet, or not for long enough, is not held against anybody */
 const heldStays = (pool: string): Stays => { const s = seen.get(pool); return s?.held && s.stays ? s.stays : FINE; };
@@ -42,10 +46,10 @@ export const isHeld = (e: FeedEvent): boolean => emptiable(e, [], heldStays) !==
 
 /** what one look makes of what was known */
 async function after(pool: string, was: Seen, stays: Stays, t: number): Promise<Seen> {
-  if (!canBeEmptied({ stays } as PoolFact, KEPT_STAYS)) { await sayHeld(pool, false); return { stays, last: t, next: t + STILL_MS }; }
-  const bad = was.bad !== undefined && t - was.last! <= GAP_MS ? was.bad : t, held = !!was.held || t - bad >= BAD_FOR_MS || (await heldElsewhere(pool));
+  if (!canBeEmptied({ stays } as PoolFact, KEPT_STAYS)) { await sayHeld(pool, false); return { stays, next: t + STILL_MS }; }
+  const bad = was.bad ?? t, held = !!was.held || t - bad >= BAD_FOR_MS || (await heldElsewhere(pool));
   if (held) await sayHeld(pool, true);
-  return { stays, last: t, bad, held, next: t + randomInt(AGAIN_MS[0], AGAIN_MS[1] + 1) };
+  return { stays, bad, held, next: t + randomInt(AGAIN_MS[0], AGAIN_MS[1] + 1) };
 }
 
 /** looks at the pools that are due. Never throws; one round at a time */
@@ -54,14 +58,19 @@ export async function watchOwners(feeds: readonly FeedEvent[], check: (pool: str
   try {
     // a pool that we let in by name is not paused whoever owns it: nobody looks
     const pools = [...new Set(feeds.flatMap((e) => e.p.filter(([dex, at]) => dex !== "md" && !byName(e.m, at)).map(([, at]) => at)))], due = pools.filter((p) => dueAt(p) <= now()).sort((a, b) => dueAt(a) - dueAt(b)).slice(0, A_ROUND);
-    for (const p of seen.keys()) if (!pools.includes(p)) seen.delete(p);
+    for (const p of pools) if (!looked.has(p)) looked.set(p, now());
+    for (const m of [seen, looked]) for (const p of m.keys()) if (!pools.includes(p)) m.delete(p);
     await Promise.all(Array.from({ length: AT_ONCE }, async () => {
       for (let p = due.shift(); p; p = due.shift()) {
-        const was: Seen = seen.get(p) ?? { next: 0 };
+        const was: Seen = seen.get(p) ?? { next: 0 }; looked.set(p, now());
         try { seen.set(p, await after(p, was, await check(p, was.bad === undefined ? OWNERS_MS : 0), now())); }
         catch { seen.set(p, { ...was, failing: was.failing ?? now(), next: now() + FAILED_MS }); }
       }
     }));
+    // more pools than the visits have room for: we are told once, until each has had its look within the hour again
+    const waits = pools.map((p) => now() - looked.get(p)!).filter((ms) => ms >= UNLOOKED_MS);
+    if (waits.length && !behind) { const msg = `ALERT kind=pool_owners_waiting pools=${waits.length} of=${pools.length} no look for ${Math.floor(Math.max(...waits) / 60_000)} min: too few visits for so many pools`; console.error(`[lean-feeds] ${msg}`); noteServer({ route: "/api/lean/feeds", msg, level: "error" }); }
+    behind = waits.length > 0;
     for (const e of feeds) {
       const dark = e.p.some(([, at]) => { const s = seen.get(at); return s?.failing !== undefined && now() - s.failing >= UNREAD_MS; });
       if (dark && !unread.has(e.f)) { const msg = `ALERT kind=pool_owners_unread feed=${e.f} token=${e.s} no look at who owns its pools has answered for a day`; console.error(`[lean-feeds] ${msg}`); noteServer({ route: "/api/lean/feeds", msg, level: "error" }); }

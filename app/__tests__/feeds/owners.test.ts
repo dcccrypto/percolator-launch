@@ -232,7 +232,9 @@ for (const dex of ["wp", "rl"] as const) describe(`${dex}: positions, near the p
   });
   it("more liquidity at the price than the positions add up to: read once more, then it is somebody's", async () => {
     const p = n.positions(dex, Array.from({ length: 10 }, () => ({ owner: key(), l: 1e12 }))), d = n.accounts.get(p.pool)!.data, at = dex === "wp" ? 49 : 237; put(d, at, 20_000_000_000_000n); const s = await readStays(p.pool, n.fetch); near(s, 0.45, 0.35); near(s.seen!, 0.95, 0.85);
-    let asked = 0; const f = (async (u: string, i: RequestInit) => { if (String(i.body).includes("getMultipleAccounts") && ++asked === 2) put(d, at, 10_000_000_000_000n); return n.fetch(u, i); }) as typeof fetch; const t = await readStays(p.pool, f); near(t, 0.9, 0.7); expect(t.seen).toBeUndefined();
+    let asked = 0; const f = (async (u: string, i: RequestInit) => { if (String(i.body).includes("getMultipleAccounts") && ++asked === 2) put(d, at, 10_000_000_000_000n); return n.fetch(u, i); }) as typeof fetch;
+    put(d, at, 10_500_000_000_000n); const t = await readStays(p.pool, f); near(t, 0.9, 0.7); expect(t.seen).toBeUndefined();
+    asked = 0; put(d, at, 20_000_000_000_000n); await expect(readStays(p.pool, f), "half of it went between the two").rejects.toThrow(/moved/);
   });
   it("a list of positions that is too long: nobody is counted, so nothing is safe", async () => { const p = n.positions(dex, [{ owner: key(), l: 1e12 }]); n.long.add("getProgramAccounts"); expect(await readStays(p.pool, n.fetch)).toEqual({ one: 0, three: 0, seen: { one: 1, three: 1 } }); });
   it("nothing near the price: nothing stays", async () => near(await readStays(n.positions(dex, [{ owner: key(), l: 1e12, from: 9_000, to: 12_000 }]).pool, n.fetch), 0, 0));
@@ -306,8 +308,8 @@ describe("the kept answer: only ever for the pool as it was when it was given", 
     const { pool } = n.positions("wp", [...Array.from({ length: 20 }, () => ({ owner: key(), l: 1e12, from: -9_000, to: 2_311 })), { owner: key(), l: 1e12, from: 2_311, to: 30_000 }]), t = 1_000_000, open: (() => void)[] = []; let hold = true;
     const slow = (async (u: string, i: RequestInit) => { if (hold && String(i.body).includes("getAssetBatch")) await new Promise<void>((ok) => { open.push(ok); }); return n.fetch(u, i); }) as typeof fetch, wait = async (k: number) => { for (let i = 0; i < 200 && open.length < k; i++) await new Promise((ok) => setTimeout(ok, 1)); };
     const a = checkOwners(pool, slow, t); await wait(1); const b = checkOwners(pool, slow, t + 1); await new Promise((ok) => setTimeout(ok, 5)); expect(open).toHaveLength(1);
-    // its list of positions was read at the first price: the look itself ends as it began
-    move(pool, "wp", 4_574, 1e12); hold = false; const c = await checkOwners(pool, slow, t + 2); near(c, 0, 0); open.forEach((ok) => ok()); near(await a, 0.95, 0.85); near(await b, 0.95, 0.85);
+    // the pool stands elsewhere when that look is over: it is made again, and says what is true now
+    move(pool, "wp", 4_574, 1e12); hold = false; const c = await checkOwners(pool, slow, t + 2); near(c, 0, 0); open.forEach((ok) => ok()); near(await a, 0, 0); near(await b, 0, 0);
     const before = looks(); near(await checkOwners(pool, slow, t + 3), 0, 0); expect(looks()).toBe(before);
   });
   it("a sight of the pool that fails is no answer either, whatever is kept", async () => { const pool = n.shares("ps", 1000, [[key(), 100]]); await checkOwners(pool, n.fetch, 1e6); n.down.add("getMultipleAccounts"); await expect(checkOwners(pool, n.fetch, 1e6 + 1)).rejects.toBeInstanceOf(UpstreamError); n.down.clear(); near(await checkOwners(pool, n.fetch, 1e6 + 2), 0.9, 0.9); expect(looks()).toBe(1); });
@@ -337,15 +339,15 @@ describe("the kept answer: only ever for the pool as it was when it was given", 
    * in any order. Every answer is one object of one look, so whose look somebody was given is known. A pool of LP tokens: its number of shares is its depth, and those who know a price have one that runs
    */
   it.each([1, 2, 3, 4])("random weather, part %i: whatever fails and overlaps, an answer is that of a look at the same price and depth, young enough or still out; and with the node well again there is a new one at once", async (part) => {
-    let x = part * 6_007; const rnd = (k: number) => { x = (x * 48_271) % 2_147_483_647; return x % k; }, runs = Number(process.env.OWNER_RUNS ?? 6); const seen = { given: 0, shared: 0, kept: 0, failed: 0, blind: 0, overlap: 0, wrong: 0, stuck: 0 };
-    interface Asker { t: number; most: number; mark?: { price: number; depth: number }; /** the pool when this one read it, and in which step */ saw?: number; sawIn: number; /** its own look: begun, and over in which step */ looks: boolean; over: number; got?: object }
+    let x = part * 6_007; const rnd = (k: number) => { x = (x * 48_271) % 2_147_483_647; return x % k; }, runs = Number(process.env.OWNER_RUNS ?? 6); const seen = { given: 0, shared: 0, kept: 0, failed: 0, blind: 0, overlap: 0, again: 0, wrong: 0, stuck: 0 };
+    interface Asker { t: number; most: number; mark?: { price: number; depth: number }; /** the pool each time this one read it, and in which step the last time */ saws: number[]; sawIn: number; /** how often after its own look had begun: more than once, and the look was made again */ ends: number; /** its own look: begun, and over in which step */ looks: boolean; over: number; got?: object }
     for (let run = 0; run < runs; run++) {
       resetOwners(); n = new Node(); const pool = n.shares("ps", 1_000_000, people(12, 50_000)), d = n.accounts.get(pool)!.data, all: Asker[] = [], open: ((lost: boolean) => void)[] = []; let t = 1e6, price = 100, step = 0; const bad = [0, 5, 15, 40][rnd(4)]!;
       const ask = (most: number, marked: boolean): Promise<void> => {
-        const me: Asker = { t, most, mark: marked ? { price, depth: Number(d.readBigUInt64LE(203)) } : undefined, sawIn: 0, looks: false, over: Infinity }; all.push(me);
+        const me: Asker = { t, most, mark: marked ? { price, depth: Number(d.readBigUInt64LE(203)) } : undefined, saws: [], sawIn: 0, ends: 0, looks: false, over: Infinity }; all.push(me);
         const through = (async (u: string, i: RequestInit) => {
           const lost = await new Promise<boolean>((go) => { open.push(go); }), b = JSON.parse(String(i.body)); if (lost) { if (all.some((o) => o !== me && o.looks && o.over === Infinity)) seen.blind++; throw new TypeError("fetch failed"); }
-          if (me.saw === undefined && b.params[0][0] === pool) { me.saw = Number(d.readBigUInt64LE(203)); me.sawIn = step; } else me.looks = true; return n.fetch(u, i);
+          if (b.params[0][0] === pool) { me.saws.push(Number(d.readBigUInt64LE(203))); me.sawIn = step; if (me.looks) me.ends++; } else me.looks = true; return n.fetch(u, i);
         }) as typeof fetch;
         return checkOwners(pool, through, t, most, me.mark).then((s) => { me.got = s; seen.given++; }, (e: unknown) => { expect(e).toBeInstanceOf(UpstreamError); seen.failed++; }).then(() => { if (me.looks) me.over = step; });
       };
@@ -360,12 +362,13 @@ describe("the kept answer: only ever for the pool as it was when it was given", 
       }
       while (open.length) await let1(false); const by = new Map<object, Asker>(); for (const o of all) if (o.looks && o.got) by.set(o.got, o);
       const about = (a: number, b: number, part_: number) => Math.abs(a - b) <= part_ * Math.min(a, b) * 1.000001;
+      for (const o of all) if (o.looks && o.got) { if (!about(o.saws.at(-2)!, o.saws.at(-1)!, 0.1)) seen.wrong++; if (o.ends > 1) seen.again++; }
       for (const o of all) { if (!o.got || o.looks) continue; const of = by.get(o.got); const age = of ? o.t - of.t : Infinity, kept = age < o.most, out = !!of && of.over >= o.sawIn && age < SHARED_MS;
         if (kept && of && of.over < o.sawIn) seen.kept++; if (out) seen.shared++;
-        if (!of || !(kept || out) || !about(of.saw!, o.saw!, 0.1) || (o.mark && !(of.mark && about(of.mark.price, o.mark.price, 0.05) && about(of.mark.depth, o.mark.depth, 0.1)))) seen.wrong++; }
+        /* a look is of the pool as it stood before its last round of questions, and the prices of its asker go with the first round only */ if (!of || !(kept || out) || !about(of.saws.at(-2)!, o.saws.at(-1)!, 0.1) || (o.mark && !(of.mark && of.ends === 1 && about(of.mark.price, o.mark.price, 0.05) && about(of.mark.depth, o.mark.depth, 0.1)))) seen.wrong++; }
     }
     if (process.env.OWNER_LOG) appendFileSync(process.env.OWNER_LOG, `random weather, part ${part}: ${JSON.stringify(seen)}\n`);
-    expect({ wrong: seen.wrong, stuck: seen.stuck }).toEqual({ wrong: 0, stuck: 0 }); expect(Math.min(seen.shared, seen.kept, seen.failed, seen.blind, seen.overlap), JSON.stringify(seen)).toBeGreaterThan(4);
+    expect({ wrong: seen.wrong, stuck: seen.stuck }).toEqual({ wrong: 0, stuck: 0 }); expect(Math.min(seen.shared, seen.kept, seen.failed, seen.blind, seen.overlap, seen.again), JSON.stringify(seen)).toBeGreaterThan(4);
   }, 60_000);
   it("a running feed, a node that loses every tenth question and people who ask in between: with the node well again its pause says within a quarter of an hour what the chain says, and a pause within two hours", async () => {
     let x = 4_099, lose = 0; const rnd = (k: number) => { x = (x * 48_271) % 2_147_483_647; return x % k; }, MIN = 60_000; vi.spyOn(console, "error").mockImplementation(() => {});
@@ -400,6 +403,27 @@ describe("the kept answer: only ever for the pool as it was when it was given", 
     const a = checkOwners(pool, node, t); await tick(); const b = checkOwners(pool, node, t + 30_000, 0); await tick(); expect(looks()).toBe(2); held[0]!(); const old = await a;
     const c = checkOwners(pool, node, t + 30_001, 0); await tick(); expect(looks(), "shares the younger one").toBe(2); dead = true; await expect(checkOwners(pool, node, t + 30_002, 0)).rejects.toBeInstanceOf(UpstreamError); dead = false;
     held[1]!(); expect(await c).toBe(await b); expect(await c).not.toBe(old); const d = checkOwners(pool, node, t + 30_003, 0); await tick(); expect(looks(), "a new look at once").toBe(3); held[2]!(); near(await d, 0.95, 0.85);
+  });
+  it.each(["ps", "m2", "wp", "rl"] as const)("%s: a pool that moves inside a look, after whichever question: the true answer of the pool as it was or as it is now, never a mixture; and none is used when it is back", async (dex) => {
+    // `goes`: one owner has 95 % and takes it out. `comes`: an honest pool, and a stranger lays 2.1 times beside it
+    for (const way of ["goes", "comes"] as const) {
+      const crowd = (dex === "wp" || dex === "rl" ? 1e12 : 1_000), big = (way === "goes" ? 380 : 42) * crowd, all = Array.from({ length: 20 }, () => key()), who = key(), make = () => {
+        n = new Node(); resetOwners(); const has = way === "goes" ? big : 1;
+        if (dex === "ps") { const pool = n.shares("ps", 20 * crowd + has, [[who, has], ...all.map((o): [string, number] => [o, crowd])]), d = n.accounts.get(pool)!.data, lp = n.accounts.get(new PublicKey(d.subarray(107, 139)).toBase58())!.data, mine = [...n.accounts.values()].find((a) => a.data.length === 165 && a.data.subarray(32, 64).equals(new PublicKey(who).toBuffer()))!.data; return { pool, set: (x: number) => { mine.writeBigUInt64LE(BigInt(x), 64); lp.writeBigUInt64LE(BigInt(20 * crowd + x), 36); d.writeBigUInt64LE(BigInt(20 * crowd + x), 203); } }; }
+        if (dex === "m2") { const pool = n.damm(0, [{ owner: who, free: has }, ...all.map((owner) => ({ owner, free: crowd }))]), d = n.accounts.get(pool)!.data, mine = [...n.accounts.values()].find((a) => a.data.length === 408)!.data; return { pool, set: (x: number) => { put(mine, 152, BigInt(x)); put(d, 360, BigInt(20 * crowd + x)); } }; }
+        const { pool } = n.positions(dex, [{ owner: who, l: has }, ...all.map((owner) => ({ owner, l: crowd }))]), wp = dex === "wp", mine = [...n.accounts.values()].find((a) => a.data.length === (wp ? 216 : 281))!.data; return { pool, set: (x: number) => { put(mine, wp ? 72 : 81, BigInt(x)); put(n.accounts.get(pool)!.data, wp ? 49 : 237, BigInt(20 * crowd + x)); } };
+      };
+      const [before, after] = way === "goes" ? [big, 1] : [1, big], quiet = make(), truth = await checkOwners(quiet.pool, n.fetch, 1e9), asks = n.asked.length; quiet.set(after); const then = await readStays(quiet.pool, n.fetch); let again = 0; if (way === "goes") expect(truth.one).toBeLessThan(0.1); else expect(truth.one).toBeGreaterThan(0.9);
+      for (let k = 1; k <= asks; k++) {
+        const w = make(); let q = 0; const f = (async (u: string, i: RequestInit) => { const r = await n.fetch(u, i); if (++q === k) w.set(after); return r; }) as typeof fetch;
+        const got = await checkOwners(w.pool, f, 1e9), is = q > asks ? then : truth; if (q > asks) again++; if (k === 1) expect(is).toBe(then); near(got, is.one, is.three); expect(got.seen).toEqual(is.seen);
+        w.set(before); near(await checkOwners(w.pool, n.fetch, 1e9 + 6_000, OWNERS_NOW_MS), truth.one, truth.three);
+      }
+      expect(again).toBeGreaterThanOrEqual(2);
+      // one that never stands still: three looks, and then nothing is said, and nothing is asked again at once
+      const w = make(); let q = 0, x = before; const f = (async (u: string, i: RequestInit) => { const r = await n.fetch(u, i); if (++q % 2) { x = x === before ? after : before; w.set(x); } return r; }) as typeof fetch, still = await checkOwners(w.pool, f, 1e9).then(() => null, (e: Error) => e.message);
+      if (still) { expect(still).toMatch(/moved|without|cannot be read/); await expect(checkOwners(w.pool, n.fetch, 1e9 + 1)).rejects.toThrow(/a moment ago/); }
+    }
   });
   it("a check that failed is not repeated at once by the next who ask", async () => {
     const pool = n.shares("ps", 1000, []); n.down.add("getMultipleAccounts"); await expect(checkOwners(pool, n.fetch, 1e6)).rejects.toThrow(); const asked = n.asked.length;

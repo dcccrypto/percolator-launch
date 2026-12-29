@@ -43,8 +43,9 @@ describe("the pools of the feeds that run", () => {
     let paused = 0; for (let i = 0; i < 20; i++) { const e = feed("wp"); for (let m = 0; m < 360; m++) { is[at(e)] = m % 8 < 2 ? BAD : GOOD; await pass([e], MIN); if (isHeld(e)) { paused++; break; } } } expect(paused).toBeLessThan(3);
   });
   it("the next look is at a moment that nobody can tell", async () => { const gaps = new Set<number>(); for (let i = 0; i < 40; i++) { const e = feed("wp"); is[at(e)] = BAD; await look([e]); const from = now, k = asked.length; while (asked.length === k) await pass([e], MIN); gaps.add((now - from) / MIN); } expect(Math.min(...gaps)).toBeGreaterThanOrEqual(5); expect(Math.max(...gaps)).toBeLessThanOrEqual(16); expect(gaps.size).toBeGreaterThan(5); });
-  it("two bad looks with a quiet night between them say nothing about the night: the hour starts again", async () => {
-    const e = feed("wp"); is[at(e)] = BAD; await look([e]); for (let i = 0; i < 5; i++) { now += 3 * HOUR; await look([e]); expect(isHeld(e)).toBe(false); } expect(asked).toHaveLength(6); await pass([e], 80 * MIN); expect(isHeld(e)).toBe(true); now += 9 * HOUR; await look([e]); expect(isHeld(e), "a pause goes on until a good look").toBe(true);
+  it("the hour counts from the first bad look, however far apart they are: the second, a quiet night later, pauses; one good look between them, and it starts again", async () => {
+    const e = feed("wp"); is[at(e)] = BAD; await look([e]); now += 59 * MIN; await look([e]); expect(isHeld(e)).toBe(false); now += 9 * HOUR; await look([e]); expect(isHeld(e)).toBe(true); now += 9 * HOUR; await look([e]); expect(isHeld(e), "a pause goes on until a good look").toBe(true);
+    const b = feed("wp"); is[at(b)] = BAD; await look([b]); now += 50 * MIN; is[at(b)] = GOOD; await look([b]); now += 50 * MIN; is[at(b)] = BAD; await look([b]); expect(isHeld(b)).toBe(false); now += 59 * MIN; await look([b]); expect(isHeld(b)).toBe(false); now += 16 * MIN; await look([b]); expect(isHeld(b)).toBe(true);
   });
   it("a look that fails changes nothing, in either direction, and is repeated", async () => {
     const e = feed("wp"); is[at(e)] = BAD; await pass([e], 30 * MIN); const k = asked.length; is[at(e)] = new Error("no node"); await pass([e], 16 * MIN); expect(asked.length).toBeGreaterThan(k); expect(isHeld(e)).toBe(false); await pass([e], 3 * HOUR); expect(isHeld(e), "only bad ones count").toBe(false);
@@ -59,7 +60,7 @@ describe("the pools of the feeds that run", () => {
     });
     try {
       const visit = async (ms: number) => { for (const end = now + ms; now < end;) { now += MIN; await watchOwners([e], undefined, () => now); } };
-      await visit(MIN); expect([looks, sights]).toEqual([1, 1]); await visit(OWNERS_MS - 2 * MIN); expect(looks).toBe(1); expect(sights).toBe(36); await visit(12 * MIN); expect(looks).toBe(2);
+      await visit(MIN); expect([looks, sights], "the pool before and after").toEqual([1, 2]); await visit(OWNERS_MS - 2 * MIN); expect(looks).toBe(1); expect(sights).toBe(37); await visit(12 * MIN); expect(looks).toBe(2);
       // one wallet puts in as many again: now it has half, and ten minutes later the watch knows
       shares(200_000n, 190_000n); await visit(STILL_MS); expect(looks).toBe(3); expect(isHeld(e)).toBe(false); await visit(80 * MIN); expect(isHeld(e)).toBe(true);
       up = false; await visit(OWNERS_MS); expect(isHeld(e)).toBe(true); up = true; shares(200_000n, 1_000n); await visit(16 * MIN); expect(isHeld(e)).toBe(false);
@@ -85,7 +86,7 @@ describe("the pools of the feeds that run", () => {
     is[at(e)] = GOOD; await pass([e], 11 * MIN); is[at(e)] = new Error("no node"); await pass([e], 6 * HOUR, 5 * MIN); expect(said).toHaveLength(1);
   });
   it("a day without a visitor is no day without an answer, also for more pools than one round looks at", async () => {
-    const many = Array.from({ length: 30 }, () => feed("wp")); for (let i = 0; i < 3; i++) await look(many); now += 25 * HOUR; await look(many); expect(said).toEqual([]); const e = many[0]!; is[at(e)] = new Error("no node"); await pass(many, 2 * HOUR); expect(said).toEqual([]);
+    const many = Array.from({ length: 30 }, () => feed("wp")); for (let i = 0; i < 3; i++) await look(many); now += 25 * HOUR; await look(many); const wait = [expect.stringMatching(/^\[lean-feeds\] ALERT kind=pool_owners_waiting pools=18 of=30 no look for 1500 min/)]; expect(said, "no word of a node that does not answer").toEqual(wait); const e = many[0]!; is[at(e)] = new Error("no node"); await pass(many, 2 * HOUR); expect(said).toEqual(wait);
   });
   it("the lower line: a pool that a new feed could not use, but an old one keeps, is not held", async () => {
     const e = feed("wp"), x = feed("wp"); is[at(e)] = { one: 0.34, three: 0.11 }; is[at(x)] = { one: 0.6, three: 0.09 }; await pass([e, x], 80 * MIN); expect([isHeld(e), isHeld(x)]).toEqual([false, true]);
@@ -109,6 +110,15 @@ describe("the pools of the feeds that run", () => {
   });
   it("few visits, more pools than a round has room for: those who have waited longest are next, and none is left out", async () => {
     for (const each of [11, 20, 29]) { resetWatch(); const many = Array.from({ length: 26 }, () => feed("wp")); await pass(many, 2 * HOUR, each * MIN); for (const e of many.slice(12)) is[at(e)] = BAD; asked = []; await pass(many, 3 * each * MIN, each * MIN); expect(new Set(asked.map(([p]) => p)).size).toBe(26); }
+  });
+  it("... and one that can be emptied is paused among so many, however few the visits; the good ones have their turn all the same", async () => {
+    for (const each of [16, 20, 29, 35]) { resetWatch(); said = []; const many = Array.from({ length: 34 }, () => feed("wp")), bad = [many[3]!, many[20]!, many[33]!]; await pass(many, 2 * HOUR, each * MIN); for (const e of bad) is[at(e)] = BAD; await pass(many, 6 * HOUR, each * MIN); expect(many.filter(isHeld)).toEqual(bad); expect(said.filter((x) => x.includes("new_positions=paused"))).toHaveLength(3); expect(said.some((x) => x.includes("kind=pool_owners_waiting"))).toBe(each === 35); asked = []; await pass(many, 5 * each * MIN, each * MIN); expect(new Set(asked.map(([p]) => p)).size).toBe(34); }
+  });
+  it("a pool that has had no look for an hour: we are told, once, and again only after all had theirs", async () => {
+    const waiting = () => said.filter((x) => x.includes("kind=pool_owners_waiting")).length, many = Array.from({ length: 13 }, () => feed("wp")), few = many.slice(0, 12);
+    await pass(many, 5 * HOUR); expect(waiting()).toBe(0); // a visit each minute has room for all
+    for (let i = 0; i < 4; i++) { now += 61 * MIN; await look(many); expect(waiting()).toBe(1); } await pass(many, 5 * MIN); expect(waiting()).toBe(1); now += 61 * MIN; await look(many); expect(waiting()).toBe(2);
+    resetWatch(); said = []; for (let i = 0; i < 4; i++) { now += 61 * MIN; await look(few); } expect(waiting(), "a round has room for twelve").toBe(0);
   });
   it("the feed list says it, for that feed alone", async () => {
     const e = feed("wp"), ok = feed("wp"); is[at(e)] = BAD; await pass([e, ok], 80 * MIN); h.feeds = [e, ok].map((event) => ({ event, createdAt: 1 }));
