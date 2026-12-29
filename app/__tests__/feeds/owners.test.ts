@@ -267,6 +267,10 @@ it("without the largest one, and any three: the same as trying everybody with th
  * Council round 6 (N1): dollars that stay without an owner were counted as a part of the LIQUIDITY. A wide position has far more money in the pool for the same liquidity than a narrow one, so the count of a
  * pool without its owner is another number. Here the pool is read twice by the app itself, as it is and WITHOUT the positions of each owner: the two have to agree
  */
+it("the money that stays: no fees that lie in the vaults beside the positions, and no more than its part of vaults that have less than the positions say", () => {
+  const two = [{ l: 1e12, low: -2_240, high: 2_240 }, { l: 1e12, low: -2_240, high: 2_240 }], side = 2e12 * (1 - 1.0001 ** -1_120), money = (k: number) => staysNear(1, 0, two, ["a", "b"], 0, [k * side, k * side]).money!;
+  expect(money(1)).toBeCloseTo(0.5, 9); expect(money(0.5)).toBeCloseTo(0.5, 9); expect(money(2)).toBeCloseTo(0.25, 9); expect(staysNear(1, 0, two, ["a", "b"], 0, [2 * side, 2 * side]).one).toBeCloseTo(0.5, 9);
+});
 it("liquidity that no position explains weighs the same at every price", () => {
   const at = (t: number) => staysNear(1.0001 ** (t / 2), t, [{ l: 3e12, low: t - 9_000, high: t + 9_000 }, { l: 1e12, low: t - 60_000, high: t + 60_000 }], ["a", "b"], 1e12), was = at(0); expect(was.one).toBeCloseTo(0.2, 6); expect(was.seen!.one).toBeCloseTo(0.4, 6);
   for (const t of [-40_000, 40_000]) { const s = at(t); for (const [x, y] of [[s, was], [s.seen!, was.seen!]] as const) for (const w of ["one", "three", "money"] as const) expect(x[w], `${w} at ${t}`).toBeCloseTo(y[w]!, 6); }
@@ -355,11 +359,13 @@ describe.each(["wp", "rl"] as const)("%s: what the pool counts for without its l
     let lost = 1; const f = (async (u: string, i: RequestInit) => { if (lost && JSON.parse(String(i.body)).method === "getAssetBatch") { lost--; return new Response(JSON.stringify({ error: { code: -32000, message: "no" } })); } return n.fetch(u, i); }) as typeof fetch;
     await expect(checkOwners(g.pool, f, NOW, OWNERS_NOW_MS)).rejects.toThrow("too many positions without a named holder"); expect(lost).toBe(0); const s = await checkOwners(g.pool, f, NOW + 6_000, OWNERS_NOW_MS); expect(s.money!).toBeCloseTo(g.s.money!, 9); expect(s.seen).toBeUndefined();
   }, 60_000);
-  it("O2: fees that nobody has fetched lie in the vaults and in no position: they go with the positions, and make nobody's part larger", async () => {
+  it("O2: fees that nobody has fetched lie in the vaults and in no position: they are no part of what stays, however many", async () => {
     const whale: P = { o: key(), l: 9_900e6, low: -4_000, high: 4_000 }, rest = twelve(10_100, 440_000);
     for (const fee of [0, 3_000, 7_000, 15_000]) { const g = await go([whale, ...rest], fee), alone = await go(rest, fee); expect(alone.whole).toBeGreaterThan(20_100); expect(g.whole * g.s.money!, `$${fee}`).toBeLessThan(alone.whole + 1); expect(g.whole * g.s.money!, `$${fee}`).toBeGreaterThan(20_100); expect(g.r.status).toBe("refused"); if (fee) expect(g.whole).toBeGreaterThan(29_000); }
-    // what is bound by a side goes down with the owner's part of that side, his fees with it: somebody who has half of the bids
-    const wide = crowd(12, 60_000, -2_240, 2_240), half: P = { o: key(), l: Math.round(worth(6_000e6, -9_000, -3_000)), low: -9_000, high: -3_000 }, g = await readStays((await go([...wide, half], 2_000)).pool, n.fetch), sum = 60_000 * (1 - 1.0001 ** -1_120) + 6_000; expect(counts(g) * g.money!).toBeCloseTo((2 * (sum + 2_000) * (sum - 6_000)) / sum, -1);
+    // the council's pool: $5,541 stay, also beside $200,000 of fees in each vault
+    for (const fee of [0, 20_000, 60_000, 200_000]) { const g = await go([{ o: key(), l: 21_000e6, low: -440_000, high: 440_000 }, ...twelve(26_250, 2_240)], fee); expect(g.whole * g.s.money!, `$${fee}`).toBeGreaterThan(5_500); expect(g.whole * g.s.money!, `$${fee}`).toBeLessThan(5_700); expect(g.r.status).toBe("refused"); }
+    // each side by itself, without the fees: somebody has half of the bids, but the least stays without one of the twelve, who all have an equal part of the asks
+    const wide = crowd(12, 60_000, -2_240, 2_240), half: P = { o: key(), l: Math.round(worth(6_000e6, -9_000, -3_000)), low: -9_000, high: -3_000 }, g = await readStays((await go([...wide, half], 2_000)).pool, n.fetch), sum = 60_000 * (1 - 1.0001 ** -1_120) + 6_000; expect(counts(g) * g.money!).toBeCloseTo((2 * (sum - 6_000) * 11) / 12, -1);
   }, 60_000);
   /** the money far from the price goes, but for the whale's: $60,000 on each side, or only what lies below the price, positions and vaults */
   const others = (pool: string, sides = [0, 1]) => {

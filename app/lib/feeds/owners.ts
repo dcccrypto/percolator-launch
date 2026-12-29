@@ -191,7 +191,7 @@ const TWO_READS = 0.01;
  * ITS MONEY is counted as holdsOf counts the pool's: what that liquidity stands for, and no more than lies in the positions on either side, wherever they reach (a wide position has far more money in the
  * pool for the same liquidity than a narrow one). Either side is one more such plain sum, so the same least is what the pool counts for WITHOUT the positions of any one owner.
  * `who`: undefined = not found out; `unseen`: liquidity that no position explains, taken to lie everywhere. `vaults`: what lies in the pool's two vaults. That is more than the positions add up to: fees that nobody
- * has fetched yet. They are counted with the pool (holdsOf), so here they go with the positions of that side, to each its part
+ * has fetched yet. They are counted with the pool (holdsOf), but nobody trades against them: they are never part of what stays
  */
 export function staysNear(root: number, now: number, ps: readonly Pick<Position, "l" | "low" | "high">[], who: readonly Owner[], unseen = 0, vaults?: Sides): Stays {
   const far = Math.sqrt(BAND), rootAt = (t: number) => 1.0001 ** (t / 2), a = ps.map((p) => rootAt(p.low)), b = ps.map((p) => rootAt(p.high));
@@ -203,7 +203,7 @@ export function staysNear(root: number, now: number, ps: readonly Pick<Position,
     let sum = unseen * root, not = sum; has.fill(0);
     ps.forEach((p, i) => { const part = of(p, i); if (!part) return; sum += part; const o = owner[i]!; if (o === -1) not += part; else if (o >= 0) has[o]! += part; });
     let x = 0, y = 0, z = 0; for (const h of has) if (h > x) { z = y; y = x; x = h; } else if (h > y) { z = y; y = h; } else if (h > z) z = h;
-    const k = vault !== undefined && sum > 0 ? vault / sum : 1, put = (least: ReturnType<typeof fresh>, what: keyof typeof least, n: number) => { least[what] = Math.min(least[what], k * n); };
+    const k = vault !== undefined && sum > 0 ? vault / sum : 1, put = (least: ReturnType<typeof fresh>, what: keyof typeof least, n: number) => { least[what] = Math.min(least[what], (what === "whole" ? k : Math.min(1, k)) * n); };
     for (const least of into) { put(least, "whole", sum); put(least, "all1", sum - x); put(least, "all3", sum - x - y - z); put(least, "no1", sum - x - not); put(least, "no3", sum - x - y - z - not); }
   };
   for (const r of points) {
