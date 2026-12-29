@@ -26,7 +26,7 @@ export const Trades: FC<{ trader?: string | null; market?: string | null; limit:
   // a row names its market by address: its unit says how many tokens its size and price count. Not known yet = no number rather than a number in the wrong unit
   const items = useLeanMarkets().items, { ctx, caps } = useLeanApp().addons, tokenMarkets = !!caps?.tokenMarkets;
   // a trade stays in the list when its market is on none any more: its token still has a name and a unit
-  const named = useNamed(ctx, items, trader && h.rows ? [...new Set(h.rows.map((t) => t.slab_address))] : NONE);
+  const named = useNamed(ctx, items, h.rows ? [...new Set(h.rows.map((t) => t.slab_address))] : NONE);
   const perOf = (address: string): Per => named(address).per ?? (items && !tokenMarkets ? 1n : null);
   /** a figure in the unit of its market: until that is read its place says that it comes */
   const inUnit = (address: string, show: (per: Per) => string): string => { const per = perOf(address); return per === null && named(address).pending ? COMES : show(per); };

@@ -27,11 +27,11 @@ export function nameOfRelay(c: Pick<ReturnType<typeof F.parseRelayCfg>, "sourceA
   return f ? { name: userLabel(tickerOf(f.displaySymbol, f.unitExp), f.mint, f.flags), mint: f.mint, unitExp: f.unitExp } : null;
 }
 
-/** by market address; a market that is not in the answer has no name that can be known now */
+/** by market address; a market that is not in the answer has no name that can be known. Throws when a list or the chain could not be read: that is no answer, and nobody may take it for one */
 export async function namesOf(ctx: AddonsContext, markets: readonly string[]): Promise<Map<string, KnownName>> {
   const out = new Map<string, KnownName>(), want = new Set(markets), prog = ctx.dep.feedRelay;
   if (!want.size || !prog) return out;
-  const list = await feedsFor(ctx.conn).catch(() => null);
+  const list = await feedsFor(ctx.conn);
   // two relays that name one market differently: neither is believed here, the launch record below says which is the market's own
   const split = new Set<string>();
   // a feed that no list names still says in its own account how it counts: what was traded there is then shown per token, and never a thousand times too high
@@ -46,6 +46,6 @@ export async function namesOf(ctx: AddonsContext, markets: readonly string[]): P
     if (cfgs.length) for (const a of await ctx.conn.getMultipleAccountsInfo(cfgs.slice(0, 100) as PublicKey[], "confirmed")) if (a?.owner.equals(prog)) take(a.data, true);
   }
   const bare = [...feeds].filter(([k]) => !out.has(k)).slice(0, 100);
-  if (bare.length) (await ctx.conn.getMultipleAccountsInfo(bare.map(([, at]) => at), "confirmed").catch(() => [])).forEach((a, i) => { const unitExp = feedUnit(a); if (unitExp !== null) out.set(bare[i]![0], { name: NAMELESS, mint: null, unitExp }); });
+  if (bare.length) (await ctx.conn.getMultipleAccountsInfo(bare.map(([, at]) => at), "confirmed")).forEach((a, i) => { const unitExp = feedUnit(a); if (unitExp !== null) out.set(bare[i]![0], { name: NAMELESS, mint: null, unitExp }); });
   return out;
 }

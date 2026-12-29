@@ -28,7 +28,7 @@ export const History: FC<{ trader: string; /** how many are shown before the res
   const h = useIndexerTrades({ trader, limit: filtering ? ALL : 50 }), [all, setAll] = useState(false), loaded = h.rows;
   const rows = loaded && shownTrades(loaded, { market, what }) as IndexerTrade[] | undefined;
   // the long list has markets that no other part of the page speaks of: their names are asked for here
-  const marketsOf = (l: readonly IndexerTrade[] | undefined) => [...new Set((l ?? []).map((t) => t.slab_address))], markets = marketsOf(loaded), ctx = useLeanApp().addons.ctx, { items } = useLeanMarkets(), named = useNamed(ctx, items, markets), /** the file would keep a name that is only on its way */ naming = markets.some((k) => named(k).pending);
+  const marketsOf = (l: readonly IndexerTrade[] | undefined) => [...new Set((l ?? []).map((t) => t.slab_address))], markets = marketsOf(loaded), ctx = useLeanApp().addons.ctx, { items } = useLeanMarkets(), named = useNamed(ctx, items, markets);
   /** the file holds the long list, asked for at the press */
   const take = async () => {
     const base = indexerUrl(); if (!base || wanted) return;
@@ -45,7 +45,7 @@ export const History: FC<{ trader: string; /** how many are shown before the res
   if (!h.enabled || (loaded && !loaded.length)) return null;
   return (
     <Card id="history" testid="lean-portfolio-history" title="History" className={className}
-      right={loaded ? <Button size="s" kind="quiet" data-testid="history-export" busy={wanted} disabled={naming} onClick={() => void take()}>Export CSV</Button> : undefined}>
+      right={loaded ? <Button size="s" kind="quiet" data-testid="history-export" busy={wanted} disabled={!items /* the file asks for the names itself, and there is none when they cannot be read */} onClick={() => void take()}>Export CSV</Button> : undefined}>
       {loaded ? (
         <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
           <Segmented<TradeWhat> size="s" label="Which trades" testid="history-what" value={what} onChange={(v) => { setWhat(v); setFiltering(true); }} className="min-w-0 flex-1"

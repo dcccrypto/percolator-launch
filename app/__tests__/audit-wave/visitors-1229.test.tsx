@@ -93,10 +93,10 @@ describe("2: a trade just made is not an 'Older market' without a price", () => 
   const mk = k(), at = mk.toBase58(), trade = { slab_address: at, side: "long", size: "2000000", price: 1.5, fee: 0, tx_signature: "s1", asset_index: 0, leg_index: 0, is_liquidation: false, created_at: new Date().toISOString(), kind: "trade", trader: "me" };
   const listed = () => [item({ address: mk, unitExp: -6 })];
   const Past = () => <History trader="me" />;
-  const both = [["portfolio", "lean-portfolio-history-row", () => <Past />], ["trade page", "h-row", () => <Trades trader="me" limit={10} testid="h" />]] as const;
+  const both = [["portfolio", "lean-portfolio-history-row", () => <Past />], ["trade page", "h-row", () => <Trades trader="me" limit={10} testid="h" />], ["everybody's trades", "a-row", () => <Trades limit={10} testid="a" />]] as const;
   it.each(both)("%s: while the list of markets is on its way", (_, row, ui) => {
     m.trades = [trade]; const r = render(ui()); expect(text(row)).toContain("Loading…"); expect(text(row)).not.toContain("Older market"); expect(text(row)).not.toContain("–");
-    m.items = listed(); r.rerender(ui()); expect(text(row)).toContain("WIF"); expect(text(row)).not.toMatch(/Loading|Older|…/);
+    m.items = listed(); r.rerender(ui()); expect(text(row)).toContain("WIF"); expect(text(row)).not.toMatch(/Loading|Older|(?<!me)…/); /* "me…me": the trader */
   });
   it.each(both)("%s: while the name of a market that is on no list is being looked up, and once nobody knows it", (_, row, ui) => {
     m.trades = [trade]; m.items = []; const r = render(ui()); expect(text(row)).toContain("Loading…"); expect(text(row)).not.toContain("Older market");
@@ -130,7 +130,11 @@ describe("2: a trade just made is not an 'Older market' without a price", () => 
     it("nobody there who could be asked: no file either", async () => { const { ctx } = app.addons; m.names.mockResolvedValue(new Map()); (app.addons as { ctx: unknown }).ctx = null; try { await press(); expect(file).toBeNull(); expect(document.body.textContent).toContain("Your history could not be read. Try again."); } finally { app.addons.ctx = ctx; } });
     it("control: nobody knows the name", async () => { m.names.mockResolvedValue(new Map()); await press(); expect((await file!.text()).split("\r\n")[2]).toContain(",Older market,"); });
   });
-  it("the file is not written with names that are still on their way", () => {
+  it("a name that could not be read is no answer: it is still coming, and asked for again until somebody answers", async () => {
+    const { useOldNames } = await vi.importActual<typeof import("@/hooks/lean/addons/useMarketNames")>("@/hooks/lean/addons/useMarketNames"), ctx = { conn: {}, dep: { feedRelay: k() } } as never; m.names.mockRejectedValueOnce(new Error("busy")).mockResolvedValue(new Map()); const seen: unknown[] = [];
+    const X = () => { seen.push(useOldNames(ctx, [at])(at)); return null; }; render(<SWRConfig value={{ provider: () => new Map(), errorRetryInterval: 30 }}><X /></SWRConfig>); await calm(); expect(m.names).toHaveBeenCalledTimes(1); expect(new Set(seen)).toEqual(new Set([undefined])); await waitFor(() => expect(seen.at(-1)).toBeNull()); expect(m.names.mock.calls.length).toBeGreaterThan(1);
+  });
+  it("the file cannot be asked for before the list of markets is there", () => {
     m.trades = [trade]; const r = render(<Past />); expect((screen.getByTestId("history-export") as HTMLButtonElement).disabled).toBe(true); m.items = listed(); r.rerender(<Past />); expect((screen.getByTestId("history-export") as HTMLButtonElement).disabled).toBe(false);
   });
 });

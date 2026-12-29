@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** The portfolio on one page: full, empty, reads refused, a market that is not listed any more, twelve positions, long names, and the older addresses. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
@@ -135,8 +135,12 @@ describe("the portfolio", () => {
     expect(said()).not.toContain(`Market ${k.slice(0, 4)}`); expect(screen.getByTestId("closed-address").getAttribute("title")).toBe(k); expect(text("lean-summary-equity")).toBe("$90.00"); expect(screen.getByTestId("closed-seat-close")).toBeTruthy(); expect(screen.queryByTestId("lean-no-positions")).toBeNull();
   });
   it("a name that nobody knows is said in plain words, listed or not", async () => {
-    h.noNames = true; const at = key(), it = market(null, { long: true, more: { unlisted: true } }); h.left = [old(at)]; h.items = [it]; show();
+    h.names = new Map(); const at = key(), it = market(null, { long: true, more: { unlisted: true } }); h.left = [old(at)]; h.items = [it]; show();
     await waitFor(() => expect(text("closed-name")).toBe("Older market")); expect(text("lean-position-name")).toBe("Unnamed market"); expect(said()).not.toContain(it.label);
+  });
+  it("a name that could not be read is still on its way: neither 'Older' nor 'Unnamed', and never the address", async () => {
+    h.noNames = true; const at = key(), it = market(null, { long: true, more: { unlisted: true } }); h.left = [old(at)]; h.items = [it]; show(); await waitFor(() => expect(text("closed-name")).toBe("Loading…")); await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(text("closed-name")).toBe("Loading…"); expect(text("lean-position-name")).toBe("Loading…"); expect(said()).not.toContain(it.label); expect(said()).not.toMatch(/Older market|Unnamed/);
   });
 
   it("the market list and the wallet page say the same name and the same sum as the portfolio", async () => {
