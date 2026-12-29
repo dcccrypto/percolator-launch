@@ -10,7 +10,7 @@ import { launchTokenFlow, pendingLaunches, type TokenStage } from "@/lib/engine/
 import { PRICE_GONE } from "@/lib/engine/addons/token-launch/flow";
 import { memoryLaunchStore } from "@/lib/engine/addons/launcher/store";
 import { DEFAULT_BUFFER, U as TU } from "@/lib/engine/addons/token-launch/terms";
-import { MAX_TX_BYTES, openTradingFlow, planWireSize } from "@/lib/engine/addons/views/enable";
+import { MAX_TX_BYTES, NO_PRICE_YET, openTradingFlow, planWireSize } from "@/lib/engine/addons/views/enable";
 import { SDK, U, realWorld } from "../engine/addons/real-world";
 
 async function setup() {
@@ -78,8 +78,10 @@ describe.skipIf(!SDK)("the vault is filled together with a price, or not at all"
 
 /** the first two written by the attacker's seat of round 5: the last approval stays open for an hour. The app's own runPlan, sendPlan and sendTx; the node refuses what has an old block hash */
 describe.skipIf(!SDK)("every way to an open market: the money goes in with a price that is alive, or not at all", () => {
+  const relayOf = (p: { relay: number[] }) => Keypair.fromSeed(Uint8Array.from(p.relay)).publicKey;
+  const hide = (h: Awaited<ReturnType<typeof setup>>, key: PublicKey) => { const read = h.conn.getAccountInfo.bind(h.conn); h.conn.getAccountInfo = async (k: PublicKey, ...o: unknown[]) => (k.equals(key) ? null : read(k, ...o)); };
   /** `late`: the slots that pass before the opening is signed (one at a time) or sent (signed together) */
-  const world = async (at: TokenStage | null, together: boolean, late: bigint) => {
+  const world = async (at: TokenStage | null, together: boolean, late: bigint, /** the node does not show the price step */ behind = false) => {
     const h = await setup(); let clock = 1_000, stage = "", waited = false; const sizes: number[] = [], landed = new Set<string>(), refused = new Map<string, Error>(), feed = vi.fn(async () => ({ status: "ready" as const, feed: h.x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, flags: [] }));
     const base = { ctx: h.fctx, wallet: h.wallet, store: h.store, feed, sleep: async (ms: number) => { clock += ms; }, now: () => clock };
     if (at) await launchTokenFlow({ ...base, sender: async ({ plan }: any) => h.put(plan), onStage: stopAt(at) } as never, h.args).catch(() => {});
@@ -91,6 +93,7 @@ describe.skipIf(!SDK)("every way to an open market: the money goes in with a pri
         const id = bs58.encode(t.signature!), was = refused.get(id); if (was) throw was; // a node tests it again; this one keeps what it refused as "sent already"
         const r = h.w.svm.sendTransaction(getTransactionDecoder().decode(b) as never) as any; if (typeof r.err === "function" && r.err()) { const code = /custom program error: (0x[0-9a-f]+)/.exec(r.meta().logs().slice().reverse().join(" "))?.[1], no = bad(code ? `Error processing Instruction 0: custom program error: ${code}` : "failed"); refused.set(id, no); throw no; }
         sizes.push(b.length); landed.add(id); return id; } });
+    if (behind) hide(h, relayOf(p!));
     const sign = async (t: Transaction) => { t.partialSign(h.creator); return t; };
     const wallet = { publicKey: h.creator.publicKey, signTransaction: async (t: Transaction) => { wait(true); return sign(t); }, ...(together ? { signAllTransactions: async (l: Transaction[]) => Promise.all(l.map(sign)) } : {}) };
     const said = await launchTokenFlow({ ...base, wallet, onStage: (x: string) => { stage = x; } } as never, { ...h.args, ...(p ? { resume: new PublicKey(p.record) } : {}) }).then((x) => x.state.stage as string, (e: Error) => e.message);
@@ -106,6 +109,14 @@ describe.skipIf(!SDK)("every way to an open market: the money goes in with a pri
       const r = await world(at, together, 0n); expect(r.said).toBe("ready"); expect(r.spent).toBe(first + 1_000n); expect(Math.max(...r.sizes)).toBeLessThanOrEqual(MAX_TX_BYTES);
     }, 60_000);
   }
+  it("the price step landed and the node does not show it yet: it opens all the same", async () => { const r = await world("price", false, 0n, true); expect(r.said).toBe("ready"); expect(r.spent).toBe(1_000n); }, 60_000);
+  it("the market's own page before the price step, with a stranger's SOL at the address of its price account: that is no price, and nothing is sent", async () => {
+    const h = await setup(), base = { ctx: h.fctx, wallet: h.wallet, store: h.store, feed: async () => ({ status: "ready" as const, feed: h.x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, flags: [] }), sleep: async () => {}, sender: async ({ plan }: any) => h.put(plan) };
+    await launchTokenFlow({ ...base, onStage: stopAt("price") } as never, h.args).catch(() => {});
+    const p = pendingLaunches(h.store, h.w.lcfg.publicKey, h.creator.publicKey)[0]!, before = await h.bal(), sent = h.labels.length; h.w.fund(relayOf(p)); expect(await h.conn.getAccountInfo(relayOf(p))).not.toBeNull();
+    await expect(openTradingFlow(base as never, { market: new PublicKey(p.market), record: new PublicKey(p.record), creator: h.creator.publicKey, lpAmount: 1_000n * U, spreadBps: 150n })).rejects.toThrow(NO_PRICE_YET);
+    expect(h.labels).toHaveLength(sent); expect(await h.bal()).toBe(before);
+  }, 60_000);
   it.each([[9_100n, 0n], [2n, 1_000n]])("opened from the market's own page, %s slots after its price: %s USDC", async (slots, goes) => {
     const h = await setup(), base = { ctx: h.fctx, wallet: h.wallet, store: h.store, feed: async () => ({ status: "ready" as const, feed: h.x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, flags: [] }), sleep: async () => {}, sender: async ({ plan }: any) => h.put(plan) };
     await launchTokenFlow({ ...base, onStage: stopAt("open") } as never, h.args).catch(() => {});
