@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { SWRConfig } from "swr";
+import { SWRConfig, useSWRConfig } from "swr";
 import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import type { FC } from "react";
@@ -75,6 +75,20 @@ describe("F1: a list of tokens that was never readable is no answer, neither on 
   it("what a full answer has said once stays said when a later one falls short", async () => {
     const { useOldNames } = await import("@/hooks/lean/addons/useMarketNames"), seen: unknown[] = []; let more = [at]; const X = () => { const n = useOldNames(h.app.addons.ctx, more); seen.push(n(at)); return null; }, ui = () => <SWRConfig value={{ provider: () => new Map() }}><X /></SWRConfig>;
     tokens = async () => json(list(key())); const r = render(ui()); await wait(); expect(seen.at(-1)).toBeNull(); resetFeedCache(); tokens = async () => json({}, 503); more = [at, key().toBase58()]; seen.length = 0; r.rerender(ui()); await wait(); expect(new Set(seen)).toEqual(new Set([null]));
+  });
+  /** the hook alone, its reads asked again at once instead of after a minute */
+  const asks = async () => {
+    const { useOldNames } = await import("@/hooks/lean/addons/useMarketNames"), seen: unknown[] = []; let again!: () => Promise<unknown>;
+    const X = () => { const n = useOldNames(h.app.addons.ctx, [at]), { mutate } = useSWRConfig(); again = () => mutate(() => true); seen.push(n(at)); return null; }; render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><X /></SWRConfig>);
+    return { seen, later: async (t: typeof tokens) => { resetFeedCache(); tokens = t; seen.length = 0; await act(async () => { await again(); }); await wait(30); } };
+  };
+  it("a short answer first, the full one on the same page later: the name comes, without a reload", async () => {
+    tokens = async () => json(list(key(), { unread: [feed.toBase58()] })); const p = await asks(); await wait(300); expect(p.seen.at(-1)).toBeUndefined();
+    await p.later(async () => json(list(feed))); expect(p.seen.at(-1)).toMatchObject({ name: "RAY" });
+  });
+  it("the same, and nobody knows it: that is said then", async () => { tokens = async () => json(list(key(), { unread: [feed.toBase58()] })); const p = await asks(); await wait(300); expect(p.seen.at(-1)).toBeUndefined(); await p.later(async () => json(list(key()))); expect(p.seen.at(-1)).toBeNull(); });
+  it("a full answer first, a short one later: what was said stays said", async () => {
+    tokens = async () => json(list(key())); const p = await asks(); await wait(300); expect(p.seen.at(-1)).toBeNull(); await p.later(async () => json(list(key(), { unread: [feed.toBase58()] }))); expect(p.seen).not.toContain(undefined);
   });
 });
 

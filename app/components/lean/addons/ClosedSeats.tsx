@@ -90,7 +90,7 @@ export const ClosedSeats: FC<Of & { /** what the market is called; without it, p
       setSaid(end && end.text !== "Closed." ? end : { bad: false, text: step === "take" || step === "part" ? leftText(plan as Parameters<typeof leftText>[0]) : buttonOf(step, !!s.position).said, ...(BUTTON[step].said === ASKED && s.held !== undefined ? { ask: { of: s.address.toBase58(), was: s.held } } : {}) });
     }
     catch (e) { setSaid({ bad: true, text: step === "finish" ? whyNotFilled(e, waitsNear(s, s.slot), s.forced && !ownWish(s)) : whyNot(e) }); }
-    finally { pressed.free(); setBusy(null); setNow(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate().catch(() => {}); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
+    finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); for (const ms of AFTER_PRESS) setTimeout(() => { invalidateReads(); void r.mutate().catch(() => {}); }, ms); } // the app's RPC repeats an answer for a second, and a node can be some seconds behind the press
   };
   const line = "flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-line px-3 py-1.5";
   const label = (market: PublicKey, side?: ReactNode) => { const k = market.toBase58(), n = named(k); return <MarketLabel text="s" size={20} it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} testid="closed-name" side={side} sub={<>Not listed any more · <AddressLine bare address={k} label="address" testid="closed-address" /></>} />; };
