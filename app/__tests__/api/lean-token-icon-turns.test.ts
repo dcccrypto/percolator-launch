@@ -4,15 +4,15 @@ import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { Keypair } from "@solana/web3.js";
-const s = vi.hoisted(() => ({ down: true, knows: (_m: string): boolean => true, second: [] as string[], first: [] as string[], lists: true }));
-vi.mock("@/lib/feeds/collect", async (o) => ({ ...(await o<object>()), tokenIconUrl: async (m: string) => { s.first.push(m); if (!s.lists) throw new Error("away"); return "https://first.example/x.png"; } }));
+const s = vi.hoisted(() => ({ down: true, knows: (_m: string): boolean => true, second: [] as string[], first: [] as string[], lists: true, size: 20, none: new Set<string>() }));
+vi.mock("@/lib/feeds/collect", async (o) => ({ ...(await o<object>()), tokenIconUrl: async (m: string) => { s.first.push(m); if (!s.lists) throw new Error("away"); return s.none.has(m) ? null : "https://first.example/x.png"; } }));
 vi.mock("@/lib/token-logo", () => ({ resolveTokenLogo: async (m: string) => { s.second.push(m); return s.knows(m) ? "https://second.example/y.png" : null; } }));
 vi.mock("node:https", async (o) => { const real = await o<object>(), request = (u: { host?: string }, _o: object, answer: (r: unknown) => void) => {
   const first = String(u?.host ?? u).includes("first"), req = Object.assign(new EventEmitter(), { destroy() {}, end() { queueMicrotask(() => { const res = Object.assign(new EventEmitter(), { statusCode: first && s.down ? 503 : 200, headers: {}, resume() {} }); answer(res);
-    if (res.statusCode === 200) { res.emit("data", Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(20)])); res.emit("end"); } }); } }); return req; };
+    if (res.statusCode === 200) { res.emit("data", Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.alloc(s.size)])); res.emit("end"); } }); } }); return req; };
   return { ...real, request, default: { ...real, request } }; });
 import { GET, __resetIconsForTest } from "@/app/api/lean/token-icon/[mint]/route";
-beforeEach(() => { __resetIconsForTest(); s.second = []; s.first = []; s.down = true; s.lists = true; vi.useFakeTimers(); }); afterEach(() => { vi.useRealTimers(); });
+beforeEach(() => { __resetIconsForTest(); s.second = []; s.first = []; s.down = true; s.lists = true; s.size = 20; s.none = new Set(); vi.useFakeTimers(); }); afterEach(() => { vi.useRealTimers(); });
 const ip = "198.51.100.9", ask = async (mint: string) => (await GET(new NextRequest(`http://a.test/api/lean/token-icon/${mint}`, { headers: { "x-forwarded-for": ip, "x-real-ip": ip, "x-vercel-forwarded-for": ip } }), { params: Promise.resolve({ mint }) })).status;
 /** the minute at which each of `n` pictures is there, the page asks for all that are missing once a minute */
 async function minutes(n: number, down: number, knows: (i: number) => boolean): Promise<number[]> {
@@ -39,4 +39,9 @@ it("a token that the second source did not have: its host is asked after 1, 2, 4
 it("the token list itself is away: nobody knows whether there is a picture, so the second source is asked at every look", async () => {
   const mint = Keypair.generate().publicKey.toBase58(); s.knows = () => false; s.lists = false; for (let i = 0; i < 3; i++) { expect(await ask(mint)).toBe(404); await vi.advanceTimersByTimeAsync(1_000); }
   expect(s.second.length).toBe(3); s.lists = true; s.down = false; expect(await ask(mint)).toBe(200);
+});
+it("round 8, S1: a picture that only the second source has, pushed out of the store by others: it is there again at the next look", async () => {
+  const mint = Keypair.generate().publicKey.toBase58(); s.none.add(mint); s.down = false; s.knows = () => true; s.size = 1_000_000; expect(await ask(mint)).toBe(200);
+  for (let min = 1; min < 10; min++) { for (let i = 0; i < 45; i++) await ask(Keypair.generate().publicKey.toBase58()); expect([min, await ask(mint)]).toEqual([min, 200]); await vi.advanceTimersByTimeAsync(60_001); }
+  expect(s.second.length).toBe(10); // it was gone each time
 });

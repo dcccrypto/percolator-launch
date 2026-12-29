@@ -16,7 +16,7 @@ const asked = new Map<string, Promise<Found>>();
 let bytes = 0;
 /** tokens without a picture: apart, so that made-up addresses push no picture out */
 const missed = new Map<string, { until: number; wait: number; none: boolean }>(), MAX_MISSED = 2_000;
-/** until when the second source is not asked about a token again: its few questions are for the others too */
+/** until when the second source is not asked again about a token that it had no picture of: its few questions are for the others too. One that it had is asked for again as soon as it is pushed out of `kept` */
 const rests = new Map<string, number>();
 /** "none" for ten minutes; a host that is away for one, and twice as long each time it still is, but never past the moment when the second source may be asked again */
 function miss(mint: string, none: boolean) {
@@ -58,6 +58,7 @@ async function find(mint: string, who: string): Promise<Found | typeof AWAY> {
   if (!failed) rests.set(mint, Date.now() + MISS_MS);
   const other = await resolveTokenLogo(mint, who);
   const second = other ? await fetchImage(other) : null;
+  if (second) rests.delete(mint);
   // "none" is not said when the first source could not be asked
   return second ?? (failed ? undefined : away || second === undefined ? AWAY : null);
 }

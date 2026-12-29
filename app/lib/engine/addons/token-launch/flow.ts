@@ -68,8 +68,8 @@ const STOPPED = "Stopped. The price feed is paid: press Launch to go on.", STOPP
 /** the same three, without what they say to somebody who has no market yet */
 const SHORT: Record<string, string> = { [PRICE_LATE]: "No agreed price yet.", [STOPPED]: "Stopped.", [STOPPED_ASKED]: "Stopped." };
 export const GO_ON_MADE = "Accounts made, no USDC in. Press Finish launch later.";
-export const GO_ON_BUFFERED = "Your market and insurance stake are there. No USDC went into the vault. Press Finish launch later. Launching again makes a second market and pays again.";
-export const GO_ON_MARKET = "Your market is there. No USDC went into the vault. Press Finish launch later. Launching again makes a second market and pays again.";
+export const GO_ON_BUFFERED = "Your market and insurance stake are there. This press put no USDC in the vault. Press Finish launch later. Launching again makes a second market and pays again.";
+export const GO_ON_MARKET = "Your market is there. This press put no USDC in the vault. Press Finish launch later. Launching again makes a second market and pays again.";
 export const REFUSED_MADE = "None of your USDC went into this launch: only the rent of its accounts is spent.";
 export const REFUSED_BUFFERED = "Your stake is still in the insurance fund of this launch's market: withdraw it in your portfolio. If the token passes again, Finish launch goes on.";
 export const NOT_FINISHED = "You have a market on this token that is not open yet, and your money is in it. Press Finish launch to go on with it. Nothing new was sent.";
