@@ -88,7 +88,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
   return (
     <section data-testid="seat-ticket" aria-label="Order" className="flex flex-col gap-2.5 bg-panel p-3 md:rounded-panel">
       <Segmented label="Side" value={buys ? "long" : "short"} onChange={(x) => setBuys(x === "long")} options={[{ id: "long", label: "Long", tone: "long", testid: "seat-side-long", hint: "Key L", disabled: box.locked }, { id: "short", label: "Short", tone: "short", testid: "seat-side-short", hint: "Key S", disabled: box.locked }]} />
-      {/* as high as an opening or a close can be, whatever stands in it: the button under it has one place. What comes and goes by itself stands below that */}
+      {/* as high as an opening or a close can be, and no row of it wraps, whatever the figures: the button under it has one place. What comes and goes by itself stands below that */}
       <div data-testid="seat-room-above" className="flex min-h-[347px] flex-col gap-2.5 max-md:min-h-[353px]">
       {adds ? <>
         <div className="flex flex-col gap-1.5">
@@ -109,13 +109,13 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         </div>
       )}
 
-      <Facts boxed className="mt-auto">
+      <Facts boxed className="mt-auto whitespace-nowrap [&_dd]:flex-nowrap [&_dd>span+span]:truncate">
         {adds ? <Fact label={held !== 0n ? "Adds to your position" : "Position"} testid="seat-size" sub={q ? <>≈ {tokenQtyText(q, per)} {asset}</> : undefined}>{notional ? usd(nearCent(notional)) : "–"}</Fact> : null}
         <Fact label={closing ? "You get out at" : "You get in at"} testid="seat-expected" sub={cost ? <span data-testid="seat-off" title={`${offText(cost, buys)}. The price can move until it fills`} className={cost.offBps !== 0n && !closing ? "text-warn" : undefined}>{cost.offBps === 0n ? "" : cost.offBps > 0n === buys ? "+" : "−"}{pct(cost.offBps < 0n ? -cost.offBps : cost.offBps)}</span> : undefined}>{cost ? <>{from}{px(cost.px)}</> : "–"}</Fact>
         <Fact label={closing ? "Cost to close" : flip ? "Cost of this order" : "Cost to open"} testid="seat-cost">{cost ? <><span className="text-soft">{from}{pct(cost.totalBps)}</span>{q ? <><span className="text-soft"> · </span>{usd(cost.usd)}</> : null}</> : "–"}</Fact>
         {(adds || lost) && <Fact label={liq === "none" ? "Liquidation price" : "Liquidation at"} testid="seat-liq">{adds && held !== 0n && liq !== null && pos?.health ? `${pos.health.liqPrice === null ? "none" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "none" : px(liq)}</Fact>}
         {/* what the wallet will show, to the cent: the fees are inside the amount, the SOL is on top of it and comes back */}
-        {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={paying > 0n && !short && q ? "fees included" : undefined}>{uses > 0n && !short && q ? usd(paying) : "–"}</Fact> : null}
+        {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={paying > 0n && !short && q ? <span className="font-sans">with fees</span> : undefined}>{uses > 0n && !short && q ? usd(paying) : "–"}</Fact> : null}
         {closing ? <Fact label="You get about" testid="seat-gets" sub="in your wallet">{gets ? usd(gets.out) : "–"}</Fact> : null}
         <div className="flex items-center justify-end gap-1 text-label text-soft"><span data-testid="seat-cost-parts" className="tabular-nums">{cost ? <>spread {(Number(cost.spreadBps) / 100).toFixed(2)}% + <span className={cost.crowdBps > 0n ? "text-warn" : undefined}>size cost {(Number(cost.crowdBps) / 100).toFixed(2)}%</span> + fee {pct(cost.feeBps)}</> : "–"}</span>{cost ? <Help label={SIZE_COST} testid="seat-size-cost-more" align="right">{sizeHelp}</Help> : null}</div>
       </Facts>

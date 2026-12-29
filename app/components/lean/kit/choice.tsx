@@ -62,7 +62,7 @@ export const Slider: FC<Omit<InputHTMLAttributes<HTMLInputElement>, "onChange" |
       <input {...rest} ref={box} id={at} data-testid={testid} type="range" min={min} max={max} step={step} value={v} disabled={disabled || end <= min} aria-valuetext={text} aria-valuemax={end}
         onChange={(e) => { const x = Math.min(end, Number(e.target.value)); if (box.current && Number(e.target.value) > end) box.current.value = String(end); onChange(x); }}
         className="k-slider block w-full cursor-pointer" style={{ "--at": pos(v), "--room": pos(end) } as CSSProperties} />
-      {from || to ? <div className="flex justify-between gap-3 text-label text-soft"><span>{from}</span><span className="text-right">{to}</span></div> : null}
+      {from || to ? <div className="flex justify-between gap-3 text-label text-soft"><span className="min-w-0">{from}</span><span className="shrink-0 text-right">{to}</span></div> : null}
     </div>
   );
 };

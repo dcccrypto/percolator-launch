@@ -18,14 +18,14 @@ export const LeverSlider: FC<LeverSliderProps> = ({ label = "Leverage", max, mar
   const [asked, setAsked] = useState(false), x = now === null ? null : tenths(now), shown = over ? <span className="text-warn">too large</span> : leverText(x ?? Math.min(chosen, Math.max(1, max)));
   const at = over ? max : Math.min(max, Math.max(1, x ?? chosen)), end = over || (x ?? chosen) >= max, long = why(), short = shortWhy(long), below = market !== undefined && max < market - 0.05;
   const reason = (
-    <button type="button" data-k="why" data-testid="seat-lever-why-button" aria-expanded={asked} onClick={() => setAsked((v) => !v)} className={`relative cursor-pointer rounded-[3px] text-left before:absolute before:-inset-y-3 before:inset-x-0 before:content-[''] hover:text-ink ${ring}`}>
-      <span className={below ? "text-warn" : ""}>{short ?? "Why this maximum"}</span> <span className="underline decoration-dotted underline-offset-2">why?</span>
+    <button type="button" data-k="why" data-testid="seat-lever-why-button" aria-expanded={asked} onClick={() => setAsked((v) => !v)} className={`relative flex max-w-full cursor-pointer gap-1 rounded-[3px] text-left before:absolute before:-inset-y-3 before:inset-x-0 before:content-[''] hover:text-ink ${ring}`}>
+      <span className={`truncate ${below ? "text-warn" : ""}`}>{short ?? "Why this maximum"}</span> <span className="shrink-0 underline decoration-dotted underline-offset-2">why?</span>
     </button>
   );
   return (
-    <div data-testid="seat-lever-block">
+    <div data-testid="seat-lever-block" className="relative">
       <Slider id="seat-lever" label={label} testid="seat-lever" shownTestid="seat-lever-now" title="The position's value divided by the money behind it" min={1} max={Math.max(max, below ? market! : max)} room={max} value={at} disabled={disabled} text={over ? "too large" : leverText(x ?? chosen)} shown={shown} onChange={onPick} from={end || asked ? reason : "1×"} to={<span data-testid="seat-lever-max" className="tabular-nums">{below ? <>{leverText(max)} now · market {leverText(market)}</> : <>market {leverText(max)}</>}</span>} />
-      {asked ? <p data-testid="seat-lever-why" className="mt-1 text-label text-soft">{long}</p> : null}
+      {asked ? <p data-testid="seat-lever-why" className="absolute inset-x-0 top-full z-10 mt-1 rounded-btn border border-line-strong bg-raised px-[11px] py-2 text-label text-soft">{long}</p> : null}
     </div>
   );
 };
