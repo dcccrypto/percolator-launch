@@ -267,6 +267,10 @@ it("without the largest one, and any three: the same as trying everybody with th
  * Council round 6 (N1): dollars that stay without an owner were counted as a part of the LIQUIDITY. A wide position has far more money in the pool for the same liquidity than a narrow one, so the count of a
  * pool without its owner is another number. Here the pool is read twice by the app itself, as it is and WITHOUT the positions of each owner: the two have to agree
  */
+it("liquidity that no position explains weighs the same at every price", () => {
+  const at = (t: number) => staysNear(1.0001 ** (t / 2), t, [{ l: 3e12, low: t - 9_000, high: t + 9_000 }, { l: 1e12, low: t - 60_000, high: t + 60_000 }], ["a", "b"], 1e12), was = at(0); expect(was.one).toBeCloseTo(0.2, 6); expect(was.seen!.one).toBeCloseTo(0.4, 6);
+  for (const t of [-40_000, 40_000]) { const s = at(t); for (const [x, y] of [[s, was], [s.seen!, was.seen!]] as const) for (const w of ["one", "three", "money"] as const) expect(x[w], `${w} at ${t}`).toBeCloseTo(y[w]!, 6); }
+});
 /** ms for the random runs: more of them (OWNER_RUNS) get more time */
 const LONG = 10_000 * Math.max(6, Number(process.env.OWNER_RUNS ?? 6));
 describe.each(["wp", "rl"] as const)("%s: what the pool counts for without its largest owner", (dex) => {
@@ -316,6 +320,11 @@ describe.each(["wp", "rl"] as const)("%s: what the pool counts for without its l
     n.assets = false; n.down.add("getTokenLargestAccounts"); const blind = readStays(with_.pool, n.fetch); await expect(blind).rejects.toThrow(UpstreamError);
     n.assets = true; n.down.clear(); const nfts = [...n.accounts].filter(([, x]) => x.owner === TOKEN && x.data.length === 165 && x.data.subarray(32, 64).equals(new PublicKey(a).toBuffer())); expect(nfts).toHaveLength(2); for (const [at, x] of nfts) { n.silent.add(new PublicKey(x.data.subarray(0, 32)).toBase58()); n.accounts.delete(at); }
     const some = await readStays(with_.pool, n.fetch); expect(some.one).toBeGreaterThan(0.9); expect(some.money).toBeLessThan(0.3); expect(some.seen!.money).toBeGreaterThan(0.9);
+  });
+  it("nobody is asked who has the smallest of the positions far away, half a per cent of the money together; whoever has a large one there is", async () => {
+    const at = (o: string, l: number, from: number, to: number) => ({ owner: o, l, from, to }), who = key(), near = Array.from({ length: 10 }, () => at(key(), 1e12, -9_000, 9_000)), tiny = Array.from({ length: 40 }, () => at(key(), 1e8, 20_000, 60_000));
+    const { pool, nfts } = n.positions(dex, [...near, at(who, 1e12, 20_000, 60_000), ...tiny]), ids: string[] = [], f = (async (u: string, i: RequestInit) => { const b = JSON.parse(String(i.body)) as { method: string; params: { ids?: string[] } }; if (b.method === "getAssetBatch") ids.push(...b.params.ids!); return n.fetch(u, i); }) as typeof fetch;
+    const s = await readStays(pool, f); expect(new Set(ids)).toEqual(new Set(nfts.slice(0, 11))); expect(s.seen).toBeUndefined(); expect(s.one).toBeCloseTo(0.9, 6);
   });
 });
 
