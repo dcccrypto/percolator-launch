@@ -4,6 +4,7 @@ import { Buffer as NpmBuffer } from "buffer/";
 import { MEMO_PROGRAM, QUOTES, SOL_MINT, type QuoteCode } from "@/lib/feeds/user-policy";
 import { FEED_MAGIC, FEED_SIZE } from "@/lib/feeds/pushfeed";
 import { deriveFeedKey } from "@/lib/feeds/registrar";
+import type { Look, Stays } from "@/lib/feeds/rules";
 
 export const FEED_RENT = 4_899_840;
 import { POOL_PROGRAMS } from "@/lib/feeds/collect";
@@ -75,6 +76,14 @@ export class World {
       return address;
     });
     return { mint, pools };
+  }
+
+  /** a look at a pool that finds these owners, and in it what the token services say there is */
+  look(pool: string, stays: Stays): Look {
+    type Pair = { pairAddress: string; quoteToken: { address: string }; priceNative: string; liquidity: { base: number; quote: number } };
+    const x = ([...this.pairs.values()].flat() as Pair[]).find((y) => y.pairAddress === pool); if (!x) return { ...stays, holds: { quoteSide: 0, tokenSide: 0 } };
+    const quoted = Object.values(QUOTES).some((q) => q.mint === x.quoteToken.address), { base, quote } = x.liquidity, price = Number(x.priceNative);
+    return { ...stays, holds: quoted ? { quoteSide: quote, tokenSide: base * price } : { quoteSide: base, tokenSide: quote / price } };
   }
 
   fetch: typeof fetch = async (input, init) => {

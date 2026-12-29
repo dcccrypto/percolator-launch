@@ -64,7 +64,7 @@ export const RULES: Record<"devnet" | "mainnet", RuleConfig> = {
 /** PushFeed MAX_PRICE: a price above this many atoms is never counted on chain */
 const MAX_PRICE_ATOMS = 1e12;
 
-export interface PoolFact { dex: DexCode; pool: string; quote: QuoteCode; liquidityUsd: number; quoteSideUsd: number; /** the token's own side in dollars */ tokenSideUsd?: number; priceUsd: number; createdAtMs: number | null; /** what a trade in the pool costs, basis points, as the chain says; null = not readable, and the pool is not listed */ feeBp: number | null; /** traded in the last 24 h, dollars */ vol24hUsd?: number; /** who could empty it; absent = not looked at (yet) */ stays?: Stays; /** WE let this pool in by name, whoever owns it (by-name.ts) */ byName?: true }
+export interface PoolFact { dex: DexCode; pool: string; quote: QuoteCode; liquidityUsd: number; quoteSideUsd: number; /** the token's own side in dollars */ tokenSideUsd?: number; priceUsd: number; /** dollars for one SOL, USDC or USDT: whichever this pool holds */ quoteUsd?: number; createdAtMs: number | null; /** what a trade in the pool costs, basis points, as the chain says; null = not readable, and the pool is not listed */ feeBp: number | null; /** traded in the last 24 h, dollars */ vol24hUsd?: number; /** who could empty it; absent = not looked at (yet) */ stays?: Stays; /** WE let this pool in by name, whoever owns it (by-name.ts) */ byName?: true }
 export interface TokenFacts {
   mint: string; symbol: string; name: string; icon: string | null; holders: number | null;
   /** null = no SPL mint at this address on mainnet */
@@ -97,6 +97,19 @@ const hours = (h: number): string => (h < 1 ? "less than an hour" : h < 2 ? "1 h
 
 /** what a pool's depth counts for: at most twice its smaller side (in a concentrated pool what of it lies within a quarter of the price: depth.ts), so more of one side adds nothing */
 export const counted = (p: Pick<PoolFact, "liquidityUsd" | "quoteSideUsd" | "tokenSideUsd">): number => Math.max(0, Math.min(p.liquidityUsd, 2 * p.quoteSideUsd, 2 * (p.tokenSideUsd ?? Infinity)));
+/**
+ * One look at a pool on the chain: whose it is, and what lies in it near its price, each side in the pool's own SOL, USDC or USDT (null: it holds none of them). The two belong together: a share of this
+ * pool is only ever a share of THIS money, never of what a token service said about the pool at another moment
+ */
+export interface Look extends Stays { holds: { quoteSide: number; tokenSide: number } | null }
+/** what a look has seen takes the place of what the token services said. A pool that nobody described (a running feed's, by its address alone) has only its owners asked for */
+export function seenBy(p: PoolFact, { holds, ...stays }: Look): boolean {
+  if (p.quoteUsd !== undefined) {
+    if (!holds) return false;
+    p.quoteSideUsd = holds.quoteSide * p.quoteUsd; p.tokenSideUsd = holds.tokenSide * p.quoteUsd; p.liquidityUsd = p.quoteSideUsd + p.tokenSideUsd;
+  }
+  p.stays = stays; return true;
+}
 /** one owner, or three, can empty this pool; false as long as nobody has looked, and of a pool that we let in by name. `least`: dollars that have to be left without the largest */
 export const canBeEmptied = (p: PoolFact, cfg: Pick<RuleConfig, "stayOne" | "stayThree">, least = 0): boolean =>
   !p.byName && !!p.stays && (p.stays.one < cfg.stayOne - 1e-9 || p.stays.three < cfg.stayThree - 1e-9 || (p.stays.one < NO_OWNER && counted(p) * p.stays.one < least));

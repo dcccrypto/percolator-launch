@@ -1,7 +1,7 @@
 /** Token search with the verdict for each result (GET /api/lean/tokens). */
 import { collectFacts, isMint, jupByMints, jupSearch, jupTrending, knownByName, UpstreamError, type Fetch, type JupToken } from "./collect";
 import { knownStays, markOf, type Mark } from "./owners";
-import { judge, unlooked, type RuleConfig, type Stays, type TokenFacts } from "./rules";
+import { judge, seenBy, unlooked, type Look, type RuleConfig, type TokenFacts } from "./rules";
 import { SOL_MINT, USDC_MINT, USDT_MINT, type DexCode } from "./user-policy";
 
 const POOL_NAMES: Record<DexCode, string> = { wp: "Orca", rc: "Raydium", r4: "Raydium", rl: "Raydium", ps: "PumpSwap", md: "Meteora", m2: "Meteora" };
@@ -44,14 +44,14 @@ export const QUALIFY_CHECKED = 16, QUALIFY_KEPT = 12, OWNERS_LOOK_MS = 12_000;
  * tokens traded a lot today that can have a market right now, judged by the same rule as a search and a launch. `partial` on the answer = not every token could be
  * checked (an outside service failed, or who owns its pools was not found out in time), so tokens may be missing that pass: it is not to be kept as long as a whole look. `unchecked` names them
  */
-export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = Date.now(), owners?: (pool: string, mark?: Mark) => Promise<Stays>): Promise<ReturnType<typeof resultOf>[] & { partial?: boolean; unchecked?: string[] }> {
+export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = Date.now(), owners?: (pool: string, mark?: Mark) => Promise<Look>): Promise<ReturnType<typeof resultOf>[] & { partial?: boolean; unchecked?: string[] }> {
   const found = (await jupTrending(f)).filter((t) => !([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(t.id)).slice(0, QUALIFY_CHECKED);
   if (!found.length) return [];
   const facts = await collectFacts(found.map((t) => t.id), f, found, true);
   // what the list offers is not refused on the next page: who owns the pools is looked at here too, for so long. What is not known by then is not offered: the look goes on, and the next list has it
   const open = new Set(owners ? facts : []);
   if (owners) {
-    const each = facts.map(async (t) => { for (;;) { const need = unlooked(judge(t, cfg, now), cfg); if (!need.length) return open.delete(t); await Promise.all(need.map(async (p) => { p.stays = await owners(p.pool, markOf(p)); })); } });
+    const each = facts.map(async (t) => { for (;;) { const need = unlooked(judge(t, cfg, now), cfg); if (!need.length) return open.delete(t); await Promise.all(need.map(async (p) => { if (!seenBy(p, await owners(p.pool, markOf(p)))) throw new UpstreamError("mainnet RPC: a pool without SOL, USDC or USDT"); })); } });
     let late: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([Promise.allSettled(each), new Promise((ok) => { late = setTimeout(ok, OWNERS_LOOK_MS); })]).finally(() => clearTimeout(late));
   }

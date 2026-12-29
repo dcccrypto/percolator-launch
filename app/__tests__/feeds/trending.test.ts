@@ -32,7 +32,7 @@ describe("trending tokens", () => {
     try {
       const of: Record<string, Stays | "slow"> = {}, add = (symbol: string, s?: Stays | "slow") => { const t = w.add({ symbol, pools: [{ liq: 900_000 }] }); if (s) of[t.pools[0]!] = s; return t.mint; };
       const good = add("GOOD", { one: 0.7, three: 0.4 }), unread = add("UNREAD"), slow = add("SLOW", "slow"); add("BAD", { one: 0.07, three: 0.02 });
-      const r = qualifyingTokens(RULES.devnet, w.fetch, NOW, (p) => (of[p] === "slow" ? new Promise(() => {}) : of[p] ? Promise.resolve(of[p] as Stays) : Promise.reject(new Error("no node"))));
+      const r = qualifyingTokens(RULES.devnet, w.fetch, NOW, (p) => (of[p] === "slow" ? new Promise(() => {}) : of[p] ? Promise.resolve(w.look(p, of[p] as Stays)) : Promise.reject(new Error("no node"))));
       await vi.advanceTimersByTimeAsync(OWNERS_LOOK_MS + 1); expect((await r).map((t) => t.mint)).toEqual([good]); expect((await r).partial).toBe(true); expect([...(await r).unchecked!].sort()).toEqual([unread, slow].sort());
     } finally { vi.useRealTimers(); }
   });

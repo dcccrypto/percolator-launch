@@ -343,7 +343,7 @@ export function poolDex(a: Account | null, mint: string, quoteMint: string): Dex
 
 const u128 = (d: Uint8Array, o: number): bigint => readU64LE(d, o) + (readU64LE(d, o + 8) << 64n);
 /** where a concentrated pool states its liquidity and the root of its price; null = the vaults say it (other kinds) */
-function atPrice(a: Account): { liquidity: bigint; root: bigint } | null {
+export function atPrice(a: Account): { liquidity: bigint; root: bigint } | null {
   const near = POOL_PROGRAMS[a.owner]?.near; if (!near) return null;
   const [l, r, bits] = near;
   return { liquidity: u128(a.data, l) >> bits, root: u128(a.data, r) };
@@ -458,7 +458,7 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
     rows.forEach((r, i) => { if (found[i]!.some((p) => atPrice(p.account) || typeof p.fee === "object")) unchecked.add(r.mint); });
   });
   return Promise.all(rows.map(async ({ mint, jup }, i): Promise<TokenFacts> => {
-    const pools = found[i]!.map((p): PoolFact => ({ dex: p.dex, pool: p.c.pool, quote: p.c.quote, liquidityUsd: p.c.liquidityUsd, ...sides(p), priceUsd: p.c.priceUsd, createdAtMs: p.c.createdAtMs, feeBp: typeof p.fee === "number" ? p.fee : null, vol24hUsd: p.c.vol24hUsd }));
+    const pools = found[i]!.map((p): PoolFact => ({ dex: p.dex, pool: p.c.pool, quote: p.c.quote, liquidityUsd: p.c.liquidityUsd, ...sides(p), priceUsd: p.c.priceUsd, quoteUsd: p.c.quoteUsd, createdAtMs: p.c.createdAtMs, feeBp: typeof p.fee === "number" ? p.fee : null, vol24hUsd: p.c.vol24hUsd }));
     return {
       mint, symbol: plain(jup?.symbol ?? ""), name: plain(jup?.name ?? ""), icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
       spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,

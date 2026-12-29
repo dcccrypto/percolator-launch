@@ -55,6 +55,8 @@ export const UNLISTED_BLOCK_LINE = "This market is not listed: its settings or i
 export const HELD_BLOCK_LINE = "Most of this token's pool may belong to one owner or a few, who could stop its price. So this market takes no new positions for now. You can close, and send your money to your wallet.";
 /** a pool that was let in by name (feeds/by-name.ts): its largest owner is a multisig. The market trades as any other */
 export const ONE_OWNER_LINE = "One owner (a multisig) holds most of the pool that this price comes from, and could empty it.";
+/** what the look at a pool's owners does and does not find (feeds/owners.ts): a creator reads it before a launch, a trader where the price comes from */
+export const POOL_LOOK_LINE = "We check that no single owner, and no three together, could empty the pool behind this price as it stands when we look. Somebody who splits a share over several wallets is not found, and could still stop or push the price.";
 const SHORT: Record<PriceCheck, string> = { far: "price is catching up", old: "no fresh price", "no-price": "no price", halted: "paused", cap: "full", ended: "ending", asleep: "price is waking up" };
 
 /** The price on chain is old. The price servers may still have one, and then a close fills at once; with the token's pools drained nobody has, and nothing fills. The SDK's "You can close, not open" is not true then */

@@ -14,7 +14,7 @@ import { Keypair, PublicKey, type Connection, type Signer, type Transaction } fr
 import { collectFacts, daySwing, feedSymbol, UpstreamError, type Fetch } from "./collect";
 import { markOf, type Mark } from "./owners";
 import { byName } from "./by-name";
-import { apart, canBeEmptied, capFor, emptiedBy, judge, LEAST_MARKET_CAP_USD, ownPrice, proposedSpreadBps, RULES, SERVERS_SIDE_USD, TOO_LITTLE, unlooked, usd, type PoolFact, type RuleConfig, type Stays, type TokenFacts, type Verdict } from "./rules";
+import { apart, canBeEmptied, capFor, emptiedBy, judge, LEAST_MARKET_CAP_USD, ownPrice, proposedSpreadBps, RULES, seenBy, SERVERS_SIDE_USD, TOO_LITTLE, unlooked, usd, type Look, type PoolFact, type RuleConfig, type Stays, type TokenFacts, type Verdict } from "./rules";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
 import { rentFor } from "@/lib/engine/rent";
 import { createFeedTx, deriveCallerMark, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, warmFeedTx, type FeedRecord, type Ticket } from "./pushfeed";
@@ -123,7 +123,7 @@ export interface Deps {
   /** what the price servers say about their places; null = nothing, count here */
   places?: () => Promise<Places | null>;
   /** who can empty a pool (owners.ts). Without it nobody looks */
-  owners?: { check: (pool: string, /** the pool as it is now */ mark?: Mark) => Promise<Stays> };
+  owners?: { check: (pool: string, /** the pool as it is now */ mark?: Mark) => Promise<Look> };
 }
 
 /** starts (creations and wakes) charged to an IP. Per server instance: the limits that hold for all of them together are the tickets and the capacity */
@@ -387,7 +387,7 @@ export async function registerFeed(d: Deps, mint: string, ip: string, quote = fa
 const undecided = (mint: string, pools: PoolFact[]): PoolFact[] => pools.filter((p) => !byName(mint, p.pool));
 /** the owners of these pools, written on them. false = not all of them in time: the check goes on, and the next question finds its answer. Throws UpstreamError when one cannot be read */
 async function lookAtOwners(d: Deps, pools: PoolFact[], until: number): Promise<boolean> {
-  const all = Promise.all(pools.map(async (p) => { p.stays = await d.owners!.check(p.pool, markOf(p)); })).then(() => true); let late: ReturnType<typeof setTimeout> | undefined;
+  const all = Promise.all(pools.map(async (p) => { if (!seenBy(p, await d.owners!.check(p.pool, markOf(p)))) throw new UpstreamError("mainnet RPC: a pool without SOL, USDC or USDT"); })).then(() => true); let late: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([all, new Promise<false>((r) => { late = setTimeout(() => r(false), Math.max(0, until - Date.now())); })]).finally(() => { clearTimeout(late); all.catch(() => {}); });
 }
 /** judge(), and the owners of the pools that it would read: when one of those can be emptied, the next best is looked at. A string = not known, and why */
@@ -509,7 +509,7 @@ const refusals = new Map<string, { until: number; reasons: string[] }>();
 const OWN_BUSY = "You have looked at many tokens in the last minute, so this one cannot be checked now. Try again in a minute.";
 /** as old may the look at the pools be that a running feed is refused by */
 const AT_ONCE_MS = 5_000;
-type Look = ReturnType<typeof judge> & { no: string[] | null; own: ReturnType<typeof capFor>; priceUsd: number | null };
+type Judged = ReturnType<typeof judge> & { no: string[] | null; own: ReturnType<typeof capFor>; priceUsd: number | null };
 const OFF = "This token's price feed is more than 5% from the price in its pools right now, so a market would start at the wrong one. Try again in a few minutes.";
 /**
  * An existing feed: checked again before another market is built on it, with half the liquidity floor (a token near the floor must not flip between yes and no). A token
@@ -527,7 +527,7 @@ async function existing(d: Deps, rec: LogFeed, account: FeedRecord, now: number,
   // The pools' prices here are one read, kept for a minute, and for next to nothing anybody can push one pool 2% off for a moment. The price servers hold a running feed's pools to that all the time: its own price is judged, by FEED_OFF
   const half = { ...cfg, minLiquidityUsd: cfg.minLiquidityUsd / 2, minQuoteSideUsd: (cfg.minQuoteSideUsd + SERVERS_SIDE_USD) / 2, ...(says ? { maxDisagreement: FEED_OFF } : {}), ...KEPT_STAYS };
   const most = Number(account.capUsd / 1_000_000n), chainPrice = Number(account.limPrice) * 10 ** e.u; let ownBusy = false;
-  const look = (ttl?: number): Promise<Look | null> => collectFacts([e.m], d.fetch, [], false, { who: ip, now: says, ttl }).then(async ([f]) => {
+  const look = (ttl?: number): Promise<Judged | null> => collectFacts([e.m], d.fetch, [], false, { who: ip, now: says, ttl }).then(async ([f]) => {
     if (f!.unchecked) return null;
     const pools = f!.pools, /* all the pools that the feed reads, also one that the lists of pools leave out today */ mine = e.p.filter(([dex]) => dex !== "md").map(([, at]) => pools.find((p) => p.pool === at) ?? ({ pool: at } as PoolFact));
     if (d.owners && !(await lookAtOwners(d, undecided(e.m, mine), Date.now() + OWNERS_WAIT_MS))) return null;

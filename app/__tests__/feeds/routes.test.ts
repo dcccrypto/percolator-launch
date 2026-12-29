@@ -10,7 +10,7 @@ import { Chain, World, NOW } from "./world";
 
 const h = vi.hoisted(() => ({ chain: null as unknown as import("./world").Chain, sendOptions: [] as unknown[], owners: null as unknown as (pool: string) => Promise<{ one: number; three: number }>, asked: [] as string[], how: [] as unknown[][], later: [] as Promise<unknown>[] }));
 // who owns a pool is read by owners.ts, which has rows of its own (owners.test.ts): here every pool is spread over many, unless a row says otherwise
-vi.mock("@/lib/feeds/owners", async (o) => ({ ...(await o<object>()), checkOwners: (pool: string, ...how: unknown[]) => { h.asked.push(pool); h.how.push(how.slice(2)); return h.owners(pool); } }));
+vi.mock("@/lib/feeds/owners", async (o) => ({ ...(await o<object>()), checkOwners: (pool: string, ...how: unknown[]) => { h.asked.push(pool); h.how.push(how.slice(2)); return h.owners(pool).then((s) => w.look(pool, s)); } }));
 vi.mock("@/lib/server-rpc", () => ({ getServerConnection: () => h.chain.conn, sendAndConfirmServerTx: (...a: [...Parameters<import("./world").Chain["send"]>, unknown?]) => { h.sendOptions.push(a[3]); return h.chain.send(a[0], a[1], a[2]); } }));
 // Next runs what is handed to after() once the answer is out; there is no such request here
 vi.mock("next/server", async (o) => ({ ...(await o<object>()), after: (f: () => unknown) => { h.later.push(Promise.resolve().then(f)); } }));

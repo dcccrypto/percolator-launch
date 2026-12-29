@@ -51,12 +51,15 @@ describe("the pools of the feeds that run", () => {
     const e = feed("wp"); is[at(e)] = BAD; await pass([e], 30 * MIN); const k = asked.length; is[at(e)] = new Error("no node"); await pass([e], 16 * MIN); expect(asked.length).toBeGreaterThan(k); expect(isHeld(e)).toBe(false); await pass([e], 3 * HOUR); expect(isHeld(e), "only bad ones count").toBe(false);
     is[at(e)] = BAD; await pass([e], 80 * MIN); expect(isHeld(e)).toBe(true); is[at(e)] = new Error("no node"); await pass([e], 3 * HOUR); expect(isHeld(e)).toBe(true); expect(said).toHaveLength(1);
   });
+  it("a look that fails between two bad ones leaves the first of them standing: the hour goes on", async () => {
+    const e = feed("wp"); is[at(e)] = BAD; await look([e]); is[at(e)] = new Error("no node"); await pass([e], 61 * MIN); expect(isHeld(e)).toBe(false); is[at(e)] = BAD; await pass([e], 6 * MIN); expect(isHeld(e)).toBe(true);
+  });
   it("with the owners as they are read: a good answer carries a feed for six hours at most, and not at another price or depth; the pool itself is asked every ten minutes", async () => {
     const e = feed("ps"), lp = key(), program = Object.entries(POOL_PROGRAMS).find(([, p]) => p.dex === "ps")![0], b64 = (d: Buffer) => [d.toString("base64"), "base64"]; let up = true, looks = 0, sights = 0; resetOwners(); vi.spyOn(Date, "now").mockImplementation(() => now);
     const pool = Buffer.alloc(300), mint = Buffer.alloc(82), one = Buffer.alloc(165), shares = (issued: bigint, left: bigint) => { pool.writeBigUInt64LE(issued, 203); mint.writeBigUInt64LE(left, 36); }; new PublicKey(lp).toBuffer().copy(pool, 107); new PublicKey(key()).toBuffer().copy(one, 32); shares(100_000n, 1_000n);
     vi.stubGlobal("fetch", async (_: unknown, i: { body: string }) => {
-      if (!up) return new Response("", { status: 500 }); const { method, params } = JSON.parse(i.body), at_ = params[0][0]; if (method === "getTokenLargestAccounts") looks++; if (at_ === at(e)) sights++;
-      return new Response(JSON.stringify({ result: { value: method === "getTokenLargestAccounts" ? [{ address: key(), amount: String(mint.readBigUInt64LE(36)) }] : [at_ === at(e) ? { owner: program, data: b64(pool) } : { owner: key(), data: b64(at_ === lp ? mint : one) }] } }));
+      if (!up) return new Response("", { status: 500 }); const { method, params } = JSON.parse(i.body), at_ = params[0][0]; if (method === "getTokenLargestAccounts") looks++; if (at_ === at(e) && params[0].length > 1) sights++;
+      return new Response(JSON.stringify({ result: { value: method === "getTokenLargestAccounts" ? [{ address: key(), amount: String(mint.readBigUInt64LE(36)) }] : params[0].map((k: string) => (k === at(e) ? { owner: program, data: b64(pool) } : { owner: key(), data: b64(k === lp ? mint : one) })) } }));
     });
     try {
       const visit = async (ms: number) => { for (const end = now + ms; now < end;) { now += MIN; await watchOwners([e], undefined, () => now); } };

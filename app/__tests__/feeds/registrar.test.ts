@@ -622,7 +622,7 @@ describe("warming the price servers", () => {
 describe("who owns the pools (owners.ts)", () => {
   /** the owners as a check would find them; a pool that is not named here cannot be read */
   const owners = (of: Record<string, Stays | "slow" | Error>, asked: string[] = []): Deps["owners"] => {
-    return { check: (p) => { asked.push(p); const s = of[p]; if (s === "slow") return new Promise(() => {}); if (!s || s instanceof Error) return Promise.reject(s ?? new UpstreamError("no")); return Promise.resolve(s); } };
+    return { check: (p) => { asked.push(p); const s = of[p]; if (s === "slow") return new Promise(() => {}); if (!s || s instanceof Error) return Promise.reject(s ?? new UpstreamError("no")); return Promise.resolve(w.look(p, s)); } };
   };
   const good: Stays = { one: 0.73, three: 0.5 }, bad: Stays = { one: 0.07, three: 0.02 };
   it("a quote and a launch on a pool that one owner can empty: refused, with the reason, and nothing is sent", async () => {
@@ -642,7 +642,7 @@ describe("who owns the pools (owners.ts)", () => {
     const y = w.add(spec); expect(await registerFeed(deps({ owners: owners({ [y.pools[0]!]: all, [y.pools[1]!]: all, [y.pools[2]!]: all }) }), y.mint, "a", true)).toMatchObject({ status: "unfunded" });
   });
   it("the check is told what the pool is like now: its price and what counts of its depth", async () => {
-    const { mint, pools } = w.add({ pools: [{ liq: 900_000 }] }), told: unknown[] = []; await registerFeed(deps({ owners: { check: async (p, mark) => { told.push(p, mark); return good; } } }), mint, "a", true); expect(told).toEqual([pools[0], { price: expect.closeTo(0.01, 4), depth: 900_000 }]);
+    const { mint, pools } = w.add({ pools: [{ liq: 900_000 }] }), told: unknown[] = []; await registerFeed(deps({ owners: { check: async (p, mark) => { told.push(p, mark); return w.look(p, good); } } }), mint, "a", true); expect(told).toEqual([pools[0], { price: expect.closeTo(0.01, 4), depth: 900_000 }]);
   });
   it("an owner's share that cannot be known: refused in plain words, and nobody is accused", async () => {
     const { mint, pools } = w.add({ pools: [{ liq: 900_000 }] }); expect(await ask(deps({ owners: owners({ [pools[0]!]: { one: 0.38, three: 0.3, seen: { one: 0.9, three: 0.82 } } }) }), mint, "a", true)).toEqual({ status: "refused", reasons: [expect.stringMatching(/^We could not find out who owns 52% of the pool .* no market can start from it\.$/)] });
