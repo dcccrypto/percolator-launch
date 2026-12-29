@@ -45,7 +45,7 @@ describe.skipIf(!SDK)("Finish launch after a wait", () => {
     const r = await launchTokenFlow(d as never, { ...h.args, resume: new PublicKey(p.record) }).then((x) => x.state.stage as string, (e: Error) => e.message), paid = (before - (await h.bal())) / U, m = h.w.market(market);
     const end = h.w.send([startWindDown(h.fctx.lean.deployment.programs.percolator, { market })], []);
     console.log(`left before "${at}", ${slots} slots: ${paid} USDC went into the vault; the mark is ${h.w.slot - m.lastOracleSlot} slots old, at ${m.maxStaleness} anybody can end the market: ${end.ok ? "ended" : `refused (${end.code})`}; the page says: ${r}`);
-    if (slots === 2n) { expect(r).toBe("ready"); expect(paid).toBe(1_000n); } else { expect(paid).toBe(0n); expect(r).toMatch(/Press Finish launch/); }
+    if (slots === 2n) { expect(r).toBe("ready"); expect(paid).toBe(1_000n); } else { expect(paid).toBe(0n); expect(r).toMatch(/Press Finish launch/); expect(r).toContain("No USDC went into the vault."); }
   }, 60_000);
 });
 

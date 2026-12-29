@@ -52,7 +52,7 @@ describe.skipIf(!SDK)("a stopped launch that has money in it", () => {
 
   it("silent price servers: it says that the market is there, and Finish launch opens that one", async () => {
     const { p, u, record, had } = await stopped(); p.w.warp(400n); const r = await p.press({ resume: record, deps: clock() });
-    expect(r.stage).toBe(`No agreed price yet. ${GO_ON_BUFFERED}`); expect(p.usdc()).toBe(had);
+    expect(r.stage).toBe(`No agreed price yet. ${GO_ON_BUFFERED}`); expect(r.stage).toContain("No USDC went into the vault."); expect(p.usdc()).toBe(had);
     alive(p); expect(await p.press({ resume: record, deps: clock() })).toMatchObject({ stage: "ready", record }); expect(had - p.usdc()).toBe(LP); expect(p.shares(new PublicKey(u.launch.market))).toBeGreaterThan(0n);
   }, 60_000);
   it("the page is left in the wait: the same", async () => {
@@ -60,9 +60,10 @@ describe.skipIf(!SDK)("a stopped launch that has money in it", () => {
     expect((await p.press({ resume: record, deps: { ...clock(), stopped: () => true } })).stage).toBe(`Stopped. ${GO_ON_BUFFERED}`);
   }, 60_000);
   it("a server that is busy, off or has no room this hour: the same", async () => {
-    const { p, record } = await stopped();
-    for (const e of [new BusyError("Too many requests."), new Error("Many price feeds are being created right now, and this hour's are used up.")])
-      expect((await p.press({ resume: record, deps: { ...clock(), feed: async () => { throw e; } } })).stage).toBe(`${e.message} ${GO_ON_BUFFERED}`);
+    const { p, record, had } = await stopped();
+    for (const e of [new BusyError("Too many requests."), new Error("Many price feeds are being created right now, and this hour's are used up.")]) {
+      const { stage } = await p.press({ resume: record, deps: { ...clock(), feed: async () => { throw e; } } }); expect(stage).toBe(`${e.message} ${GO_ON_BUFFERED}`); expect(stage).toContain("No USDC went into the vault."); expect(p.usdc()).toBe(had);
+    }
   }, 60_000);
   it("the token no longer passes: the refusal says where the buffer is and how it comes back", async () => {
     const { p, record, had } = await stopped(), no = "This token's pools hold $4,000.";

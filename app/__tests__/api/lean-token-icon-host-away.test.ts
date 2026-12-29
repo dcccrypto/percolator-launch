@@ -25,9 +25,9 @@ it("a host that stays away is asked less and less, so it does not use up the sec
   const mint = Keypair.generate().publicKey.toBase58(); s.host = "reset"; for (let min = 0; min < 70; min++) { expect(await ask(mint)).toMatch(/^404/); await vi.advanceTimersByTimeAsync(60_001); }
   expect(s.asks).toBeLessThanOrEqual(10); s.host = 200; await vi.advanceTimersByTimeAsync(600_000); expect(await ask(mint)).toMatch(/^200/);
 });
-it("in that minute nobody is asked again, the answer says \"not known\" and not \"none\", also when the second source had no question left", async () => {
+it("in that minute nobody is asked again, the answer says \"not known\" and not \"none\", also when the second source had no question left; only the two whose turn did not come are asked at the next look", async () => {
   s.host = 503; const mints = Array.from({ length: 12 }, () => Keypair.generate().publicKey.toBase58()); // the second source takes ten questions a minute
-  for (let i = 0; i < 2; i++) for (const m of mints) expect(await ask(m)).toBe("404 (public max-age=60)"); expect(s.asks).toBe(12);
+  for (let i = 0; i < 2; i++) for (const m of mints) expect(await ask(m)).toBe("404 (public max-age=60)"); expect(s.asks).toBe(12 + 2);
 });
 it("a token that had no picture, and whose host then has a bad moment: that wait starts at a minute", async () => {
   const mint = Keypair.generate().publicKey.toBase58(); s.host = 404; await ask(mint); await vi.advanceTimersByTimeAsync(601_000); s.host = 503; expect(await ask(mint)).toBe("404 (public max-age=60)");

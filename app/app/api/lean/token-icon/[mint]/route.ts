@@ -16,10 +16,12 @@ const asked = new Map<string, Promise<Found>>();
 let bytes = 0;
 /** tokens without a picture: apart, so that made-up addresses push no picture out */
 const missed = new Map<string, { until: number; wait: number; none: boolean }>(), MAX_MISSED = 2_000;
-/** "none" for ten minutes; a host that is away for one, and twice as long each time it still is: a dead one must not use up the second source's few questions */
+/** until when the second source is not asked about a token again: its few questions are for the others too */
+const rests = new Map<string, number>();
+/** "none" for ten minutes; a host that is away for one, and twice as long each time it still is, but never past the moment when the second source may be asked again */
 function miss(mint: string, none: boolean) {
   const was = missed.get(mint), wait = none ? MISS_MS : was && !was.none ? Math.min(2 * was.wait, MISS_MS) : AWAY_MS;
-  missed.delete(mint); missed.set(mint, { until: Date.now() + wait, wait, none });
+  missed.delete(mint); missed.set(mint, { until: Math.min(Date.now() + wait, rests.get(mint) ?? Infinity), wait, none });
   if (missed.size > MAX_MISSED) missed.delete(missed.keys().next().value!);
 }
 /** the second source shares its small allowance with the charts: this many questions a minute, whoever asks */
@@ -28,7 +30,7 @@ const SECOND_PER_MIN = 10, SECOND_PER_CALLER = 3; let second: { at: number; who:
 const maySecond = (who: string, now = Date.now()): boolean => { second = second.filter((t) => now - t.at < 60_000); return second.length < SECOND_PER_MIN && (who === "unknown" || second.filter((t) => t.who === who).length < SECOND_PER_CALLER) && second.push({ at: now, who }) > 0; };
 /** pictures not held yet that one caller may have looked up a minute: far more than the lists show, far fewer than would keep the line full */
 const firstLooks = callerAllowance(200);
-export function __resetIconsForTest() { kept.clear(); missed.clear(); asked.clear(); bytes = 0; second = []; firstLooks.reset(); }
+export function __resetIconsForTest() { kept.clear(); missed.clear(); rests.clear(); asked.clear(); bytes = 0; second = []; firstLooks.reset(); }
 
 function keep(mint: string, image: TokenImage) {
   bytes -= kept.get(mint)?.image.body.length ?? 0;
@@ -49,7 +51,11 @@ async function find(mint: string, who: string): Promise<Found | typeof AWAY> {
   const first = url ? await fetchImage(url) : null;
   if (first) return first;
   const away = first === undefined;
-  if (!maySecond(who)) return away ? AWAY : undefined;
+  if (Date.now() < (rests.get(mint) ?? 0)) return failed ? undefined : AWAY;
+  // its turn did not come: no wait for that, it is asked at the next look
+  if (!maySecond(who)) return undefined;
+  for (const [k, t] of rests) if (t <= Date.now()) rests.delete(k);
+  if (!failed) rests.set(mint, Date.now() + MISS_MS);
   const other = await resolveTokenLogo(mint, who);
   const second = other ? await fetchImage(other) : null;
   // "none" is not said when the first source could not be asked
