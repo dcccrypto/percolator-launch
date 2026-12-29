@@ -12,7 +12,7 @@ import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
 const failed = new Map<string, number>();
 /** ms until these markets are asked for again: soon after a failed question, then once a minute; 0 = each has a name, and not only from an older copy of the list */
 const wait = (id: string, soon: number): number => {
-  if (id.split(",").every((k) => { const v = known(k); return !!v?.n && v.ask >= 1; })) return 0;
+  if (id.split(",").every((k) => { const v = known(k); return !!v?.n && v.by === 3; })) return 0;
   const n = failed.get(id); return n ? Math.min(LEAN_SLOW_POLL_MS, soon * 2 ** (n - 1)) : LEAN_SLOW_POLL_MS;
 };
 

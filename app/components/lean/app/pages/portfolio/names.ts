@@ -2,7 +2,7 @@
 
 /** One way to name a market on the portfolio, listed or not: name, picture and unit. Never an address. */
 import { tokensPer, type Per } from "@/lib/engine/per-token";
-import { askNames, drawn, known, unitOf } from "@/lib/engine/addons/views/known-names";
+import { askNames, drawn, known, unitIn, unitOf } from "@/lib/engine/addons/views/known-names";
 import { NAMELESS, NAME_COMES, UNNAMED, type KnownName } from "@/lib/engine/addons/views/market-names";
 import { asideOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -35,10 +35,11 @@ export async function readNamed(ctx: AddonsContext | null, items: MarketItem[], 
 function namesWith(items: MarketItem[] | undefined, old: (k: string) => KnownName | null | undefined, waits: (k: string) => boolean): Named {
   const by = new Map((items ?? []).map((it) => [it.address.toBase58(), it]));
   return (k) => {
-    const unit = () => tokensPer({ unitExp: unitOf(k) }), it = by.get(k) ?? asideOf(items, k), was = it && !it.asset && !it.official ? old(k) : undefined, known = was?.name === NAMELESS ? undefined : was, stands = it && drawn(it, items);
+    const unit = () => tokensPer({ unitExp: unitOf(k) }), it = by.get(k) ?? asideOf(items, k), was = it && !it.asset && !it.official ? old(k) : undefined, called = was?.name === NAMELESS ? undefined : was, stands = it && drawn(it, items);
     // its feed could not be read or is not listed: the label is then only its address
-    if (it && !it.asset && !it.official && /^Market /.test(it.label)) return { name: known?.name ?? (waits(k) ? NAME_COMES : UNNAMED), mint: known?.mint ?? it.mint ?? null, listed: true, per: it.unitExp != null ? tokensPer(it) : was ? tokensPer(was) : unit(), ...(waits(k) ? { pending: true as const } : {}) };
-    if (it) return { name: stands!, mint: it.mint ?? null, official: it.official, listed: true, per: unit() };
+    if (it && !it.asset && !it.official && /^Market /.test(it.label)) return { name: called?.name ?? (waits(k) ? NAME_COMES : UNNAMED), mint: called?.mint ?? it.mint ?? null, listed: true, per: unit() ?? tokensPer(it), ...(waits(k) ? { pending: true as const } : {}) };
+    // its own unit goes with its own name: what the book says can be of a later answer, and of another token
+    if (it) return { name: stands!, mint: it.mint ?? null, official: it.official, listed: true, per: tokensPer({ unitExp: unitIn(it) }) ?? tokensPer(it) };
     const n = old(k);
     if (waits(k)) return { name: n && n.name !== NAMELESS ? n.name : NAME_COMES, mint: n?.mint ?? null, listed: false, per: unit(), pending: true };
     return n ? { name: n.name, mint: n.mint, official: !n.mint && n.name !== NAMELESS, listed: false, per: tokensPer(n) } : { name: NAMELESS, mint: null, listed: false, per: unit() };
