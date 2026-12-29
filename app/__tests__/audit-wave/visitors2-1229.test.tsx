@@ -74,7 +74,9 @@ describe("F3, F4, F8: the wallet is named while it is asked, by every press and 
   it("adding to the vault: the button too", async () => {
     h.wallet = { publicKey: key(), signTransaction: async () => {} }; let step!: (s: string) => void, over!: (x: unknown) => void; h.flow.mockImplementation((d: { onStatus: (s: string) => void }) => { step = d.onStatus; return new Promise((y) => { over = y; }); });
     render(<SWRConfig value={{ provider: () => new Map() }}><AddLiquidity ctx={h.app.addons.ctx} wallet={h.wallet.publicKey} market={mk} after={() => {}} /></SWRConfig>); await wait(); fireEvent.change(screen.getByTestId("add-liquidity-amount"), { target: { value: "15" } }); fireEvent.click(screen.getByTestId("add-liquidity-submit")); await wait(5);
-    act(() => step("Adding to your vault…")); expect(text("add-liquidity-submit")).toContain("Adding"); act(() => step("Waiting for your wallet…")); expect(text("add-liquidity-submit")).toContain("Confirm in wallet"); act(() => step("Adding to your vault…")); expect(text("add-liquidity-submit")).toContain("Adding"); await act(async () => { over({ signature: "s" }); });
+    act(() => step("Adding to your vault…")); expect(text("add-liquidity-submit")).toContain("Adding"); act(() => step("Waiting for your wallet…")); expect(text("add-liquidity-submit")).toContain("Confirm in wallet"); act(() => step("Adding to your vault…")); expect(text("add-liquidity-submit")).toContain("Adding"); act(() => step("Waiting for your wallet…")); await act(async () => { over({ signature: "s" }); });
+    // the next press starts anew, whatever the last one ended on
+    await wait(); fireEvent.change(screen.getByTestId("add-liquidity-amount"), { target: { value: "16" } }); fireEvent.click(screen.getByTestId("add-liquidity-submit")); await wait(5); expect(h.flow).toHaveBeenCalledTimes(2); expect(text("add-liquidity-submit")).toContain("Adding"); expect(text("add-liquidity-submit")).not.toContain("Confirm"); await act(async () => { over({ signature: "s" }); });
   });
 });
 

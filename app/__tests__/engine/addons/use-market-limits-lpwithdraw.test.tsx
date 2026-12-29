@@ -80,3 +80,15 @@ describe("the status line", () => {
     await act(async () => { stop(); await run; });
   });
 });
+
+it("a withdrawal starts with nothing left of the press before, and every press says what it is about", async () => {
+  const market = Keypair.generate().publicKey, { result: r } = renderHook(() => useMarketLimits(ctx, me)); let say!: (s: string | null) => void, end!: (x: unknown) => void;
+  opening.mockImplementationOnce(async (d: { onStatus: (s: string) => void }) => { d.onStatus("Waiting for your wallet…"); throw new Error("User rejected the request."); }); await act(async () => { await r.current.enableTrading({ market } as never); });
+  expect(r.current).toMatchObject({ status: "Waiting for your wallet…", statusOf: market.toBase58(), busy: null }); expect(r.current.actionError).toBeTruthy();
+  press.mockImplementationOnce((d: { onStatus: (s: string | null) => void }) => { say = d.onStatus; return new Promise((y) => { end = y; }); }); let out!: Promise<void>; await act(async () => { out = r.current.lpWithdraw({ cfgAddress: cfgA, amount: 5n }); });
+  expect(r.current).toMatchObject({ busy: "withdraw liquidity", status: null, statusTx: null, actionError: null, statusOf: cfgA.toBase58() }); act(() => say("Checking the withdrawal with the network…")); expect(r.current.status).toContain("Checking"); await act(async () => { end({ kind: "refused", code: null, text: "no" }); await out; }); expect(r.current.status).toBeNull();
+  opening.mockResolvedValueOnce({ signature: "sig" }); await act(async () => { await r.current.enableTrading({ market } as never); }); expect(r.current).toMatchObject({ status: "Trading is open", statusTx: "sig", statusOf: market.toBase58() }); press.mockImplementationOnce(() => new Promise((y) => { end = y; })); await act(async () => { out = r.current.lpWithdraw({ cfgAddress: cfgA, amount: 5n }); }); expect(r.current).toMatchObject({ status: null, statusTx: null }); await act(async () => { end({ kind: "refused", code: null, text: "no" }); await out; });
+});
+it.each([["updateFunding"], ["updateLimits"], ["endMarket"], ["settleOthers"]] as const)("%s says on which market it was pressed", async (what) => {
+  const cfg = Keypair.generate().publicKey, { result: r } = renderHook(() => useMarketLimits(ctx, me)); await act(async () => { await r.current[what]!(cfg); }); expect(r.current.actionError).toBeTruthy(); expect(r.current.statusOf).toBe(cfg.toBase58());
+});
