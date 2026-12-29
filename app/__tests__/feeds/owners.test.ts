@@ -267,6 +267,8 @@ it("without the largest one, and any three: the same as trying everybody with th
  * Council round 6 (N1): dollars that stay without an owner were counted as a part of the LIQUIDITY. A wide position has far more money in the pool for the same liquidity than a narrow one, so the count of a
  * pool without its owner is another number. Here the pool is read twice by the app itself, as it is and WITHOUT the positions of each owner: the two have to agree
  */
+/** ms for the random runs: more of them (OWNER_RUNS) get more time */
+const LONG = 10_000 * Math.max(6, Number(process.env.OWNER_RUNS ?? 6));
 describe.each(["wp", "rl"] as const)("%s: what the pool counts for without its largest owner", (dex) => {
   interface P { o: string; l: number; low: number; high: number }
   const wp = dex === "wp", SPACING = 10, SPAN = SPACING * (wp ? 88 : 60), T64 = 2 ** 64, big = (x: number) => BigInt(Math.round(x));
@@ -297,7 +299,7 @@ describe.each(["wp", "rl"] as const)("%s: what the pool counts for without its l
       const off = Math.abs(got.money! - least / whole); expect(off, `round ${round}: the smallest positions far away, half a per cent together, are left out`).toBeLessThan(0.006); if (off < 1e-5) exact++; if (got.money! < got.one - 0.02) less++; if (got.money! > got.one + 0.02) more++; if (got.holds!.quoteSide !== got.holds!.tokenSide) sides++;
     }
     expect(less).toBeGreaterThan(5); expect(more).toBeGreaterThan(5); expect(sides).toBeGreaterThan(5); expect(exact).toBeGreaterThan(20);
-  });
+  }, 120_000);
   it("the council's pool: one owner over all prices, twelve near the price. $26,000 seemed to stay, $5,541 do: refused, with that number; and an honest one of whose money more stays than of its liquidity is in", async () => {
     const twelve = (l: number, half: number): P[] => Array.from({ length: 12 }, () => ({ o: key(), l: (l * 1e6) / 12, low: -half, high: half })), go = async (ps: P[]) => {
       n = new Node(); const w = new World(), c = new Chain(), a = build(ps, 0); resetCollectCache(); resetFeedLog(); resetRegistrar(); resetOwners(); const s = await readStays(a.pool, n.fetch); w.add({ mint: a.mint, price: 1, pools: [{ dex, quote: "USDC", price: 1, address: a.pool, liq: counts(s), account: { owner: programOf(dex), data: a.data } }] }); c.fund(a.mint);
@@ -424,7 +426,7 @@ describe("the kept answer: only ever for the pool as it was when it was given", 
       }
     }
     if (process.env.OWNER_LOG) appendFileSync(process.env.OWNER_LOG, `random days, part ${part}: ${JSON.stringify({ given, kept, moved, wrong })}\n`); expect(wrong).toBe(0); expect(kept).toBeGreaterThan(5); expect(given).toBeGreaterThan(20 * runs);
-  }, 60_000);
+  }, LONG);
   /** ten of the twenty small owners' tokens go to one of them */
   const d2 = (pool: string): void => { const lp = new PublicKey(n.accounts.get(pool)!.data.subarray(107, 139)), me = key(); let k = 0; for (const [, a] of n.accounts) if (a.data.length === 165 && a.data.subarray(0, 32).equals(lp.toBuffer()) && k++ < 10) put(a.data, 32, me); };
   /**
@@ -465,7 +467,7 @@ describe("the kept answer: only ever for the pool as it was when it was given", 
     }
     if (process.env.OWNER_LOG) appendFileSync(process.env.OWNER_LOG, `random weather, part ${part}: ${JSON.stringify(seen)}\n`);
     expect({ wrong: seen.wrong, stuck: seen.stuck }).toEqual({ wrong: 0, stuck: 0 }); expect(Math.min(seen.shared, seen.kept, seen.failed, seen.blind, seen.overlap, seen.again), JSON.stringify(seen)).toBeGreaterThan(4);
-  }, 60_000);
+  }, LONG);
   it("a running feed, a node that loses every tenth question and people who ask in between: with the node well again its pause says within a quarter of an hour what the chain says, and a pause within two hours", async () => {
     let x = 4_099, lose = 0; const rnd = (k: number) => { x = (x * 48_271) % 2_147_483_647; return x % k; }, MIN = 60_000; vi.spyOn(console, "error").mockImplementation(() => {});
     try {
