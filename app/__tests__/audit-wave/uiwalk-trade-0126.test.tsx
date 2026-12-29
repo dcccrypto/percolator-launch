@@ -66,12 +66,12 @@ describe("5 and words 2: a list that is on its way, and one that could not be re
 });
 
 describe("6: what stops an order, and what a money press says", () => {
-  it("the reason sits between the button and the close buttons", () => {
+  it("the reason sits below the button and the line of the position: it moves neither when it comes and goes", () => {
     render(ticket(desk({ view: seat(10n * U), mayTrade: true })));
     type("seat-money", "1");
-    const a = screen.getByTestId("seat-submit"), why = screen.getByTestId("seat-stop"), close = screen.getByTestId("seat-close");
-    expect(a.compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(why.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const a = screen.getByTestId("seat-submit"), why = screen.getByTestId("seat-stop"), close = screen.getByTestId("seat-open-close");
+    expect(a.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(close.compareDocumentPosition(why) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
   it("on the trade page the answer is the toast's: the ticket keeps it for the journeys only, out of sight", () => {
     render(<SeatTicket it={item()} d={desk({ view: seat(), moneyPress: true, status: { tone: "bad", text: "No." } })} buys setBuys={() => {}} quiet />);

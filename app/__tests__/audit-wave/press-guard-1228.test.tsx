@@ -14,7 +14,7 @@ import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { SeatClose, SeatTicket } from "@/components/lean/addons/SeatTicket";
-import { CALM_MS, __forgetSaidForTest, sameAim } from "@/components/lean/addons/seat-ticket/aim";
+import { CALM_MS, sameAim } from "@/components/lean/addons/seat-ticket/aim";
 import { fixtureLimits as F } from "../engine/addons/limits-fixture";
 
 const U = 1_000_000n, P = F.market.markPrice, k = () => Keypair.generate().publicKey, at = k();
@@ -33,7 +33,7 @@ beforeEach(() => {
   // nothing has a place on the page here: the box is there
   vi.spyOn(HTMLElement.prototype, "getClientRects").mockImplementation(() => [{}] as unknown as DOMRectList);
 });
-afterEach(() => { cleanup(); __forgetTypedForTest(); __forgetSaidForTest(); vi.restoreAllMocks(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); __forgetTypedForTest(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 describe("a press orders what the button said when the finger went down, or nothing", () => {
   const wait = () => { clock += CALM_MS; }, long = (size: bigint) => desk({ view: held("long", size), mayTrade: true });
@@ -73,10 +73,10 @@ describe("a press orders what the button said when the finger went down, or noth
     tap(el("row")); for (let i = 0; i < 3; i++) { clock += 200; tap(el("seat-close")); } expect(closed).toEqual([]); clock += 400; tap(el("seat-close")); expect(closed).toEqual([100]);
   });
   it("'Close near X': the price it names may not move away under the finger, nor does a second tap agree to it", () => {
-    const closed: bigint[] = [], at_ = (f: bigint) => { const far = (P * f) / 100n; return <SeatClose it={item()} d={desk({ view: held("short", U), mayTrade: true, lane: { ...desk().lane, prices: [far, far, far] }, far: { share: 100 }, close: async (_: bigint, __: number, b: bigint) => { closed.push(b); return true; } })} />; };
+    const closed: bigint[] = [], at_ = (f: bigint, asks = true) => { const far = (P * f) / 100n; return <SeatClose it={item()} d={desk({ view: held("short", U), mayTrade: true, lane: { ...desk().lane, prices: [far, far, far] }, far: asks ? { share: 100 } : null, close: async (_: bigint, __: number, b: bigint) => { closed.push(b); return true; } })} />; };
     clock += 5_000; const r = render(at_(120n)), yes = () => el("seat-far-yes"), down = (x: Element) => fireEvent.pointerDown(x, { clientX: 50, clientY: 50 });
     down(yes()); r.rerender(at_(130n)); clock += 1_000; fireEvent.click(yes()); expect(closed).toEqual([]); down(yes()); r.rerender(at_(131n)); fireEvent.click(yes()); expect(closed, "the price that was said, not the one of a moment later").toEqual([(P * 130n) / 100n]);
-    clock += 5_000; down(el("seat-close")); clock += 200; down(yes()); fireEvent.click(yes()); expect(closed).toHaveLength(1);
+    r.rerender(at_(131n, false)); clock += 5_000; down(el("seat-close")); r.rerender(at_(131n)); /* it stands where "Close all" stood */ clock += 200; down(yes()); fireEvent.click(yes()); expect(closed).toHaveLength(1);
   });
   it("a close whose button was off when the finger went down closes nothing", () => {
     const closed: number[] = [], d = (busy: string | null) => desk({ view: held("long", U), mayTrade: true, busy, close: async (_: bigint, s: number) => { closed.push(s); return true; } }), r = render(<SeatClose it={item()} d={d("deposit")} />);

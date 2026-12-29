@@ -104,7 +104,8 @@ describe("a typed amount stays until its action went through", () => {
 
 /** council ui-typed-kept-r1: older ways to the same result */
 const type = (id: string, v: string) => fireEvent.change(box(id), { target: { value: v } });
-const click = async (id: string, times: number) => { await waitFor(() => expect(box(id)).toBeEnabled()); fireEvent.click(box(id)); await waitFor(() => expect(h.flow).toHaveBeenCalledTimes(times)); };
+/** a box that has just come into the page takes no press for a moment (seat-ticket/aim.ts) */
+const click = async (id: string, times: number) => { await waitFor(() => expect(box(id)).toBeEnabled()); if (id === "seat-submit") await pause(750); fireEvent.click(box(id)); await waitFor(() => expect(h.flow).toHaveBeenCalledTimes(times)); };
 const gate = () => { let open!: () => void; const p = new Promise<void>((r) => { open = r; }); return { p, open }; };
 const sent = () => h.flow.mock.calls.map((c) => (c[0] === "trade" ? (c[1] as { qty: bigint }).qty : c[1]));
 const SENT = () => h.flow.mockResolvedValue({ signature: "s" }), DECLINE = () => h.flow.mockImplementation(DECLINED);

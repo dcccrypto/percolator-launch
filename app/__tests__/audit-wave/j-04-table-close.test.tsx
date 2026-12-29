@@ -139,10 +139,9 @@ vi.mock("@/components/lean/app/LeanAppProvider", async () => {
   };
 });
 
-import { __forgetSaidForTest } from "@/components/lean/addons/seat-ticket/aim";
 import LeanTrade from "@/components/lean/app/pages/LeanTrade";
 
-afterEach(() => { cleanup(); __forgetSaidForTest(); h.closeCalls = 0; h.askCloseCalls = 0; });
+afterEach(() => { cleanup(); h.closeCalls = 0; h.askCloseCalls = 0; });
 
 const sheet = () => within(screen.getByTestId("close-here"));
 const shut = () => fireEvent.click(sheet().getByRole("button", { name: "Close" }));
@@ -173,7 +172,7 @@ describe("the quick close in the positions table", () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     // the order box's line and the table both open the page's close sheet, and the quick close stands in it
     fireEvent.click(screen.getByTestId("seat-open-close"));
-    expect(sheet().getByTestId("seat-close")).toBeTruthy(); shut(); expect(screen.queryByTestId("close-here")).toBeNull();
+    expect(sheet().getByTestId("seat-close")).toBeTruthy(); shut(); expect(screen.getByTestId("close-here").hidden).toBe(true);
     fireEvent.click(screen.getByTestId("lean-position-close")); expect(h.closeCalls).toBe(0);
     fireEvent.click(sheet().getByTestId("seat-close")); expect(h.closeCalls).toBe(1);
   });
