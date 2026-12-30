@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 /** one press, one toast (terminal/order-toast.ts): it goes from step to step, and says that no money moved only where the desk's words say that nothing happened */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { moneyMoved, useOrderToast } from "@/components/lean/app/terminal/order-toast";
-import { Toaster, __clearToastsForTest } from "@/components/lean/kit/toast";
+import { Toaster, __clearToastsForTest, orderToast } from "@/components/lean/kit/toast";
 import { ASKED } from "@/lib/engine/addons/seat/words";
 import type { SeatDesk, SeatStatus } from "@/hooks/lean/addons/useSeat";
 
@@ -93,5 +93,29 @@ describe("useOrderToast", () => {
     // ux-eyes2-1226, 26 Dec: declined once, pressed again and approved; "No money moved." then stood over the open position for minutes
     const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("buy")} />); r.rerender(<Page d={desk(null, { tone: "bad", text })} />); expect(toasts()).toHaveLength(1);
     r.rerender(<Page d={desk("buy")} />); expect(toasts()).toHaveLength(left); expect(screen.queryByText(/No money moved/)).toBeNull(); expect(toasts().at(-1)!.getAttribute("data-stage")).toBe("sign");
+  });
+  it("a server's unconfirmed 'filled' stays in sent (not green done) and a failure after it stays sticky past 6 s", () => {
+    vi.useFakeTimers();
+    try {
+      const r = render(<Page d={desk(null, null, true)} />); r.rerender(<Page d={desk("buy", null, true)} />);
+      r.rerender(<Page d={desk("buy", { tone: "busy", stage: "filled", text: "A price server says it filled." }, true)} />);
+      expect(now()[0]).toBe("sent"); expect(now()[1]).toContain("A price server says it filled.");
+      act(() => { vi.advanceTimersByTime(3_000); });
+      r.rerender(<Page d={desk(null, { tone: "bad", text: "Nothing happened: no price server filled the order in time. Try again." }, true)} />);
+      expect(now()[0]).toBe("failed");
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(toasts()).toHaveLength(1); expect(now()[0]).toBe("failed");
+    } finally { vi.useRealTimers(); }
+  });
+  it("a toast that moves from done to failed clears its 6 s auto-dismiss timer", () => {
+    vi.useFakeTimers();
+    try {
+      render(<Toaster />);
+      let t!: ReturnType<typeof orderToast>;
+      act(() => { t = orderToast("Long RAY"); t.done("Filled"); });
+      act(() => { vi.advanceTimersByTime(3_000); t.fail("Chain disagreed.", { moved: null }); });
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(toasts()).toHaveLength(1); expect(now()[0]).toBe("failed");
+    } finally { vi.useRealTimers(); }
   });
 });
