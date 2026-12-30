@@ -172,7 +172,7 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   if (([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(f.mint)) { no("Prices here are measured in SOL, USDC and USDT, so these three have no market of their own."); return out; }
   // LONGTAIL-LAUNCH.md: markets here are for tokens without a big-exchange feed. A wrapped or staked big coin is that coin's market again
   if (f.follows) { out.tier = null; no(f.follows === "a dollar" ? `${f.symbol} always stays near one dollar, so there is nothing to trade.` : `${f.symbol} follows the price of ${f.follows}. Markets here are for tokens with a price of their own.`); return out; }
-  if (!f.spl) { no("This address is not a token on Solana. Check that you copied the token's mint address."); return out; }
+  if (!f.spl) { no("This address is not a token on Solana Mainnet. Check that you copied the token's mint address."); return out; }
   if (f.spl.decimals > 12) no(`This token has ${f.spl.decimals} decimals. A market takes at most 12.`);
   for (const t of f.spl.traps ?? []) no(`This token ${t}. That would not be fair to traders.`);
   // a verified token with such a key (a staked SOL, a dollar) is known to use it for its business; on any other token it is how a rug is pulled

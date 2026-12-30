@@ -12,7 +12,7 @@ import { LEVERAGE_CHOICES } from "@/lib/engine/addons/token-launch/explain";
 import { CreateStart, type LatestLaunch } from "./CreateStart";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button, Card, Fact, Facts, Help, Notice } from "@/components/lean/kit";
-import { START_BACK, START_STAYS } from "@/lib/engine/addons/views/start-money";
+import { NO_END, START_RULE, START_STAYS } from "@/lib/engine/addons/views/start-money";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -246,7 +246,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
                   {T.busy && <Fact label="Vault">{usdc(choices.lpAmount)} USDC</Fact>}
                   <Fact label="Incl. insurance" sub="can be lost, like the vault">{usdc(choices.bufAmount)} USDC</Fact>
                 </Facts>
-                {!T.busy && <p data-testid="launch-start-stays" className="mt-2 text-label text-soft">{START_STAYS} <Help label="when it comes back">{START_BACK} What is above it you can take out while nobody has a position.</Help></p>}
+                {!T.busy && <p data-testid="launch-start-stays" className="mt-2 text-label text-soft">{START_STAYS} {NO_END} <Help label="when it comes back">{START_RULE} What is above it you can take out while nobody has a position.</Help></p>}
               </div>}
               {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</p> : null}
               {!T.busy && T.offer?.phase === "ready" && reasons.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-warn">{reasons.map((p) => <li key={p}>{p}</li>)}</ul>}

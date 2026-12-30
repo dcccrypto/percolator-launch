@@ -9,6 +9,7 @@ import { copyAddress } from "@/lib/copy-address";
 import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { getNetwork } from "@/lib/config";
+import { ANDROID_WALLET_LINK } from "@/lib/wallet-adapter-network";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { usePrivyAvailable } from "@/hooks/usePrivySafe";
 import { useWalletAdapterAvailable } from "@/hooks/useWalletAdapterAvailable";
@@ -109,8 +110,9 @@ const ConnectButtonAdapterInner: FC = () => {
     () =>
       wallets.filter(
         (w) =>
-          w.readyState === WalletReadyState.Installed ||
-          w.readyState === WalletReadyState.Loadable,
+          w.adapter.name !== ANDROID_WALLET_LINK &&
+          (w.readyState === WalletReadyState.Installed ||
+          w.readyState === WalletReadyState.Loadable),
       ),
     [wallets],
   );

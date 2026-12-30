@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense, type ReactNode } from "react";
-import { SITE_NAME, SITE_URL, TWITTER_HANDLE } from "@/lib/seo";
+import { SITE_NAME, SITE_URL, TEST_MONEY, TWITTER_HANDLE, pageMetadata } from "@/lib/seo";
+import { marketTitleName } from "@/lib/engine/market-title";
 import { fetchMarketMeta, formatUsd } from "@/lib/market-meta";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { marketSchema, breadcrumbSchema } from "@/lib/structured-data";
@@ -8,6 +9,11 @@ import { isLeanEngine } from "@/lib/engine/config";
 
 /** the Lean app names a market by its token's ticker alone */
 const perp = () => (isLeanEngine() ? "" : "-PERP");
+/** what a shared link to a market says there: its token, and in the title itself (a card on X shows little else) that no real money is asked for */
+async function leanMetadata(slab: string): Promise<Metadata> {
+  const name = await marketTitleName(slab), of = TEST_MONEY ? " (devnet, test money)" : "";
+  return pageMetadata({ title: `${name ? `${name} market` : "A market for a Solana token"}${of}`, description: `Trade ${name ?? "it"} long or short with leverage on Percolator.${TEST_MONEY}`, path: `/trade/${slab}` });
+}
 
 export async function generateMetadata({
   params,
@@ -15,6 +21,7 @@ export async function generateMetadata({
   params: Promise<{ slab: string }>;
 }): Promise<Metadata> {
   const { slab } = await params;
+  if (isLeanEngine()) return leanMetadata(slab);
   const market = await fetchMarketMeta(slab);
 
   // Canonical always points to the resolved address form (slug + address render

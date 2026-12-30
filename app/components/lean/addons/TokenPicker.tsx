@@ -78,7 +78,7 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
   if (off) return <p data-testid="token-search-off" className="text-soft">Launching a market is not open on this network yet.</p>;
   return (
     <div data-testid="token-picker">
-      <SearchField testid="token-search" label="Token name, symbol or mint address" placeholder="Token name or address" value={q} onChange={setQ} className="!h-11" />
+      <SearchField testid="token-search" label="Token name, symbol or mint address" placeholder="Mainnet token name or address" value={q} onChange={setQ} className="!h-11" />
       {res && !res.results && !res.error && <p data-testid="token-searching" role="status" className="mt-2 text-soft">Searching…</p>}
       {res?.error && res.again && <p data-testid="token-search-busy" role="status" className="mt-2 text-soft">Token search is busy. Still searching…</p>}
       {res?.error && !res.again && <p data-testid="token-search-error" role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-warn">{res.error} <Button onClick={() => setTries((n) => n + 1)}>Retry</Button></p>}

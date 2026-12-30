@@ -21,7 +21,7 @@ const page = () => render(<Shell><p data-testid="in">page</p></Shell>);
 
 describe("the frame", () => {
   it("the trade page is the window: nothing scrolls outside it and nothing stands under it but the status line", () => {
-    h.path = "/trade/abc"; page(); expect(screen.getByTestId("shell").dataset.frame).toBe("terminal"); expect(screen.getByTestId("shell").className).toContain("h-dvh"); expect(screen.queryByTestId("lean-beta-footnote")).toBeNull(); expect(screen.getByTestId("shell-risk").textContent).toMatch(/lose everything/);
+    h.path = "/trade/abc"; page(); expect(screen.getByTestId("shell").dataset.frame).toBe("terminal"); expect(screen.getByTestId("shell").className).toContain("h-dvh"); expect(screen.queryByTestId("lean-beta-footnote")).toBeNull(); expect(screen.getByTestId("shell-risk").textContent).toBe("Test money only, no real money. Not audited: you can lose all of it.");
   });
   it("another page scrolls, and says the risk at its end on a phone", () => { page(); expect(screen.getByTestId("shell").dataset.frame).toBe("page"); expect(screen.getByTestId("lean-beta-footnote").textContent).toMatch(/not audited/); });
   it("a page with its own screen has no frame", () => { h.path = "/locked"; page(); expect(screen.queryByTestId("shell")).toBeNull(); expect(screen.getByTestId("in")).toBeTruthy(); });
@@ -45,8 +45,11 @@ describe("a wallet for another network", () => {
 
 describe("what has to be read", () => {
   it("devnet is said by the chip, on mainnet there is none and no test money is offered", () => {
-    page(); fireEvent.click(screen.getByTestId("devnet-chip")); expect(screen.getByTestId("devnet-note").textContent).toMatch(/test money only.*lose everything/); cleanup();
-    h.network = "mainnet"; page(); expect(screen.queryByTestId("devnet-chip")).toBeNull(); expect(screen.getByTestId("shell-risk").textContent).not.toMatch(/test network/i); fireEvent.click(screen.getByRole("button", { name: "More" })); expect(screen.queryByText("Get test money")).toBeNull();
+    page(); fireEvent.click(screen.getByTestId("devnet-chip")); expect(screen.getByTestId("devnet-note").textContent).toMatch(/test money only\. Prices are real, the money is not\.Not audited: you can lose all your test money\./); cleanup();
+    h.network = "mainnet"; page(); expect(screen.queryByTestId("devnet-chip")).toBeNull(); expect(screen.getByTestId("shell-risk").textContent).toBe("Beta, not audited. You can lose everything you put in."); fireEvent.click(screen.getByRole("button", { name: "More" })); expect(screen.queryByText("Get test money")).toBeNull(); expect(screen.queryByText("How to try it")).toBeNull();
+  });
+  it("the way to try it is in the menu of every page, not on the start page alone", () => {
+    page(); fireEvent.click(screen.getByRole("button", { name: "More" })); expect(screen.getByText("How to try it").closest("a")!.getAttribute("href")).toBe("/try");
   });
   it("the line of a test build is behind the chip and no bar; one that stops opening is a bar", () => {
     vi.stubEnv("NEXT_PUBLIC_MAINTENANCE", "1"); vi.stubEnv("NEXT_PUBLIC_MAINTENANCE_MESSAGE", "TEST BUILD, it can stop at any time.");

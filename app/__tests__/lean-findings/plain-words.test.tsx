@@ -69,6 +69,15 @@ describe("money that is not real, and money that can be lost", () => {
   it("2: the start page promises nothing about risk: not audited, and it can be reset", () => {
     render(<LeanHome />); expect(page()).not.toMatch(/no risk|freely/i); expect(page()).toContain("It is not audited, and test markets can be reset at any time.");
   });
+  it("real money or not: the start page, the line under every page and the risk page say the same, and none warns of money one cannot lose", async () => {
+    const { RISK_TEXT } = await import("@/components/lean/shell/StatusLine"), { READ_FIRST, RISK_SECTIONS } = await import("@/components/lean/app/pages/LeanEarnRiskText"); render(<LeanHome />);
+    expect(screen.getByTestId("landing-devnet-line").textContent).toContain("Nothing here is real money."); expect(RISK_TEXT()).toBe("Test money only, no real money. Not audited: you can lose all of it.");
+    expect(READ_FIRST).toMatch(/^This site runs on Solana devnet with test money only: nothing you put in here is real money, and you can lose all of it\./); expect(JSON.stringify([READ_FIRST, RISK_SECTIONS])).not.toMatch(/cannot (afford to )?lose/);
+  });
+  it("which tokens can have a market is in view on /create before a token is picked: Mainnet, how old, how deep", async () => {
+    const { CreateStart } = await import("@/components/lean/addons/CreateStart"); render(<CreateStart onPick={() => {}} hasMarket={() => false} latest={[]} />); const line = screen.getByTestId("start-which");
+    expect(line.closest("details")).toBeNull(); expect(line.textContent).toBe("For tokens on Solana Mainnet that have traded for 24 hours or more, with at least $25,000 in their pools. A token made on devnet does not work: the price comes from Mainnet pools. Your market itself runs on devnet, with test money.");
+  });
   it("3: money added to a position can be lost with it", () => {
     render(<SeatMoney d={desk({ view: seat(10n * U), mayTrade: true })} it={item()} />); fireEvent.click(screen.getByTestId("seat-money-open"));
     expect(page()).toContain("You can lose it too: what is left comes back when you close."); expect(page()).not.toMatch(/\. It comes back when you close/);

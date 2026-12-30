@@ -8,6 +8,8 @@ import { PageShell, Panel } from "../ui";
 type Kind = "bug" | "idea" | "other";
 const KINDS: readonly { id: Kind; label: string; testid: string }[] = [{ id: "bug", label: "A fault", testid: "lean-feedback-kind-bug" }, { id: "idea", label: "An idea", testid: "lean-feedback-kind-idea" }, { id: "other", label: "Other", testid: "lean-feedback-kind-other" }];
 
+const WALLETS = [{ name: "Phantom", url: "https://phantom.com/download" }, { name: "Solflare", url: "https://solflare.com/download" }, { name: "Backpack", url: "https://backpack.app/download" }] as const;
+
 /** the page the visitor came from, when it is on this site (where the problem was), else this page */
 function cameFrom(): string {
   try { const r = new URL(document.referrer); return r.host === window.location.host ? r.pathname.slice(0, 120) : "/try"; } catch { return "/try"; }
@@ -41,7 +43,12 @@ export function FeedbackBox() {
 export default function LeanTry() {
   return (
     <PageShell testid="lean-try-page" title="Try it in five minutes" subtitle="Perpetuals on Solana devnet, with test money.">
-      <Panel title="1. Put your wallet on devnet" testid="lean-try-wallet">
+      <Panel title="1. Get a wallet and put it on devnet" testid="lean-try-wallet">
+        <div className="mb-3 space-y-2 text-soft">
+          <p>No wallet yet? Install {WALLETS.map((w, i) => <span key={w.name}>{i === 0 ? "" : i === WALLETS.length - 1 ? " or " : ", "}<a className="text-act hover:underline" href={w.url} target="_blank" rel="noreferrer">{w.name}</a></span>)}: on a computer as a browser extension, on a phone as an app. A new, empty wallet is enough.</p>
+          <p><b className="text-ink">On a phone,</b> open this site inside the wallet&apos;s own browser: press Connect wallet, then Open in Phantom or Open in Solflare.</p>
+          <p>Then switch the wallet to devnet. While it is on Mainnet it checks what you sign against the wrong network and may warn you. A transaction from this site cannot run on Mainnet.</p>
+        </div>
         <ul className="space-y-2 text-soft">
           <li><b className="text-ink">Phantom:</b> Settings, Developer Settings, Testnet Mode, Solana Devnet.</li>
           <li><b className="text-ink">Solflare:</b> Settings, Network, Devnet.</li>
@@ -53,9 +60,10 @@ export default function LeanTry() {
       </Panel>
       <Panel title="3. Make a trade" testid="lean-try-trade" right={<ButtonLink href="/markets" size="s">Pick a market</ButtonLink>}>
         <p className="text-soft">Put in an amount, open a long or a short, and close it. What is left goes back to your wallet.</p>
+        <p className="mt-2 text-soft"><b className="text-ink">Long:</b> you gain when the price rises and lose when it falls. <b className="text-ink">Short:</b> the other way round. A perpetual is such a trade without an end date. Leverage makes gains and losses larger, and a loss can take all you put in.</p>
       </Panel>
       <Panel title="4. Launch your own market" testid="lean-try-launch" right={<ButtonLink href="/create" size="s">Launch</ButtonLink>}>
-        <p className="text-soft">Pick a token and set the dials. It opens for trading in about a minute.</p>
+        <p className="text-soft">Pick a token that trades on Solana Mainnet and set the dials. It opens for trading in about a minute.</p>
       </Panel>
       <details data-testid="lean-try-limits" className="group rounded-panel bg-panel px-3 text-soft">
         <summary className={`flex min-h-10 cursor-pointer select-none list-none items-center gap-1.5 rounded-[3px] text-lead font-semibold text-ink hover:text-act [&::-webkit-details-marker]:hidden ${ring}`}><Icon name="right" size={14} className="transition-transform duration-[120ms] group-open:rotate-90 motion-reduce:transition-none" />Good to know</summary>

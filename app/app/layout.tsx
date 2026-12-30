@@ -23,6 +23,7 @@ import {
 import dynamic from "next/dynamic";
 import { ChromeGate } from "@/components/layout/ChromeGate";
 import { JsonLd } from "@/components/seo/JsonLd";
+import { SITE_URL, shareImages } from "@/lib/seo";
 import { organizationSchema, websiteSchema } from "@/lib/structured-data";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { VercelAnalytics } from "@/components/analytics/VercelAnalytics";
@@ -49,11 +50,11 @@ const shareTitle = lean ? "Percolator: trade Solana tokens with leverage" : "Per
 const shareLine = lean ? LEAN_LINE : "Launch and trade perpetual futures for any Solana token.";
 
 export const metadata: Metadata = {
-  // Canonical host is percolator.trade — percolatorlaunch.com 301s to it.
+  // SITE_URL: percolator.trade (percolatorlaunch.com 301s to it), on the Lean build the address of its own.
   // metadataBase MUST be the live host so og:image / twitter:image resolve to a
   // direct 200 (X's card renderer won't follow a 301 on the image URL, which
   // left the card image blank).
-  metadataBase: new URL("https://percolator.trade"),
+  metadataBase: new URL(SITE_URL),
   // `default` is the home-page title; `template` appends " | Percolator" to any
   // bare title set by a child route segment (see lib/seo.ts → pageMetadata).
   title: {
@@ -69,18 +70,20 @@ export const metadata: Metadata = {
     apple: '/icon.png',
   },
   openGraph: {
-    url: "https://percolator.trade",
+    url: SITE_URL,
     siteName: "Percolator",
     title: shareTitle,
     description: shareLine,
     type: "website",
     locale: "en_US",
+    ...shareImages,
   },
   twitter: {
     card: "summary_large_image",
     site: "@PercolatorTrade",
     title: shareTitle,
     description: shareLine,
+    ...shareImages,
   },
   robots: {
     index: true,

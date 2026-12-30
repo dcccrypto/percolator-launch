@@ -1,5 +1,5 @@
 /** The risk page of the Lean build, for the rewritten Core and its add-ons (24 Dec 2026). Engine facts: percolator-lean, Percolator/Core/Audit/Headline.lean ("what Core promises"). */
-export const READ_FIRST = "This is beta software on a test network. Nobody outside the project has audited it, and the security review of the newest add-on programs is not finished. Never put in money you cannot lose.";
+export const READ_FIRST = "This site runs on Solana devnet with test money only: nothing you put in here is real money, and you can lose all of it. It is beta software. Nobody outside the project has audited it, and the security review of the newest add-on programs is not finished.";
 export const RISK_SECTIONS: { title: string; items: string[] }[] = [
   { title: "Trading", items: [
     "You can lose everything you put into a market. Each market holds your money apart: what is in one does not protect a position in another.",

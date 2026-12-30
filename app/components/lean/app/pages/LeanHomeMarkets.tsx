@@ -7,6 +7,7 @@ import { LookNote, RETRYING_TEXT } from "../ui";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
+import { foldSameToken } from "@/lib/engine/addons/views/same-token";
 import { ButtonLink, Empty } from "../../kit";
 import { MarketTable } from "../markets/MarketTable";
 import { OnboardConnected } from "../start/Onboard";
@@ -26,7 +27,8 @@ export default function LeanHomeMarkets({ onboard }: { onboard?: boolean }) {
   const closesOnly = (it: (typeof live)[number]) => isMarketStale(it) || !!openBlockLine(it); // no live price, or a mark far from its token's
   const fresh = live.filter((it) => !closesOnly(it));
   const held = live.filter((it) => closesOnly(it) && it.position); // a paused market you hold a position in stays visible (closes work)
-  const top = (fresh.length > 0 ? [...held, ...fresh] : live).slice(0, ROWS);
+  // a token stands here once, with its deepest market, as in the whole list; a market you hold a position in is never put away
+  const top = foldSameToken(fresh.length > 0 ? [...held, ...fresh] : live, (it) => !!it.position, () => "live").slice(0, ROWS).map((t) => t.it);
   return (
     <>
       {onboard ? <OnboardConnected /> : null}
