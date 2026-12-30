@@ -21,7 +21,7 @@ import type { MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { AddressLine, Button, ButtonLink, Card, Help, Icon, buttonCls, MarketLabel, NextStep, Rows, StatTile, ring } from "../../kit";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
-import { StatusBadge, isCreator, isLpAuth, openInterestNotional, useOrderedMarkets } from "../shared";
+import { StatusBadge, holdsOpening, isCreator, isLpAuth, openInterestNotional, openingHeld, useOrderedMarkets } from "../shared";
 import { ActionStatus, DeploymentGate, Notice, Retrying, usd } from "../ui";
 import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
 import type { Named } from "./portfolio/names";
@@ -65,7 +65,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
       <div className={tiles}>
         {fees}
         <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : stays ? "What you started with stays in" : null) : null} />
-        {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} balance={balance} name={name} disabled={w.busy} /> : null}
+        {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} balance={balance} name={name} disabled={w.busy} own={holdsOpening(it, wallet)} /> : null}
         <StatTile label="Open interest" testid={`lean-my-market-oi-${id}`} value={oi == null ? null : usd(oi)} sub={<>Price <span data-testid={`lean-my-market-mark-${id}`} className="fig text-ink">{tokenPxText(it.markPrice, tokensPer(it))}</span></>} />
       </div>
       {out ? (
@@ -143,7 +143,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
               ) : null}
             </Card>
           )}
-        {m.items ? <BufferStakes ctx={app.addons.ctx} wallet={wallet} balance={account.tokenBalance} named={called} except={carded} /> : null}
+        {m.items ? <BufferStakes ctx={app.addons.ctx} wallet={wallet} balance={account.tokenBalance} named={called} except={carded} own={openingHeld(m.items, wallet)} /> : null}
       </div>
     </DeploymentGate>
   );

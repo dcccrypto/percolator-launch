@@ -18,7 +18,7 @@ import { closeLineOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { BufferAdd } from "../../addons/BufferPanel";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
-import type { useOrderedMarkets } from "../shared";
+import { holdsOpening, type useOrderedMarkets } from "../shared";
 import { withinCore } from "../../addons/seat-ticket/pool";
 import { Button, Fact, Facts, Icon, ring } from "../../kit";
 import { MarketAddresses } from "./MarketAddresses";
@@ -86,7 +86,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           </div>
         )}
         </div>
-        {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} /> : null}
+        {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} own={holdsOpening(it, w.publicKey ?? null)} /> : null}
         <MarketAddresses it={it} />
       </details>
     </div>
