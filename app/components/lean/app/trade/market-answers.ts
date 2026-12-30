@@ -41,20 +41,20 @@ export function moveToLine(x100: bigint, lineBps: bigint): number | null {
 }
 
 export interface Answers {
-  shut: string | null; ended: boolean; /** no price that a close could fill at */ noPrice: boolean;
+  shut: string | null; ended: boolean; /** no price that a close could fill at */ noPrice: boolean; /** Details lists closes that others can bring about */ earlyClose: boolean;
   /** in quote atoms; null = not known */ roomLong: bigint | null; roomShort: bigint | null; longUsed: bigint | null; shortUsed: bigint | null;
   leverX100: bigint | null; leverWhy: string | null;
-  /** spread and fee, on the size of the position; the most a big order pays on top */ openBps: bigint | null; moreBps: bigint | null; /** the same in money, for an example that this market takes */ example: Example | null;
+  /** spread and fee, on the size of the position: the least opening costs (a big order or a price gap adds) */ openBps: bigint | null; /** the same in money, for an example that this market takes */ example: Example | null;
   line: bigint | null; move: number | null; vault: bigint | null; insurance: bigint | null;
 }
 export function answersOf(it: MarketItem): Answers {
   const input = inputOf(it), raw = input && input !== it.limitsInput ? limitsView(input) : it.limits, limits = raw && withinCore(raw, it), worth = (units: bigint) => (units * it.markPrice) / U;
   const lever = input ? marketLeverage(input) : null, line = closeLineOf(it), fee = it.margins?.tradeFeeBps, spread = limits?.spreadBps;
   return {
-    shut: whyShut(it, limits), ended: marketGroup(it) === "ended", noPrice: isMarketStale(it) || it.priceCheck === "old",
+    shut: whyShut(it, limits), ended: marketGroup(it) === "ended", noPrice: isMarketStale(it) || it.priceCheck === "old" || it.priceCheck === "no-price", earlyClose: !!input?.book,
     roomLong: limits && worth(limits.roomBuy), roomShort: limits && worth(limits.roomSell), longUsed: limits && worth(limits.usersLong), shortUsed: limits && worth(limits.usersShort),
     leverX100: lever?.x100 ?? null, leverWhy: lever?.why ?? null,
-    openBps: fee !== undefined && spread !== undefined ? spread + fee : null, moreBps: input ? input.cfg.utilMaxBps : null, example: exampleOf(it, input, lever?.x100 ?? null),
+    openBps: fee !== undefined && spread !== undefined ? spread + fee : null, example: exampleOf(it, input, lever?.x100 ?? null),
     line, move: lever && line !== null ? moveToLine(lever.x100, line) : null, vault: input?.lpEquity ?? null, insurance: it.coreState?.buffer ?? null,
   };
 }

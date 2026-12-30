@@ -24,19 +24,21 @@ export const MarketAnswers: FC<{ it: MarketItem; a: Answers }> = ({ it, a }) => 
   return (
     <dl data-testid="lean-market-answers">
       <Row q="Can I get in?" testid="answer-in" a={go}>
-        {a.shut ? <p>{a.shut}</p> : null}
-        <PoolBar h={6} className="my-1.5" longUsed={a.longUsed} longRoom={a.roomLong} shortUsed={a.shortUsed} shortRoom={a.roomShort} />
-        <span data-testid="info-room">{a.roomLong === null ? "–" : <><span className="text-long">Long</span> up to <Fig>{usd(a.roomLong, 0)}</Fig> more, <span className="text-short">short</span> up to <Fig>{usd(a.roomShort, 0)}</Fig> more.</>}</span>
+        {a.shut ? <p>{a.shut}</p> : <>
+          <PoolBar h={6} className="my-1.5" longUsed={a.longUsed} longRoom={a.roomLong} shortUsed={a.shortUsed} shortRoom={a.roomShort} />
+          <span data-testid="info-room">{a.roomLong === null ? "–" : <><span className="text-long">Long</span> up to <Fig>{usd(a.roomLong, 0)}</Fig> more, <span className="text-short">short</span> up to <Fig>{usd(a.roomShort, 0)}</Fig> more.</>}</span>
+          {sides === null || sides === "none" || lever === null ? null : <> Less leverage if crowded.</>}
+        </>}
       </Row>
-      <Row q="What does it cost?" testid="answer-cost" a={a.openBps === null ? "–" : <><span className="fig">{pct(a.openBps)}</span> to open</>}>
-        {a.openBps === null ? null : <>{a.example === null || lever === null ? "Of the whole position, not of your money." : <>Of the position: <Fig>{usd(a.example.cost)}</Fig> on {usd(a.example.money, 0)} at {lever}.</>}{a.moreBps ? <> Big orders up to <Fig>{pct(a.openBps + a.moreBps)}</Fig>.</> : null} </>}
-        <span data-testid="lean-funding-line" title="Paid all the time between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</span>{it.funding.kind === "relay" ? "." : null}
+      <Row q="What does it cost?" testid="answer-cost" a={a.openBps === null ? "–" : <>from <span className="fig">{pct(a.openBps)}</span> to open</>}>
+        {a.openBps === null ? null : <>{a.example === null || lever === null ? "Of the whole position, not of your money." : <>From <Fig>{usd(a.example.cost)}</Fig> on {usd(a.example.money, 0)} at {lever}.</>} </>}
+        <span data-testid="lean-funding-line" title="When there is funding, longs and shorts pay it to each other, to keep the price near the index.">{fundingLine(it.funding, it.position)}</span>{it.funding.kind === "relay" ? "." : null}
       </Row>
       <Row q="How much can I lose?" testid="answer-loss" a={it.bySeat ? "All you put in, not more" : "All your money here"}>
         {a.move === null || lever === null ? null : <>At {lever}, about <Fig>{a.move}%</Fig> against you can end it. A fast move may leave nothing.</>}
       </Row>
-      <Row q="Can I get out?" testid="answer-out" a={a.ended ? "At the last price" : a.noPrice ? "Once there is a price" : it.bySeat ? "Yes, without a fee" : "Not always"}>
-        {a.ended ? "The market has ended. Take your position out at its last price." : a.noPrice ? "You can ask now. It fills when a fresh price comes." : !it.bySeat ? "The vault may be too small to take your position: see Details." : <>At the worse of live and market price. After price jumps it can take minutes. The market can close you early: see Details.</>}
+      <Row q="Can I get out?" testid="answer-out" a={a.ended ? "At the last price" : a.noPrice ? "Once there is a price" : it.bySeat ? "Without a fee" : "Not always"}>
+        {a.ended ? "The market has ended. Take your position out at its last price." : a.noPrice ? (it.bySeat ? "You can ask now. If no fresh price comes soon, ask again." : "A close needs a fresh price.") : !it.bySeat ? "The vault may be too small to take your position: see Details." : <>At the worse of live and market price. With price jumps or a thin vault: minutes, or only part.{a.earlyClose ? " The market can close you early: see Details." : null}</>}
       </Row>
       <Row q="Who is behind it?" testid="answer-who" a={by && it.creator ? <Link className={`relative rounded-[3px] underline decoration-line-strong underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-2.5 before:content-[''] hover:text-act ${ring}`} href={`/trader/${it.creator.toBase58()}`}><span className="fig">{by}</span></Link> : "–"}>
         <span data-testid="info-liquidity">{a.vault === null ? "–" : <>{by ? "The creator's" : "The"} vault of <Fig>{usd(a.vault, 0)}</Fig> takes the other side.</>}</span>{a.insurance === null ? null : <> Insurance: <Fig>{usd(a.insurance, 0)}</Fig>.</>}
