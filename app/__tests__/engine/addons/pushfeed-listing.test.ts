@@ -174,7 +174,7 @@ describe("market list", () => {
     const c = ctx(); (c.lean as unknown as { getMarkets: () => Promise<unknown[]> }).getMarkets = async () => [{ address: major.market, symbol: "BONK-PERP" }];
     invalidateReads(); const all = await readMarketItems(c, null);
     expect(all.find((x) => x.address.equals(user.market))).toMatchObject({ asset: `BONK (${mint.slice(0, 4)})`, label: `BONK (${mint.slice(0, 4)})` });
-    expect(all.find((x) => x.address.equals(major.market))?.asset).toBe("BONK");
+    expect(all.find((x) => x.address.equals(major.market))?.asset).toBe("BONK"); expect(all.find((x) => x.address.equals(major.market))).not.toHaveProperty("unitGuess"); // one of ours counts one token, and that is no guess
   });
   it("a stranger's class-0 market stays hidden, risk controller or not", async () => {
     world({ feed: k(), riskCfg: true });
@@ -221,11 +221,17 @@ describe("a market that is on no list keeps its token and its unit (ux-eyes: PEN
     rows = rows.filter((r) => !r.key.equals(feed)); forgetScans();
     expect(text((await all())[0]).slice(0, 3)).toEqual(["–", "–", null]);
   });
+  it("a node that left out the market's price relay: the usual unit stands there as a guess, and says so; one that was read says nothing. Every market carries the time its read began", async () => {
+    const feed = k(), w = world({ feed, riskCfg: true, fee: 11n }), t0 = Date.now(); rows.find((r) => r.key.equals(feed))!.data.writeInt8(-12, 38); const [read] = await all(); expect(read).toMatchObject({ unitExp: -12 }); expect(read).not.toHaveProperty("unitGuess"); expect(read!.readAt).toBeGreaterThanOrEqual(t0); expect(read!.readAt).toBeLessThanOrEqual(Date.now());
+    cut = [w.cfg]; forgetScans(); expect((await all())[0]).toMatchObject({ unitExp: -6, unitGuess: true }); // known-names.ts never remembers that one
+    rows = []; cut = []; forgetScans(); world({ riskCfg: true }); expect((await all()).map((x) => "unitGuess" in x)).toEqual([false]); // a listed feed
+  });
   it("its address finds it, with the same figures, for everybody: on the list, on a copy of it and on the first look, which says nothing about a wallet", async () => {
     const w = world({ riskCfg: true, fee: 11n }), at = w.market.toBase58(), shown = visibleItems(await all(), null);
     expect(shown).toEqual([]); expect(asideOf(shown, at)?.unlisted).toBe(true); expect(asideKey(shown)).toContain(at);
     for (const list of [shown, withStaleMarkets(shown), lookOnly(shown)]) expect(text(asideOf(list, at)!)).toEqual(right);
     expect(asideOf(lookOnly(shown), at)).toMatchObject({ position: null, walletUnknown: true });
+    expect([asideOf(lookOnly(shown), at)!.readAt, asideOf(lookOnly(shown, 7), at)!.readAt, lookOnly([asideOf(shown, at)!], 7)[0]!.readAt]).toEqual([asideOf(shown, at)!.readAt, 7, 7]); // a file's list is as old as the file
     expect(asideOf(shown, k().toBase58())).toBeUndefined();
     expect(openBlockLine(asideOf(shown, at)!)).toBeTruthy(); // it only closes
   });

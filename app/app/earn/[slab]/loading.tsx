@@ -1,6 +1,9 @@
+import { PageLoading } from "@/components/lean/app/PageLoading";
+import { isLeanEngine } from "@/lib/engine/config";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
 
 export default function VaultDetailLoading() {
+  if (isLeanEngine()) return <PageLoading />;
   return (
     <div className="min-h-[calc(100dvh-48px)]">
       <div className="mx-auto max-w-5xl px-4 pt-8 pb-16">

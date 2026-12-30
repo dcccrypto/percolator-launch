@@ -12,11 +12,11 @@ import { withinCore } from "../../addons/seat-ticket/pool";
 import { useLeanApp } from "../LeanAppProvider";
 import { FUNDING_SAYS, StatusBadge, fundingText, maxLevText, openInterestNotional, useLiquidations, useOrderedMarkets } from "../shared";
 import { Liquidations, Trades } from "../terminal/Trades";
-import { DeploymentGate, Empty, Retrying, PageShell, Panel, Stat, StatGrid, shortKey, usd } from "../ui";
+import { DeploymentGate, Empty, LoadingBox, Retrying, PageShell, Panel, Stat, StatGrid, shortKey, usd } from "../ui";
 import { tokenPxText, tokenQtyText, tokensPer, type Per } from "@/lib/engine/per-token";
 import { MarketImg } from "../TokenImg";
 import { tradedOf, withRow, type Traded } from "@/lib/engine/index/trade-rows";
-import { DataTable, Figure, Skeleton, type Column } from "../../kit";
+import { DataTable, Figure, type Column } from "../../kit";
 import { MarkPx } from "../displayMarks";
 import { MarketNotes } from "../../addons/UserTokenNotes";
 
@@ -137,7 +137,7 @@ function Overview() {
         {t.error && <p className="mt-2 text-body text-short">{t.error}</p>}
       </Panel>
       {(m.error || m.addonsError) && !m.items ? <Retrying error={(m.error ?? m.addonsError)!} testid="lean-analytics-error" />
-        : !m.items ? <div data-testid="lean-analytics-loading"><Skeleton className="h-40 w-full" /></div>
+        : !m.items ? <div data-testid="lean-analytics-loading"><LoadingBox what="The markets are loading." /></div>
         : m.ordered.length === 0 ? (listPartial(m.items) ? <Empty testid="lean-analytics-unread" title="Markets could not be loaded right now. The page keeps trying." /> : <Empty testid="lean-analytics-empty" title="No markets yet.">Nothing to analyse until a market is launched.</Empty>)
         : (
           <Panel title="Markets" testid="lean-analytics-markets" pad={false}>
@@ -165,7 +165,7 @@ export default function LeanAnalytics({ market: marketProp }: { market?: string 
       <DeploymentGate error={app.error} ready={!!app.adapter}>
         {valid === undefined ? <Empty testid="lean-analytics-bad-address" title="That is not a market address."><Link className="text-act hover:underline" href="/analytics">All markets</Link></Empty>
           : valid === null ? <Overview />
-          : it === undefined ? <div data-testid="lean-analytics-loading"><Skeleton className="h-64 w-full" /></div>
+          : it === undefined ? <div data-testid="lean-analytics-loading"><LoadingBox what="This market is loading." /></div>
           : it === null ? <Empty testid="lean-analytics-not-found" title="There is no market at this address."><Link className="text-act hover:underline" href="/analytics">All markets</Link></Empty>
           : <><div className="px-3 pb-1 empty:hidden"><MarketNotes it={it} /></div><MarketAnalytics it={it} name={name} /></>}
       </DeploymentGate>

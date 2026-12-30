@@ -15,18 +15,20 @@ const Slot: FC<{ what: "n" | "p" | "c"; className: string }> = ({ what, classNam
 
 /** `tall`: the start page's rows, which on a phone carry their figures under the name */
 export const EarlyRows: FC<{ tall?: boolean }> = ({ tall }) => (
-  <div ref={paintEarly} data-testid="lean-early-rows" aria-busy="true">
+  <div ref={paintEarly} data-testid="lean-early-rows" aria-busy="true" className="relative">
     <div className="h-8 max-md:hidden" />
     {Array.from({ length: EARLY_ROWS }, (_, i) => (
       <a key={i} data-early-row="" suppressHydrationWarning className={`flex items-center gap-2 border-t border-line px-3 md:h-10 ${tall ? "h-[120px]" : "h-[53px]"}`}>
         <span aria-hidden="true" className="size-6 shrink-0 rounded-full bg-line" />
-        <Slot what="n" className={`min-w-0 truncate font-semibold text-ink [&:empty]:w-24 ${bar}`} />
+        <Slot what="n" className={`min-w-0 truncate font-semibold text-ink ${i === 0 ? "[&:empty]:hidden" : `[&:empty]:w-24 ${bar}`}`} />
         <span className="ml-auto flex shrink-0 flex-col items-end md:flex-row md:items-center md:gap-4">
           <Slot what="p" className={`fig text-ink [&:empty]:w-14 ${bar}`} />
           <Slot what="c" className="fig text-label data-[dir=down]:text-short data-[dir=up]:text-long md:w-[9ch] md:text-right" />
         </span>
       </a>
     ))}
+    {/* in the place of the first name, until that one is there */}
+    <p data-testid="lean-early-words" className={`pointer-events-none absolute left-11 top-0 flex items-center text-soft md:top-8 md:h-10 [[data-painted]~&]:hidden ${tall ? "h-[120px]" : "h-[53px]"}`}>The markets are loading.</p>
   </div>
 );
 

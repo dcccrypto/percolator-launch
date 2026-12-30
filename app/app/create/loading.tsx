@@ -1,7 +1,10 @@
+import { PageLoading } from "@/components/lean/app/PageLoading";
+import { isLeanEngine } from "@/lib/engine/config";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
 
 /** the start page's own shape: title, search box, six tokens */
 export default function CreateLoading() {
+  if (isLeanEngine()) return <PageLoading />;
   return (
     <div role="status" aria-label="Loading" className="relative mx-auto min-h-[calc(100dvh-48px)] max-w-[1100px] px-4 pb-12 pt-4 sm:px-6">
       <ShimmerSkeleton className="mb-3 h-3 w-16" />

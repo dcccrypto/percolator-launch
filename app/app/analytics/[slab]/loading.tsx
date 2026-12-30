@@ -1,3 +1,5 @@
+import { PageLoading } from "@/components/lean/app/PageLoading";
+import { isLeanEngine } from "@/lib/engine/config";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
 
 /**
@@ -6,6 +8,7 @@ import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
  * heavy analytics route shows instant feedback without a layout jump.
  */
 export default function AnalyticsLoading() {
+  if (isLeanEngine()) return <PageLoading />;
   return (
     <div className="min-h-[calc(100dvh-48px)]">
       <div className="mx-auto max-w-[1400px] px-4 py-4 lg:px-6">

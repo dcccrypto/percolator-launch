@@ -45,7 +45,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   const trades = useIndexerTrades({ trader: wallet, limit: 50 }), gone = closedMarketsOf(items).filter((c) => c.creator?.equals(w) || c.lpAuth?.equals(w));
   const named = useNamed(p.app.addons.ctx, items, [
     ...(p.left.data?.left ?? []).map((x) => x.pool.market.toBase58()), ...(p.buffers.data?.rows ?? []).map((x) => x.pool.market.toBase58()),
-    ...gone.map((c) => c.market.toBase58()), ...(trades.rows ?? []).map((t) => t.slab_address),
+    ...gone.map((c) => c.market.toBase58()),
   ]);
   const wide = useWide();
   useSection(!!items && !!p.positions.rows && (!!trades.rows || !trades.enabled || !!trades.error));
@@ -54,7 +54,7 @@ const Body: FC<{ p: Portfolio; wallet: string }> = ({ p, wallet }) => {
   /** as many trades as are about as high as the positions beside them */
   const lines = (p.positions.rows?.length ?? 0) + (p.left.data?.left.length ?? 0), beside = Math.min(8, Math.max(4, Math.ceil((lines * 44 + 40) / 46)));
   // the keyboard goes as the eye does: beside the positions History comes right after them, on a narrow page last. The keys let the two swap without being made anew
-  const past = history ? <History key="history" trader={wallet} named={named} first={beside} className="xl:col-start-2 xl:row-start-1" /> : null;
+  const past = history ? <History key="history" trader={wallet} first={beside} className="xl:col-start-2 xl:row-start-1" /> : null;
   const mine = (
     <div key="markets" className={`flex min-w-0 flex-col gap-1 ${history ? "xl:col-span-2" : ""}`}>
       <LeanMyMarkets named={named} />

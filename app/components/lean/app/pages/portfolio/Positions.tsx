@@ -46,8 +46,8 @@ const Desk: FC<{ it: MarketItem; p: Portfolio; live: PositionRow["live"]; /** op
   );
 };
 
-/** the market with the unit that its feed says, when the list could not: for the figures of the close box, which are per token */
-const inUnit = (it: MarketItem, per: Per): MarketItem => (it.unitExp != null || per === null ? it : { ...it, unitExp: per === 1n ? -6 : per === 1_000n ? -9 : -12 });
+/** the market with the unit of its row, when the list could not say it or only guessed: for the figures of the close box, which are per token */
+const inUnit = (it: MarketItem, per: Per): MarketItem => ((it.unitExp != null && !it.unitGuess) || per === null ? it : { ...it, unitExp: per === 1n ? -6 : per === 1_000n ? -9 : -12 });
 
 export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
   const { rows, markets, account } = p.positions, [open, setOpen] = useState<string | null>(null), [sending, setSending] = useState(false), w58 = account.wallet?.toBase58();
@@ -85,7 +85,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
   return (
     // one frame for both: what a press on a row below has answered stays when the last row goes
     <Card id="positions" testid={quiet ? undefined : "lean-positions"} bare={quiet} title={quiet ? undefined : <>Positions</>} right={quiet ? undefined : <span data-testid="lean-summary-positions" className="sr-only">{rows ? String(rows.length) : "…"}</span>}>
-      {quiet ? <NextStep testid="lean-no-positions" action={<ButtonLink href="/trade" kind="act">Trade</ButtonLink>}>No open positions.</NextStep> : !rows ? (p.unread ? unread : <Rows n={2} testid="portfolio-positions-loading" />) : (
+      {quiet ? <NextStep testid="lean-no-positions" action={<ButtonLink href="/trade" kind="act">Trade</ButtonLink>}>No open positions.</NextStep> : !rows ? (p.unread ? unread : <Rows n={2} testid="portfolio-positions-loading" words="Loading your positions…" />) : (
         <>
           {unread}
           {!rows.length && !idle.length && p.left.data === undefined && !p.left.error ? <Rows n={1} testid="portfolio-left-loading" /> : null}

@@ -29,11 +29,11 @@ const FROM = { lg: "max-lg:md:hidden", xl: "max-xl:md:hidden" } as const;
 const STICK = "md:sticky md:right-0 md:bg-panel";
 const ALIGN = { left: "md:text-left", right: "md:text-right", center: "md:text-center" } as const;
 
-export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen, sort, onSort, start = null, before, empty, loading = 6, foot, sticky, testid, rowTestid, rowProps, className = "" }: {
+export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen, sort, onSort, start = null, before, empty, loading = 6, words = "Loading…", foot, sticky, testid, rowTestid, rowProps, className = "" }: {
   /** undefined = on their way */ rows: readonly R[] | undefined; columns: readonly Column<R>[]; rowKey: (row: R) => string; /** what the table lists, for a screen reader */ label: string;
   href?: (row: R) => string | undefined; onRow?: (row: R) => void; chosen?: (row: R) => boolean; /** the page holds the order itself */ sort?: SortState | null; onSort?: (s: SortState | null) => void; start?: SortState | null;
   /** a line across the whole table above this row, e.g. the name of a group; `sorted`: the reader has put the rows in another order, so groups may no longer hold */ before?: (row: R, i: number, sorted: boolean) => ReactNode;
-  empty?: ReactNode; /** how many bars while it loads */ loading?: number; /** a row across the bottom */ foot?: ReactNode; /** the head stays while the rows scroll */ sticky?: boolean; testid?: string; rowTestid?: string; rowProps?: (row: R) => Record<`data-${string}`, string | undefined>; className?: string;
+  empty?: ReactNode; /** how many bars while it loads */ loading?: number; /** what is on its way, said in the first of them */ words?: string; /** a row across the bottom */ foot?: ReactNode; /** the head stays while the rows scroll */ sticky?: boolean; testid?: string; rowTestid?: string; rowProps?: (row: R) => Record<`data-${string}`, string | undefined>; className?: string;
 }) {
   const [own, setOwn] = useState<SortState | null>(start), by = sort === undefined ? own : sort, set = (s: SortState | null) => { if (sort === undefined) setOwn(s); onSort?.(s); };
   const list = useMemo(() => rows && sortRows(rows, columns, by), [rows, columns, by]);
@@ -62,7 +62,7 @@ export function DataTable<R>({ rows, columns, rowKey, label, href, onRow, chosen
             <tr role="row" data-testid={r === null ? undefined : rowTestid} aria-current={on || undefined} {...(r !== null ? rowProps?.(r) : {})} onClick={r !== null && onRow ? (e) => { if (!(e.target as HTMLElement).closest("a,button,input,label,summary")) onRow(r); } : undefined}
               className={`relative border-t border-line transition-colors duration-[120ms] md:h-10 max-md:grid max-md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] max-md:items-start max-md:gap-x-6 max-md:gap-y-1 max-md:px-3 max-md:py-2.5 ${to || onRow ? "cursor-pointer hover:bg-raised" : ""} ${on ? "bg-act-soft shadow-[inset_2px_0_var(--act)]" : ""}`}>
               {columns.map((c, i) => {
-                const p = place(c), body = r === null ? <Skeleton w={c === lead ? "9ch" : "6ch"} /> : c.cell(r);
+                const p = place(c), body = r === null ? (words && n === 0 && c === lead ? <span className="text-soft">{words}</span> : <Skeleton w={c === lead ? "9ch" : "6ch"} />) : c.cell(r);
                 return (
                   <td key={c.id} role="cell" data-label={typeof c.label === "string" ? c.label : undefined} className={`whitespace-nowrap max-md:p-0 md:px-3 ${ALIGN[c.align ?? (i === 0 ? "left" : "right")]} ${PHONE[p]} ${c.from ? FROM[c.from] : ""} ${c.stick ? STICK : ""} ${to && c !== lead ? "[&_button]:relative [&_button]:z-[1] [&_a]:relative [&_a]:z-[1]" : ""}`}>
                     {to && c === lead ? <Link href={to} className={`static outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-act`}>{body}</Link> : body}

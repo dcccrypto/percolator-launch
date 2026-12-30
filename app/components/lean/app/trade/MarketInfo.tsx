@@ -20,7 +20,7 @@ import { BufferAdd } from "../../addons/BufferPanel";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import type { useOrderedMarkets } from "../shared";
-import { shortKey, usd } from "../ui";
+import { ActionStatus, shortKey, usd } from "../ui";
 import { withinCore } from "../../addons/seat-ticket/pool";
 import { Button, Fact, Facts, Help, ring } from "../../kit";
 
@@ -45,7 +45,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
   const fee = it.margins?.tradeFeeBps, spread = limits?.spreadBps, forced = it.coreState?.liqFeeBps;
   return (
     <div data-testid="lean-market-info" className="p-4 text-body">
-      {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox walletBalance={acct.tokenBalance} item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} /></div>}
+      {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox walletBalance={acct.tokenBalance} item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} status={m.status} /></div>}
       <dl className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))]">
         <Answer q="Vault" testid="info-liquidity" more="A larger vault means more room to trade and more leverage, both only up to the market's limit and what the token's own pools allow.">
           {input ? <>{usd(input.lpEquity, 0)} takes the other side of your trades</> : "–"}
@@ -86,6 +86,8 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
             {it.relayCfg && <Button size="s" data-testid="lean-update-funding" disabled={busy} onClick={() => void m.updateFunding(it.relayCfg!)}>Update funding</Button>}
             {it.riskCfg && <Button size="s" data-testid="lean-update-limits" disabled={busy} onClick={() => void m.updateLimits(it.riskCfg!)}>Refresh limits</Button>}
             <span>Sent automatically; for you as creator, if they ever fall behind.</span>
+            {/* the owner's last press can have been on another market of theirs */}
+            {[it.address, it.riskCfg, it.relayCfg].some((x) => x?.toBase58() === m.statusOf) && <ActionStatus status={m.status} tx={m.statusTx} error={m.actionError} testid="lean-market-status" />}
           </div>
         )}
       </details>

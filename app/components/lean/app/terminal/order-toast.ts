@@ -8,6 +8,8 @@ import { useEffect, useRef } from "react";
 import type { SeatDesk, SeatStatus } from "@/hooks/lean/addons/useSeat";
 import { ASKED } from "@/lib/engine/addons/seat/words";
 import { takeBack, waitForEnd } from "@/lib/engine/press-end";
+import { dropPress, keepPress } from "@/lib/engine/press-left";
+import { PREPARING } from "@/lib/engine/wallet-words";
 import { orderToast, type OrderToast } from "../../kit/toast";
 
 /** whether money moved, by what the desk itself says; null = it does not say, and then the toast tells the person to look first. "No money moved" is only ever said where the desk said as much */
@@ -20,8 +22,6 @@ export function moneyMoved(s: Pick<SeatStatus, "text" | "unsure" | "moved">): bo
   return /\bnothing\b|^not enough (?:sol|usdc)\b|unchanged|did not take|not sent|refused|declined|rejected|cancell?ed|connect a wallet|still loading|no position here|smallest|fast trading is down|take no more of them/i.test(s.text) ? false : null;
 }
 const WHAT: Record<string, string> = { deposit: "Add money", withdraw: "To your wallet", close: "Close", ask: "Close with your wallet", settle: "Finish the close", drop: "Cancel the close", clear: "Clear the position", end: "End the market", remove: "Remove a device" };
-/** the wallet has a window for these; an order of a browser that may trade, and a close through the servers, have none */
-const signed = (d: Pick<SeatDesk, "busy" | "mayTrade">): boolean => d.busy !== "close" && !((d.busy === "buy" || d.busy === "sell") && d.mayTrade);
 const took = (s: SeatStatus): string => (s.ms === undefined || / in \d/.test(s.text) ? "" : `${/[.!…]$/.test(s.text) ? "" : "."} In ${(s.ms / 1000).toFixed(1)} s.`);
 
 /** a close with the wallet that is not filled yet: the toast waits with it this long, then the page alone says it */
@@ -39,19 +39,20 @@ export function useOrderToast(d: SeatDesk, name: string, order: () => string, ma
   useEffect(() => () => {
     const o = open.current; open.current = null; pressed.current = null; before.current = { busy: null, status: null }; if (!o) return;
     if (o.waits) { clearTimeout(o.waits); o.t.dismiss(); }
-    else if (!o.over) { if (o.of) waitForEnd<SeatStatus>(o.of, o, (s) => finish(o.t, s)); else o.t.dismiss(); }
+    else if (!o.over) { if (o.of) waitForEnd<SeatStatus>(o.of, o, (s) => { dropPress(o.of!); finish(o.t, s); }); else o.t.dismiss(); }
   }, [market, d.of]);
   useEffect(() => {
     if (status?.told) { before.current = { busy, status }; return; }
     const was = before.current; before.current = { busy, status };
     const title = (b: string | null) => (b === "buy" || b === "sell" ? order() || `${b === "buy" ? "Long" : "Short"} ${name}` : b ? `${WHAT[b] ?? "Working"} · ${name}` : `Your order · ${name}`);
     if (busy) pressed.current = busy;
-    if (busy && busy !== was.busy) { const back = d.of ? takeBack<Open>(d.of) : undefined; open.current = back ?? { t: orderToast(title(busy)), busy, of: d.of }; if (!back && !signed(d)) open.current.t.sent(); }
+    if (busy && busy !== was.busy) { const back = d.of ? takeBack<Open>(d.of) : undefined; open.current = back ?? { t: orderToast(title(busy)), busy, of: d.of }; if (!back) { if (d.of) keepPress(d.of, title(busy)); open.current.t.sign(PREPARING); /* "sent" only once the desk says so */ } }
     // the desk may say its last word twice, once when the button is free and once when the press is over
     if (status && (status !== was.status || busy !== was.busy) && (busy || !open.current || open.current.last !== `${status.tone} ${status.text}`)) {
       const o = (open.current ??= { t: orderToast(title(busy ?? pressed.current)), busy }); o.last = `${status.tone} ${status.text}`;
       // "filled" is the servers' word, "confirmed" the chain's: the person has the position with the first
       clearTimeout(o.waits); o.waits = undefined;
+      if (status.tone !== "busy" && d.of) dropPress(d.of); // it has had its last word
       if (status.tone === "good" && status.was !== undefined) { o.t.sent(status.tx, status.text.replace(ASKED, ASKED_SHORT)); o.waits = setTimeout(() => o.t.dismiss(), WAITS); }
       else if (status.tone !== "busy") { o.over = true; finish(o.t, status); }
       else if (status.stage === "filled" || status.stage === "confirmed") o.t.done(`${status.text}${took(status)}`, { tx: status.tx });
@@ -59,7 +60,7 @@ export function useOrderToast(d: SeatDesk, name: string, order: () => string, ma
       else o.t.sign(status.text);
     }
     // it ended without a word: the wallet's window was closed
-    if (!busy && was.busy && !status) open.current?.t.dismiss();
+    if (!busy && was.busy && !status) { open.current?.t.dismiss(); if (d.of) dropPress(d.of); }
     // the button is free before the last word is said, and a close that is only asked for ends a while later: all of it belongs to the toast of its press, until the next press or another market
     if (!busy && !status && !open.current?.waits) open.current = null;
   }, [busy, status]); // eslint-disable-line react-hooks/exhaustive-deps
