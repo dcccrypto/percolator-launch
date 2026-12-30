@@ -31,13 +31,13 @@ const MoreItems: FC<{ path: string | null; close: () => void; site: boolean }> =
   </>
 );
 
-/** the network, always in sight: a press says what that means */
+/** that the money is not real, always in sight: a press says what that means. Below a desktop's width there is no room for both words: "Devnet" keeps its place unseen, so the chip is as wide as it always was, and "Test money" stands over it in two lines */
 const NetworkChip: FC = () => {
   const line = buildLine(useMaintenance());
   if (getNetwork() !== "devnet") return null;
   return (
     <span className="flex items-center gap-1"><Menu label="About this network" align="left" width={280} testid="devnet-note" button={({ props }) => (
-      <button data-k="chip" type="button" data-testid="devnet-chip" {...props} className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-panel border border-warn/35 px-2.5 text-warn transition-colors duration-[120ms] hover:border-warn/70 max-md:h-7 max-md:px-2 max-md:relative max-md:before:absolute max-md:before:-inset-1.5 max-md:before:content-[''] ${ring}`}><b className="font-semibold">Devnet</b><span className="max-lg:hidden">test money</span></button>
+      <button data-k="chip" type="button" data-testid="devnet-chip" {...props} className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-panel border border-warn/35 px-2.5 text-warn transition-colors duration-[120ms] hover:border-warn/70 max-md:h-7 max-md:px-2 max-lg:relative max-md:before:absolute max-md:before:-inset-1.5 max-md:before:content-[''] ${ring}`}><b className="font-semibold max-lg:invisible">Devnet</b><span className="max-lg:absolute max-lg:left-1/2 max-lg:top-1/2 max-lg:w-min max-lg:-translate-x-1/2 max-lg:-translate-y-1/2 max-lg:whitespace-normal max-lg:text-center max-lg:text-label max-lg:font-semibold max-lg:leading-none max-lg:first-letter:uppercase">test money</span></button>
     )}>
       {(close) => <div className="p-2 text-soft">
         <p className="text-ink">{line ?? "This is Solana devnet: test money only. Prices are real, nothing here is worth anything."}</p>
@@ -45,8 +45,8 @@ const NetworkChip: FC = () => {
         <div className="mt-2 flex gap-4"><Link href="/faucet" onClick={close} className="py-1 text-act hover:underline">Get test money</Link><Link href="/earn/risk" onClick={close} className="py-1 text-act hover:underline">Risks</Link></div>
       </div>}
     </Menu>
-    {/* on a phone the way to test money is in sight, not in a menu */}
-    <Link href="/faucet" data-testid="phone-faucet" className={`relative flex h-7 items-center rounded-panel px-1.5 text-label font-medium text-act before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] whitespace-nowrap md:hidden ${ring}`}>Faucet</Link></span>
+    {/* on a phone the way to test money is in sight, not in a menu (under 359 px there is no room beside the menu button: it is behind the chip) */}
+    <Link href="/faucet" data-testid="phone-faucet" className={`relative flex h-7 items-center rounded-panel px-1.5 text-label font-medium text-act before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] whitespace-nowrap md:hidden max-[359px]:hidden ${ring}`}>Faucet</Link></span>
   );
 };
 

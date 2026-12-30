@@ -339,4 +339,4 @@ export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & Partial
   return "Nobody has a position here now. As soon as someone opens one, all of the vault is held back until they close.";
 }
 /** what the opening form tells the creator BEFORE any deposit */
-export const beforeDepositLine = `${START_STAYS} ${START_BACK} Above that, you can take your vault's money out whenever nobody has an open position on the market and the price is current. While someone does, all of it stays in, with no time limit. Records left behind by finished positions can hold it a few minutes longer.`;
+export const beforeDepositLine = `${START_STAYS} ${START_BACK} Above that, you can take your vault's money out whenever nobody has an open position on the market. While someone does, all of it stays in, with no time limit. Records left behind by finished positions can hold it a few minutes longer.`;

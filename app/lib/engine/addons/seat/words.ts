@@ -7,7 +7,7 @@ import { PUSH_LIFE } from "./orders";
 export const WRONG = "Something is wrong with this order. Nothing happened. Reload the page and try again.";
 const BY_CODE: Record<number, string> = {
   1040: WRONG, 1041: WRONG, 1043: WRONG, 1047: WRONG, 1053: WRONG,
-  1042: "You asked for a close. Wait for it, or cancel it after 20 seconds. Nothing happened.",
+  1042: "A close is already asked for here. Wait for it. If you asked for it, you can cancel it after about 30 seconds. Nothing happened.",
   1044: "This device may no longer trade. Nothing happened. Sign once with your wallet.",
   1045: "Another device was faster. Nothing happened. Look at your position and try again.",
   1046: "Too slow. Nothing happened, try again.",
@@ -67,11 +67,11 @@ export const NO_NEW_PRICE = "No new price has come since you asked, so nothing c
 export const POOL_PRICE_OLD = "This market's price is too old to close at, so nothing can fill yet. Nothing was sent. Try again in a few seconds.";
 /** the wallet finished an asked close, and the program ended the ask without a fill */
 export const NOT_SEEN = "Sent and confirmed. The network has not shown your account since: look at it again in a moment.";
-export const PAST_LIMIT = "Your close ended without a fill: the next price was past your limit. Your position is unchanged. You can ask again, with a limit from the price now.";
+export const PAST_LIMIT = "Your close ended without a fill: the next price was more than 10% worse than the market's price, or past your limit. Your position is unchanged. You can ask again, with a limit from the price now.";
 /** an asked close that the chain showed and that is gone, with the position as it was. The chain does not say which of the two it was */
-export const ASK_GONE = "Your close ended without a fill: the next price was past your limit, or it was cancelled in another window. Your position is unchanged. You can ask again, with a limit from the price now.";
+export const ASK_GONE = "Your close ended without a fill: the next price was more than 10% worse than the market's price or past your limit, or it was cancelled in another window. Your position is unchanged. You can ask again, with a limit from the price now.";
 /** the limit of a close, said where no price stands beside the button. It counts from the worse of the token's price and the market's (seat/servers.ts) */
-export const ASK_LIMIT = "It fills at the next price. The limit is 10% past the market's price or the token's price now, whichever is worse for you. If the price moves further, nothing is closed and you can ask again.";
+export const ASK_LIMIT = "It fills at the next price. The limit is 10% past the market's price or the token's price now, whichever is worse for you. If the price moves further, nothing is closed. If it is more than 10% worse than the market's price, all or a part of your position can stay open. You can then ask again.";
 /** more than the market's liquidity could take: the program closes what it can and keeps the rest asked for */
 export const PART_CLOSED = "A part of your position is closed, as much as this market's vault can take now. The rest is still asked for and goes as soon as it can.";
 /** the same where the market's close stood beside the owner's: the rest may wait for a newer price, not for liquidity */
@@ -192,7 +192,7 @@ export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
 /** the reason alone, while it is not yet sure that nothing happened */
 export const heldText = (text: string): string => `${/^.*?\.(?= |$)/.exec(text)?.[0] ?? text} Checking that nothing was filled, a few seconds…`;
 
-export const CONSENT = "Your approval also lets this browser send orders in this market. It can never take money out: only your wallet can.";
+export const CONSENT = "Your approval also lets this browser send orders in this market. It can never take money out: only your wallet can. But whoever uses this browser can trade your money in this market, and lose it.";
 export const APART = "This market's price is still catching up with the token's pools. Openings wait until it has. You can still close.";
 /** the same bound, but the price on chain is only old: the token moved while nobody updated the market. `age`: in words */
 /** older than the program takes for an opening, wherever the token's price is */

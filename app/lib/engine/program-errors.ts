@@ -139,7 +139,7 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   1039: say("This wallet may not change this market.", "Connect the creator's wallet."),
   1040: say("This market takes orders only through its price servers.", "Reload the page and place the order again."),
   1041: MISMATCH,
-  1042: say("A close is already asked for.", "Wait for it, or cancel it after 20 seconds."),
+  1042: say("A close is already asked for.", "Wait for it. If you asked for it, you can cancel it after about 30 seconds."),
   1043: say("Something is wrong with this order.", RELOAD),
   1044: say("This device may no longer trade.", "Sign once with your wallet."),
   1045: say("Another device was faster.", "Look at your position and try again."),

@@ -51,7 +51,7 @@ export function freeOf(st: Vault, start: bigint | null): bigint {
 export const START_UNREAD = "The amount you started with could not be read, so nothing can be taken out right now. This page asks again on its own.";
 /** said before anybody signs, too */
 export const START_STAYS = "The money you start with stays in while the market is open.";
-/** when it comes back. Nobody can end a market that has a price */
-export const START_BACK = "It comes back when the market has ended, or after a day without a price. You cannot end a market that has a price.";
+/** whose rule it is, said of the starting money by name, and when that money comes back. That nobody can end a market that has a price is the program's own rule, so the first sentence must not be read as said of it */
+export const START_BACK = "Keeping your starting money in is a rule of this site, not of the program. Your starting money comes back when the market has ended, or after a day without a price. You cannot end a market that has a price.";
 /** beside a box that fills an emptied vault again */
 export const START_REFILL = "What you add first fills up what you started with, and stays in too.";

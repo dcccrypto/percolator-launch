@@ -288,7 +288,7 @@ const CloseBox: FC<{ it: CloseItem; d: SeatDesk; f: CloseFacts }> = ({ it, d, f 
       {!s.asked && noPrice}
       {(d.stuck || dark) && !byWallet && !s.asked && (
         <div data-testid="seat-stuck" className="text-label text-soft">
-          {dark ? "There is no live price right now, so nothing fills at once. Your wallet can ask the network: it closes all of it at the next agreed price, as soon as there is one." : "The price servers did not close it. Your wallet can ask the network instead: it closes all of it at the next agreed price, usually in 10 to 20 seconds."}{limit}
+          {dark ? "There is no live price right now, so nothing fills at once. Your wallet can ask the network to close all of it at the next agreed price, as soon as there is one. After a sharp move, or if the vault cannot take it all, all or a part of it can stay open: look at your position." : "The price servers did not close it. Your wallet can ask the network instead to close all of it at the next agreed price, usually in 10 to 20 seconds. After a sharp move, or if the vault cannot take it all, all or a part of it can stay open: look at your position."}{limit}
           <div><Button size="s" className="mt-2" data-testid="seat-ask-close" disabled={off} busy={d.busy === "ask"} onClick={() => void d.askClose(askLimit)}>Close with your wallet</Button></div>
         </div>
       )}
@@ -322,7 +322,7 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
         })}
         {v.seat.keys.length === 0 && <li>None. The next trade asks your wallet once.</li>}
       </ul>
-      <p className="mt-1.5 leading-4">They can open and close positions here. Only your wallet can take money out.</p>
+      <p className="mt-1.5 leading-4">They can open and close positions here, and can lose your money in this market. Only your wallet can take money out.</p>
     </details>
   );
   const notes = <>
@@ -354,7 +354,7 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
         <div className="mb-2 flex items-baseline justify-between gap-2"><span className="text-soft">Position</span><span data-testid="seat-position" data-side={pos.side} className={`fig ${pos.side === "long" ? "text-long" : "text-short"}`}>{pos.side} {usd(posNow)}</span></div>
         <Field label="Amount" testid="seat-amount" unit="USDC" note={a.tokenBalance == null ? undefined : `Wallet ${usd(a.tokenBalance)}`} aria-label="Amount in USDC" placeholder="0.00" value={text} readOnly={box.locked} onChange={box.type} className={folded ? "bg-panel" : ""} error={typedFault(text) ?? (over ? `Your wallet has ${usd(a.tokenBalance ?? 0n)}.` : undefined)} />
         <Button full className="mt-1.5" data-testid="seat-deposit" disabled={still || !amount || over} busy={d.busy === "deposit"} busyText="Confirm in wallet" onClick={() => amount && void d.enter(amount, d.knows && !d.mayTrade, box.sending())}>{amount && !over ? `Add ${usd(amount)}` : "Add money"}</Button>
-        <p className="mt-1.5 text-label text-soft">More money behind it moves the liquidation price away. It comes back when you close.</p>
+        <p className="mt-1.5 text-label text-soft">More money behind it moves the liquidation price away. You can lose it too: what is left comes back when you close.</p>
         {d.knows && !d.mayTrade && !!amount && !over && <p data-testid="seat-deposit-allows" className="mt-1.5 text-label text-soft">{CONSENT}<Loses d={d} /></p>}
         <BoxNote boxes={[box]} busy={off} testid="seat-money-wait" />
         {out && free !== null && free >= 10_000n ? (

@@ -67,8 +67,8 @@ describe("4, 5: the margins of a market", () => {
   it("to open: what the leverage in force asks for, not Core's own floor", () => { const x = fixtureLimits; expect(show(token({ limitsInput: x, limits: limitsView(x) })).all).toContain("50.00% / 12.50%"); });
   it("to open: a market whose vault is not read does not name Core's floor", () => { expect(show(token()).all).toContain("– / 12.50%"); });
   it("to keep: a token's market closes at 12.5 %, also while its vault is not read; one on a public price at Core's line", () => {
-    expect(show(token()).line).toContain("still 12.50% of its size"); cleanup();
-    expect(show(token({ margins: { imBps: 2_000n, mmBps: 1_000n, tradeFeeBps: 10n, maxMoveBps: 50n } })).line).toContain("still 10.00% of its size");
+    expect(show(token()).line).toContain("under 12.50% of its size"); cleanup();
+    expect(show(token({ margins: { imBps: 2_000n, mmBps: 1_000n, tradeFeeBps: 10n, maxMoveBps: 50n } })).line).toContain("under 10.00% of its size");
   });
   it("the sentence of a position that somebody closed names the same line", () => {
     const u = { two: false, forced: false, px: 90n * U, qty: U, fee: 0n, left: 0n, sig: "s", at: 0 } as never, said = (it: MarketItem) => underLine(it, u, 1n);

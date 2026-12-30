@@ -37,7 +37,7 @@ it("after a loss, what can be taken is what is left, not what was put in", () =>
 it("nothing is shown without a buffer in this market", async () => { h.stakes = [{ ...stake(), pool: { ...stake().pool, market: key() } }]; const { container } = show(); await new Promise((r) => setTimeout(r, 30)); expect(container.textContent).toBe(""); });
 it("in: what it does, when it can leave; Withdraw opens a box that asks how much, and only its button asks for it", async () => {
   h.stakes = [stake()]; show(); const row = await screen.findByTestId("buffer-row");
-  expect(row.textContent).toContain("$100"); expect(row.textContent).toContain("if it runs out, the market closes. You can withdraw 60 s after you ask."); expect(screen.queryByTestId("buffer-take")).toBeNull();
+  expect(row.textContent).toContain("$100"); expect(row.textContent).toContain("if losses use it up, the market closes. You can withdraw 60 s after you ask."); expect(screen.queryByTestId("buffer-take")).toBeNull();
   fireEvent.click(screen.getByTestId("buffer-ask")); expect(h.sent).toEqual([]); expect(go().disabled).toBe(true); expect(screen.getByTestId("buffer-out-box").textContent).toContain("You have $100.00 in this fund. The money comes 60 s after you ask");
   fireEvent.click(screen.getByTestId("buffer-out-max")); fireEvent.click(go()); fireEvent.click(go()); await waitFor(() => expect(screen.getByTestId("buffer-said").textContent).toContain("Withdrawal asked.")); expect(h.asked).toEqual([100n * U]); expect(h.sent).toEqual(["ask to withdraw from the insurance fund 0"]);
 });
@@ -93,7 +93,7 @@ const box = (balance: bigint | null = 500n * U) => { render(<SWRConfig value={{ 
 const typed = (v: string) => fireEvent.change(screen.getByTestId("buffer-amount"), { target: { value: v } }), submit = () => screen.getByTestId("buffer-add-submit") as HTMLButtonElement;
 it("adding: what is in, the risk and the wait are said before the press, and too little or too much cannot be sent", async () => {
   h.pool = stake({ worth: 250n }).pool; box(); await screen.findByTestId("buffer-amount"); const all = screen.getByTestId("buffer-add").textContent!;
-  expect(screen.getByTestId("buffer-total").textContent).toBe("$250.00"); expect(all).toContain("A crash can take all of it."); expect(all).toContain("it pays 60 s after you ask, and not before 10 min after you stake."); expect(submit().disabled).toBe(true);
+  expect(screen.getByTestId("buffer-total").textContent).toBe("$250.00"); expect(all).toContain("A crash can take all of it."); expect(all).toContain("If losses use it up, the market closes."); expect(all).not.toContain("runs out"); expect(all).toContain("it pays 60 s after you ask, and not before 10 min after you stake."); expect(submit().disabled).toBe(true);
   typed("0.5"); expect(screen.getByTestId("buffer-problem").textContent).toBe("Stake at least $1."); typed("501"); expect(screen.getByTestId("buffer-problem").textContent).toBe("That is more than your wallet has."); expect(submit().disabled).toBe(true);
   typed("20"); fireEvent.click(submit()); fireEvent.click(submit()); await waitFor(() => expect(screen.getByTestId("buffer-add-said").textContent).toBe("$20.00 staked.")); expect(h.args.map((a) => a.amount)).toEqual([20n * U]);
 });

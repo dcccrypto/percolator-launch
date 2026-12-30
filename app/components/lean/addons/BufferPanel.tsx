@@ -112,7 +112,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
             return (
               <div key={k} data-testid="buffer-row" data-state={st.at} className={wrap}>
                 <StatTile label={mineLabel} size={title ? "sm" : "md"} testid="buffer-worth" value={usd(stakeNow(s))}
-                  help={st.at === "in" ? `The insurance fund pays first when a trader owes more than they have; if it runs out, the market closes. You can withdraw ${bufferWait(s)} after you ask.` : "The insurance fund pays first when a trader owes more than they have."}
+                  help={st.at === "in" ? `The insurance fund pays first when a trader owes more than they have; if losses use it up, the market closes. You can withdraw ${bufferWait(s)} after you ask.` : "The insurance fund pays first when a trader owes more than they have."}
                   sub={st.at === "in" ? `Withdraw takes ${bufferWait(s)}` : <span className="text-ink">{asked && asked.stays >= 10_000n ? `You asked for ${usd(asked.pays)}, the other ${usd(asked.stays)} stays in. ` : ""}{st.at === "waiting" ? `You can withdraw in about ${st.left}. Until then it still pays losses.` : "Ready. Until you withdraw it still pays losses."}</span>} />
                 <div className="flex flex-wrap gap-2">
                   {st.at === "in" && !s.pool.closed && <Button data-testid="buffer-deposit" aria-expanded={what === "in"} disabled={off} onClick={() => setOpen(what === "in" ? null : { k, what: "in" })}>Deposit</Button>}
@@ -158,7 +158,7 @@ export const BufferBlock: FC<{ ctx: AddonsContext; wallet: PublicKey | null; mar
   if (!p.data) return <p className="text-soft">Reading…</p>;
   return (
     <>
-      <p><span data-testid="buffer-total" className="fig text-xl font-medium text-ink">{usd(p.data.money)}</span> <span className="text-soft">in the insurance fund. {explain ? `${STAKE_SAYS} ` : ""}If it runs out, the market closes.</span></p>
+      <p><span data-testid="buffer-total" className="fig text-xl font-medium text-ink">{usd(p.data.money)}</span> <span className="text-soft">in the insurance fund. {explain ? `${STAKE_SAYS} ` : ""}If losses use it up, the market closes.</span></p>
       {p.data.closed && <p data-testid="buffer-shut" className="mt-2 text-warn">{p.data.money === 0n ? "This fund was used up and takes no new stake." : "This market is ending: its fund takes no new stake."}</p>}
       {wallet && <BufferPanel ctx={ctx} wallet={wallet} market={market} balance={balance} name={name} title="Your stake" />}
       {/* the first stake; more of it goes in by the Deposit beside the stake */}

@@ -23,7 +23,7 @@ import { shortKey, usd } from "../ui";
 import { withinCore } from "../../addons/seat-ticket/pool";
 import { Button, Fact, Facts, Help, ring } from "../../kit";
 
-const pct = (bps: bigint) => `${(Number(bps) / 100).toFixed(2)}%`;
+export const pct = (bps: bigint) => `${(Number(bps) / 100).toFixed(2)}%`;
 /** a question and its answer in one line; what stands behind it is one press away */
 const Answer: FC<{ q: string; testid: string; more?: ReactNode; children: ReactNode }> = ({ q, testid, more, children }) => (
   <div data-testid={testid}>
@@ -56,15 +56,15 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           {lever ? <>Up to {xs(lever.x100).replace("x", "×")}</> : "–"}
         </Answer>
         <Answer q="What it costs" testid="info-cost" more={`${SIZE_COST}: ${sizeCostHelp({ terms: input?.cfg })} The order box shows the exact cost before you press.`}>
-          {fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee{input && input.cfg.utilMaxBps > 0n ? `, and a size cost of up to ${pct(input.cfg.utilMaxBps)}` : ""}. To close: no fee, no spread, no size cost.</> : "–"}
+          {fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee{input && input.cfg.utilMaxBps > 0n ? `, and a size cost of up to ${pct(input.cfg.utilMaxBps)}` : ""}. To close: no fee, no spread, no size cost. A close fills at the price that is worst for you: the price servers&apos; or the market&apos;s own.</> : "–"}
           <span data-testid="lean-funding-line" className="block text-soft" title="Paid all the time between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</span>
         </Answer>
         <Answer q="Protection" testid="info-protection" more={<>
-          {it.record && <Sub>If a position ever owes more than it has, the market&apos;s insurance fund pays first. If the fund runs out, the market closes and everyone is settled.</Sub>}
+          {it.record && <Sub>If a position ever owes more than it has, the market&apos;s insurance fund pays first. If losses use it up, the market closes and everyone is settled.</Sub>}
           {input?.book && <Sub><span data-testid="info-others-close">{OTHERS_CLOSE}</span></Sub>}
-          {it.smoothed && <Sub>The price used for closing positions moves a limited step at a time, so a short spike cannot close yours.</Sub>}
+          {it.smoothed && <Sub>Whether a position is liquidated is checked at the market&apos;s own price, which moves a limited step at a time. A short spike is less likely to close yours, but it can.</Sub>}
         </>}>
-          {line !== null ? <>A position is liquidated while its money is still {pct(line)} of its size, before it can owe more than it has.{forced ? ` That costs a ${pct(forced)} fee.` : ""}</> : "–"}
+          {line !== null ? <>A position can be liquidated once its money is under {pct(line)} of its size.{forced ? ` It is then closed ${pct(forced)} worse than the market's price, or at the token's price if that is worse.` : ""} In a fast move nothing may be left of it.</> : "–"}
         </Answer>
       </dl>
       {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} /> : null}
@@ -76,7 +76,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
         </Facts>
         {limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(limits, it.markPrice, per, it.asset ?? "units").map((l) => (input?.book && l === EXIT_WINDOW_TEXT ? CLOSING : l)).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{it.bySeat ? CLOSING : EXIT_WINDOW_TEXT}</p>}
         {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3">{priceSourceLine(it)}</p>}
-        {it.smoothed && <p data-testid="lean-smoothing" className="mt-1">{smoothingLine(it) ?? "Long-tail class: the mark follows a smoothed price (it moves at most a set step per update) so a short spike cannot liquidate you."}</p>}
+        {it.smoothed && <p data-testid="lean-smoothing" className="mt-1">{smoothingLine(it) ?? "The market's own price moves a limited step at a time, so a short spike moves it less. It can lag a fast move."}</p>}
         {it.funding.kind === "relay" && <p className="mt-1">{fundingLandedLine(it.funding)}</p>}
         {mine && (
           <div className="mt-3 flex flex-wrap items-center gap-2">
