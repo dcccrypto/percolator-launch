@@ -26,6 +26,8 @@ The page shows the **Vault**. The other three are under **Details**, already fil
 | **Spread** | 1 % to 3 % | Traders pay it on opening. It goes into your vault. **Cannot be changed later** |
 | **Leverage cap** | 2× to 5× | The market never goes above this |
 
+The **Vault** you start with [stays in while the market is open](#your-vault-liquidity).
+
 A market opens at 2×. With $5,000 of liquidity it can reach 3×, with $20,000 it can reach 5×. It gets there one step at a time. It falls again at once if the vault drops below that money, and for a few other reasons: see [leverage and size](trading.md#leverage-and-size).
 
 You also pay SOL for the accounts, and once per token for its price feed. The page shows the total before you press **Launch**. Treat that SOL as spent: the app has no way to give it back.
@@ -51,7 +53,13 @@ What you choose as **Vault** goes into your market's vault. It is the other side
 
 **Adding:** on **My markets** (under **Portfolio**), press **Manage** on your market, then **Add**.
 
-**Taking it out:** there, choose **Take out** and press **Withdraw**. You can take it out only while nobody has an open position on the market. An old price does not stop it. While anyone does, all of it stays in, **with no time limit**. One tiny position is enough, and you cannot close it for them. Records left by finished positions can hold it a few minutes longer; if the page offers **Settle open positions**, press it. If the market has had no price for more than a day, you can end it there: everyone leaves at its last price. On the network anyone can do that sooner, see [risks and limits](risks.md#a-close-can-wait).
+**Taking it out:** there, choose **Take out** and press **Withdraw**.
+
+**The money you start with stays in while the market is open.** Only what is above it is offered, so nothing while the vault holds less. It is free once the market has ended, or has had no price for a day. This is a rule of the app; the program does not hold it.
+
+You can take money out only while nobody has an open position on the market. An old price does not stop it. While anyone does, all of it stays in, **with no time limit**. One tiny position is enough, and you cannot close it for them. Records left by finished positions can hold it a few minutes longer; if the page offers **Settle open positions**, press it.
+
+You cannot end a market that has a price. After more than a day without one you can end it there: everyone leaves at its last price. On the network anyone can do that sooner, see [risks and limits](risks.md#a-close-can-wait).
 
 What you put into the insurance fund at launch is a stake, and leaves like anyone's, see below.
 
@@ -61,9 +69,11 @@ Each market has an insurance fund. The vault is the other side of every trade an
 
 **What it earns:** 16 % of the market's trading fees on a market launched with the split of four parts, 12 % on one launched before, shared by everyone in the fund. The **Stake** page shows each market's share. A yearly figure there is the past 7 days, not a promise. A market keeps the split it was made with. Nothing is promised: with no trading there are no fees. A fund of a market that has ended, or one with almost nothing in it, gets no share.
 
-**What it can lose:** all of it. A crash can take the whole fund. How much survives depends on a service that closes broke accounts within seconds. We run one; nothing on chain makes sure of it. If the fund runs out, the market closes.
+**What it can lose:** all of it. A crash can take the whole fund. How much survives depends on a service that closes broke accounts within seconds. We run one; nothing on chain makes sure of it. If losses use up the fund, the market closes.
 
-**Waiting time:** press **Withdraw** on your stake. You can take the money out 4,500 slots (roughly 18 to 30 minutes) later, by pressing **Withdraw** again.
+**Adding more:** press **Deposit** on your stake and type how much.
+
+**Waiting time:** press **Withdraw** on your stake, type how much (or **Max**) and press **Ask for …**. You can take that out 4,500 slots (roughly 18 to 30 minutes) later, by pressing **Withdraw** again. The rest stays in. Until then you cannot add to that stake or ask for more.
 
 - Until you take it out, it still pays losses.
 - What it gains after you ask is not paid with it. To keep the gain, press **Keep staking** and ask again later.
