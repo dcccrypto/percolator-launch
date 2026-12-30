@@ -2,6 +2,8 @@
 import { expect, it } from "vitest";
 import { Keypair } from "@solana/web3.js";
 import { marketHeads, offeredInOrder } from "@/lib/engine/market-heads";
+import { titleName } from "@/lib/engine/market-title";
+import { NOT_LISTED } from "@/lib/engine/snapshot";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 
 const mk = (label: string, more: Record<string, unknown> = {}): MarketItem => ({ address: Keypair.generate().publicKey, label, asset: label, status: 0, markPrice: 1_234_567n, mint: "m", funding: { kind: "none" }, trading: { stage: "ready" }, position: null, limitsInput: { market: { oiLong: 1_000_000n, oiShort: 0n } }, ...more }) as unknown as MarketItem;
@@ -27,4 +29,15 @@ it("the first rows of the start page and of the list: one market for each token 
   expect(r.rows!.map((x) => x.k)).toEqual([second, quiet].map(at));
   expect(r.home).toEqual(r.rows);
   expect(r.rows![0]).toEqual({ k: at(second), n: r.heads[at(second)]!.n, p: "$1.2346" });
+});
+it("an unlisted market in more always carries NOT_LISTED (never Closes only / Setting up / Ended), so titleName hides its name while listed pending/ended keep theirs", () => {
+  const spoof = mk("WIF", { unlisted: true }), spoofPending = mk("WIF", { unlisted: true, trading: { stage: "no-risk" } }), spoofEnded = mk("WIF", { unlisted: true, status: 1 });
+  const listedPending = mk("SOON", { trading: { stage: "no-risk" } }), listedEnded = mk("OVER", { status: 1 });
+  const r = marketHeads([spoof, spoofPending, spoofEnded, listedPending, listedEnded], true);
+  for (const x of [spoof, spoofPending, spoofEnded]) {
+    expect(r.more?.[at(x)]?.q).toBe(NOT_LISTED);
+    expect(titleName(r.more?.[at(x)])).toBeNull();
+  }
+  expect(r.more?.[at(listedPending)]?.q).toBe("Setting up"); expect(titleName(r.more?.[at(listedPending)])).toBe("SOON");
+  expect(r.more?.[at(listedEnded)]?.q).toBe("Ended"); expect(titleName(r.more?.[at(listedEnded)])).toBe("OVER");
 });

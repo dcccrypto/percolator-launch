@@ -19,6 +19,7 @@ import { APPROVED, tellAsked } from "@/lib/engine/wallet-words";
 import { PressChanged } from "../../press";
 import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, type WalletLike } from "@/lib/tx";
 import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-errors";
+import { UserFacingError } from "@/lib/errorMessages";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
 import { formatUnits } from "../../units";
@@ -218,6 +219,8 @@ function provablyNotSent(e: unknown, rec: WalletRecord): boolean {
 }
 /** the app's own sign guard re-classified the wallet's answer (a 4001 within milliseconds is "a window is already open", an expired popup is "closed"): that is not a decline the person made */
 const reclassifiedByGuard = (e: unknown): boolean => { for (let o: unknown = e, i = 0; o instanceof Error && i < 4; i++, o = (o as { cause?: unknown }).cause) if (o.name === "WalletBusyError" || o.name === "WalletRequestClosedError") return true; return false; };
+/** what the app threw at a signature, written for the person (UserFacingError); never a wallet's or a node's words */
+const ownWords = (e: unknown): string | null => { for (let o: unknown = e, i = 0; o instanceof Error && i < 4; i++, o = (o as { cause?: unknown }).cause) if (o instanceof UserFacingError) return o.message; return null; };
 /** the one neutral sentence: what is known for certain, then a short code for support */
 const NOT_SENT = "Nothing was sent. Try again in a moment.", NOT_WITHDRAWN = "Nothing was withdrawn. Try again in a moment.";
 const MAY_LAND = "The withdrawal may still have gone through: check the balances above before pressing again.";
@@ -246,6 +249,9 @@ export function explainFailure(f: Failure, ctx: Pick<AddonsContext, "lean" | "de
   // the wallet's own decline code, on a sign call that threw
   if (f.at === "send" && f.rec.asked > 0 && f.rec.signThrew && isUserDeclineByCode(f.err) && !reclassifiedByGuard(f.err)) return { kind: "failed", text: "Your wallet did not approve it. Nothing was withdrawn.", maybeSent: false };
   if (f.at === "test") return { kind: "refused", code: null, text: `The test run of the withdrawal did not pass. Nothing was sent. ${ref("TEST", code)}` };
+  // the app itself refused before the wallet was asked (lib/v22/standard-sign.ts): why, and the way on, are its words
+  const why = f.at === "send" && f.rec.signThrew ? ownWords(f.err) : null;
+  if (why !== null) return { kind: "failed", text: why, maybeSent: false };
   if (!provablyNotSent(f.err, f.rec)) return { kind: "failed", text: `${MAY_LAND} ${ref("SEND-MAYBE", code)}`, maybeSent: true };
   const step = f.rec.asked === 0 ? "SEND-PRE" : f.rec.signThrew ? "SEND-WALLET" : "SEND-NODE";
   return { kind: "failed", text: `${f.rec.asked === 0 ? NOT_SENT : NOT_WITHDRAWN} ${ref(step, code)}`, maybeSent: false };

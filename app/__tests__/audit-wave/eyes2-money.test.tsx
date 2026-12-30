@@ -89,6 +89,40 @@ describe("the page is loaded again between the deposit and its order", () => {
     const t = setup(), { result } = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap }); await waitFor(() => expect(result.current.view).toBeTruthy());
     mockState.runPlan.mockRejectedValue(new Error("User rejected the request.")); await act(async () => { await result.current.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, { amount: 100n * U }); }); expect(mockState.runPlan).toHaveBeenCalledTimes(1); expect(sessionStorage.length).toBe(0);
   });
+  it("reloading after the deposit landed while servers stay silent during fill() still reports the money behind the position once the order window passes", async () => {
+    const t = setup(), seats = mockState.readSeatView.getMockImplementation()!;
+    let cap = 500n * U, keys: { place: number; key: PublicKey; end: bigint }[] = [];
+    const heldPos = [{ side: "long" as const, size: U, notional: 100n * U, entry: 100n * U }];
+    mockState.readSeatView.mockImplementation(async (...a: unknown[]) => {
+      const v = await (seats as (...a: unknown[]) => Promise<{ seat: object; account: object }>)(...a);
+      return { ...v, seat: { ...v.seat, keys }, account: { ...v.account, capital: cap, equity: cap, positions: heldPos } };
+    });
+    t.itemA.seat = { ...t.itemA.seat, account: { ...t.itemA.seat.account, positions: heldPos } };
+    const sent = vi.fn(() => new Promise(() => {}));
+    mockState.lane = { ...mockState.lane, send: sent };
+    mockState.runPlan.mockImplementation(async () => ({ signature: "allow-1", plan: { label: "allow" } }));
+    const first = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap });
+    await waitFor(() => expect(first.result.current.view).toBeTruthy());
+    await act(async () => { await first.result.current.enter(0n, true); });
+    keys = [{ place: 0, key: first.result.current.myKey!, end: 1_000_000n }];
+    mockState.runPlan.mockImplementation(async () => { cap = 600n * U; return { signature: "dep-1", plan: { label: "dep" } }; });
+    act(() => { void first.result.current.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, { amount: 100n * U }); });
+    await waitFor(() => expect(sent).toHaveBeenCalled());
+    first.unmount();
+    expect(sessionStorage.length).toBe(1);
+    for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i)!, n = JSON.parse(sessionStorage.getItem(k)!); sessionStorage.setItem(k, JSON.stringify({ ...n, by: "the load before" })); }
+    // while the order may still land (5 s < 20 s), reload does not prematurely say it failed
+    later(5_000);
+    const Desk = () => { const d = useSeat(t.ctx, { ...t.itemA, seat: undefined }, async () => {}); (lost as { useLostOrder?: (d: unknown) => void }).useLostOrder?.(d); return <><p>{d.view === undefined ? "reading" : "read"}</p><Toaster /></>; };
+    const early = render(<Desk />, { wrapper: wrap }); await screen.findByText("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(document.body.textContent).toBe("read"); expect(sessionStorage.length).toBe(1);
+    early.unmount();
+    // once the order window has passed (25 s > 20 s), the added USDC behind the position is reported
+    later(25_000);
+    render(<Desk />, { wrapper: wrap }); await screen.findByText("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(document.body.textContent).toContain("Your $100.00 is in and stands behind your position now.");
+    expect(sessionStorage.length).toBe(0);
+  });
 });
 
 describe("what the header asks for on every page", () => {

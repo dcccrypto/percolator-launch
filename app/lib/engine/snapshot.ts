@@ -54,6 +54,8 @@ export interface Snapshot {
   /** the same for the start page */
   home?: EarlyRow[];
 }
+/** the word on a market that a link leads to and the site does not list */
+export const NOT_LISTED = "Not listed";
 /** k = address, n = name, p = one token's price as the list writes it, c = our own 24 h change ("" = not known) */
 export interface EarlyRow { k: string; n: string; p: string; c?: string }
 /** n = the name as the page writes it, p = one token's price as the page writes it ("" = too old to show); then `o` is that old price and `q` the word that says so. l = the highest leverage */

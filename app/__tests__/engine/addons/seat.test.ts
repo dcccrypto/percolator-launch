@@ -210,6 +210,21 @@ describe("one order from press to end", () => {
   it("a server that only claims a fill is not believed: the chain past the last slot with the number unused is 'not filled'", async () => {
     for (const slot of ["101", "18446744073709551615"]) { const w = open(), p = run(w, { ...chain(() => 7n, () => 141), ...landed(w) }); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); }
   });
+  it("a lying future fill slot up to lastSlot does not blind seatFrom when the chain is still at slot 101", async () => {
+    let polls = 0;
+    const conn = {
+      getSlot: async () => 100,
+      getAccountInfoAndContext: async (_: unknown, c: { minContextSlot?: number }) => {
+        polls += 1;
+        if ((c.minContextSlot ?? 0) > 101) throw new Error("Minimum context slot has not been reached");
+        return { context: { slot: 101 }, value: { owner: program, data: seatData(8n) } };
+      },
+    };
+    const w = open(), p = run(w, { ...conn, ...landed(w) });
+    await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "140" }]);
+    await expect(p).resolves.toMatchObject({ kind: "filled", fill: { sig: "S", px: 9n, qty: 5n } });
+    expect(polls).toBeLessThanOrEqual(2);
+  });
   it("a transaction of somebody's own that prints a fill is none, and neither is an order that is not the first instruction", async () => {
     const w = open(), done: [number, Record<string, unknown>] = [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }], other = k();
     const l = landed(w), fake = { ...l, getTransaction: async (s: string) => { const t = (await l.getTransaction(s))!; return { ...t, meta: { err: null, logMessages: logs(other) } }; } };

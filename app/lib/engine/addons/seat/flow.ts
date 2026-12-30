@@ -31,7 +31,7 @@ const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * the seat as the chain has it at or after `slot`; null when the network does not get that far in time. `from`: no older answer than this: the app's RPC proxy gives the same answer for
  * a second when the same thing is asked again, so every request names the slot it wants
  */
-async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, from: bigint, enough: (s: Seat) => boolean, tries: number): Promise<(Seat & { /** the slot it was read at */ at: bigint }) | null> {
+async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, from: bigint, enough: (s: Seat) => boolean, tries: number, floor?: bigint): Promise<(Seat & { /** the slot it was read at */ at: bigint }) | null> {
   const until = Date.now() + tries * 400 + 2 * READ_MS;
   for (let i = 0; i < tries && Date.now() < until; i++) {
     if (i) await (d.sleep ?? wait)(400);
@@ -41,7 +41,7 @@ async function seatFrom(d: TradeDeps, address: PublicKey, slot: bigint, from: bi
       if (!r.value) continue;
       const s = parseSeat(d.pool, d.wallet, address, r.value);
       if (enough(s) || BigInt(r.context.slot) >= slot) return { ...s, at: BigInt(r.context.slot) };
-    } catch { /* asked again */ }
+    } catch (e) { if (floor !== undefined && from > floor && /context slot|-32016/i.test(e instanceof Error ? e.message : String(e))) from = floor; /* asked again */ }
   }
   return null;
 }
@@ -97,7 +97,7 @@ async function oneOrder(d: TradeDeps, seat: { address: PublicKey; seat: Seat; /*
   if (out.kind === "filled") {
     stage?.({ at: "filled", fill: out.fill });
     // one server said it, and one may lie: the seat says whether, and the transaction with this very order in it says at which price
-    const s = await seatFrom(d, seat.address, o.lastSlot + 1n, out.fill.slot > slot && out.fill.slot <= o.lastSlot ? out.fill.slot : slot, used, LOOKS);
+    const s = await seatFrom(d, seat.address, o.lastSlot + 1n, out.fill.slot > slot && out.fill.slot <= o.lastSlot ? out.fill.slot : slot, used, LOOKS, slot);
     if (!s) return { kind: "unsure", text: UNSURE };
     if (!used(s)) return { kind: "refused", why: "late", text: LATE };
     let found = await find(d, () => fillOf(d.ctx.conn, o, d.pool.program, out.fill.sig), 10, FIND_MS); // a node has a new transaction a moment late

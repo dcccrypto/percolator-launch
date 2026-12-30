@@ -23,7 +23,7 @@ const put = (t: ToastState) => {
   // three at most: the oldest that is over goes, one that failed or is still out stays
   const next = at < 0 ? [...list, t] : list.map((x) => (x.id === t.id ? t : x));
   while (next.length > 3) { const i = next.findIndex((x) => x.stage === "done"); if (i < 0) break; next.splice(i, 1); }
-  tell(next); if (t.stage === "done") leaveSoon(t.id);
+  tell(next); if (t.stage === "done") leaveSoon(t.id); else { clearTimeout(timers.get(t.id)); timers.delete(t.id); }
 };
 const shut = new Set<string>();
 
