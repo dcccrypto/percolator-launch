@@ -15,7 +15,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { browserLaunchStore } from "@/lib/engine/addons/launcher";
 import { noteLaunched } from "@/lib/engine/addons/launcher/just-launched";
 import { choicesOf, forgetLaunch, launchTokenFlow, LaunchPaused, TOKEN_TERMS, TokenRefused, unfinishedHere, type PendingStore, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
-import { BusyError, FullError, requestFeed, type FeedOffer, type FeedRead, type TokenResult } from "@/lib/feeds/client";
+import { BusyError, feedGiven, FullError, requestFeed, type FeedOffer, type FeedRead, type TokenResult } from "@/lib/feeds/client";
 import { notePress } from "@/lib/obs/report/client";
 import { txFailure } from "@/lib/obs/report/press";
 
@@ -86,7 +86,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
         ctx, ...bound.deps(wallet, wallet.publicKey), store, feed: (mint, quote) => requestFeed(mint, fetch, quote),
         onStatus: (status) => put({ status }), onStage: (stage) => put({ stage, status: null }), onFeed: (feed) => put({ feed }),
       }, { mint: of.mint, symbol: of.symbol, choices, ...(of.resume ? { resume: new PublicKey(of.resume) } : {}), ...(of.another ? { another: true } : {}) });
-      noteLaunched({ market: new PublicKey(r.market), record: new PublicKey(r.record), creator: new PublicKey(me), label: of.symbol, asset: null, price: 0n, margins: TOKEN_TERMS });
+      noteLaunched({ market: new PublicKey(r.market), record: new PublicKey(r.record), creator: new PublicKey(me), label: of.symbol, asset: null, price: 0n, margins: TOKEN_TERMS, feed: feedGiven(of.mint) });
       put({ busy: false, stage: null, opened: r.market }); onOpened?.();
       invalidateReads(); await rememberAccount(ctx.conn, ctx.dep.launcher!.program, new PublicKey(r.record)).catch(() => {}); // without it the list finds the market some seconds later
     } catch (e) {

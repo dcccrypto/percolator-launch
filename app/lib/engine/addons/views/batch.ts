@@ -29,15 +29,16 @@ export function cycleConnection(conn: Connection, opts: { list?: boolean } = {})
   let slot: Promise<number> | null = null;
   const prefetch = async (keys: readonly PublicKey[], commitment: Commitment = "confirmed") => {
     const missing = [...new Map(keys.filter((k) => !known.has(k.toBase58())).map((k) => [k.toBase58(), k])).values()];
-    for (let i = 0; i < missing.length; i += MAX_KEYS_PER_CALL) {
-      const chunk = missing.slice(i, i + MAX_KEYS_PER_CALL);
+    // side by side: one after the other, a list of a hundred markets waited for five answers in a row
+    const chunks = Array.from({ length: Math.ceil(missing.length / MAX_KEYS_PER_CALL) }, (_, i) => missing.slice(i * MAX_KEYS_PER_CALL, (i + 1) * MAX_KEYS_PER_CALL));
+    await Promise.all(chunks.map(async (chunk) => {
       // One retry of a failed chunk, then the error goes to the caller (SWR retries with backoff). It must NOT fall through to one request per account: on a
       // rate-limited RPC that turned one failed batch into ~40 single reads (measured on the hosted preview), which made the rate limit worse.
       let infos: Info[];
       try { infos = await conn.getMultipleAccountsInfo(chunk, commitment); } catch { await new Promise((r) => setTimeout(r, RETRY_MS)); infos = await conn.getMultipleAccountsInfo(chunk, commitment); }
       const n = ++request;
       chunk.forEach((k, j) => { known.set(k.toBase58(), infos[j] ?? null); from.set(k.toBase58(), n); });
-    }
+    }));
   };
   const over: Record<string, unknown> = {
     prefetch, seed: (k: PublicKey, i: Info) => { known.set(k.toBase58(), i); from.set(k.toBase58(), ++request); },

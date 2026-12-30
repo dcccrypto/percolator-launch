@@ -66,14 +66,25 @@ export async function requestFeed(mint: string, f: Fetch = fetch, quote = false)
   if (r.status === 422 && j.status === "refused") return { status: "refused", reasons: (j.reasons as string[] | undefined) ?? [] };
   if ((!r.ok && !(r.status === 402 && j.status === "unfunded")) || typeof j.feed !== "string" || !B58.test(j.feed)) throw failure(r.status, j);
   listCache = null; // the new feed must show in the next market list
-  return { ...(j as unknown as Extract<FeedReply, { feed: string }>), flags: flagsOf(j.flags) };
+  const got = { ...(j as unknown as Extract<FeedReply, { feed: string }>), flags: flagsOf(j.flags) };
+  if (got.status === "ready" || got.status === "created" || got.status === "woken") given.set(got.feed, { at: Date.now(), feed: { feed: got.feed, mint: got.mint, symbol: got.symbol, displaySymbol: got.displaySymbol, unitExp: got.unitExp, tier: got.tier, flags: got.flags } });
+  return got;
 }
 
 /* ------------------------------------------------------------------ the list of feeds (for the market list) */
 const LIST_TTL_MS = 10_000, LIST_KEY = "percolator:lean:feeds:v1";
 let listCache: { at: number; data: Promise<FeedList | null> } | null = null;
 let lastGood: FeedList | null = null;
-export const resetFeedCache = (): void => { listCache = null; lastGood = null; };
+/** feeds this page got from the server by asking for them (requestFeed): the same entry as in its list, which is up to 20 s behind (its cache and ours). Without it a market on a new feed is not known as ours until then */
+const given = new Map<string, { at: number; feed: FeedInfo }>(), GIVEN_MS = 10 * 60_000;
+export const resetFeedCache = (): void => { listCache = null; lastGood = null; given.clear(); };
+/** the feed of this token that this page asked for a moment ago */
+export const feedGiven = (mint: string): FeedInfo | null => [...given.values()].find((g) => g.feed.mint === mint)?.feed ?? null;
+const withGiven = (l: FeedList | null, t: number): FeedList | null => {
+  if (!l?.program) return l;
+  const add = [...given].filter(([k, g]) => t - g.at < GIVEN_MS && !l.feeds.some((f) => f.feed === k)).map(([, g]) => g.feed);
+  return add.length ? { ...l, feeds: [...l.feeds, ...add] } : l;
+};
 const stored = (): FeedList | null => { try { return parseFeeds(JSON.parse(window.localStorage.getItem(LIST_KEY) ?? "null") as Record<string, unknown> | null); } catch { return null; } };
 
 /** the answer of GET /api/lean/feeds; null = not one */
@@ -87,7 +98,7 @@ export function parseFeeds(j: Record<string, unknown> | null | undefined): FeedL
  * (memory and localStorage), so a short outage does not make user markets (and the positions on them) disappear. That copy is marked `stale`.
  */
 export function listFeeds(f: Fetch = fetch, now: () => number = Date.now): Promise<FeedList | null> {
-  if (listCache && now() - listCache.at < LIST_TTL_MS) return listCache.data;
+  if (listCache && now() - listCache.at < LIST_TTL_MS) return listCache.data.then((l) => withGiven(l, now()));
   const data = (async (): Promise<FeedList | null> => {
     try {
       const r = await f("/api/lean/feeds", { signal: timeout(5_000) });
@@ -100,7 +111,7 @@ export function listFeeds(f: Fetch = fetch, now: () => number = Date.now): Promi
     } catch { const old = lastGood ?? stored(); return old && { ...old, stale: true }; }
   })();
   listCache = { at: now(), data };
-  return data;
+  return data.then((l) => withGiven(l, now()));
 }
 
 /** the list that goes with this connection's reads: the page file's own (engine/first-look.ts) and the one a file is built with, else the live one */

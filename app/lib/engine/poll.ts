@@ -29,9 +29,9 @@ export function invalidateReads(): void { epoch++; }
  * After a transaction of the user's own, what the page shows of their money is read again: the app's RPC proxy repeats an answer for a second, so a read right after the send can still be the
  * old one, and the next would be a minute away. The provider listens (LeanAppProvider); without a page nothing is set off.
  */
-const LOOKS_MS = [1_200, 4_000], heard = new Set<() => void>();
-export const onSent = (f: () => void): (() => void) => { heard.add(f); return () => { heard.delete(f); }; };
-export function noteSent(): void { if (heard.size) for (const ms of LOOKS_MS) setTimeout(() => { invalidateReads(); for (const f of heard) f(); }, ms); }
+const LOOKS_MS = [1_200, 4_000], heard = new Set<(nth: number) => void>();
+export const onSent = (f: (nth: number) => void): (() => void) => { heard.add(f); return () => { heard.delete(f); }; };
+export function noteSent(): void { if (heard.size) LOOKS_MS.forEach((ms, nth) => setTimeout(() => { invalidateReads(); for (const f of heard) f(nth); }, ms)); }
 /** the count of invalidations so far (snapshot.ts ends its cold-start replay when this moves) */
 export const readEpoch = (): number => epoch;
 

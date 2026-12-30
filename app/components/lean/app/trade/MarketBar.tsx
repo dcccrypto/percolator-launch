@@ -54,7 +54,7 @@ export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | 
 };
 
 /** nothing new can be opened here now */
-export const closed = (it: MarketItem) => marketGroup(it) !== "live" || it.halted || !!openBlockLine(it);
+export const closed = (it: MarketItem) => !it.opening && (marketGroup(it) !== "live" || it.halted || !!openBlockLine(it));
 export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ beside?: boolean }> = ({ it, list, all, wallet, nameOf, worth, onInfo, beside }) => {
   const { change, note, index, own, dex } = useMarketDay(it), live = useLivePrice(it), on = live.state === "live", name = nameOf(it);
   return (
@@ -71,7 +71,7 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
         <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The vault takes the other side of the difference"><OpenInterest it={it} /></S>
         <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds"><Funding it={it} /></S>
         <S label="Vault" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
-        {live.state === "none" ? null : <S label="Mark" testid="lean-chain-mark" title="The price on chain: liquidations are decided at it, profit is shown at the live price. It follows the live price in steps">{tokenPxText(it.markPrice, tokensPer(it))}</S>}
+        {live.state === "none" ? null : <S label="Mark" testid="lean-chain-mark" title="The price on chain: liquidations are decided at it, profit is shown at the live price. It follows the live price in steps">{tokenPxText(it.opening ? null : it.markPrice, tokensPer(it))}</S>}
         {/* a token's live price comes from these same pools: the figure would stand here twice */}
         {it.mint && on ? null : <S label="Index" testid="lean-index" title={it.mint ? "Price in the token's own pools" : "The price on public exchanges"}>{index ? usdPxText(index) : "–"}</S>}
         {it.mint && own === null ? null : <S label="Volume here" testid="lean-volume" title="Traded on this market in the last 24 hours">{volumeText(own)}</S>}

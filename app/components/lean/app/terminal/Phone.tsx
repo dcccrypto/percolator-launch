@@ -26,7 +26,7 @@ export const Card: FC<{ r: PositionRow; /** a close is asked for and not filled 
 };
 
 type View = "chart" | "pool" | "trades" | "positions";
-export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPositions; wallet: string | null; notices: ReactNode; chart: ReactNode; ticket: ReactNode; /** rules and limits, under the figures of the pool */ info: ReactNode; buys: boolean; setBuys: (v: boolean) => void; /** the page's sheet for the close, and whether it is open: two sheets are never over each other */ closing: boolean; onClose: () => void }> = ({ bar, it, d, p, wallet, notices, chart, ticket, info, buys, setBuys, closing, onClose }) => {
+export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPositions; wallet: string | null; notices: ReactNode; chart: ReactNode; ticket: ReactNode; /** rules and limits, under the figures of the pool */ info: ReactNode; buys: boolean; setBuys: (v: boolean) => void; /** the page's sheet for the close, and whether it is open: two sheets are never over each other */ closing: boolean; onClose: () => void; /** the market has not reached the page yet: what is missing, and nothing to press */ opening?: ReactNode }> = ({ opening, bar, it, d, p, wallet, notices, chart, ticket, info, buys, setBuys, closing, onClose }) => {
   const key = it.address.toBase58(), [view, setView] = useState<View>("chart"), [whose, setWhose] = useState<"all" | "mine" | "liq">("all"), [open, setOpen] = useState(false);
   const row = p.rows?.find((r) => r.key === key), others = (p.rows?.length ?? 0) - (row ? 1 : 0), box = useRef<HTMLDivElement>(null);
   const go = (b: boolean) => { setBuys(b); setOpen(true); };
@@ -57,8 +57,10 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
       {/* where nothing new can be opened the two colours would promise it: the box behind them has the money that lies here */}
       {closed(it) ? (
         <div data-toast-above data-testid="lean-order-bar" className="shrink-0 bg-panel px-3.5 py-2"><Button size="l" full data-testid="phone-closed" disabled={!d.view} onClick={() => setOpen(true)}>{d.view ? "Closes only: your money here" : "Closes only"}</Button></div>
-      ) : <div data-toast-above data-testid="lean-order-bar" className="grid shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2">
-        <Button kind="long" size="l" full data-testid="phone-long" onClick={() => go(true)}>Long</Button><Button kind="short" size="l" full data-testid="phone-short" onClick={() => go(false)}>Short</Button>
+      ) : <div data-toast-above data-testid="lean-order-bar" className="relative grid shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2">
+        {/* over the foot of the chart: nothing moves when it goes */}
+        {opening ? <div className="absolute inset-x-0 bottom-full border-t border-line bg-panel px-3.5 py-2">{opening}</div> : null}
+        <Button kind="long" size="l" full disabled={!!opening} data-testid="phone-long" onClick={() => go(true)}>Long</Button><Button kind="short" size="l" full disabled={!!opening} data-testid="phone-short" onClick={() => go(false)}>Short</Button>
       </div>}
       <Sheet open={open} onClose={() => setOpen(false)} title={closed(it) ? bar.nameOf(it) : `${buys ? "Long" : "Short"} ${bar.nameOf(it)}`} keep testid="ticket-sheet"><div ref={box} className="-mx-4">{ticket}</div></Sheet>
     </>
