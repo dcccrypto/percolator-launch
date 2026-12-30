@@ -3,7 +3,7 @@
  * The market panel of the trade page: five questions, each answered from what the page has read, in under 120 words; all the rest behind one "Details", and no fact a second time in view.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null, connected: false }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => ({
@@ -49,9 +49,10 @@ describe("the five answers", () => {
     show(item({ priceCheck: "far" })); expect(said("answer-in")).toContain("Not now"); cleanup();
     show(item({ limitsInput: null, limits: null })); expect(said("answer-in")).toBe("Can I get in?––"); expect(said("answer-cost")).toMatch(/^What does it cost\?–/); expect(screen.getByTestId("info-liquidity").textContent).toBe("–");
   });
-  it("what does it cost: spread and fee in one figure, of the position, with an example this market takes and the most a big order pays", () => {
+  it("what does it cost: spread and fee in one figure, of the position, with an example this market takes and no ceiling that a price gap could break", () => {
     const it_ = item(); show(it_); const a = answersOf(it_), i = inputOf(it_)!; expect(a.openBps).toBe(110n);
-    expect(said("answer-cost")).toMatch(/1\.10% to openOf the position: \$\d+\.\d\d on \$100 at [\d.]+×\./); expect(said("answer-cost")).toContain(`Big orders up to ${(Number(110n + i.cfg.utilMaxBps) / 100).toFixed(2)}%.`);
+    expect(said("answer-cost")).toMatch(/from 1\.10% to openFrom \$\d+\.\d\d on \$100 at [\d.]+×\./); expect(said("answer-cost")).not.toContain("up to");
+    expect(said("info-cost")).toContain(`a size cost of up to ${(Number(i.cfg.utilMaxBps) / 100).toFixed(2)}%, plus any gap between live and market price.`); expect(said("info-cost")).toContain("the order box cannot show the exact cost");
     expect(said("info-cost")).toMatch(/\$100 at ([\d.]+)× holds a little less than \$\d+\./); expect(a.example!.cost).toBeGreaterThan(0n);
     // never less than the rate on the size that the order box would open
     const l: Lever = { limits: i, mark: P, base: P, capUsd: i.capUsd, held: 0n, buys: true, money: 100n * U, feeBps: 10n }, at = opening(l, qtyForLever(l, Number(a.leverX100) / 100, largestOpen(l)))!;
@@ -59,7 +60,7 @@ describe("the five answers", () => {
   });
   it("a market too small for $100 names $10, one too small for that names no money", () => {
     const small = item({}, 400n * U), none = item({}, 20n * U); expect(exampleOf(small, inputOf(small), answersOf(small).leverX100)?.money).toBe(10n * U); expect(answersOf(none).example).toBeNull();
-    show(none); expect(said("answer-cost")).toMatch(/Of the whole position, not of your money\. Big orders/); expect(said("answer-cost")).not.toContain("$");
+    show(none); expect(said("answer-cost")).toContain("Of the whole position, not of your money."); expect(said("answer-cost")).not.toContain("$");
   });
   it("how far until it ends: the nearer side, never farther than the order box's own liquidation price for the same order", () => {
     const it_ = item(), a = answersOf(it_), i = inputOf(it_)!, line = closeLineOf(it_)!;
@@ -78,13 +79,54 @@ describe("the five answers", () => {
     expect(said("answer-in")).toContain("Not nowThis market takes no orders."); expect(said("answer-out")).toContain("Not always"); expect(said("answer-out")).not.toContain("Yes");
   });
   it("can I get out: no plain yes without a price or after the end, and with one the three things that can go wrong", () => {
-    show(item()); for (const x of ["Yes, without a fee", "At the worse of live and market price.", "After price jumps it can take minutes.", "The market can close you early: see Details."]) expect(said("answer-out")).toContain(x); expect(said("info-others-close")).toContain("closed without its owner"); cleanup();
-    show(item({ priceCheck: "old" })); expect(said("answer-out")).toContain("Once there is a price"); expect(said("answer-out")).not.toContain("Yes"); cleanup();
+    show(item()); for (const x of ["Without a fee", "At the worse of live and market price.", "With price jumps or a thin vault: minutes, or only part.", "The market can close you early: see Details."]) expect(said("answer-out")).toContain(x); expect(said("info-others-close")).toContain("closed without its owner"); cleanup();
+    show(item({ priceCheck: "old" })); expect(said("answer-out")).toContain("Once there is a price"); expect(said("answer-out")).toContain("If no fresh price comes soon, ask again."); expect(said("answer-out")).not.toContain("Yes"); cleanup();
     show(item({ status: 2 })); expect(said("answer-out")).toContain("At the last price"); expect(said("answer-out")).not.toContain("Yes"); expect(said("answer-in")).toContain("This market has ended.");
   });
   it("who is behind it: the creator with a way to them, their vault, the insurance; what a gain can meet is in Details", () => {
     show(item()); const k = creator.toBase58(); expect(screen.getByTestId("answer-who").querySelector("a")!.getAttribute("href")).toBe(`/trader/${k}`); expect(said("answer-who")).toContain(`${k.slice(0, 4)}…${k.slice(-4)}`); expect(said("answer-who")).toContain("The creator's vault of $18,000 takes the other side. Insurance: $200.");
-    expect(said("info-vault")).toContain("may not be paid in full"); expect(said("info-vault")).toContain("cannot take it out while anyone has a position here"); cleanup();
+    expect(said("info-vault")).toContain("may not be paid in full"); expect(said("info-vault")).toContain("While the market is running, the creator cannot take it out as long as someone holds a position opened from the order box."); cleanup();
+    for (const o of [{ status: 2 }, { bySeat: undefined }]) { show(item(o)); expect(said("info-vault")).not.toContain("cannot take it out"); cleanup(); }
     show(item({ creator: null })); expect(said("answer-who")).toContain("Who is behind it?–The vault of");
+  });
+});
+
+/** what the programs do not do is not said (the sentence check of 30 Dec; row numbers are its table's) */
+const noBook = (o: object = {}) => { const { book: _b, ...plain } = limitsOf(18_000n * U); return item({ limitsInput: plain, limits: limitsView(plain as never), ...o }); };
+/** all of the panel, every "?" opened */
+const allSaid = () => { const p = screen.getByTestId("lean-market-info"); p.querySelectorAll("dt button").forEach((b) => fireEvent.click(b)); return p.textContent!.replace(/\s+/g, " "); };
+describe("only what is true here", () => {
+  it("rows 8 and 52: where nothing new can be opened there is no room to name, and an ended market has none left", () => {
+    show(item()); expect(said("answer-in")).toContain("Long up to $"); expect(said("lean-limits")).toContain("Room left"); cleanup();
+    show(item({ halted: true })); expect(screen.queryByTestId("info-room")).toBeNull(); expect(said("answer-in")).not.toContain("more"); cleanup();
+    show(item({ status: 2 })); expect(screen.queryByTestId("info-room")).toBeNull(); expect(said("answer-in")).toBe("Can I get in?Not nowThis market has ended."); expect(said("lean-limits")).not.toContain("Room left");
+  });
+  it("rows 6 and 22: no price at all is no price: no yes", () => {
+    show(item({ priceCheck: "no-price" })); expect(said("answer-out")).toContain("Once there is a price"); expect(said("answer-out")).not.toMatch(/Yes|without a fee/i);
+  });
+  it("row 25: 'the market can close you early' only where Details lists such closes", () => {
+    show(item()); expect(said("answer-out")).toContain("The market can close you early: see Details."); expect(screen.queryByTestId("info-others-close")).not.toBeNull(); cleanup();
+    show(noBook()); expect(screen.queryByTestId("info-others-close")).toBeNull(); expect(said("answer-out")).not.toContain("close you early");
+  });
+  it("rows 28 and 36: a close at a worse price by force only where the page's program does it", () => {
+    show(item()); expect(said("info-protection")).toContain("closed 0.50% worse than the market's price"); expect(allSaid()).toContain("They fill 0.50% worse than it"); cleanup();
+    show(item({ bySeat: undefined })); expect(said("info-protection")).not.toContain("worse than the market"); const all = allSaid(); expect(all).toContain("Liquidations are checked at it."); expect(all).not.toContain("They fill");
+  });
+});
+
+describe("the words say no more than the programs do", () => {
+  it("rows 1, 14, 39, 42, 53, 54, 55 and 56", () => {
+    const it_ = item(); (it_ as { limits: object }).limits = { ...it_.limits, alwaysExitUnits: U, targetX100: 2000n }; show(it_);
+    expect(said("answer-in")).toContain("Less leverage if crowded.");
+    expect(screen.getByTestId("lean-funding-line").getAttribute("title")).toMatch(/^When there is funding,/); expect(allSaid()).not.toContain("all the time");
+    expect(said("info-others-close")).toContain("In three more cases"); expect(said("info-others-close")).toContain("when a position on the other side ends owing more than it had, yours can be made smaller.");
+    expect(said("info-protection")).toContain("insurance fund pays, and positions on the other side can be made smaller in the same step."); expect(said("info-protection")).not.toContain("pays first");
+    const lines = said("lean-limits"); expect(lines).toContain("at most 1x each epoch."); expect(lines).not.toContain("as the vault grows");
+    expect(lines).toContain("A close costs no spread and no fee."); expect(lines).toContain("or go only in part."); expect(lines).not.toContain("at any time");
+    expect(lines).toContain("close without a spread, at the worse of market and live price."); cleanup();
+    show(noBook()); expect(said("lean-limits")).toContain("you may have to wait."); expect(said("lean-limits")).not.toContain("peer-to-peer");
+  });
+  it("row 22 where the page has no order box: nothing to ask", () => {
+    show(item({ bySeat: undefined, priceCheck: "old" })); expect(said("answer-out")).toContain("A close needs a fresh price."); expect(said("answer-out")).not.toContain("ask");
   });
 });

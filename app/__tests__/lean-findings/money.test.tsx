@@ -111,13 +111,13 @@ describe("money shown wrong", () => {
     expect(roomText).not.toContain("$1,800");
     expect(limitsText).toMatch(/Size cost now: from [\d.]+% on buys, from 0% on sells/);
     // one name, and behind the "?" the rule with this market's own figures
-    expect(screen.getByTestId("info-cost").textContent).toMatch(/size cost of up to [\d.]+%\. To close: no fee, no spread, no size cost/);
+    expect(screen.getByTestId("info-cost").textContent).toMatch(/size cost of up to [\d.]+%, plus any gap between live and market price\. To close: no fee, no spread, no size cost/);
     expect(screen.getByTestId("info-cost").textContent).toMatch(/Size cost: Above .+ of a side's room, bigger orders cost more, up to [\d.]+%\. A smaller order costs less\./);
     expect(screen.getByTestId("lean-market-info").textContent).not.toMatch(/crowding|busy-market/i);
 
     // a market whose fills the pool answers for: said beforehand that others can close a position, and nothing about finding another trader
     expect(screen.getByTestId("info-others-close").textContent).toContain("closed without its owner");
-    expect(limitsText).toContain("You can close at any time, without a spread or a fee.");
+    expect(limitsText).toContain("A close costs no spread and no fee.");
     expect(limitsText).not.toContain(EXIT_WINDOW_TEXT);
     cleanup();
     const { book: _b, ...plain } = baseInput;

@@ -281,7 +281,7 @@ describe("a mark against its feed", () => {
     const it0 = await one();
     expect(it0.priceCheck).toBe(check);
     // an old price: a close may have to wait as well (a drained pool sets none), so it does not say "you can close"
-    expect(openBlockLine(it0)).toBe(check === "old" ? OLD_PRICE_LINE : RC.REFUSAL_TEXT[check]); expect(OLD_PRICE_LINE).toMatch(/fills as soon as there is a price/);
+    expect(openBlockLine(it0)).toBe(check === "old" ? OLD_PRICE_LINE : RC.REFUSAL_TEXT[check]); expect(OLD_PRICE_LINE).toMatch(/If no price comes soon, ask again/);
   });
   it("a price 100 slots old is current", async () => {
     world({ priceSlot: 4_900n });

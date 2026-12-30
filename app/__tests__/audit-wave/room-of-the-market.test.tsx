@@ -34,7 +34,7 @@ interface Core { maxOi: bigint; oiLong: bigint; oiShort: bigint }
 const whole = (c: Core): Core => ({ ...c, oiLong: c.oiLong > c.oiShort ? c.oiLong : c.oiShort, oiShort: c.oiLong > c.oiShort ? c.oiLong : c.oiShort });
 /** the pool could take 1,000 more on each side; the market was launched for 100 contracts a side, and users hold 40 long already */
 const small = (core: Core = { maxOi: 100n * U, oiLong: 40n * U, oiShort: 0n }): MarketItem => ({
-  address: key(), label: "PENGU", asset: "PENGU", markPrice: P, limitsInput: { ...fixtureLimits, lpSigned: core.oiShort - core.oiLong }, coreState: { ...fixtureLimits.market, ...whole(core) }, riskCfg: key(), position: null, status: 0,
+  address: key(), label: "PENGU", asset: "PENGU", markPrice: P, bySeat: true, limitsInput: { ...fixtureLimits, lpSigned: core.oiShort - core.oiLong }, coreState: { ...fixtureLimits.market, ...whole(core) }, riskCfg: key(), position: null, status: 0,
   limits: { ...limitsView(fixtureLimits), spreadBps: 100n, roomBuy: 1_000n * U, roomSell: 1_000n * U, usersLong: 40n * U, usersShort: 0n, maxLevX100: 500n }, margins: { imBps: 2000n, mmBps: 1000n, tradeFeeBps: 10n }, funding: { kind: "none" },
 }) as unknown as MarketItem;
 

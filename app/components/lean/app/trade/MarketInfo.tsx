@@ -40,7 +40,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
   const answers = answersOf(it);
   const line = closeLineOf(it);
   /** what an opening needs at the leverage in force (the program refuses less, 1025), and a market whose vault is not read says nothing */ const open = limits?.baseImrBps ?? (it.bySeat ? null : it.margins?.imBps ?? null);
-  const fee = it.margins?.tradeFeeBps, spread = limits?.spreadBps, forced = it.coreState?.liqFeeBps;
+  const fee = it.margins?.tradeFeeBps, spread = limits?.spreadBps, forced = it.bySeat ? it.coreState?.liqFeeBps : undefined; // only the pool's program closes at a price of its own (op 22); Core takes over at the mark
   return (
     <div data-testid="lean-market-info" className="p-4 text-body max-md:py-2.5">
       {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox walletBalance={acct.tokenBalance} item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} status={m.status} /></div>}
@@ -49,19 +49,19 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
         <summary data-testid="info-details" className={`flex min-h-8 cursor-pointer select-none list-none items-center gap-1 rounded-[3px] font-medium text-act pointer-coarse:min-h-10 [&::-webkit-details-marker]:hidden ${ring}`}><Icon name="right" size={14} className="transition-transform duration-[120ms] group-open:rotate-90" />Details</summary>
         <div className="mt-1.5"><MarketFigures it={it} /></div>
         <Part name="Cost" testid="info-cost">
-          <p>{fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee{input && input.cfg.utilMaxBps > 0n ? `, and a size cost of up to ${pct(input.cfg.utilMaxBps)}` : ""}. To close: no fee, no spread, no size cost. A close fills at the price that is worst for you: the price servers&apos; or the market&apos;s own.</> : "–"}</p>
+          <p>{fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee{input && input.cfg.utilMaxBps > 0n ? `, a size cost of up to ${pct(input.cfg.utilMaxBps)}` : ""}, plus any gap between live and market price. To close: no fee, no spread, no size cost. A close fills at the price that is worst for you: the price servers&apos; or the market&apos;s own.</> : "–"}</p>
           {answers.example && answers.leverX100 ? <p>What opening costs comes out of the money you put in: {usd(answers.example.money, 0)} at {leverX(answers.leverX100)} holds a little less than {usd((answers.example.money * answers.leverX100) / 100n, 0)}.</p> : null}
-          <p>{`${SIZE_COST}: ${sizeCostHelp({ terms: input?.cfg })} The order box shows the exact cost before you press.`}</p>
+          <p>{`${SIZE_COST}: ${sizeCostHelp({ terms: input?.cfg })}${it.bySeat ? " The price is made after you press, so the order box cannot show the exact cost." : ""}`}</p>
         </Part>
         <Part name="When a position is closed for you" testid="info-protection">
           <p>{line !== null ? <>A position can be liquidated once its money is under {pct(line)} of its size.{forced ? ` It is then closed ${pct(forced)} worse than the market's price, or at the token's price if that is worse.` : ""} In a fast move nothing may be left of it.</> : "–"}</p>
           {it.smoothed && <p>Whether a position is liquidated is checked at the market&apos;s own price, which moves a limited step at a time. A short spike is less likely to close yours, but it can.</p>}
           {input?.book && <p data-testid="info-others-close">{OTHERS_CLOSE}</p>}
-          {it.record && <p>If a position ever owes more than it has, the market&apos;s insurance fund pays first. If losses use it up, the market closes and everyone is settled.</p>}
+          {it.record && <p>If a position ever owes more than it has, the market&apos;s insurance fund pays, and positions on the other side can be made smaller in the same step. If losses use it up, the market closes and everyone is settled.</p>}
         </Part>
         <Part name="Winning and the vault" testid="info-vault">
           <p>A gain is paid from what this market holds. It can wait until the losing side has paid, and may not be paid in full.</p>
-          <p>Anyone can create a market. The creator&apos;s vault earns the spread and loses when traders win. The creator cannot take it out while anyone has a position here.</p>
+          <p>Anyone can create a market. The creator&apos;s vault earns the spread and loses when traders win.{it.bySeat && !answers.ended ? " While the market is running, the creator cannot take it out as long as someone holds a position opened from the order box." : null}</p>
         </Part>
         {answers.leverWhy ? <Part name="Leverage" testid="info-leverage"><p>{answers.leverWhy} A larger vault means more room to trade and more leverage, both only up to the market&apos;s limit and what the token&apos;s own pools allow. Your own largest order also depends on your money: the order box shows it.</p></Part> : null}
         <h3 className="mt-3 font-medium text-ink">Rules and price source</h3>
@@ -70,7 +70,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           <Fact label="Open interest, long / short" help="What traders hold, in tokens. The vault takes the other side of the difference.">{limits ? `${tokenQtyText(limits.usersLong, per, 3)} / ${tokenQtyText(limits.usersShort, per, 3)}` : "–"}</Fact>
           <Fact label="Margin to open / to keep" help="What a position needs when it is opened, more on a crowded side, and what it needs to stay open.">{it.margins ? `${open === null ? "–" : pct(open)} / ${pct(line!)}` : "–"}</Fact>
         </Facts>
-        {limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(limits, it.markPrice, per, it.asset ?? "units").map((l) => (input?.book && l === EXIT_WINDOW_TEXT ? CLOSING : l)).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{it.bySeat ? CLOSING : EXIT_WINDOW_TEXT}</p>}
+        {limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(limits, it.markPrice, per, it.asset ?? "units").filter((l) => !(answers.ended && l.startsWith("Room left"))).map((l) => (input?.book && l === EXIT_WINDOW_TEXT ? CLOSING : l)).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{it.bySeat ? CLOSING : EXIT_WINDOW_TEXT}</p>}
         {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3">{priceSourceLine(it)}</p>}
         {/* a pool that failed, or was let in by name, has its own sentence above the chart */}
         {it.tokenPrice && !it.held && !it.oneOwner && <p data-testid="lean-pool-look" className="mt-1">{POOL_LOOK_LINE}</p>}
