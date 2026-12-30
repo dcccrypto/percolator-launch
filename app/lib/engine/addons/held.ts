@@ -11,7 +11,7 @@
  */
 import type { AccountInfo, PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { TransactionInstruction as Ix } from "@solana/web3.js";
-import { LegOff, PORTFOLIO_HEADER_SIZE, PORTFOLIO_SIZE, STATUS, claimResolved, claimable, clearDeadLeg, companions, parseMarket, parsePortfolio, resolveMarket, simulateRefresh, type Leg, type Market, type Portfolio } from "@percolator/lean";
+import { LEG_SIZE, LegOff, MAX_LEGS, PORTFOLIO_HEADER_SIZE, PORTFOLIO_SIZE, STATUS, claimResolved, claimable, clearDeadLeg, companions, parseMarket, parsePortfolio, resolveMarket, simulateRefresh, type Leg, type Market, type Portfolio } from "@percolator/lean";
 import type { AddonsContext } from "./context";
 import { scanning } from "../scan";
 import { writeOff } from "./views/broke";
@@ -39,15 +39,16 @@ const rowsOf = (list: Promise<readonly { pubkey: PublicKey; account: AccountInfo
 
 /**
  * Who has a place in the market. The list of seats is never asked: an empty one costs only its rent, and enough of them would hide everybody else. Core's own accounts are, by the market they
- * have a place in (a seat has one market for life), with whoever the pool's records name. A node's list can be short, or some seconds old: everything it names is read again by its address, and
- * the market's counts of its positions and the pool's of its records say whether that was all.
+ * have a place in, with whoever the pool's records name. A seat has one market for life, at the first place, so that list comes first; when the counts say that it was not all, every place is
+ * asked. A node's list can be short, or some seconds old: everything it names is read again by its address, and the market's counts of its positions and the pool's of its records say whether
+ * that was all.
  */
 export async function readCrowd(ctx: AddonsContext, pool: Pool, me?: PublicKey): Promise<Crowd> {
   const conn = scanning(ctx.conn), found = new Map<string, PublicKey>(), recs = new Map<string, PublicKey>(), put = (m: Map<string, PublicKey>, k: PublicKey) => { m.set(k.toBase58(), k); };
   let c: Crowd | null = null;
   for (let i = 0; i < 2 && !(c?.whole && c.allRecords); i++) {
     const [books, records] = await Promise.all([
-      rowsOf(conn.getProgramAccounts(pool.percolator, { commitment: "confirmed", filters: [{ dataSize: PORTFOLIO_SIZE }, { memcmp: { offset: PORTFOLIO_HEADER_SIZE + LegOff.market, bytes: pool.market.toBase58() } }] })),
+      Promise.all(Array.from({ length: i ? MAX_LEGS : 1 }, (_, place) => rowsOf(conn.getProgramAccounts(pool.percolator, { commitment: "confirmed", filters: [{ dataSize: PORTFOLIO_SIZE }, { memcmp: { offset: PORTFOLIO_HEADER_SIZE + place * LEG_SIZE + LegOff.market, bytes: pool.market.toBase58() } }] })))).then((l) => l.flat()),
       rowsOf(conn.getProgramAccounts(pool.program, { commitment: "confirmed", filters: [{ dataSize: RC.REC_SIZE }, { memcmp: { offset: 16, bytes: pool.cfg.toBase58() } }] })),
     ]);
     for (const r of books) put(found, r.pubkey);
