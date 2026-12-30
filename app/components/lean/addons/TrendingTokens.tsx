@@ -6,12 +6,25 @@ import { Card, Figure, Rows } from "../kit";
 import { TokenIcon } from "./TokenPicker";
 import { flagWords, qualifyingTokens, type TokenResult } from "@/lib/feeds/client";
 
+/** one width for the button of every row, so the names stand over their figures */
+const ACTION = "flex shrink-0 justify-end sm:w-16";
+/** the names of the columns, in the words and the style of the live markets above; on a phone the figures stand in two lines and "in pools" names the last one */
+const Heads: FC = () => (
+  <div data-testid="trending-heads" className="flex h-8 items-center gap-3 px-3 text-label text-soft max-sm:hidden">
+    <span className="min-w-0 flex-1">Token</span>
+    <span className="grid shrink-0 grid-cols-[7rem_5rem] gap-x-3 text-right"><span>Price</span><span>24h</span></span>
+    <span className="w-20 shrink-0 text-right" title="The money in the token's pools">Liquidity</span>
+    <span aria-hidden="true" className={ACTION} />
+  </div>
+);
+
 export const TrendingTokens: FC<{ hasMarket: (mint: string) => boolean; /** the button of a row */ action: (t: TokenResult) => ReactNode; most?: number; /** fewer words: the create page */ compact?: boolean }> = ({ hasMarket, action, most = 6, compact = false }) => {
   const found = useSWR("qualifying-tokens", () => qualifyingTokens(), { revalidateOnFocus: false, dedupingInterval: 60_000 });
   const tokens = (found.data ?? []).filter((t) => t.check.status === "ok" && !hasMarket(t.mint)).slice(0, most);
   if (!found.isLoading && !tokens.length) return null;
   return (
     <Card testid="start-qualifying" title={compact ? "Trending" : "Trending tokens without a market"}>
+      {compact ? null : <Heads />}
       {found.isLoading ? <Rows n={3} h={56} /> : (
         <ul>
           {tokens.map((t) => (
@@ -25,8 +38,8 @@ export const TrendingTokens: FC<{ hasMarket: (mint: string) => boolean; /** the 
                 <span>{t.priceUsd === null ? null : <span className="fig whitespace-nowrap">$<Figure kind="price" v={t.priceUsd} /></span>}</span>
                 <span className="sm:text-right">{t.change24h == null ? null : <Figure kind="change" v={t.change24h} />}</span>
               </span>
-              <span className="w-16 shrink-0 text-right text-label text-soft sm:w-20">{t.liquidityUsd === null ? null : <><Figure kind="money" short whole v={t.liquidityUsd} className="block" />{compact ? "pool" : "in pools"}</>}</span>
-              {action(t)}
+              <span className={`w-16 shrink-0 text-right text-label text-soft sm:w-20 ${compact ? "" : "sm:text-body"}`}>{t.liquidityUsd === null ? null : <><Figure kind="money" short whole v={t.liquidityUsd} className={compact ? "block" : "block sm:text-ink"} />{compact ? "pool" : <span className="sm:sr-only">in pools</span>}</>}</span>
+              {compact ? action(t) : <span className={ACTION}>{action(t)}</span>}
             </li>
           ))}
         </ul>

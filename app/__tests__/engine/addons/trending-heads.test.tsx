@@ -1,0 +1,37 @@
+/** @vitest-environment jsdom */
+/** The start page's list of trending tokens names its figures at the top, as the live markets above it do; the create page's short list stays as it is. */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
+import { SWRConfig } from "swr";
+
+const look = vi.hoisted(() => ({ tokens: vi.fn() }));
+vi.mock("@/lib/feeds/client", async (real) => ({ ...(await real<object>()), qualifyingTokens: look.tokens }));
+
+import { TrendingTokens } from "@/components/lean/addons/TrendingTokens";
+
+const mint = "ukHH6c7mMyiWCf1b9pnWe25TSpkDDt3H5pQZgZ74J82";
+const token = { mint, symbol: "BOME", name: "BOOK OF MEME", priceUsd: 0.0004512, change24h: 9.87, liquidityUsd: 8_600_000, check: { status: "ok", flags: [] } };
+const show = (compact?: boolean) => render(
+  <SWRConfig value={{ provider: () => new Map() }}><TrendingTokens compact={compact} hasMarket={() => false} action={() => <button type="button">Launch</button>} /></SWRConfig>,
+);
+afterEach(() => { cleanup(); look.tokens.mockReset(); });
+
+describe("trending tokens without a market: names of the columns", () => {
+  it("names each figure once, in the order of the row", async () => {
+    look.tokens.mockResolvedValue([token]); show();
+    const row = (await screen.findByTestId(`trending-${mint}`)).textContent!;
+    const names = [...screen.getByTestId("trending-heads").querySelectorAll("span")].filter((s) => !s.children.length && s.textContent).map((s) => s.textContent);
+    expect(names).toEqual(["Token", "Price", "24h", "Liquidity"]);
+    const at = ["BOME", "$0.0004512", "+9.87%", "$8.6M"].map((w) => row.indexOf(w));
+    expect(at.every((n) => n >= 0)).toBe(true); expect(at).toEqual([...at].sort((a, b) => a - b));
+  });
+  it("the names are there while the tokens load, and go with an empty list", async () => {
+    let answer!: (t: object[]) => void; look.tokens.mockReturnValue(new Promise((r) => { answer = r; })); show();
+    expect(screen.getByTestId("trending-heads")).toBeTruthy();
+    answer([]); await vi.waitFor(() => expect(screen.queryByTestId("trending-heads")).toBeNull());
+  });
+  it("the create page's short list has no names", async () => {
+    look.tokens.mockResolvedValue([token]); show(true);
+    expect((await screen.findByTestId(`trending-${mint}`)).textContent).toContain("pool"); expect(screen.queryByTestId("trending-heads")).toBeNull();
+  });
+});
