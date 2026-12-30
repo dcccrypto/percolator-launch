@@ -55,6 +55,11 @@ describe("the card of a shared link", () => {
     const { titleName } = await import("@/lib/engine/market-title");
     expect(titleName({ n: "\u202eEVIL\u200b\n · 4x4x", p: "" })).toBe("EVIL"); expect(titleName({ n: "A".repeat(80), p: "" })).toHaveLength(24); expect(titleName({ n: "\u200b", p: "" })).toBeNull(); expect(titleName(undefined)).toBeNull();
   });
+  it("a market that the site does not list gets no name in its title, wherever the answer comes from: a copy of a known token would read like the known one", async () => {
+    const plain = "A market for a Solana token (devnet, test money)", { titleName } = await import("@/lib/engine/market-title"), { NOT_LISTED } = await import("@/lib/engine/snapshot");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ v: 1, at: 1, head: { k: NEW, n: "WIF", p: "", q: NOT_LISTED } })))); expect((await market(NEW)).title).toBe(plain);
+    expect(titleName({ n: "WIF", p: "", q: NOT_LISTED })).toBeNull(); for (const q of ["Setting up", "Ended", "Closes only", undefined]) expect(titleName({ n: "WIF", p: "", ...(q ? { q } : {}) })).toBe("WIF");
+  });
   it("another address can be given to a build; what is no web address is not taken", async () => {
     const { leanSite } = await import("@/lib/seo");
     expect(leanSite("https://percolator-test-build-new.vercel.app/x?y")).toBe("https://percolator-test-build-new.vercel.app"); for (const bad of ["", undefined, "devnet", "javascript:alert(1)"]) expect(leanSite(bad)).toBe(HOST);

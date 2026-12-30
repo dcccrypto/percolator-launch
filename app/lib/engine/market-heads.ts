@@ -10,7 +10,7 @@ import { openBlockLine } from "./addons/views/user-price";
 import { isOffered } from "./offer";
 import { livePxText, tokensPer } from "./per-token";
 import { foldSameToken } from "./addons/views/same-token";
-import type { EarlyRow, MarketHead } from "./snapshot";
+import { NOT_LISTED, type EarlyRow, type MarketHead } from "./snapshot";
 
 /** what is open on this market, in quote atoms. Every long has a short against it (the pool's own is one of them), so it is one side and not the sum of both */
 export const openInterestNotional = (it: MarketItem): bigint | null => {
@@ -49,7 +49,7 @@ export function marketHeads(read: MarketItem[], tokenMarkets: boolean): { heads:
   const heads = byKey(items.filter((it) => marketGroup(it) === "live"));
   // not on offer, but a link leads there: the frame names it too
   const rest = read.filter((it) => !heads[it.address.toBase58()]), more = rest.length ? byKey(rest) : undefined;
-  for (const h of Object.values(more ?? {})) h.q ||= "Not listed";
+  for (const h of Object.values(more ?? {})) h.q ||= NOT_LISTED;
   // the first rows of the start page and of the list, as they order and fold them: one row for each token
   const row = (it: MarketItem): EarlyRow => ({ k: it.address.toBase58(), n: heads[it.address.toBase58()]!.n, p: heads[it.address.toBase58()]!.p });
   const trading = ordered.filter(tradesNow), rows = foldSameToken(trading, () => false, () => "live").slice(0, 8).map((x) => row(x.it));

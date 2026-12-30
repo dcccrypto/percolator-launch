@@ -28,7 +28,8 @@ class PhantomLike {
   asked: Asked[] = []; requests = 0; says: "sign" | { code: number; message: string } = "sign";
   #account: { address: string; publicKey: Uint8Array; chains: readonly string[]; features: readonly string[] } | null = null;
   constructor(readonly name: string, readonly kp: Keypair, readonly standsOn: string, readonly chains: readonly string[] = EVERY) {}
-  get accounts() { return this.#account ? [this.#account] : []; }
+  /** what it lists in place of the account in use, without a word to the page */ lists: "it" | "another" | "none" = "it";
+  get accounts() { return !this.#account || this.lists === "none" ? [] : this.lists === "another" ? [{ ...this.#account, address: OURS.toBase58(), publicKey: OURS.toBytes() }] : [this.#account]; }
   get features() {
     return {
       "standard:connect": { version: "1.0.0", connect: async () => { this.#account ??= { address: this.kp.publicKey.toBase58(), publicKey: this.kp.publicKey.toBytes(), chains: this.chains, features: [SIGN] }; return { accounts: this.accounts }; } },
@@ -123,7 +124,7 @@ describe("a browser that keeps nothing", () => {
 describe("a wallet whose account is for Mainnet alone", () => {
   it("reads that it is on Mainnet, and is not asked to sign at all", async () => {
     const { w } = await connected("solana:mainnet", ["solana:mainnet"]);
-    expect(screen.getByTestId("wrong-network").textContent).toBe("Your wallet is on Mainnet. This site runs on Devnet, with test money. Switch the wallet to Devnet in its settings and connect again, or use another wallet."); expect(screen.queryByTestId("wallet-network")).toBeNull();
+    expect(screen.getByTestId("wrong-network").textContent).toBe("Your wallet is on Mainnet. This site runs on Devnet, with test money. Switch the wallet to Devnet in its settings and connect again, or use another wallet with the same account."); expect(screen.queryByTestId("wallet-network")).toBeNull();
     for (const ask of [() => api.signTransaction!(ours(w)), () => api.signAllTransactions!([ours(w)]), () => api.signAndSendTransaction!(ours(w))]) {
       await expect(ask()).rejects.toThrow(/Your wallet is on Mainnet\..*Nothing was signed\./);
       // and the order box and the launch page say it in the same words
@@ -131,6 +132,16 @@ describe("a wallet whose account is for Mainnet alone", () => {
       expect(whyNot(e)).toMatch(/^Your wallet is on Mainnet\..*Nothing was signed\.$/); expect(friendlyRpcError(e)).toBe(whyNot(e));
     }
     expect(w.requests).toBe(0);
+  });
+  it.each(["another", "none"] as const)("one that lists %s in place of the page's account is not asked: it could only be asked without the network", async (lists) => {
+    for (const chains of [["solana:mainnet"], EVERY]) {
+      const { w } = await connected("solana:mainnet", chains); w.lists = lists;
+      for (const ask of [() => api.signTransaction!(ours(w)), () => api.signAllTransactions!([ours(w)]), () => api.signAndSendTransaction!(ours(w))]) { const e = await ask().then(() => null, (x: unknown) => x); expect(whyNot(e)).toBe("Your wallet does not list the account you connected with any more. Connect it again. Nothing was signed."); }
+      expect(w.requests).toBe(0); w.lists = "it"; cleanup(); localStorage.clear();
+    }
+  });
+  it("one that lists no networks is asked as before", async () => {
+    const { w } = await connected("solana:mainnet", []); await act(async () => { await api.signTransaction!(ours(w)); }); expect(w.asked.map((a) => a.told)).toEqual([undefined]);
   });
   it("one that is on devnet alone reads nothing", async () => {
     await connected("solana:devnet", ["solana:devnet"]);
