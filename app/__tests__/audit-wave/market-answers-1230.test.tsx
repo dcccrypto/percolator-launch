@@ -59,7 +59,7 @@ describe("the five answers", () => {
   });
   it("a market too small for $100 names $10, one too small for that names no money", () => {
     const small = item({}, 400n * U), none = item({}, 20n * U); expect(exampleOf(small, inputOf(small), answersOf(small).leverX100)?.money).toBe(10n * U); expect(answersOf(none).example).toBeNull();
-    show(none); expect(said("answer-cost")).toMatch(/Of the position\. Big orders/); expect(said("answer-cost")).not.toContain("$");
+    show(none); expect(said("answer-cost")).toMatch(/Of the whole position, not of your money\. Big orders/); expect(said("answer-cost")).not.toContain("$");
   });
   it("how far until it ends: the nearer side, never farther than the order box's own liquidation price for the same order", () => {
     const it_ = item(), a = answersOf(it_), i = inputOf(it_)!, line = closeLineOf(it_)!;

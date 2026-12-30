@@ -29,7 +29,7 @@ export const MarketAnswers: FC<{ it: MarketItem; a: Answers }> = ({ it, a }) => 
         <span data-testid="info-room">{a.roomLong === null ? "–" : <><span className="text-long">Long</span> up to <Fig>{usd(a.roomLong, 0)}</Fig> more, <span className="text-short">short</span> up to <Fig>{usd(a.roomShort, 0)}</Fig> more.</>}</span>
       </Row>
       <Row q="What does it cost?" testid="answer-cost" a={a.openBps === null ? "–" : <><span className="fig">{pct(a.openBps)}</span> to open</>}>
-        {a.openBps === null ? null : <>Of the position{a.example === null || lever === null ? null : <>: <Fig>{usd(a.example.cost)}</Fig> on {usd(a.example.money, 0)} at {lever}</>}.{a.moreBps ? <> Big orders up to <Fig>{pct(a.openBps + a.moreBps)}</Fig>.</> : null} </>}
+        {a.openBps === null ? null : <>{a.example === null || lever === null ? "Of the whole position, not of your money." : <>Of the position: <Fig>{usd(a.example.cost)}</Fig> on {usd(a.example.money, 0)} at {lever}.</>}{a.moreBps ? <> Big orders up to <Fig>{pct(a.openBps + a.moreBps)}</Fig>.</> : null} </>}
         <span data-testid="lean-funding-line" title="Paid all the time between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</span>{it.funding.kind === "relay" ? "." : null}
       </Row>
       <Row q="How much can I lose?" testid="answer-loss" a={it.bySeat ? "All you put in, not more" : "All your money here"}>
