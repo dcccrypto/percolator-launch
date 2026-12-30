@@ -40,6 +40,7 @@ import { markNotBroadcast } from "@/lib/tx";
 import { asksWallet } from "@/lib/engine/wallet-words";
 import { notePress } from "@/lib/obs/report/client";
 import { txFailure } from "@/lib/obs/report/press";
+import { countStep } from "@/lib/obs/steps";
 
 let store: KeyStore | null = null;
 const keysOf = () => (store ??= browserKeys());
@@ -175,6 +176,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const act = useCallback(async (name: string, f: (p: Press) => Promise<SeatStatus>, done?: Settle, /** it only makes a position smaller */ follows?: boolean): Promise<boolean> => {
     const p = press(shown(), follows); // at the click, before anything is awaited
     refusal.current = {}; paid.current = false; setMoneyPress(name === "deposit" || name === "withdraw" || name === "remove");
+    const isOrder = name === "buy" || name === "sell"; if (isOrder) countStep("order_pressed"); // an order that opens: a close is "close"
     if (!me || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setStatus({ tone: "bad", text: "Connect a wallet first." }); done?.("failed"); return false; }
     if (!ctx || !at || !cfg) { setStatus({ tone: "bad", text: "This market is still loading. Press again in a moment." }); done?.("failed"); return false; }
     const g = gate();
@@ -187,6 +189,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       p.check(); // an earlier press may have been waited for
       const r = await f(p), s = r.tone === "bad" && CLOSES.has(name) ? { ...r, text: earlier(r.text) } : r; if (!passed.current.has(p)) last(s); else if (!g.inflight && here()) setStatus((was) => (was?.tone === "bad" ? was : s)); /* a close that failed after it keeps the last word */ done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed");
       if (s.tone !== "good") notePress({ action: `seat:${name}`, msg: s.text, ...refusal.current, level: s.unsure ? "error" : "warn" });
+      if (isOrder && s.tone === "good") countStep("order_filled");
       return s.tone === "good"; }
     // what stopped a press is said even on the page that was gone to
     catch (e) { if (passed.current.has(p)) { done?.(outcomeOf(e)); return false; } const s: SeatStatus = { tone: "bad", text: paid.current && !(e instanceof PressChanged) ? orderNot(whyNot(e), !!shown()) : CLOSES.has(name) ? earlier(whyNot(e)) : whyNot(e), ...(out.current.has(p) ? {} : { moved: false as const }) }; const told = last(s); if (e instanceof PressChanged && !here()) setStatus(told ? { ...s, told: true } : s, presser.current); done?.(outcomeOf(e)); const x = txFailure(e); if (x) notePress({ ...x, action: `seat:${name}`, msg: s.text }); return false; }

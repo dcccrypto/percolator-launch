@@ -34,6 +34,7 @@ import { TERMINAL, TradeFrame } from "../trade/TradeFrame";
 import { DeploymentGate, Retrying } from "../ui";
 import { setShellStatus } from "../../shell/status";
 import { Onboard } from "../start/Onboard";
+import { countStep } from "@/lib/obs/steps";
 
 /** a market that is not in the list yet is looked for: trade/page.ts */
 export { LOOK_EVERY_MS, LOOK_TRIES } from "../trade/page";
@@ -129,6 +130,8 @@ const Terminal: FC<{ page: Page; it: MarketItem; /** nothing of this market was 
 
 export default function LeanTrade({ market: marketProp }: { market?: string }) {
   const page = useTradePage(marketProp), { app, m, valid, want, unanswered, it, opening, own, late, there, lookOnly, name } = page;
+  const shows = !!it;
+  useEffect(() => { if (shows) countStep("market_opened"); }, [shows]);
 
   return (
     <div data-testid="lean-trade-page" data-engine="lean" className={TERMINAL}>

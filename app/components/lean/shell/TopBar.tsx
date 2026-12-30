@@ -34,7 +34,10 @@ const MoreItems: FC<{ path: string | null; close: () => void; site: boolean }> =
 /** that the money is not real, always in sight: a press says what that means. Below a desktop's width there is no room for both words: "Devnet" keeps its place unseen, so the chip is as wide as it always was, and "Test money" stands over it in two lines */
 const NetworkChip: FC = () => {
   const line = buildLine(useMaintenance());
+  const a = useLeanAccount();
   if (getNetwork() !== "devnet") return null;
+  /* no test money in sight: no wallet, or one that holds none */
+  const bare = !a.wallet || a.tokenBalance === 0n;
   return (
     <span className="flex items-center gap-1"><Menu label="About this network" align="left" width={280} testid="devnet-note" button={({ props }) => (
       <button data-k="chip" type="button" data-testid="devnet-chip" {...props} className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-panel border border-warn/35 px-2.5 text-warn transition-colors duration-[120ms] hover:border-warn/70 max-md:h-7 max-md:px-2 max-lg:relative max-md:before:absolute max-md:before:-inset-1.5 max-md:before:content-[''] ${ring}`}><b className="font-semibold max-lg:invisible">Devnet</b><span className="max-lg:absolute max-lg:left-1/2 max-lg:top-1/2 max-lg:w-min max-lg:-translate-x-1/2 max-lg:-translate-y-1/2 max-lg:whitespace-normal max-lg:text-center max-lg:text-label max-lg:font-semibold max-lg:leading-none max-lg:first-letter:uppercase">test money</span></button>
@@ -45,8 +48,9 @@ const NetworkChip: FC = () => {
         <div className="mt-2 flex gap-4"><Link href="/faucet" onClick={close} className="py-1 text-act hover:underline">Get test money</Link><Link href="/earn/risk" onClick={close} className="py-1 text-act hover:underline">Risks</Link></div>
       </div>}
     </Menu>
-    {/* on a phone the way to test money is in sight, not in a menu (under 359 px there is no room beside the menu button: it is behind the chip) */}
-    <Link href="/faucet" data-testid="phone-faucet" className={`relative flex h-7 items-center rounded-panel px-1.5 text-label font-medium text-act before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] whitespace-nowrap md:hidden max-[359px]:hidden ${ring}`}>Faucet</Link></span>
+    {/* on a phone the way to test money is in sight, not in a menu (under 359 px there is no room beside the menu button: it is behind the chip).
+        On a wider screen it is in sight for who has none. The same short word: a longer one does not fit at 768 px, nor at 1024 beside the wallet's money */}
+    <Link href="/faucet" data-testid="phone-faucet" className={`relative flex h-7 items-center rounded-panel px-1.5 text-label font-medium text-act before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] whitespace-nowrap ${bare ? "" : "md:hidden"} max-[359px]:hidden ${ring}`}>Faucet</Link></span>
   );
 };
 

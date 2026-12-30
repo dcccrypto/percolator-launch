@@ -12,6 +12,7 @@ import { getNetwork } from "@/lib/config";
 import { ANDROID_WALLET_LINK } from "@/lib/wallet-adapter-network";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { usePrivyAvailable } from "@/hooks/usePrivySafe";
+import { countStep } from "@/lib/obs/steps";
 import { useWalletAdapterAvailable } from "@/hooks/useWalletAdapterAvailable";
 import { buttonCls } from "@/components/lean/kit/button";
 import { menuItemCls } from "@/components/lean/kit/layer";
@@ -218,7 +219,7 @@ const ConnectButtonAdapterInner: FC = () => {
   return (
     <div className="relative" ref={menuRef}>
       <button
-        onClick={() => setMenuOpen((v) => !v)}
+        onClick={() => { countStep("wallet_asked"); setMenuOpen((v) => !v); }}
         data-testid="wallet-connect"
         data-state="disconnected"
         aria-expanded={menuOpen}
