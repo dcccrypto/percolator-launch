@@ -14,6 +14,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => ({
   useLeanMarkets: () => ({ refresh: async () => { s.reads++; }, items: s.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null }),
   useLeanAccount: () => ({ actions: { busy: null }, wallet: null, quoteDecimals: 6, vault: null, account: null }),
 }));
+vi.mock("@/components/lean/app/trade/LeanChart", () => ({ LeanChart: () => null })); // the page stands around a market that is looked for too: no canvas here
 import LeanTrade, { LOOK_EVERY_MS, LOOK_TRIES } from "@/components/lean/app/pages/LeanTrade";
 const market = new PublicKey(new Uint8Array(32).fill(7)).toBase58();
 afterEach(() => { cleanup(); vi.useRealTimers(); s.incomplete = false; s.unchecked = null; s.reads = 0; s.items = []; });
