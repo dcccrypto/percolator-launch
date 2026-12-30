@@ -52,6 +52,9 @@ describe("market figures", () => {
     cleanup(); render(<MarketFigures it={item()} />);
     expect(text("lean-funding-8h")).toBe("longs pay 0.080%"); expect(text("lean-high")).toBe("$51,000.00"); expect(text("lean-low")).toBe("$49,000.00");
   });
+  it("the price on chain says what it is for: liquidations are checked at it", () => {
+    render(<MarketBar it={item()} list={[]} nameOf={() => "BTC"} />); const m = screen.getByTestId("lean-chain-mark"); expect((m.closest("[title]") as HTMLElement).title).toBe("The price on chain: liquidations are checked at it, profit is shown at the live price. It follows the live price in steps");
+  });
   it("not known is a dash; nothing traded is a real zero", () => {
     render(<MarketBar it={item({ limitsInput: null, limits: null, funding: { kind: "none", rule: "" } })} list={[]} nameOf={() => "X"} />);
     for (const id of ["lean-index", "lean-volume", "lean-oi"]) expect(text(id)).toBe("–");

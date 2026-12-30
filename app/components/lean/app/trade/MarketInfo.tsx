@@ -23,7 +23,7 @@ import { shortKey, usd } from "../ui";
 import { withinCore } from "../../addons/seat-ticket/pool";
 import { Button, Fact, Facts, Help, ring } from "../../kit";
 
-const pct = (bps: bigint) => `${(Number(bps) / 100).toFixed(2)}%`;
+export const pct = (bps: bigint) => `${(Number(bps) / 100).toFixed(2)}%`;
 /** a question and its answer in one line; what stands behind it is one press away */
 const Answer: FC<{ q: string; testid: string; more?: ReactNode; children: ReactNode }> = ({ q, testid, more, children }) => (
   <div data-testid={testid}>

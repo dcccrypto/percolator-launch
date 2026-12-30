@@ -2,6 +2,8 @@
 /**
  * What the app tells a visitor about money and risk is what the programs and the price servers do. One row for each sentence that said too much (or too little), read where a user reads it.
  */
+import { readFileSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
@@ -23,7 +25,8 @@ import { LaunchRisk } from "@/components/lean/addons/LaunchSettings";
 import { LaunchDone } from "@/components/lean/addons/LaunchDone";
 import { MarketInfo } from "@/components/lean/app/trade/MarketInfo";
 import { MarketFigures } from "@/components/lean/app/terminal/InfoSheet";
-import { HealthWord, ProfitParts, positionCols } from "@/components/lean/app/terminal/Positions";
+import { EntryNow, HealthWord, ProfitParts, positionCols } from "@/components/lean/app/terminal/Positions";
+import { ChartKey } from "@/components/lean/app/trade/chart/ChartKey";
 import { LeanHome } from "@/components/lean/app/pages/LeanHome";
 import LeanTry from "@/components/lean/app/pages/LeanTry";
 import { TopBar } from "@/components/lean/shell/TopBar";
@@ -31,6 +34,7 @@ import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { ASK_GONE, ASK_LIMIT, PAST_LIMIT, codeText } from "@/lib/engine/addons/seat/words";
 import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
+import { START_BACK } from "@/lib/engine/addons/views/start-money";
 import { programSentence } from "@/lib/engine/program-errors";
 import { DROP_SLOTS } from "@/lib/engine/addons/seat/way-out";
 import { limitsView } from "@/lib/engine/addons/views/limits";
@@ -54,8 +58,12 @@ describe("money that is not real, and money that can be lost", () => {
   it("1: the chip says test money on every width, also where the page has no line about risk (the trade page on a phone)", () => {
     render(<TopBar />); const chip = screen.getByTestId("devnet-chip"); expect(chip.textContent).toMatch(/test money/i);
     const says = [...chip.querySelectorAll("*")].filter((x) => /test money/i.test(x.textContent!)); expect(says).toHaveLength(1); expect(says[0]!.className).not.toMatch(/hidden|sr-only/);
-    // under 360 px the bar has no room for the link beside the chip: it is behind the chip there, and nowhere else hidden on a phone
-    expect(screen.getByTestId("phone-faucet").className).toContain("max-[359px]:hidden"); fireEvent.click(chip); expect(within(screen.getByTestId("devnet-note")).getByRole("link", { name: "Get test money" }).getAttribute("href")).toBe("/faucet");
+    fireEvent.click(chip); expect(within(screen.getByTestId("devnet-note")).getByRole("link", { name: "Get test money" }).getAttribute("href")).toBe("/faucet");
+  });
+  it("1: the chip is no wider for it below a desktop's width: 'Devnet' keeps its place unseen, the words stand over it, and the way to test money is on every phone", () => {
+    render(<TopBar />); const [net, says] = [...screen.getByTestId("devnet-chip").children] as HTMLElement[], has = (e: HTMLElement, ...c: string[]) => c.forEach((x) => expect(e.className.split(" "), x).toContain(x));
+    expect(net!.textContent).toBe("Devnet"); has(net!, "max-lg:invisible"); expect(net!.className).not.toMatch(/hidden|absolute|text-/); has(says!, "max-lg:absolute", "max-lg:w-min", "max-lg:whitespace-normal"); has(screen.getByTestId("devnet-chip"), "max-lg:relative");
+    expect(screen.getByTestId("phone-faucet").className).not.toMatch(/(^|\s)max-\S*hidden/);
   });
   it("2: the start page promises nothing about risk: not audited, and it can be reset", () => {
     render(<LeanHome />); expect(page()).not.toMatch(/no risk|freely/i); expect(page()).toContain("It is not audited, and test markets can be reset at any time.");
@@ -83,8 +91,19 @@ describe("how a position ends", () => {
     expect(page()).not.toMatch(/spike cannot|before it can owe|Long-tail class|costs a [\d.]+% fee/);
   });
   it("4: nor do the figures of the market", () => {
-    render(<MarketFigures it={item()} />); for (const b of screen.getAllByRole("button")) fireEvent.click(b);
-    expect(page()).toContain("Liquidations are checked at it, and filled at the live price if that is worse."); expect(page()).toContain("a short spike is less likely to close yours, but it can."); expect(page()).not.toMatch(/spike cannot/);
+    render(<MarketFigures it={item({ coreState: { ...fixtureLimits.market, maxOi: 1_000_000n * U, oiLong: 0n, oiShort: 0n, liqFeeBps: 50n } })} />); for (const b of screen.getAllByRole("button")) fireEvent.click(b);
+    expect(page()).toContain("Liquidations are checked at it. They fill 0.50% worse than it, or at the token's price if that is worse. It follows the live price in steps"); expect(page()).toContain("a short spike is less likely to close yours, but it can."); expect(page()).not.toMatch(/spike cannot/);
+  });
+  it.each(["dex", "index", "mark"] as const)("4: the key of the chart says that liquidations are checked at the mark, not decided there: %s", (kind) => {
+    render(<ChartKey kind={kind} />); for (const b of screen.getAllByRole("button")) fireEvent.click(b);
+    expect(page()).toContain(kind === "mark" ? "Candles are Percolator's mark, the price liquidations are checked at." : "liquidations are checked at the mark, and profit is shown at the live price."); expect(page()).not.toMatch(/decided/);
+  });
+  it("4: nor does the price of a position on chain", () => {
+    render(<EntryNow r={{ item: item(), entry: P, live: null } as never} per={1n} />); expect(screen.getByTestId("lean-position-mark").title).toMatch(/^On chain \S+: liquidations are checked at that one$/);
+  });
+  it("4: no text of the app is left that says a liquidation is decided at one price", () => {
+    const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(`${d}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${d}/${e.name}`] : [])), all = ["components/lean", "lib/engine", "hooks/lean"].flatMap((d) => files(resolve(__dirname, "../..", d)));
+    expect(all.length).toBeGreaterThan(200); expect(all.filter((f) => /liquidat\w*[^.;]{0,40}\bdecided\b|\bdecided\b[^.;]{0,20}liquidat/i.test(readFileSync(f, "utf8")))).toEqual([]);
   });
   it("7: beside 'no fee' stands at which price a close fills: on the market's page and behind the profit", () => {
     render(<MarketInfo it={item({ coreState: { ...fixtureLimits.market, maxOi: 1_000_000n * U, oiLong: 0n, oiShort: 0n, liqFeeBps: 50n } })} m={{ busy: null } as never} />); expect(text("info-cost")).toContain(`To close: no fee, no spread, no size cost. A close f${FILLS}`); cleanup();
@@ -114,7 +133,10 @@ describe("what a creator reads", () => {
     render(<MarketInfo it={item({ coreState: { ...fixtureLimits.market, maxOi: 1_000_000n * U, oiLong: 0n, oiShort: 0n, liqFeeBps: 50n } })} m={{ busy: null } as never} />); expect(text("info-protection")).toContain("If losses use it up, the market closes"); expect(page()).not.toMatch(/runs out, the market closes/);
   });
   it("the starting money is held by this site and not by the program, and an old price holds nothing back", () => {
-    render(<LaunchRisk />); expect(text("launch-know")).toContain("This is a rule of this site, not of the program."); expect(beforeDepositLine).not.toContain("price is current");
+    // whose rule it is, is said of the starting money by name. "You cannot end a market that has a price" is the program's own rule (error 105): nothing about this site may follow it
+    const own = "Keeping your starting money in is a rule of this site, not of the program. It comes back when the market has ended, or after a day without a price. You cannot end a market that has a price.";
+    expect(START_BACK).toBe(own); expect(beforeDepositLine).toContain(`The money you start with stays in while the market is open. ${own}`); expect(beforeDepositLine.match(/rule of this site/g)).toHaveLength(1);
+    render(<LaunchRisk />); expect(text("launch-know")).toContain(own); expect(text("launch-know")).not.toMatch(/has a price\. (This|That|It) is a rule/); expect(beforeDepositLine).not.toContain("price is current");
   });
   it("8: the price limit is the measured one and the rule's, not a round 10%", () => {
     render(<LaunchRisk />); expect(text("launch-know")).toMatch(/While positions are open, the price moved by up to 13\.4% in [^;]+ in our tests; the rule allows 14\.3%\./); expect(text("launch-know")).not.toContain("at most 10%");

@@ -6,7 +6,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Dial, nearestStop, placeOf, stepFrom } from "@/components/lean/addons/Dial";
 import { BUFFER_STOPS, grouped, LaunchSettings, LEVERAGE_STOPS, LIQUIDITY_STOPS, SPREAD_STOPS, ungrouped } from "@/components/lean/addons/LaunchSettings";
 import { choiceProblems, U } from "@/lib/engine/addons/token-launch";
+import { CAP_SHARE_BPS } from "@/lib/engine/addons/token-launch/terms";
 import { parseUnits } from "@/lib/engine/units";
+import { RULES } from "@/lib/feeds/rules";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 const knob = (id: string) => screen.getByTestId(`${id}-knob`), inputOf = (id: string) => screen.getByTestId(id) as HTMLInputElement, off = (id: string) => (screen.getByTestId(id) as HTMLButtonElement).disabled;
@@ -121,12 +123,17 @@ describe("how much traders can hold, in words", () => {
   const help = () => { fireEvent.click(screen.getByRole("button", { name: /traders can hold/i })); return text("launch-cap"); };
   it("follows what the token's pools hold and trade, with a floor on devnet, and no word of hours", () => {
     open(); const t = help();
-    expect(t).toContain("It follows what the token's own pools hold and trade."); expect(t).toContain("On devnet they count for at least $200, for test only."); expect(t).not.toMatch(/hour|starts small|up to \$200/);
+    expect(t).toContain("It follows what the token's own pools hold and trade."); expect(t).toContain("On devnet that gives at least $180 a side, for test only."); expect(t).toContain("It is never more than a fifth of the vault you put in, and less after a loss."); expect(t).not.toMatch(/hour|starts small|up to \$200/);
     expect(t).not.toMatch(/[—–]|Jupiter/); expect(t).not.toContain("test only:");
   });
   it("says test only when the test floor is what decided", () => {
     open(); expect(screen.queryByTestId("launch-test-only")).toBeNull(); cleanup();
     render(<LaunchSettings terms={{ spreadBps: 100, oiCapUsd: 200, testOnly: true } as never} depthUsd={40_000} lp="1000" setLp={() => {}} buf="200" setBuf={() => {}} spreadBps={100} setSpread={() => {}} maxLevX100={undefined} setMaxLev={() => {}} split={split} busy={false} />);
     expect(text("launch-test-only")).toBe("test only");
+    // the figure and the "?" beside it name the same floor: nine tenths of what the price servers let the pools count for at least
+    const floor = `$${(RULES.devnet.leastCapUsd * Number(CAP_SHARE_BPS)) / 10_000} a side`; expect(floor).toBe("$180 a side"); expect(text("launch-cap")).toContain(floor); expect(help()).toContain(`On devnet that gives at least ${floor}, for test only.`); expect(text("launch-cap")).not.toContain("$200");
+  });
+  it("the fund closes the market when losses use it up, not when it was taken out", () => {
+    open(); expect(text("launch-buffer-effect")).toContain("Pays first when a trader owes more than they have. If losses use it up, the market closes and everyone is settled."); expect(text("launch-buffer-effect")).not.toContain("runs out");
   });
 });
