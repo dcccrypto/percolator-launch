@@ -29,7 +29,7 @@ Your first order in a market also takes a little SOL for your account there. Mos
 
 Each market is separate. The money behind a position in one market does not protect a position in another. You hold one position in a market, long or short.
 
-- **Add money**, at your position (on a phone: tap **Long** or **Short**, it is in the order box), puts more money behind it without making it larger. That moves the liquidation price further away. It comes back when you close.
+- **Add money**, at your position (on a phone: tap **Long** or **Short**, it is in the order box), puts more money behind it without making it larger. That moves the liquidation price further away. You can lose it too: what is left comes back when you close.
 - What the position does not need can go back to your wallet, also under **Add money**.
 - **Money that waits in a market goes behind your next position there, all of it**, also if you type a smaller Amount. To keep it apart, press **Send to wallet** first.
 - Up to four devices may trade a market for you. **Browsers that may send orders here** lists them, and you can remove any of them. Whoever can use such a browser can trade your money in that market, and can lose it. Remove one you do not trust.
