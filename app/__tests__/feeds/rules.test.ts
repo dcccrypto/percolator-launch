@@ -20,7 +20,7 @@ describe("token rules", () => {
     expect(v.pools).toHaveLength(1);
   });
   it("refuses what is not an SPL token, and the quote tokens", () => {
-    expect(run({ spl: null }).reasons[0]).toMatch(/not a token on Solana\./);
+    expect(run({ spl: null }).reasons[0]).toMatch(/not a token on Solana Mainnet\./);
     expect(run({ mint: SOL_MINT }).status).toBe("refused");
     expect(run({ spl: { decimals: 13, mintable: false, freezable: false } }).status).toBe("refused");
   });

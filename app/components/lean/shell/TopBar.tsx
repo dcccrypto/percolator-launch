@@ -40,8 +40,8 @@ const NetworkChip: FC = () => {
       <button data-k="chip" type="button" data-testid="devnet-chip" {...props} className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-panel border border-warn/35 px-2.5 text-warn transition-colors duration-[120ms] hover:border-warn/70 max-md:h-7 max-md:px-2 max-lg:relative max-md:before:absolute max-md:before:-inset-1.5 max-md:before:content-[''] ${ring}`}><b className="font-semibold max-lg:invisible">Devnet</b><span className="max-lg:absolute max-lg:left-1/2 max-lg:top-1/2 max-lg:w-min max-lg:-translate-x-1/2 max-lg:-translate-y-1/2 max-lg:whitespace-normal max-lg:text-center max-lg:text-label max-lg:font-semibold max-lg:leading-none max-lg:first-letter:uppercase">test money</span></button>
     )}>
       {(close) => <div className="p-2 text-soft">
-        <p className="text-ink">{line ?? "This is Solana devnet: test money only. Prices are real, nothing here is worth anything."}</p>
-        <p className="mt-1.5">Not audited. You can lose everything you put in.</p>
+        <p className="text-ink">{line ?? "This is Solana devnet: test money only. Prices are real, the money is not."}</p>
+        <p className="mt-1.5">Not audited: you can lose all your test money.</p>
         <div className="mt-2 flex gap-4"><Link href="/faucet" onClick={close} className="py-1 text-act hover:underline">Get test money</Link><Link href="/earn/risk" onClick={close} className="py-1 text-act hover:underline">Risks</Link></div>
       </div>}
     </Menu>

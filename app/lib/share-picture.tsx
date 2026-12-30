@@ -3,10 +3,11 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { leanCluster } from "@/lib/engine/cluster";
 
-export const runtime = "nodejs";
-export const alt = "Percolator: trade Solana tokens with leverage, or launch a market for one.";
+/**
+ * The picture of a shared link: app/opengraph-image/route.tsx, app/twitter-image/route.tsx and app/api/og/route.tsx serve it. It must not go back to a file app/opengraph-image.tsx: Next then puts that file's
+ * picture into the start page over the one the page names (lib/seo.ts), and on a preview deployment under the address of the deployment.
+ */
 export const size = { width: 1200, height: 630 };
-export const contentType = "image/png";
 
 // the dark tokens of app/globals.css; a picture cannot read CSS variables
 const BG = "#08080D", TEXT = "#E8E9F0", WARN = "#E5A100", WARN_LINE = "rgba(229,161,0,0.35)";
@@ -24,7 +25,7 @@ async function fonts(): Promise<{ name: string; data: ArrayBuffer; weight: 700; 
   }
 }
 
-export default async function OpengraphImage() {
+export async function sharePicture(): Promise<Response> {
   // the coloured P (the same mark as logo-icon.png, which is only 64 px)
   const logo = `data:image/png;base64,${(await readFile(join(process.cwd(), "public/images/logo-mark.png"))).toString("base64")}`;
   return new ImageResponse(

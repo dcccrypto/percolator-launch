@@ -114,6 +114,12 @@ describe("pages", () => {
     expect(screen.getAllByTestId("lean-market-row").length).toBe(1);
     expect(screen.getByTestId("market-status").textContent).toBe("Paused");
   });
+  it("home: a token stands there once, with its deepest market; one you hold a position in is never put away", () => {
+    const of = (n: number, lpEquity: bigint, over: object = {}) => { const it = mk(n, FRESH); return { ...it, ...over, mint: "NEETmint", limitsInput: { ...(it as { limitsInput?: object }).limitsInput, lpEquity } } as unknown as ReturnType<typeof mk>; };
+    const seen = () => screen.getAllByTestId("lean-market-row").map((r) => r.getAttribute("data-market"));
+    state.items = [of(1, 10n), of(2, 500n), mk(3, FRESH)]; const a = render(<LeanHomeMarkets />); expect(seen().sort()).toEqual([K(2), K(3)].map((x) => x.toBase58()).sort()); a.unmount();
+    state.items = [of(1, 10n, { position: { side: "long", notional: 5n * U } }), of(2, 500n)]; render(<LeanHomeMarkets />); expect(seen()).toHaveLength(2);
+  });
   it("/trade: an old price is said once over the chart, though the age and the feed's own check both know it", () => {
     state.items = [{ ...mk(1, STALE), priceCheck: "old" }]; render(<LeanTrade market={K(1).toBase58()} />);
     expect(screen.getByTestId("lean-paused").textContent).toContain("No live price"); expect(screen.queryByTestId("lean-price-warning")).toBeNull(); expect(screen.queryByTestId("market-warning")).toBeNull();

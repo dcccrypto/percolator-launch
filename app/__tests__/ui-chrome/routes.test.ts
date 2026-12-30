@@ -6,17 +6,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.resetModules(); });
 const lean = () => { vi.stubEnv("NEXT_PUBLIC_PERCOLATOR_ENGINE", "lean"); vi.resetModules(); };
 type Meta = { title?: unknown; alternates?: { canonical?: unknown }; openGraph?: { title?: unknown; url?: unknown } };
-const own = (m: Meta, title: string, path: string) => {
+/** the Lean app on devnet stands at an address of its own; percolator.trade sends its pages away */
+const LEAN_SITE = "https://devnet.percolator.trade";
+const own = (m: Meta, title: string, path: string, site = "https://percolator.trade") => {
   expect(m.title).toBe(title);
   expect(m.alternates?.canonical).toBe(path);
   expect(m.openGraph?.title).toBe(`${title} | Percolator`);
-  expect(m.openGraph?.url).toBe(`https://percolator.trade${path}`);
+  expect(m.openGraph?.url).toBe(`${site}${path}`);
 };
 
 describe("7: each page has its own title, og:title and canonical", () => {
   it("/earn/risk on Lean is the risk page, not My markets", async () => {
     lean();
-    own((await import("@/app/earn/risk/page")).metadata as Meta, "Risk disclosures", "/earn/risk");
+    own((await import("@/app/earn/risk/page")).metadata as Meta, "Risk disclosures", "/earn/risk", LEAN_SITE);
   });
   it("/analytics, /try, /faucet, /analytics/[slab]", async () => {
     own((await import("@/app/analytics/page") as { metadata?: Meta }).metadata ?? {}, "Analytics", "/analytics");
@@ -34,7 +36,7 @@ describe("8: sitemap and /move", () => {
     const f = vi.fn(async (u: string) => Response.json({ markets: [{ slab_address: u.startsWith("https://idx.example/") ? "LeanMarket" : "RustSlab" }] }));
     vi.stubGlobal("fetch", f);
     const urls = (await (await import("@/app/sitemap")).default()).map((r) => r.url);
-    expect(urls).toContain("https://percolator.trade/trade/LeanMarket");
+    expect(urls).toContain(`${LEAN_SITE}/trade/LeanMarket`); expect(urls.join()).not.toContain("https://percolator.trade");
     expect(urls.join()).not.toContain("RustSlab");
   });
   it("the older engine's sitemap is as before", async () => {

@@ -15,6 +15,14 @@ describe("/try", () => {
     expect(getByTestId("lean-try-limits").textContent).not.toMatch(/paused for now/); // trading on a new market is not paused (lib/engine/addons/views/enable.ts LP_DEPOSIT_PAUSED)
     expect(getByTestId("lean-feedback")).toBeTruthy();
   });
+  it("somebody without a wallet, on a phone, who never traded: where to get one, how to open the site in it, why devnet, and what long and short are", () => {
+    render(<LeanTry />); const wallet = screen.getByTestId("lean-try-wallet"), trade = screen.getByTestId("lean-try-trade").textContent!;
+    expect([...wallet.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["https://phantom.com/download", "https://solflare.com/download", "https://backpack.app/download"]);
+    expect(wallet.textContent).toContain("No wallet yet? Install Phantom, Solflare or Backpack:"); expect(wallet.textContent).toContain("On a phone, open this site inside the wallet's own browser: press Connect wallet, then Open in Phantom or Open in Solflare.");
+    expect(wallet.textContent).toContain("While it is on Mainnet it checks what you sign against the wrong network and may warn you. A transaction from this site cannot run on Mainnet.");
+    expect(trade).toContain("Long: you gain when the price rises and lose when it falls. Short: the other way round. A perpetual is such a trade without an end date."); expect(trade).toContain("a loss can take all you put in");
+    expect(screen.getByTestId("lean-try-launch").textContent).toContain("a token that trades on Solana Mainnet");
+  });
   it("feedback: send is disabled for a few words, posts the text and kind, and shows the answer", async () => {
     const f = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", f);
