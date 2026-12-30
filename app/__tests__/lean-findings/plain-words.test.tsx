@@ -60,10 +60,11 @@ describe("money that is not real, and money that can be lost", () => {
     const says = [...chip.querySelectorAll("*")].filter((x) => /test money/i.test(x.textContent!)); expect(says).toHaveLength(1); expect(says[0]!.className).not.toMatch(/hidden|sr-only/);
     fireEvent.click(chip); expect(within(screen.getByTestId("devnet-note")).getByRole("link", { name: "Get test money" }).getAttribute("href")).toBe("/faucet");
   });
-  it("1: the chip is no wider for it below a desktop's width: 'Devnet' keeps its place unseen, the words stand over it, and the way to test money is on every phone", () => {
+  it("1: the chip is no wider for it below a desktop's width: 'Devnet' keeps its place unseen, the words stand over it, and only the smallest phones have the way to test money behind it", () => {
     render(<TopBar />); const [net, says] = [...screen.getByTestId("devnet-chip").children] as HTMLElement[], has = (e: HTMLElement, ...c: string[]) => c.forEach((x) => expect(e.className.split(" "), x).toContain(x));
     expect(net!.textContent).toBe("Devnet"); has(net!, "max-lg:invisible"); expect(net!.className).not.toMatch(/hidden|absolute|text-/); has(says!, "max-lg:absolute", "max-lg:w-min", "max-lg:whitespace-normal"); has(screen.getByTestId("devnet-chip"), "max-lg:relative");
-    expect(screen.getByTestId("phone-faucet").className).not.toMatch(/(^|\s)max-\S*hidden/);
+    // under 359 px there is no room for the link beside the menu button: it is behind the chip there (row above), and hidden on no other phone
+    expect(screen.getByTestId("phone-faucet").className.split(" ").filter((c) => /hidden$/.test(c))).toEqual(["md:hidden", "max-[359px]:hidden"]);
   });
   it("2: the start page promises nothing about risk: not audited, and it can be reset", () => {
     render(<LeanHome />); expect(page()).not.toMatch(/no risk|freely/i); expect(page()).toContain("It is not audited, and test markets can be reset at any time.");
