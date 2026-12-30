@@ -63,8 +63,8 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
       {it.trading && it.trading.stage !== "ready" && !needsEnable ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-2 text-warn">{stageLine(it.trading)}</p> : null}
       <div className={tiles}>
         {fees}
-        <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : free ? "Free to withdraw" : null) : null} />
-        {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} disabled={w.busy} /> : null}
+        <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : free ? "Free above what you started with" : null) : null} />
+        {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} balance={balance} name={name} disabled={w.busy} /> : null}
         <StatTile label="Open interest" testid={`lean-my-market-oi-${id}`} value={oi == null ? null : usd(oi)} sub={<>Price <span data-testid={`lean-my-market-mark-${id}`} className="fig text-ink">{tokenPxText(it.markPrice, tokensPer(it))}</span></>} />
       </div>
       {out ? (
@@ -142,7 +142,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
               ) : null}
             </Card>
           )}
-        {m.items ? <BufferStakes ctx={app.addons.ctx} wallet={wallet} named={called} except={carded} /> : null}
+        {m.items ? <BufferStakes ctx={app.addons.ctx} wallet={wallet} balance={account.tokenBalance} named={called} except={carded} /> : null}
       </div>
     </DeploymentGate>
   );

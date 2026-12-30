@@ -28,6 +28,25 @@ export function addProblem(p: PoolView, amount: bigint | null, wallet: bigint | 
   try { quoteDeposit(p, amount); return null; } catch { return "This fund cannot take that amount now. After a near total loss it may take no stake."; }
 }
 
+const CENT = 10_000n;
+/** the shares that this much money is: the fewest that are worth it. What would leave less than a cent behind is all of them */
+export function sharesFor(s: StakeView, amount: bigint): bigint {
+  const all = s.receipt.shares, total = s.pool.pool?.totalShares ?? 0n, money = s.pool.money;
+  if (amount + CENT > s.worth || total === 0n || money === 0n) return all;
+  const n = (amount * total + money - 1n) / money; return n < all ? n : all;
+}
+/** why a withdrawal of this much cannot be asked for, or null */
+export function askProblem(s: StakeView, amount: bigint | null): string | null {
+  if (amount === null || amount <= 0n) return "Enter an amount.";
+  if (amount > s.worth) return `You have ${usdText(s.worth)} here.`;
+  return amount < CENT && amount < s.worth ? "Withdraw at least $0.01." : null;
+}
+/** what a withdrawal that is asked for will pay, as far as it is known now, and what of the stake stays in */
+export function askedFor(s: StakeView): { pays: bigint; stays: bigint } | null {
+  const r = s.request, total = s.pool.pool?.totalShares ?? 0n; if (!r || total === 0n) return null;
+  const worth = (r.shares * s.pool.money) / total; return { pays: worth < r.most ? worth : r.most, stays: ((s.receipt.shares - r.shares) * s.pool.money) / total };
+}
+
 export type BufferState = { at: "in" } | { at: "waiting"; left: string; gainLeft?: bigint } | { at: "ready"; pays: bigint; /** what the shares gained after the money was asked for: it is not paid with it */ gainLeft?: bigint };
 /** what came in for the shares after they were asked for: the program fixed the most that they pay then */
 const cameLater = (s: StakeView): bigint => { const r = s.request, all = s.pool.pool?.totalShares ?? 0n; if (!r || all === 0n) return 0n; const now = (r.shares * s.pool.money) / all; return now > r.most ? now - r.most : 0n; };
@@ -52,7 +71,19 @@ export async function planBufferAdd(ctx: AddonsContext, a: { market: PublicKey; 
     { market: a.market, kind: "buffer", amount: a.amount, owner: a.owner, sourceToken: getAssociatedTokenAddressSync(mint, a.owner), receipt: a.receipt ?? fresh!.publicKey }, () => rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)) }; }
 }
 type At = { receipt: PublicKey; owner: PublicKey };
-export const planBufferAsk = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "ask to withdraw from the insurance fund", signers: [], instructions: await poolRequestIxs(ctx.conn, keys(ctx), a) });
+/**
+ * Ask for all of a stake, or for `amount` of it. The stake is read again at the press: what was all of it on the page (`shown`) is all of it now, also after a gain, and for a stake that a loss
+ * has made smaller than the amount nothing is sent. Only the number of shares in the instruction differs.
+ */
+export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigint; shown?: bigint }): Promise<EnginePlan> {
+  const k = keys(ctx), at = { receipt: a.receipt, owner: a.owner }; let shares: bigint | undefined;
+  if (a.amount !== undefined) {
+    const { stake: s } = await readStake(ctx.conn, k, a.receipt), all = a.shown !== undefined && a.amount + CENT > a.shown;
+    if (s.worth < lessOne(a.amount)) throw new Error(paysLess(s.worth, a.shown ?? a.amount));
+    shares = all ? s.receipt.shares : sharesFor(s, a.amount);
+  }
+  return { label: "ask to withdraw from the insurance fund", signers: [], instructions: await poolRequestIxs(ctx.conn, k, { ...at, ...(shares === undefined ? {} : { shares }) }) };
+}
 export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep staking in the insurance fund", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(ctx), a) });
 /** losses have used up the buffer: the shares are given up, and the rent of the receipt comes back */
 export const planBufferClose = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, keys(ctx), a) });

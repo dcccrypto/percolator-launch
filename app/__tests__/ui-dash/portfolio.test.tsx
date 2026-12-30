@@ -220,7 +220,7 @@ describe("what the page says is true (aw4-dashtruth-0126)", () => {
   it("02 liquidity is only called free in a market that runs, whose records were read", async () => {
     const ends = market("RAY", { mine: true, more: { status: STATUS.WINDDOWN, limitsInput: limits(5n * U) } }), unread = market("WIF", { mine: true, more: { limitsInput: null, trading: undefined } }), open = market("BONK", { mine: true, more: { limitsInput: limits() } }), held = market("POPCAT", { mine: true, more: { limitsInput: limits(5n * U) } });
     h.items = [ends, unread, open, held]; show(); const card = (m: typeof ends) => text(`lean-my-market-${m.address.toBase58()}`); await screen.findByTestId("lean-my-markets-list");
-    expect(card(ends)).not.toMatch(/Free to withdraw/); expect(card(unread)).not.toMatch(/Free to withdraw/); expect(card(open)).toMatch(/Free to withdraw/); expect(card(held)).toMatch(/Held while positions are open/);
+    expect(card(ends)).not.toMatch(/Free above what you started with/); expect(card(unread)).not.toMatch(/Free above what you started with/); expect(card(open)).toMatch(/Free above what you started with/); expect(card(held)).toMatch(/Held while positions are open/);
   });
 
   it.each(["itemsError", "addonsError"] as const)("03 a refused market list (%s): a dash and \"at least\", not loading for ever", async (what) => {
