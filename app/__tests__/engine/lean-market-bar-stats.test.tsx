@@ -8,6 +8,9 @@ const day = vi.hoisted(() => ({ stats: null as null | { last: number; change24h:
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: () => {} }), usePathname: () => null }));
 vi.mock("@/hooks/lean/useIndexStats", () => ({ markUsd: (it: { markPrice: bigint }) => Number(it.markPrice) / 1e6, useIndexStats: () => ({ forMarket: () => day.stats, volumeOf: () => day.volume }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => ({}), useLeanAppFaucet: () => ({}), useLeanMarkets: () => ({}) }));
+// what the price servers say now: null = as the hook itself has it (no servers here)
+const servers = vi.hoisted(() => ({ says: null as null | { px: bigint; state: "live" } }));
+vi.mock("@/hooks/lean/addons/useLivePrice", async (orig) => { const real = await orig<typeof import("@/hooks/lean/addons/useLivePrice")>(); return { ...real, useLivePrice: (it: never) => { const v = real.useLivePrice(it); return servers.says ?? v; } }; });
 import { MarketBar, PhoneBar } from "@/components/lean/app/trade/MarketBar";
 import { MarketFigures } from "@/components/lean/app/terminal/InfoSheet";
 import { tokenDay } from "@/lib/engine/index/candles";
@@ -19,7 +22,7 @@ const item = (o: Partial<MarketItem> = {}): MarketItem => ({
   funding: { kind: "relay", rateE6: 800n } as never, limitsInput: { market: { oiLong: 2_000_000n, oiShort: 2_000_000n } } as never, limits: { maxLevX100: 1_000n, usersLong: 2_000_000n, usersShort: 1_000_000n } as never, ...o,
 });
 const text = (id: string) => screen.getByTestId(id).textContent;
-afterEach(() => { cleanup(); day.stats = null; day.volume = null; });
+afterEach(() => { cleanup(); servers.says = null; day.stats = null; day.volume = null; });
 
 describe("a token's day, from its chart's bars", () => {
   const NOW = 1_800_000_000, bar = (hAgo: number, close: number, high = close, low = close, volume = 10) => ({ timestamp: (NOW - hAgo * 3600) * 1000, open: close, high, low, close, volume });
@@ -53,7 +56,7 @@ describe("market figures", () => {
     expect(text("lean-funding-8h")).toBe("longs pay 0.080%"); expect(text("lean-high")).toBe("$51,000.00"); expect(text("lean-low")).toBe("$49,000.00");
   });
   it("the price on chain says what it is for: liquidations are checked at it", () => {
-    render(<MarketBar it={item()} list={[]} nameOf={() => "BTC"} />); const m = screen.getByTestId("lean-chain-mark"); expect((m.closest("[title]") as HTMLElement).title).toBe("The price on chain: liquidations are checked at it, profit is shown at the live price. It follows the live price in steps");
+    servers.says = { px: 50_100_000_000n, state: "live" }; render(<MarketBar it={item()} list={[]} nameOf={() => "BTC"} />); const m = screen.getByTestId("lean-chain-mark"); expect(m.textContent).toContain("$50,000.00"); expect((m.closest("[title]") as HTMLElement).title).toBe("The price on chain: liquidations are checked at it, profit is shown at the live price. It follows the live price in steps");
   });
   it("not known is a dash; nothing traded is a real zero", () => {
     render(<MarketBar it={item({ limitsInput: null, limits: null, funding: { kind: "none", rule: "" } })} list={[]} nameOf={() => "X"} />);
