@@ -13,7 +13,7 @@ import { readThere } from "@/components/lean/app/trade/page";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine } from "@/lib/engine/addons/views/price-source";
 import { uncheckedKey } from "@/lib/engine/addons/views/read";
-import { OLD_PRICE_LINE, openBlockLine, marketWarnings } from "@/lib/engine/addons/views/user-price";
+import { HELD_BLOCK_LINE, OLD_PRICE_LINE, openBlockLine, marketWarnings } from "@/lib/engine/addons/views/user-price";
 import { tradeGate } from "@/lib/engine/addons/views/quote";
 import { TOKEN_TERMS, TOKEN_RELAY } from "@/lib/engine/addons/token-launch/terms";
 import { FEED_MAGIC } from "@/lib/feeds/pushfeed";
@@ -368,6 +368,16 @@ describe("a feed the server cannot say anything about yet", () => {
 
 describe("opening is held, exits are not", () => {
   const flat = { ...fixtureLimits, taker: { signed: 0n, recSigned: 0n } }, long = { ...fixtureLimits, taker: { signed: 5_000_000n, recSigned: 5_000_000n } };
+  it("a feed that we let in by name: its market says so, and opens like any other", async () => {
+    world(); api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: P.set.toBase58(), feeds: [{ ...listed, oneOwner: true }] }))); resetFeedCache(); forgetScans(); const [it0] = await items(); expect([it0.oneOwner, it0.held, openBlockLine(it0), marketWarnings(it0)]).toEqual([true, undefined, null, []]);
+  });
+  it("a feed whose pool one owner can empty: its market stays on the list, opens nothing, and closes as ever", async () => {
+    world(); const [fine] = await items(); expect([fine.held, openBlockLine(fine)]).toEqual([undefined, null]);
+    api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: P.set.toBase58(), feeds: [{ ...listed, held: true }] }))); resetFeedCache(); forgetScans();
+    const [it0] = await items(), line = openBlockLine(it0);
+    expect([it0.held, line, marketWarnings(it0), it0.unlisted]).toEqual([true, HELD_BLOCK_LINE, ["few owners may hold its pool"], undefined]); expect(line).toMatch(/You can close/);
+    expect(tradeGate(long, false, 1_000_000n, false, true, false, line).block).toBeNull(); expect(tradeGate(long, true, 1_000_000n, false, true, false, line).block).toBe(line);
+  });
   it("blocks an order that opens or grows, with the reason; a reduction goes", () => {
     expect(tradeGate(flat, true, 1_000_000n, false, false, false, "far").block).toBe("far");
     expect(tradeGate(long, true, 1_000_000n, false, true, false, "far").block).toBe("far");

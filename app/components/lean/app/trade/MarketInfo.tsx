@@ -14,6 +14,7 @@ import { marketLeverage } from "@/lib/engine/addons/seat/leverage";
 import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { CLOSING, OTHERS_CLOSE } from "@/lib/engine/addons/seat/words";
 import { tokenQtyText, tokensPer } from "@/lib/engine/per-token";
+import { POOL_LOOK_LINE } from "@/lib/engine/addons/views/user-price";
 import { closeLineOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { BufferAdd } from "../../addons/BufferPanel";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
@@ -76,6 +77,8 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
         </Facts>
         {limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(limits, it.markPrice, per, it.asset ?? "units").map((l) => (input?.book && l === EXIT_WINDOW_TEXT ? CLOSING : l)).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{it.bySeat ? CLOSING : EXIT_WINDOW_TEXT}</p>}
         {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3">{priceSourceLine(it)}</p>}
+        {/* a pool that failed, or was let in by name, has its own sentence above the chart */}
+        {it.tokenPrice && !it.held && !it.oneOwner && <p data-testid="lean-pool-look" className="mt-1">{POOL_LOOK_LINE}</p>}
         {it.smoothed && <p data-testid="lean-smoothing" className="mt-1">{smoothingLine(it) ?? "The market's own price moves a limited step at a time, so a short spike moves it less. It can lag a fast move."}</p>}
         {it.funding.kind === "relay" && <p className="mt-1">{fundingLandedLine(it.funding)}</p>}
         {mine && (

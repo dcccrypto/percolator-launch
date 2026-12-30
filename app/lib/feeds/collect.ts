@@ -269,6 +269,13 @@ function dexPairs(mint: string, f: Fetch, share: DexShare, who?: string, now = f
   }, ttl ?? (share === "launch" ? CACHE_MS : share === "asked" ? SEARCH_CACHE_MS : LIST_CACHE_MS), now ? 0 : STALE_MS, now ? 0 : BUSY_STALE_MS);
 }
 
+/** one question to the mainnet read RPC, with the same bound, timeout and silence about its address as all others */
+export async function mainnetRpc(method: string, params: unknown, f: Fetch = fetch, maxBytes = MAX_BYTES, timeoutMs = FETCH_TIMEOUT_MS): Promise<unknown> {
+  const answer = obj(await getJson(process.env.LEAN_MAINNET_READ_RPC?.trim() || DEFAULT_MAINNET_RPC, f, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) }, maxBytes, timeoutMs));
+  if (answer.error || answer.result === undefined) throw new UpstreamError(`mainnet RPC: ${method} was refused`);
+  return answer.result;
+}
+
 export interface Account { owner: string; data: Buffer }
 /** getMultipleAccounts on the mainnet read RPC (100 keys a call); no web3 Connection so the same bound and timeout apply. `keep` = what of an account is kept (and cached) */
 function mainnetAccounts<T>(keys: string[], f: Fetch, keep: (a: Account | null, key: string) => T, length = SLICE): Promise<Map<string, T>> {
@@ -336,7 +343,7 @@ export function poolDex(a: Account | null, mint: string, quoteMint: string): Dex
 
 const u128 = (d: Uint8Array, o: number): bigint => readU64LE(d, o) + (readU64LE(d, o + 8) << 64n);
 /** where a concentrated pool states its liquidity and the root of its price; null = the vaults say it (other kinds) */
-function atPrice(a: Account): { liquidity: bigint; root: bigint } | null {
+export function atPrice(a: Account): { liquidity: bigint; root: bigint } | null {
   const near = POOL_PROGRAMS[a.owner]?.near; if (!near) return null;
   const [l, r, bits] = near;
   return { liquidity: u128(a.data, l) >> bits, root: u128(a.data, r) };
@@ -451,7 +458,7 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
     rows.forEach((r, i) => { if (found[i]!.some((p) => atPrice(p.account) || typeof p.fee === "object")) unchecked.add(r.mint); });
   });
   return Promise.all(rows.map(async ({ mint, jup }, i): Promise<TokenFacts> => {
-    const pools = found[i]!.map((p): PoolFact => ({ dex: p.dex, pool: p.c.pool, quote: p.c.quote, liquidityUsd: p.c.liquidityUsd, ...sides(p), priceUsd: p.c.priceUsd, createdAtMs: p.c.createdAtMs, feeBp: typeof p.fee === "number" ? p.fee : null, vol24hUsd: p.c.vol24hUsd }));
+    const pools = found[i]!.map((p): PoolFact => ({ dex: p.dex, pool: p.c.pool, quote: p.c.quote, liquidityUsd: p.c.liquidityUsd, ...sides(p), priceUsd: p.c.priceUsd, quoteUsd: p.c.quoteUsd, createdAtMs: p.c.createdAtMs, feeBp: typeof p.fee === "number" ? p.fee : null, vol24hUsd: p.c.vol24hUsd }));
     return {
       mint, symbol: plain(jup?.symbol ?? ""), name: plain(jup?.name ?? ""), icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
       spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,

@@ -75,6 +75,10 @@ export interface MarketItem {
   tokenPrice?: TokenPrice;
   /** user-token markets only (its relay reads a listed PushFeed feed; never "verified"): what the token is, as the feed list says */
   displaySymbol?: string; mint?: string; tier?: Tier; flags?: Flag[]; priceSource?: string;
+  /** one owner, or three, can empty the pools of its price feed: no new positions through this page (feeds/owners-watch.ts) */
+  held?: true;
+  /** one owner holds most of the pools of its price feed, and it was let in by name (feeds/by-name.ts) */
+  oneOwner?: true;
   /** how many tokens one unit of the market counts (per-token.ts), whether the market is listed or not: -6 = one; null = it could not be read, and no price, size or entry is shown */
   unitExp: number | null;
   /** made on this page a moment ago, or only its address is known so far: nothing of it was read yet, so nothing is said about what it is or lacks (launcher/just-launched.ts) */
@@ -259,7 +263,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       ...(unlisted ? { unlisted, ...(dear ? { dear } : {}) } : {}),
       ...(priced ? { tokenPrice: priced, ...(priced.check ? { priceCheck: priced.check } : {}) } : {}),
       asset, unitExp, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
-      ...(token ? { displaySymbol: token.displaySymbol, mint: token.mint, tier: token.tier, flags: token.flags } : {}),
+      ...(token ? { displaySymbol: token.displaySymbol, mint: token.mint, tier: token.tier, flags: token.flags, ...(token.held ? { held: true as const } : {}), ...(token.oneOwner ? { oneOwner: true as const } : {}) } : {}),
       ...(user ? {
         priceSource: USER_PRICE_SOURCE,
         oracle: coreState ? { dtSlots: f.nowSlot > f.market.lastOracleSlot ? f.nowSlot - f.market.lastOracleSlot : 0n, maxStalenessSlots: f.market.maxStaleness } : undefined,

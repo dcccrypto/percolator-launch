@@ -19,6 +19,7 @@ import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { choiceProblems, DEFAULT_BUFFER, offeredLiquidity, SPREAD, launchSol, rentPerByte, solUp as sol, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
 import { FINISH_AGAIN, OPEN_ELSEWHERE, OPEN_UNTOLD } from "@/lib/engine/addons/token-launch/flow";
+import { namedPools } from "@/lib/feeds/by-name";
 import { WILD_SPREAD_BPS } from "@/lib/feeds/rules";
 import { readSplit } from "@/lib/engine/addons/launcher/earnings";
 import { LaunchSettings } from "./LaunchSettings";
@@ -165,7 +166,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   /** why the button is off, said in it; what turns it off is `canLaunch` alone */
   const why = canLaunch || T.busy ? null
     : T.offer?.phase === "failed" ? (T.offer.full ? "No room for new tokens now" : "The check did not finish")
-    : T.offer?.phase !== "ready" ? "Checking the token"
+    : T.offer?.phase !== "ready" ? "Checking the pool's owners"
     : short ? `Not enough test USDC: you have ${usdc(usdcBalance!)}`
     : problems.length ? "Change the amounts"
     : mustTick && !ticked ? "Copied name: tick the check" : null;
@@ -216,7 +217,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           </div>
           <div className="mt-1 text-soft"><MintChip mint={token.mint} /></div>
           {/* with a wallet the button says this */}
-          {T.offer?.phase === "asking" && !wallet.publicKey && <p data-testid="launch-asking" role="status" className="mt-2 text-soft">Checking the token…</p>}
+          {T.offer?.phase === "asking" && !wallet.publicKey && <p data-testid="launch-asking" role="status" className="mt-2 text-soft">Checking the pool's owners…</p>}
           {T.offer?.phase === "refused" && <Refusal testid="launch-refused" className="mt-2" reasons={T.offer.reasons} again={T.askAgain} />}
           {T.offer?.phase === "failed" && <div data-testid="launch-offer-failed" role="alert" className="mt-2">{T.offer.full ? <p className="text-warn">{T.offer.problem}</p> : <><p className="font-semibold text-warn">{UNCHECKED}.</p><p className="text-soft">{T.offer.problem}</p></>}<Button className="mt-1.5" onClick={T.askAgain}>Try again</Button></div>}
           {there.length > 0 && !T.busy && <p data-testid="launch-exists" className="mt-2 text-ink">Already trading: <Link className="text-act underline" href={`/trade/${there[0].address}`}>{there[0].name}</Link></p>}
@@ -233,7 +234,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       {!token && !T.busy && <CreateStart onPick={pick} hasMarket={(x) => !!marketsOn?.(x).length} latest={latest} />}
 
       {token && !other && T.offer?.phase !== "refused" && (
-        <LaunchSettings terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
+        <LaunchSettings named={Object.hasOwn(namedPools(), token.mint)} terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
           more={<div className="flex flex-col gap-3 border-t border-line pt-3">
             {!T.busy && <Steps steps={steps} at={null} note={null} />}
             {!T.busy && <div data-testid="launch-prompts"><p data-testid="launch-approvals" className="mb-1 text-ink">{approvals} wallet approval{approvals === 1 ? "" : "s"}</p><Approvals newFeed={newFeed} together={together} rent={terms?.status === "unfunded" ? sol(terms.lamports) : ""} symbol={token.symbol} /></div>}

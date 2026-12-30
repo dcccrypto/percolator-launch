@@ -15,7 +15,7 @@ export interface TokenResult {
   check: { status: "ok" | "refused"; tier: Tier | null; flags: Flag[]; reasons: string[]; /** what a market on it is offered: most positions per side in dollars */ oiCapUsd?: number; testOnly?: boolean; /** not judged yet, not refused: ask again */ later?: boolean };
 }
 /** one feed as GET /api/lean/feeds lists it */
-export interface FeedInfo { feed: string; mint: string; symbol: string; displaySymbol: string; unitExp: number; tier: Tier; flags: Flag[]; createdAt?: number | string }
+export interface FeedInfo { feed: string; mint: string; symbol: string; displaySymbol: string; unitExp: number; tier: Tier; flags: Flag[]; createdAt?: number | string; /** one owner, or three, can empty its pools: no new positions on its markets (owners-watch.ts) */ held?: boolean; /** one owner holds most of its pools, and we let it in by name (by-name.ts): traders are told */ oneOwner?: boolean }
 export interface FeedList { program: string; set: string; feeds: FeedInfo[]; /** the last read failed and this is an older copy: a feed that is not in it may exist */ stale?: boolean; /** feeds that exist and that the server cannot say anything about yet */ unread?: string[] }
 /** what the server proposes for a market on a feed: the cap in whole dollars, the spread, and the token's price now (null = could not be read) */
 export interface FeedTerms { oiCapUsd: number; /** devnet only: the test floor decided the cap, not the pools */ testOnly?: boolean; spreadBps: number; priceUsd: number | null }

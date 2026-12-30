@@ -2,6 +2,7 @@
  * Token rules (DESIGN "Token rules"): a pure function over collected facts. Every number is in RULES, keyed by cluster, so mainnet is a config change.
  * Reasons are shown to users as they are, so each carries its numbers.
  */
+import { byName } from "./by-name";
 import { pickUnitExp, type DexCode, type Flag, type QuoteCode, type Tier, FLAGS, SOL_MINT, USDC_MINT, USDT_MINT } from "./user-policy";
 
 export interface RuleConfig {
@@ -28,7 +29,26 @@ export interface RuleConfig {
   maxFeeds: number;
   /** and the accounts that all of those together may need a look */
   maxAccounts: number;
+  /** a pool counts only when this part of what it holds near its price stays when its largest owner leaves, and this one when the three largest do (owners.ts). Both, or the pool can be emptied */
+  stayOne: number; stayThree: number;
+  /** a new feed reads so many pools at most. Two until it is settled what one person can do to a feed of three whose deep pool was left behind (council on percolator-oracle-keeper#621, N1) */
+  mostPools: 2 | 3;
+  /** the pools of by-name.ts pass the owner rule. Devnet only: test money */
+  byName: boolean;
 }
+/**
+ * How much of a pool stays without its largest owner, and without the three largest (0 to 1). Burnt and locked for good: always there. What nobody was found for counts as the largest owner's;
+ * `seen` = the same without that part, and only there when there is such a part
+ */
+export interface Part {
+  one: number; three: number;
+  /** concentrated pools: what the pool counts for without the owner whose leaving costs it most money, as a part of what it counts for now (owners.ts staysNear). Absent = the same part as `one` */
+  money?: number;
+}
+export interface Stays extends Part { seen?: Part }
+const moneyStays = (s: Part): number => s.money ?? s.one;
+/** so much of it, and it does not matter how large the rest is: no owner to speak of */
+const NO_OWNER = 0.9;
 /** a pool with less than this on either side is pushed for next to nothing: no feed is made from it, and none is woken on it. (The price servers have no such floor any more: such a pool still prices the markets that are there, with next to no room) */
 export const SERVERS_SIDE_USD = 5_000;
 /** a second pool is a source only with at least this share of the first one's depth: a small pool that drifts would stop the feed */
@@ -41,15 +61,16 @@ export const SECOND_POOL_AGE = 0.5;
 const BASE: RuleConfig = {
   minLiquidityUsd: 25_000, standardLiquidityUsd: 100_000, minAgeHours: 24, newAgeHours: 7 * 24, maxDisagreement: 0.02,
   minQuoteSideUsd: 5_500, leastCapUsd: 0, perIpPerHour: 5, oneEachFrom: 5, globalPerHour: 10, wakesPerHour: 5, oneWakeEach: true, maxFeeds: 100, maxAccounts: 300, minAdminLamports: 200_000_000,
+  stayOne: 0.5, stayThree: 0.2, mostPools: 2, byName: false,
 };
 export const RULES: Record<"devnet" | "mainnet", RuleConfig> = {
-  devnet: { ...BASE, leastCapUsd: 200, globalPerHour: 25, oneEachFrom: 12, wakesPerHour: 12 }, // launch day: at most 50 feeds without a market are awake
+  devnet: { ...BASE, byName: true, leastCapUsd: 200, globalPerHour: 25, oneEachFrom: 12, wakesPerHour: 12 }, // launch day: at most 50 feeds without a market are awake
   mainnet: BASE,
 };
 /** PushFeed MAX_PRICE: a price above this many atoms is never counted on chain */
 const MAX_PRICE_ATOMS = 1e12;
 
-export interface PoolFact { dex: DexCode; pool: string; quote: QuoteCode; liquidityUsd: number; quoteSideUsd: number; /** the token's own side in dollars */ tokenSideUsd?: number; priceUsd: number; createdAtMs: number | null; /** what a trade in the pool costs, basis points, as the chain says; null = not readable, and the pool is not listed */ feeBp: number | null; /** traded in the last 24 h, dollars */ vol24hUsd?: number }
+export interface PoolFact { dex: DexCode; pool: string; quote: QuoteCode; liquidityUsd: number; quoteSideUsd: number; /** the token's own side in dollars */ tokenSideUsd?: number; priceUsd: number; /** dollars for one SOL, USDC or USDT: whichever this pool holds */ quoteUsd?: number; createdAtMs: number | null; /** what a trade in the pool costs, basis points, as the chain says; null = not readable, and the pool is not listed */ feeBp: number | null; /** traded in the last 24 h, dollars */ vol24hUsd?: number; /** who could empty it; absent = not looked at (yet) */ stays?: Stays; /** WE let this pool in by name, whoever owns it (by-name.ts) */ byName?: true }
 export interface TokenFacts {
   mint: string; symbol: string; name: string; icon: string | null; holders: number | null;
   /** null = no SPL mint at this address on mainnet */
@@ -65,7 +86,7 @@ export interface TokenFacts {
 }
 export interface Verdict {
   status: "ok" | "refused"; tier: Tier | null; flags: Flag[]; reasons: string[];
-  liquidityUsd: number; ageHours: number | null; unitExp: number | null; oiCapUsd: number; /** the test floor decided the cap, not the pools */ testOnly?: true; pools: PoolFact[];
+  liquidityUsd: number; ageHours: number | null; unitExp: number | null; oiCapUsd: number; /** the test floor decided the cap, not the pools */ testOnly?: true; pools: PoolFact[]; /** all that its floor and its tier are counted over, deepest first */ usable?: PoolFact[];
 }
 
 /** no market of a user token goes under this: with less, whoever watches the pools wins almost every jump from the market's liquidity */
@@ -82,6 +103,34 @@ const hours = (h: number): string => (h < 1 ? "less than an hour" : h < 2 ? "1 h
 
 /** what a pool's depth counts for: at most twice its smaller side (in a concentrated pool what of it lies within a quarter of the price: depth.ts), so more of one side adds nothing */
 export const counted = (p: Pick<PoolFact, "liquidityUsd" | "quoteSideUsd" | "tokenSideUsd">): number => Math.max(0, Math.min(p.liquidityUsd, 2 * p.quoteSideUsd, 2 * (p.tokenSideUsd ?? Infinity)));
+/**
+ * One look at a pool on the chain: whose it is, and what lies in it near its price, each side in the pool's own SOL, USDC or USDT (null: it holds none of them). The two belong together: a share of this
+ * pool is only ever a share of THIS money, never of what a token service said about the pool at another moment
+ */
+export interface Look extends Stays { holds: { quoteSide: number; tokenSide: number } | null }
+/** what a look has seen takes the place of what the token services said. A pool that nobody described (a running feed's, by its address alone) has only its owners asked for */
+export function seenBy(p: PoolFact, { holds, ...stays }: Look): boolean {
+  if (p.quoteUsd !== undefined) {
+    if (!holds) return false;
+    p.quoteSideUsd = holds.quoteSide * p.quoteUsd; p.tokenSideUsd = holds.tokenSide * p.quoteUsd; p.liquidityUsd = p.quoteSideUsd + p.tokenSideUsd;
+  }
+  p.stays = stays; return true;
+}
+/** one owner, or three, can empty this pool; false as long as nobody has looked, and of a pool that we let in by name. `least`: dollars that have to be left without the largest */
+export const canBeEmptied = (p: PoolFact, cfg: Pick<RuleConfig, "stayOne" | "stayThree">, least = 0): boolean =>
+  !p.byName && !!p.stays && (p.stays.one < cfg.stayOne - 1e-9 || p.stays.three < cfg.stayThree - 1e-9 || (Math.min(p.stays.one, moneyStays(p.stays)) < NO_OWNER && counted(p) * moneyStays(p.stays) < least));
+/** a share as people read it: rounded down, so that it never shows the number that it fails to reach */
+const share = (x: number): string => `${Math.floor(x * 100 + 1e-6)}%`;
+/** why, for the pool that a market would have read first */
+export function emptiedBy(p: PoolFact, cfg: Pick<RuleConfig, "stayOne" | "stayThree">, least = 0): string {
+  // what we have seen would do: it is what we could not see that decides, and that is not said to be anybody's
+  const all = p.stays!, s = all.seen ?? all, three = all.three < cfg.stayThree - 1e-9 ? s.three - all.three : 0, one = all.one < cfg.stayOne - 1e-9 ? s.one - all.one : three ? 0 : Math.max(s.one - all.one, moneyStays(s) - moneyStays(all)); /* in a concentrated pool the two can lie at different prices, and the part that is not known differs with them */
+  if (!canBeEmptied({ ...p, stays: s }, cfg, least)) return `We could not find out who owns ${Math.min(100, Math.max(1, Math.ceil(100 * Math.max(one, three) - 1e-6)))}% of the pool that this token's price comes from. It may all belong to one person, who could take it out and stop the price, or push it. We cannot call this pool safe, so no market can start from it.`;
+  const most = (who: string, stays: number, needs: number) => `${who} most of the pool that this token's price comes from: if they take their money out, ${share(stays) === share(needs) ? `a little under ${share(needs)}` : share(stays)} of it stays. A market needs at least ${share(needs)} to stay, or they could stop its price, or push it.`;
+  if (s.one < cfg.stayOne - 1e-9) return most("One owner has", s.one, cfg.stayOne);
+  if (s.three < cfg.stayThree - 1e-9) return most("Three owners have", s.three, cfg.stayThree);
+  return `If its largest owner takes their money out, the pool that this token's price comes from holds ${usd(counted(p) * moneyStays(s))}. A market needs at least ${usd(least)} to stay, because a thin pool lets one person move the price.`;
+}
 const total = (pools: PoolFact[]): number => pools.reduce((s, p) => s + counted(p), 0);
 
 /** the price servers' rule for the most that may be open on a side, and their numbers (percolator-oracle-keeper src/lean/price/room.ts; price-golden.json) */
@@ -131,21 +180,29 @@ export function ownPrice(pools: PoolFact[], cfg: Pick<RuleConfig, "maxDisagreeme
   return { backed, aged, old, agree, ref };
 }
 
+/**
+ * the pools whose owners have to be looked at before a yes counts: those it would read, and then one after the other the rest that its floor or its tier rests on, until enough of them is known to stay
+ */
+export function unlooked(v: Verdict, cfg: Pick<RuleConfig, "minLiquidityUsd" | "standardLiquidityUsd">): PoolFact[] {
+  if (v.status !== "ok") return []; const open = (p: PoolFact) => !p.stays && !p.byName, read = v.pools.filter(open); if (read.length) return read;
+  return total((v.usable ?? []).filter((p) => !open(p))) >= (v.tier === "standard" ? cfg.standardLiquidityUsd : cfg.minLiquidityUsd) ? [] : (v.usable ?? []).filter(open).slice(0, 1);
+}
+
 export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
-  const pools = f.pools.filter((p) => p.dex !== UNREAD);
+  const pools = f.pools.filter((p) => p.dex !== UNREAD).map((p) => (cfg.byName && byName(f.mint, p.pool) ? { ...p, byName: true as const } : p));
   // only pools on the token's own price and old enough count for the floor, the tier, the cap and the sources
   const { backed, aged, old, agree, ref } = ownPrice(pools, cfg, nowMs);
   const onPrice = (p: PoolFact) => !!ref && agree(ref, p);
-  const usable = aged.filter(onPrice);
+  const onIt = aged.filter(onPrice), usable = onIt.filter((p) => !canBeEmptied(p, cfg, cfg.minLiquidityUsd));
   const liquidityUsd = total(usable);
-  // the listed pools. The servers want two to agree all the time, and take the middle one of three: so three when there are three, and one deep pool rather than two
+  // the listed pools. The servers want two to agree all the time, and take the middle one of three: so three when there are three (and `mostPools` allows it), and one deep pool rather than two
   const listable = usable.filter((p) => p.feeBp !== null), first = listable[0];
   // two pools on opposite sides of the reference are not a pair
   const ageOf = (p: PoolFact) => (p.createdAtMs === null ? 0 : (nowMs - p.createdAtMs) / 3_600_000), deep = first ? listable.filter((p) => counted(p) >= SECOND_POOL_SHARE * counted(first) && agree(first, p)) : [];
   const settled = Math.min(cfg.newAgeHours, SECOND_POOL_AGE * Math.max(0, ...deep.map(ageOf))), others = deep.filter((p) => p !== first && ageOf(p) >= settled);
   const second = others.find((p) => p.dex !== first!.dex) ?? others[0];
   // Of three the servers take the middle price, so two pools of one stranger would decide it. They count only with at least as much money as the first pool: then it is no cheaper than pushing that one
-  const rest = others.filter((p) => p !== second && counted(p) + counted(second!) >= counted(first!)), third = rest.find((p) => p.dex !== first!.dex && p.dex !== second!.dex) ?? rest[0];
+  const rest = others.filter((p) => p !== second && counted(p) + counted(second!) >= counted(first!)), third = cfg.mostPools < 3 ? undefined : rest.find((p) => p.dex !== first!.dex && p.dex !== second!.dex) ?? rest[0];
   const off = total(backed.filter((p) => !onPrice(p)));
   // alone only if it passes by itself what two would have to: old enough, and more than every pool that is off the price
   const alone = !!first && counted(first) >= cfg.standardLiquidityUsd && counted(first) > off && old(first);
@@ -182,7 +239,9 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   if (!pools.length) { no("This token only has Meteora DLMM pools. Their price is too easy to move."); return out; }
   const raw = pools.reduce((s, p) => s + p.liquidityUsd, 0), deepest = backed[0];
   const thin = (n: number) => no(`${n < raw ? `Only ${usd(n)} of the ${usd(raw)} in this token's pools counts: what is there on both sides, near the price.` : `This token's pools hold only ${usd(n)}.`} A market needs at least ${usd(cfg.minLiquidityUsd)}.${pools.length < f.pools.length ? " Meteora DLMM pools do not count yet." : ""}`);
-  if (!deepest) {
+  const emptied = onIt[0] && !usable.includes(onIt[0]) ? onIt[0] : undefined;
+  if (emptied && (!usable.length || liquidityUsd < cfg.minLiquidityUsd)) no(emptiedBy(emptied, cfg, cfg.minLiquidityUsd));
+  else if (!deepest) {
     if (raw < cfg.minLiquidityUsd) thin(total(pools));
     else no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} on each side near the price, so one person could move it.`);
   } else if (!onPrice(deepest) && !outweighed) no(`This token's pools show different prices: the largest is ${((Math.abs(deepest.priceUsd - ref!.priceUsd) / ref!.priceUsd) * 100).toFixed(1)}% away from the others. They have to be within ${cfg.maxDisagreement * 100}%. Try again when they agree.`);
@@ -199,7 +258,7 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
   out.unitExp = unit;
   if (!out.reasons.length && out.oiCapUsd < LEAST_MARKET_CAP_USD) no(TOO_LITTLE);
   if (out.reasons.length) return out;
-  out.pools = picked;
+  out.pools = picked; out.usable = usable;
   out.status = "ok";
   return out;
 }

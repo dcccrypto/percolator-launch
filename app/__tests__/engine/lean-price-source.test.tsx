@@ -71,4 +71,9 @@ describe("/trade Market info", () => {
     expect(screen.getByTestId("lean-price-source").textContent).toContain("Price source: the BTC pool.");
     expect(screen.queryByTestId("lean-smoothing")).toBeNull();
   });
+  it("a token's market says what the look at its pool finds and what not; one that is held or was let in by name has a sentence of its own, a market without a token none", () => {
+    const line = (o: Partial<MarketItem>) => { state.item = { ...mk(relay(), false), ...o }; render(<LeanTrade market={addr.toBase58()} />); const t = screen.queryByTestId("lean-pool-look")?.textContent ?? null; cleanup(); return t; }, tokenPrice = {} as NonNullable<MarketItem["tokenPrice"]>;
+    expect(line({ tokenPrice })).toMatch(/no single owner, and no three together.*several wallets is not found.*push the price\.$/);
+    expect(line({ tokenPrice, held: true })).toBeNull(); expect(line({ tokenPrice, oneOwner: true })).toBeNull(); expect(line({})).toBeNull();
+  });
 });
