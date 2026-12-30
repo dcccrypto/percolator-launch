@@ -22,7 +22,7 @@ import { readSplit } from "@/lib/engine/addons/launcher/earnings";
 import { LaunchSettings } from "./LaunchSettings";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { flagWords, needsMintCheck, PUSHERS, QUORUM, type TokenResult } from "@/lib/feeds/client";
-import { MintChip, TokenFactsLine, TokenIcon, TokenPicker } from "./TokenPicker";
+import { MintChip, NoMarket, TokenFactsLine, TokenIcon, TokenPicker } from "./TokenPicker";
 
 const usdc = (a: bigint) => Number(formatUnits(a, 6, 2)).toLocaleString("en-US");
 const amount = (a: bigint) => formatUnits(a, 6, 6);
@@ -208,7 +208,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           <div className="mt-1 text-soft"><MintChip mint={token.mint} /></div>
           {/* with a wallet the button says this */}
           {T.offer?.phase === "asking" && !wallet.publicKey && <p data-testid="launch-asking" role="status" className="mt-2 text-soft">Checking the token…</p>}
-          {T.offer?.phase === "refused" && <div data-testid="launch-refused" role="alert" className="mt-2 text-warn">{T.offer.reasons.map((r) => <p key={r}>{r}</p>)}</div>}
+          {T.offer?.phase === "refused" && <p role="alert" className="mt-2 text-warn"><NoMarket /><span data-testid="launch-refused">{T.offer.reasons.join(" ")}</span></p>}
           {T.offer?.phase === "failed" && <p data-testid="launch-offer-failed" role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-warn">{T.offer.problem} <Button onClick={T.askAgain}>Try again</Button></p>}
           {there.length > 0 && !T.busy && <p data-testid="launch-exists" className="mt-2 text-ink">Already trading: <Link className="text-act underline" href={`/trade/${there[0].address}`}>{there[0].name}</Link></p>}
           {needsMintCheck(flags) && !asked && <p data-testid="launch-flags" className="mt-2 text-warn">Token is {flagWords(flags).join(", ")}: <span className="break-all text-ink">{token.mint}</span></p>}

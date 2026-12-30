@@ -80,7 +80,7 @@ describe("what the server offers for it", () => {
     h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t }; await picked(); expect(text("launch-approvals")).toBe("5 wallet approvals");
   });
   it("asked with a quote only: looking at a token starts no feed", async () => { await picked(); const posts = api.mock.calls.filter(([, i]) => i?.method === "POST").map(([, i]) => JSON.parse(i!.body as string)); expect(posts).toEqual([{ mint: good, quote: true }]); });
-  it("refused: the reasons, and no form", async () => { offers.push(async () => json({ status: "refused", reasons: [NO] }, 422)); await picked(); expect(text("launch-refused")).toBe(NO); expect(screen.queryByTestId("launch-submit")).toBeNull(); });
+  it("refused: the reasons, and no form", async () => { offers.push(async () => json({ status: "refused", reasons: [NO] }, 422)); await picked(); expect(text("launch-refused")).toBe(NO); expect(text("no-market")).toContain("Market cannot be created"); expect(screen.queryByTestId("launch-submit")).toBeNull(); });
   it("busy: asked again by itself; after the last try its words and a retry; another answer: its words at once", async () => {
     const busy = async () => json({ error: "This token cannot be checked right now. Try again shortly." }, 503), asked = () => api.mock.calls.filter(([, i]) => i?.method === "POST").length;
     offers.push(busy); await picked(); expect(screen.queryByTestId("launch-offer-failed")).toBeNull(); expect(submit().disabled).toBe(true); await tick(OFFER_AGAIN_MS[0]! + 100); expect(asked()).toBe(2); expect(submit().disabled).toBe(false); cleanup(); api.mockClear();

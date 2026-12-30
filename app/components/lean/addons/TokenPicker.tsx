@@ -44,6 +44,9 @@ export const TokenFactsLine: FC<{ token: TokenResult; short?: boolean; className
   );
 };
 
+/** the first words of a refusal, in red: the reason follows in the same line */
+export const NoMarket: FC = () => <span data-testid="no-market" className="text-short">Market cannot be created for this token at this time. Reason: </span>;
+
 export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched for at once: a mint from the address bar */ initial?: string }> = ({ onPick, initial = "" }) => {
   const [q, setQ] = useState(initial);
   const [res, setRes] = useState<{ q: string; results?: TokenResult[]; error?: string; again?: boolean } | null>(null);
@@ -93,7 +96,7 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="max-w-full truncate text-lead font-semibold text-ink" title={t.symbol}>{t.symbol || "No name"}</span><span className="truncate text-soft">{t.name}</span><MintChip mint={t.mint} /></div>
                   <TokenFactsLine token={t} short className="mt-1" />
                   {/* one sentence: the reason that matters most comes first (rules.ts) */}
-                  {!ok && <p data-testid={`token-reasons-${t.mint}`} className={`mt-1 ${later ? "text-soft" : "text-warn"}`} title={t.check.reasons.join(" ")}>{t.check.reasons[0]}</p>}
+                  {!ok && <p className={`mt-1 ${later ? "text-soft" : "text-warn"}`} title={t.check.reasons.join(" ")}>{later ? null : <NoMarket />}<span data-testid={`token-reasons-${t.mint}`}>{t.check.reasons[0]}</span></p>}
                 </div>
                 <Button kind={ok ? "act" : "plain"} data-testid={`token-pick-${t.mint}`} className={ok || later ? "max-sm:w-full" : "!hidden" /* the reason says it */} disabled={!ok && !later} onClick={() => pick(t)}>{ok || later ? "Pick" : "Not possible"}</Button>
               </li>
