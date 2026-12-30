@@ -16,8 +16,6 @@ export const MORE: readonly { href: string; label: string }[] = [
 export const OUTSIDE: readonly { href: string; label: string }[] = [
   { href: "https://discord.gg/fJa4BDBxPN", label: "Discord" }, { href: "https://x.com/PercolatorTrade", label: "X" }, { href: "https://t.me/+fFHf5lGRAbk4OGEx", label: "Telegram" }, { href: "https://github.com/dcccrypto/percolator-launch", label: "GitHub" },
 ];
-/** the project's own token */
-export const TOKEN = "8PzFWyLpCVEmbZmVJcaRTU5r69XKJx1rd7YGpWvnpump";
 
 export const isAt = (path: string | null, on: readonly string[]): boolean => !!path && on.some((p) => path === p || path.startsWith(`${p}/`));
 /** test money is no place on mainnet; a gated deployment does not offer what the chain refuses */

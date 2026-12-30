@@ -6,8 +6,8 @@ import { SWRConfig } from "swr";
 import { Keypair } from "@solana/web3.js";
 import type { StakeView } from "@percolator/lean";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[], took: [] as { min: bigint; dex: unknown }[], unread: 0, args: [] as { amount: bigint; receipt: unknown }[], fail: null as Error | null, pool: null as unknown }));
-vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), readStake: async () => ({ stake: h.stakes[0] }), poolWithdrawIxs: async (_c: unknown, k: unknown, a: { minPayout: bigint }) => { h.took.push({ min: a.minPayout, dex: (k as { dex: unknown }).dex }); return []; }, poolRequestIxs: async () => { if (h.fail) throw h.fail; return []; }, poolCancelIxs: async () => [], readPool: async () => ({ pool: h.pool }), poolDepositIxs: async (_c: unknown, _k: unknown, a: { amount: bigint; receipt: unknown }) => { if (h.fail) throw h.fail; h.args.push(a); return []; } }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[], took: [] as { min: bigint; dex: unknown }[], unread: 0, args: [] as { amount: bigint; receipt: unknown }[], fail: null as Error | null, asked: [] as (bigint | undefined)[], pool: null as unknown }));
+vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), readStake: async () => ({ stake: h.stakes[0] }), poolWithdrawIxs: async (_c: unknown, k: unknown, a: { minPayout: bigint }) => { h.took.push({ min: a.minPayout, dex: (k as { dex: unknown }).dex }); return []; }, poolRequestIxs: async (_c: unknown, _k: unknown, a: { shares?: bigint }) => { if (h.fail) throw h.fail; h.asked.push(a.shares); return []; }, poolCancelIxs: async () => [], readPool: async () => ({ pool: h.pool }), poolDepositIxs: async (_c: unknown, _k: unknown, a: { amount: bigint; receipt: unknown }) => { if (h.fail) throw h.fail; h.args.push(a); return []; } }));
 // jsdom has its own Uint8Array, which breaks the search for a program address
 vi.mock("@solana/spl-token", async (orig) => ({ ...(await orig<object>()), getAssociatedTokenAddressSync: () => wallet }));
 // how the money is found is my-money.ts's, see earlier-money.test.ts
@@ -16,7 +16,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<{ label: string; instructions: unknown[] }>) => { const p = await plan(); h.sent.push(`${p.label} ${p.instructions.length}`); return { signature: "s" }; } }));
 import { BufferAdd, BufferPanel, BufferStakes } from "@/components/lean/addons/BufferPanel";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
-import { addProblem, bufferState, bufferWait, planBufferTake } from "@/lib/engine/addons/buffer";
+import { addProblem, bufferState, bufferWait, planBufferAsk, planBufferTake } from "@/lib/engine/addons/buffer";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), dex = key(), U = 1_000_000n;
 const ctx = { conn: {}, dep: {}, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex, quoteMint: key() }, client: { vaultAccounts: async () => ({ mint: key() }) } } } as never;
@@ -26,7 +26,7 @@ const stake = (o: { worth?: bigint; delay?: bigint; cooldownUntil?: bigint; unlo
   return { address: key(), receipt: { shares }, pool: { market, withdrawDelaySlots: o.delay ?? 150n, cooldownSlots: 1_500n, slot: 1_000n, cash: worth, money: worth, pool: { totalShares: shares, dex } }, worth, cooldownUntil: o.cooldownUntil ?? 0n, request: o.unlock === undefined ? null : { shares: o.asked ?? shares, most: worth, unlockSlot: o.unlock } } as never;
 };
 const show = () => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferPanel ctx={ctx} wallet={wallet} market={market} /></SWRConfig>);
-beforeEach(() => { h.stakes = []; h.took = []; h.unread = 0; h.sent = []; h.args = []; h.pool = null; h.fail = null; __forgetTypedForTest(); }); afterEach(cleanup);
+beforeEach(() => { h.stakes = []; h.took = []; h.unread = 0; h.sent = []; h.args = []; h.asked = []; h.pool = null; h.fail = null; __forgetTypedForTest(); }); afterEach(cleanup);
 
 it("the wait is the longer of the pool's delay and the time a new deposit has to stay", () => {
   expect(bufferWait(stake())).toBe("60 s"); expect(bufferWait(stake({ cooldownUntil: 2_500n }))).toBe("10 min");
@@ -35,10 +35,11 @@ it("the wait is the longer of the pool's delay and the time a new deposit has to
 });
 it("after a loss, what can be taken is what is left, not what was put in", () => { const s = stake({ unlock: 1_000n }); expect(bufferState({ ...s, pool: { ...s.pool, cash: 40n * U, money: 40n * U } } as never)).toEqual({ at: "ready", pays: 40n * U }); });
 it("nothing is shown without a buffer in this market", async () => { h.stakes = [{ ...stake(), pool: { ...stake().pool, market: key() } }]; const { container } = show(); await new Promise((r) => setTimeout(r, 30)); expect(container.textContent).toBe(""); });
-it("in: what it does, when it can leave, and one press asks for it back", async () => {
+it("in: what it does, when it can leave; Withdraw opens a box that asks how much, and only its button asks for it", async () => {
   h.stakes = [stake()]; show(); const row = await screen.findByTestId("buffer-row");
   expect(row.textContent).toContain("$100"); expect(row.textContent).toContain("if it runs out, the market closes. You can withdraw 60 s after you ask."); expect(screen.queryByTestId("buffer-take")).toBeNull();
-  fireEvent.click(screen.getByTestId("buffer-ask")); fireEvent.click(screen.getByTestId("buffer-ask")); await waitFor(() => expect(screen.getByTestId("buffer-said").textContent).toContain("Withdrawal asked.")); expect(h.sent).toEqual(["ask to withdraw from the insurance fund 0"]);
+  fireEvent.click(screen.getByTestId("buffer-ask")); expect(h.sent).toEqual([]); expect(go().disabled).toBe(true); expect(screen.getByTestId("buffer-out-box").textContent).toContain("You have $100.00 in this fund. The money comes 60 s after you ask");
+  fireEvent.click(screen.getByTestId("buffer-out-max")); fireEvent.click(go()); fireEvent.click(go()); await waitFor(() => expect(screen.getByTestId("buffer-said").textContent).toContain("Withdrawal asked.")); expect(h.asked).toEqual([100n * U]); expect(h.sent).toEqual(["ask to withdraw from the insurance fund 0"]);
 });
 it("waiting: it still pays losses, no taking yet, and it can be kept in", async () => {
   h.stakes = [stake({ unlock: 1_100n })]; show(); expect((await screen.findByTestId("buffer-row")).textContent).toContain("in about 40 s. Until then it still pays losses."); expect(screen.queryByTestId("buffer-take")).toBeNull();
@@ -62,8 +63,30 @@ it("a buffer that cannot be read is said, on the portfolio too", async () => {
   expect((await screen.findByTestId("buffer-stakes-unread")).textContent).toBe("Some of your stakes could not be read. Trying again.");
 });
 it("a failed press says why and can be pressed again", async () => {
-  h.fail = new Error("nothing is held"); h.stakes = [stake()]; show(); fireEvent.click(await screen.findByTestId("buffer-ask")); await waitFor(() => expect(screen.getByTestId("buffer-said").textContent).not.toBe("")); expect(h.sent).toEqual([]);
+  h.fail = new Error("nothing is held"); h.stakes = [stake()]; show(); fireEvent.click(await screen.findByTestId("buffer-ask")); fireEvent.click(screen.getByTestId("buffer-out-max")); fireEvent.click(go()); await waitFor(() => expect(screen.getByTestId("buffer-said").textContent).not.toBe("")); expect(h.sent).toEqual([]);
   await waitFor(() => expect((screen.getByTestId("buffer-ask") as HTMLButtonElement).disabled).toBe(false));
+});
+
+const go = () => screen.getByTestId("buffer-out-submit") as HTMLButtonElement, out = (v: string) => fireEvent.change(screen.getByTestId("buffer-out-amount"), { target: { value: v } });
+it("a part: what stays in is said before the press, only that many shares are asked for, and the row says both afterwards", async () => {
+  h.stakes = [stake({ worth: 103n })]; const r = show(); fireEvent.click(await screen.findByTestId("buffer-ask")); out("40"); expect(go().textContent).toBe("Ask for $40.00"); expect(screen.getByTestId("buffer-out-box").textContent).toContain("The other $63.00 stays in");
+  fireEvent.click(go()); await waitFor(() => expect(h.asked).toHaveLength(1)); const n = h.asked[0]!; expect((n * 103n) / 100n).toBeGreaterThanOrEqual(40n * U); expect(((n - 1n) * 103n) / 100n).toBeLessThan(40n * U); // the fewest shares that are worth it
+  r.unmount(); h.stakes = [stake({ asked: 40n * U, unlock: 1_100n })]; show(); expect((await screen.findByTestId("buffer-row")).textContent).toContain("You asked for $40.00, the other $60.00 stays in.");
+});
+it("nothing typed, more than there is, or dust: no press, and why", async () => {
+  h.stakes = [stake()]; show(); fireEvent.click(await screen.findByTestId("buffer-ask")); expect(go().disabled).toBe(true); expect(screen.queryByTestId("buffer-out-problem")).toBeNull();
+  for (const [v, why] of [["100.01", "You have $100.00 here."], ["0.001", "Withdraw at least $0.01."], ["0", "Enter an amount."]] as const) { out(v); expect(go().disabled).toBe(true); expect(screen.getByTestId("buffer-out-problem").textContent).toBe(why); }
+  fireEvent.click(screen.getByTestId("buffer-out-close")); expect(screen.queryByTestId("buffer-out-box")).toBeNull(); expect(h.sent).toEqual([]);
+});
+it("all of it is all of it, also when it gained since the page was read; and what a loss made smaller than the amount is not asked for", async () => {
+  const ask = (worth: bigint, amount: bigint, shown: bigint) => { h.stakes = [stake({ worth })]; return planBufferAsk(ctx, { receipt: key(), owner: wallet, amount: amount * U, shown: shown * U }); };
+  await ask(104n, 100n, 100n); expect(h.asked).toEqual([100n * U]); await expect(ask(60n, 80n, 100n)).rejects.toThrow("Nothing was sent."); expect(h.asked).toHaveLength(1);
+});
+it("Deposit stands beside Withdraw: how much, what is there and when it can leave, and it goes into the same receipt", async () => {
+  const s = stake(); h.stakes = [s]; render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferPanel ctx={ctx} wallet={wallet} market={market} balance={500n * U} /></SWRConfig>);
+  fireEvent.click(await screen.findByTestId("buffer-deposit")); expect(h.sent).toEqual([]); const b = screen.getByTestId("buffer-in-box"); expect(b.textContent).toContain("You have $100.00 in this fund."); expect(b.textContent).toContain("$500.00 in wallet"); expect(b.textContent).toContain("it pays 60 s after you ask");
+  fireEvent.click(screen.getByTestId("buffer-amount-max")); expect((screen.getByTestId("buffer-amount") as HTMLInputElement).value).toBe("500"); typed("20"); expect(submit().textContent).toBe("Deposit $20.00"); fireEvent.click(submit());
+  await waitFor(() => expect(h.args).toHaveLength(1)); expect([h.args[0]!.amount, h.args[0]!.receipt]).toEqual([20n * U, s.address]); await waitFor(() => expect(screen.queryByTestId("buffer-in-box")).toBeNull());
 });
 
 const box = (balance: bigint | null = 500n * U) => { render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferAdd ctx={ctx} wallet={wallet} market={market} balance={balance} /></SWRConfig>); const d = screen.getByTestId("buffer-add") as HTMLDetailsElement; d.open = true; fireEvent(d, new Event("toggle")); };
@@ -79,7 +102,7 @@ it("the wait counts from the request; the time a deposit has to stay is only sai
   expect(all).toContain("it pays 30 min after you ask. Until then it still pays losses."); expect(all).not.toContain("after you stake");
 });
 it("adding again goes into the same receipt and says that the wait starts again; while it is leaving nothing can be added", async () => {
-  const s = stake(); h.stakes = [s]; h.pool = s.pool; box(); await screen.findByTestId("buffer-amount"); expect(screen.getByTestId("buffer-add").textContent).toContain("staking more starts that time again for all of it");
+  const s = stake(); h.stakes = [s]; h.pool = s.pool; box(); fireEvent.click(await screen.findByTestId("buffer-deposit")); await screen.findByTestId("buffer-amount"); expect(screen.getByTestId("buffer-add").textContent).toContain("staking more starts that time again for all of it");
   typed("20"); fireEvent.click(submit()); await waitFor(() => expect(h.args).toHaveLength(1)); expect(h.args[0]!.receipt).toBe(s.address); cleanup();
   h.stakes = [stake({ unlock: 5_000n })]; box(); await screen.findByTestId("buffer-row"); expect(screen.queryByTestId("buffer-amount")).toBeNull();
 });

@@ -310,6 +310,8 @@ export function sameOrigin(origin: string | null, referer: string | null, host: 
 }
 
 const NO_ANSWER = "The faucet could not reach the network. Try again shortly.";
+/** sent, and nobody knows yet whether it is in: "failed" would be a guess, and another claim is refused for as long as the hold lasts (UNCONFIRMED_HOLD_MS) */
+export const FAUCET_UNCLEAR = "Your test money may already be on its way. Look at your balance in a minute. If nothing has come after 10 minutes, ask again.";
 /** the chain answered and there is no such account; anything else is a read that failed */
 const noSuchAccount = (e: unknown): boolean => e instanceof TokenAccountNotFoundError || e instanceof TokenInvalidAccountOwnerError || e instanceof TokenInvalidAccountSizeError;
 
@@ -397,7 +399,11 @@ export async function claim(
           const t = solTopUp(BigInt(theirs), BigInt(ours) - ticketCost - held - (gone - before), target);
           if (t.lamports > 0n) { tx.add(SystemProgram.transfer({ fromPubkey: key.publicKey, toPubkey: wallet, lamports: t.lamports })); solLamports = t.lamports; }
           else if (t.skipped) solNote = "The faucet is low on SOL, so no SOL was sent this time.";
-        } catch { solNote = "SOL balances could not be read, so no SOL was sent this time."; }
+        } catch {
+          // USDC without SOL is of no use to a wallet that has none, and holding it takes the next claim away: nothing is sent, and the visitor asks again
+          if (slot) for (const s of slot.seeds) using.delete(s);
+          release(w); giveBack(); return { ok: false, status: 503, error: NO_ANSWER };
+        }
       }
       freeSol = reserveSol(solLamports + TX_COST_MARGIN_LAMPORTS + ticketCost);
       tx.feePayer = key.publicKey;
@@ -416,7 +422,7 @@ export async function claim(
   } catch (e) {
     if (!built || e instanceof ServerTxNotSentError) { release(w); giveBack(); freeSol(); } // nothing left this server: nothing is counted
     else if (e instanceof ServerSignatureExecutionError) { release(w); freeSol(); } // it landed and failed: nothing was given, but the fee was paid, so the limits keep it
-    else { hold(w, UNCONFIRMED_HOLD_MS, now); setTimeout(freeSol, UNCONFIRMED_HOLD_MS).unref?.(); } // it may still land until its blockhash expires
+    else { hold(w, UNCONFIRMED_HOLD_MS, now); setTimeout(freeSol, UNCONFIRMED_HOLD_MS).unref?.(); return { ok: false, status: 502, error: FAUCET_UNCLEAR }; } // it may still land until its blockhash expires
     return { ok: false, status: 502, error: "the faucet transaction failed; try again" };
   }
 }

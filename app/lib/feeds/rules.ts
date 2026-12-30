@@ -95,7 +95,10 @@ export function capOf(depthUsd: number, feeBp: number, dexVol24hUsd: number): nu
 export const SMALLEST_ORDER_USD = 5;
 /** the least cap that still holds that order: a market takes nine tenths of its feed's cap in contracts (token-launch/terms.ts CAP_SHARE_BPS) */
 export const LEAST_MARKET_CAP_USD = 6;
-export const TOO_LITTLE = `This token's pools hold and trade too little for a market here: traders could not even place the smallest order of $${SMALLEST_ORDER_USD}.`;
+export const TOO_LITTLE = `Too little of this token is held and traded in its pools: even the smallest order, $${SMALLEST_ORDER_USD}, would be too much.`;
+/** the check itself did not come to an end: nothing is said about the token, and it can be asked again (refusal.ts) */
+export const NOT_YET = "Not checked yet. Pick it, and it is checked at once.", NOT_CHECKED = "This token could not be checked right now. Try again in a minute.";
+export const FEE_UNREAD = "The trading fee of this token's pools could not be read. Try again later.", AGE_UNREAD = "The age of this token's pools could not be read. Try again later.";
 /** what a side of a market on these listed pools may hold, whole dollars */
 export function capFor(pools: PoolFact[], cfg: Pick<RuleConfig, "leastCapUsd">): { oiCapUsd: number; testOnly?: true } {
   const listed = pools.flatMap((p) => (p.feeBp === null ? [] : [{ p, fee: p.feeBp }]));
@@ -165,34 +168,34 @@ export function judge(f: TokenFacts, cfg: RuleConfig, nowMs: number): Verdict {
     flags: FLAGS.filter((x) => has[x]), reasons: [], /* pools that are off the price are said for what they hold: "depth 0" would be a second, wrong reason */ liquidityUsd: liquidityUsd || total(backed), ageHours, unitExp: null, ...capFor(picked, cfg), pools: [],
   };
   const no = (r: string) => { out.reasons.push(r); };
-  if (f.unchecked) { out.tier = null; out.flags = []; no(f.busy ? "Not checked yet. Pick it, and it is checked at once." : "This token could not be checked right now. Try again in a minute."); return out; }
-  if (([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(f.mint)) { no("SOL, USDC and USDT are what token prices are measured in, so they cannot get a feed of this kind."); return out; }
+  if (f.unchecked) { out.tier = null; out.flags = []; no(f.busy ? NOT_YET : NOT_CHECKED); return out; }
+  if (([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(f.mint)) { no("Prices here are measured in SOL, USDC and USDT, so these three have no market of their own."); return out; }
   // LONGTAIL-LAUNCH.md: markets here are for tokens without a big-exchange feed. A wrapped or staked big coin is that coin's market again
-  if (f.follows) { out.tier = null; no(f.follows === "a dollar" ? `${f.symbol} is made to stay at a dollar, so there is nothing to trade. Pick a token with a price of its own.` : `${f.symbol} follows the price of ${f.follows}, which big exchanges already trade. Markets here are for tokens that no big exchange prices yet: pick another one.`); return out; }
-  if (!f.spl) { no("This address is not a token on Solana mainnet. Check that you copied the token's mint address."); return out; }
-  if (f.spl.decimals > 12) no(`This token uses ${f.spl.decimals} decimals. A market supports at most 12.`);
-  for (const t of f.spl.traps ?? []) no(`This token ${t}. A market on it would not be fair to traders.`);
+  if (f.follows) { out.tier = null; no(f.follows === "a dollar" ? `${f.symbol} always stays near one dollar, so there is nothing to trade.` : `${f.symbol} follows the price of ${f.follows}. Markets here are for tokens with a price of their own.`); return out; }
+  if (!f.spl) { no("This address is not a token on Solana. Check that you copied the token's mint address."); return out; }
+  if (f.spl.decimals > 12) no(`This token has ${f.spl.decimals} decimals. A market takes at most 12.`);
+  for (const t of f.spl.traps ?? []) no(`This token ${t}. That would not be fair to traders.`);
   // a verified token with such a key (a staked SOL, a dollar) is known to use it for its business; on any other token it is how a rug is pulled
-  if (f.spl.mintable && !f.verified) no("Its maker can still print more of this token and sell it into the price. Only verified tokens may keep that right.");
-  if (f.spl.freezable && !f.verified) no("Its maker can freeze anybody's tokens, so holders may be unable to sell. Only verified tokens may keep that right.");
-  if (!f.pools.length) { no("This token has no pool against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora, so there is no price to read."); return out; }
-  if (!pools.length) { no("This token's only pools are Meteora DLMM pools. Their price can be moved for almost nothing, so a market cannot start from them yet."); return out; }
+  if (f.spl.mintable && !f.verified) no("Its maker can still make more of this token and sell it. Only verified tokens may keep that right.");
+  if (f.spl.freezable && !f.verified) no("Its maker can freeze anybody's tokens, so nobody could sell them. Only verified tokens may keep that right.");
+  if (!f.pools.length) { no("There is no pool to read its price from. It needs one with SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora."); return out; }
+  if (!pools.length) { no("This token only has Meteora DLMM pools. Their price is too easy to move."); return out; }
   const raw = pools.reduce((s, p) => s + p.liquidityUsd, 0), deepest = backed[0];
-  const thin = (n: number) => no(`This token's pools hold ${usd(n)}${n < raw ? " that counts (what is there on both sides near the price, at most twice the smaller side)" : ""}. A market needs at least ${usd(cfg.minLiquidityUsd)}, because a thin pool lets one person move the price.${pools.length < f.pools.length ? " Meteora DLMM pools do not count yet." : ""}`);
+  const thin = (n: number) => no(`${n < raw ? `Only ${usd(n)} of the ${usd(raw)} in this token's pools counts: what is there on both sides, near the price.` : `This token's pools hold only ${usd(n)}.`} A market needs at least ${usd(cfg.minLiquidityUsd)}.${pools.length < f.pools.length ? " Meteora DLMM pools do not count yet." : ""}`);
   if (!deepest) {
     if (raw < cfg.minLiquidityUsd) thin(total(pools));
-    else no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} on each side (the token, and SOL, USDC or USDT) at its price and within 25% of it, so one person could set the price.`);
-  } else if (!onPrice(deepest) && !outweighed) no(`The deepest pool's price is ${((Math.abs(deepest.priceUsd - ref!.priceUsd) / ref!.priceUsd) * 100).toFixed(1)}% away from the pools a market would read, and they do not hold more than what disagrees with them. A market needs them within ${cfg.maxDisagreement * 100}%. Try again when the pools agree.`);
+    else no(`No pool holds at least ${usd(cfg.minQuoteSideUsd)} on each side near the price, so one person could move it.`);
+  } else if (!onPrice(deepest) && !outweighed) no(`This token's pools show different prices: the largest is ${((Math.abs(deepest.priceUsd - ref!.priceUsd) / ref!.priceUsd) * 100).toFixed(1)}% away from the others. They have to be within ${cfg.maxDisagreement * 100}%. Try again when they agree.`);
   else if (liquidityUsd < cfg.minLiquidityUsd) thin(liquidityUsd);
-  if (usable.length && !first) no("The trading fee of this token's pools could not be read, so no price can come from them. Try again later.");
-  if (ageHours === null) no(`The age of this token's pools could not be read. A market needs a pool at least ${cfg.minAgeHours} hours old.`);
-  else if (ageHours < cfg.minAgeHours) no(`This token's oldest pool is ${hours(ageHours)} old. A market needs at least ${cfg.minAgeHours} hours of trading first.`);
+  if (usable.length && !first) no(FEE_UNREAD);
+  if (ageHours === null) no(AGE_UNREAD);
+  else if (ageHours < cfg.minAgeHours) no(`This token is too new. Its oldest pool is ${hours(ageHours)} old; a market needs at least ${cfg.minAgeHours} hours.`);
   // what the market starts at: its own first pool's price (none: a reason above says why)
   const price = picked[0]?.priceUsd ?? ref?.priceUsd;
   if (price === undefined) return out;
   const unit = pickUnitExp(price);
-  if (unit === null) no(`One million of this token is worth $${(price * 1e6).toPrecision(2)}. That is too small for a market to price.`);
-  else if (price * 10 ** -unit > MAX_PRICE_ATOMS) no(`One token is worth ${usd(price)}, more than a market can price.`);
+  if (unit === null) no(`This token's price is too small for a market: a million of them are worth $${(price * 1e6).toPrecision(2)}.`);
+  else if (price * 10 ** -unit > MAX_PRICE_ATOMS) no(`This token's price is too high for a market: one is worth ${usd(price)}.`);
   out.unitExp = unit;
   if (!out.reasons.length && out.oiCapUsd < LEAST_MARKET_CAP_USD) no(TOO_LITTLE);
   if (out.reasons.length) return out;

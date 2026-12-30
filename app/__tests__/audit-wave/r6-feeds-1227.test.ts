@@ -79,7 +79,7 @@ describe("2: a pool that is moved for a moment, and a feed that runs", () => {
   });
   it("a feed whose own price is off is refused as before, and one that sleeps is still held to the 2%", async () => {
     const t = await made(GOOD); later(HOUR); pushed(t.mint, 0.0107); expect(await ask(t.mint, "4.4.4.4")).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/more than 5% from the price/)] });
-    const s = await made(GOOD); later(HOUR); priced(s.mint, s.pools[1]!, 0.01021); expect(await ask(s.mint, "4.4.4.5")).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/more than 2% from/)] });
+    const s = await made(GOOD); later(HOUR); priced(s.mint, s.pools[1]!, 0.01021); expect(await ask(s.mint, "4.4.4.5")).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/do not agree with its other pools, or with each other, right now/)] });
   });
 });
 

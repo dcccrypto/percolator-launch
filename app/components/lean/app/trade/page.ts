@@ -22,13 +22,16 @@ import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { isCreator, useOrderedMarkets, usePositions } from "../shared";
 import { shortKey } from "../ui";
 import { useNamed } from "../pages/portfolio/names";
+import { NAMELESS, UNNAMED } from "@/lib/engine/addons/views/market-names";
 import { marketInPath } from "../terminal/open-market";
+import { openingItem } from "@/lib/engine/addons/launcher/just-launched";
+import { OPENING_LATE_MS } from "./OpeningTicket";
 
 /** a market that is not in the list yet (launched a moment ago) is looked for this often and this many times, then with the list's own slow poll */
 export const LOOK_EVERY_MS = 3_000;
 export const LOOK_TRIES = 10;
 /** true while a market named in the address is missing from the list and still being looked for */
-function useLookFor(address: string | null, refresh: () => Promise<void>): boolean {
+function useLookFor(address: string | null, refresh: () => Promise<void> | void): boolean {
   const read = useRef(refresh);
   read.current = refresh;
   const [given, setGiven] = useState<string | null>(null);
@@ -37,7 +40,7 @@ function useLookFor(address: string | null, refresh: () => Promise<void>): boole
     let alive = true, timer: ReturnType<typeof setTimeout> | undefined, tries = 0;
     const next = () => { timer = setTimeout(() => void look(), LOOK_EVERY_MS); };
     const look = async () => {
-      if (document.visibilityState !== "hidden") { tries++; await read.current().catch(() => {}); }
+      if (document.visibilityState !== "hidden") { tries++; await Promise.resolve(read.current()).catch(() => {}); }
       if (!alive) return;
       if (tries >= LOOK_TRIES) setGiven(address); else next();
     };
@@ -47,16 +50,16 @@ function useLookFor(address: string | null, refresh: () => Promise<void>): boole
   return !!address && given !== address;
 }
 
-/** what stands at an address that no list has: a market of this exchange that is not in the list yet, or nothing of ours (one of another exchange is none here: no page of this app reads it). undefined = not read yet, null = it could not be read */
+/** what stands at an address that no list has: a market of this exchange that is not in the list yet, or nothing of ours (one of another exchange is none here: no page of this app reads it). undefined = not read yet, "unread" = it could not be read (asked again), null = this page has nothing to read it with */
 export type There = "nothing" | "new";
 export async function readThere(ctx: AddonsContext, address: string): Promise<There> {
   const a = await ctx.conn.getAccountInfo(new PublicKey(address), "confirmed"), { programs, dex } = ctx.lean.deployment;
   if (!a || !a.owner.equals(programs.percolator)) return "nothing";
   try { return parseMarket(Buffer.from(a.data)).dex.equals(dex) ? "new" : "nothing"; } catch { return "nothing"; }
 }
-function useAt(ctx: AddonsContext | null, address: string | null): There | null | undefined {
+function useAt(ctx: AddonsContext | null, address: string | null): There | "unread" | null | undefined {
   const r = useSWR(ctx && address ? ["market-at", address] : null, () => readThere(ctx!, address!), { revalidateOnFocus: false });
-  return r.data ?? (!ctx || r.error ? null : undefined);
+  return r.data ?? (!ctx ? null : r.error ? "unread" : undefined);
 }
 
 /** an adapter that is not there this long after the page started is not coming soon */
@@ -100,15 +103,19 @@ export function useTradePage(marketProp?: string) {
   const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, lookOnly ? null : it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
   const row = usePositions().rows?.find((r) => r.key === it?.address.toBase58()), entry = row?.entry ?? null;
   // a market made a moment ago is in the list before its pool is (just-launched.ts): it is looked for until the pool is there too
-  const looking = useLookFor(want && (it === null || it?.trading?.stage === "no-risk") ? want : null, m.refresh);
+  const looking = useLookFor(want && (it === null || it?.trading?.stage === "no-risk") ? want : null, m.look ?? m.refresh);
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
   const mine = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want)), live = it && !mine.some((x) => x.address.equals(it.address)) ? [...mine, it] : mine;
   // a market off the list has its token's name and picture here too, as on /markets, never its address. `drawn` is for pictures and names only: an order is made from the market as it was read
-  const named = useNamed(app.addons.ctx, m.items, NONE), plain = (x: MarketItem) => !!x.asset || !!x.official;
+  const named = useNamed(app.addons.ctx, m.items, it === null && want ? [want] : NONE), plain = (x: MarketItem) => !!x.asset || !!x.official;
   const nameOf = (x: MarketItem) => (plain(x) ? m.nameOf(x) : named(x.address.toBase58()).name);
   const drawn = (x: MarketItem): MarketItem => { const mint = plain(x) || x.mint ? null : named(x.address.toBase58()).mint; return mint ? { ...x, mint } : x; };
-  const name = it ? nameOf(it) : want ? shortKey(want) : "Trade";
+  // a market whose vault and limits have not reached this page: one this page launched (just-launched.ts), or one that the chain has at this address and the list does not have yet. With what is known of it, the real page is drawn
+  const own = !!it?.opening, unlisted = it === null && !!want && (there === "new" || (there === null && looking)), known = unlisted ? named(want!) : null, token = known?.name === NAMELESS || known?.name === UNNAMED ? null : known;
+  const opening = useMemo(() => (own ? it! : unlisted ? openingItem(new PublicKey(want!), { label: token?.name ?? shortKey(want!), asset: token?.name ?? null, ...(token?.mint ? { mint: token.mint, unitExp: token.per === 1n ? -6 : token.per === 1_000n ? -9 : token.per === 1_000_000n ? -12 : null } : {}) }) : null), [own, it, unlisted, want, token?.name, token?.mint, token?.per]); // eslint-disable-line react-hooks/exhaustive-deps
+  const late = useAfter(!!opening, OPENING_LATE_MS);
+  const name = it ? nameOf(it) : opening ? opening.label : want ? shortKey(want) : "Trade";
   const liveOf = useLivePrices(it ? [it] : []), now = it ? liveOf(it) : undefined, title = it && now ? `${name} ${tokenPxText(now.px, tokensPer(it))} | Percolator` : null;
   useEffect(() => { if (title) document.title = title; }, [title]);
-  return { app, m, w, valid, want, unanswered, it, there, lookOnly, buys, setBuys, seat, row, entry, looking, live, name, nameOf, drawn, now };
+  return { app, m, w, valid, want, unanswered, it, opening, own, late, there, lookOnly, buys, setBuys, seat, row, entry, looking, live, name, nameOf, drawn, now };
 }

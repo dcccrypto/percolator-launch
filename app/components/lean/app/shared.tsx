@@ -57,6 +57,7 @@ export function fundingText(it: MarketItem, hours: 1 | 8 = 8): string {
 }
 
 export const maxLevText = (it: MarketItem): string => {
+  if (it.opening) return "–";
   if (it.limits) return `${(Number(it.limits.maxLevX100) / 100).toFixed(it.limits.maxLevX100 % 100n === 0n ? 0 : 1)}×`;
   if (it.margins && it.margins.imBps > 0n) return `${Math.floor(10_000 / Number(it.margins.imBps))}×`;
   return "–";
@@ -147,7 +148,7 @@ export function useLiquidations(f: { market?: string | null; portfolio?: string 
       if (out.some((o) => o.signature === e.signature)) continue;
       const op = (e.detail as { op?: unknown } | undefined)?.op;
       if (op !== "Liquidate" && e.kind !== "liquidation") continue;
-      const ps = Array.isArray((e.detail as { portfolios?: unknown }).portfolios) ? ((e.detail as { portfolios: unknown[] }).portfolios.filter((x) => typeof x === "string") as string[]) : [];
+      const named = (e.detail as { portfolios?: unknown } | undefined)?.portfolios, ps = Array.isArray(named) ? (named.filter((x) => typeof x === "string") as string[]) : e.kind === "liquidation" && e.subject ? [e.subject] : [];
       if (f.portfolio && !ps.includes(f.portfolio) && e.subject !== f.portfolio) continue;
       out.push({ signature: e.signature, market: e.slab_address, at: (e as { block_time?: string }).block_time ?? e.created_at, portfolios: ps });
     }

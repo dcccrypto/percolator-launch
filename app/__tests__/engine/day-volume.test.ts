@@ -15,14 +15,14 @@ describe("24 h volume", () => {
     expect(dayVolume([t("A", h(1)), t("A", h(30))], NOW, 2)).toEqual({ A: 100 });
   });
   it("a trade that cannot be counted, a failed answer or no indexer: not known, never a smaller number", async () => {
-    expect(dayVolume([t("A", h(1)), t("A", "?")], NOW)).toBeNull(); expect(dayVolume([t("A", h(1), "x")], NOW)).toBeNull(); expect(dayVolume({}, NOW)).toBeNull();
+    expect(dayVolume([t("A", h(1)), t("A", "?")], NOW)).toBeNull(); expect(dayVolume([t("A", h(1), "x")], NOW)).toEqual({ A: null }); expect(dayVolume({}, NOW)).toBeNull();
     expect(await readDayVolume(null)).toBeNull();
     expect(await readDayVolume("http://x", async () => new Response("", { status: 503 }))).toBeNull();
     const indexer = (health: unknown, code = 200) => async (u: RequestInfo | URL) => (String(u).endsWith("/health") ? Response.json(health, { status: code }) : Response.json({ trades: [] }));
     expect(await readDayVolume("http://x", indexer({ status: "ok", behind: false }))).toEqual({}); // a healthy indexer without trades: a real zero
     expect(await readDayVolume("http://x", indexer({ status: "stale" }, 503))).toBeNull();
     expect(await readDayVolume("http://x", indexer({ status: "ok", behind: true }))).toBeNull();
-    expect(dayVolume([{ ...t("A", h(1)), price: null }], NOW)).toBeNull();
+    expect(dayVolume([{ ...t("A", h(1)), price: null }], NOW)).toEqual({ A: null });
     expect(await readDayVolume("http://x", async () => { throw new Error("down"); })).toBeNull();
   });
 });

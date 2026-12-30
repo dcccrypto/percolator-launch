@@ -66,6 +66,10 @@ describe("Enable trading on /trade", () => {
     expect(byId(`enable-state-${id}`).textContent).toBe("Open. Vault 1000 USDC");
     expect(screen.queryByTestId(`enable-submit-${id}`)).toBeNull();
   });
+  it("an emptied vault: said that what goes in first fills up the start and stays; before the first opening there is nothing to fill up", () => {
+    const at = (stage: "no-liquidity" | "no-risk") => { render(<EnableTradingBox item={item(stage)} id={id} busy={false} connected wallet={creator} onEnable={() => {}} />); const t = byId(`enable-lock-${id}`).textContent; cleanup(); return t; };
+    expect(at("no-liquidity")).toContain("What you add first fills up what you started with, and stays in too."); expect(at("no-risk")).not.toContain("fills up");
+  });
   it("a market without a setup state (base deployment market) is not blocked", async () => {
     await show({ ...item("ready", { bySeat: true, status: 0 }), trading: undefined, creator: null }, creator); fireEvent.change(byId("seat-money"), { target: { value: "10" } });
     expect(byId("seat-submit")).toBeEnabled();

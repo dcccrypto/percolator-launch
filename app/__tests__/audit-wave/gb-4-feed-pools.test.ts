@@ -28,7 +28,7 @@ describe("4: a feed whose pools are empty", () => {
     const { mint, pools } = w.add({ pools: [{ dex: "ps", liq: 16_000 }, { dex: "rc", liq: 70_000, ageH: 30 }, { dex: "r4", liq: 65_000, ageH: 30 }] }); c.fund(mint);
     expect((await ask(mint)).status).toBe("created"); return { mint, own: pools[0]!, theirs: pools.slice(1) };
   };
-  const WHY = { status: "refused", reasons: [expect.stringMatching(/reads pools of which too many hold less than \$5,000 on a side now, and a feed keeps its pools for good\. .*cannot get a new market for now\.$/)] };
+  const WHY = { status: "refused", reasons: [expect.stringMatching(/^Too many of the pools this token's price is read from hold less than \$5,000 on a side now, so one person could move the price\.$/)] };
   it.each(["emptied", "gone from every list"])("%s: said at once, in the quote and the press, and nothing is sent", async (how) => {
     const { mint, own, theirs } = await made(), n = c.sent.length;
     if (how === "emptied") theirs.forEach((p) => change(mint, p, 0.01)); else { w.pairs.set(mint, (w.pairs.get(mint) as Pair[]).filter((p) => p.pairAddress === own)); resetCollectCache(); }
@@ -47,7 +47,7 @@ describe("5: a deeper pool that is off the price", () => {
     const { v, at } = await verdict([...own, off(62_000, by)]); expect(v.status).toBe("ok"); expect(v.pools.map((p) => p.pool)).toEqual(at.slice(0, 2)); expect(v.liquidityUsd).toBe(110_000);
   });
   it("never a price that has less behind it than what disagrees with it", async () => {
-    expect((await verdict([...own, off(110_000)])).v.reasons[0]).toMatch(/deepest pool's price is .* away from the pools a market would read/); // as much as both
+    expect((await verdict([...own, off(110_000)])).v.reasons[0]).toMatch(/pools show different prices: the largest is .* away from the others/); // as much as both
     expect((await verdict([...own, off(62_000), off(62_000)])).v.status).toBe("refused"); // two that are off, together
     expect((await verdict([own[0]!, off(62_000)])).v.status).toBe("refused"); // one pool alone
     expect((await verdict([own[0]!, { dex: "rc", liq: 14_000 }, off(62_000)])).v.status).toBe("refused"); // a second one too small to be a source
@@ -80,7 +80,7 @@ describe("F37: the token's own pools decide, Jupiter's number stops nothing", ()
   it("a sleeping feed whose two pools have parted is not woken: the servers would post nothing", async () => {
     const { mint, pools } = w.add({ pools: two }); c.fund(mint); expect((await ask(mint)).status).toBe("created");
     reprice(mint, pools[1]!, 1.03); sleep(); const n = c.sent.length;
-    expect(await ask(mint)).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/more than 2% from .* from each other/)] }); expect(c.sent).toHaveLength(n);
+    expect(await ask(mint)).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/do not agree with its other pools, or with each other, right now/)] }); expect(c.sent).toHaveLength(n);
   });
   it("of three the servers take the middle one, so one that has parted does not keep the feed asleep", async () => {
     const { mint, pools } = w.add({ pools: [...two, { dex: "r4", liq: 45_000, price: 0.01 }] }); c.fund(mint); expect((await ask(mint)).status).toBe("created");
