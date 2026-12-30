@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-/** The start page's list of trending tokens names its figures at the top, as the live markets above it do; the create page's short list stays as it is. */
+/** The start page's list of trending tokens names its figures at the top, as the live markets above it do; so does the create page's short list. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { SWRConfig } from "swr";
@@ -30,8 +30,9 @@ describe("trending tokens without a market: names of the columns", () => {
     expect(screen.getByTestId("trending-heads")).toBeTruthy();
     answer([]); await vi.waitFor(() => expect(screen.queryByTestId("trending-heads")).toBeNull());
   });
-  it("the create page's short list has no names", async () => {
+  it("the create page's short list names them too, and no row says it a second time", async () => {
     look.tokens.mockResolvedValue([token]); show(true);
-    expect((await screen.findByTestId(`trending-${mint}`)).textContent).toContain("pool"); expect(screen.queryByTestId("trending-heads")).toBeNull();
+    expect((await screen.findByTestId(`trending-${mint}`)).textContent).not.toContain("pool");
+    expect(screen.getByTestId("trending-heads").textContent).toBe("TokenPrice/24hLiquidity");
   });
 });
