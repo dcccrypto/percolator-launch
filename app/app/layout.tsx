@@ -23,7 +23,7 @@ import {
 import dynamic from "next/dynamic";
 import { ChromeGate } from "@/components/layout/ChromeGate";
 import { JsonLd } from "@/components/seo/JsonLd";
-import { SITE_URL, TEST_MONEY, shareImages } from "@/lib/seo";
+import { SHARE_IMAGES, SITE_URL, TEST_MONEY } from "@/lib/seo";
 import { organizationSchema, websiteSchema } from "@/lib/structured-data";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { VercelAnalytics } from "@/components/analytics/VercelAnalytics";
@@ -76,14 +76,14 @@ export const metadata: Metadata = {
     description: shareLine,
     type: "website",
     locale: "en_US",
-    ...shareImages,
+    images: SHARE_IMAGES,
   },
   twitter: {
     card: "summary_large_image",
     site: "@PercolatorTrade",
     title: shareTitle,
     description: shareLine,
-    ...shareImages,
+    images: SHARE_IMAGES,
   },
   robots: {
     index: true,

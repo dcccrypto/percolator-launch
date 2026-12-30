@@ -16,7 +16,7 @@ export function chainsOf(adapter: unknown, address: string | undefined): readonl
 export function wrongNetwork(chains: readonly string[] | null, net: string): string | null {
   const ours = `solana:${net}`;
   if (!chains || chains.includes(ours)) return null;
-  return `Your wallet is on ${nameOf(chains.includes("solana:mainnet") ? "solana:mainnet" : chains[0]!)}. This site runs on ${nameOf(ours)}${net === "devnet" ? ", with test money" : ""}. Switch the wallet to ${nameOf(ours)} in its settings, then connect again.`;
+  return `Your wallet is on ${nameOf(chains.includes("solana:mainnet") ? "solana:mainnet" : chains[0]!)}. This site runs on ${nameOf(ours)}${net === "devnet" ? ", with test money" : ""}. Switch the wallet to ${nameOf(ours)} in its settings and connect again, or use another wallet.`;
 }
 /** not known: the account is for devnet and for Mainnet, and the wallet does not say which it stands on */
 export const mayBeOnMainnet = (chains: readonly string[] | null, net: string): boolean => net === "devnet" && !!chains?.includes("solana:devnet") && chains.includes("solana:mainnet");

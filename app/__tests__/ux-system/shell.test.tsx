@@ -10,7 +10,7 @@ vi.mock("@/lib/config", async (o) => ({ ...(await o<object>()), getNetwork: () =
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({ useLeanAccount: () => h.account }));
 
 import { Shell } from "@/components/lean/shell/Shell";
-import { chainsOf } from "@/components/lean/shell/WrongNetwork";
+import { chainsOf } from "@/lib/wallet-chains";
 import { PageFault } from "@/components/lean/shell/Fault";
 import { setShellStatus, statusWords } from "@/components/lean/shell/status";
 import { setRuntimeIncident } from "@/lib/maintenance";
@@ -23,7 +23,7 @@ describe("the frame", () => {
   it("the trade page is the window: nothing scrolls outside it and nothing stands under it but the status line", () => {
     h.path = "/trade/abc"; page(); expect(screen.getByTestId("shell").dataset.frame).toBe("terminal"); expect(screen.getByTestId("shell").className).toContain("h-dvh"); expect(screen.queryByTestId("lean-beta-footnote")).toBeNull(); expect(screen.getByTestId("shell-risk").textContent).toBe("Test money only, no real money. Not audited: you can lose all of it.");
   });
-  it("another page scrolls, and says the risk at its end on a phone", () => { page(); expect(screen.getByTestId("shell").dataset.frame).toBe("page"); expect(screen.getByTestId("lean-beta-footnote").textContent).toMatch(/not audited/); });
+  it("another page scrolls, and says the risk at its end on a phone", () => { page(); expect(screen.getByTestId("shell").dataset.frame).toBe("page"); expect(screen.getByTestId("lean-beta-footnote").textContent).toMatch(/Not audited: you can lose all of it\./); });
   it("a page with its own screen has no frame", () => { h.path = "/locked"; page(); expect(screen.queryByTestId("shell")).toBeNull(); expect(screen.getByTestId("in")).toBeTruthy(); });
   it("where one is, is marked in both bars; their names differ", () => {
     h.path = "/portfolio"; page();

@@ -24,11 +24,11 @@ export const SITE_URL = lean ? leanSite(process.env.NEXT_PUBLIC_LEAN_SITE_URL) :
 export const TEST_MONEY = lean && getNetwork() === "devnet" ? " Solana devnet, test money only." : "";
 
 /**
- * The picture of a shared link, by its full address. Left to Next, a preview deployment (which is what the public name points to) gives the address of the deployment itself, a host nobody knows and that may ask
- * for a login; and a page that has words of its own loses the start page's picture. The older engine keeps what Next makes of the picture's file.
+ * The picture of a shared link, by its full address. Left to Next (a file app/opengraph-image.tsx), a preview deployment (which is what the public name points to) gives the address of the deployment itself, a host
+ * nobody knows and that may ask for a login. On the Lean app every page names it, else a page that has words of its own loses it.
  */
-export const SHARE_IMAGES = lean ? [{ url: `${SITE_URL}/opengraph-image`, width: 1200, height: 630, alt: `Percolator: trade Solana tokens with leverage, or launch a market for one.${TEST_MONEY}` }] : undefined;
-export const shareImages = SHARE_IMAGES ? { images: SHARE_IMAGES } : {};
+export const SHARE_IMAGES = [{ url: `${SITE_URL}/opengraph-image`, width: 1200, height: 630, alt: `Percolator: trade Solana tokens with leverage, or launch a market for one.${TEST_MONEY}` }];
+const shareImages = lean ? { images: SHARE_IMAGES } : {};
 export const TWITTER_HANDLE = "@PercolatorTrade";
 
 type PageMetaOpts = {

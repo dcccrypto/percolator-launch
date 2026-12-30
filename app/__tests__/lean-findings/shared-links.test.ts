@@ -1,6 +1,8 @@
 // @vitest-environment node
 /** What somebody sees of a link to this site before they open it: the title, the words, the picture and the address, as Next itself makes them on the kind of deployment the public name points to (a Vercel preview). */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import type { Metadata } from "next";
 vi.mock("next/font/local", () => ({ default: () => ({ variable: "" }) }));
 const kept = vi.hoisted(() => ({ file: null as unknown }));
@@ -57,10 +59,14 @@ describe("the card of a shared link", () => {
     const { leanSite } = await import("@/lib/seo");
     expect(leanSite("https://percolator-test-build-new.vercel.app/x?y")).toBe("https://percolator-test-build-new.vercel.app"); for (const bad of ["", undefined, "devnet", "javascript:alert(1)"]) expect(leanSite(bad)).toBe(HOST);
   });
-  it("on Mainnet nothing speaks of test money, and the older engine keeps its address, its words and Next's own picture", async () => {
+  it("on Mainnet nothing speaks of test money, and the older engine keeps its address, its words and its picture", async () => {
     vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", "mainnet"); vi.resetModules(); expect(JSON.stringify([await market(WIF), (await pages["/create"]()).metadata, (await pages["/"]()).metadata])).not.toMatch(/test money|devnet[,.]/i);
     vi.stubEnv("NEXT_PUBLIC_PERCOLATOR_ENGINE", ""); vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", "devnet"); vi.resetModules();
     const root = (await pages["/"]()).metadata, create = (await pages["/create"]()).metadata; expect(String(root.metadataBase)).toBe("https://percolator.trade/"); expect(create.title).toBe("Launch a Perpetual Market");
-    for (const m of [root, create]) { expect(m.openGraph).not.toHaveProperty("images"); expect(m.twitter).not.toHaveProperty("images"); }
+    expect((await tags(root, root.metadataBase as URL)).og).toEqual(["https://percolator.trade/opengraph-image"]); expect(create.openGraph).not.toHaveProperty("images"); expect(create.twitter).not.toHaveProperty("images");
+  });
+  it("the picture is a route and no picture FILE of Next: such a file wins over the words of the start page and brings the deployment's own address back", async () => {
+    expect(readdirSync(join(process.cwd(), "app"), { recursive: true }).map(String).filter((f) => /(^|\/)(opengraph|twitter)-image\d?\.\w+$/.test(f))).toEqual([]);
+    for (const r of [await import("@/app/opengraph-image/route"), await import("@/app/twitter-image/route")]) { const a = await r.GET(); expect(a.status).toBe(200); expect(a.headers.get("content-type")).toBe("image/png"); expect((await a.arrayBuffer()).byteLength).toBeGreaterThan(20_000); }
   });
 });

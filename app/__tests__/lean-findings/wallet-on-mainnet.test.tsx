@@ -113,10 +113,17 @@ describe("a wallet that stands on Mainnet, on the build the site runs (no v2.2 f
   });
 });
 
+describe("a browser that keeps nothing", () => {
+  it("the line can be put away there too, for as long as the page is open", async () => {
+    await connected("solana:mainnet"); vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("no store"); });
+    fireEvent.click(screen.getByTestId("wallet-network-ok")); expect(screen.queryByTestId("wallet-network")).toBeNull();
+  });
+});
+
 describe("a wallet whose account is for Mainnet alone", () => {
   it("reads that it is on Mainnet, and is not asked to sign at all", async () => {
     const { w } = await connected("solana:mainnet", ["solana:mainnet"]);
-    expect(screen.getByTestId("wrong-network").textContent).toMatch(/^Your wallet is on Mainnet\./); expect(screen.queryByTestId("wallet-network")).toBeNull();
+    expect(screen.getByTestId("wrong-network").textContent).toBe("Your wallet is on Mainnet. This site runs on Devnet, with test money. Switch the wallet to Devnet in its settings and connect again, or use another wallet."); expect(screen.queryByTestId("wallet-network")).toBeNull();
     for (const ask of [() => api.signTransaction!(ours(w)), () => api.signAllTransactions!([ours(w)]), () => api.signAndSendTransaction!(ours(w))]) {
       await expect(ask()).rejects.toThrow(/Your wallet is on Mainnet\..*Nothing was signed\./);
       // and the order box and the launch page say it in the same words
