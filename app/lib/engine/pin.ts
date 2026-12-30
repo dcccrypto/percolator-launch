@@ -95,7 +95,7 @@ export function addonRoles(d: Record<string, any>): Record<string, string> {
   (d.launcher?.older ?? []).forEach((c: PublicKey, i: number) => put(`launcher.older.${i}`, c));
   put("feedRelay", d.feedRelay); put("relayRoot", d.relayRoot);
   put("pyth.pushProgram", d.pyth?.pushProgram); put("pyth.receiver", d.pyth?.receiver);
-  put("risk.program", d.risk?.program);
+  put("risk.program", d.risk?.program); put("openingStake.program", d.openingStake?.program);
   (d.risk?.cfgs ?? []).forEach((c: PublicKey, i: number) => put(`risk.cfgs.${i}`, c));
   for (const [sym, f] of Object.entries(d.pyth?.feeds ?? {}) as [string, { pda?: PublicKey; feedId?: string }][]) {
     put(`pyth.feeds.${sym}.pda`, f.pda);

@@ -32,6 +32,9 @@ export interface AddonDeployment {
   risk?: { program: PublicKey; cfgs?: PublicKey[] };
   /** PushFeed: prices of tokens without a Pyth feed. `set` = its pusher set, `registrar` = who may halt such a market's relay (never its creator). Absent = only the deployment's own markets */
   pushFeed?: { program: PublicKey; set: PublicKey; registrar?: PublicKey };
+  /** OpeningStake: holds a creator's opening stake until the market is resolved (launcher/lock.ts). `fromSlot`: a token's market launched in this slot or later is listed only with such a stake in it;
+   *  absent = launches use the lock, and nothing is taken off a list. No program = launches make a plain deposit, as before */
+  openingStake?: { program: PublicKey; fromSlot?: bigint };
   /** the three price servers that fill signed orders against the pools (lib/engine/addons/seat); absent = orders go through the wallet */
   orderServers?: string[];
 }
@@ -58,6 +61,14 @@ const rec = (v: unknown, what: string): Rec => { if (!v || typeof v !== "object"
 const progId = (programs: Rec, name: string): PublicKey | undefined => (programs[name] == null ? undefined : pk(rec(programs[name], `programs.${name}`).id, `programs.${name}.id`));
 const single = (singletons: Rec, name: string): PublicKey | undefined => (singletons[name] == null ? undefined : pk(singletons[name], `singletons.${name}`));
 
+/** a slot written as a number or as digits; anything else is a manifest that nobody checked */
+const slotOf = (v: unknown, what: string): bigint | undefined => {
+  if (v === undefined || v === null) return undefined;
+  if ((typeof v === "number" && Number.isSafeInteger(v) && v >= 0) || (typeof v === "string" && /^\d{1,19}$/.test(v))) return BigInt(v);
+  throw new Error(`add-on manifest: ${what} must be a slot number`);
+};
+const stakeLock = (program: PublicKey | undefined, from: unknown, what: string): AddonDeployment["openingStake"] => { const fromSlot = slotOf(from, what); return program ? { program, ...(fromSlot === undefined ? {} : { fromSlot }) } : undefined; };
+
 /** Our add-ons from a stack manifest (schema percolator-lean-stack/1): programs.<name>.id, singletons, pythFeeds. Only the schema major is checked; unknown keys are ignored. */
 export function addonDeploymentFromStack(json: unknown): AddonDeployment {
   const j = rec(json, "manifest");
@@ -82,6 +93,7 @@ export function addonDeploymentFromStack(json: unknown): AddonDeployment {
     pyth,
     risk: risk ? { program: risk } : undefined,
     pushFeed: push && pushSet ? { program: push, set: pushSet, registrar: single(singletons, "relayRegistrar") } : undefined,
+    openingStake: stakeLock(progId(programs, "opening_stake"), j.openingStakeFromSlot, "openingStakeFromSlot"),
     orderServers: orderServersOf(j.orderServers),
   };
 }
@@ -119,6 +131,7 @@ export function addonDeploymentFromManifest(json: unknown): AddonDeployment {
     relayRoot: j.relayRoot == null ? undefined : pk(j.relayRoot, "relayRoot"),
     risk: opt(j.risk, (x) => ({ program: pk(x.program, "risk.program"), cfgs: Array.isArray(x.cfgs) ? x.cfgs.map((c, i) => pk(c, `risk.cfgs[${i}]`)) : undefined })),
     pushFeed: opt(j.pushFeed, (x) => ({ program: pk(x.program, "pushFeed.program"), set: pk(x.set, "pushFeed.set"), registrar: x.registrar == null ? undefined : pk(x.registrar, "pushFeed.registrar") })),
+    openingStake: opt(j.openingStake, (x) => stakeLock(pk(x.program, "openingStake.program"), x.fromSlot, "openingStake.fromSlot")),
     orderServers: orderServersOf(j.orderServers),
   };
 }

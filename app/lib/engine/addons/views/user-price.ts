@@ -51,12 +51,14 @@ export function priceAgeText(p: Pick<TokenPrice, "ageSlots">): string {
 /** the feed and the settings were read, and they cost traders more than the markets of this app may */
 export const DEAR_BLOCK_LINE = "This market is not listed: its terms can cost traders more than this app allows. You cannot open here. You can always close and send your money to your wallet.";
 export const UNLISTED_BLOCK_LINE = "This market is not listed: its settings or its price feed could not be checked. Opening is paused. You can always close and send your money to your wallet.";
+/** the deployment lists a market launched from some slot on only with its creator's stake in a lock (read.ts) */
+export const UNLOCKED_BLOCK_LINE = "This market is not listed: its creator's opening stake is not locked. You cannot open here. You can always close and send your money to your wallet.";
 const SHORT: Record<PriceCheck, string> = { far: "price is catching up", old: "no fresh price", "no-price": "no price", halted: "paused", cap: "full", ended: "ending", asleep: "price is waking up" };
 
 /** The price on chain is old. The price servers may still have one, and then a close fills at once; with the token's pools drained nobody has, and nothing fills. The SDK's "You can close, not open" is not true then */
 export const OLD_PRICE_LINE = "No fresh price on chain right now, so nothing can be opened. You can ask to close: it fills as soon as there is a price.";
 /** why a position cannot be opened on this market now, or null */
-export const openBlockLine = (it: { priceCheck?: PriceCheck; unlisted?: boolean; dear?: boolean }): string | null =>
-  it.priceCheck === "old" ? OLD_PRICE_LINE : it.priceCheck ? RC.REFUSAL_TEXT[it.priceCheck] : it.unlisted ? (it.dear ? DEAR_BLOCK_LINE : UNLISTED_BLOCK_LINE) : null;
+export const openBlockLine = (it: { priceCheck?: PriceCheck; unlisted?: boolean; dear?: boolean; unlocked?: boolean }): string | null =>
+  it.priceCheck === "old" ? OLD_PRICE_LINE : it.priceCheck ? RC.REFUSAL_TEXT[it.priceCheck] : it.unlisted ? (it.dear ? DEAR_BLOCK_LINE : it.unlocked ? UNLOCKED_BLOCK_LINE : UNLISTED_BLOCK_LINE) : null;
 /** the short words a list puts beside a market's name */
 export const marketWarnings = (it: { priceCheck?: PriceCheck; unlisted?: boolean }): string[] => [...(it.priceCheck ? [SHORT[it.priceCheck]] : []), ...(it.unlisted ? ["not listed"] : [])];

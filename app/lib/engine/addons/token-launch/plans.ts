@@ -3,6 +3,8 @@
  *   feed    (only for a token without a price feed) its rent, sent to the feed's address. The server then starts the feed and its pushers find a price
  *   accounts the empty accounts of the record, the market and the receipt of the creator's loss buffer                   (signers: these three)
  *   market  LaunchMarket + the market's loss buffer pool + the creator's deposit in it                                 (signers: the same three)
+ * Where the deployment has the OpeningStake program, `accounts` also makes the creator's lock and lets it take the stake, and `market` puts the stake in through it: the lock owns the receipt then
+ * (launcher/lock.ts). That makes `market` 66 bytes longer, 1,210 of 1,232 with the heap, the limit and the price that every transaction carries: nothing more fits in it.
  *   price   the market's relay account + InitRelay on the feed + the first price                                       (signer: relay)
  *   open    risk controller + the first liquidity (views/enable.ts planOpen)
  * Each of the last three lands once: its accounts can be filled only once, and the money in it travels with them.
@@ -18,6 +20,7 @@ import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
 import { rentFor } from "../../rent";
 import { launchCfg } from "../launcher/earnings";
+import { LOCK_SIZE, approveLock, lockOf, lockStake, openLock } from "../launcher/lock";
 import { isOurBufferPool, type LauncherCfg } from "../launcher/split";
 import type { LaunchKeys } from "./state";
 import { TOKEN_RELAY, TOKEN_TERMS } from "./terms";
@@ -27,6 +30,7 @@ const { launcher: L, feedRelay: F } = companions;
 export interface TokenLaunchEnv {
   launcher: PublicKey; cfgKey: PublicKey; cfg: LauncherCfg; percolator: PublicKey; dex: PublicKey; quoteMint: PublicKey; insuranceModule: PublicKey;
   feedRelay: PublicKey; relayRoot: PublicKey; pushSet: PublicKey; pushFeed: PublicKey; registrar: PublicKey; vault: PublicKey;
+  /** the OpeningStake program: the creator's stake goes in through it. Absent = a plain deposit */ lock?: PublicKey;
 }
 /** `of`: the config of a market that is there; without it the one that new markets get */
 export async function tokenLaunchEnv(ctx: AddonsContext, of?: PublicKey): Promise<TokenLaunchEnv> {
@@ -36,6 +40,7 @@ export async function tokenLaunchEnv(ctx: AddonsContext, of?: PublicKey): Promis
   return {
     launcher: l.program, cfgKey, cfg, percolator: p.percolator, dex: v.dex, quoteMint: v.mint, vault: v.vault, insuranceModule: p.insuranceModule,
     feedRelay, relayRoot: ctx.dep.relayRoot ?? F.deriveRelayRoot(feedRelay)[0], pushSet: pushFeed.set, pushFeed: pushFeed.program, registrar: pushFeed.registrar ?? cfg.protocolOwner,
+    ...(ctx.dep.openingStake ? { lock: ctx.dep.openingStake.program } : {}),
   };
 }
 
@@ -46,22 +51,32 @@ const allocateAt = (a: { payer: PublicKey; at: PublicKey; space: number; owner: 
 ];
 
 /** the rents the transactions need, read ahead: rentFor keeps them */
-export const rentsAhead = (ctx: AddonsContext): void => { for (const n of [L.MARKET_RECORD_SIZE, MARKET_SIZE, F.RELAY_CFG_SIZE, MODULE_INS_RECEIPT_SIZE]) rentFor(ctx.conn, n).catch(() => {}); };
+export const rentsAhead = (ctx: AddonsContext): void => { for (const n of [L.MARKET_RECORD_SIZE, MARKET_SIZE, F.RELAY_CFG_SIZE, MODULE_INS_RECEIPT_SIZE, ...(ctx.dep.openingStake ? [LOCK_SIZE] : [])]) rentFor(ctx.conn, n).catch(() => {}); };
 
 /* ------------------------------------------------------------------ plans */
 export const planFeedRent = (creator: PublicKey, feed: PublicKey, lamports: number): EnginePlan =>
   ({ label: "pay for the price feed", signers: [], instructions: [SystemProgram.transfer({ fromPubkey: creator, toPubkey: feed, lamports })] });
 
 const create = (payer: PublicKey, k: PublicKey, space: number, lamports: number, owner: PublicKey) => SystemProgram.createAccount({ fromPubkey: payer, newAccountPubkey: k, lamports, space, programId: owner });
-export async function planAccounts(ctx: AddonsContext, env: TokenLaunchEnv, a: { creator: PublicKey; keys: LaunchKeys }): Promise<EnginePlan> {
+export async function planAccounts(ctx: AddonsContext, env: TokenLaunchEnv, a: { creator: PublicKey; keys: LaunchKeys; bufAmount: bigint }): Promise<EnginePlan> {
   const { record, market, receipt } = a.keys, [recRent, mktRent, rcptRent] = await Promise.all([L.MARKET_RECORD_SIZE, MARKET_SIZE, MODULE_INS_RECEIPT_SIZE].map((n) => rentFor(ctx.conn, n)));
   return {
     label: "make the market's accounts", signers: [record, market, receipt], created: market.publicKey,
     instructions: [
       create(a.creator, record.publicKey, L.MARKET_RECORD_SIZE, recRent!, env.launcher), create(a.creator, market.publicKey, MARKET_SIZE, mktRent!, env.percolator),
       create(a.creator, receipt.publicKey, MODULE_INS_RECEIPT_SIZE, rcptRent!, env.insuranceModule),
+      ...lockIxs(env, { creator: a.creator, market: market.publicKey, amount: a.bufAmount }),
     ],
   };
+}
+/** the creator's empty lock, and the word that lets it take exactly the stake */
+const lockIxs = (env: TokenLaunchEnv, a: { creator: PublicKey; market: PublicKey; amount: bigint; there?: boolean }): TransactionInstruction[] => !env.lock ? [] : [
+  ...(a.there ? [] : [openLock(env.lock, a)]), approveLock(env.lock, { ...a, source: getAssociatedTokenAddressSync(env.quoteMint, a.creator) }),
+];
+/** The same for a launch whose accounts are there already. It can have been begun before there were locks, and a token account keeps one permission: whatever the wallet allowed since took the place of this one */
+export async function planLockAgain(ctx: AddonsContext, env: TokenLaunchEnv & { lock: PublicKey }, a: { creator: PublicKey; market: PublicKey; amount: bigint }): Promise<EnginePlan> {
+  const now = await ctx.conn.getAccountInfo(lockOf(env.lock, a.market, a.creator), "confirmed");
+  return { label: "get your stake ready to be locked", signers: [], instructions: lockIxs(env, { ...a, there: !!now?.owner.equals(env.lock) }) };
 }
 
 export interface MarketPlanArgs { creator: PublicKey; keys: LaunchKeys; /** the address the market's price will come from; its key signs the price step */ relay: PublicKey; maxOi: bigint; bufAmount: bigint }
@@ -78,19 +93,22 @@ export async function planMarket(ctx: AddonsContext, env: TokenLaunchEnv, a: Mar
   const { record, market, receipt } = a.keys, mkt = market.publicKey;
   return {
     label: "create the market and its insurance fund", signers: [record, market, receipt], created: mkt,
-    instructions: [launchIx(env, a), initPoolIx(env, a.creator, mkt), depositIx(env, { creator: a.creator, market: mkt, receipt: receipt.publicKey, amount: a.bufAmount, minShares: leastShares(null, a.bufAmount) })],
+    instructions: [launchIx(env, a), initPoolIx(env, a.creator, mkt), depositIx(env, { creator: a.creator, market: mkt, receipt: receipt.publicKey, amount: a.bufAmount, minShares: leastShares(null, a.bufAmount), lock: env.lock })],
   };
 }
 /** what cannot be sent in one piece, for the network to look at before the first approval: the accounts and the market, without the buffer */
 export async function planRehearsal(ctx: AddonsContext, env: TokenLaunchEnv, a: Omit<MarketPlanArgs, "bufAmount">): Promise<EnginePlan> {
-  const p = await planAccounts(ctx, env, a); return { ...p, instructions: [...p.instructions.slice(0, 2), launchIx(env, a)] };
+  const p = await planAccounts(ctx, env, { ...a, bufAmount: 0n }); return { ...p, instructions: [...p.instructions.slice(0, 2), launchIx(env, a)] };
 }
 const initPoolIx = (env: TokenLaunchEnv, payer: PublicKey, market: PublicKey) =>
   insInitPool(env.insuranceModule, { payer, market, dex: env.dex, quoteMint: env.quoteMint, percolatorProgram: env.percolator, cooldownSlots: env.cfg.bufCooldown, withdrawDelaySlots: env.cfg.bufDelay, poolKind: 1 });
-const depositIx = (env: TokenLaunchEnv, a: { creator: PublicKey; market: PublicKey; receipt: PublicKey; amount: bigint; minShares: bigint }) => insDeposit(env.insuranceModule, {
-  dex: env.dex, mint: env.quoteMint, vault: env.vault, pool: L.deriveBufferPool(env.insuranceModule, a.market, env.cfg.bufCooldown, env.cfg.bufDelay)[0], receipt: a.receipt, owner: a.creator, market: a.market, percolatorProgram: env.percolator,
-  sourceToken: getAssociatedTokenAddressSync(env.quoteMint, a.creator), amount: a.amount, minShares: a.minShares, freshReceipt: true,
-});
+/** `lock`: through the creator's lock, which then owns the receipt */
+const depositIx = (env: TokenLaunchEnv, a: { creator: PublicKey; market: PublicKey; receipt: PublicKey; amount: bigint; minShares: bigint; lock?: PublicKey }) => {
+  const x = { dex: env.dex, mint: env.quoteMint, vault: env.vault, pool: L.deriveBufferPool(env.insuranceModule, a.market, env.cfg.bufCooldown, env.cfg.bufDelay)[0], receipt: a.receipt, market: a.market, amount: a.amount, minShares: a.minShares };
+  const source = getAssociatedTokenAddressSync(env.quoteMint, a.creator);
+  return a.lock ? lockStake(a.lock, { ...x, creator: a.creator, source, percolator: env.percolator, insuranceModule: env.insuranceModule })
+    : insDeposit(env.insuranceModule, { ...x, owner: a.creator, percolatorProgram: env.percolator, sourceToken: source, freshReceipt: true });
+};
 
 /** the market's loss buffer pool as it is: how many shares it gave out and what they are worth together (atoms). null = not made yet */
 export interface BufferNow { shares: bigint; worth: bigint }
