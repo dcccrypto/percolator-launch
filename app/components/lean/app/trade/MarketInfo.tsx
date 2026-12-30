@@ -64,7 +64,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           {input?.book && <Sub><span data-testid="info-others-close">{OTHERS_CLOSE}</span></Sub>}
           {it.smoothed && <Sub>The price used for closing positions moves a limited step at a time. A short spike is less likely to close yours, but it can.</Sub>}
         </>}>
-          {line !== null ? <>A position can be liquidated once its money is under {pct(line)} of its size. In a fast move nothing may be left of it.{forced ? ` That costs a ${pct(forced)} fee.` : ""}</> : "–"}
+          {line !== null ? <>A position can be liquidated once its money is under {pct(line)} of its size.{forced ? ` That costs a ${pct(forced)} fee.` : ""} In a fast move nothing may be left of it.</> : "–"}
         </Answer>
       </dl>
       {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} /> : null}

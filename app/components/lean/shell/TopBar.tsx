@@ -45,8 +45,8 @@ const NetworkChip: FC = () => {
         <div className="mt-2 flex gap-4"><Link href="/faucet" onClick={close} className="py-1 text-act hover:underline">Get test money</Link><Link href="/earn/risk" onClick={close} className="py-1 text-act hover:underline">Risks</Link></div>
       </div>}
     </Menu>
-    {/* on a phone the way to test money is in sight, not in a menu */}
-    <Link href="/faucet" data-testid="phone-faucet" className={`relative flex h-7 items-center rounded-panel px-1.5 text-label font-medium text-act before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] whitespace-nowrap md:hidden ${ring}`}>Faucet</Link></span>
+    {/* on a phone the way to test money is in sight, not in a menu (under 360 px there is no room: it is behind the chip) */}
+    <Link href="/faucet" data-testid="phone-faucet" className={`relative flex h-7 items-center rounded-panel px-1.5 text-label font-medium text-act before:absolute before:-inset-y-1.5 before:inset-x-0 before:content-[''] whitespace-nowrap md:hidden max-[359px]:hidden ${ring}`}>Faucet</Link></span>
   );
 };
 

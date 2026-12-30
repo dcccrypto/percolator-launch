@@ -71,7 +71,7 @@ describe("money that is not real, and money that can be lost", () => {
 describe("how a position ends", () => {
   it("4: no page says that a spike cannot close a position, or that something is always left of it", () => {
     render(<MarketInfo it={item()} m={{ busy: null } as never} />);
-    expect(text("info-protection")).toMatch(/A position can be liquidated once its money is under [\d.]+% of its size\. In a fast move nothing may be left of it\./);
+    expect(text("info-protection")).toMatch(/A position can be liquidated once its money is under [\d.]+% of its size\.( That costs a [\d.]+% fee\.)? In a fast move nothing may be left of it\./);
     expect(text("info-protection")).toContain("A short spike is less likely to close yours, but it can."); expect(text("lean-smoothing")).toContain("so a short spike moves it less.");
     expect(page()).not.toMatch(/spike cannot|before it can owe/);
   });
