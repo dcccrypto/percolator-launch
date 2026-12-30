@@ -666,6 +666,16 @@ describe("who owns the pools (owners.ts)", () => {
     expect((await ask(deps(at(0.46, 0.19)), mint, "a", true)).status).toBe("refused"); expect((await registerFeed(deps(at(0.44, 0.19)), mint, "a")).status).toBe("refused"); expect(c.sent).toHaveLength(0);
     expect((await registerFeed(deps(at(0.46, 0.19)), mint, "a")).status).toBe("created");
   });
+  it("somebody who has paid needs 18 % to stay without three owners: 17 % is still refused", async () => {
+    const { mint, pools } = w.add({ pools: [{ liq: 900_000 }] }), at = (three: number) => ({ owners: owners({ [pools[0]!]: { one: 0.73, three } }) });
+    expect((await registerFeed(deps(at(0.17)), mint, "a")).status).toBe("refused"); expect(c.sent).toHaveLength(0);
+    expect((await registerFeed(deps(at(0.18)), mint, "a")).status).toBe("created");
+  });
+  it("somebody who has paid needs $22,500 in the pool, not the $25,000 of a quote", async () => {
+    const under = w.add({ pools: [{ liq: 22_400 }] }).mint, at = w.add({ pools: [{ liq: 22_500 }] }).mint;
+    expect((await ask(deps(), at, "a", true)).status).toBe("refused"); expect((await registerFeed(deps(), under, "a")).status).toBe("refused"); expect(c.sent).toHaveLength(0);
+    expect((await registerFeed(deps(), at, "a")).status).toBe("created");
+  });
   describe("a pool that we let in by name (PENGU, by-name.ts)", () => {
     const [[mint, named]] = Object.entries(namedPools()) as [[string, string[]]];
     it("a new feed on it: nobody is asked who owns it. A deeper pool of the same token that one owner can empty stays out", async () => {

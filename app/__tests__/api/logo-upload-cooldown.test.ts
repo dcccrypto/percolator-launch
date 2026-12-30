@@ -14,9 +14,13 @@ vi.mock("@/lib/api-auth", () => ({
   requireAuth: () => true,
   UNAUTHORIZED: new Response("Unauthorized", { status: 401 }),
 }));
+// the market-logo route: an admin, on a market that is on record
+vi.mock("@/lib/admin-secret", () => ({ checkAdminSecret: () => true }));
+const markets = { select: () => markets, update: () => markets, eq: () => markets, single: async () => ({ data: { deployer: null }, error: null }), count: 1 };
 vi.mock("@/lib/supabase", () => ({
   getServerNetwork: () => "devnet",
   getServiceClient: () => ({
+    from: () => markets,
     storage: {
       from: () => ({
         upload: mockUpload,
@@ -71,6 +75,18 @@ describe("logo upload cooldown backwards clock step (#3946)", () => {
     vi.setSystemTime(T0 - 10 * 60_000);
     const afterStepBack = await POST(makePost(mint), { params: Promise.resolve({ mint }) });
     expect(afterStepBack.status).toBe(200);
+  });
+
+  it("the market logo upload: the same 30s, and no lock-out after a backwards clock step", async () => {
+    const { POST } = await import("@/app/api/markets/[slab]/logo/route");
+    const slab = Keypair.generate().publicKey.toBase58();
+    const upload = async () => (await POST(makePost(slab), { params: Promise.resolve({ slab }) })).status;
+
+    expect(await upload()).toBe(200);
+    vi.setSystemTime(T0 + 5_000);
+    expect(await upload()).toBe(429);
+    vi.setSystemTime(T0 - 10 * 60_000);
+    expect(await upload()).toBe(200);
   });
 
   it("createUploadCooldown bounds map size and fails closed on non-finite stamps", async () => {
