@@ -53,6 +53,12 @@ describe("getClientIp fails closed (#3853)", () => {
     expect(await ip("1", "", SPOOF)).toBe(FAIL_CLOSED);
   });
 
+  it("trailing or empty X-Forwarded-For hop fails closed instead of shifting left", async () => {
+    expect(await ip("1", `${SPOOF}, `)).toBe(FAIL_CLOSED);
+    expect(await ip("1", `${SPOOF},`)).toBe(FAIL_CLOSED);
+    expect(await ip("2", `${SPOOF}, , 10.0.0.9`)).toBe(FAIL_CLOSED);
+  });
+
   it("preserves port stripping, IPv6 /64 normalization, and valid multi-hop peeling", async () => {
     expect(await ip("1", `${SPOOF}, ${REAL}:54321`, SPOOF)).toBe(REAL);
     expect(await ip("2", `${SPOOF}, ${REAL}, 10.0.0.9`)).toBe(REAL);

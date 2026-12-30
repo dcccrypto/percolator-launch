@@ -28,7 +28,7 @@ export function getClientIp(req: NextRequest): string {
 
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded) {
-    const ips = forwarded.split(",").map((s) => s.trim()).filter(Boolean);
+    const ips = forwarded.split(",").map((s) => s.trim());
     // Peel PROXY_DEPTH trusted hops from the right; never clamp a short chain to hop 0 (#3853).
     if (ips.length >= PROXY_DEPTH) {
       const candidate = ips[ips.length - PROXY_DEPTH];
