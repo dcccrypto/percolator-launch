@@ -19,13 +19,6 @@ import {
   useWallet,
 } from "@solana/wallet-adapter-react";
 import { SolflareWalletAdapter } from "@solana/wallet-adapter-wallets";
-import {
-  createDefaultAddressSelector,
-  createDefaultAuthorizationResultCache,
-  createDefaultWalletNotFoundHandler,
-  SolanaMobileWalletAdapter,
-} from "@solana-mobile/wallet-adapter-mobile";
-import { isMwaPlatform, mwaCluster } from "@/lib/mobile-wallet-adapter";
 import { Connection, Transaction } from "@solana/web3.js";
 // bs58 v6: default export is the codec object
 import _bs58 from "bs58";
@@ -59,19 +52,6 @@ export const WalletAdapterProviderClient: FC<Props> = ({ children }) => {
       // v2.2 QA NB-2: always name the deployment's network; without it the Solflare SDK assumes mainnet-beta and
       // flags every devnet transaction as "for mainnet" (lib/wallet-adapter-network.ts).
       new SolflareWalletAdapter({ network: walletAdapterNetwork(getConfig().network) }),
-      // #4022: register Android MWA with the deployment cluster so WalletProvider does not
-      // guess mainnet-beta from our same-origin /api/rpc endpoint.
-      ...(isMwaPlatform(globalThis.navigator?.userAgent)
-        ? [
-            new SolanaMobileWalletAdapter({
-              addressSelector: createDefaultAddressSelector(),
-              appIdentity: { uri: typeof location !== "undefined" ? `${location.protocol}//${location.host}` : undefined },
-              authorizationResultCache: createDefaultAuthorizationResultCache(),
-              cluster: mwaCluster(getConfig().network),
-              onWalletNotFound: createDefaultWalletNotFoundHandler(),
-            }),
-          ]
-        : []),
       // TEST ONLY: present only in a build with NEXT_PUBLIC_E2E_TEST_WALLET=1 (the literal below is inlined, so the branch
       // and the require are removed from every other build; scripts/check-bundle-e2e-wallet.mjs proves it).
       ...(process.env.NEXT_PUBLIC_E2E_TEST_WALLET === "1"
