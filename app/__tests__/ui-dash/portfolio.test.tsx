@@ -15,7 +15,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.buffers, readLeft: async () => (h.leftHangs ? new Promise(() => {}) : { left: h.left, unread: h.leftUnread }) }));
 vi.mock("@/lib/engine/addons/views/market-names", async (orig) => ({ ...(await orig<object>()), namesOf: async () => { if (h.noNames) throw new Error("429"); return h.names; } }));
 vi.mock("@/hooks/lean/addons/useSeat", () => ({ useSeat: (_c: unknown, it: { address: PublicKey }) => { h.desks.push(it.address.toBase58()); return h.desk ?? { view: { account: { positions: [{}] } }, status: null }; } }));
-vi.mock("@/components/lean/addons/SeatTicket", () => ({ SeatTicket: () => null, SeatClose: () => <div data-testid="seat-close-stub" />, SeatMoney: () => <div data-testid="seat-money-stub" />, SeatStatusLine: ({ d }: { d: { status: { text: string } | null } }) => (d.status ? <p data-testid="seat-status-stub">{d.status.text}</p> : null) }));
+vi.mock("@/components/lean/addons/SeatTicket", () => ({ SeatTicket: () => null, SeatClose: ({ it }: { it: { unitExp?: number | null } }) => <div data-testid="seat-close-stub" data-unit={String(it.unitExp)} />, SeatMoney: () => <div data-testid="seat-money-stub" />, SeatStatusLine: ({ d }: { d: { status: { text: string } | null } }) => (d.status ? <p data-testid="seat-status-stub">{d.status.text}</p> : null) }));
 vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => null }));
 vi.mock("@/lib/engine/addons/seat/entry", async (o) => ({ ...(await o<object>()), seatEntry: () => h.entry }));
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerTrades: () => ({ rows: h.trades, error: h.tradesError, enabled: true }), useIndexerEvents: () => ({ rows: [], error: null, enabled: true }) }));
@@ -92,6 +92,11 @@ describe("the portfolio", () => {
       show(); await screen.findByTestId("lean-my-markets-list"); expect(after("lean-positions", "lean-portfolio-history")).toBe(true); expect(after("lean-portfolio-history", "lean-my-markets-list")).toBe(first); cleanup();
     }
     vi.unstubAllGlobals();
+  });
+  it.each([["read before", { unitExp: -12, readAt: 1 }, "2,000,000", "-12"], ["read before, without a name then", { unitExp: -9, readAt: 1, asset: null, label: "Market x" }, "2,000", "-9"], ["never read", null, "2", "-6"]] as const)("a list that lacks the market's price relay guesses how it counts (%s): the open close box counts as the row beside it", async (_, first, size, unit) => {
+    const m = market(null, { long: true }), page = () => <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><LeanPortfolio /></SWRConfig>; if (first) { h.items = [{ ...m, ...first }]; const f = render(page()); await screen.findByTestId("lean-position-row"); f.unmount(); }
+    h.items = [{ ...m, unitExp: -6, unitGuess: true, readAt: 2 }]; render(page()); fireEvent.click(await screen.findByTestId("lean-position-close"));
+    expect(screen.getByTestId("lean-position-row").textContent).toContain(size); expect(screen.getByTestId("seat-close-stub").getAttribute("data-unit")).toBe(unit);
   });
   it("shutting the close box gives the keyboard back to the button that opened it", async () => {
     h.items = [market("WIF", { long: true })]; show(); const close = (await screen.findAllByTestId("lean-position-close"))[0]!;
