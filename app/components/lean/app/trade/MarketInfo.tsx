@@ -1,16 +1,15 @@
 "use client";
 
 /**
- * Market info, for a trader: how much liquidity, how much can be traded each way, what leverage and when more, how it is protected, what it costs. The raw rules are one tap away.
+ * Market info, for a trader: first the five answers (MarketAnswers): can I get in, what does it cost, how much can I lose, can I get out, who is behind it. All the rest, with every rule, stands
+ * behind one "Details". Each fact is said once: what the answers say is not in the figures again.
  * The funding and limit updates are sent by the keeper on its own (relay crank and RiskController crank), so only the market's creator is offered them.
  */
 import type { FC, ReactNode } from "react";
-import Link from "next/link";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
-import { fundingLine, fundingLandedLine } from "@/lib/engine/addons/views/funding";
-import { limitsLines, limitsView, withCap, xs, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
+import { fundingLandedLine } from "@/lib/engine/addons/views/funding";
+import { limitsLines, limitsView, EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 import { priceSourceLine, smoothingLine } from "@/lib/engine/addons/views/price-source";
-import { marketLeverage } from "@/lib/engine/addons/seat/leverage";
 import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { CLOSING, OTHERS_CLOSE } from "@/lib/engine/addons/seat/words";
 import { tokenQtyText, tokensPer } from "@/lib/engine/per-token";
@@ -19,57 +18,51 @@ import { BufferAdd } from "../../addons/BufferPanel";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import type { useOrderedMarkets } from "../shared";
-import { shortKey, usd } from "../ui";
 import { withinCore } from "../../addons/seat-ticket/pool";
-import { Button, Fact, Facts, Help, ring } from "../../kit";
+import { Button, Fact, Facts, Icon, ring } from "../../kit";
+import { MarketAddresses } from "./MarketAddresses";
+import { MarketAnswers } from "./MarketAnswers";
+import { MarketFigures } from "./MarketFigures";
+import { answersOf, inputOf } from "./market-answers";
 
 export const pct = (bps: bigint) => `${(Number(bps) / 100).toFixed(2)}%`;
-/** a question and its answer in one line; what stands behind it is one press away */
-const Answer: FC<{ q: string; testid: string; more?: ReactNode; children: ReactNode }> = ({ q, testid, more, children }) => (
-  <div data-testid={testid}>
-    <dt className="flex items-center gap-1.5 text-soft">{q}{more ? <Help label={q.toLowerCase()}>{more}</Help> : null}</dt>
-    <dd className="mt-0.5 text-ink">{children}</dd>
-  </div>
+/** one subject behind "Details": its name and all of what there is to say about it */
+const Part: FC<{ name: string; testid?: string; children: ReactNode }> = ({ name, testid, children }) => (
+  <section data-testid={testid} className="mt-3 text-soft"><h3 className="font-medium text-ink">{name}</h3><div className="mt-0.5 space-y-1">{children}</div></section>
 );
-const Sub: FC<{ children: ReactNode }> = ({ children }) => <span className="mt-1 block first:mt-0">{children}</span>;
 
 export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMarkets> }> = ({ it, m }) => {
   const w = useWalletCompat(), acct = useLeanAccount(), ctx = useLeanApp().addons.ctx;
-  const busy = m.busy !== null, per = tokensPer(it), input = it.limitsInput ? withCap(it.limitsInput, it.tokenPrice) : null, raw = input && input !== it.limitsInput ? limitsView(input) : it.limits, limits = raw && withinCore(raw, it);
+  const busy = m.busy !== null, per = tokensPer(it), input = inputOf(it), raw = input && input !== it.limitsInput ? limitsView(input) : it.limits, limits = raw && withinCore(raw, it);
   const mine = !!w.publicKey && !!it.creator && w.publicKey.equals(it.creator);
-  const worth = (units: bigint) => usd((units * it.markPrice) / 1_000_000n, 0);
-  const lever = input ? marketLeverage(input) : null;
+  const answers = answersOf(it);
   const line = closeLineOf(it);
   /** what an opening needs at the leverage in force (the program refuses less, 1025), and a market whose vault is not read says nothing */ const open = limits?.baseImrBps ?? (it.bySeat ? null : it.margins?.imBps ?? null);
   const fee = it.margins?.tradeFeeBps, spread = limits?.spreadBps, forced = it.coreState?.liqFeeBps;
   return (
-    <div data-testid="lean-market-info" className="p-4 text-body">
+    <div data-testid="lean-market-info" className="p-4 text-body max-md:py-2.5">
       {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox walletBalance={acct.tokenBalance} item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} /></div>}
-      <dl className="grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))]">
-        <Answer q="Vault" testid="info-liquidity" more="A larger vault means more room to trade and more leverage, both only up to the market's limit and what the token's own pools allow.">
-          {input ? <>{usd(input.lpEquity, 0)} takes the other side of your trades</> : "–"}
-        </Answer>
-        <Answer q="How much can be traded now" testid="info-room" more="For all traders together. Your own largest order also depends on your money: the order box shows it.">
-          {limits ? <>Long up to <span className="fig">{worth(limits.roomBuy)}</span> more, short up to <span className="fig">{worth(limits.roomSell)}</span> more</> : "–"}
-        </Answer>
-        <Answer q="Leverage" testid="info-leverage" more={lever?.why}>
-          {lever ? <>Up to {xs(lever.x100).replace("x", "×")}</> : "–"}
-        </Answer>
-        <Answer q="What it costs" testid="info-cost" more={`${SIZE_COST}: ${sizeCostHelp({ terms: input?.cfg })} The order box shows the exact cost before you press.`}>
-          {fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee{input && input.cfg.utilMaxBps > 0n ? `, and a size cost of up to ${pct(input.cfg.utilMaxBps)}` : ""}. To close: no fee, no spread, no size cost. A close fills at the price that is worst for you: the price servers&apos; or the market&apos;s own.</> : "–"}
-          <span data-testid="lean-funding-line" className="block text-soft" title="Paid all the time between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</span>
-        </Answer>
-        <Answer q="Protection" testid="info-protection" more={<>
-          {it.record && <Sub>If a position ever owes more than it has, the market&apos;s insurance fund pays first. If losses use it up, the market closes and everyone is settled.</Sub>}
-          {input?.book && <Sub><span data-testid="info-others-close">{OTHERS_CLOSE}</span></Sub>}
-          {it.smoothed && <Sub>Whether a position is liquidated is checked at the market&apos;s own price, which moves a limited step at a time. A short spike is less likely to close yours, but it can.</Sub>}
-        </>}>
-          {line !== null ? <>A position can be liquidated once its money is under {pct(line)} of its size.{forced ? ` It is then closed ${pct(forced)} worse than the market's price, or at the token's price if that is worse.` : ""} In a fast move nothing may be left of it.</> : "–"}
-        </Answer>
-      </dl>
-      {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} /> : null}
-      <details data-testid="info-advanced" className="mt-3 border-t border-line pt-2 text-label text-soft">
-        <summary className={`min-h-7 cursor-pointer select-none rounded-[3px] pt-1.5 hover:text-ink pointer-coarse:min-h-10 ${ring}`}>Rules and price source</summary>
+      <MarketAnswers it={it} a={answers} />
+      <details data-testid="info-advanced" className="group mt-1 border-t border-line pt-1">
+        <summary data-testid="info-details" className={`flex min-h-8 cursor-pointer select-none list-none items-center gap-1 rounded-[3px] font-medium text-act pointer-coarse:min-h-10 [&::-webkit-details-marker]:hidden ${ring}`}><Icon name="right" size={14} className="transition-transform duration-[120ms] group-open:rotate-90" />Details</summary>
+        <div className="mt-1.5"><MarketFigures it={it} /></div>
+        <Part name="Cost" testid="info-cost">
+          <p>{fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee{input && input.cfg.utilMaxBps > 0n ? `, and a size cost of up to ${pct(input.cfg.utilMaxBps)}` : ""}. To close: no fee, no spread, no size cost. A close fills at the price that is worst for you: the price servers&apos; or the market&apos;s own.</> : "–"}</p>
+          <p>{`${SIZE_COST}: ${sizeCostHelp({ terms: input?.cfg })} The order box shows the exact cost before you press.`}</p>
+        </Part>
+        <Part name="When a position is closed for you" testid="info-protection">
+          <p>{line !== null ? <>A position can be liquidated once its money is under {pct(line)} of its size.{forced ? ` It is then closed ${pct(forced)} worse than the market's price, or at the token's price if that is worse.` : ""} In a fast move nothing may be left of it.</> : "–"}</p>
+          {it.smoothed && <p>Whether a position is liquidated is checked at the market&apos;s own price, which moves a limited step at a time. A short spike is less likely to close yours, but it can.</p>}
+          {input?.book && <p data-testid="info-others-close">{OTHERS_CLOSE}</p>}
+          {it.record && <p>If a position ever owes more than it has, the market&apos;s insurance fund pays first. If losses use it up, the market closes and everyone is settled.</p>}
+        </Part>
+        <Part name="Winning and the vault" testid="info-vault">
+          <p>A gain is paid from what this market holds. It can wait until the losing side has paid, and may not be paid in full.</p>
+          <p>Anyone can create a market. The creator&apos;s vault earns the spread and loses when traders win. The creator cannot take it out while anyone has a position here.</p>
+        </Part>
+        {answers.leverWhy ? <Part name="Leverage" testid="info-leverage"><p>{answers.leverWhy} A larger vault means more room to trade and more leverage, both only up to the market&apos;s limit and what the token&apos;s own pools allow. Your own largest order also depends on your money: the order box shows it.</p></Part> : null}
+        <h3 className="mt-3 font-medium text-ink">Rules and price source</h3>
+        <div className="text-soft">
         <Facts className="py-1">
           <Fact label="Open interest, long / short" help="What traders hold, in tokens. The vault takes the other side of the difference.">{limits ? `${tokenQtyText(limits.usersLong, per, 3)} / ${tokenQtyText(limits.usersShort, per, 3)}` : "–"}</Fact>
           <Fact label="Margin to open / to keep" help="What a position needs when it is opened, more on a crowded side, and what it needs to stay open.">{it.margins ? `${open === null ? "–" : pct(open)} / ${pct(line!)}` : "–"}</Fact>
@@ -85,12 +78,10 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
             <span>Sent automatically; for you as creator, if they ever fall behind.</span>
           </div>
         )}
+        </div>
+        {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} /> : null}
+        <MarketAddresses it={it} />
       </details>
-      <p className="mt-2 flex flex-wrap items-center gap-3 text-label text-soft">
-        <span className="fig">{shortKey(it.address, 6)}</span>
-        {it.creator ? <span>created by <Link className="underline" href={`/trader/${it.creator.toBase58()}`}>{shortKey(it.creator)}</Link></span> : null}
-        <Link className="underline" href={`/analytics/${it.address.toBase58()}`}>Analytics</Link>
-      </p>
     </div>
   );
 };
