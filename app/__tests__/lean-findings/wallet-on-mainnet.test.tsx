@@ -115,8 +115,8 @@ describe("a wallet that stands on Mainnet, on the build the site runs (no v2.2 f
 
 describe("a browser that keeps nothing", () => {
   it("the line can be put away there too, for as long as the page is open", async () => {
-    await connected("solana:mainnet"); vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("no store"); });
-    fireEvent.click(screen.getByTestId("wallet-network-ok")); expect(screen.queryByTestId("wallet-network")).toBeNull();
+    await connected("solana:mainnet"); const set = vi.fn(() => { throw new Error("no store"); }); vi.stubGlobal("localStorage", { getItem: () => null, setItem: set, removeItem: () => {}, clear: () => {} });
+    fireEvent.click(screen.getByTestId("wallet-network-ok")); expect(set).toHaveBeenCalled(); expect(screen.queryByTestId("wallet-network")).toBeNull();
   });
 });
 
