@@ -23,9 +23,9 @@ import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 import { STAKE_SAYS } from "@/lib/engine/addons/views/stake";
 import { readOpening, sharesKept } from "@/lib/engine/addons/views/opening-stake";
 
-/** the wallet launched this market and it runs (shared.tsx holdsOpening): its first stake is not offered back */
+/** the wallet launched this market and it is not resolved (shared.tsx holdsOpening): its first stake is not offered back */
 type Own = boolean | "unknown";
-const LOCKED_SAYS = "This was your stake at market creation and cannot be withdrawn while the market is running.";
+const LOCKED_SAYS = "This was your stake at market creation and cannot be withdrawn until the market has ended and everyone is settled.";
 
 /** one read for all markets on the page (SWR shares it by its key), more often while a waiting time runs */
 /** The header asks this for every wallet on every page, and it is a scan of the whole program. Who has no buffer gets one only by a press of their own, and that reads it again (LeanAppProvider MONEY_READS) */
