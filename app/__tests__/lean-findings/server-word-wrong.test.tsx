@@ -28,18 +28,18 @@ const wrap = ({ children }: { children: ReactNode }) => <SWRConfig value={{ prov
 const NEVER = { kind: "refused", why: "100", text: "x" }, SAID = { kind: "filled", fill: { sig: "dropped", slot: 101n, px: 100n * U, qty: U, exit: false } };
 
 /** what the chain has at 'confirmed'; `answers` is what the servers say, one for each order */
-async function box(answers: object[]) {
+async function box(answers: object[], startHeld = 0n) {
   const program = k(), owner = k(), cfg = k(), market = k(), portfolio = k(), pool = { program, cfg, percolator: k(), dex: k(), market, lpPortfolio: k(), rcPda: k() };
-  const [address] = deriveSeat(program, cfg, owner), chain = { seq: FIRST, held: 0n, slot: 101, down: false }, sent: Order[] = [], filled: Order[] = [];
-  let keys: { place: number; key: PublicKey; end: bigint }[] = [];
+  const [address] = deriveSeat(program, cfg, owner), chain = { seq: FIRST, held: startHeld, capital: 500n * U, slot: 101, down: false }, sent: Order[] = [], filled: Order[] = [];
+  let keys: { place: number; key: PublicKey; end: bigint }[] = [], deposits = 0;
   /** the program's rule: the number has to be the seat's present one, and a fill uses it */
   const land = (o: Order) => { if (o.seq !== chain.seq || BigInt(chain.slot) > o.lastSlot) return false; chain.seq += 1n; chain.held += o.qty; filled.push(o); return true; };
   const view = () => ({ address, seat: { wallet: owner, owner, asked: false, forced: false, askSlot: 0n, askTime: 0n, askQty: 0n, seq: chain.seq, keys, portfolio }, slot: BigInt(chain.slot), at: Date.now(),
-    account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: chain.held ? [{ side: "long", size: chain.held, notional: 100n * U, entry: 100n * U }] : [] } });
+    account: { equity: chain.capital, capital: chain.capital, lockedMargin: 0n, positions: chain.held ? [{ side: "long", size: chain.held, notional: 100n * U, entry: 100n * U }] : [] } });
   const bytes = () => { const b = Buffer.alloc(320); b.writeUInt32LE(0x54534c50, 0); b[5] = 1; b.writeBigUInt64LE(chain.seq, 8); owner.toBuffer().copy(b, 16); cfg.toBuffer().copy(b, 48); portfolio.toBuffer().copy(b, 80); if (keys[0]) { keys[0].key.toBuffer().copy(b, 144); b.writeBigUInt64LE(keys[0].end, 176); } return b; };
   m.readPool.mockResolvedValue({ pool, cfg: {} });
   m.readSeatView.mockImplementation(async () => { if (chain.down) throw new Error("fetch failed"); return view(); });
-  m.runPlan.mockResolvedValueOnce({ signature: "allow", plan: { label: "allow" } });
+  m.runPlan.mockImplementation(async () => { deposits += 1; chain.capital += 100n * U; chain.slot += 1; return { signature: `dep-${deposits}`, plan: { label: "allow" } }; });
   m.wallet = { publicKey: owner, signTransaction: async (t: unknown) => t };
   m.lane = {
     state: () => ({ alive: 3, away: false, slot: 100n, prices: [100n * U, 100n * U], capUsd: 10_000n * U, minUsd: 5n * U }), subscribe: () => () => {}, open: () => () => {}, slot: () => BigInt(chain.slot),
@@ -47,19 +47,20 @@ async function box(answers: object[]) {
   };
   const conn = {
     getAccountInfoAndContext: async () => { if (chain.down) throw new Error("fetch failed"); return { context: { slot: chain.slot }, value: { owner: program, data: bytes() } }; },
-    getSlot: async () => chain.slot, getSignatureStatus: async () => ({ value: { slot: 100 } }), getSignaturesForAddress: async () => [], getTransaction: async () => null,
+    getSlot: async () => chain.slot, getSignatureStatus: async () => ({ value: { slot: chain.slot } }), getSignaturesForAddress: async () => [], getTransaction: async () => null,
   };
   const ctx = { conn, lean: { deployment: { programs: { percolator: pool.percolator }, dex: pool.dex }, accountOf: () => view().account }, dep: { risk: { program }, orderServers: [`ws://word-${market.toBase58()}`] } } as any;
   const item = { riskCfg: cfg, bySeat: true, limitsInput: TERMS, seat: view(), asset: "AAA" } as any;
   tellSeat(seatKey(cfg, owner), view() as any);
   const { result } = renderHook(() => useSeat(ctx, item, async () => {}), { wrapper: wrap });
   await act(async () => { await result.current.enter(0n, true); });
+  deposits = 0; chain.capital = 500n * U;
   keys = [{ place: 0, key: result.current.myKey!, end: 1_000_000n }]; chain.slot++;
   act(() => { tellSeat(seatKey(cfg, owner), view() as any); });
   await waitFor(() => expect(result.current.mayTrade).toBe(true));
-  const buy = () => { let p!: Promise<boolean>; act(() => { p = result.current.trade({ buys: true, qty: U, worst: 105n * U }); }); return p; };
+  const buy = (first?: { amount: bigint }) => { let p!: Promise<boolean>; act(() => { p = result.current.trade({ buys: true, qty: U, worst: 105n * U }, first); }); return p; };
   const pass = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
-  return { desk: () => result.current, chain, sent, filled, land, buy, pass };
+  return { desk: () => result.current, chain, sent, filled, deposits: () => deposits, land, buy, pass };
 }
 
 describe("Buy pressed again after a price server's word that was wrong", () => {
@@ -94,6 +95,17 @@ describe("Buy pressed again after a price server's word that was wrong", () => {
     b.chain.slot += 1; await b.pass(4_000); expect(await one).toBe(false); expect(b.desk().busy).toBeNull(); expect(b.desk().status?.text).toBe(LATE);
     expect(b.land(b.sent[0]!)).toBe(false); expect(b.desk().view?.account.positions).toHaveLength(0);
     const three = b.buy(); await b.pass(4_000); await three; expect(b.sent.map((o) => o.seq)).toEqual([FIRST, FIRST]);
+  });
+
+  it("adding to an open position with a wallet deposit after a lying refusal does not send a second deposit once the first order landed", async () => {
+    const b = await box([NEVER], U); vi.useFakeTimers();
+    const one = b.buy({ amount: 100n * U }); await b.pass(500);
+    expect(b.deposits()).toBe(1); expect(b.sent).toHaveLength(1);
+    b.chain.down = true; await b.pass(4_000); expect(await one).toBe(false); expect(b.desk().busy).toBeNull();
+    expect(b.land(b.sent[0]!)).toBe(true); b.chain.down = false;
+    const two = b.buy({ amount: 100n * U }); await b.pass(6_000); expect(await two).toBe(false);
+    expect(b.desk().status?.text).toMatch(/Your position changed after you pressed/);
+    expect(b.sent).toHaveLength(1); expect(b.deposits()).toBe(1);
   });
 
   it("control: a word that is right leaves the next press free, with the number after it", async () => {
