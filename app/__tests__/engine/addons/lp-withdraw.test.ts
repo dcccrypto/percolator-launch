@@ -349,7 +349,7 @@ describe("what the page says about the lock, beside the button", () => {
 
 describe("the lock rule is shown before the deposit", () => {
   it("any open position holds all of it, with no time limit", () => {
-    expect(beforeDepositLine).toMatch(/whenever nobody has an open position on the market and the price is current\. While someone does, all of it stays in, with no time limit/);
+    expect(beforeDepositLine).toMatch(/whenever nobody has an open position on the market\. While someone does, all of it stays in, with no time limit/);
   });
   it("says that records left behind by finished positions hold it too (the lock counts records, not positions)", () => {
     expect(beforeDepositLine).toMatch(/records? left behind/i);

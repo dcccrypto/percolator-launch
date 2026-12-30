@@ -67,11 +67,11 @@ export const NO_NEW_PRICE = "No new price has come since you asked, so nothing c
 export const POOL_PRICE_OLD = "This market's price is too old to close at, so nothing can fill yet. Nothing was sent. Try again in a few seconds.";
 /** the wallet finished an asked close, and the program ended the ask without a fill */
 export const NOT_SEEN = "Sent and confirmed. The network has not shown your account since: look at it again in a moment.";
-export const PAST_LIMIT = "Your close ended without a fill: the next price was past your limit. Your position is unchanged. You can ask again, with a limit from the price now.";
+export const PAST_LIMIT = "Your close ended without a fill: the next price was more than 10% worse than the market's price, or past your limit. Your position is unchanged. You can ask again, with a limit from the price now.";
 /** an asked close that the chain showed and that is gone, with the position as it was. The chain does not say which of the two it was */
-export const ASK_GONE = "Your close ended without a fill: the next price was past your limit, or it was cancelled in another window. Your position is unchanged. You can ask again, with a limit from the price now.";
+export const ASK_GONE = "Your close ended without a fill: the next price was more than 10% worse than the market's price or past your limit, or it was cancelled in another window. Your position is unchanged. You can ask again, with a limit from the price now.";
 /** the limit of a close, said where no price stands beside the button. It counts from the worse of the token's price and the market's (seat/servers.ts) */
-export const ASK_LIMIT = "It fills at the next price. The limit is 10% past the market's price or the token's price now, whichever is worse for you. If the price moves further, nothing is closed and you can ask again.";
+export const ASK_LIMIT = "It fills at the next price. The limit is 10% past the market's price or the token's price now, whichever is worse for you. If the price moves further, nothing is closed. If it is more than 10% worse than the market's price, all or a part of your position can stay open. You can then ask again.";
 /** more than the market's liquidity could take: the program closes what it can and keeps the rest asked for */
 export const PART_CLOSED = "A part of your position is closed, as much as this market's vault can take now. The rest is still asked for and goes as soon as it can.";
 /** the same where the market's close stood beside the owner's: the rest may wait for a newer price, not for liquidity */

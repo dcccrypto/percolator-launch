@@ -29,7 +29,8 @@ import LeanTry from "@/components/lean/app/pages/LeanTry";
 import { TopBar } from "@/components/lean/shell/TopBar";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { codeText } from "@/lib/engine/addons/seat/words";
+import { ASK_GONE, ASK_LIMIT, PAST_LIMIT, codeText } from "@/lib/engine/addons/seat/words";
+import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
 import { programSentence } from "@/lib/engine/program-errors";
 import { DROP_SLOTS } from "@/lib/engine/addons/seat/way-out";
 import { limitsView } from "@/lib/engine/addons/views/limits";
@@ -65,6 +66,10 @@ describe("money that is not real, and money that can be lost", () => {
     render(<SeatTicket it={item()} d={desk()} buys setBuys={() => {}} />);
     expect(text("seat-consent")).toContain("only your wallet can. But whoever uses this browser can trade your money in this market, and lose it.");
   });
+  it("a list of the browsers that may trade says what they can lose", () => {
+    const s = seat(U); render(<SeatMoney d={desk({ view: { ...s, seat: { ...s.seat, keys: [{ key: k(), end: 9_999n }] } } })} it={item()} />);
+    expect(text("seat-devices")).toContain("They can open and close positions here, and can lose your money in this market. Only your wallet can take money out.");
+  });
   it("11: what comes back after a trade is what is left", () => { render(<LeanTry />); expect(text("lean-try-trade")).toContain("What is left goes back to your wallet."); expect(page()).not.toContain("The money goes back"); });
 });
 
@@ -93,12 +98,22 @@ describe("how a position ends", () => {
     render(<SeatClose it={item()} d={desk({ view: seat(U), stuck, mayTrade: true, lane: lane([...prices]) })} />);
     expect(text("seat-stuck")).toContain(`${before} After a sharp move, all or a part of it can stay open.`); expect(text("seat-stuck")).not.toContain("it closes all of it");
   });
+  it("an asked close that ended without a fill names both reasons, not the limit alone", () => {
+    for (const t of [PAST_LIMIT, ASK_GONE, ASK_LIMIT]) { expect(t).toContain("more than 10% worse than the market's price"); expect(t).toMatch(/past/); }
+  });
   it("11: a close that is asked for can be cancelled when the page offers it, not ten seconds earlier", () => {
     expect((Number(DROP_SLOTS) * 400) / 1000).toBe(30); for (const t of [codeText(1042), programSentence(1042)]) { expect(t).toContain("cancel it after about 30 seconds"); expect(t).not.toContain("20 seconds"); }
   });
 });
 
 describe("what a creator reads", () => {
+  it("a fund that is used up by losses closes the market; one that was withdrawn does not", () => {
+    render(<LaunchRisk />); expect(text("launch-know")).toContain("If losses use it up, the market closes"); cleanup();
+    render(<MarketInfo it={item()} m={{ busy: null } as never} />); expect(text("info-protection")).toContain("If losses use it up, the market closes"); expect(page()).not.toMatch(/runs out, the market closes/);
+  });
+  it("the starting money is held by this site and not by the program, and an old price holds nothing back", () => {
+    render(<LaunchRisk />); expect(text("launch-know")).toContain("This is a rule of this site, not of the program."); expect(beforeDepositLine).not.toContain("price is current");
+  });
   it("8: the price limit is the measured one and the rule's, not a round 10%", () => {
     render(<LaunchRisk />); expect(text("launch-know")).toMatch(/While positions are open, the price moved by up to 13\.4% in [^;]+ in our tests; the rule allows 14\.3%\./); expect(text("launch-know")).not.toContain("at most 10%");
   });

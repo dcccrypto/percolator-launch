@@ -322,7 +322,7 @@ export const SeatMoney: FC<{ d: SeatDesk; it: MoneyItem; /** the price now: what
         })}
         {v.seat.keys.length === 0 && <li>None. The next trade asks your wallet once.</li>}
       </ul>
-      <p className="mt-1.5 leading-4">They can open and close positions here. Only your wallet can take money out.</p>
+      <p className="mt-1.5 leading-4">They can open and close positions here, and can lose your money in this market. Only your wallet can take money out.</p>
     </details>
   );
   const notes = <>

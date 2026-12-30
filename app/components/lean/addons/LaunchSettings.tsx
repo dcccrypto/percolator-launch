@@ -119,7 +119,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
     <div className="[&_button[aria-controls]]:!min-h-0 max-sm:[&_[role=note]]:w-56">
       <div className="grid grid-cols-2 gap-x-3 gap-y-6 py-4 md:grid-cols-3">
         <Dial testid="dial-buffer" helpAlign="right" label="Insurance fund" unit="USDC" stops={BUFFER_STOPS} value={dialValue(buf)} disabled={busy} onChange={(v) => setBuf(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`}
-          help={<span data-testid="launch-buffer-effect">Pays first when a trader owes more than they have. If it runs out, the market closes and everyone is settled. {split ? `It gets ${pct(split.bufferBps)} of the fees, and you can take your part out ${slotsToText(split.bufDelay > split.bufCooldown ? split.bufDelay : split.bufCooldown)} after you ask.` : "It gets a part of the fees."}</span>}>
+          help={<span data-testid="launch-buffer-effect">Pays first when a trader owes more than they have. If losses use it up, the market closes and everyone is settled. {split ? `It gets ${pct(split.bufferBps)} of the fees, and you can take your part out ${slotsToText(split.bufDelay > split.bufCooldown ? split.bufDelay : split.bufCooldown)} after you ask.` : "It gets a part of the fees."}</span>}>
           <Grouped text={buf}><input data-testid="launch-buffer" aria-label="Insurance fund in USDC" inputMode="decimal" autoComplete="off" className={amountField(buf)} disabled={busy} value={buf} onChange={(e) => setBuf(ungrouped(e.target.value))} /></Grouped>
         </Dial>
         <Dial testid="dial-spread" label="Spread" stops={SPREAD_STOPS} value={spreadBps} disabled={busy} onChange={setSpread} say={(v) => `${v / 100} percent`}
@@ -200,7 +200,7 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
         <li data-testid="launch-worst">In our tests at 1%, with nobody pushing the token&apos;s price, 2 of 90 runs on ordinary tokens, up to a week long, ended in a loss for the creator, the worst $53 down on a vault of $1,000. On wild or young ones about 2 in 5 did, the worst $276 down, and 2% does not change that. How much people will trade is not known, so nor is what you earn.</li>
         <li>Small tokens are risky for a vault. Somebody can push a thin token&apos;s price on its DEX, and win a part of your vault with it, again and again: all of it can be lost, and a larger vault makes a push pay more. Put in only what you can lose.</li>
         <li>To limit that, each side can hold positions worth a fifth of your vault, and less after a loss. When a fifth of it is lost in a short time, winning positions may be closed at the next price.</li>
-        <li>The insurance fund pays when a trader owes more than they have. If it runs out, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
+        <li>The insurance fund pays when a trader owes more than they have. If losses use it up, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
         <li>While positions are open, the price moved by up to 13.4% in {slotsToText(150n)} in our tests; the rule allows 14.3%. When the token moves faster, new positions wait until it has caught up. After a very large move a big position may have to be closed in parts.</li>
       </ul>
     </details>

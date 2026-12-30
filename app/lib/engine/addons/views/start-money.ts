@@ -52,6 +52,6 @@ export const START_UNREAD = "The amount you started with could not be read, so n
 /** said before anybody signs, too */
 export const START_STAYS = "The money you start with stays in while the market is open.";
 /** when it comes back. Nobody can end a market that has a price */
-export const START_BACK = "It comes back when the market has ended, or after a day without a price. You cannot end a market that has a price.";
+export const START_BACK = "It comes back when the market has ended, or after a day without a price. You cannot end a market that has a price. This is a rule of this site, not of the program.";
 /** beside a box that fills an emptied vault again */
 export const START_REFILL = "What you add first fills up what you started with, and stays in too.";

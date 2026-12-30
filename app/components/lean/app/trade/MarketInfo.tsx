@@ -60,7 +60,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           <span data-testid="lean-funding-line" className="block text-soft" title="Paid all the time between longs and shorts, so the price stays near the index.">{fundingLine(it.funding, it.position)}</span>
         </Answer>
         <Answer q="Protection" testid="info-protection" more={<>
-          {it.record && <Sub>If a position ever owes more than it has, the market&apos;s insurance fund pays first. If the fund runs out, the market closes and everyone is settled.</Sub>}
+          {it.record && <Sub>If a position ever owes more than it has, the market&apos;s insurance fund pays first. If losses use it up, the market closes and everyone is settled.</Sub>}
           {input?.book && <Sub><span data-testid="info-others-close">{OTHERS_CLOSE}</span></Sub>}
           {it.smoothed && <Sub>The price used for closing positions moves a limited step at a time. A short spike is less likely to close yours, but it can.</Sub>}
         </>}>
