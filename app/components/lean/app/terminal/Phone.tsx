@@ -59,7 +59,7 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
         <div data-toast-above data-testid="lean-order-bar" className="shrink-0 bg-panel px-3.5 py-2"><Button size="l" full data-testid="phone-closed" disabled={!d.view} onClick={() => setOpen(true)}>{d.view ? "Closes only: your money here" : "Closes only"}</Button></div>
       ) : <div data-toast-above data-testid="lean-order-bar" className="relative grid shrink-0 grid-cols-2 gap-2 bg-panel px-3.5 py-2">
         {/* over the foot of the chart: nothing moves when it goes */}
-        {opening ? <div className="absolute inset-x-0 bottom-full border-t border-line bg-panel px-3.5 py-2">{opening}</div> : null}
+        {opening ? <div className="absolute inset-x-0 bottom-full z-10 border-t border-line bg-panel px-3.5 py-2">{opening}</div> : null}
         <Button kind="long" size="l" full disabled={!!opening} data-testid="phone-long" onClick={() => go(true)}>Long</Button><Button kind="short" size="l" full disabled={!!opening} data-testid="phone-short" onClick={() => go(false)}>Short</Button>
       </div>}
       <Sheet open={open} onClose={() => setOpen(false)} title={closed(it) ? bar.nameOf(it) : `${buys ? "Long" : "Short"} ${bar.nameOf(it)}`} keep testid="ticket-sheet"><div ref={box} className="-mx-4">{ticket}</div></Sheet>

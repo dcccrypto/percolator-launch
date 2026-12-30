@@ -27,7 +27,7 @@ export const OpeningTicket: FC<{ it: MarketItem; line: ReactNode; buys: boolean 
       <Segmented label="Side" value={buys ? "long" : "short"} onChange={nothing} options={[{ id: "long", label: "Long", tone: "long", disabled: true }, { id: "short", label: "Short", tone: "short", disabled: true }]} />
       <div className="flex flex-col gap-2.5">
         <div className="flex flex-col gap-1.5">
-          <Field label="Amount" unit="USDC" placeholder="0" room note={a.wallet ? (a.tokenBalance == null ? "…" : `Wallet ${usd(a.tokenBalance)}`) : undefined} value="" disabled onChange={nothing} />
+          <Field label="Amount" unit="USDC" testid="opening-amount" placeholder="0" room note={a.wallet ? (a.tokenBalance == null ? "…" : `Wallet ${usd(a.tokenBalance)}`) : undefined} value="" disabled onChange={nothing} />
           <Quick label="A share of your money" disabled items={[25, 50, 75, 100].map((p) => ({ label: p === 100 ? "All" : `${p}%`, onPick: nothing }))} />
         </div>
         <Slider label="Leverage" min={1} max={2} value={1} disabled text="not known yet" shown="–" onChange={nothing} from="1×" to="–" />

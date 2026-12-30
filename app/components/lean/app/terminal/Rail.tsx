@@ -77,7 +77,7 @@ const Row: FC<{ it: MarketItem; worth?: bigint; name: string; here: boolean; twi
   const k = key(it), [at, seen] = useInSight(), pool = it.limitsInput?.lpEquity;
   const facts = <>Vault <span className="fig">{moneyText(pool ?? null, { whole: true, short: true })}</span>{twin && by && it.creator ? <> · by <span className="fig">{it.creator.toBase58().slice(0, 4)}</span></> : null}</>;
   const mine = it.position ? <span className={it.position.side === "long" ? "text-long" : "text-short"}>{it.position.side === "long" ? "Long" : "Short"} <span className="fig">{moneyText(worth ?? it.position.notional)}</span></span> : null;
-  const note = marketGroup(it) !== "live" ? "Not trading" : openBlockLine(it) ? "Closes only" : null;
+  const note = it.opening ? "Opening" : marketGroup(it) !== "live" ? "Not trading" : openBlockLine(it) ? "Closes only" : null;
   return (
     <li ref={at} className={`group relative grid grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-2 px-3 ${more ? "py-1" : "py-[7px]"} transition-colors duration-[120ms] ${here ? "bg-act-soft shadow-[inset_2px_0_var(--act)]" : "hover:bg-raised"}`}>
       <span className="relative size-6">
