@@ -123,7 +123,7 @@ describe("how much traders can hold, in words", () => {
   const help = () => { fireEvent.click(screen.getByRole("button", { name: /traders can hold/i })); return text("launch-cap"); };
   it("follows what the token's pools hold and trade, with a floor on devnet, and no word of hours", () => {
     open(); const t = help();
-    expect(t).toContain("It follows what the token's own pools hold and trade."); expect(t).toContain("On devnet that limit is raised for thin tokens, for test only."); expect(t).toContain("It is never more than a fifth of the vault you put in, and less after a loss."); expect(t).not.toMatch(/hour|starts small|up to \$200/);
+    expect(t).toContain("It depends on your vault, and is less after a loss. It also depends on how much the token's own pools hold and trade, up to a limit that is set at launch in tokens and does not follow the price. On devnet the pools' part has a floor, for test only."); expect(t).not.toMatch(/hour|starts small|up to \$200/);
     expect(t).not.toMatch(/[—–]|Jupiter/); expect(t).not.toContain("test only:");
   });
   it("says test only when the test floor is what decided", () => {
@@ -134,10 +134,12 @@ describe("how much traders can hold, in words", () => {
     expect(text("launch-cap")).toContain(`$${(RULES.devnet.leastCapUsd * Number(CAP_SHARE_BPS)) / 10_000} a side`);
   });
   // what the page offers for pools of $11,000, $40,000 and more, the least it takes, both sides of the vault at which the floor begins to count, and much more
-  it.each([["100", "$20"], ["340", "$68"], ["890", "$178"], ["900", "$180"], ["1000", "$180"], ["5000", "$180"], ["250000", "$180"]])("a vault of $%s on a thin token: the '?' names no figure that the one beside it (%s) is under", (lp, says) => {
+  it.each([["100", "$20"], ["340", "$68"], ["890", "$178"], ["900", "$180"], ["1000", "$180"], ["5000", "$180"], ["250000", "$180"]])("a vault of $%s on a thin token: no text of the page names a room for a side, the tile alone says %s", (lp, says) => {
     render(<LaunchSettings terms={{ spreadBps: 100, oiCapUsd: RULES.devnet.leastCapUsd, testOnly: true } as never} depthUsd={40_000} lp={lp} setLp={() => {}} buf="200" setBuf={() => {}} spreadBps={100} setSpread={() => {}} maxLevX100={undefined} setMaxLev={() => {}} split={split} busy={false} />);
-    const all = text("launch-cap"), t = help(); expect(all).toContain(`${says} a side`); expect(all.match(/\$[\d,]+/g)).toEqual([says]); expect(t).not.toMatch(/at least/); expect(t).toContain("It is never more than a fifth of the vault you put in");
-    expect(Number(says.slice(1))).toBeLessThanOrEqual(Number(lp) / 5);
+    const tile = text("launch-cap"); expect(tile).toContain(`${says} a side`); expect(tile.match(/\$[\d,]+/g)).toEqual([says]); expect(Number(says.slice(1))).toBeLessThanOrEqual(Number(lp) / 5);
+    // every note, paragraph and point of the list, sentence by sentence: what speaks of holding or of a side has no dollars and no share in it
+    const said = [...document.querySelectorAll("p, li, [role=note]")].flatMap((e) => e.textContent!.split(/\.\s/)).filter((s) => /\b(hold|side)\b/i.test(s)); expect(said.length).toBeGreaterThan(2);
+    expect(said.filter((s) => /\$\s?\d|\bfifth\b|\btenth\b|\bhalf\b|\d ?%/i.test(s))).toEqual([]);
   });
   it("the fund closes the market when losses use it up, not when it was taken out", () => {
     open(); expect(text("launch-buffer-effect")).toContain("Pays first when a trader owes more than they have. If losses use it up, the market closes and everyone is settled."); expect(text("launch-buffer-effect")).not.toContain("runs out");

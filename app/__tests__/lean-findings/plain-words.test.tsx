@@ -135,12 +135,17 @@ describe("what a creator reads", () => {
   });
   it("the starting money is held by this site and not by the program, and an old price holds nothing back", () => {
     // whose rule it is, is said of the starting money by name. "You cannot end a market that has a price" is the program's own rule (error 105): nothing about this site may follow it
-    const own = "This site, not the program, keeps your starting money in. It comes back when the market has ended, or after a day without a price. You cannot end a market that has a price.";
-    expect(START_BACK).toBe(own); expect(beforeDepositLine).toContain(`The money you start with stays in while the market is open. ${own}`); expect(beforeDepositLine.match(/this site/gi)).toHaveLength(1);
-    render(<LaunchRisk />); expect(text("launch-know")).toContain(own); expect(text("launch-know")).not.toMatch(/has a price\. (This|That|It) (is|site)/); expect(beforeDepositLine).not.toContain("price is current");
+    const own = "Keeping your starting money in is a rule of this site, not of the program. Your starting money comes back when the market has ended, or after a day without a price. You cannot end a market that has a price.";
+    expect(START_BACK).toBe(own); expect(beforeDepositLine).toContain(`The money you start with stays in while the market is open. ${own}`); expect(beforeDepositLine.match(/rule of this site/g)).toHaveLength(1);
+    render(<LaunchRisk />); expect(text("launch-know")).toContain(own); expect(text("launch-know")).not.toMatch(/has a price\. (This|That|It) is a rule/); expect(beforeDepositLine).not.toContain("price is current");
   });
-  it("8: the list behind Details gives a side no more than the figure above it: at most a fifth of the vault, and the pools count too", () => {
-    render(<LaunchRisk />); expect(text("launch-know")).toContain("each side can hold positions worth at most a fifth of your vault, and less after a loss. It also depends on how much the token's own pools hold and trade. When a fifth of the vault is lost in a short time"); expect(text("launch-know")).not.toMatch(/worth a fifth/);
+  it("8: no text of the app says in dollars or as a share how much a side can hold: only a figure that is worked out does", () => {
+    const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(`${d}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${d}/${e.name}`] : [])), bare = (f: string) => readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, " ");
+    const SHARE = /(each side|a side|traders) (can|may) hold[^.]{0,80}(\bfifth\b|\btenth\b|\bhalf\b|\$\d)|(at least|at most|up to) \$\d+ a side/i; expect("each side can hold positions worth a fifth of your vault").toMatch(SHARE); expect("On devnet that gives at least $180 a side").toMatch(SHARE);
+    expect(["components/lean", "lib/engine"].flatMap((d) => files(resolve(__dirname, "../..", d))).filter((f) => SHARE.test(bare(f)))).toEqual([]);
+  });
+  it("8: the list behind Details says what the room of a side depends on, and no figure", () => {
+    render(<LaunchRisk />); expect(text("launch-know")).toContain("To limit that, traders can hold only so much on each side. How much depends on your vault and on the token's own pools, and is less after a loss. When a fifth of the vault is lost in a short time"); expect(text("launch-know")).not.toMatch(/hold positions worth/);
   });
   it("8: the price limit is the measured one and the rule's, not a round 10%", () => {
     render(<LaunchRisk />); expect(text("launch-know")).toMatch(/While positions are open, the price moved by up to 13\.4% in [^;]+ in our tests; the rule allows 14\.3%\./); expect(text("launch-know")).not.toContain("at most 10%");
