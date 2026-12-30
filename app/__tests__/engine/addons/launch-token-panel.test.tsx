@@ -343,6 +343,10 @@ describe("first update, 30 Dec", () => {
     await picked(); const pays = text("launch-pay"), box = screen.getAllByRole("textbox")[0] as HTMLInputElement, was = box.value; fireEvent.change(box, { target: { value: "3000" } }); await tick(1); expect(text("launch-pay")).not.toBe(pays);
     fireEvent.click(screen.getByTestId("launch-change")); await tick(50); await pick("bonk", other); expect((screen.getAllByRole("textbox")[0] as HTMLInputElement).value).toBe(was); expect(text("launch-pay")).toBe(pays);
   });
+  it("the insurance fund too, whose dial is put away", async () => {
+    await picked(); const all = screen.getAllByRole("textbox", { hidden: true }) as HTMLInputElement[], i = all.findIndex((x) => x.value === "200"), was = text("launch-pay"); expect(i).toBeGreaterThanOrEqual(0);
+    fireEvent.change(all[i]!, { target: { value: "2000" } }); await tick(1); expect(text("launch-pay")).toContain("2,000 USDC"); fireEvent.click(screen.getByTestId("launch-change")); await tick(50); await pick("bonk", other); expect(text("launch-pay")).toBe(was);
+  });
   it("a check that did not finish can be asked again beside the result", async () => {
     const t = { ...token(good, "BONK", "refused", [NOT_CHECKED]) }; searches.push(async () => json({ results: [t] }), async () => json({ results: [token(good, "BONK", "ok")] }));
     await open(); await search("bonk"); expect(text(`token-reasons-${good}`)).toContain("We could not check this token"); fireEvent.click(screen.getByTestId("launch-check-again")); await tick(400); expect((screen.getByTestId(`token-pick-${good}`) as HTMLButtonElement).disabled).toBe(false);

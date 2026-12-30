@@ -301,12 +301,13 @@ describe("more money than the side has room for", () => {
 });
 
 describe("without a wallet (first update, 30 Dec)", () => {
-  const out = () => { acc.wallet = null; acc.tokenBalance = null; return desk({ view: undefined, mayTrade: false, knows: false }); };
+  // the price servers are not asked without a wallet (useSeat.ts), so nothing of theirs is known
+  const out = () => { acc.wallet = null; acc.tokenBalance = null; return desk({ view: undefined, mayTrade: false, knows: false, lane: { alive: 0, away: false, slot: null, prices: [], capUsd: null, minUsd: null } }); };
   it("what would leave the wallet is said, and is not $0.00", () => {
     show(out()); type("seat-money", "100"); expect(screen.getByTestId("seat-pays").textContent).toContain("$100.00"); expect(screen.getByText("fees included")).toBeTruthy();
   });
   it("an amount that makes no order says why, as it does with a wallet", () => {
     show(out()); type("seat-money", "0.01"); expect(screen.getByTestId("seat-stop").textContent).toContain("The smallest order here is $5.00"); expect(screen.queryByTestId("seat-submit")).toBeNull();
-    type("seat-money", "100"); expect(screen.queryByTestId("seat-stop")).toBeNull();
+    type("seat-money", "3"); expect(screen.getByTestId("seat-stop").textContent).toContain("The smallest order here is $5.00"); type("seat-money", "100"); expect(screen.queryByTestId("seat-stop")).toBeNull();
   });
 });

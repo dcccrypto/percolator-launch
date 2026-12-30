@@ -7,6 +7,7 @@
  * One way to think (F39): money x leverage = size. The money is chosen from all that can be used, what is free here first and then the wallet; what the wallet has to add goes in with the press.
  * A size that is typed stays as typed and moves the leverage; with no money chosen it says how much it takes. On the other side of a position there is no money and no leverage: how much of it goes.
  */
+import { SMALLEST_ORDER_USD } from "@/lib/feeds/rules";
 import { useEffect, useRef, useState } from "react";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { TOO_LARGE, nearCent, typedFault } from "./typed";
@@ -102,7 +103,9 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const makesNone = adds && chosen !== null && !q, opens = (!!q && opensPosition(held, buys, q)) || makesNone, gate = tradeGate(input, buys, q, connected && view === undefined, held !== 0n, !!it.halted, openBlockLine(it.priceCheck === "far" && pricesKnown(lane.prices) ? { ...it, priceCheck: undefined } : it), it.asset ?? "", per);
   // what is free on this side for somebody who holds nothing here: the figure beside "Vault" (seat-ticket/pool.ts). An order over it needs no line of its own: the offer, the slider and `tradeGate` count the limits with `previewOrder`
   const room = poolSide(it, lane, buys).room;
-  const small = opens && notional !== null && !!lane.minUsd && notional < lane.minUsd ? `The smallest order here is ${usd(lane.minUsd)}.${adds ? " Put in a little more." : ""}`
+  // the price servers say what the smallest order is, and they are asked with a wallet only: until then it is the one that every market is made for (feeds/rules.ts)
+  const leastUsd = lane.minUsd || (connected ? null : BigInt(SMALLEST_ORDER_USD) * 1_000_000n);
+  const small = opens && notional !== null && !!leastUsd && notional < leastUsd ? `The smallest order here is ${usd(leastUsd)}.${adds ? " Put in a little more." : ""}`
     : !opens && !!q && q < (held < 0n ? -held : held) && partTooSmall(notional, lane.minUsd) ? `The smallest part you can close is ${usd(lane.minUsd! / PART)}. All of it can always be closed.` : null;
   // with the market's figures, the exact question is whether the program takes it at this price
   const all = lever && added > 0n ? opening(lever, added, 0n) : null, part = all && adds && lever && uses_ > 0n ? partOpening(lever, uses_, added, 0n) : null;
@@ -120,7 +123,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const waits = !opens ? null : capUsd === 0n ? NO_CAP : it.limits && tooFarApart(lane.prices, it.markPrice, it.limits.spreadBps) ? (it.funding.kind === "relay" && it.funding.dtSlots > MARK_OLD_SLOTS ? markOld(slotsAge(it.funding.dtSlots)) : APART) : null;
   // with a position the line beside Close says it
   const away = d.lane.away, down = away && held === 0n ? awayText(d.lane.unknown, false) : null;
-  const nothing = makesNone && !!lane.minUsd && chosen! < lane.minUsd ? `The smallest order here is ${usd(lane.minUsd)}. Put in a little more.` : (makesNone || (added > 0n && opens)) && !!lever && max === 0n ? whyNoMore(lever, 0n, stepQ) : null;
+  const nothing = makesNone && !!leastUsd && chosen! < leastUsd ? `The smallest order here is ${usd(leastUsd)}. Put in a little more.` : (makesNone || (added > 0n && opens)) && !!lever && max === 0n ? whyNoMore(lever, 0n, stepQ) : null;
   const noFee = opens && !it.margins ? "Loading this market's fee, wait a few seconds." : null;
   // a wallet that has been read and pays nothing in: the button would only be grey
   const empty = connected && noSeat && balance != null && !!q && adds && !(paying > 0n) ? (walletMoney === 0n ? "Your wallet has no test USDC yet." : "Choose how much you put in.") : null;
