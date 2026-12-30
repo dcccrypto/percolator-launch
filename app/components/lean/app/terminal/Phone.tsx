@@ -26,7 +26,7 @@ export const Card: FC<{ r: PositionRow; /** a close is asked for and not filled 
 };
 
 type View = "chart" | "pool" | "trades" | "positions";
-export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPositions; wallet: string | null; notices: ReactNode; chart: ReactNode; ticket: ReactNode; /** rules and limits, under the figures of the pool */ info: ReactNode; buys: boolean; setBuys: (v: boolean) => void; /** the page's sheet for the close, and whether it is open: two sheets are never over each other */ closing: boolean; onClose: () => void; /** the market has not reached the page yet: what is missing, and nothing to press */ opening?: ReactNode }> = ({ opening, bar, it, d, p, wallet, notices, chart, ticket, info, buys, setBuys, closing, onClose }) => {
+export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPositions; wallet: string | null; notices: ReactNode; chart: ReactNode; ticket: ReactNode; /** the market's answers, rules and figures; nothing of it is read yet: null */ info: ReactNode; buys: boolean; setBuys: (v: boolean) => void; /** the page's sheet for the close, and whether it is open: two sheets are never over each other */ closing: boolean; onClose: () => void; /** the market has not reached the page yet: what is missing, and nothing to press */ opening?: ReactNode }> = ({ opening, bar, it, d, p, wallet, notices, chart, ticket, info, buys, setBuys, closing, onClose }) => {
   const key = it.address.toBase58(), [view, setView] = useState<View>("chart"), [whose, setWhose] = useState<"all" | "mine" | "liq">("all"), [open, setOpen] = useState(false);
   const row = p.rows?.find((r) => r.key === key), others = (p.rows?.length ?? 0) - (row ? 1 : 0), box = useRef<HTMLDivElement>(null);
   const go = (b: boolean) => { setBuys(b); setOpen(true); };
@@ -40,11 +40,11 @@ export const Phone: FC<{ bar: BarProps; it: MarketItem; d: SeatDesk; p: OpenPosi
       <PhoneBar {...bar} />
       {notices}
       <div className="flex min-h-0 flex-1 flex-col bg-panel">
-        <Tabs label="What to look at" value={view} onChange={setView} right={view === "chart" ? <SizeMenu /> : undefined} tabs={[{ id: "chart", label: "Chart", testid: "phone-tab-chart" }, { id: "pool", label: "Vault", testid: "phone-tab-pool" }, { id: "trades", label: "Trades", testid: "phone-tab-trades" }, ...(others > 0 || (wallet && !row) ? [{ id: "positions" as const, label: "Positions", count: p.rows?.length, testid: "lean-tab-positions" }] : [])]} />
+        <Tabs label="What to look at" value={view} onChange={setView} right={view === "chart" ? <SizeMenu /> : undefined} tabs={[{ id: "chart", label: "Chart", testid: "phone-tab-chart" }, { id: "pool", label: "Info", testid: "phone-tab-pool" }, { id: "trades", label: "Trades", testid: "phone-tab-trades" }, ...(others > 0 || (wallet && !row) ? [{ id: "positions" as const, label: "Positions", count: p.rows?.length, testid: "lean-tab-positions" }] : [])]} />
         <div hidden={view !== "chart"} className="min-h-0 flex-1">{chart}</div>
         {view === "chart" ? null : (
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            {view === "pool" ? <><div className="p-3"><MarketFigures it={it} /></div>{info}</>
+            {view === "pool" ? info ?? <div className="p-3"><MarketFigures it={it} /></div>
               : view === "positions" ? <Positions p={p} market={key} d={d} onClose={onClose} />
               : <><div className="p-2"><Segmented size="s" label="Whose trades" value={whose} onChange={setWhose} options={[{ id: "all", label: "Everybody" }, ...(wallet ? [{ id: "mine" as const, label: "Yours" }] : []), { id: "liq", label: "Liquidations" }]} /></div>
                 {whose === "all" ? <Trades market={key} limit={50} testid="lean-market-trades" /> : whose === "mine" ? <Trades trader={wallet} limit={MINE} testid="lean-history" /> : <Liquidations market={key} />}</>}
