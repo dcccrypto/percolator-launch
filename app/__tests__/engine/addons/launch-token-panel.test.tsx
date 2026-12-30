@@ -16,6 +16,7 @@ import { OFFER_AGAIN_MS } from "@/hooks/lean/addons/useTokenLaunch";
 import { LaunchPaused, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
 import { OPEN_ELSEWHERE, SECOND_BY_FINISH, UNTOLD_BY_FINISH, byFinish } from "@/lib/engine/addons/token-launch/flow";
 import { resetFeedCache } from "@/lib/feeds/client";
+import { NOT_CHECKED } from "@/lib/feeds/rules";
 
 const key = () => Keypair.generate().publicKey, me = key(), good = key().toBase58(), other = key().toBase58(), bad = key().toBase58(), feed = key().toBase58(), ctx = { conn: {}, dep: { launcher: {}, pushFeed: {} } } as never;
 let flags: string[] = [], funded = true;
@@ -333,5 +334,26 @@ describe("the browser's Back button during a launch", () => {
     put("688"); expect(screen.queryByTestId("launch-thin")).toBeNull();
     put("689"); expect(text("launch-thin")).toBe("Too much for this token: above $688 a stranger can push its price and take from your vault (the coin's creator from $168).");
     expect(text("launch-worst")).toContain("with nobody pushing the token"); expect(text("launch-know")).not.toMatch(/under an hour|earned|income/); // no figure that the reference page does not have
+  });
+});
+
+describe("first update, 30 Dec", () => {
+  const pick = async (q: string, m: string) => { await search(q); fireEvent.click(screen.getByTestId(`token-pick-${m}`)); await tick(50); };
+  it("another token starts with its own amounts: what was typed for the last one is gone", async () => {
+    await picked(); const pays = text("launch-pay"), box = screen.getAllByRole("textbox")[0] as HTMLInputElement, was = box.value; fireEvent.change(box, { target: { value: "3000" } }); await tick(1); expect(text("launch-pay")).not.toBe(pays);
+    fireEvent.click(screen.getByTestId("launch-change")); await tick(50); await pick("bonk", other); expect((screen.getAllByRole("textbox")[0] as HTMLInputElement).value).toBe(was); expect(text("launch-pay")).toBe(pays);
+  });
+  it("a check that did not finish can be asked again beside the result", async () => {
+    const t = { ...token(good, "BONK", "refused", [NOT_CHECKED]) }; searches.push(async () => json({ results: [t] }), async () => json({ results: [token(good, "BONK", "ok")] }));
+    await open(); await search("bonk"); expect(text(`token-reasons-${good}`)).toContain("We could not check this token"); fireEvent.click(screen.getByTestId("launch-check-again")); await tick(400); expect((screen.getByTestId(`token-pick-${good}`) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("a token that is refused for good has no such button", async () => { await open(); await search("bonk"); expect(text(`token-reasons-${bad}`)).toBe(REFUSED); expect(screen.queryByTestId("launch-check-again")).toBeNull(); });
+  it.each([[["mintable"], "Whoever controls this token can mint more of it."], [["mintable", "freezable"], "Whoever controls this token can mint more of it and can freeze it."], [["mintable", "copycat"], "Whoever controls this token can mint more of it."], [[], null], [["new"], null]])("what the search says of a token's maker is still said after the pick: %j", async (f, says) => {
+    flags = f; await picked(); expect(text("launch-powers")).toBe(says);
+  });
+  it("Back to the search and Forward again: the token is there again", async () => {
+    window.history.replaceState(null, "", "/create"); await picked(); expect(window.location.search).toBe(`?mint=${good}`);
+    const go = async (url: string) => { window.history.replaceState(null, "", url); await act(async () => { window.dispatchEvent(new PopStateEvent("popstate")); }); await tick(50); };
+    await go("/create"); expect(screen.getByTestId("token-picker")).toBeTruthy(); await go(`/create?mint=${good}`); expect(screen.queryByTestId("token-picker")).toBeNull(); expect(text("launch-token")).toContain("BONK"); window.history.replaceState(null, "", "/");
   });
 });

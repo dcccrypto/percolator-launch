@@ -75,12 +75,13 @@ type At = { receipt: PublicKey; owner: PublicKey };
  * Ask for all of a stake, or for `amount` of it. The stake is read again at the press: what was all of it on the page (`shown`) is all of it now, also after a gain, and for a stake that a loss
  * has made smaller than the amount nothing is sent. Only the number of shares in the instruction differs.
  */
-export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigint; shown?: bigint }): Promise<EnginePlan> {
+export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigint; shown?: bigint; /** the shares behind `shown` */ had?: bigint }): Promise<EnginePlan> {
   const k = keys(ctx), at = { receipt: a.receipt, owner: a.owner }; let shares: bigint | undefined;
   if (a.amount !== undefined) {
     const { stake: s } = await readStake(ctx.conn, k, a.receipt), all = a.shown !== undefined && a.amount + CENT > a.shown;
     if (s.worth < lessOne(a.amount)) throw new Error(paysLess(s.worth, a.shown ?? a.amount));
-    shares = all ? s.receipt.shares : sharesFor(s, a.amount);
+    // "all" is all of what the page showed: what was put in since, on another page, was not asked for
+    shares = !all ? sharesFor(s, a.amount) : a.had !== undefined && a.had < s.receipt.shares ? a.had : s.receipt.shares;
   }
   return { label: "ask to withdraw from the insurance fund", signers: [], instructions: await poolRequestIxs(ctx.conn, k, { ...at, ...(shares === undefined ? {} : { shares }) }) };
 }

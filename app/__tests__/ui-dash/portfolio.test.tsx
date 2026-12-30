@@ -220,7 +220,12 @@ describe("what the page says is true (aw4-dashtruth-0126)", () => {
   it("02 liquidity is only called free in a market that runs, whose records were read", async () => {
     const ends = market("RAY", { mine: true, more: { status: STATUS.WINDDOWN, limitsInput: limits(5n * U) } }), unread = market("WIF", { mine: true, more: { limitsInput: null, trading: undefined } }), open = market("BONK", { mine: true, more: { limitsInput: limits() } }), held = market("POPCAT", { mine: true, more: { limitsInput: limits(5n * U) } });
     h.items = [ends, unread, open, held]; show(); const card = (m: typeof ends) => text(`lean-my-market-${m.address.toBase58()}`); await screen.findByTestId("lean-my-markets-list");
-    expect(card(ends)).not.toMatch(/Free above what you started with/); expect(card(unread)).not.toMatch(/Free above what you started with/); expect(card(open)).toMatch(/Free above what you started with/); expect(card(held)).toMatch(/Held while positions are open/);
+    expect(card(ends)).not.toMatch(/What you started with stays in/); expect(card(unread)).not.toMatch(/What you started with stays in/); expect(card(open)).toMatch(/What you started with stays in/); expect(card(held)).toMatch(/Held while positions are open/);
+  });
+  it("the card names no free amount that was not read, and says nothing stays once a day has gone by without a price", async () => {
+    const day = 216_000n, m = (a: string, dtSlots: bigint) => market(a, { mine: true, more: { limitsInput: limits(), oracle: { dtSlots, maxStalenessSlots: 600n } } }), quiet = m("BONK", 700n), old = m("WIF", 3n * day);
+    h.items = [quiet, old]; show(); const card = (x: typeof old) => text(`lean-my-market-${x.address.toBase58()}`); await screen.findByTestId("lean-my-markets-list");
+    expect(card(quiet)).toMatch(/What you started with stays in/); expect(card(old)).not.toMatch(/stays in/); expect(`${card(quiet)}${card(old)}`).not.toMatch(/Free above/);
   });
 
   it.each(["itemsError", "addonsError"] as const)("03 a refused market list (%s): a dash and \"at least\", not loading for ever", async (what) => {

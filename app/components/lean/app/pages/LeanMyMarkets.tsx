@@ -5,8 +5,9 @@ import { useState, type ReactNode } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { stageLine } from "@/lib/engine/addons/views/enable";
-import { STATUS } from "@percolator/lean";
+import { startStays } from "@/lib/engine/addons/views/start-money";
 import { lpLockedByRecords } from "@/lib/engine/addons/views/lp-withdraw";
+import { endSlots } from "@/lib/engine/addons/seat/way-out";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { closedMarketsOf, feedUnchecked, listIncomplete, holdsLiquidity, type ClosedMarket, type MarketItem } from "@/lib/engine/addons/views/read";
@@ -49,7 +50,7 @@ function ClosedMarketCard({ c, wallet, w, named }: { c: ClosedMarket; wallet: Wa
 function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance }: { balance?: bigint | null; /** the creator's fees of this market */ fees?: ReactNode; it: MarketItem; name: string; mint: string | null; busy: boolean; wallet: Wallet; onEnable?: Parameters<typeof EnableTradingBox>[0]["onEnable"]; w: Withdraw }) {
   const id = it.address.toBase58(), group = marketGroup(it), oi = openInterestNotional(it), lp = isLpAuth(it, wallet);
   const needsEnable = !!it.trading && it.trading.stage !== "ready" && group !== "ended" && isCreator(it, wallet); // only the creator can enable (enable.ts); a market listed only because this wallet can withdraw from it gets the withdraw panel alone
-  const held = !!it.limitsInput && lpLockedByRecords(it.limitsInput.cfg, it.status ?? null), out = holdsLiquidity(it) && lp, /** in a market that ends a part can stay as cover, and without its records nobody knows */ free = !!it.limitsInput && it.status === STATUS.ACTIVE && !held;
+  const held = !!it.limitsInput && lpLockedByRecords(it.limitsInput.cfg, it.status ?? null), out = holdsLiquidity(it) && lp, /** the start itself is not read on this page, so no amount is said to be free; after a day without a price nothing stays (start-money.ts) */ stays = !!it.limitsInput && !held && startStays({ status: it.status ?? null, unpriced: !!it.oracle && it.oracle.dtSlots > endSlots() });
   return (
     <div data-testid={`lean-my-market-${id}`} className={block}>
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
@@ -63,7 +64,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
       {it.trading && it.trading.stage !== "ready" && !needsEnable ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-2 text-warn">{stageLine(it.trading)}</p> : null}
       <div className={tiles}>
         {fees}
-        <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : free ? "Free above what you started with" : null) : null} />
+        <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : stays ? "What you started with stays in" : null) : null} />
         {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} balance={balance} name={name} disabled={w.busy} /> : null}
         <StatTile label="Open interest" testid={`lean-my-market-oi-${id}`} value={oi == null ? null : usd(oi)} sub={<>Price <span data-testid={`lean-my-market-mark-${id}`} className="fig text-ink">{tokenPxText(it.markPrice, tokensPer(it))}</span></>} />
       </div>

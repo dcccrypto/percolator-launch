@@ -299,3 +299,14 @@ describe("more money than the side has room for", () => {
     acc.tokenBalance = 30n * U; show(desk({ view: null }), tight()); type("seat-money", "500"); expect(text("seat-money-short")).toBe("You have $30.00 to use."); expect(btn("seat-submit").textContent).toBe("Not enough in your wallet"); expect(text("seat-pays")).toBe("–"); expect(screen.queryByTestId("seat-use-less")).toBeNull();
   });
 });
+
+describe("without a wallet (first update, 30 Dec)", () => {
+  const out = () => { acc.wallet = null; acc.tokenBalance = null; return desk({ view: undefined, mayTrade: false, knows: false }); };
+  it("what would leave the wallet is said, and is not $0.00", () => {
+    show(out()); type("seat-money", "100"); expect(screen.getByTestId("seat-pays").textContent).toContain("$100.00"); expect(screen.getByText("fees included")).toBeTruthy();
+  });
+  it("an amount that makes no order says why, as it does with a wallet", () => {
+    show(out()); type("seat-money", "0.01"); expect(screen.getByTestId("seat-stop").textContent).toContain("The smallest order here is $5.00"); expect(screen.queryByTestId("seat-submit")).toBeNull();
+    type("seat-money", "100"); expect(screen.queryByTestId("seat-stop")).toBeNull();
+  });
+});

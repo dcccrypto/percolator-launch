@@ -36,3 +36,6 @@ describe("what is free", () => {
   it.each([["winding down", { status: STATUS.WINDDOWN }], ["settled", { status: STATUS.RESOLVED }], ["closed", { status: null }], ["no price for a day", { unpriced: true }]])("%s: all of it, also below the start and with nothing read", (_, o) => { expect(freeOf(st(700n, o), 1_000n * U)).toBe(700n * U); expect(freeOf(st(700n, o), null)).toBe(700n * U); });
   it("no account: nothing", () => expect(freeOf({ ...st(1n), book: null }, 0n)).toBe(0n));
 });
+it("the page does not promise that an empty insurance fund ends a market: the programs leave it open, and nobody can end it while it has a price", async () => {
+  const { START_BACK } = await import("@/lib/engine/addons/views/start-money"); expect(START_BACK).toContain("You cannot end a market that has a price."); expect(START_BACK).not.toMatch(/insurance/);
+});

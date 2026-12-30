@@ -50,16 +50,16 @@ function useLookFor(address: string | null, refresh: () => Promise<void> | void)
   return !!address && given !== address;
 }
 
-/** what stands at an address that no list has: a market of this exchange that is not in the list yet, or nothing of ours (one of another exchange is none here: no page of this app reads it). undefined = not read yet, null = it could not be read */
+/** what stands at an address that no list has: a market of this exchange that is not in the list yet, or nothing of ours (one of another exchange is none here: no page of this app reads it). undefined = not read yet, "unread" = it could not be read (asked again), null = this page has nothing to read it with */
 export type There = "nothing" | "new";
 export async function readThere(ctx: AddonsContext, address: string): Promise<There> {
   const a = await ctx.conn.getAccountInfo(new PublicKey(address), "confirmed"), { programs, dex } = ctx.lean.deployment;
   if (!a || !a.owner.equals(programs.percolator)) return "nothing";
   try { return parseMarket(Buffer.from(a.data)).dex.equals(dex) ? "new" : "nothing"; } catch { return "nothing"; }
 }
-function useAt(ctx: AddonsContext | null, address: string | null): There | null | undefined {
+function useAt(ctx: AddonsContext | null, address: string | null): There | "unread" | null | undefined {
   const r = useSWR(ctx && address ? ["market-at", address] : null, () => readThere(ctx!, address!), { revalidateOnFocus: false });
-  return r.data ?? (!ctx || r.error ? null : undefined);
+  return r.data ?? (!ctx ? null : r.error ? "unread" : undefined);
 }
 
 /** an adapter that is not there this long after the page started is not coming soon */

@@ -13,7 +13,7 @@ import { usd } from "../ui";
 /** after this long "within a few seconds" is not true any more */
 export const OPENING_LATE_MS = 30_000;
 export function openingLine(own: boolean, late: boolean): string {
-  if (late) return own ? "This takes longer than usual. Your market is on the chain and your money is in its vault, but its numbers have not reached this page yet. The page keeps asking." : "This takes longer than usual. The market is on the chain, but its vault and limits have not reached this page yet. The page keeps asking.";
+  if (late) return own ? "This takes longer than usual. Your market is on the chain and your money is in its vault, but its numbers have not reached this page yet. The page keeps asking." : "This takes longer than usual. The market is on the chain, but it cannot be traded here yet: it may never have been opened. The page keeps asking.";
   return own ? "Your market is open. Its vault and limits are on their way: you can trade here within a few seconds." : "This market is new. Its vault and limits are on their way: it opens here within a few seconds.";
 }
 /** the one line; on a phone it lies over the foot of the chart, so that nothing moves when it goes */

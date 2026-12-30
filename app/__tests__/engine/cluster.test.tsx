@@ -154,7 +154,7 @@ describe("the faucet is impossible to enable with a mainnet cluster or manifest"
   const key = Keypair.generate(), wallet = Keypair.generate().publicKey.toBase58(), mint = Keypair.generate().publicKey;
   const mintData = () => { const b = Buffer.alloc(82); b.writeUInt32LE(1, 0); key.publicKey.toBuffer().copy(b, 4); b.writeUInt8(6, 44); b.writeUInt8(1, 45); return b; };
   /** a DEVNET rpc that would let the old genesis-only gate through, and a valid mint the key controls */
-  const devnetRpc = () => ({ getGenesisHash: async () => DEVNET_GENESIS_HASH, getAccountInfo: async () => ({ data: mintData(), owner: TOKEN_PROGRAM_ID, lamports: 1, executable: false }) }) as unknown as Conn;
+  const devnetRpc = () => ({ getBalance: async () => 10_000_000_000, getGenesisHash: async () => DEVNET_GENESIS_HASH, getAccountInfo: async () => ({ data: mintData(), owner: TOKEN_PROGRAM_ID, lamports: 1, executable: false }) }) as unknown as Conn;
   const send = vi.fn(async () => "sig");
 
   it("devnet build: enabled with the key (as before)", async () => {

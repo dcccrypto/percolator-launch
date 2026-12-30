@@ -137,7 +137,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
         {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address." action={<ButtonLink kind="act" href="/markets">Browse markets</ButtonLink>} /></Pad>
           : lookOnly && it ? <Pad><LookMarket it={page.drawn(it)} name={name} m={m} /></Pad>
           : it === undefined ? <>{m.error ? <Over><Retrying error={m.error} testid="lean-trade-retrying" /></Over> : null}<TradeFrame /></>
-          : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want)) ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
+          : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want) || there === "unread") ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
           : it === null && want && there === undefined ? <TradeFrame />
           : opening ? <Terminal page={page} it={opening} wait={<OpeningLine testid={own ? "lean-trade-opening" : "lean-trade-looking"}>{openingLine(own, late)}</OpeningLine>} />
           : it === null ? <Pad><Empty mascot testid="lean-trade-not-found" title={want ? "There is no market at this address." : listPartial(m.items) ? "Markets could not be loaded right now. Retrying." : "No markets yet."} action={<ButtonLink kind="act" href={want ? "/markets" : "/create"}>{want ? "Browse markets" : "Launch the first one"}</ButtonLink>} /></Pad>

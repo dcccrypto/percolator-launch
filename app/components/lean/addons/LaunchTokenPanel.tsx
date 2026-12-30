@@ -95,14 +95,15 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mint") !== t.mint) { window.history.pushState(null, "", `?mint=${t.mint}`); pushed.current = true; }
   };
   const T = useTokenLaunch(ctx, token, onOpened), terms = T.offer?.terms ?? null;
-  running.current = T.busy;
+  running.current = T.busy; const gone = useRef<TokenResult | null>(null); // the token that Back left: Forward goes to it again
   const reset = T.reset;
   useEffect(() => {
     const back = () => {
-      if (new URLSearchParams(window.location.search).get("mint")) { setLeft(null); return; } // Forward to a token again
+      const to = new URLSearchParams(window.location.search).get("mint");
+      if (to) { setLeft(null); if (!running.current && gone.current?.mint === to) { setToken(gone.current); pushed.current = true; } return; } // Forward to a token again
       pushed.current = false; // that history entry is used up, whatever is on screen
       if (running.current) return; // a launch in flight stays on screen
-      setLeft(token?.mint ?? null); setToken(null); setSent(null); reset();
+      gone.current = token ?? gone.current; setLeft(token?.mint ?? null); setToken(null); setSent(null); reset();
     };
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
@@ -117,11 +118,13 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const [maxLev, setMaxLev] = useState<bigint | undefined>(undefined);
   // one fee split for every new market
   const split = useSWR(ctx.dep?.launcher ? ["fee-split", String(ctx.dep.launcher.cfg)] : null, () => readSplit(ctx), { revalidateOnFocus: false }).data ?? null;
-  useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); }, [token?.mint]);
+  // another token is another launch: nothing that was typed for the last one goes into it
+  useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); setLp(null); setBuf(amount(DEFAULT_BUFFER)); }, [token?.mint]);
   const spreadBps = spread ?? terms?.spreadBps ?? Number(SPREAD.min);
   const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }) };
   const problems = choiceProblems(choices, wallet.publicKey ? usdcBalance : undefined), short = wallet.publicKey && usdcBalance !== undefined && usdcBalance !== null && usdcBalance < choices.lpAmount + choices.bufAmount;
   const flags = terms?.flags ?? token?.check.flags ?? [];
+  const powers = [flags.includes("mintable") ? "can mint more of it" : "", flags.includes("freezable") ? "can freeze it" : ""].filter(Boolean);
   /** a tick is asked only where the name copies a known token; an unverified one is said to be so, with its whole address (F35) */
   const mustTick = flags.includes("copycat"), asked = mustTick && T.offer?.phase === "ready";
   const [sent, setSent] = useState<Launched | null>(null), [finishing, setFinishing] = useState(false), /** what the last press was for: the launch it finished, or the token of a new one */ [last, setLast] = useState("");
@@ -214,6 +217,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           {T.offer?.phase === "failed" && <div data-testid="launch-offer-failed" role="alert" className="mt-2">{T.offer.full ? <p className="text-warn">{T.offer.problem}</p> : <><p className="font-semibold text-warn">{UNCHECKED}.</p><p className="text-soft">{T.offer.problem}</p></>}<Button className="mt-1.5" onClick={T.askAgain}>Try again</Button></div>}
           {there.length > 0 && !T.busy && <p data-testid="launch-exists" className="mt-2 text-ink">Already trading: <Link className="text-act underline" href={`/trade/${there[0].address}`}>{there[0].name}</Link></p>}
           {needsMintCheck(flags) && !asked && <p data-testid="launch-flags" className="mt-2 text-warn">Token is {flagWords(flags).join(", ")}: <span className="break-all text-ink">{token.mint}</span></p>}
+          {!!powers.length && (!needsMintCheck(flags) || asked) && <p data-testid="launch-powers" className="mt-2 text-warn">Whoever controls this token {powers.join(" and ")}.</p>}
           {asked && (
             <label className="mt-2 flex min-h-10 items-start gap-2"><input data-testid="launch-mint-tick" type="checkbox" className="mt-0.5 size-4 shrink-0 accent-act" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
               <span>This name copies a known token. This is the one I mean: <span className="break-all">{token.mint}</span></span></label>

@@ -42,3 +42,15 @@ it("the rent of a price feed: a page closed while it is paid does not pay it aga
   b.s.height = 1_301; expect(await b.press(declined)).toMatch(/reject/i); expect(b.s.opened).toBe(2); expect(rentUntil(b.store, b.feedKey)).toBeNull(); // declined: nothing is on its way
   void b.press(never, true); await vi.waitFor(() => expect(rentUntil(b.store, b.feedKey)).toBe(1_601)); b.s.funded = true; void b.press(never, true); await vi.waitFor(() => expect(rentUntil(b.store, b.feedKey)).toBeNull()); // it arrived
 });
+it("the node says no to the first transaction: the note goes when the chain shows nothing, and stays when the chain cannot be asked", async () => {
+  const no = async (): Promise<string> => { throw new Error("400 Bad Request: "); };
+  const b = browser(); await b.press(no); expect(b.s.opened).toBe(1); expect(b.notes()).toEqual([]);
+  const c = browser(), conn = (c.ctx as { conn: { getAccountInfo: unknown; getMultipleAccountsInfo: unknown } }).conn; await c.press(async () => { conn.getMultipleAccountsInfo = async () => { throw new Error("503"); }; const was = conn.getAccountInfo as (a: PublicKey) => Promise<unknown>; conn.getAccountInfo = async (a: PublicKey) => { if (a.equals(c.feedKey)) return was(a); throw new Error("503"); }; return no(); });
+  expect(c.notes()).toHaveLength(1); expect(c.notes()[0]!.until).not.toBeNull();
+});
+it("the node says no, and the accounts are there all the same: their only keys are kept, and the launch goes on", async () => {
+  const b = browser(), conn = (b.ctx as { conn: { getAccountInfo: unknown; getMultipleAccountsInfo: unknown } }).conn, launcher = (b.ctx as { dep: { launcher: { program: PublicKey } } }).dep.launcher.program;
+  const there = { owner: launcher, data: Buffer.alloc(512), lamports: 1 }, record = () => new PublicKey(b.notes()[0]!.record);
+  await b.press(async () => { if (b.s.opened > 1) return declined(); const r = record(), was = conn.getAccountInfo as (a: PublicKey) => Promise<unknown>; conn.getAccountInfo = async (a: PublicKey) => (a.equals(r) ? there : was(a)); conn.getMultipleAccountsInfo = async (as: PublicKey[]) => as.map((a) => (a.equals(r) ? there : null)); throw new Error("400 Bad Request: "); });
+  expect(b.notes()).toHaveLength(1); expect(b.s.opened).toBe(2);
+});
