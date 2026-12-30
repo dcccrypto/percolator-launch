@@ -18,6 +18,7 @@ import {
   getPriorityFee,
   pollConfirmation,
   refreshBlockhashBeforeHandoff,
+  sendSignedBytes,
   SimulationRefusal,
 } from "@/lib/tx";
 import { __setDevnetV22ForTest } from "@/lib/v22/flag";
@@ -108,5 +109,22 @@ describe("lib/tx backwards clock step & BigInt errors (#3924)", () => {
       }),
     });
     await expect(pollConfirmation(c, "sig")).rejects.toThrow(/Transaction failed:.*42/);
+  });
+
+  it("sendSignedBytes bounds 429 resend window even when the wall clock steps back", async () => {
+    let calls = 0;
+    const sendRawTransaction = vi.fn().mockImplementation(async () => {
+      calls += 1;
+      await new Promise((r) => setTimeout(r, 8_000));
+      if (calls === 1) vi.setSystemTime(new Date("2026-11-17T11:00:00Z"));
+      throw new Error("429 Too Many Requests");
+    });
+    const c = conn({ sendRawTransaction });
+    const p = sendSignedBytes(c, new Uint8Array(70), { skipPreflight: false }).catch((e: Error) => e);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const err = await p;
+    expect(err).toBeInstanceOf(Error);
+    // 1st call takes 8s -> wait 1s -> 2nd call takes 8s (total 17s > 15s window) -> must stop without a 3rd send
+    expect(calls).toBe(2);
   });
 });

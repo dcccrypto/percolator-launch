@@ -1490,7 +1490,7 @@ export async function sendSignedBytes(
   connection: Connection, wire: Uint8Array,
   o: { skipPreflight: boolean; once?: boolean; abortSignal?: AbortSignal },
 ): Promise<string> {
-  const start = Date.now();
+  const start = monotonicNow();
   for (let i = 0; ; i++) {
     try {
       const sent = await connection.sendRawTransaction(wire, { skipPreflight: o.skipPreflight, maxRetries: 5 });
@@ -1508,7 +1508,7 @@ export async function sendSignedBytes(
         throw notTaken(e);
       }
       const wait = o.once || o.skipPreflight || o.abortSignal?.aborted ? undefined : RATE_LIMIT_RESEND_MS[i];
-      if (wait === undefined || Date.now() - start + wait > RATE_LIMIT_RESEND_WITHIN_MS) throw notTaken(e);
+      if (wait === undefined || monotonicNow() - start + wait > RATE_LIMIT_RESEND_WITHIN_MS) throw notTaken(e);
       await new Promise<void>((r) => {
         const t = setTimeout(r, wait);
         o.abortSignal?.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true });

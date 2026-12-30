@@ -391,7 +391,7 @@ export async function guardSign<T>(p: GuardSignParams<T>): Promise<T> {
       via: p.txs.length > 1 ? `${p.via}[${i + 1}/${p.txs.length}]` : p.via,
       path: origin?.path ?? "UNTAGGED (blockhash not fetched through a tagged path)",
       blockhash,
-      blockhashAgeMs: origin ? now() - origin.ts : null,
+      blockhashAgeMs: origin ? Math.max(0, now() - origin.ts) : null,
       fetchCommitment: origin?.commitment ?? null,
       lastValidBlockHeight: origin?.lastValidBlockHeight ?? null,
       validAtHandoff: null,

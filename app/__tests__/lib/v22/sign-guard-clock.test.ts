@@ -12,6 +12,7 @@ import {
   guardSign,
   isWalletBusyRejection,
   noteBlockhash,
+  signLog,
   WalletBusyError,
   WalletRequestClosedError,
 } from "@/lib/v22/sign-guard";
@@ -82,5 +83,11 @@ describe("sign-guard backwards clock step (#3911)", () => {
   it("control: genuine fast bare Cancelled (< 1.5s, >= 0) still classifies as busy", () => {
     expect(isWalletBusyRejection(bareCancelled(), 100)).toBe(true);
     expect(isWalletBusyRejection(bareCancelled(), NaN)).toBe(false);
+  });
+
+  it("backwards clock step before popup opens clamps blockhashAgeMs at 0 so expiry still fires", async () => {
+    // ageAtOpenMs = -60_000 (clock stepped back 60s before popup opened), popup open for 60s -> still expires
+    expect(await run(cancel(), -60_000, 60_000)).toBeInstanceOf(WalletRequestClosedError);
+    expect(signLog().at(-1)?.blockhashAgeMs).toBe(0);
   });
 });
