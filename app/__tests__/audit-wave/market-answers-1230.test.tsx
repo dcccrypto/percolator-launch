@@ -52,6 +52,7 @@ describe("the five answers", () => {
   it("what does it cost: spread and fee in one figure, of the position, with an example this market takes and the most a big order pays", () => {
     const it_ = item(); show(it_); const a = answersOf(it_), i = inputOf(it_)!; expect(a.openBps).toBe(110n);
     expect(said("answer-cost")).toMatch(/1\.10% to openOf the position: \$\d+\.\d\d on \$100 at [\d.]+×\./); expect(said("answer-cost")).toContain(`Big orders up to ${(Number(110n + i.cfg.utilMaxBps) / 100).toFixed(2)}%.`);
+    expect(said("info-cost")).toMatch(/\$100 at ([\d.]+)× holds a little less than \$\d+\./); expect(a.example!.cost).toBeGreaterThan(0n);
     // never less than the rate on the size that the order box would open
     const l: Lever = { limits: i, mark: P, base: P, capUsd: i.capUsd, held: 0n, buys: true, money: 100n * U, feeBps: 10n }, at = opening(l, qtyForLever(l, Number(a.leverX100) / 100, largestOpen(l)))!;
     expect(a.example!.cost).toBeGreaterThanOrEqual(at.cost); expect(Number(a.example!.cost)).toBeLessThan(Number(at.value) * 0.0115);
@@ -75,7 +76,7 @@ describe("the five answers", () => {
     show(item({ bySeat: undefined })); expect(said("answer-loss")).toContain("All your money here"); expect(said("answer-loss")).not.toContain("not more");
   });
   it("can I get out: no plain yes without a price or after the end, and with one the three things that can go wrong", () => {
-    show(item()); for (const x of ["Yes, without a fee", "At the worse of two prices.", "After price jumps it can take minutes.", "The market can close you early: see Details."]) expect(said("answer-out")).toContain(x); expect(said("info-others-close")).toContain("closed without its owner"); cleanup();
+    show(item()); for (const x of ["Yes, without a fee", "At the worse of live and market price.", "After price jumps it can take minutes.", "The market can close you early: see Details."]) expect(said("answer-out")).toContain(x); expect(said("info-others-close")).toContain("closed without its owner"); cleanup();
     show(item({ priceCheck: "old" })); expect(said("answer-out")).toContain("Once there is a price"); expect(said("answer-out")).not.toContain("Yes"); cleanup();
     show(item({ status: 2 })); expect(said("answer-out")).toContain("At the last price"); expect(said("answer-out")).not.toContain("Yes"); expect(said("answer-in")).toContain("This market has ended.");
   });

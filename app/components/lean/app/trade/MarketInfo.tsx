@@ -23,7 +23,8 @@ import { Button, Fact, Facts, Icon, ring } from "../../kit";
 import { MarketAddresses } from "./MarketAddresses";
 import { MarketAnswers } from "./MarketAnswers";
 import { MarketFigures } from "./MarketFigures";
-import { answersOf, inputOf } from "./market-answers";
+import { answersOf, inputOf, leverX } from "./market-answers";
+import { usd } from "../ui";
 
 export const pct = (bps: bigint) => `${(Number(bps) / 100).toFixed(2)}%`;
 /** one subject behind "Details": its name and all of what there is to say about it */
@@ -48,6 +49,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
         <div className="mt-1.5"><MarketFigures it={it} /></div>
         <Part name="Cost" testid="info-cost">
           <p>{fee !== undefined && spread !== undefined ? <>To open: {pct(spread)} spread + {pct(fee)} fee{input && input.cfg.utilMaxBps > 0n ? `, and a size cost of up to ${pct(input.cfg.utilMaxBps)}` : ""}. To close: no fee, no spread, no size cost. A close fills at the price that is worst for you: the price servers&apos; or the market&apos;s own.</> : "–"}</p>
+          {answers.example && answers.leverX100 ? <p>What opening costs comes out of the money you put in: {usd(answers.example.money, 0)} at {leverX(answers.leverX100)} holds a little less than {usd((answers.example.money * answers.leverX100) / 100n, 0)}.</p> : null}
           <p>{`${SIZE_COST}: ${sizeCostHelp({ terms: input?.cfg })} The order box shows the exact cost before you press.`}</p>
         </Part>
         <Part name="When a position is closed for you" testid="info-protection">
