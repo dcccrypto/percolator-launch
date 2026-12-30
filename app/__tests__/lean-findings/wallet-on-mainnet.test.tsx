@@ -14,6 +14,8 @@ import WalletAdapterProviderClient from "@/components/providers/WalletAdapterPro
 import { WrongNetwork } from "@/components/lean/shell/WrongNetwork";
 import { WalletAdapterAvailableContext } from "@/hooks/useWalletAdapterAvailable";
 import { WalletApiContext, type WalletApi } from "@/hooks/walletApiContext";
+import { friendlyRpcError } from "@/lib/engine/friendly-error";
+import { whyNot } from "@/lib/engine/addons/seat/words";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 
 const SIGN = "solana:signTransaction", EVERY = ["solana:mainnet", "solana:devnet", "solana:testnet", "solana:localnet"];
@@ -115,8 +117,12 @@ describe("a wallet whose account is for Mainnet alone", () => {
   it("reads that it is on Mainnet, and is not asked to sign at all", async () => {
     const { w } = await connected("solana:mainnet", ["solana:mainnet"]);
     expect(screen.getByTestId("wrong-network").textContent).toMatch(/^Your wallet is on Mainnet\./); expect(screen.queryByTestId("wallet-network")).toBeNull();
-    for (const ask of [() => api.signTransaction!(ours(w)), () => api.signAllTransactions!([ours(w)]), () => api.signAndSendTransaction!(ours(w))])
+    for (const ask of [() => api.signTransaction!(ours(w)), () => api.signAllTransactions!([ours(w)]), () => api.signAndSendTransaction!(ours(w))]) {
       await expect(ask()).rejects.toThrow(/Your wallet is on Mainnet\..*Nothing was signed\./);
+      // and the order box and the launch page say it in the same words
+      const e = await ask().then(() => null, (x: unknown) => x);
+      expect(whyNot(e)).toMatch(/^Your wallet is on Mainnet\..*Nothing was signed\.$/); expect(friendlyRpcError(e)).toBe(whyNot(e));
+    }
     expect(w.requests).toBe(0);
   });
   it("one that is on devnet alone reads nothing", async () => {

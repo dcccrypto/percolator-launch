@@ -58,7 +58,7 @@ describe("the card of a shared link", () => {
     expect(leanSite("https://percolator-test-build-new.vercel.app/x?y")).toBe("https://percolator-test-build-new.vercel.app"); for (const bad of ["", undefined, "devnet", "javascript:alert(1)"]) expect(leanSite(bad)).toBe(HOST);
   });
   it("on Mainnet nothing speaks of test money, and the older engine keeps its address, its words and Next's own picture", async () => {
-    vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", "mainnet"); vi.resetModules(); expect(JSON.stringify([await market(WIF), (await pages["/create"]()).metadata])).not.toMatch(/test money|devnet,/i);
+    vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", "mainnet"); vi.resetModules(); expect(JSON.stringify([await market(WIF), (await pages["/create"]()).metadata, (await pages["/"]()).metadata])).not.toMatch(/test money|devnet[,.]/i);
     vi.stubEnv("NEXT_PUBLIC_PERCOLATOR_ENGINE", ""); vi.stubEnv("NEXT_PUBLIC_DEFAULT_NETWORK", "devnet"); vi.resetModules();
     const root = (await pages["/"]()).metadata, create = (await pages["/create"]()).metadata; expect(String(root.metadataBase)).toBe("https://percolator.trade/"); expect(create.title).toBe("Launch a Perpetual Market");
     for (const m of [root, create]) { expect(m.openGraph).not.toHaveProperty("images"); expect(m.twitter).not.toHaveProperty("images"); }

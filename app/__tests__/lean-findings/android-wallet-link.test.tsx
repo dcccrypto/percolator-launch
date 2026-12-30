@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 vi.mock("@solana/wallet-adapter-wallets", () => ({ SolflareWalletAdapter: class { name = "Solflare"; url = ""; icon = ""; readyState = "Loadable"; publicKey = null; connected = false; connecting = false; on() { return this; } off() { return this; } } }));
 import WalletAdapterProviderClient from "@/components/providers/WalletAdapterProviderClient";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
+import { ToastProvider } from "@/hooks/useToast";
 import { WalletAdapterAvailableContext } from "@/hooks/useWalletAdapterAvailable";
 import { WalletApiContext, type WalletApi } from "@/hooks/walletApiContext";
 import { __setEngineForTest } from "@/lib/engine/config";
@@ -19,7 +20,7 @@ import { ANDROID_WALLET_LINK } from "@/lib/wallet-adapter-network";
 const LINK = "Mobile Wallet Adapter", kp = Keypair.generate(), b64 = Buffer.from(kp.publicKey.toBytes()).toString("base64");
 let w!: ReturnType<typeof useWallet>, api!: WalletApi;
 const Probe = () => { w = useWallet(); api = useContext(WalletApiContext) as WalletApi; return null; };
-const Site = () => { const [on] = useState(true); return <WalletAdapterAvailableContext.Provider value={on}><WalletAdapterProviderClient><ConnectButton /><Probe /></WalletAdapterProviderClient></WalletAdapterAvailableContext.Provider>; };
+const Site = () => { const [on] = useState(true); return <ToastProvider><WalletAdapterAvailableContext.Provider value={on}><WalletAdapterProviderClient><ConnectButton /><Probe /></WalletAdapterProviderClient></WalletAdapterAvailableContext.Provider></ToastProvider>; };
 
 beforeEach(() => {
   localStorage.clear(); __setEngineForTest("lean"); vi.spyOn(console, "error").mockImplementation(() => {});

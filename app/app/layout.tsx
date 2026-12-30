@@ -23,7 +23,7 @@ import {
 import dynamic from "next/dynamic";
 import { ChromeGate } from "@/components/layout/ChromeGate";
 import { JsonLd } from "@/components/seo/JsonLd";
-import { SITE_URL, shareImages } from "@/lib/seo";
+import { SITE_URL, TEST_MONEY, shareImages } from "@/lib/seo";
 import { organizationSchema, websiteSchema } from "@/lib/structured-data";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { VercelAnalytics } from "@/components/analytics/VercelAnalytics";
@@ -45,7 +45,7 @@ const outfit = localFont({ src: "./fonts/Outfit-VF.woff2", variable: "--font-out
 
 // what a shared link says; the Lean build says what its own start page and sharing picture say
 const lean = isLeanEngine();
-const LEAN_LINE = "Trade Solana tokens with leverage, or launch a market for one. Devnet, test money.";
+const LEAN_LINE = `Trade Solana tokens with leverage, or launch a market for one.${TEST_MONEY}`;
 const shareTitle = lean ? "Percolator: trade Solana tokens with leverage" : "Percolator - Permissionless Perps on Solana";
 const shareLine = lean ? LEAN_LINE : "Launch and trade perpetual futures for any Solana token.";
 

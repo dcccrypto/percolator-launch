@@ -17,18 +17,19 @@ export const SITE_NAME = "Percolator";
  * NEXT_PUBLIC_LEAN_SITE_URL: another address of a Lean build (read in full: Next inlines it).
  */
 const lean = isLeanEngine();
-export const leanSite = (set: string | undefined): string => { try { const u = new URL(set?.trim() || "https://devnet.percolator.trade"); return /^https?:$/.test(u.protocol) ? u.origin : "https://devnet.percolator.trade"; } catch { return "https://devnet.percolator.trade"; } };
+const LEAN_HOME = getNetwork() === "devnet" ? "https://devnet.percolator.trade" : "https://percolator.trade";
+export const leanSite = (set: string | undefined): string => { try { const u = new URL(set?.trim() || LEAN_HOME); return /^https?:$/.test(u.protocol) ? u.origin : LEAN_HOME; } catch { return LEAN_HOME; } };
 export const SITE_URL = lean ? leanSite(process.env.NEXT_PUBLIC_LEAN_SITE_URL) : "https://percolator.trade";
+/** the end of every description of the Lean app on devnet: whoever sees only the card of a link reads there that no real money is asked for */
+export const TEST_MONEY = lean && getNetwork() === "devnet" ? " Solana devnet, test money only." : "";
+
 /**
  * The picture of a shared link, by its full address. Left to Next, a preview deployment (which is what the public name points to) gives the address of the deployment itself, a host nobody knows and that may ask
  * for a login; and a page that has words of its own loses the start page's picture. The older engine keeps what Next makes of the picture's file.
  */
-export const SHARE_IMAGES = lean ? [{ url: `${SITE_URL}/opengraph-image`, width: 1200, height: 630, alt: "Percolator: trade Solana tokens with leverage, or launch a market for one. Devnet, test money." }] : undefined;
+export const SHARE_IMAGES = lean ? [{ url: `${SITE_URL}/opengraph-image`, width: 1200, height: 630, alt: `Percolator: trade Solana tokens with leverage, or launch a market for one.${TEST_MONEY}` }] : undefined;
 export const shareImages = SHARE_IMAGES ? { images: SHARE_IMAGES } : {};
 export const TWITTER_HANDLE = "@PercolatorTrade";
-
-/** the end of every description of the Lean app on devnet: whoever sees only the card of a link reads there that no real money is asked for */
-export const TEST_MONEY = lean && getNetwork() === "devnet" ? " Solana devnet, test money only." : "";
 
 type PageMetaOpts = {
   /** Bare page title (no brand). The root template appends " | Percolator". */
