@@ -28,7 +28,7 @@ const settled = () => new Promise((r) => setTimeout(r, 40));
 describe("the opening stake in the panel", () => {
   it("is not offered back while the market runs", async () => {
     h.stakes = [stake(200n)]; h.events = [paid(200n * U, 5)]; show(true);
-    const l = await screen.findByTestId("buffer-locked"); expect(l.textContent).toBe("$199.99 locked"); expect(l.title).toBe("This was your stake at market creation and cannot be withdrawn while the market is running."); await settled();
+    const l = await screen.findByTestId("buffer-locked"); expect(l.textContent).toBe("$199.99 locked"); expect(l.title).toBe("This was your stake at market creation and cannot be withdrawn until the market has ended and everyone is settled."); await settled();
     expect(screen.queryByTestId("buffer-ask")).toBeNull(); expect(screen.getByTestId("buffer-worth").textContent).toContain("$199.99");
   });
   it("what was added later can leave, and only that is asked for", async () => {
@@ -55,13 +55,14 @@ describe("whose opening stake is held", () => {
   it("the creator's, while the market runs, also with an empty vault", () => {
     expect(holdsOpening(it0({}), wallet)).toBe(true); expect(holdsOpening(it0({ trading: { stage: "no-liquidity" } }), wallet)).toBe(true);
   });
+  it("the creator's, while the market winds down: the fund still pays for losses then", () => { expect(holdsOpening(it0({ status: 1 }), wallet)).toBe(true); });
   it("the creator's also when the app took the market off its lists and names no creator", () => {
     const off = it0({ creator: null, launchedBy: wallet, unlisted: true }); expect(holdsOpening(off, wallet)).toBe(true); expect(holdsOpening(off, key())).toBe(false);
     const shown = visibleItems([off], wallet); expect(shown).toEqual([]); expect(openingHeld(shown, wallet)(M)).toBe(true);
   });
-  it("not somebody else's, not of a launch that never opened, not once the market ends or is gone", () => {
+  it("not somebody else's, not of a launch that never opened, not once the market is resolved or gone", () => {
     expect(holdsOpening(it0({}), key())).toBe(false); expect(holdsOpening(it0({ trading: { stage: "no-risk" } }), wallet)).toBe(false);
-    expect(holdsOpening(it0({ status: 1 }), wallet)).toBe(false); expect(holdsOpening(undefined, wallet)).toBe(false); expect(openingHeld(undefined, wallet)(M)).toBe("unknown"); expect(openingHeld([], wallet)(M)).toBe(false);
+    expect(holdsOpening(it0({ status: 2 }), wallet)).toBe(false); expect(holdsOpening(undefined, wallet)).toBe(false); expect(openingHeld(undefined, wallet)(M)).toBe("unknown"); expect(openingHeld([], wallet)(M)).toBe(false);
   });
 });
 

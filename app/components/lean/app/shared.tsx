@@ -7,6 +7,7 @@
 import { perEightHours } from "@/lib/engine/slot-time";
 import { useMemo, type FC } from "react";
 import type { PublicKey } from "@solana/web3.js";
+import { STATUS } from "@percolator/lean";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
 import { drawn } from "@/lib/engine/addons/views/known-names";
 import { feedUnchecked, listIncomplete, type MarketItem, sameRead, asideOf } from "@/lib/engine/addons/views/read";
@@ -160,8 +161,8 @@ export function useLiquidations(f: { market?: string | null; portfolio?: string 
 }
 
 export const isCreator = (it: MarketItem, w: PublicKey | null): boolean => !!w && !!it.creator && it.creator.equals(w);
-/** the wallet launched this market and it runs, on the list or off it: what it put into the insurance fund at the launch stays in. Not so for a launch that never opened, nor once the market ends */
-export const holdsOpening = (it: MarketItem | undefined, w: PublicKey | null): boolean => { const by = it?.launchedBy ?? it?.creator; return !!it && !!w && !!by && by.equals(w) && marketGroup(it) !== "ended" && it.trading?.stage !== "no-risk"; };
+/** the wallet launched this market, on the list or off it, and it is not resolved: what it put into the insurance fund at the launch stays in. While a market winds down its fund still pays for losses. Not so for a launch that never opened */
+export const holdsOpening = (it: MarketItem | undefined, w: PublicKey | null): boolean => { const by = it?.launchedBy ?? it?.creator; return !!it && !!w && !!by && by.equals(w) && (it.status ?? STATUS.ACTIVE) < STATUS.RESOLVED && it.trading?.stage !== "no-risk"; };
 /** the same for the address of any market; "unknown" = the markets are not read yet */
 export const openingHeld = (items: MarketItem[] | undefined, w: PublicKey | null) => (market: string): boolean | "unknown" => !items ? "unknown" : holdsOpening(items.find((x) => x.address.toBase58() === market) ?? asideOf(items, market), w);
 /** the wallet can withdraw from this market's liquidity accounts (it is the selected cfg's liquidity authority) */
