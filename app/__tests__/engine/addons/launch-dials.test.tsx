@@ -137,8 +137,8 @@ describe("how much traders can hold, in words", () => {
   it.each([["100", "$20"], ["340", "$68"], ["890", "$178"], ["900", "$180"], ["1000", "$180"], ["5000", "$180"], ["250000", "$180"]])("a vault of $%s on a thin token: no text of the page names a room for a side, the tile alone says %s", (lp, says) => {
     render(<LaunchSettings terms={{ spreadBps: 100, oiCapUsd: RULES.devnet.leastCapUsd, testOnly: true } as never} depthUsd={40_000} lp={lp} setLp={() => {}} buf="200" setBuf={() => {}} spreadBps={100} setSpread={() => {}} maxLevX100={undefined} setMaxLev={() => {}} split={split} busy={false} />);
     const tile = text("launch-cap"); expect(tile).toContain(`${says} a side`); expect(tile.match(/\$[\d,]+/g)).toEqual([says]); expect(Number(says.slice(1))).toBeLessThanOrEqual(Number(lp) / 5);
-    // every note, paragraph and point of the list, sentence by sentence: what speaks of holding or of a side has no dollars and no share in it
-    const said = [...document.querySelectorAll("p, li, [role=note]")].flatMap((e) => e.textContent!.split(/\.\s/)).filter((s) => /\b(hold|side)\b/i.test(s)); expect(said.length).toBeGreaterThan(2);
+    // every note, paragraph and point of the list, sentence by sentence: what speaks of holding or of each side has no dollars and no share in it ("the other side" is the vault's, in the fees)
+    const said = [...document.querySelectorAll("p, li, [role=note]")].flatMap((e) => e.textContent!.split(/\.\s/)).filter((s) => /\bhold\b|\b(each|a|per|either|one) side\b/i.test(s)); expect(said.length).toBeGreaterThan(2);
     expect(said.filter((s) => /\$\s?\d|\bfifth\b|\btenth\b|\bhalf\b|\d ?%/i.test(s))).toEqual([]);
   });
   it("the fund closes the market when losses use it up, not when it was taken out", () => {
