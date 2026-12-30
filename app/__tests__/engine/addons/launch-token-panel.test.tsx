@@ -141,7 +141,7 @@ describe("before paying, in view without opening anything (create-text-1227)", (
   const inView = (id: string) => { const el = screen.getByTestId(id); expect(el.closest("details:not([open])")).toBeNull(); expect(el.closest(".hidden")).toBeNull(); return el.textContent!; };
   it("what it costs in all, that the setup SOL does not come back, what goes into the vault, what can be lost", async () => {
     funded = false; await picked();
-    expect(inView("launch-pay")).toMatch(/You pay880 USDC\+ up to [\d.]+ SOL setup, not returned/); expect(inView("launch-pay")).toContain("Incl. insurance200 USDCcan be lost, like the vault");
+    expect(inView("launch-pay")).toMatch(/You pay880 USDC\+ up to [\d.]+ SOL setup, not returned/); expect(inView("launch-pay")).toContain("Incl. insurance200 USDCcan be lost, like the vault; locked while the market runs");
     expect(inView("dial-liquidity")).toContain("Vault"); expect((screen.getByTestId("launch-lp") as HTMLInputElement).value).toBe("680");
     expect(inView("launch-risk")).toMatch(/keeps it locked in/); expect(inView("launch-loss-tests")).toContain("$276");
   });

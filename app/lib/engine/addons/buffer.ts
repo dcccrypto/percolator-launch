@@ -52,7 +52,8 @@ export async function planBufferAdd(ctx: AddonsContext, a: { market: PublicKey; 
     { market: a.market, kind: "buffer", amount: a.amount, owner: a.owner, sourceToken: getAssociatedTokenAddressSync(mint, a.owner), receipt: a.receipt ?? fresh!.publicKey }, () => rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)) }; }
 }
 type At = { receipt: PublicKey; owner: PublicKey };
-export const planBufferAsk = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "ask to withdraw from the insurance fund", signers: [], instructions: await poolRequestIxs(ctx.conn, keys(ctx), a) });
+/** `shares`: only these; without it all of the receipt */
+export const planBufferAsk = async (ctx: AddonsContext, a: At & { shares?: bigint }): Promise<EnginePlan> => ({ label: "ask to withdraw from the insurance fund", signers: [], instructions: await poolRequestIxs(ctx.conn, keys(ctx), a) });
 export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep staking in the insurance fund", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(ctx), a) });
 /** losses have used up the buffer: the shares are given up, and the rent of the receipt comes back */
 export const planBufferClose = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, keys(ctx), a) });

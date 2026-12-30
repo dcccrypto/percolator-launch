@@ -238,7 +238,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
                   <Fact label="You pay" /* what the press asks the wallet to have: a launch spends less, and what is not spent stays there */ sub={<>{`+ ${terms ? `up to ${sol(needLamports)}` : "…"}`} setup, not returned</>}>{usdc(choices.lpAmount + choices.bufAmount)} USDC</Fact>
                   {/* the dial is put away while a launch runs: the vault is said here then */}
                   {T.busy && <Fact label="Vault">{usdc(choices.lpAmount)} USDC</Fact>}
-                  <Fact label="Incl. insurance" sub="can be lost, like the vault">{usdc(choices.bufAmount)} USDC</Fact>
+                  <Fact label="Incl. insurance" sub="can be lost, like the vault; locked while the market runs">{usdc(choices.bufAmount)} USDC</Fact>
                 </Facts>
               </div>}
               {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</p> : null}

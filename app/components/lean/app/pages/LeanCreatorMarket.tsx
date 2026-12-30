@@ -31,7 +31,7 @@ import { MarketEarnings, useClaim, useEarnings } from "../../addons/CreatorEarni
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { ButtonLink, Card, Fact, Facts, Help, MarketLabel, Notice, Page, PoolFacts, PoolMeter, Rows, Segmented, Stat, moneyText, percentText } from "../../kit";
 import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
-import { StatusBadge, isCreator, isLpAuth, useOrderedMarkets } from "../shared";
+import { StatusBadge, holdsOpening, isCreator, isLpAuth, useOrderedMarkets } from "../shared";
 import { ConnectPrompt, DeploymentGate } from "../ui";
 import { useNamed } from "./portfolio/names";
 import { AddLiquidity } from "./creator/AddLiquidity";
@@ -164,7 +164,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
             </Facts>
           </Card>
         ) : null}
-        {ctx ? <Card title="Insurance fund" testid="creator-buffer" pad className="max-lg:order-6"><BufferBlock ctx={ctx} wallet={creator ? wallet : null} market={it.address} balance={account.tokenBalance} name={name} />{lp ? <p data-testid="creator-two-pots" className="mt-3 text-label text-soft">{TWO_POTS}</p> : null}{!creator && wallet ? <BufferPanel ctx={ctx} wallet={wallet} market={it.address} disabled={busy} title="Your stake" /> : null}</Card> : null}
+        {ctx ? <Card title="Insurance fund" testid="creator-buffer" pad className="max-lg:order-6"><BufferBlock ctx={ctx} wallet={creator ? wallet : null} market={it.address} balance={account.tokenBalance} name={name} own={holdsOpening(it, wallet)} />{lp ? <p data-testid="creator-two-pots" className="mt-3 text-label text-soft">{TWO_POTS}</p> : null}{!creator && wallet ? <BufferPanel ctx={ctx} wallet={wallet} market={it.address} disabled={busy} own={holdsOpening(it, wallet)} title="Your stake" /> : null}</Card> : null}
         <Card title="When it ends" testid="creator-ends" pad className="max-lg:order-7">
           {ended ? <p className="text-soft">It has ended or is ending: positions settle at its last price, and the vault's owner can take out what is left in it.</p>
             : <p className="flex items-center gap-1 text-soft">You can end it only after a day without a price. <Help label="when a market ends" align="right">It ends when a trader owes more than the insurance fund can pay, or, after a day without a price, when somebody ends it. Then everybody leaves at its last price.</Help></p>}

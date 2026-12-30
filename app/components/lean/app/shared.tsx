@@ -158,5 +158,9 @@ export function useLiquidations(f: { market?: string | null; portfolio?: string 
 }
 
 export const isCreator = (it: MarketItem, w: PublicKey | null): boolean => !!w && !!it.creator && it.creator.equals(w);
+/** the wallet launched this market and it runs, on the list or off it: what it put into the insurance fund at the launch stays in. Not so for a launch that never opened, nor once the market ends */
+export const holdsOpening = (it: MarketItem | undefined, w: PublicKey | null): boolean => { const by = it?.launchedBy ?? it?.creator; return !!it && !!w && !!by && by.equals(w) && marketGroup(it) !== "ended" && it.trading?.stage !== "no-risk"; };
+/** the same for the address of any market; "unknown" = the markets are not read yet */
+export const openingHeld = (items: MarketItem[] | undefined, w: PublicKey | null) => (market: string): boolean | "unknown" => !items ? "unknown" : holdsOpening(items.find((x) => x.address.toBase58() === market) ?? asideOf(items, market), w);
 /** the wallet can withdraw from this market's liquidity accounts (it is the selected cfg's liquidity authority) */
 export const isLpAuth = (it: MarketItem, w: PublicKey | null): boolean => { const a = it.lpAuth ?? it.trading?.lpAuth ?? null; return !!w && !!a && a.equals(w); };

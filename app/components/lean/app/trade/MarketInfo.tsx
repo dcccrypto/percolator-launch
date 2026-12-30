@@ -18,7 +18,7 @@ import { closeLineOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { BufferAdd } from "../../addons/BufferPanel";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
-import type { useOrderedMarkets } from "../shared";
+import { holdsOpening, type useOrderedMarkets } from "../shared";
 import { shortKey, usd } from "../ui";
 import { withinCore } from "../../addons/seat-ticket/pool";
 import { Button, Fact, Facts, Help, ring } from "../../kit";
@@ -67,7 +67,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           {line !== null ? <>A position is liquidated while its money is still {pct(line)} of its size, before it can owe more than it has.{forced ? ` That costs a ${pct(forced)} fee.` : ""}</> : "–"}
         </Answer>
       </dl>
-      {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} /> : null}
+      {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} own={holdsOpening(it, w.publicKey ?? null)} /> : null}
       <details data-testid="info-advanced" className="mt-3 border-t border-line pt-2 text-label text-soft">
         <summary className={`min-h-7 cursor-pointer select-none rounded-[3px] pt-1.5 hover:text-ink pointer-coarse:min-h-10 ${ring}`}>Rules and price source</summary>
         <Facts className="py-1">
