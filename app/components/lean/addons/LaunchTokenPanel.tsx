@@ -14,6 +14,7 @@ import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button, Card, Fact, Facts, Help, Notice } from "@/components/lean/kit";
 import { NO_END, START_RULE, START_STAYS } from "@/lib/engine/addons/views/start-money";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { useOfWallet } from "@/hooks/lean/useOfWallet";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { choiceProblems, DEFAULT_BUFFER, offeredLiquidity, SPREAD, launchSol, rentPerByte, solUp as sol, type TokenChoices, type TokenStage } from "@/lib/engine/addons/token-launch";
@@ -97,6 +98,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const T = useTokenLaunch(ctx, token, onOpened), terms = T.offer?.terms ?? null;
   running.current = T.busy; const gone = useRef<TokenResult | null>(null); // the token that Back left: Forward goes to it again
   const reset = T.reset;
+  // what was launched belongs to the wallet that pressed, like its run in useTokenLaunch: another wallet on this page must not give its market another token's name
+  const me = wallet.publicKey?.toBase58(), [sent, setSent] = useOfWallet<Launched | null>(me, null), [finishing, setFinishing] = useOfWallet(me, false), /** what the last press was for: the launch it finished, or the token of a new one */ [last, setLast] = useOfWallet(me, "");
   useEffect(() => {
     const back = () => {
       const to = new URLSearchParams(window.location.search).get("mint");
@@ -107,7 +110,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     };
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
-  }, [token?.mint, reset]);
+  }, [token?.mint, reset, setSent]);
   /** back to the start page: one step back when that is where the visitor came from, else the address is just cleared */
   const leave = () => {
     setLeft(token?.mint ?? mint ?? null); setToken(null); setSent(null); T.reset();
@@ -127,7 +130,6 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const powers = [flags.includes("mintable") ? "can mint more of it" : "", flags.includes("freezable") ? "can freeze it" : ""].filter(Boolean);
   /** a tick is asked only where the name copies a known token; an unverified one is said to be so, with its whole address (F35) */
   const mustTick = flags.includes("copycat"), asked = mustTick && T.offer?.phase === "ready";
-  const [sent, setSent] = useState<Launched | null>(null), [finishing, setFinishing] = useState(false), /** what the last press was for: the launch it finished, or the token of a new one */ [last, setLast] = useState("");
   /** a press: what goes out is kept for the page that follows it */
   const press = (c: TokenChoices, of: { mint: string; symbol: string; resume?: string }, exact = true) => {
     const picked = token?.mint === of.mint ? token : null;
@@ -150,8 +152,10 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   const newFeed = terms?.status === "unfunded", together = !!wallet.signAllTransactions, approvals = (newFeed ? 1 : 0) + (together ? 1 : 4);
   const canLaunch = !!wallet.publicKey && !!token && T.offer?.phase === "ready" && problems.length === 0 && (!mustTick || ticked) && !T.busy;
 
-  /** the box of a new launch is not there (none picked, or a token that is refused): what a Finish does is said by itself */
-  const alone = !token || T.offer?.phase === "refused";
+  /** a launch of this wallet runs, and another wallet has picked another token meanwhile: what is on the page is not what runs */
+  const other = T.busy && !finishing && !!sent && sent.mint !== token?.mint;
+  /** the box of a new launch is not there (none picked, or a token that is refused): what runs is said by itself */
+  const alone = !token || other || T.offer?.phase === "refused";
 
   // devnet SOL, only to offer the free test money where it is missing: it blocks nothing. Not known = nothing is said
   const perByte = useSWR("launch-rent", () => rentPerByte(ctx.conn), { revalidateOnFocus: false }).data, takes = launchSol(perByte);
@@ -196,7 +200,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
         </Notice>
       ))}
 
-      {!token ? (T.busy ? null : (
+      {!token || other ? (T.busy ? null : (
         <Card pad>
           <div className="flex flex-col gap-2">
             <TokenPicker onPick={pick} initial={mint && mint !== left ? mint : undefined} />
@@ -208,7 +212,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           <div className="flex items-center gap-3">
             <TokenIcon token={token} size={40} />
             <h2 className="min-w-0 flex-1 truncate text-market font-semibold text-ink">{token.symbol} <span className="text-body font-normal text-soft">{token.name}</span></h2>
-            {!T.busy && <Button aria-label="Choose another token" data-testid="launch-change" onClick={leave}>Change</Button>}
+            {!T.busy && <Button aria-label="Change the token" data-testid="launch-change" onClick={leave}>Change</Button>}
           </div>
           <div className="mt-1 text-soft"><MintChip mint={token.mint} /></div>
           {/* with a wallet the button says this */}
@@ -224,11 +228,11 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           )}
         </Card>
       )}
-      {alone && T.busy && <Card pad><p data-testid="launch-finishing" className="text-ink">Finishing {sent?.symbol}.</p></Card>}
+      {alone && T.busy && <Card pad><p data-testid="launch-finishing" className="text-ink">{other ? "Launching" : "Finishing"} {sent?.symbol}.</p></Card>}
 
       {!token && !T.busy && <CreateStart onPick={pick} hasMarket={(x) => !!marketsOn?.(x).length} latest={latest} />}
 
-      {token && T.offer?.phase !== "refused" && (
+      {token && !other && T.offer?.phase !== "refused" && (
         <LaunchSettings terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
           more={<div className="flex flex-col gap-3 border-t border-line pt-3">
             {!T.busy && <Steps steps={steps} at={null} note={null} />}

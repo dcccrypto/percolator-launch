@@ -96,7 +96,7 @@ test("the trade page from the first look to the money out", async ({ page, conte
   await step(page, "another market keeps no amount of this one", async () => {
     if (await isPhone(page) && (await id(page, "ticket-sheet").isVisible())) await page.keyboard.press("Escape");
     await ticket(page); await id(page, "seat-money").fill("77"); if (PHONE) await page.keyboard.press("Escape");
-    if (PHONE) await id(page, "lean-market-select-open").click(); const other = page.locator(`[data-testid="lean-market-option"]:not([data-value="${MARKET}"]):visible`).first(); if (!(await other.isVisible({ timeout: 10_000 }).catch(() => false))) return "only one market here";
+    if (PHONE) await id(page, "lean-market-select-open").click(); const other = page.locator(`[data-testid="lean-market-option"]:not([data-value="${MARKET}"]):visible`).filter({ hasNotText: "Closes only" }).first(); if (!(await other.isVisible({ timeout: 10_000 }).catch(() => false))) return "only one market here";
     const k = await other.getAttribute("data-value"); await other.click(); await expect(id(page, "lean-market-select")).toHaveAttribute("data-value", k!, { timeout: 10_000 }); expect(new URL(page.url()).pathname).toBe(`/trade/${k}`); await ticket(page); await expect(id(page, "seat-money")).toHaveValue(""); await expect(id(page, "seat-submit")).toBeDisabled(); return `now on ${k}`;
   });
   if (process.env.LEAN_E2E_NO_INDEXER !== "1") await step(page, "its trades are in the history", async () => {

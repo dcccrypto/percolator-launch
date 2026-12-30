@@ -8,7 +8,9 @@ import { MODULE_INS_RECEIPT_SIZE, insCloseReceipt, poolCancelIxs, poolCloseIxs, 
 import type { EnginePlan } from "../types";
 import { rentFor } from "../rent";
 import { slotsToText } from "../slot-time";
-import { mergePlans, type AddonsContext } from "./context";
+import { mergePlans, runPlan, type AddonFlowDeps, type AddonsContext } from "./context";
+import { errorCodeOf } from "../send";
+import { knowsAsked } from "../stopped";
 import { MAX_TX_BYTES, planWireSize } from "./views/enable";
 import { planPayoutFirst } from "./launcher/earnings";
 
@@ -63,12 +65,20 @@ export function bufferState(s: StakeView): BufferState {
 export const bufferWait = (s: StakeView): string => { const asked = s.pool.slot + s.pool.withdrawDelaySlots; return slotsToText((asked > s.cooldownUntil ? asked : s.cooldownUntil) - s.pool.slot); };
 
 /** more money in: into the wallet's receipt, or a new one. The fees that wait in the market are paid out in front of it, to those they were earned for */
-export async function planBufferAdd(ctx: AddonsContext, a: { market: PublicKey; owner: PublicKey; amount: bigint; receipt?: PublicKey }): Promise<EnginePlan> {
+export async function planBufferAdd(ctx: AddonsContext, a: { market: PublicKey; owner: PublicKey; amount: bigint; receipt?: PublicKey }, /** nothing in front of it */ alone = false): Promise<EnginePlan> {
   const fresh = a.receipt ? null : Keypair.generate(), { mint } = await ctx.lean.client.vaultAccounts();
-  const [first, add] = await Promise.all([planPayoutFirst(ctx, { market: a.market, payer: a.owner }), addTo()]), both = first ? mergePlans(add.label, first, add) : add;
+  const [first, add] = await Promise.all([alone ? null : planPayoutFirst(ctx, { market: a.market, payer: a.owner }), addTo()]), both = first ? mergePlans(add.label, first, add) : add;
   return planWireSize(both, a.owner) <= MAX_TX_BYTES ? both : add; // three token accounts to make at the market's very first payout are too much with it: then the newcomer shares a few cents
   async function addTo(): Promise<EnginePlan> { return { label: "stake in the insurance fund", signers: fresh ? [fresh] : [], instructions: await poolDepositIxs(ctx.conn, keys(ctx),
     { market: a.market, kind: "buffer", amount: a.amount, owner: a.owner, sourceToken: getAssociatedTokenAddressSync(mint, a.owner), receipt: a.receipt ?? fresh!.publicKey }, () => rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)) }; }
+}
+/** the launcher: nothing waits to be paid out */
+const PAID_ALREADY = 909;
+/** Stakes. Two who stake within seconds both put the pay-out of the waiting fees in front: the second one's finds nothing left and is refused, before the wallet is asked. Then the stake goes in alone. A wallet that was asked is not asked again on 909. (Its window left open until the block hash is too old is another matter: sendTx opens it again) */
+export async function sendBufferAdd(d: AddonFlowDeps, label: string, a: Parameters<typeof planBufferAdd>[1]): ReturnType<typeof runPlan> {
+  const { wallet, asked } = knowsAsked(d.wallet);
+  try { return await runPlan({ ...d, wallet }, label, () => planBufferAdd(d.ctx, a)); }
+  catch (e) { if (errorCodeOf(e) !== PAID_ALREADY || asked()) throw e; return runPlan(d, label, () => planBufferAdd(d.ctx, a, true)); }
 }
 type At = { receipt: PublicKey; owner: PublicKey };
 /**

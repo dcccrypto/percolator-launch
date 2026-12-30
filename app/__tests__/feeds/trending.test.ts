@@ -18,4 +18,10 @@ describe("trending tokens", () => {
     expect(list.map((t) => [t.mint, t.priceUsd, t.change24h])).toEqual([[up, 0.01, 12.5], [quiet, 0.01, null]]);
     expect(list.every((t) => t.liquidityUsd > 0)).toBe(true);
   });
+  it("one that could not be checked is named, so that a list from before can keep it (launch#4242)", async () => {
+    const up = w.add({ symbol: "UP", price: 0.01 }).mint, dark = w.add({ symbol: "DARK", price: 0.01 }).mint, whole = await qualifyingTokens(RULES.devnet, w.fetch, NOW);
+    expect(whole.partial ?? false).toBe(false); expect(whole.unchecked ?? []).toEqual([]); resetCollectCache();
+    const f = (async (url: string, init?: RequestInit) => (String(url).includes(dark) && !String(url).includes(up) ? new Response("no", { status: 503 }) : w.fetch(url as never, init as never))) as typeof w.fetch;
+    const part = await qualifyingTokens(RULES.devnet, f, NOW); expect(part.partial).toBe(true); expect(part.unchecked).toEqual([dark]); expect(part.map((t) => t.mint)).toEqual([up]);
+  });
 });

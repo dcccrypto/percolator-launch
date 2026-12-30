@@ -187,6 +187,10 @@ describe("the press", () => {
     fireEvent.click(submit()); await tick(20);
     expect((h.flow.mock.calls[0]![1] as { choices: object }).choices).toEqual({ spreadBps: 150n, lpAmount: 5_000n * U, bufAmount: 200n * U, maxLevX100: 300n });
   });
+  it("a side of more than $200 on the finished page: the size, and no word of growing by the hour", async () => {
+    h.flow.mockResolvedValueOnce({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] }); await picked({ usdcBalance: 10_000n * U });
+    fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "5000" } }); fireEvent.click(submit()); await tick(50); expect(text("done-size")).toMatch(/\$\d[\d,]* a side$/); expect(Number(/\$([\d,]+)/.exec(text("done-size"))![1]!.replace(",", ""))).toBeGreaterThan(200);
+  });
   it("the finished page names the market and what is in it, and gives its link", async () => {
     const market = key().toBase58(); h.flow.mockResolvedValueOnce({ market, record: key().toBase58(), state: {}, signatures: [] });
     await picked(); fireEvent.click(submit()); await tick(50);

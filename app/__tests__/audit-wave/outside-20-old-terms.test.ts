@@ -46,7 +46,7 @@ describe("a market that was made before", () => {
   });
   it("no first liquidity goes into it and none after that", async () => {
     const dials = { imBps: 2_000n, mmBps: 1_000n, tradeFeeBps: 10n, maxMoveBps: 90n }, st = { stage: "no-risk", closed: false, cfg: null, cfgAddress: null, market: dials, walletBalance: 10_000_000_000n }, go = (more: object, refill = false) =>
-      openTradingFlow({ ctx, wallet } as never, { market: k(), creator: me, lpAmount: DEFAULT_LIQUIDITY, spreadBps: 100n, refill }, { priced: true, read: async () => ({ ...st, ...more }) as never });
+      openTradingFlow({ ctx, wallet } as never, { market: k(), creator: me, lpAmount: DEFAULT_LIQUIDITY, spreadBps: 100n, refill }, { read: async () => ({ ...st, ...more }) as never });
     now.asked = 0; await expect(go({ stays: true })).rejects.toThrow(FUNDING_STAYS); await expect(go({ stays: true, stage: "no-liquidity", cfg: { lpAuth: me, lpPortfolio: k() } }, true)).rejects.toThrow(FUNDING_STAYS); expect(now.asked).toBe(0);
     await expect(go({})).rejects.toThrow("the wallet was asked"); expect(now.asked).toBe(1); // control
   });

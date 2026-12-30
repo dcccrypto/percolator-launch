@@ -8,14 +8,18 @@ export function saidEarly(): string | undefined {
   const b = typeof window === "undefined" ? undefined : (window as unknown as { __LEAN_BOOT__?: { said?: string; file?: { at?: number; seenAt?: number } } }).__LEAN_BOOT__;
   return b?.said && Date.now() - (b.file?.seenAt ?? b.file?.at ?? 0) < 60_000 ? b.said : undefined;
 }
-/** Long or Short pressed on the frame before the page was there; undefined = nothing was pressed */
-export function earlySide(): "long" | "short" | undefined {
-  const s = typeof window === "undefined" ? undefined : (window as unknown as { __LEAN_BOOT__?: { side?: string } }).__LEAN_BOOT__?.side;
+interface Early { side?: string; /** the address it was pressed at */ sideAt?: string; open?: number }
+const early = (): Early | undefined => (typeof window === "undefined" ? undefined : (window as unknown as { __LEAN_BOOT__?: Early }).__LEAN_BOOT__);
+/** Long or Short pressed on the frame at this address before the page was there; undefined = nothing was pressed here. The frame also stands for a market that is still looked for, so the address is all that says what a press was for */
+export function earlySide(path: string | null): "long" | "short" | undefined {
+  const b = early(), s = b && b.sideAt === path ? b.side : undefined;
   return s === "long" || s === "short" ? s : undefined;
 }
-/** a phone: that press also asked for the order sheet. True once */
+/** the page has taken it over. With an address: only a press that was made at another one goes, and with it the sheet it asked for */
+export function dropEarlySide(unlessAt?: string | null): void { const b = early(); if (b && (unlessAt === undefined || b.sideAt !== unlessAt)) { b.side = undefined; if (unlessAt !== undefined) b.open = 0; } }
+/** a phone: that press also asked for the order sheet, at the same address. True once */
 export function takeEarlyOpen(): boolean {
-  const b = typeof window === "undefined" ? undefined : (window as unknown as { __LEAN_BOOT__?: { open?: number } }).__LEAN_BOOT__;
+  const b = early();
   if (!b?.open) return false;
-  b.open = 0; return true;
+  b.open = 0; return b.sideAt === window.location.pathname;
 }

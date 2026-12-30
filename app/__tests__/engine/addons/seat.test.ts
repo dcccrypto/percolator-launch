@@ -11,7 +11,7 @@ import { placeFor } from "@/lib/engine/addons/seat/plans";
 import { orderServersOf } from "@/lib/engine/order-servers";
 import { orderServersConnectSrc } from "@/lib/order-servers-csp";
 import type { KeyStore, TradeKey } from "@/lib/engine/addons/seat/keys";
-import { FORCED, codeText, heldText, noText, REFUSED, SERVERS_AWAY, UNSURE, LATE } from "@/lib/engine/addons/seat/words";
+import { FORCED, codeText, heldText, noText, REFUSED, SERVERS_AWAY, UNSURE, LATE, SPOILT } from "@/lib/engine/addons/seat/words";
 
 const k = () => Keypair.generate().publicKey;
 class Fake implements Socket {
@@ -333,6 +333,10 @@ describe("one order from press to end", () => {
     for (const c of ["old", "price", "small", "spoil", "far", "twice", "zzz"]) expect(heldText(noText(c))).not.toMatch(/Nothing happened|again/);
     // every word of the servers (orders-server/rules.ts, Code) has a sentence of its own; "failed" comes with the program's number
     for (const c of ["form", "old", "over", "long", "number", "seat", "key", "asked", "pool", "small", "price", "spoil", "busy", "far", "worst", "flat", "twice"]) expect(noText(c), c).not.toBe(REFUSED);
+  });
+  it("a seat whose fills failed: only openings wait, 15 minutes at most (orders-server/rules.ts, Waits), and no close is said to be locked", () => {
+    expect(noText("spoil")).toMatch(/open again within 15 minutes.*close at any time/);
+    expect(SPOILT).toMatch(/You can close with your wallet\.$/); expect(SPOILT).not.toMatch(/hour|minutes|no more/);
   });
   it("the program's refusals in plain words", async () => {
     for (const c of [1044, 1046, 1048, 1049, 1050, 1051]) { const w = open(), p = run(w, chain(() => 7n, () => 145)); await answer(w, [2, { t: "failed", sig: "S", error: c }], [1, { t: "failed", sig: "S", error: c }], [0, { t: "failed", sig: "S", error: c }], ...past); await expect(p).resolves.toEqual({ kind: "refused", why: String(c), text: codeText(c) }); expect(codeText(c)).not.toMatch(/\d{4}/); }

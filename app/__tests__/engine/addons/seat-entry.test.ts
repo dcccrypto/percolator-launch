@@ -2,7 +2,7 @@
 /** Entry prices of seat positions and the newest-state rule: a price is shown only when every fill is accounted for, and a fill never waits for the list. */
 import { beforeEach, describe, expect, it } from "vitest";
 import { Ed25519Program, Keypair } from "@solana/web3.js";
-import { __forgetEntriesForTest, addFill, closedUnder, fillIn, fillOf, lookBack, noteFill, put, seatEntry, wasCut, whoUsed, type SideFill } from "@/lib/engine/addons/seat/entry";
+import { __forgetEntriesForTest, addFill, bookOf, closedUnder, fillIn, fillOf, lookBack, noteFill, put, seatEntry, wasCut, whoUsed, type SideFill } from "@/lib/engine/addons/seat/entry";
 import { fixtureLimits } from "./limits-fixture";
 import { dropAhead, liveSeat, liveSeats, newer, seatKey, tellSeat, withLiveSeats } from "@/lib/engine/addons/seat/live";
 import { companions } from "@percolator/lean";
@@ -15,6 +15,8 @@ const k = () => Keypair.generate().publicKey, program = k(), cfg = k(), me = k()
 let address = k();
 const view = (seq: bigint, held: bigint, o: Partial<SeatView> = {}) => ({ address, seat: { seq, portfolio }, account: { positions: held ? [{ side: held > 0n ? "long" : "short", size: held < 0n ? -held : held, notional: 7n }] : [] }, at: 1, ...o }) as unknown as SeatView;
 const f = (buys: boolean, qty: bigint, px: bigint): SideFill => ({ buys, qty, px });
+/** the same with the seat's trading keys, and the close that is open on it */
+const withKeys = (seq: bigint, held: bigint, keys: ReturnType<typeof k>[], o: { asked?: boolean; forced?: boolean } = {}): SeatView => { const v = view(seq, held); return { ...v, seat: { ...v.seat, keys: keys.map((key, place) => ({ place, key, end: 9n })), ...o } }; };
 beforeEach(() => { address = k(); });
 
 describe("adding up", () => {
@@ -26,8 +28,18 @@ describe("adding up", () => {
   it("this browser's fills give the price at once, also after a reload; a changed key does not lose it", () => {
     noteFill(view(7n, 0n), f(true, 10n, 100n)); expect(seatEntry(view(8n, 10n))).toBe(100n);
     __forgetEntriesForTest(); expect(seatEntry(view(8n, 10n))).toBe(100n); // from the browser's store
-    expect(seatEntry(view(9n, 10n))).toBe(100n); expect(seatEntry(view(10n, 10n))).toBe(100n); // one number at a time, same size
-    noteFill(view(10n, 10n), f(true, 30n, 200n)); expect(seatEntry(view(11n, 40n))).toBe(175n);
+    const a = withKeys(9n, 10n, [k()]), b = withKeys(10n, 10n, []); for (const v of [a, b]) expect(seatEntry(v)).toBe(100n); // one number at a time, same size, another key
+    const asks = withKeys(11n, 10n, [], { asked: true, forced: false }); expect(seatEntry(asks)).toBe(100n); __forgetEntriesForTest(); expect(seatEntry(asks)).toBe(100n); // the owner asked for a close
+    noteFill(withKeys(11n, 10n, []), f(true, 30n, 200n)); expect(seatEntry(withKeys(12n, 40n, []))).toBe(175n);
+  });
+  it("the same size one number further, and nothing on the seat says what took the number: no price, for a part that was closed by somebody else can have been bought back", () => {
+    noteFill(withKeys(7n, 0n, []), f(true, 10n, 100n)); expect(seatEntry(withKeys(8n, 10n, []))).toBe(100n);
+    expect(seatEntry(withKeys(9n, 10n, []))).toBeNull(); expect(seatEntry(withKeys(9n, 10n, [], { asked: true, forced: true }))).toBeNull(); // (the pool's own close takes no number)
+    noteFill(withKeys(9n, 10n, []), f(true, 10n, 300n)); expect(seatEntry(withKeys(10n, 20n, []))).toBeNull(); // nor is it built upon
+  });
+  it("a key that took another one's place is another key; it stands for one number and not for two", () => {
+    const first = k(), second = k(); noteFill(withKeys(7n, 0n, [first]), f(true, 10n, 100n)); expect(seatEntry(withKeys(8n, 10n, [first]))).toBe(100n);
+    expect(seatEntry(withKeys(10n, 10n, [second]))).toBeNull(); expect(seatEntry(withKeys(9n, 10n, [second]))).toBe(100n);
   });
   it("anything this browser did not see leaves no price rather than a wrong one", () => {
     noteFill(view(7n, 0n), f(true, 10n, 100n));
@@ -57,6 +69,24 @@ describe("from the chain alone", () => {
     // the last purchase is as large as what is left: without the cut it would look like the whole story, at 200
     expect(await lookBack(chain([cut, ...buys]), program, view(10n, 60n))).toBe(true); expect(seatEntry(view(10n, 60n))).toBe(160n);
     expect(await lookBack(chain([{ seq: 10n, px: 260n, qty: 60n, buys: true }, cut, ...buys]), program, view(11n, 120n))).toBe(true); expect(seatEntry(view(11n, 120n))).toBe(210n);
+  });
+  it("a part closed by somebody else and bought back on another device is the old size one number on: the fills on the chain give the price, not this browser's book", async () => {
+    noteFill(view(7n, 0n), f(true, 10n, 100n)); const first: Tx = { seq: 7n, px: 100n, qty: 10n, buys: true }, now = view(9n, 10n);
+    expect(await lookBack(chain([{ seq: 8n, px: 200n, qty: 4n, buys: true }, { op: 23, two: 4n, px: 300n }, first]), program, now)).toBe(true); expect(seatEntry(now)).toBe(140n);
+  });
+  it("closed and opened again at the same size on another device: the newer fills give the price, not this browser's book", async () => {
+    noteFill(view(7n, 0n), f(true, 10n, 100n)); const now = view(10n, 10n);
+    expect(await lookBack(chain([{ seq: 9n, px: 300n, qty: 10n, buys: true }, { seq: 8n, px: 200n, qty: 10n, buys: false }, { seq: 7n, px: 100n, qty: 10n, buys: true }]), program, now)).toBe(true); expect(seatEntry(now)).toBe(300n);
+  });
+  it("smaller than this browser's book, and the list does not have what made it so: no answer, and the book is not moved on", async () => {
+    noteFill(view(7n, 0n), f(true, 10n, 100n)); const now = view(9n, 6n);
+    expect(await lookBack(chain([{ op: 12 }, { seq: 7n, px: 100n, qty: 10n, buys: true }]), program, now)).toBe(false); expect(bookOf(address.toBase58())!.seq).toBe(8n); expect(seatEntry(now)).toBeNull();
+  });
+  it("numbers that no fill took: this browser's book stays, with its market price, also when the whole history is not there; not while a fill can be missing in the list", async () => {
+    const book = { seq: 8n, held: 10n, cost: 1_000n, mark: 990n, k: 5n }, old: Tx = { seq: 7n, px: 100n, qty: 3n, buys: true }, now = view(10n, 10n), id = address.toBase58();
+    put(id, book); expect(await lookBack(chain([{ op: 12 }, old]), program, now)).toBe(false); expect(seatEntry(now)).toBeNull(); // one number is not accounted for
+    expect(await lookBack(chain([{ op: 12 }, { op: 15 }, old]), program, now)).toBe(true); expect(bookOf(id)).toMatchObject({ ...book, seq: 10n });
+    put(id, { ...book, seq: 9n }); expect(await lookBack(chain([{ op: 12 }, old]), program, now)).toBe(false); // that key change is in the book already: what took the number after it is not listed yet
   });
   it("a position that got smaller at the same number was cut by somebody else; one's own close moves the number", () => {
     __forgetEntriesForTest(); noteFill(view(7n, 0n), f(true, 10n, 100n));

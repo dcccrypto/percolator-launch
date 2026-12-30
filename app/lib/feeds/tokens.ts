@@ -40,13 +40,14 @@ function resultOf(t: TokenFacts, cfg: RuleConfig, now: number) {
 export const QUALIFY_CHECKED = 16, QUALIFY_KEPT = 12;
 /**
  * tokens traded a lot today that can have a market right now, judged by the same rule as a search and a launch. `partial` on the answer = not every token could be
- * checked (an outside service failed), so tokens may be missing that pass: it is not to be kept as long as a whole look
+ * checked (an outside service failed), so tokens may be missing that pass: it is not to be kept as long as a whole look. `unchecked` names them
  */
-export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = Date.now()): Promise<ReturnType<typeof resultOf>[] & { partial?: boolean }> {
+export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = Date.now()): Promise<ReturnType<typeof resultOf>[] & { partial?: boolean; unchecked?: string[] }> {
   const found = (await jupTrending(f)).filter((t) => !([SOL_MINT, USDC_MINT, USDT_MINT] as string[]).includes(t.id)).slice(0, QUALIFY_CHECKED);
   if (!found.length) return [];
   const facts = await collectFacts(found.map((t) => t.id), f, found, true);
   const passed = facts.map((t) => resultOf(t, cfg, now)).filter((r) => r.check.status === "ok").slice(0, QUALIFY_KEPT)
     .map((r) => ({ ...r, change24h: found.find((t) => t.id === r.mint)?.change24h ?? null }));
-  return facts.some((t) => t.unchecked) ? Object.defineProperty(passed, "partial", { value: true }) : passed;
+  const unchecked = facts.filter((t) => t.unchecked).map((t) => t.mint);
+  return unchecked.length ? Object.defineProperties(passed, { partial: { value: true }, unchecked: { value: unchecked } }) : passed;
 }
