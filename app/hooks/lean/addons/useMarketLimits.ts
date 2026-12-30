@@ -23,6 +23,7 @@ import { openTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enab
 import { moneyToast } from "@/components/lean/addons/money-toast";
 import { planSettleOthers, withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { planEndMarket } from "@/lib/engine/addons/seat/plans";
+import { readStart } from "@/lib/engine/addons/views/start-money";
 import { outcomeOf, type Settle } from "@/hooks/lean/useTypedAmount";
 import { notePress } from "@/lib/obs/report/client";
 import { txFailure } from "@/lib/obs/report/press";
@@ -148,7 +149,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
       inflight.take(); setBusy("withdraw liquidity"); setActionError(null);
       const p = press();
       const what = `${formatUnits(a.amount, 6, 6)} USDC`, t = moneyToast(`Take out ${what}`);
-      try { const out = await withdrawPress({ ctx, ...p.deps(wallet, wallet.publicKey), onStatus: (s) => { setStatus(s); if (s) t.step(s); } }, a); push(out, out.kind === "sent" ? out.market.toBase58() : ""); if (out.kind === "sent") t.done(`${what} is in your wallet.`, out.signature); else t.fail(out.text, out.kind === "failed" && out.maybeSent ? null : false); settle?.(out.kind === "sent" ? "landed" : out.kind === "failed" && out.maybeSent ? "unknown" : "failed"); }
+      try { const out = await withdrawPress({ ctx, ...p.deps(wallet, wallet.publicKey), onStatus: (s) => { setStatus(s); if (s) t.step(s); } }, { ...a, startOf: readStart }); push(out, out.kind === "sent" ? out.market.toBase58() : ""); if (out.kind === "sent") t.done(`${what} is in your wallet.`, out.signature); else t.fail(out.text, out.kind === "failed" && out.maybeSent ? null : false); settle?.(out.kind === "sent" ? "landed" : out.kind === "failed" && out.maybeSent ? "unknown" : "failed"); }
       catch (e) { const text = `${friendlyRpcError(e)} The withdrawal may still have gone through: check the balances above before pressing again.`; push({ kind: "failed", text, maybeSent: true }); t.fail(text, null); settle?.("unknown"); }
       finally { inflight.free(); setBusy(null); setStatus(null); invalidateReads(); setPressCount((n) => n + 1); await Promise.all([swr.mutate(), after?.()]).catch(() => {}); }
     },

@@ -36,7 +36,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 CONFIRMATION_POLL.maxMs = 500; AMBIGUOUS_OUTCOME_WAIT.maxMs = 300; AMBIGUOUS_OUTCOME_WAIT.intervalMs = 50;
 /**
  * Every press is COLD (council r3 F5): sendTx keeps a priority-fee cache (45 s), a blockhash cache (20 s) and a clock-drift check (5 min), all keyed on Date.now(). The clock is moved on
- * an hour before each press, so a press records and meets the same 11 calls whether this file runs alone or after other files (the 0.73 of the r3 run alone was a warm table against a cold control).
+ * an hour before each press, so a press records and meets the same 12 calls whether this file runs alone or after other files (the 0.73 of the r3 run alone was a warm table against a cold control).
  */
 const realNow = Date.now.bind(Date); let skewMs = 0; Date.now = () => realNow() + skewMs;
 const ATA = getAssociatedTokenAddressSync(MINT, owner), AMT = 5_000_000n;
@@ -178,7 +178,7 @@ describe("the table: faults thrown at every call of the press and at the wallet;
         }
       }
       expect(control0 === "sent" || lamports < 5_000_000).toBe(true);
-      expect(seq.length, "a cold press makes all 11 calls").toBe(11); expect(cases).toBeGreaterThan(100); expect(injected / cases, `injected ${injected} of ${cases}`).toBeGreaterThan(0.95);
+      expect(seq.length, "a cold press makes all 12 calls").toBe(12); expect(cases).toBeGreaterThan(100); expect(injected / cases, `injected ${injected} of ${cases}`).toBeGreaterThan(0.95);
       expect(bad, `\n${bad.slice(0, 12).join("\n")}\n(${bad.length} of ${cases})`).toEqual([]);
     }, 900_000);
   }

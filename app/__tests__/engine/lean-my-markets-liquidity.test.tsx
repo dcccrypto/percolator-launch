@@ -32,6 +32,8 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanMarkets: () => ({ items: state.items, lpWithdraw: withdraw, endMarket, settleOthers, lpResults: state.results, pressCount: 0, dismissLpResult: dismiss, busy: state.busy, status: state.busy ? "Checking the withdrawal with the network…" : null, actionError: null, loaded: true, addonsError: null, error: null }),
   useLeanAccount: () => ({ actions: { busy: null }, wallet: me, quoteDecimals: 6, vault: null }),
 }));
+const begun = vi.hoisted(() => ({ with: 0n as bigint | null }));
+vi.mock("@/lib/engine/addons/views/start-money", async (o) => ({ ...(await o<object>()), readStart: async () => begun.with })); // what the vault was opened with: start-money.test.ts
 import LeanMyMarkets from "@/components/lean/app/pages/LeanMyMarkets";
 
 const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 100n << 16n | 100n << 32n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: PREM_ZERO };

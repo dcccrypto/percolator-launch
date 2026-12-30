@@ -11,7 +11,8 @@ import { LaunchDone, type Launched } from "./LaunchDone";
 import { LEVERAGE_CHOICES } from "@/lib/engine/addons/token-launch/explain";
 import { CreateStart, type LatestLaunch } from "./CreateStart";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
-import { Button, Card, Fact, Facts, Notice } from "@/components/lean/kit";
+import { Button, Card, Fact, Facts, Help, Notice } from "@/components/lean/kit";
+import { START_BACK, START_STAYS } from "@/lib/engine/addons/views/start-money";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
 import type { AddonsContext } from "@/lib/engine/addons/context";
@@ -23,6 +24,7 @@ import { LaunchSettings } from "./LaunchSettings";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { flagWords, needsMintCheck, PUSHERS, QUORUM, type TokenResult } from "@/lib/feeds/client";
 import { MintChip, TokenFactsLine, TokenIcon, TokenPicker } from "./TokenPicker";
+import { Refusal, UNCHECKED } from "./Refusal";
 
 const usdc = (a: bigint) => Number(formatUnits(a, 6, 2)).toLocaleString("en-US");
 const amount = (a: bigint) => formatUnits(a, 6, 6);
@@ -208,8 +210,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
           <div className="mt-1 text-soft"><MintChip mint={token.mint} /></div>
           {/* with a wallet the button says this */}
           {T.offer?.phase === "asking" && !wallet.publicKey && <p data-testid="launch-asking" role="status" className="mt-2 text-soft">Checking the token…</p>}
-          {T.offer?.phase === "refused" && <div data-testid="launch-refused" role="alert" className="mt-2 text-warn">{T.offer.reasons.map((r) => <p key={r}>{r}</p>)}</div>}
-          {T.offer?.phase === "failed" && <p data-testid="launch-offer-failed" role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-warn">{T.offer.problem} <Button onClick={T.askAgain}>Try again</Button></p>}
+          {T.offer?.phase === "refused" && <Refusal testid="launch-refused" className="mt-2" reasons={T.offer.reasons} again={T.askAgain} />}
+          {T.offer?.phase === "failed" && <div data-testid="launch-offer-failed" role="alert" className="mt-2">{T.offer.full ? <p className="text-warn">{T.offer.problem}</p> : <><p className="font-semibold text-warn">{UNCHECKED}.</p><p className="text-soft">{T.offer.problem}</p></>}<Button className="mt-1.5" onClick={T.askAgain}>Try again</Button></div>}
           {there.length > 0 && !T.busy && <p data-testid="launch-exists" className="mt-2 text-ink">Already trading: <Link className="text-act underline" href={`/trade/${there[0].address}`}>{there[0].name}</Link></p>}
           {needsMintCheck(flags) && !asked && <p data-testid="launch-flags" className="mt-2 text-warn">Token is {flagWords(flags).join(", ")}: <span className="break-all text-ink">{token.mint}</span></p>}
           {asked && (
@@ -240,6 +242,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
                   {T.busy && <Fact label="Vault">{usdc(choices.lpAmount)} USDC</Fact>}
                   <Fact label="Incl. insurance" sub="can be lost, like the vault">{usdc(choices.bufAmount)} USDC</Fact>
                 </Facts>
+                {!T.busy && <p data-testid="launch-start-stays" className="mt-2 text-label text-soft">{START_STAYS} <Help label="when it comes back">{START_BACK} What is above it you can take out while nobody has a position.</Help></p>}
               </div>}
               {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</p> : null}
               {!T.busy && T.offer?.phase === "ready" && reasons.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-warn">{reasons.map((p) => <li key={p}>{p}</li>)}</ul>}

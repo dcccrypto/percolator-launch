@@ -10,6 +10,7 @@ import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { readLiquidity, lockLine, lpWays, exactUsdc, type LiquidityState } from "@/lib/engine/addons/views/lp-withdraw";
+import { START_BACK, START_UNREAD, freeOf, readStart, startStays } from "@/lib/engine/addons/views/start-money";
 import { STATUS } from "@percolator/lean";
 import type { LpResult } from "@/hooks/lean/addons/useMarketLimits";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
@@ -61,6 +62,9 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
   const amount = parseUnits(text, 6);
   const swr = useSWR(["lp-liquidity", cfgAddress.toBase58(), wallet.toBase58(), pressCount], () => readLiquidity(ctx, { cfgAddress, wallet }), { revalidateOnFocus: false, refreshInterval: LEAN_SLOW_POLL_MS });
   const st: LiquidityState | undefined = swr.data, b = st?.book, ways = st ? lpWays(st) : [];
+  // the creator's own money at the start stays in while the market is open: read once, where it is needed
+  const stays = !!st && !!b && startStays(st), begun = useSWR(stays ? ["lp-start", b.address.toBase58()] : null, () => readStart(b!.address.toBase58()), { revalidateOnFocus: false, refreshInterval: (v) => (v === undefined || v === null ? 15_000 : 0) });
+  const start = stays ? begun.data : null, free = st ? freeOf(st, start ?? null) : 0n, over = !!amount && amount > free;
   // on a running market the first sentence says it, and the rest explains it; what is said about an ending or closed one is read whole
   const line = st ? lockLine(st) : "", cut = st?.status === STATUS.ACTIVE ? line.indexOf(". ") + 1 : 0, said = cut ? line.slice(0, cut) : line, more = cut ? line.slice(cut + 1) : "";
   const mine = results.filter((r) => r.cfg === cfgAddress.toBase58());
@@ -85,10 +89,18 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 </div>
               ) : null}
               {ways.includes("settle") && onSettle ? <Button className="self-start" data-testid={`lpw-settle-${id}`} disabled={busy} onClick={() => void onSettle(cfgAddress)}>Settle open positions</Button> : null}
+              {stays ? (
+                <div data-testid={`lpw-start-${id}`} data-free={free.toString()} className="text-soft">
+                  {start === undefined ? "Reading what you started with…" : start === null ? <span className="text-warn">{START_UNREAD}</span> : <>
+                    <span>You started with <span className="fig text-ink">{moneyText(start)}</span>. It stays in while the market is open.</span>{" "}
+                    <Help label="when it comes back">{START_BACK} The amount is the first deposit in the recorded history of your vault&apos;s account on the chain.</Help></>}
+                </div>
+              ) : st.status === STATUS.ACTIVE && !st.locked ? <p data-testid={`lpw-unpriced-${id}`} className="text-soft">This market has had no price for a day, so what you started with is free too.</p> : null}
               <Field label="Take out" unit="USDC" testid={`lpw-amount-${id}`} disabled={busy} value={text} readOnly={amountBox.locked} onChange={amountBox.type}
-                onMax={b.capital > 0n ? () => amountBox.type(exactUsdc(b.capital)) : undefined} maxTestid={`lpw-full-${id}`} error={text.trim() !== "" && amount === null ? "Amount must be a number of USDC (up to 6 decimals)." : undefined} />
+                note={stays && start != null ? `${moneyText(free)} is above it` : undefined}
+                onMax={free > 0n ? () => amountBox.type(exactUsdc(free)) : undefined} maxTestid={`lpw-full-${id}`} error={text.trim() !== "" && amount === null ? "Amount must be a number of USDC (up to 6 decimals)." : over && start !== undefined ? (stays ? start === null ? undefined : free > 0n ? `Only ${moneyText(free)} is above what you started with.` : "Nothing is above what you started with." : undefined) : undefined} />
               <p className="text-label text-soft">One approval; it is in your wallet in seconds.</p>
-              <Button kind="act" full data-testid={`lpw-submit-${id}`} disabled={amountBox.resting || busy || !amount || amount <= 0n || st.left > 0} onClick={() => void onWithdraw({ cfgAddress, amount: amount! }, amountBox.sending())}>Withdraw</Button>
+              <Button kind="act" full data-testid={`lpw-submit-${id}`} disabled={amountBox.resting || busy || !amount || amount <= 0n || st.left > 0 || (stays && over)} onClick={() => void onWithdraw({ cfgAddress, amount: amount! }, amountBox.sending())}>Withdraw</Button>
               <BoxNote boxes={[amountBox]} busy={busy} testid={`lpw-wait-${id}`} />
             </div>
           ) : <p data-testid={`lpw-none-${id}`} className="text-soft">The vault's account was not found on the network.</p>}

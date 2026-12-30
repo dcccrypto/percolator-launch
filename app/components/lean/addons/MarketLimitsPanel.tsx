@@ -8,6 +8,7 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
+import { START_STAYS } from "@/lib/engine/addons/views/start-money";
 import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
 import { BoxNote } from "@/components/lean/BoxNote";
 import { Button, ButtonLink, Field, TextField, moneyText } from "@/components/lean/kit";
@@ -52,7 +53,7 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
           <Button kind="act" full data-testid={`enable-submit-${id}`} disabled={!canSend} busy={busy && lpBox.locked} busyText={t.stage === "no-liquidity" ? "Adding" : "Opening"} title={t.stage === "no-liquidity" ? "Adds USDC to your vault." : "Fills your vault and opens the market."}
             onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100!, refill: t.stage === "no-liquidity" }, lpBox.sending(lp))}>{t.stage === "no-liquidity" ? "Add to your vault" : "Finish opening"}</Button>
           <BoxNote boxes={[lpBox]} busy={busy} testid={`enable-wait-${id}`} />
-          <p data-testid={`enable-lock-${id}`} className="text-label text-soft">You cannot take money out of your vault while anyone has an open position here. There is no time limit.</p>
+          <p data-testid={`enable-lock-${id}`} className="text-label text-soft">{START_STAYS} And you cannot take money out of your vault while anyone has an open position here. There is no time limit.</p>
           <details className="text-label text-soft">
             <summary className="cursor-pointer select-none">Options and withdrawal rules</summary>
             <div className="mt-2 flex flex-wrap gap-2">
