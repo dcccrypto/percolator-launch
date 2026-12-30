@@ -119,9 +119,9 @@ describe("the picture follows the dials", () => {
 describe("how much traders can hold, in words", () => {
   const text = (id: string) => screen.getByTestId(id).textContent!;
   const help = () => { fireEvent.click(screen.getByRole("button", { name: /traders can hold/i })); return text("launch-cap"); };
-  it("follows what the token's pools hold and trade, starts small and grows", () => {
+  it("follows what the token's pools hold and trade, with a floor on devnet, and no word of hours", () => {
     open(); const t = help();
-    expect(t).toContain("It follows what the token's own pools hold and trade."); expect(t).toContain("The room starts small and grows by a tenth of its target each hour."); expect(t).toContain("On devnet up to $200 is open at once, for test only.");
+    expect(t).toContain("It follows what the token's own pools hold and trade."); expect(t).toContain("On devnet they count for at least $200, for test only."); expect(t).not.toMatch(/hour|starts small|up to \$200/);
     expect(t).not.toMatch(/[—–]|Jupiter/); expect(t).not.toContain("test only:");
   });
   it("says test only when the test floor is what decided", () => {

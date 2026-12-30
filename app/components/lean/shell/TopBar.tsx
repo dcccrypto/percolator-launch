@@ -31,13 +31,13 @@ const MoreItems: FC<{ path: string | null; close: () => void; site: boolean }> =
   </>
 );
 
-/** the network, always in sight: a press says what that means */
+/** that the money is not real, always in sight (below a desktop's width there is no room for the network's name too): a press says what that means */
 const NetworkChip: FC = () => {
   const line = buildLine(useMaintenance());
   if (getNetwork() !== "devnet") return null;
   return (
     <span className="flex items-center gap-1"><Menu label="About this network" align="left" width={280} testid="devnet-note" button={({ props }) => (
-      <button data-k="chip" type="button" data-testid="devnet-chip" {...props} className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-panel border border-warn/35 px-2.5 text-warn transition-colors duration-[120ms] hover:border-warn/70 max-md:h-7 max-md:px-2 max-md:relative max-md:before:absolute max-md:before:-inset-1.5 max-md:before:content-[''] ${ring}`}><b className="font-semibold">Devnet</b><span className="max-lg:hidden">test money</span></button>
+      <button data-k="chip" type="button" data-testid="devnet-chip" {...props} className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-panel border border-warn/35 px-2.5 text-warn transition-colors duration-[120ms] hover:border-warn/70 max-md:h-7 max-md:px-2 max-md:relative max-md:before:absolute max-md:before:-inset-1.5 max-md:before:content-[''] ${ring}`}><b className="font-semibold max-lg:hidden">Devnet</b><span className="max-lg:font-semibold max-lg:first-letter:uppercase max-md:text-label">test money</span></button>
     )}>
       {(close) => <div className="p-2 text-soft">
         <p className="text-ink">{line ?? "This is Solana devnet: test money only. Prices are real, nothing here is worth anything."}</p>

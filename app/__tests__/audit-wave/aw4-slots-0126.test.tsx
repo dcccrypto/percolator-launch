@@ -35,9 +35,9 @@ const TRUTH = [
 describe.each(TRUTH)("-02 at $ms ms a slot, the waits are said as they are", (t) => {
   beforeEach(() => __slotSecondsForTest(t.ms / 1000));
   it("a pool that lost a fifth opens again after 216,000 slots", () => expect(poolLostLine(1_000n * U, 200n * U)).toContain(`in about ${t.pool}.`));
-  it("a feed goes 10% of its price in 150 slots", () => {
+  it("what a feed goes in 150 slots is said with their time", () => {
     render(<LaunchRisk />);
-    expect(document.body.textContent).toContain(`at most 10% every ${t.feed}.`);
+    expect(document.body.textContent).toContain(`up to 13.4% in ${t.feed} in our tests; the rule allows 14.3%.`);
   });
   it("a launch without a price can be closed after 4,500 slots", () => expect(said(flow, "endedLine", "ENDED")).toContain(`after about ${t.ended}.`));
   it("an empty seat under the pool's close goes after 150 slots", () => expect(said(words, "laterEmpty", "LATER_EMPTY")).toContain(`in about ${t.empty},`));

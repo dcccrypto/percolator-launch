@@ -24,9 +24,6 @@ const U = 1_000_000n;
 const money = (a: bigint) => `$${Number(formatUnits(a, 6, 2)).toLocaleString("en-US")}`;
 const lev = (x100: bigint) => `${Number(x100) / 100}×`;
 
-/** what the price servers let a new devnet market hold at once, a side (keeper, lean/price/room.ts DEVNET_LEAST_USD); the rest comes by a tenth of the target an hour */
-const ROOM_AT_ONCE_USD = 200;
-
 /** what was sent: the token as picked (or only its name, for a launch finished later) and the creator's choices */
 export interface Launched { mint: string; symbol: string; token: TokenResult | null; choices: TokenChoices; /** false = a launch finished without the creator's own numbers at hand: only the chain says what the market got */ exact: boolean; /** most per side the token's own pools allow, dollars; null = not known */ oiCapUsd: number | null; /** ... and the test floor decided it */ testOnly?: boolean }
 
@@ -86,7 +83,7 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
         <Facts>
           <Line k="Your vault" testid="done-liquidity">{liquidity === null ? "…" : money(liquidity)}</Line>
           <Line k="Insurance fund" testid="done-buffer" sub={held === undefined || held === null ? "your deposit" : "in the market now"}>{buffer === null ? "…" : money(buffer)}</Line>
-          <Line k="Traders can hold" testid="done-size" sub={l.testOnly && side !== room ? "test only" : side !== null && side > ROOM_AT_ONCE_USD ? `starts at $${ROOM_AT_ONCE_USD}, a tenth more each hour` : undefined}>{side === null ? "…" : `${dollars(side)} a side`}</Line>
+          <Line k="Traders can hold" testid="done-size" sub={l.testOnly && side !== room ? "test only" : undefined}>{side === null ? "…" : `${dollars(side)} a side`}</Line>
           <Line k="Leverage now" testid="done-leverage" sub={levSub}>{leverage === null ? "…" : lev(leverage)}</Line>
           <Line k="Spread" testid="done-spread" sub="paid on opening, into your vault">{spreadBps === null ? "…" : `${Number(spreadBps) / 100}%`}</Line>
           <Line k="Trading fee" testid="done-fee" sub={split ? `${yourPart(split)}, see My markets` : "your share: see My markets"}>{Number(TOKEN_TERMS.tradeFeeBps) / 100}%</Line>

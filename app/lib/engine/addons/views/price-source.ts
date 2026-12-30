@@ -11,5 +11,5 @@ export function smoothingLine(it: Pick<MarketItem, "funding" | "smoothed">): str
   const { alphaBps } = f.smoothing;
   const dev = f.smoothing.maxDevBps ?? 0n; // 0 = the relay does not clamp
   const clamp = dev > 0n ? `the feed price is first held to within ${pct(dev)}% of the current mark, then ` : "";
-  return `Long-tail class: the mark is a smoothed price. On each update ${clamp}the mark moves ${pct(alphaBps)}% of the way to the feed price, so a short spike cannot liquidate you. The mark can lag a fast move.`;
+  return `Long-tail class: the mark is a smoothed price. On each update ${clamp}the mark moves ${pct(alphaBps)}% of the way to the feed price, so a short spike moves it only part of the way. The mark can lag a fast move.`;
 }

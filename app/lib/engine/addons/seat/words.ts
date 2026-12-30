@@ -7,7 +7,7 @@ import { PUSH_LIFE } from "./orders";
 export const WRONG = "Something is wrong with this order. Nothing happened. Reload the page and try again.";
 const BY_CODE: Record<number, string> = {
   1040: WRONG, 1041: WRONG, 1043: WRONG, 1047: WRONG, 1053: WRONG,
-  1042: "You asked for a close. Wait for it, or cancel it after 20 seconds. Nothing happened.",
+  1042: "You asked for a close. Wait for it, or cancel it after about 30 seconds. Nothing happened.",
   1044: "This device may no longer trade. Nothing happened. Sign once with your wallet.",
   1045: "Another device was faster. Nothing happened. Look at your position and try again.",
   1046: "Too slow. Nothing happened, try again.",
@@ -192,7 +192,7 @@ export const noText = (word: string): string => BY_WORD[word] ?? REFUSED;
 /** the reason alone, while it is not yet sure that nothing happened */
 export const heldText = (text: string): string => `${/^.*?\.(?= |$)/.exec(text)?.[0] ?? text} Checking that nothing was filled, a few seconds…`;
 
-export const CONSENT = "Your approval also lets this browser send orders in this market. It can never take money out: only your wallet can.";
+export const CONSENT = "Your approval also lets this browser send orders in this market. It can never take money out: only your wallet can. But whoever uses this browser can trade your money in this market, and lose it.";
 export const APART = "This market's price is still catching up with the token's pools. Openings wait until it has. You can still close.";
 /** the same bound, but the price on chain is only old: the token moved while nobody updated the market. `age`: in words */
 /** older than the program takes for an opening, wherever the token's price is */

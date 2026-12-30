@@ -9,7 +9,7 @@ import { statusWords, useShellStatus } from "./status";
 import { OUTSIDE, PHONE, isAt, open } from "./places";
 import { useSiteOnly } from "./TopBar";
 
-/** the sentence that is never hidden: on a wide screen here, on a phone at the end of each page and behind the chip "Devnet" */
+/** the sentence that is never hidden: on a wide screen here, on a phone at the end of each page and behind the chip "Test money" */
 export const RISK_TEXT = (): string => `${getNetwork() === "mainnet" ? "Beta, not audited." : "Test network, not audited."} You can lose everything you put in.`;
 const link = `rounded-[2px] hover:text-ink ${ring}`;
 

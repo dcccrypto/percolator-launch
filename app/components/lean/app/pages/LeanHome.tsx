@@ -13,7 +13,7 @@ const WHY = [
   { title: "Each market pays for itself", body: "A market pays only from its own money. If its losing side cannot pay, winners there may get only part of their gain." },
   { title: "Margins fixed at launch", body: "A market's margins, trading fee and spread are set at launch. How much leverage it allows and how large it can get follow its vault." },
   { title: "Launch a market yourself", body: "Open a leveraged market on a Solana token with a deep enough trading pool. No listing committee, no gatekeeper." },
-  { title: "Devnet, not real money", body: "This playground runs on Solana devnet with test funds. Claim test USDC from the faucet and trade freely, no risk." },
+  { title: "Devnet, not real money", body: "This site runs on Solana devnet with test USDC, free from the faucet. It is not audited, and test markets can be reset at any time." },
 ];
 const HOW = [
   { title: "Connect & fund", body: "Connect a devnet wallet and claim test USDC from the faucet: one click, no signup." },
