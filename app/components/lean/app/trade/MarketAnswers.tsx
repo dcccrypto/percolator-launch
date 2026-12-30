@@ -35,8 +35,8 @@ export const MarketAnswers: FC<{ it: MarketItem; a: Answers }> = ({ it, a }) => 
       <Row q="How much can I lose?" testid="answer-loss" a={it.bySeat ? "All you put in, not more" : "All your money here"}>
         {a.move === null || lever === null ? null : <>At {lever}, about <Fig>{a.move}%</Fig> against you can end it. A fast move may leave nothing.</>}
       </Row>
-      <Row q="Can I get out?" testid="answer-out" a={a.ended ? "At the last price" : a.noPrice ? "Once there is a price" : "Yes, without a fee"}>
-        {a.ended ? "The market has ended. Take your position out at its last price." : a.noPrice ? "You can ask now. It fills when a fresh price comes." : <>At the worse of live and market price. After price jumps it can take minutes. The market can close you early: see Details.</>}
+      <Row q="Can I get out?" testid="answer-out" a={a.ended ? "At the last price" : a.noPrice ? "Once there is a price" : it.bySeat ? "Yes, without a fee" : "Not always"}>
+        {a.ended ? "The market has ended. Take your position out at its last price." : a.noPrice ? "You can ask now. It fills when a fresh price comes." : !it.bySeat ? "The vault may be too small to take your position: see Details." : <>At the worse of live and market price. After price jumps it can take minutes. The market can close you early: see Details.</>}
       </Row>
       <Row q="Who is behind it?" testid="answer-who" a={by && it.creator ? <Link className={`relative rounded-[3px] underline decoration-line-strong underline-offset-4 before:absolute before:-inset-x-2 before:-inset-y-2.5 before:content-[''] hover:text-act ${ring}`} href={`/trader/${it.creator.toBase58()}`}><span className="fig">{by}</span></Link> : "–"}>
         <span data-testid="info-liquidity">{a.vault === null ? "–" : <>{by ? "The creator's" : "The"} vault of <Fig>{usd(a.vault, 0)}</Fig> takes the other side.</>}</span>{a.insurance === null ? null : <> Insurance: <Fig>{usd(a.insurance, 0)}</Fig>.</>}

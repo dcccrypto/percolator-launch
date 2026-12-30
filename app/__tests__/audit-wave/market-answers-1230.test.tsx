@@ -47,7 +47,7 @@ describe("the five answers", () => {
     expect([sidesOpen({ roomLong: 5n * U, roomShort: 5n * U }), sidesOpen({ roomLong: 5n * U, roomShort: 4n * U }), sidesOpen({ roomLong: 0n, roomShort: 9n * U }), sidesOpen({ roomLong: 1n, roomShort: 1n }), sidesOpen({ roomLong: null, roomShort: 9n * U })]).toEqual(["both", "long", "short", "none", null]);
     show(item({ halted: true })); expect(said("answer-in")).toContain("Not nowOpening is paused on this market."); cleanup();
     show(item({ priceCheck: "far" })); expect(said("answer-in")).toContain("Not now"); cleanup();
-    show(item({ limitsInput: null, limits: null })); expect(said("answer-in")).toBe("Can I get in?––"); expect(said("answer-cost")).toMatch(/^What does it cost\?–/); expect(said("answer-who")).not.toContain("$0");
+    show(item({ limitsInput: null, limits: null })); expect(said("answer-in")).toBe("Can I get in?––"); expect(said("answer-cost")).toMatch(/^What does it cost\?–/); expect(screen.getByTestId("info-liquidity").textContent).toBe("–");
   });
   it("what does it cost: spread and fee in one figure, of the position, with an example this market takes and the most a big order pays", () => {
     const it_ = item(); show(it_); const a = answersOf(it_), i = inputOf(it_)!; expect(a.openBps).toBe(110n);
@@ -74,6 +74,8 @@ describe("the five answers", () => {
   it("how much can I lose: 'not more' only where the money of a market stands apart", () => {
     show(item()); expect(said("answer-loss")).toContain("All you put in, not more"); cleanup();
     show(item({ bySeat: undefined })); expect(said("answer-loss")).toContain("All your money here"); expect(said("answer-loss")).not.toContain("not more");
+    // a market of the kind from before the price servers: the page has no order box for it, and a close there can be refused
+    expect(said("answer-in")).toContain("Not nowThis market takes no orders."); expect(said("answer-out")).toContain("Not always"); expect(said("answer-out")).not.toContain("Yes");
   });
   it("can I get out: no plain yes without a price or after the end, and with one the three things that can go wrong", () => {
     show(item()); for (const x of ["Yes, without a fee", "At the worse of live and market price.", "After price jumps it can take minutes.", "The market can close you early: see Details."]) expect(said("answer-out")).toContain(x); expect(said("info-others-close")).toContain("closed without its owner"); cleanup();

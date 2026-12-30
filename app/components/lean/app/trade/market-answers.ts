@@ -25,7 +25,9 @@ export function whyShut(it: MarketItem, limits: LimitsView | null): string | nul
   if (isMarketStale(it)) return staleLine(it);
   if (it.halted) return "Opening is paused on this market.";
   const line = openBlockLine(it); if (line) return line;
-  return limits && limits.ageGateSlotsLeft > 0n ? `New positions open in about ${slotsToText(limits.ageGateSlotsLeft)}.` : null;
+  if (limits && limits.ageGateSlotsLeft > 0n) return `New positions open in about ${slotsToText(limits.ageGateSlotsLeft)}.`;
+  // where the page has no order box (LeanTrade), in the same words
+  return it.bySeat ? null : "This market takes no orders.";
 }
 
 /**
