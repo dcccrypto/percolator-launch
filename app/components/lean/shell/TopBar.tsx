@@ -8,10 +8,10 @@ import { useMaintenance } from "@/components/layout/MaintenanceBanner";
 import { useTheme } from "@/components/ui/ThemeToggle";
 import { ConnectButton } from "@/components/wallet/ConnectButtonLazy";
 import { getNetwork } from "@/lib/config";
-import { Figure, Icon, IconButton, Menu, MenuItem, Sheet, menuItemCls, ring, say } from "../kit";
+import { Figure, Icon, IconButton, Menu, MenuItem, Sheet, menuItemCls, ring } from "../kit";
 import { useLeanAccount } from "../app/LeanAppProvider";
 import { buildLine } from "./Notices";
-import { MAIN, MORE, OUTSIDE, TOKEN, isAt, open } from "./places";
+import { MAIN, MORE, OUTSIDE, isAt, open } from "./places";
 
 /** what needs the owner (app/OwnerNotices.tsx): its own chunk, so the header does not wait for it */
 const OwnerNotices = dynamic(() => import("../app/OwnerNotices"), { ssr: false });
@@ -21,7 +21,6 @@ export function useSiteOnly(): boolean {
   useEffect(() => { const h = window.location.hostname.toLowerCase(); setSite(h === "percolator.trade" || h === "www.percolator.trade"); }, []);
   return site;
 }
-const copyToken = () => { void navigator.clipboard?.writeText(TOKEN).then(() => say("Token address copied"), () => say("The address could not be copied", "failed", TOKEN)); };
 
 /** everything that is not one of the four main places */
 const MoreItems: FC<{ path: string | null; close: () => void; site: boolean }> = ({ path, close, site }) => (
@@ -29,7 +28,6 @@ const MoreItems: FC<{ path: string | null; close: () => void; site: boolean }> =
     {open(MORE).filter((p) => !site || p.href === "/developers").map((p) => <Link key={p.href} href={p.href} onClick={close} aria-current={isAt(path, [p.href]) ? "page" : undefined} className={menuItemCls}>{p.label}</Link>)}
     <div className="my-1 h-px bg-line" />
     {OUTSIDE.map((p) => <a key={p.href} href={p.href} target="_blank" rel="noopener noreferrer" onClick={close} className={menuItemCls}>{p.label}<Icon name="out" size={12} className="ml-auto" /></a>)}
-    <MenuItem onClick={() => { copyToken(); close(); }}>Copy the Percolator token address</MenuItem>
   </>
 );
 
