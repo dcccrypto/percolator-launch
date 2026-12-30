@@ -20,17 +20,17 @@ describe("token rules", () => {
     expect(v.pools).toHaveLength(1);
   });
   it("refuses what is not an SPL token, and the quote tokens", () => {
-    expect(run({ spl: null }).reasons[0]).toMatch(/not a token on Solana mainnet/);
+    expect(run({ spl: null }).reasons[0]).toMatch(/not a token on Solana\./);
     expect(run({ mint: SOL_MINT }).status).toBe("refused");
     expect(run({ spl: { decimals: 13, mintable: false, freezable: false } }).status).toBe("refused");
   });
   it("refuses a token with no supported pool", () => {
-    expect(run({ pools: [] }).reasons[0]).toMatch(/no pool against SOL, USDC or USDT/);
+    expect(run({ pools: [] }).reasons[0]).toMatch(/no pool to read its price from.*SOL, USDC or USDT/);
   });
   it("liquidity: $25,000 is the floor, $100,000 makes it standard, summed over pools", () => {
     const at = (l: number) => run({ pools: [pool({ liquidityUsd: l })] });
     expect(at(24_999)).toMatchObject({ status: "refused", tier: null });
-    expect(at(8_200).reasons[0]).toBe("This token's pools hold $8,200. A market needs at least $25,000, because a thin pool lets one person move the price.");
+    expect(at(8_200).reasons[0]).toBe("This token's pools hold only $8,200. A market needs at least $25,000.");
     expect(at(25_000)).toMatchObject({ status: "ok", tier: "thin" });
     expect(at(99_999).tier).toBe("thin");
     expect(at(100_000).tier).toBe("standard");
@@ -66,7 +66,7 @@ describe("token rules", () => {
   it("price: a deeper pool that is off, with as much behind it as a market would read: refused, in the pools' own words", () => {
     const young = pool({ pool: "young", liquidityUsd: 160_000, priceUsd: 0.0103, createdAtMs: NOW - HOUR });
     const v = run({ jupPriceUsd: 0.0103, pools: [young, pool({ pool: "old" })] });
-    expect(v.reasons).toEqual([expect.stringMatching(/^The deepest pool's price is 3\.0% away from the pools a market would read/)]);
+    expect(v.reasons).toEqual([expect.stringMatching(/^This token's pools show different prices: the largest is 3\.0% away from the others\. They have to be within 2%/)]);
     expect(v.reasons[0]).not.toMatch(/Jupiter/);
   });
   it("unit: the smallest that keeps 100,000 atoms; too cheap or too dear refused", () => {
@@ -75,7 +75,7 @@ describe("token rules", () => {
     expect(at(2e-6).unitExp).toBe(-12);
     expect(at(1e-8).unitExp).toBe(-12);
     expect(at(9e-9).reasons[0]).toMatch(/too small/);
-    expect(at(2_000_000).reasons[0]).toMatch(/more than a market can price/);
+    expect(at(2_000_000).reasons[0]).toMatch(/too high for a market/);
   });
   it("the token's side too: the price servers drop a pool with less than $5,000 on either side, so one under $5,500 is no source here", () => {
     const good = pool({ liquidityUsd: 60_000, quoteSideUsd: 30_000, tokenSideUsd: 30_000 }), empty = pool({ dex: "rc", quote: "USDC", liquidityUsd: 40_000, quoteSideUsd: 36_000, tokenSideUsd: 5_499 });
@@ -98,7 +98,7 @@ describe("token rules", () => {
   });
   it("a key that prints or freezes: allowed on a verified token only", () => {
     const key = (o: object, verified: boolean) => run({ verified, spl: { decimals: 6, mintable: false, freezable: false, ...o } });
-    expect(key({ mintable: true }, false).reasons).toEqual([expect.stringMatching(/print more/)]);
+    expect(key({ mintable: true }, false).reasons).toEqual([expect.stringMatching(/make more of this token/)]);
     expect(key({ freezable: true }, false).reasons).toEqual([expect.stringMatching(/freeze anybody's tokens/)]);
     expect(key({ mintable: true, freezable: true }, true)).toMatchObject({ status: "ok", flags: ["freezable", "mintable"] });
   });
@@ -114,7 +114,7 @@ describe("only money on the other side of a pool counts", () => {
   it("a pool filled with the token itself passes no floor and raises no tier or cap", () => {
     const own = run({ pools: [pool({ liquidityUsd: 400_000, quoteSideUsd: 5_500 })] });
     expect(own).toMatchObject({ status: "refused", tier: null, liquidityUsd: 11_000 });
-    expect(own.reasons[0]).toMatch(/hold \$11,000 that counts \(what is there on both sides near the price, at most twice the smaller side\)/);
+    expect(own.reasons[0]).toMatch(/^Only \$11,000 of the \$[\d,]+ in this token's pools counts: what is there on both sides, near the price\. A market needs at least/);
     expect(run({ pools: [pool({ liquidityUsd: 1_000_000, quoteSideUsd: 30_000 })] })).toMatchObject({ status: "ok", tier: "thin", liquidityUsd: 60_000, oiCapUsd: 200 });
   });
   it("a stranger's one-sided pool at an absurd price does not refuse a good token", () => {
@@ -129,9 +129,9 @@ describe("only money on the other side of a pool counts", () => {
   it("a Meteora DLMM pool counts for nothing: not for the floor, the cap, the age or the price", () => {
     const md = pool({ dex: "md", liquidityUsd: 900_000, quoteSideUsd: 450_000, createdAtMs: NOW - 5_000 * HOUR }), main = pool({ liquidityUsd: 30_000 });
     const one = run({ pools: [md] });
-    expect(one).toMatchObject({ status: "refused", tier: null, liquidityUsd: 0, oiCapUsd: 0, pools: [] }); expect(one.reasons).toEqual([expect.stringMatching(/only pools are Meteora DLMM/)]);
+    expect(one).toMatchObject({ status: "refused", tier: null, liquidityUsd: 0, oiCapUsd: 0, pools: [] }); expect(one.reasons).toEqual([expect.stringMatching(/only has Meteora DLMM pools/)]);
     expect(run({ pools: [md, main] })).toEqual(run({ pools: [main] }));
-    expect(run({ pools: [md, pool({ liquidityUsd: 8_200 })] }).reasons[0]).toMatch(/hold \$8,200\. .*DLMM pools do not count yet\.$/);
+    expect(run({ pools: [md, pool({ liquidityUsd: 8_200 })] }).reasons[0]).toMatch(/hold only \$8,200\. .*DLMM pools do not count yet\.$/);
     expect(run({ pools: [md, pool({ createdAtMs: NOW - HOUR })] })).toMatchObject({ status: "refused", ageHours: 1 });
   });
   it("a pool younger than a day is no source beside older ones, however deep, and counts for nothing (pack B 4)", () => {
@@ -196,8 +196,8 @@ describe("wrapped and staked big coins, and dollars", () => {
   });
   it("get one friendly sentence, however deep their pools are", () => {
     const v = run({ symbol: "cbBTC", follows: "Bitcoin", pools: [pool({ liquidityUsd: 90_000_000 })] });
-    expect(v).toMatchObject({ status: "refused", tier: null, reasons: ["cbBTC follows the price of Bitcoin, which big exchanges already trade. Markets here are for tokens that no big exchange prices yet: pick another one."] });
-    expect(run({ symbol: "PYUSD", follows: "a dollar" }).reasons).toEqual(["PYUSD is made to stay at a dollar, so there is nothing to trade. Pick a token with a price of its own."]);
+    expect(v).toMatchObject({ status: "refused", tier: null, reasons: ["cbBTC follows the price of Bitcoin. Markets here are for tokens with a price of their own."] });
+    expect(run({ symbol: "PYUSD", follows: "a dollar" }).reasons).toEqual(["PYUSD always stays near one dollar, so there is nothing to trade."]);
     expect(run({ follows: null }).status).toBe("ok");
   });
 });

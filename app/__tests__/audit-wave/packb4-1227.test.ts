@@ -107,7 +107,7 @@ describe("F2: a feed that runs is looked at like one that sleeps", () => {
   it("the one pool it was made from was left: no market at half the token's price, in the quote and the press", async () => {
     const { mint, pools } = await made([{ dex: "ps", liq: 200_000 }]); later(48 * HOUR); resetCollectCache(); emptied(mint, pools[0]!, 40, 0.01);
     w.add({ mint, price: 0.02, pools: [{ dex: "rc", liq: 400_000, ageH: 30 }] }); pushed(mint, 0.01);
-    for (const quote of [true, false]) expect(await ask(mint, "4.4.4.4", quote)).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/too many hold less than \$5,000/)] });
+    for (const quote of [true, false]) expect(await ask(mint, "4.4.4.4", quote)).toMatchObject({ status: "refused", reasons: [expect.stringMatching(/^Too many of the pools .* hold less than \$5,000/)] });
   });
   it("two of its three pools were emptied and stand elsewhere: refused, asleep and running", async () => {
     const { mint, pools, listed } = await made([{ dex: "ps", liq: 60_000 }, { dex: "rc", liq: 40_000 }, { dex: "r4", liq: 40_000 }]); expect(listed).toHaveLength(3); later(2 * HOUR); resetCollectCache();

@@ -101,7 +101,7 @@ describe("F6: a sleeping feed whose pools stand off the price", () => {
     const { mint, own, free } = await sleeping();
     own.forEach((p) => { const x = pair(mint, p); x.priceUsd = String(Number(x.priceUsd) * 1.05); x.priceNative = String(Number(x.priceNative) * 1.05); shrink(mint, p, 0.5); }); free.forEach((p) => shrink(mint, p, 10)); // the one the feed does not list: now by far the deepest, and on the price
     const sent = c.sent.length;
-    for (const quote of [true, false]) { const r = await ask(mint, quote); expect(r.status === "refused" && r.reasons[0]).toMatch(/more than 2% from the token's price/); }
+    for (const quote of [true, false]) { const r = await ask(mint, quote); expect(r.status === "refused" && r.reasons[0]).toMatch(/do not agree with its other pools, or with each other, right now/); }
     expect(c.sent).toHaveLength(sent);
   });
   it("on the price it is woken as before", async () => {
