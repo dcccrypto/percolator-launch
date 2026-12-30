@@ -24,6 +24,7 @@ describe("trending tokens without a market: names of the columns", () => {
     expect(names).toEqual(["Token", "Price", "24h", "Liquidity"]);
     const at = ["BOME", "$0.0004512", "+9.87%", "$8.6M"].map((w) => row.indexOf(w));
     expect(at.every((n) => n >= 0)).toBe(true); expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(screen.getByTestId("trending-heads-phone").textContent).toBe("TokenPrice/24hLiquidity"); // where the wide row has no room
   });
   it("the names are there while the tokens load, and go with an empty list", async () => {
     let answer!: (t: object[]) => void; look.tokens.mockReturnValue(new Promise((r) => { answer = r; })); show();

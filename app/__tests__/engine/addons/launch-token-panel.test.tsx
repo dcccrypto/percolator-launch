@@ -239,7 +239,7 @@ describe("the press", () => {
   });
   it("a stopped launch is offered once, whether this browser or the chain knows it, and finishing goes to that market", async () => {
     const record = key().toBase58(), market = key().toBase58(); h.unfinished = [{ launch: { record, market, mint: good, symbol: "BONK" }, state: {}, unsure: false }]; h.flow.mockReturnValue(new Promise(() => {}));
-    await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); expect(screen.getAllByTestId("launch-finish")).toHaveLength(1); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect((h.flow.mock.calls[0]![1] as { resume: { toBase58(): string } }).resume.toBase58()).toBe(record);
+    await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); expect(screen.getAllByTestId("launch-finish")).toHaveLength(1); expect(screen.getByTestId("launch-finish-costs").textContent).toContain("The money you start with stays in while the market is open."); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect((h.flow.mock.calls[0]![1] as { resume: { toBase58(): string } }).resume.toBase58()).toBe(record);
   });
   it("the split of new markets is said of a new launch only: a finished one may stand under the config of before (aw13, note 4)", async () => {
     h.split = { protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n, bufDelay: 1n, bufCooldown: 1n }; const done = { market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] };

@@ -63,7 +63,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
   const swr = useSWR(["lp-liquidity", cfgAddress.toBase58(), wallet.toBase58(), pressCount], () => readLiquidity(ctx, { cfgAddress, wallet }), { revalidateOnFocus: false, refreshInterval: LEAN_SLOW_POLL_MS });
   const st: LiquidityState | undefined = swr.data, b = st?.book, ways = st ? lpWays(st) : [];
   // the creator's own money at the start stays in while the market is open: read once, where it is needed
-  const stays = !!st && !!b && startStays(st), begun = useSWR(stays ? ["lp-start", b.address.toBase58()] : null, () => readStart(b!.address.toBase58()), { revalidateOnFocus: false, refreshInterval: (v) => (v === undefined || v === null ? 15_000 : 0) });
+  const stays = !!st && !!b && startStays(st), begun = useSWR(stays ? ["lp-start", b.address.toBase58()] : null, () => readStart(b!.address.toBase58(), wallet.toBase58()), { revalidateOnFocus: false, refreshInterval: (v) => (v === undefined || v === null ? 15_000 : 0) });
   const start = stays ? begun.data : null, free = st ? freeOf(st, start ?? null) : 0n, over = !!amount && amount > free;
   // on a running market the first sentence says it, and the rest explains it; what is said about an ending or closed one is read whole
   const line = st ? lockLine(st) : "", cut = st?.status === STATUS.ACTIVE ? line.indexOf(". ") + 1 : 0, said = cut ? line.slice(0, cut) : line, more = cut ? line.slice(cut + 1) : "";
@@ -93,7 +93,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 <div data-testid={`lpw-start-${id}`} data-free={free.toString()} className="text-soft">
                   {start === undefined ? "Reading what you started with…" : start === null ? <span className="text-warn">{START_UNREAD}</span> : <>
                     <span>You started with <span className="fig text-ink">{moneyText(start)}</span>. It stays in while the market is open.</span>{" "}
-                    <Help label="when it comes back">{START_BACK} The amount is the first deposit in the recorded history of your vault&apos;s account on the chain.</Help></>}
+                    <Help label="when it comes back">{START_BACK} The amount is your first deposit in the recorded history of your vault&apos;s account on the chain.</Help></>}
                 </div>
               ) : st.status === STATUS.ACTIVE && !st.locked ? <p data-testid={`lpw-unpriced-${id}`} className="text-soft">This market has had no price for a day, so what you started with is free too.</p> : null}
               <Field label="Take out" unit="USDC" testid={`lpw-amount-${id}`} disabled={busy} value={text} readOnly={amountBox.locked} onChange={amountBox.type}

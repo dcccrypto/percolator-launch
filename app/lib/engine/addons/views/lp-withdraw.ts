@@ -293,7 +293,7 @@ export type PressOutcome =
  * The simulated post-state of the wallet's USDC account must be at least what it was in step 2 plus the amount asked (an outsider's deposit in between can only make it more);
  * if not, nothing is sent.
  */
-export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey; amount: bigint; /** the app's own rule on the starting money (start-money.ts), asked with the state this press has just read. The app's button always gives it */ startOf?: (account: string) => Promise<bigint | null> }): Promise<PressOutcome> {
+export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey; amount: bigint; /** the app's own rule on the starting money (start-money.ts), asked with the state this press has just read. The app's button always gives it */ startOf?: (account: string, owner: string) => Promise<bigint | null> }): Promise<PressOutcome> {
   const ctx = d.ctx, owner = d.wallet.publicKey;
   invalidateReads();
   let st: LiquidityState;
@@ -302,7 +302,7 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   if (a.amount >= 2n ** 64n) return { kind: "refused", code: null, text: "That amount is too large." };
   if (!st.lpAuth.equals(owner)) return { kind: "refused", code: 1028, text: refusalText(1028) };
   if (a.startOf && st.book && startStays(st)) {
-    const start = await a.startOf(st.book.address.toBase58()), free = freeOf(st, start);
+    const start = await a.startOf(st.book.address.toBase58(), owner.toBase58()), free = freeOf(st, start);
     if (a.amount > free) return { kind: "refused", code: null, text: start === null ? START_UNREAD : `${START_STAYS} ${free > 0n ? `${usdc(free)} is above it.` : "Nothing is above it now."} Nothing was sent.` };
   }
   let plan: EnginePlan;

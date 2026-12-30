@@ -4,22 +4,28 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { STATUS } from "@percolator/lean";
 import { firstDeposit, freeOf, readStart } from "@/lib/engine/addons/views/start-money";
 
-const U = 1_000_000n, A = "vault", row = (slot: number, amount: bigint | string, o: object = {}) => ({ kind: "collateral_deposit", subject: A, amount: `${amount}`, slot, ix_index: 8, ...o });
+const U = 1_000_000n, A = "vault", W = "creator", row = (slot: number, amount: bigint | string, o: object = {}) => ({ kind: "collateral_deposit", actor: W, subject: A, amount: `${amount}`, slot, ix_index: 8, ...o });
 const answer = (...events: unknown[]) => ({ events });
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("the amount: the first deposit in the recorded history of the vault's account", () => {
   it("the oldest one, whatever order they come in; what was added later is not part of it", () => {
-    expect(firstDeposit(answer(row(30, 5n * U), row(20, 700n * U), row(10, 530n * U)), A)).toBe(530n * U); expect(firstDeposit(answer(row(10, 530n * U), row(30, 5n * U)), A)).toBe(530n * U);
-    expect(firstDeposit(answer(row(10, 5n * U, { ix_index: 9 }), row(10, 530n * U)), A)).toBe(530n * U);
+    expect(firstDeposit(answer(row(30, 5n * U), row(20, 700n * U), row(10, 530n * U)), A, W)).toBe(530n * U); expect(firstDeposit(answer(row(10, 530n * U), row(30, 5n * U)), A, W)).toBe(530n * U);
+    expect(firstDeposit(answer(row(10, 5n * U, { ix_index: 9 }), row(10, 530n * U)), A, W)).toBe(530n * U);
   });
-  it.each([["no rows", answer()], ["no list", { error: "x" }], ["nothing", null], ["another account's row", answer(row(10, 1n), row(9, 5n, { subject: "other" }))], ["another kind", answer(row(10, 1n, { kind: "collateral_withdraw" }))],
-    ["no amount", answer(row(10, "abc"))], ["a negative amount", answer(row(10, "-5"))], ["no slot", answer(row(10, 1n, { slot: null }))], ["a full list, whose first row may be cut off", answer(...Array.from({ length: 1000 }, (_, i) => row(5000 - i, U)))]])("%s: it does not say", (_, x) => expect(firstDeposit(x, A)).toBeNull());
+  it.each([["no rows", answer()], ["no list", { error: "x" }], ["nothing", null], ["another account's rows only", answer(row(9, 5n, { subject: "other" }))], ["a stranger's rows only", answer(row(9, 5n, { actor: "stranger" }))], ["another kind", answer(row(10, 1n, { kind: "collateral_withdraw" }))],
+    ["no amount", answer(row(10, "abc"))], ["a negative amount", answer(row(10, "-5"))], ["no slot", answer(row(10, 1n, { slot: null }))], ["a full list, whose first row may be cut off", answer(...Array.from({ length: 1000 }, (_, i) => row(5000 - i, U)))]])("%s: it does not say", (_, x) => expect(firstDeposit(x, A, W)).toBeNull());
+  it("only the creator's own count: dust from a stranger, or the market's fees, before or after is not the start", () => { expect(firstDeposit(answer(row(30, 1n, { actor: "stranger" }), row(10, 530n * U), row(9, 1n, { actor: "launcher" }), row(8, 7n, { subject: "other" })), A, W)).toBe(530n * U); });
+  it("a vault that strangers filled with a thousand deposits: the creator's own list is asked, and says it; full as well, it stays unread", async () => {
+    const dust = Array.from({ length: 1000 }, (_, i) => row(5000 - i, 1n, { actor: "stranger" })); let own = [row(40, 9n * U, { subject: "seat" }), row(10, 530n * U)];
+    const f = vi.fn(async (u: string) => ({ ok: true, json: async () => answer(...(new URL(u).searchParams.get("actor") === W ? own : dust)) })); vi.stubGlobal("fetch", f);
+    expect(await readStart(A, W, "https://full.example")).toBe(530n * U); expect(f).toHaveBeenCalledTimes(2); own = Array.from({ length: 1000 }, (_, i) => row(5000 - i, U)); expect(await readStart(A, W, "https://full2.example")).toBeNull();
+  });
   it("asks the history for this account's deposits, once; a failure is no answer and is asked again", async () => {
     const f = vi.fn(async (_: string) => ({ ok: true, json: async () => answer(row(10, 530n * U)) })); vi.stubGlobal("fetch", async () => { throw new Error("down"); });
-    expect(await readStart(A, "https://i.example")).toBeNull(); vi.stubGlobal("fetch", async () => ({ ok: false })); expect(await readStart(A, "https://i.example")).toBeNull(); vi.stubGlobal("fetch", f);
-    expect(await readStart(A, "https://i.example")).toBe(530n * U); expect(await readStart(A, "https://i.example")).toBe(530n * U); expect(f).toHaveBeenCalledTimes(1);
-    const u = new URL(f.mock.calls[0]![0]); expect([u.pathname, u.searchParams.get("actor"), u.searchParams.get("kind")]).toEqual(["/lean/events", A, "collateral_deposit"]); expect(await readStart(A, null)).toBeNull();
+    expect(await readStart(A, W, "https://i.example")).toBeNull(); vi.stubGlobal("fetch", async () => ({ ok: false })); expect(await readStart(A, W, "https://i.example")).toBeNull(); vi.stubGlobal("fetch", f);
+    expect(await readStart(A, W, "https://i.example")).toBe(530n * U); expect(await readStart(A, W, "https://i.example")).toBe(530n * U); expect(f).toHaveBeenCalledTimes(1);
+    const u = new URL(f.mock.calls[0]![0]); expect([u.pathname, u.searchParams.get("actor"), u.searchParams.get("kind")]).toEqual(["/lean/events", A, "collateral_deposit"]); expect(await readStart(A, W, null)).toBeNull();
   });
 });
 
