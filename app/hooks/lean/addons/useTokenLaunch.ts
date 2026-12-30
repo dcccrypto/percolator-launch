@@ -18,6 +18,7 @@ import { choicesOf, forgetLaunch, launchTokenFlow, LaunchPaused, TOKEN_TERMS, To
 import { BusyError, feedGiven, FullError, requestFeed, type FeedOffer, type FeedRead, type TokenResult } from "@/lib/feeds/client";
 import { notePress } from "@/lib/obs/report/client";
 import { txFailure } from "@/lib/obs/report/press";
+import { countStep } from "@/lib/obs/steps";
 
 /** a question the server could not answer is asked again by itself after these waits */
 export const OFFER_AGAIN_MS = [2_000, 5_000, 10_000, 20_000];
@@ -81,6 +82,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
     let now: NonNullable<typeof run> = { busy: true, stage: null, feed: null, status: null, error: null, paused: false, opened: null };
     const put = (p: Partial<typeof now>) => { now = { ...now, ...p }; setRun(now); };
     put({ busy: true, stage: "check", feed: null, status: null, error: null, paused: false, opened: null });
+    countStep("launch_begun");
     try {
       const r = await launchTokenFlow({
         ctx, ...bound.deps(wallet, wallet.publicKey), store, feed: (mint, quote) => requestFeed(mint, fetch, quote),
@@ -88,6 +90,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
       }, { mint: of.mint, symbol: of.symbol, choices, ...(of.resume ? { resume: new PublicKey(of.resume) } : {}), ...(of.another ? { another: true } : {}) });
       noteLaunched({ market: new PublicKey(r.market), record: new PublicKey(r.record), creator: new PublicKey(me), label: of.symbol, asset: null, price: 0n, margins: TOKEN_TERMS, feed: feedGiven(of.mint) });
       put({ busy: false, stage: null, opened: r.market }); onOpened?.();
+      countStep("market_made");
       invalidateReads(); await rememberAccount(ctx.conn, ctx.dep.launcher!.program, new PublicKey(r.record)).catch(() => {}); // without it the list finds the market some seconds later
     } catch (e) {
       // a refusal here may follow steps that did move money: only this step is said to have moved none
