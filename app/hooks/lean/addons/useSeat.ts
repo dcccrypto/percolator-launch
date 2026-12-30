@@ -25,7 +25,7 @@ import { bookOf, closedUnder, heldOf, noteFill, wasCut, type Closed } from "@/li
 import { ownWish, paysOut, slotHere, waitsNear } from "@/lib/engine/addons/seat/way-out";
 import { planAskClose, planDropClose, planEnter, planOf, planRemoveKey, planSettleClose } from "@/lib/engine/addons/seat/plans";
 import { sendLeave } from "@/lib/engine/addons/seat/send-leave";
-import { dropDeposit, keepDeposit, ordered } from "@/lib/engine/addons/seat/deposit-note";
+import { ORDER_WAIT_MS, dropDeposit, keepDeposit, ordered } from "@/lib/engine/addons/seat/deposit-note";
 import { closeFrom, laneFor, middle, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { chainMayClose, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
@@ -371,14 +371,15 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       if (!first) return quickFill(p, () => w, clock, done, (v) => lack(v, w.of, 0n), !w.reduceOnly);
       const before = view ? await freshSeat() : await readSeatView(ctx!, pools.current.get(cfg58!)!, me!, undefined, hearPool);
       if (before) p.holds(heldOf(before));
-      if (mine) keepDeposit(mine, { buys: w.buys, amount: first.amount, capital: before?.account.capital ?? view?.account.capital ?? 0n, seq: before?.seat.seq ?? view?.seat.seq ?? null });
+      const baseCap = before?.account.capital ?? view?.account.capital ?? 0n, baseSeq = before?.seat.seq ?? view?.seat.seq ?? null;
+      if (mine) keepDeposit(mine, { buys: w.buys, amount: first.amount, capital: baseCap, seq: baseSeq });
       const inNow = () => { cash("landed"); paid.current = first.amount > 0n; };
       const v = await pay(p, first.amount, true, inNow).then((x) => { cash("landed"); return x; }, (e) => { const o = outcomeOf(e); if (mine && o !== "unknown") dropDeposit(mine); cash(o); if (o === "unknown" && !paid.current) lateIn(e, first.amount, (holds) => { first.done?.("landed"); if (mine) dropDeposit(mine); return { tone: "bad", text: orderNot("No order was sent.", holds) }; }); throw e; });
-      if (mine) dropDeposit(mine); // from here on the order goes out
       // the deposit is in: an order that is now stopped says so
       paid.current = first.amount > 0n;
-      const holds = heldOf(v) !== 0n, lacks = (x: SeatView) => lack(x, first.of, first.amount), why = lacks(v); if (why) return { tone: "bad", text: why };
-      return fill(p, v, w, clock.again(), done, undefined, lacks).then((s) => (paid.current && s.tone === "bad" && !s.unsure ? { ...s, text: orderNot(s.text, holds) } : s), (e) => { if (paid.current && e instanceof PressChanged) throw new PressChanged(orderNot(`No order was sent. ${e.message.replace(" Nothing more was sent.", "")}`, holds)); throw e; });
+      const holds = heldOf(v) !== 0n, lacks = (x: SeatView) => lack(x, first.of, first.amount), why = lacks(v); if (why) { if (mine) dropDeposit(mine); return { tone: "bad", text: why }; }
+      if (mine) keepDeposit(mine, { buys: w.buys, amount: first.amount, capital: baseCap, seq: baseSeq, wait: Date.now() + ORDER_WAIT_MS });
+      return fill(p, v, w, clock.again(), done, undefined, lacks).then((s) => (paid.current && s.tone === "bad" && !s.unsure ? { ...s, text: orderNot(s.text, holds) } : s), (e) => { if (paid.current && e instanceof PressChanged) throw new PressChanged(orderNot(`No order was sent. ${e.message.replace(" Nothing more was sent.", "")}`, holds)); throw e; }).finally(() => { if (mine) dropDeposit(mine); });
     }, done, !!w.reduceOnly && !first).finally(() => cash("failed")); return w.reduceOnly ? thenOut(go) : go(); },
     far, dropFar: () => setFar(null), byWallet, stuck, under: under.data ?? null,
     close: async (mark, share = 100, sure) => {
