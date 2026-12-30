@@ -306,6 +306,9 @@ describe("without a wallet (first update, 30 Dec)", () => {
   it("what would leave the wallet is said, and is not $0.00", () => {
     show(out()); type("seat-money", "100"); expect(screen.getByTestId("seat-pays").textContent).toContain("$100.00"); expect(screen.getByText("fees included")).toBeTruthy();
   });
+  it("so little that no order can be made of it: the same sentence", () => {
+    show(out(), item({ limitsInput: { ...fixtureLimits, market: { ...fixtureLimits.market, minMm: 500_000n } } })); type("seat-money", "0.01"); expect(screen.getByTestId("seat-size").textContent).toContain("–"); expect(screen.getByTestId("seat-stop").textContent).toContain("The smallest order here is $5.00");
+  });
   it("an amount that makes no order says why, as it does with a wallet", () => {
     show(out()); type("seat-money", "0.01"); expect(screen.getByTestId("seat-stop").textContent).toContain("The smallest order here is $5.00"); expect(screen.queryByTestId("seat-submit")).toBeNull();
     type("seat-money", "3"); expect(screen.getByTestId("seat-stop").textContent).toContain("The smallest order here is $5.00"); type("seat-money", "100"); expect(screen.queryByTestId("seat-stop")).toBeNull();
