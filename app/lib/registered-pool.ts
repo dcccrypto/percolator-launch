@@ -9,6 +9,7 @@
  * Every display path for a registered market reads its venue from here. Server-only.
  */
 import { PublicKey } from "@solana/web3.js";
+import { isFreshAge } from "@/lib/cache-age";
 import { getServiceClient, getServerNetwork } from "@/lib/supabase";
 import { readRegisteredMarkets } from "@/lib/playground-registered-markets";
 
@@ -79,7 +80,7 @@ export async function registeredPoolForSlab(slab: string, mint?: string): Promis
   if (!validPubkey(slab)) return null;
   const key = `${slab}|${mint ?? ""}`;
   const hit = bySlab.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.v;
+  if (hit && isFreshAge(hit.at, TTL_MS)) return hit.v;
   if (!supabaseConfigured()) return null;
   let data: unknown;
   try {
@@ -107,7 +108,7 @@ export async function registeredPoolForSlab(slab: string, mint?: string): Promis
 export async function registeredPoolForMint(mint: string): Promise<RegisteredPool | null> {
   if (!validPubkey(mint)) return null;
   const hit = byMint.get(mint);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.v;
+  if (hit && isFreshAge(hit.at, TTL_MS)) return hit.v;
   if (!supabaseConfigured()) return null;
 
   const pending = mintLookupInFlight.get(mint);

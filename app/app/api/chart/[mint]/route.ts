@@ -39,6 +39,7 @@
 
 import { type NextRequest, NextResponse } from "next/server";
 import { PublicKey } from "@solana/web3.js";
+import { cacheAgeMs } from "@/lib/cache-age";
 import { registeredPoolForSlab } from "@/lib/registered-pool";
 import { boundedSet } from "@/lib/bounded-map";
 import { geckoFetch, getGeckoConfig } from "@/lib/gecko-fetch";
@@ -165,7 +166,7 @@ async function resolveTopPool(mint: string, who: string): Promise<string | null>
   const cached = poolCache.get(mint);
   if (cached) {
     const ttl = cached.pool ? POOL_CACHE_TTL_MS : POOL_MISS_TTL_MS;
-    if (Date.now() - cached.at < ttl) return cached.pool;
+    if (cacheAgeMs(cached.at) < ttl) return cached.pool;
   }
   if (!cached && !poolFlights.has(mint) && !coldMints.take(who)) return null;
   const pool = await joinFlight(poolFlights, mint, () => resolveTopPoolUncached(mint));
@@ -301,7 +302,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ mint
     // the candles are of ONE side of the pool: its other token has prices of its own
     const cacheKey = `${pool}:${canonicalMint}:${timeframe}:${aggregate}:${limit}:${before ?? "-"}`;
     const cached = candleCache.get(cacheKey);
-    const age = cached ? Date.now() - cached.at : Infinity;
+    const age = cached ? cacheAgeMs(cached.at) : Infinity;
     const ttl = before ? HISTORICAL_CANDLE_TTL_MS : CANDLE_CACHE_TTL_MS;
     const cacheHeaders = before ? HISTORICAL_CACHE_HEADERS : CACHE_HEADERS;
 

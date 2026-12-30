@@ -37,6 +37,7 @@ import { parseBlocklist, isIpBlocked } from "@/lib/ip-blocklist";
 import { gateDecision, LOCKED_PATH, SESSION_COOKIE } from "@/lib/playground-gate";
 import { normalizeAddress } from "@/lib/chart/ws-guards";
 import { trustedProxyDepth } from "@/lib/trusted-proxy-depth";
+import { resolveClientIp } from "@/lib/middleware-client-ip";
 
 // ── Rate limiter configuration ───────────────────────────────────────────────
 // Two tiers: RPC proxy gets a higher limit since Solana web3.js generates many calls per page load.
@@ -475,20 +476,11 @@ export async function middleware(request: NextRequest, event?: { waitUntil(p: Pr
   }
 
   // ── IP Blocklist check ─────────────────────────────────────────────────────
-  // Resolve client IP using the same proxy-depth logic as the rate limiter.
+  // Resolve client IP using the same fail-closed proxy-depth logic as the rate limiter (#3857).
   if (_blocklist.length > 0) {
-    const _proxyDepth = trustedProxyDepth();
-    let _clientIp = "unknown";
-    // NOTE: depth=0 means "no proxy" — _clientIp stays "unknown" and
-    // isIpBlocked("unknown", ...) returns false, so the blocklist cannot apply
-    // (warned once at module load, above).
-    if (_proxyDepth > 0) {
-      const _fwd = request.headers.get("x-forwarded-for");
-      if (_fwd) {
-        const _ips = _fwd.split(",").map((s) => s.trim());
-        _clientIp = _ips[Math.max(0, _ips.length - _proxyDepth)] ?? "unknown";
-      }
-    }
+    // depth 0 / short chain / non-IP hop -> "unknown", which matches no blocklist entry
+    // (depth 0 warned once at module load, above).
+    const _clientIp = resolveClientIp(request.headers.get("x-forwarded-for"), trustedProxyDepth());
     if (isIpBlocked(_clientIp, _blocklist)) {
       return new NextResponse(JSON.stringify({ error: "Forbidden" }), {
         status: 403,
@@ -584,21 +576,12 @@ export async function middleware(request: NextRequest, event?: { waitUntil(p: Pr
     return response;
   }
 
-  // Extract client IP respecting TRUSTED_PROXY_DEPTH env var.
+  // Extract client IP respecting TRUSTED_PROXY_DEPTH env var (#3857).
   // - TRUSTED_PROXY_DEPTH=0: Ignore X-Forwarded-For (direct exposure, no proxy)
   // - TRUSTED_PROXY_DEPTH=1: One proxy layer (Vercel, Cloudflare) — use last IP
   // - TRUSTED_PROXY_DEPTH=2: Two proxy layers — use second-to-last IP
-  // This prevents IP spoofing attacks via forged X-Forwarded-For headers.
-  const PROXY_DEPTH = trustedProxyDepth();
-  let ip = "unknown";
-  if (PROXY_DEPTH > 0) {
-    const forwarded = request.headers.get("x-forwarded-for");
-    if (forwarded) {
-      const ips = forwarded.split(",").map((s) => s.trim());
-      const idx = Math.max(0, ips.length - PROXY_DEPTH);
-      ip = normalizeAddress(ips[idx] ?? "unknown"); // one connection over IPv6 (a /64) is one caller
-    }
-  }
+  // Short chains or non-IP hops fail closed to "unknown"; IPv6 addresses collapse to /64.
+  const ip = normalizeAddress(resolveClientIp(request.headers.get("x-forwarded-for"), trustedProxyDepth()));
   if (request.nextUrl.pathname === REPORT_PATH) return reportGate(ip);
   const isApi = request.nextUrl.pathname.startsWith("/api/");
 
