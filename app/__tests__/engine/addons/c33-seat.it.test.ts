@@ -48,7 +48,7 @@ describe.skipIf(!SDK)("a seat on controller c33", { timeout: 60_000 }, () => {
     const t = await world(); await sitDown(t, 500n * U, U / 10n); const key = Keypair.generate().publicKey; await t.go(planEnter({ ...t.base, key, amount: 0n })); await t.go(planAskClose(t.base)); expect((await t.seat()).asked).toBe(true);
     const next = Keypair.generate().publicKey, src = t.w.tokenAccount(t.me, 50n * U); vi.spyOn(t.ctx.lean, "quoteTokenAccount" as never).mockResolvedValue(src as never);
     await t.go(planEnter({ ...t.base, key: next, amount: 50n * U })); let s = await t.seat(); expect(s.asked).toBe(true); expect(s.keys.some((k) => k.key.equals(next))).toBe(false);
-    await expect(planEnter({ ...t.base, key: next, amount: 0n })).rejects.toThrow("You asked for a close. Wait for it, or cancel it after about 30 seconds.");
+    await expect(planEnter({ ...t.base, key: next, amount: 0n })).rejects.toThrow("A close is already asked for here. Wait for it. If you asked for it, you can cancel it after about 30 seconds.");
     await t.go(planRemoveKey({ ...t.base, key })); s = await t.seat(); expect(s).toMatchObject({ asked: false, keys: [] }); expect((await t.ways()).steps[0]).toBe("close");
   });
   for (const ending of [false, true]) it(`a gain that another trader owes, in a market that nobody looks after${ending ? " and that is ending" : ""}: withdrawing books their loss and brings all of it`, async () => {

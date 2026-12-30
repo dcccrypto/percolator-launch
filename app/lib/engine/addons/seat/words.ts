@@ -7,7 +7,7 @@ import { PUSH_LIFE } from "./orders";
 export const WRONG = "Something is wrong with this order. Nothing happened. Reload the page and try again.";
 const BY_CODE: Record<number, string> = {
   1040: WRONG, 1041: WRONG, 1043: WRONG, 1047: WRONG, 1053: WRONG,
-  1042: "You asked for a close. Wait for it, or cancel it after about 30 seconds. Nothing happened.",
+  1042: "A close is already asked for here. Wait for it. If you asked for it, you can cancel it after about 30 seconds. Nothing happened.",
   1044: "This device may no longer trade. Nothing happened. Sign once with your wallet.",
   1045: "Another device was faster. Nothing happened. Look at your position and try again.",
   1046: "Too slow. Nothing happened, try again.",

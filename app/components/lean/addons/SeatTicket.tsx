@@ -288,7 +288,7 @@ const CloseBox: FC<{ it: CloseItem; d: SeatDesk; f: CloseFacts }> = ({ it, d, f 
       {!s.asked && noPrice}
       {(d.stuck || dark) && !byWallet && !s.asked && (
         <div data-testid="seat-stuck" className="text-label text-soft">
-          {dark ? "There is no live price right now, so nothing fills at once. Your wallet can ask the network to close all of it at the next agreed price, as soon as there is one. After a sharp move, all or a part of it can stay open." : "The price servers did not close it. Your wallet can ask the network instead to close all of it at the next agreed price, usually in 10 to 20 seconds. After a sharp move, all or a part of it can stay open."}{limit}
+          {dark ? "There is no live price right now, so nothing fills at once. Your wallet can ask the network to close all of it at the next agreed price, as soon as there is one. After a sharp move, or if the vault cannot take it all, all or a part of it can stay open: look at your position." : "The price servers did not close it. Your wallet can ask the network instead to close all of it at the next agreed price, usually in 10 to 20 seconds. After a sharp move, or if the vault cannot take it all, all or a part of it can stay open: look at your position."}{limit}
           <div><Button size="s" className="mt-2" data-testid="seat-ask-close" disabled={off} busy={d.busy === "ask"} onClick={() => void d.askClose(askLimit)}>Close with your wallet</Button></div>
         </div>
       )}

@@ -38,7 +38,7 @@ export const ProfitParts: FC<{ p: NonNullable<PositionRow["parts"]> }> = ({ p })
       <Part testid="pnl-move" name={p.entryCost === null ? "Price since your fill" : "The price moved"} v={p.priceMove} />
       {p.entryCost !== null ? <Part testid="pnl-entry" name="Spread and size cost, paid at the start" v={-p.entryCost} /> : null}
       <Part testid="pnl-fee" name="Fee to open" v={-p.fee} /><Part testid="pnl-funding" name="Funding" v={p.funding} /><Part testid="pnl-net" name={p.funding === null ? "Before funding" : "Net"} v={p.net} strong />
-      <span className="mt-1 block text-soft">The part still open. {p.entryCost !== null ? "Size cost: the more of a side's room an order took, the more it paid. " : ""}Closing has no fee, no spread and no size cost. It fills at the worse of the token&apos;s price and the market&apos;s own.{p.funding === null ? " Funding is in your money here; it cannot be split out in this browser." : ""}</span>
+      <span className="mt-1 block text-soft">The part still open. {p.entryCost !== null ? "Size cost: the more of a side's room an order took, the more it paid. " : ""}Closing has no fee, no spread and no size cost. It fills at the price that is worst for you: the price servers&apos; or the market&apos;s own.{p.funding === null ? " Funding is in your money here; it cannot be split out in this browser." : ""}</span>
   </Help>
 );
 /** the figure, its per cent, and its parts: under it the two that matter, all of them behind the mark */
