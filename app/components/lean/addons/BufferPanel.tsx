@@ -79,7 +79,7 @@ const StakeForm: FC<{ ctx: AddonsContext; wallet: PublicKey; market: PublicKey; 
       <p className="text-label text-soft">{into ? `You have ${usd(into.worth)} in this fund. ` : ""}One approval. {back === "any" ? `You can ask to withdraw at any time; ${pays}` : back === "may" ? `${MAY_STAY}; ${pays}`
         : back === "unread" ? "What can be asked back is not read yet, and nothing is offered until it is. It pays losses while it is in."
           : back === "first" ? "What you put in now is what you start this market with: it stays in while the market runs, a rule of this site for now. It pays losses while it is in."
-            : `You can ask to withdraw what your stake here is worth above ${usd(back.above)}, what you started with; ${pays}`}</p>
+            : `You can ask to withdraw what your stake here is worth above ${usd(back.above)}, what you started with; ${pays} What stays in is a rule of this site for now.`}</p>
       <div className="flex flex-wrap gap-2 [&>button:first-child]:flex-1">
         <Button kind="act" data-testid="buffer-add-submit" disabled={disabled || busy || box.resting || !!problem} busy={busy} onClick={() => void add()}>{into ? (amount !== null && !problem ? `Deposit ${usd(amount)}` : "Deposit") : "Stake"}</Button>
         {onClose ? <Button data-testid="buffer-add-close" disabled={busy} onClick={onClose}>Cancel</Button> : null}
@@ -95,7 +95,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
   const w = useWalletCompat(), r = useBuffers(ctx, wallet), id = market.toBase58(), mine = (r.data?.rows ?? []).filter((s) => s.pool.market.equals(market));
   const me = wallet.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null, id), [open, setOpen] = useOfWallet<{ k: string; what: "in" | "out" } | null>(me, null), [adding, setAdding] = useState(false);
-  const rule = useStakeRule(ctx, wallet, market, mine.length > 0, mine.length > 0), { own } = rule;
+  const rule = useStakeRule(ctx, wallet, market, mine.length > 0, mine.length > 0), { own } = rule, { mutate } = useSWRConfig();
   const kept = own === false ? mine.map(() => 0n) : keptOf(mine.map((s) => ({ worth: s.worth, asked: askedWorth(s) })), typeof rule.opening === "bigint" ? rule.opening : null);
   // with more receipts than one, what each has to leave is not what stays: that is said of the two together
   const worth = mine.reduce((a, s) => a + s.worth, 0n), total = mine.length > 1 && typeof rule.opening === "bigint" ? (rule.opening < worth ? rule.opening : worth) : 0n;
@@ -105,7 +105,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
     const t = moneyToast(title);
     try { const r = await runPlan({ ctx, ...bind().deps(w, wallet), onStatus: t.step }, "Waiting for your wallet…", plan); settle?.("landed"); t.done(done, r?.signature); setSaid({ bad: false, text: done }); if (settle) setOpen(null); }
     catch (e) { settle?.(outcomeOf(e)); setSaid({ bad: true, text: t.error(e) }); }
-    finally { pressed.free(); setBusy(null); invalidateReads(); await r.mutate().catch(() => {}); setTimeout(() => { invalidateReads(); void r.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
+    finally { pressed.free(); setBusy(null); invalidateReads(); await Promise.all([r.mutate(), mutate(["stake-hold", id, me])]).catch(() => {}); setTimeout(() => { invalidateReads(); void r.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
   };
   const mineLabel = typeof title === "string" ? "Worth now" : "Your stake";
   return (

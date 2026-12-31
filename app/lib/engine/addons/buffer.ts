@@ -91,7 +91,7 @@ export async function sendBufferAdd(d: AddonFlowDeps, label: string, a: Paramete
 type At = { receipt: PublicKey; owner: PublicKey };
 /**
  * Ask for all of a stake, or for `amount` of it. The stake is read again at the press: what was all of it on the page (`shown`) is all of it now, also after a gain, and for a stake that a loss
- * has made smaller than the amount nothing is sent. Only the number of shares in the instruction differs. `keep`: money whose shares, at the price of the press, are not asked for.
+ * has made more than 1 % smaller than the amount nothing is sent. Only the number of shares in the instruction differs. `keep`: money whose shares, at the price of the press, are not asked for.
  */
 export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigint; shown?: bigint; /** the shares behind `shown` */ had?: bigint; keep?: bigint }): Promise<EnginePlan> {
   const k = keys(ctx), at = { receipt: a.receipt, owner: a.owner }; let shares: bigint | undefined;
@@ -111,9 +111,9 @@ export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigin
 export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep staking in the insurance fund", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(ctx), a) });
 /** losses have used up the buffer: the shares are given up, and the rent of the receipt comes back */
 export const planBufferClose = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, keys(ctx), a) });
-/** 1 %: how much less than on the button a withdrawal may pay when a loss has come in between */
 /** the same where money stays in: the stake is worth more than what of it can be asked for. A loss is one reason and not the only one, so none is named */
 const freeLess = (now: bigint, asked: bigint): string => `Only ${usdText(now)} of your stake can be withdrawn now, not ${usdText(asked)}. Nothing was sent. Look at the new amount and press again.`;
+/** 1 %: how much less than on the button a withdrawal may pay when a loss has come in between */
 const lessOne = (v: bigint): bigint => { const m = v - v / 100n; return m > 0n ? m : 1n; };
 export const paysLess = (now: bigint, shown: bigint): string => `A trader's loss was paid from the insurance fund meanwhile: your stake pays ${usdText(now)} now, not ${usdText(shown)}. Nothing was sent. Look at the new amount and press again.`;
 const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

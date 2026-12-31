@@ -122,7 +122,7 @@ describe("what a creator sees of their own stake", () => {
   it("the starting stake was taken out and less put in again: all of that stays, and the deposit box had said it", async () => {
     h.stakes = [stake(50n)]; h.events = [paid(200n * U, 5), paid(50n * U, 90)]; panel();
     await staysSays("$49.99 stays in while the market runs."); await noAsk();
-    expect(await inBox()).toContain("You can ask to withdraw what your stake here is worth above $199.99, what you started with;");
+    expect(await inBox()).toMatch(/You can ask to withdraw what your stake here is worth above \$199\.99, what you started with; it pays .* What stays in is a rule of this site for now\./);
   });
   it("taken out altogether: before money goes in again the box says how much of it stays", async () => {
     h.events = started; block(); await waitFor(() => expect(screen.getByTestId("buffer-add-submit")).toBeTruthy());
@@ -211,7 +211,8 @@ describe("the rule is judged again at the press, not only when the page was draw
   });
   it("the price came back since the box was drawn: nothing is asked for", async () => {
     dead(); h.stakes = [stake(200n)]; h.events = started; panel(); await askMax(); back(); fireEvent.click(go());
-    await said("Only $0.00 of your stake can be withdrawn now"); expect(h.asked).toEqual([]); await later();
+    await said("Only $0.00 of your stake can be withdrawn now"); expect(h.asked).toEqual([]);
+    await staysSays("$199.99 stays in while the market runs."); await noAsk(); await later(); // the new amount is on the page at once, as the refusal says
   });
   it("the price came back since the row was drawn: a request made while the stake was free is not taken", async () => {
     dead(); h.stakes = [stake(200n, 200n, 200n * U - 1_000n)]; h.events = started; panel(); const take = await screen.findByTestId("buffer-take"); back(); fireEvent.click(take);

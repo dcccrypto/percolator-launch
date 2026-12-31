@@ -10,7 +10,7 @@ import { MARKET_UNREAD, OPENING_READING, OPENING_UNREAD, UNREAD_AT_PRESS, askedT
 
 /**
  * The starting-stake rule for one market and wallet, read here so that no page has to say it and none can leave it out. `opening`: what stays in, in money; 0 = nothing, null = not known, then
- * all of it; "none": nothing was ever put in, so what goes in now is what the market was started with. `why`: why nothing is offered. `later`: no rule now, and there can be one
+ * all of it; "none": the history holds no deposit of theirs, so what goes in now is what the market was started with. `why`: why nothing is offered. `later`: no rule now in an active market
  */
 export function useStakeRule(ctx: AddonsContext | null, wallet: PublicKey | null, market: PublicKey, staked: boolean, on: boolean): { own: Own; later: boolean; opening: bigint | "none" | null; why: string | null } {
   const id = market.toBase58(), me = wallet?.toBase58() ?? "";
@@ -30,8 +30,8 @@ async function keptNow(hold: boolean, wallet: PublicKey, mine: readonly StakeVie
   return typeof past === "bigint" ? keptOf(mine.map((s) => ({ worth: s.worth, asked: askedWorth(s) })), past) : null;
 }
 /**
- * The rule at a press. What the page drew can be a minute old, and another page may have asked for a part since: the market, the settings, every receipt of the wallet in this fund and the
- * history are read again, and nothing is sent when one of them cannot be read. `keep`: the money of this receipt that stays in; `row`: the receipt as it is now
+ * The rule at a press. What the page drew can be a minute old, and another page may have asked for a part since: the market and the settings are read again, and where the rule holds also
+ * every receipt of the wallet in this fund and the history, and nothing is sent when one of them cannot be read. `keep`: the money of this receipt that stays in; `row`: the receipt as it is now
  */
 export async function keptAtPress(ctx: AddonsContext, wallet: PublicKey, s: StakeView): Promise<{ hold: Own; keep: bigint; row: StakeView }> {
   let read: { hold: Own; keep: bigint; row: StakeView } | null = null;

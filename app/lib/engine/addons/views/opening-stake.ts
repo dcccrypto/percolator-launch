@@ -2,7 +2,7 @@
  * What the creator of a market started it with in its insurance fund: this site does not offer it back while the market runs. A rule of this site for now, not of the programs, which hold one
  * receipt with shares and pay its owner.
  *
- * Nothing is taken from a list, because a list can come back short and what it leaves out is not thereby free. Whether the rule holds is read from two accounts by their addresses: the market's
+ * Whether it holds is not taken from a list, because a list can come back short and what it leaves out is not thereby free. It is read from two accounts by their addresses: the market's
  * settings at (market, this wallet), made, which only that wallet can have done, and the market itself. How much it holds is an amount of money, the wallet's first deposit into the fund in the recorded
  * history (the indexer), as for the money a vault is started with (start-money.ts). What cannot be read is not guessed: then nothing of the stake is offered, and the page says so.
  */
@@ -28,12 +28,12 @@ export function holdOf(made: boolean, m: Core | null, slot: bigint): Hold {
   if (m.status !== STATUS.ACTIVE) return none ? false : "ending";
   return none && slot - m.lastOracleSlot > endSlots() ? false : "runs";
 }
-/** what starting a market puts under the rule, said before money goes in while no rule holds yet and one still can: the site cannot tell there whether the wallet is the one it will hold for */
+/** what starting a market puts under the rule, said before money goes in while no rule holds yet and one still can: what is read there does not say whether the wallet is the one it will hold for */
 export const MAY_STAY = "If you started this market, what you first put in this fund stays in while it runs, a rule of this site for now. Otherwise you can ask to withdraw at any time";
 
 /** what settings that were made start with. An account that only belongs to their program proves nothing: anybody can leave an empty one at any wallet's address, and only that wallet can make settings in it */
 const MADE = Buffer.from("PLRC");
-/** `later`: no rule now, and there can be one: a market that takes trades again, or for the first time */
+/** `later`: no rule now in a market that is active: it may come to hold (not opened yet, or no price for a day), or the wallet is not the one it holds for */
 export async function readStand(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<{ hold: Hold; later: boolean }> {
   const risk = ctx.dep.risk?.program; if (!risk) return { hold: false, later: false }; // no program that could hold a market's settings: no market of anybody's here
   const [settings] = companions.riskController.deriveRiskCfg(risk, market, wallet);
