@@ -125,15 +125,15 @@ export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; paye
 }
 
 /**
- * The same payout in front of a deposit into the market's loss buffer: whoever comes in while fees wait would have a share of what was earned before them. null: nothing waits, or the market is not
- * one of our launcher's
+ * The same payout in front of a deposit into the market's loss buffer: whoever comes in while fees wait would have a share of what was earned before them. null: nothing waits, the market is not
+ * one of our launcher's, or none of the creator's accounts can take their part (a stake does not wait for the creator)
  */
 export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey; payer: PublicKey }): Promise<EnginePlan | null> {
   const l = ctx.dep.launcher; if (!l) return null;
   const [cfgs, rows, mi] = await Promise.all([ourCfgs(ctx), launcherRecordRows(ctx.conn, l.program), ctx.conn.getAccountInfo(a.market, "confirmed")]);
   if (!mi) return null;
   const row = recordOfNow(rows.flatMap((r) => { try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); return rec.market.equals(a.market) && isOurs(cfgs, rec) ? [{ rec, record: r.pubkey }] : []; } catch { return []; } }), parseMarket(Buffer.from(mi.data)).marketId);
-  return row ? planClaim(ctx, { record: row.record, payer: a.payer }).catch((e: unknown) => { if (e instanceof Error && e.message === NOTHING_TO_CLAIM) return null; throw e; }) : null;
+  return row ? planClaim(ctx, { record: row.record, payer: a.payer }).catch((e: unknown) => { if (e instanceof Error && (e.message === NOTHING_TO_CLAIM || e.message === NO_ACCOUNT_FOR_CREATOR)) return null; throw e; }) : null;
 }
 
 /** the launcher config that every new market is made under, or `of`, the one a market's record names, read from the chain. The program copies its split into the market's record for good */

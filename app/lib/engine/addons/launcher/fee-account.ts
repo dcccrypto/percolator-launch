@@ -15,6 +15,10 @@ import { rentFor } from "../../rent";
 const TOKEN_ACCOUNT_SIZE = 165;
 /** how many further accounts one payer tries for one creator */
 export const OTHER_FEE_ACCOUNTS = 4;
+/** so long the list of the creator's accounts is waited for */
+const LIST_MS = 5_000;
+/** the known price of a token account's rent, at mainnet's rate. No more than this is sent, whatever a node names: it goes into an account that the creator can close */
+const MOST_RENT = (128 + TOKEN_ACCOUNT_SIZE) * 6_960;
 type Info = { owner: PublicKey; data: Uint8Array; lamports: number } | null | undefined;
 
 /** can the program pay into this account? */
@@ -32,7 +36,9 @@ const onlyTheOwnerCloses = (d: Uint8Array, owner: PublicKey): boolean => d[129] 
 async function held(conn: Pick<Connection, "getTokenAccountsByOwner">, mint: PublicKey, owner: PublicKey): Promise<PublicKey | null> {
   try {
     const amount = (x: { account: { data: Uint8Array } }) => new DataView(x.account.data.buffer, x.account.data.byteOffset + 64, 8).getBigUint64(0, true);
-    const { value } = await conn.getTokenAccountsByOwner(owner, { mint }, "confirmed");
+    const asked = conn.getTokenAccountsByOwner(owner, { mint }, "confirmed");
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const { value } = await Promise.race([asked, new Promise<never>((_, no) => { late = setTimeout(() => no(new Error("no answer")), LIST_MS); })]).finally(() => clearTimeout(late));
     const best = value.filter((x) => canTakeFees(x.account, mint, owner) && onlyTheOwnerCloses(x.account.data, owner)).sort((a, b) => (amount(b) > amount(a) ? 1 : amount(b) < amount(a) ? -1 : a.pubkey.toBase58() < b.pubkey.toBase58() ? -1 : 1))[0];
     return best?.pubkey ?? null;
   } catch { return null; }
@@ -56,7 +62,7 @@ export async function creatorFeeAccount(conn: Connection, a: { payer: PublicKey;
   if (ready) return { account: ready.address, setup: [] };
   const i = there.findIndex(nothingThere);
   if (i < 0) return null;
-  const { seed, address } = others[i]!, short = (await rentFor(conn, TOKEN_ACCOUNT_SIZE)) - (there[i]?.lamports ?? 0);
+  const { seed, address } = others[i]!, short = Math.min(await rentFor(conn, TOKEN_ACCOUNT_SIZE), MOST_RENT) - (there[i]?.lamports ?? 0);
   return {
     account: address, once: address,
     setup: [

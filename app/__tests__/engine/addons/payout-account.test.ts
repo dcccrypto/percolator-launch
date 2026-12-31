@@ -4,13 +4,14 @@
  * front of a stake, which is the same plan) takes another account of the creator's. Here the plan's instructions run on a small model of the rules of the three programs that judge them;
  * payout-account.it.test.ts runs it on the compiled ones.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, SystemInstruction, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { MAGIC, MARKET_SIZE, MktOff, companions } from "@percolator/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { NO_ACCOUNT_FOR_CREATOR, planClaim } from "@/lib/engine/addons/launcher/earnings";
+import { NO_ACCOUNT_FOR_CREATOR, planClaim, planPayoutFirst } from "@/lib/engine/addons/launcher/earnings";
 import { OTHER_FEE_ACCOUNTS } from "@/lib/engine/addons/launcher/fee-account";
+import { resetRentCache } from "@/lib/engine/rent";
 
 const { launcher: L } = companions;
 function buildLauncherCfg(a: {
@@ -90,6 +91,7 @@ function world() {
   const ctx = {
     conn: {
       getAccountInfo: async (k: PublicKey) => read(k), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(read), getMinimumBalanceForRentExemption: async () => RENT,
+      getProgramAccounts: async () => [{ pubkey: record, account: of(record) }],
       // the token accounts that the node lists for an owner
       getTokenAccountsByOwner: async (o: PublicKey) => ({ value: [...at].filter(([, a]) => a.owner.equals(TOKEN_PROGRAM_ID) && a.data.subarray(32, 64).equals(o.toBuffer())).map(([k, account]) => ({ pubkey: new PublicKey(k), account })) }),
     },
@@ -117,7 +119,7 @@ function world() {
   /** one transaction: all of it, or nothing */
   const send = (ixs: readonly TransactionInstruction[]): string | null => { const was = new Map(at), n = paid.length; for (const ix of ixs) { const no = run(ix); if (no) { at.clear(); for (const [k, v] of was) at.set(k, v); paid.length = n; return no; } } return null; };
   const claim = async (who = payer) => { const plan = await planClaim(ctx, { record, payer: who }); return { plan, no: send(plan.instructions), into: paid.at(-1) }; };
-  return { set, of, ata, token, takes, claim, send, ctx, record, splitPda, protocol };
+  return { set, of, ata, token, takes, claim, send, ctx, market, record, splitPda, protocol };
 }
 const further = (i: number, who = payer) => PublicKey.createWithSeed(who, `fees${i}:${creator.toBase58()}`.slice(0, 32), TOKEN_PROGRAM_ID);
 const sol = (lamports: number): A => ({ owner: SystemProgram.programId, data: Buffer.alloc(0), lamports });
@@ -148,6 +150,27 @@ describe("the creator's part of a payout", () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));
     const t = w.token(creator); t.data.writeUInt32LE(1, 129); key(40).toBuffer().copy(t.data, 133); w.set(key(60), t);
     const x = await w.claim(); expect(x.no).toBeNull(); expect(x.into!.toBase58()).toBe(FIRST);
+  });
+  it("a node that names far more than the known rent moves no more than that", async () => {
+    resetRentCache();
+    try {
+      const w = world(); w.set(w.ata(creator), w.token(key(40)));
+      (w.ctx.conn as unknown as Record<string, unknown>).getMinimumBalanceForRentExemption = async () => 5_000_000_000;
+      const a = await w.claim(); expect(a.no).toBeNull(); expect(w.of(a.into!)!.lamports).toBe(RENT);
+    } finally { resetRentCache(); }
+  });
+  it("a list of accounts that never comes holds up nothing", async () => {
+    const w = world(); w.set(w.ata(creator), w.token(key(40)));
+    (w.ctx.conn as unknown as Record<string, unknown>).getTokenAccountsByOwner = () => new Promise(() => {});
+    vi.useFakeTimers();
+    try { const r = w.claim(); await vi.advanceTimersByTimeAsync(5_000); const a = await r; expect(a.no).toBeNull(); expect(a.into!.toBase58()).toBe(FIRST); } finally { vi.useRealTimers(); }
+  });
+  it("a stake does not depend on the creator's accounts: when none of them can take the payout, none goes in front", async () => {
+    const w = world(); w.set(w.ata(creator), w.token(key(40)));
+    const front = () => planPayoutFirst(w.ctx, { market: w.market, payer });
+    expect(await front()).not.toBeNull();
+    for (let i = 0; i < OTHER_FEE_ACCOUNTS; i++) w.set(await further(i), w.token(key(40)));
+    expect(await front()).toBeNull();
   });
   it("a node that does not list the creator's accounts holds up nothing: a further one is made as before", async () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));
