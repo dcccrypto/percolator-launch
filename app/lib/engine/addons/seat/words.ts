@@ -125,7 +125,7 @@ export const MONEY_ASKED = "An earlier payment to your wallet is not finished, s
 /** a payment to the wallet whose answer got lost: the money can still leave */
 export const MONEY_UNCLEAR = "A payment to your wallet may still be on its way, so no order was sent. Press again in a minute or two.";
 /** a wallet that was asked to sign a payment to it and never answered: the app sends nothing that it did not get back */
-export const WALLET_SILENT = "Your wallet did not answer in two minutes, so nothing was sent. Press again.";
+export const WALLET_SILENT = "Your wallet did not answer in two minutes, so nothing was sent.";
 /** the same for a wallet that sends by itself */
 export const WALLET_UNSAID = "Your wallet did not say whether it sent this, so it may still land. Check your balance before trying again.";
 export const MONEY_BEHIND = "Your money is in and stands behind your position now. What the position does not need can go back to your wallet, under Add money.";

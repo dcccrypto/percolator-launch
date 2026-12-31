@@ -112,6 +112,8 @@ interface Payment {
 }
 /** by wallet and market, and kept by this module: every page and box that opens an order asks it, not only the one that made the payment. A reload forgets it */
 const payments = new Map<string, Map<Press, Payment>>();
+/** how many orders that open have been pressed, by wallet and market: a close whose money has not gone yet pays nothing out after one of them, from whichever page or box */
+const opened = new Map<string, number>();
 /** a transaction can land for about a minute after its blockhash; past twice that neither it nor a wallet's answer is waited for */
 const LEAVING_MS = 120_000;
 /** `ours`: what comes back is sent by this app, so nothing goes out without it */
@@ -241,7 +243,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     const stays = (text: string): string => { const v = before && !text.includes(MONEY_WAITS) && !text.includes(MONEY_BEHIND) ? liveSeat(place) ?? view : null; return v && v.account.equity > 0n ? `${text} ${CLOSED_STAYS}` : text; };
     if (mine) dropDeposit(mine); // what an earlier load of the page left undone is not said over a new press
     let over = () => {}; const calm = hurry(), run = g.run = new Promise<void>((r) => { over = () => { calm(); r(); }; }); // somebody waits: its reads do not stand in the queue for company
-    g.inflight = true; g.landed = false; const turn = ++g.n; g.seq = g.sig = undefined; if (!CLOSES.has(name)) g.left = undefined; /* and any other order or money makes the account from before no measure. A pay-out keeps it for its own step */ if (!CLOSES.has(name) && name !== "withdraw") g.lost = undefined; setBusy(name); say(null);
+    g.inflight = true; g.landed = false; const turn = ++g.n; g.seq = g.sig = undefined; if (!CLOSES.has(name)) g.left = undefined; /* and any other order or money makes the account from before no measure. A pay-out keeps it for its own step */ if (!CLOSES.has(name) && name !== "withdraw") g.lost = undefined; setBusy(name); say(null); if (isOrder && mine) opened.set(mine, (opened.get(mine) ?? 0) + 1);
     const money: Payment | undefined = name === "withdraw" && mine ? { until: Infinity, here: () => p.changed() === null && !passed.current.has(p) } : undefined; let unsure = false;
     if (money) { payment.current.set(p, money); payments.set(mine!, (payments.get(mine!) ?? new Map<Press, Payment>()).set(p, money)); }
     try {
@@ -382,9 +384,9 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
    */
   const thenOut = async (close: () => Promise<boolean>): Promise<boolean> => { const g = gate(); try { return await outAfter(close); } finally { await g.reads; } }; // done when the page has read again too, as every press is
   const outAfter = async (close: () => Promise<boolean>): Promise<boolean> => {
-    const nth = gate().n + 1, ok = await close(), g = gate(), { seq, sig } = g;
+    const nth = gate().n + 1, orders = opened.get(mine ?? ""), ok = await close(), g = gate(), { seq, sig } = g;
     const was = view ? heldOf(view) : 0n, size = was < 0n ? -was : was; if (ok && !here()) g.left = undefined; if (!ok || !size || !here()) return ok; // gone from the page: no wallet's window out of nowhere, the money is in the portfolio
-    if (g.n !== nth) return ok; // the next press was made in between: that money may stand behind a new position by now
+    if (g.n !== nth || opened.get(mine ?? "") !== orders) return ok; // the next press was made in between: that money may stand behind a new position by now
     const left = g.left;
     await act("withdraw", async (p) => {
       g.left = left; say({ tone: "busy", text: "Closed. Working out what goes to your wallet…" });

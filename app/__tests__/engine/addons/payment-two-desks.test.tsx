@@ -80,13 +80,18 @@ describe("an order and a payment to the wallet that was asked on another page or
     const plan = door(), a = await withPosition(), b = await a.desk(), w = payouts([{ plan: plan.p }]); fills({ size: 0n }); let one!: Promise<unknown>; await act(async () => { one = a.result.current.trade({ buys: false, qty: 100n * U, worst: P, reduceOnly: true } as never); await waitFor(() => expect(m.planLeave).toHaveBeenCalledTimes(1)); });
     await buy(b); expect(orders()).toBe(1); await act(async () => { plan.open(); await one; }); expect(w.asked).toBe(1); expect(w.out).toBe(0); expect(a.result.current.busy).toBeNull(); expect(a.result.current.status).toMatchObject({ tone: "good", text: `Closed. ${STAYS_HERE}` });
   }, 20_000);
+  it("an order pressed elsewhere while a close is still being filled: no payment follows that close", async () => {
+    const out = door(), a = await withPosition(), b = await a.desk(), w = payouts(); m.seatOrder.mockImplementation(async (_: unknown, __: unknown, o: { qty: bigint; reduceOnly: boolean }, say: (s: object) => void) => { if (o.reduceOnly) await out.p; chain = { ...chain, seq: chain.seq + 1n, size: o.reduceOnly ? 0n : o.qty }; const fill = { sig: "f", px: P, qty: o.qty, slot: 102n }; say({ at: "confirmed", fill }); return { kind: "filled", fill }; });
+    let one!: Promise<unknown>; await act(async () => { one = a.result.current.trade({ buys: false, qty: 100n * U, worst: P, reduceOnly: true } as never); await waitFor(() => expect(m.seatOrder).toHaveBeenCalledTimes(1)); });
+    await buy(b); expect(orders()).toBe(1); await act(async () => { out.open(); await one; }); expect(w.asked).toBe(0); expect(a.result.current.busy).toBeNull();
+  }, 20_000);
 });
 
 describe("an order after a payment whose answer got lost", () => {
   it("no order on either page while it can still land; two minutes later it goes", async () => {
     const a = await open(), b = await a.desk(), w = payouts([{ fails: UNSURE }]); fills({ size: 10n * U }); const one = await sends(a, w); await act(async () => { await one.press; });
     await buy(a); await buy(b); expect(orders()).toBe(0); expect(a.result.current.status!.text).toBe(MONEY_UNCLEAR); expect(b.result.current.status!.text).toBe(MONEY_UNCLEAR);
-    const t = Date.now(); vi.spyOn(Date, "now").mockReturnValue(t + 121_000); await buy(b); vi.mocked(Date.now).mockRestore(); expect(orders()).toBe(1);
+    const t = Date.now(); vi.spyOn(Date, "now").mockReturnValue(t + 110_000); await buy(b); expect(orders()).toBe(0); vi.spyOn(Date, "now").mockReturnValue(t + 121_000); await buy(b); vi.mocked(Date.now).mockRestore(); expect(orders()).toBe(1);
   }, 20_000);
   it("its signature is known and the chain has it: the order goes at once", async () => {
     let said: object | null = null; const a = await start({ size: 0n, equity: 1_000n * U, seq: 1n }, {}, async () => {}, async () => ({ value: said })), w = payouts([{ fails: UNSURE }], false, { signature: new Uint8Array(64).fill(3) }); fills({ size: 10n * U }); const one = await sends(a, w); await act(async () => { await one.press; });

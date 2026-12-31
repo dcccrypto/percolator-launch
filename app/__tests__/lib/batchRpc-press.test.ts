@@ -50,6 +50,10 @@ describe("a press and the cooldown after refusals for rate", () => {
     const n = node(), q = queue(); n.says = "refuses"; await cooling(q, 6); const before = n.asked.length;
     const one = hurry(), two = hurry(); read(q, "getLatestBlockhash"); await pass(50); read(q, "getBalance", ["me"]); await pass(50); read(q, "getAccountInfo", ["z"]); await pass(5_000); expect(n.asked.length - before).toBe(1); one(); two();
   });
+  it("a cooldown with half a second or less left is not tried: the read goes when it ends", async () => {
+    const n = node(), q = queue(); n.says = "refuses"; await cooling(q, 1); await pass(600); n.says = "ok"; const before = n.asked.length;
+    const calm = hurry(), r = read(q, "getLatestBlockhash"); await pass(50); expect(n.asked.length).toBe(before); await pass(500); expect(r).toMatchObject({ good: true }); calm();
+  });
   it("a silent node holds the try no longer than the cooldown: the reads go when it ends, as they would have", async () => {
     const n = node(), q = queue(); n.says = "refuses"; await cooling(q, 3); n.says = "silent";
     const calm = hurry(), r = read(q, "getLatestBlockhash"); await pass(100); n.says = "ok"; await pass(4_000); expect(r).toMatchObject({ good: true }); expect(r.at).toBeLessThanOrEqual(4_000); calm();
