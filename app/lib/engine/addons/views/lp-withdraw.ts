@@ -31,6 +31,7 @@ import { poolOf } from "../seat/read";
 import { endSlots } from "../seat/way-out";
 import { LOCK_START, START_BACK, START_STAYS, START_UNREAD, freeOf, startStays, NO_CLOSE_BUTTON } from "./start-money";
 import { clockSecs, lockDate, lockOf, noticeIx } from "./lock";
+import { lockThere } from "./programs-now";
 
 const { riskController: RC } = companions;
 type RiskCfg = companions.riskController.RiskCfg;
@@ -75,11 +76,13 @@ async function endOf(ctx: AddonsContext, m: Market): Promise<bigint | undefined>
 
 /** Read the cfg, the market, the liquidity, the wallet's USDC account and the wallet's own (SOL) account in ONE batch. Call `invalidateReads()` first when the answer must be newer than the page's shared reads. */
 export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<LiquidityState> {
-  const cfgInfo = await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), cfg = parseOwnedRiskCfg(ctx, cfgInfo, "risk cfg"), locks = lockOf(cfgInfo!.data);
+  const cfgInfo = await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), cfg = parseOwnedRiskCfg(ctx, cfgInfo, "risk cfg"), inAccount = lockOf(cfgInfo!.data);
   const p = ctx.lean.deployment.programs.percolator;
   RC.assertCfgBound(cfg, { percolator: p, dex: ctx.lean.deployment.dex, market: cfg.market, marketId: cfg.marketId });
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.wallet);
-  const [mktInfo, lpInfo, destInfo, clock] = await ctx.conn.getMultipleAccountsInfo([cfg.market, cfg.lpPortfolio, dest, ...(locks ? [SYSVAR_CLOCK_PUBKEY] : [])], "confirmed"); // the chain's clock, only where a lock asks for it
+  const [[mktInfo, lpInfo, destInfo, clock], held] = await Promise.all([ctx.conn.getMultipleAccountsInfo([cfg.market, cfg.lpPortfolio, dest, ...(inAccount ? [SYSVAR_CLOCK_PUBKEY] : [])], "confirmed"), inAccount ? lockThere(ctx) : false]); // the chain's clock and the build of the program, only where a lock asks for them
+  // a RiskController from before the lock reads none of it (programs-now.ts): the page goes by the program that is there
+  const locks = held ? inAccount : null;
   const at = locks ? clockSecs(clock?.data) : null, lock = locks ? { end: locks.end, now: at, ended: locks.end !== null && at !== null && at >= locks.end } : undefined;
   let market: Market | null = null;
   if (mktInfo && mktInfo.owner.equals(p)) { try { market = parseMarket(Buffer.from(mktInfo.data)); } catch { market = null; } if (market && market.marketId !== cfg.marketId) market = null; } // only lamports at the address, or closed in place (magic gone), or another market opened there later: not this pool's market

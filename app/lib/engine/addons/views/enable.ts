@@ -15,6 +15,7 @@ import { readAgain, runPlan, EngineRefusal } from "../context";
 import { plainRcSetupRefusal } from "./rc";
 import type { EnginePlan } from "../../types";
 import { stillUnlocked } from "./programs-now";
+import { poolEnded } from "./pool-end";
 import { PlanRefusal } from "./lp-withdraw";
 import { discoverRiskCfg, RC_CFG_SIZE, vaultNow } from "./rc";
 import { rentFor } from "../../rent";
@@ -167,7 +168,7 @@ export function planWireSize(plan: EnginePlan, feePayer: PublicKey): number {
 
 // ------------------------------------------------------------------ chain read + flow
 export interface EnableChain extends TradingState {
-  /** the market is winding down, resolved or closed: nobody can trade on it again */
+  /** the market is winding down, resolved or closed, or its pool's date has come (pool-end.ts): nobody can trade on it again */
   closed?: boolean;
   /** its funding never fades (token-costs.ts): no liquidity goes in from here */
   stays?: boolean;
@@ -190,10 +191,10 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
   ]);
   if (!mi) throw new Error("market account not found");
   const m = parseMarket(Buffer.from(mi.data)), margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, maxMoveBps: m.maxMoveBps };
-  const li = found ? await ctx.conn.getAccountInfo(found.cfg.lpPortfolio, "confirmed") : null, lp = li ? vaultNow(m, market, parsePortfolio(Buffer.from(li.data))) : null;
+  const [li, over] = found ? await Promise.all([ctx.conn.getAccountInfo(found.cfg.lpPortfolio, "confirmed"), poolEnded(ctx, found.address)]) : [null, false], lp = li ? vaultNow(m, market, parsePortfolio(Buffer.from(li.data))) : null;
   // the controller and its funded LP account appear in one transaction: one without the other is a late answer, not an empty market
   if (found && !lp) throw new Error(LP_NOT_SHOWN);
-  return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), closed: m.status !== STATUS.ACTIVE, ...(fundingStays(m) ? { stays: true } : {}), cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
+  return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), closed: m.status !== STATUS.ACTIVE || over, ...(fundingStays(m) ? { stays: true } : {}), cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
 }
 
 /** `record`: the market's Launcher MarketRecord (MarketItem.record); InitRisk of a launched market is refused without it (notAuthority 1039) */
