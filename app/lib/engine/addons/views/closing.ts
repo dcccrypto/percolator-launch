@@ -12,18 +12,20 @@ import { poolOf } from "../seat/read";
 import type { Pool } from "../seat/orders";
 import { clockSecs, lockOf } from "./lock";
 import { feedProofOf, parseOwnedRiskCfg } from "./rc";
+import { NO_SOL_FOR_FEES_MESSAGE } from "@/lib/errorMessages";
 
 const PO = companions.poolOrders;
 
-export interface Holder { wallet: PublicKey; seat: PublicKey; portfolio: PublicKey; side: "long" | "short"; /** at the mark, quote atoms */ notional: bigint }
+export interface Holder { wallet: PublicKey; seat: PublicKey; portfolio: PublicKey; side: "long" | "short"; /** at the mark, quote atoms */ notional: bigint; /** units that are worth no contract: the program's close passes them over, and another call clears them */ dust?: true }
 export interface Holders { list: Holder[]; /** the market itself counts no more than these */ whole: boolean }
 const U = 1_000_000n;
 
 /** who has a position in this pool, the largest first */
 async function holdersOf(ctx: AddonsContext, pool: Pool): Promise<Holders> {
-  const c = await readCrowd(ctx, pool), open = c.books.flatMap(({ address, book }) => {
+  const c = await readCrowd(ctx, pool), worthIn = (leg: Parameters<typeof companions.riskExit.worthOf>[1]) => { const n = companions.riskExit.worthOf(c.market, leg); return { notional: (n * c.market.markPrice) / U, ...(n === 0n ? { dust: true as const } : {}) }; };
+  const open = c.books.flatMap(({ address, book }) => {
     const leg = address.equals(pool.lpPortfolio) ? undefined : book.legs.find((l) => l.market.equals(pool.market) && l.marketId === c.market.marketId && l.rawBasis > 0n);
-    return leg && leg.sideName !== "flat" ? [{ portfolio: address, seat: book.owner, side: leg.sideName as "long" | "short", notional: (companions.riskExit.worthOf(c.market, leg) * c.market.markPrice) / U }] : [];
+    return leg && leg.sideName !== "flat" ? [{ portfolio: address, seat: book.owner, side: leg.sideName as "long" | "short", ...worthIn(leg) }] : [];
   });
   const list: Holder[] = []; let whole = c.whole;
   for (let i = 0; i < open.length; i += 100) {
@@ -40,20 +42,27 @@ export async function readHolders(ctx: AddonsContext, cfgAddress: PublicKey): Pr
 export const NOT_CLOSED_YET = "This market has not reached its closing date yet. Nothing was sent.";
 export const NOBODY_LEFT = "Nobody has a position here any more. Nothing was sent.";
 export const HOLDERS_UNREAD = "The positions here could not all be read. Try again in a moment. Nothing was sent.";
-export const NOT_ALL_TRIED = "The program closes none of the positions that were tried right now, and there are more here than one press can try. Try again in a minute. Nothing was sent.";
+export const NOT_ALL_TRIED = "The program closes none of the positions that were tried right now, and there are more here than one press can try. Press again to try others. Nothing was sent.";
+export const ONLY_DUST = "What is left here is too small to be closed as a position. Our keeper clears it. Nothing was sent.";
+/** once the day after the date is over the distance is no reason any more */
+export const NONE_TAKEN_LATE = "The program closes none of them right now, most likely because the price on chain is too old. Try again in a minute. Nothing was sent.";
 export const NONE_TAKEN = "The program closes none of them right now: the price on chain is too old, or not close enough to the token's yet. Try again in a minute. From a day after the closing date the distance no longer matters. Nothing was sent.";
 
 const openIn = (cfg: Uint8Array): bigint => { const c = companions.riskController.parseRiskCfg(Buffer.from(cfg)); return c.rcLong + c.rcShort; };
 /** positions in one transaction: 7 fit without a lookup table, fewer with the price update in front */
 const MOST = 7, MOST_PRICED = 4;
 /** test runs of one press at the most: the node's */
-const TRIES = 12;
+const TRIES = 12, LAST_CALL = 86_400n;
+/** from another place in the list each time, so that one more press tries others */
+const turned = <T,>(l: T[]): T[] => { const k = Math.floor(Math.random() * l.length); return [...l.slice(k), ...l.slice(0, k)]; };
 /** the contracts that the pool's records would hold after it; null = the chain refuses it, or it does not fit in a transaction. Not the market's count of positions: a position that is closed can leave one with the pool */
 async function openAfter(ctx: AddonsContext, cfg: PublicKey, payer: PublicKey, instructions: TransactionInstruction[]): Promise<bigint | null> {
   const tx = new Transaction().add(ComputeBudgetProgram.requestHeapFrame({ bytes: 131_072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: ENGINE_TX_COMPUTE_UNITS }), ...instructions); tx.feePayer = payer; tx.recentBlockhash = PublicKey.default.toBase58();
   // the wallet adds a line with the priority fee, and a signature
   try { if (tx.serializeMessage().length > 1_232 - 65 - 12) return null; } catch { return null; }
   const { value } = await ctx.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed", accounts: { encoding: "base64", addresses: [cfg.toBase58()] } });
+  // the network's word for a payer without SOL: no other position would go either
+  if (value.err === "AccountNotFound" || value.err === "InsufficientFundsForFee") throw new Error(NO_SOL_FOR_FEES_MESSAGE);
   const after = value.accounts?.[0]?.data?.[0]; return value.err || !after ? null : openIn(Buffer.from(after, "base64"));
 }
 /**
@@ -63,20 +72,23 @@ async function openAfter(ctx: AddonsContext, cfg: PublicKey, payer: PublicKey, i
 export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan & { closes: number }> {
   const { pool, data } = await poolAt(ctx, a.cfgAddress), end = lockOf(data)?.end ?? null, now = clockSecs((await ctx.conn.getAccountInfo(SYSVAR_CLOCK_PUBKEY, "confirmed"))?.data);
   if (end === null || now === null || now < end) throw new Error(NOT_CLOSED_YET);
-  const [{ list, whole }, proof] = await Promise.all([holdersOf(ctx, pool), feedProofOf(ctx, pool.market, pool)]);
-  if (!list.length) throw new Error(whole ? NOBODY_LEFT : HOLDERS_UNREAD);
+  const [{ list: all, whole }, proof] = await Promise.all([holdersOf(ctx, pool), feedProofOf(ctx, pool.market, pool)]);
+  if (!all.length) throw new Error(whole ? NOBODY_LEFT : HOLDERS_UNREAD);
+  // whoever presses keeps the choice when to close their own, unless nobody else is left
+  const real = all.filter((h) => !h.dust), others = real.filter((h) => !h.wallet.equals(a.wallet)), list = others.length ? others : real;
+  if (!list.length) throw new Error(whole ? ONLY_DUST : HOLDERS_UNREAD);
   if (!proof) throw new Error(HOLDERS_UNREAD);
   const before = openIn(data), close = (l: readonly Holder[]) => PO.closeUnder(pool, { relayCfg: proof.relayCfg, source: proof.feed, seats: l.map((h) => ({ seat: h.seat, portfolio: h.portfolio })) });
   const largest = [...new Set([MOST, MOST_PRICED, 1].map((n) => Math.min(n, list.length)))].map((n) => list.slice(0, n));
   // the largest may have to wait (far from the token's price, or more than the vault takes over) while a smaller one goes: then the next ones, a group at a time
-  const next = (n: number) => { const g: Holder[][] = []; for (let i = n; i < list.length; i += n) g.push(list.slice(i, i + n)); return g; };
+  const next = (n: number) => { const g: Holder[][] = []; for (let i = n; i < list.length; i += n) g.push(list.slice(i, i + n)); return turned(g); }, plain = next(MOST), priced = next(MOST_PRICED);
   // with the price as it is, then with the update that anybody may send in front of it
   const tries = [...largest.map((l) => ({ front: [] as TransactionInstruction[], l })), ...largest.filter((l) => l.length <= MOST_PRICED).map((l) => ({ front: proof.crank, l })),
-    ...next(MOST).map((l) => ({ front: [] as TransactionInstruction[], l })), ...next(MOST_PRICED).map((l) => ({ front: proof.crank, l }))];
+    ...Array.from({ length: Math.max(plain.length, priced.length) }, (_, i) => [...plain.slice(i, i + 1).map((l) => ({ front: [] as TransactionInstruction[], l })), ...priced.slice(i, i + 1).map((l) => ({ front: proof.crank, l }))]).flat()];
   for (const { front, l } of tries.slice(0, TRIES)) {
     const instructions = [...front, close(l)], after = await openAfter(ctx, pool.cfg, a.wallet, instructions);
     if (after !== null && after < before) return { label: "close open positions", signers: [], instructions, closes: l.length };
   }
   if (tries.length > TRIES) throw new Error(NOT_ALL_TRIED);
-  throw new Error(NONE_TAKEN);
+  throw new Error(now >= end + LAST_CALL ? NONE_TAKEN_LATE : NONE_TAKEN);
 }

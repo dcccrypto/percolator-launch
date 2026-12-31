@@ -85,7 +85,7 @@ export const MARKET_LIMITS_POLL_MS = 30_000;
  * differs in either replaces the data (the closed-market list and the incomplete flag are carried on the `items` array itself, see read.ts).
  */
 interface MarketRead { items: MarketItem[]; incomplete: boolean; unchecked: boolean; uncheckedKey: string; closedKey: string; /** markets off the list, which only their address opens (asideOf) */ asideKey: string }
-const CLOSED_LEFT = "Sent. The page shows which positions are left.";
+const CLOSED_LEFT = "Sent. If positions are still left, the button stays.";
 /** one toast for one press: what it is, what the wallet is asked, how it ended. The error still goes to the caller */
 async function told<D extends { onStatus?: (s: string) => void }>(title: string, done: string | ((r: { signature?: string }) => string), d: D, fn: (d: D) => Promise<{ signature?: string }>, /** money may be on its way, although the error does not say so */ unclear?: (e: unknown) => boolean) {
   const t = moneyToast(title);

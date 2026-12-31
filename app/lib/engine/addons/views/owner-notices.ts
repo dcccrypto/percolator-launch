@@ -24,7 +24,7 @@ export function ownerNotices(f: OwnerFacts): OwnerNotice[] {
     out.push({ id: `liq-${p.market}`, tone: "warn", href: `/trade/${p.market}`, text: p.health === "near" ? `${p.name} ${p.side} is close to liquidation` : `${p.name} ${p.side} can be liquidated now` });
   for (const c of f.closed ?? []) out.push({ id: `closed-${c.market}`, tone: "warn", href: `/trade/${c.market}`, text: `${c.name}: ${c.text}` });
   // from the day of the notice on, for whoever holds there: the date is told before it comes
-  for (const m of f.markets) { const c = m.ended || !m.hasPosition ? null : closingOf(m); if (c) out.push({ id: `closes-${m.market}`, tone: "warn", href: `/trade/${m.market}`, text: c.ended ? `${m.name} has closed: your position there may be closed at any time` : `${m.name} closes on ${lockDay(c.end)}: close your position before then` }); }
+  for (const m of f.markets) { const c = m.ended || !m.hasPosition ? null : closingOf(m); if (c) out.push({ id: `closes-${m.market}`, tone: "warn", href: `/trade/${m.market}`, text: c.ended ? `${m.name} has closed: your position there may be closed at any time` : c.unread ? `The closing date of ${m.name} is ${lockDay(c.end)}, and you have a position there` : `${m.name} closes on ${lockDay(c.end)}: close your position before then` }); }
   for (const m of f.markets) if (m.ended) {
     // a locked vault, and a position or money beside it, are two things in two places: only the second can be taken out now
     const beside = m.hasPosition || m.idle >= NOTICE_FLOOR, locked = m.pool ? m.lock : undefined;

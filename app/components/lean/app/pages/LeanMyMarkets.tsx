@@ -6,7 +6,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { stageLine } from "@/lib/engine/addons/views/enable";
 import { startStays } from "@/lib/engine/addons/views/start-money";
-import { closingOf, lockDate } from "@/lib/engine/addons/views/lock";
+import { lockedVaultLine } from "@/lib/engine/addons/views/lock";
 import { lpLockedByRecords } from "@/lib/engine/addons/views/lp-withdraw";
 import { endSlots } from "@/lib/engine/addons/seat/way-out";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
@@ -65,7 +65,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
       {it.trading && it.trading.stage !== "ready" && !needsEnable ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-2 text-warn">{stageLine(it.trading, isOver(it))}</p> : null}
       <div className={tiles}>
         {fees}
-        <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (it.lock ? (it.lock.end === null ? "Locked until 7 days after your notice" : closingOf(it)?.ended ? (held ? "Closed. Held while positions are open" : "Closed. All of it is free") : `Closes on ${lockDate(it.lock.end)}`) : held ? "Held while positions are open" : stays ? "What you started with stays in" : null) : null} />
+        <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (it.lock ? lockedVaultLine(it, it.limitsInput ? held : null) : held ? "Held while positions are open" : stays ? "What you started with stays in" : null) : null} />
         {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} balance={balance} name={name} disabled={w.busy} /> : null}
         <StatTile label="Open interest" testid={`lean-my-market-oi-${id}`} value={oi == null ? null : usd(oi)} sub={<>Price <span data-testid={`lean-my-market-mark-${id}`} className="fig text-ink">{tokenPxText(it.markPrice, tokensPer(it))}</span></>} />
       </div>

@@ -141,6 +141,7 @@ describe("a seat that was closed for its margin", () => {
   it("is found by its own portfolio among those that were closed together; another program's word does not count", async () => {
     const other = `Program log: 0xac, 0x1, 0x5, 0x6, ${first8(k())}`, mine = `Program log: 0xac, 0x1, 0x64, 0x7, ${first8(pfl)}`;
     expect(await closedUnder(conn(program, other, mine), program, v)).toEqual({ sig: "S", broke: false, px: 100n, qty: 7n });
+    const c = conn(program, mine) as unknown as { getTransaction: (s: string) => Promise<object> }, timed = { ...c, getTransaction: async (s: string) => ({ ...(await c.getTransaction(s)), blockTime: 1_800_000_000 }) }; expect(await closedUnder(timed as never, program, v)).toMatchObject({ sig: "S", time: 1_800_000_000n });
     expect(await closedUnder(conn(program, `Program log: 0xac, 0x2, 0x0, 0x7, ${first8(pfl)}`), program, v)).toMatchObject({ broke: true });
     expect(await closedUnder(conn(program, `Program log: 0xac, 0x3, 0x64, 0x7, ${first8(pfl)}`), program, v)).toEqual({ sig: "S", broke: false, two: true, px: 100n, qty: 7n });
     for (const c of [conn(program, other), conn(k(), mine), conn(program)]) expect(await closedUnder(c, program, v)).toBeNull();

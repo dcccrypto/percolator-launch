@@ -76,6 +76,10 @@ describe("the portfolio", () => {
     expect(text(`lean-my-market-liquidity-${wif.address.toBase58()}`)).toBe("$1,000.00"); expect(screen.getAllByTestId("lean-portfolio-history-row")).toHaveLength(1);
   });
 
+  it("a market with a closing date: each position there says it, before and after; one that has ended says no date", async () => {
+    const lock = (now: bigint | null) => ({ lock: { end: 1_800_000_000n, now } }); h.items = [market("RAY", { long: true, more: lock(1_799_000_000n) }), market("WIF", { long: true, more: lock(1_800_000_000n) }), market("BONK", { long: true, more: lock(null) }), market("JUP", { long: true, more: { ...lock(1_799_000_000n), status: 1 } }), market("PYTH", { long: true })]; show();
+    await screen.findAllByTestId("lean-position-row"); expect(screen.getAllByTestId("lean-position-closes").map((x) => x.textContent!.replace(/ \d+ \w+$/, "")).sort()).toEqual(["Closed on", "Closes on", "Closing date:"]);
+  });
   it("close opens the trade page's own close box for that market only, over the page, and shuts again", async () => {
     const a = market("RAY", { long: true }), b = market("WIF", { long: true }); h.items = [a, b]; show();
     const close = await screen.findAllByTestId("lean-position-close"); expect(h.desks).toEqual([]); expect(close[1]!.getAttribute("aria-label")).toBe("Close WIF");

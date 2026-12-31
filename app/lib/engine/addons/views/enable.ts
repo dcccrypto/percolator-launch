@@ -118,7 +118,7 @@ export const stageLine = (t: TradingState, /** nobody opens there again, also wi
   switch (t.stage) {
     case "no-risk": return closed ? "This market has closed" : "Not open yet";
     case "no-liquidity": return closed ? "This market has closed, and its vault is empty" : "Empty vault: add to it to open the market again";
-    case "ready": return `Open. Vault ${usdc(t.lpEquity)}`;
+    case "ready": return `${closed ? "This market has closed" : "Open"}. Vault ${usdc(t.lpEquity)}`;
   }
 };
 
