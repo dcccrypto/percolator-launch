@@ -21,7 +21,7 @@ import { publicHeld } from "@/lib/engine/addons/launcher/lock";
 import { planStakeEnd } from "@/lib/engine/addons/seat/plans";
 import { addProblem, askedFor, askedWorth, askProblem, bufferState, bufferWait, freeWorth, sendBufferAdd, sendBufferOut, planBufferAsk, planBufferClose, planBufferKeep, planBufferTake, planLockedAsk, planLockedTake, readBuffer, readBuffers, stakeNow, type HeldStake, type OutPlan, type PoolView, type StakeView } from "@/lib/engine/addons/buffer";
 import { usd } from "@/components/lean/app/ui";
-import { Button, Card, Field, MarketLabel, StatTile } from "@/components/lean/kit";
+import { Button, ButtonLink, Card, Field, MarketLabel, StatTile } from "@/components/lean/kit";
 import { moneyToast } from "./money-toast";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 import { STAKE_SAYS } from "@/lib/engine/addons/views/stake";
@@ -130,6 +130,9 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
                   {free && st.at === "ready" && button("take", `Withdraw ${usd(st.pays)}`, (alone) => planLockedTake(ctx, { ...at, shown: st.pays }, alone), "It is in your wallet.", st.pays === 0n)}
                 </div>
                 {ends === "end" && <p data-testid="buffer-ends" className="w-full text-label text-soft">This market got no price for a day. You can end it for everybody; once it is settled your stake can be withdrawn.</p>}
+                {!free && s.lock!.noPool && !ends && <div data-testid="buffer-finish" className="flex w-full flex-col items-start gap-1.5 text-label text-soft"><p>This market was never opened. Finish the launch: once the market is open you can give a notice that frees this stake 7 days later, when nobody has a position.</p><ButtonLink href="/create">Finish launch</ButtonLink></div>}
+                {free && st.at === "in" && <p data-testid="buffer-lock-ask" className="w-full text-label text-soft">Withdraw asks for all of it at once, and that cannot be taken back. What comes in after you ask stays behind, unless the market is settled by then.</p>}
+                {free && st.at !== "in" && (st.gainLeft ?? 0n) >= 10_000n && <p data-testid="buffer-gain" className="w-full text-label text-soft">{usd(st.gainLeft!)} came in after you asked and is not paid with it.</p>}
               </div>
             );
           })}
