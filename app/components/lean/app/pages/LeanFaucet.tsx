@@ -24,7 +24,7 @@ export default function LeanFaucet() {
   const refused = !!f.msg && !f.busy && !/sent/i.test(f.msg);
   const funded = a.tokenBalance != null && a.tokenBalance > 0n;
   // a reason from the server that does not say what to do next gets the next step here
-  const next = !refused || funded || /try|claim again/i.test(f.msg ?? "") ? null : /24 hours/.test(f.msg ?? "") ? "Try again tomorrow." : "Try again in a little while.";
+  const next = !refused || funded || /try|claim again/i.test(f.msg ?? "") ? null : "Try again in a little while.";
   return (
     <Page testid="lean-faucet-page" title="Test money" width="text">
       <DeploymentGate error={app.error} ready={!!app.adapter}>
@@ -41,7 +41,7 @@ export default function LeanFaucet() {
                   {f.enabled ? <Button kind={done ? "plain" : "act"} size="l" data-testid="lean-faucet-claim-btn" busy={f.busy} busyText="Sending" onClick={() => void f.claim().then(() => { setClaimed(true); void a.refresh(); })}>Get free test money</Button>
                     : f.checked ? null : <Button size="l" role="status" data-testid="lean-faucet-checking" why="Checking the faucet…">Get free test money</Button>}
                   <span data-testid="lean-faucet-limits" className="inline-flex">
-                    <Help label="why it can say no" align="right">A wallet that still holds half a grant can&rsquo;t claim again: spend some first. It can also refuse a wallet that claimed in the last 24 hours. There is a daily limit per network address and an hourly one for everybody. SOL comes only when your wallet is low on it.</Help>
+                    <Help label="why it can say no" align="right">A wallet that still holds half a grant can&rsquo;t claim again: spend some first. It can also refuse a wallet that already claimed today (the day turns at 00:00 UTC). There is a daily limit per network address and an hourly one for everybody. SOL comes only when your wallet is low on it.</Help>
                   </span>
                 </div>
               </div>

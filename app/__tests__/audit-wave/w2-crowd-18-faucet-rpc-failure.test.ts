@@ -4,7 +4,7 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { Keypair, PublicKey, type Connection } from "@solana/web3.js";
 import { MINT_SIZE, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { claim, faucetEnabled, reserve, resetFaucetLimiter, resetGlobalCap, resetIpCap } from "@/app/api/lean/faucet/core";
+import { claim, faucetEnabled, hold, reserve, resetFaucetLimiter, resetGlobalCap, resetIpCap } from "@/app/api/lean/faucet/core";
 import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
 
 const key = Keypair.generate(), mint = Keypair.generate().publicKey, other = Keypair.generate().publicKey;
@@ -29,7 +29,16 @@ describe("faucet: a failed read", () => {
   it("eyes2 L9: a second claim is refused in a sentence that starts like one", async () => {
     const w = wallet(), conn = { getGenesisHash: async () => DEVNET_GENESIS_HASH, getAccountInfo: async () => mintAccount(key.publicKey) } as unknown as Connection;
     reserve(w, 1000);
-    expect(await claim(conn, key, w, mint.toBase58(), send, 2000)).toMatchObject({ status: 429, error: "Already claimed in the last 24 hours" });
+    expect(await claim(conn, key, w, mint.toBase58(), send, 2000)).toMatchObject({ status: 429, error: "Already claimed today. You can claim again after 00:00 UTC." });
+  });
+  it("a wallet's claim is for a UTC day: refused to its end, open from 00:00 on; an unsure send holds for its own time", () => {
+    const D = 86_400_000;
+    expect(reserve("w", 10 * D - 60_000)).toBe(true);
+    expect(reserve("w", 10 * D - 1)).toBe(false);
+    expect(reserve("w", 10 * D)).toBe(true);
+    hold("v", 600_000, 10 * D - 60_000);
+    expect(reserve("v", 10 * D + 1)).toBe(false);
+    expect(reserve("v", 10 * D + 540_000)).toBe(true);
   });
   it("control: another token is refused for good (400)", async () => {
     expect(await claim({ getGenesisHash: async () => DEVNET_GENESIS_HASH } as unknown as Connection, key, wallet(), other.toBase58(), send)).toMatchObject({ ok: false, status: 400 });

@@ -129,20 +129,22 @@ export async function faucetEnabled(conn: Connection, key: Keypair | null): Prom
   return key !== null && clusterAllowsFaucet() && !!faucetMint() && /* no token to give: every claim would be refused */ (await clusterSeenOnce(conn)) !== "other";
 }
 
-const last = new Map<string, number>();
-export function resetFaucetLimiter(): void { using.clear(); last.clear(); held = 0n; gone = 0n; }
-/** reserve the wallet's slot; false when it already claimed inside the window */
+/** the wallet's claim of a UTC day, as its ticket has it (below): both let it ask again at 00:00 UTC */
+const last = new Map<string, number>(), unsure = new Map<string, number>();
+export function resetFaucetLimiter(): void { using.clear(); last.clear(); unsure.clear(); held = 0n; gone = 0n; }
+const dayOf = (ms: number): number => Math.floor(ms / FAUCET_WINDOW_MS);
+/** reserve the wallet's slot; false when it already claimed this day, or a send of its is still unsure */
 export function reserve(wallet: string, now = Date.now()): boolean {
   const t = last.get(wallet);
-  if (t !== undefined && now - t < FAUCET_WINDOW_MS) return false;
+  if ((t !== undefined && dayOf(t) === dayOf(now)) || now < (unsure.get(wallet) ?? 0)) return false;
   last.set(wallet, now);
   return true;
 }
-export function release(wallet: string): void { last.delete(wallet); }
+export function release(wallet: string): void { last.delete(wallet); unsure.delete(wallet); }
 /** a failed or unconfirmed send may still have landed: keep the wallet from claiming again for `ms` instead of freeing the slot (no double mint on a confirm timeout) */
 /** a blockhash is valid for ~150 slots (about 60-90 s); after this a built transaction can no longer land, so a retry cannot double-grant */
 export const UNCONFIRMED_HOLD_MS = 600_000;
-export function hold(wallet: string, ms: number, now = Date.now()): void { last.set(wallet, now - FAUCET_WINDOW_MS + ms); }
+export function hold(wallet: string, ms: number, now = Date.now()): void { last.delete(wallet); unsure.set(wallet, now + ms); }
 
 /** all wallets together: at most `max` mints per hour (a loop over fresh wallets must not drain the authority's SOL; default 60, env LEAN_FAUCET_MAX_PER_HOUR; the history and the tickets below hold the same number across instances) */
 const recent: number[] = [];
@@ -299,7 +301,7 @@ function reserveSol(lamports: bigint): () => void {
 }
 /** a claim that was counted for its address and then not made */
 function ipCapBack(tag: string, at: number): void { const l = ipHits.get(tag), i = l?.lastIndexOf(at) ?? -1; if (i >= 0) l!.splice(i, 1); }
-const ALREADY = "Already claimed in the last 24 hours";
+const ALREADY = "Already claimed today. You can claim again after 00:00 UTC.";
 const IP_REFUSED = "This network address has already received test funds several times in the last 24 hours. Try again tomorrow, or use the funds you already have.";
 
 /** a wallet that already holds this much of the token (half a grant) is not granted again: it has not used what it got */
