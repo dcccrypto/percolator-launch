@@ -12,6 +12,8 @@ const mockState = vi.hoisted(() => ({
   runPlan: vi.fn(),
   readSeatView: vi.fn(),
   readPool: vi.fn(),
+  /** what the chain knows of the signature that the wallet gave */
+  tx: null as null | { confirmationStatus: string; err: unknown },
 }));
 
 const mockBuffers = vi.hoisted(() => vi.fn(async () => []));
@@ -44,7 +46,8 @@ function setup() {
   mockState.readSeatView.mockImplementation(async (_c: any, pool: typeof poolA, owner: PublicKey) => mkView(pool, owner));
   mockState.lane = { state: () => ({ alive: 3, away: false, slot: 100n, prices: [100n * U, 100n * U], capUsd: 10_000n * U, minUsd: 5n * U }), subscribe: () => () => {}, open: () => () => {}, slot: () => 100n };
   mockState.wallet = { publicKey: walletA, signTransaction: async (t) => t };
-  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }) }, dep: { risk: { program: riskProg }, orderServers: ["ws://f02"] } } as any;
+  mockState.tx = { confirmationStatus: "confirmed", err: null };
+  const ctx = { conn: { getSignatureStatus: async () => ({ value: { slot: 101 } }), getSignatureStatuses: async (s: string[]) => ({ value: s.map(() => mockState.tx) }) }, dep: { risk: { program: riskProg }, orderServers: ["ws://f02"] } } as any;
   const itemA = { riskCfg: cfgA, bySeat: true, seat: mkView(poolA, walletA), official: true, asset: "AAA" } as any;
   const itemB = { riskCfg: cfgB, bySeat: true, seat: mkView(poolB, walletA), asset: "BBB" } as any;
   return { riskProg, walletA, cfgB, ctx, itemA, itemB };
@@ -62,15 +65,19 @@ vi.mock("@/hooks/lean/useLeanFaucet", () => ({ useLeanFaucet: () => ({}) }));
 vi.mock("@/lib/engine/addons/seat/keys", async (o) => { const m = new Map<string, unknown>(); return { ...(await o<object>()), browserKeys: () => ({ get: async (k: string) => m.get(k) ?? null, put: async (k: string, v: unknown) => { m.set(k, v); }, make: async () => ({ publicKey: k(), sign: async () => new Uint8Array(64) }), drop: async (k: string) => { m.delete(k); } }) }; });
 vi.mock("@/lib/tx", async (o) => ({ ...(await o<object>()), sendTx: async () => "sig" }));
 
+/** the wallet of the press signs the deposit (what a page that is loaded again can ask the chain for) */
+const signs = (deps: unknown) => (deps as { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }).wallet.signTransaction({ signature: Buffer.alloc(64, 7) });
+
 describe("the page is loaded again between the deposit and its order", () => {
   beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); __clearToastsForTest(); }); afterEach(() => cleanup());
   const later = (n: number) => { const real = Date.now(); vi.spyOn(Date, "now").mockReturnValue(real + n); };
   afterEach(() => vi.restoreAllMocks());
   /** Long, with $100 from the wallet, and the page goes while the wallet is open; the next load finds `capital` and `seq` in the seat */
-  const again = async (now: { capital: bigint; seq?: bigint; none?: true; /** the first trade here: there is no seat before the deposit */ first?: true; /** the deposit's transaction writes this browser's key too */ key?: true }, wait = 0, amount = 100n) => {
+  const again = async (now: { capital: bigint; seq?: bigint; none?: true; /** the first trade here: there is no seat before the deposit */ first?: true; /** the deposit's transaction writes this browser's key too */ key?: true; /** the page went before the wallet answered */ unsigned?: true; /** what the chain has of the signed transaction */ tx?: null | { confirmationStatus: string; err: unknown } }, wait = 0, amount = 100n) => {
     const t = setup(), seats = mockState.readSeatView.getMockImplementation()!; if (now.first) { t.itemA.seat = null; mockState.readSeatView.mockImplementation(async () => null); }
     const first = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap }); await waitFor(() => now.first ? expect(first.result.current.view).toBeNull() : expect(first.result.current.view).toBeTruthy());
-    mockState.runPlan.mockImplementation((...a: unknown[]) => { if (now.key) void (a.find((x) => typeof x === "function") as () => Promise<unknown>)(); return new Promise(() => {}); }); act(() => { void first.result.current.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, { amount: amount * U }); });
+    if (now.tx !== undefined) mockState.tx = now.tx;
+    mockState.runPlan.mockImplementation((...a: unknown[]) => { if (now.key) void (a.find((x) => typeof x === "function") as () => Promise<unknown>)(); if (!now.unsigned) void signs(a[0]); return new Promise(() => {}); }); act(() => { void first.result.current.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, { amount: amount * U }); });
     await waitFor(() => expect(mockState.runPlan).toHaveBeenCalled()); first.unmount();
     for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i)!, n = JSON.parse(sessionStorage.getItem(k)!); sessionStorage.setItem(k, JSON.stringify({ ...n, by: "the load before" })); }
     if (wait) later(wait);
@@ -89,6 +96,13 @@ describe("the page is loaded again between the deposit and its order", () => {
   it("the order did go out: nothing is said", async () => { expect(await again({ capital: 590n, seq: 2n })).toBe("read"); expect(sessionStorage.length).toBe(0); });
   it("the deposit is not there yet: nothing is said, and the note waits", async () => { expect(await again({ capital: 500n })).toBe("read"); expect(sessionStorage.length).toBe(1); });
   it("it never came: the note goes without a word", async () => { expect(await again({ capital: 500n }, 100_000)).toBe("read"); expect(sessionStorage.length).toBe(0); });
+  // rw-release4268-1231-r2, S2: one number on the chain says nothing about whose it was. Only the deposit's own transaction does
+  for (const [what, how] of [["the wallet's window was left open", { unsigned: true as const }], ["it was signed and the chain has no such transaction", { tx: null }], ["it is only processed yet", { tx: { confirmationStatus: "processed", err: null } }], ["it failed on the chain", { tx: { confirmationStatus: "confirmed", err: { InstructionError: [0, "x"] } } }]] as const) {
+    it(`${what}, and another device's order took one number: nothing says this order was not sent`, async () => { expect(await again({ capital: 600n, seq: 2n, key: true, ...how })).toBe("read"); expect(sessionStorage.length).toBe(1); });
+    it(`${what}, and money came in another way: it is not called this press's`, async () => { expect(await again({ capital: 600n, ...how })).toBe("read"); expect(sessionStorage.length).toBe(1); });
+  }
+  it("... and the note goes without a word once it is too old", async () => { expect(await again({ capital: 600n, seq: 2n, key: true, tx: null }, 100_000)).toBe("read"); expect(sessionStorage.length).toBe(0); });
+  // S3: the note that is written again once the deposit is in keeps the number that the key write took
   it("a press that fails while the page is there leaves no note", async () => {
     const t = setup(), { result } = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap }); await waitFor(() => expect(result.current.view).toBeTruthy());
     mockState.runPlan.mockRejectedValue(new Error("User rejected the request.")); await act(async () => { await result.current.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, { amount: 100n * U }); }); expect(mockState.runPlan).toHaveBeenCalledTimes(1); expect(sessionStorage.length).toBe(0);
@@ -109,7 +123,7 @@ describe("the page is loaded again between the deposit and its order", () => {
     await waitFor(() => expect(first.result.current.view).toBeTruthy());
     await act(async () => { await first.result.current.enter(0n, true); });
     keys = [{ place: 0, key: first.result.current.myKey!, end: 1_000_000n }];
-    mockState.runPlan.mockImplementation(async () => { cap = 600n * U; return { signature: "dep-1", plan: { label: "dep" } }; });
+    mockState.runPlan.mockImplementation(async (deps: unknown) => { await signs(deps); cap = 600n * U; return { signature: "dep-1", plan: { label: "dep" } }; });
     act(() => { void first.result.current.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, { amount: 100n * U }); });
     await waitFor(() => expect(sent).toHaveBeenCalled());
     first.unmount();
@@ -126,6 +140,27 @@ describe("the page is loaded again between the deposit and its order", () => {
     render(<Desk />, { wrapper: wrap }); await screen.findByText("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
     expect(document.body.textContent).toContain("Your $100.00 is in and stands behind your position now.");
     expect(sessionStorage.length).toBe(0);
+  });
+  it("the deposit wrote the key and its order was out at the reload: once the order window passes, the order is said not to have gone through", async () => {
+    const t = setup(), seats = mockState.readSeatView.getMockImplementation()!;
+    let cap = 500n * U, seq = 1n, keys: { place: number; key: PublicKey; end: bigint }[] = [];
+    mockState.readSeatView.mockImplementation(async (...a: unknown[]) => { const v = await (seats as (...a: unknown[]) => Promise<{ seat: object; account: object }>)(...a); return { ...v, seat: { ...v.seat, keys, seq }, account: { ...v.account, capital: cap, equity: cap } }; });
+    const sent = vi.fn(() => new Promise(() => {}));
+    mockState.lane = { ...mockState.lane, send: sent };
+    mockState.runPlan.mockImplementation(async () => ({ signature: "allow-1", plan: { label: "allow" } }));
+    const first = renderHook(() => useSeat(t.ctx, t.itemA, async () => {}), { wrapper: wrap });
+    await waitFor(() => expect(first.result.current.view).toBeTruthy());
+    await act(async () => { await first.result.current.enter(0n, true); });
+    keys = [{ place: 0, key: first.result.current.myKey!, end: 1_000_000n }];
+    mockState.runPlan.mockImplementation(async (deps: unknown, _: string, plan: () => Promise<unknown>) => { await plan(); await signs(deps); cap = 600n * U; seq = 2n; return { signature: "dep-1", plan: { label: "dep" } }; });
+    act(() => { void first.result.current.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, { amount: 100n * U }); });
+    await waitFor(() => expect(sent).toHaveBeenCalled());
+    first.unmount();
+    for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i)!, n = JSON.parse(sessionStorage.getItem(k)!); sessionStorage.setItem(k, JSON.stringify({ ...n, by: "the load before" })); }
+    later(25_000);
+    const Desk = () => { const d = useSeat(t.ctx, { ...t.itemA, seat: undefined }, async () => {}); (lost as { useLostOrder?: (d: unknown) => void }).useLostOrder?.(d); return <><p>{d.view === undefined ? "reading" : "read"}</p><Toaster /></>; };
+    render(<Desk />, { wrapper: wrap }); await screen.findByText("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(document.body.textContent).toContain("The order did not go through.");
   });
 });
 

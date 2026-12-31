@@ -278,8 +278,8 @@ describe("5: a page that goes away in the middle of a press is told about on the
   /** what this load noted, as an earlier one would have */
   const before = () => { const s = window.sessionStorage; for (let i = 0; i < s.length; i++) { const key = s.key(i)!; s.setItem(key, s.getItem(key)!.replace(/"by":"[^"]*"/, '"by":"before"')); } };
   it("back on the market's page, where the chain shows that the money came in and no order followed: that is said, and the unknown word goes", async () => {
-    m.wallet = { publicKey: { toBase58: () => "w" } }; const f = await fresh(); f.keepPress("w/s/9", "Buy $5 WIF"); f.keepDeposit("w/s", { buys: true, amount: 5n * U, capital: 0n, seq: 65_536n }); before();
-    const X = ({ view }: { view: unknown }) => { f.useLostOrder({ of: "w/s/4", knows: true, mayTrade: true, view } as never); return <><f.LeftPress /><f.Toaster /></>; }, r = render(<X view={undefined} />); await calm(); expect(spoken()).toContain("You left the page before this was over");
+    m.wallet = { publicKey: { toBase58: () => "w" } }; const f = await fresh(); f.keepPress("w/s/9", "Buy $5 WIF"); f.keepDeposit("w/s", { buys: true, amount: 5n * U, capital: 0n, seq: 65_536n, sigs: ["dep"] }); before();
+    const X = ({ view }: { view: unknown }) => { f.useLostOrder({ of: "w/s/4", knows: true, mayTrade: true, view, confirmed: async () => true } as never); return <><f.LeftPress /><f.Toaster /></>; }, r = render(<X view={undefined} />); await calm(); expect(spoken()).toContain("You left the page before this was over");
     r.rerender(<X view={{ account: { capital: 5n * U, positions: [] }, seat: { seq: 65_536n } }} />); await calm(); expect(spoken()).toContain("The order was not sent."); expect(spoken()).not.toContain("You left the page");
   });
   it("an old note, one that is broken and one of this page say nothing", async () => {

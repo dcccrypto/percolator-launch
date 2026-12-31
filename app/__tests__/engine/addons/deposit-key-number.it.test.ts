@@ -20,6 +20,8 @@ describe.skipIf(!SDK)("Deposit and long on a seat that is there already, on the 
     const b = await read(), took = plan.takesNumber ? (1 as const) : undefined;
     expect(b.seat.seq - a.seat.seq).toBe(newKey ? 1n : 0n);
     expect(took).toBe(newKey ? 1 : undefined);
-    expect(depositSaid({ by: "before", buys: true, amount: `${100n * U}`, capital: `${a.capital}`, seq: `${a.seat.seq}`, at: Date.now(), ...(took ? { took } : {}) }, { capital: b.capital, seq: b.seat.seq }, true)).toBe("in");
+    expect(depositSaid({ by: "before", buys: true, amount: `${100n * U}`, capital: `${a.capital}`, seq: `${a.seat.seq}`, at: Date.now(), ...(took ? { took } : {}) }, { capital: b.capital, seq: b.seat.seq }, true, Date.now(), true)).toBe("in");
+    // rw-release4268-1231-r2, S2: the same seat read by a note whose own transaction is not confirmed is not this deposit's doing
+    expect(depositSaid({ by: "before", buys: true, amount: `${100n * U}`, capital: `${a.capital}`, seq: `${a.seat.seq}`, at: Date.now(), ...(took ? { took } : {}) }, { capital: b.capital, seq: b.seat.seq }, true)).not.toBe("in");
   }, 60_000);
 });
