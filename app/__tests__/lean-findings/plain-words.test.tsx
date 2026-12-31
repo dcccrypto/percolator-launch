@@ -9,7 +9,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { Keypair, PublicKey } from "@solana/web3.js";
 const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000_000n as bigint | null }));
 const up = vi.hoisted(() => ({ live: true }));
-vi.mock("@/lib/engine/addons/views/lock", async (o) => ({ ...(await o<object>()), get UPDATE_1_LIVE() { return up.live; } }));
+vi.mock("@/hooks/lean/addons/useProgramRules", () => ({ useProgramRules: () => ({ lock: up.live, newShares: up.live, again: () => {} }) }));
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade/abc" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null, connected: false }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => ({
@@ -152,7 +152,7 @@ describe("what a creator reads", () => {
     // whose rule it is, is said of the starting money by name. "You cannot end a market that has a price" is the program's own rule (error 105): nothing about this site may follow it
     const own = "Keeping your starting money in is a rule of this site, not of the program. Your starting money comes back when the market has ended, or after a day without a price. You cannot end a market that has a price.";
     expect(START_BACK).toBe(own); expect(beforeDepositLine).toContain(`The money you start with stays in while the market is open. ${own}`); expect(beforeDepositLine.match(/rule of this site/g)).toHaveLength(1);
-    render(<LaunchRisk />); expect(text("launch-know")).toContain(own); expect(text("launch-know")).not.toMatch(/has a price\. (This|That|It) is a rule/); expect(beforeDepositLine).not.toContain("price is current");
+    render(<LaunchRisk locks={false} />); expect(text("launch-know")).toContain(own); expect(text("launch-know")).not.toMatch(/has a price\. (This|That|It) is a rule/); expect(beforeDepositLine).not.toContain("price is current");
   });
   it("8: no text of the app says in dollars or as a share how much a side can hold: only a figure that is worked out does", () => {
     const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(`${d}/${e.name}`) : /\.tsx?$/.test(e.name) ? [`${d}/${e.name}`] : [])), bare = (f: string) => readFileSync(f, "utf8").replace(/\/\*[\s\S]*?\*\//g, " ");

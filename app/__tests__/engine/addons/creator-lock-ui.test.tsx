@@ -7,15 +7,17 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 
 const me = Keypair.generate().publicKey, CFG = Keypair.generate().publicKey;
 const s = vi.hoisted(() => ({ liq: null as unknown, live: false, run: vi.fn() }));
-vi.mock("@/lib/engine/addons/views/lock", async (o) => ({ ...(await o<object>()), get UPDATE_1_LIVE() { return s.live; } }));
+vi.mock("@/hooks/lean/addons/useProgramRules", () => ({ useProgramRules: () => ({ lock: s.live, newShares: s.live, again: () => {} }) }));
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (o) => ({ ...(await o<object>()), readLiquidity: async () => s.liq }));
 vi.mock("@/lib/engine/addons/views/start-money", async (o) => ({ ...(await o<object>()), readStart: async () => 100_000_000n }));
 vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o<object>()), runPlan: (...a: unknown[]) => s.run(...a) }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, signTransaction: async (t: unknown) => t }), useConnectionCompat: () => ({ connection: null }) }));
+vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readEnableChain: async () => ({ closed: false, stays: false, cfg: { lpAuth: me }, walletBalance: 5_000_000_000n }) }));
 vi.mock("@/hooks/lean/usePolled", () => ({ usePolled: () => ({ data: { items: [] }, mutate: async () => undefined, kick: () => {} }) }));
 import { LiquidityWithdrawPanel } from "@/components/lean/addons/LiquidityWithdrawPanel";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
+import { AddLiquidity } from "@/components/lean/app/pages/creator/AddLiquidity";
 
 const NOW = 1_800_000_000n;
 const state = (lock?: { end: bigint | null; ended: boolean; now: bigint | null }) => ({
@@ -40,7 +42,7 @@ describe("the panel", () => {
     await open({ end: null, ended: false, now: NOW });
     expect(q("lpw-submit")).toBeNull(); expect(q("lpw-amount")).toBeNull(); expect(q("lpw-start")).toBeNull();
     fireEvent.click(q("lpw-give-notice")!); expect(notice).not.toHaveBeenCalled();
-    expect(q("lpw-notice-ask")!.textContent).toMatch(/cannot be taken back\. On .*January 2027.* trading on this market ends and anybody may close positions\. From then on you can withdraw\./);
+    expect(q("lpw-notice-ask")!.textContent).toMatch(/cannot be taken back\. On .*January 2027.* trading on this market ends\. You can withdraw once nobody has a position: from that date the program lets anybody close them, but this site has no button for that yet, so it can take longer\./);
     fireEvent.click(q("lpw-notice-no")!); expect(q("lpw-notice-ask")).toBeNull(); expect(notice).not.toHaveBeenCalled();
     fireEvent.click(q("lpw-give-notice")!); fireEvent.click(q("lpw-notice-yes")!); expect(notice).toHaveBeenCalledWith(CFG);
   });
@@ -75,7 +77,26 @@ describe("the opening form's words", () => {
 });
 
 describe("the new launcher's line for the insurance fund", () => {
-  it("20,000 shares before the switch, 2,000 after", async () => {
-    for (const [live, want] of [[false, 20_000n], [true, 2_000n]] as const) { s.live = live; vi.resetModules(); expect((await import("@/lib/engine/addons/launcher/split")).MIN_POOL_SHARES).toBe(want); }
+  it("20,000 shares on the launcher of before, 2,000 on the new one", async () => {
+    const { minPoolShares } = await import("@/lib/engine/addons/launcher/split");
+    expect([minPoolShares(false), minPoolShares(true)]).toEqual([20_000n, 2_000n]);
+  });
+});
+
+describe("which vault gets the lock, said before it is made", () => {
+  const item = (o: object) => ({ address: PublicKey.default, creator: me, trading: { stage: "no-liquidity" }, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, minMm: 1000n, markPrice: 150_000_000n }, ...o }) as never;
+  const said = (o: object) => { cleanup(); render(<EnableTradingBox item={item(o)} id="x" busy={false} connected wallet={me} onEnable={() => {}} />); return screen.getByTestId("enable-lock-x").textContent; };
+  it("a market on a public feed is not told of a lock: the program locks users' markets only", () => {
+    s.live = true;
+    expect(said({ riskCfg: null, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, maxMoveBps: 10n } })).toMatch(/^The money you start with stays in while the market is open\./);
+    expect(said({ riskCfg: null, margins: { imBps: 1000n, mmBps: 500n, tradeFeeBps: 10n, maxMoveBps: 90n } })).toContain("7 days after a public notice");
+  });
+});
+
+describe("adding to a vault that has reached its end", () => {
+  it("nothing more is offered to add, and the words say why", async () => {
+    render(<SWRConfig value={{ provider: () => new Map() }}><AddLiquidity ctx={{} as never} wallet={me} market={PublicKey.default} ended after={() => {}} /></SWRConfig>);
+    expect(((await screen.findByTestId("add-liquidity-submit")) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("add-liquidity-ended").textContent).toMatch(/nobody can open a position here again/);
   });
 });

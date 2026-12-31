@@ -4,7 +4,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 const up = vi.hoisted(() => ({ live: true }));
-vi.mock("@/lib/engine/addons/views/lock", async (o) => ({ ...(await o<object>()), get UPDATE_1_LIVE() { return up.live; } }));
+vi.mock("@/hooks/lean/addons/useProgramRules", () => ({ useProgramRules: () => ({ lock: up.live, newShares: up.live, again: () => {} }) }));
 import { Dial, stepFrom } from "@/components/lean/addons/Dial";
 import { LaunchRisk, LaunchSettings, LEVERAGE_STOPS, LIQUIDITY_STOPS, SPREAD_STOPS } from "@/components/lean/addons/LaunchSettings";
 
@@ -28,7 +28,7 @@ it("02: the earnings say what they count, beside the number", () => {
 });
 
 describe("03: what stands between a creator and a loss is on the page without a press", () => {
-  it("before the update: one small position keeps the liquidity in, for every token", () => { up.live = false; onTestFinished(() => { up.live = true; }); render(<LaunchRisk />); const p = screen.getByTestId("launch-risk"); expect(visible(p)).toBe(true); expect(p.textContent).toContain("One open position, however small, keeps it locked in."); expect(screen.queryByTestId("launch-wild")).toBeNull(); });
+  it("before the update: one small position keeps the liquidity in, for every token", () => { up.live = false; onTestFinished(() => { up.live = true; }); render(<LaunchRisk locks={false} />); const p = screen.getByTestId("launch-risk"); expect(visible(p)).toBe(true); expect(p.textContent).toContain("One open position, however small, keeps it locked in."); expect(screen.queryByTestId("launch-wild")).toBeNull(); });
   it("with the update: nothing comes out until 7 days after a notice, for every token", () => { render(<LaunchRisk />); const p = screen.getByTestId("launch-risk"); expect(visible(p)).toBe(true); expect(p.textContent).toBe("Traders can win all of your vault. You can take nothing out until 7 days after a public notice."); });
   it("the losses in the tests, for a young or wild one", () => { render(<LaunchRisk wild />); const p = screen.getByTestId("launch-wild"); expect(visible(p)).toBe(true); expect(p.textContent).toBe("In 2 of 5 tests the creator lost money."); expect((screen.getByTestId("launch-know") as HTMLDetailsElement).open).toBe(false); });
 });
