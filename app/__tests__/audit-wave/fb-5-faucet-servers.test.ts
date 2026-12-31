@@ -60,7 +60,7 @@ describe("two servers, nothing in the history yet", () => {
     expect(r.filter(Boolean)).toHaveLength(5);
   });
   it("the tickets' rent is inside the SOL floor: with SOL to give, the key never ends under it", async () => {
-    const s = await server(), rent = 2 * 129 * 6_960, floor = 50_000_000, give = 250_000_000, margin = 5_000 + 2_039_280;
+    const s = await server(), rent = 3 * 129 * 6_960, floor = 50_000_000, give = 250_000_000, margin = 5_000 + 2_039_280;
     balance = floor + give + margin + rent - 1; expect(await s("192.0.2.1")).toMatchObject({ ok: true, solLamports: "0" });
     balance++; moved = 0; expect(await (await server())("192.0.2.2")).toMatchObject({ ok: true, solLamports: String(give) }); expect(moved).toBe(give + rent);
   });

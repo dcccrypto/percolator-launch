@@ -1,0 +1,81 @@
+// @vitest-environment node
+/**
+ * The faucet's three limits when claims overlap on servers that share nothing but the chain. Every claim has read the chain before any grant lands
+ * (the worst order there is), then all of them are sent.
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Keypair, PublicKey, SystemProgram, type Connection, type Transaction } from "@solana/web3.js";
+import { ACCOUNT_SIZE, AccountLayout, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { DEVNET_GENESIS_HASH } from "@/lib/server-sol-faucet";
+
+type Core = typeof import("@/app/api/lean/faucet/core");
+const key = Keypair.generate(), mint = Keypair.generate().publicKey, HOUR = 3_600_000, DAY = 24 * HOUR, NOW = 20_833 * DAY + 10.5 * HOUR, GIVE = 250_000_000;
+const mintData = () => { const b = Buffer.alloc(82); b.writeUInt32LE(1, 0); key.publicKey.toBuffer().copy(b, 4); b[44] = 6; b[45] = 1; return b; };
+const fresh = () => Keypair.generate().publicKey.toBase58();
+let taken: Set<string>, tokens: Map<string, bigint>, sol: Map<string, number>, landed: Transaction[];
+beforeEach(() => {
+  vi.spyOn(console, "error").mockImplementation(() => {}); vi.stubEnv("LEAN_FAUCET_MINT", mint.toBase58()); vi.stubEnv("LEAN_FAUCET_MAX_PER_HOUR", "60");
+  taken = new Set(); tokens = new Map(); sol = new Map([[key.publicKey.toBase58(), 1e12]]); landed = [];
+});
+const account = (data: Buffer, owner = TOKEN_PROGRAM_ID) => ({ data, owner, lamports: 1, executable: false });
+/** the chain as every server reads it: what has landed shows at once. (The history stays empty, as it does for grants that are on their way.) */
+const conn = {
+  getGenesisHash: async () => DEVNET_GENESIS_HASH, getSignaturesForAddress: async () => [], getMinimumBalanceForRentExemption: async (n: number) => (n + 128) * 6_960,
+  getAccountInfo: async (k: PublicKey) => {
+    if (k.equals(mint)) return account(mintData());
+    const amount = tokens.get(k.toBase58()); if (amount === undefined) return null;
+    const b = Buffer.alloc(ACCOUNT_SIZE);
+    AccountLayout.encode({ mint, owner: key.publicKey, amount, delegateOption: 0, delegate: PublicKey.default, state: 1, isNativeOption: 0, isNative: 0n, delegatedAmount: 0n, closeAuthorityOption: 0, closeAuthority: PublicKey.default }, b);
+    return account(b);
+  },
+  getBalance: async (k: PublicKey) => sol.get(k.toBase58()) ?? 0,
+  getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => (taken.has(k.toBase58()) ? account(Buffer.alloc(1), SystemProgram.programId) : null)),
+} as unknown as Connection;
+/** one transaction: all of it or nothing, and the System program allocates an address once */
+function land(tx: Transaction): string {
+  tx.recentBlockhash = PublicKey.default.toBase58(); tx.sign(key); tx.serialize(); // throws when it is too large for the wire
+  const system = tx.instructions.filter((i) => i.programId.equals(SystemProgram.programId)), at = system.filter((i) => i.data.readUInt32LE(0) === 9).map((i) => i.keys[0]!.pubkey.toBase58());
+  if (at.some((a) => taken.has(a))) throw new Error("already in use");
+  at.forEach((a) => taken.add(a)); landed.push(tx);
+  for (const i of system) if (i.data.readUInt32LE(0) === 2) { const to = i.keys[1]!.pubkey.toBase58(); sol.set(to, (sol.get(to) ?? 0) + Number(i.data.readBigUInt64LE(4))); }
+  const give = tx.instructions.find((i) => i.programId.equals(TOKEN_PROGRAM_ID))!, ata = give.keys[1]!.pubkey.toBase58(); tokens.set(ata, (tokens.get(ata) ?? 0n) + give.data.readBigUInt64LE(1));
+  return `sig${landed.length}`;
+}
+/** `n` claims, each on a server of its own; the first send waits until every claim is at its send or has ended */
+async function overlap(claims: { wallet: string; ip: string | null; now?: number }[]) {
+  let waiting = claims.length, open = () => {}; const all = new Promise<void>((r) => { open = r; }), arrived = () => { if (--waiting === 0) open(); };
+  const servers: { m: Core; Failed: new (s: string, e: unknown) => Error }[] = [];
+  for (let i = 0; i < claims.length; i++) { vi.resetModules(); servers.push({ m: await import("@/app/api/lean/faucet/core"), Failed: (await import("@/lib/server-rpc")).ServerSignatureExecutionError }); }
+  return Promise.all(claims.map(async ({ wallet, ip, now = NOW }, i) => {
+    let first = true; const once = () => { if (first) { first = false; arrived(); } };
+    const send = async (_: Connection, tx: Transaction) => { once(); await all; try { return land(tx); } catch (e) { throw new servers[i]!.Failed("sig", (e as Error).message); } };
+    const r = await servers[i]!.m.claim(conn, key, wallet, mint.toBase58(), send, now, { durable: true, ip }); once(); return r;
+  }));
+}
+const usdc = (wallet: string) => Number(tokens.get(getAssociatedTokenAddressSync(mint, new PublicKey(wallet)).toBase58()) ?? 0n) / 1e6;
+const ok = (r: { ok: boolean }[]) => r.filter((x) => x.ok).length;
+
+describe("claims that overlap on many servers", () => {
+  it("one wallet from one address is served once", async () => {
+    const w = fresh(), r = await overlap(Array.from({ length: 12 }, () => ({ wallet: w, ip: "198.51.100.7" })));
+    expect({ grants: ok(r), usdc: usdc(w), sol: sol.get(w) }).toEqual({ grants: 1, usdc: 1000, sol: GIVE });
+    expect(r.filter((x) => !x.ok).every((x) => !x.ok && x.status === 429 && /Already claimed/.test(x.error))).toBe(true);
+  });
+  it("one wallet from many addresses is served once", async () => {
+    const w = fresh(), r = await overlap(Array.from({ length: 24 }, (_, i) => ({ wallet: w, ip: `198.51.100.${i}` })));
+    expect({ grants: ok(r), usdc: usdc(w), sol: sol.get(w) }).toEqual({ grants: 1, usdc: 1000, sol: GIVE });
+  });
+  it("one address gets 5 a day, for whichever wallets", async () => {
+    const r = await overlap(Array.from({ length: 12 }, () => ({ wallet: fresh(), ip: "198.51.100.7" }))); expect([ok(r), landed.length]).toEqual([5, 5]);
+  });
+  it("everybody together gets the hour's number", async () => {
+    vi.stubEnv("LEAN_FAUCET_MAX_PER_HOUR", "7"); const r = await overlap(Array.from({ length: 24 }, (_, i) => ({ wallet: fresh(), ip: `198.51.100.${i}` }))); expect(landed.length).toBeLessThanOrEqual(7); expect(ok(r)).toBe(landed.length);
+  });
+  it("the claim that loses takes no ticket: one grant, three tickets", async () => {
+    const w = fresh(); await overlap([{ wallet: w, ip: "198.51.100.1" }, { wallet: w, ip: "198.51.100.2" }]); const before = taken.size; expect(landed).toHaveLength(1); expect(before).toBe(3);
+  });
+  it("the clock hour: claims on both sides of a full hour can be twice the number within one hour (known, not repaired)", async () => {
+    vi.stubEnv("LEAN_FAUCET_MAX_PER_HOUR", "3"); const edge = Math.ceil(NOW / HOUR) * HOUR;
+    await overlap(Array.from({ length: 12 }, (_, i) => ({ wallet: fresh(), ip: `198.51.100.${i}`, now: i % 2 ? edge : edge - 1 }))); expect(landed.length).toBeLessThanOrEqual(6); expect(landed.length).toBeGreaterThan(3);
+  });
+});
