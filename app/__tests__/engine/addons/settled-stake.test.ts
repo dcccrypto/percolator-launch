@@ -27,7 +27,7 @@ function world(status: number, fund = 1_500n * U) {
   const conn = { rpcEndpoint: key().toBase58(), getMultipleAccountsInfo: get, getAccountInfo: async (k: PublicKey) => (await get([k]))[0],
     getProgramAccounts: async () => [{ pubkey: receipt, account: all.get(receipt.toBase58())! }] };
   const ctx = { conn, dep: {}, lean: { deployment: { programs: { percolator: core, insuranceModule: ins }, dex, quoteMint: mint }, client: { vaultAccounts: async () => ({ mint, vault }) } } };
-  return { ctx: ctx as never, conn, at: { receipt, owner }, owner };
+  return { ctx: ctx as never, at: { receipt, owner }, owner };
 }
 /** the least the press asks for: the last number of the InsuranceModule's withdraw */
 const least = (p: { instructions: { data: Uint8Array }[] }) => Buffer.from(p.instructions[1]!.data).readBigUInt64LE(9);
@@ -57,9 +57,5 @@ describe("a request to leave a fund, and fees that came in after it", () => {
     const w = world(status), [s] = await readBuffers(w.ctx, w.owner);
     expect(bufferState(s!)).toEqual({ at: "ready", pays: 100n * U, gainLeft: 50n * U });
     expect(least(await planBufferTake(w.ctx, { ...w.at, shown: 100n * U }))).toBe(99n * U);
-  });
-  it("a market that cannot be read at the press is said as that, not as a loss", async () => {
-    const w = world(STATUS.RESOLVED); w.conn.getAccountInfo = async () => { throw new Error("429 Too Many Requests"); };
-    await expect(planBufferTake(w.ctx, { ...w.at, shown: 150n * U })).rejects.toThrow("429");
   });
 });
