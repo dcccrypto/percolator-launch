@@ -54,7 +54,7 @@ export const readHold = async (ctx: AddonsContext, market: PublicKey, wallet: Pu
 
 const until = (own: Own) => (own === "ending" ? "until the positions are closed or the market is settled" : "while the market runs");
 /** when it stays in and when it comes back, the same everywhere it is said in full */
-const WHEN = "while the market runs, and after it ends until it is settled or no position is open. After a day without a price, with no position open, it can be asked back too";
+const WHEN = "while the market runs, and after it ends until it is settled or no position is open. After a day without a price, or 7 days after your public notice, it can be asked back too, when no position is open";
 export const staysLine = (kept: string, own: Own): string => `${kept} stays in ${until(own)}. A rule of this site for now.`;
 export const STAYS_HELP = `This site keeps as much in this insurance fund as you started the market with, ${WHEN}. A rule of this site for now: the program does not hold it.`;
 /** a request that is there and is for more than may leave now: the rule came to hold, or a loss or another request made less free. Which of them is not guessed */
