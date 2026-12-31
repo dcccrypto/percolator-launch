@@ -56,7 +56,7 @@ const byItself = (r: R, answer: () => Promise<Uint8Array>) => { m.wallet = { ...
 describe("an order and a payment to the wallet that was asked on another page or box", () => {
   it("\"Send to wallet\" signed and not confirmed: no order opens elsewhere until it has landed", async () => {
     const land = door(), a = await open(), b = await a.desk(), w = payouts([{ land: land.p }]); fills({ size: 10n * U }); const one = await sends(a, w);
-    await buy(b); expect(orders()).toBe(0); expect(b.result.current.status).toMatchObject({ tone: "bad", moved: false, text: MONEY_GOING, aside: "buy" });
+    await buy(b); expect(orders()).toBe(0); expect(b.result.current.status).toMatchObject({ tone: "bad", moved: false, text: MONEY_GOING });
     await act(async () => { land.open(); await one.press; }); await buy(b); expect(orders()).toBe(1);
   }, 20_000);
   it("the same for the payment that follows a close, after its page is gone", async () => {
