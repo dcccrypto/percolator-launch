@@ -200,10 +200,10 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     const stays = (text: string): string => { const v = before && !text.includes(MONEY_WAITS) && !text.includes(MONEY_BEHIND) ? liveSeat(place) ?? view : null; return v && v.account.equity > 0n ? `${text} ${CLOSED_STAYS}` : text; };
     if (mine) dropDeposit(mine); // what an earlier load of the page left undone is not said over a new press
     let over = () => {}; const run = g.run = new Promise<void>((r) => { over = r; });
-    g.inflight = true; g.landed = false; g.goes = !!goesOn; const turn = ++g.n; g.seq = g.sig = undefined; if (!CLOSES.has(name)) g.left = undefined; /* and any other order or money makes the account from before no measure. A pay-out keeps it for its own step */ if (!CLOSES.has(name) && name !== "withdraw") g.lost = undefined; setBusy(name); say(null);
+    g.inflight = true; g.landed = false; const turn = ++g.n; g.seq = g.sig = undefined; if (!CLOSES.has(name)) g.left = undefined; /* and any other order or money makes the account from before no measure. A pay-out keeps it for its own step */ if (!CLOSES.has(name) && name !== "withdraw") g.lost = undefined; setBusy(name); say(null);
     try {
       if (!pools.current.has(cfg58!)) { const { pool: p } = await readPool(ctx, cfg); pools.current.set(cfg58!, p); }
-      p.check(); // an earlier press may have been waited for
+      g.goes = !!goesOn; p.check(); // an earlier press may have been waited for
       const r = await f(p), s = r.tone !== "bad" ? r : CLOSES.has(name) ? { ...r, text: earlier(r.text) } : r.unsure ? r : { ...r, text: stays(r.text) }; if (!passed.current.has(p)) last(s); else if (!g.inflight && here()) setStatus((was) => (was?.tone === "bad" ? was : s)); /* a close that failed after it keeps the last word */ done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed");
       if (s.tone !== "good") notePress({ action: `seat:${name}`, msg: s.text, ...refusal.current, level: s.unsure ? "error" : "warn" });
       if (isOrder && s.tone === "good") countStep("order_filled");
