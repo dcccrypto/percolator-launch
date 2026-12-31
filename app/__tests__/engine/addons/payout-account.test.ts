@@ -1,6 +1,6 @@
 // @vitest-environment node
 /**
- * A creator who handed their usual token account to another key: the program refuses it for good (908), the fees wait, and whoever stakes leaves without a share of them. The claim (and the payout in
+ * A creator who handed their usual token account to another key: the program refuses it (908), the fees wait, and whoever stakes leaves without a share of them. The claim (and the payout in
  * front of a stake, which is the same plan) takes another account of the creator's. Here the plan's instructions run on a small model of the rules of the three programs that judge them;
  * payout-account.it.test.ts runs it on the compiled ones.
  */

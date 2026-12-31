@@ -2,7 +2,7 @@
  * Which token account takes the creator's part of a payout (`distributeIx`, earnings.ts).
  *
  * The program takes any token account of the classic Token program with the right mint, owned by the recorded creator and not frozen (Launcher.lean `checkDestTok`). A creator can hand their usual
- * (associated) account to another key: it is then refused for good (908), the fees wait, and whoever leaves the market's loss buffer meanwhile leaves without a share of them. So another account
+ * (associated) account to another key: it is then refused (908) for as long as it stays so, the fees wait, and whoever leaves the market's loss buffer meanwhile leaves without a share of them. So another account
  * of the creator's is taken then. The payer can make one without the creator, at an address that follows from the payer and the creator and is found again. SOL that somebody sent to such an
  * address is no hindrance.
  *
