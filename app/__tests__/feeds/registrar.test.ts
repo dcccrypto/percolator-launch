@@ -12,7 +12,7 @@ import { resetRentCache } from "@/lib/engine/rent";
 import { Chain, FEED_RENT, HOUR, NOW, World, key } from "./world";
 
 let w: World, c: Chain, t = NOW;
-beforeEach(() => { resetCollectCache(); resetFeedLog(); resetRegistrar(); w = new World(); c = new Chain(); t = NOW; c.now = () => t; });
+beforeEach(() => { resetRentCache(); resetCollectCache(); resetFeedLog(); resetRegistrar(); w = new World(); c = new Chain(); t = NOW; c.now = () => t; });
 const deps = (o: Partial<Deps> = {}): Deps => ({ conn: c.conn, admin: c.admin, ids: { program: c.program, set: c.set }, send: c.send, fetch: w.fetch, now: () => t, ...o });
 /** a caller who pays: the rent is at the address before the server is asked */
 const registerFeed: typeof ask = (d, mint, ip, quote) => { c.fund(mint); return ask(d, mint, ip, quote); };
@@ -34,7 +34,6 @@ describe("creating a feed", () => {
     expect(c.sent).toHaveLength(1);
   });
   it.each([["nothing", 0], ["a huge figure", 1e12]])("the node answers the rent question with %s: a start pays its ticket the app's own rate", async (_, said) => {
-    resetRentCache(); // a figure that an earlier row was told is kept
     const { mint } = w.add({ pools: [{ liq: 150_000 }] }), conn = { ...c.conn, getMinimumBalanceForRentExemption: async () => said } as unknown as Connection;
     expect(await registerFeed(deps({ conn }), mint, "1.1.1.1")).toMatchObject({ status: "created" });
     expect(c.sent[0]!.tx.instructions.filter((i) => i.programId.equals(SystemProgram.programId) && i.data.readUInt32LE(0) === 2).map((i) => Number(i.data.readBigUInt64LE(4)))).toEqual([129 * 5_080]);
