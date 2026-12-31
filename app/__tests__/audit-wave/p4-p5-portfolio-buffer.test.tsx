@@ -89,7 +89,7 @@ const key = () => Keypair.generate().publicKey;
 const U = 1_000_000n;
 const dex = key(), riskProg = key(), coreProg = key(), insProg = key(), marketA = key();
 const ctx = {
-  conn: {},
+  conn: { getSlot: async () => 0, getMultipleAccountsInfo: async (ks: unknown[]) => ks.map(() => null) }, // no settings at any address: nobody here made these markets, so the starting-stake rule holds nothing
   dep: { risk: { program: riskProg } },
   lean: { deployment: { programs: { percolator: coreProg, insuranceModule: insProg }, dex, quoteMint: key() }, client: { vaultAccounts: async () => ({ mint: key() }) } },
 } as never;

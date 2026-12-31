@@ -8,7 +8,7 @@ A market has one source of liquidity: the person who launches it. That money is 
 
 Open **Launch** and search by name or mint address. The app says for each token whether it can have a market, and why not. It needs, among other things:
 
-- at least $25,000 in pools against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora (DLMM pools do not count);
+- at least $25,000 in pools against SOL, USDC or USDT on Orca, Raydium, PumpSwap or Meteora. A pool counts for at most twice its smaller side. DLMM pools do not count, and who owns them is not checked, also where a price reads one;
 - one pool with at least $5,500 on each side (the token, and SOL, USDC or USDT) near the price;
 - 24 hours of trading or more;
 - for an unverified token, nobody able to mint more of it or freeze holders.
@@ -37,7 +37,7 @@ You also pay SOL for the accounts, and once per token for its price feed. The pa
 Do not start a second market. Come back to **Launch** and press **Finish launch**.
 
 - If the page closed while the price feed was still being paid or started, there may be no **Finish launch** yet. Press **Launch** again: a feed that is paid for is not paid again.
-- If it stopped before the market had its price, finish it in the same browser. In another browser you have to launch again. The SOL paid for the first market's accounts is then lost. A stake already in its insurance fund stays yours: withdraw it under **Portfolio**.
+- If it stopped before the market had its price, finish it in the same browser. In another browser you have to launch again. The SOL paid for the first market's accounts is then lost. A stake already in its insurance fund stays yours; [staking in the insurance fund](#staking-in-the-insurance-fund) says when this site offers it back.
 
 ## What you earn
 
@@ -61,7 +61,7 @@ You can take money out only while nobody has an open position on the market. An 
 
 You cannot end a market that has a price. After more than a day without one you can end it there: everyone leaves at its last price. On the network anyone can do that sooner, see [risks and limits](risks.md#a-close-can-wait).
 
-What you put into the insurance fund at launch is a stake, and leaves like anyone's, see below.
+What you put into the insurance fund at launch is a stake and can be lost like anyone's. It does not leave like anyone's: see **If you launched the market** below.
 
 ## Staking in the insurance fund
 
@@ -76,6 +76,7 @@ Each market has an insurance fund. The vault is the other side of every trade an
 **Waiting time:** press **Withdraw** on your stake, type how much (or **Max**) and press **Ask for …**. You can take that out 4,500 slots (roughly 18 to 30 minutes) later, by pressing **Withdraw** again. The rest stays in. Until then you cannot add to that stake or ask for more.
 
 - Until you take it out, it still pays losses.
+- **If you launched the market,** what you first put in stays in while the market runs, and after it ends until it is settled or no position is open. After a day without a price, with no position open, you can ask for it. What your stake is worth above it you can ask for as anyone does. This is a rule of this site for now; the program does not hold it.
 - What it gains after you ask is not paid with it. To keep the gain, press **Keep staking** and ask again later.
 - A request does not run out. Someone who has waited can leave at any moment, also just before a loss they see coming. That loss then falls on those who stayed.
 

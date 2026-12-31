@@ -8,7 +8,7 @@ import { SIDE, STATUS, claimable, type Market, type Portfolio } from "@percolato
 
 const U = 1_000_000n, key = () => Keypair.generate().publicKey, me = key();
 const h = vi.hoisted(() => ({ items: [] as unknown[], stakes: [] as unknown[], funds: [] as unknown[], earnings: new Map<string, unknown>(), events: [] as unknown[] }));
-const ctx = { conn: {}, dep: { risk: { program: PublicKey.default }, launcher: { program: PublicKey.default } }, lean: { deployment: { dex: key(), programs: {} } } };
+const ctx = { conn: { getSlot: async () => 0, getMultipleAccountsInfo: async (ks: unknown[]) => ks.map(() => null) }, dep: { risk: { program: PublicKey.default }, launcher: { program: PublicKey.default } }, lean: { deployment: { dex: key(), programs: {} } } };
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {}, replace: () => {} }), usePathname: () => "/stake" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: me, connected: true }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.stakes, readLeft: async () => ({ left: [], unread: 0 }) }));
