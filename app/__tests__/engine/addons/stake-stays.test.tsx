@@ -97,6 +97,12 @@ describe("what a creator sees of their own stake", () => {
     await waitFor(() => expect(h.asked).toEqual([100n * U]));
     await new Promise((r) => setTimeout(r, 1_600)); // the panel reads once more 1.5 s after a press: let it, while the page is there
   });
+  it("a loss paid after the box was drawn: the press in the box leaves the starting money behind too", async () => {
+    h.stakes = [stake(300n)]; h.events = started; panel(); await staysSays("$199.99 stays in");
+    fireEvent.click(await screen.findByTestId("buffer-ask")); fireEvent.click(screen.getByTestId("buffer-out-max")); h.now = stake(300n, 299n); fireEvent.click(go());
+    await waitFor(() => expect(h.asked).toEqual([99_331_107n]));
+    await new Promise((r) => setTimeout(r, 1_600)); // as above: the read 1.5 s after a press
+  });
   it("a loss paid between the page and the press: the shares asked for leave the starting money behind at the new price", async () => {
     const s = stake(300n); h.stakes = [s]; h.now = stake(300n, 299n); // the same receipt, a dollar lost
     await planBufferAsk(ctx, { receipt: s.address, owner: me, amount: 100n * U, shown: s.worth, had: s.receipt.shares, keep: 200n * U - 1_000n });
