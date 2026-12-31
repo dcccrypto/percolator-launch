@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * The chart panel with TradingView. The page's own row stands over it (bar sizes, indicators, what the prices are); one press opens the full screen with every tool of the library:
- * drawings, layouts, the long list of bar sizes. On a phone the row is in the tabs above and the chart is alone.
+ * The chart panel with TradingView. The page's own row stands over it (bar sizes, indicators, what the prices are) and the library's drawing tools at its left; one press opens the full screen
+ * with every tool of the library: layouts, the long list of bar sizes. On a phone the row is in the tabs above and the chart is alone.
  */
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { createPortal } from "react-dom";

@@ -54,8 +54,14 @@ describe("what the old page showed and is back", () => {
     show(desk({ view: held }, [market.markPrice, market.markPrice, market.markPrice]), item({ markPrice: market.markPrice }));
     // bought at $100, the price is $110: $10 less the $0.10 fee; the position was not opened with the side's counter known
     expect(text("seat-close-result")).toBe("All of it: about $9.90 before funding");
-    set("seat-money", "100"); expect(text("seat-liq")).toMatch(/^none → /);
+    set("seat-money", "100"); expect(text("seat-liq")).toMatch(/^None → \$/); expect(screen.queryByTestId("seat-liq-why")).toBeNull();
     __forgetEntriesForTest();
+  });
+  it("no liquidation price: \"None\" and why, once also where a position had none before; what cannot be told is a dash", () => {
+    const at_ = (money: bigint, health: object) => { const v = view({ side: "long", size: U, money }); show(desk({ view: { ...v, account: { ...v.account, positions: [{ ...v.account.positions[0]!, health }] } } })); set("seat-money", "100"); };
+    at_(500n * U, { liqPrice: null, liquidatable: false, status: "ok" }); expect(text("seat-liq")).toBe("None"); expect(screen.getByTestId("seat-liq-why")).toBeTruthy(); cleanup(); __forgetTypedForTest();
+    at_(50n * U, { liqPrice: null, liquidatable: false, status: "ok" }); expect(text("seat-liq")).toMatch(/^None → \$/); expect(screen.queryByTestId("seat-liq-why")).toBeNull(); cleanup(); __forgetTypedForTest();
+    at_(50n * U, { liqPrice: null, liquidatable: false, status: "unknown" }); expect(text("seat-liq")).toMatch(/^– → \$/);
   });
 });
 

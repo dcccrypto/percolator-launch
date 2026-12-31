@@ -31,14 +31,13 @@ import { LeverSlider } from "./LeverSlider";
 import { noLeverage } from "./lever-words";
 import { SplitLine, signedUsd } from "@/components/lean/app/SplitLine";
 import type { PositionRow } from "@/components/lean/app/shared";
-import { pnlText, pnlTone } from "@/components/lean/app/PositionCells";
+import { NoLiqHelp, pnlText, pnlTone } from "@/components/lean/app/PositionCells";
+import { noLiq, noLiqWhy } from "@/lib/engine/leg-health-copy";
 import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText, type Per, tokenBoxText } from "@/lib/engine/per-token";
 import { explorerTx, shortKey, usd } from "@/components/lean/app/ui";
 import { busyWord, buttonWord } from "@/lib/engine/wallet-words";
 import { Button, ButtonLink, Fact, Facts, Field, Icon, Notice, Help, PoolFacts, PoolMeter, Quick, Segmented, Slider, leverText, moneyText, ring } from "../kit";
 
-/** a share of an amount as it is typed: whole cents, all of it for 100 */
-const shareOf = (v: bigint, p: number): string => formatUnits(p >= 100 ? v : ((v * BigInt(Math.round(p))) / 1_000_000n) * 10_000n, 6, 2);
 /** the rent of the three accounts of a first order (seat, portfolio, the pool's record of it): what the chain asks for their size. The first two come back when the account is closed */
 const ACCOUNT_SOL = rentSol(SEAT_SIZE, PORTFOLIO_SIZE, 80).toFixed(3);
 /** the position as the positions table shows it */
@@ -91,9 +90,10 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
       <div ref={roomAt} data-testid="seat-room-above" className="flex flex-col gap-2.5" style={kept?.of === of ? { minHeight: kept.high } : undefined}>
       {adds ? <>
         <div className="flex flex-col gap-1.5">
-          <Field id="seat-money" label="Amount" testid="seat-money" unit="USDC" placeholder="0" room note={connected ? (a.tokenBalance == null ? "…" : `Wallet ${usd(walletMoney)}`) : undefined} value={sending && shown ? formatUnits(shown.uses, 6, 2) : moneyBox.text} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={moneyBox.usable > 0n ? () => moneyBox.type(formatUnits(moneyBox.usable, 6, 2)) : undefined} maxTestid="seat-money-max"
+          <Field id="seat-money" label="Amount" testid="seat-money" unit="USDC" placeholder="0" room note={connected ? (a.tokenBalance == null ? "…" : `Wallet ${usd(walletMoney)}`) : undefined} value={sending && shown ? formatUnits(shown.uses, 6, 2) : moneyBox.text} readOnly={moneyBox.locked} onChange={moneyBox.type} onMax={moneyBox.usable > 0n ? () => moneyBox.takeShare(100) : undefined} maxTestid="seat-money-max"
             error={typedFault(moneyBox.text) ?? (short ? `You have ${usd(moneyBox.usable)} to use.` : undefined)} errorTestid={short || typedFault(moneyBox.text) ? "seat-money-short" : "seat-money-from"} hint={connected && moneyBox.freeHere > 0n ? `${usd(moneyBox.freeHere)} waits here and is used first.${chosen !== null && chosen < moneyBox.freeHere ? " All of it stands behind this position, not only what you type: send the rest to your wallet first if you want to keep it apart." : ""}` : undefined} />
-          <Quick label="A share of your money" disabled={moneyBox.locked || moneyBox.usable <= 0n} items={[25, 50, 75, 100].map((p) => ({ label: p === 100 ? "All" : `${p}%`, testid: `seat-money-pct-${p}`, say: p === 100 ? "All of your money" : `${p}% of your money`, onPick: () => moneyBox.type(shareOf(moneyBox.usable, p)) }))} />
+          <Slider bare label="How much of your money, in per cent" testid="seat-money-share" min={0} max={100} step={1} value={moneyBox.share} disabled={moneyBox.locked || moneyBox.usable <= 0n} text={short ? "more than you have" : moneyBox.share ? `${moneyBox.share}%` : "nothing yet"} onChange={moneyBox.takeShare} />
+          <Quick label="A share of your money" disabled={moneyBox.locked || moneyBox.usable <= 0n} items={[25, 50, 75, 100].map((p) => ({ label: p === 100 ? "All" : `${p}%`, testid: `seat-money-pct-${p}`, say: p === 100 ? "All of your money" : `${p}% of your money`, onPick: () => moneyBox.takeShare(p) }))} />
           {faucet.enabled && connected && (walletMoney === 0n || !!faucet.msg) && moneyBox.freeHere === 0n && a.tokenBalance != null && (
             <div className="flex flex-wrap items-center gap-2 text-label text-soft">
               <Button size="s" kind="act" data-testid="seat-faucet" busy={faucet.busy} onClick={() => void faucet.claim().then(() => a.refresh())}>Get test USDC</Button>{faucet.msg}
@@ -119,7 +119,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         {inAll && held !== 0n ? <Fact label="In all" testid="seat-size-all" sub={leverText(tenths(inAll.levX100))}>{usd(inAll.value)}</Fact> : null}
         <Fact label={closing ? "You get out at" : "You get in at"} testid="seat-expected" sub={cost ? <span data-testid="seat-off" title={`${offText(cost, buys)}. The price can move until it fills`} className={cost.offBps !== 0n && !closing ? "text-warn" : undefined}>{cost.offBps === 0n ? "" : cost.offBps > 0n === buys ? "+" : "−"}{pct(cost.offBps < 0n ? -cost.offBps : cost.offBps)}</span> : undefined}>{cost ? <>{from}{px(cost.px)}</> : "–"}</Fact>
         <Fact label={closing ? "Cost to close" : flip ? "Cost of this order" : "Cost to open"} testid="seat-cost">{cost ? <><span className="text-soft">{from}{pct(cost.totalBps)}</span>{q ? <><span className="text-soft"> · </span>{usd(cost.usd)}</> : null}</> : "–"}</Fact>
-        {lost && <Fact label={liq === "none" ? "Liquidation price" : "Liquidation at"} testid="seat-liq">{adds && held !== 0n && liq !== null && pos?.health ? `${pos.health.liqPrice === null ? "none" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "none" : px(liq)}</Fact>}
+        {lost && <Fact label={liq === "none" ? "Liquidation price" : "Liquidation at"} testid="seat-liq" sub={liq === "none" ? <NoLiqHelp why={noLiqWhy(buys ? "long" : "short")} testid="seat-liq-why" /> : undefined}>{adds && held !== 0n && liq !== null && pos?.health && !(liq === "none" && noLiq(pos.health)) ? `${noLiq(pos.health) ? "None" : pos.health.liqPrice === null ? "–" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "None" : px(liq)}</Fact>}
         {/* what the wallet will show, to the cent: the fees are inside the amount, the SOL is on top of it and comes back */}
         {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={leaves > 0n && !short && q ? "fees included" : undefined}>{uses > 0n && !short && q ? usd(leaves) : "–"}</Fact> : null}
         {closing && gets !== null ? <Fact label="You get about" testid="seat-gets" sub="in your wallet">{usd(gets.out)}</Fact> : null}

@@ -20,7 +20,7 @@ import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { payOut } from "@/lib/engine/addons/seat/payout";
 import { freeOf } from "@/lib/engine/addons/seat/free";
-import { CLOSED_STAYS, MONEY_BEHIND, MONEY_GOING, MONEY_WAITS, STAYS_HERE, partStays } from "@/lib/engine/addons/seat/words";
+import { CLOSED_STAYS, MONEY_ASKED, MONEY_BEHIND, MONEY_GOING, MONEY_WAITS, STAYS_HERE, partStays } from "@/lib/engine/addons/seat/words";
 import { fixtureLimits } from "./limits-fixture";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey, KEY = { publicKey: k(), sign: async () => new Uint8Array(64) }, P = fixtureLimits.market.markPrice;
@@ -170,6 +170,15 @@ describe("a new order, and more than one close or pay-out at a time", () => {
     fills({ size: 50n * U }); let one!: Promise<unknown>, two!: Promise<unknown>; await act(async () => { one = press(r, false, 50n * U, true); await waitFor(() => expect(asks).toBe(1)); }); fills({ size: 0n }); await act(async () => { two = press(r, false, 50n * U, true); await tick(200); });
     expect(m.planLeave).toHaveBeenCalledTimes(2); expect(mayPress(r)).toBe(false); await act(async () => { void press(r, true, 40n * U, false, undefined, 100_000n * U); await tick(200); }); expect(orders()).toEqual(["close", "close"]);
     await act(async () => { sign.open(); next.open(); await Promise.all([one, two]); }); expect(r.result.current.busy).toBeNull(); expect(chain.size).toBe(0n);
+  }, 20_000);
+  it("a wallet that sends by itself, and the close of the rest is refused: the part's pay-out is still open, so no order goes until the wallet has answered", async () => {
+    const sign = door(), r = await start({ size: 100n * U, equity: 100_000n * U, seq: 1n }); let asks = 0; m.wallet = { ...(m.wallet as object), signTransaction: undefined, signAndSendTransaction: async () => { asks++; await sign.p; return new Uint8Array(64).fill(7); } }; r.rerender();
+    m.runPlan.mockImplementation(async (d: { wallet: { signAndSendTransaction: (t: unknown) => Promise<unknown> } }, _: string, make: () => Promise<{ amount: bigint }>) => { const p = await make(); await d.wallet.signAndSendTransaction({}); chain = { ...chain, equity: chain.equity - p.amount }; return { signature: "out", plan: p }; });
+    fills({ size: 50n * U }); let one!: Promise<unknown>; await act(async () => { one = press(r, false, 50n * U, true); await waitFor(() => expect(asks).toBe(1)); await tick(); });
+    m.seatOrder.mockResolvedValue({ kind: "refused", why: "price", text: "The price moved." }); await act(async () => { await press(r, false, 50n * U, true); });
+    fills({ size: 90n * U }); const said: string[] = []; await act(async () => { await press(r, true, 40n * U, false, undefined, undefined, (o) => said.push(o)); });
+    expect(orders()).toEqual(["close", "close"]); expect(said).toEqual(["failed"]); expect(r.result.current.busy).toBeNull(); expect(r.result.current.status).toMatchObject({ tone: "bad", text: MONEY_ASKED });
+    await act(async () => { sign.open(); await one; }); await act(async () => { await press(r, true, 40n * U, false); }); expect(orders()).toEqual(["close", "close", "buy"]); // once the wallet has answered the next press goes
   }, 20_000);
   it("the answer to the part's pay-out got lost: no order goes before the next pay-out has looked at what left", async () => {
     const land = door(), next = door(), { r, one } = await signedPart([{ land: land.p, fails: new Error("The wallet did not say whether it sent this: it may still land.") }, { plan: next.p }]); fills({ size: 0n }); let two!: Promise<unknown>;

@@ -2,6 +2,7 @@
 
 /** The trade page on a phone: the market, the chart in all the room there is, your position, and the two buttons under the thumb. The order box is a sheet from below; it stays in the page while shut, with what was typed in it. */
 import { stillClosing } from "@/lib/engine/addons/seat/way-out";
+import { NoLiqHelp } from "../PositionCells";
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { takeEarlyOpen } from "@/lib/engine/early-paint";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -20,7 +21,7 @@ export const Card: FC<{ r: PositionRow; /** a close is asked for and not filled 
     <section data-toast-above data-testid="lean-position-strip" data-side={r.side} aria-label="Your position here" className="grid shrink-0 gap-[3px] bg-panel px-3.5 py-2">
       <div className="flex items-center justify-between gap-3"><span className="flex items-center gap-2"><span className="font-semibold">Your position</span><Side side={r.side} lever={r.leverX10 === undefined ? null : leverText(r.leverX10 / 10)} /></span><Profit r={r} under={false} /></div>
       <div className="flex items-center justify-between gap-3 text-soft"><span className="truncate"><span className="fig text-cell">{moneyText(r.notional)}</span> · <EntryNow r={r} /></span><HealthWord h={r.health} /></div>
-      <div className="flex items-center justify-between gap-3 text-soft"><span className="truncate">Liquidation <span className="fig text-cell">{c ? (c.none ? "none" : c.main) : "–"}</span></span><Button size="s" data-testid="lean-phone-close" onClick={onClose}>{asked ? "Closing…" : "Close"}</Button></div>
+      <div className="flex items-center justify-between gap-3 text-soft"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate">Liquidation <span className="fig text-cell">{c ? c.main : "–"}</span></span>{c?.none && c.sub ? <NoLiqHelp why={c.sub} testid="lean-phone-liq-why" /> : null}</span><Button size="s" data-testid="lean-phone-close" onClick={onClose}>{asked ? "Closing…" : "Close"}</Button></div>
     </section>
   );
 };
