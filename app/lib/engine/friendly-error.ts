@@ -28,9 +28,9 @@ const sol = (s: string, up = false): string => { const n = Number(s) * 1e4; retu
 const RAW_FAILURE = /InstructionError|Error processing Instruction \d/;
 /** what wallets say when the person closes or refuses their window */
 const DECLINED = /^\s*(?:(?:the )?user rejected the request|user denied|user exited the modal before submitting|transaction (?:cancell?ed|was rejected)|rejected by user)/i;
-/** The whole of what Solflare, and wallets like it, say for a request that was refused, and for one it never showed because another window of it is still open (lib/v22/sign-guard.ts) */
+/** The whole of what Solflare, and wallets like it, say for a request that was refused, and for one it never showed because another window of it is still open (lib/v22/sign-guard.ts). No "may" in our sentence: the trade page reads that word as "not known whether money moved" (terminal/order-toast.ts), and a cancelled press moved none */
 const CANCELLED = /^\s*cancell?ed\.?\s*$/i;
-export const CANCELLED_TEXT = "Cancelled in your wallet. If it showed you nothing, another window of it may still be open.";
+export const CANCELLED_TEXT = "Cancelled in your wallet. If it showed you nothing, look for another open window of it.";
 
 export function friendlyRpcError(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
