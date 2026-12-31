@@ -16,6 +16,8 @@ export type OpenDeps = Omit<AddonFlowDeps, "wallet"> & { wallet: BatchWallet };
 export const canSignTogether = (w: BatchWallet): boolean => !!w.signAllTransactions;
 /** a signed transaction refused because the node answering has not seen the one before it yet is sent again (the same bytes: it can land once at most) */
 const LAG_TRIES = 8, LAG_MS = 1_500;
+/** web3.js, a wallet or a node, of bytes that are more than a transaction may have: they went nowhere, and the same ones never will */
+export const TOO_LONG = /transaction.*too (?:large|big)|encoding overruns/i;
 
 /** the wallet may add its own guard instructions; it must not have changed ours */
 function sameInstructions(ours: Transaction, signed: Transaction): boolean {
@@ -63,7 +65,7 @@ export async function sendStep(d: OpenDeps, b: SignedBatch, i: number, label: st
     for (let n = 1; ; n++) {
       try { return await b.send(i); } catch (e) {
         // no signature on the error = refused before it was broadcast
-        if (e instanceof PressChanged || (e as { signature?: string }).signature || isRefusedAfterSigning(e) || n >= LAG_TRIES || (isBlockhashExpiredError(e) && n >= 3) || d.stopped?.()) throw e;
+        if (e instanceof PressChanged || (e as { signature?: string }).signature || isRefusedAfterSigning(e) || TOO_LONG.test(e instanceof Error ? e.message : "") || n >= LAG_TRIES || (isBlockhashExpiredError(e) && n >= 3) || d.stopped?.()) throw e;
         await sleep(LAG_MS);
         if (d.stopped?.()) throw e;
       }

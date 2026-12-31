@@ -9,6 +9,7 @@ import { Button, ButtonLink, Card, Fact, Facts, IconButton, TextField, buttonCls
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { poolRoom } from "@/lib/engine/addons/views/limits";
 import { readEnableChain } from "@/lib/engine/addons/views/enable";
+import { PLAIN_SAYS } from "@/lib/engine/addons/views/opening-stake";
 import type { FeeSplit } from "@/lib/engine/addons/launcher/earnings";
 import { CAP_SHARE_BPS, TOKEN_TERMS, type TokenChoices } from "@/lib/engine/addons/token-launch";
 import { LEVERAGE_CHOICES, launchDials, leverageFor, leverageSteps } from "@/lib/engine/addons/token-launch/explain";
@@ -37,9 +38,9 @@ const useCopy = (text: string): [boolean, () => void] => {
   return [done, () => void navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 2_000); }, () => {})];
 };
 
-export interface LaunchDoneProps { ctx: AddonsContext; market: string; creator: PublicKey | null; launched: Launched; split: FeeSplit | null; onAgain: () => void }
+export interface LaunchDoneProps { ctx: AddonsContext; market: string; creator: PublicKey | null; launched: Launched; split: FeeSplit | null; /** the stake went in without the lock that the page had said */ plainStake?: boolean; onAgain: () => void }
 
-export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched: l, split, onAgain }) => {
+export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched: l, split, plainStake, onAgain }) => {
   // the market as the chain has it. Until it is read, what was just sent; nothing is made up for a launch whose numbers are not known here
   const at = creator ? new PublicKey(market) : null;
   const now = useSWR(creator ? ["launched-state", market, creator.toBase58()] : null, () => readEnableChain(ctx, at!, creator!), { revalidateOnFocus: false, /** the leverage climbs in the first minutes: looked at again until it is up */ refreshInterval: (d) => (d?.cfg && d.cfg.ceilX100 < leverageFor(d.lpEquity, d.cfg) ? LEAN_SLOW_POLL_MS : 0) }).data;
@@ -68,6 +69,7 @@ export const LaunchDone: FC<LaunchDoneProps> = ({ ctx, market, creator, launched
           <TokenIcon token={l.token ?? { symbol: l.symbol }} size={40} />
           <h2 className="min-w-0 font-display text-title font-medium text-ink">Your {l.symbol} market is open</h2>
         </div>
+        {plainStake ? <p data-testid="done-plain-stake" className="mt-2 text-soft">{PLAIN_SAYS}</p> : null}
         <ButtonLink href={`/trade/${market}`} kind="act" size="l" full className="mt-3"><span data-testid="launch-trade">Trade it</span></ButtonLink>
         <p className="mb-1 mt-4 text-soft">Share it: you earn when it is traded.</p>
         <TextField testid="done-link" readOnly aria-label="Link to your market" value={link} onChange={() => {}} onFocus={(e) => e.currentTarget.select()} />
