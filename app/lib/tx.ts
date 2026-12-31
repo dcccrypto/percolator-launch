@@ -666,9 +666,11 @@ async function checkSufficientBalance(
   payer: PublicKey,
   feeEstimate: FeeEstimate,
   accountCreationLamports: number = 0,
+  /** the payer's balance where it was asked for already */
+  asked?: Promise<number>,
 ): Promise<void> {
   try {
-    const balance = await connection.getBalance(payer);
+    const balance = await (asked ?? connection.getBalance(payer));
     // Add 10% buffer for potential fee fluctuations, plus the exact rent this
     // tx will pay to create an account (0 for a plain trade — never over-charge
     // it), plus MIN_SOL_BALANCE_LAMPORTS as extra headroom on ONLY the
@@ -1109,6 +1111,9 @@ async function sendTxRun({
       // here never opens the wallet, and a green one is not simulated a second time.
       // The fee is asked for beside the simulation, not after it: neither needs the other, and the wallet opens a read earlier. It never rejects (getPriorityFee falls back)
       const feeAhead = attempt === 0 && computeUnitsFromSim ? getPriorityFee(connection) : null;
+      // The balance likewise: what it is compared with needs the simulation's units, reading it does not. Its failure is looked at where it is used
+      const balanceAhead = attempt === 0 && computeUnitsFromSim ? (async () => connection.getBalance(feePayer))() : undefined;
+      balanceAhead?.catch(() => {});
       let gateGreen = false;
       if (computeUnitsFromSim) {
         const g = await simulateForGate(connection, feePayer, healedInstructions);
@@ -1119,7 +1124,7 @@ async function sendTxRun({
           const rentLamports = getAccountCreationLamports(instructions);
           if (rentLamports > 0) {
             const fees = estimateFees(signedComputeUnitLimit(g.consumed, computeUnitsFromSim), PRIORITY_FEE_FALLBACK, 1 + signers.length);
-            await checkSufficientBalance(connection, wallet.publicKey, fees, rentLamports);
+            await checkSufficientBalance(connection, wallet.publicKey, fees, rentLamports, balanceAhead);
           }
           throw new SimulationRefusal(g.err, g.logs, g.simulated);
         }
@@ -1143,7 +1148,7 @@ async function sendTxRun({
         // init/first-deposit's InitPortfolio) — a plain trade's instructions
         // contain no CreateAccount ix, so this is 0 and behavior is unchanged.
         const accountCreationLamports = getAccountCreationLamports(instructions);
-        balanceCheckPromise = checkSufficientBalance(connection, wallet.publicKey, fees, accountCreationLamports);
+        balanceCheckPromise = checkSufficientBalance(connection, wallet.publicKey, fees, accountCreationLamports, balanceAhead);
       }
 
       // PERC-8388: Strip any Lighthouse assertion instructions that may have been
