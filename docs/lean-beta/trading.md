@@ -4,18 +4,20 @@ Everything here is on Solana devnet, with test money. Nothing here is advice.
 
 ## One amount
 
-You type an **Amount** and choose the leverage. There is no separate account to fill first. The order box shows:
+You type an **Amount** and choose the leverage. There is no separate account to fill first. The slider under **Amount**, or **25%**, **50%**, **75%** and **All**, fill in a share of the money you can use. The order box shows:
 
 | Line | What it means |
 |---|---|
 | **Position** | How large the position is |
 | **You get in at** | The price your order is expected to fill at |
 | **Cost to open** | How much worse than the price now that is, fee included. It can be more than the spread, the size cost and the fee under it: the order fills from the market's own price or the price servers', whichever is worse for you, and that can be off the price now |
-| **Liquidation at** | The price at which your position is closed. A small position with enough money behind it can have none: the box then says **Liquidation price** none |
+| **Liquidation at** | The price at which your position is closed. A small position with enough money behind it can have none: the box then says **Liquidation price** None |
 | **Leaves your wallet** | The USDC your wallet will show, fees included |
 | **You pay at most** / **You get at least** (under **More about this order**) | A worse price than this is refused |
 
 Your first order in a market also takes a little SOL for your account there. Most of it comes back. The price can move until the order fills.
+
+On a computer the chart has drawing tools at its left. Their arrow hides them.
 
 ## Costs
 

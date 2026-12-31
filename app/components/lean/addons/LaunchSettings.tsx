@@ -121,7 +121,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
     <div className="[&_button[aria-controls]]:!min-h-0 max-sm:[&_[role=note]]:w-56">
       <div className="grid grid-cols-2 gap-x-3 gap-y-6 py-4 md:grid-cols-3">
         <Dial testid="dial-buffer" helpAlign="right" label="Insurance fund" unit="USDC" stops={BUFFER_STOPS} value={dialValue(buf)} disabled={busy} onChange={(v) => setBuf(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`}
-          help={<span data-testid="launch-buffer-effect">Pays first when a trader owes more than they have. If losses use it up, the market closes and everyone is settled. {split ? `It gets ${pct(split.bufferBps)} of the fees, and you can take your part out ${slotsToText(split.bufDelay > split.bufCooldown ? split.bufDelay : split.bufCooldown)} after you ask.` : "It gets a part of the fees."}</span>}>
+          help={<span data-testid="launch-buffer-effect">Pays first when a trader owes more than they have. If losses use it up, the market closes and everyone is settled. {split ? `It gets ${pct(split.bufferBps)} of the fees.` : "It gets a part of the fees."} What you put in at launch stays in while the market runs, a rule of this site for now.{split ? ` What it is worth above that you can ask for, and take out ${slotsToText(split.bufDelay > split.bufCooldown ? split.bufDelay : split.bufCooldown)} later.` : ""}</span>}>
           <Grouped text={buf}><input data-testid="launch-buffer" aria-label="Insurance fund in USDC" inputMode="decimal" autoComplete="off" className={amountField(buf)} disabled={busy} value={buf} onChange={(e) => setBuf(ungrouped(e.target.value))} /></Grouped>
         </Dial>
         <Dial testid="dial-spread" label="Spread" stops={SPREAD_STOPS} value={spreadBps} disabled={busy} onChange={setSpread} say={(v) => `${v / 100} percent`}
@@ -162,7 +162,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
             </dd>
           )}
         </Tile>
-        <Tile label="Leverage" testid="launch-leverage" className="border-line max-sm:col-span-2 max-sm:border-t sm:border-l" help={<span data-testid="launch-ladder-why">Every market opens at {lev(dials.lLaunch)}. Each trade adds 1×, at most one step in {slotsToText(dials.epochSlots)}, up to what your vault allows. Without trades our servers add the steps, about every 15 minutes. If losses take the vault under a step, the leverage falls back at once.</span>}>
+        <Tile label="Leverage" testid="launch-leverage" className="border-line max-sm:col-span-2 max-sm:border-t sm:border-l" help={<span data-testid="launch-ladder-why">Every market opens at {lev(dials.lLaunch)}. Each trade adds 1×, at most one step in {slotsToText(dials.epochSlots)}, up to what your vault allows. Without trades it can stay lower than your vault allows. If losses take the vault under a step, the leverage falls back at once.</span>}>
           <dd><Stairs steps={steps} reach={reach} /></dd>
           <dd data-testid="launch-ladder" className="mt-2 text-label text-ink">
             Opens at {lev(dials.lLaunch)}{trades > 0 ? `, ${lev(reach)} after ${trades} trade${trades === 1 ? "" : "s"}.` : "."}{next ? ` ${lev(next.x100)} needs ${dollars(Number(next.from / U))}.` : reach === dials.lLaunch ? " Your cap." : ""}

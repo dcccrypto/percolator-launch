@@ -144,4 +144,8 @@ describe("how much traders can hold, in words", () => {
   it("the fund closes the market when losses use it up, not when it was taken out", () => {
     open(); expect(text("launch-buffer-effect")).toContain("Pays first when a trader owes more than they have. If losses use it up, the market closes and everyone is settled."); expect(text("launch-buffer-effect")).not.toContain("runs out");
   });
+  it("says the creator's starting stake stays in while the market runs, and promises no timed leverage step", () => {
+    open(); expect(text("launch-buffer-effect")).toContain("What you put in at launch stays in while the market runs, a rule of this site for now."); expect(text("launch-buffer-effect")).not.toContain("your part out");
+    expect(text("launch-ladder-why")).not.toContain("15 minutes");
+  });
 });
