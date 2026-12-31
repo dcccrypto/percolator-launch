@@ -52,17 +52,17 @@ export async function mayTake(ctx: AddonsContext, wallet: PublicKey, s: StakeVie
   if (keep > 0n && askedWorth(row) > freeWorth(row, keep)) throw new Error(askedTooMuch(hold));
 }
 /**
- * The receipts whose ready withdrawal the panel offers: the header says "can be withdrawn" of these only. Until it is read, of none
+ * The receipts whose ready withdrawal the panel offers: the header says "can be withdrawn" of these only. Until it is read, of none; nor of one that is worth nothing, or that reads nothing because its market could not be read
  */
 export function useStakeOffered(ctx: AddonsContext | null, wallet: PublicKey, rows: readonly HeldStake[]): ReadonlySet<string> {
-  const ready = rows.filter((s) => bufferState(s).at === "ready"), me = wallet.toBase58();
+  const ready = rows.filter((s) => s.worth > 0n && bufferState(s).at === "ready"), me = wallet.toBase58();
   const can = !!ctx?.dep?.risk;
   const r = useSWR(can && ready.length ? ["stake-offered", me, ...ready.map((s) => `${s.address.toBase58()}:${s.request!.shares}`)] : null, async () => {
     const out = new Set<string>();
     for (const id of new Set(ready.map((s) => s.pool.market.toBase58()))) {
       // a market that cannot be read is left out, and no other one with it
       const mine = rows.filter((s) => s.pool.market.toBase58() === id), kept = await readHold(ctx!, mine[0]!.pool.market, wallet).then((h) => keptNow(!!h, wallet, mine)).catch(() => null);
-      mine.forEach((s, i) => { if (s.lock ? s.lock.at === "free" : kept && (kept[i] === 0n || askedWorth(s) <= freeWorth(s, kept[i]!))) out.add(s.address.toBase58()); });
+      mine.forEach((s, i) => { if (!ready.includes(s)) return; if (s.lock ? s.lock.at === "free" : kept && (kept[i] === 0n || askedWorth(s) <= freeWorth(s, kept[i]!))) out.add(s.address.toBase58()); });
     }
     return out;
   }, { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });

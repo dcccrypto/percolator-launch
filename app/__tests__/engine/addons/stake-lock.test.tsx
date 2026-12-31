@@ -100,6 +100,11 @@ describe("a stake in a lock, in the panel", () => {
     const free = stake(200n, FREE, 200n * U), held = stake(200n, LOCKED, 200n * U); let got: ReadonlySet<string> = new Set(); const Probe = () => { got = useStakeOffered(ours, wallet, [free, held] as never); return null; };
     render(<SWRConfig value={{ provider: () => new Map() }}><Probe /></SWRConfig>); await waitFor(() => expect([...got]).toEqual([free.address.toBase58()]));
   });
+  it("... nor one that reads nothing: used up, or its market could not be read", async () => {
+    const free = stake(200n, FREE, 200n * U), empty = [{ ...stake(200n, FREE, 200n * U), worth: 0n }, { ...stake(200n, FREE, 200n * U), worth: 0n, unsure: true }];
+    for (const ctx of [ours, {}]) { let got: ReadonlySet<string> = new Set(); const Probe = () => { got = useStakeOffered(ctx as never, wallet, [...empty, free] as never); return null; };
+      render(<SWRConfig value={{ provider: () => new Map() }}><Probe /></SWRConfig>); await waitFor(() => expect([...got]).toEqual([free.address.toBase58()])); cleanup(); }
+  });
 });
 
 describe("the insurance fund of a market, for everybody", () => {

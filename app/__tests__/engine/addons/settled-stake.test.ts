@@ -66,6 +66,10 @@ describe("a request to leave a fund, and fees that came in after it", () => {
     const w = world(STATUS.ACTIVE), [s] = await readBuffers(w.ctx, w.owner), [got] = await asTheyPayNow(w.ctx, [s!], () => {});
     expect(got).not.toHaveProperty("unsure");
   });
+  it("nor is one whose market is gone: that is an answer, and nothing is tried again for it", async () => {
+    const w = world(STATUS.ACTIVE), [s] = await readBuffers(w.ctx, w.owner); (w.ctx as { conn: { getMultipleAccountsInfo: (k: PublicKey[]) => Promise<null[]> } }).conn.getMultipleAccountsInfo = async (k) => k.map(() => null);
+    let unread = 0; expect(await asTheyPayNow(w.ctx, [s!], () => { unread++; })).toEqual([s]); expect(unread).toBe(0);
+  });
 });
 
 /** the accounts of a stake on devnet. Set on them: all of it asked for at what it is worth, the waiting time over, 2 % of fees since, and the market's status */
