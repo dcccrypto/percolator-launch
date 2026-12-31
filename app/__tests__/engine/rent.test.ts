@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { rentFor, rentFloor, resetRentCache } from "@/lib/engine/rent";
+import { Keypair } from "@solana/web3.js";
+import { balanceAt, lamportsSaid, rentFor, rentFloor, resetRentCache } from "@/lib/engine/rent";
 
 const conn = (f: (n: number) => Promise<number>) => ({ getMinimumBalanceForRentExemption: vi.fn(f) });
 
@@ -32,6 +33,22 @@ describe("rentFor: web3.js returns 0 on an RPC error; a 0-lamport createAccount 
     expect(await rentFor(conn(async () => -5), 100)).toBe(rentFloor(100));
   });
 
+  it("the chain's answer under the app's own rate is taken as it is (devnet, 31 Dec: 2,575 a byte)", async () => {
+    expect(await rentFor(conn(async () => 332_175), 1)).toBe(332_175);
+  });
+
+  it("an answer above twice the known rate is not taken, and not asked for again", async () => {
+    const c = conn(async () => 1e12);
+    expect(await rentFor(c, 1)).toBe(rentFloor(1));
+    expect(c.getMinimumBalanceForRentExemption).toHaveBeenCalledTimes(1);
+  });
+
+  it("a balance that is below nothing or not a whole number is refused; a good one is passed on", async () => {
+    const at = Keypair.generate().publicKey;
+    for (const v of [-1, 0.5, NaN, Infinity]) expect(() => lamportsSaid(v, at)).toThrow(/ask another node/);
+    expect(await balanceAt({ getBalance: async () => 7 }, at, "confirmed")).toBe(7);
+  });
+
   it("a good answer is kept for the session (no second RPC call)", async () => {
     const c = conn(async () => 1_030_000);
     expect(await rentFor(c, 272)).toBe(1_030_000);
@@ -45,10 +62,12 @@ describe("rentFor: web3.js returns 0 on an RPC error; a 0-lamport createAccount 
   });
 });
 
-describe("every engine createAccount funds through rentFor", () => {
-  const walk = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : p.endsWith(".ts") ? [p] : []; });
-  it("no engine file calls getMinimumBalanceForRentExemption directly (web3.js answers 0 on an RPC error)", () => {
-    const bad = walk(join(__dirname, "../../lib/engine")).filter((f) => !f.endsWith("rent.ts") && /getMinimumBalanceForRentExemption\(/.test(readFileSync(f, "utf8")));
-    expect(bad).toEqual([]);
+describe("every place asks for rent through rentFor", () => {
+  const walk = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(p) ? [p] : []; });
+  // app/api/mobile: the mobile app is dropped, its route is as it was
+  it("no file asks a node for rent directly (web3.js answers 0 on an RPC error)", () => {
+    const root = join(__dirname, "../.."), files = ["app", "components", "hooks", "lib"].flatMap((d) => walk(join(root, d)));
+    const bad = files.filter((f) => !f.endsWith("lib/engine/rent.ts") && !f.includes("/api/mobile/") && readFileSync(f, "utf8").split("\n").some((l) => !/^\s*(\*|\/\/)/.test(l) && /getMinimumBalanceForRentExempt(ion|Mint)?\(/.test(l)));
+    expect(bad.map((f) => f.slice(root.length + 1))).toEqual([]);
   });
 });

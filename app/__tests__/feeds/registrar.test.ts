@@ -8,6 +8,7 @@ import { createFeedTx, deriveFeedLog, policyHash, wakeFeedTx } from "@/lib/feeds
 import { RULES, seenBy, type PoolFact, type RuleConfig, type Stays } from "@/lib/feeds/rules";
 import { namedPools } from "@/lib/feeds/by-name";
 import { feedEventsInMemo, FLAGS, memoText, type FeedEvent } from "@/lib/feeds/user-policy";
+import { resetRentCache } from "@/lib/engine/rent";
 import { Chain, FEED_RENT, HOUR, NOW, World, key } from "./world";
 
 let w: World, c: Chain, t = NOW;
@@ -32,10 +33,17 @@ describe("creating a feed", () => {
     expect(await registerFeed(deps(), mint, "1.1.1.1")).toMatchObject({ status: "ready", feed, oiCapUsd: 200 });
     expect(c.sent).toHaveLength(1);
   });
-  it.each([["nothing", 0], ["a huge figure", 1e12]])("the node answers the rent question with %s: a start pays its ticket the known minimum", async (_, said) => {
+  it.each([["nothing", 0], ["a huge figure", 1e12]])("the node answers the rent question with %s: a start pays its ticket the app's own rate", async (_, said) => {
+    resetRentCache(); // a figure that an earlier row was told is kept
     const { mint } = w.add({ pools: [{ liq: 150_000 }] }), conn = { ...c.conn, getMinimumBalanceForRentExemption: async () => said } as unknown as Connection;
     expect(await registerFeed(deps({ conn }), mint, "1.1.1.1")).toMatchObject({ status: "created" });
     expect(c.sent[0]!.tx.instructions.filter((i) => i.programId.equals(SystemProgram.programId) && i.data.readUInt32LE(0) === 2).map((i) => Number(i.data.readBigUInt64LE(4)))).toEqual([129 * 5_080]);
+  });
+  it("a balance below nothing for the address of a feed is refused: nobody is asked to pay for it", async () => {
+    const { mint } = w.add({ pools: [{ liq: 150_000 }] });
+    c.fund(mint, -5_000_000_000);
+    await expect(ask(deps(), mint, "1.1.1.1")).rejects.toThrow(/ask another node/);
+    expect(c.sent).toHaveLength(0);
   });
   it("offers 2 % instead of 1 % for a wild day, a young token or unknown price history, and asks for the history only when the age does not settle it", async () => {
     const quoted = async (bars: number[][] | "down" | undefined, ageH = 1000) => {

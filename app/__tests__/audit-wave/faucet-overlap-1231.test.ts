@@ -77,11 +77,15 @@ describe("claims that overlap on many servers", () => {
     ticketsDown = true; const w = fresh(), r = await overlap(Array.from({ length: 12 }, () => ({ wallet: w, ip: "198.51.100.7" })));
     expect([ok(r), landed.length]).toEqual([0, 0]); expect(r[0]).toMatchObject({ ok: false, status: 503 });
   });
-  it.each([["nothing", 0], ["a huge figure", 1e11]])("the node answers the rent question with %s: one grant for a wallet, and every ticket gets the known minimum", async (_, said) => {
+  it.each([["nothing", 0], ["a huge figure", 1e11]])("the node answers the rent question with %s: one grant for a wallet, and every ticket gets the app's own rate", async (_, said) => {
     rentSaid = said; const w = fresh(), r = await overlap(Array.from({ length: 5 }, (_, i) => ({ wallet: w, ip: `198.51.100.${i}` })));
     expect([ok(r), landed.length]).toEqual([1, 1]);
     const tickets = landed[0]!.instructions.filter((i) => i.programId.equals(SystemProgram.programId) && i.data.readUInt32LE(0) === 9).map((i) => i.keys[0]!.pubkey.toBase58());
     expect(tickets.map((a) => paidTo(landed[0]!, a))).toEqual([129 * 5_080, 129 * 5_080, 129 * 5_080]);
+  });
+  it("a balance below nothing: nothing is sent", async () => {
+    const w = fresh(); sol.set(w, -5_000_000_000); const r = await overlap([{ wallet: w, ip: "198.51.100.1" }]);
+    expect(r[0]).toMatchObject({ ok: false, status: 503 }); expect(landed).toHaveLength(0);
   });
   it("the claim that loses takes no ticket: one grant, three tickets", async () => {
     const w = fresh(); await overlap([{ wallet: w, ip: "198.51.100.1" }, { wallet: w, ip: "198.51.100.2" }]); const before = taken.size; expect(landed).toHaveLength(1); expect(before).toBe(3);

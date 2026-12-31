@@ -13,6 +13,11 @@ const k = () => Keypair.generate().publicKey, later = () => { let go!: () => voi
 const pool = { program: k(), cfg: k(), percolator: k(), dex: k(), market: k(), lpPortfolio: k(), rcPda: k() };
 
 describe("the first deposit", () => {
+  it("a balance below nothing for the address of a new seat is refused: nothing is put in front of the wallet", async () => {
+    resetRentCache(); const paid = { programId: k(), keys: [], data: Buffer.alloc(0) };
+    const ctx = { conn: { getAccountInfo: async () => null, getSlot: async () => 100, getBalance: async () => -5_000_000_000, getMinimumBalanceForRentExemption: async () => 1_000_000 }, lean: { client: { deposit: async () => [paid] }, quoteTokenAccount: async () => k() } } as never;
+    await expect(planEnter({ ctx, pool, wallet: k(), amount: 5_000_000n, key: k() })).rejects.toThrow(/ask another node/);
+  });
   it("the rent and the vault are read side by side, and the deposit goes into the account that the same transaction makes", async () => {
     resetRentCache(); const rent = later(), into: string[] = [], paid = { programId: k(), keys: [], data: Buffer.alloc(0) };
     const ctx = { conn: { getAccountInfo: async () => null, getSlot: async () => 100, getBalance: async () => 0, getMinimumBalanceForRentExemption: async () => { await rent.p; return 1_000_000; } }, lean: { client: { deposit: async (a: { portfolio: { toBase58(): string } }) => { into.push(a.portfolio.toBase58()); return [paid]; } }, quoteTokenAccount: async () => k() } } as never;
