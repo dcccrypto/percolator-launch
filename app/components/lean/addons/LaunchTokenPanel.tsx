@@ -13,7 +13,7 @@ import { CreateStart, type LatestLaunch } from "./CreateStart";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button, Card, Fact, Facts, Help, Notice } from "@/components/lean/kit";
 import { NO_END, START_RULE, START_STAYS } from "@/lib/engine/addons/views/start-money";
-import { STAKE_BACK } from "@/lib/engine/addons/views/opening-stake";
+import { STAKE_RULE } from "@/lib/engine/addons/views/opening-stake";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useOfWallet } from "@/hooks/lean/useOfWallet";
 import { useTokenLaunch } from "@/hooks/lean/addons/useTokenLaunch";
@@ -252,7 +252,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
                   {T.busy && <Fact label="Vault">{usdc(choices.lpAmount)} USDC</Fact>}
                   <Fact label="Incl. insurance" sub="can be lost, like the vault; stays in while the market runs, a rule of this site for now">{usdc(choices.bufAmount)} USDC</Fact>
                 </Facts>
-                {!T.busy && <p data-testid="launch-start-stays" className="mt-2 text-label text-soft">{START_STAYS} {NO_END} <Help label="when it comes back">{START_RULE} What is above it you can take out while nobody has a position. {STAKE_BACK}</Help></p>}
+                {!T.busy && <p data-testid="launch-start-stays" className="mt-2 text-label text-soft">{START_STAYS} {NO_END} <Help label="when it comes back">{START_RULE} What is above it you can take out while nobody has a position. {STAKE_RULE}</Help></p>}
               </div>}
               {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</p> : null}
               {!T.busy && T.offer?.phase === "ready" && reasons.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-warn">{reasons.map((p) => <li key={p}>{p}</li>)}</ul>}

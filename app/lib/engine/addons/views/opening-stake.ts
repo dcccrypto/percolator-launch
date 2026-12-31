@@ -1,47 +1,84 @@
 /**
- * What the creator of a market started it with in its insurance fund. The market opened on it, so this site does not offer it back while the market runs; what is in the fund on top of it can
- * leave. This is a rule of this site for now, not of the programs: they hold one receipt with shares and pay its owner. The amount is read from the recorded history (the indexer), as the
- * creator's first deposit into that market's fund. What cannot be read is not guessed: then none of the creator's stake in that market is offered, and the page says so.
+ * What the creator of a market started it with in its insurance fund: this site does not offer it back while the market runs. A rule of this site for now, not of the programs, which hold one
+ * receipt with shares and pay its owner.
+ *
+ * Nothing is taken from a list, because a list can come back short and what it leaves out is not thereby free. Whether the rule holds is read from two accounts by their addresses: the market's
+ * settings at (market, this wallet), which only that wallet can have made, and the market itself. How much it holds is an amount of money, the wallet's first deposit into the fund in the recorded
+ * history (the indexer), as for the money a vault is started with (start-money.ts). What cannot be read is not guessed: then nothing of the stake is offered, and the page says so.
  */
+import { PublicKey } from "@solana/web3.js";
+import { STATUS, companions, parseMarket } from "@percolator/lean";
 import { indexerUrl } from "../../indexer-url";
+import type { AddonsContext } from "../context";
+import { endSlots } from "../seat/way-out";
 
-/** what the wallet's stake in a market is to the rule: not held by it | the creator's, market running | the creator's, ended with positions open | the market is not read yet */
-export type Own = false | "runs" | "ending" | "unread";
+/** does the rule hold in this market for this wallet: no | the market runs | it has ended and positions are open */
+export type Hold = false | "runs" | "ending";
+/** the same before and after the read */
+export type Own = Hold | "unread";
 
-const until = (own: Own) => (own === "ending" ? "until every position is settled" : "while the market runs");
+type Core = Pick<ReturnType<typeof parseMarket>, "status" | "oiLong" | "oiShort" | "rawBasisLong" | "rawBasisShort" | "activeLegs" | "lastOracleSlot">;
+/**
+ * `made`: the wallet's settings are at the address of (market, wallet). `m`: the market, null = gone. Free: not the wallet's or never opened (no settings), gone, settled; and, with no position
+ * open, ended or without a price for a day.
+ */
+export function holdOf(made: boolean, m: Core | null, slot: bigint): Hold {
+  if (!made || !m || m.status >= STATUS.RESOLVED) return false;
+  const none = !(m.oiLong > 0n || m.oiShort > 0n || m.rawBasisLong > 0n || m.rawBasisShort > 0n || m.activeLegs > 0n);
+  if (m.status !== STATUS.ACTIVE) return none ? false : "ending";
+  return none && slot - m.lastOracleSlot > endSlots() ? false : "runs";
+}
+export async function readHold(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<Hold> {
+  const risk = ctx.dep.risk?.program; if (!risk) return false; // no program that could hold a market's settings: no market of anybody's here
+  const [settings] = companions.riskController.deriveRiskCfg(risk, market, wallet);
+  const [[made, account], slot] = await Promise.all([ctx.conn.getMultipleAccountsInfo([settings, market], "confirmed"), ctx.conn.getSlot("confirmed")]);
+  let m: Core | null = null;
+  // as the market list takes it (rc.ts MarketGone): no account of the program, or one that is no longer a market, is a closed market
+  if (account?.owner.equals(ctx.lean.deployment.programs.percolator)) { try { m = parseMarket(Buffer.from(account.data)); } catch { m = null; } }
+  return holdOf(!!made?.owner.equals(risk), m, BigInt(slot));
+}
+
+const until = (own: Own) => (own === "ending" ? "until the positions are closed or the market is settled" : "while the market runs");
+/** when it stays in and when it comes back, the same everywhere it is said in full */
+const WHEN = "while the market runs, and after it ends until it is settled or no position is open. After a day without a price, with no position open, it can be asked back too";
 export const staysLine = (kept: string, own: Own): string => `${kept} stays in ${until(own)}. A rule of this site for now.`;
-export const STAYS_HELP = "This site keeps the stake you started this market with in its insurance fund, with what it earns, while the market runs and while an ended market still has open positions. This is a rule of this site for now: the program does not hold it.";
+export const STAYS_HELP = `This site keeps as much in this insurance fund as you started the market with, ${WHEN}. A rule of this site for now: the program does not hold it.`;
 export const askedTooMuch = (own: Own): string => `You asked for more than this site offers ${until(own)}. Press Keep staking. A rule of this site for now.`;
-/** before a launch, after what is said of when the starting money comes back (start-money.ts START_RULE) */
-export const STAKE_BACK = "Your insurance stake comes back then too, once nobody holds a position.";
+/** said before a launch */
+export const STAKE_RULE = `What you start with in the insurance fund stays in ${WHEN}. A rule of this site for now.`;
 export const OPENING_READING = "Reading what you started with. Nothing is offered until then.";
 export const OPENING_UNREAD = "What you started with could not be read, so none of this stake is offered now. This page asks again on its own.";
-export const MARKET_UNREAD = "Reading the market. Nothing is offered until then.";
+export const MARKET_UNREAD = "The market is not read yet. Nothing is offered until it is.";
 
-/** the first deposit of a fund leaves this many shares behind for good; the others are one for each unit of USDC */
+/** the first deposit of a fund leaves this many shares behind for good, worth as many millionths of a dollar as they cost */
 const LEFT_BEHIND = 1_000n;
 /** the longest list the indexer gives. As many rows as this may not hold the first deposit any more */
 const MOST = 1000;
 interface Deposit { amount?: string | number | null; slot?: string | number | null; ix_index?: number | null; actor?: string | null; slab_address?: string | null }
 
-/** the shares of the creator's first deposit; null = the history does not say */
-export function openingShares(rows: readonly Deposit[], market: string, creator: string): bigint | null {
-  const own = rows.filter((r) => r.actor === creator && r.slab_address === market && r.slot != null && /^\d+$/.test(String(r.amount)));
-  if (!own.length || rows.length >= MOST) return null;
+/** what the creator started with: the money of the first deposit. "none": the history holds no deposit of theirs; null: it does not say */
+export function openingAmount(rows: readonly Deposit[], market: string, creator: string): bigint | "none" | null {
+  if (rows.length >= MOST) return null;
+  const own = rows.filter((r) => r.actor === creator && r.slab_address === market);
+  if (!own.length) return "none";
+  if (own.some((r) => r.slot == null || !/^\d+$/.test(String(r.amount)))) return null;
   const amount = BigInt(own.reduce((a, b) => ((Number(b.slot) - Number(a.slot) || (b.ix_index ?? 0) - (a.ix_index ?? 0)) < 0 ? b : a)).amount!);
   return amount > LEFT_BEHIND ? amount - LEFT_BEHIND : 0n;
 }
-export async function readOpening(market: string, creator: string, f: typeof fetch = fetch): Promise<bigint | null> {
+export async function readOpening(market: string, creator: string, f: typeof fetch = fetch): Promise<bigint | "none" | null> {
   const base = indexerUrl(); if (!base) return null;
   const r = await f(`${base}/lean/events?market=${market}&actor=${creator}&kind=buffer_deposit&limit=${MOST}`, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
   if (!r.ok) throw new Error(`indexer HTTP ${r.status}`);
   const j = (await r.json()) as { events?: unknown };
   if (!Array.isArray(j.events)) throw new Error("not a list");
-  return openingShares(j.events as Deposit[], market, creator);
+  return openingAmount(j.events as Deposit[], market, creator);
 }
-/** the shares of each receipt that stay; `opening` null = not known: then all of them */
-export function sharesKept(held: readonly bigint[], opening: bigint | null): bigint[] {
-  if (opening === null) return [...held];
-  let left = opening;
-  return held.map((h) => { const k = h < left ? h : left; left -= k; return k; });
+/**
+ * The money of each of the wallet's receipts in one fund that stays in: what is left of `opening` after the others have held their part. `asked`: what a receipt's request is taking out, which
+ * holds nothing. The answer does not turn on the order of the receipts. `opening` null = not known: all of it.
+ */
+export function keptOf(rows: readonly { worth: bigint; asked: bigint }[], opening: bigint | null): bigint[] {
+  if (opening === null) return rows.map((r) => r.worth);
+  const stays = rows.reduce((a, r) => a + r.worth - r.asked, 0n);
+  return rows.map((r) => { const k = opening - (stays - (r.worth - r.asked)); return k <= 0n ? 0n : k < r.worth ? k : r.worth; });
 }

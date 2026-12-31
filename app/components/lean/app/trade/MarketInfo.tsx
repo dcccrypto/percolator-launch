@@ -14,11 +14,11 @@ import { SIZE_COST, sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
 import { CLOSING, OTHERS_CLOSE } from "@/lib/engine/addons/seat/words";
 import { tokenQtyText, tokensPer } from "@/lib/engine/per-token";
 import { POOL_LOOK_LINE } from "@/lib/engine/addons/views/user-price";
-import { closeLineOf, listIncomplete, type MarketItem } from "@/lib/engine/addons/views/read";
+import { closeLineOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { BufferAdd } from "../../addons/BufferPanel";
 import { EnableTradingBox } from "@/components/lean/addons/MarketLimitsPanel";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
-import { holdsOpening, type useOrderedMarkets } from "../shared";
+import type { useOrderedMarkets } from "../shared";
 import { withinCore } from "../../addons/seat-ticket/pool";
 import { Button, Fact, Facts, Icon, ring } from "../../kit";
 import { MarketAddresses } from "./MarketAddresses";
@@ -86,7 +86,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           </div>
         )}
         </div>
-        {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} own={holdsOpening(it, w.publicKey ?? null, listIncomplete(m.items))} /> : null}
+        {ctx && it.record ? <BufferAdd ctx={ctx} wallet={w.publicKey ?? null} market={it.address} balance={acct.tokenBalance} /> : null}
         <MarketAddresses it={it} />
       </details>
     </div>

@@ -1,108 +1,98 @@
-// @vitest-environment happy-dom
-/** What a creator put into the insurance fund at the launch stays in while the market runs; what was added later can leave. */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { SWRConfig } from "swr";
-import { Keypair } from "@solana/web3.js";
+// @vitest-environment node
+/** What a creator started a market with stays in its insurance fund while the market runs: the rule itself. What the pages show of it is in stake-stays.test.tsx. */
+import { describe, expect, it, vi } from "vitest";
+import { Keypair, PublicKey } from "@solana/web3.js";
+import { companions } from "@percolator/lean";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], asked: [] as unknown[], events: [] as unknown[] | null }));
-vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), readStake: async () => ({ stake: h.stakes[0] }), poolRequestIxs: async (_c: unknown, _k: unknown, a: { shares?: bigint }) => { h.asked.push(a.shares ?? "all"); return []; } }));
-vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.stakes }));
+const h = vi.hoisted(() => ({ stake: null as unknown, asked: [] as bigint[] }));
+vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), parseMarket: () => ({ status: 0, oiLong: 1n, oiShort: 1n, rawBasisLong: 1n, rawBasisShort: 1n, activeLegs: 1n, lastOracleSlot: 1_000n }),
+  readStake: async () => ({ stake: h.stake }), poolRequestIxs: async (_c: unknown, _k: unknown, a: { shares?: bigint }) => { h.asked.push(a.shares!); return []; } }));
 vi.mock("@/lib/engine/indexer-url", () => ({ indexerUrl: () => "https://history.test" }));
-vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
-vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<unknown>) => { await plan(); return { signature: "s" }; } }));
-import { BufferPanel } from "@/components/lean/addons/BufferPanel";
-import { holdsOpening, openingHeld } from "@/components/lean/app/shared";
-import { openingItem } from "@/lib/engine/addons/launcher/just-launched";
-import { visibleItems } from "@/lib/engine/addons/views/read";
-import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
-import { askProblem } from "@/lib/engine/addons/buffer";
-import type { Own } from "@/lib/engine/addons/views/opening-stake";
-import { openingShares, sharesKept } from "@/lib/engine/addons/views/opening-stake";
+import { askProblem, freeWorth, planBufferAsk } from "@/lib/engine/addons/buffer";
+import { holdOf, keptOf, openingAmount, readHold, readOpening } from "@/lib/engine/addons/views/opening-stake";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), U = 1_000_000n, M = market.toBase58(), W = wallet.toBase58();
-const ctx = { conn: {}, dep: {}, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex: key() } } } as never;
-const stake = (dollars: bigint, asked?: bigint) => { const shares = dollars * U - 1_000n; return { address: key(), receipt: { shares }, pool: { market, withdrawDelaySlots: 150n, cooldownSlots: 0n, slot: 1_000n, cash: dollars * U, money: dollars * U, pool: { totalShares: dollars * U } }, worth: shares, cooldownUntil: 0n, request: asked === undefined ? null : { shares: asked, most: asked, unlockSlot: 900n } }; };
 const paid = (amount: bigint, slot: number, o: object = {}) => ({ amount: `${amount}`, slot, actor: W, slab_address: M, ...o });
-const show = (own: Own) => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferPanel ctx={ctx} wallet={wallet} market={market} own={own} /></SWRConfig>);
-beforeEach(() => { h.stakes = []; h.asked = []; h.events = []; __forgetTypedForTest(); vi.stubGlobal("fetch", async () => (h.events ? new Response(JSON.stringify({ events: h.events })) : new Response("", { status: 500 }))); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-const settled = () => new Promise((r) => setTimeout(r, 40));
+const none = { oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, activeLegs: 0n }, open = { oiLong: 3n, oiShort: 3n, rawBasisLong: 3n, rawBasisShort: 3n, activeLegs: 2n };
+const at = (o: object) => ({ status: 0, lastOracleSlot: 1_000n, ...open, ...o });
+const DAY = 100_000_000n;
 
-describe("the opening stake in the panel", () => {
-  it("is not offered back, and the words say what the site does and whose rule it is", async () => {
-    h.stakes = [stake(200n)]; h.events = [paid(200n * U, 5)]; show("runs");
-    await waitFor(() => expect(screen.getByTestId("buffer-stays").textContent).toBe("$199.99 stays in while the market runs. A rule of this site for now.")); await settled();
-    expect(screen.queryByTestId("buffer-ask")).toBeNull(); expect(screen.getByTestId("buffer-worth").textContent).toContain("$199.99");
-    expect(screen.getByTestId("buffer-row").textContent).toContain("This is a rule of this site for now: the program does not hold it."); expect(document.body.innerHTML).not.toMatch(/locked/i); cleanup();
-    show("ending"); await waitFor(() => expect(screen.getByTestId("buffer-stays").textContent).toBe("$199.99 stays in until every position is settled. A rule of this site for now."));
+describe("when the rule holds", () => {
+  it("while the market runs: with or without positions, and without a price while somebody holds one", () => {
+    for (const m of [at({}), at(none)]) expect(holdOf(true, m, 1_010n)).toBe("runs");
+    expect(holdOf(true, at({}), DAY)).toBe("runs");
+    for (const one of Object.keys(open)) expect(holdOf(true, at({ ...none, [one]: 1n }), DAY)).toBe("runs"); // any one trace of a position
   });
-  it("what the opening stake earned stays with it", async () => {
-    const s = stake(200n); h.stakes = [{ ...s, pool: { ...s.pool, cash: 210n * U, money: 210n * U }, worth: (s.receipt.shares * 210n) / 200n }]; h.events = [paid(200n * U, 5)]; show("runs");
-    await waitFor(() => expect(screen.getByTestId("buffer-stays").textContent).toContain("$209.99 stays in")); expect(screen.queryByTestId("buffer-ask")).toBeNull();
+  it("after it ended, while positions are open; never once it is settled", () => {
+    expect(holdOf(true, at({ status: 1 }), 1_010n)).toBe("ending"); expect(holdOf(true, at({ status: 1, ...none }), 1_010n)).toBe(false);
+    expect(holdOf(true, at({ status: 2 }), 1_010n)).toBe(false); expect(holdOf(true, at({ status: 3 }), 1_010n)).toBe(false);
   });
-  it("what was added later can leave: the box opens, and no more than that can be asked for", async () => {
-    h.stakes = [stake(300n)]; h.events = [paid(100n * U, 9), paid(200n * U, 5)]; show("runs");
-    await waitFor(() => expect(screen.getByTestId("buffer-stays").textContent).toContain("$199.99 stays in"));
-    expect(screen.getByTestId("buffer-row").textContent).toContain("What is above it can be withdrawn, 60 s after you ask.");
-    fireEvent.click(screen.getByTestId("buffer-ask")); fireEvent.click(screen.getByTestId("buffer-out-max")); fireEvent.click(screen.getByTestId("buffer-out-submit")); await waitFor(() => expect(h.asked).toEqual([100n * U]));
+  it("not without a price for a day and without a position; not of somebody else's or a never opened market; not of one that is gone", () => {
+    expect(holdOf(true, at(none), DAY)).toBe(false); expect(holdOf(false, at({}), 1_010n)).toBe(false); expect(holdOf(true, null, 1_010n)).toBe(false);
   });
-  it("without the history, or before the markets are read, nothing is offered, and the page says which", async () => {
-    h.stakes = [stake(300n)]; h.events = null; show("runs"); await waitFor(() => expect(screen.getByTestId("buffer-stays").textContent).toContain("could not be read, so none of this stake is offered now")); expect(screen.queryByTestId("buffer-ask")).toBeNull(); cleanup();
-    h.events = []; show("runs"); await waitFor(() => expect(screen.getByTestId("buffer-stays").textContent).toContain("could not be read")); expect(screen.queryByTestId("buffer-ask")).toBeNull(); cleanup();
-    show("unread"); await screen.findByTestId("buffer-row"); expect(screen.getByTestId("buffer-stays").textContent).toBe("Reading the market. Nothing is offered until then."); expect(screen.queryByTestId("buffer-ask")).toBeNull();
+  const RISK = key(), CORE = key(), ctx = (made: PublicKey | null, account: PublicKey | null = CORE) => ({ lean: { deployment: { programs: { percolator: CORE } } }, dep: { risk: { program: RISK } }, conn: {
+    getSlot: async () => 1_010, getMultipleAccountsInfo: async ([settings, a]: PublicKey[]) => [settings!.equals(companions.riskController.deriveRiskCfg(RISK, a!, wallet)[0]) && made ? { owner: made, data: Buffer.alloc(1) } : null, account ? { owner: account, data: Buffer.alloc(1) } : null],
+  } }) as never;
+  it("is read from the settings at the address of this market and this wallet, owned by their program, and from the market owned by the Core", async () => {
+    expect(await readHold(ctx(RISK), market, wallet)).toBe("runs");
+    expect(await readHold(ctx(RISK), market, key())).toBe(false); // another wallet's address holds nothing
+    expect(await readHold(ctx(key()), market, wallet)).toBe(false); // lamports sent to the address are no settings
+    expect(await readHold(ctx(RISK, key()), market, wallet)).toBe(false); expect(await readHold(ctx(RISK, null), market, wallet)).toBe(false);
+    expect(await readHold({ dep: {} } as never, market, wallet)).toBe(false); // a deployment without that program has no such market
   });
-  it("a request made earlier for the opening stake cannot be taken, only put back, and the row says why; one for the added part can be taken", async () => {
-    h.events = [paid(200n * U, 5)]; h.stakes = [stake(200n, 200n * U - 1_000n)]; show("runs"); await waitFor(() => expect(screen.getByTestId("buffer-stays").textContent).toBe("You asked for more than this site offers while the market runs. Press Keep staking. A rule of this site for now.")); await settled();
-    expect(screen.queryByTestId("buffer-take")).toBeNull(); expect(screen.getByTestId("buffer-keep")).toBeTruthy(); cleanup();
-    h.stakes = [stake(300n, 100n * U)]; show("runs"); expect(await screen.findByTestId("buffer-take")).toBeTruthy(); cleanup();
-    // the same request, once the market is settled or gone
-    h.stakes = [stake(200n, 200n * U - 1_000n)]; show(false); expect(await screen.findByTestId("buffer-take")).toBeTruthy();
-  });
-  it("in a market of somebody else, or one that has ended, all of it can leave", async () => {
-    h.stakes = [stake(500n)]; show(false); fireEvent.click(await screen.findByTestId("buffer-ask")); expect(screen.getByTestId("buffer-out-box").textContent).toContain("You have $499.99 in this fund. The money comes");
-    fireEvent.click(screen.getByTestId("buffer-out-max")); fireEvent.click(screen.getByTestId("buffer-out-submit")); await waitFor(() => expect(h.asked).toEqual([stake(500n).receipt.shares]));
-  });
-  it("no amount above what is above the starting stake passes", () => {
-    const s = stake(300n) as never, keeps = 200n * U - 1_000n;
-    expect(askProblem(s, 100n * U, keeps)).toBeNull(); expect(askProblem(s, 100n * U + 1n, keeps)).toBe("You can withdraw up to $100.00. The rest stays in."); expect(askProblem(s, 100n * U + 1n)).toBeNull();
+  it("a read that fails is a failure, not a no", async () => {
+    const c = ctx(RISK) as unknown as { conn: { getSlot: () => Promise<number> } }; c.conn.getSlot = async () => { throw new Error("429"); };
+    await expect(readHold(c as never, market, wallet)).rejects.toThrow("429");
   });
 });
 
-describe("whose opening stake is held", () => {
-  const none = { oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, activeLegs: 0n }, some = { ...none, oiLong: 3n, oiShort: 3n, activeLegs: 2n };
-  const it0 = (o: object) => ({ address: market, creator: wallet, status: 0, trading: { stage: "ready" }, coreState: some, oracle: { dtSlots: 1n, maxStalenessSlots: 600n }, ...o }) as never;
-  const dead = { dtSlots: 10_000_000n, maxStalenessSlots: 600n };
-  it("the creator's, while the market runs: with or without positions, with an empty vault, and when its state could not be read", () => {
-    for (const o of [{}, { coreState: none }, { trading: { stage: "no-liquidity" } }, { coreState: undefined }, { oracle: dead }, { coreState: undefined, oracle: dead }]) expect(holdsOpening(it0(o), wallet)).toBe("runs");
+describe("what was put in at the start", () => {
+  it("is the creator's first deposit in this market, less what the first deposit of a fund leaves behind", () => {
+    expect(openingAmount([paid(50n * U, 9), paid(200n * U, 5), paid(70n * U, 7)], M, W)).toBe(200n * U - 1_000n);
+    expect(openingAmount([paid(50n * U, 5, { ix_index: 3 }), paid(200n * U, 5, { ix_index: 1 })], M, W)).toBe(200n * U - 1_000n);
+    expect(openingAmount([paid(900n * U, 1, { actor: "x" }), paid(900n * U, 1, { slab_address: "y" }), paid(200n * U, 5)], M, W)).toBe(200n * U - 1_000n);
   });
-  it("free once the market has had no price for a day and nobody holds a position", () => { expect(holdsOpening(it0({ oracle: dead, coreState: none }), wallet)).toBe(false); });
-  it("an ended market holds it while positions are open, since the fund still pays for their losses, and not after", () => {
-    expect(holdsOpening(it0({ status: 1 }), wallet)).toBe("ending"); expect(holdsOpening(it0({ status: 1, coreState: undefined }), wallet)).toBe("ending");
-    expect(holdsOpening(it0({ status: 1, coreState: none }), wallet)).toBe(false);
+  it("tells a history without a deposit of theirs from one that does not say", () => {
+    expect(openingAmount([], M, W)).toBe("none"); expect(openingAmount([paid(900n * U, 1, { actor: "x" })], M, W)).toBe("none");
+    expect(openingAmount([paid(200n * U, 5), { actor: W, slab_address: M, slot: null, amount: "1" }], M, W)).toBeNull();
+    expect(openingAmount(Array.from({ length: 1000 }, (_, i) => paid(1n * U, i)), M, W)).toBeNull();
   });
-  it("not somebody else's, not of a launch that never opened, not once the market is settled or gone", () => {
-    expect(holdsOpening(it0({}), key())).toBe(false); expect(holdsOpening(it0({ trading: { stage: "no-risk" } }), wallet)).toBe(false);
-    expect(holdsOpening(it0({ status: 2 }), wallet)).toBe(false); expect(holdsOpening(it0({ status: 3 }), wallet)).toBe(false); expect(holdsOpening(undefined, wallet)).toBe(false); expect(openingHeld([], wallet)(M)).toBe(false);
-  });
-  it("nothing is offered while it cannot be told: before the markets are read, and for a market made a moment ago on this page", () => {
-    expect(openingHeld(undefined, wallet)(M)).toBe("unread");
-    const fresh = openingItem(market, { label: "M", creator: wallet }); expect(holdsOpening(fresh, wallet)).toBe("unread"); expect(holdsOpening(fresh, key())).toBe(false);
-  });
-  it("a read that came back short does not turn a missing market or a missing record into somebody else's", () => {
-    const list = [it0({ address: key(), creator: null })]; expect(openingHeld(list, wallet)(M)).toBe(false); expect(holdsOpening(list[0], wallet)).toBe(false); expect(holdsOpening(list[0], wallet, true)).toBe("unread");
-  });
-  it("the creator's also when the app took the market off its lists and names no creator", () => {
-    const off = it0({ creator: null, launchedBy: wallet, unlisted: true }); expect(holdsOpening(off, wallet)).toBe("runs"); expect(holdsOpening(off, key())).toBe(false);
-    const shown = visibleItems([off], wallet); expect(shown).toEqual([]); expect(openingHeld(shown, wallet)(M)).toBe("runs");
+  it("an answer that is not a list, or no answer, is an error", async () => {
+    await expect(readOpening(M, W, (async () => new Response("", { status: 500 })) as never)).rejects.toThrow("500");
+    await expect(readOpening(M, W, (async () => new Response("{}")) as never)).rejects.toThrow("not a list");
   });
 });
 
-it("the opening stake is the creator's first deposit in this market", () => {
-  expect(openingShares([paid(100n * U, 9), paid(200n * U, 5), paid(7n * U, 1, { actor: "x" }), paid(8n * U, 2, { slab_address: "y" })], M, W)).toBe(200n * U - 1_000n);
-  expect(openingShares([paid(100n * U, 5, { ix_index: 7 }), paid(200n * U, 5, { ix_index: 2 })], M, W)).toBe(200n * U - 1_000n);
-  expect(openingShares([], M, W)).toBeNull();
-  // as many rows as the indexer gives may not reach back to the first one
-  expect(openingShares(Array.from({ length: 1_000 }, (_, i) => paid(1n * U, i + 2)), M, W)).toBeNull();
-  expect(sharesKept([50n, 70n], 100n)).toEqual([50n, 50n]); expect(sharesKept([50n], null)).toEqual([50n]);
+/** a receipt of `shares` in a fund of `total` shares worth `money` */
+const receipt = (shares: bigint, total: bigint, money: bigint, address = key()) => ({ address, receipt: { shares }, pool: { market, money, cash: money, slot: 1_000n, withdrawDelaySlots: 150n, cooldownSlots: 0n, pool: { totalShares: total } }, worth: (shares * money) / total, cooldownUntil: 0n, request: null }) as never;
+let seed = 1231n;
+const random = (below: bigint) => { seed = (seed * 6_364_136_223_846_793_005n + 1_442_695_040_888_963_407n) % (1n << 64n); return (seed >> 16n) % below; };
+
+describe("how much stays in", () => {
+  it("as much money as was put in at the start, all of the stake when it is worth less, all of it when the start is not known", () => {
+    const one = (worth: bigint, asked = 0n) => [{ worth, asked }];
+    expect(keptOf(one(300n), 200n)).toEqual([200n]); expect(keptOf(one(150n), 200n)).toEqual([150n]); expect(keptOf(one(300n), null)).toEqual([300n]); expect(keptOf(one(300n), 0n)).toEqual([0n]);
+  });
+  it("two receipts: each may give what is above the start, both together no more, and the order of reading changes nothing", () => {
+    const a = { worth: 200n, asked: 0n }, b = { worth: 50n, asked: 0n };
+    expect(keptOf([a, b], 200n)).toEqual([150n, 0n]); expect(keptOf([b, a], 200n)).toEqual([0n, 150n]);
+    expect(keptOf([{ ...a, asked: 50n }, b], 200n)).toEqual([150n, 50n]); // a has asked for the whole top-up: b keeps all
+  });
+  it("random stakes: what is asked for never reaches into the money that stays, at the price of the press", async () => {
+    let asked = 0; const c = { lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex: key() } } } as never, address = key();
+    for (let i = 0; i < 2_000; i++) {
+      const total = 2_000n + random(10n ** 12n), money = 1n + random(10n ** 13n), shares = 1n + random(total), s = receipt(shares, total, money, address) as unknown as { address: PublicKey; receipt: { shares: bigint }; worth: bigint };
+      const keep = 1n + random(s.worth + 2n), amount = 1n + random(s.worth + 1n); h.stake = s; h.asked = [];
+      try { await planBufferAsk(c, { receipt: s.address, owner: wallet, amount, shown: s.worth, had: shares, keep }); } catch { continue; }
+      const out = h.asked[0]!; asked++;
+      expect(out).toBeGreaterThanOrEqual(0n);
+      if (out > 0n) expect(((shares - out) * money) / total).toBeGreaterThanOrEqual(keep);
+      expect((out * money) / total).toBeLessThanOrEqual(freeWorth(s as never, keep));
+    }
+    expect(asked).toBeGreaterThan(250);
+  }, 60_000);
+  it("no amount above what is above the money that stays passes", () => {
+    const s = receipt(300n * U, 300n * U, 300n * U), keep = 200n * U;
+    expect(askProblem(s, 100n * U, keep)).toBeNull(); expect(askProblem(s, 100n * U + 1n, keep)).toBe("You can withdraw up to $100.00. The rest stays in."); expect(askProblem(s, 100n * U + 1n)).toBeNull();
+  });
 });
