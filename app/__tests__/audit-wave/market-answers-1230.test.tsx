@@ -146,3 +146,8 @@ describe("what the release review found (rw-release4268-1231-r1)", () => {
     show(item({ halted: true, priceCheck: "halted", tokenPrice: { price: P, ageSlots: 5n, capUsd: 0n, check: "halted" } })); expect(said("answer-out")).toContain("Without a fee");
   });
 });
+
+it("a price is gone from the 101st slot on, not at the 100th", async () => {
+  const { priceGone } = await import("@/lib/engine/addons/views/user-price");
+  expect([priceGone({ ageSlots: 100n }), priceGone({ ageSlots: 101n }), priceGone({ ageSlots: null })]).toEqual([false, true, true]);
+});
