@@ -15,7 +15,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 /** what each send carried, by the program data of its instructions; `refuse`: so many sends are refused with 909, as when somebody else has just paid the fees out */
 vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<{ instructions: TransactionInstruction[] }>) => { const p = await plan(); h.sent.push(p.instructions.map((ix) => (ix.programId.equals(payer) ? "payout" : "step"))); if (h.refuse) { h.refuse--; throw new Error("custom program error: 0x38d"); } return { signature: "s" }; } }));
 import { BufferPanel } from "@/components/lean/addons/BufferPanel";
-import { planBufferAsk, planBufferClose, planBufferTake } from "@/lib/engine/addons/buffer";
+import { planBufferAsk, planBufferClose, planBufferTake, planLockedAsk, planLockedTake } from "@/lib/engine/addons/buffer";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), dex = key(), payer = key(), U = 1_000_000n;
 const ctx = { conn: {}, dep: {}, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex, quoteMint: key() }, client: { vaultAccounts: async () => ({ mint: key(), vault: key() }) } } } as never;
@@ -66,4 +66,24 @@ it("used up while fees wait that cannot be paid out from here: no button that th
 it.each([["nothing waits", undefined], ["the fees can be paid out in front", { resolved: false, fees: 5n * U, toBuffer: 0n }], ["what waits is under one atom for this stake", { resolved: false, fees: 0n, toBuffer: null }]] as const)("used up and %s: the SOL can be got back", async (_, waiting) => {
   h.stakes = [{ ...stake({ cash: 0n }), waiting }]; show();
   expect(await screen.findByTestId("buffer-close")).toBeTruthy();
+});
+
+/** the opening stake, which its lock takes out: the same stake of the same fund */
+const locking = { ...(ctx as object), dep: { openingStake: { program: key() }, risk: { program: key() } } } as never;
+it("an opening stake in a resolved market: the lock takes the shares' full part", async () => {
+  h.stakes = [stake({ cash: 103n, unlock: 900n })]; h.waiting = { resolved: true, fees: 0n, toBuffer: 0n };
+  const p = await planLockedTake(locking, { ...at, shown: 103n * U });
+  expect(p.instructions.find((ix) => ix.data.length === 17)!.data.readBigUInt64LE(9)).toBe(101_970_000n);
+});
+it.each([["ask", () => planLockedAsk(locking, at)], ["take", () => planLockedTake(locking, at)]] as const)("an opening stake, %s: the waiting fees are paid out in front, and not when nothing waits", async (name, plan) => {
+  h.stakes = [stake(name === "take" ? { unlock: 900n } : {})]; h.payout = front(); h.waiting = { resolved: false, fees: 5n * U, toBuffer: U };
+  expect((await plan()).instructions[0]!.programId).toEqual(payer);
+  h.waiting = { resolved: false, fees: 0n, toBuffer: 0n };
+  expect((await plan()).instructions.some((ix) => ix.programId.equals(payer))).toBe(false);
+});
+it("an opening stake, somebody else paid out first: the press sends the step once more, alone", async () => {
+  h.stakes = [{ ...stake({ unlock: 900n }), lock: { at: "free", end: null, amount: 100n * U } }]; h.payout = front(); h.waiting = { resolved: false, fees: 5n * U, toBuffer: U }; h.refuse = 1;
+  render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferPanel ctx={locking} wallet={wallet} market={market} /></SWRConfig>);
+  fireEvent.click(await screen.findByTestId("buffer-take"));
+  await waitFor(() => expect(h.sent).toEqual([["payout", "step", "step"], ["step", "step"]]));
 });

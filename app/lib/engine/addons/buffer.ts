@@ -14,9 +14,11 @@ import { knowsAsked } from "../stopped";
 import { invalidateReads } from "../poll";
 import { MAX_TX_BYTES, planWireSize } from "./views/enable";
 import { planPayoutFirst, waitingIn } from "./launcher/earnings";
+import { askLocked, lockerOf, takeLocked } from "./launcher/lock";
+import type { HeldStake } from "./my-money";
 import { asPaid, type Stake } from "./stake-now";
 
-export type { PoolView, Stake, StakeView };
+export type { HeldStake, PoolView, Stake, StakeView };
 const keys = (ctx: AddonsContext): PoolPrograms => { const d = ctx.lean.deployment; return { core: d.programs.percolator, dex: d.dex, insuranceModule: d.programs.insuranceModule }; };
 
 export { readBuffers } from "./my-money";
@@ -176,5 +178,23 @@ export async function planBufferTake(ctx: AddonsContext, a: At & { shown?: bigin
     return { label: "withdraw from the insurance fund", signers: [], instructions: [
       createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), ...take, ...(stake.request?.shares === stake.receipt.shares ? [insCloseReceipt(k.insuranceModule, a)] : []),
     ] };
+  });
+}
+/** An opening stake in its lock (launcher/lock.ts), once it is free: the lock asks for all of it, and later gives it to the creator. There is no way back from the first step */
+const lockAt = async (ctx: AddonsContext, a: At) => {
+  const lock = lockerOf(ctx); if (!lock) throw new Error("This stake is in a lock that this page does not know. Reload the page and try again.");
+  const k = keys(ctx), [got, { mint, vault }] = await Promise.all([readStake(ctx.conn, k, a.receipt), ctx.lean.client.vaultAccounts()]), { stake } = got;
+  return { lock, got, mint, on: { market: stake.pool.market, creator: a.owner, pool: stake.pool.address, receipt: a.receipt, dex: k.dex, mint, vault, percolator: k.core, insuranceModule: k.insuranceModule } };
+};
+export async function planLockedAsk(ctx: AddonsContext, a: At, alone = false): Promise<OutPlan> {
+  const { lock, got, on } = await lockAt(ctx, a);
+  return behindPayout(ctx, a.owner, got, alone, async () => ({ label: "ask to withdraw your opening stake", signers: [], instructions: [askLocked(lock, on)] }));
+}
+export async function planLockedTake(ctx: AddonsContext, a: At & { shown?: bigint }, alone = false): Promise<OutPlan> {
+  const { lock, got, mint, on } = await lockAt(ctx, a), dest = getAssociatedTokenAddressSync(mint, a.owner);
+  return behindPayout(ctx, a.owner, got, alone, async (now) => {
+    const { payout, shares } = quotePayout(now);
+    if (a.shown !== undefined && payout < lessOne(a.shown)) throw new Error(paysLess(payout, a.shown));
+    return { label: "withdraw your opening stake", signers: [], instructions: [createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), takeLocked(lock, { ...on, dest, shares, minPayout: lessOne(payout) })] };
   });
 }

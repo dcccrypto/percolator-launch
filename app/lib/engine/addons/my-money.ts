@@ -3,13 +3,14 @@
  * left out as if it were nothing. Anybody can make a dex with a token of their own on the same programs and name somebody else as the owner of what is in it: nothing outside of ours is looked at.
  */
 import type { PublicKey } from "@solana/web3.js";
-import { companions, discoverReceipts, parseInsPool, readStake, type StakeView } from "@percolator/lean";
+import { STATUS, companions, discoverReceipts, parseInsPool, parseMarket, readStake, type Market, type StakeView } from "@percolator/lean";
 import type { EnginePosition } from "../types";
 import type { AddonsContext } from "./context";
 import { scanning } from "../scan";
 import { freeOf } from "./seat/free";
 import { gainStuck } from "./held";
-import { standOf, waysOut } from "./seat/way-out";
+import { locksOf, type Free, type Held } from "./launcher/lock";
+import { endSlots, standOf, waysOut } from "./seat/way-out";
 import { readLimitsInput } from "./views/rc";
 import { asTheyPayNow, type Stake } from "./stake-now";
 
@@ -43,12 +44,33 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
   return { left: left.flat(), unread };
 }
 
-/** the loss buffers `owner` has a part of. One that losses have used up is worth nothing and still has the rent of its receipt in it */
-export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: Unread = () => {}): Promise<Stake[]> {
-  const { insuranceModule, percolator: core } = ctx.lean.deployment.programs, conn = scanning(ctx.conn), rows = await discoverReceipts(conn, insuranceModule, { owner });
+/**
+ * a part of a loss buffer. `lock`: the wallet's opening stake, which the program holds (launcher/lock.ts Free). `end`: the date of the notice that was given for its pool, chain time; null = none.
+ * `amount`: what went in. `ends`: what stands between it and the end of the market, where nobody else may ever do it (seat/plans.ts planStakeEnd)
+ */
+export type HeldStake = Stake & { lock?: Free & { amount: bigint; ends?: StakeEnd }; /** what the wallet's lock in this market was given, for a stake that is not in it */ beside?: bigint };
+export type StakeEnd = "end" | "settle";
+/** nobody has a position in this market or waits for a gain from one */
+export const nobodyIn = (m: Market): boolean => !m.activeLegs && !m.oiLong && !m.oiShort && !m.rawBasisLong && !m.rawBasisShort && m.realizedPool >= m.totalPosPnl;
+/** A market that a whole day brought no price may be ended by who has a stake locked in it; one that winds down with nobody in it may be settled. The keeper settles the markets it serves, and starts no end */
+export const stakeEnd = (m: Market, slot: bigint): StakeEnd | undefined => (m.status === STATUS.ACTIVE ? (slot - m.lastOracleSlot > (m.maxStaleness > endSlots() ? m.maxStaleness : endSlots()) ? "end" : undefined) : m.status === STATUS.WINDDOWN && nobodyIn(m) ? "settle" : undefined);
+/** the loss buffers `owner` has a part of, its opening stakes in their locks included. One that losses have used up is worth nothing and still has the rent of its receipt in it */
+export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: Unread = () => {}): Promise<HeldStake[]> {
+  const { insuranceModule, percolator: core } = ctx.lean.deployment.programs, conn = scanning(ctx.conn), keys = { core, dex: ctx.lean.deployment.dex, insuranceModule };
+  const [rows, locks] = await Promise.all([discoverReceipts(conn, insuranceModule, { owner }), locksOf({ ...ctx, conn }, owner).catch(() => { unread(); return []; })]);
   const pools = await many(ctx, rows.map((r) => r.data.pool)), at = rows.flatMap((r, i) => {
     try { const p = parseInsPool(Buffer.from(pools[i]!.data)); return p.poolKind === 1 && p.percolator.equals(core) && ours(ctx, p.dex) ? [r.address] : []; } catch { if (r.data.shares > 0n) unread(); return []; }
   });
-  const out = await Promise.all(at.map(async (key) => { try { return [(await readStake(conn, { core, dex: ctx.lean.deployment.dex, insuranceModule }, key)).stake]; } catch (e) { if (!/account not found/.test(String((e as Error)?.message))) unread(); return []; } }));
-  return asTheyPayNow(ctx, out.flat().filter((s) => s.receipt.shares > 0n), unread);
+  const read = async (key: PublicKey, held?: Held): Promise<HeldStake[]> => {
+    try {
+      const { stake } = await readStake(conn, keys, key); if (!held) return [stake];
+      const ends = held.market && held.free.at !== "free" ? stakeEnd(held.market, stake.pool.slot) : undefined;
+      return [{ ...stake, lock: { ...held.free, amount: held.lock.amount, ...(ends ? { ends } : {}) } }];
+    } catch (e) { if (!/account not found/.test(String((e as Error)?.message))) unread(); return []; }
+  };
+  const out = await Promise.all([...at.map((key) => read(key)), ...locks.map((l) => read(l.lock.receipt, l))]);
+  const inLock = new Map(locks.map((l) => [l.lock.market.toBase58(), l.lock.amount]));
+  const now = await asTheyPayNow(ctx, out.flat().filter((s) => s.receipt.shares > 0n), unread);
+  // a lock that is free and used up has nothing to come back for. That is asked of the stake as the program pays it: fees that wait can still fill it
+  return now.filter((s) => !(s.lock?.at === "free" && s.worth === 0n)).map((s) => { const beside = s.lock ? undefined : inLock.get(s.pool.market.toBase58()); return beside === undefined ? s : { ...s, beside }; });
 }

@@ -10,7 +10,7 @@ import { waitingIn, type Waiting } from "./launcher/earnings";
 export type Stake = StakeView & { waiting?: Waiting };
 
 /** `toBuffer`: what a payout in front puts into the buffer. `resolved`: the request's limit does not count */
-export function asPaid(s: StakeView, x: { resolved: boolean; toBuffer?: bigint }): StakeView {
+export function asPaid<S extends StakeView>(s: S, x: { resolved: boolean; toBuffer?: bigint }): S {
   const add = x.toBuffer ?? 0n, lift = x.resolved && !!s.request;
   if (add === 0n && !lift) return s;
   const total = s.pool.pool?.totalShares ?? 0n, money = s.pool.money + add;
@@ -21,14 +21,14 @@ export function asPaid(s: StakeView, x: { resolved: boolean; toBuffer?: bigint }
 }
 
 /** the stakes of the page: a resolved market's in full, and one with an empty buffer as it stands once the fees that wait are paid out. When the markets cannot be read, the stakes stay as they were read, and that is counted */
-export async function asTheyPayNow(ctx: AddonsContext, stakes: StakeView[], unread: () => void): Promise<Stake[]> {
+export async function asTheyPayNow<S extends StakeView>(ctx: AddonsContext, stakes: S[], unread: () => void): Promise<(S & Stake)[]> {
   if (!stakes.length) return stakes;
   let markets: Awaited<ReturnType<AddonsContext["conn"]["getMultipleAccountsInfo"]>>;
   try {
     markets = [];
     for (let i = 0; i < stakes.length; i += 100) markets.push(...(await ctx.conn.getMultipleAccountsInfo(stakes.slice(i, i + 100).map((s) => s.pool.market), "confirmed")));
   } catch { unread(); return stakes; }
-  return Promise.all(stakes.map(async (s, i): Promise<Stake> => {
+  return Promise.all(stakes.map(async (s, i): Promise<S & Stake> => {
     try {
       const w = await waitingIn(ctx, s.pool.market, s.pool.marketId, markets[i], s.worth === 0n);
       if (!w) return s;
