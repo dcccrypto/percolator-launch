@@ -162,7 +162,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
             </dd>
           )}
         </Tile>
-        <Tile label="Leverage" testid="launch-leverage" className="border-line max-sm:col-span-2 max-sm:border-t sm:border-l" help={<span data-testid="launch-ladder-why">Every market opens at {lev(dials.lLaunch)}. Each trade adds 1×, at most one step in {slotsToText(dials.epochSlots)}, up to what your vault allows. Without trades our servers add the steps, about every 15 minutes. If losses take the vault under a step, the leverage falls back at once.</span>}>
+        <Tile label="Leverage" testid="launch-leverage" className="border-line max-sm:col-span-2 max-sm:border-t sm:border-l" help={<span data-testid="launch-ladder-why">Every market opens at {lev(dials.lLaunch)}. Each trade adds 1×, at most one step in {slotsToText(dials.epochSlots)}, up to what your vault allows. Without trades it can stay lower than your vault allows. If losses take the vault under a step, the leverage falls back at once.</span>}>
           <dd><Stairs steps={steps} reach={reach} /></dd>
           <dd data-testid="launch-ladder" className="mt-2 text-label text-ink">
             Opens at {lev(dials.lLaunch)}{trades > 0 ? `, ${lev(reach)} after ${trades} trade${trades === 1 ? "" : "s"}.` : "."}{next ? ` ${lev(next.x100)} needs ${dollars(Number(next.from / U))}.` : reach === dials.lLaunch ? " Your cap." : ""}
