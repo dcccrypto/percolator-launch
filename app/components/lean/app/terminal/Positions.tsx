@@ -42,14 +42,14 @@ export const ProfitParts: FC<{ p: NonNullable<PositionRow["parts"]> }> = ({ p })
   </Help>
 );
 /** the figure, its per cent, and its parts: under it the two that matter, all of them behind the mark */
-export const Profit: FC<{ r: PositionRow; under?: boolean; /** say in sight, not only behind the mark, that funding is not in it */ funding?: boolean }> = ({ r, under = true, funding }) => {
+export const Profit: FC<{ r: PositionRow; under?: boolean; /** say in sight, not only behind the mark, that funding is not in it. Without any parts it is always said there */ funding?: boolean }> = ({ r, under = true, funding }) => {
   const v = r.since?.pnl ?? r.pnl, p = r.parts;
   if (v === null) return <span className="text-soft">–</span>;
   const top = <span className="inline-flex items-center gap-1.5"><span className="fig text-cell" style={{ color: pnlTone(v) }}>{cents(v) > 0n ? "+" : ""}{pnlText(v)}</span>
     {r.since ? <Figure kind="change" v={Number(r.since.bps) / 100} tone={null} className="text-soft md:max-lg:hidden" /> : <span className="text-label text-soft">unsettled</span>}
     {p ? <ProfitParts p={p} /> : null}</span>;
-  if (funding && r.since && (p?.funding ?? null) === null) return <TwoLines top={top} under={<span data-testid="lean-position-before-funding">before funding</span>} />;
-  return under && p ? <TwoLines top={top} under={<SplitLine p={p} testid="lean-position-split" short className="flex-nowrap! justify-end gap-x-2! text-label! max-xl:hidden" />} /> : top;
+  if ((funding || (under && !p)) && r.since && (p?.funding ?? null) === null) return <TwoLines top={top} under={<span data-testid="lean-position-before-funding">before funding</span>} />;
+  return under && p ? <TwoLines top={top} under={<SplitLine p={p} testid="lean-position-split" short className="justify-end gap-x-2! text-label! max-xl:hidden" />} /> : top;
 };
 export const EntryNow: FC<{ r: PositionRow; /** under each other, in a row of the table */ stack?: boolean; per?: Per }> = ({ r, stack, per = perOfRow(r) }) => {
   if (per === null) return <>–</>; // the unit is not known: no price rather than one in the wrong unit

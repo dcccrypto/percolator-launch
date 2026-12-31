@@ -32,6 +32,13 @@ describe("liquidation price and health", () => {
   it("not known is a dash, with no word and no price", () => {
     cell("health", row(null)); expect(text("lean-position-health")).toBe("–"); cleanup(); cell("liq", row(null)); expect(text("lean-position-liq")).toBe("–");
   });
+  it("the parts of the profit always name funding, and go to a second line rather than push the columns beside them out", () => {
+    const parts = { priceMove: -1_750_000n, entryCost: null, fee: 20_000n, funding: null, net: -1_770_000n, paid: 26_800_000n }, r = { since: { pnl: parts.net, bps: -663n }, pnl: null, parts };
+    cell("profit", row(null, r)); expect(text("lean-position-split")).toBe("moved -$1.75fee to open -$0.02funding not known"); expect(screen.getByTestId("lean-position-split").className).toMatch(/\bflex-wrap\b/); expect(screen.getByTestId("lean-position-split").className).not.toMatch(/nowrap/); cleanup();
+    cell("profit", row(null, { ...r, parts: { ...parts, funding: 0n } })); expect(text("lean-position-split-funding")).toBe("$0.00"); cleanup();
+    // no parts at all: the figure is the price since the fill, and says that funding is not in it
+    cell("profit", row(null, { ...r, parts: null })); expect(text("lean-position-before-funding")).toBe("before funding");
+  });
   it("entry and price in a unit that is not known are no numbers", () => {
     cell("entry", row(null, { entry: 90n * U, item: { markPrice: 100n * U } }), null); expect(document.body.textContent).toBe("–");
   });
