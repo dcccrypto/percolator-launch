@@ -30,14 +30,15 @@ describe("when the rule holds", () => {
   it("not without a price for a day and without a position; not of somebody else's or a never opened market; not of one that is gone", () => {
     expect(holdOf(true, at(none), DAY)).toBe(false); expect(holdOf(false, at({}), 1_010n)).toBe(false); expect(holdOf(true, null, 1_010n)).toBe(false);
   });
-  const RISK = key(), CORE = key(), ctx = (made: PublicKey | null, account: PublicKey | null = CORE) => ({ lean: { deployment: { programs: { percolator: CORE } } }, dep: { risk: { program: RISK } }, conn: {
-    getSlot: async () => 1_010, getMultipleAccountsInfo: async ([settings, a]: PublicKey[]) => [settings!.equals(companions.riskController.deriveRiskCfg(RISK, a!, wallet)[0]) && made ? { owner: made, data: Buffer.alloc(1) } : null, account ? { owner: account, data: Buffer.alloc(1) } : null],
+  const RISK = key(), CORE = key(), SETTINGS = Buffer.concat([Buffer.from("PLRC"), Buffer.alloc(468)]), ctx = (made: PublicKey | null, account: PublicKey | null = CORE, data: Buffer = SETTINGS) => ({ lean: { deployment: { programs: { percolator: CORE } } }, dep: { risk: { program: RISK } }, conn: {
+    getSlot: async () => 1_010, getMultipleAccountsInfo: async ([settings, a]: PublicKey[]) => [settings!.equals(companions.riskController.deriveRiskCfg(RISK, a!, wallet)[0]) && made ? { owner: made, data } : null, account ? { owner: account, data: Buffer.alloc(1) } : null],
   } }) as never;
   it("is read from the settings at the address of this market and this wallet, owned by their program, and from the market owned by the Core", async () => {
     expect(await readHold(ctx(RISK), market, wallet)).toBe("runs");
     expect(await readHold(ctx(RISK), market, key())).toBe(false); // another wallet's address holds nothing
     expect(await readHold(ctx(key()), market, wallet)).toBe(false); // lamports sent to the address are no settings
     expect(await readHold(ctx(RISK, key()), market, wallet)).toBe(false); expect(await readHold(ctx(RISK, null), market, wallet)).toBe(false);
+    for (const blank of [Buffer.alloc(472), Buffer.alloc(0)]) expect(await readHold(ctx(RISK, CORE, blank), market, wallet)).toBe(false); // prepared by anybody, without the wallet: not its settings
     expect(await readHold({ dep: {} } as never, market, wallet)).toBe(false); // a deployment without that program has no such market
   });
   it("a read that fails is a failure, not a no", async () => {

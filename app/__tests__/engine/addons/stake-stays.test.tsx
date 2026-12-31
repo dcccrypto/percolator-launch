@@ -14,15 +14,16 @@ import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import { fixtureLimits } from "./limits-fixture";
 import { companions } from "@percolator/lean";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], asked: [] as unknown[], events: [] as unknown[] | null, items: [] as unknown[], now: null as unknown, core: null as unknown, madeBy: null as unknown, down: false, slot: 1040 }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], asked: [] as unknown[], events: [] as unknown[] | null, items: [] as unknown[], now: null as unknown, core: null as unknown, madeBy: null as unknown, down: false, blank: false, slot: 1040 }));
 const U = 1_000_000n, me = Keypair.generate().publicKey, key = () => Keypair.generate().publicKey, market = key(), M = market.toBase58(), W = me.toBase58(), RISK = key(), CORE = key();
-/** the chain as the rule reads it */
+/** the chain as the rule reads it. Settings that were made carry the program's mark; an account anybody can leave at the address holds zeros */
+const SETTINGS = Buffer.concat([Buffer.from("PLRC"), Buffer.alloc(468)]);
 const conn = {
   getSlot: async () => h.slot,
   getMultipleAccountsInfo: async ([settings, at]: PublicKey[]) => {
     if (h.down) throw new Error("429");
     const made = !!h.madeBy && settings!.equals(companions.riskController.deriveRiskCfg(RISK, at!, h.madeBy as PublicKey)[0]);
-    return [made ? { owner: RISK, data: Buffer.alloc(1) } : null, h.core ? { owner: CORE, data: Buffer.alloc(1) } : null];
+    return [made ? { owner: RISK, data: h.blank ? Buffer.alloc(472) : SETTINGS } : null, h.core ? { owner: CORE, data: Buffer.alloc(1) } : null];
   },
 };
 const ctx = { conn, dep: { risk: { program: RISK } }, lean: { deployment: { programs: { percolator: CORE, insuranceModule: me }, dex: me } } } as never;
@@ -70,7 +71,7 @@ const block = () => page(<BufferBlock {...({ ctx, wallet: me, market, balance: 5
 const none = { oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, activeLegs: 0n };
 const core = (o: object = {}) => ({ ...fm, status: 0, ...o });
 beforeEach(() => {
-  h.stakes = []; h.asked = []; h.events = []; h.items = []; h.now = null; h.core = core(); h.madeBy = me; h.down = false; h.slot = 1040; __forgetTypedForTest();
+  h.stakes = []; h.asked = []; h.events = []; h.items = []; h.now = null; h.core = core(); h.madeBy = me; h.down = false; h.blank = false; h.slot = 1040; __forgetTypedForTest();
   vi.stubGlobal("fetch", async (u: string) => (String(u).includes("buffer_deposit") ? (h.events ? new Response(JSON.stringify({ events: h.events })) : new Response("", { status: 500 })) : new Response(JSON.stringify({ events: [] }))));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -178,7 +179,7 @@ describe("when the rule holds, read from the market and the wallet's settings on
   ];
   it.each(held)("held: the market %s", async (_n, set, words) => { set(); await show(); await staysSays(`$199.99 stays in ${words}.`); await noAsk(); });
   const free: [string, () => void][] = [
-    ["is somebody else's", () => { h.madeBy = key(); }], ["was never opened", () => { h.madeBy = null; }], ["is gone", () => { h.core = null; }], ["is settled", () => { h.core = core({ status: 2 }); }],
+    ["is somebody else's", () => { h.madeBy = key(); }], ["was never opened", () => { h.madeBy = null; }], ["has an empty account at my settings address, which anybody can leave there", () => { h.blank = true; }], ["is gone", () => { h.core = null; }], ["is settled", () => { h.core = core({ status: 2 }); }],
     ["has ended with no position open", () => { h.core = core({ status: 1, ...none }); }], ["has had no price for a day and nobody holds a position", () => { h.core = core(none); h.slot = 5_000_000; }],
   ];
   it.each(free)("free: the market %s", async (_n, set) => { set(); await show(); expect(await screen.findByTestId("buffer-ask")).toBeTruthy(); expect(screen.queryByTestId("buffer-stays")).toBeNull(); });

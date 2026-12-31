@@ -3,7 +3,7 @@
  * receipt with shares and pay its owner.
  *
  * Nothing is taken from a list, because a list can come back short and what it leaves out is not thereby free. Whether the rule holds is read from two accounts by their addresses: the market's
- * settings at (market, this wallet), which only that wallet can have made, and the market itself. How much it holds is an amount of money, the wallet's first deposit into the fund in the recorded
+ * settings at (market, this wallet), made, which only that wallet can have done, and the market itself. How much it holds is an amount of money, the wallet's first deposit into the fund in the recorded
  * history (the indexer), as for the money a vault is started with (start-money.ts). What cannot be read is not guessed: then nothing of the stake is offered, and the page says so.
  */
 import { PublicKey } from "@solana/web3.js";
@@ -28,6 +28,8 @@ export function holdOf(made: boolean, m: Core | null, slot: bigint): Hold {
   if (m.status !== STATUS.ACTIVE) return none ? false : "ending";
   return none && slot - m.lastOracleSlot > endSlots() ? false : "runs";
 }
+/** what settings that were made start with. An account that only belongs to their program proves nothing: anybody can leave an empty one at any wallet's address, and only that wallet can make settings in it */
+const MADE = Buffer.from("PLRC");
 export async function readHold(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<Hold> {
   const risk = ctx.dep.risk?.program; if (!risk) return false; // no program that could hold a market's settings: no market of anybody's here
   const [settings] = companions.riskController.deriveRiskCfg(risk, market, wallet);
@@ -35,7 +37,7 @@ export async function readHold(ctx: AddonsContext, market: PublicKey, wallet: Pu
   let m: Core | null = null;
   // as the market list takes it (rc.ts MarketGone): no account of the program, or one that is no longer a market, is a closed market
   if (account?.owner.equals(ctx.lean.deployment.programs.percolator)) { try { m = parseMarket(Buffer.from(account.data)); } catch { m = null; } }
-  return holdOf(!!made?.owner.equals(risk), m, BigInt(slot));
+  return holdOf(!!made?.owner.equals(risk) && made.data.subarray(0, MADE.length).equals(MADE), m, BigInt(slot));
 }
 
 const until = (own: Own) => (own === "ending" ? "until the positions are closed or the market is settled" : "while the market runs");
