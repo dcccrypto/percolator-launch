@@ -16,8 +16,8 @@ export type OpenDeps = Omit<AddonFlowDeps, "wallet"> & { wallet: BatchWallet };
 export const canSignTogether = (w: BatchWallet): boolean => !!w.signAllTransactions;
 /** a signed transaction refused because the node answering has not seen the one before it yet is sent again (the same bytes: it can land once at most) */
 const LAG_TRIES = 8, LAG_MS = 1_500;
-/** web3.js, of signed bytes that are more than a transaction may have: they never left, and the same ones never will */
-export const TOO_LONG = /^Transaction too large/;
+/** web3.js, a wallet or a node, of bytes that are more than a transaction may have: they went nowhere, and the same ones never will */
+export const TOO_LONG = /transaction.*too (?:large|big)|encoding overruns/i;
 
 /** the wallet may add its own guard instructions; it must not have changed ours */
 function sameInstructions(ours: Transaction, signed: Transaction): boolean {

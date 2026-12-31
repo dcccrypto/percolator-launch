@@ -151,12 +151,15 @@ export const relayRootOf = (ctx: AddonsContext, feedRelay: PublicKey): PublicKey
 export const priceNow = (env: Pick<TokenLaunchEnv, "feedRelay" | "percolator" | "relayRoot">, relay: PublicKey, market: PublicKey, feed: PublicKey): TransactionInstruction =>
   F.crank(env.feedRelay, { cfg: relay, market, source: feed, relayPda: F.deriveRelayPda(env.feedRelay, relay)[0], percolator: env.percolator, root: env.relayRoot });
 
+export const MARKET_BEHIND = "The network does not show this launch's market yet. Nothing was sent. Press Finish launch in a minute.";
 export interface PricePlanArgs { creator: PublicKey; relay: Keypair; market: PublicKey; feed: PublicKey; /** a market whose loss buffer is not in (an earlier version of this app, or a stake that was to follow the market and did not get in): it goes in with the price */ bufAmount?: bigint }
 export async function planPrice(ctx: AddonsContext, env: TokenLaunchEnv, a: PricePlanArgs): Promise<EnginePlan> {
   const relay = a.relay.publicKey, [, pdaBump] = F.deriveRelayPda(env.feedRelay, relay), own = a.bufAmount === undefined ? null : launchKeys(a.relay).receipt;
-  const [need, had, made, recRent, mine] = await Promise.all([rentFor(ctx.conn, F.RELAY_CFG_SIZE), ctx.conn.getAccountInfo(relay, "confirmed"), ...(own ? [readBuffer(ctx, env, a.market), rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE), ctx.conn.getAccountInfo(own.publicKey, "confirmed")] as const : [null, 0, null] as const)]);
-  // the receipt that was made ahead for this stake, while it is empty: a stake on its way into it and this one cannot both land
-  const empty = !!own && !!mine?.owner.equals(env.insuranceModule) && mine.data.every((b) => b === 0), receipt = !own ? null : empty ? own : Keypair.generate();
+  const [need, had, made, recRent, [mine, market]] = await Promise.all([rentFor(ctx.conn, F.RELAY_CFG_SIZE), ctx.conn.getAccountInfo(relay, "confirmed"), ...(own ? [readBuffer(ctx, env, a.market), rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE), ctx.conn.getMultipleAccountsInfo([own.publicKey, a.market], "confirmed")] as const : [null, 0, [null, null]] as const)]);
+  // the receipt is made before the market: a node that does not know the market yet says nothing about the receipt
+  if (own && !market?.data.some((b) => b !== 0)) throw new Error(MARKET_BEHIND);
+  // The receipt that was made ahead for this stake, while it is empty: a stake on its way into it and this one cannot both land. One that is filled has the stake: it came in after the launch was looked at, and none is paid
+  const ahead = !!own && !!mine?.owner.equals(env.insuranceModule), empty = ahead && mine!.data.every((b) => b === 0), receipt = !own || (ahead && !empty) ? null : empty ? own : Keypair.generate();
   return {
     label: receipt ? "set its price and insurance fund" : "set its price", signers: [a.relay, ...(receipt ? [receipt] : [])], created: relay,
     instructions: [

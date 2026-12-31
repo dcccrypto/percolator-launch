@@ -47,7 +47,7 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
  * a part of a loss buffer. `lock`: the wallet's opening stake, which the program holds (launcher/lock.ts Free). `end`: the date of the notice that was given for its pool, chain time; null = none.
  * `amount`: what went in. `ends`: what stands between it and the end of the market, where nobody else may ever do it (seat/plans.ts planStakeEnd)
  */
-export type HeldStake = StakeView & { lock?: Free & { amount: bigint; ends?: StakeEnd } };
+export type HeldStake = StakeView & { lock?: Free & { amount: bigint; ends?: StakeEnd }; /** what the wallet's lock in this market was given, for a stake that is not in it */ beside?: bigint };
 export type StakeEnd = "end" | "settle";
 /** nobody has a position in this market or waits for a gain from one */
 export const nobodyIn = (m: Market): boolean => !m.activeLegs && !m.oiLong && !m.oiShort && !m.rawBasisLong && !m.rawBasisShort && m.realizedPool >= m.totalPosPnl;
@@ -68,5 +68,6 @@ export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: 
     } catch (e) { if (!/account not found/.test(String((e as Error)?.message))) unread(); return []; }
   };
   const out = await Promise.all([...at.map((key) => read(key)), ...locks.map((l) => read(l.lock.receipt, l))]);
-  return out.flat().filter((s) => s.receipt.shares > 0n);
+  const inLock = new Map(locks.map((l) => [l.lock.market.toBase58(), l.lock.amount]));
+  return out.flat().filter((s) => s.receipt.shares > 0n).map((s) => { const beside = s.lock ? undefined : inLock.get(s.pool.market.toBase58()); return beside === undefined ? s : { ...s, beside }; });
 }

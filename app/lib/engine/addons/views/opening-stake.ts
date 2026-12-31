@@ -59,10 +59,10 @@ export const askedTooMuch = (own: Own): string => `The request is for more than 
 export const UNREAD_AT_PRESS = "What stays in could not be read just now, so nothing was sent. Press again.";
 /** said before a launch */
 export const STAKE_RULE = `What you start with in the insurance fund stays in ${WHEN}. A rule of this site for now.`;
-/** one of these stakes is an opening stake in the program's lock, no smaller than a launch here puts in: the program keeps what the market was started with, and what was added beside it is free */
-export const heldInLock = (rows: readonly { lock?: { amount: bigint } }[]): boolean => rows.some((s) => !!s.lock && s.lock.amount >= MIN_BUFFER);
+/** the opening stake went into the program's lock, and was no smaller than a launch here puts in: the program keeps what the market was started with, and what was added beside it is free, also once the lock has paid out */
+export const heldInLock = (rows: readonly { lock?: { amount: bigint }; beside?: bigint }[]): boolean => rows.some((s) => (s.lock?.amount ?? s.beside ?? 0n) >= MIN_BUFFER);
 /** until when the program holds a stake that is in its lock. The market's end alone is enough too when a notice stands: it is not said then, because the notice's date is what is near */
-export const heldUntil = (f: Free): string => (f.at === "positions" ? "until nobody has a position in this market" : f.end === null ? "until the market has ended and is settled, or until 7 days after a public notice and nobody has a position" : `until ${lockDate(f.end)} and nobody has a position`);
+export const heldUntil = (f: Free): string => (f.at === "positions" ? "until nobody has a position in this market" : f.noPool ? "until the market has ended and is settled" : f.end === null ? "until the market has ended and is settled, or until 7 days after a public notice and nobody has a position" : `until ${lockDate(f.end)} and nobody has a position`);
 /** said before a launch that puts the stake into the lock */
 export const HELD_RULE = "The program holds what you start with in the insurance fund until the market has ended and is settled, or until 7 days after a public notice and nobody has a position. Only you can give that notice. Until then it pays traders' losses, so it can get smaller.";
 /** the page said the above, and the stake went in without the lock */

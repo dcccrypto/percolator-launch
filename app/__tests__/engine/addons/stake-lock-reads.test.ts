@@ -35,7 +35,7 @@ describe("when the stake is free", () => {
   it("a notice whose date has not come: held, with the date; from its second on it is free", () => { expect(free(mkt(), cfg(1_001n))).toEqual({ at: "locked", end: 1_001n }); expect(free(mkt(), cfg(1_000n))).toEqual({ at: "free", end: 1_000n }); });
   it("the date has come and somebody has a position, in the pool or in Core: held", () => { for (const [m, c] of [[mkt(), cfg(1n, (b) => b.writeBigUInt64LE(1n, 440))], [mkt(), cfg(1n, (b) => b.writeBigUInt64LE(1n, 448))], [mkt((b) => b.writeBigUInt64LE(1n, 352)), cfg(1n)]] as const) expect(free(m, c)).toEqual({ at: "positions", end: 1n }); });
   it("what is not read, or is not this pool's, frees nothing", () => {
-    expect(free(mkt(), null)).toEqual({ at: "locked", end: null }); expect(free({ key: market, account: null }, cfg(1n))).toEqual({ at: "locked", end: null }); expect(free(mkt(), cfg(1n), null).at).toBe("locked"); expect(free(mkt(), cfg(1n, undefined, key())).at).toBe("locked");
+    expect(free(mkt(), null)).toEqual({ at: "locked", end: null, noPool: true }); expect(free({ key: market, account: null }, cfg(1n))).toEqual({ at: "locked", end: null }); expect(free(mkt(), cfg(1n), null).at).toBe("locked"); expect(free(mkt(), cfg(1n, undefined, key())).at).toBe("locked");
     expect(free(mkt(), cfg(1n, (b) => key().toBuffer().copy(b, 40))).at).toBe("locked"); expect(free(mkt(), cfg(1n, (b) => b.writeBigUInt64LE(8n, 232))).at).toBe("locked"); expect(free(mkt(), cfg(1n, (b) => { b[6] = 0; })).at).toBe("locked");
   });
 });
@@ -51,5 +51,6 @@ describe("the instructions", () => {
 
 describe("the words", () => {
   it("each way that the program has is in them, and that the stake can shrink", () => { expect(heldUntil({ at: "locked", end: null })).toMatch(/market has ended and is settled, or until 7 days after a public notice and nobody has a position/); expect(HELD_RULE).toMatch(/7 days after a public notice/); expect(HELD_RULE).toMatch(/can get smaller/); });
-  it("only a stake that is as large as a launch here takes stands for what the market was started with", () => { expect(heldInLock([{}, { lock: { amount: 50n * U } }])).toBe(true); expect(heldInLock([{ lock: { amount: 50n * U - 1n } }])).toBe(false); expect(heldInLock([{}])).toBe(false); });
+  it("only a stake that is as large as a launch here takes stands for what the market was started with", () => { expect(heldInLock([{}, { lock: { amount: 50n * U } }])).toBe(true); expect(heldInLock([{ lock: { amount: 50n * U - 1n } }])).toBe(false); expect(heldInLock([{}])).toBe(false); expect(heldInLock([{ beside: 50n * U }])).toBe(true); expect(heldInLock([{ beside: 50n * U - 1n }])).toBe(false); });
+  it("a market without a pool of its creator has nobody who could give notice: only its end is said", () => { expect(heldUntil({ at: "locked", end: null, noPool: true })).toBe("until the market has ended and is settled"); });
 });

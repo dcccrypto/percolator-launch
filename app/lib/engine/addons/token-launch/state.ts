@@ -5,14 +5,14 @@ import nacl from "tweetnacl";
 import type { AddonsContext } from "../context";
 import { scanAccounts } from "../../scan";
 import { RECORD_MAGIC, isOurs, ourCfgs } from "../launcher/reads";
-import { lockedIn, readLock, stakeLockOf } from "../launcher/lock";
+import { isEmptyLock, lockedIn, readLock, stakeLockOf } from "../launcher/lock";
 import { marketCostsMore } from "../launcher/token-costs";
 import type { TokenChoices } from "./terms";
 
 const { launcher: L, feedRelay: F } = companions;
 /** nothing | its accounts are there and empty | the market exists without a price | it has a price and its buffer, and is not open | it ended before it opened */
 export type TokenLaunchStage = "none" | "made" | "market" | "priced" | "closed";
-export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; /** the launcher config its record names (from "market" on) */ cfg?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey; /** the creator's loss buffer went in */ buffered?: boolean; /** ... and was taken out again since: none of their USDC is in this launch */ taken?: boolean; /** ... and its withdrawal is asked for */ leaving?: boolean; /** ... and is in the program's lock */ locked?: boolean; /** made with terms this app does not show a market with: nobody would find it */ oldTerms?: boolean }
+export interface TokenLaunchState { stage: TokenLaunchStage; market?: PublicKey; /** the launcher config its record names (from "market" on) */ cfg?: PublicKey; maxOi?: bigint; /** the feed its relay reads (from "priced" on) */ feed?: PublicKey; relay?: PublicKey; /** the creator's loss buffer went in */ buffered?: boolean; /** ... and was taken out again since: none of their USDC is in this launch */ taken?: boolean; /** ... and its withdrawal is asked for */ leaving?: boolean; /** ... and is in the program's lock */ locked?: boolean; /** a lock was made for the stake, and nothing is in it */ lockReady?: boolean; /** made with terms this app does not show a market with: nobody would find it */ oldTerms?: boolean }
 
 /** `receipt`: the account that the creator's loss buffer is written on, when its address is known: it is looked at itself. Without it the wallet's receipts are searched, which a node may answer some seconds late */
 export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, record: PublicKey, receipt?: PublicKey): Promise<TokenLaunchState> {
@@ -26,13 +26,13 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
   let m: ReturnType<typeof parseMarket> | null = null;
   try { m = mi ? parseMarket(Buffer.from(mi.data)) : null; } catch { m = null; }
   const priced = !!ci && ci.owner.equals(prog), ended = !m || m.status !== STATUS.ACTIVE;
-  const locked = !!m && !!at && lockedIn(readLock(ctx, at, more[more.length - 1]), { key: rec.market, marketId: m.marketId, bufferAuth: m.bufferAuth }, creator) > 0n;
+  const locked = !!m && !!at && lockedIn(readLock(ctx, at, more[more.length - 1]), { key: rec.market, marketId: m.marketId, bufferAuth: m.bufferAuth }, creator) > 0n, lockReady = !!at && isEmptyLock(ctx, more[more.length - 1]);
   // the price comes after the buffer, so a market with a price has it. Before that: a launch begun by an earlier version of this app puts it in together with the price
   const buffered = priced || (receipt ? !!got && got.owner.equals(ctx.lean.deployment.programs.insuranceModule) && got.data.some((b) => b !== 0) : locked || (await hasBuffer(ctx, creator, rec.market)));
   // its own receipt is there and empty, or gone although the price, which comes later, is there: the stake was withdrawn, as the page advises for a launch that is not to go on
   const taken = !!receipt && buffered && (got ? sharesOf(got.data) === 0n : priced);
   if (!m || ended) return { stage: "closed", market: rec.market, buffered: receipt && !taken ? buffered : await hasBuffer(ctx, creator, rec.market), ...(locked ? { locked } : {}) };
-  const base = { market: rec.market, cfg: rec.cfg, maxOi: m.maxOi, relay, buffered, ...(locked ? { locked } : {}), ...(taken ? { taken } : {}), ...(receipt && got && asksOut(got.data) ? { leaving: true } : {}), ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
+  const base = { market: rec.market, cfg: rec.cfg, maxOi: m.maxOi, relay, buffered, ...(locked ? { locked } : {}), ...(lockReady ? { lockReady } : {}), ...(taken ? { taken } : {}), ...(receipt && got && asksOut(got.data) ? { leaving: true } : {}), ...(marketCostsMore(m, null) ? { oldTerms: true } : {}) };
   return ci && priced ? { ...base, stage: "priced", feed: F.parseRelayCfg(Buffer.from(ci.data)).sourceAccount } : { ...base, stage: "market" };
 }
 /**

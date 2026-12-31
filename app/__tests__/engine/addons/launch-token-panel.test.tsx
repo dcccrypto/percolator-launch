@@ -397,5 +397,11 @@ describe("the lock of the insurance stake", () => {
   it("said, and the stake went in without it: the page of the open market says so", async () => {
     up.stake = true; await picked(); h.flow.mockResolvedValue({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [], plainStake: true }); fireEvent.click(submit()); await tick(10); expect(text("done-plain-stake")).toBe("Your insurance stake went in without the program's lock. It stays in while the market runs, a rule of this site for now.");
   });
+  it("a launch that goes on: the lock is spoken of only where its stake can still go into it", async () => {
+    up.stake = true; const chose = { spreadBps: "100", lpAmount: "70000000", bufAmount: "50000000" }, of = (state: object) => ({ launch: { record: key().toBase58(), market: key().toBase58(), mint: key().toBase58(), symbol: "WIF", chose }, state, unsure: false });
+    for (const [state, can] of [[{ stage: "made" }, true], [{ stage: "market", lockReady: true }, true], [{ stage: "market" }, false]] as const) {
+      h.unfinished = [of(state)]; h.flow.mockClear(); h.flow.mockReturnValue(new Promise(() => {})); await open(); await tick(20); expect(text("launch-finish-costs").includes("The program holds what you start with")).toBe(can); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect("stakeLocked" in (h.flow.mock.calls[0]![1] as object)).toBe(can); cleanup();
+    }
+  });
   it("not there, or not known: the words and the press of before", async () => { await picked(); expect(text("launch-pay")).toContain("stays in while the market runs, a rule of this site for now"); h.flow.mockResolvedValue({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] }); fireEvent.click(submit()); await tick(10); expect(h.flow.mock.calls[0]![1]).not.toHaveProperty("stakeLocked"); });
 });

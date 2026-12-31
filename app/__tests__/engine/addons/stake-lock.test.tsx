@@ -39,6 +39,7 @@ describe("a stake in a lock, in the panel", () => {
   it("says who holds it and until when, offers no withdrawal, and asks no history", async () => {
     for (const c of [ctx, ours]) { h.stakes = [stake(200n, LOCKED)]; show(c); expect(await said()).toBe("Held by the program until the market has ended and is settled, or until 7 days after a public notice and nobody has a position."); expect(screen.getByTestId("buffer-worth").textContent).toContain("$200.00"); await settled(); for (const b of ["ask", "take", "keep", "deposit"]) expect(screen.queryByTestId(`buffer-${b}`)).toBeNull(); expect(h.asked).toBe(0); expect(document.body.textContent).not.toMatch(/rule of this site/i); cleanup(); }
   });
+  it("in a market that never opened no notice is spoken of: there is no pool to give it for", async () => { h.stakes = [stake(200n, { ...LOCKED, noPool: true })]; show(); expect(await said()).toBe("Held by the program until the market has ended and is settled."); expect(document.body.textContent).not.toMatch(/notice/); });
   it("with a notice it says its date, and after the date that somebody still has a position", async () => {
     h.stakes = [stake(200n, { ...LOCKED, end: 1_800_000_000n })]; show(); expect(await said()).toMatch(/^Held by the program until 15 January 2027.* and nobody has a position\.$/); cleanup();
     h.stakes = [stake(200n, { ...LOCKED, at: "positions", end: 1_700_000_000n })]; show(); expect(await said()).toBe("Held by the program until nobody has a position in this market."); expect(screen.queryByTestId("buffer-ask")).toBeNull();

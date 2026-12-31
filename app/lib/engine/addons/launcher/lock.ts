@@ -70,11 +70,12 @@ export const lockedIn = (l: Lock | null, m: { key: PublicKey; marketId: bigint; 
   l && l.market.equals(m.key) && l.creator.equals(creator) && l.marketId === m.marketId && !!m.bufferAuth && l.pool.equals(m.bufferAuth) ? l.amount : 0n;
 
 /** `locked`: no notice, or its date has not come. `positions`: the date has come and somebody has a position still. `end`: the notice's date, chain time in seconds; null = none given */
-export interface Free { at: "free" | "locked" | "positions"; end: bigint | null }
+export interface Free { at: "free" | "locked" | "positions"; end: bigint | null; /** the creator has no pool in this market, so there is nobody's notice to wait for: only its end frees the stake */ noPool?: true }
 /** Is a stake in this market free, and if not, what is missing? The question of the program (OpeningStake.lean StakeFree). `cfg`: the settings of the creator's pool, `now`: the chain's clock; one that is not read frees nothing */
 export function stakeFree(m: { key: PublicKey; account: Account }, cfg: Account, risk: PublicKey, now: bigint | null): Free {
   const b = m.account?.data; if (b?.length && b[4] === STATUS.RESOLVED) return { at: "free", end: null };
-  if (!b?.length || !cfg || !cfg.owner.equals(risk)) return { at: "locked", end: null };
+  if (!b?.length) return { at: "locked", end: null };
+  if (!cfg || !cfg.owner.equals(risk)) return { at: "locked", end: null, noPool: true };
   const c = cfg.data, end = noticeOf(c)?.end ?? null; if (end === null || !same(c, 40, b, 16, 32) || u64(c, 232) !== u64(b, 8)) return { at: "locked", end: null }; // the pool of an earlier market at this address
   if (now === null || now < end) return { at: "locked", end };
   return { at: u64(c, 440) === 0n && u64(c, 448) === 0n && u64(b, 352) === 0n ? "free" : "positions", end };
