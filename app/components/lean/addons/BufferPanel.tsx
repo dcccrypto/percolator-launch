@@ -95,7 +95,7 @@ const StakeForm: FC<{ ctx: AddonsContext; wallet: PublicKey; market: PublicKey; 
 export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: PublicKey; /** what is free in the wallet, for a deposit; undefined = not known here */ balance?: bigint | null; /** the market's name, for the toast */ name?: string; onBusy?: (v: boolean) => void; disabled?: boolean; /** outside the card of the wallet's own market: what stands over it */ title?: ReactNode; /** a row of a block, without a frame of its own */ row?: boolean }> = ({ ctx, wallet, market, balance, name, onBusy, disabled, title, row }) => {
   const w = useWalletCompat(), r = useBuffers(ctx, wallet), id = market.toBase58(), all = (r.data?.rows ?? []).filter((s) => s.pool.market.equals(market)), /** the opening stake that the program holds, and what the site's own rule is about */ locked = all.filter((s) => s.lock), mine = all.filter((s) => !s.lock);
   const me = wallet.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
-  const bind = usePress(w.publicKey?.toBase58() ?? null, id), [open, setOpen] = useOfWallet<{ k: string; what: "in" | "out" } | null>(me, null), [adding, setAdding] = useState(false);
+  const bind = usePress(w.publicKey?.toBase58() ?? null, id), [open, setOpen] = useOfWallet<{ k: string; what: "in" | "out" | "end" } | null>(me, null), [adding, setAdding] = useState(false);
   const rule = useStakeRule(ctx, wallet, market, mine.length > 0, mine.length > 0, heldInLock(all)), { own } = rule, { mutate } = useSWRConfig();
   const kept = own === false ? mine.map(() => 0n) : keptOf(mine.map((s) => ({ worth: s.worth, asked: askedWorth(s) })), typeof rule.opening === "bigint" ? rule.opening : null);
   // with more receipts than one, what each has to leave is not what stays: that is said of the two together
@@ -115,7 +115,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
         {typeof title === "string" ? <p className="font-medium">{title}</p> : title}
         <div className={title && !row ? "mt-2 flex flex-col gap-3" : "flex flex-col gap-3"}>
           {locked.map((s) => {
-            const at = { receipt: s.address, owner: wallet }, st = bufferState(s), off = disabled || adding || busy !== null, k = s.address.toBase58(), free = s.lock!.at === "free", ends = s.lock!.ends;
+            const at = { receipt: s.address, owner: wallet }, st = bufferState(s), off = disabled || adding || busy !== null, k = s.address.toBase58(), free = s.lock!.at === "free", ends = s.lock!.ends, asking = open?.k === k && open.what === "end";
             const button = (name: string, text: string, plan: (alone: boolean) => Promise<OutPlan>, done: string, barred?: boolean) => <Button kind={name === "take" ? "act" : "plain"} data-testid={`buffer-${name}`} disabled={off || barred} busy={busy === `${name}${k}`} onClick={() => void press(name, `Insurance fund: ${text.charAt(0).toLowerCase()}${text.slice(1)}`, s, plan, done)}>{text}</Button>;
             const wrap = `flex ${title ? "flex-row flex-wrap items-center gap-x-6" : "flex-col items-start"} gap-y-2`, label = mine.length ? "Your opening stake" : mineLabel;
             if (s.worth === 0n) return <div key={k} data-testid="buffer-row" data-state="empty" className={wrap}><StatTile label={label} size={title ? "sm" : "md"} value={usd(0n)} sub="The fund paid traders' losses and this stake is used up." /></div>;
@@ -125,10 +125,18 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
                   help={`What you started this market with. ${free ? `It can leave now, all of it at once, ${bufferWait(s)} after you ask.` : `The program holds it, not only this page, and refuses a withdrawal ${heldUntil(s.lock!)}. ${s.lock!.end === null && !s.lock!.noPool ? "You give that notice beside your vault, on this market's page under My markets. " : ""}It pays when a trader owes more than they have.`}`}
                   sub={!free ? <span data-testid="buffer-locked">Held by the program {heldUntil(s.lock!)}.</span> : st.at === "in" ? `Withdraw takes ${bufferWait(s)}` : <span className="text-ink">{st.at === "waiting" ? `You can withdraw in about ${st.left}. Until then it still pays losses.` : "Ready. Until you withdraw it still pays losses."}</span>} /></div>
                 <div className={`flex flex-wrap gap-2 ${row ? "sm:min-w-42 sm:justify-end" : ""}`}>
-                  {ends && button("end", ends === "end" ? "End the market" : "Settle the market", () => planStakeEnd(ctx, { market, wallet }), ends === "end" ? "The market has ended." : "The market is settled. Your stake can be withdrawn.")}
+                  {ends === "end" ? <Button data-testid="buffer-end" disabled={off} busy={busy === `end${k}`} aria-expanded={asking} onClick={() => setOpen(asking ? null : { k, what: "end" })}>End the market</Button>
+                    : ends && button("end", "Settle the market", () => planStakeEnd(ctx, { market, wallet }), "The market is settled. Your stake can be withdrawn.")}
                   {free && st.at === "in" && button("ask", "Withdraw", (alone) => planLockedAsk(ctx, at, alone), "Withdrawal asked. Come back when the waiting time is over.")}
                   {free && st.at === "ready" && button("take", `Withdraw ${usd(st.pays)}`, (alone) => planLockedTake(ctx, { ...at, shown: st.pays }, alone), "It is in your wallet.", st.pays === 0n)}
                 </div>
+                {ends === "end" && asking && <div data-testid="buffer-end-ask" role="group" aria-labelledby={`end-ask-${k}`} className="flex w-full max-w-[420px] basis-full flex-col items-start gap-2 rounded-btn border border-line p-3">
+                  <p id={`end-ask-${k}`}>This ends the market for everybody and cannot be taken back.</p>
+                  <div className="flex gap-2">
+                    <Button kind="danger" data-testid="buffer-end-yes" aria-describedby={`end-ask-${k}`} disabled={off} busy={busy === `end${k}`} onClick={() => void press("end", "Insurance fund: end the market", s, () => planStakeEnd(ctx, { market, wallet }), "The market has ended.", () => undefined)}>Yes, end the market</Button>
+                    <Button kind="quiet" data-testid="buffer-end-no" disabled={busy !== null} onClick={() => setOpen(null)}>Cancel</Button>
+                  </div>
+                </div>}
                 {ends === "end" && <p data-testid="buffer-ends" className="w-full text-label text-soft">This market got no price for a day. You can end it for everybody; once it is settled your stake can be withdrawn.</p>}
               </div>
             );

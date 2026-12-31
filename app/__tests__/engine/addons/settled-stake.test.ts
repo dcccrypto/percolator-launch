@@ -3,12 +3,13 @@
  * A request to leave a fund names the most it pays. In a settled market the program does not keep to that: everybody gets the shares' part (InsuranceModule; companions/docs/buffer-end.md).
  * The real SDK reads real account layouts here, and in the last rows accounts as devnet has them; only the node is made up: the press goes through the SDK's own checks.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, SystemProgram, SYSVAR_CLOCK_PUBKEY, type AccountInfo } from "@solana/web3.js";
 import { DEX_SIZE, DexOff, INS_POOL_SIZE, MAGIC, MARKET_SIZE, MODULE_INS_RECEIPT_SIZE, MktOff, STATUS, deriveInsPool } from "@percolator/lean";
 import devnet from "../fixtures/settled-stake.devnet.json";
 import { PROGRAM_LOADER } from "@/lib/engine/addons/views/programs-now";
 import { askedFor, bufferState, planBufferTake, planLockedTake, readBuffers, stakeNow } from "@/lib/engine/addons/buffer";
+import { asTheyPayNow } from "@/lib/engine/addons/stake-now";
 
 const U = 1_000_000n, key = () => Keypair.generate().publicKey;
 const u64 = (b: Buffer, at: number, v: bigint) => b.writeBigUInt64LE(v, at), pk = (b: Buffer, at: number, k: PublicKey) => k.toBuffer().copy(b, at);
@@ -87,5 +88,40 @@ describe("the same press on accounts as devnet has them", () => {
     const w = onDevnet(STATUS.ACTIVE), [s] = await readBuffers(w.ctx, w.owner);
     expect(bufferState(s!)).toEqual({ at: "ready", pays: w.asked, gainLeft: w.pays - w.asked });
     expect(least(await planBufferTake(w.ctx, { ...w.at, shown: w.asked }))).toBe(w.asked - w.asked / 100n);
+  });
+});
+
+describe("a node that never answers for the market", () => {
+  type Read = (k: PublicKey[]) => Promise<unknown>;
+  const silent = (w: { ctx: unknown }, answer: Read) => { (w.ctx as { conn: { getMultipleAccountsInfo: Read } }).conn.getMultipleAccountsInfo = answer; };
+  it("the stake comes after 5 seconds as it was read, with the request's own limit, and that is counted: not before 4.9, not after 5.1", async () => {
+    const w = world(STATUS.ACTIVE), [s] = await readBuffers(w.ctx, w.owner); silent(w, () => new Promise(() => undefined));
+    vi.useFakeTimers();
+    try {
+      let got: unknown = null, unread = 0; void asTheyPayNow(w.ctx, [s!], () => { unread++; }).then((v) => { got = v; });
+      await vi.advanceTimersByTimeAsync(4_900); expect(got).toBeNull();
+      await vi.advanceTimersByTimeAsync(200); expect(got).toEqual([s]); expect(unread).toBe(1);
+    } finally { vi.useRealTimers(); }
+  });
+  it("a read that fails after that is taken in, not an unhandled rejection", async () => {
+    const w = world(STATUS.ACTIVE), [s] = await readBuffers(w.ctx, w.owner); let fail!: (e: Error) => void;
+    silent(w, () => new Promise((_, no) => { fail = no; }));
+    vi.useFakeTimers();
+    try {
+      let got: unknown = null; void asTheyPayNow(w.ctx, [s!], () => {}).then((v) => { got = v; });
+      await vi.advanceTimersByTimeAsync(5_100); expect(got).toEqual([s]);
+      fail(new Error("503")); await vi.advanceTimersByTimeAsync(100); expect(got).toEqual([s]);
+    } finally { vi.useRealTimers(); }
+  });
+  it("nor for what waits beside a used-up stake: its market answers, the record of its fees never does", async () => {
+    const w = world(STATUS.ACTIVE), [s] = await readBuffers(w.ctx, w.owner), used = { ...s!, worth: 0n }, conn = (w.ctx as { conn: { getMultipleAccountsInfo: (k: PublicKey[]) => Promise<AccountInfo<Buffer>[]>; getProgramAccounts: () => Promise<unknown> } }).conn;
+    u64((await conn.getMultipleAccountsInfo([s!.pool.market]))[0]!.data, MktOff.rewardAccrued, 5n * U);
+    conn.getProgramAccounts = () => new Promise(() => undefined);
+    vi.useFakeTimers();
+    try {
+      let got: unknown = null, unread = 0; void asTheyPayNow(w.ctx, [used], () => { unread++; }).then((v) => { got = v; });
+      await vi.advanceTimersByTimeAsync(4_900); expect(got).toBeNull();
+      await vi.advanceTimersByTimeAsync(200); expect(got).toEqual([used]); expect(unread).toBe(1);
+    } finally { vi.useRealTimers(); }
   });
 });

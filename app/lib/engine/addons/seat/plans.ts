@@ -19,6 +19,7 @@ import { askOver, endSlots, mayAll, owesGain, ownWish, paysOut, poolAlive, type 
 import { FRONT, UNREAD, freeing, gainStuck, readCrowd, unpaid, wayOf, type Way } from "../held";
 import { FORCED, NOT_AS_SHOWN, GAIN_COMES, NOT_NEEDED, GAIN_WAITS, OUT_ALREADY, laterEmpty, noPriceYet, NO_NEW_PRICE, NOT_IN_TIME, OWES_MORE, PRICE_IS_BACK, TOO_MUCH_NOW, codeText } from "./words";
 import { slotsToText } from "../../slot-time";
+import { ANSWER_MS, orUndefined } from "../../within";
 
 /** how long a trading key works, in slots: 7 days at 0.4 s a slot, about 4 where slots are shorter (the words say which) */
 export const KEY_SLOTS = 1_512_000n;
@@ -152,7 +153,7 @@ async function leave(a: Base & { amount?: bigint; stays?: boolean; own?: boolean
 
 /** The limit of an asked close where the page has shown none: from the market's own price and the feed's, of now. The program takes a wish without a limit and then fills it at ANY price, so none leaves here without one */
 async function limitNow(a: Base, account: PublicKey): Promise<bigint> {
-  const proof = await feedProofOf(a.ctx, a.pool.market, a.pool).catch(() => undefined), [pi, mi, fi] = await a.ctx.conn.getMultipleAccountsInfo([account, a.pool.market, ...(proof ? [proof.feed] : [])], "confirmed");
+  const proof = await orUndefined(feedProofOf(a.ctx, a.pool.market, a.pool), ANSWER_MS), [pi, mi, fi] = await a.ctx.conn.getMultipleAccountsInfo([account, a.pool.market, ...(proof ? [proof.feed] : [])], "confirmed");
   const leg = pi && parsePortfolio(Buffer.from(pi.data)).legs.find((x) => x.market.equals(a.pool.market) && x.rawBasis > 0n), feed = fi?.data.length === companions.pushFeed.FEED_SIZE ? companions.pushFeed.parseFeed(Buffer.from(fi.data)) : null;
   if (pi && !leg) throw new Error("You have no position here.");
   const worst = leg && mi ? askWorst([parseMarket(Buffer.from(mi.data)).markPrice, feed?.price], leg.side !== SIDE.LONG) : null;
