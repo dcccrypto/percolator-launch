@@ -110,6 +110,8 @@ export interface EnginePlan {
   signers: Keypair[];
   /** address of the account the plan creates, if any */
   created?: PublicKey;
+  /** an account that the plan makes and that can be made only once: two plans that name the same one are not signed together */
+  once?: PublicKey;
   /** the press that may end this one market for everybody (send.ts refuseEnd) */
   ends?: EndPress;
 }
