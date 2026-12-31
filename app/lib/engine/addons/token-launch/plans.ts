@@ -101,7 +101,7 @@ function launchIx(env: TokenLaunchEnv, a: Omit<MarketPlanArgs, "bufAmount">): Tr
 export async function planMarket(ctx: AddonsContext, env: TokenLaunchEnv, a: MarketPlanArgs): Promise<EnginePlan> {
   const { record, market, receipt } = a.keys, mkt = market.publicKey;
   return {
-    label: "create the market and its insurance fund", signers: [record, market, receipt], created: mkt,
+    label: "create the market and its insurance fund", signers: [record, market, ...(a.apart ? [] : [receipt])], created: mkt,
     instructions: [launchIx(env, a), initPoolIx(env, a.creator, mkt), ...(a.apart ? [] : [depositIx(env, { creator: a.creator, market: mkt, receipt: receipt.publicKey, amount: a.bufAmount, minShares: leastShares(null, a.bufAmount), lock: env.lock })])],
   };
 }

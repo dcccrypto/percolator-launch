@@ -26,7 +26,7 @@ import { DEFAULT_BUFFER, DEFAULT_LIQUIDITY } from "@/lib/engine/addons/token-lau
 
 const k = () => Keypair.generate().publicKey, refused = (code: number) => new EngineRefusal(code, `refused ${code}`, "x", new Error("x")), once = (label: string, e: unknown) => { let n = 0; return (l: string) => { if (l === label && !n++) throw e; }; };
 function browser() {
-  const pushFeed = k(), feed = k(), m = new Map<string, string>(), me = k(); h.env = { cfgKey: k(), pushFeed, launcher: k(), cfg: {} };
+  const pushFeed = k(), feed = k(), m = new Map<string, string>(), me = k(); h.env = { cfgKey: k(), pushFeed, launcher: k(), cfg: {}, feedRelay: k(), percolator: k(), relayRoot: k() };
   const conn = { getBlockHeight: async () => 1, getSlot: async () => 1, getBalance: async () => 5e9, getAccountInfo: async (a: PublicKey) => (a.equals(feed) ? { owner: pushFeed, data: Buffer.alloc(8), lamports: 1 } : null), getMultipleAccountsInfo: async (a: PublicKey[]) => a.map(() => null), getMinimumBalanceForRentExemption: async (n: number) => n * 7000, getProgramAccounts: async () => [] };
   const ctx = { conn, lean: { isTransientError: () => false, explainError: String }, dep: { launcher: { cfg: k(), program: k() }, feedRelay: k(), risk: { program: k() } } };
   const press = (o: { said?: boolean; together?: boolean; fails?: (label: string) => void } = {}) => { h.batchFails = o.fails ?? null; return launchTokenFlow({ ctx, store: { get: (x: string) => m.get(x) ?? null, set: (x: string, v: string) => void m.set(x, v), remove: (x: string) => void m.delete(x) }, sleep: async () => {}, now: () => 0,
