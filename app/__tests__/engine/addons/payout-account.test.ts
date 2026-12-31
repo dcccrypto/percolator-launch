@@ -1,0 +1,146 @@
+// @vitest-environment node
+/**
+ * A creator who handed their usual token account to another key: the program refuses it for good (908), the fees wait, and whoever stakes leaves without a share of them. The claim (and the payout in
+ * front of a stake, which is the same plan) takes another account of the creator's. Here the plan's instructions run on a small model of the rules of the three programs that judge them;
+ * payout-account.it.test.ts runs it on the compiled ones.
+ */
+import { describe, expect, it } from "vitest";
+import { Keypair, PublicKey, SystemInstruction, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { MAGIC, MARKET_SIZE, MktOff, companions } from "@percolator/lean";
+import type { AddonsContext } from "@/lib/engine/addons/context";
+import { NO_ACCOUNT_FOR_CREATOR, planClaim } from "@/lib/engine/addons/launcher/earnings";
+import { OTHER_FEE_ACCOUNTS } from "@/lib/engine/addons/launcher/fee-account";
+
+const { launcher: L } = companions;
+function buildLauncherCfg(a: {
+  percolator: PublicKey; dex: PublicKey; quoteMint: PublicKey; protocolOwner: PublicKey;
+  insuranceModule: PublicKey; oracleAdapter: PublicKey; feedRelay: PublicKey; riskController: PublicKey;
+  feedRegistry: PublicKey; pythPushProg: PublicKey;
+  protocolBps?: bigint; bufferBps?: bigint; bufCooldown?: bigint; bufDelay?: bigint; liquidityBps?: bigint;
+}): Buffer {
+  const b = Buffer.alloc(L.LAUNCHER_CFG_SIZE);
+  b.writeUInt32LE(0x46434c50, 0); // "PLCF"
+  b[4] = L.LAUNCHER_VERSION;
+  a.percolator.toBuffer().copy(b, 8);
+  a.dex.toBuffer().copy(b, 40);
+  a.quoteMint.toBuffer().copy(b, 72);
+  a.protocolOwner.toBuffer().copy(b, 104);
+  a.insuranceModule.toBuffer().copy(b, 136);
+  a.oracleAdapter.toBuffer().copy(b, 168);
+  b.writeBigUInt64LE(a.protocolBps ?? 1000n, 200);
+  b.writeBigUInt64LE(a.bufferBps ?? 2000n, 208);
+  b.writeBigUInt64LE(10n, 216); // minTradeFeeBps
+  b.writeBigUInt64LE(a.bufCooldown ?? 150n, 224);
+  b.writeBigUInt64LE(a.bufDelay ?? 1500n, 232);
+  a.feedRelay.toBuffer().copy(b, 376);
+  a.riskController.toBuffer().copy(b, 408);
+  b.writeBigUInt64LE(a.liquidityBps ?? 1000n, 440);
+  a.feedRegistry.toBuffer().copy(b, 472);
+  a.pythPushProg.toBuffer().copy(b, 504);
+  return b;
+}
+
+function buildMarketRecord(a: {
+  cfg: PublicKey; market: PublicKey; creator: PublicKey; marketId: bigint; adapterCfg: PublicKey;
+  protocolBps?: bigint; bufferBps?: bigint; liquidityBps?: bigint;
+}): Buffer {
+  const b = Buffer.alloc(L.MARKET_RECORD_SIZE);
+  b.writeUInt32LE(0x524d4c50, 0); // "PLMR"
+  b[4] = 255; // splitBump
+  b[5] = 0;   // verified
+  b[6] = 1;   // oracleClass = feedRelay
+  b[7] = 255; // oracleBump
+  a.cfg.toBuffer().copy(b, 8);
+  a.market.toBuffer().copy(b, 40);
+  a.creator.toBuffer().copy(b, 72);
+  b.writeBigUInt64LE(a.marketId, 104);
+  b.writeBigUInt64LE(a.protocolBps ?? 1000n, 112);
+  b.writeBigUInt64LE(a.bufferBps ?? 2000n, 160);
+  a.adapterCfg.toBuffer().copy(b, 176);
+  b.writeBigUInt64LE(a.liquidityBps ?? 1000n, 208);
+  return b;
+}
+
+function buildMarketBytes(a: {
+  dex: PublicKey; oracleAuth: PublicKey; marketId: bigint; rewardAccrued?: bigint;
+}): Buffer {
+  const b = Buffer.alloc(MARKET_SIZE);
+  b.writeUInt32LE(MAGIC.MARKET, MktOff.magic);
+  b.writeBigUInt64LE(a.marketId, MktOff.marketId);
+  a.dex.toBuffer().copy(b, MktOff.dex);
+  a.oracleAuth.toBuffer().copy(b, MktOff.oracleAuth);
+  if (a.rewardAccrued) b.writeBigUInt64LE(a.rewardAccrued, MktOff.rewardAccrued);
+  return b;
+}
+
+const key = (n: number) => new PublicKey(Uint8Array.from({ length: 32 }, () => n));
+const RENT = 2_039_280;
+type A = { owner: PublicKey; data: Buffer; lamports: number };
+/** `payer` 1, `creator` 2, quote mint 3 and the first further account of the two: the package @percolator/lean holds the same address */
+const payer = key(1), creator = key(2), mint = key(3), FIRST = "AZTB3TkcS757WN7yefE5oA9dBp2TonmP6FJnK2P2VZMk";
+
+function world() {
+  const perc = key(10), program = key(11), cfgKey = key(12), dex = key(13), protocol = key(14), ins = key(15), market = key(16), record = key(17);
+  const at = new Map<string, A>(), of = (k: PublicKey) => at.get(k.toBase58()), set = (k: PublicKey, a: A) => at.set(k.toBase58(), a);
+  set(cfgKey, { owner: program, lamports: 1, data: buildLauncherCfg({ percolator: perc, dex, quoteMint: mint, protocolOwner: protocol, insuranceModule: ins, oracleAdapter: key(20), feedRelay: key(21), riskController: key(22), feedRegistry: key(23), pythPushProg: key(24), liquidityBps: 0n }) });
+  set(record, { owner: program, lamports: 1, data: buildMarketRecord({ cfg: cfgKey, market, creator, marketId: 1n, adapterCfg: key(25), liquidityBps: 0n }) });
+  set(market, { owner: perc, lamports: 1, data: buildMarketBytes({ dex, oracleAuth: key(26), marketId: 1n, rewardAccrued: 10_000_000n }) });
+  const read = (k: PublicKey) => of(k) ?? null;
+  const ctx = {
+    conn: { getAccountInfo: async (k: PublicKey) => read(k), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(read), getMinimumBalanceForRentExemption: async () => RENT },
+    lean: { deployment: { programs: { percolator: perc, insuranceModule: ins }, dex, quoteMint: mint }, client: { vaultAccounts: async () => ({ dex, mint, vault: key(27) }) } },
+    dep: { launcher: { program, cfg: cfgKey } },
+  } as unknown as AddonsContext;
+  const splitPda = L.deriveSplitPda(program, record)[0], ata = (o: PublicKey) => getAssociatedTokenAddressSync(mint, o, true);
+  const token = (o: PublicKey, state = 1): A => { const data = Buffer.alloc(165); mint.toBuffer().copy(data, 0); o.toBuffer().copy(data, 32); data[108] = state; return { owner: TOKEN_PROGRAM_ID, data, lamports: RENT }; };
+  const takes = (k: PublicKey, o: PublicKey) => { const a = of(k); return !!a && a.owner.equals(TOKEN_PROGRAM_ID) && a.data.length >= 165 && a.data.subarray(0, 32).equals(mint.toBuffer()) && a.data.subarray(32, 64).equals(o.toBuffer()) && a.data[108] === 1; };
+  const empty = (k: PublicKey) => { const a = of(k); return !a || (a.owner.equals(SystemProgram.programId) && a.data.length === 0); };
+  /** what the programs say to one instruction; null = done. `paid`: the accounts that a payout paid the creator into */
+  const paid: PublicKey[] = [];
+  const run = (ix: TransactionInstruction): string | null => {
+    const k = ix.keys.map((m) => m.pubkey);
+    if (ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)) { if (empty(k[1]!)) set(k[1]!, token(k[2]!)); else if (!of(k[1]!)!.data.subarray(32, 64).equals(k[2]!.toBuffer())) return "InvalidOwner"; return null; }
+    if (ix.programId.equals(SystemProgram.programId)) {
+      const type = SystemInstruction.decodeInstructionType(ix);
+      if (type === "Transfer") { const t = SystemInstruction.decodeTransfer(ix), had = of(t.toPubkey); set(t.toPubkey, { owner: had?.owner ?? SystemProgram.programId, data: had?.data ?? Buffer.alloc(0), lamports: (had?.lamports ?? 0) + Number(t.lamports) }); return null; }
+      const a = SystemInstruction.decodeAllocateWithSeed(ix); if (!empty(a.accountPubkey)) return "account already in use"; set(a.accountPubkey, { owner: a.programId, data: Buffer.alloc(a.space), lamports: of(a.accountPubkey)?.lamports ?? 0 }); return null;
+    }
+    if (ix.programId.equals(TOKEN_PROGRAM_ID)) { const a = of(k[0]!); if (!a || !a.owner.equals(TOKEN_PROGRAM_ID) || a.data[108] !== 0 || a.lamports < RENT) return "InitializeAccount3"; set(k[0]!, { ...token(new PublicKey(ix.data.subarray(1))), lamports: a.lamports }); return null; }
+    if (!takes(k[8]!, protocol) || !takes(k[9]!, creator) || !takes(k[11]!, splitPda)) return "908";
+    paid.push(k[9]!); return null;
+  };
+  /** one transaction: all of it, or nothing */
+  const send = (ixs: readonly TransactionInstruction[]): string | null => { const was = new Map(at), n = paid.length; for (const ix of ixs) { const no = run(ix); if (no) { at.clear(); for (const [k, v] of was) at.set(k, v); paid.length = n; return no; } } return null; };
+  const claim = async (who = payer) => { const plan = await planClaim(ctx, { record, payer: who }); return { plan, no: send(plan.instructions), into: paid.at(-1) }; };
+  return { set, of, ata, token, takes, claim, send, ctx, record, splitPda, protocol };
+}
+const further = (i: number, who = payer) => PublicKey.createWithSeed(who, `fees${i}:${creator.toBase58()}`.slice(0, 32), TOKEN_PROGRAM_ID);
+const sol = (lamports: number): A => ({ owner: SystemProgram.programId, data: Buffer.alloc(0), lamports });
+
+describe("the creator's part of a payout", () => {
+  it("goes to the usual account, which is made when it is not there", async () => {
+    const w = world(), a = await w.claim();
+    expect(a.no).toBeNull(); expect(a.into).toEqual(w.ata(creator)); expect(a.plan.once).toBeUndefined(); expect(a.plan.instructions).toHaveLength(4);
+    const b = await w.claim(); expect(b.no).toBeNull(); expect(b.plan.instructions).toHaveLength(1);
+  });
+  it.each([["belongs to somebody else", key(40), 1], ["is frozen", creator, 2]] as const)("the usual account %s: another account of the creator's takes it, and the next one goes there too", async (_, owner, state) => {
+    const w = world(); w.set(w.ata(creator), w.token(owner, state));
+    const a = await w.claim();
+    expect(a.no).toBeNull(); expect(a.into!.toBase58()).toBe(FIRST); expect(w.takes(a.into!, creator)).toBe(true); expect(a.plan.once).toEqual(a.into);
+    const b = await w.claim(); expect(b.no).toBeNull(); expect(b.into!.toBase58()).toBe(FIRST); expect(b.plan.instructions).toHaveLength(1); expect(b.plan.once).toBeUndefined();
+  });
+  it("SOL that somebody sent to the address of an account that is not there holds up nothing", async () => {
+    for (const which of [(w: ReturnType<typeof world>) => w.ata(creator), (w: ReturnType<typeof world>) => w.ata(w.protocol), (w: ReturnType<typeof world>) => w.ata(w.splitPda)]) {
+      const w = world(); w.set(which(w), sol(1_000_000)); expect((await w.claim()).no).toBeNull();
+    }
+    const w = world(); w.set(w.ata(creator), w.token(key(40))); w.set(await further(0), sol(1_000_000));
+    const a = await w.claim(); expect(a.no).toBeNull(); expect(a.into!.toBase58()).toBe(FIRST); expect(w.of(a.into!)!.lamports).toBe(RENT);
+  });
+  it("after the last further account of one payer it says that the fees wait; another payer still pays them out", async () => {
+    const w = world(); w.set(w.ata(creator), w.token(key(40)));
+    for (let i = 0; i < OTHER_FEE_ACCOUNTS; i++) w.set(await further(i), w.token(key(40)));
+    await expect(w.claim()).rejects.toThrow(NO_ACCOUNT_FOR_CREATOR);
+    const b = await w.claim(key(50)); expect(b.no).toBeNull(); expect(b.into).toEqual(await further(0, key(50)));
+  });
+});
