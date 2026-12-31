@@ -44,18 +44,19 @@ export async function planEnter(a: Base & { key?: PublicKey; amount: bigint }): 
   const { ctx, pool, wallet } = a, [{ seat, address }, slot] = await Promise.all([readSeat(ctx, pool, wallet), ctx.conn.getSlot("confirmed")]);
   const now = BigInt(slot), keyEnd = now + KEY_SLOTS, ixs: TransactionInstruction[] = [], signers: Keypair[] = [];
   let portfolio: PublicKey, replaces: PublicKey | undefined, takesNumber: true | undefined;
+  const payIn = async (to: PublicKey): Promise<TransactionInstruction[]> => (a.amount > 0n ? ctx.lean.client.deposit({ portfolio: to, depositor: wallet, sourceToken: await ctx.lean.quoteTokenAccount(wallet), amount: a.amount }) : []);
   if (seat) {
     portfolio = seat.portfolio;
     // the program takes an asked close back when a key is written (SetKey). That is not what somebody presses who pays in, and no order goes through before the close is over: the money goes in alone
     if (a.key && !keyWorks(seat, a.key, now) && !(ownWish(seat) && !askOver(seat, now))) { const p = placeFor(seat, a.key); replaces = p.replaces; takesNumber = true; ixs.push(O.setKey(pool, { wallet, place: p.place, key: a.key, keyEnd })); }
   } else {
-    const kp = Keypair.generate(), [rent, there] = await Promise.all([seatRent(ctx), ctx.conn.getBalance(address, "confirmed")]);
+    const kp = Keypair.generate(), [rent, there, money] = await Promise.all([seatRent(ctx), ctx.conn.getBalance(address, "confirmed"), payIn(kp.publicKey)]); // side by side: somebody waits for the wallet to open
     portfolio = kp.publicKey; signers.push(kp);
     const prepare = O.prepareSeatIxs(pool, { wallet, payer: wallet, lamports: Math.max(0, rent.seat - there) });
     ixs.push(...(there >= rent.seat ? prepare.slice(1) : prepare), createProgramAccount({ payer: wallet, account: portfolio, programId: pool.percolator, space: PORTFOLIO_SIZE, lamports: rent.portfolio }),
-      O.openSeat(pool, { wallet, portfolio, ...(a.key ? { key: a.key, keyEnd } : {}) }), O.seatRecord(pool, { payer: wallet, portfolio }));
+      O.openSeat(pool, { wallet, portfolio, ...(a.key ? { key: a.key, keyEnd } : {}) }), O.seatRecord(pool, { payer: wallet, portfolio }), ...money);
   }
-  if (a.amount > 0n) ixs.push(...await ctx.lean.client.deposit({ portfolio, depositor: wallet, sourceToken: await ctx.lean.quoteTokenAccount(wallet), amount: a.amount }));
+  if (seat) ixs.push(...await payIn(portfolio));
   if (!ixs.length) throw new Error(seat && a.key && !keyWorks(seat, a.key, now) ? codeText(1042) : "Nothing to do: this browser may trade already.");
   return { label: seat ? (a.amount > 0n ? "deposit" : "allow this browser") : "open your account here", instructions: ixs, signers, portfolio, ...(replaces ? { replaces } : {}), ...(takesNumber ? { takesNumber } : {}) };
 }

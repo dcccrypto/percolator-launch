@@ -55,6 +55,8 @@ export async function readSeat(ctx: AddonsContext, p: Pool, wallet: PublicKey): 
 }
 /** a seat keeps its portfolio for life, so from the second time on one request reads everything, all of one slot */
 const portfolios = new Map<string, PublicKey>();
+/** the account that a transaction of this page has just made for that seat: then the first read asks for it too. A wrong one costs a second request, as none does: what counts is the seat's own word */
+export const madePortfolio = (seat: PublicKey, portfolio: PublicKey): void => { portfolios.set(seat.toBase58(), portfolio); };
 /** `from`: an answer from before this slot is an error (the app's RPC proxy repeats an answer for a second) */
 export async function readSeatView(ctx: AddonsContext, p: Pool, wallet: PublicKey, from?: bigint, /** hears the pool of the same answer, also when the wallet has no seat yet */ onPool?: (r: PoolRead) => void): Promise<SeatView | null> {
   const at = Date.now(), [address] = deriveSeat(p.program, p.cfg, wallet), id = address.toBase58(), core = ctx.lean.deployment.programs.percolator;
