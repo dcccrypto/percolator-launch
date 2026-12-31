@@ -28,17 +28,23 @@ export function holdOf(made: boolean, m: Core | null, slot: bigint): Hold {
   if (m.status !== STATUS.ACTIVE) return none ? false : "ending";
   return none && slot - m.lastOracleSlot > endSlots() ? false : "runs";
 }
+/** what starting a market puts under the rule, said before money goes in while no rule holds yet and one still can: the site cannot tell there whether the wallet is the one it will hold for */
+export const MAY_STAY = "If you started this market, what you first put in this fund stays in while it runs, a rule of this site for now. Otherwise you can ask to withdraw at any time";
+
 /** what settings that were made start with. An account that only belongs to their program proves nothing: anybody can leave an empty one at any wallet's address, and only that wallet can make settings in it */
 const MADE = Buffer.from("PLRC");
-export async function readHold(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<Hold> {
-  const risk = ctx.dep.risk?.program; if (!risk) return false; // no program that could hold a market's settings: no market of anybody's here
+/** `later`: no rule now, and there can be one: a market that takes trades again, or for the first time */
+export async function readStand(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<{ hold: Hold; later: boolean }> {
+  const risk = ctx.dep.risk?.program; if (!risk) return { hold: false, later: false }; // no program that could hold a market's settings: no market of anybody's here
   const [settings] = companions.riskController.deriveRiskCfg(risk, market, wallet);
   const [[made, account], slot] = await Promise.all([ctx.conn.getMultipleAccountsInfo([settings, market], "confirmed"), ctx.conn.getSlot("confirmed")]);
   let m: Core | null = null;
   // as the market list takes it (rc.ts MarketGone): no account of the program, or one that is no longer a market, is a closed market
   if (account?.owner.equals(ctx.lean.deployment.programs.percolator)) { try { m = parseMarket(Buffer.from(account.data)); } catch { m = null; } }
-  return holdOf(!!made?.owner.equals(risk) && made.data.subarray(0, MADE.length).equals(MADE), m, BigInt(slot));
+  const mine = !!made?.owner.equals(risk) && made.data.subarray(0, MADE.length).equals(MADE), hold = holdOf(mine, m, BigInt(slot));
+  return { hold, later: !hold && m?.status === STATUS.ACTIVE };
 }
+export const readHold = async (ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<Hold> => (await readStand(ctx, market, wallet)).hold;
 
 const until = (own: Own) => (own === "ending" ? "until the positions are closed or the market is settled" : "while the market runs");
 /** when it stays in and when it comes back, the same everywhere it is said in full */

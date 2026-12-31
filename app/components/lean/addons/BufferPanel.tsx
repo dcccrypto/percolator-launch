@@ -24,7 +24,7 @@ import { Button, Card, Field, MarketLabel, StatTile } from "@/components/lean/ki
 import { moneyToast } from "./money-toast";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 import { STAKE_SAYS } from "@/lib/engine/addons/views/stake";
-import { STAYS_HELP, askedTooMuch, keptOf, staysLine, type Own } from "@/lib/engine/addons/views/opening-stake";
+import { MAY_STAY, STAYS_HELP, askedTooMuch, keptOf, staysLine, type Own } from "@/lib/engine/addons/views/opening-stake";
 import { keptAtPress, mayTake, useStakeRule } from "./useStakeRule";
 
 /** one read for all markets on the page (SWR shares it by its key), more often while a waiting time runs */
@@ -38,8 +38,8 @@ export function useBuffers(ctx: AddonsContext | null, wallet: PublicKey | null) 
 }
 
 /** what the box that takes money in says of taking it out again */
-type Back = "any" | "unread" | "first" | { above: bigint };
-const backOf = (r: { own: Own; opening: bigint | "none" | null }): Back => (r.own === false ? "any" : r.opening === null ? "unread" : r.opening === "none" ? "first" : { above: r.opening });
+type Back = "any" | "may" | "unread" | "first" | { above: bigint };
+const backOf = (r: { own: Own; later: boolean; opening: bigint | "none" | null }): Back => (r.own === false ? (r.later ? "may" : "any") : r.opening === null ? "unread" : r.opening === "none" ? "first" : { above: r.opening });
 
 /** how much of a stake to ask for, what is there and when it comes */
 const WithdrawBox: FC<{ s: StakeView; /** money that stays in */ keeps: bigint; disabled: boolean; busy: boolean; onAsk: (amount: bigint, settle: Settle) => void; onClose: () => void }> = ({ s, keeps, disabled, busy, onAsk, onClose }) => {
@@ -76,7 +76,7 @@ const StakeForm: FC<{ ctx: AddonsContext; wallet: PublicKey; market: PublicKey; 
       <p data-testid="buffer-risk" className="text-warn">A crash can take all of it. Stake only what you can lose.</p>
       <Field label={into ? "Deposit" : "Stake"} unit="USDC" testid="buffer-amount" value={text} readOnly={box.locked} onChange={box.type}
         note={typeof balance === "bigint" ? `${usd(balance)} in wallet` : undefined} onMax={balance ? () => box.type(formatUnits(balance, 6, 6)) : undefined} maxTestid="buffer-amount-max" />
-      <p className="text-label text-soft">{into ? `You have ${usd(into.worth)} in this fund. ` : ""}One approval. {back === "any" ? `You can ask to withdraw at any time; ${pays}`
+      <p className="text-label text-soft">{into ? `You have ${usd(into.worth)} in this fund. ` : ""}One approval. {back === "any" ? `You can ask to withdraw at any time; ${pays}` : back === "may" ? `${MAY_STAY}; ${pays}`
         : back === "unread" ? "What can be asked back is not read yet, and nothing is offered until it is. It pays losses while it is in."
           : back === "first" ? "What you put in now is what you start this market with: it stays in while the market runs, a rule of this site for now. It pays losses while it is in."
             : `You can ask to withdraw what your stake here is worth above ${usd(back.above)}, what you started with; ${pays}`}</p>
@@ -97,6 +97,8 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
   const bind = usePress(w.publicKey?.toBase58() ?? null, id), [open, setOpen] = useOfWallet<{ k: string; what: "in" | "out" } | null>(me, null), [adding, setAdding] = useState(false);
   const rule = useStakeRule(ctx, wallet, market, mine.length > 0, mine.length > 0), { own } = rule;
   const kept = own === false ? mine.map(() => 0n) : keptOf(mine.map((s) => ({ worth: s.worth, asked: askedWorth(s) })), typeof rule.opening === "bigint" ? rule.opening : null);
+  // with more receipts than one, what each has to leave is not what stays: that is said of the two together
+  const worth = mine.reduce((a, s) => a + s.worth, 0n), total = mine.length > 1 && typeof rule.opening === "bigint" ? (rule.opening < worth ? rule.opening : worth) : 0n;
   if (!mine.length && !said) return r.error && !r.data ? <p data-testid={`buffer-error-${id}`} className="text-label text-warn">Your stake could not be read. Trying again.</p> : null;
   const press = async (name: string, title: string, s: StakeView, plan: () => Promise<EnginePlan>, done: string, settle?: Settle) => {
     if (!pressed.take()) { settle?.("failed"); return; } setBusy(`${name}${s.address.toBase58()}`); setSaid(null);
@@ -113,7 +115,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
         <div className={title && !row ? "mt-2 flex flex-col gap-3" : "flex flex-col gap-3"}>
           {mine.map((s, i) => {
             const stays = kept[i]!, /** nothing to take beside what stays, or more was asked for than may leave */ shut = stays > 0n && (s.request ? askedWorth(s) > freeWorth(s, stays) : freeWorth(s, stays) < 10_000n);
-            const said = stays > 0n ? rule.why ?? (s.request ? (shut ? askedTooMuch(own) : null) : staysLine(usd(stays), own)) : null, at = { receipt: s.address, owner: wallet }, st = bufferState(s), off = disabled || adding || busy !== null, k = s.address.toBase58(), asked = askedFor(s), what = open?.k === k ? open.what : null;
+            const said = stays > 0n || (total > 0n && !s.request) ? rule.why ?? (s.request ? (shut ? askedTooMuch(own) : null) : staysLine(total > 0n ? `${usd(total)} of your stake here` : usd(stays), own)) : null, at = { receipt: s.address, owner: wallet }, st = bufferState(s), off = disabled || adding || busy !== null, k = s.address.toBase58(), asked = askedFor(s), what = open?.k === k ? open.what : null;
             const button = (name: string, text: string, plan: () => Promise<EnginePlan>, done: string, barred?: boolean) => <Button kind={name === "take" ? "act" : "plain"} data-testid={`buffer-${name}`} disabled={off || barred} busy={busy === `${name}${k}`} onClick={() => void press(name, `Insurance fund: ${text.charAt(0).toLowerCase()}${text.slice(1)}`, s, plan, done)}>{text}</Button>;
             const wrap = `flex ${title ? "flex-row flex-wrap items-center gap-x-6" : "flex-col items-start"} gap-y-2`;
             if (s.worth === 0n) return (
