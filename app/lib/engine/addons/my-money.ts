@@ -9,7 +9,7 @@ import type { AddonsContext } from "./context";
 import { scanning } from "../scan";
 import { freeOf } from "./seat/free";
 import { gainStuck } from "./held";
-import { locksOf } from "./launcher/lock";
+import { locksOf, type Free, type Held } from "./launcher/lock";
 import { endSlots, standOf, waysOut } from "./seat/way-out";
 import { readLimitsInput } from "./views/rc";
 
@@ -43,8 +43,11 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
   return { left: left.flat(), unread };
 }
 
-/** a part of a loss buffer. `lock`: the wallet's opening stake, which the program holds until the market is resolved (`open`) and gives to nobody else (launcher/lock.ts). `end`: what stands between it and that, where nobody else may ever do it (seat/plans.ts planStakeEnd) */
-export type HeldStake = StakeView & { lock?: { open: boolean; end?: StakeEnd } };
+/**
+ * a part of a loss buffer. `lock`: the wallet's opening stake, which the program holds (launcher/lock.ts Free). `end`: the date of the notice that was given for its pool, chain time; null = none.
+ * `amount`: what went in. `ends`: what stands between it and the end of the market, where nobody else may ever do it (seat/plans.ts planStakeEnd)
+ */
+export type HeldStake = StakeView & { lock?: Free & { amount: bigint; ends?: StakeEnd } };
 export type StakeEnd = "end" | "settle";
 /** nobody has a position in this market or waits for a gain from one */
 export const nobodyIn = (m: Market): boolean => !m.activeLegs && !m.oiLong && !m.oiShort && !m.rawBasisLong && !m.rawBasisShort && m.realizedPool >= m.totalPosPnl;
@@ -57,13 +60,13 @@ export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: 
   const pools = await many(ctx, rows.map((r) => r.data.pool)), at = rows.flatMap((r, i) => {
     try { const p = parseInsPool(Buffer.from(pools[i]!.data)); return p.poolKind === 1 && p.percolator.equals(core) && ours(ctx, p.dex) ? [r.address] : []; } catch { if (r.data.shares > 0n) unread(); return []; }
   });
-  const read = async (key: PublicKey, locked: boolean): Promise<HeldStake[]> => {
+  const read = async (key: PublicKey, held?: Held): Promise<HeldStake[]> => {
     try {
-      const { stake, read: r } = await readStake(conn, keys, key); if (!locked) return [stake];
-      const a = r.account(stake.pool.market), m = a && a.data.length > 0 ? parseMarket(Buffer.from(a.data)) : null, open = !!m && m.status >= STATUS.RESOLVED, end = m ? stakeEnd(m, stake.pool.slot) : undefined;
-      return open && stake.worth === 0n ? [] : [{ ...stake, lock: { open, ...(end ? { end } : {}) } }]; // used up, and its market is over: there is nothing to come back for
+      const { stake } = await readStake(conn, keys, key); if (!held) return [stake];
+      const ends = held.market && held.free.at !== "free" ? stakeEnd(held.market, stake.pool.slot) : undefined;
+      return held.free.at === "free" && stake.worth === 0n ? [] : [{ ...stake, lock: { ...held.free, amount: held.lock.amount, ...(ends ? { ends } : {}) } }]; // used up, and it is free: there is nothing to come back for
     } catch (e) { if (!/account not found/.test(String((e as Error)?.message))) unread(); return []; }
   };
-  const out = await Promise.all([...at.map((key) => read(key, false)), ...locks.map((l) => read(l.receipt, true))]);
+  const out = await Promise.all([...at.map((key) => read(key)), ...locks.map((l) => read(l.lock.receipt, l))]);
   return out.flat().filter((s) => s.receipt.shares > 0n);
 }

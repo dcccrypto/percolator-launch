@@ -6,7 +6,7 @@ import { companions, parseMarket, parsePortfolio, type Market } from "@percolato
 import { tokenPrice, type PriceCheck, type TokenPrice } from "./user-price";
 import { cycleConnection } from "./batch";
 import { isOurs, launcherRecordRows, mayBeUserMarket, ourCfgs, recordOfNow, userMarketsOf } from "../launcher/reads";
-import { lockOf, lockedIn, readLock } from "../launcher/lock";
+import { lockedIn, readLock, stakeLockOf } from "../launcher/lock";
 import { fundingStays, marketCostsMore } from "../launcher/token-costs";
 import { MIN_BUFFER } from "../token-launch/terms";
 import { feedsFor, feedUnit, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
@@ -213,7 +213,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   const want: PublicKey[] = [...keys, ...[...users.values()].map((u) => u.feed.feed), ...keys.flatMap((k) => { const at = users.has(k) || feedOf(k) ? null : sourceOf(k); return at ? [at] : []; })].map((k) => new PublicKey(k));
   // a token's market launched since the lock is the rule: where its creator's stake has to be
   const { program: locker, fromSlot } = ctx.dep.openingStake ?? {}, locks = new Map<string, PublicKey>();
-  if (locker && fromSlot !== undefined) for (const [k, u] of users) if (!labels.has(k) && u.rec.launchSlot >= fromSlot) { const at = lockOf(locker, u.rec.market, u.rec.creator); locks.set(k, at); want.push(at); }
+  if (locker && fromSlot !== undefined) for (const [k, u] of users) if (!labels.has(k) && u.rec.launchSlot >= fromSlot) { const at = stakeLockOf(locker, u.rec.market, u.rec.creator); locks.set(k, at); want.push(at); }
   for (const { address, cfg } of rcParsed.values()) {
     // again, with the market and the pool's portfolio: the scan is shared for a minute, and what a pool lost is counted from a price and a position of one moment (lossBook)
     want.push(address, cfg.lpPortfolio);

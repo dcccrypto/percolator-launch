@@ -5,7 +5,7 @@
  * numbers make of the market and whatever else explains are behind one "Details". The numbers come from the dials the launch sends and the split on chain
  * (lib/engine/addons/token-launch/explain.ts). What stands between a person and a loss stays on the page.
  */
-import { STAKE_RULE } from "@/lib/engine/addons/views/opening-stake";
+import { HELD_RULE, STAKE_RULE } from "@/lib/engine/addons/views/opening-stake";
 import { useLayoutEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { poolRoom } from "@/lib/engine/addons/views/limits";
 import { POOL_LOOK_LINE } from "@/lib/engine/addons/views/user-price";
@@ -69,7 +69,7 @@ export interface LaunchSettingsProps {
   spreadBps: number; setSpread: (v: number) => void;
   /** undefined = automatic */ maxLevX100: bigint | undefined; setMaxLev: (v: bigint | undefined) => void;
   /** from the launcher's config on chain; null while it is not read */ split: FeeSplit | null;
-  busy: boolean; /** LaunchRisk */ named?: boolean; /** LaunchRisk */ locks?: boolean;
+  busy: boolean; /** LaunchRisk */ named?: boolean; /** LaunchRisk */ locks?: boolean; /** the insurance stake goes into the program's lock */ stakeLocked?: boolean;
   /** the press and what it costs: between the vault and "Details" */ children?: ReactNode;
   /** more for "Details": the steps, the wallet approvals, the token's facts */ more?: ReactNode;
 }
@@ -93,7 +93,7 @@ const Tile: FC<{ label: string; help?: ReactNode; helpAlign?: "left" | "right"; 
 );
 const big = "fig mt-1 text-price font-semibold text-ink";
 
-export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, named, children, more, locks }) => {
+export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, named, children, more, locks, stakeLocked = false }) => {
   const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), next = steps.find((s) => s.from > lpAtoms), trades = stepsUp(lpAtoms, dials);
   const most = terms ? (terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000 : null, side = most === null ? null : Math.min(most, Number(poolRoom(lpAtoms)) / 1e6);
   const money = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split) : null;
@@ -121,7 +121,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
     <div className="[&_button[aria-controls]]:!min-h-0 max-sm:[&_[role=note]]:w-56">
       <div className="grid grid-cols-2 gap-x-3 gap-y-6 py-4 md:grid-cols-3">
         <Dial testid="dial-buffer" helpAlign="right" label="Insurance fund" unit="USDC" stops={BUFFER_STOPS} value={dialValue(buf)} disabled={busy} onChange={(v) => setBuf(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`}
-          help={<span data-testid="launch-buffer-effect">Pays first when a trader owes more than they have. If losses use it up, the market closes and everyone is settled. {split ? `It gets ${pct(split.bufferBps)} of the fees.` : "It gets a part of the fees."} What you put in at launch stays in while the market runs, a rule of this site for now.{split ? ` What it is worth above that you can ask for, and take out ${slotsToText(split.bufDelay > split.bufCooldown ? split.bufDelay : split.bufCooldown)} later.` : ""}</span>}>
+          help={<span data-testid="launch-buffer-effect">Pays first when a trader owes more than they have. If losses use it up, the market closes and everyone is settled. {split ? `It gets ${pct(split.bufferBps)} of the fees.` : "It gets a part of the fees."} {stakeLocked ? HELD_RULE : "What you put in at launch stays in while the market runs, a rule of this site for now."}{split && !stakeLocked ? ` What it is worth above that you can ask for, and take out ${slotsToText(split.bufDelay > split.bufCooldown ? split.bufDelay : split.bufCooldown)} later.` : ""}</span>}>
           <Grouped text={buf}><input data-testid="launch-buffer" aria-label="Insurance fund in USDC" inputMode="decimal" autoComplete="off" className={amountField(buf)} disabled={busy} value={buf} onChange={(e) => setBuf(ungrouped(e.target.value))} /></Grouped>
         </Dial>
         <Dial testid="dial-spread" label="Spread" stops={SPREAD_STOPS} value={spreadBps} disabled={busy} onChange={setSpread} say={(v) => `${v / 100} percent`}
@@ -174,13 +174,13 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
   );
   return (
     <div data-testid="launch-settings" className="flex flex-col gap-1">
-      <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} busy={busy} above={above} named={named} locks={locks} more={settings}>{children}</LaunchRisk>
+      <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} busy={busy} above={above} named={named} locks={locks} stakeLocked={stakeLocked} more={settings}>{children}</LaunchRisk>
     </div>
   );
 };
 
 /** what can be lost, in short and always on the page, with the input it belongs to (`above`); after the press (`children`), everything else behind one "Details" */
-export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean; busy?: boolean; /** a new pool gets the program's lock (useProgramRules) */ locks?: boolean; /** its pools are let in by name (lib/feeds/by-name.ts): nobody looks at their owners, so nothing is said about such a look */ named?: boolean; above?: ReactNode; children?: ReactNode; more?: ReactNode }> = ({ wild = false, busy = false, named = false, locks = true, above, children, more }) => (
+export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean; busy?: boolean; /** a new pool gets the program's lock (useProgramRules) */ locks?: boolean; stakeLocked?: boolean; /** its pools are let in by name (lib/feeds/by-name.ts): nobody looks at their owners, so nothing is said about such a look */ named?: boolean; above?: ReactNode; children?: ReactNode; more?: ReactNode }> = ({ wild = false, busy = false, named = false, locks = true, stakeLocked = false, above, children, more }) => (
   <>
     <div className={busy ? "hidden" : "rounded-panel bg-panel px-3 py-3 sm:px-5"}>
       {above}
@@ -203,7 +203,7 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
         <li>Small tokens are risky for a vault. Somebody can push a thin token&apos;s price on its DEX, and win a part of your vault with it, again and again: all of it can be lost, and a larger vault makes a push pay more. Put in only what you can lose.</li>
         <li>To limit that, traders can hold only so much on each side. How much depends on your vault and on the token&apos;s own pools, and is less after a loss. When a fifth of the vault is lost in a short time, winning positions may be closed at the next price.</li>
         {!named && <li data-testid="launch-pool-look">{POOL_LOOK_LINE}</li>}
-        <li>The insurance fund pays when a trader owes more than they have. If losses use it up, the market closes and everyone is settled. {STAKE_RULE} Asking it back takes a waiting time.</li>
+        <li>The insurance fund pays when a trader owes more than they have. If losses use it up, the market closes and everyone is settled. {stakeLocked ? HELD_RULE : STAKE_RULE} Asking it back takes a waiting time.</li>
         <li>While positions are open, the price moved by up to 13.4% in {slotsToText(150n)} in our tests; the rule allows 14.3%. When the token moves faster, new positions wait until it has caught up. After a very large move a big position may have to be closed in parts.</li>
       </ul>
     </details>

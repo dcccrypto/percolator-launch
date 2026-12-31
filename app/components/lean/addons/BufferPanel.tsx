@@ -18,13 +18,15 @@ import { slotsToText } from "@/lib/engine/slot-time";
 import type { EnginePlan } from "@/lib/engine/types";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
-import { addProblem, askedFor, askedWorth, askProblem, bufferState, bufferWait, freeWorth, sendBufferAdd, planBufferAsk, planBufferClose, planBufferKeep, planBufferTake, readBuffer, readBuffers, stakeNow, type PoolView, type StakeView } from "@/lib/engine/addons/buffer";
+import { publicHeld } from "@/lib/engine/addons/launcher/lock";
+import { planStakeEnd } from "@/lib/engine/addons/seat/plans";
+import { addProblem, askedFor, askedWorth, askProblem, bufferState, bufferWait, freeWorth, sendBufferAdd, planBufferAsk, planBufferClose, planBufferKeep, planBufferTake, planLockedAsk, planLockedTake, readBuffer, readBuffers, stakeNow, type HeldStake, type PoolView, type StakeView } from "@/lib/engine/addons/buffer";
 import { usd } from "@/components/lean/app/ui";
 import { Button, Card, Field, MarketLabel, StatTile } from "@/components/lean/kit";
 import { moneyToast } from "./money-toast";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
 import { STAKE_SAYS } from "@/lib/engine/addons/views/stake";
-import { MAY_STAY, STAYS_HELP, askedTooMuch, keptOf, staysLine, type Own } from "@/lib/engine/addons/views/opening-stake";
+import { MAY_STAY, STAYS_HELP, askedTooMuch, heldInLock, heldUntil, keptOf, staysLine, type Own } from "@/lib/engine/addons/views/opening-stake";
 import { keptAtPress, mayTake, useStakeRule } from "./useStakeRule";
 
 /** one read for all markets on the page (SWR shares it by its key), more often while a waiting time runs */
@@ -92,14 +94,14 @@ const StakeForm: FC<{ ctx: AddonsContext; wallet: PublicKey; market: PublicKey; 
 };
 
 export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: PublicKey; /** what is free in the wallet, for a deposit; undefined = not known here */ balance?: bigint | null; /** the market's name, for the toast */ name?: string; onBusy?: (v: boolean) => void; disabled?: boolean; /** outside the card of the wallet's own market: what stands over it */ title?: ReactNode; /** a row of a block, without a frame of its own */ row?: boolean }> = ({ ctx, wallet, market, balance, name, onBusy, disabled, title, row }) => {
-  const w = useWalletCompat(), r = useBuffers(ctx, wallet), id = market.toBase58(), mine = (r.data?.rows ?? []).filter((s) => s.pool.market.equals(market));
+  const w = useWalletCompat(), r = useBuffers(ctx, wallet), id = market.toBase58(), all = (r.data?.rows ?? []).filter((s) => s.pool.market.equals(market)), /** the opening stake that the program holds, and what the site's own rule is about */ locked = all.filter((s) => s.lock), mine = all.filter((s) => !s.lock);
   const me = wallet.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null, id), [open, setOpen] = useOfWallet<{ k: string; what: "in" | "out" } | null>(me, null), [adding, setAdding] = useState(false);
-  const rule = useStakeRule(ctx, wallet, market, mine.length > 0, mine.length > 0), { own } = rule, { mutate } = useSWRConfig();
+  const rule = useStakeRule(ctx, wallet, market, mine.length > 0, mine.length > 0, heldInLock(locked)), { own } = rule, { mutate } = useSWRConfig();
   const kept = own === false ? mine.map(() => 0n) : keptOf(mine.map((s) => ({ worth: s.worth, asked: askedWorth(s) })), typeof rule.opening === "bigint" ? rule.opening : null);
   // with more receipts than one, what each has to leave is not what stays: that is said of the two together
   const worth = mine.reduce((a, s) => a + s.worth, 0n), total = mine.length > 1 && typeof rule.opening === "bigint" ? (rule.opening < worth ? rule.opening : worth) : 0n;
-  if (!mine.length && !said) return r.error && !r.data ? <p data-testid={`buffer-error-${id}`} className="text-label text-warn">Your stake could not be read. Trying again.</p> : null;
+  if (!all.length && !said) return r.error && !r.data ? <p data-testid={`buffer-error-${id}`} className="text-label text-warn">Your stake could not be read. Trying again.</p> : null;
   const press = async (name: string, title: string, s: StakeView, plan: () => Promise<EnginePlan>, done: string, settle?: Settle) => {
     if (!pressed.take()) { settle?.("failed"); return; } setBusy(`${name}${s.address.toBase58()}`); setSaid(null);
     const t = moneyToast(title);
@@ -113,6 +115,25 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
       <div className={row ? "flex flex-wrap items-center justify-between gap-x-6 gap-y-3" : "contents"}>
         {typeof title === "string" ? <p className="font-medium">{title}</p> : title}
         <div className={title && !row ? "mt-2 flex flex-col gap-3" : "flex flex-col gap-3"}>
+          {locked.map((s) => {
+            const at = { receipt: s.address, owner: wallet }, st = bufferState(s), off = disabled || adding || busy !== null, k = s.address.toBase58(), free = s.lock!.at === "free", ends = s.lock!.ends;
+            const button = (name: string, text: string, plan: () => Promise<EnginePlan>, done: string, barred?: boolean) => <Button kind={name === "take" ? "act" : "plain"} data-testid={`buffer-${name}`} disabled={off || barred} busy={busy === `${name}${k}`} onClick={() => void press(name, `Insurance fund: ${text.charAt(0).toLowerCase()}${text.slice(1)}`, s, plan, done)}>{text}</Button>;
+            const wrap = `flex ${title ? "flex-row flex-wrap items-center gap-x-6" : "flex-col items-start"} gap-y-2`, label = mine.length ? "Your opening stake" : mineLabel;
+            if (s.worth === 0n) return <div key={k} data-testid="buffer-row" data-state="empty" className={wrap}><StatTile label={label} size={title ? "sm" : "md"} value={usd(0n)} sub="The fund paid traders' losses and this stake is used up." /></div>;
+            return (
+              <div key={k} data-testid="buffer-row" data-state={st.at} data-held={free ? undefined : ""} className={wrap}>
+                <div className={row ? "sm:min-w-52" : "contents"}><StatTile label={label} size={title ? "sm" : "md"} testid="buffer-worth" value={usd(stakeNow(s))}
+                  help={`What you started this market with. ${free ? `It can leave now, all of it at once, ${bufferWait(s)} after you ask.` : `The program holds it, not only this page, and refuses a withdrawal ${heldUntil(s.lock!)}. It pays when a trader owes more than they have.`}`}
+                  sub={!free ? <span data-testid="buffer-locked">Held by the program {heldUntil(s.lock!)}.</span> : st.at === "in" ? `Withdraw takes ${bufferWait(s)}` : <span className="text-ink">{st.at === "waiting" ? `You can withdraw in about ${st.left}. Until then it still pays losses.` : "Ready. Until you withdraw it still pays losses."}</span>} /></div>
+                <div className={`flex flex-wrap gap-2 ${row ? "sm:min-w-42 sm:justify-end" : ""}`}>
+                  {ends && button("end", ends === "end" ? "End the market" : "Settle the market", () => planStakeEnd(ctx, { market, wallet }), ends === "end" ? "The market has ended." : "The market is settled. Your stake can be withdrawn.")}
+                  {free && st.at === "in" && button("ask", "Withdraw", () => planLockedAsk(ctx, at), "Withdrawal asked. Come back when the waiting time is over.")}
+                  {free && st.at === "ready" && button("take", `Withdraw ${usd(st.pays)}`, () => planLockedTake(ctx, { ...at, shown: st.pays }), "It is in your wallet.", st.pays === 0n)}
+                </div>
+                {ends === "end" && <p data-testid="buffer-ends" className="w-full text-label text-soft">This market got no price for a day. You can end it for everybody; once it is settled your stake can be withdrawn.</p>}
+              </div>
+            );
+          })}
           {mine.map((s, i) => {
             const stays = kept[i]!, /** nothing to take beside what stays, or more was asked for than may leave */ shut = stays > 0n && (s.request ? askedWorth(s) > freeWorth(s, stays) : freeWorth(s, stays) < 10_000n);
             const said = stays > 0n || (total > 0n && !s.request) ? rule.why ?? (s.request ? (shut ? askedTooMuch(own) : null) : staysLine(total > 0n ? `${usd(total)} of your stake here` : usd(stays), own)) : null, at = { receipt: s.address, owner: wallet }, st = bufferState(s), off = disabled || adding || busy !== null, k = s.address.toBase58(), asked = askedFor(s), what = open?.k === k ? open.what : null;
@@ -168,14 +189,17 @@ export const BufferStakes: FC<{ ctx: AddonsContext | null; wallet: PublicKey | n
 /** The insurance fund of a market, the wallet's stake, and staking. Read only while `open`. `explain`: false where the page has said the sentence already */
 export const BufferBlock: FC<{ ctx: AddonsContext; wallet: PublicKey | null; market: PublicKey; balance: bigint | null | undefined; open?: boolean; explain?: boolean; /** the market's name, for the toast */ name?: string }> = ({ ctx, wallet, market, balance, open = true, explain = true, name }) => {
   const p = useSWR(open ? ["loss-buffer", market.toBase58()] : null, () => readBuffer(ctx, market), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
-  const r = useBuffers(open ? ctx : null, wallet), staked = (r.data?.rows ?? []).some((s) => s.pool.market.equals(market) && s.worth > 0n), used = (r.data?.rows ?? []).find((s) => s.pool.market.equals(market));
-  const rule = useStakeRule(ctx, wallet, market, !!used, open && !!wallet);
+  const r = useBuffers(open ? ctx : null, wallet), here = (r.data?.rows ?? []).filter((s) => s.pool.market.equals(market)), /** what the program holds takes no more money: what is added is a stake of its own */ held = here.filter((s) => s.lock), used = here.find((s) => !s.lock), staked = here.some((s) => !s.lock && s.worth > 0n);
+  const rule = useStakeRule(ctx, wallet, market, !!used, open && !!wallet, heldInLock(held));
+  // what everybody may know. Not read, or not to be said: no line
+  const said = useSWR(open && ctx.dep?.openingStake ? ["stake-held", market.toBase58()] : null, () => publicHeld(ctx, market), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false }).data;
   if (p.error && !p.data) return <p className="text-warn">The insurance fund could not be read. Trying again.</p>;
   if (!p.data) return <p className="text-soft">Reading…</p>;
   return (
     <>
       <p><span data-testid="buffer-total" className="fig text-xl font-medium text-ink">{usd(p.data.money)}</span> <span className="text-soft">in the insurance fund. {explain ? `${STAKE_SAYS} ` : ""}If losses use it up, the market closes.</span></p>
       {p.data.closed && <p data-testid="buffer-shut" className="mt-2 text-warn">{p.data.money === 0n ? "This fund was used up and takes no new stake." : "This market is ending: its fund takes no new stake."}</p>}
+      {said && !held.length && <p data-testid="buffer-held" className="mt-2 text-soft">{usd(said.amount)} of it is the creator&apos;s opening stake. The program holds it {heldUntil(said)}.</p>}
       {wallet && <BufferPanel ctx={ctx} wallet={wallet} market={market} balance={balance} name={name} title="Your stake" />}
       {/* the first stake; more of it goes in by the Deposit beside the stake */}
       {wallet && r.data && !staked && !p.data.closed && <div className="mt-3 flex flex-col gap-2"><StakeForm ctx={ctx} wallet={wallet} market={market} pool={p.data} into={used} back={backOf(rule)} balance={balance} name={name} /></div>}

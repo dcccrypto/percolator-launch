@@ -4,8 +4,8 @@ import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ wallet: {} as object, flow: vi.fn(), unfinished: [] as unknown[], chain: null as object | null, split: null as object | null }));
-const up = vi.hoisted(() => ({ live: true }));
-vi.mock("@/hooks/lean/addons/useProgramRules", () => ({ useProgramRules: () => ({ lock: up.live, newShares: up.live, again: () => {} }) }));
+const up = vi.hoisted(() => ({ live: true, stake: false }));
+vi.mock("@/hooks/lean/addons/useProgramRules", () => ({ useProgramRules: () => ({ lock: up.live, newShares: up.live, stakeLock: up.stake, again: () => {} }) }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => h.wallet }));
 vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readEnableChain: async () => { if (!h.chain) throw new Error("not read"); return h.chain; } }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
@@ -385,4 +385,17 @@ describe("first update, 30 Dec", () => {
     const go = async (url: string) => { window.history.replaceState(null, "", url); await act(async () => { window.dispatchEvent(new PopStateEvent("popstate")); }); await tick(50); };
     await go("/create"); expect(screen.getByTestId("token-picker")).toBeTruthy(); await go(`/create?mint=${good}`); expect(screen.queryByTestId("token-picker")).toBeNull(); expect(text("launch-token")).toContain("BONK"); window.history.replaceState(null, "", "/");
   });
+});
+
+describe("the lock of the insurance stake", () => {
+  afterEach(() => { up.stake = false; });
+  it("there: the page says who holds the stake and until when, asks for no approval more, and the press carries what was said", async () => {
+    up.stake = true; await picked(); const page = document.body.textContent!;
+    expect(text("launch-pay")).toContain("the program holds it until the market has ended, or 7 days after a public notice"); expect(text("launch-buffer-effect")).toContain("The program holds what you start with in the insurance fund until the market has ended and is settled, or until 7 days after a public notice and nobody has a position."); expect(page).not.toMatch(/insurance fund stays in while the market runs|What you put in at launch stays in/);
+    expect(text("launch-approvals")).toBe("1 wallet approval"); h.flow.mockResolvedValue({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] }); fireEvent.click(submit()); await tick(10); expect(h.flow.mock.calls[0]![1]).toMatchObject({ stakeLocked: true }); expect(screen.getByTestId("launch-done")).toBeTruthy(); expect(screen.queryByTestId("done-plain-stake")).toBeNull();
+  });
+  it("said, and the stake went in without it: the page of the open market says so", async () => {
+    up.stake = true; await picked(); h.flow.mockResolvedValue({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [], plainStake: true }); fireEvent.click(submit()); await tick(10); expect(text("done-plain-stake")).toBe("Your insurance stake went in without the program's lock. It stays in while the market runs, a rule of this site for now.");
+  });
+  it("not there, or not known: the words and the press of before", async () => { await picked(); expect(text("launch-pay")).toContain("stays in while the market runs, a rule of this site for now"); h.flow.mockResolvedValue({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] }); fireEvent.click(submit()); await tick(10); expect(h.flow.mock.calls[0]![1]).not.toHaveProperty("stakeLocked"); });
 });

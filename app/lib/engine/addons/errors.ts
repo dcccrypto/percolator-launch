@@ -1,6 +1,6 @@
 /**
  * Companion program error ranges (specs/README.md bands plus later non-contiguous additions): launcher 900-919 + 1090-1099 +
- * 1130-1135, feed-relay 960-981, risk-controller 1020-1039. Names come from the SDK's tables; those of the opening stake's lock (1400-1407) from its client here.
+ * 1130-1135, feed-relay 960-981, risk-controller 1020-1039. Names come from the SDK's tables; those of the opening stake's lock (1400-1411) from its client here.
  *
  * A code alone can be claimed by more than one program: pass the failing program (`programId`, from the tx logs "Program <id> failed: custom
  * program error: 0x3d4") and the lookup uses only that program's own table.

@@ -32,8 +32,8 @@ export interface AddonDeployment {
   risk?: { program: PublicKey; cfgs?: PublicKey[] };
   /** PushFeed: prices of tokens without a Pyth feed. `set` = its pusher set, `registrar` = who may halt such a market's relay (never its creator). Absent = only the deployment's own markets */
   pushFeed?: { program: PublicKey; set: PublicKey; registrar?: PublicKey };
-  /** OpeningStake: holds a creator's opening stake until the market is resolved (launcher/lock.ts). `fromSlot`: a token's market launched in this slot or later is listed only with such a stake in it;
-   *  absent = launches use the lock, and nothing is taken off a list. No program = launches make a plain deposit, as before */
+  /** OpeningStake: holds a creator's opening stake until the market is resolved, or 7 days after a public notice (launcher/lock.ts). Launches use it only once the chain shows the known build of it (views/programs-now.ts). `fromSlot`: a token's market launched in this slot or later is listed only with such a stake in it;
+   *  absent = nothing is taken off a list. No program = launches make a plain deposit, as before */
   openingStake?: { program: PublicKey; fromSlot?: bigint };
   /** the three price servers that fill signed orders against the pools (lib/engine/addons/seat); absent = orders go through the wallet */
   orderServers?: string[];

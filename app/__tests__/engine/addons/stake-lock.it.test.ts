@@ -15,7 +15,13 @@ vi.mock("@/lib/feeds/client", async (o) => ({ ...(await o<object>()), feedsFor: 
 import { DEFAULT_BUFFER, U as TU, launchTokenFlow, readTokenLaunch, unfinishedHere } from "@/lib/engine/addons/token-launch";
 import { ELSEWHERE_BUFFERED, ENDED_BUFFERED, OPEN_UNTOLD, inLock } from "@/lib/engine/addons/token-launch/flow";
 import { memoryLaunchStore } from "@/lib/engine/addons/launcher/store";
-import { lockOf } from "@/lib/engine/addons/launcher/lock";
+import { publicHeld, stakeLockOf } from "@/lib/engine/addons/launcher/lock";
+import { launchKeys } from "@/lib/engine/addons/token-launch/state";
+import { PROGRAM_LOADER, STAKE_LOCK_BUILD, programDataOf, stakeLockThere } from "@/lib/engine/addons/views/programs-now";
+import { NOTICE_SECS, noticeIx } from "@/lib/engine/addons/views/lock";
+import { LIGHTHOUSE_PROGRAM_ID } from "@/lib/tx";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { bufferState, planBufferAdd, planBufferAsk, planLockedAsk, planLockedTake, readBuffers } from "@/lib/engine/addons/buffer";
 import { MAX_TX_BYTES, planWireSize } from "@/lib/engine/addons/views/enable";
 import { readMarketItems, visibleItems } from "@/lib/engine/addons/views/read";
@@ -26,27 +32,31 @@ import { invalidateReads } from "@/lib/engine/poll";
 /* eslint-disable @typescript-eslint/no-explicit-any -- the SDK's test world has no types here */
 type Any = any;
 const ELF = process.env.LEAN_LOCK_ELF, LOCKER = Keypair.generate().publicKey, HAS = 5_000n * U, LP = 1_000n * TU, DEAD = 1_000n;
-const ACCOUNTS = "make the market's accounts", AGAIN = "get your stake ready to be locked", MARKET = "create the market and its insurance fund", PRICE = "set its price", OPEN = "open the market";
+const ACCOUNTS = "make the market's accounts", AGAIN = "get your stake ready to be locked", MARKET = "create the market and its insurance fund", PRICE = "set its price", OPEN = "open the market", STAKE = "put your stake into the insurance fund", BOTH = "set its price and insurance fund";
+const HELD = { at: "locked", end: null, amount: DEFAULT_BUFFER }, FREE = { ...HELD, at: "free" };
+/** what a node says of a program's data account: LiteSVM keeps none */
+const programData = (elf: Buffer) => { const b = Buffer.concat([Buffer.alloc(45), elf]); b.writeUInt32LE(3, 0); b.writeBigUInt64LE(BigInt(++deploys), 4); return b; }; let deploys = 0;
 async function creatorOf() {
   const s = await realWorld(), { w, x, conn, ctx } = s, creator = Keypair.generate(), me = creator.publicKey, mint = ctx.lean.deployment.quoteMint, ata = getAssociatedTokenAddressSync(mint, me); w.fund(me);
   w.svm.addProgramFromFile(LOCKER.toBase58(), ELF);
   w.send([createAssociatedTokenAccountIdempotentInstruction(me, ata, me, mint), createTransferInstruction(w.tokenAccount(me, HAS), ata, me, HAS)], [creator]).must();
-  const full = Object.assign(Object.create(conn), { getBalance: async () => 5_000_000_000, getTokenAccountBalance: async () => ({ value: { amount: `${w.tokens(ata)}` } }), getBlockHeight: async () => Number(w.slot),
-    getLatestBlockhash: async () => ({ blockhash: w.svm.latestBlockhash(), lastValidBlockHeight: Number(w.slot) + 150 }), getRecentPrioritizationFees: async () => [{ prioritizationFee: 1000 }] });
+  const full: Any = Object.assign(Object.create(conn), { getBalance: async () => 5_000_000_000, getTokenAccountBalance: async () => ({ value: { amount: `${w.tokens(ata)}` } }), getBlockHeight: async () => Number(w.slot),
+    getLatestBlockhash: async () => ({ blockhash: w.svm.latestBlockhash(), lastValidBlockHeight: Number(w.slot) + 150 }), getRecentPrioritizationFees: async () => [{ prioritizationFee: 1000 }],
+    _rpcRequest: async (_m: string, [key, o]: [string, { dataSlice?: { offset: number; length: number } }]) => { const b = key === programDataOf(LOCKER).toBase58() ? node.lock : key === programDataOf(ctx.dep.risk!.program).toBase58() ? Buffer.alloc(193_461) : null, { offset: at, length: n } = o.dataSlice ?? { offset: 0, length: b?.length ?? 0 }; return { result: { value: b && { owner: PROGRAM_LOADER.toBase58(), space: b.length, data: [b.subarray(at, at + n).toString("base64"), "base64"] } } }; } }), node = { lock: programData(readFileSync(ELF!)) };
   net.feeds = { program: w.addons.pushFeed.toBase58(), set: w.set.publicKey.toBase58(), feeds: [{ feed: x.source.toBase58(), mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", displaySymbol: "TOK", unitExp: 0, tier: "new", flags: [] }] };
   /** the same chain with and without the lock in the manifest */
   const on = (openingStake?: object): Any => ({ ...ctx, conn: full, dep: { ...ctx.dep, pushFeed: { program: w.addons.pushFeed, set: w.set.publicKey, registrar: w.registrar.publicKey }, ...(openingStake ? { openingStake } : {}) } });
-  const c = on({ program: LOCKER }), plain = on(), store = memoryLaunchStore(), sent: string[] = [], sizes: Record<string, number> = {}, hooks: { before?: (label: string) => void } = {};
+  const c = on({ program: LOCKER }), plain = on(), store = memoryLaunchStore(), sent: string[] = [], sizes: Record<string, number> = {}, hooks: { before?: (label: string, plan: Any) => void } = {};
   const put = (ixs: TransactionInstruction[], by: Keypair[]): string => { w.svm.expireBlockhash?.(); const t = new Transaction({ feePayer: by[0]!.publicKey, recentBlockhash: w.svm.latestBlockhash() }).add(...ixs); t.sign(...by); const r = w.sendSigned(t); invalidateReads(); return r.ok ? "ok" : `refused ${r.code}`; };
-  const sender = async ({ plan }: Any) => { hooks.before?.(plan.label); sizes[plan.label] = planWireSize(plan, me); const r = put(plan.instructions, [creator, ...plan.signers]); if (r !== "ok") throw new Error(`Transaction failed: {"InstructionError":[0,{"Custom":${r.split(" ")[1]}}]}`); sent.push(plan.label); return `sig${sent.length}`; };
+  const sender = async ({ plan }: Any) => { hooks.before?.(plan.label, plan); sizes[plan.label] = planWireSize(plan, me); const r = put(plan.instructions, [creator, ...plan.signers]); if (r !== "ok") throw new Error(`Transaction failed: {"InstructionError":[0,{"Custom":${r.split(" ")[1]}}]}`); sent.push(plan.label); return `sig${sent.length}`; };
   const feed = { status: "ready" as const, feed: x.source.toBase58(), lamports: 0, oiCapUsd: 1000, spreadBps: 150, priceUsd: null, flags: [] };
   const press = (o: { ctx?: Any; resume?: string; deps?: object } = {}) => { invalidateReads(); return launchTokenFlow({ ctx: o.ctx ?? c, wallet: { publicKey: me, signTransaction: async (t: Transaction) => t }, store, feed: async () => feed, sender, sleep: async () => {}, ...o.deps } as Any,
-    { mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", choices: { spreadBps: 150n, lpAmount: LP, bufAmount: DEFAULT_BUFFER }, ...(o.resume ? { resume: new PublicKey(o.resume) } : {}) }).then((r) => ({ said: r.state.stage as string, market: new PublicKey(r.market) }), (e: Error) => ({ said: e.message, market: null })); };
+    { mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", stakeLocked: true, choices: { spreadBps: 150n, lpAmount: LP, bufAmount: DEFAULT_BUFFER }, ...(o.resume ? { resume: new PublicKey(o.resume) } : {}) }).then((r) => ({ said: r.state.stage as string, market: new PublicKey(r.market) as PublicKey | null, plain: !!r.plainStake }), (e: Error) => ({ said: e.message, market: null, plain: false })); };
   const stopBefore = (label: string) => { hooks.before = (l) => { if (l === label) { hooks.before = undefined; throw new Error("User rejected the request."); } }; };
   const left = async () => { invalidateReads(); return unfinishedHere({ ctx: c, store, creator: me }); }, stakes = async (market: PublicKey, ctx1 = c) => { invalidateReads(); return (await readBuffers(ctx1, me)).filter((b) => b.pool.market.equals(market)); };
   const end = (market: PublicKey) => { w.warp((w.market(market).maxStaleness as bigint) + 10n); w.send([startWindDown(w.programs.percolator, { market })]).must(); }, settle = (market: PublicKey) => { w.send([resolveMarket(w.programs.percolator, { market })]).must(); invalidateReads(); };
   const sendPlan = async (p: Promise<Any>) => { const plan = await p; return put(plan.instructions, [creator, ...plan.signers]); };
-  return { w, x, creator, me, ata, mint, on, c, plain, store, sent, sizes, put, press, stopBefore, left, stakes, end, settle, sendPlan, usdc: () => w.tokens(ata) as bigint };
+  return { w, x, creator, me, ata, mint, on, c, plain, store, sent, sizes, hooks, node, put, press, stopBefore, left, stakes, end, settle, sendPlan, usdc: () => w.tokens(ata) as bigint };
 }
 type S = Awaited<ReturnType<typeof creatorOf>>;
 /** the market in the list of somebody who has nothing in it */
@@ -57,8 +67,8 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
   it("a launch: the same four transactions, all of them fit, the lock owns the receipt, and nothing is left that may move the creator's money", async () => {
     const s = await creatorOf(), r = await s.press(); expect(r.said).toBe("ready"); expect(s.sent).toEqual([ACCOUNTS, MARKET, PRICE, OPEN]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
     process.stderr.write(`bytes with the heap, the limit and the price: ${JSON.stringify(s.sizes)}\n`); expect(Math.max(...Object.values(s.sizes))).toBeLessThanOrEqual(MAX_TX_BYTES);
-    const [stake, ...more] = await s.stakes(r.market!); expect(more).toEqual([]); expect(stake!.lock).toEqual({ open: false }); expect(stake!.worth).toBeGreaterThanOrEqual(DEFAULT_BUFFER - DEAD);
-    expect(parseModuleInsReceipt(s.w.data(stake!.address)).owner.equals(lockOf(LOCKER, r.market!, s.me))).toBe(true); expect(await s.stakes(r.market!, s.plain)).toEqual([]); // the wallet itself owns none
+    const [stake, ...more] = await s.stakes(r.market!); expect(more).toEqual([]); expect(stake!.lock).toEqual(HELD); expect(stake!.worth).toBeGreaterThanOrEqual(DEFAULT_BUFFER - DEAD);
+    expect(parseModuleInsReceipt(s.w.data(stake!.address)).owner.equals(stakeLockOf(LOCKER, r.market!, s.me))).toBe(true); expect(await s.stakes(r.market!, s.plain)).toEqual([]); // the wallet itself owns none
     const token = s.w.data(s.ata) as Buffer; expect(token.readUInt32LE(72)).toBe(0); // no delegate
   }, 60_000);
   it("while the market runs and while it winds down it cannot leave; what was added later can; once it is resolved the creator gets it, and once", async () => {
@@ -66,8 +76,8 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("refused 1400"); await expect(planBufferAsk(s.c, at)).rejects.toThrow(/belongs to/);
     expect(await s.sendPlan(planBufferAdd(s.c, { market, owner: s.me, amount: 100n * U }))).toBe("ok"); const both = await s.stakes(market); expect(both).toHaveLength(2); const added = both.find((b) => !b.lock)!; expect(added.worth).toBeGreaterThanOrEqual(99n * U);
     expect(await s.sendPlan(planBufferAsk(s.c, { receipt: added.address, owner: s.me }))).toBe("ok");
-    s.end(market); expect((await s.stakes(market)).find((b) => b.lock)!.lock).toMatchObject({ open: false }); expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("refused 1400");
-    s.settle(market); expect((await s.stakes(market)).find((b) => b.lock)!.lock).toEqual({ open: true });
+    s.end(market); expect((await s.stakes(market)).find((b) => b.lock)!.lock).toMatchObject(HELD); expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("refused 1400");
+    s.settle(market); expect((await s.stakes(market)).find((b) => b.lock)!.lock).toEqual(FREE);
     expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok"); await expect(planLockedTake(s.c, at)).rejects.toThrow(/opens in/);
     s.w.warp(stake!.pool.withdrawDelaySlots + stake!.pool.cooldownSlots + 1n); const ready = (await s.stakes(market)).find((b) => b.lock)!, st = bufferState(ready); expect(st.at).toBe("ready"); const pays = st.at === "ready" ? st.pays : 0n, had = s.usdc();
     await expect(planLockedTake(s.c, { ...at, shown: pays * 2n })).rejects.toThrow(/Nothing was sent/); expect(await s.sendPlan(planLockedTake(s.c, { ...at, shown: pays }))).toBe("ok"); expect(s.usdc() - had).toBe(pays); expect(pays).toBeGreaterThanOrEqual(DEFAULT_BUFFER - DEAD);
@@ -77,21 +87,21 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     const s = await creatorOf(), locked = (await s.press()).market!, bare = (await s.press({ ctx: s.plain, deps: { store: memoryLaunchStore() } })).market!, rule = { program: LOCKER, fromSlot: 0n }, yes = { unlocked: false, listed: true }, no = { unlocked: true, listed: false };
     for (const m of [locked, bare]) { expect(await seen(s, m)).toEqual(yes); expect(await seen(s, m, { program: LOCKER })).toEqual(yes); expect(await seen(s, m, { program: LOCKER, fromSlot: (s.w.slot as bigint) + 1n })).toEqual(yes); }
     expect(await seen(s, locked, rule)).toEqual(yes); expect(await seen(s, bare, rule)).toEqual(no); expect(await seen(s, locked, { ...rule, program: Keypair.generate().publicKey })).toEqual(no);
-    const at = lockOf(LOCKER, locked, s.me), was = Buffer.from(s.w.data(at)), change = async (f: (b: Buffer) => void) => { const b = Buffer.from(was); f(b); s.w.setData(at, LOCKER, b); const r = await seen(s, locked, rule); s.w.setData(at, LOCKER, was); return r; };
+    const at = stakeLockOf(LOCKER, locked, s.me), was = Buffer.from(s.w.data(at)), change = async (f: (b: Buffer) => void) => { const b = Buffer.from(was); f(b); s.w.setData(at, LOCKER, b); const r = await seen(s, locked, rule); s.w.setData(at, LOCKER, was); return r; };
     expect(await change((b) => b.writeBigUInt64LE(50n * TU, 208))).toEqual(yes); expect(await change((b) => b.writeBigUInt64LE(50n * TU - 1n, 208))).toEqual(no); // the least a launch here puts in
     for (const field of [8, 40, 72, 136, 168]) expect(await change((b) => Keypair.generate().publicKey.toBuffer().copy(b, field))).toEqual(no); // market, creator, pool, InsuranceModule, Core
     expect(await change((b) => b.writeBigUInt64LE(b.readBigUInt64LE(200) + 1n, 200))).toEqual(no); expect(await seen(s, locked, rule)).toEqual(yes); // a later market at this address
   }, 60_000);
-  it("a launch that stopped with its accounts made goes on: also one begun before there were locks, and after the wallet allowed somebody else", async () => {
+  it("a launch that stopped with its accounts made goes on, and asks again only for what is not there any more: a lock for one begun without, the permission after the wallet gave one to somebody else", async () => {
     for (const before of ["with a lock", "without", "another permission"]) {
       const s = await creatorOf(); s.stopBefore(MARKET); expect((await s.press(before === "without" ? { ctx: s.plain } : {})).said).toMatch(/reject/i); const [u] = await s.left(); expect(u!.state.stage).toBe("made"); expect(s.usdc()).toBe(HAS);
       if (before === "another permission") expect(s.put([createApproveInstruction(s.ata, Keypair.generate().publicKey, s.me, 5n)], [s.creator])).toBe("ok");
-      const r = await s.press({ resume: u!.launch.record }); expect(r.said).toBe("ready"); expect(s.sent).toEqual([ACCOUNTS, AGAIN, MARKET, PRICE, OPEN]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([{ open: false }]);
+      const r = await s.press({ resume: u!.launch.record }); expect(r.said).toBe("ready"); expect(s.sent).toEqual([ACCOUNTS, ...(before === "with a lock" ? [] : [AGAIN]), MARKET, PRICE, OPEN]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([HELD]);
     }
   }, 90_000);
-  it("stopped between the last two of them, it is asked for once more and paid once", async () => {
-    const s = await creatorOf(); s.stopBefore(MARKET); await s.press(); const [u] = await s.left(); s.stopBefore(MARKET); expect((await s.press({ resume: u!.launch.record })).said).toMatch(/reject/i); expect(s.usdc()).toBe(HAS);
-    expect((await s.press({ resume: u!.launch.record })).said).toBe("ready"); expect(s.sent).toEqual([ACCOUNTS, AGAIN, AGAIN, MARKET, PRICE, OPEN]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
+  it("stopped between the last two of them, only the market is left to do, and it is paid once", async () => {
+    const s = await creatorOf(); s.stopBefore(MARKET); await s.press({ ctx: s.plain }); const [u] = await s.left(); s.stopBefore(MARKET); expect((await s.press({ resume: u!.launch.record })).said).toMatch(/reject/i); expect(s.usdc()).toBe(HAS);
+    expect((await s.press({ resume: u!.launch.record })).said).toBe("ready"); expect(s.sent).toEqual([ACCOUNTS, AGAIN, MARKET, PRICE, OPEN]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
   }, 60_000);
   it("a market that never got its price: every sentence says that the stake is locked, and it comes back once that market has ended", async () => {
     const s = await creatorOf(); s.stopBefore(PRICE); await s.press(); const [u] = await s.left(), record = new PublicKey(u!.launch.record), market = new PublicKey(u!.launch.market), other = { store: memoryLaunchStore() };
@@ -103,18 +113,18 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
   it("a market that never opened, and one that nobody trades in: after a day without a price its creator ends and settles it in one step, not before, and nobody without a lock does", async () => {
     for (const opened of [false, true]) {
       const s = await creatorOf(); if (!opened) s.stopBefore(PRICE); const r = await s.press(), market = r.market ?? new PublicKey((await s.left())[0]!.launch.market), of = async () => (await s.stakes(market)).find((b) => b.lock)!.lock, end = (wallet = s.me) => planStakeEnd(s.c, { market, wallet });
-      expect(await of()).toEqual({ open: false }); await expect(end()).rejects.toThrow(/can still get a price/); s.w.warp((s.w.market(market).maxStaleness as bigint) + 10n); expect(await of()).toEqual({ open: false }); await expect(end()).rejects.toThrow(/can still get a price/); // Core would allow it now
-      s.w.warp(endSlots()); expect(await of()).toEqual({ open: false, end: "end" }); await expect(end(Keypair.generate().publicKey)).rejects.toThrow(/no locked stake/); const plan = await end(); expect(plan.ends!.market.equals(market)).toBe(true); expect(await s.sendPlan(end())).toBe("ok"); expect(await of()).toEqual({ open: true });
+      expect(await of()).toEqual(HELD); await expect(end()).rejects.toThrow(/can still get a price/); s.w.warp((s.w.market(market).maxStaleness as bigint) + 10n); expect(await of()).toEqual(HELD); await expect(end()).rejects.toThrow(/can still get a price/); // Core would allow it now
+      s.w.warp(endSlots()); expect(await of()).toEqual({ ...HELD, ends: "end" }); await expect(end(Keypair.generate().publicKey)).rejects.toThrow(/no locked stake/); const plan = await end(); expect(plan.ends!.market.equals(market)).toBe(true); expect(await s.sendPlan(end())).toBe("ok"); expect(await of()).toEqual(FREE);
       await expect(end()).rejects.toThrow(/has ended/); const [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me }; expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok");
     }
-    const s = await creatorOf(), market = (await s.press()).market!; s.end(market); expect((await s.stakes(market))[0]!.lock).toEqual({ open: false, end: "settle" }); expect(await s.sendPlan(planStakeEnd(s.c, { market, wallet: s.me }))).toBe("ok"); expect((await s.stakes(market))[0]!.lock).toEqual({ open: true });
+    const s = await creatorOf(), market = (await s.press()).market!; s.end(market); expect((await s.stakes(market))[0]!.lock).toEqual({ ...HELD, ends: "settle" }); expect(await s.sendPlan(planStakeEnd(s.c, { market, wallet: s.me }))).toBe("ok"); expect((await s.stakes(market))[0]!.lock).toEqual(FREE);
   }, 60_000);
   it("with somebody in it: not while a price can still come, and once none can it winds down and is settled only when everyone is out", async () => {
     const s = await creatorOf(), market = (await s.press()).market!, core = s.w.programs.percolator, was = Buffer.from(s.w.data(market)), legs = (b: Buffer) => { try { return parseMarket(b).activeLegs; } catch { return -1n; } };
     const at = Array.from({ length: was.length - 7 }, (_, i) => i).find((i) => { const b = Buffer.from(was); b.writeBigUInt64LE(7n, i); return legs(b) === 7n; })!, someone = (n: bigint) => { const b = Buffer.from(s.w.data(market)); b.writeBigUInt64LE(n, at); s.w.setData(market, core, b); invalidateReads(); }, end = () => planStakeEnd(s.c, { market, wallet: s.me });
-    someone(1n); s.w.warp((s.w.market(market).maxStaleness as bigint) + endSlots() + 10n); s.w.post(s.x, 100n * U + 37n); invalidateReads(); expect((await s.stakes(market))[0]!.lock).toEqual({ open: false, end: "end" }); await expect(end()).rejects.toThrow(/can still get a price/);
-    someone(1n); s.w.warp((s.w.market(market).maxStaleness as bigint) + endSlots() + 10n); invalidateReads(); const plan = await end(); expect(plan.instructions).toHaveLength(1); expect(await s.sendPlan(end())).toBe("ok"); expect((await s.stakes(market))[0]!.lock).toEqual({ open: false }); await expect(end()).rejects.toThrow(/everyone in it is settled/);
-    someone(0n); expect((await s.stakes(market))[0]!.lock).toEqual({ open: false, end: "settle" });
+    someone(1n); s.w.warp((s.w.market(market).maxStaleness as bigint) + endSlots() + 10n); s.w.post(s.x, 100n * U + 37n); invalidateReads(); expect((await s.stakes(market))[0]!.lock).toEqual({ ...HELD, ends: "end" }); await expect(end()).rejects.toThrow(/can still get a price/);
+    someone(1n); s.w.warp((s.w.market(market).maxStaleness as bigint) + endSlots() + 10n); invalidateReads(); const plan = await end(); expect(plan.instructions).toHaveLength(1); expect(await s.sendPlan(end())).toBe("ok"); expect((await s.stakes(market))[0]!.lock).toEqual(HELD); await expect(end()).rejects.toThrow(/everyone in it is settled/);
+    someone(0n); expect((await s.stakes(market))[0]!.lock).toEqual({ ...HELD, ends: "settle" });
   }, 60_000);
   it("a wallet that signs all at once: one approval for a launch, and one for a launch that goes on", async () => {
     for (const stopped of [false, true]) {
@@ -123,7 +133,36 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     const deps = { sender: undefined, wallet: { publicKey: s.me, signTransaction: async (t: Transaction) => t, signAllTransactions: async (ts: Transaction[]) => { asked.push(ts.length); for (const t of ts) { t.partialSign(s.creator); } return ts; } } };
     const first = await s.press({ deps }); expect(asked).toEqual([4]); if (!stopped) { expect(first.said).toBe("ready"); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER); continue; }
     const [u] = await s.left(); expect(u!.state.stage).toBe("made"); expect(s.usdc()).toBe(HAS); stop = -1;
-    const r = await s.press({ deps, resume: u!.launch.record }); expect(r.said).toBe("ready"); expect(asked).toEqual([4, 4]); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([{ open: false }]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
+    const r = await s.press({ deps, resume: u!.launch.record }); expect(r.said).toBe("ready"); expect(asked).toEqual([4, 3]); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([HELD]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
     }
+  }, 60_000);
+  it("the known program is recognised, and another one, or none, is not used: the launch is as before", async () => {
+    const s = await creatorOf(); expect(readFileSync(ELF!).length).toBe(STAKE_LOCK_BUILD.bytes); expect(await stakeLockThere(s.c)).toBe(true); expect(await stakeLockThere(s.plain)).toBe(false);
+    const other = Buffer.from(readFileSync(ELF!)); other[20_000] ^= 1; s.node.lock = programData(other); expect(await stakeLockThere(s.c)).toBe(false);
+    const r = await s.press(); expect(r).toMatchObject({ said: "ready", plain: true }); expect(s.sent).toEqual([ACCOUNTS, MARKET, PRICE, OPEN]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([undefined]);
+  }, 60_000);
+  it("a wallet that adds to the transaction until it is too long: the stake follows the market by itself, into the lock, for one approval more, and is paid once", async () => {
+    const s = await creatorOf(), asked: string[][] = []; let n = 0; s.w.svm.addProgramFromFile(LIGHTHOUSE_PROGRAM_ID, join(process.env.LEAN_ELF_DIR!, "noop.so"));
+    const guard = { programId: new PublicKey(LIGHTHOUSE_PROGRAM_ID), keys: [], data: Buffer.alloc(8, 1) };
+    net.broadcast = (tx) => { const r = s.w.svm.sendTransaction(getTransactionDecoder().decode((tx as Transaction).serialize())); invalidateReads(); if ("err" in r) throw new Error(`Transaction failed: ${r.toString()}`); return `sig${++n}`; };
+    const deps = { sender: undefined, wallet: { publicKey: s.me, signTransaction: async (t: Transaction) => t, signAllTransactions: async (ts: Transaction[]) => { asked.push(ts.map((t) => `${t.instructions.length}`)); for (const t of ts) { t.add(guard); t.partialSign(s.creator); } return ts; } } };
+    const r = await s.press({ deps }); expect(r).toMatchObject({ said: "ready", plain: false }); expect(asked.map((x) => x.length)).toEqual([4, 4]); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([HELD]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
+  }, 60_000);
+  it("a stake that was to follow the market and did not land goes in with the price, into the receipt that was made for it: the two cannot both land", async () => {
+    const s = await creatorOf(); let late: Any = null, long = true;
+    s.hooks.before = (l, plan) => { if (l === MARKET && long) { long = false; throw new Error("Transaction too large: 1250 > 1232"); } if (l === STAKE) { late = plan; s.hooks.before = undefined; throw new Error("confirmation timeout: it may still land"); } };
+    expect((await s.press()).said).toMatch(/may still arrive/); const [u] = await s.left(); expect(u!.state).toMatchObject({ stage: "market", buffered: false }); expect(s.usdc()).toBe(HAS);
+    const r = await s.press({ resume: u!.launch.record }); expect(r.said).toBe("ready"); expect(s.sent).toEqual([ACCOUNTS, MARKET, BOTH, OPEN]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
+    const [stake] = await s.stakes(r.market!); expect(stake!.address.equals(launchKeys(Keypair.fromSeed(Uint8Array.from(u!.launch.relay))).receipt.publicKey)).toBe(true); expect(s.put(late.instructions, [s.creator, ...late.signers])).toMatch(/^refused/); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
+  }, 60_000);
+  it("... and when it lands after all before that press, it is found there and is not paid again", async () => {
+    const s = await creatorOf(); let late: Any = null, long = true; s.hooks.before = (l, plan) => { if (l === MARKET && long) { long = false; throw new Error("Transaction too large: 1250 > 1232"); } if (l === STAKE) { late = plan; s.hooks.before = undefined; throw new Error("confirmation timeout: it may still land"); } };
+    await s.press(); const [u] = await s.left(); expect(s.put(late.instructions, [s.creator, ...late.signers])).toBe("ok"); const r = await s.press({ resume: u!.launch.record }); expect(r.said).toBe("ready"); expect(s.sent).toEqual([ACCOUNTS, MARKET, PRICE, OPEN]); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([HELD]); expect(s.usdc()).toBe(HAS - LP - DEFAULT_BUFFER);
+  }, 60_000);
+  it("the creator's notice: the page has its date, everybody reads the same, and from it on the stake can leave while the market still runs", async () => {
+    const s = await creatorOf(), market = (await s.press()).market!, risk = s.w.addons.riskController as PublicKey, items = await readMarketItems(s.c, s.me), cfg = items.find((m) => m.address.equals(market))!.riskCfg!, of = async () => (await s.stakes(market))[0]!.lock!, at = { receipt: (await s.stakes(market))[0]!.address, owner: s.me };
+    expect(await publicHeld(s.c, market)).toMatchObject({ at: "locked", end: null }); expect((await publicHeld(s.c, market))!.amount).toBeGreaterThanOrEqual(DEFAULT_BUFFER - DEAD); expect(await publicHeld(s.plain, market)).toBeNull();
+    expect(s.put([noticeIx(risk, { cfg, creator: s.me })], [s.creator])).toBe("ok"); const { end } = await of(); expect(end).not.toBeNull(); expect(await publicHeld(s.c, market)).toMatchObject({ at: "locked", end }); expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("refused 1400");
+    const clock = s.w.svm.getClock(); expect(end! - BigInt(clock.unixTimestamp)).toBeLessThanOrEqual(NOTICE_SECS); clock.unixTimestamp = end!; s.w.svm.setClock(clock); invalidateReads(); expect(await of()).toMatchObject({ at: "free", end }); expect(await publicHeld(s.c, market)).toBeNull(); expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok");
   }, 60_000);
 });
