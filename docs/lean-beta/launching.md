@@ -45,7 +45,7 @@ Do not start a second market. Come back to **Launch** and press **Finish launch*
 - **Trading fees:** a market launched with the split of four parts pays 48 % into your vault, 16 % to you, 16 % to its insurance fund and 20 % to the protocol. Markets launched before that split pay 68 % to you, 12 % to the insurance fund and 20 % to the protocol. The launch page shows the split your market will get (**Details**, then **You earn**), and a market keeps the split it was made with.
 - Your vault is the other side of each trade, so it pays the 0.1 % fee too.
 
-A service of ours sends your own part of the fees to your wallet once a market has collected $1; nothing on chain makes sure of it. If your usual token account cannot take it (frozen, or no longer yours), it goes to another account of yours, and making that one waits for $5. On **My markets** (under **Portfolio**) you can press **Claim** at any time.
+A service of ours sends your own part of the fees to your wallet once a market has collected $1; nothing on chain makes sure of it. If your usual token account cannot take it (frozen, or no longer yours), it goes to another account of yours. If an account has to be made for you first, that waits for $5. On **My markets** (under **Portfolio**) you can press **Claim** at any time.
 
 ## Your vault (liquidity)
 
