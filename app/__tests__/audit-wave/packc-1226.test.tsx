@@ -81,6 +81,7 @@ describe("7: what the page says about losses", () => {
   it("the two loss results of the tests stand on the page, not behind Risks", () => {
     render(<LaunchRisk />); const p = screen.getByTestId("launch-loss-tests"); expect(p.closest("details")).toBeNull(); expect(p.textContent).toContain("$276"); expect(p.textContent).toContain("If somebody pushes the price, you can lose all of it.");
   });
+  it("a creator reads what the look at the pool's owners does not find", () => { render(<LaunchRisk />); expect(screen.getByTestId("launch-pool-look").textContent).toMatch(/no single owner.*Somebody who splits a share over several wallets is not found/); });
 });
 
 describe("8: the button does not move at the first trade", () => {

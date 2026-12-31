@@ -11,6 +11,7 @@ import { usePathname } from "next/navigation";
 import type { Connection, PublicKey } from "@solana/web3.js";
 import { useWatchWallet } from "@/hooks/lean/usePress";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
+import { countStep } from "@/lib/obs/steps";
 import { useLeanAdapter, useLeanData, type LeanData } from "@/hooks/lean/useLeanEngine";
 import { useAddons } from "@/hooks/lean/addons/useAddons";
 import { useMarketLimits, type MarketLimitsData } from "@/hooks/lean/addons/useMarketLimits";
@@ -41,7 +42,7 @@ export interface LeanApp {
   /** the deployment could not be loaded (plain sentence) */
   error: string | null;
   connection: Connection;
-  addons: { ctx: AddonsContext | null; caps: AddonCapabilities | null; error: string | null; loaded: boolean };
+  addons: { ctx: AddonsContext | null; caps: AddonCapabilities | null; error: string | null; loaded: boolean; /** it said that it could not be read, and is still trying */ retrying?: boolean };
 }
 
 type LeanAccount = LeanData & { wallet: PublicKey | null; quoteDecimals: number };
@@ -85,6 +86,8 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const w = useWalletCompat();
   const wallet = w.publicKey ?? null;
   useWatchWallet(wallet?.toBase58() ?? null);
+  const connected = !!wallet;
+  useEffect(() => { if (connected) countStep("wallet_connected"); }, [connected]);
   // set while rendering, so it holds before any read of this render starts: with a wallet every read is live, and nothing a visitor's file gave is kept
   if (typeof window !== "undefined" && setVisitorReads(!wallet)) invalidateReads();
   // which numbers an amount on this page depends on (lib/feed/surfaces.ts): those keep their own read interval whatever the push feed says

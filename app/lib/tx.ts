@@ -20,6 +20,7 @@ import type { SelfHealResult } from "@/lib/self-heal";
 import { readU64LE } from "@/lib/u64le";
 import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-errors";
 import { noteTxFailure } from "@/lib/obs/report/press";
+import { isFreshAge } from "@/lib/cache-age";
 
 /**
  * PERC-8388: Lighthouse v2 program ID — Blowfish/Phantom wallet middleware injects
@@ -136,7 +137,7 @@ export class SimulationRefusal extends Error {
   readonly failingInstructionTag: number | null;
   constructor(err: unknown, logs: readonly string[] = [], instructions: readonly TransactionInstruction[] = []) {
     const failing = logs.filter((l) => l.includes("Error") || l.includes("failed") || l.includes("Program log:")).slice(-3).join("\n");
-    super(`Transaction simulation failed: ${JSON.stringify(err)}` + (failing ? `\n${failing}` : ""));
+    super(`Transaction simulation failed: ${safeStringify(err)}` + (failing ? `\n${failing}` : ""));
     this.name = "SimulationRefusal";
     this.err = err;
     this.logs = [...logs];
@@ -410,13 +411,27 @@ function buildSendErrorMessage(sendErr: unknown): string {
   return sendMsg;
 }
 
+/** JSON.stringify that survives BigInt fields in RPC/sim errors (#3924). */
+function safeStringify(v: unknown): string {
+  try {
+    return JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x));
+  } catch {
+    return String(v);
+  }
+}
+
+/** Monotonic ms immune to wall-clock steps (#3924); falls back to Date.now when unavailable. */
+function monotonicNow(): number {
+  return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+}
+
 /**
  * Get dynamic priority fee based on recent network conditions.
  * Cached for PRIORITY_FEE_CACHE_MS; falls back to hardcoded value if the RPC
  * call fails.
  */
 export async function getPriorityFee(connection: Connection): Promise<number> {
-  if (cachedPriorityFee && Date.now() - cachedPriorityFee.ts < PRIORITY_FEE_CACHE_MS) {
+  if (cachedPriorityFee && isFreshAge(cachedPriorityFee.ts, PRIORITY_FEE_CACHE_MS)) {
     return cachedPriorityFee.fee;
   }
   // Clamp at the boundary so no caller (legacy price or v1 total) ever sees more than the ceiling.
@@ -526,7 +541,7 @@ export async function getFreshBlockhash(connection: Connection, forceFresh = fal
   // v2.2 QA NB-2: never a blockhash from a non-devnet connection, and never a reused one (always fetched now).
   await assertDevnetConnection(connection);
   if (isDevnetV22Enabled()) forceFresh = true;
-  if (!forceFresh && cachedBlockhash && Date.now() - cachedBlockhash.ts < BLOCKHASH_FRESH_MS) {
+  if (!forceFresh && cachedBlockhash && isFreshAge(cachedBlockhash.ts, BLOCKHASH_FRESH_MS)) {
     return cachedBlockhash.blockhash;
   }
   const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
@@ -580,7 +595,7 @@ export const HANDOFF_BLOCKHASH_MAX_AGE_MS = 5_000;
 export async function refreshBlockhashBeforeHandoff(connection: Connection, tx: { recentBlockhash?: string }, now: number = Date.now()): Promise<boolean> {
   if (!isDevnetV22Enabled()) return false;
   const c = cachedBlockhash;
-  if (c && tx.recentBlockhash === c.blockhash && now - c.ts <= HANDOFF_BLOCKHASH_MAX_AGE_MS) return false;
+  if (c && tx.recentBlockhash === c.blockhash && now - c.ts >= 0 && now - c.ts <= HANDOFF_BLOCKHASH_MAX_AGE_MS) return false;
   tx.recentBlockhash = await getFreshBlockhash(connection, true, "sendTx hand-off refresh");
   return true;
 }
@@ -713,7 +728,7 @@ export async function pollConfirmation(
   onProgress?: (elapsedMs: number) => void,
   abortSignal?: AbortSignal,
 ): Promise<void> {
-  const start = Date.now();
+  const start = monotonicNow();
   let pollCount = 0;
 
   // perf-1208 click-to-send: the WebSocket push (signatureSubscribe, "confirmed") races the status poll
@@ -743,7 +758,7 @@ export async function pollConfirmation(
     subId = null; // no WS on this connection: poll only
   }
   try {
-  while (Date.now() - start < CONFIRMATION_POLL.maxMs) {
+  while (monotonicNow() - start < CONFIRMATION_POLL.maxMs) {
     // Council r2 (LOW) + owner product call (8 Dec 22:03 London): a push of EITHER kind, success or on-chain
     // error, is only a hint from a possibly different WS provider. It wakes the loop; the outcome (success or
     // "Transaction failed") is decided only by this connection's getSignatureStatuses, the read RPC the
@@ -755,7 +770,7 @@ export async function pollConfirmation(
     
     pollCount++;
     let statusUnknown = true; // false once this connection answered with a status for the signature
-    const elapsed = Date.now() - start;
+    const elapsed = monotonicNow() - start;
     
     // Report progress
     if (onProgress) {
@@ -771,7 +786,7 @@ export async function pollConfirmation(
       if (status) {
         statusUnknown = false;
         if (status.err) {
-          const failed = new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+          const failed = new Error(`Transaction failed: ${safeStringify(status.err)}`);
           throw resentOrUnclear.has(signature) ? markRefusedAfterSigning(failed) : failed; // THE RULE (notTaken): keeps its reason, but no loop repeats it
         }
         if (
@@ -793,7 +808,7 @@ export async function pollConfirmation(
     // while confirmation is imminent, then back off — worst case this adds a
     // handful of extra getSignatureStatuses calls (cheap, unbatched) in the
     // first seconds; the common case exits after 2-3 fast polls.
-    const elapsedNow = Date.now() - start;
+    const elapsedNow = monotonicNow() - start;
     const interval =
       elapsedNow < 5_000 ? 350 :
       elapsedNow < 15_000 ? 1_000 :
@@ -827,7 +842,7 @@ export async function pollConfirmation(
         ]).finally(() => clearTimeout(readTimer))
       ).value[0];
       if (status?.err) {
-        const failed = new Error(`Transaction failed: ${JSON.stringify(status.err)}`);
+        const failed = new Error(`Transaction failed: ${safeStringify(status.err)}`);
         throw resentOrUnclear.has(signature) ? markRefusedAfterSigning(failed) : failed; // THE RULE (notTaken), as above
       }
       if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) return;
@@ -1475,7 +1490,7 @@ export async function sendSignedBytes(
   connection: Connection, wire: Uint8Array,
   o: { skipPreflight: boolean; once?: boolean; abortSignal?: AbortSignal },
 ): Promise<string> {
-  const start = Date.now();
+  const start = monotonicNow();
   for (let i = 0; ; i++) {
     try {
       const sent = await connection.sendRawTransaction(wire, { skipPreflight: o.skipPreflight, maxRetries: 5 });
@@ -1493,7 +1508,7 @@ export async function sendSignedBytes(
         throw notTaken(e);
       }
       const wait = o.once || o.skipPreflight || o.abortSignal?.aborted ? undefined : RATE_LIMIT_RESEND_MS[i];
-      if (wait === undefined || Date.now() - start + wait > RATE_LIMIT_RESEND_WITHIN_MS) throw notTaken(e);
+      if (wait === undefined || monotonicNow() - start + wait > RATE_LIMIT_RESEND_WITHIN_MS) throw notTaken(e);
       await new Promise<void>((r) => {
         const t = setTimeout(r, wait);
         o.abortSignal?.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true });
@@ -1563,9 +1578,9 @@ export async function awaitAmbiguousOutcome(
   blockhash: string,
 ): Promise<"landed" | "failed" | "not-landed" | "unknown"> {
   const status = async () => (await connection.getSignatureStatuses([signature], { searchTransactionHistory: true })).value[0] ?? null;
-  const start = Date.now();
+  const start = monotonicNow();
   try {
-    while (Date.now() - start <= AMBIGUOUS_OUTCOME_WAIT.maxMs) {
+    while (monotonicNow() - start <= AMBIGUOUS_OUTCOME_WAIT.maxMs) {
       const st = await status();
       if (st?.err) return "failed";
       if (st && (st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized")) return "landed";

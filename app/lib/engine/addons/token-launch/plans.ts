@@ -35,7 +35,7 @@ export async function tokenLaunchEnv(ctx: AddonsContext, of?: PublicKey): Promis
   const { key: cfgKey, cfg } = await launchCfg(ctx, of), p = ctx.lean.deployment.programs, v = await ctx.lean.client.vaultAccounts();
   return {
     launcher: l.program, cfgKey, cfg, percolator: p.percolator, dex: v.dex, quoteMint: v.mint, vault: v.vault, insuranceModule: p.insuranceModule,
-    feedRelay, relayRoot: ctx.dep.relayRoot ?? F.deriveRelayRoot(feedRelay)[0], pushSet: pushFeed.set, pushFeed: pushFeed.program, registrar: pushFeed.registrar ?? cfg.protocolOwner,
+    feedRelay, relayRoot: relayRootOf(ctx, feedRelay), pushSet: pushFeed.set, pushFeed: pushFeed.program, registrar: pushFeed.registrar ?? cfg.protocolOwner,
   };
 }
 
@@ -114,9 +114,14 @@ export function leastShares(now: BufferNow | null, amount: bigint): bigint {
   return (got * 99n) / 100n; // the market is not open: only another deposit can come between
 }
 
+export const relayRootOf = (ctx: AddonsContext, feedRelay: PublicKey): PublicKey => ctx.dep.relayRoot ?? F.deriveRelayRoot(feedRelay)[0];
+/** The market takes its feed's price: refused when the feed has none that is fresh, and without effect when it took one in this very slot. Only for a market without positions (one with them wants its pool beside it) */
+export const priceNow = (env: Pick<TokenLaunchEnv, "feedRelay" | "percolator" | "relayRoot">, relay: PublicKey, market: PublicKey, feed: PublicKey): TransactionInstruction =>
+  F.crank(env.feedRelay, { cfg: relay, market, source: feed, relayPda: F.deriveRelayPda(env.feedRelay, relay)[0], percolator: env.percolator, root: env.relayRoot });
+
 export interface PricePlanArgs { creator: PublicKey; relay: Keypair; market: PublicKey; feed: PublicKey; /** a launch begun by an earlier version of this app: its loss buffer goes in with the price */ bufAmount?: bigint }
 export async function planPrice(ctx: AddonsContext, env: TokenLaunchEnv, a: PricePlanArgs): Promise<EnginePlan> {
-  const relay = a.relay.publicKey, [oracleAuth, pdaBump] = F.deriveRelayPda(env.feedRelay, relay), receipt = a.bufAmount === undefined ? null : Keypair.generate();
+  const relay = a.relay.publicKey, [, pdaBump] = F.deriveRelayPda(env.feedRelay, relay), receipt = a.bufAmount === undefined ? null : Keypair.generate();
   const [need, had, made, recRent] = await Promise.all([rentFor(ctx.conn, F.RELAY_CFG_SIZE), ctx.conn.getAccountInfo(relay, "confirmed"), ...(receipt ? [readBuffer(ctx, env, a.market), rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE)] as const : [null, 0] as const)]);
   return {
     label: receipt ? "set its price and insurance fund" : "set its price", signers: [a.relay, ...(receipt ? [receipt] : [])], created: relay,
@@ -128,7 +133,7 @@ export async function planPrice(ctx: AddonsContext, env: TokenLaunchEnv, a: Pric
         ...(made ? [] : [initPoolIx(env, a.creator, a.market)]), create(a.creator, receipt.publicKey, MODULE_INS_RECEIPT_SIZE, recRent, env.insuranceModule),
         depositIx(env, { creator: a.creator, market: a.market, receipt: receipt.publicKey, amount: a.bufAmount!, minShares: leastShares(made, a.bufAmount!) }),
       ] : []),
-      F.crank(env.feedRelay, { cfg: relay, market: a.market, source: a.feed, relayPda: oracleAuth, percolator: env.percolator, root: env.relayRoot }),
+      priceNow(env, relay, a.market, a.feed),
     ],
   };
 }

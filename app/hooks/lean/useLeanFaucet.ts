@@ -3,6 +3,7 @@
 /** Devnet "Get test USDC": asks GET /api/lean/faucet whether the server faucet is on; claim() POSTs the wallet and the quote mint. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isDevnetCluster, leanCluster } from "@/lib/engine/cluster";
+import { countStep } from "@/lib/obs/steps";
 
 /** the faucet is a devnet feature: a build for any other cluster never asks the server, whatever the server says */
 const devnetBuild = (): boolean => { try { return isDevnetCluster(leanCluster()); } catch { return false; } };
@@ -51,10 +52,12 @@ export function useLeanFaucet(wallet: string | null, mint: string | null, fetche
   const claim = useCallback(async () => {
     if (!wallet || !mint || asking.current.has(wallet) || !devnetBuild()) return;
     asking.current.add(wallet); setBusy(true); setMsg(null);
+    countStep("faucet_pressed");
     const say = (text: string) => { if (who.current === wallet) setMsg(text); };
     try {
       const r = await fetcher("/api/lean/faucet", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wallet, mint }) });
       const j = (await r.json()) as { error?: string; solLamports?: string; solNote?: string };
+      if (r.ok) countStep("faucet_given");
       say(r.ok ? faucetOkMessage(j) : j.error ?? "The faucet refused.");
     } catch { say("The faucet could not be reached."); } finally { asking.current.delete(wallet); if (who.current === wallet) setBusy(false); }
   }, [wallet, mint, fetcher]);

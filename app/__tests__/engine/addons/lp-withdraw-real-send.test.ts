@@ -19,6 +19,7 @@ vi.mock("@percolator/lean", async (o) => ({ ...(await o<object>()),
   parsePortfolio: (b: Buffer) => ({ capital: b.readBigUInt64LE(8), totalLockedMm: 0n, legs: [] }) }));
 import { withdrawPress, REFUSALS, refusalText, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { dedupeConnection } from "@/lib/engine/poll";
+import { assertForDevnet } from "@/lib/v22/standard-sign";
 import { __resetLandedForTest } from "@/lib/tx";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 const ATA = getAssociatedTokenAddressSync(MINT, owner);
@@ -155,6 +156,14 @@ describe("withdrawPress through the real sendTx and Connection: one press, one p
     const ctx = { conn, lean: { isTransientError: () => true, explainError: () => "named", deployment: { programs: { percolator: P }, dex: DEX, quoteMint: MINT }, client: { vaultAccounts: async () => ({ vault: VAULT }) } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
     const r = await withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async () => { S.prompts++; throw new Error("User rejected the request."); } } as never }, { cfgAddress: CFG, amount: AMT });
     expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(text(r)).not.toMatch(/did not approve/); expect(text(r)).toMatch(NEUTRAL("SEND-WALLET")); expect(S.prompts).toBe(1); expect(S.sends).toBe(0);
+  });
+  it("the app itself refuses before the wallet is asked (a wallet on Mainnet): the person reads why and what to do, and nothing was broadcast; the same words from a wallet are not taken over", async () => {
+    const conn = dedupeConnection(new Connection("http://x/api/rpc", { fetch: http as never, disableRetryOnRateLimit: true, commitment: "confirmed" }));
+    const ctx = { conn, lean: { isTransientError: () => true, explainError: () => "named", deployment: { programs: { percolator: P }, dex: DEX, quoteMint: MINT }, client: { vaultAccounts: async () => ({ vault: VAULT }) } }, dep: { risk: { program: RC_PROG } } } as unknown as AddonsContext;
+    const adapter = { standard: true, wallet: { accounts: [{ address: owner.toBase58(), chains: ["solana:mainnet"], features: [] }], features: {} } };
+    const go = (sign: () => void) => withdrawPress({ ctx, sleep: async () => {}, wallet: { publicKey: owner, signTransaction: async () => { sign(); throw new Error("not reached"); } } as never }, { cfgAddress: CFG, amount: AMT });
+    const r = await go(() => assertForDevnet(adapter, owner)); expect(r).toMatchObject({ kind: "failed", maybeSent: false }); expect(text(r)).toMatch(/^Your wallet is on Mainnet\. .*Switch the wallet to Devnet.*Nothing was signed\.$/); expect(S.sends).toBe(0);
+    expect(text(await go(() => { throw new Error("Your wallet is on Mainnet."); }))).toMatch(NEUTRAL("SEND-WALLET")); expect(S.sends).toBe(0);
   });
   it("the table has no sentence that promises more than the chain does (wind-down frees only part while positions are open)", () => {
     expect(Object.keys(REFUSALS).length).toBeGreaterThan(5);

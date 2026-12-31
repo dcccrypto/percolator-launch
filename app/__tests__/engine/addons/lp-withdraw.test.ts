@@ -316,6 +316,20 @@ describe("refusals in plain words: one table, whichever step refuses; nothing is
   });
 });
 
+describe("the wallet is named while it is asked", () => {
+  const run = async (o: { changed?: string; stopped?: true } = {}) => {
+    const said: string[] = [], d = deps(), press = { changed: () => (gone ? o.changed ?? null : null), check: () => {} }; let gone = false; const on = async (t: unknown) => { if (gone && (o.changed || o.stopped)) throw new Error("stopped"); said.push("(asked)"); return t; };
+    sender.mockImplementationOnce((async (a: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }) => { said.push("(sends)"); gone = true; await a.wallet.signTransaction({}); return "5".repeat(64); }) as never); pending.amount = 5_000_000n;
+    const r = await withdrawPress({ ...d, wallet: { publicKey: owner, signTransaction: on } as never, onStatus: (t) => said.push(t), ...(o.changed ? { press: press as never } : {}), ...(o.stopped ? { stopped: () => gone } : {}) }, { cfgAddress: CFG, amount: 5_000_000n }); return { said, r };
+  };
+  it("not while the network is still asked, and no longer once it has answered", async () => {
+    const { said, r } = await run(); expect(r.kind).toBe("sent"); expect(said).toEqual(["Checking the withdrawal with the network…", "(sends)", expect.stringMatching(/^Approve it in your wallet: .*5.* comes to you\.$/), "(asked)", "Approved. Sending…"]);
+  });
+  it.each([[{ changed: "You switched wallets after you pressed." }], [{ stopped: true as const }]])("a press that no longer holds does not open it, and nobody is sent there (%o)", async (o) => {
+    const { said, r } = await run(o); expect(r.kind).toBe("failed"); expect(said).toEqual(["Checking the withdrawal with the network…", "(sends)"]);
+  });
+});
+
 describe("a market that cannot be found (closed): the liquidity is still read, the words are honest, and the program decides", () => {
   it.each([["account gone", { marketGone: true }], ["only lamports sent to the address (owned by another program)", { marketOwner: new PublicKey("11111111111111111111111111111111") }], ["closed in place: magic overwritten", { marketBytes: 0 }]] as const)("%s", async (_n, o) => {
     Object.assign(chain, o);

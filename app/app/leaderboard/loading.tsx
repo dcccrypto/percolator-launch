@@ -1,6 +1,9 @@
+import { PageLoading } from "@/components/lean/app/PageLoading";
+import { isLeanEngine } from "@/lib/engine/config";
 import { ShimmerSkeleton } from "@/components/ui/ShimmerSkeleton";
 
 export default function LeaderboardLoading() {
+  if (isLeanEngine()) return <PageLoading />;
   return (
     <div className="min-h-screen pt-20 pb-16">
       <div className="max-w-3xl mx-auto px-4">

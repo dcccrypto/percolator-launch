@@ -3,17 +3,19 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
-import { Keypair } from "@solana/web3.js";
+import { Keypair, TransactionInstruction } from "@solana/web3.js";
 import type { StakeView } from "@percolator/lean";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[], took: [] as { min: bigint; dex: unknown }[], unread: 0, args: [] as { amount: bigint; receipt: unknown }[], fail: null as Error | null, asked: [] as (bigint | undefined)[], pool: null as unknown }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[], took: [] as { min: bigint; dex: unknown }[], unread: 0, args: [] as { amount: bigint; receipt: unknown }[], fail: null as Error | null, asked: [] as (bigint | undefined)[], pool: null as unknown, payout: null as unknown, paidAlready: false }));
 vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), readStake: async () => ({ stake: h.stakes[0] }), poolWithdrawIxs: async (_c: unknown, k: unknown, a: { minPayout: bigint }) => { h.took.push({ min: a.minPayout, dex: (k as { dex: unknown }).dex }); return []; }, poolRequestIxs: async (_c: unknown, _k: unknown, a: { shares?: bigint }) => { if (h.fail) throw h.fail; h.asked.push(a.shares); return []; }, poolCancelIxs: async () => [], readPool: async () => ({ pool: h.pool }), poolDepositIxs: async (_c: unknown, _k: unknown, a: { amount: bigint; receipt: unknown }) => { if (h.fail) throw h.fail; h.args.push(a); return []; } }));
 // jsdom has its own Uint8Array, which breaks the search for a program address
 vi.mock("@solana/spl-token", async (orig) => ({ ...(await orig<object>()), getAssociatedTokenAddressSync: () => wallet }));
+// the fees that wait in the market, paid out in front of a stake: none, unless a row puts one in h.payout
+vi.mock("@/lib/engine/addons/launcher/earnings", async (orig) => ({ ...(await orig<object>()), planPayoutFirst: async () => h.payout }));
 // how the money is found is my-money.ts's, see earlier-money.test.ts
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async (_c: unknown, _w: unknown, miss: () => void) => { for (let i = 0; i < h.unread; i++) miss(); return h.stakes; } }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
-vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<{ label: string; instructions: unknown[] }>) => { const p = await plan(); h.sent.push(`${p.label} ${p.instructions.length}`); return { signature: "s" }; } }));
+vi.mock("@/lib/engine/addons/context", async (orig) => ({ ...(await orig<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<{ label: string; instructions: unknown[] }>) => { const p = await plan(); h.sent.push(`${p.label} ${p.instructions.length}`); if (h.paidAlready && p.instructions.length) throw new Error("custom program error: 0x38d"); return { signature: "s" }; } }));
 import { BufferAdd, BufferPanel, BufferStakes } from "@/components/lean/addons/BufferPanel";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { addProblem, bufferState, bufferWait, planBufferAsk, planBufferTake } from "@/lib/engine/addons/buffer";
@@ -26,7 +28,7 @@ const stake = (o: { worth?: bigint; delay?: bigint; cooldownUntil?: bigint; unlo
   return { address: key(), receipt: { shares }, pool: { market, withdrawDelaySlots: o.delay ?? 150n, cooldownSlots: 1_500n, slot: 1_000n, cash: worth, money: worth, pool: { totalShares: shares, dex } }, worth, cooldownUntil: o.cooldownUntil ?? 0n, request: o.unlock === undefined ? null : { shares: o.asked ?? shares, most: worth, unlockSlot: o.unlock } } as never;
 };
 const show = () => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferPanel ctx={ctx} wallet={wallet} market={market} /></SWRConfig>);
-beforeEach(() => { h.stakes = []; h.took = []; h.unread = 0; h.sent = []; h.args = []; h.asked = []; h.pool = null; h.fail = null; __forgetTypedForTest(); }); afterEach(cleanup);
+beforeEach(() => { h.stakes = []; h.took = []; h.unread = 0; h.sent = []; h.args = []; h.asked = []; h.pool = null; h.fail = null; h.payout = null; h.paidAlready = false; __forgetTypedForTest(); }); afterEach(cleanup);
 
 it("the wait is the longer of the pool's delay and the time a new deposit has to stay", () => {
   expect(bufferWait(stake())).toBe("60 s"); expect(bufferWait(stake({ cooldownUntil: 2_500n }))).toBe("10 min");
@@ -96,6 +98,10 @@ it("adding: what is in, the risk and the wait are said before the press, and too
   expect(screen.getByTestId("buffer-total").textContent).toBe("$250.00"); expect(all).toContain("A crash can take all of it."); expect(all).toContain("If losses use it up, the market closes."); expect(all).not.toContain("runs out"); expect(all).toContain("it pays 60 s after you ask, and not before 10 min after you stake."); expect(submit().disabled).toBe(true);
   typed("0.5"); expect(screen.getByTestId("buffer-problem").textContent).toBe("Stake at least $1."); typed("501"); expect(screen.getByTestId("buffer-problem").textContent).toBe("That is more than your wallet has."); expect(submit().disabled).toBe(true);
   typed("20"); fireEvent.click(submit()); fireEvent.click(submit()); await waitFor(() => expect(screen.getByTestId("buffer-add-said").textContent).toBe("$20.00 staked.")); expect(h.args.map((a) => a.amount)).toEqual([20n * U]);
+});
+it("the Stake button: fees that somebody else paid out in the same seconds do not stop it, the stake goes in alone", async () => {
+  h.payout = { label: "pay", signers: [], instructions: [new TransactionInstruction({ programId: key(), keys: [], data: Buffer.from([77]) })] }; h.paidAlready = true; h.pool = stake().pool; box(); await screen.findByTestId("buffer-amount");
+  typed("20"); fireEvent.click(submit()); await waitFor(() => expect(screen.getByTestId("buffer-add-said").textContent).toBe("$20.00 staked.")); expect(h.sent).toEqual(["stake in the insurance fund 1", "stake in the insurance fund 0"]);
 });
 it("the wait counts from the request; the time a deposit has to stay is only said where it is the longer one", async () => {
   h.pool = stake({ delay: 4_500n }).pool; box(); await screen.findByTestId("buffer-amount"); const all = screen.getByTestId("buffer-add").textContent!;

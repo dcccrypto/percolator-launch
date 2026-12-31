@@ -13,7 +13,7 @@ import { readThere } from "@/components/lean/app/trade/page";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { priceSourceLine } from "@/lib/engine/addons/views/price-source";
 import { uncheckedKey } from "@/lib/engine/addons/views/read";
-import { OLD_PRICE_LINE, openBlockLine, marketWarnings } from "@/lib/engine/addons/views/user-price";
+import { HELD_BLOCK_LINE, OLD_PRICE_LINE, openBlockLine, marketWarnings } from "@/lib/engine/addons/views/user-price";
 import { tradeGate } from "@/lib/engine/addons/views/quote";
 import { TOKEN_TERMS, TOKEN_RELAY } from "@/lib/engine/addons/token-launch/terms";
 import { FEED_MAGIC } from "@/lib/feeds/pushfeed";
@@ -174,7 +174,7 @@ describe("market list", () => {
     const c = ctx(); (c.lean as unknown as { getMarkets: () => Promise<unknown[]> }).getMarkets = async () => [{ address: major.market, symbol: "BONK-PERP" }];
     invalidateReads(); const all = await readMarketItems(c, null);
     expect(all.find((x) => x.address.equals(user.market))).toMatchObject({ asset: `BONK (${mint.slice(0, 4)})`, label: `BONK (${mint.slice(0, 4)})` });
-    expect(all.find((x) => x.address.equals(major.market))?.asset).toBe("BONK");
+    expect(all.find((x) => x.address.equals(major.market))?.asset).toBe("BONK"); expect(all.find((x) => x.address.equals(major.market))).not.toHaveProperty("unitGuess"); // one of ours counts one token, and that is no guess
   });
   it("a stranger's class-0 market stays hidden, risk controller or not", async () => {
     world({ feed: k(), riskCfg: true });
@@ -221,11 +221,17 @@ describe("a market that is on no list keeps its token and its unit (ux-eyes: PEN
     rows = rows.filter((r) => !r.key.equals(feed)); forgetScans();
     expect(text((await all())[0]).slice(0, 3)).toEqual(["–", "–", null]);
   });
+  it("a node that left out the market's price relay: the usual unit stands there as a guess, and says so; one that was read says nothing. Every market carries the time its read began", async () => {
+    const feed = k(), w = world({ feed, riskCfg: true, fee: 11n }), t0 = Date.now(); rows.find((r) => r.key.equals(feed))!.data.writeInt8(-12, 38); const [read] = await all(); expect(read).toMatchObject({ unitExp: -12 }); expect(read).not.toHaveProperty("unitGuess"); expect(read!.readAt).toBeGreaterThanOrEqual(t0); expect(read!.readAt).toBeLessThanOrEqual(Date.now());
+    cut = [w.cfg]; forgetScans(); expect((await all())[0]).toMatchObject({ unitExp: -6, unitGuess: true }); // known-names.ts never remembers that one
+    rows = []; cut = []; forgetScans(); world({ riskCfg: true }); expect((await all()).map((x) => "unitGuess" in x)).toEqual([false]); // a listed feed
+  });
   it("its address finds it, with the same figures, for everybody: on the list, on a copy of it and on the first look, which says nothing about a wallet", async () => {
     const w = world({ riskCfg: true, fee: 11n }), at = w.market.toBase58(), shown = visibleItems(await all(), null);
     expect(shown).toEqual([]); expect(asideOf(shown, at)?.unlisted).toBe(true); expect(asideKey(shown)).toContain(at);
     for (const list of [shown, withStaleMarkets(shown), lookOnly(shown)]) expect(text(asideOf(list, at)!)).toEqual(right);
     expect(asideOf(lookOnly(shown), at)).toMatchObject({ position: null, walletUnknown: true });
+    expect([asideOf(lookOnly(shown), at)!.readAt, asideOf(lookOnly(shown, 7), at)!.readAt, lookOnly([asideOf(shown, at)!], 7)[0]!.readAt]).toEqual([asideOf(shown, at)!.readAt, 7, 7]); // a file's list is as old as the file
     expect(asideOf(shown, k().toBase58())).toBeUndefined();
     expect(openBlockLine(asideOf(shown, at)!)).toBeTruthy(); // it only closes
   });
@@ -275,7 +281,7 @@ describe("a mark against its feed", () => {
     const it0 = await one();
     expect(it0.priceCheck).toBe(check);
     // an old price: a close may have to wait as well (a drained pool sets none), so it does not say "you can close"
-    expect(openBlockLine(it0)).toBe(check === "old" ? OLD_PRICE_LINE : RC.REFUSAL_TEXT[check]); expect(OLD_PRICE_LINE).toMatch(/fills as soon as there is a price/);
+    expect(openBlockLine(it0)).toBe(check === "old" ? OLD_PRICE_LINE : RC.REFUSAL_TEXT[check]); expect(OLD_PRICE_LINE).toMatch(/If no price comes soon, ask again/);
   });
   it("a price 100 slots old is current", async () => {
     world({ priceSlot: 4_900n });
@@ -368,6 +374,16 @@ describe("a feed the server cannot say anything about yet", () => {
 
 describe("opening is held, exits are not", () => {
   const flat = { ...fixtureLimits, taker: { signed: 0n, recSigned: 0n } }, long = { ...fixtureLimits, taker: { signed: 5_000_000n, recSigned: 5_000_000n } };
+  it("a feed that we let in by name: its market says so, and opens like any other", async () => {
+    world(); api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: P.set.toBase58(), feeds: [{ ...listed, oneOwner: true }] }))); resetFeedCache(); forgetScans(); const [it0] = await items(); expect([it0.oneOwner, it0.held, openBlockLine(it0), marketWarnings(it0)]).toEqual([true, undefined, null, []]);
+  });
+  it("a feed whose pool one owner can empty: its market stays on the list, opens nothing, and closes as ever", async () => {
+    world(); const [fine] = await items(); expect([fine.held, openBlockLine(fine)]).toEqual([undefined, null]);
+    api.mockImplementation(async () => new Response(JSON.stringify({ program: P.pushfeed.toBase58(), set: P.set.toBase58(), feeds: [{ ...listed, held: true }] }))); resetFeedCache(); forgetScans();
+    const [it0] = await items(), line = openBlockLine(it0);
+    expect([it0.held, line, marketWarnings(it0), it0.unlisted]).toEqual([true, HELD_BLOCK_LINE, ["few owners may hold its pool"], undefined]); expect(line).toMatch(/You can close/);
+    expect(tradeGate(long, false, 1_000_000n, false, true, false, line).block).toBeNull(); expect(tradeGate(long, true, 1_000_000n, false, true, false, line).block).toBe(line);
+  });
   it("blocks an order that opens or grows, with the reason; a reduction goes", () => {
     expect(tradeGate(flat, true, 1_000_000n, false, false, false, "far").block).toBe("far");
     expect(tradeGate(long, true, 1_000_000n, false, true, false, "far").block).toBe("far");

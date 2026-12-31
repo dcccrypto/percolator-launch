@@ -45,8 +45,8 @@ describe("/trade market figures (fixture data)", () => {
     expect(byId("lean-funding-line").textContent).toBe("Longs pay 0.030% per 8h; you would pay ~$0.30 per 8h on this position");
     const lev = byId("lean-limits").textContent!;
     expect(lev).toContain("Up to 2x on this market right now (market maximum 20x).");
-    expect(lev).toContain("The limit rises by 1x each epoch towards 5x");
-    expect(lev).toContain("Room left: $10,000 to buy, $10,000 to sell");
+    expect(lev).toContain("The limit can rise towards 5x, at most 1x each epoch.");
+    expect(lev).not.toContain("Room left"); // nothing new can be opened yet (the line below), so no room is named
     expect(lev).toMatch(/New positions open in about \d+ min/);
     expect(byId("lean-update-funding")).toBeTruthy();
     expect(byId("lean-update-limits")).toBeTruthy();
@@ -55,7 +55,12 @@ describe("/trade market figures (fixture data)", () => {
     await show(item({ creator }));
     expect([screen.queryByTestId("lean-update-funding"), screen.queryByTestId("lean-update-limits")]).toEqual([null, null]);
     // what a trader wants to know is in the open
-    expect([byId("info-liquidity").textContent, byId("info-room").textContent, byId("info-leverage").textContent]).toEqual([expect.stringContaining("$10,000 takes the other side"), expect.stringContaining("Long up to $10,000 more, short up to $10,000 more"), expect.stringMatching(/rises 1x at a time, up to 5x.*Up to 2×/)]);
+    expect([byId("info-liquidity").textContent, screen.queryByTestId("info-room"), byId("answer-in").textContent, byId("info-leverage").textContent]).toEqual([expect.stringContaining("$10,000 takes the other side"), null, expect.stringContaining("Not nowNew positions open in about"), expect.stringMatching(/The limit is 2x now\. It rises 1x at a time, up to 5x/)]);
+    done();
+    // once positions open, the room is in the open too
+    await show(item({ bySeat: true, limits: limitsView({ ...input, nowSlot: 700n }), limitsInput: { ...input, nowSlot: 700n } }));
+    expect(byId("info-room").textContent).toContain("Long up to $10,000 more, short up to $10,000 more");
+    expect(byId("lean-limits").textContent).toContain("Room left: $10,000 to buy, $10,000 to sell");
     done();
   });
   it("a market without a relay says flat, one without a cap says none; no leverage block without a risk cfg", async () => {

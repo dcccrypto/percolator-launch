@@ -1,6 +1,7 @@
 /**
  * GET  /api/lean/feeds[?mint=] -> { program, set, feeds, unread } from the on-chain feed log (verified against each feed's policy hash), cached 10 s;
  *      `unread` = addresses of feeds that exist and that no memo read so far explains: a market on one of them may be a listed one;
+ *      `held` on a feed = its pools can be emptied by one owner or by three (owners-watch.ts): the page takes no new positions on its markets;
  *      503 { incomplete: true } until the log was read to its end once. `off: true` with an empty list without the program and set, and off devnet. It needs
  *      no admin key: without one nothing new can be made, but markets on existing feeds must stay visible to the people in them.
  * POST /api/lean/feeds { mint, quote? } -> created | ready | woken (200), unfunded (402: send `lamports` to `feed`, then ask again), refused (422), limited (429), full (409: the price servers have no place for one more token), unavailable (503).
@@ -14,6 +15,9 @@ import { isMint } from "@/lib/feeds/collect";
 import { feedListJson } from "@/lib/feeds/list-json";
 import { NOT_HERE, readAdmin, readIds, registerFeed, WARM_ENV, warmFeed, type Deps } from "@/lib/feeds/registrar";
 import { placesNow } from "@/lib/feeds/places";
+import { checkOwners, OWNERS_NOW_MS } from "@/lib/feeds/owners";
+import { watchOwners } from "@/lib/feeds/owners-watch";
+import { seenFeeds } from "@/lib/feeds/feed-log";
 import { observed } from "@/lib/obs/report/server";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +36,8 @@ async function handleGet(req: NextRequest): Promise<NextResponse> {
     const list = await feedListJson(conn, ids, mint);
     // a part of the list must not be taken for all of it: the app keeps the last list it had
     if (!list) return fail(503, { error: "The list of price feeds is still loading. Try again shortly.", incomplete: true });
+    // who owns the pools of the feeds that run, looked at after the answer: only with a node of our own, the public one does not answer such questions
+    if (process.env.LEAN_MAINNET_READ_RPC?.trim()) after(() => watchOwners(seenFeeds(ids).map((f) => f.event)));
     return NextResponse.json(list, { headers: { "Cache-Control": "public, max-age=10" } });
   } catch {
     return fail(503, { error: "The list of price feeds could not be read. Try again shortly." });
@@ -48,7 +54,9 @@ async function handlePost(req: NextRequest): Promise<NextResponse> {
   try {
     const conn = getServerConnection(), seen = await clusterSeen(conn); // this one signs: looked at afresh
     if (seen !== "devnet") return fail(503, { error: seen === "other" ? NOT_HERE : NO_NETWORK });
-    const ip = getClientIp(req), deps: Deps = { conn, admin, ids, send: (c, tx, s) => sendAndConfirmServerTx(c, tx, s, { skipPreflight: false }), places: () => placesNow() };
+    const ip = getClientIp(req), deps: Deps = { conn, admin, ids, send: (c, tx, s) => sendAndConfirmServerTx(c, tx, s, { skipPreflight: false }), places: () => placesNow(),
+      // a check that this request no longer waits for goes on after its answer: the page asks again
+      owners: { check: (pool, mark) => { const c = checkOwners(pool, fetch, Date.now(), OWNERS_NOW_MS, mark), done = c.then(() => {}, () => {}); after(() => done); return c; } } };
     // after the answer, so the quote is no slower
     if (process.env[WARM_ENV] === "1") deps.warm = (event) => after(() => warmFeed(deps, event, ip));
     const r = await registerFeed(deps, mint, ip, quote);

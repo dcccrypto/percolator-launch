@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** The portfolio on one page: full, empty, reads refused, a market that is not listed any more, twelve positions, long names, and the older addresses. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
@@ -15,7 +15,7 @@ vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey:
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.buffers, readLeft: async () => (h.leftHangs ? new Promise(() => {}) : { left: h.left, unread: h.leftUnread }) }));
 vi.mock("@/lib/engine/addons/views/market-names", async (orig) => ({ ...(await orig<object>()), namesOf: async () => { if (h.noNames) throw new Error("429"); return h.names; } }));
 vi.mock("@/hooks/lean/addons/useSeat", () => ({ useSeat: (_c: unknown, it: { address: PublicKey }) => { h.desks.push(it.address.toBase58()); return h.desk ?? { view: { account: { positions: [{}] } }, status: null }; } }));
-vi.mock("@/components/lean/addons/SeatTicket", () => ({ SeatTicket: () => null, SeatClose: () => <div data-testid="seat-close-stub" />, SeatMoney: () => <div data-testid="seat-money-stub" />, SeatStatusLine: ({ d }: { d: { status: { text: string } | null } }) => (d.status ? <p data-testid="seat-status-stub">{d.status.text}</p> : null) }));
+vi.mock("@/components/lean/addons/SeatTicket", () => ({ SeatTicket: () => null, SeatClose: ({ it }: { it: { unitExp?: number | null } }) => <div data-testid="seat-close-stub" data-unit={String(it.unitExp)} />, SeatMoney: () => <div data-testid="seat-money-stub" />, SeatStatusLine: ({ d }: { d: { status: { text: string } | null } }) => (d.status ? <p data-testid="seat-status-stub">{d.status.text}</p> : null) }));
 vi.mock("@/hooks/lean/useEntryPrices", () => ({ useEntryPrices: () => () => null }));
 vi.mock("@/lib/engine/addons/seat/entry", async (o) => ({ ...(await o<object>()), seatEntry: () => h.entry }));
 vi.mock("@/hooks/lean/useLeanIndexer", async (o) => ({ ...(await o<object>()), useIndexerTrades: () => ({ rows: h.trades, error: h.tradesError, enabled: true }), useIndexerEvents: () => ({ rows: [], error: null, enabled: true }) }));
@@ -93,6 +93,11 @@ describe("the portfolio", () => {
     }
     vi.unstubAllGlobals();
   });
+  it.each([["read before", { unitExp: -12, readAt: 1 }, "2,000,000", "-12"], ["read before, without a name then", { unitExp: -9, readAt: 1, asset: null, label: "Market x" }, "2,000", "-9"], ["never read", null, "2", "-6"]] as const)("a list that lacks the market's price relay guesses how it counts (%s): the open close box counts as the row beside it", async (_, first, size, unit) => {
+    const m = market(null, { long: true }), page = () => <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><LeanPortfolio /></SWRConfig>; if (first) { h.items = [{ ...m, ...first }]; const f = render(page()); await screen.findByTestId("lean-position-row"); f.unmount(); }
+    h.items = [{ ...m, unitExp: -6, unitGuess: true, readAt: 2 }]; render(page()); fireEvent.click(await screen.findByTestId("lean-position-close"));
+    expect(screen.getByTestId("lean-position-row").textContent).toContain(size); expect(screen.getByTestId("seat-close-stub").getAttribute("data-unit")).toBe(unit);
+  });
   it("shutting the close box gives the keyboard back to the button that opened it", async () => {
     h.items = [market("WIF", { long: true })]; show(); const close = (await screen.findAllByTestId("lean-position-close"))[0]!;
     close.focus(); fireEvent.click(close); const shut = screen.getByTestId("portfolio-desk-shut"); shut.focus(); fireEvent.click(shut);
@@ -135,8 +140,12 @@ describe("the portfolio", () => {
     expect(said()).not.toContain(`Market ${k.slice(0, 4)}`); expect(screen.getByTestId("closed-address").getAttribute("title")).toBe(k); expect(text("lean-summary-equity")).toBe("$90.00"); expect(screen.getByTestId("closed-seat-close")).toBeTruthy(); expect(screen.queryByTestId("lean-no-positions")).toBeNull();
   });
   it("a name that nobody knows is said in plain words, listed or not", async () => {
-    h.noNames = true; const at = key(), it = market(null, { long: true, more: { unlisted: true } }); h.left = [old(at)]; h.items = [it]; show();
+    h.names = new Map(); const at = key(), it = market(null, { long: true, more: { unlisted: true } }); h.left = [old(at)]; h.items = [it]; show();
     await waitFor(() => expect(text("closed-name")).toBe("Older market")); expect(text("lean-position-name")).toBe("Unnamed market"); expect(said()).not.toContain(it.label);
+  });
+  it("a name that could not be read is still on its way: neither 'Older' nor 'Unnamed', and never the address", async () => {
+    h.noNames = true; const at = key(), it = market(null, { long: true, more: { unlisted: true } }); h.left = [old(at)]; h.items = [it]; show(); await waitFor(() => expect(text("closed-name")).toBe("Loading…")); await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(text("closed-name")).toBe("Loading…"); expect(text("lean-position-name")).toBe("Loading…"); expect(said()).not.toContain(it.label); expect(said()).not.toMatch(/Older market|Unnamed/);
   });
 
   it("the market list and the wallet page say the same name and the same sum as the portfolio", async () => {
@@ -254,7 +263,7 @@ describe("what the page says is true (aw4-dashtruth-0126)", () => {
   it("05 a market that only its feed names counts in the feed's unit, in the history and in its row; without one there is no count", async () => {
     const m = market(null, { long: true, more: { unlisted: true } }), k = m.address.toBase58(); h.items = [m]; h.trades = [{ slab_address: k, side: "long", size: "10000000", price: 1, tx_signature: "s", leg_index: 0, created_at: new Date().toISOString(), is_liquidation: false }];
     h.names = new Map([[k, { name: "Fartcoin", mint: "M", unitExp: -9 }]]); show(); await waitFor(() => expect(text("lean-portfolio-history-row")).toContain("10,000 at $0.001")); expect(text("lean-position-size")).toBe("$200.00"); expect(text("lean-position-row")).toContain("2,000"); expect(text("lean-position-mark")).toBe("$0.1"); cleanup();
-    h.names = new Map(); show(); await waitFor(() => expect(text("lean-position-name")).toBe("Unnamed market")); expect(text("lean-portfolio-history-row")).toMatch(/\$10\.00–$/); expect(screen.queryByTestId("lean-position-mark")).toBeNull();
+    const other = market(null, { long: true, more: { unlisted: true } }); h.items = [other]; h.trades = [{ ...(h.trades![0] as object), slab_address: other.address.toBase58() }] as never; h.names = new Map(); show(); await waitFor(() => expect(text("lean-position-name")).toBe("Unnamed market")); expect(text("lean-portfolio-history-row")).toMatch(/\$10\.00–$/); expect(screen.queryByTestId("lean-position-mark")).toBeNull();
   });
 
   it("06 the SOL of the wallet before is never shown as another's", async () => {

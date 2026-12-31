@@ -5,11 +5,14 @@
  */
 import { SITE_URL } from "@/lib/seo";
 import { keptKey, readKept } from "./kept-server";
-import type { HeadFile, MarketHead } from "./snapshot";
+import { NOT_LISTED, type HeadFile, type MarketHead } from "./snapshot";
 
 const ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-/** the page file's name without the letters that tell two markets of one token apart. Anybody can name a token: what would turn a line round or break it is taken out */
-export const titleName = (h: MarketHead | undefined | null): string | null => (typeof h?.n === "string" ? h.n.split(" · ")[0]!.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").trim().slice(0, 24) || null : null);
+/**
+ * the page file's name without the letters that tell two markets of one token apart. Anybody can name a token: what would turn a line round or break it is taken out, and a market that the
+ * site does not list (a copy of a known token, for one) gets no name in a title at all: the title could not say that it is not listed
+ */
+export const titleName = (h: MarketHead | undefined | null): string | null => (typeof h?.n === "string" && h.q !== NOT_LISTED ? h.n.split(" · ")[0]!.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, "").trim().slice(0, 24) || null : null);
 const ASK_MS = 3_000, SOON_S = 20;
 
 export async function marketTitleName(market: string): Promise<string | null> {

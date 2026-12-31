@@ -10,6 +10,7 @@ import { usePreferredWallet, resolveActiveWallet } from "@/hooks/usePreferredWal
 import { buildSolflareBrowseUrl } from "@/lib/solflare";
 import { usePrivyLogin } from "@/hooks/usePrivySafe";
 import { useSignInLoopRecovery } from "@/hooks/useSignInLoopRecovery";
+import { countStep } from "@/lib/obs/steps";
 import { resetPrivyConnection } from "@/lib/privy-reset";
 import { isReconnectFallbackEligible, useWalletNeedsReconnect } from "@/hooks/useWalletNeedsReconnect";
 import { useMenuDismiss } from "@/hooks/useMenuDismiss";
@@ -102,6 +103,7 @@ export const ConnectButtonPrivyInner: FC = () => {
 
   const handleClick = useCallback(() => {
     if (!authenticated) {
+      countStep("wallet_asked");
       noteConnectAttempt();
       login({ loginMethods: ["wallet", "email"], walletChainType: "solana-only" });
       return;

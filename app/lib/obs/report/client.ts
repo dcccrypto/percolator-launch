@@ -7,6 +7,7 @@
  * to a second address (NEXT_PUBLIC_OBS_BEACON_URL); when both fail it is kept in this browser and sent later. Nothing here may ever throw.
  */
 import { IGNORE_ERRORS } from "../scrub";
+import { COUNT_PATH } from "../steps";
 import { cleanEvent, MAX_BATCH_BODY, MAX_EVENTS, type ObsBatch, type ObsEvent, type ObsRequest } from "./sanitize";
 
 export const PRIMARY = "/api/lean/client-error";
@@ -201,7 +202,7 @@ function wrapFetch(): void {
   window.fetch = async function obsFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     let url: URL | null = null;
     try { url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, window.location.href); } catch { /* leave it to fetch */ }
-    if (!url || !/^https?:$/.test(url.protocol) || url.pathname === PRIMARY || (second() && url.href.startsWith(second())) || NOT_OURS.test(url.href)) return native(input, init);
+    if (!url || !/^https?:$/.test(url.protocol) || url.pathname === PRIMARY || url.pathname === COUNT_PATH /* a count must carry no visit id */ || (second() && url.href.startsWith(second())) || NOT_OURS.test(url.href)) return native(input, init);
     const same = url.origin === window.location.origin;
     let sent = init;
     // our own routes learn which visit asked, so that their side of a failure is found with it

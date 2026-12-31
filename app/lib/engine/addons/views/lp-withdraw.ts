@@ -15,9 +15,11 @@ import { STATUS, parseMarket, parsePortfolio, refreshPortfolio, companions, type
 import type { AddonsContext, AddonFlowDeps } from "../context";
 import { errorCodeOf, sendPlan, ENGINE_TX_COMPUTE_UNITS } from "../../send";
 import { untilStopped } from "@/lib/engine/stopped";
+import { APPROVED, tellAsked } from "@/lib/engine/wallet-words";
 import { PressChanged } from "../../press";
 import { sendMayHaveBroadcast, atomicSendMayHaveBroadcast, isNotBroadcast, type WalletLike } from "@/lib/tx";
 import { isUserDeclineByCode } from "@/lib/tx-v1/wallet-errors";
+import { UserFacingError } from "@/lib/errorMessages";
 import { invalidateReads } from "../../poll";
 import type { EnginePlan } from "../../types";
 import { formatUnits } from "../../units";
@@ -217,6 +219,8 @@ function provablyNotSent(e: unknown, rec: WalletRecord): boolean {
 }
 /** the app's own sign guard re-classified the wallet's answer (a 4001 within milliseconds is "a window is already open", an expired popup is "closed"): that is not a decline the person made */
 const reclassifiedByGuard = (e: unknown): boolean => { for (let o: unknown = e, i = 0; o instanceof Error && i < 4; i++, o = (o as { cause?: unknown }).cause) if (o.name === "WalletBusyError" || o.name === "WalletRequestClosedError") return true; return false; };
+/** what the app threw at a signature, written for the person (UserFacingError); never a wallet's or a node's words */
+const ownWords = (e: unknown): string | null => { for (let o: unknown = e, i = 0; o instanceof Error && i < 4; i++, o = (o as { cause?: unknown }).cause) if (o instanceof UserFacingError) return o.message; return null; };
 /** the one neutral sentence: what is known for certain, then a short code for support */
 const NOT_SENT = "Nothing was sent. Try again in a moment.", NOT_WITHDRAWN = "Nothing was withdrawn. Try again in a moment.";
 const MAY_LAND = "The withdrawal may still have gone through: check the balances above before pressing again.";
@@ -245,6 +249,9 @@ export function explainFailure(f: Failure, ctx: Pick<AddonsContext, "lean" | "de
   // the wallet's own decline code, on a sign call that threw
   if (f.at === "send" && f.rec.asked > 0 && f.rec.signThrew && isUserDeclineByCode(f.err) && !reclassifiedByGuard(f.err)) return { kind: "failed", text: "Your wallet did not approve it. Nothing was withdrawn.", maybeSent: false };
   if (f.at === "test") return { kind: "refused", code: null, text: `The test run of the withdrawal did not pass. Nothing was sent. ${ref("TEST", code)}` };
+  // the app itself refused before the wallet was asked (lib/v22/standard-sign.ts): why, and the way on, are its words
+  const why = f.at === "send" && f.rec.signThrew ? ownWords(f.err) : null;
+  if (why !== null) return { kind: "failed", text: why, maybeSent: false };
   if (!provablyNotSent(f.err, f.rec)) return { kind: "failed", text: `${MAY_LAND} ${ref("SEND-MAYBE", code)}`, maybeSent: true };
   const step = f.rec.asked === 0 ? "SEND-PRE" : f.rec.signThrew ? "SEND-WALLET" : "SEND-NODE";
   return { kind: "failed", text: `${f.rec.asked === 0 ? NOT_SENT : NOT_WITHDRAWN} ${ref(step, code)}`, maybeSent: false };
@@ -312,10 +319,9 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   if (!r.ok && (r.code === 1029 || r.code === 1036) && st.left) return { kind: "refused", code: r.code, text: "This vault is cover for positions that others left open. Settle them first, then withdraw. Nothing was withdrawn." };
   if (!r.ok) return explainFailure({ at: "test", rpcFailed: r.rpcFailed, code: r.code, logs: r.logs, errText: r.errText, plan }, ctx);
   if (r.after < st.destBalance + a.amount) return { kind: "refused", code: null, text: `The test run did not show ${usdc(a.amount)} arriving in your USDC account (it showed ${r.after >= st.destBalance ? `${usdc(r.after - st.destBalance)}` : "a lower balance than before"}), possibly because your wallet balance changed while the network checked. Nothing was sent. Press Withdraw again.` };
-  d.onStatus?.(`Approve it in your wallet: ${usdc(a.amount)} comes to you.`);
   // the page may be gone or another wallet connected since the press: then nothing is asked and nothing sent
   if (d.press?.changed()) return { kind: "refused", code: null, text: `${d.press.changed()} Nothing was sent.` };
-  const { wallet, rec } = guardWallet(d.press ? d.wallet : untilStopped(d.wallet, d.stopped));
+  const { wallet, rec } = guardWallet(tellAsked(d.press ? d.wallet : untilStopped(d.wallet, d.stopped), () => { if (!d.press?.changed() && !d.stopped?.()) d.onStatus?.(`Approve it in your wallet: ${usdc(a.amount)} comes to you.`); }, () => d.onStatus?.(APPROVED)));
   try {
     // the SAME plan that was simulated, sent once: no re-plan and no automatic second send, whatever the refusal (a retried withdrawal would ask the wallet again)
     const signature = await (d.sender ?? sendPlan)({ connection: ctx.conn, wallet, plan, maxRetries: 0 });

@@ -43,10 +43,16 @@ export function chainSignerNote(adapter: unknown, publicKey: PublicKey | null): 
   return `standard ${name} + chain ${SIGN_CHAIN_DEVNET}`;
 }
 
-/** a wallet whose account is not for devnet is not asked at all: it would preview, or sign, for another network */
+const GONE = "Your wallet does not list the account you connected with any more. Connect it again. Nothing was signed.";
+/**
+ * A wallet whose account is not for devnet is not asked at all: it would preview, or sign, for another network. Nor is one that lists other accounts than the page's, or none: nobody can
+ * tell what that account is for, and it could only be asked without the network.
+ */
 export function assertForDevnet(adapter: unknown, publicKey: PublicKey | null): void {
   const wrong = wrongNetwork(chainsOf(adapter, publicKey?.toBase58()), "devnet");
   if (wrong) throw new UserFacingError(`${wrong} Nothing was signed.`);
+  const a = adapter as { standard?: unknown; wallet?: StdWallet } | null | undefined;
+  if (a?.standard === true && a.wallet && publicKey && !a.wallet.accounts?.some((x) => x.address === publicKey.toBase58())) throw new UserFacingError(GONE);
 }
 
 export function standardDevnetSigner(adapter: unknown, publicKey: PublicKey | null): ChainSigner | null {

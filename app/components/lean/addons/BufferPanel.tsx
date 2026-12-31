@@ -18,7 +18,7 @@ import { slotsToText } from "@/lib/engine/slot-time";
 import type { EnginePlan } from "@/lib/engine/types";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { runPlan, type AddonsContext } from "@/lib/engine/addons/context";
-import { addProblem, askedFor, askProblem, bufferState, bufferWait, planBufferAdd, planBufferAsk, planBufferClose, planBufferKeep, planBufferTake, readBuffer, readBuffers, stakeNow, type PoolView, type StakeView } from "@/lib/engine/addons/buffer";
+import { addProblem, askedFor, askProblem, bufferState, bufferWait, sendBufferAdd, planBufferAsk, planBufferClose, planBufferKeep, planBufferTake, readBuffer, readBuffers, stakeNow, type PoolView, type StakeView } from "@/lib/engine/addons/buffer";
 import { usd } from "@/components/lean/app/ui";
 import { Button, Card, Field, MarketLabel, StatTile } from "@/components/lean/kit";
 import { moneyToast } from "./money-toast";
@@ -60,7 +60,7 @@ const StakeForm: FC<{ ctx: AddonsContext; wallet: PublicKey; market: PublicKey; 
   const again = () => { invalidateReads(); return Promise.all([mutate(["loss-buffer", market.toBase58()]), mutate(["loss-buffers", me])]).catch(() => {}); };
   const add = async () => {
     if (amount === null || !pressed.take()) return; setBusy(true); onBusy?.(true); setSaid(null); const settle = box.sending(), t = moneyToast(name ? `Stake in ${name}'s insurance fund` : "Stake in the insurance fund");
-    try { const sent = await runPlan({ ctx, ...bind().deps(w, wallet), onStatus: t.step }, "Waiting for your wallet…", () => planBufferAdd(ctx, { market, owner: wallet, amount, receipt: receipt?.address })); settle("landed"); t.done(`${usd(amount)} staked.`, sent?.signature); setSaid({ bad: false, text: `${usd(amount)} staked.` }); onDone?.(); }
+    try { const sent = await sendBufferAdd({ ctx, ...bind().deps(w, wallet), onStatus: t.step }, "Waiting for your wallet…", { market, owner: wallet, amount, receipt: receipt?.address }); settle("landed"); t.done(`${usd(amount)} staked.`, sent?.signature); setSaid({ bad: false, text: `${usd(amount)} staked.` }); onDone?.(); }
     catch (e) { settle(outcomeOf(e)); setSaid({ bad: true, text: t.error(e) }); }
     finally { pressed.free(); setBusy(false); onBusy?.(false); await again(); setTimeout(() => void again(), 1_500); }
   };

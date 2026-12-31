@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 /** one press, one toast (terminal/order-toast.ts): it goes from step to step, and says that no money moved only where the desk's words say that nothing happened */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { moneyMoved, useOrderToast } from "@/components/lean/app/terminal/order-toast";
-import { Toaster, __clearToastsForTest } from "@/components/lean/kit/toast";
+import { Toaster, __clearToastsForTest, orderToast } from "@/components/lean/kit/toast";
 import { ASKED } from "@/lib/engine/addons/seat/words";
 import type { SeatDesk, SeatStatus } from "@/hooks/lean/addons/useSeat";
 
@@ -35,7 +35,8 @@ describe("useOrderToast", () => {
   it("one toast through sign, sent and done", () => {
     const r = render(<Page d={desk(null)} />); expect(toasts()).toHaveLength(0);
     r.rerender(<Page d={desk("buy")} />);
-    expect(now()[0]).toBe("sign"); expect(now()[1]).toContain("Long RAY · $139"); expect(now()[1]).toContain("Approve in your wallet");
+    expect(now()[0]).toBe("sign"); expect(now()[1]).toContain("Long RAY · $139"); expect(now()[1]).toContain("Preparing…"); expect(now()[1]).not.toMatch(/wallet/i); // the wallet has not been asked yet
+    r.rerender(<Page d={desk("buy", { tone: "busy", text: "Waiting for your wallet…" })} />); expect(now()[0]).toBe("sign"); expect(now()[1]).toContain("Waiting for your wallet…");
     r.rerender(<Page d={desk("buy", { tone: "busy", stage: "sent", text: "Sending" })} />);
     expect(now()[0]).toBe("sent");
     r.rerender(<Page d={desk(null, { tone: "good", text: "Filled at $1.42.", ms: 1300 })} />);
@@ -67,9 +68,10 @@ describe("useOrderToast", () => {
     const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("ask")} />); r.rerender(<Page d={desk(null, { tone: "good", text: ASKED, was: 5n })} />);
     expect(now()[1]).toContain("Asked. It fills at the next price, usually in 10 to 20 seconds."); expect(now()[1]).not.toContain("goes in parts");
   });
-  it("a browser that may trade signs nothing: its order starts as sent", () => {
+  it("a browser that may trade signs nothing: its order is prepared, and sent once the desk says so", () => {
     const r = render(<Page d={desk(null, null, true)} />); r.rerender(<Page d={desk("buy", null, true)} />);
-    expect(now()[0]).toBe("sent");
+    expect(now()[0]).toBe("sign"); expect(now()[1]).toContain("Preparing…"); expect(now()[1]).not.toMatch(/wallet|sent/i);
+    r.rerender(<Page d={desk("buy", { tone: "busy", stage: "sent", text: "Sent to the price servers" }, true)} />); expect(now()[0]).toBe("sent");
   });
   it.each([
     ["Nothing was sent. Try again.", undefined, "No money moved."],
@@ -93,5 +95,29 @@ describe("useOrderToast", () => {
     // ux-eyes2-1226, 26 Dec: declined once, pressed again and approved; "No money moved." then stood over the open position for minutes
     const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("buy")} />); r.rerender(<Page d={desk(null, { tone: "bad", text })} />); expect(toasts()).toHaveLength(1);
     r.rerender(<Page d={desk("buy")} />); expect(toasts()).toHaveLength(left); expect(screen.queryByText(/No money moved/)).toBeNull(); expect(toasts().at(-1)!.getAttribute("data-stage")).toBe("sign");
+  });
+  it("a server's unconfirmed 'filled' stays in sent (not green done) and a failure after it stays sticky past 6 s", () => {
+    vi.useFakeTimers();
+    try {
+      const r = render(<Page d={desk(null, null, true)} />); r.rerender(<Page d={desk("buy", null, true)} />);
+      r.rerender(<Page d={desk("buy", { tone: "busy", stage: "filled", text: "A price server says it filled." }, true)} />);
+      expect(now()[0]).toBe("sent"); expect(now()[1]).toContain("A price server says it filled.");
+      act(() => { vi.advanceTimersByTime(3_000); });
+      r.rerender(<Page d={desk(null, { tone: "bad", text: "Nothing happened: no price server filled the order in time. Try again." }, true)} />);
+      expect(now()[0]).toBe("failed");
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(toasts()).toHaveLength(1); expect(now()[0]).toBe("failed");
+    } finally { vi.useRealTimers(); }
+  });
+  it("a toast that moves from done to failed clears its 6 s auto-dismiss timer", () => {
+    vi.useFakeTimers();
+    try {
+      render(<Toaster />);
+      let t!: ReturnType<typeof orderToast>;
+      act(() => { t = orderToast("Long RAY"); t.done("Filled"); });
+      act(() => { vi.advanceTimersByTime(3_000); t.fail("Chain disagreed.", { moved: null }); });
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(toasts()).toHaveLength(1); expect(now()[0]).toBe("failed");
+    } finally { vi.useRealTimers(); }
   });
 });

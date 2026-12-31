@@ -54,6 +54,8 @@ export interface Snapshot {
   /** the same for the start page */
   home?: EarlyRow[];
 }
+/** the word on a market that a link leads to and the site does not list */
+export const NOT_LISTED = "Not listed";
 /** k = address, n = name, p = one token's price as the list writes it, c = our own 24 h change ("" = not known) */
 export interface EarlyRow { k: string; n: string; p: string; c?: string }
 /** n = the name as the page writes it, p = one token's price as the page writes it ("" = too old to show); then `o` is that old price and `q` the word that says so. l = the highest leverage */
@@ -286,9 +288,9 @@ const PAINT = `b.paint=function(){var s=b.file,m,h,e,i,a,f,j,v;var r=b.list&&b.l
   + `if(f==="p"){if(!h.p&&h.o)a.setAttribute("data-old","")}if(f==="c"&&v)a.setAttribute("data-dir",v.charAt(0)==="-"?"down":"up")}`
   // nothing to open there (closes only, setting up, ended, not on offer): the two buttons do not offer it
   + `a=document.querySelectorAll("[data-early-side]");for(i=0;i<a.length;i++)a[i].disabled=!!h.q;b.mark&&b.mark();if(e.length&&!m[1])b.said=H?H.k:s.first;return e.length};`
-  // Long and Short answer from the first picture: the choice is kept and the page takes it over (early-paint.ts)
-  + `b.mark=function(){var e=document.querySelectorAll("[data-early-side]"),i;for(i=0;i<e.length;i++)e[i].setAttribute("aria-pressed",String(e[i].getAttribute("data-early-side")===b.side))};`
-  + `document.addEventListener("click",function(ev){var t=ev.target&&ev.target.closest&&ev.target.closest("[data-early-side]");if(!t)return;b.side=t.getAttribute("data-early-side");b.open=1;b.mark()});`
+  // Long and Short answer from the first picture: the choice is kept with the address it was made at, and the page takes it over there (early-paint.ts)
+  + `b.mark=function(){var e=document.querySelectorAll("[data-early-side]"),i;for(i=0;i<e.length;i++)e[i].setAttribute("aria-pressed",String(b.sideAt===location.pathname&&e[i].getAttribute("data-early-side")===b.side))};`
+  + `document.addEventListener("click",function(ev){var t=ev.target&&ev.target.closest&&ev.target.closest("[data-early-side]");if(!t)return;b.side=t.getAttribute("data-early-side");b.sideAt=location.pathname;b.open=1;b.mark()});`
   + `b.go=function(){var n=0;(function t(){try{if(!b.paint()&&n++<100)setTimeout(t,30)}catch(e){}})()};b.snap.then(function(j){b.file=j;b.go()});`
   + `if(b.rows)b.rows.then(function(j){b.list=j;b.go()});if(b.head)b.head.then(function(j){b.head=j;b.go()});`;
 

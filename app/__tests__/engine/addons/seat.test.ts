@@ -11,7 +11,7 @@ import { placeFor } from "@/lib/engine/addons/seat/plans";
 import { orderServersOf } from "@/lib/engine/order-servers";
 import { orderServersConnectSrc } from "@/lib/order-servers-csp";
 import type { KeyStore, TradeKey } from "@/lib/engine/addons/seat/keys";
-import { FORCED, codeText, heldText, noText, REFUSED, SERVERS_AWAY, UNSURE, LATE } from "@/lib/engine/addons/seat/words";
+import { FORCED, codeText, heldText, noText, REFUSED, SERVERS_AWAY, UNSURE, LATE, SPOILT } from "@/lib/engine/addons/seat/words";
 
 const k = () => Keypair.generate().publicKey;
 class Fake implements Socket {
@@ -210,6 +210,21 @@ describe("one order from press to end", () => {
   it("a server that only claims a fill is not believed: the chain past the last slot with the number unused is 'not filled'", async () => {
     for (const slot of ["101", "18446744073709551615"]) { const w = open(), p = run(w, { ...chain(() => 7n, () => 141), ...landed(w) }); await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot }]); await expect(p).resolves.toEqual({ kind: "refused", why: "late", text: LATE }); }
   });
+  it("a lying future fill slot up to lastSlot does not blind seatFrom when the chain is still at slot 101", async () => {
+    let polls = 0;
+    const conn = {
+      getSlot: async () => 100,
+      getAccountInfoAndContext: async (_: unknown, c: { minContextSlot?: number }) => {
+        polls += 1;
+        if ((c.minContextSlot ?? 0) > 101) throw new Error("Minimum context slot has not been reached");
+        return { context: { slot: 101 }, value: { owner: program, data: seatData(8n) } };
+      },
+    };
+    const w = open(), p = run(w, { ...conn, ...landed(w) });
+    await answer(w, [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "140" }]);
+    await expect(p).resolves.toMatchObject({ kind: "filled", fill: { sig: "S", px: 9n, qty: 5n } });
+    expect(polls).toBeLessThanOrEqual(2);
+  });
   it("a transaction of somebody's own that prints a fill is none, and neither is an order that is not the first instruction", async () => {
     const w = open(), done: [number, Record<string, unknown>] = [0, { t: "done", sig: "S", px: "9", qty: "5", exit: false, slot: "101" }], other = k();
     const l = landed(w), fake = { ...l, getTransaction: async (s: string) => { const t = (await l.getTransaction(s))!; return { ...t, meta: { err: null, logMessages: logs(other) } }; } };
@@ -333,6 +348,10 @@ describe("one order from press to end", () => {
     for (const c of ["old", "price", "small", "spoil", "far", "twice", "zzz"]) expect(heldText(noText(c))).not.toMatch(/Nothing happened|again/);
     // every word of the servers (orders-server/rules.ts, Code) has a sentence of its own; "failed" comes with the program's number
     for (const c of ["form", "old", "over", "long", "number", "seat", "key", "asked", "pool", "small", "price", "spoil", "busy", "far", "worst", "flat", "twice"]) expect(noText(c), c).not.toBe(REFUSED);
+  });
+  it("a seat whose fills failed: only openings wait, 15 minutes at most (orders-server/rules.ts, Waits), and no close is said to be locked", () => {
+    expect(noText("spoil")).toMatch(/open again within 15 minutes.*close at any time/);
+    expect(SPOILT).toMatch(/You can close with your wallet\.$/); expect(SPOILT).not.toMatch(/hour|minutes|no more/);
   });
   it("the program's refusals in plain words", async () => {
     for (const c of [1044, 1046, 1048, 1049, 1050, 1051]) { const w = open(), p = run(w, chain(() => 7n, () => 145)); await answer(w, [2, { t: "failed", sig: "S", error: c }], [1, { t: "failed", sig: "S", error: c }], [0, { t: "failed", sig: "S", error: c }], ...past); await expect(p).resolves.toEqual({ kind: "refused", why: String(c), text: codeText(c) }); expect(codeText(c)).not.toMatch(/\d{4}/); }

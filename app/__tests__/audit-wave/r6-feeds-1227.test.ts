@@ -112,10 +112,10 @@ describe("3: a look that fails is no yes", () => {
 
 describe("4: how old a second source has to be", () => {
   const pool = (n: string, dex: string, usd: number, ageH: number) => ({ dex, pool: n, quote: "SOL", liquidityUsd: usd, quoteSideUsd: usd / 2, tokenSideUsd: usd / 2, priceUsd: 0.01, createdAtMs: NOW - ageH * HOUR, feeBp: 25, vol24hUsd: 0 }) as PoolFact;
-  const picked = (pools: PoolFact[]) => { const v = judge({ mint: key(), symbol: "T", name: "T", icon: null, holders: 1, spl: { decimals: 6, mintable: false, freezable: false }, pools, jupPriceUsd: 0.01, firstPoolMs: null, verified: true, copycat: false } as TokenFacts, RULES.devnet, NOW); expect(v.status).toBe("ok"); return v.pools.map((p) => p.pool); };
+  const picked = (pools: PoolFact[], mostPools: 2 | 3 = 3) => { const v = judge({ mint: key(), symbol: "T", name: "T", icon: null, holders: 1, spl: { decimals: 6, mintable: false, freezable: false }, pools, jupPriceUsd: 0.01, firstPoolMs: null, verified: true, copycat: false } as TokenFacts, { ...RULES.devnet, mostPools }, NOW); expect(v.status).toBe("ok"); return v.pools.map((p) => p.pool); };
   const honest = [1, 2, 3, 4, 5].map((i) => pool(`honest${i}`, "ps", 60_000, 1_000));
   it.each([[61_000, 15_300], [59_000, 15_300], [100_000, 25_000], [200_000, 59_000]])("five old pools of 60,000 dollars and a stranger's %s and %s, a day old: never two of his", (a, b) => {
-    expect(picked([...honest, pool("HIS1", "rc", a, 25), pool("HIS2", "r4", b, 25)]).filter((x) => x.startsWith("HIS")).length).toBeLessThan(2);
+    for (const most of [2, 3] as const) expect(picked([...honest, pool("HIS1", "rc", a, 25), pool("HIS2", "r4", b, 25)], most).filter((x) => x.startsWith("HIS")).length).toBeLessThan(2);
   });
   it("a young token keeps all its sources, also beside a small old pool that could be none", () => {
     const young = [pool("a", "ps", 60_000, 100), pool("b", "rc", 50_000, 90), pool("c", "r4", 40_000, 80)]; expect(picked(young)).toEqual(["a", "b", "c"]); expect(picked([...young, pool("left", "rl", 12_000, 1_000)])).toEqual(["a", "b", "c"]);

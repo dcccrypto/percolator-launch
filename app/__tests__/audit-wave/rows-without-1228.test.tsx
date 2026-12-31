@@ -15,6 +15,7 @@ vi.mock("@/hooks/lean/useLeanIndexer", async (o) => {
   const real = await o<typeof import("@/hooks/lean/useLeanIndexer")>();
   return { ...real, useIndexerTrades: () => ({ rows: real.tradeRowsOf({ trades: h.raw }), error: null, enabled: true }), useIndexerEvents: (f: { kind?: string }) => ({ rows: h.events.filter((e) => (e as { kind: string }).kind === f.kind), error: null, enabled: true }) };
 });
+vi.mock("@/components/lean/app/pages/portfolio/names", async (o) => ({ ...(await o<object>()), useNamed: () => () => ({ name: "WIF", per: 1n, mint: null, official: false, listed: false }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true } }),
   useLeanMarkets: () => ({ items: [], busy: null, loaded: true, addonsError: null, error: null }),
@@ -74,9 +75,8 @@ describe("a close that has no row, only an event that tells of it", () => {
 });
 
 describe("the wallet's history", () => {
-  const named = () => ({ name: "WIF", per: 1n, mint: null, official: false, listed: false });
   it("a closed position without side and price: liquidated, with its size, and a dash for what is not known", () => {
-    h.raw = [broke(), broke({ size: null })]; render(<History trader={ME} named={named as never} />);
+    h.raw = [broke(), broke({ size: null })]; render(<History trader={ME} />);
     const [a, b] = screen.getAllByTestId("lean-portfolio-history-row").map((r) => r.textContent!);
     expect(a).toMatch(/liquidated/); expect(a).toMatch(/–10$/); expect(b).toMatch(/––$/); expect(a + b).not.toMatch(/\$|NaN|null|long|short/i);
   });

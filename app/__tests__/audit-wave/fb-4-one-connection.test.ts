@@ -18,9 +18,10 @@ describe("who a caller is", () => {
   it("IPv4 addresses stay as they are, one by one; one written as IPv6 is that IPv4 address", () => {
     expect(ipOf("198.51.100.7")).toBe("198.51.100.7"); expect(ipOf("198.51.100.8")).toBe("198.51.100.8"); expect(ipOf("::ffff:198.51.100.7")).toBe("198.51.100.7");
   });
-  it("the same with the other header, and what is no address stays unknown", () => {
+  it("caller-settable x-real-ip is ignored, and malformed or trailing-empty XFF stays unknown", () => {
     const real = (v: string) => getClientIp(new NextRequest("https://x.test/", { headers: { "x-real-ip": v } }));
-    expect(real("2001:db8:1:2::1")).toBe(real("2001:db8:1:2::2")); expect(ipOf("junk:::")).toBe("unknown");
+    expect(real("2001:db8:1:2::1")).toBe("unknown"); expect(real("2001:db8:1:2::2")).toBe("unknown");
+    expect(ipOf("junk:::")).toBe("unknown"); expect(ipOf("198.51.100.7, ")).toBe("unknown");
   });
   it("a test machine that is let through by its IPv6 address still is", () => {
     const env = { LEAN_FAUCET_IP_ALLOW: "192.0.2.1, 2001:db8:1:2::5" } as unknown as NodeJS.ProcessEnv;

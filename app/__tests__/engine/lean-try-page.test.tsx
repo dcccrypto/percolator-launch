@@ -23,6 +23,10 @@ describe("/try", () => {
     expect(trade).toContain("Long: you gain when the price rises and lose when it falls. Short: the other way round. A perpetual is such a trade without an end date."); expect(trade).toContain("a loss can take all you put in");
     expect(screen.getByTestId("lean-try-launch").textContent).toContain("a token that trades on Solana Mainnet");
   });
+  it("somebody with MetaMask, which checks on Mainnet whatever network it is told: which wallets to use", () => {
+    render(<LeanTry />); const said = screen.getByTestId("lean-try-wallet").textContent!;
+    expect(said).toMatch(/MetaMask: it may check what you sign on Mainnet whatever this site says, and warn you\. Use one of the three wallets above\./); for (const w of ["Phantom", "Solflare", "Backpack"]) expect(said.indexOf(`${w}:`)).toBeLessThan(said.indexOf("MetaMask:"));
+  });
   it("feedback: send is disabled for a few words, posts the text and kind, and shows the answer", async () => {
     const f = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
     vi.stubGlobal("fetch", f);

@@ -18,7 +18,7 @@ export function fileConnection(snap: Snapshot): Connection {
 }
 /** a list to look at: it says nothing about the wallet, and nothing can be sent on it */
 const bare = ({ seat: _seat, ...it }: MarketItem): MarketItem => ({ ...it, position: null, walletUnknown: true });
-export const lookOnly = (items: MarketItem[]): MarketItem[] => mapAside(sameRead(items, items.map(bare)), bare);
+export const lookOnly = (items: MarketItem[], /** this device's time of the reads behind it */ at?: number): MarketItem[] => { const f = (it: MarketItem) => (at === undefined ? bare(it) : { ...bare(it), readAt: at }); return mapAside(sameRead(items, items.map(f)), f); };
 export interface Looked { items: MarketItem[]; /** the deployment has token markets (which changes the order and what is listed) */ tokenMarkets: boolean }
 /** the market list as one file says it; null = the file does not hold the whole list */
 export async function lookAtFile(snap: Snapshot, manifest?: unknown): Promise<Looked | null> {
@@ -28,7 +28,7 @@ export async function lookAtFile(snap: Snapshot, manifest?: unknown): Promise<Lo
     const add = await createAddonsContext(conn, await createEngineAdapter(conn, manifest), manifest);
     if (!add) return null;
     const items = visibleItems(await readMarketItems(add.ctx, null), null);
-    return listIncomplete(items) ? null : { items: lookOnly(items), tokenMarkets: !!add.caps.tokenMarkets };
+    return listIncomplete(items) ? null : { items: lookOnly(items, readsAt(snap)), tokenMarkets: !!add.caps.tokenMarkets };
   } catch { return null; } finally { if (conn) dropReads(conn); }
 }
 /** null = there is no file, or it does not hold everything: then the page waits for its own reads, as before */

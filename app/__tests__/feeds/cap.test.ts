@@ -79,14 +79,20 @@ describe("which pools are listed: two must agree all the time, of three the midd
     const undated = (l: number, dex: DexCode) => usd(l, dex, { createdAtMs: null }), a = undated(150_000, "wp"), b = undated(50_000, "m2");
     expect(judge({ ...facts([a, b]), firstPoolMs: NOW - 900 * HOUR }, RULES.mainnet, NOW).pools).toEqual([a, b]);
   });
+  // council on percolator-oracle-keeper#621, N1: with a third pool one person can bring a deep one that was left behind back to life, and set the price of the three
+  it("no new feed of three pools, on either cluster: the deep one alone, or two", () => {
+    const [a, b, c] = [usd(400_000, "wp"), usd(300_000, "m2"), usd(200_000, "rc")], thin = [usd(90_000, "wp"), usd(80_000, "m2"), usd(70_000, "rc")];
+    for (const cfg of [RULES.devnet, RULES.mainnet]) { expect(judge(facts([a, b, c]), cfg, NOW).pools).toEqual([a]); expect(judge(facts(thin), cfg, NOW).pools).toEqual(thin.slice(0, 2)); }
+  });
   it("three when there are three, another dex before the same one", () => {
+    const three = (pools: PoolFact[]) => judge(facts(pools), { ...RULES.mainnet, mostPools: 3 }, NOW);
     const [a, b, c, d] = [usd(400_000, "wp"), usd(300_000, "wp"), usd(200_000, "m2"), usd(100_000, "rc")];
-    expect(run([a, b, c, d]).pools).toEqual([a, c, b]); // the two beside the first hold as much as it does: whoever owns both could else set the middle price for less
-    const e = usd(200_000, "rc"); expect(run([a, b, c, e]).pools).toEqual([a, c, e]);
-    expect(run([a, c, d]).pools).toEqual([a]); expect(run([usd(60_000, "wp"), usd(16_000, "m2"), usd(16_000, "rc")]).pools).toHaveLength(2);
-    expect(run([a, b, c]).pools).toEqual([a, c, b]);
-    expect(run([a, b, usd(99_999, "m2")]).pools).toEqual([a]); // under a quarter of the first: no source
-    expect(run([a, b, usd(200_000, "m2", { priceUsd: 0.0103 })]).pools).toEqual([a]);
+    expect(three([a, b, c, d]).pools).toEqual([a, c, b]); // the two beside the first hold as much as it does: whoever owns both could else set the middle price for less
+    const e = usd(200_000, "rc"); expect(three([a, b, c, e]).pools).toEqual([a, c, e]);
+    expect(three([a, c, d]).pools).toEqual([a]); expect(three([usd(60_000, "wp"), usd(16_000, "m2"), usd(16_000, "rc")]).pools).toHaveLength(2);
+    expect(three([a, b, c]).pools).toEqual([a, c, b]);
+    expect(three([a, b, usd(99_999, "m2")]).pools).toEqual([a]); // under a quarter of the first: no source
+    expect(three([a, b, usd(200_000, "m2", { priceUsd: 0.0103 })]).pools).toEqual([a]);
   });
 });
 

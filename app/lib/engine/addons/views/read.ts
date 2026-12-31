@@ -75,8 +75,16 @@ export interface MarketItem {
   tokenPrice?: TokenPrice;
   /** user-token markets only (its relay reads a listed PushFeed feed; never "verified"): what the token is, as the feed list says */
   displaySymbol?: string; mint?: string; tier?: Tier; flags?: Flag[]; priceSource?: string;
+  /** one owner, or three, can empty the pools of its price feed: no new positions through this page (feeds/owners-watch.ts) */
+  held?: true;
+  /** one owner holds most of the pools of its price feed, and it was let in by name (feeds/by-name.ts) */
+  oneOwner?: true;
   /** how many tokens one unit of the market counts (per-token.ts), whether the market is listed or not: -6 = one; null = it could not be read, and no price, size or entry is shown */
   unitExp: number | null;
+  /** nobody read `unitExp`: no price relay of this market was in what the chain gave, so it stands for the usual one. Never remembered (known-names.ts) */
+  unitGuess?: true;
+  /** this device's time at which the read behind this began */
+  readAt?: number;
   /** made on this page a moment ago, or only its address is known so far: nothing of it was read yet, so nothing is said about what it is or lacks (launcher/just-launched.ts) */
   opening?: true;
   /** the price age of a market without a relay view, from the Core market itself (market-stale.ts) */
@@ -143,7 +151,7 @@ async function launcherCreators(ctx: AddonsContext): Promise<Map<string, LaunchR
 
 export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | null): Promise<MarketItem[]> {
   // ONE batching connection for the whole cycle: programs read once, then every account of every market in one getMultipleAccounts (see batch.ts)
-  const cycle = cycleConnection(ctx0.conn), ctx: AddonsContext = { ...ctx0, conn: cycle };
+  const cycle = cycleConnection(ctx0.conn), ctx: AddonsContext = { ...ctx0, conn: cycle }, readAt = Date.now();
   let incomplete = false;
   const [base, relays, rcs, records] = await Promise.all([
     ctx.lean.getMarkets().catch(() => { incomplete = true; return []; }), relayCfgs(ctx), riskCfgs(ctx),
@@ -258,8 +266,8 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       position: pos, walletUnknown: seat !== undefined && seatsUnknown, ...(seat === undefined ? {} : { bySeat: true as const, ...(seatsUnknown ? {} : { seat }) }), nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, launchSlot: records.get(k)?.rec.launchSlot ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
       ...(unlisted ? { unlisted, ...(dear ? { dear } : {}) } : {}),
       ...(priced ? { tokenPrice: priced, ...(priced.check ? { priceCheck: priced.check } : {}) } : {}),
-      asset, unitExp, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
-      ...(token ? { displaySymbol: token.displaySymbol, mint: token.mint, tier: token.tier, flags: token.flags } : {}),
+      asset, unitExp, ...(source || sym ? {} : { unitGuess: true as const }), readAt, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
+      ...(token ? { displaySymbol: token.displaySymbol, mint: token.mint, tier: token.tier, flags: token.flags, ...(token.held ? { held: true as const } : {}), ...(token.oneOwner ? { oneOwner: true as const } : {}) } : {}),
       ...(user ? {
         priceSource: USER_PRICE_SOURCE,
         oracle: coreState ? { dtSlots: f.nowSlot > f.market.lastOracleSlot ? f.nowSlot - f.market.lastOracleSlot : 0n, maxStalenessSlots: f.market.maxStaleness } : undefined,

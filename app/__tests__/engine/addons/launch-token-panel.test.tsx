@@ -40,6 +40,14 @@ const text = (id: string) => screen.queryByTestId(id)?.textContent ?? null, subm
 beforeEach(() => { vi.useFakeTimers(); resetFeedCache(); flags = []; funded = true; searches.length = 0; offers.length = 0; h.flow.mockReset(); h.unfinished = []; h.chain = null; h.split = null; h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t, signAllTransactions: async (t: unknown) => t }; api.mockClear(); vi.stubGlobal("fetch", api); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
+describe("the sentence about the look at the pool's owners", () => {
+  const PENGU = "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv";
+  it("stands in Details for a token whose pools are looked at, and not for one that is let in by name", async () => {
+    await open({ mint: good }); await tick(400); expect(text("launch-pool-look")).toMatch(/^We check that no single owner, and no three together/); cleanup();
+    searches.push(async () => json({ results: [token(PENGU, "PENGU", "ok")] })); await open({ mint: PENGU }); await tick(400); expect(screen.getByTestId("launch-token").textContent).toContain("PENGU"); expect(screen.getByTestId("launch-know")).toBeTruthy(); expect(text("launch-pool-look")).toBeNull();
+  });
+});
+
 describe("choosing a token", () => {
   it("each result shows its pool, age and holders; a refused one says why in one sentence and cannot be picked", async () => {
     await open(); await search("bonk"); expect(text(`token-facts-${good}`)).toBe("Pool $80,000Age 4 daysHolders 1,234");
@@ -106,7 +114,7 @@ describe("before the press", () => {
   });
   // F36: whatever turns the button off stands in it
   it.each([
-    ["the check is not answered yet", async () => { offers.push(() => new Promise<Response>(() => {})); await picked(); }, "Checking the token"],
+    ["the check is not answered yet", async () => { offers.push(() => new Promise<Response>(() => {})); await picked(); }, "Checking the pool's owners"],
     ["the check failed", async () => { offers.push(async () => json({ error: "You can start 5 price feeds an hour.", retryAfterSec: 90 }, 429)); await picked(); }, "The check did not finish"],
     ["no room for new tokens", async () => { offers.push(async () => json({ error: "No room for new tokens now.", full: true }, 409)); await picked(); }, "No room for new tokens now"],
     ["too little USDC", async () => { await picked({ usdcBalance: 100n * U }); }, "Not enough test USDC: you have 100"],
@@ -148,7 +156,7 @@ describe("before paying, in view without opening anything (create-text-1227)", (
     expect(inView("launch-risk")).toMatch(/keeps it locked in/); expect(inView("launch-loss-tests")).toContain("$276");
   });
   it("with no wallet and the check not answered yet, the page says it is checking", async () => {
-    h.wallet = { publicKey: null }; offers.push(() => new Promise<Response>(() => {})); await picked({ usdcBalance: undefined }); expect(inView("launch-asking")).toBe("Checking the token…");
+    h.wallet = { publicKey: null }; offers.push(() => new Promise<Response>(() => {})); await picked({ usdcBalance: undefined }); expect(inView("launch-asking")).toBe("Checking the pool's owners…");
   });
   it("while it runs, the vault is still said (its dial is put away)", async () => {
     h.flow.mockReturnValue(new Promise(() => {})); await picked(); fireEvent.click(submit()); await tick(20); expect(inView("launch-pay")).toContain("Vault680 USDC");
@@ -186,6 +194,10 @@ describe("the press", () => {
     fireEvent.change(screen.getByTestId("launch-spread"), { target: { value: "1.5" } });
     fireEvent.click(submit()); await tick(20);
     expect((h.flow.mock.calls[0]![1] as { choices: object }).choices).toEqual({ spreadBps: 150n, lpAmount: 5_000n * U, bufAmount: 200n * U, maxLevX100: 300n });
+  });
+  it("a side of more than $200 on the finished page: the size, and no word of growing by the hour", async () => {
+    h.flow.mockResolvedValueOnce({ market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] }); await picked({ usdcBalance: 10_000n * U });
+    fireEvent.change(screen.getByTestId("launch-lp"), { target: { value: "5000" } }); fireEvent.click(submit()); await tick(50); expect(text("done-size")).toMatch(/\$\d[\d,]* a side$/); expect(Number(/\$([\d,]+)/.exec(text("done-size"))![1]!.replace(",", ""))).toBeGreaterThan(200);
   });
   it("the finished page names the market and what is in it, and gives its link", async () => {
     const market = key().toBase58(); h.flow.mockResolvedValueOnce({ market, record: key().toBase58(), state: {}, signatures: [] });

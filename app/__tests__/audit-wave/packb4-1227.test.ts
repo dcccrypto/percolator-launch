@@ -20,7 +20,8 @@ import { Chain, HOUR, key, NOW, World, type PoolSpec } from "../feeds/world";
 
 let w: World, c: Chain, f: typeof fetch;
 const GOOD: PoolSpec[] = [{ dex: "rc", liq: 60_000 }, { dex: "r4", liq: 50_000 }], HIM = (i: number) => `203.0.${113 + (i >> 8)}.${i & 255}`;
-const ask = (mint: string, ip: string, quote = true) => registerFeed({ conn: c.conn, admin: c.admin, ids: { program: c.program, set: c.set }, send: c.send, fetch: f, cfg: RULES.devnet, now: () => Date.now() }, mint, ip, quote)
+/** three pools a feed, as before `mostPools`: the harder case for these rows, and what a feed of three does when one exists */
+const ask = (mint: string, ip: string, quote = true) => registerFeed({ conn: c.conn, admin: c.admin, ids: { program: c.program, set: c.set }, send: c.send, fetch: f, cfg: { ...RULES.devnet, mostPools: 3 }, now: () => Date.now() }, mint, ip, quote)
   .then((r) => r as unknown as { status: string; reasons?: string[]; priceUsd?: number; oiCapUsd?: number; testOnly?: true }, (e: Error) => ({ status: `threw ${e.message}` }) as { status: string; reasons?: string[]; priceUsd?: number; oiCapUsd?: number; testOnly?: true });
 const account = (mint: string) => c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.data;
 /** the price servers' word on a feed: a price now, and the most that may be open */

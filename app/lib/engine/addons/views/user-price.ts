@@ -41,6 +41,9 @@ export function tokenPrice(m: MarkNow, account: { owner: PublicKey; data: Uint8A
   return { price: f.price, ageSlots, capUsd: f.capUsd, ...(check ? { check } : {}) };
 }
 
+/** nothing to fill a close at: no price, or an old one. Asked of the price itself, since the refusal that is named first (paused) can be another one */
+export const priceGone = (p: Pick<TokenPrice, "ageSlots">): boolean => p.ageSlots === null || p.ageSlots > FEED_AGE;
+
 /** "4 s ago" */
 export function priceAgeText(p: Pick<TokenPrice, "ageSlots">): string {
   if (p.ageSlots === null) return "no price yet";
@@ -51,12 +54,21 @@ export function priceAgeText(p: Pick<TokenPrice, "ageSlots">): string {
 /** the feed and the settings were read, and they cost traders more than the markets of this app may */
 export const DEAR_BLOCK_LINE = "This market is not listed: its terms can cost traders more than this app allows. You cannot open here. You can always close and send your money to your wallet.";
 export const UNLISTED_BLOCK_LINE = "This market is not listed: its settings or its price feed could not be checked. Opening is paused. You can always close and send your money to your wallet.";
+/** one owner, or three, can empty the pools of this market's price feed, or who could was not to be found out (feeds/owners-watch.ts): "may" is true of both */
+export const HELD_BLOCK_LINE = "Most of this token's pool may belong to one owner or a few, who could stop its price. So this market takes no new positions for now. You can close, and send your money to your wallet.";
+/** a pool that was let in by name (feeds/by-name.ts): its largest owner is a multisig. The market trades as any other */
+export const ONE_OWNER_LINE = "One owner (a multisig) holds most of the pool that this price comes from, and could empty it.";
+/** other live devnet markets kept open by name (feeds/by-name.ts) whose concentrated pool has few owners */
+export const NAMED_POOL_LINE = "One owner or a few hold most of a pool behind this price, and could empty it.";
+export const oneOwnerLine = (mint?: string): string => (!mint || mint === "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv" ? ONE_OWNER_LINE : NAMED_POOL_LINE);
+/** what the look at a pool's owners does and does not find (feeds/owners.ts): a creator reads it before a launch, a trader where the price comes from */
+export const POOL_LOOK_LINE = "We check that no single owner, and no three together, could empty the pool behind this price as it stands when we look. Somebody who splits a share over several wallets is not found, and could still stop or push the price.";
 const SHORT: Record<PriceCheck, string> = { far: "price is catching up", old: "no fresh price", "no-price": "no price", halted: "paused", cap: "full", ended: "ending", asleep: "price is waking up" };
 
-/** The price on chain is old. The price servers may still have one, and then a close fills at once; with the token's pools drained nobody has, and nothing fills. The SDK's "You can close, not open" is not true then */
-export const OLD_PRICE_LINE = "No fresh price on chain right now, so nothing can be opened. You can ask to close: it fills as soon as there is a price.";
+/** The price on chain is old. The price servers may still have one, and then a close fills at once (an ask lapses after PUSH_LIFE, or ASK_LIFE on a Pyth market); with the token's pools drained nobody has, and nothing fills. The SDK's "You can close, not open" is not true then */
+export const OLD_PRICE_LINE = "No fresh price on chain right now, so nothing can be opened. You can ask to close. If no price comes soon, ask again.";
 /** why a position cannot be opened on this market now, or null */
-export const openBlockLine = (it: { priceCheck?: PriceCheck; unlisted?: boolean; dear?: boolean }): string | null =>
-  it.priceCheck === "old" ? OLD_PRICE_LINE : it.priceCheck ? RC.REFUSAL_TEXT[it.priceCheck] : it.unlisted ? (it.dear ? DEAR_BLOCK_LINE : UNLISTED_BLOCK_LINE) : null;
+export const openBlockLine = (it: { priceCheck?: PriceCheck; unlisted?: boolean; dear?: boolean; held?: boolean }): string | null =>
+  it.priceCheck === "old" ? OLD_PRICE_LINE : it.priceCheck ? RC.REFUSAL_TEXT[it.priceCheck] : it.unlisted ? (it.dear ? DEAR_BLOCK_LINE : UNLISTED_BLOCK_LINE) : it.held ? HELD_BLOCK_LINE : null;
 /** the short words a list puts beside a market's name */
-export const marketWarnings = (it: { priceCheck?: PriceCheck; unlisted?: boolean }): string[] => [...(it.priceCheck ? [SHORT[it.priceCheck]] : []), ...(it.unlisted ? ["not listed"] : [])];
+export const marketWarnings = (it: { priceCheck?: PriceCheck; unlisted?: boolean; held?: boolean }): string[] => [...(it.priceCheck ? [SHORT[it.priceCheck]] : []), ...(it.unlisted ? ["not listed"] : []), ...(it.held ? ["few owners may hold its pool"] : [])];

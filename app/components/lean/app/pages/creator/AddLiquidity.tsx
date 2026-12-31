@@ -15,19 +15,20 @@ import { readEnableChain } from "@/lib/engine/addons/views/enable";
 import { beforeDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { LEAN_SLOW_POLL_MS, invalidateReads } from "@/lib/engine/poll";
+import { asksWallet, busyWord } from "@/lib/engine/wallet-words";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import { Button, Field, Help, moneyText } from "../../../kit";
 
 export const AddLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; market: PublicKey; disabled?: boolean; after: () => unknown; onSent?: (signature: string) => void }> = ({ ctx, wallet, market, disabled, after, onSent }) => {
   const id = market.toBase58(), me = wallet.toBase58(), w = useWalletCompat();
-  const [busy, setBusy] = useOfWallet(me, false), [said, setSaid] = useOfWallet<string | null>(me, null), pressed = useOnePress(me);
+  const [busy, setBusy] = useOfWallet(me, false), [asked, setAsked] = useOfWallet(me, false), [said, setSaid] = useOfWallet<string | null>(me, null), pressed = useOnePress(me);
   const bind = usePress(w.publicKey?.toBase58() ?? null, id), box = useTypedAmount("add-liquidity", id), text = box.text ?? "", amount = parseUnits(text, 6);
   const st = useSWR(["creator-add", id, me], () => readEnableChain(ctx, market, wallet), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false });
   const problem = st.data ? addLiquidityProblem(st.data, wallet, amount) : null;
   const add = async () => {
     if (amount === null || !pressed.take()) return;
-    setBusy(true); setSaid(null); const settle = box.sending(), t = moneyToast("Add to your vault");
-    try { const { signature } = await addLiquidityFlow({ ctx, ...bind().deps(w, wallet), onStatus: t.step }, { market, amount }); onSent?.(signature); settle("landed"); t.done(`${moneyText(amount)} is in your vault.`); }
+    setBusy(true); setAsked(false); setSaid(null); const settle = box.sending(), t = moneyToast("Add to your vault");
+    try { const { signature } = await addLiquidityFlow({ ctx, ...bind().deps(w, wallet), onStatus: (s) => { t.step(s); setAsked(asksWallet(s)); } }, { market, amount }); onSent?.(signature); settle("landed"); t.done(`${moneyText(amount)} is in your vault.`); }
     catch (e) { settle(outcomeOf(e)); setSaid(t.error(e)); }
     finally { pressed.free(); setBusy(false); invalidateReads(); await st.mutate().catch(() => {}); after(); setTimeout(() => { invalidateReads(); void st.mutate(); after(); }, 1_500); } // the app's RPC repeats an answer for a second
   };
@@ -38,7 +39,7 @@ export const AddLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; market: P
       <Field label="Add" unit="USDC" testid="add-liquidity-amount" value={text} readOnly={box.locked} onChange={box.type}
         note={`${moneyText(balance)} in wallet`} onMax={balance > 0n ? () => box.type(formatUnits(balance, 6, 6)) : undefined} />
       <p className="flex items-center gap-1 text-label text-soft">One approval; it counts in the vault in seconds. <Help label="what adding does">The vault takes the other side of traders&apos; orders, so more of it means larger positions can open, up to what the token&apos;s own pools allow. {beforeDepositLine} If the vault is below what you started with, what you add fills that up first and stays in too.</Help></p>
-      <Button kind="act" full data-testid="add-liquidity-submit" busy={busy} busyText="Adding" disabled={disabled || box.locked || box.resting || problem !== null} onClick={() => void add()}>Add to your vault</Button>
+      <Button kind="act" full data-testid="add-liquidity-submit" busy={busy} busyText={busyWord(asked, "Adding")} disabled={disabled || box.locked || box.resting || problem !== null} onClick={() => void add()}>Add to your vault</Button>
       {problem && (text || st.data.closed || st.data.stays) ? <p data-testid="add-liquidity-problem" className="text-label text-warn">{problem}</p> : null}
       {said ? <p data-testid="add-liquidity-said" className="text-label text-short">{said}</p> : null}
       <BoxNote boxes={[box]} busy={busy} testid="add-liquidity-wait" />

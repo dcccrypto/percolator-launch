@@ -12,6 +12,9 @@ import { Chain, HOUR, NOW, World } from "../feeds/world";
 
 const h = vi.hoisted(() => ({ chain: null as unknown as import("../feeds/world").Chain }));
 vi.mock("@/lib/server-rpc", () => ({ getServerConnection: () => h.chain.conn, sendAndConfirmServerTx: (...a: Parameters<import("../feeds/world").Chain["send"]>) => h.chain.send(a[0], a[1], a[2]) }));
+// who owns a pool has rows of its own (feeds/owners.test.ts, routes.test.ts): spread over many here. And there is no request here that after() could wait for
+vi.mock("@/lib/feeds/owners", async (o) => ({ ...(await o<object>()), checkOwners: async (pool: string) => w.look(pool, { one: 0.9, three: 0.8 }) }));
+vi.mock("next/server", async (o) => ({ ...(await o<object>()), after: (f: () => unknown) => void Promise.resolve().then(f) }));
 import { POST } from "@/app/api/lean/feeds/route";
 
 type Said = { room?: boolean; max?: number; accounts?: number; waiting?: string[]; at?: number };
@@ -71,7 +74,7 @@ describe("counted here, without their word", () => {
   const start = async (pools: object[] | undefined, cfg = RULES.devnet) => { const { mint } = w.add(pools ? { pools } : {}); h.chain.fund(mint); return (await registerFeed({ conn: h.chain.conn, admin: h.chain.admin, ids: { program: h.chain.program, set: h.chain.set }, send: h.chain.send, fetch: w.fetch, cfg, now: () => t }, mint, `ip${visitor++}`)).status; };
   it("tokens whose pools need many accounts fill the servers long before the number of tokens does", async () => {
     const dear = () => [0, 1, 2].map(() => ({ dex: "ps", liq: 150_000 }));
-    const cfg = { ...RULES.devnet, maxAccounts: 30 }, got: string[] = [];
+    const cfg = { ...RULES.devnet, maxAccounts: 30, mostPools: 3 as const }, got: string[] = [];
     for (let i = 0; i < 5; i++) { got.push(await start(dear(), cfg)); }
     expect(got).toEqual(["created", "created", "created", "full", "full"]); // 9 accounts each, 30 in all
   });

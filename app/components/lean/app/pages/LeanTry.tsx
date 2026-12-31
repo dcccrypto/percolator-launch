@@ -53,6 +53,7 @@ export default function LeanTry() {
           <li><b className="text-ink">Phantom:</b> Settings, Developer Settings, Testnet Mode, Solana Devnet.</li>
           <li><b className="text-ink">Solflare:</b> Settings, Network, Devnet.</li>
           <li><b className="text-ink">Backpack:</b> Settings, Preferences, Solana, RPC Connection, Devnet.</li>
+          <li><b className="text-ink">MetaMask:</b> it may check what you sign on Mainnet whatever this site says, and warn you. Use one of the three wallets above.</li>
         </ul>
       </Panel>
       <Panel title="2. Get test funds" testid="lean-try-funds" right={<ButtonLink href="/faucet" kind="act" size="s">Open faucet</ButtonLink>}>

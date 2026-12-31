@@ -40,7 +40,7 @@ re-copy the fixture if `main` ever changes the format, and bump both sides to `:
 | `PLAYGROUND_ACCESS_SECRET` | ≥ 32 chars, **identical** to the value on percolator.trade. Unset/short with the gate on = everyone locked out (fail closed). |
 | `PLAYGROUND_COHORT_CUTOFF` | optional, default `1000`. Checked at `/enter` and on every request, so lowering it takes effect immediately. |
 | `PLAYGROUND_TEAM_BYPASS_SECRET` | ≥ 32 chars, playground only. Enables the team door below. Unset = no team door. |
-| `UPSTASH_REDIS_REST_URL` / `_TOKEN` | already set for rate limiting; also makes handoffs single-use across instances. |
+| `UPSTASH_REDIS_REST_URL` / `_TOKEN` | Required for new waitlist handoffs when `PLAYGROUND_GATE_ENABLED=true` (#3626 / #3384): missing or failing Redis fails closed (redirects to `/locked`) while existing sessions and team/judge doors still work. |
 
 ## Team door
 

@@ -30,6 +30,8 @@ describe("early rows", () => {
     expect(b!.querySelector('[data-early="c"]')!.getAttribute("data-dir")).toBe("down");
     expect(c!.textContent).toBe("NEW$3"); // no change known: nothing, not a zero
     expect(d!.style.display).toBe("none");
+    // the words for the time before stand beside the rows and go with the first painted one
+    const said = container.querySelector('[data-testid="lean-early-words"]')!; expect(said.textContent).toBe("The markets are loading."); expect(a!.hasAttribute("data-painted") && a!.parentElement === said.parentElement).toBe(true); expect(said.className).toContain("[[data-painted]~&]:hidden");
   });
   it("the rows are asked for in their own small file, on the start page and the list only", () => {
     const urls = (path: string) => { window.history.pushState({}, "", path); return run({ v: 1, at: Date.now(), entries: {}, rows }).mock.calls.map((c) => c[0]); };

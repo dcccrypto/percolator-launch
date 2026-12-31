@@ -18,6 +18,7 @@ export const ChartPicture: FC<{ mint: string | null }> = memo(function ChartPict
           return <g key={b.timestamp}><path d={`M${x} ${y(b.high)}V${y(b.low)}`} stroke={c} strokeWidth={1} vectorEffect="non-scaling-stroke" /><rect x={x - step * 0.33} y={top} width={step * 0.66} height={Math.max(1.5, y(Math.min(b.open, b.close)) - top)} fill={c} /></g>;
         })}
       </svg>
+      <span className="absolute bottom-2 left-3 text-label text-soft">The chart is loading.</span>
     </div>
   );
 });

@@ -16,8 +16,9 @@ import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { opensOn, tradesNow } from "@/lib/engine/market-heads";
-import { earlySide, saidEarly } from "@/lib/engine/early-paint";
-import { useChoice, useTypedOwner } from "@/hooks/lean/useTypedAmount";
+import { saidEarly } from "@/lib/engine/early-paint";
+import { useSide } from "./side";
+import { useTypedOwner } from "@/hooks/lean/useTypedAmount";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
 import { isCreator, useOrderedMarkets, usePositions } from "../shared";
 import { shortKey } from "../ui";
@@ -99,7 +100,7 @@ export function useTradePage(marketProp?: string) {
   const lookOnly = !!m.isEarly && !(!!it && m.fromLive(it)) && (!!app.error || !!m.failing || unanswered || (m.earlyAt !== undefined && Date.now() - m.earlyAt >= MAX_TOTAL_AGE_MS));
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
-  const [side, setSide] = useChoice<"long" | "short">("order", seen ?? "", earlySide() ?? "long"), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
+  const [side, setSide] = useSide(seen, valid || !typedFor ? path : null), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
   const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, lookOnly ? null : it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
   const row = usePositions().rows?.find((r) => r.key === it?.address.toBase58()), entry = row?.entry ?? null;
   // a market made a moment ago is in the list before its pool is (just-launched.ts): it is looked for until the pool is there too
@@ -107,7 +108,7 @@ export function useTradePage(marketProp?: string) {
   // the picker lists the markets you can open on now (a live price), the ones you hold a position in or created, and the one on screen; not the 70+ others still setting up
   const mine = m.ordered.filter((x) => (marketGroup(x) === "live" && !isMarketStale(x)) || !!x.position || (marketGroup(x) !== "ended" && isCreator(x, w.publicKey ?? null)) || x.address.toBase58() === (it?.address.toBase58() ?? want)), live = it && !mine.some((x) => x.address.equals(it.address)) ? [...mine, it] : mine;
   // a market off the list has its token's name and picture here too, as on /markets, never its address. `drawn` is for pictures and names only: an order is made from the market as it was read
-  const named = useNamed(app.addons.ctx, m.items, it === null && want ? [want] : NONE), plain = (x: MarketItem) => !!x.asset || !!x.official;
+  const named = useNamed(app.addons.ctx, m.items, it ? [it.address.toBase58()] : want ? [want] : NONE), plain = (x: MarketItem) => !!x.asset || !!x.official;
   const nameOf = (x: MarketItem) => (plain(x) ? m.nameOf(x) : named(x.address.toBase58()).name);
   const drawn = (x: MarketItem): MarketItem => { const mint = plain(x) || x.mint ? null : named(x.address.toBase58()).mint; return mint ? { ...x, mint } : x; };
   // a market whose vault and limits have not reached this page: one this page launched (just-launched.ts), or one that the chain has at this address and the list does not have yet. With what is known of it, the real page is drawn

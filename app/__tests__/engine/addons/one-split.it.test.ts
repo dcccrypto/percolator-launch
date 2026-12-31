@@ -6,8 +6,9 @@
 import { describe, expect, it } from "vitest";
 import { Keypair, type TransactionInstruction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { planBufferAdd, readBuffers } from "@/lib/engine/addons/buffer";
+import { planBufferAdd, readBuffers, sendBufferAdd } from "@/lib/engine/addons/buffer";
 import { planClaim, readEarnings } from "@/lib/engine/addons/launcher/earnings";
+import type { EnginePlan } from "@/lib/engine/types";
 import { planWireSize } from "@/lib/engine/addons/views/enable";
 import { forgetScans } from "@/lib/engine/scan";
 import { invalidateReads } from "@/lib/engine/poll";
@@ -35,5 +36,21 @@ describe.skipIf(!SDK)("the split of the trading fee", () => {
     await sitDown({ ...s, wallet: (() => { const k = Keypair.generate(); w.fund(k.publicKey); return k; })() }, 2_000n * U, 10n * U); expect(waits()).toBeGreaterThan(0n);
     const earlier = await worth(first), waiting = waits(), k = newcomer(); expect(await comes(k)).toBe(true); expect(waits()).toBe(0n);
     expect(await worth(k)).toBeLessThanOrEqual(500n * U); expect(await worth(k)).toBeGreaterThan(499n * U); expect((await worth(first)) - earlier).toBeGreaterThan((waiting * e.bufferBps * 99n) / 1_000_000n);
+
+    // two at once: both saw the same fees wait. The second one's pay-out finds nothing, and the stake goes in alone, with one more look and no error
+    await sitDown({ ...s, wallet: (() => { const k_ = Keypair.generate(); w.fund(k_.publicKey); return k_; })() }, 2_000n * U, 10n * U); expect(waits()).toBeGreaterThan(0n);
+    const late = newcomer(), quick = newcomer(), tried: string[] = []; let ahead = false;
+    const sender = async ({ plan }: { plan: EnginePlan }) => {
+      if (!ahead) { ahead = true; expect(await comes(quick)).toBe(true); }
+      const r = deliver(w, [late])(plan.instructions, plan.signers) as { ok: boolean; code?: unknown }; tried.push(r.ok ? "in" : String(r.code)); if (!r.ok) throw new Error(`failed: custom program error: 0x${Number(r.code).toString(16)}`); return "sig";
+    };
+    await sendBufferAdd({ ctx, wallet: { publicKey: late.publicKey } as never, sender: sender as never, sleep: async () => {} }, "stake", { market: x.market, owner: late.publicKey, amount: 500n * U }); fresh();
+    expect(tried).toEqual(["909", "in"]); expect(await worth(late)).toBeGreaterThan(499n * U);
+    // a refusal for another reason is not sent a second time
+    let n = 0; await expect(sendBufferAdd({ ctx, wallet: { publicKey: late.publicKey } as never, sender: (async () => { n++; throw new Error("failed: custom program error: 0x38e"); }) as never, sleep: async () => {} }, "stake", { market: x.market, owner: late.publicKey, amount: 500n * U })).rejects.toThrow(); expect(n).toBe(1);
+    // the node still shows the fees that were paid out: the second one goes without a pay-out all the same. One that was signed is not sent again
+    await sitDown({ ...s, wallet: (() => { const k_ = Keypair.generate(); w.fund(k_.publicKey); return k_; })() }, 2_000n * U, 10n * U); expect(waits()).toBeGreaterThan(0n);
+    const paysOut: boolean[] = [], none = () => new Error("failed: custom program error: 0x38d"), stake = (signed: boolean) => { fresh(); paysOut.length = 0; return sendBufferAdd({ ctx, wallet: { publicKey: late.publicKey, signTransaction: async (t: unknown) => t } as never, sender: (async ({ plan, wallet }: { plan: EnginePlan; wallet: { signTransaction: (t: unknown) => Promise<unknown> } }) => { if (signed) await wallet.signTransaction({}); paysOut.push(plan.instructions.some((i) => i.programId.equals(w.addons.launcher))); if (paysOut.length === 1) throw none(); return "sig"; }) as never, sleep: async () => {} }, "stake", { market: x.market, owner: late.publicKey, amount: 500n * U }); };
+    await stake(false); expect(paysOut).toEqual([true, false]); await expect(stake(true)).rejects.toThrow(); expect(paysOut).toEqual([true]);
   }, 300_000);
 });
