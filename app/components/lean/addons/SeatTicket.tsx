@@ -7,8 +7,9 @@
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { PORTFOLIO_SIZE } from "@percolator/lean";
-import { rentSol } from "@/lib/rent";
+import { RENT_PER_BYTE } from "@/lib/rent";
 import { SEAT_SIZE } from "@/lib/engine/addons/seat/orders";
+import { solUp } from "@/lib/engine/addons/token-launch/cost";
 import { formatUnits } from "@/lib/engine/units";
 import { priceAgeText } from "@/lib/engine/addons/views/user-price";
 import { slotsToText } from "@/lib/engine/slot-time";
@@ -39,7 +40,11 @@ import { busyWord, buttonWord } from "@/lib/engine/wallet-words";
 import { Button, ButtonLink, Fact, Facts, Field, Icon, Notice, Help, PoolFacts, PoolMeter, Quick, Segmented, Slider, leverText, moneyText, ring } from "../kit";
 
 /** the rent of the three accounts of a first order (seat, portfolio, the pool's record of it): what the chain asks for their size. The first two come back when the account is closed */
-const ACCOUNT_SOL = rentSol(SEAT_SIZE, PORTFOLIO_SIZE, 80).toFixed(3);
+/** what the program takes from the wallet for the record of a seat, whatever rent costs (RiskController.lean REC_RENT; the package does not export it) */
+const RECORD_RENT = 1_447_680;
+/** what a first order pays in rent: the seat and the portfolio at the node's rate (useSeat), or the app's own higher figure until that is read; the pool's record of it, which the program
+ * funds itself from the wallet with a fixed amount. Said upwards */
+const accountSol = (perByte = RENT_PER_BYTE): string => solUp((SEAT_SIZE + 128 + PORTFOLIO_SIZE + 128) * perByte + RECORD_RENT);
 /** the position as the positions table shows it */
 export type ShownRow = Pick<PositionRow, "side" | "notional" | "since" | "pnl" | "leverX10">;
 export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** the money already here, between the side and the size */ money?: ReactNode; /** this side is full: where the same token still has room */ elsewhere?: ReactNode; /** what became of a press is said in a toast by the page (terminal/order-toast.ts): not a second time here */ quiet?: boolean; /** told what the button said when it was pressed */ onSend?: (words: string) => void; /** opens the close, which has a sheet of its own: the box then only says that there is a position */ onClose?: () => void }> = ({ it, row, d, buys, setBuys, money: moneyRow, quiet: silent, onSend, onClose, elsewhere }) => {
@@ -124,7 +129,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={leaves > 0n && !short && q ? "fees included" : undefined}>{uses > 0n && !short && q ? usd(leaves) : "–"}</Fact> : null}
         {closing && gets !== null ? <Fact label="You get about" testid="seat-gets" sub="in your wallet">{usd(gets.out)}</Fact> : null}
         {closing && gets && gets.owed >= 10_000n ? <div data-testid="seat-gets-owed" className="text-right text-label text-soft">{owedText(gets.owed)}</div> : null}
-        {adds && noSeat && connected ? <div data-testid="seat-rent" className="text-right text-label text-soft">and about {ACCOUNT_SOL} SOL, most of it comes back</div> : null}
+        {adds && noSeat && connected ? <div data-testid="seat-rent" className="text-right text-label text-soft">and about {accountSol(d.rentPerByte)}, most of it comes back</div> : null}
         <div className="flex items-center justify-end gap-1 text-label text-soft"><span data-testid="seat-cost-parts" className="tabular-nums">{cost ? <>spread {(Number(cost.spreadBps) / 100).toFixed(2)}% + <span className={cost.crowdBps > 0n ? "text-warn" : undefined}>size cost {(Number(cost.crowdBps) / 100).toFixed(2)}%</span> + fee {pct(cost.feeBps)}</> : "–"}</span>{cost ? <Help label={SIZE_COST} testid="seat-size-cost-more" align="right">{sizeHelp}</Help> : null}</div>
       </Facts>
       </div>
