@@ -1,5 +1,5 @@
 "use client";
-/** After a reload in the middle of a first order: its money is in the market and the order was never sent. Said once, in a notice that stays until it is dismissed or the next press on the seat (seat/deposit-note.ts). */
+/** After a reload in the middle of a first order: the deposit (or only this browser's leave to trade) is in and nothing was opened: the order was not sent, or was sent and did not land. Said once, in a notice that stays until it is dismissed or the next press on the seat (seat/deposit-note.ts). */
 import { useEffect, useRef, useState } from "react";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { depositLeft, depositSaid, dropDeposit, toldDeposit } from "@/lib/engine/addons/seat/deposit-note";
