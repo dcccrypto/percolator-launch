@@ -67,8 +67,9 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
       <div role="group" aria-label="Market figures" className="flex h-9 min-w-0 flex-1 flex-wrap items-center gap-x-[22px] gap-y-3 overflow-hidden">
         {/* so that the first figure, too, goes to the next line when there is no room for it */}
         <span aria-hidden="true" className="-mr-[22px] h-9 w-0" />
+        {/* under 1700 px the volume elsewhere gives its place to the high and low and the vault: it stands behind Info */}
         <S label="24h" title={note ?? "The market's own price over the last 24 h"}><Figure kind="change" v={change} /></S>
-        {dex !== undefined ? <S label="Volume, all DEXs" className="max-xl:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
+        {dex !== undefined ? <S label="Volume, all DEXs" className="max-[1700px]:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
         <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The vault takes the other side of the difference"><OpenInterest it={it} /></S>
         <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds"><Funding it={it} /></S>
         <S label="24h high / low" testid="lean-day-range" title="The highest and lowest price of the last 24 h">{s?.high24h && s?.low24h ? <>{usdPxText(s.high24h)} / {usdPxText(s.low24h)}</> : "–"}</S>
