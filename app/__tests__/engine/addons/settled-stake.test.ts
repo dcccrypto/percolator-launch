@@ -62,6 +62,10 @@ describe("a request to leave a fund, and fees that came in after it", () => {
     expect(bufferState(s!)).toEqual({ at: "ready", pays: 100n * U, gainLeft: 50n * U });
     expect(least(await planBufferTake(w.ctx, { ...w.at, shown: 100n * U }))).toBe(99n * U);
   });
+  it("a stake read in full, from a market that answers, is not said to be unsure", async () => {
+    const w = world(STATUS.ACTIVE), [s] = await readBuffers(w.ctx, w.owner), [got] = await asTheyPayNow(w.ctx, [s!], () => {});
+    expect(got).not.toHaveProperty("unsure");
+  });
 });
 
 /** the accounts of a stake on devnet. Set on them: all of it asked for at what it is worth, the waiting time over, 2 % of fees since, and the market's status */
@@ -100,7 +104,7 @@ describe("a node that never answers for the market", () => {
     try {
       let got: unknown = null, unread = 0; void asTheyPayNow(w.ctx, [s!], () => { unread++; }).then((v) => { got = v; });
       await vi.advanceTimersByTimeAsync(4_900); expect(got).toBeNull();
-      await vi.advanceTimersByTimeAsync(200); expect(got).toEqual([s]); expect(unread).toBe(1);
+      await vi.advanceTimersByTimeAsync(200); expect(got).toEqual([{ ...s, unsure: true }]); expect(unread).toBe(1);
     } finally { vi.useRealTimers(); }
   });
   it("a read that fails after that is taken in, not an unhandled rejection", async () => {
@@ -109,8 +113,8 @@ describe("a node that never answers for the market", () => {
     vi.useFakeTimers();
     try {
       let got: unknown = null; void asTheyPayNow(w.ctx, [s!], () => {}).then((v) => { got = v; });
-      await vi.advanceTimersByTimeAsync(5_100); expect(got).toEqual([s]);
-      fail(new Error("503")); await vi.advanceTimersByTimeAsync(100); expect(got).toEqual([s]);
+      await vi.advanceTimersByTimeAsync(5_100); expect(got).toEqual([{ ...s, unsure: true }]);
+      fail(new Error("503")); await vi.advanceTimersByTimeAsync(100); expect(got).toEqual([{ ...s, unsure: true }]);
     } finally { vi.useRealTimers(); }
   });
   it("nor for what waits beside a used-up stake: its market answers, the record of its fees never does", async () => {
@@ -120,8 +124,8 @@ describe("a node that never answers for the market", () => {
     vi.useFakeTimers();
     try {
       let got: unknown = null, unread = 0; void asTheyPayNow(w.ctx, [used], () => { unread++; }).then((v) => { got = v; });
-      await vi.advanceTimersByTimeAsync(4_900); expect(got).toBeNull();
-      await vi.advanceTimersByTimeAsync(200); expect(got).toEqual([used]); expect(unread).toBe(1);
+      await vi.advanceTimersByTimeAsync(7_900); expect(got).toBeNull();
+      await vi.advanceTimersByTimeAsync(200); expect(got).toEqual([{ ...used, unsure: true }]); expect(unread).toBe(1);
     } finally { vi.useRealTimers(); }
   });
 });

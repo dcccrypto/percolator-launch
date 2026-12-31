@@ -121,3 +121,10 @@ it("portfolio: one entry per market with its name, nothing without money in a bu
   const at = (r = 0) => render(<SWRConfig key={r} value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferStakes ctx={ctx} wallet={wallet} named={() => ({ name: "NEET-PERP", mint: null })} /></SWRConfig>); at(); await new Promise((x) => setTimeout(x, 30)); expect(screen.queryByTestId("buffer-stakes")).toBeNull(); cleanup();
   h.stakes = [stake(), stake()]; at(1); expect((await screen.findByTestId("buffer-stakes")).textContent).toContain("NEET-PERP"); await waitFor(() => expect(screen.getAllByTestId("buffer-row")).toHaveLength(2));
 });
+it("an own stake that could not be read in full: worth nothing is not said to be used up and has no SOL back; worth something says so, and the withdrawal stays", async () => {
+  h.stakes = [{ ...stake({ worth: 0n }), unsure: true }]; show(); const row = await screen.findByTestId("buffer-row");
+  expect(row.getAttribute("data-state")).toBe("empty"); expect(row.textContent).toContain("—"); expect(row.textContent).toContain("What this stake is worth could not be read. Trying again."); expect(row.textContent).not.toContain("used up"); expect(row.textContent).not.toContain("$0.00"); expect(row.textContent).not.toContain("Get the SOL back"); expect(screen.queryByTestId("buffer-close")).toBeNull(); cleanup();
+  h.stakes = [{ ...stake(), unsure: true }]; show(); expect((await screen.findByTestId("buffer-unsure")).textContent).toBe("This could not be read in full just now. Trying again."); expect(screen.getByTestId("buffer-worth").textContent).toContain("$100.00"); expect(screen.getByTestId("buffer-ask").textContent).toBe("Withdraw"); cleanup();
+  h.stakes = [stake({ worth: 0n })]; show(); expect((await screen.findByTestId("buffer-row")).textContent).toContain("used up"); expect(screen.getByTestId("buffer-close").textContent).toBe("Get the SOL back"); expect(screen.queryByTestId("buffer-unsure")).toBeNull(); cleanup();
+  h.stakes = [stake()]; show(); await screen.findByTestId("buffer-row"); expect(screen.queryByTestId("buffer-unsure")).toBeNull();
+});

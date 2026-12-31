@@ -84,6 +84,18 @@ describe("a stake in a lock, in the panel", () => {
     h.stakes = [{ ...stake(200n, LOCKED), worth: 0n }]; show(); expect((await screen.findByTestId("buffer-row")).textContent).not.toMatch(/SOL/); expect(screen.queryByTestId("buffer-close")).toBeNull(); cleanup();
     h.stakes = [{ ...stake(200n), worth: 0n }]; show(); expect(await screen.findByTestId("buffer-close")).toBeTruthy();
   });
+  it("a locked stake that could not be read in full is not said to be used up, and gets no SOL back", async () => {
+    h.stakes = [{ ...stake(200n, LOCKED), worth: 0n, unsure: true }]; show(); const row = await screen.findByTestId("buffer-row");
+    expect(row.getAttribute("data-state")).toBe("empty"); expect(row.textContent).toContain("—"); expect(row.textContent).toContain("What this stake is worth could not be read. Trying again."); expect(row.textContent).not.toContain("used up"); expect(row.textContent).not.toContain("$0.00"); expect(row.textContent).not.toContain("Get the SOL back"); expect(screen.queryByTestId("buffer-unsure")).toBeNull(); cleanup();
+  });
+  it("a free locked stake worth something that could not be read in full says so, and its withdrawal stays", async () => {
+    h.stakes = [{ ...stake(200n, FREE), unsure: true }]; show(ours); expect((await screen.findByTestId("buffer-unsure")).textContent).toBe("This could not be read in full just now. Trying again."); expect(screen.getByTestId("buffer-worth").textContent).toContain("$200.00"); expect(screen.getByTestId("buffer-ask").textContent).toBe("Withdraw"); cleanup();
+    h.stakes = [stake(200n, FREE)]; show(ours); await screen.findByTestId("buffer-ask"); expect(screen.queryByTestId("buffer-unsure")).toBeNull(); cleanup();
+  });
+  it("Cancel of the question about the end gives the focus back to End the market", async () => {
+    h.stakes = [stake(200n, { ...LOCKED, ends: "end" })]; show(); const b = await screen.findByTestId("buffer-end"); b.focus(); fireEvent.click(b);
+    const no = screen.getByTestId("buffer-end-no"); no.focus(); fireEvent.click(no); expect(screen.queryByTestId("buffer-end-ask")).toBeNull(); expect(document.activeElement).toBe(b); expect(h.pressed).toEqual([]); cleanup();
+  });
   it("the header names a ready withdrawal of a free stake, and none of one that is held", async () => {
     const free = stake(200n, FREE, 200n * U), held = stake(200n, LOCKED, 200n * U); let got: ReadonlySet<string> = new Set(); const Probe = () => { got = useStakeOffered(ours, wallet, [free, held] as never); return null; };
     render(<SWRConfig value={{ provider: () => new Map() }}><Probe /></SWRConfig>); await waitFor(() => expect([...got]).toEqual([free.address.toBase58()]));
