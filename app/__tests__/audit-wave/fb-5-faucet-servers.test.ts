@@ -55,9 +55,9 @@ describe("two servers, nothing in the history yet", () => {
       expect((await s("192.0.2.1", NOW + HOUR, w)).ok).toBe(true);
     } finally { delete process.env.LEAN_FAUCET_MAX_PER_HOUR; }
   });
-  it("tickets that cannot be read do not shut the faucet: the server's own limits go on", async () => {
-    const s = await server(); reads = "down"; const r = []; for (let i = 0; i < 7; i++) r.push((await s("198.51.100.7")).ok);
-    expect(r.filter(Boolean)).toHaveLength(5);
+  it("tickets that cannot be read give nothing out, and cost the caller nothing: it is served once they can be read", async () => {
+    const s = await server(), w = Keypair.generate().publicKey.toBase58(); reads = "down"; for (let i = 0; i < 7; i++) expect(await s("198.51.100.7", NOW, w)).toMatchObject({ ok: false, status: 503 });
+    expect(grants).toHaveLength(0); reads = "ok"; expect((await s("198.51.100.7", NOW, w)).ok).toBe(true);
   });
   it("the tickets' rent is inside the SOL floor: with SOL to give, the key never ends under it", async () => {
     const s = await server(), rent = 3 * 129 * 6_960, floor = 50_000_000, give = 250_000_000, margin = 5_000 + 2_039_280;

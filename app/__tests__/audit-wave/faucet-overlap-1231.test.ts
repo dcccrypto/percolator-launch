@@ -12,10 +12,10 @@ type Core = typeof import("@/app/api/lean/faucet/core");
 const key = Keypair.generate(), mint = Keypair.generate().publicKey, HOUR = 3_600_000, DAY = 24 * HOUR, NOW = 20_833 * DAY + 10.5 * HOUR, GIVE = 250_000_000;
 const mintData = () => { const b = Buffer.alloc(82); b.writeUInt32LE(1, 0); key.publicKey.toBuffer().copy(b, 4); b[44] = 6; b[45] = 1; return b; };
 const fresh = () => Keypair.generate().publicKey.toBase58();
-let taken: Set<string>, tokens: Map<string, bigint>, sol: Map<string, number>, landed: Transaction[];
+let taken: Set<string>, tokens: Map<string, bigint>, sol: Map<string, number>, landed: Transaction[], ticketsDown: boolean;
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {}); vi.stubEnv("LEAN_FAUCET_MINT", mint.toBase58()); vi.stubEnv("LEAN_FAUCET_MAX_PER_HOUR", "60");
-  taken = new Set(); tokens = new Map(); sol = new Map([[key.publicKey.toBase58(), 1e12]]); landed = [];
+  taken = new Set(); tokens = new Map(); sol = new Map([[key.publicKey.toBase58(), 1e12]]); landed = []; ticketsDown = false;
 });
 const account = (data: Buffer, owner = TOKEN_PROGRAM_ID) => ({ data, owner, lamports: 1, executable: false });
 /** the chain as every server reads it: what has landed shows at once. (The history stays empty, as it does for grants that are on their way.) */
@@ -29,7 +29,7 @@ const conn = {
     return account(b);
   },
   getBalance: async (k: PublicKey) => sol.get(k.toBase58()) ?? 0,
-  getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => (taken.has(k.toBase58()) ? account(Buffer.alloc(1), SystemProgram.programId) : null)),
+  getMultipleAccountsInfo: async (ks: PublicKey[]) => { if (ticketsDown) throw new Error("rpc"); return ks.map((k) => (taken.has(k.toBase58()) ? account(Buffer.alloc(1), SystemProgram.programId) : null)); },
 } as unknown as Connection;
 /** one transaction: all of it or nothing, and the System program allocates an address once */
 function land(tx: Transaction): string {
@@ -70,6 +70,10 @@ describe("claims that overlap on many servers", () => {
   });
   it("everybody together gets the hour's number", async () => {
     vi.stubEnv("LEAN_FAUCET_MAX_PER_HOUR", "7"); const r = await overlap(Array.from({ length: 24 }, (_, i) => ({ wallet: fresh(), ip: `198.51.100.${i}` }))); expect(landed.length).toBeLessThanOrEqual(7); expect(ok(r)).toBe(landed.length);
+  });
+  it("tickets that cannot be read: nothing goes out that the chain does not count", async () => {
+    ticketsDown = true; const w = fresh(), r = await overlap(Array.from({ length: 12 }, () => ({ wallet: w, ip: "198.51.100.7" })));
+    expect([ok(r), landed.length]).toEqual([0, 0]); expect(r[0]).toMatchObject({ ok: false, status: 503 });
   });
   it("the claim that loses takes no ticket: one grant, three tickets", async () => {
     const w = fresh(); await overlap([{ wallet: w, ip: "198.51.100.1" }, { wallet: w, ip: "198.51.100.2" }]); const before = taken.size; expect(landed).toHaveLength(1); expect(before).toBe(3);
