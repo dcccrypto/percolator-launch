@@ -26,7 +26,7 @@ The page shows the **Vault**. The other three are under **Details**, already fil
 | **Spread** | 1 % to 3 % | Traders pay it on opening. It goes into your vault. **Cannot be changed later** |
 | **Leverage cap** | 2× to 5× | The market never goes above this |
 
-When you can take the **Vault** out again: see [your vault](#your-vault-liquidity).
+A new market locks its **Vault**: it stays in until at least 7 days after your public notice. See [your vault](#your-vault-liquidity).
 
 A market opens at 2×. With $5,000 of liquidity it can reach 3×, with $20,000 it can reach 5×. It gets there one step at a time. It falls again at once if the vault drops below that money, and for a few other reasons: see [leverage and size](trading.md#leverage-and-size).
 
@@ -55,7 +55,7 @@ What you choose as **Vault** goes into your market's vault. It is the other side
 
 **Taking it out:** there, choose **Take out** and press **Withdraw**.
 
-**Newer markets lock the vault.** The market's page says whether yours is locked. A locked vault gives nothing back until 7 days after you give public notice on your market's page: not your starting money, not gains, not money added later. The notice cannot be taken back. From the date it sets nobody can open, and the program lets anybody close positions, though this site has no button for that yet. You can take your money out once nobody has a position, so that can be later than the date, **with no time limit**. The market ending does not free it sooner. Your part of the fees is paid out as before.
+**Newer markets lock the vault.** On **My markets**, press **Manage**: a locked vault says so there, and **Give notice** is there. A locked vault gives nothing back until 7 days after you give that public notice: not your starting money, not gains, not money added later. The notice cannot be taken back. From the date it sets nobody can open, and the program lets anybody close positions, though this site has no button for that yet. You can take your money out once nobody has a position, so that can be later than the date, **with no time limit**. The market ending does not free it sooner. The fees that go to your wallet are still sent there; the part that goes into the vault is locked with it.
 
 The next two paragraphs are about markets **without** the lock.
 
@@ -63,7 +63,7 @@ The next two paragraphs are about markets **without** the lock.
 
 You can take money out only while nobody has an open position on the market. An old price does not stop it. While anyone does, all of it stays in, **with no time limit**. One tiny position is enough, and you cannot close it for them. Records left by finished positions can hold it a few minutes longer; if the page offers **Settle open positions**, press it.
 
-You cannot end a market that has a price. After more than a day without one you can end it there: everyone leaves at its last price. On the network anyone can do that sooner, see [risks and limits](risks.md#a-close-can-wait).
+You cannot end a market that has a price. After more than a day without one you can end it there, and everyone leaves at its last price. A locked vault stays locked through that, and its page has no button to end the market. On the network anyone can do that sooner, see [risks and limits](risks.md#a-close-can-wait).
 
 What you put into the insurance fund at launch is a stake and can be lost like anyone's. It does not leave like anyone's: see **If you launched the market** below.
 
