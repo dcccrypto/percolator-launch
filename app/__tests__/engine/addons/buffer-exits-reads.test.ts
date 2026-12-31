@@ -7,7 +7,7 @@ const h = vi.hoisted(() => ({ stake: null as unknown, waiting: null as unknown }
 const key = () => Keypair.generate().publicKey, market = key(), U = 1_000_000n;
 vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), discoverReceipts: async () => [], readStake: async () => ({ stake: h.stake }) }));
 vi.mock("@/lib/engine/addons/launcher/lock", async (orig) => ({ ...(await orig<object>()), locksOf: async () => [{ lock: { receipt: market, market, amount: 100n * U }, free: { at: "free", end: null }, market: null }] }));
-vi.mock("@/lib/engine/addons/launcher/earnings", async (orig) => ({ ...(await orig<object>()), waitingIn: async () => h.waiting }));
+vi.mock("@/lib/engine/addons/launcher/earnings", async (orig) => ({ ...(await orig<object>()), waitingIn: async () => { if (h.waiting instanceof Error) throw h.waiting; return h.waiting; } }));
 import { readBuffers } from "@/lib/engine/addons/my-money";
 
 const ctx = { conn: { getMultipleAccountsInfo: async (k: unknown[]) => k.map(() => null) }, dep: {}, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex: key() } } } as never;
@@ -20,4 +20,9 @@ it("free and used up, and fees wait that fill the fund: listed with what it is w
 it("free and used up, and nothing waits: not listed", async () => {
   h.waiting = { resolved: true, fees: 0n, toBuffer: 0n };
   expect(await readBuffers(ctx, key())).toEqual([]);
+});
+it("free, nothing in it as read, and what waits could not be read: listed as unsure, and counted, not left out as used up", async () => {
+  h.waiting = new Error("503"); let unread = 0;
+  const got = await readBuffers(ctx, key(), () => { unread++; });
+  expect(got.map((s) => [s.worth, s.unsure])).toEqual([[0n, true]]); expect(unread).toBe(1);
 });

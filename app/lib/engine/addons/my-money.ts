@@ -71,6 +71,6 @@ export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: 
   const out = await Promise.all([...at.map((key) => read(key)), ...locks.map((l) => read(l.lock.receipt, l))]);
   const inLock = new Map(locks.map((l) => [l.lock.market.toBase58(), l.lock.amount]));
   const now = await asTheyPayNow(ctx, out.flat().filter((s) => s.receipt.shares > 0n), unread);
-  // a lock that is free and used up has nothing to come back for. That is asked of the stake as the program pays it: fees that wait can still fill it
-  return now.filter((s) => !(s.lock?.at === "free" && s.worth === 0n)).map((s) => { const beside = s.lock ? undefined : inLock.get(s.pool.market.toBase58()); return beside === undefined ? s : { ...s, beside }; });
+  // a lock that is free and used up has nothing to come back for. That is asked of the stake as the program pays it: fees that wait can still fill it, and one that could not be read (`unsure`) stays and says so
+  return now.filter((s) => !(s.lock?.at === "free" && s.worth === 0n && !s.unsure)).map((s) => { const beside = s.lock ? undefined : inLock.get(s.pool.market.toBase58()); return beside === undefined ? s : { ...s, beside }; });
 }
