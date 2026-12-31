@@ -104,7 +104,7 @@ describe("a press whose market has left the screen ends in its own toast", () =>
 /** one press, one toast: a press that was not made has a line of its own */
 describe("a press that is not made says so beside the press that is out, not in its place", () => {
   beforeEach(() => vi.clearAllMocks()); afterEach(() => { cleanup(); act(() => __clearToastsForTest()); sessionStorage.clear(); });
-  const toasts = () => screen.queryAllByTestId("order-toast").map((x) => [x.getAttribute("data-stage"), x.textContent ?? ""] as const), kept = () => Object.keys(sessionStorage).filter((x) => x.startsWith("pco-press:"));
+  const toasts = () => screen.queryAllByTestId("order-toast").map((x) => [x.getAttribute("data-stage"), x.textContent ?? ""] as const), kept = () => Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)!).filter((x) => x.startsWith("pco-press:"));
   const go = async () => {
     const t = setup(); let desk!: ReturnType<typeof useSeat>, finish!: (ok: boolean) => void, says!: (s: string) => void;
     const Page = () => { desk = useSeat(t.ctx, t.itemA, async () => {}); useOrderToast(desk, "AAA", () => "Long AAA · $30.00"); return null; };
