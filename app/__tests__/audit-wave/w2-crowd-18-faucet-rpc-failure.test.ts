@@ -40,6 +40,20 @@ describe("faucet: a failed read", () => {
     expect(reserve("v", 10 * D + 1)).toBe(false);
     expect(reserve("v", 10 * D + 540_000)).toBe(true);
   });
+  it("while nobody knows whether the claim was given, a second press is not sent to tomorrow", async () => {
+    const conn = { getGenesisHash: async () => DEVNET_GENESIS_HASH, getAccountInfo: async () => mintAccount(key.publicKey), getBalance: async () => 10_000_000_000 } as unknown as Connection;
+    const unsettled = { status: 429, error: expect.stringMatching(/^An earlier claim of this wallet is not settled yet\./) };
+    const w = wallet();
+    let end = (_: string) => {}, reached = () => {}; const at = new Promise<void>((r) => { reached = r; });
+    const first = claim(conn, key, w, mint.toBase58(), () => new Promise<string>((r) => { end = r; reached(); }), 2000);
+    await at;
+    expect(await claim(conn, key, w, mint.toBase58(), send, 3000)).toMatchObject(unsettled);
+    end("sig"); expect(await first).toMatchObject({ ok: true });
+    expect(await claim(conn, key, w, mint.toBase58(), send, 4000)).toMatchObject({ status: 429, error: expect.stringMatching(/^Already claimed today/) });
+    const v = wallet();
+    expect(await claim(conn, key, v, mint.toBase58(), async () => { throw new Error("timeout"); }, 2000)).toMatchObject({ status: 502 });
+    expect(await claim(conn, key, v, mint.toBase58(), send, 62_000)).toMatchObject(unsettled);
+  });
   it("control: another token is refused for good (400)", async () => {
     expect(await claim({ getGenesisHash: async () => DEVNET_GENESIS_HASH } as unknown as Connection, key, wallet(), other.toBase58(), send)).toMatchObject({ ok: false, status: 400 });
   });
