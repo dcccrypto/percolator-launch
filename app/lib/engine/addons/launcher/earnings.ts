@@ -8,6 +8,7 @@ import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, ge
 import { STATUS, parseInsPool, parseMarket, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
+import { creatorFeeAccount, nothingThere } from "./fee-account";
 import { MIN_POOL_SHARES, creatorBps, feeParts, isOurBufferPool, parseCfg, parseRecord, type LauncherCfg, type Split } from "./split";
 import { isOurs, launcherRecordRows, ourCfgs, recordOfNow } from "./reads";
 
@@ -84,10 +85,11 @@ export function distributeIx(program: PublicKey, a: { cfg: PublicKey; record: Pu
 
 export const NOT_THIS_MARKET = "This market was closed, and another one was made at its address. There is nothing to claim on the old one.";
 export const NOTHING_TO_CLAIM = "There is nothing to claim on this market yet.";
+export const NO_ACCOUNT_FOR_CREATOR = "The fees of this market wait: none of the creator's token accounts can take them.";
 
 /**
  * One claim. `payer` signs and pays the network fee; the money goes to the accounts of the recorded creator, the protocol and the market's loss buffer, whoever presses.
- * A token account that does not exist yet is made first (the payer pays its rent, once).
+ * A token account that does not exist yet is made first (the payer pays its rent, once). So is another account of the creator's when their usual one cannot take the money (fee-account.ts).
  */
 export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; payer: PublicKey }): Promise<EnginePlan> {
   const l = ctx.dep.launcher;
@@ -108,29 +110,30 @@ export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; paye
   const vault = await ctx.lean.client.vaultAccounts(), mint = vault.mint;
   const [splitPda] = L.deriveSplitPda(l.program, a.record);
   const [bufPool] = L.deriveBufferPool(ctx.lean.deployment.programs.insuranceModule, rec.market, cfg.bufCooldown, cfg.bufDelay);
-  const owners = [cfg.protocolOwner, rec.creator, splitPda];
-  const [protocolTok, creatorTok, bufTok] = owners.map((o) => getAssociatedTokenAddressSync(mint, o, true));
-  const toks = [protocolTok!, creatorTok!, bufTok!];
-  const there = await ctx.conn.getMultipleAccountsInfo(toks, "confirmed");
+  const owners = [cfg.protocolOwner, splitPda];
+  const [protocolTok, bufTok] = owners.map((o) => getAssociatedTokenAddressSync(mint, o, true));
+  const [there, creator] = await Promise.all([ctx.conn.getMultipleAccountsInfo([protocolTok!, bufTok!], "confirmed"), creatorFeeAccount(ctx.conn, { payer: a.payer, creator: rec.creator, mint })]);
+  if (!creator) throw new Error(NO_ACCOUNT_FOR_CREATOR);
+  const make = (i: number) => (nothingThere(there[i]) ? [createAssociatedTokenAccountIdempotentInstruction(a.payer, [protocolTok!, bufTok!][i]!, owners[i]!, mint)] : []);
   return {
-    label: "claim your fees", signers: [],
+    label: "claim your fees", signers: [], ...(creator.once ? { once: creator.once } : {}),
     instructions: [
-      ...toks.flatMap((t, i) => (there[i] ? [] : [createAssociatedTokenAccountIdempotentInstruction(a.payer, t, owners[i]!, mint)])),
-      distributeIx(l.program, { cfg: rec.cfg, record: a.record, percolator: cfg.percolator, dex: cfg.dex, market: rec.market, splitPda, mint, dexVault: vault.vault, protocolTok: protocolTok!, creatorTok: creatorTok!, tokenProgram: TOKEN_PROGRAM_ID, bufTok: bufTok!, bufPool, ...(at ? { liquidity: { cfg: at, portfolio: poolOf(ctx, rec, pi)?.lpPortfolio } } : {}) }),
+      ...make(0), ...creator.setup, ...make(1),
+      distributeIx(l.program, { cfg: rec.cfg, record: a.record, percolator: cfg.percolator, dex: cfg.dex, market: rec.market, splitPda, mint, dexVault: vault.vault, protocolTok: protocolTok!, creatorTok: creator.account, tokenProgram: TOKEN_PROGRAM_ID, bufTok: bufTok!, bufPool, ...(at ? { liquidity: { cfg: at, portfolio: poolOf(ctx, rec, pi)?.lpPortfolio } } : {}) }),
     ],
   };
 }
 
 /**
- * The same payout in front of a deposit into the market's loss buffer: whoever comes in while fees wait would have a share of what was earned before them. null: nothing waits, or the market is not
- * one of our launcher's
+ * The same payout in front of a deposit into the market's loss buffer: whoever comes in while fees wait would have a share of what was earned before them. null: nothing waits, the market is not
+ * one of our launcher's, or none of the creator's accounts can take their part (a stake does not wait for the creator)
  */
 export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey; payer: PublicKey }): Promise<EnginePlan | null> {
   const l = ctx.dep.launcher; if (!l) return null;
   const [cfgs, rows, mi] = await Promise.all([ourCfgs(ctx), launcherRecordRows(ctx.conn, l.program), ctx.conn.getAccountInfo(a.market, "confirmed")]);
   if (!mi) return null;
   const row = recordOfNow(rows.flatMap((r) => { try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); return rec.market.equals(a.market) && isOurs(cfgs, rec) ? [{ rec, record: r.pubkey }] : []; } catch { return []; } }), parseMarket(Buffer.from(mi.data)).marketId);
-  return row ? planClaim(ctx, { record: row.record, payer: a.payer }).catch((e: unknown) => { if (e instanceof Error && e.message === NOTHING_TO_CLAIM) return null; throw e; }) : null;
+  return row ? planClaim(ctx, { record: row.record, payer: a.payer }).catch((e: unknown) => { if (e instanceof Error && (e.message === NOTHING_TO_CLAIM || e.message === NO_ACCOUNT_FOR_CREATOR)) return null; throw e; }) : null;
 }
 
 /** the launcher config that every new market is made under, or `of`, the one a market's record names, read from the chain. The program copies its split into the market's record for good */

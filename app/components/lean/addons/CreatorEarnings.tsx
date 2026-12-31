@@ -58,10 +58,18 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
     try {
       before = await paidBy();
       due = list.filter((e) => (before!.get(e.market.toBase58())?.claimable ?? e.claimable) > 0n);
-      if (due.length > 1 && canSignTogether(deps.wallet)) {
-        const plans: EnginePlan[] = [], planned: Earnings[] = [];
+      let together = due.length > 1 && canSignTogether(deps.wallet);
+      const plans: EnginePlan[] = [], planned: Earnings[] = [];
+      let apart = false; // they could have been signed together, but make the same account
+      if (together) {
         for (const e of due) { try { plans.push(await planClaim(ctx, { record: e.record, payer: wallet })); planned.push(e); } catch (x) { if (!empty(x)) throw x; } }
         due = planned;
+        // two plans that make the same account: signed together, the second would fail after the first. One by one the second finds it there
+        const once = plans.flatMap((p) => (p.once ? [p.once.toBase58()] : []));
+        apart = new Set(once).size !== once.length;
+        together = !apart;
+      }
+      if (together) {
         if (plans.length) {
           const batch = await signTogether({ ...deps, wallet: tellAsked(deps.wallet, () => { if (!deps.press.changed()) t.step("Waiting for your wallet…"); }, () => t.step(APPROVED)) }, plans);
           for (let i = 0; i < plans.length; i++) {
@@ -71,7 +79,7 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
           }
         }
       } else {
-        for (const e of due) { tried++; try { await runPlan(deps, "Waiting for your wallet…", () => planClaim(ctx, { record: e.record, payer: wallet })); done++; } catch (x) { if (empty(x)) continue; if (!refused(x)) throw x; error = x; } } // the same here, one approval each
+        for (const e of due) { if (apart && tried) await new Promise((r) => setTimeout(r, 1_200)); /* (the app's RPC repeats an answer for a second: the account that the claim before made would look missing) */ tried++; try { await runPlan(deps, "Waiting for your wallet…", () => planClaim(ctx, { record: e.record, payer: wallet })); done++; } catch (x) { if (empty(x)) continue; if (!refused(x)) throw x; error = x; } } // the same here, one approval each
       }
       if (error) { const now = await paidBy().catch(() => null); if (now && due.every((e) => !now.get(e.market.toBase58())?.claimable)) error = null; }
     } catch (e) { error = e; t.step(CHECKING); }
@@ -83,11 +91,11 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
       if (paid > 0n || !done) break;
       await new Promise((r) => setTimeout(r, 1_200)); // the app's RPC repeats an answer for a second
     }
-    const rest = due.length - tried;
+    const rest = due.length - tried, moved = paid > 0n || done > 0; // a claim that was confirmed moved money, also when the reads do not show it yet
     const answer = error
-      ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : "", /* the refused one moved none, the others did */ paid > 0n ? friendlyRpcError(error).replace(` ${NO_MONEY}`, "") : friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
+      ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : done ? `${done} claim${done === 1 ? "" : "s"} went through; the amount shows in a moment.` : "", /* the refused one moved none, the others did */ moved ? friendlyRpcError(error).replace(` ${NO_MONEY}`, "") : friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
       : { of, bad: false, text: paid > 0n ? `${money(paid)} is in your wallet.` : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." };
-    if (answer.bad) t.fail(answer.text, paid > 0n ? true : outcomeOf(error) === "unknown" ? null : false); else t.done(answer.text);
+    if (answer.bad) t.fail(answer.text, moved ? true : outcomeOf(error) === "unknown" ? null : false); else t.done(answer.text);
     setSaid(answer);
     // the screen takes the very read the message is about: a claim is never said to have arrived over totals that still show it waiting
     pressed.free(); setBusy(null); invalidateReads(); await after(fresh).catch(() => {});

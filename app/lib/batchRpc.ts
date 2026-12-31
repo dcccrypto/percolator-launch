@@ -78,6 +78,19 @@ const WINDOW_ONLY_DEDUPE_METHODS = new Set([
 /** Retries for a non-429 transport failure (5xx / network). 429 keeps `maxRetries`. */
 const DEFAULT_MAX_SERVER_ERROR_RETRIES = 2;
 
+/** The window while somebody waits for a press: long enough for reads made in one go, too short to be felt. A press reads one thing after the other, and each would stand the whole window for company that does not come */
+export const HURRY_WINDOW_MS = 10;
+/** a press that never ends must not keep the page's idle reads apart */
+const HURRY_MOST_MS = 60_000;
+const hurried = new Set<number>();
+let hurries = 0;
+/** from now on until the returned function is called (a minute at most) queued reads leave after HURRY_WINDOW_MS. The same reads go out, in more requests */
+export function hurry(): () => void {
+  const id = ++hurries; hurried.add(id);
+  const end = () => { clearTimeout(t); hurried.delete(id); }, t = setTimeout(end, HURRY_MOST_MS);
+  return end;
+}
+
 /** Pending request waiting to be batched */
 interface PendingRequest {
   id: number;
@@ -348,7 +361,7 @@ export function createBatchRpc(config: BatchRpcConfig) {
 
   function scheduleFlush() {
     if (flushTimer) return;
-    flushTimer = setTimeout(flush, batchWindowMs);
+    flushTimer = setTimeout(flush, hurried.size ? Math.min(HURRY_WINDOW_MS, batchWindowMs) : batchWindowMs);
   }
 
   /**

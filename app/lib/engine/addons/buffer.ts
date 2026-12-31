@@ -37,10 +37,18 @@ export function sharesFor(s: StakeView, amount: bigint): bigint {
   if (amount + CENT > s.worth || total === 0n || money === 0n) return all;
   const n = (amount * total + money - 1n) / money; return n < all ? n : all;
 }
+/** what of a stake is not held back, in money; `keep`: the money that stays in (views/opening-stake.ts), `had`: the shares the page showed */
+export const freeWorth = (s: StakeView, keep: bigint, had: bigint = s.receipt.shares): bigint => {
+  if (keep <= 0n) return s.worth;
+  const shown = had < s.receipt.shares ? (s.worth * had) / s.receipt.shares : s.worth; return shown > keep ? shown - keep : 0n;
+};
+/** what a request that is made takes out, in money of now */
+export const askedWorth = (s: StakeView): bigint => { const all = s.pool.pool?.totalShares ?? 0n; return !s.request || all === 0n ? 0n : (s.request.shares * s.pool.money) / all; };
 /** why a withdrawal of this much cannot be asked for, or null */
-export function askProblem(s: StakeView, amount: bigint | null): string | null {
+export function askProblem(s: StakeView, amount: bigint | null, keep = 0n): string | null {
   if (amount === null || amount <= 0n) return "Enter an amount.";
   if (amount > s.worth) return `You have ${usdText(s.worth)} here.`;
+  if (amount > freeWorth(s, keep)) return `You can withdraw up to ${usdText(freeWorth(s, keep))}. The rest stays in.`;
   return amount < CENT && amount < s.worth ? "Withdraw at least $0.01." : null;
 }
 /** what a withdrawal that is asked for will pay, as far as it is known now, and what of the stake stays in */
@@ -83,21 +91,28 @@ export async function sendBufferAdd(d: AddonFlowDeps, label: string, a: Paramete
 type At = { receipt: PublicKey; owner: PublicKey };
 /**
  * Ask for all of a stake, or for `amount` of it. The stake is read again at the press: what was all of it on the page (`shown`) is all of it now, also after a gain, and for a stake that a loss
- * has made smaller than the amount nothing is sent. Only the number of shares in the instruction differs.
+ * has made more than 1 % smaller than the amount nothing is sent. Only the number of shares in the instruction differs. `keep`: money whose shares, at the price of the press, are not asked for.
  */
-export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigint; shown?: bigint; /** the shares behind `shown` */ had?: bigint }): Promise<EnginePlan> {
+export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigint; shown?: bigint; /** the shares behind `shown` */ had?: bigint; keep?: bigint }): Promise<EnginePlan> {
   const k = keys(ctx), at = { receipt: a.receipt, owner: a.owner }; let shares: bigint | undefined;
   if (a.amount !== undefined) {
     const { stake: s } = await readStake(ctx.conn, k, a.receipt), all = a.shown !== undefined && a.amount + CENT > a.shown;
-    if (s.worth < lessOne(a.amount)) throw new Error(paysLess(s.worth, a.shown ?? a.amount));
+    const keep = a.keep ?? 0n, had = a.had !== undefined && a.had < s.receipt.shares ? a.had : s.receipt.shares, most = freeWorth(s, keep, had);
+    if (most < lessOne(a.amount)) throw new Error(keep > 0n ? freeLess(most, a.amount) : paysLess(most, a.shown ?? a.amount));
     // "all" is all of what the page showed: what was put in since, on another page, was not asked for
-    shares = !all ? sharesFor(s, a.amount) : a.had !== undefined && a.had < s.receipt.shares ? a.had : s.receipt.shares;
+    shares = !all ? sharesFor(s, a.amount) : had;
+    if (keep > 0n) {
+      const total = s.pool.pool?.totalShares ?? 0n, stay = (keep * total + s.pool.money - 1n) / s.pool.money; // money is above 0 here: `most` would be 0 and nothing sent
+      if (shares > s.receipt.shares - stay) shares = s.receipt.shares - stay;
+    }
   }
   return { label: "ask to withdraw from the insurance fund", signers: [], instructions: await poolRequestIxs(ctx.conn, k, { ...at, ...(shares === undefined ? {} : { shares }) }) };
 }
 export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep staking in the insurance fund", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(ctx), a) });
 /** losses have used up the buffer: the shares are given up, and the rent of the receipt comes back */
 export const planBufferClose = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, keys(ctx), a) });
+/** the same where money stays in: the stake is worth more than what of it can be asked for. A loss is one reason and not the only one, so none is named */
+const freeLess = (now: bigint, asked: bigint): string => `Only ${usdText(now)} of your stake can be withdrawn now, not ${usdText(asked)}. Nothing was sent. Look at the new amount and press again.`;
 /** 1 %: how much less than on the button a withdrawal may pay when a loss has come in between */
 const lessOne = (v: bigint): bigint => { const m = v - v / 100n; return m > 0n ? m : 1n; };
 export const paysLess = (now: bigint, shown: bigint): string => `A trader's loss was paid from the insurance fund meanwhile: your stake pays ${usdText(now)} now, not ${usdText(shown)}. Nothing was sent. Look at the new amount and press again.`;

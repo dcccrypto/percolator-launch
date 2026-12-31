@@ -72,16 +72,20 @@ const askHttps: Ask = (u) => new Promise((done, fail) => {
   req.end();
 });
 
-/** null = there is no picture to show: the caller falls back to the token's letter. Never throws */
-export async function fetchImage(raw: string, ask: Ask = askHttps): Promise<TokenImage | null> {
+/** an answer, or an error, of a host that has a bad moment: it says nothing about the picture. (No such name, a private address or too many bytes is an answer) */
+const BUSY = new Set([408, 425, 429]), GONE = /ENOTFOUND|not a public address|image too large/;
+
+/** null = there is no picture to show: the caller falls back to the token's letter. `away` is called when that is only because the host could not be asked now. Never throws */
+export async function fetchImage(raw: string, ask: Ask = askHttps, away?: () => void): Promise<TokenImage | null> {
   let u = imageUrl(raw);
   try {
     for (let i = 0; u && i <= MAX_REDIRECTS; i++) {
       const res = await ask(u);
       if (res.status >= 300 && res.status < 400 && res.location) { u = imageUrl(new URL(res.location, u).href); continue; }
+      if (res.status >= 500 || BUSY.has(res.status)) away?.();
       const type = res.status === 200 ? imageType(res.body) : null;
       return type ? { type, body: res.body } : null;
     }
-  } catch { /* unreachable, too slow or too large: no picture */ }
+  } catch (e) { /* unreachable, too slow or too large: no picture */ if (!GONE.test(e instanceof Error ? `${(e as NodeJS.ErrnoException).code ?? ""} ${e.message}` : "")) away?.(); }
   return null;
 }
