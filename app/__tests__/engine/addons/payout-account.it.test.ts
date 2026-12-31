@@ -13,9 +13,18 @@ import { forgetScans } from "@/lib/engine/scan";
 import { invalidateReads } from "@/lib/engine/poll";
 import { SDK, U, deliver, realWorld, sitDown } from "./real-world";
 
+/** the market that `make` makes is under the split of four parts, as every launch is now (the SDK's test world reads no setting for it) */
+async function inFourParts<T>(make: () => Promise<T>): Promise<T> {
+  const { LaunchWorld } = (await import(/* @vite-ignore */ `${SDK}/test/e2e/launch-world.ts`)) as { LaunchWorld: { prototype: { userMarket: (...a: unknown[]) => unknown; fourParts: () => void } } };
+  const was = LaunchWorld.prototype.userMarket;
+  LaunchWorld.prototype.userMarket = function (this: typeof LaunchWorld.prototype, ...a: unknown[]) { this.fourParts(); return was.apply(this, a); };
+  try { return await make(); } finally { LaunchWorld.prototype.userMarket = was; }
+}
+
 describe.skipIf(!SDK)("the creator's usual token account belongs to somebody else", () => {
-  it("the claim and the payout in front of a stake pay into another account of the creator's", async () => {
-    const s = await realWorld("user", 100n * U, 50_000n * U), { w, x, ctx } = s, creator = x.creator as Keypair, mint = w.mint.publicKey, at = (k: Keypair) => getAssociatedTokenAddressSync(mint, k.publicKey);
+  it.each([["three parts", false], ["four parts", true]] as const)("the claim and the payout in front of a stake pay into another account of the creator's (%s)", async (_name, four) => {
+    const s = await (four ? inFourParts(() => realWorld("user", 100n * U, 50_000n * U)) : realWorld("user", 100n * U, 50_000n * U)), { w, x, ctx } = s, creator = x.creator as Keypair, mint = w.mint.publicKey, at = (k: Keypair) => getAssociatedTokenAddressSync(mint, k.publicKey);
+    expect((await readEarnings(ctx, [x.record])).get(x.market.toBase58())!.liquidityBps).toBe(four ? 4_800n : 0n);
     const fresh = () => { invalidateReads(); forgetScans(); }, waits = (): bigint => w.market(x.market).rewardAccrued;
     const send = (list: TransactionInstruction[], keys: Keypair[]) => { const r = deliver(w, keys)(list, []) as { ok: boolean; code?: unknown }; expect(r.ok, `code ${r.code}`).toBe(true); fresh(); };
     const newcomer = () => { const k = Keypair.generate(); w.fund(k.publicKey); const src = w.tokenAccount(k.publicKey, 500n * U); send([createAssociatedTokenAccountIdempotentInstruction(k.publicKey, at(k), k.publicKey, mint), createTransferInstruction(src, at(k), k.publicKey, 500n * U)], [k]); return k; };
