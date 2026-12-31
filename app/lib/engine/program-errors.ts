@@ -59,7 +59,7 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   505: say("Your last deposit is still in its waiting time.", "Try again later."),
   506: NOT_YOURS,
   507: POOL_MISMATCH,
-  508: say("This insurance fund has lost everything, so nothing can be put in.", "Pick another market."),
+  508: say("This insurance fund is used up, or nearly, so nothing can be put in right now.", "Pick another market, or try again later."),
   509: say("Your receipt still holds shares.", "Withdraw them first."),
   510: say("The share price moved while you were confirming.", "Press again for a new quote."),
   511: say("A withdrawal here has to be asked for first.", "Ask for it, wait, then withdraw."),
@@ -67,7 +67,7 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   513: say("The waiting time of your withdrawal is not over.", "Try again later."),
   514: say("A withdrawal is already asked for.", "Wait for it, or cancel it first."),
   515: say("The payout fell below the quote while you were confirming.", "Press again for a new quote."),
-  516: say("Your shares are still worth money.", "Withdraw them instead."),
+  516: say("Your shares are still worth something, or will be once waiting fees are paid in.", "Ask to withdraw them instead."),
   // launcher
   900: LAUNCH_MISMATCH, 901: LAUNCH_MISMATCH, 902: LAUNCH_MISMATCH, 903: LAUNCH_MISMATCH, 904: LAUNCH_MISMATCH, 905: LAUNCH_MISMATCH,
   906: say("The trading fee is below the minimum.", "Set a higher fee and try again."),
@@ -153,6 +153,10 @@ export const PROGRAM_SENTENCES: Readonly<Record<number, string>> = {
   1053: say("This market does not take this kind of order.", RELOAD),
   1054: say("The price has not reached the level for this.", "Nothing for you to do."),
   1055: say("The price is calm, so there is nothing to act on.", "Nothing for you to do."),
+  // risk controller: the creator's lock (lock.ts)
+  1056: say("This vault is locked until 7 days after its creator's public notice.", "Try again after that date."),
+  1057: say("This market has reached its end, so no new positions open.", "You can still close yours."),
+  1058: say("Notice cannot be given here: it was given already, or this vault has no lock.", RELOAD),
   // push feed
   1300: FEED_MISMATCH, 1301: FEED_MISMATCH, 1302: FEED_MISMATCH, 1303: FEED_MISMATCH,
   1304: FEED_ADMIN, 1305: FEED_ADMIN, 1306: FEED_ADMIN,

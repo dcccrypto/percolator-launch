@@ -42,7 +42,7 @@ const spy = () => { const presses: Press[] = []; return { presses, act: (at: num
 const CFG = k(), lpw = CFG.toBase58().slice(0, 6);
 const lpwUi = async () => {
   const presses: Press[] = [];
-  return { presses, node: <LiquidityWithdrawPanel ctx={{} as never} cfgAddress={CFG} wallet={me} busy={false} status={null} pressCount={0} results={[]} onDismiss={() => {}} onWithdraw={async (a, settle) => { presses.push({ amount: a.amount, settle: settle! }); }} /> };
+  return { presses, node: <LiquidityWithdrawPanel ctx={{} as never} cfgAddress={CFG} wallet={me} busy={false} status={null} pressCount={0} results={[]} onDismiss={() => {}} onEnd={undefined} onSettle={undefined} onNotice={undefined} onWithdraw={async (a, settle) => { presses.push({ amount: a.amount, settle: settle! }); }} /> };
 };
 const M = new PublicKey("11111111111111111111111111111112"), mk = "111111";
 const fm = { markPrice: 100n * U, lastOracleSlot: 1000n, maxMoveBps: 5n, fundingCfg: 0n, oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, maxStaleness: 600n, premiumRaw: PREM_ZERO };

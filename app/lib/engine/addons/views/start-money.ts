@@ -3,6 +3,7 @@
  * starting amount anywhere, so it is read from the chain's recorded history (the indexer), as the creator's first deposit into the vault's own account, which is made in the transaction that opens
  * the market. Only the creator's own count: anybody can pay into any account, and fees of the market come in the same way.
  * What cannot be read is not guessed: then nothing is offered, and the page says so. All of it is free, by the way there always was, once the market has ended or nobody has priced it for a day.
+ * All of this is about pools WITHOUT the program's lock. A locked pool (lock.ts) keeps everything until its end, and nothing of the above holds there.
  */
 import { STATUS } from "@percolator/lean";
 import { indexerUrl } from "../../indexer-url";
@@ -40,12 +41,12 @@ export async function readStart(account: string, owner: string, base: string | n
   } catch { return null; }
 }
 
-type Vault = Pick<LiquidityState, "status" | "book" | "unpriced">;
-/** does the starting money stay in now? Only while the market is open and has had a price within a day */
-export const startStays = (st: Pick<Vault, "status" | "unpriced">): boolean => st.status === STATUS.ACTIVE && !st.unpriced;
+type Vault = Pick<LiquidityState, "status" | "book" | "unpriced" | "lock">;
+/** does this site's rule on the starting money hold now? Only while the market is open and has had a price within a day, and never on a locked pool (lock.ts): there the program's own rule holds, and after its end all is free */
+export const startStays = (st: Pick<Vault, "status" | "unpriced"> & { lock?: unknown }): boolean => st.status === STATUS.ACTIVE && !st.unpriced && !st.lock;
 /** what may be taken out, as far as the starting money goes. `start`: null = it could not be read */
 export function freeOf(st: Vault, start: bigint | null): bigint {
-  if (!st.book) return 0n; const { capital, lockedMm } = st.book; if (!startStays(st)) return capital;
+  if (!st.book || (st.lock && !st.lock.ended)) return 0n; const { capital, lockedMm } = st.book; if (!startStays(st)) return capital;
   if (start === null) return 0n; const above = capital + lockedMm - start; return above <= 0n ? 0n : above < capital ? above : capital;
 }
 export const START_UNREAD = "The amount you started with could not be read, so nothing can be taken out right now. This page asks again on its own.";
@@ -58,3 +59,7 @@ export const NO_END = "You cannot end a market that has a price.";
 export const START_BACK = `${START_RULE} ${NO_END}`;
 /** beside a box that fills an emptied vault again */
 export const START_REFILL = "What you add first fills up what you started with, and stays in too.";
+/** a pool with the program's lock (lock.ts): said before anybody signs, and beside a box that adds to such a pool */
+export const LOCK_START = "The money you start with stays in until 7 days after a public notice.";
+export const LOCK_RULE = "Only you can give the notice, on your market's page, and it cannot be taken back. From the date it sets nobody can open, anybody may close positions, and you can take your money out. The market ending does not free it sooner.";
+export const LOCK_REFILL = "What you add is locked too.";

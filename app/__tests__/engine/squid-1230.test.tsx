@@ -80,7 +80,7 @@ describe("4. the money a creator started with", () => {
   const CFG = k(), id = CFG.toBase58().slice(0, 6), sent = vi.fn(async () => {});
   const panel = async (capital: bigint, start: bigint | null, o: object = {}) => {
     sent.mockClear(); s.start = start; s.liq = { status: 0, statusName: "Active", recordsOpen: 0n, locked: false, left: 0, by: null, destExists: true, book: { address: k(), capital: capital * U, lockedMm: 0n, pendingPnl: 0n, positions: 0, markets: [] }, ...o };
-    render(wrap(<LiquidityWithdrawPanel ctx={{} as never} cfgAddress={CFG} wallet={k()} busy={false} status={null} pressCount={0} results={[]} onDismiss={() => {}} onWithdraw={sent} onEnd={undefined} onSettle={undefined} />)); await screen.findByTestId(`lpw-row-${id}`);
+    render(wrap(<LiquidityWithdrawPanel ctx={{} as never} cfgAddress={CFG} wallet={k()} busy={false} status={null} pressCount={0} results={[]} onDismiss={() => {}} onWithdraw={sent} onEnd={undefined} onSettle={undefined} onNotice={undefined} />)); await screen.findByTestId(`lpw-row-${id}`);
   };
   const type = (v: string) => fireEvent.change(screen.getByTestId(`lpw-amount-${id}`), { target: { value: v } }), press = () => screen.getByTestId(`lpw-submit-${id}`) as HTMLButtonElement;
   it("open: says what stays, Max is what is above it, and more cannot be pressed", async () => {
