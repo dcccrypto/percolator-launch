@@ -20,7 +20,7 @@ import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { payOut } from "@/lib/engine/addons/seat/payout";
 import { freeOf } from "@/lib/engine/addons/seat/free";
-import { MONEY_BEHIND, MONEY_WAITS, STAYS_HERE, partStays } from "@/lib/engine/addons/seat/words";
+import { MONEY_BEHIND, MONEY_GOING, MONEY_WAITS, STAYS_HERE, partStays } from "@/lib/engine/addons/seat/words";
 import { fixtureLimits } from "./limits-fixture";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey, KEY = { publicKey: k(), sign: async () => new Uint8Array(64) }, P = fixtureLimits.market.markPrice;
@@ -113,6 +113,81 @@ describe("the money went in and the order after it did not fill", () => {
   };
   it("nothing held: the page never says that nothing happened, but that the money waits", async () => { const s = await refused(0n); expect(s.tone).toBe("bad"); expect(s.text).toBe(`The price moved past your limit. ${MONEY_WAITS}`); });
   it("beside a position: it stands behind that, and no next order uses it", async () => { expect((await refused(10n * U)).text).toBe(`The price moved past your limit. ${MONEY_BEHIND}`); });
+});
+
+/** 31 Dec, the quick check of #4276: an order may go before a pay-out that is still being made ready. It may not go before a close, nor count money that a pay-out signed before is about to take away */
+describe("a new order, and more than one close or pay-out at a time", () => {
+  const door = () => { let open!: () => void; const p = new Promise<void>((x) => { open = x; }); return { p, open }; }, tick = (ms = 60) => new Promise((x) => setTimeout(x, ms));
+  const press = (r: R, buys: boolean, qty: bigint, reduceOnly: boolean, first?: object, of?: bigint, done?: (o: string) => void) => r.result.current.trade({ buys, qty, worst: P, reduceOnly, ...(of ? { of } : {}) } as never, first as never, done as never);
+  /** each pay-out stops where its doors say: `plan` before the wallet is asked, `land` after it has signed */
+  const wallets = (doors: { plan?: Promise<void>; land?: Promise<void>; fails?: Error }[]) => { const w = { signed: 0 }; let n = 0;
+    m.runPlan.mockImplementation(async (d: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }, _: string, make: () => Promise<{ amount?: bigint; enter?: bigint }>) => { const x = doors[n++] ?? {}, p = await make(); await x.plan; await d.wallet.signTransaction({}); w.signed++; await x.land; if (x.fails) throw x.fails; chain = { ...chain, equity: chain.equity + (p.enter ?? -p.amount!) }; return { signature: `out${n}`, plan: p }; }); return w; };
+  /** a close that stays out until its door opens, and the sizes that the orders were sent with */
+  const orders = () => m.seatOrder.mock.calls.map((c) => { const w = c[2] as { reduceOnly: boolean }; return w.reduceOnly ? "close" : "buy"; });
+  const held = (d: ReturnType<typeof door>, after: Partial<typeof chain>) => m.seatOrder.mockImplementation(async (_: unknown, __: unknown, w: { qty: bigint }, say: (s: object) => void) => { await d.p; chain = { ...chain, seq: chain.seq + 1n, ...after }; const fill = { sig: "late", px: P, qty: w.qty, slot: 102n }; say({ at: "confirmed", fill }); return { kind: "filled", fill }; });
+  const mayPress = (r: R) => r.result.current.busy === null || !!r.result.current.yields;
+  const signedPart = async (doors: Parameters<typeof wallets>[0]) => { const r = await start({ size: 100n * U, equity: 100_000n * U, seq: 1n }), w = wallets(doors); fills({ size: 50n * U }); let one!: Promise<unknown>; await act(async () => { one = press(r, false, 50n * U, true); await waitFor(() => expect(w.signed).toBe(1)); await tick(); }); return { r, w, one }; };
+
+  it("the pay-out of a part is signed and not confirmed, the rest is closed: no order goes until it has landed, and then the order counts what is left", async () => {
+    const land = door(), next = door(), { r, one } = await signedPart([{ land: land.p }, { plan: next.p }]); fills({ size: 0n }); let two!: Promise<unknown>; await act(async () => { two = press(r, false, 50n * U, true); await tick(200); });
+    expect(r.result.current.status!.text).toContain("still confirming what went to your wallet before"); expect(mayPress(r)).toBe(false);
+    const said: string[] = []; await act(async () => { await press(r, true, 40n * U, false, undefined, 100_000n * U, (o) => said.push(o)); }); expect(orders()).toEqual(["close", "close"]); expect(said).toEqual(["failed"]);
+    await act(async () => { land.open(); await one; await waitFor(() => expect(m.planLeave).toHaveBeenCalledTimes(2)); await tick(); }); expect(chain.equity).toBeLessThan(100_000n * U); expect(mayPress(r)).toBe(true); // from here on the second pay-out gives way
+    fills({ size: 40n * U }); await act(async () => { await press(r, true, 40n * U, false, undefined, 100_000n * U); }); expect(orders()).toEqual(["close", "close"]); expect(r.result.current.status!.text).toContain("Less of your money here counts");
+    await act(async () => { next.open(); await two; }); expect(r.result.current.busy).toBeNull();
+  }, 20_000);
+  it("the same, and the close of the rest is refused: the order still does not go, and it is said why", async () => {
+    const land = door(), { r, one } = await signedPart([{ land: land.p }]); m.seatOrder.mockResolvedValue({ kind: "refused", why: "price", text: "The price moved." }); await act(async () => { await press(r, false, 50n * U, true); });
+    fills({ size: 90n * U }); const said: string[] = []; await act(async () => { await press(r, true, 40n * U, false, undefined, undefined, (o) => said.push(o)); });
+    expect(orders()).toEqual(["close", "close"]); expect(said).toEqual(["failed"]); expect(r.result.current.busy).toBeNull(); expect(r.result.current.status).toMatchObject({ tone: "bad", text: MONEY_GOING });
+    await act(async () => { land.open(); await one; }); await act(async () => { await press(r, true, 40n * U, false); }); expect(orders()).toEqual(["close", "close", "buy"]); // once it has landed the next press goes
+  }, 20_000);
+  it("the same, pressed in the moment the rest is filled: the order does not go, and the rest is paid out", async () => {
+    const land = door(), { r, w, one } = await signedPart([{ land: land.p }]); let buy!: Promise<unknown>, two!: Promise<unknown>;
+    m.seatOrder.mockImplementation(async (_: unknown, __: unknown, o: { qty: bigint; reduceOnly: boolean }, say: (s: object) => void) => { chain = { ...chain, seq: chain.seq + 1n, size: o.reduceOnly ? 0n : o.qty }; const fill = { sig: "f", px: P, qty: o.qty, slot: 102n }; say({ at: "confirmed", fill }); if (o.reduceOnly) { await tick(); buy = press(r, true, 40n * U, false, undefined, 100_000n * U); await tick(); } return { kind: "filled", fill }; });
+    await act(async () => { two = press(r, false, 50n * U, true); await tick(300); await buy; }); expect(orders()).toEqual(["close", "close"]);
+    await act(async () => { land.open(); await Promise.all([one, two]); }); expect(w.signed).toBe(2); expect(chain).toMatchObject({ size: 0n, equity: 0n }); expect(r.result.current.busy).toBeNull();
+  }, 20_000);
+  it.each([["an order", undefined], ["a deposit with its order", { amount: 25n * U, of: 25n * U }]])("a part's pay-out is being made ready and the rest is being closed: %s does not go beside that close, and all of the money is paid out", async (_, first) => {
+    const plan = door(), out = door(), r = await start({ size: 100n * U, equity: 100_000n * U, seq: 1n }), w = wallets([{ plan: plan.p }]); m.planEnter.mockResolvedValue({ enter: 25n * U }); fills({ size: 50n * U }); let one!: Promise<unknown>, two!: Promise<unknown>;
+    await act(async () => { one = press(r, false, 50n * U, true); await waitFor(() => expect(m.planLeave).toHaveBeenCalledTimes(1)); }); expect(mayPress(r)).toBe(true);
+    held(out, { size: 0n }); await act(async () => { two = press(r, false, 50n * U, true); await tick(); }); expect(mayPress(r)).toBe(false);
+    const said: string[] = []; await act(async () => { void press(r, true, 10n * U, false, first && { ...first, done: (o: string) => said.push(o) }); await tick(200); }); expect(orders()).toEqual(["close", "close"]); expect(m.planEnter).not.toHaveBeenCalled(); if (first) expect(said).toEqual(["failed"]);
+    await act(async () => { out.open(); await tick(); plan.open(); await Promise.all([one, two]); }); expect(w.signed).toBe(1); expect(chain).toMatchObject({ size: 0n, equity: 0n }); expect(r.result.current.busy).toBeNull();
+  }, 20_000);
+  it("three closes: a pay-out that lost its place while it waited for the one before it lets no order past the last close", async () => {
+    const land = door(), out = door(), { r, one } = await signedPart([{ land: land.p }]); fills({ size: 25n * U }); let two!: Promise<unknown>, three!: Promise<unknown>; await act(async () => { two = press(r, false, 25n * U, true); await tick(200); });
+    held(out, { size: 0n }); await act(async () => { three = press(r, false, 25n * U, true); await tick(); }); expect(mayPress(r)).toBe(false);
+    // the first one lands and the second goes on to its read of the chain, which takes a while: it has lost its place all the same
+    const slow = door(), reads = m.readSeatView.getMockImplementation()!; m.readSeatView.mockImplementation(async (...a: unknown[]) => { if (a[3] === undefined) await slow.p; return reads(...a); });
+    await act(async () => { land.open(); await tick(300); }); expect(orders()).toEqual(["close", "close", "close"]); expect(mayPress(r)).toBe(false);
+    await act(async () => { void press(r, true, 10n * U, false); await tick(200); }); expect(orders()).toEqual(["close", "close", "close"]);
+    await act(async () => { slow.open(); out.open(); await Promise.all([one, two, three]); }); expect(chain).toMatchObject({ size: 0n, equity: 0n }); expect(r.result.current.busy).toBeNull();
+  }, 20_000);
+  it("a wallet that sends by itself still has the part's pay-out open while the rest is closed: no order goes, since that money can leave yet", async () => {
+    const sign = door(), next = door(), r = await start({ size: 100n * U, equity: 100_000n * U, seq: 1n }); let asks = 0, n = 0; m.wallet = { ...(m.wallet as object), signTransaction: undefined, signAndSendTransaction: async () => { if (!asks++) await sign.p; return new Uint8Array(64).fill(7); } }; r.rerender();
+    m.runPlan.mockImplementation(async (d: { wallet: { signAndSendTransaction: (t: unknown) => Promise<unknown> } }, _: string, make: () => Promise<{ amount: bigint }>) => { const mine = n++, p = await make(); if (mine) await next.p; await d.wallet.signAndSendTransaction({}); chain = { ...chain, equity: chain.equity - p.amount }; return { signature: `out${mine}`, plan: p }; });
+    fills({ size: 50n * U }); let one!: Promise<unknown>, two!: Promise<unknown>; await act(async () => { one = press(r, false, 50n * U, true); await waitFor(() => expect(asks).toBe(1)); }); fills({ size: 0n }); await act(async () => { two = press(r, false, 50n * U, true); await tick(200); });
+    expect(m.planLeave).toHaveBeenCalledTimes(2); expect(mayPress(r)).toBe(false); await act(async () => { void press(r, true, 40n * U, false, undefined, 100_000n * U); await tick(200); }); expect(orders()).toEqual(["close", "close"]);
+    await act(async () => { sign.open(); next.open(); await Promise.all([one, two]); }); expect(r.result.current.busy).toBeNull(); expect(chain.size).toBe(0n);
+  }, 20_000);
+  it("the answer to the part's pay-out got lost: no order goes before the next pay-out has looked at what left", async () => {
+    const land = door(), next = door(), { r, one } = await signedPart([{ land: land.p, fails: new Error("The wallet did not say whether it sent this: it may still land.") }, { plan: next.p }]); fills({ size: 0n }); let two!: Promise<unknown>;
+    await act(async () => { two = press(r, false, 50n * U, true); await tick(); land.open(); await one; await waitFor(() => expect(m.planLeave).toHaveBeenCalledTimes(2)); await tick(); }); expect(mayPress(r)).toBe(false);
+    await act(async () => { void press(r, true, 40n * U, false, undefined, 100_000n * U); await tick(200); }); expect(orders()).toEqual(["close", "close"]); await act(async () => { next.open(); await two; }); expect(chain.equity).toBe(0n);
+  }, 20_000);
+  it.each([["all of it", 100n * U, 0n, MONEY_WAITS], ["a part", 50n * U, 50n * U, MONEY_BEHIND]])("an order went before the pay-out of %s and was refused: the page says where the closed money is", async (_, qty, size, where) => {
+    const plan = door(), r = await start({ size: 100n * U, equity: 100_000n * U, seq: 1n }), w = wallets([{ plan: plan.p }]); fills({ size }); let one!: Promise<unknown>; await act(async () => { one = press(r, false, qty, true); await waitFor(() => expect(m.planLeave).toHaveBeenCalledTimes(1)); });
+    m.seatOrder.mockResolvedValue({ kind: "refused", why: "price", text: "The price moved past your limit. Nothing happened." }); await act(async () => { await press(r, true, 10n * U, false); plan.open(); await one; });
+    expect(w.signed).toBe(0); expect(r.result.current.status).toMatchObject({ tone: "bad", text: `The price moved past your limit. ${where}` });
+  }, 20_000);
+  it("a node that stays 12 s behind the fill: the money still goes to the wallet", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 200 }); try {
+      const r = await start({ size: 100n * U, equity: 100n * U, seq: 1n }), reads = m.readSeatView.getMockImplementation()!, old = await reads(); let from = 0;
+      m.seatOrder.mockImplementation(async (_: unknown, __: unknown, w: { qty: bigint }, say: (s: object) => void) => { chain = { ...chain, size: 0n, seq: 2n }; from = Date.now(); const fill = { sig: "f", px: P, qty: w.qty, slot: 101n }; say({ at: "confirmed", fill }); return { kind: "filled", fill }; });
+      m.readSeatView.mockImplementation(async (...a: unknown[]) => (from && Date.now() - from < 12_000 ? old : reads(...a))); await reduce(r, 100n * U); expect(asked()).toEqual([{ held: 0n, amount: undefined }]); expect(r.result.current.status!.tone).toBe("good");
+    } finally { vi.useRealTimers(); }
+  }, 20_000);
 });
 
 /** 27 Dec, the reading of this change by somebody else: what went wrong when a read was late, or when two things happened at once */

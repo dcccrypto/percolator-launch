@@ -116,6 +116,8 @@ export const leftText = (p: { claims?: boolean; more?: boolean; left?: number; a
 /** the money went in and the order after it did not fill: what to do with it. `why`: the reason, whose "nothing happened" is about the order alone */
 export const orderNot = (why: string, /** there is a position: the money stands behind it then, and the next order takes none of it */ holds = false): string => `${why.replace(/\s*(?:Nothing happened|No money moved|Nothing was sent)[^.]*\./g, "").trim()} ${holds ? MONEY_BEHIND : MONEY_WAITS}`.trim();
 export const MONEY_WAITS = "Your money is in this market and waits for you: the next order uses it first, or send it to your wallet.";
+/** a pay-out that the wallet has signed is still on its way: an order now would count money that is about to leave */
+export const MONEY_GOING = "The network is still confirming what went to your wallet before, so no order was sent. Press again in a moment.";
 export const MONEY_BEHIND = "Your money is in and stands behind your position now. What the position does not need can go back to your wallet, under Add money.";
 /** a pay-out after a close that did not go through: the close stands */
 export const STAYS_HERE = "The money waits for you here: press Send to wallet.";
