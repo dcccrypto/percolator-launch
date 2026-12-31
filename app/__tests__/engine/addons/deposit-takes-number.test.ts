@@ -1,3 +1,4 @@
+import { depositSaid } from "@/lib/engine/addons/seat/deposit-note";
 // @vitest-environment node
 /** rw-release4268-1231-r2, S3: a deposit that also writes a key on a seat that is there says that it takes one order number (the page's note needs it). Without the real programs, so that CI runs it. */
 import { describe, expect, it, vi } from "vitest";
@@ -17,4 +18,9 @@ describe("what a deposit's plan says of the order number", () => {
     seat.now = { wallet: k(), owner: k(), asked: false, forced: false, askSlot: 0n, ownSlot: 0n, askTime: 0n, askQty: 0n, seq: 1n, keys, portfolio: k() };
     expect((await planEnter({ ctx, pool, wallet: k(), amount: 1_000_000n, key })).takesNumber).toBe(takes);
   });
+});
+
+it("a note does not get old while the seat has not been read", () => {
+  const note = { by: "x", buys: true, amount: "100", capital: "500", seq: "1", at: 1_000 };
+  expect(depositSaid(note, undefined, true, 1_000 + 100_000, false)).toBeNull();
 });

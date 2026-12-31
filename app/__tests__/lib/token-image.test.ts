@@ -39,3 +39,11 @@ describe("what is served", () => {
     expect(await fetchImage("https://a.com/1", answers({ "https://a.com/1": { status: 200, body: Buffer.from("<svg></svg><!-- padding -->") } }))).toBeNull();
   });
 });
+
+describe("what says nothing about the picture: the host is called away", () => {
+  const asked = async (ask: Ask) => { let away = 0; expect(await fetchImage("https://a.com/x.png", ask, () => { away++; })).toBeNull(); return away; };
+  const status = (n: number): Ask => async () => ({ status: n, body: Buffer.alloc(0) });
+  const fails = (message: string, code?: string): Ask => async () => { throw Object.assign(new Error(message), code ? { code } : {}); };
+  it("busy and failing answers, and a broken connection", async () => { for (const n of [408, 425, 429, 500, 503]) expect(await asked(status(n)), `${n}`).toBe(1); expect(await asked(fails("socket hang up", "ECONNRESET"))).toBe(1); });
+  it("no such picture, no such name, a private address, too many bytes: that is an answer", async () => { for (const n of [403, 404, 410]) expect(await asked(status(n)), `${n}`).toBe(0); for (const f of [fails("getaddrinfo ENOTFOUND a.com", "ENOTFOUND"), fails("not a public address"), fails("image too large")]) expect(await asked(f)).toBe(0); });
+});
