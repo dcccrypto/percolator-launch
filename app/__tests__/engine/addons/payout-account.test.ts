@@ -155,6 +155,13 @@ describe("the creator's part of a payout", () => {
     (w.ctx.conn as unknown as Record<string, unknown>).getMinimumBalanceForRentExemption = async () => 5_000_000_000;
     await expect(w.claim()).rejects.toThrow(/ask another node/);
   });
+  it("a node that names a balance below nothing moves no more than the rent, in the claim and in front of a stake", async () => {
+    const w = world(); w.set(w.ata(creator), w.token(key(40))); w.set(await further(0), sol(-5_000_000_000));
+    for (const plan of [await planClaim(w.ctx, { record: w.record, payer }), (await planPayoutFirst(w.ctx, { market: w.market, payer }))!]) {
+      const sent = plan.instructions.filter((i) => i.programId.equals(SystemProgram.programId) && SystemInstruction.decodeInstructionType(i) === "Transfer").map((i) => SystemInstruction.decodeTransfer(i).lamports);
+      expect(sent).toEqual([BigInt(RENT)]);
+    }
+  });
   it("a list of accounts that never comes holds up nothing", async () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));
     (w.ctx.conn as unknown as Record<string, unknown>).getTokenAccountsByOwner = () => new Promise(() => {});
