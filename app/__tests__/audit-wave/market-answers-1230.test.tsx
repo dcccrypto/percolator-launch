@@ -130,3 +130,19 @@ describe("the words say no more than the programs do", () => {
     show(item({ bySeat: undefined, priceCheck: "old" })); expect(said("answer-out")).toContain("A close needs a fresh price."); expect(said("answer-out")).not.toContain("ask");
   });
 });
+
+describe("what the release review found (rw-release4268-1231-r1)", () => {
+  it("R2: where the first answer is 'Not now', no part of the panel names room to open", () => {
+    show(item()); expect(said("lean-limits")).toContain("Room left"); cleanup();
+    for (const o of [{ halted: true }, { held: true }, { priceCheck: "old" }, { unlisted: true }, { status: 2 }]) {
+      show(item(o)); expect(said("answer-in")).toContain("Not now"); expect(screen.getByTestId("lean-market-info").textContent).not.toMatch(/Room left|to buy, \$|Long up to/); cleanup();
+    }
+  });
+  it("R3: a halted market whose price is old or absent says 'Once there is a price', whatever refusal comes first", () => {
+    for (const ageSlots of [null, 3_000n]) {
+      show(item({ halted: true, priceCheck: "halted", tokenPrice: { price: ageSlots === null ? 0n : P, ageSlots, capUsd: 0n, check: "halted" } }));
+      expect(said("answer-out")).toContain("Once there is a price"); expect(said("answer-out")).not.toContain("Without a fee"); cleanup();
+    }
+    show(item({ halted: true, priceCheck: "halted", tokenPrice: { price: P, ageSlots: 5n, capUsd: 0n, check: "halted" } })); expect(said("answer-out")).toContain("Without a fee");
+  });
+});

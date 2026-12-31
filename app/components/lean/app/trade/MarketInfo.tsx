@@ -70,7 +70,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
           <Fact label="Open interest, long / short" help="What traders hold, in tokens. The vault takes the other side of the difference.">{limits ? `${tokenQtyText(limits.usersLong, per, 3)} / ${tokenQtyText(limits.usersShort, per, 3)}` : "–"}</Fact>
           <Fact label="Margin to open / to keep" help="What a position needs when it is opened, more on a crowded side, and what it needs to stay open.">{it.margins ? `${open === null ? "–" : pct(open)} / ${pct(line!)}` : "–"}</Fact>
         </Facts>
-        {limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(limits, it.markPrice, per, it.asset ?? "units").filter((l) => !(answers.ended && l.startsWith("Room left"))).map((l) => (input?.book && l === EXIT_WINDOW_TEXT ? CLOSING : l)).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{it.bySeat ? CLOSING : EXIT_WINDOW_TEXT}</p>}
+        {limits ? <ul data-testid="lean-limits" className="mt-3 list-disc space-y-1 pl-5">{limitsLines(limits, it.markPrice, per, it.asset ?? "units").filter((l) => !(answers.shut && l.startsWith("Room left"))).map((l) => (input?.book && l === EXIT_WINDOW_TEXT ? CLOSING : l)).map((l) => <li key={l}>{l}</li>)}</ul> : <p className="mt-3">{it.bySeat ? CLOSING : EXIT_WINDOW_TEXT}</p>}
         {priceSourceLine(it) && <p data-testid="lean-price-source" className="mt-3">{priceSourceLine(it)}</p>}
         {/* a pool that failed, or was let in by name, has its own sentence above the chart */}
         {it.tokenPrice && !it.held && !it.oneOwner && <p data-testid="lean-pool-look" className="mt-1">{POOL_LOOK_LINE}</p>}

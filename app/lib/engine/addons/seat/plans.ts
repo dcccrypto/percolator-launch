@@ -40,14 +40,14 @@ export async function seatRent(ctx: AddonsContext): Promise<{ seat: number; port
 }
 
 /** One approval: the seat if there is none, this browser's trading key if it may not trade yet, and money. */
-export async function planEnter(a: Base & { key?: PublicKey; amount: bigint }): Promise<EnginePlan & { portfolio: PublicKey; replaces?: PublicKey }> {
+export async function planEnter(a: Base & { key?: PublicKey; amount: bigint }): Promise<EnginePlan & { portfolio: PublicKey; replaces?: PublicKey; /** this transaction also writes a key on a seat that is there, which takes one order number (program op 12) */ takesNumber?: true }> {
   const { ctx, pool, wallet } = a, [{ seat, address }, slot] = await Promise.all([readSeat(ctx, pool, wallet), ctx.conn.getSlot("confirmed")]);
   const now = BigInt(slot), keyEnd = now + KEY_SLOTS, ixs: TransactionInstruction[] = [], signers: Keypair[] = [];
-  let portfolio: PublicKey, replaces: PublicKey | undefined;
+  let portfolio: PublicKey, replaces: PublicKey | undefined, takesNumber: true | undefined;
   if (seat) {
     portfolio = seat.portfolio;
     // the program takes an asked close back when a key is written (SetKey). That is not what somebody presses who pays in, and no order goes through before the close is over: the money goes in alone
-    if (a.key && !keyWorks(seat, a.key, now) && !(ownWish(seat) && !askOver(seat, now))) { const p = placeFor(seat, a.key); replaces = p.replaces; ixs.push(O.setKey(pool, { wallet, place: p.place, key: a.key, keyEnd })); }
+    if (a.key && !keyWorks(seat, a.key, now) && !(ownWish(seat) && !askOver(seat, now))) { const p = placeFor(seat, a.key); replaces = p.replaces; takesNumber = true; ixs.push(O.setKey(pool, { wallet, place: p.place, key: a.key, keyEnd })); }
   } else {
     const kp = Keypair.generate(), [rent, there] = await Promise.all([seatRent(ctx), ctx.conn.getBalance(address, "confirmed")]);
     portfolio = kp.publicKey; signers.push(kp);
@@ -57,7 +57,7 @@ export async function planEnter(a: Base & { key?: PublicKey; amount: bigint }): 
   }
   if (a.amount > 0n) ixs.push(...await ctx.lean.client.deposit({ portfolio, depositor: wallet, sourceToken: await ctx.lean.quoteTokenAccount(wallet), amount: a.amount }));
   if (!ixs.length) throw new Error(seat && a.key && !keyWorks(seat, a.key, now) ? codeText(1042) : "Nothing to do: this browser may trade already.");
-  return { label: seat ? (a.amount > 0n ? "deposit" : "allow this browser") : "open your account here", instructions: ixs, signers, portfolio, ...(replaces ? { replaces } : {}) };
+  return { label: seat ? (a.amount > 0n ? "deposit" : "allow this browser") : "open your account here", instructions: ixs, signers, portfolio, ...(replaces ? { replaces } : {}), ...(takesNumber ? { takesNumber } : {}) };
 }
 
 const mustSeat = async (a: Base, none = "You have no account in this market.") => { const s = await readSeat(a.ctx, a.pool, a.wallet); if (!s.seat) throw new Error(none); return { address: s.address, seat: s.seat }; };

@@ -203,12 +203,12 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const send = async <P extends EnginePlan>(p: Press, label: string, plan: () => Promise<P>) => (await sendTx(p, label, plan)).plan;
   const base = () => ({ ctx: ctx!, pool: pools.current.get(cfg58!)!, wallet: me! });
   /** the wallet's one approval: seat, key and money. The key is kept before the wallet opens, so an answer that gets lost does not lose the key */
-  const pay = async (p: Press, amount: bigint, allow: boolean, /** the chain has it: from here on no word and no box says otherwise, whatever the reads after it do */ landed?: () => void) => {
+  const pay = async (p: Press, amount: bigint, allow: boolean, /** the chain has it: from here on no word and no box says otherwise, whatever the reads after it do */ landed?: () => void, /** the plan is made, the wallet not yet asked */ planned?: (plan: { takesNumber?: true }) => void) => {
     let k = allow ? await keysOf().get(at58!) : null;
     if (allow && !k) { k = await keysOf().make(); await keysOf().put(at58!, k); }
     // another tab of this browser may have allowed it since this page looked: then there is nothing to sign
     else if (k && amount === 0n) { const v = await freshSeat(); if (keyWorks(v.seat, k.publicKey, slotOf(v, lane?.slot()))) { if (here()) setKey(k); return v; } }
-    const { signature } = await sendTx(p, "Waiting for your wallet…", () => planEnter({ ...base(), amount, ...(k ? { key: k.publicKey } : {}) }));
+    const { signature } = await sendTx(p, "Waiting for your wallet…", () => planEnter({ ...base(), amount, ...(k ? { key: k.publicKey } : {}) }).then((plan) => { planned?.(plan); return plan; }));
     out.current.add(p); landed?.(); if (k && here()) setKey(k);
     // a node that does not name the slot yet can show the seat from before the money: that is not money that has left
     let v: SeatView;
@@ -377,13 +377,15 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       const before = view ? await freshSeat() : await readSeatView(ctx!, pools.current.get(cfg58!)!, me!, undefined, hearPool);
       if (before) p.holds(heldOf(before));
       const baseCap = before?.account.capital ?? view?.account.capital ?? 0n, baseSeq = before?.seat.seq ?? view?.seat.seq ?? null;
-      if (mine) keepDeposit(mine, { buys: w.buys, amount: first.amount, capital: baseCap, seq: baseSeq });
+      let took: 1 | undefined;
+      const note = (wait?: number) => { if (mine) keepDeposit(mine, { buys: w.buys, amount: first.amount, capital: baseCap, seq: baseSeq, ...(took ? { took } : {}), ...(wait !== undefined ? { wait } : {}) }); };
+      note();
       const inNow = () => { cash("landed"); paid.current = first.amount > 0n; };
-      const v = await pay(p, first.amount, true, inNow).then((x) => { cash("landed"); return x; }, (e) => { const o = outcomeOf(e); if (mine && o !== "unknown") dropDeposit(mine); cash(o); if (o === "unknown" && !paid.current) lateIn(e, first.amount, (holds) => { first.done?.("landed"); if (mine) dropDeposit(mine); return { tone: "bad", text: orderNot("No order was sent.", holds) }; }); throw e; });
+      const v = await pay(p, first.amount, true, inNow, (plan) => { took = plan.takesNumber ? 1 : undefined; note(); }).then((x) => { cash("landed"); return x; }, (e) => { const o = outcomeOf(e); if (mine && o !== "unknown") dropDeposit(mine); cash(o); if (o === "unknown" && !paid.current) lateIn(e, first.amount, (holds) => { first.done?.("landed"); if (mine) dropDeposit(mine); return { tone: "bad", text: orderNot("No order was sent.", holds) }; }); throw e; });
       // the deposit is in: an order that is now stopped says so
       paid.current = first.amount > 0n;
       const holds = heldOf(v) !== 0n, lacks = (x: SeatView) => lack(x, first.of, first.amount), why = lacks(v); if (why) { if (mine) dropDeposit(mine); return { tone: "bad", text: why }; }
-      if (mine) keepDeposit(mine, { buys: w.buys, amount: first.amount, capital: baseCap, seq: baseSeq, wait: Date.now() + ORDER_WAIT_MS });
+      note(Date.now() + ORDER_WAIT_MS);
       return fill(p, v, w, clock.again(), done, undefined, lacks).then((s) => (paid.current && s.tone === "bad" && !s.unsure ? { ...s, text: orderNot(s.text, holds) } : s), (e) => { if (paid.current && e instanceof PressChanged) throw new PressChanged(orderNot(`No order was sent. ${e.message.replace(" Nothing more was sent.", "")}`, holds)); throw e; }).finally(() => { if (mine) dropDeposit(mine); });
     }, done, !!w.reduceOnly && !first).finally(() => cash("failed")); return w.reduceOnly ? thenOut(go) : go(); },
     far, dropFar: () => setFar(null), byWallet, stuck, under: under.data ?? null,

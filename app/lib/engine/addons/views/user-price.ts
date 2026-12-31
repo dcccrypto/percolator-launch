@@ -41,6 +41,9 @@ export function tokenPrice(m: MarkNow, account: { owner: PublicKey; data: Uint8A
   return { price: f.price, ageSlots, capUsd: f.capUsd, ...(check ? { check } : {}) };
 }
 
+/** nothing to fill a close at: no price, or an old one. Asked of the price itself, since the refusal that is named first (paused) can be another one */
+export const priceGone = (p: Pick<TokenPrice, "ageSlots">): boolean => p.ageSlots === null || p.ageSlots > FEED_AGE;
+
 /** "4 s ago" */
 export function priceAgeText(p: Pick<TokenPrice, "ageSlots">): string {
   if (p.ageSlots === null) return "no price yet";

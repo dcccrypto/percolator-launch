@@ -8,7 +8,7 @@ import { limitsView, withCap, xs, type LimitsInput, type LimitsView } from "@/li
 import { isMarketStale, staleLine } from "@/lib/engine/addons/views/market-stale";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { tradeBlockReason } from "@/lib/engine/addons/views/enable";
-import { openBlockLine } from "@/lib/engine/addons/views/user-price";
+import { openBlockLine, priceGone } from "@/lib/engine/addons/views/user-price";
 import { closeLineOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { withinCore } from "../../addons/seat-ticket/pool";
 
@@ -51,7 +51,7 @@ export function answersOf(it: MarketItem): Answers {
   const input = inputOf(it), raw = input && input !== it.limitsInput ? limitsView(input) : it.limits, limits = raw && withinCore(raw, it), worth = (units: bigint) => (units * it.markPrice) / U;
   const lever = input ? marketLeverage(input) : null, line = closeLineOf(it), fee = it.margins?.tradeFeeBps, spread = limits?.spreadBps;
   return {
-    shut: whyShut(it, limits), ended: marketGroup(it) === "ended", noPrice: isMarketStale(it) || it.priceCheck === "old" || it.priceCheck === "no-price", earlyClose: !!input?.book,
+    shut: whyShut(it, limits), ended: marketGroup(it) === "ended", noPrice: isMarketStale(it) || it.priceCheck === "old" || it.priceCheck === "no-price" || (!!it.tokenPrice && priceGone(it.tokenPrice)), earlyClose: !!input?.book,
     roomLong: limits && worth(limits.roomBuy), roomShort: limits && worth(limits.roomSell), longUsed: limits && worth(limits.usersLong), shortUsed: limits && worth(limits.usersShort),
     leverX100: lever?.x100 ?? null, leverWhy: lever?.why ?? null,
     openBps: fee !== undefined && spread !== undefined ? spread + fee : null, example: exampleOf(it, input, lever?.x100 ?? null),
