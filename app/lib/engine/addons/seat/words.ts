@@ -120,6 +120,8 @@ export const MONEY_WAITS = "Your money is in this market and waits for you: the 
 export const CLOSED_STAYS = "The money of what you closed has not gone to your wallet, it is still here: with nothing open press Send to wallet, with a part still open it is under Add money on this market's page.";
 /** a pay-out that the wallet has signed is still on its way: an order now would count money that is about to leave */
 export const MONEY_GOING = "The network is still confirming what went to your wallet before, so no order was sent. Press again in a moment.";
+/** an order beside a payment that the wallet was asked to send itself and has not finished: that money can still leave */
+export const MONEY_ASKED = "An earlier payment to your wallet is not finished, so no order was sent. Approve or close it in your wallet, or wait a moment, then press again.";
 export const MONEY_BEHIND = "Your money is in and stands behind your position now. What the position does not need can go back to your wallet, under Add money.";
 /** a pay-out after a close that did not go through: the close stands */
 export const STAYS_HERE = "The money waits for you here: press Send to wallet.";

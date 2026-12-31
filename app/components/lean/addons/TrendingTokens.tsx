@@ -1,6 +1,6 @@
 "use client";
 /** Tokens traded a lot today that can have a market and have none (F34). The create page picks one, the start page launches one. Only what is known of a token is shown. */
-import { type FC, type ReactNode } from "react";
+import { type FC, type ReactNode, useRef } from "react";
 import useSWR from "swr";
 import { Card, Figure, Rows } from "../kit";
 import { TokenIcon } from "./TokenPicker";
@@ -23,14 +23,16 @@ const ShortHeads: FC<{ compact: boolean }> = ({ compact }) => (
   <div data-testid={compact ? "trending-heads" : "trending-heads-phone"} className={`flex h-8 items-center gap-3 px-3 text-label text-soft ${compact ? "" : "sm:hidden"}`}>
     <span className="min-w-0 flex-1">Token</span>
     <span className="grid shrink-0 justify-items-end sm:grid-cols-[7rem_5rem] sm:gap-x-3 max-sm:flex max-sm:gap-1"><span>Price</span><span className="sm:hidden">/</span><span>24h</span></span>
-    <span className="w-16 shrink-0 text-right sm:w-20" title="The money in the token's pools">Liquidity</span>
+    <span className={`shrink-0 text-right ${compact ? "w-[5.5rem]" : "w-16 sm:w-20"}`} title="The money in the token's pools">Liquidity</span>
     <span aria-hidden="true" className={compact ? "size-8 shrink-0" : ACTION} />
   </div>
 );
 
 export const TrendingTokens: FC<{ hasMarket: (mint: string) => boolean; /** the button of a row */ action: (t: TokenResult) => ReactNode; most?: number; /** fewer words: the create page */ compact?: boolean }> = ({ hasMarket, action, most = 6, compact = false }) => {
-  const found = useSWR("qualifying-tokens", () => qualifyingTokens(), { revalidateOnFocus: false, dedupingInterval: 60_000 });
-  const tokens = (found.data ?? []).filter((t) => t.check.status === "ok" && !hasMarket(t.mint)).slice(0, most);
+  const found = useSWR("qualifying-tokens", () => qualifyingTokens(), { revalidateOnFocus: false, dedupingInterval: 60_000, refreshInterval: 60_000 });
+  // a later look that fails or says nothing is not taken over a list that is on the page (the client gives an empty one for both)
+  const kept = useRef<TokenResult[]>([]); if (found.data?.length) kept.current = found.data;
+  const tokens = (found.data?.length ? found.data : kept.current).filter((t) => t.check.status === "ok" && !hasMarket(t.mint)).slice(0, most);
   if (!found.isLoading && !tokens.length) return null;
   return (
     <Card testid="start-qualifying" title={compact ? "Trending" : "Trending tokens without a market"}>
@@ -48,7 +50,10 @@ export const TrendingTokens: FC<{ hasMarket: (mint: string) => boolean; /** the 
                 <span>{t.priceUsd === null ? null : <span className="fig whitespace-nowrap">$<Figure kind="price" v={t.priceUsd} /></span>}</span>
                 <span className="sm:text-right">{t.change24h == null ? null : <Figure kind="change" v={t.change24h} />}</span>
               </span>
-              <span className={`w-16 shrink-0 text-right text-label text-soft sm:w-20 ${compact ? "" : "sm:text-body"}`}>{t.liquidityUsd === null ? null : <><Figure kind="money" short whole v={t.liquidityUsd} className={compact ? "block" : "block sm:text-ink"} /></>}</span>
+              <span className={`shrink-0 text-right text-label text-soft ${compact ? "w-[5.5rem] whitespace-nowrap" : "w-16 sm:w-20 sm:text-body"}`}>
+                {t.liquidityUsd === null ? null : <Figure kind="money" short whole v={t.liquidityUsd} className={compact ? "block" : "block sm:text-ink"} />}
+                {compact && t.volume24hUsd != null ? <span data-testid={`start-token-traded-${t.mint}`} className="block"><Figure kind="money" short whole v={t.volume24hUsd} /> traded</span> : null}
+              </span>
               {compact ? action(t) : <span className={ACTION}>{action(t)}</span>}
             </li>
           ))}

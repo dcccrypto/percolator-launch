@@ -130,7 +130,7 @@ async function getJson(url: string, f: Fetch, init?: RequestInit, maxBytes = MAX
   }
 }
 
-export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null; usdPrice: number | null; topHoldersPct: number | null; /** percent */ change24h?: number | null; change6h?: number | null; change1h?: number | null; change5m?: number | null; /** the big coin (or the dollar) that this token follows, as far as Jupiter's tags and its ticker tell */ follows?: Follows | null }
+export interface JupToken { id: string; symbol: string; name: string; icon: string | null; decimals: number; holderCount: number | null; isVerified: boolean; firstPoolMs: number | null; usdPrice: number | null; topHoldersPct: number | null; /** percent */ change24h?: number | null; change6h?: number | null; change1h?: number | null; change5m?: number | null; /** what was traded today that Jupiter counts as organic, both sides, in USD: what it takes for wash trading is left out. null = not known */ organicVolume24hUsd?: number | null; /** the big coin (or the dollar) that this token follows, as far as Jupiter's tags and its ticker tell */ follows?: Follows | null }
 /**
  * Wrapped and staked big coins, and dollars. Jupiter tags staked SOL, dollars and some of the majors; the rest (cbBTC, tBTC) is known by its ticker, on a verified token that costs what
  * such a coin costs: a joke token with BTC in its name costs cents.
@@ -147,6 +147,11 @@ const isKey = (s: unknown): s is string => { try { return typeof s === "string" 
 export const isMint = isKey;
 const finite = (v: unknown): number | null => { const n = typeof v === "string" ? Number(v) : v; return typeof n === "number" && Number.isFinite(n) ? n : null; };
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+/** both sides of a window's organic volume, in USD. Jupiter reports the two separately and leaves out what it reads as wash trading; null when it says neither */
+const organicVol = (s: Record<string, unknown>): number | null => {
+  const buy = finite(s.buyOrganicVolume), sell = finite(s.sellOrganicVolume);
+  return buy === null && sell === null ? null : (buy ?? 0) + (sell ?? 0);
+};
 
 export const jupSearch = (query: string, f: Fetch = fetch, who?: string): Promise<JupToken[]> => cached(`jup:q:${query}`, async () => {
   const rows = await jupAsk(query, (url, init) => wordsFetch(String(url), init, f, who));
@@ -165,7 +170,7 @@ async function jupRows(path: string, f: Fetch): Promise<JupToken[]> {
     const icon = typeof t.icon === "string" && t.icon.startsWith("https://") && t.icon.length <= 512 ? t.icon : null;
     return {
       id: t.id as string, symbol: plain(String(t.symbol ?? "")).slice(0, 32), name: plain(String(t.name ?? "")).slice(0, 80), icon,
-      decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null, topHoldersPct: finite(obj(t.audit).topHoldersPercentage), change24h: finite(obj(t.stats24h).priceChange), change6h: finite(obj(t.stats6h).priceChange), change1h: finite(obj(t.stats1h).priceChange), change5m: finite(obj(t.stats5m).priceChange),
+      decimals: finite(t.decimals) ?? 0, holderCount: finite(t.holderCount), isVerified: t.isVerified === true, firstPoolMs: Number.isFinite(born) ? born : null, usdPrice: price && price > 0 ? price : null, topHoldersPct: finite(obj(t.audit).topHoldersPercentage), change24h: finite(obj(t.stats24h).priceChange), change6h: finite(obj(t.stats6h).priceChange), change1h: finite(obj(t.stats1h).priceChange), change5m: finite(obj(t.stats5m).priceChange), organicVolume24hUsd: organicVol(obj(t.stats24h)),
       follows: followsOf({ symbol: String(t.symbol ?? ""), tags: Array.isArray(t.tags) ? t.tags.map(String) : [], verified: t.isVerified === true, priceUsd: price }),
     };
   });
@@ -462,7 +467,7 @@ export async function collectFacts(mints: string[], f: Fetch = fetch, known: Jup
     return {
       mint, symbol: plain(jup?.symbol ?? ""), name: plain(jup?.name ?? ""), icon: jup?.icon ?? null, holders: jup?.holderCount ?? null,
       spl: decodeMint(accounts.get(mint) ?? null), pools, jupPriceUsd: jup?.usdPrice ?? null, firstPoolMs: jup?.firstPoolMs ?? null,
-      verified: jup?.isVerified ?? false, topHoldersPct: jup?.topHoldersPct ?? null, follows: jup?.follows ?? null, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
+      verified: jup?.isVerified ?? false, topHoldersPct: jup?.topHoldersPct ?? null, follows: jup?.follows ?? null, organicVolume24hUsd: jup?.organicVolume24hUsd ?? null, copycat: jup ? await soft(mint, isCopycat(jup, f), false) : false,
       busy: busy.has(mint), unchecked: unchecked.has(mint), // after the lookups above: properties are evaluated in order
     };
   }));
