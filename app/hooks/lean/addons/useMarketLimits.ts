@@ -19,7 +19,7 @@ import type { Press } from "@/lib/engine/press";
 import { runPlan } from "@/lib/engine/addons/context";
 import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
-import { depositUnclear, openTradingFlow, type EnableArgs } from "@/lib/engine/addons/views/enable";
+import { depositUnclear, openTradingFlow, REFILL_BUSY, type EnableArgs } from "@/lib/engine/addons/views/enable";
 import { moneyToast } from "@/components/lean/addons/money-toast";
 import { planSettleOthers, withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { planEndMarket } from "@/lib/engine/addons/seat/plans";
@@ -81,9 +81,9 @@ export const MARKET_LIMITS_POLL_MS = 30_000;
  */
 interface MarketRead { items: MarketItem[]; incomplete: boolean; unchecked: boolean; uncheckedKey: string; closedKey: string; /** markets off the list, which only their address opens (asideOf) */ asideKey: string }
 /** one toast for one press: what it is, what the wallet is asked, how it ended. The error still goes to the caller */
-async function told<D extends { onStatus?: (s: string) => void }>(title: string, done: string | ((r: { signature?: string }) => string), d: D, fn: (d: D) => Promise<{ signature?: string }>, /** money may be on its way, whatever the error says */ unclear?: () => boolean) {
+async function told<D extends { onStatus?: (s: string) => void }>(title: string, done: string | ((r: { signature?: string }) => string), d: D, fn: (d: D) => Promise<{ signature?: string }>, /** money may be on its way, although the error does not say so */ unclear?: (e: unknown) => boolean) {
   const t = moneyToast(title);
-  try { const r = await fn({ ...d, onStatus: (s: string) => { d.onStatus?.(s); t.step(s); } }); t.done(typeof done === "string" ? done : done(r), r.signature); return r; } catch (e) { if (unclear?.()) t.fail(friendlyRpcError(e), null); else t.error(e); throw e; }
+  try { const r = await fn({ ...d, onStatus: (s: string) => { d.onStatus?.(s); t.step(s); } }); t.done(typeof done === "string" ? done : done(r), r.signature); return r; } catch (e) { if (unclear?.(e)) t.fail(friendlyRpcError(e), null); else t.error(e); throw e; }
 }
 /** the creator's page has no other line for it: without the toast a deposit that landed, and one that was refused, both said nothing there */
 const openedText = (refill?: boolean) => (r: { signature?: string }): string => (!r.signature ? "The market is open already. Nothing was sent." : refill ? "Your USDC is in your vault." : "Your vault is filled and the market is open.");
@@ -143,7 +143,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
   return {
     items: swr.data?.items, error: swr.error ? friendlyRpcError(swr.error) : null, refresh, look, busy, status, statusTx, statusOf, actionError, overdue: swr.overdue, waiting: swr.waiting, readAt: swr.readAt,
     updateFunding: (cfg) => run("update funding", cfg, (d) => crankRelayFlow(d, cfg), undefined, (r) => ((r as { landed?: boolean }).landed ? "Funding updated" : "No update was due yet. It goes through when the price or the funding is due.")),
-    enableTrading: (a, settle) => run("enable trading", a.market, (d) => told(a.refill ? "Add to your vault" : "Finish opening", openedText(a.refill), d, async (s) => { const r = await openTradingFlow(s, a); return { signature: r?.signatures?.[0], ...r }; }, () => depositUnclear(a.market)), settle, "Trading is open").finally(() => { invalidateReads(); setPressCount((n) => n + 1); }),
+    enableTrading: (a, settle) => run("enable trading", a.market, (d) => told(a.refill ? "Add to your vault" : "Finish opening", openedText(a.refill), d, async (s) => { const r = await openTradingFlow(s, a); return { signature: r?.signatures?.[0], ...r }; }, (e) => depositUnclear(a.market) && !(e instanceof Error && e.message === REFILL_BUSY)), settle, "Trading is open").finally(() => { invalidateReads(); setPressCount((n) => n + 1); }),
     endMarket: (cfgAddress) => run("end the market", cfgAddress, (d) => told("End the market", "The market has ended. Now withdraw.", d, (s) => runPlan(s, "Approve it in your wallet: the market ends for everybody.", () => planEndMarket(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "The market has ended. Now withdraw.").finally(() => setPressCount((n) => n + 1)),
     settleOthers: (cfgAddress) => run("settle open positions", cfgAddress, (d) => told("Settle open positions", "Settled. The page shows what is left.", d, (s) => runPlan(s, "Settling what others left open…", () => planSettleOthers(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "Settled. The page shows what is left.").finally(() => setPressCount((n) => n + 1)),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),

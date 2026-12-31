@@ -114,6 +114,9 @@ describe("a vault that is filled (small-fixes-1231): the creator's page has no o
   it("a refusal is said with its reason; one that may still land is never told that no money moved", async () => {
     await pressed(true, async () => { throw new Error("User rejected the request."); }); expect(said()).toContain("You declined in your wallet."); expect(said()).toContain("No money moved.");
     await pressed(true, async () => { throw new Error(OPEN_NOT_SHOWN); }); expect(said()).toContain("has not shown it yet"); expect(said()).not.toContain("No money moved");
-    unclear.on = true; try { await pressed(true, async () => { throw new Error(REFILL_BUSY); }); expect(said()).toContain("did not take your deposit"); expect(said()).not.toContain("No money moved"); expect(said()).toContain("It may still go through."); } finally { unclear.on = false; }
+    // signed, and the connection broke: the chain may have it
+    unclear.on = true; try { await pressed(true, async () => { throw new Error("fetch failed"); }); expect(said()).toContain("cannot reach"); expect(said()).not.toContain("No money moved"); expect(said()).toContain("It may still go through.");
+      // the network said that it did not take it: not both at once
+      await pressed(true, async () => { throw new Error(REFILL_BUSY); }); expect(said()).toContain("did not take your deposit"); expect(said()).not.toContain("It may still go through"); } finally { unclear.on = false; }
   });
 });
