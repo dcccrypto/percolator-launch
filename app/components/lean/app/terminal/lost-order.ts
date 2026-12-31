@@ -12,15 +12,19 @@ export const lostOrderText = (amount: bigint, buys: boolean, /** beside a positi
   sent ? "The order did not go through." : "The order was not sent.",
   `${sent ? "The page was loaded again before the order finished, and nothing was opened." : "The page was loaded again before the order went out, so nothing was opened."} ${amount > 0n ? (holds ? MONEY_BEHIND : MONEY_WAITS).replace("Your money", `Your ${moneyText(amount)}`) : `Press ${buys ? "Long" : "Short"} to send it.`}`];
 
+const ANSWER_MS = 5_000;
+
 export function useLostOrder(d: Pick<SeatDesk, "of" | "view" | "mayTrade" | "knows" | "confirmed">): void {
   const of = d.of?.split("/").slice(0, 2).join("/") ?? null, v = d.view, capital = v?.account.capital, seq = v?.seat.seq, [tick, setTick] = useState(0), asked = useRef({ at: 0, times: 0, /** when the chain first had nothing */ empty: 0 });
   useEffect(() => {
     const n = of && d.knows ? depositLeft(of) : null; if (!of || !n) return;
     if (asked.current.at !== n.at) asked.current = { at: n.at, times: 0, empty: 0 };
-    let gone = false, t: ReturnType<typeof setTimeout> | undefined;
+    let gone = false, t: ReturnType<typeof setTimeout> | undefined, late: ReturnType<typeof setTimeout> | undefined;
     const look = (ms: number) => { t = setTimeout(() => setTick((x) => x + 1), ms); };
     /* true: the chain has it; false: it answered, and has not; null: it could not be asked */
-    void (n.sigs?.length ? d.confirmed(n.sigs).catch(() => null) : Promise.resolve(false)).then((own) => {
+    const question = n.sigs?.length ? Promise.race([d.confirmed(n.sigs).catch(() => null), new Promise<null>((r) => { late = setTimeout(() => r(null), ANSWER_MS); })]) : Promise.resolve(false); // a node can take a question and never answer it
+    void question.then((own) => {
+      clearTimeout(late);
       // a press made while this was asked has dropped the note, or put its own there: nothing is said of the old one, and the new one stays
       if (gone || depositLeft(of)?.at !== n.at) return;
       const a = asked.current; if (own === false) a.empty ||= performance.now(); else a.empty = 0;
@@ -34,6 +38,6 @@ export function useLostOrder(d: Pick<SeatDesk, "of" | "view" | "mayTrade" | "kno
       }
       dropDeposit(of); if (s === "in") { knownNow(of); const [title, text] = lostOrderText(BigInt(n.amount), n.buys, !!v?.account.positions.length, n.wait !== undefined); say(title, "failed", text); }
     });
-    return () => { gone = true; clearTimeout(t); };
+    return () => { gone = true; clearTimeout(t); clearTimeout(late); };
   }, [of, d.knows, d.mayTrade, v === undefined, capital, seq, tick]); // eslint-disable-line react-hooks/exhaustive-deps
 }
