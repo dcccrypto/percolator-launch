@@ -42,7 +42,9 @@ Most refusals say what to do.
 | "Your … market is not open yet." | Press **Finish launch**. See [launching](launching.md#if-a-launch-stops-half-way) |
 | "Your close ended without a fill" | The price went past your limit, or more than 10 % worse for you than the market's price. Your position, or what is left of it, is still open. Ask again. Until the market's price has caught up, the same can happen again |
 | "This fund cannot take that amount now." | The insurance fund may be nearly emptied. See [staking in the insurance fund](launching.md#staking-in-the-insurance-fund) |
-| You cannot take money out of your vault | Someone still has an open position, or it is the money you started with. See [your vault](launching.md#your-vault-liquidity) |
+| You cannot take money out of your vault | Someone still has an open position, it is the money you started with, or the vault is locked. See [your vault](launching.md#your-vault-liquidity) |
+| "This vault is locked until 7 days after its creator's public notice." | Try again after that date. See [your vault](launching.md#your-vault-liquidity) |
+| "This market has reached its end, so no new positions open." | You can still close yours |
 | "The amount you started with could not be read, …" | Wait, the page asks again on its own |
 
 If something else breaks, tell us at the bottom of the page `/try` (on the home page: **How to try it**). Never send anyone your wallet's secret phrase.

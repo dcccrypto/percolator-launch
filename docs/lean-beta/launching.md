@@ -26,7 +26,7 @@ The page shows the **Vault**. The other three are under **Details**, already fil
 | **Spread** | 1 % to 3 % | Traders pay it on opening. It goes into your vault. **Cannot be changed later** |
 | **Leverage cap** | 2× to 5× | The market never goes above this |
 
-The **Vault** you start with [stays in while the market is open](#your-vault-liquidity).
+When you can take the **Vault** out again: see [your vault](#your-vault-liquidity).
 
 A market opens at 2×. With $5,000 of liquidity it can reach 3×, with $20,000 it can reach 5×. It gets there one step at a time. It falls again at once if the vault drops below that money, and for a few other reasons: see [leverage and size](trading.md#leverage-and-size).
 
@@ -55,6 +55,10 @@ What you choose as **Vault** goes into your market's vault. It is the other side
 
 **Taking it out:** there, choose **Take out** and press **Withdraw**.
 
+**Newer markets lock the vault.** The market's page says whether yours is locked. A locked vault gives nothing back until 7 days after you give public notice on your market's page: not your starting money, not gains, not money added later. The notice cannot be taken back. From the date it sets nobody can open, and the program lets anybody close positions, though this site has no button for that yet. You can take your money out once nobody has a position, so that can be later than the date, **with no time limit**. The market ending does not free it sooner. Your part of the fees is paid out as before.
+
+The next two paragraphs are about markets **without** the lock.
+
 **The money you start with stays in while the market is open.** Only what is above it is offered, so nothing while the vault holds less. It is free once the market has ended, or has had no price for a day. This is a rule of the app; the program does not hold it.
 
 You can take money out only while nobody has an open position on the market. An old price does not stop it. While anyone does, all of it stays in, **with no time limit**. One tiny position is enough, and you cannot close it for them. Records left by finished positions can hold it a few minutes longer; if the page offers **Settle open positions**, press it.
@@ -67,7 +71,7 @@ What you put into the insurance fund at launch is a stake and can be lost like a
 
 Each market has an insurance fund. The vault is the other side of every trade and earns or loses with it; the insurance fund only pays when a trader cannot. The fund pays first when a trader owes more than they have, and it earns a part of the market's trading fees. Anyone can stake test USDC in it, from $1, on the **Stake** page in the menu, or on the market's page under **Insurance fund**: behind **Info** (the list button beside the price), on a phone in the **Vault** tab.
 
-**What it earns:** 16 % of the market's trading fees on a market launched with the split of four parts, 12 % on one launched before, shared by everyone in the fund. The **Stake** page shows each market's share. A yearly figure there is the past 7 days, not a promise. A market keeps the split it was made with. Nothing is promised: with no trading there are no fees. A fund of a market that has ended, or one with almost nothing in it, gets no share.
+**What it earns:** 16 % of the market's trading fees on a market launched with the split of four parts, 12 % on one launched before, shared by everyone in the fund. The **Stake** page shows each market's share. A yearly figure there is the past 7 days, not a promise. A market keeps the split it was made with. Nothing is promised: with no trading there are no fees. A fund with almost nothing in it gets no share.
 
 **What it can lose:** all of it. A crash can take the whole fund. How much survives depends on a service that closes broke accounts within seconds. We run one; nothing on chain makes sure of it. If losses use up the fund, the market closes.
 
@@ -77,9 +81,9 @@ Each market has an insurance fund. The vault is the other side of every trade an
 
 - Until you take it out, it still pays losses.
 - **If you launched the market,** what you first put in stays in while the market runs, and after it ends until it is settled or no position is open. After a day without a price, with no position open, you can ask for it. What your stake is worth above it you can ask for as anyone does. This is a rule of this site for now; the program does not hold it.
-- What it gains after you ask is not paid with it. To keep the gain, press **Keep staking** and ask again later.
+- Until the market is settled, a request pays at most what your stake was worth when you asked, fees that waited then included. To keep the gain, press **Keep staking** and ask again later.
 - A request does not run out. Someone who has waited can leave at any moment, also just before a loss they see coming. That loss then falls on those who stayed.
 
-**A late staker can take a part of fees that wait.** Fees collect in the market until someone sends them on, and anyone can do that. Whoever is in the fund at that moment gets a part. So someone can stake while fees wait, send them on, ask back at once, and leave after the waiting time with a part of fees that built up before they came. A loss during that wait would hit them too. While somebody waits to withdraw, their amount is fixed: fees that arrive meanwhile stay for those who leave later.
+**A late staker can take a part of fees that wait.** Fees collect in the market until someone sends them on, and anyone can do that. Whoever is in the fund at that moment gets a part. So someone can stake while fees wait, send them on, ask back at once, and leave after the waiting time with a part of fees that built up before they came. A loss during that wait would hit them too. While the market runs, that amount is also the most a waiting request pays: later fees above it stay for the others.
 
 **A nearly emptied fund may refuse deposits.** After a near total loss the app may say it cannot take your amount. Such a fund can also earn nothing until much more money is in it.
