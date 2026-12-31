@@ -81,4 +81,29 @@ describe("market figures", () => {
     for (let e: HTMLElement | null = funding; e; e = e.parentElement) expect(e.className).not.toMatch(/overflow-(x-)?(auto|scroll)/);
     for (const id of ["lean-index", "lean-volume"]) expect(screen.queryByTestId(id)).toBeNull();
   });
+  it("the header shows the 24 h high / low between funding and the vault", () => {
+    day.stats = { last: 50_010, change24h: 1.5, high24h: 51_000, low24h: 49_000 };
+    render(<MarketBar it={item()} list={[]} nameOf={() => "BTC"} />);
+    const range = screen.getByTestId("lean-day-range");
+    expect(range.textContent).toBe("$51,000.00 / $49,000.00");
+    expect(range.previousElementSibling?.textContent).toBe("24h high / low");
+    expect((range.closest("[title]") as HTMLElement).title).toBe("The highest and lowest price of the last 24 h");
+    expect(screen.getByTestId("lean-funding").compareDocumentPosition(range) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(range.compareDocumentPosition(screen.getByTestId("lean-pool")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+  it("the header's 24 h high / low is a dash unless both are known; a zero is not a price", () => {
+    render(<MarketBar it={item()} list={[]} nameOf={() => "BTC"} />);
+    expect(text("lean-day-range")).toBe("–");
+    for (const st of [{ last: 50_010, change24h: 1.5, high24h: 51_000, low24h: undefined }, { last: 50_010, change24h: 1.5, high24h: undefined, low24h: 49_000 }, { last: 50_010, change24h: 1.5, high24h: 51_000, low24h: 0 }]) {
+      cleanup(); day.stats = st as never; render(<MarketBar it={item()} list={[]} nameOf={() => "BTC"} />);
+      expect(text("lean-day-range")).toBe("–");
+    }
+  });
+  it("a token's header range is the high and low of its bars, per token", () => {
+    const now = Date.now(), b = (h: number, close: number, high = close, low = close) => ({ timestamp: now - h * 3_600_000, open: close, high, low, close, volume: 1 });
+    bars.rows = [b(25, 0.002), b(20, 0.004, 0.005, 0.0015), b(2, 0.003)];
+    render(<MarketBar it={item({ mint: "Mint", unitExp: -9, asset: "1000X" } as never)} list={[]} nameOf={() => "X"} />);
+    expect(text("lean-day-range")).toBe("$0.005 / $0.0015");
+    bars.rows = [];
+  });
 });
