@@ -107,7 +107,7 @@ describe("creator fees on My markets", () => {
   });
   it("the wallet's sums count only what is paid to the wallet, not what goes into the liquidity, whichever market comes first", () => {
     for (const list of [[four(0n, 0n, 4_000_000n, 500_000n), of(2_000_000n, 1_000_000n)], [of(2_000_000n, 1_000_000n), four(0n, 0n, 4_000_000n, 500_000n)]]) {
-      render(<Page list={list} />); expect(screen.getByTestId("earnings-total").textContent).toContain("A part of the trading fees comes to your wallet");
+      render(<Page list={list} />); expect(screen.getByTestId("earnings-total").textContent).toContain("A part of the trading fees is sent to your wallet");
       expect(screen.getByTestId("earnings-total-claimed").textContent).toBe("$1.00"); expect(screen.getByTestId("earnings-total-claimable").textContent).toBe("$2.00"); cleanup();
     }
   });
