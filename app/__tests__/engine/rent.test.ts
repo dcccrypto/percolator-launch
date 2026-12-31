@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { rentFor, rentFloor, resetRentCache } from "@/lib/engine/rent";
+import { Keypair } from "@solana/web3.js";
+import { balanceAt, lamportsSaid, rentFor, rentFloor, resetRentCache } from "@/lib/engine/rent";
 
 const conn = (f: (n: number) => Promise<number>) => ({ getMinimumBalanceForRentExemption: vi.fn(f) });
 
@@ -32,11 +33,56 @@ describe("rentFor: web3.js returns 0 on an RPC error; a 0-lamport createAccount 
     expect(await rentFor(conn(async () => -5), 100)).toBe(rentFloor(100));
   });
 
-  it("a good answer is kept for the session (no second RPC call)", async () => {
+  it("the chain's answer under the app's own rate is taken as it is (devnet, 31 Dec: 2,575 a byte)", async () => {
+    expect(await rentFor(conn(async () => 332_175), 1)).toBe(332_175);
+  });
+
+  it("a balance that is below nothing or not a whole number is refused; a good one is passed on", async () => {
+    const at = Keypair.generate().publicKey;
+    for (const v of [-1, 0.5, NaN, Infinity]) expect(() => lamportsSaid(v, at)).toThrow(/ask another node/);
+    expect(await balanceAt({ getBalance: async () => 7 }, at, "confirmed")).toBe(7);
+  });
+
+  // one row for each line of the table: what one node says for 1 byte, and whether it is kept. The band is 2,575 to 5,080 a byte of (size + 128)
+  const LOW = 129 * 2_575, HIGH = 129 * 5_080;
+  it.each([
+    ["the chain's own price", LOW, LOW, true],
+    ["the app's own figure", HIGH, HIGH, true],
+    ["between the two", 500_000, 500_000, true],
+    ["just under the chain's price", LOW - 1, HIGH, false],
+    ["far under it", 5, HIGH, false],
+    ["a fraction inside the band", 400_000.5, HIGH, false],
+    ["just over the app's figure", HIGH + 1, HIGH, false],
+    ["a node with the price of before (6,960)", 129 * 6_960, HIGH, false],
+  ])("%s", async (_, answer, used, kept) => {
+    const c = conn(async () => answer as number);
+    expect(await rentFor(c, 1)).toBe(used);
+    expect(c.getMinimumBalanceForRentExemption).toHaveBeenCalledTimes(1);
+    c.getMinimumBalanceForRentExemption.mockResolvedValueOnce(LOW + 10);
+    expect(await rentFor(c, 1)).toBe(kept ? used : LOW + 10);
+  });
+
+  it("a kept answer is asked again after a minute", async () => {
+    vi.useFakeTimers();
     const c = conn(async () => 1_030_000);
     expect(await rentFor(c, 272)).toBe(1_030_000);
+    await vi.advanceTimersByTimeAsync(59_000);
     expect(await rentFor(c, 272)).toBe(1_030_000);
     expect(c.getMinimumBalanceForRentExemption).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(await rentFor(c, 272)).toBe(1_030_000);
+    expect(c.getMinimumBalanceForRentExemption).toHaveBeenCalledTimes(2);
+  });
+
+  it("a node that says nothing is not waited for, and nothing of it is kept", async () => {
+    vi.useFakeTimers();
+    const c = conn(() => new Promise<number>(() => {}));
+    const got = rentFor(c, 1);
+    await vi.advanceTimersByTimeAsync(4_001);
+    expect(await got).toBe(HIGH);
+    c.getMinimumBalanceForRentExemption.mockResolvedValueOnce(LOW);
+    expect(await rentFor(c, 1)).toBe(LOW);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("the fallback is never below the cluster's rent for the sizes the launcher funds (devnet: market 464 B = 1,524,400; record 272 B = 1,030,000), so a fallback account is never short", () => {
@@ -45,10 +91,12 @@ describe("rentFor: web3.js returns 0 on an RPC error; a 0-lamport createAccount 
   });
 });
 
-describe("every engine createAccount funds through rentFor", () => {
-  const walk = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : p.endsWith(".ts") ? [p] : []; });
-  it("no engine file calls getMinimumBalanceForRentExemption directly (web3.js answers 0 on an RPC error)", () => {
-    const bad = walk(join(__dirname, "../../lib/engine")).filter((f) => !f.endsWith("rent.ts") && /getMinimumBalanceForRentExemption\(/.test(readFileSync(f, "utf8")));
-    expect(bad).toEqual([]);
+describe("every place asks for rent through rentFor", () => {
+  const walk = (d: string): string[] => readdirSync(d).flatMap((f) => { const p = join(d, f); return statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(p) ? [p] : []; });
+  // app/api/mobile: the mobile app is dropped, its route is as it was
+  it("no file asks a node for rent directly (web3.js answers 0 on an RPC error)", () => {
+    const root = join(__dirname, "../.."), files = ["app", "components", "hooks", "lib"].flatMap((d) => walk(join(root, d)));
+    const bad = files.filter((f) => !f.endsWith("lib/rent-read.ts") && !f.includes("/api/mobile/") && readFileSync(f, "utf8").split("\n").some((l) => !/^\s*(\*|\/\/)/.test(l) && /getMinimumBalanceForRentExempt(ion|Mint)?\(/.test(l)));
+    expect(bad.map((f) => f.slice(root.length + 1))).toEqual([]);
   });
 });

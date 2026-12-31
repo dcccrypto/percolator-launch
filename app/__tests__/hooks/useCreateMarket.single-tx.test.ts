@@ -34,6 +34,8 @@ const h = vi.hoisted(async () => {
   };
 });
 
+// these rows pin what is sent, byte for byte, with the rent the fake node states; which answers are taken is rent.test.ts
+vi.mock("@/lib/rent-read", async (o) => ({ ...(await o<object>()), rentFor: (c: { getMinimumBalanceForRentExemption(n: number): Promise<number> }, n: number) => c.getMinimumBalanceForRentExemption(n) }));
 vi.mock("@/lib/tx", async (orig) => {
   const s = await h;
   return {

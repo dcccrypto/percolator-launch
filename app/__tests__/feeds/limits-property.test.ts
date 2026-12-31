@@ -67,7 +67,7 @@ async function run(seed: number, servers: Instance[], rough = false): Promise<{ 
     if (dt >= MIN) behind = copy();
   }
   // whatever happened: each start cost the admin a ticket (and a wake its two marks), never a feed's rent
-  expect(c.spent, `lamports the admin gave away, seed ${seed}`).toBeLessThanOrEqual(3 * 129 * 6_960 * c.sent.length);
+  expect(c.spent, `lamports the admin gave away, seed ${seed}`).toBeLessThanOrEqual(3 * 129 * 5_080 * c.sent.length);
   return out;
 }
 
