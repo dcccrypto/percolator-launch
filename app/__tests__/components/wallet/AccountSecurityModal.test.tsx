@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { PRIVY_NOT_READY, PrivyBridgeContext, type PrivyBridgeValue } from "@/hooks/usePrivyBridge";
 import { AccountSecurityModal, clearChartSettings } from "@/components/wallet/AccountSecurityModal";
+import { __setEngineForTest } from "@/lib/engine/config";
 
 const h = vi.hoisted(() => ({
   user: null as unknown,
@@ -97,6 +98,23 @@ describe("AccountSecurityModal", () => {
     open();
     const link = await within(screen.getByTestId("account-referral")).findByRole("link", { name: "waitlist page" });
     expect(link.getAttribute("href")).toBe("https://percolator.trade/waitlist");
+  });
+
+  describe("on the Lean engine", () => {
+    beforeEach(() => __setEngineForTest("lean"));
+    afterEach(() => __setEngineForTest(null));
+    it("without a code there is no referral row and no word of a waitlist", async () => {
+      fetchRef(null);
+      open();
+      await act(async () => {});
+      expect(screen.queryByTestId("account-referral")).toBeNull();
+      expect(document.body.textContent).not.toMatch(/waitlist/i);
+    });
+    it("a code that is here is shown as before", async () => {
+      fetchRef("PERC7Q");
+      open();
+      expect(await within(await screen.findByTestId("account-referral")).findByText("PERC7Q")).toBeTruthy();
+    });
   });
 
   it("Connect X starts Privy's X link flow; only a failure before the redirect (a rejection) is shown", async () => {

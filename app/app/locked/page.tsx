@@ -11,8 +11,6 @@ import { lockedCopy, PLAYGROUND_CHECK_SPOT_URL } from "@/lib/locked-copy";
  */
 
 export const metadata: Metadata = {
-  title: "Devnet v2 — waitlist access",
-  description: "Devnet v2 is open to the first 1,000 on the Percolator waitlist.",
   robots: { index: false, follow: false },
 };
 

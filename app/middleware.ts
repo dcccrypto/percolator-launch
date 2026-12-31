@@ -35,6 +35,8 @@ import { askStore, limitStore, STORE_TIMEOUT_MS } from "@/lib/limit-store";
 import { BLOCKED_SLAB_ADDRESSES } from "@/lib/blocklist-edge";
 import { parseBlocklist, isIpBlocked } from "@/lib/ip-blocklist";
 import { gateDecision, LOCKED_PATH, SESSION_COOKIE } from "@/lib/playground-gate";
+import { gateEnabled } from "@/lib/playground-access";
+import { isLeanEngine } from "@/lib/engine/config";
 import { normalizeAddress } from "@/lib/chart/ws-guards";
 import { trustedProxyDepth } from "@/lib/trusted-proxy-depth";
 import { resolveClientIp } from "@/lib/middleware-client-ip";
@@ -487,6 +489,15 @@ export async function middleware(request: NextRequest, event?: { waitUntil(p: Pr
         headers: { "Content-Type": "application/json" },
       });
     }
+  }
+
+  // ── Open devnet: the pages of the waitlist lead to the home page (with the lock on, they stay) ──
+  if (isLeanEngine() && !gateEnabled() && (request.nextUrl.pathname === LOCKED_PATH || request.nextUrl.pathname === "/enter")) {
+    const res = NextResponse.redirect(new URL("/", request.url), { status: 303 });
+    res.headers.set("Cache-Control", "no-store");
+    res.headers.set("Referrer-Policy", "no-referrer"); // an old link carries its token in the address
+    addSecurityHeaders(res);
+    return res;
   }
 
   // ── Devnet v2 waitlist lock (PLAYGROUND_GATE_ENABLED) ─────────────────────
