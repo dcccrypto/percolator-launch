@@ -11,6 +11,7 @@ import { freeOf } from "./seat/free";
 import { gainStuck } from "./held";
 import { standOf, waysOut } from "./seat/way-out";
 import { readLimitsInput } from "./views/rc";
+import { asPaid } from "./settled-stake";
 
 const { poolOrders: PO } = companions;
 type Unread = () => void;
@@ -48,6 +49,6 @@ export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: 
   const pools = await many(ctx, rows.map((r) => r.data.pool)), at = rows.flatMap((r, i) => {
     try { const p = parseInsPool(Buffer.from(pools[i]!.data)); return p.poolKind === 1 && p.percolator.equals(core) && ours(ctx, p.dex) ? [r.address] : []; } catch { if (r.data.shares > 0n) unread(); return []; }
   });
-  const out = await Promise.all(at.map(async (key) => { try { return [(await readStake(conn, { core, dex: ctx.lean.deployment.dex, insuranceModule }, key)).stake]; } catch (e) { if (!/account not found/.test(String((e as Error)?.message))) unread(); return []; } }));
+  const out = await Promise.all(at.map(async (key) => { try { return [await asPaid(ctx, (await readStake(conn, { core, dex: ctx.lean.deployment.dex, insuranceModule }, key)).stake)]; } catch (e) { if (!/account not found/.test(String((e as Error)?.message))) unread(); return []; } }));
   return out.flat().filter((s) => s.receipt.shares > 0n);
 }

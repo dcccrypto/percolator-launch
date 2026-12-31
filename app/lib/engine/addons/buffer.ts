@@ -13,6 +13,7 @@ import { errorCodeOf } from "../send";
 import { knowsAsked } from "../stopped";
 import { MAX_TX_BYTES, planWireSize } from "./views/enable";
 import { planPayoutFirst } from "./launcher/earnings";
+import { asPaid } from "./settled-stake";
 
 export type { PoolView, StakeView };
 const keys = (ctx: AddonsContext): PoolPrograms => { const d = ctx.lean.deployment; return { core: d.programs.percolator, dex: d.dex, insuranceModule: d.programs.insuranceModule }; };
@@ -122,7 +123,7 @@ const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { m
  * gain it is less than the shares are worth (`gainLeft`), and that is no reason to refuse. `shown`: the amount on the button; for clearly less than that nothing is sent.
  */
 export async function planBufferTake(ctx: AddonsContext, a: At & { shown?: bigint }): Promise<EnginePlan> {
-  const k = keys(ctx), { mint } = await ctx.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner), { stake } = await readStake(ctx.conn, k, a.receipt), { payout } = quotePayout(stake);
+  const k = keys(ctx), { mint } = await ctx.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner), stake = await asPaid(ctx, (await readStake(ctx.conn, k, a.receipt)).stake), { payout } = quotePayout(stake);
   if (a.shown !== undefined && payout < lessOne(a.shown)) throw new Error(paysLess(payout, a.shown));
   return { label: "withdraw from the insurance fund", signers: [], instructions: [
     createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), ...(await poolWithdrawIxs(ctx.conn, k, { receipt: a.receipt, owner: a.owner, destToken: dest, minPayout: lessOne(payout) })),
