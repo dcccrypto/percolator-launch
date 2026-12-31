@@ -1,6 +1,6 @@
 "use client";
 /** Tokens traded a lot today that can have a market and have none (F34). The create page picks one, the start page launches one. Only what is known of a token is shown. */
-import { type FC, type ReactNode } from "react";
+import { type FC, type ReactNode, useRef } from "react";
 import useSWR from "swr";
 import { Card, Figure, Rows } from "../kit";
 import { TokenIcon } from "./TokenPicker";
@@ -30,7 +30,9 @@ const ShortHeads: FC<{ compact: boolean }> = ({ compact }) => (
 
 export const TrendingTokens: FC<{ hasMarket: (mint: string) => boolean; /** the button of a row */ action: (t: TokenResult) => ReactNode; most?: number; /** fewer words: the create page */ compact?: boolean }> = ({ hasMarket, action, most = 6, compact = false }) => {
   const found = useSWR("qualifying-tokens", () => qualifyingTokens(), { revalidateOnFocus: false, dedupingInterval: 60_000, refreshInterval: 60_000 });
-  const tokens = (found.data ?? []).filter((t) => t.check.status === "ok" && !hasMarket(t.mint)).slice(0, most);
+  // a later look that fails or says nothing is not taken over a list that is on the page (the client gives an empty one for both)
+  const kept = useRef<TokenResult[]>([]); if (found.data?.length) kept.current = found.data;
+  const tokens = (found.data?.length ? found.data : kept.current).filter((t) => t.check.status === "ok" && !hasMarket(t.mint)).slice(0, most);
   if (!found.isLoading && !tokens.length) return null;
   return (
     <Card testid="start-qualifying" title={compact ? "Trending" : "Trending tokens without a market"}>
