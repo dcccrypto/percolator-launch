@@ -18,7 +18,7 @@ vi.mock("@percolator/lean", async (o) => { const m = await o<typeof import("@per
   riskController: { ...m.companions.riskController, assertCfgBound: () => {}, parseRiskCfg: (b: Buffer) => ({ rcLong: b.readBigUInt64LE(0), rcShort: 0n }) },
   riskExit: { ...m.companions.riskExit, worthOf: (_: unknown, l: { rawBasis: bigint }) => l.rawBasis },
   poolOrders: { ...m.companions.poolOrders, seatFields: (_: unknown, i: { data: Uint8Array }) => ({ wallet: new PublicKey(i.data.slice(0, 32)), portfolio: new PublicKey(i.data.slice(32, 64)), rcfg: CFG }) } } }; });
-import { HOLDERS_UNREAD, NOBODY_LEFT, NONE_TAKEN, NOT_CLOSED_YET, planCloseHolders, readHolders } from "@/lib/engine/addons/views/closing";
+import { HOLDERS_UNREAD, NOBODY_LEFT, NONE_TAKEN, NOT_ALL_TRIED, NOT_CLOSED_YET, planCloseHolders, readHolders } from "@/lib/engine/addons/views/closing";
 import { closingLine, closingOf, lockDate, lockDay } from "@/lib/engine/addons/views/lock";
 import { isOver } from "@/lib/engine/addons/views/market-order";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
@@ -103,6 +103,13 @@ describe("the close that anybody may send", () => {
     seat(9, [100n, 100n, "refused", 60n]); const p = await plan(); expect([p.closes, p.instructions.length, s.sims.length]).toEqual([4, 2, 4]);
   });
   it("when the program closes nobody, nothing is sent and that is said", async () => { seat(1, [100n, 100n]); await expect(plan()).rejects.toThrow(NONE_TAKEN); expect(s.sims).toHaveLength(2); });
+  it("when the largest have to wait, the next ones are tried before it says that none can be closed", async () => {
+    seat(9, [100n, 100n, 100n, 100n, 100n, 60n]); const p = await plan(); expect([p.closes, seats(p), p.instructions.length, s.sims.length]).toEqual([2, 2, 1, 6]);
+    expect([9, 12].map((i) => p.instructions[0]!.keys[i - 1]!.pubkey.toBase58())).toEqual([7, 8].map((i) => world.list[i]!.address.toBase58()));
+  });
+  it("one press asks the node for twelve test runs at the most, and does not say that none can be closed when it did not try them all", async () => {
+    seat(60, Array(40).fill(100n)); await expect(plan()).rejects.toThrow(NOT_ALL_TRIED); expect(s.sims).toHaveLength(12);
+  });
   it("nothing before the date, without a notice, or by a clock that cannot be read: not even a test run", async () => {
     seat(2, [0n]); world.now = NOW - 1n; await expect(plan()).rejects.toThrow(NOT_CLOSED_YET); world.now = null; await expect(plan()).rejects.toThrow(NOT_CLOSED_YET); world.now = NOW; world.end = null; await expect(plan()).rejects.toThrow(NOT_CLOSED_YET); expect(s.sims).toHaveLength(0);
   });
