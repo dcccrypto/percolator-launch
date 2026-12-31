@@ -55,7 +55,7 @@ What you choose as **Vault** goes into your market's vault. It is the other side
 
 **Taking it out:** there, choose **Take out** and press **Withdraw**.
 
-**Newer markets lock the vault.** The market's page says whether yours is locked. A locked vault gives nothing back until 7 days after you give public notice on your market's page: not your starting money, not gains, not money added later. The notice cannot be taken back. From the date it sets nobody can open, and the program lets anybody close positions, though this site has no button for that yet. You can take your money out once nobody has a position, so that can be later than the date, **with no time limit**. The market ending does not free it sooner. Your part of the fees is paid out as before.
+**Newer markets lock the vault.** The market's page says whether yours is locked. A locked vault gives nothing back until 7 days after you give public notice on your market's page: not your starting money, not gains, not money added later. The notice cannot be taken back. From the date it sets nobody can open, and anybody can close the positions that are left: our keeper does, and your market's page lists them with a button. You can take your money out once nobody has a position. That usually takes minutes. While the token's price runs away from the market's it can take up to a day; from then on positions are closed however far apart the two are. If no price comes at all, the market has to end first. The market ending does not free it sooner. Your part of the fees is paid out as before.
 
 The next two paragraphs are about markets **without** the lock.
 

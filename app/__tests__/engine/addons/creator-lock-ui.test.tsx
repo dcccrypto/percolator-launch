@@ -42,7 +42,7 @@ describe("the panel", () => {
     await open({ end: null, ended: false, now: NOW });
     expect(q("lpw-submit")).toBeNull(); expect(q("lpw-amount")).toBeNull(); expect(q("lpw-start")).toBeNull();
     fireEvent.click(q("lpw-give-notice")!); expect(notice).not.toHaveBeenCalled();
-    expect(q("lpw-notice-ask")!.textContent).toMatch(/cannot be taken back\. On .*January 2027.* trading on this market ends\. You can withdraw once nobody has a position, which can take longer\. From that date anybody may close them: our keeper tries to, and there is a button for it on your market's page\./);
+    expect(q("lpw-notice-ask")!.textContent).toMatch(/cannot be taken back\. On .*January 2027.* trading on this market ends\. You can withdraw once nobody has a position, which can take longer\. From that date anybody may close them: our keeper does, and there is a button for it on your market's page\. .* From a day after the date it works however fast the token's price moves/);
     fireEvent.click(q("lpw-notice-no")!); expect(q("lpw-notice-ask")).toBeNull(); expect(notice).not.toHaveBeenCalled();
     fireEvent.click(q("lpw-give-notice")!); fireEvent.click(q("lpw-notice-yes")!); expect(notice).toHaveBeenCalledWith(CFG);
   });
