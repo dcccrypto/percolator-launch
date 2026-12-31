@@ -187,7 +187,7 @@ describe("the creator's part of a payout", () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));
     (w.ctx.conn as unknown as Record<string, unknown>).getTokenAccountsByOwner = () => new Promise(() => {});
     vi.useFakeTimers();
-    try { const r = w.claim(); await vi.advanceTimersByTimeAsync(5_000); const a = await r; expect(a.no).toBeNull(); expect(a.into!.toBase58()).toBe(FIRST); } finally { vi.useRealTimers(); }
+    try { const r = w.claim(); await vi.advanceTimersByTimeAsync(8_000); const a = await r; expect(a.no).toBeNull(); expect(a.into!.toBase58()).toBe(FIRST); } finally { vi.useRealTimers(); }
   });
   it("a stake does not depend on the creator's accounts: when none of them can take the payout, none goes in front", async () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));
@@ -242,7 +242,9 @@ describe("a node that does not answer for the creator's fee account", () => {
       let stake: unknown = "still waiting", claim = "still waiting";
       void planPayoutFirst(w.ctx, { market: w.market, payer }).then((p) => { stake = p; }, (e: Error) => { stake = e.message; });
       void planClaim(w.ctx, { record: w.record, payer }).then(() => { claim = "built"; }, (e: Error) => { claim = e.message; });
-      await vi.advanceTimersByTimeAsync(5_000);
+      await vi.advanceTimersByTimeAsync(7_999);
+      expect([stake, claim]).toEqual(["still waiting", "still waiting"]);
+      await vi.advanceTimersByTimeAsync(1);
       // what goes on without it is the press's word: a deposit does, a way out does not (buffer-exits.test)
       expect(stake).toMatch(/did not answer/);
       expect(claim).toMatch(/did not answer/);
@@ -250,7 +252,7 @@ describe("a node that does not answer for the creator's fee account", () => {
   });
 });
 
-/** the app's own RPC route answers a rate refusal with "ask again in 5 s", and the queue waits that long and up to 1.5 s more: a read that waited only 5 s could never be asked twice */
+/** the app's own RPC route answers a rate refusal with "ask again in 5 s", and the queue waits that long and up to 1.5 s more: the read's limit leaves room for that */
 describe("one refused request in front of the creator's fee account", () => {
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
   it("is asked again and its answer still counts", async () => {
