@@ -63,7 +63,7 @@ export const ONE_OWNER_LINE = "One owner (a multisig) holds most of the pool tha
 export const NAMED_POOL_LINE = "One owner or a few hold most of a pool behind this price, and could empty it.";
 export const oneOwnerLine = (mint?: string): string => (!mint || mint === "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv" ? ONE_OWNER_LINE : NAMED_POOL_LINE);
 /** what the look at a pool's owners does and does not find (feeds/owners.ts): a creator reads it before a launch, a trader where the price comes from */
-export const POOL_LOOK_LINE = "We check that no single owner, and no three together, could empty the pool behind this price as it stands when we look. Somebody who splits a share over several wallets is not found, and could still stop or push the price.";
+export const POOL_LOOK_LINE = "We check that no single owner, and no three together, could empty the pool behind this price as it stands when we look. The owners of a DLMM pool are not checked. Somebody who splits a share over several wallets is not found, and could still stop or push the price.";
 const SHORT: Record<PriceCheck, string> = { far: "price is catching up", old: "no fresh price", "no-price": "no price", halted: "paused", cap: "full", ended: "ending", asleep: "price is waking up" };
 
 /** The price on chain is old. The price servers may still have one, and then a close fills at once (an ask lapses after PUSH_LIFE, or ASK_LIFE on a Pyth market); with the token's pools drained nobody has, and nothing fills. The SDK's "You can close, not open" is not true then */

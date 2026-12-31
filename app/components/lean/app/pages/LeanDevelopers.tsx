@@ -70,7 +70,7 @@ export default function LeanDevelopers() {
           </ul>
         </Card>
         <Card title="SDK" testid="lean-dev-sdk" pad>
-          <p className="text-soft">TypeScript client: <code className="fig text-ink">@percolator/lean</code>, with the program ids above. Beta on a test network, not audited.</p>
+          <p className="text-soft">TypeScript client: <code className="fig text-ink">@percolator/lean</code>, used with the program ids above. It is not on npm yet: <a className="text-act underline" href="https://github.com/dcccrypto/percolator-sdk/tree/rw/core-rewrite/lean" target="_blank" rel="noreferrer">take it from its source</a>. Beta on a test network, not audited.</p>
         </Card>
       </DeploymentGate>
     </Page>

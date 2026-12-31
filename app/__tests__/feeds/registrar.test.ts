@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Keypair, SendTransactionError } from "@solana/web3.js";
+import { Keypair, SendTransactionError, SystemProgram, type Connection } from "@solana/web3.js";
 import { resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
 import { readFeedLog, resetFeedLog } from "@/lib/feeds/feed-log";
 import { deriveFeedKey, emptiable, readAdmin, CHECKING, KEPT_STAYS, OWNERS_UNREAD, OWNERS_WAIT_MS, registerFeed as ask, resetRegistrar, WARM_EVERY_MS, WARM_PER_IP, warmFeed, type Deps } from "@/lib/feeds/registrar";
@@ -8,10 +8,11 @@ import { createFeedTx, deriveFeedLog, policyHash, wakeFeedTx } from "@/lib/feeds
 import { RULES, seenBy, type PoolFact, type RuleConfig, type Stays } from "@/lib/feeds/rules";
 import { namedPools } from "@/lib/feeds/by-name";
 import { feedEventsInMemo, FLAGS, memoText, type FeedEvent } from "@/lib/feeds/user-policy";
+import { resetRentCache } from "@/lib/engine/rent";
 import { Chain, FEED_RENT, HOUR, NOW, World, key } from "./world";
 
 let w: World, c: Chain, t = NOW;
-beforeEach(() => { resetCollectCache(); resetFeedLog(); resetRegistrar(); w = new World(); c = new Chain(); t = NOW; c.now = () => t; });
+beforeEach(() => { resetRentCache(); resetCollectCache(); resetFeedLog(); resetRegistrar(); w = new World(); c = new Chain(); t = NOW; c.now = () => t; });
 const deps = (o: Partial<Deps> = {}): Deps => ({ conn: c.conn, admin: c.admin, ids: { program: c.program, set: c.set }, send: c.send, fetch: w.fetch, now: () => t, ...o });
 /** a caller who pays: the rent is at the address before the server is asked */
 const registerFeed: typeof ask = (d, mint, ip, quote) => { c.fund(mint); return ask(d, mint, ip, quote); };
@@ -31,6 +32,17 @@ describe("creating a feed", () => {
     expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.f)).toEqual([feed]);
     expect(await registerFeed(deps(), mint, "1.1.1.1")).toMatchObject({ status: "ready", feed, oiCapUsd: 200 });
     expect(c.sent).toHaveLength(1);
+  });
+  it.each([["nothing", 0], ["a huge figure", 1e12]])("the node answers the rent question with %s: a start pays its ticket the app's own rate", async (_, said) => {
+    const { mint } = w.add({ pools: [{ liq: 150_000 }] }), conn = { ...c.conn, getMinimumBalanceForRentExemption: async () => said } as unknown as Connection;
+    expect(await registerFeed(deps({ conn }), mint, "1.1.1.1")).toMatchObject({ status: "created" });
+    expect(c.sent[0]!.tx.instructions.filter((i) => i.programId.equals(SystemProgram.programId) && i.data.readUInt32LE(0) === 2).map((i) => Number(i.data.readBigUInt64LE(4)))).toEqual([129 * 5_080]);
+  });
+  it("a balance below nothing for the address of a feed is refused: nobody is asked to pay for it", async () => {
+    const { mint } = w.add({ pools: [{ liq: 150_000 }] });
+    c.fund(mint, -5_000_000_000);
+    await expect(ask(deps(), mint, "1.1.1.1")).rejects.toThrow(/ask another node/);
+    expect(c.sent).toHaveLength(0);
   });
   it("offers 2 % instead of 1 % for a wild day, a young token or unknown price history, and asks for the history only when the age does not settle it", async () => {
     const quoted = async (bars: number[][] | "down" | undefined, ageH = 1000) => {
@@ -70,7 +82,7 @@ describe("creating a feed", () => {
     c.accounts.get(feed)!.lamports = FEED_RENT + 5;
     expect(await ask(deps(), mint, "a", true)).toMatchObject({ status: "unfunded", lamports: 0 }); // a quote never starts it
     expect((await ask(deps(), mint, "a")).status).toBe("created");
-    expect(c.spent).toBe((1 + 128) * 6_960); // the ticket
+    expect(c.spent).toBe((1 + 128) * 5_080); // the ticket
   });
   it("the feed carries the cap, and a later quote never offers more than it", async () => {
     const { mint } = w.add({ pools: [{ liq: 5_000_000 }] });

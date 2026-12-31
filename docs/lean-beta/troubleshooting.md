@@ -7,7 +7,7 @@ Most refusals say what to do.
 | What you see | What to do |
 |---|---|
 | The wallet does not connect, or balances look empty | Set your wallet to **devnet** |
-| "Your wallet is set to another network." | Switch it to devnet in the wallet's settings ([how](README.md#1-get-a-wallet-and-put-it-on-devnet)), then connect again |
+| "Your wallet is on Mainnet. …" | Switch it to devnet in the wallet's settings ([how](README.md#1-get-a-wallet-and-put-it-on-devnet)), then connect again |
 | On a phone your wallet is not in the list | Press **Connect wallet**, then **Open in Phantom** or **Open in Solflare** |
 | "The network is busy. Still trying." or "Some prices or balances are taking long to load" | Wait, the page goes on by itself |
 | Your position is not on the page yet, or a part of the page is empty or grey | On a slow line that can take up to a minute. Your position stands |
@@ -42,7 +42,9 @@ Most refusals say what to do.
 | "Your … market is not open yet." | Press **Finish launch**. See [launching](launching.md#if-a-launch-stops-half-way) |
 | "Your close ended without a fill" | The price went past your limit, or more than 10 % worse for you than the market's price. Your position, or what is left of it, is still open. Ask again. Until the market's price has caught up, the same can happen again |
 | "This fund cannot take that amount now." | The insurance fund may be nearly emptied. See [staking in the insurance fund](launching.md#staking-in-the-insurance-fund) |
-| You cannot take money out of your vault | Someone still has an open position, or it is the money you started with. See [your vault](launching.md#your-vault-liquidity) |
+| You cannot take money out of your vault | Someone still has an open position, it is the money you started with, or the vault is locked. See [your vault](launching.md#your-vault-liquidity) |
+| "This vault is locked until 7 days after its creator's public notice." | Try again after that date. See [your vault](launching.md#your-vault-liquidity) |
+| "This market has reached its end, so no new positions open." | You can still close yours |
 | "The amount you started with could not be read, …" | Wait, the page asks again on its own |
 
 If something else breaks, tell us at the bottom of the page `/try` (on the home page: **How to try it**). Never send anyone your wallet's secret phrase.

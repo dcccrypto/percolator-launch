@@ -6,7 +6,7 @@ import { FEED_MAGIC, FEED_SIZE } from "@/lib/feeds/pushfeed";
 import { deriveFeedKey } from "@/lib/feeds/registrar";
 import type { Look, Stays } from "@/lib/feeds/rules";
 
-export const FEED_RENT = 4_899_840;
+export const FEED_RENT = (576 + 128) * 5_080;
 import { POOL_PROGRAMS } from "@/lib/feeds/collect";
 
 export const NOW = Date.parse("2026-12-23T12:05:00Z");
@@ -141,7 +141,7 @@ export class Chain {
       const [{ dataSize }, { memcmp: m }] = o.filters, want = new PublicKey(m.bytes).toBuffer();
       return [...this.accounts].filter(([, a]) => a.owner.equals(p) && a.data.length === dataSize && a.data.subarray(m.offset, m.offset + 32).equals(want)).map(([k]) => ({ pubkey: new PublicKey(k), account: this.read(new PublicKey(k))! }));
     },
-    getMinimumBalanceForRentExemption: async (n: number) => (n + 128) * 6_960,
+    getMinimumBalanceForRentExemption: async (n: number) => (n + 128) * 5_080,
     getBalance: async () => this.balance,
     getSlot: async () => this.slot,
     getTransaction: async (signature: string) => {
