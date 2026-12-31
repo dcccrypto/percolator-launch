@@ -1,12 +1,13 @@
 /**
  * Companion program error ranges (specs/README.md bands plus later non-contiguous additions): launcher 900-919 + 1090-1099 +
- * 1130-1135, feed-relay 960-981, risk-controller 1020-1039. Names come from the SDK's tables.
+ * 1130-1135, feed-relay 960-981, risk-controller 1020-1039. Names come from the SDK's tables; those of the opening stake's lock (1400-1411) from its client here.
  *
  * A code alone can be claimed by more than one program: pass the failing program (`programId`, from the tx logs "Program <id> failed: custom
  * program error: 0x3d4") and the lookup uses only that program's own table.
  */
 import { describeCompanionError, type CompanionName } from "@percolator/lean";
 import type { AddonDeployment } from "./deployment";
+import { LOCK_ERRORS } from "./launcher/lock";
 
 export type AddonProgram = "launcher" | "relay" | "risk";
 
@@ -55,6 +56,7 @@ export function nameCompanionInLine(line: string, programId: string | undefined,
 
 /** "launcher.badAdapter (913)" for a companion code, null for anything else. `programId` (+ the deployment) picks that program's own table (the SDK's `describeCompanionError(code, companion)`). */
 export function addonErrorName(code: number, programId?: string, dep?: AddonDeployment | null): string | null {
+  if (programId && dep?.openingStake?.program.toBase58() === programId) return LOCK_ERRORS[code] ? `openingStake.${LOCK_ERRORS[code]} (${code})` : null;
   const program = programId ? addonForProgram(dep, programId) : null;
   const c = describeCompanionError(code, program ? COMPANION_OF[program] : undefined);
   if (!c) return null;

@@ -64,6 +64,8 @@ export const NAMED_POOL_LINE = "One owner or a few hold most of a pool behind th
 export const oneOwnerLine = (mint?: string): string => (!mint || mint === "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv" ? ONE_OWNER_LINE : NAMED_POOL_LINE);
 /** what the look at a pool's owners does and does not find (feeds/owners.ts): a creator reads it before a launch, a trader where the price comes from */
 export const POOL_LOOK_LINE = "We check that no single owner, and no three together, could empty the pool behind this price as it stands when we look. The owners of a DLMM pool are not checked. Somebody who splits a share over several wallets is not found, and could still stop or push the price.";
+/** the deployment lists a market launched from some slot on only with its creator's stake in a lock (read.ts) */
+export const UNLOCKED_BLOCK_LINE = "This market is not listed: its creator's opening stake is not locked. You cannot open here. You can always close and send your money to your wallet.";
 const SHORT: Record<PriceCheck, string> = { far: "price is catching up", old: "no fresh price", "no-price": "no price", halted: "paused", cap: "full", ended: "ending", asleep: "price is waking up" };
 
 /** The price on chain is old. The price servers may still have one, and then a close fills at once (an ask lapses after PUSH_LIFE, or ASK_LIFE on a Pyth market); with the token's pools drained nobody has, and nothing fills. The SDK's "You can close, not open" is not true then */
@@ -71,7 +73,7 @@ export const OLD_PRICE_LINE = "No fresh price on chain right now, so nothing can
 /** its closing date has come (lock.ts): that is for good, so it is said before any reason that passes */
 const closedFor = (it: Parameters<typeof closingOf>[0]): string | null => { const c = closingOf(it); return c?.ended ? closingLine(c) : null; };
 /** why a position cannot be opened on this market now, or null */
-export const openBlockLine = (it: { priceCheck?: PriceCheck; unlisted?: boolean; dear?: boolean; held?: boolean; lock?: Parameters<typeof closingOf>[0]["lock"] }): string | null =>
-  closedFor(it) ?? (it.priceCheck === "old" ? OLD_PRICE_LINE : it.priceCheck ? RC.REFUSAL_TEXT[it.priceCheck] : it.unlisted ? (it.dear ? DEAR_BLOCK_LINE : UNLISTED_BLOCK_LINE) : it.held ? HELD_BLOCK_LINE : null);
+export const openBlockLine = (it: { priceCheck?: PriceCheck; unlisted?: boolean; dear?: boolean; unlocked?: boolean; held?: boolean; lock?: Parameters<typeof closingOf>[0]["lock"] }): string | null =>
+  closedFor(it) ?? (it.priceCheck === "old" ? OLD_PRICE_LINE : it.priceCheck ? RC.REFUSAL_TEXT[it.priceCheck] : it.unlisted ? (it.dear ? DEAR_BLOCK_LINE : it.unlocked ? UNLOCKED_BLOCK_LINE : UNLISTED_BLOCK_LINE) : it.held ? HELD_BLOCK_LINE : null);
 /** the short words a list puts beside a market's name */
 export const marketWarnings = (it: { priceCheck?: PriceCheck; unlisted?: boolean; held?: boolean }): string[] => [...(it.priceCheck ? [SHORT[it.priceCheck]] : []), ...(it.unlisted ? ["not listed"] : []), ...(it.held ? ["few owners may hold its pool"] : [])];

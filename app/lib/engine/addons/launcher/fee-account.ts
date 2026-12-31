@@ -15,8 +15,13 @@ import { rentFor, lamportsSaid } from "../../rent";
 const TOKEN_ACCOUNT_SIZE = 165;
 /** how many further accounts one payer tries for one creator */
 export const OTHER_FEE_ACCOUNTS = 4;
-/** so long the list of the creator's accounts is waited for */
-const LIST_MS = 5_000;
+/** so long an answer of the node is waited for: the list of the creator's accounts, and each read of them */
+const WAIT_MS = 5_000;
+export const FEE_ACCOUNT_SILENT = "The network did not answer about the creator's token account. Press again.";
+const inTime = <T>(asked: Promise<T>): Promise<T> => {
+  let late: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([asked, new Promise<never>((_, no) => { late = setTimeout(() => no(new Error(FEE_ACCOUNT_SILENT)), WAIT_MS); })]).finally(() => clearTimeout(late));
+};
 type Info = { owner: PublicKey; data: Uint8Array; lamports: number } | null | undefined;
 
 /** can the program pay into this account? */
@@ -34,9 +39,7 @@ const onlyTheOwnerCloses = (d: Uint8Array, owner: PublicKey): boolean => d[129] 
 async function held(conn: Pick<Connection, "getTokenAccountsByOwner">, mint: PublicKey, owner: PublicKey): Promise<PublicKey | null> {
   try {
     const amount = (x: { account: { data: Uint8Array } }) => new DataView(x.account.data.buffer, x.account.data.byteOffset + 64, 8).getBigUint64(0, true);
-    const asked = conn.getTokenAccountsByOwner(owner, { mint }, "confirmed");
-    let late: ReturnType<typeof setTimeout> | undefined;
-    const { value } = await Promise.race([asked, new Promise<never>((_, no) => { late = setTimeout(() => no(new Error("no answer")), LIST_MS); })]).finally(() => clearTimeout(late));
+    const { value } = await inTime(conn.getTokenAccountsByOwner(owner, { mint }, "confirmed"));
     const best = value.filter((x) => canTakeFees(x.account, mint, owner) && onlyTheOwnerCloses(x.account.data, owner)).sort((a, b) => (amount(b) > amount(a) ? 1 : amount(b) < amount(a) ? -1 : a.pubkey.toBase58() < b.pubkey.toBase58() ? -1 : 1))[0];
     return best?.pubkey ?? null;
   } catch { return null; }
@@ -45,7 +48,7 @@ async function held(conn: Pick<Connection, "getTokenAccountsByOwner">, mint: Pub
 /** the creator's usual account when it can take the fees or is not there yet, else another of theirs that can take them, else the first of `payer`'s further ones for this creator that can be made. null: none */
 export async function creatorFeeAccount(conn: Connection, a: { payer: PublicKey; creator: PublicKey; mint: PublicKey }): Promise<CreatorFeeAccount | null> {
   const usual = getAssociatedTokenAddressSync(a.mint, a.creator, true);
-  const [at] = await conn.getMultipleAccountsInfo([usual], "confirmed");
+  const [at] = await inTime(conn.getMultipleAccountsInfo([usual], "confirmed"));
   if (canTakeFees(at, a.mint, a.creator)) return { account: usual, setup: [] };
   if (nothingThere(at)) return { account: usual, setup: [createAssociatedTokenAccountIdempotentInstruction(a.payer, usual, a.creator, a.mint)] };
   const theirs = await held(conn, a.mint, a.creator);
@@ -55,7 +58,7 @@ export async function creatorFeeAccount(conn: Connection, a: { payer: PublicKey;
     const seed = `fees${i}:${a.creator.toBase58()}`.slice(0, 32);
     return { seed, address: await PublicKey.createWithSeed(a.payer, seed, TOKEN_PROGRAM_ID) };
   }));
-  const there = await conn.getMultipleAccountsInfo(others.map((x) => x.address), "confirmed");
+  const there = await inTime(conn.getMultipleAccountsInfo(others.map((x) => x.address), "confirmed"));
   const ready = others.find((_, i) => canTakeFees(there[i], a.mint, a.creator));
   if (ready) return { account: ready.address, setup: [] };
   const i = there.findIndex(nothingThere);

@@ -23,14 +23,14 @@ import { countStep } from "@/lib/obs/steps";
 /** a question the server could not answer is asked again by itself after these waits */
 export const OFFER_AGAIN_MS = [2_000, 5_000, 10_000, 20_000];
 export interface Offer { phase: "asking" | "ready" | "refused" | "failed"; terms: FeedOffer | null; reasons: string[]; problem: string | null; /** the price servers have no place for one more token */ full?: boolean }
-export interface Unfinished { record: string; market: string; mint: string; symbol: string; /** it is not known yet whether its first transaction landed */ unsure: boolean; /** what the creator chose at the start */ chose?: TokenChoices | null; /** its loss buffer is in */ buffered?: boolean; /** ... and its withdrawal is asked for */ leaving?: boolean }
+export interface Unfinished { record: string; market: string; mint: string; symbol: string; /** it is not known yet whether its first transaction landed */ unsure: boolean; /** what the creator chose at the start */ chose?: TokenChoices | null; /** its loss buffer is in */ buffered?: boolean; /** false = its market is there, and no lock was made for its stake: that goes in without */ lockable?: boolean; /** ... and its withdrawal is asked for */ leaving?: boolean }
 export interface TokenLaunch {
   offer: Offer | null; askAgain: () => void;
   busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null;
   /** what stopped the last press; `paused` = nothing is lost and the same button goes on */ error: string | null; paused: boolean;
-  /** the market that the last press opened */ opened: string | null; reset: () => void;
+  /** the market that the last press opened */ opened: string | null; /** ... with its stake outside the lock that the page had said */ plainStake: boolean; reset: () => void;
   unfinished: Unfinished[];
-  launch: (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string; another?: boolean; saidUnlocked?: boolean }) => Promise<void>;
+  launch: (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string; another?: boolean; saidUnlocked?: boolean; stakeLocked?: boolean }) => Promise<void>;
   /** a launch whose fate is not known is not waited for any longer */ forget: (record: string) => void;
 }
 
@@ -57,7 +57,7 @@ function useOffer(token: TokenResult | null): { offer: Offer | null; askAgain: (
 export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | null, onOpened?: () => void, store: PendingStore = defaultStore()): TokenLaunch {
   const wallet = useWalletCompat(), me = wallet.publicKey?.toBase58() ?? null;
   const { offer, askAgain } = useOffer(token);
-  const [run, setRun] = useOfWallet<{ busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null; error: string | null; paused: boolean; opened: string | null } | null>(me, null);
+  const [run, setRun] = useOfWallet<{ busy: boolean; stage: TokenStage | null; feed: FeedRead | null; status: string | null; error: string | null; paused: boolean; opened: string | null; plainStake?: boolean } | null>(me, null);
   const [unfinished, setUnfinished] = useState<{ who: string; list: Unfinished[] } | null>(null);
   const inflight = useOnePress(me), here = useRef(me);
   here.current = me;
@@ -67,7 +67,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
   const look = useCallback(async () => {
     if (!ctx?.dep.launcher || !ctx.dep.pushFeed || !me) return;
     const list = await unfinishedHere({ ctx, store, creator: new PublicKey(me) }).catch(() => null);
-    if (list && here.current === me) setUnfinished({ who: me, list: list.map((x) => ({ record: x.launch.record, market: x.launch.market, mint: x.launch.mint, symbol: x.launch.symbol, unsure: x.unsure, chose: choicesOf(x.launch), buffered: !!x.state.buffered, leaving: !!x.state.leaving })) });
+    if (list && here.current === me) setUnfinished({ who: me, list: list.map((x) => ({ record: x.launch.record, market: x.launch.market, mint: x.launch.mint, symbol: x.launch.symbol, unsure: x.unsure, chose: choicesOf(x.launch), buffered: !!x.state.buffered, lockable: x.state.stage !== "market" || !!x.state.lockReady, leaving: !!x.state.leaving })) });
   }, [ctx, me, store]);
   useEffect(() => { void look(); }, [look]);
   // a launch whose fate is not known is asked about until the chain has settled it: some minutes at most
@@ -76,7 +76,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
   const forget = useCallback((record: string) => { if (!ctx || !me || inflight.out()) return; forgetLaunch({ ctx, store, creator: new PublicKey(me) }, record); void look(); }, [ctx, me, store, look, inflight]);
 
   const { mutate } = useSWRConfig();
-  const launch = useCallback(async (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string; another?: boolean; saidUnlocked?: boolean }) => {
+  const launch = useCallback(async (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string; another?: boolean; saidUnlocked?: boolean; stakeLocked?: boolean }) => {
     if (!ctx || !me || !wallet.publicKey || !inflight.take()) return;
     const bound = press();
     let now: NonNullable<typeof run> = { busy: true, stage: null, feed: null, status: null, error: null, paused: false, opened: null };
@@ -87,9 +87,9 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
       const r = await launchTokenFlow({
         ctx, ...bound.deps(wallet, wallet.publicKey), store, feed: (mint, quote) => requestFeed(mint, fetch, quote),
         onStatus: (status) => put({ status }), onStage: (stage) => put({ stage, status: null }), onFeed: (feed) => put({ feed }),
-      }, { mint: of.mint, symbol: of.symbol, choices, ...(of.resume ? { resume: new PublicKey(of.resume) } : {}), ...(of.another ? { another: true } : {}), ...(of.saidUnlocked ? { saidUnlocked: true } : {}) });
+      }, { mint: of.mint, symbol: of.symbol, choices, ...(of.resume ? { resume: new PublicKey(of.resume) } : {}), ...(of.another ? { another: true } : {}), ...(of.saidUnlocked ? { saidUnlocked: true } : {}), ...(of.stakeLocked ? { stakeLocked: true } : {}) });
       noteLaunched({ market: new PublicKey(r.market), record: new PublicKey(r.record), creator: new PublicKey(me), label: of.symbol, asset: null, price: 0n, margins: TOKEN_TERMS, feed: feedGiven(of.mint) });
-      put({ busy: false, stage: null, opened: r.market }); onOpened?.();
+      put({ busy: false, stage: null, opened: r.market, plainStake: !!r.plainStake }); onOpened?.();
       countStep("market_made");
       invalidateReads(); await rememberAccount(ctx.conn, ctx.dep.launcher!.program, new PublicKey(r.record)).catch(() => {}); // without it the list finds the market some seconds later
     } catch (e) {
@@ -105,7 +105,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
 
   const mine = run;
   return {
-    offer, askAgain, busy: !!mine?.busy, stage: mine?.stage ?? null, feed: mine?.feed ?? null, status: mine?.status ?? null, error: mine?.error ?? null, paused: !!mine?.paused, opened: mine?.opened ?? null,
+    offer, askAgain, busy: !!mine?.busy, stage: mine?.stage ?? null, feed: mine?.feed ?? null, status: mine?.status ?? null, error: mine?.error ?? null, paused: !!mine?.paused, opened: mine?.opened ?? null, plainStake: !!mine?.plainStake,
     reset: useCallback(() => { if (!inflight.out()) setRun(null); }, [inflight, setRun]), unfinished: unfinished?.who === me ? unfinished.list : [], launch, forget,
   };
 }

@@ -34,17 +34,17 @@ const facts = (pools: PoolFact[]): TokenFacts => ({ mint: key(), symbol: "TKN", 
 const run = (pools: PoolFact[], cluster: "devnet" | "mainnet" = "mainnet") => judge(facts(pools), RULES[cluster], NOW);
 
 describe("cap a side", () => {
-  it("0.11 % of the listed pools' depth, scaled by a fee under 25 bp, and 0.05 % of their day's volume; never over $20,000", () => {
+  it("0.11 % of the listed pools' depth, scaled by a fee under 25 bp, and 0.05 % of their day's volume, scaled the same way and at most as much as that depth part; never over $20,000", () => {
     expect(run([pool({ liquidityUsd: 200_000 })]).oiCapUsd).toBe(220);
     expect(run([pool({ liquidityUsd: 200_000, feeBp: 100 })]).oiCapUsd).toBe(220);
     expect(run([pool({ liquidityUsd: 200_000, feeBp: 5 })]).oiCapUsd).toBe(44);
-    expect(run([pool({ liquidityUsd: 200_000, vol24hUsd: 1_000_000 })]).oiCapUsd).toBe(720);
+    expect(run([pool({ liquidityUsd: 200_000, vol24hUsd: 1_000_000 })]).oiCapUsd).toBe(440);
     expect(run([pool({ liquidityUsd: 90_000_000 })]).oiCapUsd).toBe(20_000);
   });
   it("the lowest fee of the listed pools counts, and only their volume", () => {
     const a = pool({ liquidityUsd: 60_000, vol24hUsd: 100_000 }), b = pool({ liquidityUsd: 40_000, feeBp: 5, vol24hUsd: 20_000, dex: "m2" }), off = pool({ liquidityUsd: 90_000, priceUsd: 0.5, vol24hUsd: 9e9, feeBp: 1 });
     const v = run([a, b, { ...off, liquidityUsd: 30_000 }]);
-    expect(v.pools).toEqual([a, b]); expect(v.oiCapUsd).toBe(Math.floor(0.0011 * (5 / 25) * 100_000 + 0.0005 * 120_000));
+    expect(v.pools).toEqual([a, b]); expect(v.oiCapUsd).toBe(34); // depth 0.0011 * 0.2 * 100,000 = 22; volume 0.0005 * 0.2 * 120,000 = 12, under the 22
   });
   it("devnet: at least $200, said as test only when the floor decided", () => {
     expect(run([pool({ liquidityUsd: 30_000 })], "devnet")).toMatchObject({ status: "ok", oiCapUsd: 200, testOnly: true });

@@ -98,7 +98,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                     <Button kind="act" data-testid={`lpw-give-notice-${id}`} disabled={busy} onClick={() => setAsking(true)}>Give notice</Button>
                   ) : (
                     <div data-testid={`lpw-notice-ask-${id}`} className="flex flex-col items-start gap-2 rounded-btn border border-line p-3">
-                      <p>This cannot be taken back. {lock.now === null ? "7 days after you confirm" : `On ${lockDate(lock.now + NOTICE_SECS)}`} trading on this market ends. You can withdraw once nobody has a position, which can take longer. {WHO_CLOSES}</p>
+                      <p>This cannot be taken back. {lock.now === null ? "7 days after you confirm" : `On ${lockDate(lock.now + NOTICE_SECS)}`} trading on this market ends. You can withdraw once nobody has a position, which can take longer. {WHO_CLOSES} The same notice counts for an insurance stake that the program holds.</p>
                       <div className="flex gap-2">
                         <Button kind="danger" data-testid={`lpw-notice-yes-${id}`} disabled={busy} onClick={() => { setAsking(false); void onNotice(cfgAddress); }}>Yes, give notice</Button>
                         <Button kind="quiet" data-testid={`lpw-notice-no-${id}`} onClick={() => setAsking(false)}>Cancel</Button>
