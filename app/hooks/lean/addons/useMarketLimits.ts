@@ -83,7 +83,11 @@ interface MarketRead { items: MarketItem[]; incomplete: boolean; unchecked: bool
 /** one toast for one press: what it is, what the wallet is asked, how it ended. The error still goes to the caller */
 async function told<D extends { onStatus?: (s: string) => void }>(title: string, done: string | ((r: { signature?: string }) => string), d: D, fn: (d: D) => Promise<{ signature?: string }>, /** money may be on its way, although the error does not say so */ unclear?: (e: unknown) => boolean) {
   const t = moneyToast(title);
-  try { const r = await fn({ ...d, onStatus: (s: string) => { d.onStatus?.(s); t.step(s); } }); t.done(typeof done === "string" ? done : done(r), r.signature); return r; } catch (e) { if (unclear?.(e)) t.fail(friendlyRpcError(e), null); else t.error(e); throw e; }
+  try { const r = await fn({ ...d, onStatus: (s: string) => { d.onStatus?.(s); t.step(s); } }); t.done(typeof done === "string" ? done : done(r), r.signature); return r; } catch (e) {
+    // what cannot be told is not known; and the caller, whose amount box waits for it, always gets the press's own error
+    let open: boolean; try { open = !!unclear?.(e); } catch { open = true; }
+    if (open) t.fail(friendlyRpcError(e), null); else t.error(e); throw e;
+  }
 }
 /** the creator's page has no other line for it: without the toast a deposit that landed, and one that was refused, both said nothing there */
 const openedText = (refill?: boolean) => (r: { signature?: string }): string => (!r.signature ? "The market is open already. Nothing was sent." : refill ? "Your USDC is in your vault." : "Your vault is filled and the market is open.");
