@@ -130,7 +130,7 @@ describe("the creator's part of a payout", () => {
   it("goes to the usual account, which is made when it is not there", async () => {
     const w = world(), a = await w.claim();
     expect(a.no).toBeNull(); expect(a.into).toEqual(w.ata(creator)); expect(a.plan.once).toBeUndefined(); expect(a.plan.instructions).toHaveLength(4);
-    const b = await w.claim(); expect(b.no).toBeNull(); expect(b.plan.instructions).toHaveLength(1);
+    const b = await w.claim(); expect(b.no).toBeNull(); expect(b.plan.instructions).toHaveLength(2); // the usual account is made in front also when it is there
   });
   it.each([["belongs to somebody else", key(40), 1], ["is frozen", creator, 2]] as const)("the usual account %s: another account of the creator's takes it, and the next one goes there too", async (_, owner, state) => {
     const w = world(); w.set(w.ata(creator), w.token(owner, state));

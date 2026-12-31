@@ -11,6 +11,7 @@ import { freeOf } from "./seat/free";
 import { gainStuck } from "./held";
 import { standOf, waysOut } from "./seat/way-out";
 import { readLimitsInput } from "./views/rc";
+import { asTheyPayNow, type Stake } from "./stake-now";
 
 const { poolOrders: PO } = companions;
 type Unread = () => void;
@@ -43,11 +44,11 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
 }
 
 /** the loss buffers `owner` has a part of. One that losses have used up is worth nothing and still has the rent of its receipt in it */
-export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: Unread = () => {}): Promise<StakeView[]> {
+export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: Unread = () => {}): Promise<Stake[]> {
   const { insuranceModule, percolator: core } = ctx.lean.deployment.programs, conn = scanning(ctx.conn), rows = await discoverReceipts(conn, insuranceModule, { owner });
   const pools = await many(ctx, rows.map((r) => r.data.pool)), at = rows.flatMap((r, i) => {
     try { const p = parseInsPool(Buffer.from(pools[i]!.data)); return p.poolKind === 1 && p.percolator.equals(core) && ours(ctx, p.dex) ? [r.address] : []; } catch { if (r.data.shares > 0n) unread(); return []; }
   });
   const out = await Promise.all(at.map(async (key) => { try { return [(await readStake(conn, { core, dex: ctx.lean.deployment.dex, insuranceModule }, key)).stake]; } catch (e) { if (!/account not found/.test(String((e as Error)?.message))) unread(); return []; } }));
-  return out.flat().filter((s) => s.receipt.shares > 0n);
+  return asTheyPayNow(ctx, out.flat().filter((s) => s.receipt.shares > 0n), unread);
 }

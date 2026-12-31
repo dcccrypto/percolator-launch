@@ -5,7 +5,7 @@
  */
 import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { parseInsPool, parseMarket, companions } from "@percolator/lean";
+import { STATUS, parseInsPool, parseMarket, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
 import { creatorFeeAccount, nothingThere } from "./fee-account";
@@ -125,16 +125,40 @@ export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; paye
   };
 }
 
+/** the launch record of the market that is at this address now, when it is one of our launcher's */
+async function recordAt(ctx: AddonsContext, market: PublicKey, marketId: bigint): Promise<{ rec: Record_; record: PublicKey } | undefined> {
+  const l = ctx.dep.launcher; if (!l) return undefined;
+  const [cfgs, rows] = await Promise.all([ourCfgs(ctx), launcherRecordRows(ctx.conn, l.program)]);
+  return recordOfNow(rows.flatMap((r) => { try { const rec = parseRecord(Buffer.from(r.account.data)); return rec.market.equals(market) && isOurs(cfgs, rec) ? [{ rec, record: r.pubkey }] : []; } catch { return []; } }), marketId);
+}
+
 /**
- * The same payout in front of a deposit into the market's loss buffer: whoever comes in while fees wait would have a share of what was earned before them. null: nothing waits, the market is not
- * one of our launcher's, or none of the creator's accounts can take their part (a stake does not wait for the creator)
+ * The same payout in front of a deposit into the market's loss buffer, or of a way out of it: whoever comes in while fees wait would have a share of what was earned before them, and whoever leaves
+ * would go without theirs. null: nothing waits, the market is not one of our launcher's, or none of the creator's accounts can take their part (a stake does not wait for the creator)
  */
 export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey; payer: PublicKey }): Promise<EnginePlan | null> {
-  const l = ctx.dep.launcher; if (!l) return null;
-  const [cfgs, rows, mi] = await Promise.all([ourCfgs(ctx), launcherRecordRows(ctx.conn, l.program), ctx.conn.getAccountInfo(a.market, "confirmed")]);
+  if (!ctx.dep.launcher) return null;
+  const mi = await ctx.conn.getAccountInfo(a.market, "confirmed");
   if (!mi) return null;
-  const row = recordOfNow(rows.flatMap((r) => { try { const rec = L.parseMarketRecord(Buffer.from(r.account.data)); return rec.market.equals(a.market) && isOurs(cfgs, rec) ? [{ rec, record: r.pubkey }] : []; } catch { return []; } }), parseMarket(Buffer.from(mi.data)).marketId);
+  const row = await recordAt(ctx, a.market, parseMarket(Buffer.from(mi.data)).marketId);
   return row ? planClaim(ctx, { record: row.record, payer: a.payer }).catch((e: unknown) => { if (e instanceof Error && (e.message === NOTHING_TO_CLAIM || e.message === NO_ACCOUNT_FOR_CREATOR)) return null; throw e; }) : null;
+}
+
+/** `fees`: what waits in the market. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's) */
+export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null }
+export const readWaiting = async (ctx: AddonsContext, market: PublicKey, marketId: bigint): Promise<Waiting | null> => waitingIn(ctx, market, marketId, await ctx.conn.getAccountInfo(market, "confirmed"), true);
+/** the same from the market's account as it was read. null: the market with this number is not there. `part`: also work out the buffer's part, which takes the launch records */
+export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId: bigint, a: Account, part: boolean): Promise<Waiting | null> {
+  if (!a || !a.owner.equals(ctx.lean.deployment.programs.percolator)) return null;
+  const m = parseMarket(Buffer.from(a.data));
+  if (m.marketId !== marketId) return null;
+  // the request's limit is lifted by the InsuranceModule of the same update as the launcher
+  const resolved = m.status === STATUS.RESOLVED && (await newSharesThere(ctx)), fees = m.rewardAccrued;
+  if (fees === 0n || !part) return { resolved, fees, toBuffer: fees === 0n ? 0n : null };
+  const row = await recordAt(ctx, market, marketId);
+  if (!row) return { resolved, fees, toBuffer: null };
+  const [pool, newShares] = await Promise.all([m.bufferAuth ? ctx.conn.getAccountInfo(m.bufferAuth, "confirmed") : null, newSharesThere(ctx)]);
+  return { resolved, fees, toBuffer: feeParts(row.rec, fees, { buffer: takes(ctx, { key: market, data: a.data }, pool, minPoolShares(newShares)), pool: false }).buffer };
 }
 
 /** the launcher config that every new market is made under, or `of`, the one a market's record names, read from the chain. The program copies its split into the market's record for good */
