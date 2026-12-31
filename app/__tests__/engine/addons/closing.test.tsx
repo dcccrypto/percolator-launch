@@ -31,10 +31,10 @@ import { ClosingNotice, Holders } from "@/components/lean/addons/ClosingParts";
 
 const worth = companions.riskExit.worthOf;
 const cfgBytes = (open: bigint, end: bigint | null = NOW) => { const b = Buffer.alloc(472); b.writeBigUInt64LE(open, 0); b[6] = 0x81; b.writeBigUInt64LE(end ?? 0xffffffffffffffffn, 200); b.writeBigUInt64LE(0x31765f4b434f4c50n, 216); b.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); return b; };
-const people = (n: number) => Array.from({ length: n }, (_, i) => ({ wallet: k(), seat: k(), address: k(), raw: BigInt(n - i) * U }));
+const people = (n: number) => Array.from({ length: n }, (_, i) => ({ wallet: k(), seat: k(), address: k(), raw: BigInt(n - i) * U, side: undefined as "short" | undefined }));
 const crowdOf = (l: ReturnType<typeof people>, whole = true) => ({ whole, market: { marketId: 1n, markPrice: 2n * U }, books: [
   { address: LPP, book: { owner: RC_PROG, legs: [{ market: MKT, marketId: 1n, rawBasis: 5n * U, sideName: "short" }] } },
-  ...l.map((x) => ({ address: x.address, book: { owner: x.seat, legs: [{ market: MKT, marketId: 1n, rawBasis: x.raw, sideName: "long" }] } })) ] });
+  ...l.map((x) => ({ address: x.address, book: { owner: x.seat, legs: [{ market: MKT, marketId: 1n, rawBasis: x.raw, sideName: x.side ?? "long" }] } })) ] });
 const world = { end: NOW as bigint | null, now: NOW as bigint | null, list: people(0), sim: [] as (bigint | "refused" | "AccountNotFound")[] };
 const conn = {
   getAccountInfo: async (key: PublicKey) => { if (!key.equals(SYSVAR_CLOCK_PUBKEY)) return { data: cfgBytes(s.open, world.end), owner: RC_PROG }; if (world.now === null) return null; const b = Buffer.alloc(40); b.writeBigInt64LE(world.now, 32); return { data: b, owner: P }; },
@@ -136,6 +136,11 @@ describe("the close that anybody may send", () => {
     try { dust(1, 3); expect((await plan()).closes).toBe(2); s.sims = []; dust(1, 1); await expect(plan()).rejects.toThrow(ONLY_DUST); expect(s.sims).toHaveLength(0); expect((await readHolders(ctx, CFG)).list[0]!.dust).toBe(true); } finally { vi.mocked(worth).mockImplementation((_, l) => (l as { rawBasis: bigint }).rawBasis); }
   });
   it("a wallet without SOL is told that, at the first test run", async () => { seat(9, ["AccountNotFound"]); await expect(plan()).rejects.toThrow(NO_SOL_FOR_FEES_MESSAGE); expect(s.sims).toHaveLength(1); });
+  it("from a day after the date on both sides go together: a group holds as much of the one as of the other as the list allows; before it, the largest first", async () => {
+    // seven longs, all larger than the five shorts
+    const at = async (now: bigint) => { seat(12, [10n]); world.list.slice(7).forEach((x) => { x.side = "short"; }); s.crowd = crowdOf(world.list); world.now = now; const p = await plan(); return world.list.flatMap((x, i) => (p.instructions[0]!.keys.some((y) => y.pubkey.equals(x.address)) ? [i] : [])); };
+    expect(await at(NOW + 86_399n)).toEqual([0, 1, 2, 3, 4, 5, 6]); expect(await at(NOW + 86_400n)).toEqual([0, 1, 7, 8, 9, 10, 11]);
+  });
   it("once the day after the date is over the distance is no reason any more", async () => {
     seat(1, [100n, 100n]); world.now = NOW + 86_399n; await expect(plan()).rejects.toThrow(NONE_TAKEN); world.sim = [100n, 100n]; world.now = NOW + 86_400n; await expect(plan()).rejects.toThrow(NONE_TAKEN_LATE); expect(NONE_TAKEN_LATE).not.toMatch(/close enough|From a day after/);
   });
