@@ -8,7 +8,7 @@ The figures on this page come from our own tests. They are measurements, not lim
 
 A market follows the price of the token's own pools. Whoever pays can move that price, and in a thin token it is cheap. The market cannot tell a push from any other move.
 
-**If the vault is yours, you can lose a part of it to a pushed price.** The app does not let you take your starting money out while the market is open.
+**If the vault is yours, you can lose a part of it to a pushed price.** The app does not let you take your starting money out while the market is open. From a [locked vault](launching.md#your-vault-liquidity) nothing comes out until 7 days after a public notice, and it can get smaller meanwhile, in a bad week by about half.
 
 - Someone who can move the price can win about a tenth of the vault, and about a tenth more each day. Here a day is 216,000 slots, about 14 hours on devnet now.
 - In a quick run they won about a sixth (up to 18.1 %). In longer runs they won up to 23.5 % in 17 hours, 28.3 % in 34 hours, 30.3 % in 31 hours while nobody looked, and 35.2 % in 51 hours. No upper limit is proved.
@@ -24,6 +24,8 @@ This applies to winners too. When the vault has lost more than a fifth of what i
 Under the margin line you can lose everything left, if the token's price is far on the other side of the market's price at that moment.
 
 **In a fast crash, a position near the margin line can end with nothing.** While it still has 10 % at the market's price, it is not closed until the market's price is within 1 % of the token's. That protects you from a short push. But if the fall goes on, nothing may be left. In 28 of 340 test cases it ended with nothing, where an earlier close would have left 1.8 % to 5.7 % of the position.
+
+**After a creator's notice** on a market with a locked vault, close before the date the page shows. From then on anybody can close you, at up to 1 % from the market's price (up to 10 % if the vault is at its stop, as on any day).
 
 ## A close can wait
 
@@ -47,7 +49,7 @@ When losses use up a market's insurance fund, the market closes and everyone is 
 
 ## Who can change things
 
-- The programs can be upgraded. The project holds the upgrade keys, so it can change the rules, and could lock or take the money the programs hold.
+- The programs can be upgraded. The project holds the upgrade keys, so it can change the rules, and could lock or take the money the programs hold. They can also undo a vault's lock.
 - Prices come from our price service and stop while it is away.
 - The protocol can halt a market's price. New positions then stop.
 - Anyone can launch a market. Check the mint address.

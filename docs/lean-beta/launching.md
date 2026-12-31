@@ -26,7 +26,7 @@ The page shows the **Vault**. The other three are under **Details**, already fil
 | **Spread** | 1 % to 3 % | Traders pay it on opening. It goes into your vault. **Cannot be changed later** |
 | **Leverage cap** | 2× to 5× | The market never goes above this |
 
-The **Vault** you start with [stays in while the market is open](#your-vault-liquidity).
+When you can take the **Vault** out again: see [your vault](#your-vault-liquidity).
 
 A market opens at 2×. With $5,000 of liquidity it can reach 3×, with $20,000 it can reach 5×. It gets there one step at a time. It falls again at once if the vault drops below that money, and for a few other reasons: see [leverage and size](trading.md#leverage-and-size).
 
@@ -54,6 +54,10 @@ What you choose as **Vault** goes into your market's vault. It is the other side
 **Adding:** on **My markets** (under **Portfolio**), press **Manage** on your market, then **Add**.
 
 **Taking it out:** there, choose **Take out** and press **Withdraw**.
+
+**Newer markets lock the vault.** The market's page says whether yours is locked. A locked vault gives nothing back until 7 days after you give public notice on your market's page: not your starting money, not gains, not money added later. The notice cannot be taken back. From the date it sets nobody can open, and the program lets anybody close positions, though this site has no button for that yet. You can take your money out once nobody has a position, so that can be later than the date, **with no time limit**. The market ending does not free it sooner. Your part of the fees is paid out as before.
+
+The next two paragraphs are about markets **without** the lock.
 
 **The money you start with stays in while the market is open.** Only what is above it is offered, so nothing while the vault holds less. It is free once the market has ended, or has had no price for a day. This is a rule of the app; the program does not hold it.
 

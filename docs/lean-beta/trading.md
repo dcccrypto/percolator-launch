@@ -77,6 +77,7 @@ A close can also have to wait: see [risks and limits](risks.md#a-close-can-wait)
 - **The vault lost too much, or is small for what is open.** Positions can be closed, in part or whole, at the token's last price (it can be about a minute old), or at the market's price if that is worse for you. It is at most 10 % worse than the market's price, without a fee. What you gained up to that price is yours.
 - **One side grew to more than half of the vault.** The part above can be closed against the other side, at most 1 % from the market's price, without a fee.
 - **Another account lost more than it had.** Your position can be made smaller, even to nothing. The rest of your money stays yours.
+- **The creator gave notice and the date has come.** Nobody can open. Anybody can close your position, without the liquidation fee, at the market's price or the token's, whichever is worse for you, while the two are within 1 % of each other. A position under its margin, or in a vault at its stop, can be closed as on any day. Close before the date.
 
 Money left after such a close waits for you in the market: press **Send to wallet**.
 
