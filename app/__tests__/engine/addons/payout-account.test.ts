@@ -144,6 +144,11 @@ describe("the creator's part of a payout", () => {
     for (const [n, holds, state] of [[60, 5n, 1], [61, 9n, 1], [62, 100n, 2]] as const) { const t = w.token(creator, state); t.data.writeBigUInt64LE(holds, 64); w.set(key(n), t); }
     const a = await w.claim(); expect(a.no).toBeNull(); expect(a.into).toEqual(key(61)); expect(a.plan.once).toBeUndefined();
   });
+  it("an account of the creator's that a stranger may close is not taken", async () => {
+    const w = world(); w.set(w.ata(creator), w.token(key(40)));
+    const t = w.token(creator); t.data.writeUInt32LE(1, 129); key(40).toBuffer().copy(t.data, 133); w.set(key(60), t);
+    const x = await w.claim(); expect(x.no).toBeNull(); expect(x.into!.toBase58()).toBe(FIRST);
+  });
   it("a node that does not list the creator's accounts holds up nothing: a further one is made as before", async () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));
     (w.ctx.conn as unknown as Record<string, unknown>).getTokenAccountsByOwner = async () => { throw new Error("method not found"); };

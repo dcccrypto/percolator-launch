@@ -26,12 +26,14 @@ export const nothingThere = (a: Info): boolean => !a || (a.owner.equals(SystemPr
 /** `setup` goes in front of the payout and makes `account`. `once`: set when it makes a further account, which can be made only once: a second transaction with the same `setup` fails after the first */
 export interface CreatorFeeAccount { account: PublicKey; setup: TransactionInstruction[]; once?: PublicKey }
 
+/** may only its owner close it? A stranger can make an account, name themselves as the one who may close it and hand it to the creator: the Token program keeps that, and they could close it under a payout */
+const onlyTheOwnerCloses = (d: Uint8Array, owner: PublicKey): boolean => d[129] === 0 || owner.equals(new PublicKey(d.subarray(133, 165)));
 /** an account of the creator's that takes the fees already, whoever made it (the helper, another who staked, the creator): the fullest. null also when the node does not list them */
 async function held(conn: Pick<Connection, "getTokenAccountsByOwner">, mint: PublicKey, owner: PublicKey): Promise<PublicKey | null> {
   try {
     const amount = (x: { account: { data: Uint8Array } }) => new DataView(x.account.data.buffer, x.account.data.byteOffset + 64, 8).getBigUint64(0, true);
     const { value } = await conn.getTokenAccountsByOwner(owner, { mint }, "confirmed");
-    const best = value.filter((x) => canTakeFees(x.account, mint, owner)).sort((a, b) => (amount(b) > amount(a) ? 1 : amount(b) < amount(a) ? -1 : a.pubkey.toBase58() < b.pubkey.toBase58() ? -1 : 1))[0];
+    const best = value.filter((x) => canTakeFees(x.account, mint, owner) && onlyTheOwnerCloses(x.account.data, owner)).sort((a, b) => (amount(b) > amount(a) ? 1 : amount(b) < amount(a) ? -1 : a.pubkey.toBase58() < b.pubkey.toBase58() ? -1 : 1))[0];
     return best?.pubkey ?? null;
   } catch { return null; }
 }
