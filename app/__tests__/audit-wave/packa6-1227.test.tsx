@@ -28,7 +28,7 @@ import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 import type { PaidFrom } from "@/lib/engine/addons/seat/payout";
-import { ASKED, EARLIER_WAITS, KEPT, KEPT_OPEN, STAYS_BEHIND, earlierLost, earlierStays, partStays } from "@/lib/engine/addons/seat/words";
+import { ASKED, EARLIER_WAITS, KEPT, KEPT_OPEN, MONEY_UNCLEAR, STAYS_BEHIND, earlierLost, earlierStays, partStays } from "@/lib/engine/addons/seat/words";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { fixtureLimits as F } from "../engine/addons/limits-fixture";
 
@@ -92,6 +92,14 @@ describe("the rest of a position while the pay-out of a part is out", () => {
     // it is told at which prices this page has closed what, before and after
     const [book, now] = asked.at(-1)!; expect(now.filled!.qty - book.filled!.qty).toBe(18_750_000n); expect(now.filled!.value - book.filled!.value).toBe(18_750_000n * P);
   });
+  it("the first pay-out's answer got lost, then an order that is not let go: what the page knows of that money stays", async () => {
+    const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); let go = () => {}; const held = new Promise<void>((ok) => { go = ok; });
+    m.runPlan.mockImplementation(async (d: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }, _: string, plan: () => Promise<{ amount: bigint }>) => { const p = await plan(); await d.wallet.signTransaction({}); chain = { ...chain, equity: chain.equity - p.amount }; await held; throw new Error("Confirmation timeout: the transaction may still land."); });
+    fills({ size: 75n * U }); await act(async () => { void r.result.current.close(P, 25); }); for (let i = 0; i < 60; i++) await act(async () => { await settle(10); });
+    const busy = "The price servers are busy."; m.seatOrder.mockImplementation(async () => ({ kind: "refused", why: "busy", text: busy })); await act(async () => { await r.result.current.close(P, 25); }); go(); await act(async () => { await settle(300); });
+    const orders = m.seatOrder.mock.calls.length; await act(async () => { await r.result.current.trade({ buys: true, qty: 25n * U, worst: 2n * P }); }); expect(m.seatOrder.mock.calls.length).toBe(orders); expect(r.result.current.status!.text).toBe(MONEY_UNCLEAR);
+    await act(async () => { await r.result.current.close(P, 25); }); expect(r.result.current.status!.text).toBe(`${busy} ${earlierLost(12_500n * U)}`);
+  }, 30_000);
   // outside attack of 27 Dec, P1: $12,500 was in the wallet, and the page said that it stands behind the position
   it.each([["a close that is refused", false], ["a close that is asked on the chain", true]])("the first pay-out's answer got lost, then %s: nobody is told that this money is still here, nor that it went", async (_, ask) => {
     const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); let go = () => {}; const held = new Promise<void>((ok) => { go = ok; }); let n = 0;
@@ -103,7 +111,7 @@ describe("the rest of a position while the pay-out of a part is out", () => {
   });
   it.each(["put on", "sent to the wallet"])("a pay-out's answer got lost, then money was %s: a later part whose pay-out was never signed is money that is here", async (then) => {
     const r = await start({ size: 100n * U, equity: 50_000n * U, seq: 1n }); let go = () => {}; const held = new Promise<void>((ok) => { go = ok; }); let n = 0;
-    m.runPlan.mockImplementation(async (d: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }, _: string, plan: () => Promise<{ amount: bigint }>) => { const p = await plan(); await d.wallet.signTransaction({}); chain = { ...chain, equity: chain.equity - p.amount }; if (n++ === 0) { await held; throw new Error("Confirmation timeout: the transaction may still land."); } return { signature: "out", plan: p }; });
+    m.runPlan.mockImplementation(async (d: { wallet: { signTransaction: (t: unknown) => Promise<unknown> } }, _: string, plan: () => Promise<{ amount: bigint }>) => { const p = await plan(); await d.wallet.signTransaction({ signature: new Uint8Array(64).fill(3) }); chain = { ...chain, equity: chain.equity - p.amount }; if (n++ === 0) { await held; throw new Error("Confirmation timeout: the transaction may still land."); } return { signature: "out", plan: p }; });
     fills({ size: 75n * U }); await act(async () => { void r.result.current.close(P, 25); }); for (let i = 0; i < 60; i++) await act(async () => { await settle(10); });
     const refuse = () => m.seatOrder.mockImplementation(async () => ({ kind: "refused", why: "busy", text: "BUSY." })); refuse(); await act(async () => { await r.result.current.close(P, 25); }); go(); await act(async () => { await settle(300); });
     if (then === "put on") { fills({ size: 100n * U }); await act(async () => { await r.result.current.trade({ buys: true, qty: 25n * U, worst: 2n * P }); }); } else await act(async () => { expect(await r.result.current.leave(100n * U)).toBe(true); }); await act(async () => { await settle(300); });
