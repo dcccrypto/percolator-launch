@@ -1,5 +1,5 @@
 {
- "rule": "cap a side, USD = min(20000, own + min(own, 0.0005 * fee * dexVol24hUsd)), own = 0.0011 * fee * depthUsd, fee = min(1, feeBp / 25); the depth of a pool = 2 * min(base side, quote side) within a quarter of the price; depthUsd = that of the pools that have to be moved to move the price: of one the one, of two both, of three the two with the least; dexVol24hUsd = the 24 h volume of the listed pools * depthUsd / the depth of all of them; feeBp = the lowest fee of them, of a DAMM v2 pool the least that it will ever take (fees); Meteora DLMM pools are not listed",
+ "rule": "cap a side, USD = min(20000, own + min(own, 0.0005 * fee * dexVol24hUsd)), own = 0.0011 * fee * depthUsd, fee = min(1, feeBp / 25); the depth of a pool = 2 * min(base side, quote side) within a quarter of the price; depthUsd = that of the pools that have to be moved to move the price: of one the one, of two both, of three the two with the least; dexVol24hUsd = the 24 h volume of the listed pools * depthUsd / the depth of all of them (of one or two pools; of three, 0); feeBp = the lowest fee of them, of a DAMM v2 pool the least that it will ever take (fees); Meteora DLMM pools are not listed",
  "caps": [
   {
    "depthUsd": 0,

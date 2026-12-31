@@ -153,9 +153,9 @@ export const FEE_UNREAD = "The trading fee of this token's pools could not be re
 export function capFor(pools: PoolFact[], cfg: Pick<RuleConfig, "leastCapUsd">): { oiCapUsd: number; testOnly?: true } {
   const listed = pools.flatMap((p) => (p.feeBp === null ? [] : [{ p, fee: p.feeBp }]));
   if (!listed.length) return { oiCapUsd: 0 };
-  // the price of three is the middle one: whoever moves the two with the least depth moves it, so only those two count, and the volume in the same part. Two agree or say nothing, so both have to be moved
-  const deep = listed.map((x) => counted(x.p)).sort((a, b) => a - b), sum = (l: number[]) => l.reduce((n, x) => n + x, 0), moved = sum(deep.slice(0, Math.floor(deep.length / 2) + 1)), whole = sum(deep);
-  const raw = capOf(moved, Math.min(...listed.map((x) => x.fee)), whole > 0 ? (sum(listed.map((x) => x.p.vol24hUsd ?? 0)) * moved) / whole : 0);
+  // the price of three is the middle one: whoever moves the two with the least depth moves it, so only those two count, and no volume does: the deepest can be emptied, and what was traded in it today would then seem theirs. Two agree or say nothing, so both have to be moved
+  const deep = listed.map((x) => counted(x.p)).sort((a, b) => a - b), sum = (l: number[]) => l.reduce((n, x) => n + x, 0), moved = sum(deep.slice(0, Math.floor(deep.length / 2) + 1));
+  const raw = capOf(moved, Math.min(...listed.map((x) => x.fee)), deep.length < 3 ? sum(listed.map((x) => x.p.vol24hUsd ?? 0)) : 0);
   return raw < cfg.leastCapUsd ? { oiCapUsd: cfg.leastCapUsd, testOnly: true } : { oiCapUsd: Math.floor(raw) };
 }
 
