@@ -40,7 +40,7 @@ export async function readHolders(ctx: AddonsContext, cfgAddress: PublicKey): Pr
 export const NOT_CLOSED_YET = "This market has not reached its closing date yet. Nothing was sent.";
 export const NOBODY_LEFT = "Nobody has a position here any more. Nothing was sent.";
 export const HOLDERS_UNREAD = "The positions here could not all be read. Try again in a moment. Nothing was sent.";
-export const NONE_TAKEN = "The program closes none of them right now: the price on chain is too old, or not close enough to the token's yet. Try again in a minute. Nothing was sent.";
+export const NONE_TAKEN = "The program closes none of them right now: the price on chain is too old, or not close enough to the token's yet. Try again in a minute. From a day after the closing date the distance no longer matters. Nothing was sent.";
 
 const openIn = (cfg: Uint8Array): bigint => { const c = companions.riskController.parseRiskCfg(Buffer.from(cfg)); return c.rcLong + c.rcShort; };
 /** positions in one transaction: 7 fit without a lookup table, fewer with the price update in front */
