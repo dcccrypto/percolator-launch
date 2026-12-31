@@ -7,7 +7,7 @@ Most refusals say what to do.
 | What you see | What to do |
 |---|---|
 | The wallet does not connect, or balances look empty | Set your wallet to **devnet** |
-| "Your wallet is set to another network." | Switch it to devnet in the wallet's settings ([how](README.md#1-get-a-wallet-and-put-it-on-devnet)), then connect again |
+| "Your wallet is on Mainnet. …" | Switch it to devnet in the wallet's settings ([how](README.md#1-get-a-wallet-and-put-it-on-devnet)), then connect again |
 | On a phone your wallet is not in the list | Press **Connect wallet**, then **Open in Phantom** or **Open in Solflare** |
 | "The network is busy. Still trying." or "Some prices or balances are taking long to load" | Wait, the page goes on by itself |
 | Your position is not on the page yet, or a part of the page is empty or grey | On a slow line that can take up to a minute. Your position stands |
