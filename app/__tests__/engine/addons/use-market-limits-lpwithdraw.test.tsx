@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** the hook keeps every answer of a press until it is dismissed (ui-lp-exit-min-1222; old r4 F1: the answer must outlive the market's card), and one press at a time. */
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, act } from "@testing-library/react";
+import { cleanup, render, renderHook, act } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
 const me = Keypair.generate().publicKey, cfgA = Keypair.generate().publicKey;
@@ -10,10 +10,12 @@ const cache = new Map();
 vi.mock("swr", () => ({ default: () => ({ data: { items: [], incomplete: false, unchecked: false, uncheckedKey: "", closedKey: "" }, error: undefined, mutate: async () => [] }), useSWRConfig: () => ({ cache }) })); // the reads' times are kept per SWR cache (usePolled)
 const press = vi.fn();
 vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/lp-withdraw")>()), withdrawPress: (...a: unknown[]) => press(...a) }));
-const opening = vi.fn();
-vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), openTradingFlow: (...a: unknown[]) => opening(...a) }));
+const opening = vi.fn(), unclear = { on: false };
+vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), openTradingFlow: (...a: unknown[]) => opening(...a), depositUnclear: () => unclear.on }));
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
 import { readStart } from "@/lib/engine/addons/views/start-money";
+import { REFILL_BUSY, OPEN_NOT_SHOWN } from "@/lib/engine/addons/views/enable";
+import { Toaster, __clearToastsForTest } from "@/components/lean/kit/toast";
 
 const ctx = {} as never;
 beforeEach(() => press.mockReset());
@@ -96,4 +98,25 @@ it("a withdrawal starts with nothing left of the press before, and every press s
 });
 it.each([["updateFunding"], ["updateLimits"], ["endMarket"], ["settleOthers"]] as const)("%s says on which market it was pressed", async (what) => {
   const cfg = Keypair.generate().publicKey, { result: r } = renderHook(() => useMarketLimits(ctx, me)); await act(async () => { await r.current[what]!(cfg); }); expect(r.current.actionError).toBeTruthy(); expect(r.current.statusOf).toBe(cfg.toBase58());
+});
+
+describe("a vault that is filled (small-fixes-1231): the creator's page has no other line for it", () => {
+  const market = Keypair.generate().publicKey, said = () => document.body.textContent ?? "";
+  const pressed = async (refill: boolean, flow: () => Promise<unknown>) => {
+    act(() => __clearToastsForTest()); cleanup(); render(<Toaster />); const { result: r } = renderHook(() => useMarketLimits(ctx, me)), was = r.current.pressCount; opening.mockImplementationOnce(flow);
+    await act(async () => { await r.current.enableTrading({ market, refill } as never); }); expect(r.current.pressCount, "the vault on the page is read again at once").toBe(was + 1); return r.current;
+  };
+  it("a refill that landed is said, with its transaction, and the vault is read again at once", async () => {
+    const now = await pressed(true, async () => ({ signatures: ["sig9"], state: {} })); expect(said()).toContain("Your USDC is in your vault."); expect(now.statusTx).toBe("sig9");
+    await pressed(false, async () => ({ signatures: ["sig8"], state: {} })); expect(said()).toContain("Your vault is filled and the market is open.");
+  });
+  it("another tab was quicker: nothing is said to have gone in", async () => { await pressed(true, async () => ({ signatures: [], state: {} })); expect(said()).toContain("The market is open already. Nothing was sent."); expect(said()).not.toContain("Your USDC is in"); });
+  it("a refusal is said with its reason; one that may still land is never told that no money moved", async () => {
+    await pressed(true, async () => { throw new Error("User rejected the request."); }); expect(said()).toContain("You declined in your wallet."); expect(said()).toContain("No money moved.");
+    await pressed(true, async () => { throw new Error(OPEN_NOT_SHOWN); }); expect(said()).toContain("has not shown it yet"); expect(said()).not.toContain("No money moved");
+    // signed, and the connection broke: the chain may have it
+    unclear.on = true; try { await pressed(true, async () => { throw new Error("fetch failed"); }); expect(said()).toContain("cannot reach"); expect(said()).not.toContain("No money moved"); expect(said()).toContain("It may still go through.");
+      // the network said that it did not take it: not both at once
+      await pressed(true, async () => { throw new Error(REFILL_BUSY); }); expect(said()).toContain("did not take your deposit"); expect(said()).not.toContain("It may still go through"); } finally { unclear.on = false; }
+  });
 });

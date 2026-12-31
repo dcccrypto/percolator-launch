@@ -84,8 +84,8 @@ export function ago(iso: string | undefined | null): string {
   return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`;
 }
 
-/** the first read of a page normally takes about a second; on a busy RPC its own retries run for half a minute before there is an error to show */
-const SLOW_AFTER_MS = 2_000;
+/** The first read of a page takes a second or two, on a phone or a slow line some more, and the box under this line says "Loading…" all the while: that is not the network's fault, so nothing blames it yet. On a busy RPC its own retries run for half a minute before there is an error to show */
+const SLOW_AFTER_MS = 8_000;
 export const LoadingBox: FC<{ what?: string }> = ({ what = "Loading…" }) => {
   const [slow, setSlow] = useState(false);
   useEffect(() => { const t = setTimeout(() => setSlow(true), SLOW_AFTER_MS); return () => clearTimeout(t); }, []);

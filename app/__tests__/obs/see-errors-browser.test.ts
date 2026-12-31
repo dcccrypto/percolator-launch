@@ -38,6 +38,12 @@ describe("what a visitor sees go wrong reaches us", () => {
     expect(events()[1].n).toBeGreaterThanOrEqual(1);
   });
 
+  it("the build is named by twelve digits of its commit, which our scrubber lets through (it made \"[redacted]\" of the whole one: 181 of 190 visits)", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SENTRY_RELEASE", "845ee1c2db58d4a0801d91480da53d8973d83f2b"); await start();
+    document.body.innerHTML = `<div data-testid="lean-unavailable" data-obs="error" role="alert">The network is busy.</div>`; await tick();
+    const { cleanBatch } = await import("@/lib/obs/report/sanitize"); expect(calls[0]!.body.build).toBe("845ee1c2db58"); expect(cleanBatch(calls[0]!.body)!.build).toBe("845ee1c2db58");
+  });
+
   it("a calm line that something did not load is recorded too, as a warning", async () => {
     await start();
     document.body.innerHTML = `<div data-testid="lean-unavailable">Still loading. Trying again every few seconds.</div><div role="status" data-testid="lean-updating">Updating. Prices from 40 s ago.</div><div data-testid="lean-trade-retrying">Still loading.</div>`;

@@ -50,11 +50,11 @@ describe("1: the parts of a result on a narrow row", () => {
 });
 
 describe("5 and words 2: a list that is on its way, and one that could not be read", () => {
-  it("says it is loading at once, and that the network is busy after 2 s", () => {
+  it("says it is loading at once, and that the network is busy after 8 s", () => {
     vi.useFakeTimers();
     render(<DeploymentGate error={null} ready={false}>x</DeploymentGate>);
     expect(screen.getByRole("status").textContent).toContain("Loading");
-    act(() => void vi.advanceTimersByTime(2_000));
+    act(() => void vi.advanceTimersByTime(8_000));
     expect(text("lean-loading-slow")).toContain("network is busy");
   });
   it("a failed read is not 'No markets yet'", () => {

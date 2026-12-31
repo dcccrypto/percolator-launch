@@ -18,7 +18,8 @@ const MAX_KINDS_PER_PAGE = 150, MAX_QUEUED = 40, GIVE_UP = 50;
 
 export const obsOn = (): boolean => process.env.NEXT_PUBLIC_LEAN_ERROR_FALLBACK === "1" && typeof window !== "undefined";
 const second = (): string => process.env.NEXT_PUBLIC_OBS_BEACON_URL ?? "";
-const build = (): string => process.env.NEXT_PUBLIC_SENTRY_RELEASE || process.env.NEXT_PUBLIC_BUILD_SHA || process.env.NEXT_PUBLIC_BUILD_DEPLOYMENT || "";
+/** a whole commit id reads like a secret to the scrubber, and arrives as "[redacted]": twelve digits name the build as well */
+const build = (): string => (process.env.NEXT_PUBLIC_SENTRY_RELEASE || process.env.NEXT_PUBLIC_BUILD_SHA || process.env.NEXT_PUBLIC_BUILD_DEPLOYMENT || "").replace(/^([0-9a-f]{12})[0-9a-f]{28}$/i, "$1");
 
 interface Entry { ev: ObsEvent; /** not yet sent */ unsent: number; sent: boolean }
 interface State {
