@@ -7,9 +7,9 @@ import { Keypair, TransactionInstruction } from "@solana/web3.js";
 import type { StakeView } from "@percolator/lean";
 
 const h = vi.hoisted(() => ({ stakes: [] as unknown[], sent: [] as string[][], waiting: null as unknown, payout: null as unknown, refuse: 0 }));
-vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), readStake: async () => ({ stake: h.stakes[0] }), poolWithdrawIxs: async () => [], poolRequestIxs: async () => [], poolCloseIxs: async () => [] }));
+vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), readStake: async () => ({ stake: h.stakes[0], read: { account: () => null } }), poolWithdrawIxs: async () => [], poolRequestIxs: async () => [], poolCloseIxs: async () => [] }));
 vi.mock("@solana/spl-token", async (orig) => ({ ...(await orig<object>()), getAssociatedTokenAddressSync: () => wallet }));
-vi.mock("@/lib/engine/addons/launcher/earnings", async (orig) => ({ ...(await orig<object>()), readWaiting: async () => h.waiting, planPayoutFirst: async () => h.payout }));
+vi.mock("@/lib/engine/addons/launcher/earnings", async (orig) => ({ ...(await orig<object>()), waitingIn: async () => h.waiting, planPayoutFirst: async () => h.payout }));
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.stakes }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 /** what each send carried, by the program data of its instructions; `refuse`: so many sends are refused with 909, as when somebody else has just paid the fees out */
@@ -18,7 +18,7 @@ import { BufferPanel } from "@/components/lean/addons/BufferPanel";
 import { planBufferAsk, planBufferClose, planBufferTake } from "@/lib/engine/addons/buffer";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), dex = key(), payer = key(), U = 1_000_000n;
-const ctx = { conn: { getAccountInfo: async () => null }, dep: {}, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex, quoteMint: key() }, client: { vaultAccounts: async () => ({ mint: key(), vault: key() }) } } } as never;
+const ctx = { conn: {}, dep: {}, lean: { deployment: { programs: { percolator: key(), insuranceModule: key() }, dex, quoteMint: key() }, client: { vaultAccounts: async () => ({ mint: key(), vault: key() }) } } } as never;
 const front = (accounts = 0) => ({ label: "claim your fees", signers: [], instructions: [new TransactionInstruction({ programId: payer, keys: Array.from({ length: accounts }, () => ({ pubkey: key(), isSigner: false, isWritable: true })), data: Buffer.from([2]) })] });
 /** `cash` dollars behind 100 shares, all the wallet's */
 const stake = (o: { cash?: bigint; unlock?: bigint; most?: bigint } = {}): StakeView => {

@@ -146,8 +146,7 @@ export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey
 
 /** `fees`: what waits in the market. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's) */
 export interface Waiting { resolved: boolean; fees: bigint; toBuffer: bigint | null }
-export const readWaiting = async (ctx: AddonsContext, market: PublicKey, marketId: bigint): Promise<Waiting | null> => waitingIn(ctx, market, marketId, await ctx.conn.getAccountInfo(market, "confirmed"), true);
-/** the same from the market's account as it was read. null: the market with this number is not there. `part`: also work out the buffer's part, which takes the launch records */
+/** from the market's account as it was read. null: the market with this number is not there. `part`: also work out the buffer's part, which takes the launch records */
 export async function waitingIn(ctx: AddonsContext, market: PublicKey, marketId: bigint, a: Account, part: boolean): Promise<Waiting | null> {
   if (!a || !a.owner.equals(ctx.lean.deployment.programs.percolator)) return null;
   const m = parseMarket(Buffer.from(a.data));

@@ -13,7 +13,7 @@ import { errorCodeOf } from "../send";
 import { knowsAsked } from "../stopped";
 import { invalidateReads } from "../poll";
 import { MAX_TX_BYTES, planWireSize } from "./views/enable";
-import { planPayoutFirst, readWaiting } from "./launcher/earnings";
+import { planPayoutFirst, waitingIn } from "./launcher/earnings";
 import { asPaid, type Stake } from "./stake-now";
 
 export type { PoolView, Stake, StakeView };
@@ -91,14 +91,16 @@ export async function sendBufferAdd(d: AddonFlowDeps, label: string, a: Paramete
   catch (e) { if (errorCodeOf(e) !== PAID_ALREADY || asked()) throw e; return runPlan(d, label, () => planBufferAdd(d.ctx, a, true)); }
 }
 type At = { receipt: PublicKey; owner: PublicKey };
+type StakeRead = Awaited<ReturnType<typeof readStake>>;
 /** `first`: the payout of the waiting fees, when it does not fit in front of the step: it is sent first, by itself */
 export type OutPlan = EnginePlan & { first?: EnginePlan };
 /**
  * A way out, behind the payout of the fees that wait, so that the leaver's part of them is in the buffer first. `step` sees the stake as the program pays it then. `alone`: without the payout
  * (somebody else has just sent it)
  */
-async function behindPayout(ctx: AddonsContext, owner: PublicKey, s: StakeView, alone: boolean, step: (now: StakeView) => Promise<EnginePlan>): Promise<OutPlan> {
-  const w = await readWaiting(ctx, s.pool.market, s.pool.marketId);
+async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, read }: StakeRead, alone: boolean, step: (now: StakeView) => Promise<EnginePlan>): Promise<OutPlan> {
+  // the market as it was read together with the stake: one state of the chain
+  const w = await waitingIn(ctx, s.pool.market, s.pool.marketId, read?.account(s.pool.market), true);
   const pay = alone || !w?.fees ? null : await planPayoutFirst(ctx, { market: s.pool.market, payer: owner });
   const plan = await step(asPaid(s, { resolved: !!w?.resolved, toBuffer: pay ? (w?.toBuffer ?? 0n) : 0n }));
   if (!pay) return plan;
@@ -121,8 +123,8 @@ export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alon
  * has made more than 1 % smaller than the amount nothing is sent. Only the number of shares in the instruction differs. `keep`: money whose shares, at the price of the press, are not asked for.
  */
 export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigint; shown?: bigint; /** the shares behind `shown` */ had?: bigint; keep?: bigint }, alone = false): Promise<OutPlan> {
-  const k = keys(ctx), at = { receipt: a.receipt, owner: a.owner }, { stake: read } = await readStake(ctx.conn, k, a.receipt);
-  return behindPayout(ctx, a.owner, read, alone, async (s) => {
+  const k = keys(ctx), at = { receipt: a.receipt, owner: a.owner }, got = await readStake(ctx.conn, k, a.receipt), asRead = got.stake;
+  return behindPayout(ctx, a.owner, got, alone, async (s) => {
   let shares: bigint | undefined;
   if (a.amount !== undefined) {
     const all = a.shown !== undefined && a.amount + CENT > a.shown;
@@ -136,7 +138,7 @@ export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigin
     }
   }
   // the SDK refuses to ask while the buffer itself is empty; behind the payout in front it is not
-  const instructions = read.pool.money === 0n && s.pool.money > 0n ? [askOf(k, s, at, shares ?? s.receipt.shares)] : await poolRequestIxs(ctx.conn, k, { ...at, ...(shares === undefined ? {} : { shares }) });
+  const instructions = asRead.pool.money === 0n && s.pool.money > 0n ? [askOf(k, s, at, shares ?? s.receipt.shares)] : await poolRequestIxs(ctx.conn, k, { ...at, ...(shares === undefined ? {} : { shares }) });
   return { label: "ask to withdraw from the insurance fund", signers: [], instructions };
   });
 }
@@ -149,8 +151,8 @@ function askOf(k: PoolPrograms, s: StakeView, at: At, shares: bigint) {
 export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "keep staking in the insurance fund", signers: [], instructions: await poolCancelIxs(ctx.conn, keys(ctx), a) });
 /** losses have used up the buffer: the shares are given up, and the rent of the receipt comes back */
 export async function planBufferClose(ctx: AddonsContext, a: At, alone = false): Promise<OutPlan> {
-  const k = keys(ctx), { stake } = await readStake(ctx.conn, k, a.receipt);
-  return behindPayout(ctx, a.owner, stake, alone, async () => ({ label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, k, { receipt: a.receipt, owner: a.owner }) }));
+  const k = keys(ctx), got = await readStake(ctx.conn, k, a.receipt);
+  return behindPayout(ctx, a.owner, got, alone, async () => ({ label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, k, { receipt: a.receipt, owner: a.owner }) }));
 }
 /** the same where money stays in: the stake is worth more than what of it can be asked for. A loss is one reason and not the only one, so none is named */
 const freeLess = (now: bigint, asked: bigint): string => `Only ${usdText(now)} of your stake can be withdrawn now, not ${usdText(asked)}. Nothing was sent. Look at the new amount and press again.`;
@@ -163,8 +165,8 @@ const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { m
  * gain it is less than the shares are worth (`gainLeft`), and that is no reason to refuse. `shown`: the amount on the button; for clearly less than that nothing is sent.
  */
 export async function planBufferTake(ctx: AddonsContext, a: At & { shown?: bigint }, alone = false): Promise<OutPlan> {
-  const k = keys(ctx), { mint, vault } = await ctx.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner), { stake } = await readStake(ctx.conn, k, a.receipt);
-  return behindPayout(ctx, a.owner, stake, alone, async (now) => {
+  const k = keys(ctx), { mint, vault } = await ctx.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner), got = await readStake(ctx.conn, k, a.receipt), { stake } = got;
+  return behindPayout(ctx, a.owner, got, alone, async (now) => {
     const { payout, shares } = quotePayout(now), min = lessOne(payout);
     if (a.shown !== undefined && payout < lessOne(a.shown)) throw new Error(paysLess(payout, a.shown));
     // the SDK quotes the stake as it lies, with the request's limit: where that is under the least to take, the instruction is made here
