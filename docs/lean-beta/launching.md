@@ -81,9 +81,9 @@ Each market has an insurance fund. The vault is the other side of every trade an
 
 - Until you take it out, it still pays losses.
 - **If you launched the market,** what you first put in stays in while the market runs, and after it ends until it is settled or no position is open. After a day without a price, with no position open, you can ask for it. What your stake is worth above it you can ask for as anyone does. This is a rule of this site for now; the program does not hold it.
-- Until the market is settled, what it gains after you ask is not paid with it. To keep the gain, press **Keep staking** and ask again later.
+- Until the market is settled, a request pays at most what your stake was worth when you asked, fees that waited then included. To keep the gain, press **Keep staking** and ask again later.
 - A request does not run out. Someone who has waited can leave at any moment, also just before a loss they see coming. That loss then falls on those who stayed.
 
-**A late staker can take a part of fees that wait.** Fees collect in the market until someone sends them on, and anyone can do that. Whoever is in the fund at that moment gets a part. So someone can stake while fees wait, send them on, ask back at once, and leave after the waiting time with a part of fees that built up before they came. A loss during that wait would hit them too. While somebody waits to withdraw, their amount is fixed: fees that arrive meanwhile stay for those who leave later.
+**A late staker can take a part of fees that wait.** Fees collect in the market until someone sends them on, and anyone can do that. Whoever is in the fund at that moment gets a part. So someone can stake while fees wait, send them on, ask back at once, and leave after the waiting time with a part of fees that built up before they came. A loss during that wait would hit them too. While the market runs, that amount is also the most a waiting request pays: later fees above it stay for the others.
 
 **A nearly emptied fund may refuse deposits.** After a near total loss the app may say it cannot take your amount. Such a fund can also earn nothing until much more money is in it.
