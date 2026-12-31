@@ -3,6 +3,7 @@ import { collectFacts, isMint, jupByMints, jupSearch, jupTrending, knownByName, 
 import { knownStays, markOf, type Mark } from "./owners";
 import { judge, seenBy, unlooked, type Look, type RuleConfig, type TokenFacts } from "./rules";
 import { SOL_MINT, USDC_MINT, USDT_MINT, type DexCode } from "./user-policy";
+import { liqDampener } from "@/lib/trending-tokens";
 
 const POOL_NAMES: Record<DexCode, string> = { wp: "Orca", rc: "Raydium", r4: "Raydium", rl: "Raydium", ps: "PumpSwap", md: "Meteora", m2: "Meteora" };
 
@@ -33,10 +34,18 @@ function resultOf(t: TokenFacts, cfg: RuleConfig, now: number) {
   const v = judge(t, cfg, now);
   return {
     mint: t.mint, symbol: t.symbol, name: t.name, icon: t.icon, decimals: t.spl?.decimals ?? null, priceUsd: t.jupPriceUsd,
-    liquidityUsd: t.busy ? null : Math.floor(v.liquidityUsd), holders: t.holders, topHoldersPct: t.topHoldersPct ?? null, pools: (v.pools ?? []).map((p) => `${POOL_NAMES[p.dex]} ${p.quote}`), ageHours: v.ageHours === null ? null : Math.floor(v.ageHours),
+    liquidityUsd: t.busy ? null : Math.floor(v.liquidityUsd), volume24hUsd: typeof t.organicVolume24hUsd === "number" ? Math.floor(t.organicVolume24hUsd) : null, holders: t.holders, topHoldersPct: t.topHoldersPct ?? null, pools: (v.pools ?? []).map((p) => `${POOL_NAMES[p.dex]} ${p.quote}`), ageHours: v.ageHours === null ? null : Math.floor(v.ageHours),
     check: { status: v.status, tier: v.tier, oiCapUsd: v.oiCapUsd, ...(v.testOnly ? { testOnly: v.testOnly } : {}), flags: v.flags, reasons: v.reasons, ...(t.busy ? { later: true } : {}) },
   };
 }
+
+/**
+ * How the start page orders the tokens that passed: what was traded today, damped for thin pools by the same weight the trending list uses
+ * (`liqDampener`), so neither half decides alone. Pools are a gate before this and not a reward here: past the gate, more of them only stops a
+ * token whose pools are thin from leading on trading alone. The trading is Jupiter's organic figure, so what it reads as wash trading does not
+ * buy a place. A token Jupiter gives no figure for scores 0 and sits at the back rather than dropping out.
+ */
+export const rankOf = (r: { volume24hUsd: number | null; liquidityUsd: number | null }): number => (r.volume24hUsd ?? 0) * liqDampener(r.liquidityUsd);
 
 /** how many of today's most traded tokens are checked, and how many of those that pass are kept (a launch hides the ones that have a market already) */
 export const QUALIFY_CHECKED = 16, QUALIFY_KEPT = 12, OWNERS_LOOK_MS = 12_000;
@@ -55,7 +64,7 @@ export async function qualifyingTokens(cfg: RuleConfig, f: Fetch = fetch, now = 
     let late: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([Promise.allSettled(each), new Promise((ok) => { late = setTimeout(ok, OWNERS_LOOK_MS); })]).finally(() => clearTimeout(late));
   }
-  const passed = facts.filter((t) => !open.has(t)).map((t) => resultOf(t, cfg, now)).filter((r) => r.check.status === "ok").slice(0, QUALIFY_KEPT)
+  const passed = facts.filter((t) => !open.has(t)).map((t) => resultOf(t, cfg, now)).filter((r) => r.check.status === "ok").sort((a, b) => rankOf(b) - rankOf(a)).slice(0, QUALIFY_KEPT)
     .map((r) => ({ ...r, change24h: found.find((t) => t.id === r.mint)?.change24h ?? null }));
   const unchecked = facts.filter((t) => t.unchecked || open.has(t)).map((t) => t.mint);
   return unchecked.length ? Object.defineProperties(passed, { partial: { value: true }, unchecked: { value: unchecked } }) : passed;

@@ -11,7 +11,8 @@ import type { TvDatafeed, TvResolution, TvSaveLoadAdapter, TvSettingsAdapter, Tv
 
 /**
  * - desktop:    the full TradingView UI (header, drawing toolbar, bottom bar).
- * - terminal:   the Lean trade page: bar sizes, indicators and full screen are a row of the page itself, the drawing toolbar opens from the edge.
+ * - terminal:   the Lean trade page: bar sizes, indicators and full screen are a row of the page itself. The library's drawing toolbar stands at the left:
+ *               it takes width and no height, and its own arrow puts it away for good.
  * - compact:    phones. The library's minimum comfortable size is 500x500, so the
  *               toolbars are hidden; resolution comes from our own pill row and
  *               the "expand" button opens the full-screen sheet.
@@ -39,6 +40,8 @@ const BASE_DISABLED = [
   "header_saveload",
   // Settings go through settings_adapter (perc:tv:settings) instead.
   "use_localstorage_for_settings",
+  // The library's one-time tip opens over the chart at the first press and takes the presses of the first drawing.
+  "popup_hints",
 ];
 
 const COMPACT_DISABLED = [
@@ -60,7 +63,7 @@ export function featuresets(mode: TvLayoutMode): { enabled: string[]; disabled: 
     case "desktop":
       return { enabled: [...BASE_ENABLED], disabled: [...BASE_DISABLED] };
     case "terminal":
-      return { enabled: [...BASE_ENABLED, "hide_left_toolbar_by_default"], disabled: [...BASE_DISABLED, "header_widget", "timeframes_toolbar", "border_around_the_chart", "display_market_status"] };
+      return { enabled: [...BASE_ENABLED], disabled: [...BASE_DISABLED, "header_widget", "timeframes_toolbar", "border_around_the_chart", "display_market_status"] };
     case "compact":
       return { enabled: [...BASE_ENABLED, "adaptive_logo"], disabled: [...BASE_DISABLED, ...COMPACT_DISABLED, "display_market_status"] };
     case "fullscreen":

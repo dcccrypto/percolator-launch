@@ -25,5 +25,6 @@ export function afterOrder(i: AfterOrderInput): AfterOrder {
   const rate = long ? BPS - i.mmBps : BPS + i.mmBps, worth = size * i.mark;
   let p = ((long ? worth - equity * E6 : worth + equity * E6) * BPS) / (size * rate);
   if ((size * p * i.mmBps) / (E6 * BPS) < i.minMm) p = (long ? worth - (equity - i.minMm) * E6 : worth + (equity - i.minMm) * E6) / size;
-  return { cost, liq: p > 0n ? p : "none" };
+  // money that covers the position to the last cent leaves a crumb of rounding here, above zero or below it: under a ten thousandth of the price it is no price (the same line: `noLiq`)
+  return { cost, liq: p > i.mark / 10_000n ? p : "none" };
 }

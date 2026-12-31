@@ -42,7 +42,7 @@ describe("01: the liquidation price is called that", () => {
   it("where the money covers the whole position there is no such price, and it is not called a total loss either", () => {
     show(); fireEvent.change(el("seat-money"), { target: { value: "50" } });
     expect(text("seat-size")).toMatch(/^\$(49|50)\./);
-    expect(text("seat-liq")).toBe("none");
+    expect(text("seat-liq")).toBe("None"); fireEvent.click(el("seat-liq-why")); expect(screen.getByTestId("seat-liq-why").nextElementSibling!.textContent).toBe("Your money covers all of it, down to a price of zero. This can change: funding you pay lowers the money behind it.");
     expect(rowName("seat-liq")).toBe("Liquidation price");
   });
 });

@@ -103,6 +103,11 @@ describe("widget options", () => {
     expect(featuresets("fullscreen").disabled).not.toContain("left_toolbar");
     expect(featuresets("desktop").disabled).not.toContain("header_widget");
   });
+  it("the trade page on a desktop shows the library's drawing tools at once", () => {
+    const f = featuresets("terminal"); expect(f.enabled).not.toContain("hide_left_toolbar_by_default"); expect(f.disabled).not.toContain("left_toolbar");
+    // a tip over the chart took the first drawing
+    for (const mode of ["terminal", "fullscreen"] as const) expect(featuresets(mode).disabled).toContain("popup_hints");
+  });
   it("builds constructor options", () => {
     const base = {
       container: document.createElement("div"),
