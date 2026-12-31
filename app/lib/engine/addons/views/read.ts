@@ -6,7 +6,9 @@ import { companions, parseMarket, parsePortfolio, type Market } from "@percolato
 import { tokenPrice, type PriceCheck, type TokenPrice } from "./user-price";
 import { cycleConnection } from "./batch";
 import { isOurs, launcherRecordRows, mayBeUserMarket, ourCfgs, recordOfNow, userMarketsOf } from "../launcher/reads";
+import { lockOf, lockedIn, readLock } from "../launcher/lock";
 import { fundingStays, marketCostsMore } from "../launcher/token-costs";
+import { MIN_BUFFER } from "../token-launch/terms";
 import { feedsFor, feedUnit, userLabel, type Flag, type Tier } from "@/lib/feeds/client";
 import { tickerOf } from "../../per-token";
 import { MIN_SPREAD_BPS } from "@/lib/feeds/rules";
@@ -66,8 +68,10 @@ export interface MarketItem {
   smoothed?: boolean;
   /** a launcher market that is neither activated nor on a listed feed: shown only to a wallet with a position or liquidity in it (visibleItems) */
   unlisted?: boolean;
-  /** ... because its terms cost traders more than ours may (launcher/token-costs.ts); without it, because it could not be checked */
+  /** ... because its terms cost traders more than ours may (launcher/token-costs.ts); without it and `unlocked`, because it could not be checked */
   dear?: boolean;
+  /** ... because its creator's opening stake is not in a lock, or is less than a launch here puts in, and it was launched after that became the rule (deployment.ts openingStake.fromSlot) */
+  unlocked?: boolean;
   /** orders here are signed in the browser and filled by the price servers (lib/engine/addons/seat); absent = its pool is not there yet, and it takes no orders */
   bySeat?: true;
   /** with `bySeat`: the wallet's seat in this pool (its collateral and position here); null = none yet, undefined = could not be read */
@@ -207,6 +211,9 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
   const keys = [...new Set([...labels.keys(), ...relayBy.keys(), ...rcBy.keys(), ...creators.keys()])];
   // everything the per-market reads below will ask for, in one batched read
   const want: PublicKey[] = [...keys, ...[...users.values()].map((u) => u.feed.feed), ...keys.flatMap((k) => { const at = users.has(k) || feedOf(k) ? null : sourceOf(k); return at ? [at] : []; })].map((k) => new PublicKey(k));
+  // a token's market launched since the lock is the rule: where its creator's stake has to be
+  const { program: locker, fromSlot } = ctx.dep.openingStake ?? {}, locks = new Map<string, PublicKey>();
+  if (locker && fromSlot !== undefined) for (const [k, u] of users) if (!labels.has(k) && u.rec.launchSlot >= fromSlot) { const at = lockOf(locker, u.rec.market, u.rec.creator); locks.set(k, at); want.push(at); }
   for (const { address, cfg } of rcParsed.values()) {
     // again, with the market and the pool's portfolio: the scan is shared for a minute, and what a pool lost is counted from a price and a position of one moment (lossBook)
     want.push(address, cfg.lpPortfolio);
@@ -258,7 +265,9 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
     let coreState: Market | undefined;
     try { const mi = await ctx.conn.getAccountInfo(address, "confirmed"); const m = parseMarket(Buffer.from(mi!.data)); margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, minMm: m.minMm, markPrice: m.markPrice, maxMoveBps: m.maxMoveBps }; coreState = m; } catch { margins = undefined; coreState = undefined; }
     // nor is one that costs more than any market made here, whoever gives its price, nor (also of the deployment's own) one whose funding never fades; what could not be read is not said to be dear
-    const dear = !!coreState && (fundingStays(coreState) || (!sym && marketCostsMore(coreState, rcParsed.get(k)?.cfg ?? null))), unlisted = (!!r && !r.verified && !sym && !user) || dear;
+    const dear = !!coreState && (fundingStays(coreState) || (!sym && marketCostsMore(coreState, rcParsed.get(k)?.cfg ?? null)));
+    const at = locks.get(k), unlocked = !!at && !!coreState && lockedIn(readLock(ctx, at, await ctx.conn.getAccountInfo(at, "confirmed")), { key: address, marketId: coreState.marketId, bufferAuth: coreState.bufferAuth }, r!.creator) < MIN_BUFFER;
+    const unlisted = (!!r && !r.verified && !sym && !user) || dear || unlocked;
     const halted = relayCfgHalted(relayBy.get(k)?.cfg ?? null, address);
     const priced = u && coreState ? tokenPrice({ markPrice: coreState.markPrice, maxMoveBps: coreState.maxMoveBps, lastOracleSlot: coreState.lastOracleSlot, oi: coreState.oiLong > coreState.oiShort ? coreState.oiLong : coreState.oiShort, spreadBps: lim?.cfg.spreadBps ?? BigInt(MIN_SPREAD_BPS), halted, signed: seat !== undefined }, await ctx.conn.getAccountInfo(new PublicKey(u.feed.feed), "confirmed"), u.program, f.nowSlot) : undefined;
     if (lim) lim = withCap(lim, priced);
@@ -267,7 +276,7 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       funding: fundingView(f.relay, f.market, f.nowSlot), relayCfg: relayBy.get(k)?.address ?? null, halted,
       limits: lim ? limitsView(lim) : null, limitsInput: lim, riskCfg: rcAddr, lpAuth: rcParsed.get(k)?.cfg.lpAuth ?? null, ...(rcParsed.get(k)?.lock ? { lock: rcParsed.get(k)!.lock! } : {}),
       position: pos, walletUnknown: seat !== undefined && seatsUnknown, ...(seat === undefined ? {} : { bySeat: true as const, ...(seatsUnknown ? {} : { seat }) }), nowSlot: f.nowSlot, creator: creators.get(k) ?? null, record: records.get(k)?.record ?? null, launchSlot: records.get(k)?.rec.launchSlot ?? null, trading, baseListed: !!sym && !rcAddr ? true : undefined, official: !!sym || undefined, margins, coreState, status: f.market.status,
-      ...(unlisted ? { unlisted, ...(dear ? { dear } : {}) } : {}),
+      ...(unlisted ? { unlisted, ...(dear ? { dear } : {}), ...(unlocked ? { unlocked } : {}) } : {}),
       ...(priced ? { tokenPrice: priced, ...(priced.check ? { priceCheck: priced.check } : {}) } : {}),
       asset, unitExp, ...(source || sym ? {} : { unitGuess: true as const }), readAt, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
       ...(token ? { displaySymbol: token.displaySymbol, mint: token.mint, tier: token.tier, flags: token.flags, ...(token.held ? { held: true as const } : {}), ...(token.oneOwner ? { oneOwner: true as const } : {}) } : {}),

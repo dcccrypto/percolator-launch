@@ -13,8 +13,10 @@ import { errorCodeOf } from "../send";
 import { knowsAsked } from "../stopped";
 import { MAX_TX_BYTES, planWireSize } from "./views/enable";
 import { planPayoutFirst } from "./launcher/earnings";
+import { askLocked, takeLocked } from "./launcher/lock";
+import type { HeldStake } from "./my-money";
 
-export type { PoolView, StakeView };
+export type { HeldStake, PoolView, StakeView };
 const keys = (ctx: AddonsContext): PoolPrograms => { const d = ctx.lean.deployment; return { core: d.programs.percolator, dex: d.dex, insuranceModule: d.programs.insuranceModule }; };
 
 export { readBuffers } from "./my-money";
@@ -128,4 +130,16 @@ export async function planBufferTake(ctx: AddonsContext, a: At & { shown?: bigin
     createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), ...(await poolWithdrawIxs(ctx.conn, k, { receipt: a.receipt, owner: a.owner, destToken: dest, minPayout: lessOne(payout) })),
     ...(stake.request?.shares === stake.receipt.shares ? [insCloseReceipt(k.insuranceModule, a)] : []),
   ] };
+}
+/** An opening stake in its lock (launcher/lock.ts), once the market is resolved: the lock asks for all of it, and later gives it to the creator. There is no way back from the first step, and none is needed: the market is over */
+const lockAt = async (ctx: AddonsContext, a: At) => {
+  const program = ctx.dep.openingStake?.program; if (!program) throw new Error("This stake is in a lock that this page does not know. Reload the page and try again.");
+  const k = keys(ctx), [{ stake }, { mint, vault }] = await Promise.all([readStake(ctx.conn, k, a.receipt), ctx.lean.client.vaultAccounts()]);
+  return { program, stake, mint, on: { market: stake.pool.market, creator: a.owner, pool: stake.pool.address, receipt: a.receipt, dex: k.dex, mint, vault, percolator: k.core, insuranceModule: k.insuranceModule } };
+};
+export const planLockedAsk = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => { const { program, stake, on } = await lockAt(ctx, a); return { label: "ask to withdraw your opening stake", signers: [], instructions: [askLocked(program, { ...on, shares: stake.receipt.shares })] }; };
+export async function planLockedTake(ctx: AddonsContext, a: At & { shown?: bigint }): Promise<EnginePlan> {
+  const { program, stake, mint, on } = await lockAt(ctx, a), dest = getAssociatedTokenAddressSync(mint, a.owner), { payout, shares } = quotePayout(stake);
+  if (a.shown !== undefined && payout < lessOne(a.shown)) throw new Error(paysLess(payout, a.shown));
+  return { label: "withdraw your opening stake", signers: [], instructions: [createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), takeLocked(program, { ...on, dest, shares, minPayout: lessOne(payout) })] };
 }

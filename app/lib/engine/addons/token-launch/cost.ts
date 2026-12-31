@@ -3,6 +3,7 @@ import { INS_POOL_SIZE, MARKET_SIZE, MODULE_INS_RECEIPT_SIZE, PORTFOLIO_SIZE, co
 import type { Connection } from "@solana/web3.js";
 import { RENT_PER_BYTE } from "@/lib/rent";
 import { rentFor } from "../../rent";
+import { LOCK_SIZE } from "../launcher/lock";
 import type { TokenLaunchStage } from "./state";
 
 const { launcher: L, feedRelay: F, riskController: RC } = companions;
@@ -15,10 +16,10 @@ const EMPTY_ACCOUNT = 128, SIGNATURE_LAMPORTS = 5_000;
 /** for the priority fee of one transaction: twice what it costs at the usual price and the highest limit, and enough for the highest price at a usual limit (lib/tx.ts) */
 const PRIORITY_LAMPORTS = 200_000;
 export interface LaunchSol { /** the market's empty accounts, and the market with its insurance fund */ market: number; price: number; open: number; /** all that is still to come, with what a wallet has to keep to exist, and the fee of the payment for the price feed (its rent comes on top) */ needs: number }
-/** lamports, never less than what leaves the wallet. `from`: where the launch stands. `perByte`: what the network asks for a byte */
-export function launchSol(perByte = RENT_PER_BYTE, from: TokenLaunchStage = "none"): LaunchSol {
+/** lamports, never less than what leaves the wallet. `from`: where the launch stands. `perByte`: what the network asks for a byte. `lock`: the stake goes into a lock (plans.ts), whose account is made or, in a launch that goes on, may still have to be */
+export function launchSol(perByte = RENT_PER_BYTE, from: TokenLaunchStage = "none", lock = false): LaunchSol {
   const step = (k: keyof typeof MAKES): number => MAKES[k].sizes.reduce((n, bytes) => n + (bytes + EMPTY_ACCOUNT) * perByte, 0) + MAKES[k].signatures * SIGNATURE_LAMPORTS + PRIORITY_LAMPORTS;
-  const made = from !== "none", there = from === "market" || from === "priced", market = there ? 0 : step("market") + (made ? 0 : step("accounts")), price = from === "priced" ? 0 : step("price"), open = step("open");
+  const made = from !== "none", there = from === "market" || from === "priced", market = there ? 0 : step("market") + (made ? 0 : step("accounts")) + (lock ? (LOCK_SIZE + EMPTY_ACCOUNT) * perByte + (made ? SIGNATURE_LAMPORTS + PRIORITY_LAMPORTS : 0) : 0), price = from === "priced" ? 0 : step("price"), open = step("open");
   return { market, price, open, needs: market + price + open + (from === "priced" ? 0 : SIGNATURE_LAMPORTS + PRIORITY_LAMPORTS) + EMPTY_ACCOUNT * perByte };
 }
 /** the network's own rate; the known one when it does not say, or cannot be asked */
