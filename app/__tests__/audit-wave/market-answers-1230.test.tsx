@@ -37,6 +37,10 @@ describe("the five answers", () => {
     show(item()); expect(words(inView())).toBeLessThan(120); expect(words(inView())).toBeGreaterThan(60);
     const open = [...screen.getByTestId("lean-market-info").querySelectorAll("details")].filter((d) => !d.parentElement!.closest("details")); expect(open).toHaveLength(1); expect(open[0]!.open).toBe(false); expect(open[0]!.querySelector("summary")!.textContent).toBe("Details");
   });
+  it("an empty vault: the box that opens the market again, and none once the market has ended or its closing date has come", () => {
+    const box = (o: object) => { cleanup(); show(item({ trading: { stage: "no-liquidity", lpEquity: 0n, lpAuth: creator }, ...o }, 0n)); return /open the market again/.test(screen.getByTestId("lean-market-info").textContent!); };
+    expect([box({}), box({ status: 1 }), box({ status: 2 }), box({ lock: { end: 5n, now: 4n } }), box({ lock: { end: 5n, now: 5n } })]).toEqual([true, false, false, true, false]);
+  });
   it("say each fact once: the vault, the insurance and the creator are not in the figures again", () => {
     show(item()); const all = screen.getByTestId("lean-market-info").textContent!;
     expect(all.match(/Insurance: \$200/g)).toHaveLength(1); expect(all.match(/vault of \$18,000/g)).toHaveLength(1);

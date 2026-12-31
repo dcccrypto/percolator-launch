@@ -20,9 +20,10 @@ vi.mock("@percolator/lean", async (o) => { const m = await o<typeof import("@per
   poolOrders: { ...m.companions.poolOrders, seatFields: (_: unknown, i: { data: Uint8Array }) => ({ wallet: new PublicKey(i.data.slice(0, 32)), portfolio: new PublicKey(i.data.slice(32, 64)), rcfg: CFG }) } } }; });
 import { HOLDERS_UNREAD, NOBODY_LEFT, NONE_TAKEN, NOT_CLOSED_YET, planCloseHolders, readHolders } from "@/lib/engine/addons/views/closing";
 import { closingLine, closingOf, lockDate, lockDay } from "@/lib/engine/addons/views/lock";
+import { isOver } from "@/lib/engine/addons/views/market-order";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { ownerNotices } from "@/lib/engine/addons/views/owner-notices";
-import { lpWays } from "@/lib/engine/addons/views/lp-withdraw";
+import { lockLine, lpWays } from "@/lib/engine/addons/views/lp-withdraw";
 import { underText } from "@/lib/engine/addons/seat/words";
 import { stageLine } from "@/lib/engine/addons/views/enable";
 import { ClosingNotice, Holders } from "@/components/lean/addons/ClosingParts";
@@ -61,6 +62,13 @@ describe("the date", () => {
   });
   it("an emptied vault of a closed market is not said to open again", () => {
     const t = { stage: "no-liquidity" as const, lpEquity: 0n, lpAuth: null }; expect(stageLine(t)).toMatch(/open the market again/); expect(stageLine(t, true)).not.toMatch(/again/);
+    expect(stageLine({ ...t, stage: "no-risk" }, true)).not.toMatch(/yet/);
+    const it_ = (o: object) => isOver({ address: MKT, status: 0, ...o } as never); // ended by its status, or by its date alone
+    expect([it_({}), it_({ lock: { end: NOW, now: NOW - 1n } }), it_({ status: 1 }), it_({ status: 2 }), it_({ lock: { end: NOW, now: NOW } })]).toEqual([false, false, true, true, true]);
+  });
+  it("an ended market with an empty vault still offers to settle what others left; a vault with money settles them with its withdrawal", () => {
+    const st = { locked: false, left: 0, settles: 2, by: null, status: 1, book: { capital: 0n } as never }; expect(lpWays(st)).toEqual(["settle"]); expect(lockLine(st)).toMatch(/empty.*2 positions/);
+    expect(lpWays({ ...st, book: { capital: 5n } as never })).toEqual(["withdraw"]); for (const o of [{ settles: 0 }, { status: 0 }, { status: 2 }]) expect(lpWays({ ...st, ...o })).toEqual([]);
   });
   it("a locked vault without a price for a day still offers the end of the market, and no withdrawal", () => {
     const st = { locked: false, left: 0, by: null, book: { capital: 5n } as never, lock: { end: NOW, ended: false, now: 1n } }; expect(lpWays({ ...st, end: 0n })).toEqual(["end"]); expect(lpWays(st)).toEqual([]);

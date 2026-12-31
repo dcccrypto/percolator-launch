@@ -25,8 +25,12 @@ export function ownerNotices(f: OwnerFacts): OwnerNotice[] {
   for (const c of f.closed ?? []) out.push({ id: `closed-${c.market}`, tone: "warn", href: `/trade/${c.market}`, text: `${c.name}: ${c.text}` });
   // from the day of the notice on, for whoever holds there: the date is told before it comes
   for (const m of f.markets) { const c = m.ended || !m.hasPosition ? null : closingOf(m); if (c) out.push({ id: `closes-${m.market}`, tone: "warn", href: `/trade/${m.market}`, text: c.ended ? `${m.name} has closed: your position there may be closed at any time` : `${m.name} closes on ${lockDay(c.end)}: close your position before then` }); }
-  for (const m of f.markets) if (m.ended && (m.hasPosition || m.pool || m.idle >= NOTICE_FLOOR))
-    out.push({ id: `end-${m.market}`, tone: "warn", href: m.pool ? `/my-markets/${m.market}` : `/trade/${m.market}`, text: m.pool && m.lock && !m.hasPosition && m.idle < NOTICE_FLOOR ? `${m.name} has ended: ${m.lock.end === null ? "give notice to take your vault out 7 days later" : `your vault can be taken out from ${lockDate(m.lock.end)}`}` : `${m.name} has ended: take your money out` });
+  for (const m of f.markets) if (m.ended) {
+    // a locked vault, and a position or money beside it, are two things in two places: only the second can be taken out now
+    const beside = m.hasPosition || m.idle >= NOTICE_FLOOR, locked = m.pool ? m.lock : undefined;
+    if (locked) out.push({ id: `end-${m.market}`, tone: "warn", href: `/my-markets/${m.market}`, text: `${m.name} has ended: ${locked.end === null ? "give notice to take your vault out 7 days later" : `your vault can be taken out from ${lockDate(locked.end)}`}` });
+    if (locked ? beside : beside || m.pool) out.push({ id: `${locked ? "own" : "end"}-${m.market}`, tone: "warn", href: m.pool && !locked ? `/my-markets/${m.market}` : `/trade/${m.market}`, text: `${m.name} has ended: take your money out` });
+  }
   for (const x of f.fees) if (x.claimable >= NOTICE_FLOOR) out.push({ id: `fee-${x.market}`, tone: "act", href: `/my-markets/${x.market}`, text: `${usd(x.claimable)} of fees to claim in ${x.name}` });
   for (const b of f.buffers) if (b.ready) out.push({ id: `buf-${b.market}`, tone: "act", href: "/stake", text: `Your stake in ${b.name}'s insurance fund can be withdrawn` });
   for (const m of f.markets) if (!m.ended && !m.hasPosition && m.idle >= NOTICE_FLOOR) out.push({ id: `idle-${m.market}`, tone: "act", href: "/portfolio#positions", text: `${usd(m.idle)} waits in ${m.name}` });

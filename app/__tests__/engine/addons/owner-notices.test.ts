@@ -17,6 +17,13 @@ describe("owner notices", () => {
     expect(ownerNotices({ ...none, markets: [mkt({ ended: true, pool: true })] })[0]!.href).toBe("/my-markets/B");
     expect(ownerNotices({ ...none, markets: [mkt({ ended: true, idle: 5_000_000n })] })[0]).toEqual({ id: "end-B", tone: "warn", href: "/trade/B", text: "JUP has ended: take your money out" });
   });
+  it("a locked vault and money of their own beside it are two notices, each leading to its own page", () => {
+    const lock = { end: 1_800_000_000n }, said = (o: object) => ownerNotices({ ...none, markets: [mkt({ ended: true, pool: true, lock, ...o })] }).map((n) => [n.href, /take your money out/.test(n.text)]);
+    expect(said({})).toEqual([["/my-markets/B", false]]);
+    for (const o of [{ idle: 5_000_000n }, { hasPosition: true }]) expect(said(o)).toEqual([["/my-markets/B", false], ["/trade/B", true]]);
+    const ids = ownerNotices({ ...none, markets: [mkt({ ended: true, pool: true, lock, hasPosition: true })] }).map((n) => n.id); expect(new Set(ids).size).toBe(ids.length);
+    expect(said({ lock: undefined, hasPosition: true })).toEqual([["/my-markets/B", true]]); // no lock: all of it is on the vault's page, as before
+  });
   it("money that waits, losses first", () => {
     const got = ownerNotices({ positions: [pos("near")], markets: [mkt({ idle: 1_234_560_000n })], fees: [{ market: "C", name: "WIF", claimable: 2_500_000n }], buffers: [{ market: "D", name: "BONK", ready: true }] });
     expect(got.map((n) => n.text)).toEqual(["RAY long is close to liquidation", "$2.50 of fees to claim in WIF", "Your stake in BONK's insurance fund can be withdrawn", "$1,234.56 waits in JUP"]);

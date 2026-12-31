@@ -10,7 +10,7 @@ import { closingOf, lockDate } from "@/lib/engine/addons/views/lock";
 import { lpLockedByRecords } from "@/lib/engine/addons/views/lp-withdraw";
 import { endSlots } from "@/lib/engine/addons/seat/way-out";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
-import { marketGroup } from "@/lib/engine/addons/views/market-order";
+import { isOver, marketGroup } from "@/lib/engine/addons/views/market-order";
 import { closedMarketsOf, feedUnchecked, listIncomplete, holdsLiquidity, type ClosedMarket, type MarketItem } from "@/lib/engine/addons/views/read";
 import { EnableTradingBox } from "../../addons/MarketLimitsPanel";
 import { MarketNotes } from "../../addons/UserTokenNotes";
@@ -49,8 +49,8 @@ function ClosedMarketCard({ c, wallet, w, named }: { c: ClosedMarket; wallet: Wa
 }
 
 function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance }: { balance?: bigint | null; /** the creator's fees of this market */ fees?: ReactNode; it: MarketItem; name: string; mint: string | null; busy: boolean; wallet: Wallet; onEnable?: Parameters<typeof EnableTradingBox>[0]["onEnable"]; w: Withdraw }) {
-  const id = it.address.toBase58(), group = marketGroup(it), oi = openInterestNotional(it), lp = isLpAuth(it, wallet);
-  const needsEnable = !!it.trading && it.trading.stage !== "ready" && group !== "ended" && !closingOf(it)?.ended && isCreator(it, wallet); // only the creator can enable (enable.ts); a market listed only because this wallet can withdraw from it gets the withdraw panel alone
+  const id = it.address.toBase58(), oi = openInterestNotional(it), lp = isLpAuth(it, wallet);
+  const needsEnable = !!it.trading && it.trading.stage !== "ready" && !isOver(it) && isCreator(it, wallet); // only the creator can enable (enable.ts); a market listed only because this wallet can withdraw from it gets the withdraw panel alone
   const held = !!it.limitsInput && lpLockedByRecords(it.limitsInput.cfg, it.status ?? null), out = holdsLiquidity(it) && lp, /** the start itself is not read on this page, so no amount is said to be free; after a day without a price nothing stays (start-money.ts) */ stays = !!it.limitsInput && !held && startStays({ status: it.status ?? null, unpriced: !!it.oracle && it.oracle.dtSlots > endSlots(), lock: it.lock });
   return (
     <div data-testid={`lean-my-market-${id}`} className={block}>
@@ -62,7 +62,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
           <ButtonLink href={`/analytics/${id}`} size="s"><span data-testid={`lean-my-market-analytics-${id}`}>Statistics</span></ButtonLink>
         </div>
       </div>
-      {it.trading && it.trading.stage !== "ready" && !needsEnable ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-2 text-warn">{stageLine(it.trading, !!closingOf(it)?.ended)}</p> : null}
+      {it.trading && it.trading.stage !== "ready" && !needsEnable ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-2 text-warn">{stageLine(it.trading, isOver(it))}</p> : null}
       <div className={tiles}>
         {fees}
         <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (it.lock ? (it.lock.end === null ? "Locked until 7 days after your notice" : closingOf(it)?.ended ? (held ? "Closed. Held while positions are open" : "Closed. All of it is free") : `Closes on ${lockDate(it.lock.end)}`) : held ? "Held while positions are open" : stays ? "What you started with stays in" : null) : null} />

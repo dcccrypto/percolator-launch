@@ -12,7 +12,7 @@ import { STATUS } from "@percolator/lean";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useIndexerEvents } from "@/hooks/lean/useLeanIndexer";
 import { limitsView, withCap } from "@/lib/engine/addons/views/limits";
-import { closingOf } from "@/lib/engine/addons/views/lock";
+import { isOver } from "@/lib/engine/addons/views/market-order";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
 import { closedMarketsOf, type MarketItem } from "@/lib/engine/addons/views/read";
@@ -112,12 +112,12 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   // kept here: a result line that is dismissed takes its transaction with it
   const [sent, setSent] = useState<readonly string[]>([]), noteSent = (s: string) => setSent((was) => (was.includes(s) ? was : [...was, s]));
   useEffect(() => { for (const r of lm.lpResults) if (cfg && r.cfg === cfg.toBase58() && r.outcome.kind === "sent") noteSent(r.outcome.signature); }, [lm.lpResults]); // eslint-disable-line react-hooks/exhaustive-deps
-  const closed = !!closingOf(it)?.ended, needsEnable = !!it.trading && it.trading.stage !== "ready" && !ended && !closed && !!wallet && isCreator(it, wallet);
+  const over = isOver(it), needsEnable = !!it.trading && it.trading.stage !== "ready" && !over && !!wallet && isCreator(it, wallet);
 
   return (
     <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:content-start lg:items-start">
       <div className={col}>
-        {it.trading && it.trading.stage !== "ready" ? <div data-testid="creator-stage" className="max-lg:order-1">{needsEnable && lm.enableTrading ? <EnableTradingBox ctx={ctx} item={it} id={id} busy={busy} connected wallet={wallet!} onEnable={(...a) => void lm.enableTrading!(...a)} walletBalance={account.tokenBalance} status={lm.status} /> : <Notice tone="warn">{stageLine(it.trading, closed)}</Notice>}</div> : null}
+        {it.trading && it.trading.stage !== "ready" ? <div data-testid="creator-stage" className="max-lg:order-1">{needsEnable && lm.enableTrading ? <EnableTradingBox ctx={ctx} item={it} id={id} busy={busy} connected wallet={wallet!} onEnable={(...a) => void lm.enableTrading!(...a)} walletBalance={account.tokenBalance} status={lm.status} /> : <Notice tone="warn">{stageLine(it.trading, over)}</Notice>}</div> : null}
         <Card testid="creator-pool" pad className="max-lg:order-1">
           <PoolMeter size="l" title="Vault" pool={pool} longUsed={held ? worthOf(held.long, mark) : null} longRoom={room(view?.roomBuy)} shortUsed={held ? worthOf(held.short, mark) : null} shortRoom={room(view?.roomSell)}>
             <PoolFacts spread={view ? percentText(Number(view.spreadBps) / 100) : null} sizeCost={crowd ? percentText(Number(crowd.bps) / 100) : null} sizeSide={crowd && crowd.bps > 0n ? crowd.side : null} sizeHelp={sizeCostHelp({ terms: input?.cfg })} costs={!!crowd && crowd.bps > 0n} buffer={buffer.data ? buffer.data.money : null} />
