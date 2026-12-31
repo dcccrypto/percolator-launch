@@ -12,7 +12,7 @@ import { gainStuck } from "./held";
 import { locksOf, type Free, type Held } from "./launcher/lock";
 import { endSlots, standOf, waysOut } from "./seat/way-out";
 import { readLimitsInput } from "./views/rc";
-import { asPaid } from "./settled-stake";
+import { asTheyPayNow, type Stake } from "./stake-now";
 
 const { poolOrders: PO } = companions;
 type Unread = () => void;
@@ -48,7 +48,7 @@ export async function readLeft(ctx: AddonsContext, wallet: PublicKey, shown: Rea
  * a part of a loss buffer. `lock`: the wallet's opening stake, which the program holds (launcher/lock.ts Free). `end`: the date of the notice that was given for its pool, chain time; null = none.
  * `amount`: what went in. `ends`: what stands between it and the end of the market, where nobody else may ever do it (seat/plans.ts planStakeEnd)
  */
-export type HeldStake = StakeView & { lock?: Free & { amount: bigint; ends?: StakeEnd }; /** what the wallet's lock in this market was given, for a stake that is not in it */ beside?: bigint };
+export type HeldStake = Stake & { lock?: Free & { amount: bigint; ends?: StakeEnd }; /** what the wallet's lock in this market was given, for a stake that is not in it */ beside?: bigint };
 export type StakeEnd = "end" | "settle";
 /** nobody has a position in this market or waits for a gain from one */
 export const nobodyIn = (m: Market): boolean => !m.activeLegs && !m.oiLong && !m.oiShort && !m.rawBasisLong && !m.rawBasisShort && m.realizedPool >= m.totalPosPnl;
@@ -63,12 +63,14 @@ export async function readBuffers(ctx: AddonsContext, owner: PublicKey, unread: 
   });
   const read = async (key: PublicKey, held?: Held): Promise<HeldStake[]> => {
     try {
-      const stake = await asPaid(ctx, (await readStake(conn, keys, key)).stake); if (!held) return [stake];
+      const { stake } = await readStake(conn, keys, key); if (!held) return [stake];
       const ends = held.market && held.free.at !== "free" ? stakeEnd(held.market, stake.pool.slot) : undefined;
-      return held.free.at === "free" && stake.worth === 0n ? [] : [{ ...stake, lock: { ...held.free, amount: held.lock.amount, ...(ends ? { ends } : {}) } }]; // used up, and it is free: there is nothing to come back for
+      return [{ ...stake, lock: { ...held.free, amount: held.lock.amount, ...(ends ? { ends } : {}) } }];
     } catch (e) { if (!/account not found/.test(String((e as Error)?.message))) unread(); return []; }
   };
   const out = await Promise.all([...at.map((key) => read(key)), ...locks.map((l) => read(l.lock.receipt, l))]);
   const inLock = new Map(locks.map((l) => [l.lock.market.toBase58(), l.lock.amount]));
-  return out.flat().filter((s) => s.receipt.shares > 0n).map((s) => { const beside = s.lock ? undefined : inLock.get(s.pool.market.toBase58()); return beside === undefined ? s : { ...s, beside }; });
+  const now = await asTheyPayNow(ctx, out.flat().filter((s) => s.receipt.shares > 0n), unread);
+  // a lock that is free and used up has nothing to come back for. That is asked of the stake as the program pays it: fees that wait can still fill it
+  return now.filter((s) => !(s.lock?.at === "free" && s.worth === 0n)).map((s) => { const beside = s.lock ? undefined : inLock.get(s.pool.market.toBase58()); return beside === undefined ? s : { ...s, beside }; });
 }

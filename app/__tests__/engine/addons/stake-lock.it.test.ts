@@ -5,8 +5,8 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, Transaction, type TransactionInstruction } from "@solana/web3.js";
-import { createApproveInstruction, createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { parseMarket, parseModuleInsReceipt, resolveMarket, startWindDown } from "@percolator/lean";
+import { TOKEN_PROGRAM_ID, createApproveInstruction, createAssociatedTokenAccountIdempotentInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { MktOff, parseMarket, parseModuleInsReceipt, resolveMarket, startWindDown } from "@percolator/lean";
 import { SDK, U, realWorld } from "./real-world";
 import { getTransactionDecoder } from "@solana/kit";
 const net = vi.hoisted(() => ({ broadcast: null as null | ((tx: unknown) => string), feeds: null as unknown }));
@@ -43,7 +43,7 @@ async function creatorOf() {
   w.send([createAssociatedTokenAccountIdempotentInstruction(me, ata, me, mint), createTransferInstruction(w.tokenAccount(me, HAS), ata, me, HAS)], [creator]).must();
   const full: Any = Object.assign(Object.create(conn), { getBalance: async () => 5_000_000_000, getTokenAccountBalance: async () => ({ value: { amount: `${w.tokens(ata)}` } }), getBlockHeight: async () => Number(w.slot),
     getLatestBlockhash: async () => ({ blockhash: w.svm.latestBlockhash(), lastValidBlockHeight: Number(w.slot) + 150 }), getRecentPrioritizationFees: async () => [{ prioritizationFee: 1000 }],
-    _rpcRequest: async (_m: string, [key, o]: [string, { dataSlice?: { offset: number; length: number } }]) => { const b = key === programDataOf(LOCKER).toBase58() ? node.lock : key === programDataOf(ctx.dep.risk!.program).toBase58() ? Buffer.alloc(193_461) : null, { offset: at, length: n } = o.dataSlice ?? { offset: 0, length: b?.length ?? 0 }; return { result: { value: b && { owner: PROGRAM_LOADER.toBase58(), space: b.length, data: [b.subarray(at, at + n).toString("base64"), "base64"] } } }; } }), node = { lock: programData(readFileSync(ELF!)) };
+    _rpcRequest: async (_m: string, [key, o]: [string, { dataSlice?: { offset: number; length: number } }]) => { const b = key === programDataOf(LOCKER).toBase58() ? node.lock : key === programDataOf(ctx.dep.risk!.program).toBase58() ? Buffer.alloc(193_461) : key === programDataOf(ctx.dep.launcher!.program).toBase58() ? node.launcher : null, { offset: at, length: n } = o.dataSlice ?? { offset: 0, length: b?.length ?? 0 }; return { result: { value: b && { owner: PROGRAM_LOADER.toBase58(), space: b.length, data: [b.subarray(at, at + n).toString("base64"), "base64"] } } }; } }), node = { lock: programData(readFileSync(ELF!)), launcher: null as Buffer | null };
   net.feeds = { program: w.addons.pushFeed.toBase58(), set: w.set.publicKey.toBase58(), feeds: [{ feed: x.source.toBase58(), mint: Keypair.generate().publicKey.toBase58(), symbol: "TOK", displaySymbol: "TOK", unitExp: 0, tier: "new", flags: [] }] };
   /** the same chain with and without the lock in the manifest */
   const on = (openingStake?: object): Any => ({ ...ctx, conn: full, dep: { ...ctx.dep, pushFeed: { program: w.addons.pushFeed, set: w.set.publicKey, registrar: w.registrar.publicKey }, ...(openingStake ? { openingStake } : {}) } });
@@ -83,6 +83,20 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     s.w.warp(stake!.pool.withdrawDelaySlots + stake!.pool.cooldownSlots + 1n); const ready = (await s.stakes(market)).find((b) => b.lock)!, st = bufferState(ready); expect(st.at).toBe("ready"); const pays = st.at === "ready" ? st.pays : 0n, had = s.usdc();
     await expect(planLockedTake(s.c, { ...at, shown: pays * 2n })).rejects.toThrow(/Nothing was sent/); expect(await s.sendPlan(planLockedTake(s.c, { ...at, shown: pays }))).toBe("ok"); expect(s.usdc() - had).toBe(pays); expect(pays).toBeGreaterThanOrEqual(DEFAULT_BUFFER - DEAD);
     expect((await s.stakes(market)).filter((b) => b.lock)).toEqual([]); await expect(planLockedTake(s.c, at)).rejects.toThrow();
+  }, 60_000);
+  it("resolved, with fees that came in after the ask: the take pays them out in front, and the lock gives the creator the full part, over what the request named", async () => {
+    const s = await creatorOf(); s.node.launcher = programData(Buffer.alloc(90_000)); // the launcher of the update, whose account is not the old one's length
+    const market = (await s.press()).market!, [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
+    s.end(market); s.settle(market); expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok"); s.w.warp(stake!.pool.withdrawDelaySlots + stake!.pool.cooldownSlots + 1n);
+    const most = (await s.stakes(market))[0]!.worth; // what the request named: nothing waits yet
+    // fees of traders that wait in the market, and the money for them in the dex's vault
+    const d = s.w.data(market) as Buffer, v = s.w.data(s.w.vault) as Buffer, fees = 100n * U, more = fees - d.readBigUInt64LE(MktOff.rewardAccrued);
+    v.writeBigUInt64LE(v.readBigUInt64LE(64) + more, 64); d.writeBigUInt64LE(fees, MktOff.rewardAccrued); s.w.setData(market, s.w.programs.percolator, d); s.w.setData(s.w.vault, TOKEN_PROGRAM_ID, v); invalidateReads();
+    const st = bufferState((await s.stakes(market))[0]!), had = s.usdc(); expect(st.at).toBe("ready");
+    const plan = await planLockedTake(s.c, { ...at, shown: st.at === "ready" ? st.pays : 0n });
+    if (plan.first) { expect(await s.sendPlan(Promise.resolve(plan.first))).toBe("ok"); invalidateReads(); expect(await s.sendPlan(planLockedTake(s.c, at, true))).toBe("ok"); }
+    else expect(await s.sendPlan(Promise.resolve(plan))).toBe("ok");
+    expect(s.w.market(market).rewardAccrued).toBe(0n); expect(s.usdc() - had).toBeGreaterThan(most);
   }, 60_000);
   it("the list: without the slot nothing changes; from the slot on a market needs its creator's lock, with enough in it, on our own programs; one made before the slot does not", async () => {
     const s = await creatorOf(), locked = (await s.press()).market!, bare = (await s.press({ ctx: s.plain, deps: { store: memoryLaunchStore() } })).market!, rule = { program: LOCKER, fromSlot: 0n }, yes = { unlocked: false, listed: true }, no = { unlocked: true, listed: false };

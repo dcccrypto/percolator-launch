@@ -130,7 +130,7 @@ describe("the creator's part of a payout", () => {
   it("goes to the usual account, which is made when it is not there", async () => {
     const w = world(), a = await w.claim();
     expect(a.no).toBeNull(); expect(a.into).toEqual(w.ata(creator)); expect(a.plan.once).toBeUndefined(); expect(a.plan.instructions).toHaveLength(4);
-    const b = await w.claim(); expect(b.no).toBeNull(); expect(b.plan.instructions).toHaveLength(1);
+    const b = await w.claim(); expect(b.no).toBeNull(); expect(b.plan.instructions).toHaveLength(2); // the usual account is made in front also when it is there
   });
   it.each([["belongs to somebody else", key(40), 1], ["is frozen", creator, 2]] as const)("the usual account %s: another account of the creator's takes it, and the next one goes there too", async (_, owner, state) => {
     const w = world(); w.set(w.ata(creator), w.token(owner, state));
@@ -231,7 +231,7 @@ describe("the creator's shown part of the fees that wait", () => {
 
 describe("a node that does not answer for the creator's fee account", () => {
   beforeEach(() => resetRentCache());
-  it.each([["their usual account", "usual"], ["the further accounts", "further"]] as const)("silent about %s: a stake goes without the payout, a claim says to press again", async (_, which) => {
+  it.each([["their usual account", "usual"], ["the further accounts", "further"]] as const)("silent about %s: neither the payout nor a claim is built, and each says to press again", async (_, which) => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));
     const at = which === "usual" ? w.ata(creator) : await further(0), conn = w.ctx.conn as unknown as { getMultipleAccountsInfo: (ks: PublicKey[]) => Promise<unknown> };
     const was = conn.getMultipleAccountsInfo;
@@ -242,7 +242,8 @@ describe("a node that does not answer for the creator's fee account", () => {
       void planPayoutFirst(w.ctx, { market: w.market, payer }).then((p) => { stake = p; }, (e: Error) => { stake = e.message; });
       void planClaim(w.ctx, { record: w.record, payer }).then(() => { claim = "built"; }, (e: Error) => { claim = e.message; });
       await vi.advanceTimersByTimeAsync(5_000);
-      expect(stake).toBeNull();
+      // what goes on without it is the press's word: a deposit does, a way out does not (buffer-exits.test)
+      expect(stake).toMatch(/did not answer/);
       expect(claim).toMatch(/did not answer/);
     } finally { vi.useRealTimers(); }
   });
