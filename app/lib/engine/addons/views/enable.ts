@@ -7,7 +7,7 @@
  * The creator chooses the liquidity, the spread and the top leverage; the three authorities (risk, LP withdrawal, report key) are the creator's wallet.
  * `validateEnable` mirrors InitRisk's checks only to name a refusal before a prompt; the program stays the authority.
  */
-import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, SYSVAR_CLOCK_PUBKEY, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PORTFOLIO_SIZE, STATUS, parseMarket, parsePortfolio, companions } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
@@ -15,7 +15,7 @@ import { readAgain, runPlan, EngineRefusal } from "../context";
 import { plainRcSetupRefusal } from "./rc";
 import type { EnginePlan } from "../../types";
 import { stillUnlocked } from "./programs-now";
-import { poolEnded } from "./pool-end";
+import { endedIn } from "./pool-end";
 import { PlanRefusal } from "./lp-withdraw";
 import { discoverRiskCfg, RC_CFG_SIZE, vaultNow } from "./rc";
 import { rentFor } from "../../rent";
@@ -191,9 +191,11 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
   ]);
   if (!mi) throw new Error("market account not found");
   const m = parseMarket(Buffer.from(mi.data)), margins = { imBps: m.imBps, mmBps: m.mmBps, tradeFeeBps: m.tradeFeeBps, maxMoveBps: m.maxMoveBps };
-  const [li, over] = found ? await Promise.all([ctx.conn.getAccountInfo(found.cfg.lpPortfolio, "confirmed"), poolEnded(ctx, found.address)]) : [null, false], lp = li ? vaultNow(m, market, parsePortfolio(Buffer.from(li.data))) : null;
+  // the vault, its controller's account and the chain's clock in one answer: no request more, and a node that turns it down is asked again as before
+  const [li, pool, clock] = found ? await ctx.conn.getMultipleAccountsInfo([found.cfg.lpPortfolio, found.address, SYSVAR_CLOCK_PUBKEY], "confirmed") : [], lp = li ? vaultNow(m, market, parsePortfolio(Buffer.from(li.data))) : null;
   // the controller and its funded LP account appear in one transaction: one without the other is a late answer, not an empty market
   if (found && !lp) throw new Error(LP_NOT_SHOWN);
+  const over = pool ? await endedIn(ctx, pool.data, clock?.data) : false;
   return { ...tradingStateOf({ cfg: found?.cfg ?? null, lpEquity: lp ? lp.capital + lp.totalLockedMm : 0n }), closed: m.status !== STATUS.ACTIVE || over, ...(fundingStays(m) ? { stays: true } : {}), cfg: found?.cfg ?? null, cfgAddress: found?.address ?? null, market: margins, walletBalance: bal };
 }
 

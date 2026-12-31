@@ -81,9 +81,9 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
   RC.assertCfgBound(cfg, { percolator: p, dex: ctx.lean.deployment.dex, market: cfg.market, marketId: cfg.marketId });
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.wallet);
   const [[mktInfo, lpInfo, destInfo, clock], held] = await Promise.all([ctx.conn.getMultipleAccountsInfo([cfg.market, cfg.lpPortfolio, dest, ...(inAccount ? [SYSVAR_CLOCK_PUBKEY] : [])], "confirmed"), inAccount ? lockThere(ctx) : false]); // the chain's clock and the build of the program, only where a lock asks for them
-  // a RiskController from before the lock reads none of it (programs-now.ts): the page goes by the program that is there
-  const locks = held ? inAccount : null;
-  const at = locks ? clockSecs(clock?.data) : null, lock = locks ? { end: locks.end, now: at, ended: locks.end !== null && at !== null && at >= locks.end } : undefined;
+  // after the date all is free under either build. Before it a RiskController from before the lock reads none of it (programs-now.ts), so the page does not refuse for it
+  const at = inAccount ? clockSecs(clock?.data) : null, past = !!inAccount && inAccount.end !== null && at !== null && at >= inAccount.end;
+  const locks = past || held ? inAccount : null, lock = locks ? { end: locks.end, now: at, ended: locks.end !== null && at !== null && at >= locks.end } : undefined;
   let market: Market | null = null;
   if (mktInfo && mktInfo.owner.equals(p)) { try { market = parseMarket(Buffer.from(mktInfo.data)); } catch { market = null; } if (market && market.marketId !== cfg.marketId) market = null; } // only lamports at the address, or closed in place (magic gone), or another market opened there later: not this pool's market
   const pf = lpInfo ? parsePortfolio(Buffer.from(lpInfo.data)) : null, asks = !!market && !!pf && pf.legs.every((l) => l.market.equals(cfg.market) && l.marketId === cfg.marketId) && (pf.legs.length > 0 || lpLockedByRecords(cfg, market.status) || (market.status === STATUS.WINDDOWN && market.activeLegs > 0n));
