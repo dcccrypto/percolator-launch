@@ -82,7 +82,7 @@ describe("creating a feed", () => {
     c.accounts.get(feed)!.lamports = FEED_RENT + 5;
     expect(await ask(deps(), mint, "a", true)).toMatchObject({ status: "unfunded", lamports: 0 }); // a quote never starts it
     expect((await ask(deps(), mint, "a")).status).toBe("created");
-    expect(c.spent).toBe((1 + 128) * 6_960); // the ticket
+    expect(c.spent).toBe((1 + 128) * 5_080); // the ticket
   });
   it("the feed carries the cap, and a later quote never offers more than it", async () => {
     const { mint } = w.add({ pools: [{ liq: 5_000_000 }] });

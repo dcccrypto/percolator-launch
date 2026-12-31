@@ -92,7 +92,7 @@ describe("trading state and the reason Buy / Sell are off", () => {
 });
 
 // ---------------------------------------------------------------- plans
-const rent = async (n: number) => 1_000_000 + n * 7;
+const rent = async (n: number) => (n + 128) * 3_000; // a figure a node could say: inside the band that rent-read.ts takes
 /** Core DepositCollateral: [6, amount u64 LE]; the stub carries the real amount so a test can see what a plan deposits */
 const depositData = (amount: bigint) => { const b = Buffer.alloc(9); b[0] = 6; b.writeBigUInt64LE(amount, 1); return b; };
 const amountOf = (ix: { data: Uint8Array }) => Buffer.from(ix.data).readBigUInt64LE(1);
