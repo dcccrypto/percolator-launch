@@ -7,9 +7,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Connection, Keypair, PublicKey, SystemInstruction, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { MAGIC, MARKET_SIZE, MktOff, companions } from "@percolator/lean";
+import { MAGIC, MARKET_SIZE, MktOff, STATUS, companions } from "@percolator/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
-import { NO_ACCOUNT_FOR_CREATOR, planClaim, planPayoutFirst } from "@/lib/engine/addons/launcher/earnings";
+import { NO_ACCOUNT_FOR_CREATOR, planClaim, planPayoutFirst, readEarnings } from "@/lib/engine/addons/launcher/earnings";
 import { OTHER_FEE_ACCOUNTS, creatorFeeAccount } from "@/lib/engine/addons/launcher/fee-account";
 import { rentFloor, resetRentCache } from "@/lib/engine/rent";
 
@@ -212,5 +212,18 @@ describe("the creator's part of a payout", () => {
     for (let i = 0; i < OTHER_FEE_ACCOUNTS; i++) w.set(await further(i), w.token(key(40)));
     await expect(w.claim()).rejects.toThrow(NO_ACCOUNT_FOR_CREATOR);
     const b = await w.claim(key(50)); expect(b.no).toBeNull(); expect(b.into).toEqual(await further(0, key(50)));
+  });
+});
+
+/** 10 USDC wait; the protocol's part is 10 %, the buffer's 20 %; a record with a part for a vault that is not there, so the creator has the rest */
+describe("the creator's shown part of the fees that wait", () => {
+  it.each([["a market that runs", STATUS.ACTIVE], ["a settled market", STATUS.RESOLVED]] as const)("in %s with a funded buffer: the buffer's part is not shown as the creator's", async (_, status) => {
+    const w = world(), buffer = key(50), ins = key(15), perc = key(10), dex = key(13), market = w.market;
+    const m = w.of(market)!.data; m[MktOff.status] = status; buffer.toBuffer().copy(m, MktOff.bufferAuth);
+    const pool = Buffer.alloc(168); pool.writeUInt32LE(0x50534e49, 0); pool[5] = 1;
+    perc.toBuffer().copy(pool, 24); dex.toBuffer().copy(pool, 56); market.toBuffer().copy(pool, 88); mint.toBuffer().copy(pool, 120); pool.writeBigUInt64LE(1n, 160); pool.writeBigUInt64LE(1_000_000_000n, 16);
+    w.set(buffer, { owner: ins, lamports: 1, data: pool });
+    const e = (await readEarnings(w.ctx, [w.record])).get(market.toBase58())!;
+    expect(e.claimable).toBe(7_000_000n);
   });
 });
