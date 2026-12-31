@@ -57,6 +57,13 @@ describe("one press", () => {
   });
 });
 
+describe("Close while an order waits for the answer about its market", () => {
+  it("is grey, and why is written under it", () => {
+    show(desk({ busy: "buy" })); expect(screen.queryByTestId("seat-dating")).toBeNull(); cleanup(); __forgetTypedForTest();
+    show(desk({ busy: "buy", dating: true })); expect(screen.getByTestId("seat-dating").textContent).toBe("Checking that this market is still open before your order goes. Close can be pressed after it.");
+  });
+});
+
 describe("the amount and size boxes keep what was typed", () => {
   it("opening, the amount: refused: it stays, also after leaving the page; filled: empty; unclear: empty; out: locked", async () => {
     const r = show(desk()); type("seat-money", "100"); fireEvent.click(btn("seat-submit"));

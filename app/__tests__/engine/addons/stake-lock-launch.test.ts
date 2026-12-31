@@ -53,6 +53,16 @@ describe("a launch and the lock", () => {
     const ready = { label: "ready", signers: [], instructions: [] }; expect(await browser().press({ fails: (() => { let n = 0; return (l: string) => { if (l === "market lock" && !n++) { h.again = ready; throw refused(4); } }; })() })).toEqual({ said: "ready", plain: false }); expect(h.sent).toEqual(["accounts lock", "market lock", "price", "open"]);
     Object.assign(h, { chain: { stage: "none" }, sent: [] }); const r = await browser().press({ fails: (l) => { if (l === "market lock") { h.again = ready; throw refused(4); } if (l === "ready") h.again = null; } }); expect(r.said).toMatch(/refused 4/); expect(h.sent.filter((x) => x.startsWith("market"))).toEqual([]);
   });
+  it("a wallet that signs all at once and refuses the batch as too long: nothing has left, and the launch starts again with the stake after the market, then without the lock", async () => {
+    const long = new Error("Transaction too large: 1250 > 1232"), refuses = (...labels: string[]) => (l: string) => { if (l.startsWith("accounts") && h.signed.at(-1)!.some((x) => labels.includes(x))) throw long; };
+    expect(await browser().press({ together: true, fails: refuses("market lock") })).toEqual({ said: "ready", plain: false });
+    expect(h.signed).toEqual([["accounts lock", "market lock", "price", "open"], ["accounts lock", "market apart", "stake lock", "price", "open"]]); expect(h.sent).toEqual(["accounts lock", "market apart", "stake lock", "price", "open"]);
+    Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); expect(await browser().press({ together: true, fails: refuses("market lock", "market apart") })).toEqual({ said: "ready", plain: true }); expect(h.sent).toEqual(["accounts", "market", "price", "open"]); expect(h.signed).toHaveLength(3);
+    // a wallet that refuses even that: three tries, and the launch says what the wallet said
+    Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); expect((await browser().press({ together: true, fails: refuses("market lock", "market apart", "market") })).said).toMatch(/too large/); expect(h.signed).toHaveLength(3); expect(h.sent).toEqual([]);
+    // no other refusal starts it again
+    Object.assign(h, { chain: { stage: "none" }, sent: [], signed: [] }); expect((await browser().press({ together: true, fails: (l) => { if (l === "accounts lock") throw new Error("User rejected the request."); } })).said).toMatch(/rejected/); expect(h.signed).toHaveLength(1);
+  });
   it("a wallet or a node that says in its own words that the transaction is too long is understood; one that was slow is not taken for it", () => {
     for (const x of ["Transaction too large: 1250 > 1232", "VersionedTransaction too large: 1250 bytes (max: encoded/raw 1644/1232)", "encoding overruns Uint8Array", "failed to send transaction: base64 encoded solana_sdk::transaction too large: 1680 bytes"]) expect(TOO_LONG.test(x)).toBe(true);
     for (const x of ["Transaction took too long to confirm", "User rejected the request.", "Too many requests"]) expect(TOO_LONG.test(x)).toBe(false);

@@ -39,6 +39,12 @@ it("a running market keeps the request's limit", async () => {
   h.stakes = [stake({ cash: 103n, unlock: 900n })]; h.waiting = { resolved: false, fees: 0n, toBuffer: 0n };
   await expect(planBufferTake(ctx, { ...at, shown: 103n * U })).rejects.toThrow("pays $100.00 now, not $103.00");
 });
+it("less than the button said, with the shares still worth it: no loss is named; after a loss it is", async () => {
+  h.stakes = [stake({ cash: 103n, unlock: 900n })]; h.waiting = { resolved: false, fees: 0n, toBuffer: 0n };
+  await expect(planBufferTake(ctx, { ...at, shown: 103n * U })).rejects.toThrow(/^Your stake pays \$100\.00 now, not \$103\.00\. Nothing was sent\./);
+  h.stakes = [stake({ cash: 40n, unlock: 900n })];
+  await expect(planBufferTake(ctx, { ...at, shown: 100n * U })).rejects.toThrow(/^A trader's loss was paid/);
+});
 it.each([["ask", () => planBufferAsk(ctx, at)], ["take", () => planBufferTake(ctx, at)], ["close", () => planBufferClose(ctx, at)]] as const)("%s: the waiting fees are paid out in front, and not when nothing waits", async (name, plan) => {
   h.stakes = [stake({ ...(name === "take" ? { unlock: 900n } : {}), ...(name === "close" ? { cash: 0n } : {}) })]; h.payout = front(); h.waiting = { resolved: false, fees: 5n * U, toBuffer: U };
   expect((await plan()).instructions[0]!.programId).toEqual(payer);
