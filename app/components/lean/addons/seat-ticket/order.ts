@@ -133,7 +133,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   // what it will fill at, by the numbers its limit is made of; with an empty box what the smallest order would get, so that a crowded side shows before anybody types
   const least = base > 0n ? ((lane.minUsd || 1_000_000n) * 1_000_000n) / base + 1n : 0n;
   const cost = (q && gate.block) || (!it.margins && (opens || !q)) ? null : expectedFill({ limits: it.limitsInput, prices: lane.prices, mark: it.markPrice, capUsd, held, buys, qty: q ? q : least, feeBps: it.margins?.tradeFeeBps ?? 0n }), from = q ? "" : "from ";
-  const busy = d.busy !== null, asked = !!view?.seat.asked;
+  const /** a pay-out whose wallet is not asked yet holds up no order: that one goes first */ busy = d.busy !== null && !d.yields, asked = !!view?.seat.asked;
   const canSend = connected && view !== undefined && !(view && !d.knows) && !busy && !badMoney && !box.resting && !(adds && cashBox.resting) && !stop && !away && !asked && !!q && q > 0n && !short && !unread && (noSeat ? paying > 0n : equity > 0n || !opens);
   const send = () => {
     if (!canSend || !q) return;
