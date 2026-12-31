@@ -166,8 +166,6 @@ const lessOne = (v: bigint): bigint => { const m = v - v / 100n; return m > 0n ?
 export const paysLess = (now: bigint, shown: bigint): string => `A trader's loss was paid from the insurance fund meanwhile: your stake pays ${usdText(now)} now, not ${usdText(shown)}. Nothing was sent. Look at the new amount and press again.`;
 /** clearly less than the button said. Where the shares are still worth it nothing was lost, only less is paid for them now: then no loss is named */
 const paidLess = (q: { payout: bigint; worth: bigint }, shown: bigint): Error => new Error(q.worth >= lessOne(shown) ? `Your stake pays ${usdText(q.payout)} now, not ${usdText(shown)}. Nothing was sent. Look at the new amount and press again.` : paysLess(q.payout, shown));
-/** clearly less than the button said. Where the shares are still worth it nothing was lost, only less is paid for them now: then no loss is named */
-const paidLess = (q: { payout: bigint; worth: bigint }, shown: bigint): Error => new Error(q.worth >= lessOne(shown) ? `Your stake pays ${usdText(q.payout)} now, not ${usdText(shown)}. Nothing was sent. Look at the new amount and press again.` : paysLess(q.payout, shown));
 const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /**
  * All that was asked for, and the empty receipt's rent when nothing stays. What it pays is read again at the press: the program fixes the most it pays when the money is asked for, so after a
