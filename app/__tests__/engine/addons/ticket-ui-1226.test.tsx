@@ -19,6 +19,7 @@ import { pnlParts } from "@/lib/engine/addons/seat/pnl";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { fixtureLimits } from "./limits-fixture";
+import { K_SCALE } from "@percolator/lean";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey, me = k(), at: PublicKey = k(), P = fixtureLimits.market.markPrice;
 /** the position of Khubair's test: 100.086 contracts, the price 1.39 at the fill, got in at 1.4156 */
@@ -42,8 +43,8 @@ describe("entry against price is the known split", () => {
     expect(parts.map((x) => x.label).slice(0, 2)).toEqual(["price moved", "cost to open"]);
     expect(parts[0]!.v).toBe(p.priceMove);
     expect(parts[1]!.v).toBe(-(p.entryCost! + p.fee));
-    expect(parts.reduce((s, x) => s + x.v, 0n)).toBe(p.net);
-    render(<SplitLine p={p} testid="s" />);
+    expect(parts.reduce((s, x) => s + x.v!, 0n)).toBe(p.net);
+    render(<SplitLine p={p} testid="s" />); expect(screen.getByTestId("s-funding").textContent).toBe(signedUsd(p.funding!));
     expect(screen.getByTestId("s-move").textContent).toBe("+$1.00");
     expect(screen.getByTestId("s-cost").textContent).toBe(signedUsd(-(p.entryCost! + p.fee)));
   });
@@ -51,8 +52,14 @@ describe("entry against price is the known split", () => {
   it("where the price at the fill is not known here it does not make one up: the price since the fill, and the fee", () => {
     const p = pnlParts({ seq: 3n, held: HELD, cost: HELD * FILL }, market(1_390_000n), 1_390_000n, 10n)!, parts = splitParts(p);
     expect(p.entryCost).toBeNull();
-    expect(parts.map((x) => x.label)).toEqual(["price since your fill", "fee to open"]);
-    expect(parts.reduce((s, x) => s + x.v, 0n)).toBe(p.net);
+    expect(parts.map((x) => x.label)).toEqual(["price since your fill", "fee to open", "funding"]);
+    expect(parts.reduce((s, x) => s + (x.v ?? 0n), 0n)).toBe(p.net);
+  });
+
+  it("funding is always one of the parts: what it came to, nothing, or that it is not known here", () => {
+    const paid = pnlParts({ ...book, k: book.mark! * K_SCALE + 5_000_000n * K_SCALE * U }, { ...market(1_390_000n), kLong: 1_390_000n * K_SCALE }, 1_390_000n, 10n)!; expect(paid.funding).toBe(-5_000_000n);
+    render(<><SplitLine p={paid} testid="a" /><SplitLine p={{ ...paid, funding: 0n }} testid="b" /><SplitLine p={{ ...paid, funding: null }} testid="c" short /></>);
+    expect(["a", "b", "c"].map((x) => screen.getByTestId(`${x}-funding`).textContent)).toEqual(["-$5.00", "$0.00", "not known"]);
   });
 
   it("over the close buttons: the entry, and two parts that add up to what closing all would come to", () => {

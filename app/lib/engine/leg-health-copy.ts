@@ -29,13 +29,18 @@ export const healthFigures = (h: LegHealth): string => {
 };
 
 
+/** why a position has no liquidation price */
+export const noLiqWhy = (side: "long" | "short"): string => (side === "long" ? "your money covers all of it, down to a price of zero" : "no price in this market reaches it");
+/** no price liquidates it, and that is known: not one that can be liquidated now, nor one that cannot be told. A long's price under a ten thousandth of the market's is a crumb of rounding, and none either */
+export const noLiq = (h: Pick<LegHealth, "side" | "liqPrice" | "liqDistanceBps" | "liquidatable" | "status">): boolean =>
+  !h.liquidatable && h.status !== "unknown" && (h.liqPrice === null || (h.side === "long" && h.liqDistanceBps !== null && h.liqDistanceBps >= 9_999n));
 /**
  * the liquidation price cell: the price, and how far it is from the mark, or from the live price when there is one. Whether it is past it is the chain's word (`h.liquidatable`).
  * The digits are those of the entry and the price beside it. `per`: tokens in one unit of the market (per-token.ts)
  */
 export function liqPriceCell(h: LegHealth, per: Per = 1n, live?: { px: bigint; /** null = the live price is past it */ away: bigint | null }): { main: string; sub: string | null } {
   if (h.status === "unknown") return { main: "–", sub: null };
-  const main = h.liqPrice === null ? "none" : tokenPxText(h.liqPrice, per);
-  const sub = h.liquidatable ? "already past it" : h.liqPrice === null ? (h.side === "long" ? "your money covers all of it, down to a price of zero" : "no price in this market reaches it") : live ? (live.away === null ? "the live price is past it: can be liquidated as soon as the chain's price follows" : `${pctOfBps(live.away)} from the price`) : h.liqDistanceBps === null ? null : `${pctOfBps(h.liqDistanceBps)} from the price`;
+  const none = h.liqPrice === null || noLiq(h), main = none ? "none" : tokenPxText(h.liqPrice!, per);
+  const sub = h.liquidatable ? "already past it" : none ? noLiqWhy(h.side) : live ? (live.away === null ? "the live price is past it: can be liquidated as soon as the chain's price follows" : `${pctOfBps(live.away)} from the price`) : h.liqDistanceBps === null ? null : `${pctOfBps(h.liqDistanceBps)} from the price`;
   return { main, sub };
 }

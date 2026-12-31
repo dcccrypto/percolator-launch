@@ -4,6 +4,7 @@
  * The trade page's chart on a Lean market: TradingView Advanced Charts when this build has the library, a plain chart otherwise. Candles are the DEX (or index) price,
  * per token, with the forming bar at the live price; the mark, and the trader's entry, liquidation and close-now prices, are lines. It loads after the page's numbers.
  */
+import { noLiq } from "@/lib/engine/leg-health-copy";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FC } from "react";
 import dynamic from "next/dynamic";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
@@ -121,7 +122,7 @@ const Chart: FC<{ it: MarketItem; d?: SeatDesk; entry: bigint | null }> = ({ it,
 
   // the program's own price for this position (lib/engine/leg-health.ts); no line without one
   const pos = d?.view ? d.view.account.positions[0] : it.seat?.account.positions[0];
-  const liq = pos?.health?.liqPrice ?? null;
+  const liq = pos?.health && !noLiq(pos.health) ? pos.health.liqPrice : null;
   // what a close pays now, by the same sum the ticket's Close button uses (SeatClose)
   let close: bigint | null = null; const seat = (d?.view ?? it.seat)?.seat;
   // none while the ticket offers none: no close through the servers now, or one already asked for

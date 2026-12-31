@@ -36,7 +36,7 @@ describe("position row", () => {
   it("entry, mark and profit since entry, not the part the chain has not settled yet", () => {
     setup({ entry: 100 }); render(<PositionsTable />);
     expect(text("lean-position-entry")).toBe("$100.00"); expect(text("lean-position-mark")).toBe("$110.00");
-    expect(text("lean-position-pnl")).toBe("+$20.00+10.00%");
+    expect(text("lean-position-pnl")).toBe("+$20.00+10.00%before funding");
   });
   it("no proven entry: a dash, and the chain's figure under its own name", () => {
     setup(); render(<PositionsTable />);

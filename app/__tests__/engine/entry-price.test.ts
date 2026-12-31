@@ -56,7 +56,7 @@ describe("afterOrder", () => {
       const need = (worth * mm + 9_999n) / 10_000n, m = market(1n, 100n * E6, { mmBps: mm, imBps: 1000n }); if (equity <= need) continue;
       const sdk = liquidationPrice(account(equity - need, [{ ...legSpec("MB"), side: long ? 1 : 2, rawBasis: qty, mm: need, im: need * 2n }]), new Map([[MB.toBase58(), m]]), 1_001n, MB);
       const { liq } = afterOrder({ held: 0n, buys: long, qty, px: 100n * E6, mark: 100n * E6, feeBps: 0n, mmBps: mm, minMm: 0n, imBps: 0n, equity, others: false });
-      if (sdk === null || sdk <= 1n) { expect(liq === "none" || Number(liq) < 1e4).toBe(true); continue; }
+      if (sdk === null || sdk <= 10_010n) { /* up to a ten thousandth of the price it is a crumb, or none */ expect(liq === "none" || Number(liq) < 10_020).toBe(true); continue; }
       seen++; expect(Math.abs(Number(liq as bigint) / Number(sdk) - 1)).toBeLessThan(0.0005);
     }
     expect(seen).toBeGreaterThan(200);
@@ -66,6 +66,8 @@ describe("afterOrder", () => {
     expect(afterOrder({ ...o, equity: null, others: false })).toEqual({ cost: 1_100_000n, liq: null });
     expect(afterOrder({ ...o, equity: 50n * U, others: true }).liq).toBeNull();
     expect(afterOrder({ ...o, equity: 500n * U, others: false }).liq).toBe("none");
+    // money that covers it to the last cent: a crumb of rounding is no price
+    { const worth = (o.qty * o.mark) / U, cost = afterOrder({ ...o, equity: 500n * U, others: false }).cost, at = (short: bigint) => afterOrder({ ...o, held: 0n, minMm: 0n, equity: worth + cost - short, others: false }).liq; expect(at(20n)).toBe("none"); expect(at(worth / 100n)).toBeGreaterThan(0n); }
   });
   it("no liquidation price for an order the account cannot carry", () => {
     const o = { held: 0n, buys: true, qty: U, px: 1000n * U, mark: 1000n * U, feeBps: 0n, mmBps: 500n, minMm: 0n, imBps: 1000n, others: false };
