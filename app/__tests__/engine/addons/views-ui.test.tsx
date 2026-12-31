@@ -46,7 +46,7 @@ describe("/trade market figures (fixture data)", () => {
     const lev = byId("lean-limits").textContent!;
     expect(lev).toContain("Up to 2x on this market right now (market maximum 20x).");
     expect(lev).toContain("The limit can rise towards 5x, at most 1x each epoch.");
-    expect(lev).toContain("Room left: $10,000 to buy, $10,000 to sell");
+    expect(lev).not.toContain("Room left"); // nothing new can be opened yet (the line below), so no room is named
     expect(lev).toMatch(/New positions open in about \d+ min/);
     expect(byId("lean-update-funding")).toBeTruthy();
     expect(byId("lean-update-limits")).toBeTruthy();
@@ -60,6 +60,7 @@ describe("/trade market figures (fixture data)", () => {
     // once positions open, the room is in the open too
     await show(item({ bySeat: true, limits: limitsView({ ...input, nowSlot: 700n }), limitsInput: { ...input, nowSlot: 700n } }));
     expect(byId("info-room").textContent).toContain("Long up to $10,000 more, short up to $10,000 more");
+    expect(byId("lean-limits").textContent).toContain("Room left: $10,000 to buy, $10,000 to sell");
     done();
   });
   it("a market without a relay says flat, one without a cap says none; no leverage block without a risk cfg", async () => {
