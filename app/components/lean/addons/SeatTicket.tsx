@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
-import { PORTFOLIO_SIZE, companions } from "@percolator/lean";
+import { PORTFOLIO_SIZE } from "@percolator/lean";
 import { RENT_PER_BYTE } from "@/lib/rent";
 import { SEAT_SIZE } from "@/lib/engine/addons/seat/orders";
 import { solUp } from "@/lib/engine/addons/token-launch/cost";
@@ -40,9 +40,11 @@ import { busyWord, buttonWord } from "@/lib/engine/wallet-words";
 import { Button, ButtonLink, Fact, Facts, Field, Icon, Notice, Help, PoolFacts, PoolMeter, Quick, Segmented, Slider, leverText, moneyText, ring } from "../kit";
 
 /** the rent of the three accounts of a first order (seat, portfolio, the pool's record of it): what the chain asks for their size. The first two come back when the account is closed */
+/** what the program takes from the wallet for the record of a seat, whatever rent costs (RiskController.lean REC_RENT; the package does not export it) */
+const RECORD_RENT = 1_447_680;
 /** what a first order pays in rent: the seat and the portfolio at the node's rate (useSeat), or the app's own higher figure until that is read; the pool's record of it, which the program
  * funds itself from the wallet with a fixed amount. Said upwards */
-const accountSol = (perByte = RENT_PER_BYTE): string => solUp((SEAT_SIZE + 128 + PORTFOLIO_SIZE + 128) * perByte + Number(companions.riskController.REC_RENT));
+const accountSol = (perByte = RENT_PER_BYTE): string => solUp((SEAT_SIZE + 128 + PORTFOLIO_SIZE + 128) * perByte + RECORD_RENT);
 /** the position as the positions table shows it */
 export type ShownRow = Pick<PositionRow, "side" | "notional" | "since" | "pnl" | "leverX10">;
 export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys: boolean; setBuys: (v: boolean) => void; /** the money already here, between the side and the size */ money?: ReactNode; /** this side is full: where the same token still has room */ elsewhere?: ReactNode; /** what became of a press is said in a toast by the page (terminal/order-toast.ts): not a second time here */ quiet?: boolean; /** told what the button said when it was pressed */ onSend?: (words: string) => void; /** opens the close, which has a sheet of its own: the box then only says that there is a position */ onClose?: () => void }> = ({ it, row, d, buys, setBuys, money: moneyRow, quiet: silent, onSend, onClose, elsewhere }) => {
