@@ -117,7 +117,7 @@ describe("the page is loaded again between the deposit and its order", () => {
   // T2: "could not be asked" is not "not there", and one empty answer is not the last word
   for (const [what, times, first] of [["the chain could not be asked, twice", 2, () => Promise.reject(new Error("429"))], ["the node had nothing of it yet", 1, () => Promise.resolve(null)], ["the node took the question and never answered", 1, () => new Promise<null>(() => {})]] as const) it(`long after the press ${what}: the note stays, and the next answer is told`, async () => {
     let n = 0; expect(await again({ capital: 600n, asked: () => (n++ < times ? first() : Promise.resolve(undefined)) }, 100_000)).toBe("read"); expect(sessionStorage.length).toBe(1);
-    await waitFor(() => expect(document.body.textContent).toContain("The order was not sent."), { timeout: 8_000 }); expect(sessionStorage.length).toBe(0);
+    await waitFor(() => expect(document.body.textContent).toContain("The order was not sent."), { timeout: 8_000 }); expect(sessionStorage.length).toBe(0); expect(n).toBeGreaterThan(times); // told by a later question, not by the one that gave nothing
   }, 15_000);
   // S3: the note that is written again once the deposit is in keeps the number that the key write took
   it("a press that fails while the page is there leaves no note", async () => {
