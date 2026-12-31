@@ -23,8 +23,8 @@ const NEVER = 0xffffffffffffffffn, END = 1_800_000_000n;
 const bytes = (end: bigint) => { const b = Buffer.alloc(472); b[6] = 0x81; b.writeBigUInt64LE(end, 200); b.writeBigUInt64LE(0x31765f4b434f4c50n, 216); b.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); return b; };
 const clock = (secs: bigint) => { const b = Buffer.alloc(40); b.writeBigInt64LE(secs, 32); return b; };
 
-/** what the node answers about the pool's date; `silent`: nothing comes back */
-const node = { end: END, now: END as bigint | null, space: 193_461, silent: false, asked: 0 };
+/** what the node answers about the pool's date; `silent`: nothing comes back; `late`: the answer comes after so many ms */
+const node = { end: END, now: END as bigint | null, space: 193_461, silent: false, late: 0, asked: 0 };
 /** `lock`: what the page's list read a while ago said */
 const press = async (lock: { end: bigint | null; now?: bigint | null } | undefined) => {
   const program = k(), me = k(), cfg = k(), pool = { program, cfg, percolator: k(), dex: k(), market: k(), lpPortfolio: k(), rcPda: k() }, portfolio = k();
@@ -38,16 +38,18 @@ const press = async (lock: { end: bigint | null; now?: bigint | null } | undefin
   m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => { const p = await plan(); chain = { ...chain, equity: chain.equity + 50n * U }; return { signature: "in", plan: p }; });
   const conn = {
     getSignatureStatus: async () => ({ value: { slot: 101 } }),
-    getMultipleAccountsInfo: async (keys: PublicKey[]) => { node.asked++; if (node.silent) return new Promise<never>(() => {}); return keys.map((key) => key.equals(SYSVAR_CLOCK_PUBKEY) ? (node.now === null ? null : { data: clock(node.now) }) : { data: bytes(node.end) }); },
+    getMultipleAccountsInfo: async (keys: PublicKey[]) => { node.asked++; if (node.silent) return new Promise<never>(() => {}); if (node.late) await new Promise((ok) => setTimeout(ok, node.late)); return keys.map((key) => key.equals(SYSVAR_CLOCK_PUBKEY) ? (node.now === null ? null : { data: clock(node.now) }) : { data: bytes(node.end) }); },
     _rpcRequest: async () => ({ result: { value: { owner: "BPFLoaderUpgradeab1e11111111111111111111111", space: node.space } } }),
   };
   const ctx = { conn, dep: { risk: { program }, orderServers: ["ws://pool-end"] } } as never, item = { riskCfg: cfg, bySeat: true, seat: view(), official: true, asset: "NEET", markPrice: P, limitsInput: fixtureLimits, ...(lock ? { lock } : {}) } as never;
   const r = renderHook(() => useSeat(ctx, item, async () => {}), { wrapper: wrap }); await waitFor(() => expect(r.result.current.view).toBeTruthy()); await waitFor(() => expect(r.result.current.knows).toBe(true));
-  await act(async () => { await r.result.current.trade({ buys: true, qty: 10n * U, worst: P, reduceOnly: false } as never, { amount: 50n * U }); });
+  const slow = node.silent || node.late > 0; if (slow) vi.useFakeTimers(); // from the press on: the page is up by now
+  await act(async () => { const sent = r.result.current.trade({ buys: true, qty: 10n * U, worst: P, reduceOnly: false } as never, { amount: 50n * U }); if (slow) await vi.advanceTimersByTimeAsync(31_000); await sent; });
+  vi.useRealTimers();
   return r.result.current.status!;
 };
-beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); Object.assign(node, { end: END, now: END, space: 193_461, silent: false, asked: 0 }); m.planEnter.mockResolvedValue({}); });
-afterEach(cleanup);
+beforeEach(() => { vi.clearAllMocks(); sessionStorage.clear(); Object.assign(node, { end: END, now: END, space: 193_461, silent: false, late: 0, asked: 0 }); m.planEnter.mockResolvedValue({}); });
+afterEach(() => { vi.useRealTimers(); cleanup(); });
 const nothingMoved = () => { expect(m.planEnter).not.toHaveBeenCalled(); expect(m.runPlan).not.toHaveBeenCalled(); expect(m.seatOrder).not.toHaveBeenCalled(); };
 
 describe("a deposit with an order, on a pool with a date", () => {
@@ -62,8 +64,11 @@ describe("a deposit with an order, on a pool with a date", () => {
   it.each([["no notice", { end: null }], ["no lock", undefined]])("with %s the date is not asked for, and it goes", async (_, lock) => {
     node.end = NEVER; await press(lock); expect(node.asked).toBe(0); expect(m.planEnter).toHaveBeenCalledTimes(1);
   });
-  it("a node that says nothing: after a few seconds nothing is sent, and that is said", async () => {
+  it("an answer that takes as long as the app's own tries is waited for", async () => {
+    node.now = END - 1n; node.late = 25_000; await press({ end: END, now: END - 10n }); expect(m.planEnter).toHaveBeenCalledTimes(1);
+  });
+  it("a node that says nothing: after half a minute nothing is sent, and that is said", async () => {
     node.silent = true;
     expect(await press({ end: END, now: END - 10n })).toMatchObject({ tone: "bad", text: "Whether this market has closed could not be read, so nothing was sent. Press again in a moment." }); nothingMoved();
-  }, 20_000); // the wait is the real one
+  });
 });
