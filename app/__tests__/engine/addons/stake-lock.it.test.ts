@@ -186,7 +186,7 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     expect(s.put([noticeIx(risk, { cfg, creator: s.me })], [s.creator])).toBe("ok"); const { end } = await of(); expect(end).not.toBeNull(); expect(await publicHeld(s.c, market)).toMatchObject({ at: "locked", end }); expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("refused 1400");
     const clock = s.w.svm.getClock(); expect(end! - BigInt(clock.unixTimestamp)).toBeLessThanOrEqual(NOTICE_SECS); clock.unixTimestamp = end!; s.w.svm.setClock(clock); invalidateReads(); expect(await of()).toMatchObject({ at: "free", end }); expect(await publicHeld(s.c, market)).toBeNull(); expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok");
     // what is added beside it is free also after the lock has paid out: the program held what the market was started with
-    const [own] = await s.stakes(market); s.w.warp(own!.pool.withdrawDelaySlots + own!.pool.cooldownSlots + 1n); invalidateReads(); expect(await s.sendPlan(planLockedTake(s.c, at))).toBe("ok"); expect(await s.sendPlan(planBufferAdd(s.c, { market, owner: s.me, amount: 5n * TU }))).toBe("ok");
+    const [own] = await s.stakes(market); s.w.warp(own!.pool.withdrawDelaySlots + own!.pool.cooldownSlots + 1n); const then = s.w.svm.getClock(); then.unixTimestamp = end!; s.w.svm.setClock(then); invalidateReads(); expect(await s.sendPlan(planLockedTake(s.c, at))).toBe("ok"); expect(await s.sendPlan(planBufferAdd(s.c, { market, owner: s.me, amount: 5n * TU }))).toBe("ok");
     const rows = await s.stakes(market); expect(rows.map((b) => [b.lock, b.beside])).toEqual([[undefined, DEFAULT_BUFFER]]); expect(heldInLock(rows)).toBe(true);
   }, 60_000);
 });

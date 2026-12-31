@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey, type Transaction } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ gate: true, asked: 0, chain: { stage: "none" } as Record<string, unknown>, env: null as unknown, sent: [] as string[], price: [] as unknown[], signed: [] as string[][], again: null as unknown, batchFails: null as null | ((label: string) => void) }));
 const lands = (label: string) => {
-  if (label.startsWith("accounts")) h.chain = { stage: "made", lockReady: label === "accounts lock" }; if (label.startsWith("market")) h.chain = { ...h.chain, stage: "market", market: Keypair.generate().publicKey, maxOi: 1n, buffered: label !== "market apart", ...(label === "market lock" ? { locked: true, lockReady: false } : {}) };
+  if (label.startsWith("accounts")) h.chain = { stage: "made", lockReady: label === "accounts lock" }; if (label.startsWith("market")) h.chain = { ...h.chain, stage: "market", market: Keypair.generate().publicKey, relay: Keypair.generate().publicKey, maxOi: 1n, buffered: label !== "market apart", ...(label === "market lock" ? { locked: true, lockReady: false } : {}) };
   if (label === "stake lock") h.chain = { ...h.chain, buffered: true, locked: true, lockReady: false }; if (label.startsWith("price")) h.chain = { ...h.chain, stage: "priced", buffered: true };
 };
 const plan = (label: string) => ({ label, signers: [], instructions: [] });
