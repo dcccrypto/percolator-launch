@@ -42,17 +42,18 @@ export interface DialProps {
 
 export const Dial: FC<DialProps> = ({ label, stops, value, onChange, say, children, unit, disabled = false, help, helpAlign, testid, marks = [], warnFrom }) => {
   const last = stops.length - 1, at = placeOf(stops, value), deg = (place: number) => FROM + (SWEEP * place) / last, now = deg(at);
-  const held = useRef<{ id: number; touch: boolean; x: number; from: number; place: number; sent: number } | null>(null);
+  /** `cx`, `cy`: the middle of the dial when it was taken hold of. The page may move under a hand that is still (a warning comes below the dial), and the value must not move with it */
+  const held = useRef<{ id: number; touch: boolean; x: number; from: number; place: number; sent: number; cx: number; cy: number } | null>(null);
   const send = (v: number) => { if (v !== value) onChange(v); };
   /** the place on the ring under the pointer; the gap at the bottom belongs to the end that is nearer */
   const under = (e: Press<HTMLElement>): number => {
-    const b = e.currentTarget.getBoundingClientRect(), a = (Math.atan2(e.clientY - b.top - b.height / 2, e.clientX - b.left - b.width / 2) * 180) / Math.PI, turn = (a - FROM + 720) % 360;
+    const h = held.current!, a = (Math.atan2(e.clientY - h.cy, e.clientX - h.cx) * 180) / Math.PI, turn = (a - FROM + 720) % 360;
     return turn <= SWEEP ? (turn / SWEEP) * last : turn < SWEEP + (360 - SWEEP) / 2 ? last : 0;
   };
   const go = (place: number) => { const h = held.current!; h.place = place; const v = stops[Math.round(place)]!; if (v !== h.sent) { h.sent = v; onChange(v); } };
   const down = (e: Press<HTMLElement>) => {
     if (disabled || e.button > 0) return;
-    const touch = e.pointerType === "touch"; held.current = { id: e.pointerId, touch, x: e.clientX, from: at, place: at, sent: value };
+    const touch = e.pointerType === "touch", b = e.currentTarget.getBoundingClientRect(); held.current = { id: e.pointerId, touch, x: e.clientX, from: at, place: at, sent: value, cx: b.left + b.width / 2, cy: b.top + b.height / 2 };
     try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ }
     if (!touch) go(under(e));
   };
