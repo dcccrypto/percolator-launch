@@ -20,7 +20,7 @@ import { useSeat } from "@/hooks/lean/addons/useSeat";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { payOut } from "@/lib/engine/addons/seat/payout";
 import { freeOf } from "@/lib/engine/addons/seat/free";
-import { MONEY_BEHIND, MONEY_GOING, MONEY_WAITS, STAYS_HERE, partStays } from "@/lib/engine/addons/seat/words";
+import { CLOSED_STAYS, MONEY_BEHIND, MONEY_GOING, MONEY_WAITS, STAYS_HERE, partStays } from "@/lib/engine/addons/seat/words";
 import { fixtureLimits } from "./limits-fixture";
 
 const U = 1_000_000n, k = () => Keypair.generate().publicKey, KEY = { publicKey: k(), sign: async () => new Uint8Array(64) }, P = fixtureLimits.market.markPrice;
@@ -176,10 +176,15 @@ describe("a new order, and more than one close or pay-out at a time", () => {
     await act(async () => { two = press(r, false, 50n * U, true); await tick(); land.open(); await one; await waitFor(() => expect(m.planLeave).toHaveBeenCalledTimes(2)); await tick(); }); expect(mayPress(r)).toBe(false);
     await act(async () => { void press(r, true, 40n * U, false, undefined, 100_000n * U); await tick(200); }); expect(orders()).toEqual(["close", "close"]); await act(async () => { next.open(); await two; }); expect(chain.equity).toBe(0n);
   }, 20_000);
-  it.each([["all of it", 100n * U, 0n, MONEY_WAITS], ["a part", 50n * U, 50n * U, MONEY_BEHIND]])("an order went before the pay-out of %s and was refused: the page says where the closed money is", async (_, qty, size, where) => {
+  it.each([["all of it", 100n * U, 0n], ["a part", 50n * U, 50n * U]])("an order went before the pay-out of %s and was refused: the page says where the closed money is", async (_, qty, size) => {
     const plan = door(), r = await start({ size: 100n * U, equity: 100_000n * U, seq: 1n }), w = wallets([{ plan: plan.p }]); fills({ size }); let one!: Promise<unknown>; await act(async () => { one = press(r, false, qty, true); await waitFor(() => expect(m.planLeave).toHaveBeenCalledTimes(1)); });
     m.seatOrder.mockResolvedValue({ kind: "refused", why: "price", text: "The price moved past your limit. Nothing happened." }); await act(async () => { await press(r, true, 10n * U, false); plan.open(); await one; });
-    expect(w.signed).toBe(0); expect(r.result.current.status).toMatchObject({ tone: "bad", text: `The price moved past your limit. ${where}` });
+    expect(w.signed).toBe(0); expect(r.result.current.status).toMatchObject({ tone: "bad", text: `The price moved past your limit. Nothing happened. ${CLOSED_STAYS}` });
+  }, 20_000);
+  it("the same, pressed in the moment of the fill, on a page that still shows the position: it does not say that the money stands behind one", async () => {
+    const r = await start({ size: 100n * U, equity: 80n * U, seq: 1n }), w = wallets([]); let buy!: Promise<unknown>;
+    m.seatOrder.mockImplementation(async (_: unknown, __: unknown, o: { qty: bigint; reduceOnly: boolean }, say: (s: object) => void) => { chain = { ...chain, seq: chain.seq + 1n, size: 0n }; const fill = { sig: "f", px: P, qty: o.qty, slot: 102n }; say({ at: "confirmed", fill }); await tick(); buy = press(r, true, 10n * U, false); await tick(); return { kind: "filled", fill }; });
+    await act(async () => { await press(r, false, 100n * U, true); await buy; }); expect(w.signed).toBe(0); expect(orders()).toEqual(["close"]); expect(r.result.current.status!.tone).toBe("bad"); expect(r.result.current.status!.text).toContain(CLOSED_STAYS); expect(r.result.current.status!.text).not.toContain(MONEY_BEHIND);
   }, 20_000);
   it("a node that stays 12 s behind the fill: the money still goes to the wallet", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, advanceTimeDelta: 200 }); try {
