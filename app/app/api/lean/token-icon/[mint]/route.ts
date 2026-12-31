@@ -18,9 +18,11 @@ const missed = new Map<string, number>(), MAX_MISSED = 2_000;
 const SECOND_PER_MIN = 10, SECOND_PER_CALLER = 3; let second: { at: number; who: string }[] = [];
 /** one caller gets a part of it, so nobody can use it up for everybody with made-up addresses */
 const maySecond = (who: string, now = Date.now()): boolean => { second = second.filter((t) => now - t.at < 60_000); return second.length < SECOND_PER_MIN && (who === "unknown" || second.filter((t) => t.who === who).length < SECOND_PER_CALLER) && second.push({ at: now, who }) > 0; };
+/** what the second source answered of a token, also "none": kept this long, so a picture host that stays down is looked at again each minute and the second source is not */
+const others = new Map<string, { at: number; url: string | null }>();
 /** pictures not held yet that one caller may have looked up a minute: far more than the lists show, far fewer than would keep the line full */
 const firstLooks = callerAllowance(200);
-export function __resetIconsForTest() { kept.clear(); missed.clear(); asked.clear(); bytes = 0; second = []; firstLooks.reset(); }
+export function __resetIconsForTest() { kept.clear(); missed.clear(); others.clear(); asked.clear(); bytes = 0; second = []; firstLooks.reset(); }
 
 function keep(mint: string, image: TokenImage) {
   bytes -= kept.get(mint)?.image.body.length ?? 0;
@@ -40,9 +42,13 @@ async function find(mint: string, who: string): Promise<TokenImage | null | unde
   const url = await tokenIconUrl(mint).catch(() => { away(); return null; });
   const first = url ? await fetchImage(url, undefined, away) : null;
   if (first) return first;
-  if (!maySecond(who)) return undefined;
-  const other = await resolveTokenLogo(mint, who);
-  const second = other ? await fetchImage(other, undefined, away) : null;
+  let other = others.get(mint);
+  if (!other || Date.now() - other.at >= MISS_MS) {
+    if (!maySecond(who)) return undefined;
+    other = { at: Date.now(), url: await resolveTokenLogo(mint, who) };
+    others.delete(mint); others.set(mint, other); if (others.size > MAX_MISSED) others.delete(others.keys().next().value!);
+  }
+  const second = other.url ? await fetchImage(other.url, undefined, away) : null;
   // "none" is not said when the first source, or the host of a picture, could not be asked
   return second ?? (failed ? undefined : null);
 }
