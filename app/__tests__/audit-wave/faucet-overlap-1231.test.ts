@@ -78,6 +78,19 @@ describe("claims that overlap on many servers", () => {
   it("the claim that loses takes no ticket: one grant, three tickets", async () => {
     const w = fresh(); await overlap([{ wallet: w, ip: "198.51.100.1" }, { wallet: w, ip: "198.51.100.2" }]); const before = taken.size; expect(landed).toHaveLength(1); expect(before).toBe(3);
   });
+  it("every transaction gives once, to the wallet that claimed, and takes that wallet's ticket, one of the hour's and one of the address's, each below its limit", async () => {
+    vi.stubEnv("LEAN_FAUCET_MAX_PER_HOUR", "9"); const wallets = Array.from({ length: 30 }, fresh);
+    await overlap(wallets.map((wallet, i) => ({ wallet, ip: i % 5 ? `198.51.100.${i % 4}` : null, now: NOW + (i % 3) * HOUR }))); expect(landed.length).toBeGreaterThan(10);
+    const names = new Map<string, string>(); // the wallet's ticket -> the wallet
+    for (const tx of landed) {
+      const seeds = tx.instructions.filter((i) => i.programId.equals(SystemProgram.programId) && i.data.readUInt32LE(0) === 9).map((i) => i.data.subarray(44, 44 + Number(i.data.readBigUInt64LE(36))).toString());
+      const gives = tx.instructions.filter((i) => i.programId.equals(TOKEN_PROGRAM_ID)), to = wallets.filter((w) => gives.some((g) => g.keys[1]!.pubkey.equals(getAssociatedTokenAddressSync(mint, new PublicKey(w)))));
+      expect([gives.length, to.length]).toEqual([1, 1]);
+      const [w, h, c] = seeds.map((x) => x.split(":")); expect(seeds.length === 2 || seeds.length === 3).toBe(true); // no address known: two
+      expect(w![0]).toBe("fw"); expect(Number(w![2])).toBe(Math.floor(NOW / DAY)); expect(names.get(seeds[0]!)).toBeUndefined(); names.set(seeds[0]!, to[0]!);
+      expect(h![0]).toBe("fh"); expect(Number(h![2])).toBeLessThan(9); if (c) { expect(c[0]).toBe("fc"); expect(Number(c[3])).toBeLessThan(5); }
+    }
+  });
   it("the clock hour: claims on both sides of a full hour can be twice the number within one hour (known, not repaired)", async () => {
     vi.stubEnv("LEAN_FAUCET_MAX_PER_HOUR", "3"); const edge = Math.ceil(NOW / HOUR) * HOUR;
     await overlap(Array.from({ length: 12 }, (_, i) => ({ wallet: fresh(), ip: `198.51.100.${i}`, now: i % 2 ? edge : edge - 1 }))); expect(landed.length).toBeLessThanOrEqual(6); expect(landed.length).toBeGreaterThan(3);
