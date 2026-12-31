@@ -136,9 +136,9 @@ const total = (pools: PoolFact[]): number => pools.reduce((s, p) => s + counted(
 
 /** the price servers' rule for the most that may be open on a side, and their numbers (percolator-oracle-keeper src/lean/price/room.ts; price-golden.json) */
 const MOST_USD = 20_000, DEPTH_SHARE = 0.0011, VOLUME_SHARE = 0.0005, FULL_FEE_BP = 25;
-/** `depthUsd`: both sides of the pools that have to be moved to move the price, within a quarter of it. `feeBp`: the lowest fee of them; more than 25 bp does not count for more */
+/** The depth's part and the day's volume's part, both scaled by the fee, the volume's at most as much as the depth's; never more than $20,000. `depthUsd`: both sides of the pools that have to be moved to move the price, within a quarter of it. `feeBp`: the lowest fee of them; more than 25 bp does not count for more */
 export function capOf(depthUsd: number, feeBp: number, dexVol24hUsd: number): number {
-  const n = DEPTH_SHARE * Math.min(1, feeBp / FULL_FEE_BP) * depthUsd + VOLUME_SHARE * dexVol24hUsd;
+  const fee = Math.min(1, feeBp / FULL_FEE_BP), own = DEPTH_SHARE * fee * depthUsd, n = own + Math.min(own, VOLUME_SHARE * fee * dexVol24hUsd);
   return n > 0 && Number.isFinite(n) ? Math.min(MOST_USD, n) : 0;
 }
 /** the orders feed takes no opening under this (its OF_MIN_USD) */
