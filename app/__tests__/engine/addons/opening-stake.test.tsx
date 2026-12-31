@@ -1,15 +1,15 @@
 // @vitest-environment node
 /** What a creator started a market with stays in its insurance fund while the market runs: the rule itself. What the pages show of it is in stake-stays.test.tsx. */
 import { describe, expect, it, vi } from "vitest";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 
-const h = vi.hoisted(() => ({ stake: null as unknown, asked: [] as bigint[] }));
-vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), parseMarket: () => ({ status: 0, oiLong: 1n, oiShort: 1n, rawBasisLong: 1n, rawBasisShort: 1n, activeLegs: 1n, lastOracleSlot: 1_000n }),
+const h = vi.hoisted(() => ({ stake: null as unknown, asked: [] as bigint[], core: {} as object }));
+vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), parseMarket: () => ({ status: 0, oiLong: 1n, oiShort: 1n, rawBasisLong: 1n, rawBasisShort: 1n, activeLegs: 1n, lastOracleSlot: 1_000n, ...h.core }),
   readStake: async () => ({ stake: h.stake }), poolRequestIxs: async (_c: unknown, _k: unknown, a: { shares?: bigint }) => { h.asked.push(a.shares!); return []; } }));
 vi.mock("@/lib/engine/indexer-url", () => ({ indexerUrl: () => "https://history.test" }));
 import { askProblem, freeWorth, planBufferAsk } from "@/lib/engine/addons/buffer";
-import { holdOf, keptOf, openingAmount, readHold, readOpening } from "@/lib/engine/addons/views/opening-stake";
+import { holdOf, keptOf, openingAmount, readHold, readOpening, readStand } from "@/lib/engine/addons/views/opening-stake";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), U = 1_000_000n, M = market.toBase58(), W = wallet.toBase58();
 const paid = (amount: bigint, slot: number, o: object = {}) => ({ amount: `${amount}`, slot, actor: W, slab_address: M, ...o });
@@ -40,6 +40,24 @@ describe("when the rule holds", () => {
     expect(await readHold(ctx(RISK, key()), market, wallet)).toBe(false); expect(await readHold(ctx(RISK, null), market, wallet)).toBe(false);
     for (const blank of [Buffer.alloc(472), Buffer.alloc(0)]) expect(await readHold(ctx(RISK, CORE, blank), market, wallet)).toBe(false); // prepared by anybody, without the wallet: not its settings
     expect(await readHold({ dep: {} } as never, market, wallet)).toBe(false); // a deployment without that program has no such market
+  });
+  it("a vault's lock whose end has come: nobody opens there again, so the market's run is over for this rule", async () => {
+    const END = 2_000_000_000n, locked = (end: bigint) => { const b = Buffer.from(SETTINGS); b[6] = 0x80; b.writeBigUInt64LE(end, 200); b.writeBigUInt64LE(0x31765f4b434f4c50n, 216); b.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); return b; };
+    const clock = Buffer.alloc(40);
+    const at = (now: bigint, end = END) => {
+      clock.writeBigInt64LE(now, 32);
+      const c = ctx(RISK, CORE, locked(end)) as unknown as { conn: { getMultipleAccountsInfo: (k: PublicKey[]) => Promise<unknown[]> } }, was = c.conn.getMultipleAccountsInfo;
+      c.conn.getMultipleAccountsInfo = async (k) => [...(await was(k)).slice(0, 2), ...(k[2]?.equals(SYSVAR_CLOCK_PUBKEY) ? [{ data: Buffer.from(clock) }] : [])];
+      return readStand(c as never, market, wallet);
+    };
+    try {
+      h.core = none;
+      expect(await at(END - 1n)).toEqual({ hold: "runs", later: false });
+      expect(await at(END)).toEqual({ hold: false, later: false });
+      expect(await at(END, 0xffffffffffffffffn)).toEqual({ hold: "runs", later: false }); // no notice given
+      h.core = {};
+      expect(await at(END)).toEqual({ hold: "ending", later: false }); // somebody still holds a position
+    } finally { h.core = {}; }
   });
   it("a read that fails is a failure, not a no", async () => {
     const c = ctx(RISK) as unknown as { conn: { getSlot: () => Promise<number> } }; c.conn.getSlot = async () => { throw new Error("429"); };

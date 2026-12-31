@@ -6,12 +6,11 @@
  * of the creator's is taken then. The payer can make one without the creator, at an address that follows from the payer and the creator and is found again. SOL that somebody sent to such an
  * address is no hindrance.
  *
- * The same rule as `creatorFeeAccount` of @percolator/lean (percolator-sdk); the vendored package is older than it. payout-account.test.ts and the package's test hold the same address.
+ * The same choice of account as `creatorFeeAccount` of @percolator/lean (percolator-sdk); the vendored package is older than it. payout-account.test.ts and the package's test hold the same address.
  */
 import { PublicKey, SystemProgram, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, createInitializeAccount3Instruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { rentAt } from "@percolator/lean";
-import { rentFloor, lamportsSaid } from "../../rent";
+import { rentFor, lamportsSaid } from "../../rent";
 
 const TOKEN_ACCOUNT_SIZE = 165;
 /** how many further accounts one payer tries for one creator */
@@ -62,10 +61,10 @@ export async function creatorFeeAccount(conn: Connection, a: { payer: PublicKey;
   const i = there.findIndex(nothingThere);
   if (i < 0) return null;
   const { seed, address } = others[i]!;
-  // (`rentAt` refuses a node that names more than twice the known price: what is sent here goes into an account that the creator can close. 0: the node did not say)
+  // (the rent as every place here reads it, rent-read.ts: a node that is silent, says 0 or names a price outside the known ones is not waited for and not believed: a stake goes through this too)
   // (the balance is the node's word too; what is there only makes the sum smaller than the rent)
   const has = there[i] ? lamportsSaid(there[i]!.lamports, address) : 0;
-  const short = ((await rentAt(conn, TOKEN_ACCOUNT_SIZE)) || rentFloor(TOKEN_ACCOUNT_SIZE)) - has;
+  const short = (await rentFor(conn, TOKEN_ACCOUNT_SIZE)) - has;
   return {
     account: address, once: address,
     setup: [

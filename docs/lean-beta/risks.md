@@ -35,7 +35,7 @@ Under the margin line you can lose everything left, if the token's price is far 
 - **If fast trading is down**, you can close with your wallet, but that still needs prices to arrive. **It may not get you out.** After a sharp move it can end with nothing closed, or only a part: it does not wait for the market's price to catch up. Look at your position and ask again. See [closing](trading.md#closing).
 - **The price can stop.** Our price servers read Solana through the same few providers. While the main one is away there can be no price: nobody can open, and closes wait.
 - **If Solana's nodes do not answer**, your position stands, but you may not be able to close it until they do. A page you open anew cannot show your position or its **Close** button. A trade page that is already open can still send a **Close** for about 12 seconds after it last read the network. After that it says that nothing was sent. **Close with your wallet** needs the network too. If a close went out and you do not know what became of it, look at your position when the network is back, before you press again.
-- **If no price arrives for 9,000 slots** (over half an hour, on a token market launched now), anyone can end the market on the network. The app offers it for a market that others trade in only after a day. Everyone then leaves at the last price. It cannot be undone.
+- **If no price arrives for 9,000 slots** (over half an hour, on a token market launched now), anyone can end the market on the network. The app offers it for a market that others trade in only after a day. Every trader then leaves at the last price. It cannot be undone, and a locked vault stays locked.
 
 ## Devices and orders
 
