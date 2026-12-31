@@ -112,8 +112,8 @@ export const planBufferKeep = async (ctx: AddonsContext, a: At): Promise<EngineP
 /** losses have used up the buffer: the shares are given up, and the rent of the receipt comes back */
 export const planBufferClose = async (ctx: AddonsContext, a: At): Promise<EnginePlan> => ({ label: "close the used-up stake", signers: [], instructions: await poolCloseIxs(ctx.conn, keys(ctx), a) });
 /** 1 %: how much less than on the button a withdrawal may pay when a loss has come in between */
-/** the same where money stays in: the stake is worth more than what of it can be asked for */
-const freeLess = (now: bigint, asked: bigint): string => `A trader's loss was paid from the insurance fund meanwhile: ${usdText(now)} of your stake can be withdrawn now, not ${usdText(asked)}. Nothing was sent. Look at the new amount and press again.`;
+/** the same where money stays in: the stake is worth more than what of it can be asked for. A loss is one reason and not the only one, so none is named */
+const freeLess = (now: bigint, asked: bigint): string => `Only ${usdText(now)} of your stake can be withdrawn now, not ${usdText(asked)}. Nothing was sent. Look at the new amount and press again.`;
 const lessOne = (v: bigint): bigint => { const m = v - v / 100n; return m > 0n ? m : 1n; };
 export const paysLess = (now: bigint, shown: bigint): string => `A trader's loss was paid from the insurance fund meanwhile: your stake pays ${usdText(now)} now, not ${usdText(shown)}. Nothing was sent. Look at the new amount and press again.`;
 const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

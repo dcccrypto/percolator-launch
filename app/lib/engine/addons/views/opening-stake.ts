@@ -45,7 +45,9 @@ const until = (own: Own) => (own === "ending" ? "until the positions are closed 
 const WHEN = "while the market runs, and after it ends until it is settled or no position is open. After a day without a price, with no position open, it can be asked back too";
 export const staysLine = (kept: string, own: Own): string => `${kept} stays in ${until(own)}. A rule of this site for now.`;
 export const STAYS_HELP = `This site keeps as much in this insurance fund as you started the market with, ${WHEN}. A rule of this site for now: the program does not hold it.`;
-export const askedTooMuch = (own: Own): string => `You asked for more than this site offers ${until(own)}. Press Keep staking. A rule of this site for now.`;
+/** a request that is there and is for more than may leave now: the rule came to hold, or a loss or another request made less free. Which of them is not guessed */
+export const askedTooMuch = (own: Own): string => `The request is for more than this site offers now, ${until(own)}. Press Keep staking. A rule of this site for now.`;
+export const UNREAD_AT_PRESS = "What stays in could not be read just now, so nothing was sent. Press again.";
 /** said before a launch */
 export const STAKE_RULE = `What you start with in the insurance fund stays in ${WHEN}. A rule of this site for now.`;
 export const OPENING_READING = "Reading what you started with. Nothing is offered until then.";

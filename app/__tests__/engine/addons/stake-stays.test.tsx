@@ -14,7 +14,7 @@ import type { RelayCfg } from "@/lib/engine/addons/views/types";
 import { fixtureLimits } from "./limits-fixture";
 import { companions } from "@percolator/lean";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], asked: [] as unknown[], events: [] as unknown[] | null, items: [] as unknown[], now: null as unknown, core: null as unknown, madeBy: null as unknown, down: false, blank: false, slot: 1040 }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], asked: [] as unknown[], events: [] as unknown[] | null, items: [] as unknown[], now: null as unknown, core: null as unknown, madeBy: null as unknown, down: false, blank: false, taken: 0, slot: 1040 }));
 const U = 1_000_000n, me = Keypair.generate().publicKey, key = () => Keypair.generate().publicKey, market = key(), M = market.toBase58(), W = me.toBase58(), RISK = key(), CORE = key();
 /** the chain as the rule reads it. Settings that were made carry the program's mark; an account anybody can leave at the address holds zeros */
 const SETTINGS = Buffer.concat([Buffer.from("PLRC"), Buffer.alloc(468)]);
@@ -26,8 +26,8 @@ const conn = {
     return [made ? { owner: RISK, data: h.blank ? Buffer.alloc(472) : SETTINGS } : null, h.core ? { owner: CORE, data: Buffer.alloc(1) } : null];
   },
 };
-const ctx = { conn, dep: { risk: { program: RISK } }, lean: { deployment: { programs: { percolator: CORE, insuranceModule: me }, dex: me } } } as never;
-vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), parseMarket: () => h.core, readStake: async () => ({ stake: h.now ?? h.stakes[0] }), poolRequestIxs: async (_c: unknown, _k: unknown, a: { shares?: bigint }) => { h.asked.push(a.shares ?? "all"); return []; } }));
+const ctx = { conn, dep: { risk: { program: RISK } }, lean: { deployment: { programs: { percolator: CORE, insuranceModule: me }, dex: me }, client: { vaultAccounts: async () => ({ mint: me }) } } } as never;
+vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), parseMarket: () => h.core, readStake: async () => ({ stake: h.now ?? h.stakes[0] }), poolRequestIxs: async (_c: unknown, _k: unknown, a: { shares?: bigint }) => { h.asked.push(a.shares ?? "all"); return []; }, poolWithdrawIxs: async () => { h.taken++; return []; }, insCloseReceipt: () => null }));
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.stakes }));
 vi.mock("@/lib/engine/indexer-url", () => ({ indexerUrl: () => "https://history.test" }));
 vi.mock("next/navigation", () => ({ useParams: () => ({ market: M }), useRouter: () => ({ push: () => {} }), usePathname: () => "/stake" }));
@@ -71,7 +71,7 @@ const block = () => page(<BufferBlock {...({ ctx, wallet: me, market, balance: 5
 const none = { oiLong: 0n, oiShort: 0n, rawBasisLong: 0n, rawBasisShort: 0n, activeLegs: 0n };
 const core = (o: object = {}) => ({ ...fm, status: 0, ...o });
 beforeEach(() => {
-  h.stakes = []; h.asked = []; h.events = []; h.items = []; h.now = null; h.core = core(); h.madeBy = me; h.down = false; h.blank = false; h.slot = 1040; __forgetTypedForTest();
+  h.stakes = []; h.asked = []; h.events = []; h.items = []; h.now = null; h.core = core(); h.madeBy = me; h.down = false; h.blank = false; h.taken = 0; h.slot = 1040; __forgetTypedForTest();
   vi.stubGlobal("fetch", async (u: string) => (String(u).includes("buffer_deposit") ? (h.events ? new Response(JSON.stringify({ events: h.events })) : new Response("", { status: 500 })) : new Response(JSON.stringify({ events: [] }))));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -112,7 +112,7 @@ describe("what a creator sees of their own stake", () => {
   });
   it("a loss that leaves less above the starting money than was asked for: nothing is sent, and what is said is what can be withdrawn, not what the stake pays", async () => {
     const s = stake(300n); h.stakes = [s]; h.now = stake(300n, 250n);
-    await expect(planBufferAsk(ctx, { receipt: s.address, owner: me, amount: 100n * U, shown: s.worth, had: s.receipt.shares, keep: 200n * U - 1_000n })).rejects.toThrow("$50.00 of your stake can be withdrawn now, not $100.00. Nothing was sent.");
+    await expect(planBufferAsk(ctx, { receipt: s.address, owner: me, amount: 100n * U, shown: s.worth, had: s.receipt.shares, keep: 200n * U - 1_000n })).rejects.toThrow("Only $50.00 of your stake can be withdrawn now, not $100.00. Nothing was sent.");
     expect(h.asked).toEqual([]);
   });
   it("a starting stake that gained: what it is worth above what was put in can be asked back, and no more stays in", async () => {
@@ -195,6 +195,34 @@ describe("a list that left something out frees nothing", () => {
   });
   it("the market is on no list at all", async () => {
     h.stakes = [stake(200n)]; h.events = started; h.items = []; page(<LeanStake />); await staysSays("$199.99 stays in"); await noAsk();
+  });
+});
+
+describe("the rule is judged again at the press, not only when the page was drawn", () => {
+  const said = async (part: string) => waitFor(() => expect(document.body.textContent).toContain(part));
+  const dead = () => { h.core = core(none); h.slot = 5_000_000; }, back = () => { h.slot = 1040; };
+  const askMax = async (row = 0) => { fireEvent.click((await screen.findAllByTestId("buffer-ask"))[row]!); fireEvent.click(screen.getByTestId("buffer-out-max")); };
+  const later = () => new Promise((r) => setTimeout(r, 1_600)); // the panel reads once more 1.5 s after a press
+  it("asked for on another page since: the second of two receipts is not asked for as well", async () => {
+    const [a, b] = [key(), key()], two = () => [stake(100n, 100n, undefined, undefined, a), stake(100n, 100n, undefined, undefined, b)];
+    h.stakes = two(); h.events = [paid(100n * U, 5)]; panel(); await waitFor(() => expect(screen.getAllByTestId("buffer-ask")).toHaveLength(2)); await askMax(1);
+    h.stakes = [stake(100n, 100n, 100n * U - 1_000n, 100n * U, a), two()[1]]; h.now = two()[1]; fireEvent.click(go());
+    await said("Only $0.00 of your stake can be withdrawn now, not $100.00. Nothing was sent."); expect(h.asked).toEqual([]); await later();
+  });
+  it("the price came back since the box was drawn: nothing is asked for", async () => {
+    dead(); h.stakes = [stake(200n)]; h.events = started; panel(); await askMax(); back(); fireEvent.click(go());
+    await said("Only $0.00 of your stake can be withdrawn now"); expect(h.asked).toEqual([]); await later();
+  });
+  it("the price came back since the row was drawn: a request made while the stake was free is not taken", async () => {
+    dead(); h.stakes = [stake(200n, 200n, 200n * U - 1_000n)]; h.events = started; panel(); const take = await screen.findByTestId("buffer-take"); back(); fireEvent.click(take);
+    await said("The request is for more than this site offers now, while the market runs."); expect(h.taken).toBe(0); await later();
+  });
+  it("what may be taken is still taken", async () => {
+    h.stakes = [stake(300n, 300n, 100n * U)]; h.events = started; panel(); fireEvent.click(await screen.findByTestId("buffer-take")); await waitFor(() => expect(h.taken).toBe(1)); await later();
+  });
+  it("what stays cannot be read at the press: nothing is sent", async () => {
+    h.stakes = [stake(300n)]; h.events = started; panel(); await staysSays("$199.99 stays in"); await askMax(); h.events = null; fireEvent.click(go());
+    await said("What stays in could not be read just now, so nothing was sent."); expect(h.asked).toEqual([]); await later();
   });
 });
 
