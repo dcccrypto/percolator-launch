@@ -49,8 +49,8 @@ async function held(conn: Pick<Connection, "getTokenAccountsByOwner">, mint: Pub
 export async function creatorFeeAccount(conn: Connection, a: { payer: PublicKey; creator: PublicKey; mint: PublicKey }): Promise<CreatorFeeAccount | null> {
   const usual = getAssociatedTokenAddressSync(a.mint, a.creator, true);
   const [at] = await inTime(conn.getMultipleAccountsInfo([usual], "confirmed"));
-  if (canTakeFees(at, a.mint, a.creator)) return { account: usual, setup: [] };
-  if (nothingThere(at)) return { account: usual, setup: [createAssociatedTokenAccountIdempotentInstruction(a.payer, usual, a.creator, a.mint)] };
+  // made in front also when it is there: the creator can close an empty one between this read and the payout, which the program then refuses (908)
+  if (canTakeFees(at, a.mint, a.creator) || nothingThere(at)) return { account: usual, setup: [createAssociatedTokenAccountIdempotentInstruction(a.payer, usual, a.creator, a.mint)] };
   const theirs = await held(conn, a.mint, a.creator);
   if (theirs) return { account: theirs, setup: [] };
 

@@ -267,7 +267,7 @@ describe("the header", () => {
 describe("before a launch", () => {
   it("the sentence about the starting stake holds in every state: an ended market with positions keeps it, and no position alone frees nothing", () => {
     render(<LaunchRisk />); const t = screen.getByTestId("launch-know").textContent ?? "";
-    expect(t).toContain("What you start with in the insurance fund stays in while the market runs, and after it ends until it is settled or no position is open. After a day without a price, with no position open, it can be asked back too. A rule of this site for now.");
+    expect(t).toContain("What you start with in the insurance fund stays in while the market runs, and after it ends until it is settled or no position is open. After a day without a price, or 7 days after your public notice, it can be asked back too, when no position is open. A rule of this site for now.");
     expect(t).not.toContain("after that you can ask for it back");
   });
 });
