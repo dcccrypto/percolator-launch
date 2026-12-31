@@ -19,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   getAssociatedTokenAddress: vi.fn(),
 }));
 
+// these rows pin what is sent, byte for byte, with the rent the fake node states; which answers are taken is rent.test.ts
+vi.mock("@/lib/rent-read", async (o) => ({ ...(await o<object>()), rentFor: (c: { getMinimumBalanceForRentExemption(n: number): Promise<number> }, n: number) => c.getMinimumBalanceForRentExemption(n) }));
 vi.mock('@/hooks/useWalletCompat', () => ({
   useConnectionCompat: () => ({
     connection: mocks.connection,

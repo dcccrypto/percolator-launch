@@ -19,6 +19,7 @@ import { Keypair, PublicKey, SendTransactionError, SystemProgram, Transaction, t
 import bs58 from "bs58";
 import { confirmServerSignature, ServerSignatureExecutionError } from "@/lib/server-rpc";
 import { createUpstashRateLimiter } from "@/lib/upstash-rate-limit";
+import { balanceAt } from "@/lib/engine/rent";
 
 export const SOL_FAUCET_ENV = "PLAYGROUND_SOL_FAUCET_KEYPAIR";
 /** Devnet's genesis hash (L-2): the server wallet never sends on any other cluster. */
@@ -237,7 +238,7 @@ export async function grantServerSol(p: { connection: Connection; db: Db | null;
   // after the USDC has landed); the caller falls back to the public airdrop.
   let balance: number;
   try {
-    balance = await p.connection.getBalance(p.to, "confirmed");
+    balance = await balanceAt(p.connection, p.to, "confirmed");
   } catch {
     return { status: "skipped", reason: "failed" };
   }

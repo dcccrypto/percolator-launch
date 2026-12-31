@@ -226,6 +226,11 @@ describe("I-1: key parse failures never log the input", () => {
 });
 
 describe("re-review I-D: a failed balance read falls back quietly", () => {
+  it("a balance below nothing -> skipped, nothing sent", async () => {
+    const c = conn({ balance: -5_000_000_000 }), f = fakeDb();
+    expect(await grantServerSol({ connection: c as never, db: f.db as never, to: to(), ip: ip(), env: env() })).toEqual({ status: "skipped", reason: "failed" });
+    expect(c.sendRawTransaction).not.toHaveBeenCalled(); expect(f.rows).toEqual([]);
+  });
   it("getBalance throws -> skipped (the caller uses the public airdrop), nothing reserved or sent", async () => {
     const { db, rows } = fakeDb();
     const c = conn();

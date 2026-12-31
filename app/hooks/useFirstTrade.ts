@@ -63,6 +63,7 @@ import { pythCrankAccount } from "@/lib/limits/oracle-tail";
 import { crankOracleTail } from "@/lib/limits/vault-lp-repair";
 import { UserFacingError } from "@/lib/errorMessages";
 import { CLOSE_PRICE_UNREADABLE } from "@/lib/close-limit";
+import { rentFor } from "@/lib/rent-read";
 
 /** CU cap for [deposit, trade]: the trade's cap + the deposit. */
 const FUND_AND_TRADE_CU_CAP = tradeCuCap(1) + 60_000;
@@ -325,7 +326,7 @@ export function useFirstTrade(slabAddress: string) {
         // sendTx simulates the whole list before the wallet opens (its CU-sizing simulation is
         // the pre-sign verdict), so a refusal of any leg is caught there and mapped to its line;
         // the portfolio keypair signs AFTER the wallet (embedded wallets strip earlier signatures).
-        const rent = await connection.getMinimumBalanceForRentExemption(portfolioAccountLen());
+        const rent = await rentFor(connection, portfolioAccountLen());
         let prompts: 1 | 2 = 1;
         for (let raceRetry = 0; ; raceRetry++) {
           const marketInfo = await connection.getAccountInfo(market, "confirmed");
@@ -418,7 +419,7 @@ export function useFirstTrade(slabAddress: string) {
           return { signature, portfolio: existing, created: false };
         }
 
-        const rent = await connection.getMinimumBalanceForRentExemption(portfolioAccountLen());
+        const rent = await rentFor(connection, portfolioAccountLen());
         for (let raceRetry = 0; ; raceRetry++) {
           const marketInfo = await connection.getAccountInfo(market, "confirmed");
           const next = marketInfo ? readNextPortfolioId(new Uint8Array(marketInfo.data)) : null;

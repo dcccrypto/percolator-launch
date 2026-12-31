@@ -87,7 +87,7 @@ describe("F5: a small slip after the rent is paid", () => {
   it("a fall beyond the slack is refused, and the answer says that the rent is paid and is used again", async () => {
     const { mint, pools } = w.add({ pools: [{ dex: "ps", liq: 25_100 }] }); c.fund(mint); shrink(mint, pools[0]!, 0.8);
     const r = await ask(mint);
-    expect(r.status === "refused" && r.reasons.at(-1)).toBe("The price feed's rent (0.0049 SOL) is paid and stays at its address: it is used when the token passes and you press again.");
+    expect(r.status === "refused" && r.reasons.at(-1)).toBe("The price feed's rent (0.0036 SOL) is paid and stays at its address: it is used when the token passes and you press again.");
     shrink(mint, pools[0]!, 1.25);
     expect((await ask(mint)).status).toBe("created"); expect(c.accounts.get(deriveFeedKey(c.admin, c.set, mint).publicKey.toBase58())!.lamports).toBe(FEED_RENT);
   });

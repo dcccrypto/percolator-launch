@@ -16,7 +16,7 @@ import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { MARKET_SIZE, MODULE_INS_RECEIPT_SIZE, insDeposit, insInitPool, parseInsPool, parseMarket, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
-import { rentFor } from "../../rent";
+import { rentFor, lamportsSaid } from "../../rent";
 import { launchCfg } from "../launcher/earnings";
 import { isOurBufferPool, type LauncherCfg } from "../launcher/split";
 import type { LaunchKeys } from "./state";
@@ -126,7 +126,7 @@ export async function planPrice(ctx: AddonsContext, env: TokenLaunchEnv, a: Pric
   return {
     label: receipt ? "set its price and insurance fund" : "set its price", signers: [a.relay, ...(receipt ? [receipt] : [])], created: relay,
     instructions: [
-      ...allocateAt({ payer: a.creator, at: relay, space: F.RELAY_CFG_SIZE, owner: env.feedRelay, lamports: Math.max(0, need - (had?.lamports ?? 0)) }),
+      ...allocateAt({ payer: a.creator, at: relay, space: F.RELAY_CFG_SIZE, owner: env.feedRelay, lamports: Math.max(0, need - (had ? lamportsSaid(had.lamports, relay) : 0)) }),
       // the guardian is the registrar: a creator who could halt the price of their own market is refused (982)
       F.initRelay(env.feedRelay, { cfg: relay, percolator: env.percolator, source: a.feed, guardian: env.registrar, feedOrMarket: a.market, root: env.relayRoot, params: { ...TOKEN_RELAY, feedId: env.pushSet.toBuffer(), pdaBump } }),
       ...(receipt ? [

@@ -11,7 +11,7 @@
 import { PublicKey, SystemProgram, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, createInitializeAccount3Instruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { rentAt } from "@percolator/lean";
-import { rentFloor } from "../../rent";
+import { rentFloor, lamportsSaid } from "../../rent";
 
 const TOKEN_ACCOUNT_SIZE = 165;
 /** how many further accounts one payer tries for one creator */
@@ -63,10 +63,9 @@ export async function creatorFeeAccount(conn: Connection, a: { payer: PublicKey;
   if (i < 0) return null;
   const { seed, address } = others[i]!;
   // (`rentAt` refuses a node that names more than twice the known price: what is sent here goes into an account that the creator can close. 0: the node did not say)
-  // (the balance is the node's word too: one below nothing is refused as the package's `readSnapshot` does; what is there only makes the sum smaller than the rent)
-  const has = there[i]?.lamports ?? 0;
-  if (!(has >= 0)) throw new Error(`the node says that ${address.toBase58()} holds ${has} lamports: ask another node`);
-  const short = ((await rentAt(conn, TOKEN_ACCOUNT_SIZE)) || rentFloor(TOKEN_ACCOUNT_SIZE)) - Math.max(0, has);
+  // (the balance is the node's word too; what is there only makes the sum smaller than the rent)
+  const has = there[i] ? lamportsSaid(there[i]!.lamports, address) : 0;
+  const short = ((await rentAt(conn, TOKEN_ACCOUNT_SIZE)) || rentFloor(TOKEN_ACCOUNT_SIZE)) - has;
   return {
     account: address, once: address,
     setup: [

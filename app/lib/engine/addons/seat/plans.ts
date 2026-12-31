@@ -1,5 +1,5 @@
 /** The transactions of a seat that the wallet signs: open and pay in, take out, and the close that works without price servers. Every plan reads the seat afresh, so a repeat never does a step twice. */
-import { rentFor } from "../../rent";
+import { rentFor, balanceAt } from "../../rent";
 import { ComputeBudgetProgram, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
 import { PORTFOLIO_SIZE, STATUS, createProgramAccount, marketsOf, parseMarket, parsePortfolio, simulateRefresh, startWindDown, withdrawable, type Market, type Portfolio, companions, SIDE } from "@percolator/lean";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
@@ -50,7 +50,7 @@ export async function planEnter(a: Base & { key?: PublicKey; amount: bigint }): 
     // the program takes an asked close back when a key is written (SetKey). That is not what somebody presses who pays in, and no order goes through before the close is over: the money goes in alone
     if (a.key && !keyWorks(seat, a.key, now) && !(ownWish(seat) && !askOver(seat, now))) { const p = placeFor(seat, a.key); replaces = p.replaces; takesNumber = true; ixs.push(O.setKey(pool, { wallet, place: p.place, key: a.key, keyEnd })); }
   } else {
-    const kp = Keypair.generate(), [rent, there, money] = await Promise.all([seatRent(ctx), ctx.conn.getBalance(address, "confirmed"), payIn(kp.publicKey)]); // side by side: somebody waits for the wallet to open
+    const kp = Keypair.generate(), [rent, there, money] = await Promise.all([seatRent(ctx), balanceAt(ctx.conn, address, "confirmed"), payIn(kp.publicKey)]); // side by side: somebody waits for the wallet to open
     portfolio = kp.publicKey; signers.push(kp);
     const prepare = O.prepareSeatIxs(pool, { wallet, payer: wallet, lamports: Math.max(0, rent.seat - there) });
     ixs.push(...(there >= rent.seat ? prepare.slice(1) : prepare), createProgramAccount({ payer: wallet, account: portfolio, programId: pool.percolator, space: PORTFOLIO_SIZE, lamports: rent.portfolio }),

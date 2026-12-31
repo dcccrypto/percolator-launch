@@ -30,7 +30,7 @@ it("three addresses get three wakes, not twelve; everybody else still has theirs
   for (let hour = 0; hour < 2; hour++) {
     tick(); let woken = 0; const spent = c.spent;
     for (let i = 0; i < 12; i++) { const r = await ask(mints[i]!, `6.6.6.${Math.floor(i / 4)}`); if (r.status === "woken") woken++; else expect(r).toMatchObject(LATER); }
-    expect(woken).toBe(3); expect(c.spent - spent).toBeLessThanOrEqual(3 * 4 * (TICKET_SIZE + 128) * 6_960);
+    expect(woken).toBe(3); expect(c.spent - spent).toBeLessThanOrEqual(3 * 4 * (TICKET_SIZE + 128) * 5_080);
     expect((await ask(mints[12]!, "1.1.1.1", true)).status).toBe("asleep"); expect((await ask(mints[12]!, "1.1.1.1")).status).toBe("woken");
   }
 });
