@@ -6,7 +6,7 @@
  * of the creator's is taken then. The payer can make one without the creator, at an address that follows from the payer and the creator and is found again. SOL that somebody sent to such an
  * address is no hindrance.
  *
- * The same rule as `creatorFeeAccount` of @percolator/lean (percolator-sdk); the vendored package is older than it. earnings.test.ts and the package hold the same address.
+ * The same rule as `creatorFeeAccount` of @percolator/lean (percolator-sdk); the vendored package is older than it. payout-account.test.ts and the package's test hold the same address.
  */
 import { PublicKey, SystemProgram, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, createInitializeAccount3Instruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
@@ -26,12 +26,24 @@ export const nothingThere = (a: Info): boolean => !a || (a.owner.equals(SystemPr
 /** `setup` goes in front of the payout and makes `account`. `once`: set when it makes a further account, which can be made only once: a second transaction with the same `setup` fails after the first */
 export interface CreatorFeeAccount { account: PublicKey; setup: TransactionInstruction[]; once?: PublicKey }
 
-/** the creator's usual account when it can take the fees or is not there yet, else one of `payer`'s further ones for this creator: the first that can take them, else the first that can be made. null: none */
+/** an account of the creator's that takes the fees already, whoever made it (the helper, another who staked, the creator): the fullest. null also when the node does not list them */
+async function held(conn: Pick<Connection, "getTokenAccountsByOwner">, mint: PublicKey, owner: PublicKey): Promise<PublicKey | null> {
+  try {
+    const amount = (x: { account: { data: Uint8Array } }) => new DataView(x.account.data.buffer, x.account.data.byteOffset + 64, 8).getBigUint64(0, true);
+    const { value } = await conn.getTokenAccountsByOwner(owner, { mint }, "confirmed");
+    const best = value.filter((x) => canTakeFees(x.account, mint, owner)).sort((a, b) => (amount(b) > amount(a) ? 1 : amount(b) < amount(a) ? -1 : a.pubkey.toBase58() < b.pubkey.toBase58() ? -1 : 1))[0];
+    return best?.pubkey ?? null;
+  } catch { return null; }
+}
+
+/** the creator's usual account when it can take the fees or is not there yet, else another of theirs that can take them, else the first of `payer`'s further ones for this creator that can be made. null: none */
 export async function creatorFeeAccount(conn: Connection, a: { payer: PublicKey; creator: PublicKey; mint: PublicKey }): Promise<CreatorFeeAccount | null> {
   const usual = getAssociatedTokenAddressSync(a.mint, a.creator, true);
   const [at] = await conn.getMultipleAccountsInfo([usual], "confirmed");
   if (canTakeFees(at, a.mint, a.creator)) return { account: usual, setup: [] };
   if (nothingThere(at)) return { account: usual, setup: [createAssociatedTokenAccountIdempotentInstruction(a.payer, usual, a.creator, a.mint)] };
+  const theirs = await held(conn, a.mint, a.creator);
+  if (theirs) return { account: theirs, setup: [] };
 
   const others = await Promise.all(Array.from({ length: OTHER_FEE_ACCOUNTS }, async (_, i) => {
     const seed = `fees${i}:${a.creator.toBase58()}`.slice(0, 32);

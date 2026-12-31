@@ -88,7 +88,11 @@ function world() {
   set(market, { owner: perc, lamports: 1, data: buildMarketBytes({ dex, oracleAuth: key(26), marketId: 1n, rewardAccrued: 10_000_000n }) });
   const read = (k: PublicKey) => of(k) ?? null;
   const ctx = {
-    conn: { getAccountInfo: async (k: PublicKey) => read(k), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(read), getMinimumBalanceForRentExemption: async () => RENT },
+    conn: {
+      getAccountInfo: async (k: PublicKey) => read(k), getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map(read), getMinimumBalanceForRentExemption: async () => RENT,
+      // the token accounts that the node lists for an owner
+      getTokenAccountsByOwner: async (o: PublicKey) => ({ value: [...at].filter(([, a]) => a.owner.equals(TOKEN_PROGRAM_ID) && a.data.subarray(32, 64).equals(o.toBuffer())).map(([k, account]) => ({ pubkey: new PublicKey(k), account })) }),
+    },
     lean: { deployment: { programs: { percolator: perc, insuranceModule: ins }, dex, quoteMint: mint }, client: { vaultAccounts: async () => ({ dex, mint, vault: key(27) }) } },
     dep: { launcher: { program, cfg: cfgKey } },
   } as unknown as AddonsContext;
@@ -129,6 +133,21 @@ describe("the creator's part of a payout", () => {
     const a = await w.claim();
     expect(a.no).toBeNull(); expect(a.into!.toBase58()).toBe(FIRST); expect(w.takes(a.into!, creator)).toBe(true); expect(a.plan.once).toEqual(a.into);
     const b = await w.claim(); expect(b.no).toBeNull(); expect(b.into!.toBase58()).toBe(FIRST); expect(b.plan.instructions).toHaveLength(1); expect(b.plan.once).toBeUndefined();
+  });
+  it("an account that somebody else made for the creator takes the next payer's payout too: no second one is paid for", async () => {
+    const w = world(); w.set(w.ata(creator), w.token(key(40)));
+    const a = await w.claim(); expect(a.no).toBeNull(); expect(a.into!.toBase58()).toBe(FIRST);
+    const b = await w.claim(key(50)); expect(b.no).toBeNull(); expect(b.into!.toBase58()).toBe(FIRST); expect(b.plan.instructions).toHaveLength(1);
+  });
+  it("of several accounts of the creator's that can take them, the fullest is taken", async () => {
+    const w = world(); w.set(w.ata(creator), w.token(key(40)));
+    for (const [n, holds, state] of [[60, 5n, 1], [61, 9n, 1], [62, 100n, 2]] as const) { const t = w.token(creator, state); t.data.writeBigUInt64LE(holds, 64); w.set(key(n), t); }
+    const a = await w.claim(); expect(a.no).toBeNull(); expect(a.into).toEqual(key(61)); expect(a.plan.once).toBeUndefined();
+  });
+  it("a node that does not list the creator's accounts holds up nothing: a further one is made as before", async () => {
+    const w = world(); w.set(w.ata(creator), w.token(key(40)));
+    (w.ctx.conn as unknown as Record<string, unknown>).getTokenAccountsByOwner = async () => { throw new Error("method not found"); };
+    const a = await w.claim(); expect(a.no).toBeNull(); expect(a.into!.toBase58()).toBe(FIRST);
   });
   it("SOL that somebody sent to the address of an account that is not there holds up nothing", async () => {
     for (const which of [(w: ReturnType<typeof world>) => w.ata(creator), (w: ReturnType<typeof world>) => w.ata(w.protocol), (w: ReturnType<typeof world>) => w.ata(w.splitPda)]) {

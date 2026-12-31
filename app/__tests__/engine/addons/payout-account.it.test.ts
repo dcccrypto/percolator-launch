@@ -1,7 +1,8 @@
 // @vitest-environment node
 /**
- * A creator hands their usual token account to another key, on the REAL programs: the claim pays into another account of theirs, and the payout in front of a stake still goes through, so those who
- * are staked get their part of what was earned before.
+ * A creator hands their usual token account to another key, on the REAL programs: the claim pays into another account of theirs, and the payout in front of a stake goes through, so those who are
+ * staked get their part of what was earned before. One case does not fit in one transaction: the first payout ever of a market under four parts when a further account has to be made. There the
+ * stake goes in without the payout (it was refused before), and the claim or the helper pays it.
  */
 import { describe, expect, it } from "vitest";
 import { ComputeBudgetProgram, Keypair, Transaction, type TransactionInstruction } from "@solana/web3.js";
@@ -22,7 +23,7 @@ async function inFourParts<T>(make: () => Promise<T>): Promise<T> {
 }
 
 describe.skipIf(!SDK)("the creator's usual token account belongs to somebody else", () => {
-  it.each([["three parts", false], ["four parts", true]] as const)("the claim and the payout in front of a stake pay into another account of the creator's (%s)", async (_name, four) => {
+  it.each([["three parts, the market's first payout", false, false, true], ["four parts, a market that has paid before", true, true, true], ["four parts, the market's first payout: too long to go in front", true, false, false]] as const)("the claim and the stake go through with another account of the creator's (%s)", async (_name, four, paidBefore, inFront) => {
     const s = await (four ? inFourParts(() => realWorld("user", 100n * U, 50_000n * U)) : realWorld("user", 100n * U, 50_000n * U)), { w, x, ctx } = s, creator = x.creator as Keypair, mint = w.mint.publicKey, at = (k: Keypair) => getAssociatedTokenAddressSync(mint, k.publicKey);
     expect((await readEarnings(ctx, [x.record])).get(x.market.toBase58())!.liquidityBps).toBe(four ? 4_800n : 0n);
     const fresh = () => { invalidateReads(); forgetScans(); }, waits = (): bigint => w.market(x.market).rewardAccrued;
@@ -37,13 +38,14 @@ describe.skipIf(!SDK)("the creator's usual token account belongs to somebody els
     };
     const worth = async (k: Keypair) => (await readBuffers(ctx, k.publicKey))[0]!.worth;
     const first = newcomer(); await stake(first);
+    if (paidBefore) { await sitDown({ ...s, wallet: (() => { const k = Keypair.generate(); w.fund(k.publicKey); return k; })() }, 2_000n * U, 10n * U); send((await planClaim(ctx, { record: x.record, payer: creator.publicKey })).instructions, [creator]); expect(waits()).toBe(0n); }
     send([createAssociatedTokenAccountIdempotentInstruction(creator.publicKey, at(creator), creator.publicKey, mint), createSetAuthorityInstruction(at(creator), creator.publicKey, AuthorityType.AccountOwner, Keypair.generate().publicKey)], [creator]);
-    await sitDown(s, 2_000n * U, 10n * U); expect(waits()).toBeGreaterThan(0n);
+    await sitDown({ ...s, wallet: (() => { const k = Keypair.generate(); w.fund(k.publicKey); return k; })() }, 2_000n * U, 10n * U); expect(waits()).toBeGreaterThan(0n);
     // the payout in front of the next stake: without another account the whole stake is refused (908), and the fees go on waiting
-    const had = await worth(first), bufferBefore = w.market(x.market).buffer as bigint, second = newcomer(), p = await stake(second);
+    const waited = waits(), had = await worth(first), bufferBefore = w.market(x.market).buffer as bigint, second = newcomer(), p = await stake(second);
     expect(p.once).toBeUndefined(); // (merged plans name none)
-    expect(waits()).toBe(0n); expect(p.instructions.some((i) => i.programId.equals(w.addons.launcher))).toBe(true); expect((w.market(x.market).buffer as bigint) - bufferBefore).toBeGreaterThan(0n);
-    expect(await worth(first)).toBeGreaterThan(had); expect(await worth(second)).toBeLessThanOrEqual(500n * U);
+    expect(p.instructions.some((i) => i.programId.equals(w.addons.launcher))).toBe(inFront); expect(waits()).toBe(inFront ? 0n : waited);
+    if (inFront) { expect((w.market(x.market).buffer as bigint) - bufferBefore).toBeGreaterThan(0n); expect(await worth(first)).toBeGreaterThan(had); expect(await worth(second)).toBeLessThanOrEqual(500n * U); }
     // and a claim of the creator's own
     await sitDown({ ...s, wallet: (() => { const k = Keypair.generate(); w.fund(k.publicKey); return k; })() }, 2_000n * U, 10n * U); expect(waits()).toBeGreaterThan(0n);
     const e = (await readEarnings(ctx, [x.record])).get(x.market.toBase58())!, plan = await planClaim(ctx, { record: x.record, payer: creator.publicKey });
