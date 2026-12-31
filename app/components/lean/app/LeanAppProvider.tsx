@@ -78,7 +78,7 @@ export function withStaleMarkets(items: MarketItem[] | undefined): MarketItem[] 
 if (typeof window !== "undefined" && process.env.NODE_ENV !== "test") void startLook();
 const NONE: readonly MarketItem[] = [];
 /** the reads of a wallet's money that otherwise wait for up to a minute */
-const MONEY_READS = new Set(["lp-liquidity", "loss-buffer", "loss-buffers", "creator-earnings", "creator-add", "lean-wallet-sol"]);
+const MONEY_READS = new Set(["lp-liquidity", "loss-buffer", "loss-buffers", "stake-held", "creator-earnings", "creator-add", "lean-wallet-sol"]);
 export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
   const { adapter, info, error, connection } = useLeanAdapter();
   const addons = useAddons(adapter, connection);

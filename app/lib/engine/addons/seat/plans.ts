@@ -1,7 +1,7 @@
 /** The transactions of a seat that the wallet signs: open and pay in, take out, and the close that works without price servers. Every plan reads the seat afresh, so a repeat never does a step twice. */
 import { rentFor, balanceAt } from "../../rent";
 import { ComputeBudgetProgram, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, Transaction, VersionedTransaction, type TransactionInstruction } from "@solana/web3.js";
-import { PORTFOLIO_SIZE, STATUS, createProgramAccount, marketsOf, parseMarket, parsePortfolio, simulateRefresh, startWindDown, withdrawable, type Market, type Portfolio, companions, SIDE } from "@percolator/lean";
+import { PORTFOLIO_SIZE, STATUS, createProgramAccount, marketsOf, parseMarket, parsePortfolio, resolveMarket, simulateRefresh, startWindDown, withdrawable, type Market, type Portfolio, companions, SIDE } from "@percolator/lean";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import type { AddonsContext } from "../context";
 import type { EnginePlan } from "../../types";
@@ -12,6 +12,8 @@ import * as O from "./orders";
 import { keyWorks, poolOf, readSeat, readSeatView, type SeatView } from "./read";
 import { askWorst } from "./flow";
 import { heldOf } from "./entry";
+import { readLock, stakeLockOf } from "../launcher/lock";
+import { nobodyIn, stakeEnd } from "../my-money";
 import { sameSize } from "../../press";
 import { askOver, endSlots, mayAll, owesGain, ownWish, paysOut, poolAlive, type Step } from "./way-out";
 import { FRONT, UNREAD, freeing, gainStuck, readCrowd, unpaid, wayOf, type Way } from "../held";
@@ -215,8 +217,8 @@ async function wouldLand(ctx: AddonsContext, wallet: PublicKey, instructions: Tr
   return !(await ctx.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed" })).value.err;
 }
 /** Would the market take a price now? Asked of the chain with the price update that anybody may send, unsigned. A relay that holds an update back answers without an error, so what counts is whether the market's own price is newer after it */
-async function priceComes(ctx: AddonsContext, pool: O.Pool, wallet: PublicKey): Promise<boolean> {
-  const { market } = pool, proof = await feedProofOf(ctx, market, pool); if (!proof) return false;
+async function priceComes(ctx: AddonsContext, market: PublicKey, wallet: PublicKey, pool?: O.Pool): Promise<boolean> {
+  const proof = await feedProofOf(ctx, market, pool); if (!proof) return false;
   const { instructions } = await planCrankRelay(ctx, { cfg: proof.relayCfg }), before = await ctx.conn.getAccountInfo(market, "confirmed"), tx = new Transaction().add(...instructions);
   tx.feePayer = wallet; tx.recentBlockhash = PublicKey.default.toBase58();
   const { value } = await ctx.conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { replaceRecentBlockhash: true, sigVerify: false, commitment: "confirmed", accounts: { encoding: "base64", addresses: [market.toBase58()] } });
@@ -225,7 +227,7 @@ async function priceComes(ctx: AddonsContext, pool: O.Pool, wallet: PublicKey): 
 }
 /**
  * "End the market and leave": nobody prices the market any more, so no close can fill. It ends for everybody, and the position goes at its last price. The only plan of this app that ends a
- * market (send.ts refuseEnd), and only for somebody whose money in it comes out no other way: with a position, with a gain that nobody can settle any more, or (`planEndMarket`) with the liquidity.
+ * market (send.ts refuseEnd), and only for somebody whose money in it comes out no other way: with a position, with a gain that nobody can settle any more, with the liquidity (`planEndMarket`), or with an opening stake in its lock (`planStakeEnd`).
  * Core itself has to call the price too old, and no new one can be had: all of it asked at the press.
  */
 export async function planEnd(a: Base): Promise<EnginePlan> {
@@ -246,9 +248,23 @@ export async function planEndMarket(ctx: AddonsContext, a: { cfgAddress: PublicK
     return null;
   });
 }
-/** `leaves`: the steps that end the market and take a position out with it; null = it only ends. `slots`: the age of its price */
-async function ending(ctx: AddonsContext, pool: O.Pool, wallet: PublicKey, leaves: (slots: bigint) => Promise<EnginePlan | null>): Promise<EnginePlan> {
-  const { market } = pool, old = await oldPrice(ctx, market); if (!old || await priceComes(ctx, pool, wallet)) throw new Error(PRICE_IS_BACK);
+/**
+ * The same for a creator whose opening stake is in its lock: without a notice for the pool it leaves only once the market is resolved, and a market that never opened, or whose price is gone, would never come to that by itself.
+ * After a whole day without a price, and with somebody in it only if no price can come any more. With nobody in it the market is resolved with it; else the keeper does that once everyone is out.
+ */
+export async function planStakeEnd(ctx: AddonsContext, a: { market: PublicKey; wallet: PublicKey }): Promise<EnginePlan> {
+  const { percolator } = ctx.lean.deployment.programs, { market, wallet } = a, program = ctx.dep.openingStake?.program, at = program && stakeLockOf(program, market, wallet);
+  const [[mi, li], slot] = await Promise.all([ctx.conn.getMultipleAccountsInfo([market, ...(at ? [at] : [])], "confirmed"), ctx.conn.getSlot("confirmed")]), m = mi?.data.length ? parseMarket(Buffer.from(mi.data)) : null;
+  if (!m || !at || !readLock(ctx, at, li)) throw new Error("You have no locked stake in this market. Nothing was sent."); if (m.status >= STATUS.RESOLVED) throw new Error("This market has ended. Your stake can leave now.");
+  const what = stakeEnd(m, BigInt(slot)), empty = nobodyIn(m), settle = resolveMarket(percolator, { market });
+  if (what === "settle") return { label: "settle the market", signers: [], instructions: [settle] };
+  if (what !== "end") throw new Error(m.status === STATUS.ACTIVE ? STILL_PRICED : "This market is ending. Your stake can leave once everyone in it is settled.");
+  const p = await ending(ctx, { market }, wallet, async () => null, { empty, back: STILL_PRICED }); return empty ? { ...p, instructions: [...p.instructions, settle] } : p;
+}
+const STILL_PRICED = "This market can still get a price, so it was not ended and nothing was sent.";
+/** `leaves`: the steps that end the market and take a position out with it; null = it only ends. `slots`: the age of its price. `empty`: nobody is in it, so whether a price could still come changes nothing for anybody; `back`: what is said when one can */
+async function ending(ctx: AddonsContext, pool: O.Pool | { market: PublicKey }, wallet: PublicKey, leaves: (slots: bigint) => Promise<EnginePlan | null>, o: { empty?: boolean; back?: string } = {}): Promise<EnginePlan> {
+  const { market } = pool, old = await oldPrice(ctx, market); if (!old || (!o.empty && await priceComes(ctx, market, wallet, "cfg" in pool ? pool : undefined))) throw new Error(o.back ?? PRICE_IS_BACK);
   const p = await leaves(old.slots) ?? { label: "end the market", signers: [], instructions: [startWindDown(ctx.lean.deployment.programs.percolator, { market })] };
   return { ...p, ends: endPress(market) };
 }

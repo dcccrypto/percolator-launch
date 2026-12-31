@@ -16,7 +16,11 @@ function differs(g: typeof golden): string[] {
 }
 
 describe("the price servers' golden numbers", () => {
-  it("our caps and our pools' two sides are theirs", () => { expect(golden.caps.length).toBe(8); expect(golden.pools.length).toBe(6); expect(differs(golden)).toEqual([]); });
+  it("our caps and our pools' two sides are theirs", () => { expect(golden.caps.length).toBe(10); expect(golden.pools.length).toBe(6); expect(differs(golden)).toEqual([]); });
+  it("$100 of depth with $40,000,000 of day volume: under a dollar, so whole dollars give 0", () => {
+    const p = { dex: "wp", pool: "x", quote: "s", liquidityUsd: 100, quoteSideUsd: 50, tokenSideUsd: 50, priceUsd: 1, createdAtMs: 0, feeBp: 25, vol24hUsd: 40_000_000 } as unknown as PoolFact;
+    expect(capOf(100, 25, 40_000_000)).toBeLessThan(1); expect(capFor([p], { leastCapUsd: 0 }).oiCapUsd).toBe(0);
+  });
   it("a changed number is seen", () => {
     const g = structuredClone(golden); g.caps[1]!.capUsd += 0.001; g.pools[2]!.quote *= 1 + 1e-6;
     expect(differs(g)).toEqual(["cap 1", g.pools[2]!.why]);
