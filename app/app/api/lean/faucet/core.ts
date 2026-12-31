@@ -16,6 +16,7 @@ import { allocateOnce, isAllocated, seedAddress, TICKET_SIZE } from "@/lib/feeds
 import { LEAN_GENESIS, isDevnetCluster, leanCluster, normalizeLeanCluster } from "@/lib/engine/cluster";
 import { leanDeploymentInline } from "@/lib/engine/config";
 import { normalizeAddress } from "@/lib/chart/ws-guards";
+import { balanceAt, rentFor } from "@/lib/engine/rent";
 
 export const FAUCET_ENV = "LEAN_FAUCET_KEYPAIR_FILE";
 export const FAUCET_DEFAULT_UNITS = 1_000n;
@@ -252,8 +253,6 @@ const TICKET_TRIES = 6, MAX_LOOK = 90;
 /** tickets this instance is using, and until when it remembers them: the chain may not show them yet */
 const using = new Map<string, number>();
 interface Slot { seeds: string[]; rentLamports: number }
-/** async, so that a chain that cannot be asked is an answer of its own and leaves no other question without a hearer */
-const ticketRent = async (conn: Connection): Promise<number> => conn.getMinimumBalanceForRentExemption(TICKET_SIZE);
 const allocated = async (conn: Connection, key: Keypair, seeds: string[]): Promise<boolean[]> => (await conn.getMultipleAccountsInfo(seeds.map((s) => seedAddress(key.publicKey, s)), "confirmed")).map(isAllocated);
 /** the tickets for one grant, held from here on; "wallet" = it was served today; "hour" or "caller" = none left; null = they could not be read */
 async function takeSlot(conn: Connection, key: Keypair, wallet: string, tag: string | null, now: number): Promise<Slot | "wallet" | "hour" | "caller" | null> {
@@ -262,7 +261,7 @@ async function takeSlot(conn: Connection, key: Keypair, wallet: string, tag: str
   const served = `fw:${callerTag(`wallet:${wallet}`, key)}:${Math.floor(now / FAUCET_WINDOW_MS)}`; // one for each wallet and day: its balance does not show a grant that is on its way
   const mine = tag ? Array.from({ length: Math.min(maxPerIpDay(), 100) }, (_, i) => `fc:${tag}:${Math.floor(now / IP_WINDOW_MS)}:${i}`) : [];
   try {
-    const [[given, ...a], b, rentLamports] = await Promise.all([allocated(conn, key, [served, ...hour]), mine.length ? allocated(conn, key, mine) : [], ticketRent(conn)]);
+    const [[given, ...a], b, rentLamports] = await Promise.all([allocated(conn, key, [served, ...hour]), mine.length ? allocated(conn, key, mine) : [], rentFor(conn, TICKET_SIZE)]);
     // from here to the end in one step: no other claim can pick the same
     for (const [s, until] of using) if (until <= now) using.delete(s);
     if (given || using.has(served)) return "wallet";
@@ -396,7 +395,7 @@ export async function claim(
       if (target > 0n) {
         try {
           const before = gone;
-          const [theirs, ours] = await Promise.all([conn.getBalance(wallet, "confirmed"), conn.getBalance(key.publicKey, "confirmed")]);
+          const [theirs, ours] = await Promise.all([balanceAt(conn, wallet, "confirmed"), balanceAt(conn, key.publicKey, "confirmed")]);
           // decided and reserved in one step: no other claim can read in between
           const t = solTopUp(BigInt(theirs), BigInt(ours) - ticketCost - held - (gone - before), target);
           if (t.lamports > 0n) { tx.add(SystemProgram.transfer({ fromPubkey: key.publicKey, toPubkey: wallet, lamports: t.lamports })); solLamports = t.lamports; }

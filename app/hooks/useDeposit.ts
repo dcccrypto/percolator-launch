@@ -32,6 +32,7 @@ import { humanizeError, UserFacingError, userFacingMessage } from "@/lib/errorMe
 import { fetchPortfolioIdentity } from "@/lib/v18-wire";
 import { assertDepositWithinBalance, readTokenBalance } from "@/lib/deposit-guard";
 import { isWrapperAccount, createPortfolioAccountIx, portfolioAccountLen } from "@/lib/v22/layout";
+import { rentFor } from "@/lib/engine/rent";
 
 // Portfolio length comes from lib/v22/layout (portfolioAccountLen): exact for the active layout.
 
@@ -212,7 +213,7 @@ export function useDeposit(slabAddress: string) {
             const portfolioKp = Keypair.generate();
             portfolioPk = portfolioKp.publicKey;
 
-            const portfolioRent = await connection.getMinimumBalanceForRentExemption(portfolioAccountLen());
+            const portfolioRent = await rentFor(connection, portfolioAccountLen());
             const createPortfolioIx = createPortfolioAccountIx(wallet.publicKey, portfolioPk, portfolioRent, programId);
             const initPortfolioIx = buildIx({
               programId,

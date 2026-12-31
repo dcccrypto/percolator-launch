@@ -17,7 +17,7 @@ import { byName } from "./by-name";
 import { apart, canBeEmptied, capFor, emptiedBy, judge, LEAST_MARKET_CAP_USD, ownPrice, proposedSpreadBps, RULES, seenBy, SERVERS_SIDE_USD, TOO_LITTLE, unlooked, usd, type Look, type PoolFact, type RuleConfig, type Stays, type TokenFacts, type Verdict } from "./rules";
 import { RENT_NOTE } from "./refusal";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
-import { rentFor } from "@/lib/engine/rent";
+import { rentFor, balanceAt, lamportsSaid } from "@/lib/engine/rent";
 import { createFeedTx, deriveCallerMark, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, warmFeedTx, type FeedRecord, type Ticket } from "./pushfeed";
 import { feedAccounts, feedLogComplete, readFeedLog, rememberFeed, seenFeeds, unreadFeeds, type Ids, type LogFeed } from "./feed-log";
 import { accountsOfFeed, TOKEN_ACCOUNTS, type Places } from "./places";
@@ -161,7 +161,7 @@ export async function warmFeed(d: Deps, event: FeedEvent, ip: string): Promise<b
   let sending = false;
   try {
     // notes are the first thing to stop when the key runs low: wakes keep the floor to themselves
-    if ((await d.conn.getBalance(d.admin.publicKey, "confirmed")) < 2 * cfg.minAdminLamports) { uncharge(); return false; }
+    if ((await balanceAt(d.conn, d.admin.publicKey, "confirmed")) < 2 * cfg.minAdminLamports) { uncharge(); return false; }
     sending = true;
     await d.send(d.conn, warmFeedTx(d.ids.program, d.ids.set, d.admin.publicKey, event), [d.admin]);
     return true;
@@ -285,7 +285,7 @@ function ticketFor(cfg: RuleConfig, ip: string, taken: boolean[], awake: Awake, 
 /** what one start takes from the admin key at most: a ticket, a wake's three marks and the fees */
 const startCost = (rentLamports: number): number => 4 * rentLamports + 10_000;
 async function affords(d: Deps, cfg: RuleConfig, rentLamports: number): Promise<boolean> {
-  if ((await d.conn.getBalance(d.admin.publicKey, "confirmed")) - startCost(rentLamports) >= cfg.minAdminLamports) return true;
+  if ((await balanceAt(d.conn, d.admin.publicKey, "confirmed")) - startCost(rentLamports) >= cfg.minAdminLamports) return true;
   console.error("[lean-feeds] the feed admin key is low on SOL: no feed is started");
   return false;
 }
@@ -302,7 +302,7 @@ async function refusalNow(d: Deps, cfg: RuleConfig, ip: string, now: number, wak
   if (no) return wait(no);
   if (!seenNow || now - seenNow.at >= QUOTE_LOOK_MS || hourOf(seenNow.at) !== hourOf(now)) {
     const look = { at: now, what: (async () => {
-      const paid = await affords(d, cfg, await d.conn.getMinimumBalanceForRentExemption(TICKET_SIZE)), taken = await ticketsOf(d, cfg, hourOf(now));
+      const paid = await affords(d, cfg, await rentFor(d.conn, TICKET_SIZE)), taken = await ticketsOf(d, cfg, hourOf(now));
       return { paid, taken, awake: await awakeFeeds(d, cfg, now, "") };
     })() };
     seenNow = look;
@@ -328,7 +328,7 @@ type Started = { signature: string; at: number } | { no: RegisterResult } | { do
 /** count, charge and send one start (a creation or a wake) */
 async function startFeed(d: Deps, cfg: RuleConfig, s: Start): Promise<Started> {
   const clock = d.now ?? Date.now, { conn, ids, admin } = d;
-  const rentLamports = await conn.getMinimumBalanceForRentExemption(TICKET_SIZE);
+  const rentLamports = await rentFor(conn, TICKET_SIZE);
   for (let tries = 1; ; tries++) {
     // other mints ran while we were reading: count again now, and charge in the same synchronous step as the last check
     const at = clock(), hour = hourOf(at);
@@ -419,7 +419,7 @@ async function register(d: Deps, mint: string, ip: string, quote: boolean): Prom
   if (!feedLogComplete(ids)) return unavailable(LOADING);
 
   // the caller pays for the account: nothing is sent, or charged to anybody's limit, before the rent is there
-  const missing = (await rentFor(conn, FEED_SIZE)) - (account?.lamports ?? 0);
+  const missing = (await rentFor(conn, FEED_SIZE)) - (account ? lamportsSaid(account.lamports, address) : 0);
   // the requests kept for launches are for those who have paid: asking is free, so a stranger could use them up
   const [facts] = await collectFacts([mint], d.fetch, [], false, { who: ip, share: !quote && missing <= 0 ? "launch" : "asked" });
   // somebody paid on a quote: a small slip since then does not turn the token away. The servers' own least depth stays

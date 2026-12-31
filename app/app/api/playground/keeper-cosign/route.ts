@@ -67,6 +67,7 @@ import { canonicalVaultLpMatcher } from "@/lib/limits/p3-wizard";
 import { getClientIp } from "@/lib/get-client-ip";
 import { WELL_KNOWN } from "@percolatorct/sdk";
 import type { Connection } from "@solana/web3.js";
+import { rentFor } from "@/lib/engine/rent";
 
 /**
  * Asset 0's co-sign inputs on a market whose only prior tx is the launch's M1
@@ -140,15 +141,9 @@ function buildCosignPair(a: {
  * Rent-exempt minimum per account size, read from the cluster once per instance (a protocol constant for a
  * given size; the batched launch caches it the same way, hooks/useCreateMarket.ts getCachedRentExemption).
  */
-const rentCache = new Map<number, bigint>();
 async function rentExemptFor(connection: Connection, pins: LaunchCreatePins): Promise<Map<number, bigint>> {
   const spaces = [...new Set(Object.values(pins).map((p) => p.space))];
-  await Promise.all(
-    spaces.map(async (n) => {
-      if (!rentCache.has(n)) rentCache.set(n, BigInt(await connection.getMinimumBalanceForRentExemption(n, "confirmed")));
-    }),
-  );
-  return new Map(spaces.map((n) => [n, rentCache.get(n)!]));
+  return new Map(await Promise.all(spaces.map(async (n): Promise<[number, bigint]> => [n, BigInt(await rentFor(connection, n))])));
 }
 
 /** base64 of a v1 message: <= 4096 bytes. */

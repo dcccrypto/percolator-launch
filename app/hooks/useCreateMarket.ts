@@ -188,6 +188,7 @@ import {
   slabSizeFor,
 } from "@/lib/create-market-args";
 import { parsePortfolio, parseMarketOI, isWrapperAccount, createPortfolioAccountIx, portfolioAccountLen, portfolioGpaFilters } from "@/lib/v22/layout";
+import { rentFor } from "@/lib/engine/rent";
 const ALL_ZEROS_FEED = "0".repeat(64);
 
 /**
@@ -635,14 +636,7 @@ interface KeeperRegisterOutcome {
  *  (they don't change mid-session) — cached module-level so the preflight
  *  step of a batched launch (and any retry within the same page load) never
  *  re-pays the RPC round-trip for a number it already knows. */
-const rentExemptionCache = new Map<number, number>();
-async function getCachedRentExemption(connection: Connection, sizeBytes: number): Promise<number> {
-  const cached = rentExemptionCache.get(sizeBytes);
-  if (cached !== undefined) return cached;
-  const rent = await connection.getMinimumBalanceForRentExemption(sizeBytes);
-  rentExemptionCache.set(sizeBytes, rent);
-  return rent;
-}
+const getCachedRentExemption = (connection: Connection, sizeBytes: number): Promise<number> => rentFor(connection, sizeBytes);
 
 /** Wallet shape `attemptFreshBatchedLaunch` needs — a narrowed, publicKey-
  *  guaranteed subset of `WalletApi` (the caller has already checked
@@ -2827,7 +2821,7 @@ export function useCreateMarket() {
             // round-trip) on the very first step of every market creation attempt; removed.
 
             const effectiveSlabSize = slabSizeFor(params);
-            const slabRent = await connection.getMinimumBalanceForRentExemption(effectiveSlabSize);
+            const slabRent = await rentFor(connection, effectiveSlabSize);
 
             // PERC-509: Pre-check SOL balance before attempting createAccount.
             // Without this, the tx fails with an opaque "insufficient lamports" error.
@@ -3367,8 +3361,7 @@ export function useCreateMarket() {
               const matcherCtxPk = matcherCtxKp.publicKey;
 
               const matcherCtxRent =
-                await connection.getMinimumBalanceForRentExemption(
-                  MATCHER_CONTEXT_LEN,
+                await rentFor(connection, MATCHER_CONTEXT_LEN,
                 );
 
               const [delegatePk] = deriveMatcherDelegate(
@@ -3453,8 +3446,7 @@ export function useCreateMarket() {
               const lpPortfolioPk = lpPortfolioKp.publicKey;
 
               const portfolioRent =
-                await connection.getMinimumBalanceForRentExemption(
-                  portfolioAccountLen(),
+                await rentFor(connection, portfolioAccountLen(),
                 );
 
               const createPortfolioIx = createPortfolioAccountIx(walletPublicKeyStep2, lpPortfolioPk, portfolioRent, programId);
@@ -4143,10 +4135,10 @@ export function useCreateMarket() {
                     creator: wallet.publicKey,
                     vaultLpPortfolio: vaultLpKp.publicKey,
                     portfolioLen: portfolioAccountLen(),
-                    portfolioRentLamports: await connection.getMinimumBalanceForRentExemption(portfolioAccountLen()),
+                    portfolioRentLamports: await rentFor(connection, portfolioAccountLen()),
                     matcherProgram: canonicalVaultLpMatcher(getConfig().matcherProgramId),
                     matcherCtx: vaultLpCtxKp!.publicKey,
-                    matcherCtxRentLamports: await connection.getMinimumBalanceForRentExemption(VAULT_LP_MATCHER_CTX_LEN),
+                    matcherCtxRentLamports: await rentFor(connection, VAULT_LP_MATCHER_CTX_LEN),
                     juniorFloorBps: params.p3.juniorFloorBps,
                     juniorAtoms: params.p3.juniorAtoms,
                     creatorAta,
@@ -4205,8 +4197,8 @@ export function useCreateMarket() {
             const stakeLpMintKp = Keypair.generate();
             const stakeVaultKp = Keypair.generate();
 
-            const mintRent = await connection.getMinimumBalanceForRentExemption(MINT_SIZE);
-            const vaultRent = await connection.getMinimumBalanceForRentExemption(ACCOUNT_SIZE);
+            const mintRent = await rentFor(connection, MINT_SIZE);
+            const vaultRent = await rentFor(connection, ACCOUNT_SIZE);
 
             const createLpMintIx = SystemProgram.createAccount({
               fromPubkey: wallet.publicKey,

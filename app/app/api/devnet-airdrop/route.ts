@@ -50,7 +50,6 @@ import {
   getAccount,
   MINT_SIZE,
   TOKEN_PROGRAM_ID,
-  getMinimumBalanceForRentExemptMint,
 } from "@solana/spl-token";
 import { getConfig } from "@/lib/config";
 import { getServerConnection, ServerSignatureTimeoutError } from "@/lib/server-rpc";
@@ -58,6 +57,7 @@ import { getDevnetMintSigner } from "@/lib/devnet-signer";
 import type { getServiceClient as _GetServiceClient } from "@/lib/supabase";
 import * as Sentry from "@sentry/nextjs";
 import { dexFetch } from "@/lib/feeds/dex-quota";
+import { rentFor } from "@/lib/engine/rent";
 
 type SupabaseClient = ReturnType<typeof _GetServiceClient>;
 
@@ -413,7 +413,7 @@ async function resolveServerOwnedDevnetMint(
   const mintKeypair = Keypair.generate();
   let lamports: number;
   try {
-    lamports = await getMinimumBalanceForRentExemptMint(connection);
+    lamports = await rentFor(connection, MINT_SIZE);
   } catch (e) {
     Sentry.captureException(e, {
       tags: { endpoint: "/api/devnet-airdrop", step: "resolveServerOwnedDevnetMint.getMinimumBalance" },

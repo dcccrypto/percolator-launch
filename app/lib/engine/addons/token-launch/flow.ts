@@ -15,7 +15,7 @@ import { ourCfgs } from "../launcher/reads";
 import { canSignTogether, sendStep, signAndSendFirst, testPlan, type OpenDeps, type SignedBatch } from "../launcher/open";
 import { mayStillLand } from "../launcher/flows";
 import { invalidateDeduped } from "../../poll";
-import { rentFor } from "../../rent";
+import { rentFor, balanceAt } from "../../rent";
 import { slotsToText } from "../../slot-time";
 import { defaultDials, openTradingFlow, planOpen, plainSetupRefusal, readEnableChain, readWalletQuote, waitOpen, type TradingState } from "../views/enable";
 import { BufferSpoilt, planAccounts, planFeedRent, planMarket, planPrice, planRehearsal, priceNow, readBuffer, rentsAhead, tokenLaunchEnv, type TokenLaunchEnv } from "./plans";
@@ -357,7 +357,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   on("check");
   prewarmTxLanding(ctx.conn);
   // the server's answer and the wallet's money are read beside the launcher's own settings; what each says is looked at in the same order as before
-  const money = () => Promise.all([readWalletQuote(ctx, creator), ctx.conn.getBalance(creator, "confirmed")]);
+  const money = () => Promise.all([readWalletQuote(ctx, creator), balanceAt(ctx.conn, creator, "confirmed")]);
   const early = a.resume ? null : { quote: d.feed(a.mint, true), money: money() };
   early?.quote.catch(() => {}); early?.money.catch(() => {});
   let record = a.resume ?? null; const note = record && (await readAgain(d, () => notesOf(d, creator))).find((x) => x.record === record!.toBase58());
