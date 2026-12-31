@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 /** The start page's list of trending tokens names its figures at the top, as the live markets above it do; so does the create page's short list. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { SWRConfig } from "swr";
 
 const look = vi.hoisted(() => ({ tokens: vi.fn() }));
@@ -30,6 +30,20 @@ describe("trending tokens without a market: names of the columns", () => {
     let answer!: (t: object[]) => void; look.tokens.mockReturnValue(new Promise((r) => { answer = r; })); show();
     expect(screen.getByTestId("trending-heads")).toBeTruthy();
     answer([]); await vi.waitFor(() => expect(screen.queryByTestId("trending-heads")).toBeNull());
+  });
+  it("a later look that fails or says nothing leaves the list on the page", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      look.tokens.mockResolvedValue([token]); show();
+      await screen.findByTestId(`trending-${mint}`);
+      look.tokens.mockResolvedValue([]); // what the client gives for a request that failed
+      await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+      expect(look.tokens.mock.calls.length).toBeGreaterThan(1);
+      expect(screen.queryByTestId(`trending-${mint}`)).toBeTruthy();
+      look.tokens.mockResolvedValue([{ ...token, symbol: "NEWER" }]); // and it goes on looking
+      await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+      expect(screen.getByTestId(`trending-${mint}`).textContent).toContain("NEWER");
+    } finally { vi.useRealTimers(); }
   });
   it("the create page's short list names them too, and no row says it a second time", async () => {
     look.tokens.mockResolvedValue([token]); show(true);
