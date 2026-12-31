@@ -8,6 +8,7 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { readHolders } from "@/lib/engine/addons/views/closing";
 import { closingLine, closingOf } from "@/lib/engine/addons/views/lock";
+import { STATUS_ACTIVE } from "@/lib/engine/addons/views/limits";
 import { marketGroup } from "@/lib/engine/addons/views/market-order";
 import { lpLockedByRecords } from "@/lib/engine/addons/views/lp-withdraw";
 import { LEAN_SLOW_POLL_MS } from "@/lib/engine/poll";
@@ -18,7 +19,7 @@ type Close = ((cfgAddress: PublicKey) => Promise<void>) | undefined;
 
 export const ClosingNotice: FC<{ it: MarketItem; /** a wallet is connected: without one there is nobody to sign */ wallet: boolean; busy: boolean; onClose: Close }> = ({ it, wallet, busy, onClose }) => {
   const c = marketGroup(it) === "ended" ? null : closingOf(it); if (!c) return null; // (a market that has ended by its status says so itself, and op 22 closes nobody there)
-  const left = c.ended && !!it.limitsInput && lpLockedByRecords(it.limitsInput.cfg, it.status ?? null), cfg = it.riskCfg;
+  const left = c.ended && !!it.limitsInput && lpLockedByRecords(it.limitsInput.cfg, it.status ?? STATUS_ACTIVE), cfg = it.riskCfg; // (a status that is not known counts as active, as in MarketItem)
   return (
     <Notice tone="warn" testid="lean-closing" action={left && wallet && cfg && onClose ? <Button size="s" data-testid="lean-close-left" disabled={busy} onClick={() => void onClose(cfg)}>Close what is left</Button> : undefined}>{closingLine(c)}</Notice>
   );
