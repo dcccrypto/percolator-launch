@@ -72,6 +72,11 @@ describe("an order and a payment to the wallet that was asked on another page or
     const sign = door(), a = await open(), b = await a.desk(), w = payouts(); m.wallet = { ...(m.wallet as object), signTransaction: async (t: unknown) => { await sign.p; return t; } }; a.rerender(); b.rerender(); fills({ size: 10n * U }); const one = await sends(a, w); a.unmount();
     await buy(b); expect(orders()).toBe(1); await act(async () => { sign.open(); await one.press; }); expect(w.out).toBe(0);
   }, 20_000);
+  it("an unsigned payment whose page was left and is shown again: after an order it is not sent, whatever is signed then", async () => {
+    const sign = door(), a = await open(), b = await a.desk(), w = payouts(); m.wallet = { ...(m.wallet as object), signTransaction: async (t: unknown) => { await sign.p; return t; } }; a.rerender(); b.rerender(); fills({ size: 10n * U }); const one = await sends(a, w), here = location.pathname;
+    history.pushState({}, "", "/another"); await buy(b); expect(orders()).toBe(1); history.pushState({}, "", here);
+    await act(async () => { sign.open(); await one.press; }); expect(w.out).toBe(0); expect(a.result.current.busy).toBeNull(); expect(a.result.current.status).toMatchObject({ tone: "good", text: STAYS_HERE });
+  }, 20_000);
   it("a close that stands on another page or box is not held up", async () => {
     const land = door(), a = await withPosition(), b = await a.desk(), w = payouts([{ land: land.p }]); const one = await sends(a, w); fills({ size: 0n });
     await act(async () => { void b.result.current.close(P, 100); await tick(200); }); expect(m.seatOrder).toHaveBeenCalledTimes(1); await act(async () => { land.open(); await one.press; });
@@ -83,7 +88,7 @@ describe("an order and a payment to the wallet that was asked on another page or
   it("an order pressed elsewhere while a close is still being filled: no payment follows that close", async () => {
     const out = door(), a = await withPosition(), b = await a.desk(), w = payouts(); m.seatOrder.mockImplementation(async (_: unknown, __: unknown, o: { qty: bigint; reduceOnly: boolean }, say: (s: object) => void) => { if (o.reduceOnly) await out.p; chain = { ...chain, seq: chain.seq + 1n, size: o.reduceOnly ? 0n : o.qty }; const fill = { sig: "f", px: P, qty: o.qty, slot: 102n }; say({ at: "confirmed", fill }); return { kind: "filled", fill }; });
     let one!: Promise<unknown>; await act(async () => { one = a.result.current.trade({ buys: false, qty: 100n * U, worst: P, reduceOnly: true } as never); await waitFor(() => expect(m.seatOrder).toHaveBeenCalledTimes(1)); });
-    await buy(b); expect(orders()).toBe(1); await act(async () => { out.open(); await one; }); expect(w.asked).toBe(0); expect(a.result.current.busy).toBeNull();
+    await buy(b); expect(orders()).toBe(1); await act(async () => { out.open(); await one; }); expect(w.asked).toBe(0); expect(a.result.current.busy).toBeNull(); expect(a.result.current.status).toMatchObject({ tone: "good", text: `Closed. ${STAYS_HERE}` });
   }, 20_000);
 });
 
@@ -114,7 +119,7 @@ describe("a wallet that never answers a payment", () => {
     await later(121_000); await act(async () => { await one.press; }); expect(a.result.current.busy).toBeNull(); expect(a.result.current.status!.text).toContain("may still land");
     await buy(a); expect(orders()).toBe(1);
   }, 20_000);
-  it("a close took the place of its payment: an order opens after two minutes, not only after a reload", async () => {
+  it("a close took the place of its payment: an order opens after two minutes", async () => {
     const a = await withPosition(), w = payouts([], true); let asks = 0; byItself(a, () => (asks++ ? Promise.resolve(new Uint8Array(64).fill(7)) : never())); fills({ size: 50n * U }); await act(async () => { void a.result.current.trade({ buys: false, qty: 50n * U, worst: P, reduceOnly: true } as never); await waitFor(() => expect(w.asked).toBe(1)); await tick(); });
     fills({ size: 0n }); await act(async () => { await a.result.current.trade({ buys: false, qty: 50n * U, worst: P, reduceOnly: true } as never); });
     await buy(a); expect(orders()).toBe(0); expect(a.result.current.status!.text).toBe(MONEY_ASKED); await later(121_000); fills({ size: 10n * U }); await buy(a); expect(orders()).toBe(1);

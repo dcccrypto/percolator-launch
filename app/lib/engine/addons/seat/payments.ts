@@ -11,7 +11,8 @@ export interface Payment {
   /** the press is over and its answer got lost */ lost?: true; sig?: string;
   /** past this it can not go any more: its blockhash has run out */ until: number;
   /** what was pressed is still on the screen and no close has taken its place: only then can what is not sent yet still be sent */ here: () => boolean;
-  /** one that follows a close by itself stands back for a new order while its wallet is not asked */ stop?: () => void;
+  /** it follows a close by itself: it stands back for a new order while its wallet is not asked */ auto?: true;
+  /** from now on it is not sent by this app: a wallet that is asked later is not opened, and what it signs later stays here */ stop: () => void;
 }
 /** by wallet and market, and kept by this module: every page and box that opens an order asks it, not only the one that made the payment. A reload forgets it */
 export const payments = new Map<string, Map<Press, Payment>>();
@@ -25,7 +26,7 @@ export const inTime = <T,>(answer: Promise<T>, ours: boolean): Promise<T> => new
   answer.then((v) => { clearTimeout(t); ok(v); }, (e: unknown) => { clearTimeout(t); no(e); });
 });
 /**
- * What keeps an order from opening, in words; null = nothing, and a payment whose wallet is not asked yet has stood back. `ask`: what the chain says of a signature, null = not decided.
+ * What keeps an order from opening, in words; null = nothing, and every payment that can still be held back has been: it does not go after this order. `ask`: what the chain says of a signature, null = not decided.
  * `seen`: the page reads what the landed one left
  */
 export async function inTheWay(of: string, ask: (sig: string) => Promise<{ err: unknown } | null>, seen: (sig: string) => Promise<unknown>): Promise<string | null> {
@@ -36,8 +37,8 @@ export async function inTheWay(of: string, ask: (sig: string) => Promise<{ err: 
     const end = x.sig ? await ask(x.sig) : null; if (!end) return MONEY_UNCLEAR;
     list.delete(p); if (!end.err) await seen(x.sig!);
   }
-  const all = [...list.values()], held = all.find((x) => x.lost || x.answered || (x.asked ? x.itself || x.here() : !x.stop && x.here()));
+  const all = [...list.values()], held = all.find((x) => x.lost || x.answered || (x.asked ? x.itself || x.here() : !x.auto && x.here()));
   if (held) return held.lost ? MONEY_UNCLEAR : held.answered ? MONEY_GOING : MONEY_ASKED;
-  for (const x of all) if (!x.asked) x.stop?.();
+  for (const x of all) x.stop(); // unsigned, on a page that is left (it may come back), or the automatic one of a close
   return null;
 }

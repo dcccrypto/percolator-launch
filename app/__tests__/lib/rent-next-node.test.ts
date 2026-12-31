@@ -1,6 +1,8 @@
 // @vitest-environment node
 /** The rent when the page's node gives none: the devnet's public node is asked before the app's own figure is used. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Connection } from "@solana/web3.js";
+import { dedupeConnection } from "@/lib/engine/poll";
 import { rentFloor, rentFor, resetRentCache } from "@/lib/rent-read";
 
 const CHAIN = (165 + 128) * 2_575;
@@ -15,6 +17,11 @@ describe("the page's node gives no rent", () => {
     expect(v).toBeLessThan(CHAIN * 1.2); expect(v).toBe(CHAIN); expect(c.getMinimumBalanceForRentExemption).toHaveBeenCalledTimes(1); expect(ask).toHaveBeenCalledTimes(1);
     expect(ask.mock.calls[0]![0]).toBe("https://api.devnet.solana.com"); expect(JSON.parse(ask.mock.calls[0]![1].body)).toMatchObject({ method: "getMinimumBalanceForRentExemption", params: [165] });
     expect(await rentFor(c, 165)).toBe(CHAIN); expect(ask).toHaveBeenCalledTimes(1); // kept like any answer
+  });
+  it("the connection that the app's pages use, with its node refusing: the next node is asked", async () => {
+    const ask = next({ result: CHAIN }), refused = vi.fn(async () => new Response("", { status: 429 })); vi.spyOn(console, "warn").mockImplementation(() => {});
+    const c = dedupeConnection(new Connection("https://play.percolator.trade/api/rpc", { disableRetryOnRateLimit: true, fetch: refused as never }));
+    expect(await rentFor(c, 165)).toBe(CHAIN); expect(refused).toHaveBeenCalledTimes(1); expect(ask).toHaveBeenCalledTimes(1); vi.restoreAllMocks();
   });
   it("it says nothing: after the same wait as before, the next node", async () => {
     vi.useFakeTimers(); const c = page(() => new Promise<number>(() => {})), ask = next({ result: CHAIN }), got = rentFor(c, 165);

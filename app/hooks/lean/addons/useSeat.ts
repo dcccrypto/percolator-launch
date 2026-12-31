@@ -171,7 +171,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const out = useRef(new WeakSet<Press>());
   /** pay-outs whose place a close has taken: their word is not said over its */
   const passed = useRef(new WeakSet<Press>());
-  /** pay-outs that stood back for an order of another page or box: their own desk says where the money is */
+  /** pay-outs that were held back for an order of another page or box: their own desk says where the money is */
   const stood = useRef(new WeakSet<Press>()), payment = useRef(new WeakMap<Press, Payment>());
   /** the pay-outs of parts. From the close on until the network has them (`waits`) what is still open can be closed: a dropped transaction would hold that up for a minute and a half */
   const outs = useRef(new WeakMap<Press, bigint>());
@@ -208,7 +208,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     if (mine) dropDeposit(mine); // what an earlier load of the page left undone is not said over a new press
     let over = () => {}; const calm = hurry(), run = g.run = new Promise<void>((r) => { over = () => { calm(); r(); }; }); // somebody waits: its reads do not stand in the queue for company
     g.inflight = true; g.landed = false; const turn = ++g.n; g.seq = g.sig = undefined; setBusy(name); say(null); if (isOrder && mine) opened.set(mine, (opened.get(mine) ?? 0) + 1);
-    const money: Payment | undefined = name === "withdraw" && mine ? { until: Infinity, here: () => p.changed() === null && !passed.current.has(p) } : undefined; let unsure = false;
+    const money: Payment | undefined = name === "withdraw" && mine ? { until: Infinity, here: () => p.changed() === null && !passed.current.has(p), stop: () => { if (!passed.current.has(p)) { passed.current.add(p); stood.current.add(p); } } } : undefined; let unsure = false;
     if (money) { payment.current.set(p, money); payments.set(mine!, (payments.get(mine!) ?? new Map<Press, Payment>()).set(p, money)); }
     try {
       if (!pools.current.has(cfg58!)) { const { pool: p } = await readPool(ctx, cfg); pools.current.set(cfg58!, p); }
@@ -222,7 +222,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       if (isOrder && s.tone === "good") countStep("order_filled");
       return s.tone === "good"; }
     // what stopped a press is said even on the page that was gone to
-    catch (e) { unsure = outcomeOf(e) === "unknown"; if (passed.current.has(p)) { if (stood.current.has(p)) last({ tone: "good", text: `Closed. ${STAYS_HERE}` }); done?.(outcomeOf(e)); return false; } const s: SeatStatus = { tone: "bad", text: paid.current && !(e instanceof PressChanged) ? orderNot(whyNot(e), !!shown()) : CLOSES.has(name) ? earlier(whyNot(e)) : outcomeOf(e) === "unknown" ? whyNot(e) : stays(whyNot(e)), ...(out.current.has(p) ? {} : { moved: false as const }) }; const told = last(s); if (e instanceof PressChanged && !here()) setStatus(told ? { ...s, told: true } : s, presser.current); done?.(outcomeOf(e)); const x = txFailure(e); if (x) notePress({ ...x, action: `seat:${name}`, msg: s.text }); return false; }
+    catch (e) { unsure = outcomeOf(e) === "unknown"; if (passed.current.has(p)) { if (stood.current.has(p)) last({ tone: "good", text: money?.auto ? `Closed. ${STAYS_HERE}` : STAYS_HERE }); done?.(outcomeOf(e)); return false; } const s: SeatStatus = { tone: "bad", text: paid.current && !(e instanceof PressChanged) ? orderNot(whyNot(e), !!shown()) : CLOSES.has(name) ? earlier(whyNot(e)) : outcomeOf(e) === "unknown" ? whyNot(e) : stays(whyNot(e)), ...(out.current.has(p) ? {} : { moved: false as const }) }; const told = last(s); if (e instanceof PressChanged && !here()) setStatus(told ? { ...s, told: true } : s, presser.current); done?.(outcomeOf(e)); const x = txFailure(e); if (x) notePress({ ...x, action: `seat:${name}`, msg: s.text }); return false; }
     finally { if (money) { if (unsure && money.asked) money.lost = true; else payments.get(mine!)?.delete(p); } waitFor(p, false); yieldFor(p, false); outs.current.delete(p); g.asked?.delete(p); g.sends?.delete(p); if (g.sent === run) g.sent = undefined; if (g.n === turn) { g.inflight = false; if (!g.landed) setBusy(null); } over(); invalidateReads(); const reads = Promise.all([read.mutate(), after()]).catch(() => {}); if (goesOn) g.reads = reads; else await reads; }
   }, [ctx, cfg58, me58, at58, wallet, read, after, view]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -352,11 +352,12 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const outAfter = async (close: () => Promise<boolean>): Promise<boolean> => {
     const nth = gate().n + 1, orders = opened.get(mine ?? ""), ok = await close(), g = gate(), { seq, sig } = g;
     const was = view ? heldOf(view) : 0n, size = was < 0n ? -was : was; if (ok && !here()) g.left = undefined; if (!ok || !size || !here()) return ok; // gone from the page: no wallet's window out of nowhere, the money is in the portfolio
+    if (g.n === nth && opened.get(mine ?? "") !== orders) say({ tone: "good", text: `Closed. ${STAYS_HERE}` }); // an order of another page or box since the press: it is said where the money is
     if (g.n !== nth || opened.get(mine ?? "") !== orders) return ok; // the next press was made in between: that money may stand behind a new position by now
     const left = g.left;
     await act("withdraw", async (p) => {
       g.left = left; say({ tone: "busy", text: "Closed. Working out what goes to your wallet…" });
-      const money = payment.current.get(p); if (money) money.stop = () => { if (!passed.current.has(p)) { passed.current.add(p); stood.current.add(p); } };
+      const money = payment.current.get(p); if (money) money.auto = true;
       // what is still open can be closed from here on (`waits`): until the chain is read, with the part's money as the page has worked it out from the fill
       const soon = liveSeat(place), part = !!soon && !sameSize(heldOf(soon), was); if (!part || heldOf(soon!) !== 0n) { outs.current.set(p, (part ? payOut(size, soon!, latest.current?.limitsInput, left) : null) ?? 0n); waitFor(p, true); }
       if (g.sent) { say({ tone: "busy", text: "Closed. The network is still confirming what went to your wallet before…" }); await g.sent; }
