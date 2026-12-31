@@ -56,7 +56,7 @@ export const MarketSelect: FC<Pick<BarProps, "it" | "list" | "all" | "wallet" | 
 /** nothing new can be opened here now */
 export const closed = (it: MarketItem) => !it.opening && (marketGroup(it) !== "live" || it.halted || !!openBlockLine(it));
 export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ beside?: boolean }> = ({ it, list, all, wallet, nameOf, worth, onInfo, beside }) => {
-  const { change, note, index, own, dex } = useMarketDay(it), live = useLivePrice(it), on = live.state === "live", name = nameOf(it);
+  const { s, change, note, index, own, dex } = useMarketDay(it), live = useLivePrice(it), on = live.state === "live", name = nameOf(it);
   return (
     <div data-testid="lean-market-header" className="relative z-20 flex h-[52px] shrink-0 items-center gap-[22px] rounded-panel bg-panel px-3">
       <div className="flex min-w-0 shrink-0 items-center gap-1"><MarketSelect it={it} list={list} all={all} wallet={wallet} nameOf={nameOf} worth={worth} beside={beside} /><StarButton market={it.address.toBase58()} name={name} />{it.mint && it.flags?.length ? <span data-testid="lean-token-flags" className="ml-1 max-w-[180px] truncate" title="Read from the token itself"><Chip soft tone="warn">{flagWords(it.flags).join(", ")}</Chip></span> : null}</div>
@@ -67,10 +67,12 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
       <div role="group" aria-label="Market figures" className="flex h-9 min-w-0 flex-1 flex-wrap items-center gap-x-[22px] gap-y-3 overflow-hidden">
         {/* so that the first figure, too, goes to the next line when there is no room for it */}
         <span aria-hidden="true" className="-mr-[22px] h-9 w-0" />
+        {/* under 1800 px the volume elsewhere gives its place to the high and low and the vault: it stands behind Info */}
         <S label="24h" title={note ?? "The market's own price over the last 24 h"}><Figure kind="change" v={change} /></S>
-        {dex !== undefined ? <S label="Volume, all DEXs" className="max-xl:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
+        {dex !== undefined ? <S label="Volume, all DEXs" className="max-[1800px]:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
         <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The vault takes the other side of the difference"><OpenInterest it={it} /></S>
         <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds"><Funding it={it} /></S>
+        <S label="24h high / low" testid="lean-day-range" title="The highest and lowest price of the last 24 h">{s?.high24h && s?.low24h ? <>{usdPxText(s.high24h)} / {usdPxText(s.low24h)}</> : "–"}</S>
         <S label="Vault" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
         {live.state === "none" ? null : <S label="Mark" testid="lean-chain-mark" title="The price on chain: liquidations are checked at it, profit is shown at the live price. It follows the live price in steps">{tokenPxText(it.opening ? null : it.markPrice, tokensPer(it))}</S>}
         {/* a token's live price comes from these same pools: the figure would stand here twice */}
