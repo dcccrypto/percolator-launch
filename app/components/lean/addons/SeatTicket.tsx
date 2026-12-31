@@ -286,7 +286,7 @@ const CloseBox: FC<{ it: CloseItem; d: SeatDesk; f: CloseFacts }> = ({ it, d, f 
         </div>
       )}
       {!byWallet && parts.length > 1 && <Quick label="How much of the position" disabled={off} items={parts.map((x) => ({ label: x === 100 ? "All" : `${x}%`, testid: `seat-close-${x}`, say: x === 100 ? "Close all of it" : `Close ${x}% of the position`, on: x === share, onPick: () => setShare(x) }))} />}
-      <Button full className="min-w-0 px-2!" data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off} busy={d.busy === "close" || d.busy === "ask" || (d.busy === "withdraw" && !d.outWaits)} busyText={d.busy === "close" ? busyWord(d.status?.wallet, "Closing") : buttonWord(d.status)} onClick={() => void (byWallet ? d.askClose(askLimit) : d.close(it.markPrice, share))}>
+      <Button full className="min-w-0 px-2!" data-testid={byWallet ? "seat-ask-close" : "seat-close"} disabled={off} busy={d.busy === "close" || d.busy === "ask" || (d.busy === "withdraw" && !d.outWaits)} busyText={d.busy === "close" ? busyWord(d.status?.wallet, "Closing") : d.status?.was !== undefined ? "Asked" : buttonWord(d.status)} onClick={() => void (byWallet ? d.askClose(askLimit) : d.close(it.markPrice, share))}>
         {byWallet ? "Close with your wallet" : `Close ${share === 100 ? "all" : `${share}%,`} ${usd(worth(share), worth(share) < 1_000_000_000n ? 2 : 0)}`}
       </Button>
       {d.dating && <Dating />}

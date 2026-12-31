@@ -20,7 +20,7 @@ import { ASKED, askSaid, PART_ONLY, ASK_GONE } from "@/lib/engine/addons/seat/wo
 const U = 1_000_000n, k = () => Keypair.generate().publicKey;
 const wrap = ({ children }: { children: ReactNode }) => <SWRConfig value={{ provider: () => new Map() }}>{children}</SWRConfig>;
 let slot = 100n;
-async function mount() {
+async function mount(press = true) {
   const program = k(), percolator = k(), dex = k(), owner = k(), cfg = k(), market = k(), pool = { program, cfg, percolator, dex, market, lpPortfolio: k(), rcPda: k() }, [address] = deriveSeat(program, cfg, owner);
   const portfolio = k(), view = (size: bigint, asked: boolean) => ({ address, slot: ++slot, at: Date.now() + Number(slot), seat: { wallet: owner, owner, asked, forced: false, askSlot: asked ? slot : 0n, ownSlot: asked ? slot : 0n, askTime: 0n, askQty: 0n, seq: 5n, keys: [], portfolio }, account: { equity: 500n * U, capital: 500n * U, lockedMargin: 0n, positions: size ? [{ side: "long", size, notional: 50n * U, market }] : [] } });
   const chain = (size: bigint, asked: boolean) => { const v = view(size, asked); m.readSeatView.mockResolvedValue(v); act(() => { tellSeat(seatKey(cfg, owner), v as never); }); };
@@ -30,8 +30,8 @@ async function mount() {
   const ctx = { conn: { getSlot: async () => 100, getSignatureStatus: async () => ({ value: { slot: 100 } }), getAccountInfoAndContext: async () => { throw new Error("none"); } }, lean: { deployment: { programs: { percolator }, dex } }, dep: { risk: { program }, orderServers: [`ws://own-22-${market.toBase58()}`] } } as never;
   const h = renderHook(() => useSeat(ctx, { riskCfg: cfg, bySeat: true, asset: "AAA" } as never, async () => {}), { wrapper: wrap });
   await waitFor(() => expect(h.result.current.view?.account.positions.length).toBe(1));
-  await act(async () => { await h.result.current.askClose(); });
-  return { chain, text: () => h.result.current.status?.text ?? null, h };
+  if (press) await act(async () => { await h.result.current.askClose(); });
+  return { chain, view, text: () => h.result.current.status?.text ?? null, h };
 }
 beforeEach(() => { slot = 100n; }); afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -55,3 +55,22 @@ it("the rule alone", () => {
   expect(askSaid(5n, { held: 5n, asked: false })).toBeNull(); expect(askSaid(-5n, { held: -5n, asked: true })).toBeNull(); expect(askSaid(-5n, { held: -2n, asked: true })).toBeNull();
   expect(askSaid(-5n, { held: 0n, asked: false })).toEqual({ bad: false, text: "Closed." }); expect(askSaid(-5n, { held: -2n, asked: false })).toEqual({ bad: true, text: PART_ONLY });
 });
+
+/** a node behind the others: a read that names no slot still shows the seat from before the ask (the ask's own slot is 100) */
+const behind = (before: unknown, atSlot: () => Promise<unknown>) => m.readSeatView.mockImplementation((_c: unknown, _p: unknown, _w: unknown, from?: bigint) => from === 100n ? atSlot() : Promise.resolve(before));
+it("askClose reads the seat at the ask's own slot, so the page has the ask when the press is over", async () => {
+  const { h, view, text } = await mount(false); behind(view(7n * U, false), async () => view(7n * U, true));
+  await act(async () => { await h.result.current.askClose(); });
+  expect(h.result.current.view?.seat.asked).toBe(true); expect(h.result.current.busy).toBeNull(); expect(text()).toBeNull(); // the ticket's own notice says it
+});
+it("while that read is out the page already has the words of the ask, and the button stays busy", async () => {
+  const { h, view, text } = await mount(false); let answer = (_v: unknown) => {}; const read = vi.fn(() => new Promise((r) => { answer = r; })); behind(view(7n * U, false), read);
+  let done!: Promise<boolean>; act(() => { done = h.result.current.askClose(); });
+  await waitFor(() => expect(read).toHaveBeenCalled()); await new Promise((r) => setTimeout(r, 30)); expect(h.result.current.busy).toBe("ask"); expect(text()).toBe(ASKED); // the toast takes its words from here
+  await act(async () => { answer(view(7n * U, true)); await done; }); expect(h.result.current.busy).toBeNull(); expect(h.result.current.view?.seat.asked).toBe(true);
+});
+it("a node that does not answer that read holds the button for six seconds, not for good", async () => {
+  const { h, view, text } = await mount(false); behind(view(7n * U, false), () => new Promise(() => {}));
+  const from = Date.now(); await act(async () => { await h.result.current.askClose(); });
+  expect(Date.now() - from).toBeGreaterThanOrEqual(5_900); expect(Date.now() - from).toBeLessThan(9_000); expect(text()).toBe(ASKED); expect(h.result.current.busy).toBeNull();
+}, 15_000);

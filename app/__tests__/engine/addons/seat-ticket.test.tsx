@@ -15,7 +15,7 @@ import { __forgetTypedForTest, type Outcome, type Settle } from "@/hooks/lean/us
 import { SeatClose, SeatMoney, SeatTicket } from "@/components/lean/addons/SeatTicket";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
-import { APART, CONSENT, FORCED, FORCED_ALL, NO_CAP, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
+import { APART, ASKED, CONSENT, FORCED, FORCED_ALL, NO_CAP, SERVERS_AWAY } from "@/lib/engine/addons/seat/words";
 import { openQty } from "@/lib/engine/addons/seat/cost";
 import { fixtureLimits } from "./limits-fixture";
 
@@ -323,5 +323,12 @@ describe("without a wallet (first update, 30 Dec)", () => {
   it("an amount that makes no order says why, as it does with a wallet", () => {
     show(out()); type("seat-money", "0.01"); expect(screen.getByTestId("seat-stop").textContent).toContain("The smallest order here is $5.00"); expect(screen.queryByTestId("seat-submit")).toBeNull();
     type("seat-money", "3"); expect(screen.getByTestId("seat-stop").textContent).toContain("The smallest order here is $5.00"); type("seat-money", "100"); expect(screen.queryByTestId("seat-stop")).toBeNull();
+  });
+});
+
+describe("close with your wallet, sent and not yet read back", () => {
+  it("the busy button says the close is asked", () => {
+    render(<SeatClose it={item()} d={desk({ view: seat({ side: "long", size: U }), byWallet: true, busy: "ask", status: { tone: "good", text: ASKED, was: U } })} />);
+    expect(btn("seat-ask-close").textContent).toContain("Asked"); expect(btn("seat-ask-close").textContent).not.toContain("Preparing");
   });
 });
