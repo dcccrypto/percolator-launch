@@ -5,6 +5,6 @@ import type { AddonsContext } from "@/lib/engine/addons/context";
 import { readProgramRules, RULES_KEPT_MS, UNKNOWN_RULES, type ProgramRules } from "@/lib/engine/addons/views/programs-now";
 
 export function useProgramRules(ctx: AddonsContext | null | undefined): ProgramRules & { again: () => void } {
-  const swr = useSWR(ctx ? ["program-rules", String(ctx.dep.risk?.program), String(ctx.dep.launcher?.program)] : null, () => readProgramRules(ctx!), { refreshInterval: RULES_KEPT_MS });
+  const swr = useSWR(ctx?.dep ? ["program-rules", String(ctx.dep.risk?.program), String(ctx.dep.launcher?.program)] : null, () => readProgramRules(ctx!), { refreshInterval: RULES_KEPT_MS });
   return { ...(ctx && swr.data ? swr.data : UNKNOWN_RULES), again: () => void swr.mutate() };
 }

@@ -106,7 +106,7 @@ describe("Enable trading on /trade", () => {
     expect(text).not.toMatch(/settlement/);
     fireEvent.change(screen.getByTestId(`enable-lp-${id}`), { target: { value: "2500" } });
     fireEvent.click(screen.getByTestId(`enable-submit-${id}`));
-    expect(enableTrading).toHaveBeenCalledWith({ market: addr, creator, record, lpAmount: 2500n * U, spreadBps: 20n, maxLevX100: 1000n, refill: false }, expect.any(Function));
+    expect(enableTrading).toHaveBeenCalledWith({ market: addr, creator, record, lpAmount: 2500n * U, spreadBps: 20n, maxLevX100: 1000n, refill: false, saidUnlocked: true }, expect.any(Function));
   });
   it("a choice the program would refuse is named and nothing can be sent: leverage above the market's limit, zero liquidity", async () => {
     const enableTrading = vi.fn(async () => {});
