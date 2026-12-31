@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Keypair, SendTransactionError } from "@solana/web3.js";
+import { Keypair, SendTransactionError, SystemProgram, type Connection } from "@solana/web3.js";
 import { resetCollectCache, UpstreamError } from "@/lib/feeds/collect";
 import { readFeedLog, resetFeedLog } from "@/lib/feeds/feed-log";
 import { deriveFeedKey, emptiable, readAdmin, CHECKING, KEPT_STAYS, OWNERS_UNREAD, OWNERS_WAIT_MS, registerFeed as ask, resetRegistrar, WARM_EVERY_MS, WARM_PER_IP, warmFeed, type Deps } from "@/lib/feeds/registrar";
@@ -31,6 +31,11 @@ describe("creating a feed", () => {
     expect((await readFeedLog(c.conn, deps().ids, 0, t)).map((f) => f.event.f)).toEqual([feed]);
     expect(await registerFeed(deps(), mint, "1.1.1.1")).toMatchObject({ status: "ready", feed, oiCapUsd: 200 });
     expect(c.sent).toHaveLength(1);
+  });
+  it.each([["nothing", 0], ["a huge figure", 1e12]])("the node answers the rent question with %s: a start pays its ticket the known minimum", async (_, said) => {
+    const { mint } = w.add({ pools: [{ liq: 150_000 }] }), conn = { ...c.conn, getMinimumBalanceForRentExemption: async () => said } as unknown as Connection;
+    expect(await registerFeed(deps({ conn }), mint, "1.1.1.1")).toMatchObject({ status: "created" });
+    expect(c.sent[0]!.tx.instructions.filter((i) => i.programId.equals(SystemProgram.programId) && i.data.readUInt32LE(0) === 2).map((i) => Number(i.data.readBigUInt64LE(4)))).toEqual([129 * 5_080]);
   });
   it("offers 2 % instead of 1 % for a wild day, a young token or unknown price history, and asks for the history only when the age does not settle it", async () => {
     const quoted = async (bars: number[][] | "down" | undefined, ageH = 1000) => {

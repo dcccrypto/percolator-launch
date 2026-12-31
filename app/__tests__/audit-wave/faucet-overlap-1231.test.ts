@@ -12,15 +12,15 @@ type Core = typeof import("@/app/api/lean/faucet/core");
 const key = Keypair.generate(), mint = Keypair.generate().publicKey, HOUR = 3_600_000, DAY = 24 * HOUR, NOW = 20_833 * DAY + 10.5 * HOUR, GIVE = 250_000_000;
 const mintData = () => { const b = Buffer.alloc(82); b.writeUInt32LE(1, 0); key.publicKey.toBuffer().copy(b, 4); b[44] = 6; b[45] = 1; return b; };
 const fresh = () => Keypair.generate().publicKey.toBase58();
-let taken: Set<string>, tokens: Map<string, bigint>, sol: Map<string, number>, landed: Transaction[], ticketsDown: boolean;
+let taken: Set<string>, tokens: Map<string, bigint>, sol: Map<string, number>, landed: Transaction[], ticketsDown: boolean, rentSaid: number | null;
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {}); vi.stubEnv("LEAN_FAUCET_MINT", mint.toBase58()); vi.stubEnv("LEAN_FAUCET_MAX_PER_HOUR", "60");
-  taken = new Set(); tokens = new Map(); sol = new Map([[key.publicKey.toBase58(), 1e12]]); landed = []; ticketsDown = false;
+  taken = new Set(); tokens = new Map(); sol = new Map([[key.publicKey.toBase58(), 1e12]]); landed = []; ticketsDown = false; rentSaid = null;
 });
 const account = (data: Buffer, owner = TOKEN_PROGRAM_ID) => ({ data, owner, lamports: 1, executable: false });
 /** the chain as every server reads it: what has landed shows at once. (The history stays empty, as it does for grants that are on their way.) */
 const conn = {
-  getGenesisHash: async () => DEVNET_GENESIS_HASH, getSignaturesForAddress: async () => [], getMinimumBalanceForRentExemption: async (n: number) => (n + 128) * 6_960,
+  getGenesisHash: async () => DEVNET_GENESIS_HASH, getSignaturesForAddress: async () => [], getMinimumBalanceForRentExemption: async (n: number) => rentSaid ?? (n + 128) * 6_960,
   getAccountInfo: async (k: PublicKey) => {
     if (k.equals(mint)) return account(mintData());
     const amount = tokens.get(k.toBase58()); if (amount === undefined) return null;
@@ -31,12 +31,14 @@ const conn = {
   getBalance: async (k: PublicKey) => sol.get(k.toBase58()) ?? 0,
   getMultipleAccountsInfo: async (ks: PublicKey[]) => { if (ticketsDown) throw new Error("rpc"); return ks.map((k) => (taken.has(k.toBase58()) ? account(Buffer.alloc(1), SystemProgram.programId) : null)); },
 } as unknown as Connection;
+/** what a transaction pays to an address */
+const paidTo = (tx: Transaction, at: string): number => tx.instructions.filter((i) => i.programId.equals(SystemProgram.programId) && i.data.readUInt32LE(0) === 2 && i.keys[1]!.pubkey.toBase58() === at).reduce((n, i) => n + Number(i.data.readBigUInt64LE(4)), 0);
 /** one transaction: all of it or nothing, and the System program allocates an address once */
 function land(tx: Transaction): string {
   tx.recentBlockhash = PublicKey.default.toBase58(); tx.sign(key); tx.serialize(); // throws when it is too large for the wire
   const system = tx.instructions.filter((i) => i.programId.equals(SystemProgram.programId)), at = system.filter((i) => i.data.readUInt32LE(0) === 9).map((i) => i.keys[0]!.pubkey.toBase58());
   if (at.some((a) => taken.has(a))) throw new Error("already in use");
-  at.forEach((a) => taken.add(a)); landed.push(tx);
+  at.filter((a) => paidTo(tx, a) > 0).forEach((a) => taken.add(a)); landed.push(tx); // the chain keeps no account that holds nothing
   for (const i of system) if (i.data.readUInt32LE(0) === 2) { const to = i.keys[1]!.pubkey.toBase58(); sol.set(to, (sol.get(to) ?? 0) + Number(i.data.readBigUInt64LE(4))); }
   const give = tx.instructions.find((i) => i.programId.equals(TOKEN_PROGRAM_ID))!, ata = give.keys[1]!.pubkey.toBase58(); tokens.set(ata, (tokens.get(ata) ?? 0n) + give.data.readBigUInt64LE(1));
   return `sig${landed.length}`;
@@ -74,6 +76,12 @@ describe("claims that overlap on many servers", () => {
   it("tickets that cannot be read: nothing goes out that the chain does not count", async () => {
     ticketsDown = true; const w = fresh(), r = await overlap(Array.from({ length: 12 }, () => ({ wallet: w, ip: "198.51.100.7" })));
     expect([ok(r), landed.length]).toEqual([0, 0]); expect(r[0]).toMatchObject({ ok: false, status: 503 });
+  });
+  it.each([["nothing", 0], ["a huge figure", 1e11]])("the node answers the rent question with %s: one grant for a wallet, and every ticket gets the known minimum", async (_, said) => {
+    rentSaid = said; const w = fresh(), r = await overlap(Array.from({ length: 5 }, (_, i) => ({ wallet: w, ip: `198.51.100.${i}` })));
+    expect([ok(r), landed.length]).toEqual([1, 1]);
+    const tickets = landed[0]!.instructions.filter((i) => i.programId.equals(SystemProgram.programId) && i.data.readUInt32LE(0) === 9).map((i) => i.keys[0]!.pubkey.toBase58());
+    expect(tickets.map((a) => paidTo(landed[0]!, a))).toEqual([129 * 5_080, 129 * 5_080, 129 * 5_080]);
   });
   it("the claim that loses takes no ticket: one grant, three tickets", async () => {
     const w = fresh(); await overlap([{ wallet: w, ip: "198.51.100.1" }, { wallet: w, ip: "198.51.100.2" }]); const before = taken.size; expect(landed).toHaveLength(1); expect(before).toBe(3);
