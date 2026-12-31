@@ -15,6 +15,8 @@ export interface ProgramRules { lock: boolean; newShares: boolean }
 export const UNKNOWN_RULES: ProgramRules = { lock: true, newShares: false };
 /** said when a press was made under the words of before the change */
 export const RULE_CHANGED = "The program changed after this page was read: the money in a new vault now stays in until 7 days after a public notice. The vault was not made. Read the lines about it again, then press once more.";
+/** the same press when the chain gave no answer: nothing is claimed about the program */
+export const RULE_UNREAD = "It could not be read whether a new vault is locked now, so the vault was not made. Press again in a moment.";
 
 export const programDataOf = (program: PublicKey): PublicKey => PublicKey.findProgramAddressSync([program.toBuffer()], PROGRAM_LOADER)[0];
 
@@ -32,6 +34,8 @@ async function spaceOf(ctx: AddonsContext, program: PublicKey | undefined): Prom
   } catch { return null; } finally { clearTimeout(timer); }
 }
 export const lockThere = async (ctx: AddonsContext): Promise<boolean> => { const n = await spaceOf(ctx, ctx.dep.risk?.program); return n === null || !NO_LOCK_SPACES.includes(n); };
+/** asked for a press that showed the words of a vault without the lock: null = they still hold, else what to say instead */
+export const stillUnlocked = async (ctx: AddonsContext): Promise<string | null> => { const n = await spaceOf(ctx, ctx.dep.risk?.program); return n === null ? RULE_UNREAD : NO_LOCK_SPACES.includes(n) ? null : RULE_CHANGED; };
 export const newSharesThere = async (ctx: AddonsContext): Promise<boolean> => { const n = await spaceOf(ctx, ctx.dep.launcher?.program); return n !== null && n !== OLD_LAUNCHER_SPACE; };
 export async function readProgramRules(ctx: AddonsContext): Promise<ProgramRules> {
   const [lock, newShares] = await Promise.all([lockThere(ctx), newSharesThere(ctx)]);

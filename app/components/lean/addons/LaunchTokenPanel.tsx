@@ -14,7 +14,7 @@ import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button, Card, Fact, Facts, Help, Notice } from "@/components/lean/kit";
 import { LOCK_RULE, LOCK_START, NO_END, START_RULE, START_STAYS } from "@/lib/engine/addons/views/start-money";
 import { useProgramRules } from "@/hooks/lean/addons/useProgramRules";
-import { RULE_CHANGED } from "@/lib/engine/addons/views/programs-now";
+import { RULE_CHANGED, RULE_UNREAD } from "@/lib/engine/addons/views/programs-now";
 import { STAKE_RULE } from "@/lib/engine/addons/views/opening-stake";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useOfWallet } from "@/hooks/lean/useOfWallet";
@@ -101,7 +101,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   };
   const T = useTokenLaunch(ctx, token, onOpened), terms = T.offer?.terms ?? null, rules = useProgramRules(ctx);
   // a press that was refused for words that are old: the words are read again at once
-  useEffect(() => { if (T.error?.includes(RULE_CHANGED)) rules.again(); }, [T.error]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (T.error?.includes(RULE_CHANGED) || T.error?.includes(RULE_UNREAD)) rules.again(); }, [T.error]); // eslint-disable-line react-hooks/exhaustive-deps
   running.current = T.busy; const gone = useRef<TokenResult | null>(null); // the token that Back left: Forward goes to it again
   const reset = T.reset;
   // what was launched belongs to the wallet that pressed, like its run in useTokenLaunch: another wallet on this page must not give its market another token's name

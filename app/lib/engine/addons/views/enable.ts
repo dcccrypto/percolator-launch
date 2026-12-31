@@ -14,7 +14,7 @@ import type { AddonsContext, AddonFlowDeps } from "../context";
 import { readAgain, runPlan, EngineRefusal } from "../context";
 import { plainRcSetupRefusal } from "./rc";
 import type { EnginePlan } from "../../types";
-import { lockThere, RULE_CHANGED } from "./programs-now";
+import { stillUnlocked } from "./programs-now";
 import { PlanRefusal } from "./lp-withdraw";
 import { discoverRiskCfg, RC_CFG_SIZE, vaultNow } from "./rc";
 import { rentFor } from "../../rent";
@@ -132,7 +132,8 @@ const depositIxs = (ctx: AddonsContext, creator: PublicKey, portfolio: PublicKey
  */
 export async function planOpen(ctx: AddonsContext, a: { creator: PublicKey; market: PublicKey; dials: Dials; lpAmount: bigint; record?: PublicKey | null; /** goes in front, in the same transaction: when it is refused no money moves */ before?: TransactionInstruction[]; /** the creator was shown the words of a vault without the lock (programs-now.ts) */ saidUnlocked?: boolean }): Promise<EnginePlan> {
   // asked once more where the vault is made, before anything of it is signed
-  if (a.saidUnlocked && (await lockThere(ctx))) throw new PlanRefusal(RULE_CHANGED);
+  const changed = a.saidUnlocked ? await stillUnlocked(ctx) : null;
+  if (changed) throw new PlanRefusal(changed);
   const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex, lp = Keypair.generate();
   const [cfg] = RC.deriveRiskCfg(prog, a.market, a.creator), [rcPda, bump] = RC.deriveRcPda(prog, cfg);
   const [cfgRent, lpRent, deposit] = await Promise.all([rentFor(ctx.conn, RC_CFG_SIZE), rentFor(ctx.conn, PORTFOLIO_SIZE), depositIxs(ctx, a.creator, lp.publicKey, a.lpAmount)]);

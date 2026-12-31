@@ -2,7 +2,7 @@
 /** Which rule a new vault gets is read from the chain; what is not known reads as the answer that promises less. */
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { lockThere, newSharesThere, programDataOf, readProgramRules, PROGRAM_LOADER, RULE_CHANGED, RULES_WAIT_MS } from "@/lib/engine/addons/views/programs-now";
+import { lockThere, newSharesThere, programDataOf, readProgramRules, PROGRAM_LOADER, RULE_CHANGED, RULE_UNREAD, RULES_WAIT_MS } from "@/lib/engine/addons/views/programs-now";
 import { planOpen } from "@/lib/engine/addons/views/enable";
 
 const risk = Keypair.generate().publicKey, launcher = Keypair.generate().publicKey;
@@ -62,6 +62,9 @@ describe("the vault is asked about once more where it is made", () => {
   const args = { creator: Keypair.generate().publicKey, market: Keypair.generate().publicKey, dials: {} as never, lpAmount: 1n };
   it("words of before, and the new program: nothing is built to sign", async () => {
     await expect(planOpen(ctxOf({ risk: says(account(193_461)) }).ctx, { ...args, saidUnlocked: true })).rejects.toThrow(RULE_CHANGED);
+  });
+  it("words of before, and no answer: nothing is built, and nothing is claimed about the program", async () => {
+    await expect(planOpen(ctxOf({ risk: async () => { throw new Error("502"); } }).ctx, { ...args, saidUnlocked: true })).rejects.toThrow(RULE_UNREAD);
   });
   it.each([["words of before, and the program of before", 188_197, true], ["the words of the lock", 193_461, false]])("%s: it goes on to build", async (_, space, saidUnlocked) => {
     // no deployment to build with here: it fails further on, not on the words

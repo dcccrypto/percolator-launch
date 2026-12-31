@@ -8,7 +8,7 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
-import { lockThere, RULE_CHANGED } from "../views/programs-now";
+import { stillUnlocked } from "../views/programs-now";
 import { PlanRefusal } from "../views/lp-withdraw";
 import type { FeedOffer, FeedRead, FeedReply } from "@/lib/feeds/client";
 import { BusyError, feedIsLive, feedProblem, readFeedAccount, startsTooLow } from "@/lib/feeds/client";
@@ -358,7 +358,8 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const { ctx } = d, creator = d.wallet.publicKey, on = d.onStage ?? (() => {}), signatures: string[] = [];
   on("check");
   prewarmTxLanding(ctx.conn);
-  if (a.saidUnlocked && (await lockThere(ctx))) throw new PlanRefusal(RULE_CHANGED); // before the price feed is paid for; planOpen asks again
+  const changed = a.saidUnlocked ? await stillUnlocked(ctx) : null; // before the price feed is paid for; planOpen asks again
+  if (changed) throw new PlanRefusal(changed);
   // the server's answer and the wallet's money are read beside the launcher's own settings; what each says is looked at in the same order as before
   const money = () => Promise.all([readWalletQuote(ctx, creator), ctx.conn.getBalance(creator, "confirmed")]);
   const early = a.resume ? null : { quote: d.feed(a.mint, true), money: money() };
