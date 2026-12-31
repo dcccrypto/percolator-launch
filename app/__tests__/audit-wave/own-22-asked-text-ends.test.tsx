@@ -63,10 +63,10 @@ it("askClose reads the seat at the ask's own slot, so the page has the ask when 
   await act(async () => { await h.result.current.askClose(); });
   expect(h.result.current.view?.seat.asked).toBe(true); expect(h.result.current.busy).toBeNull(); expect(text()).toBeNull(); // the ticket's own notice says it
 });
-it("the button stays busy while that read is out", async () => {
-  const { h, view } = await mount(false); let answer = (_v: unknown) => {}; const read = vi.fn(() => new Promise((r) => { answer = r; })); behind(view(7n * U, false), read);
+it("while that read is out the page already has the words of the ask, and the button stays busy", async () => {
+  const { h, view, text } = await mount(false); let answer = (_v: unknown) => {}; const read = vi.fn(() => new Promise((r) => { answer = r; })); behind(view(7n * U, false), read);
   let done!: Promise<boolean>; act(() => { done = h.result.current.askClose(); });
-  await waitFor(() => expect(read).toHaveBeenCalled()); await new Promise((r) => setTimeout(r, 30)); expect(h.result.current.busy).toBe("ask");
+  await waitFor(() => expect(read).toHaveBeenCalled()); await new Promise((r) => setTimeout(r, 30)); expect(h.result.current.busy).toBe("ask"); expect(text()).toBe(ASKED); // the toast takes its words from here
   await act(async () => { answer(view(7n * U, true)); await done; }); expect(h.result.current.busy).toBeNull(); expect(h.result.current.view?.seat.asked).toBe(true);
 });
 it("a node that does not answer that read holds the button for six seconds, not for good", async () => {
