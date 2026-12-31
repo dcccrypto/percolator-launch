@@ -144,8 +144,8 @@ describe("what a creator reads", () => {
     render(<LaunchRisk />); expect(text("launch-know")).toContain("If losses use it up, the market closes"); cleanup();
     render(<MarketInfo it={item({ coreState: { ...fixtureLimits.market, maxOi: 1_000_000n * U, oiLong: 0n, oiShort: 0n, liqFeeBps: 50n } })} m={{ busy: null } as never} />); expect(text("info-protection")).toContain("If losses use it up, the market closes"); expect(page()).not.toMatch(/runs out, the market closes/);
   });
-  it("with the update's lock: the program holds the vault, and nothing says that a rule of this site does", () => {
-    render(<LaunchRisk />); expect(text("launch-know")).toContain("The money you start with stays in until 7 days after a public notice. That covers gains and money added later too."); expect(text("launch-know")).not.toMatch(/rule of this site|with a few dollars/);
+  it("with the update's lock: the program holds the vault, and nothing says that only this site does", () => {
+    render(<LaunchRisk />); expect(text("launch-know")).toContain("The money you start with stays in until 7 days after a public notice. That covers gains and money added later too."); expect(text("launch-know")).not.toMatch(/Keeping your starting money in is a rule of this site|with a few dollars/);
   });
   it("before the update: the starting money is held by this site and not by the program, and an old price holds nothing back", () => {
     up.live = false; onTestFinished(() => { up.live = true; }); // a site that ships before the program update
