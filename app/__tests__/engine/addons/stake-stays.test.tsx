@@ -81,6 +81,11 @@ describe("what a creator sees of their own stake", () => {
     fireEvent.click(screen.getByTestId("buffer-deposit")); expect(screen.getByTestId("buffer-in-box").textContent).toContain("You can ask to withdraw what you add on top of the stake you started with; it pays");
     fireEvent.click(screen.getByTestId("buffer-ask")); fireEvent.click(screen.getByTestId("buffer-out-max")); fireEvent.click(go()); await waitFor(() => expect(h.asked).toEqual([100n * U]));
   });
+  it("with two receipts, which one holds the starting stake does not turn on the order in which they were read", async () => {
+    h.events = [paid(200n * U, 5)]; const two = [stake(200n), stake(50n)], seen: string[][] = [];
+    for (const order of [two, [...two].reverse()]) { h.stakes = order; panel(); await waitFor(() => expect(screen.getAllByTestId("buffer-stays")[0]!.textContent).toContain("stays in while")); seen.push(screen.getAllByTestId("buffer-row").map((r) => r.textContent ?? "")); cleanup(); }
+    expect(seen[1]).toEqual(seen[0]);
+  });
   it("a loss paid between the page and the press never takes shares of the starting stake", async () => {
     const s = stake(300n); h.stakes = [s]; h.now = stake(300n, 299n); // the same receipt, a dollar lost
     await planBufferAsk(ctx, { receipt: s.address, owner: me, amount: 100n * U, shown: s.worth, had: s.receipt.shares, keep: 200n * U - 1_000n } as never);

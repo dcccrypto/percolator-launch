@@ -173,12 +173,13 @@ export const holdsOpening = (it: MarketItem | undefined, w: PublicKey | null, in
   const by = it.launchedBy ?? it.creator;
   if (by && !by.equals(w)) return false;
   if (it.opening) return "unread"; // made a moment ago on this page: nothing about it is read yet
-  if (!by) return incomplete ? "unread" : false;
+  // no record names a creator. A list of records can come back short, and the settings made at this wallet's address still say whose market it is
+  if (!by && !it.settingsOf?.equals(w)) return incomplete ? "unread" : false;
   const status = it.status ?? STATUS.ACTIVE, m = it.coreState;
   if (status >= STATUS.RESOLVED || it.trading?.stage === "no-risk") return false;
   const none = !!m && !(m.oiLong > 0n || m.oiShort > 0n || m.rawBasisLong > 0n || m.rawBasisShort > 0n || m.activeLegs > 0n);
   if (status !== STATUS.ACTIVE) return none ? false : "ending";
-  return none && !!it.oracle && it.oracle.dtSlots > endSlots() ? false : "runs";
+  return none && (it.priceAge ?? it.oracle?.dtSlots ?? 0n) > endSlots() ? false : "runs";
 };
 /** the same for the address of any market */
 export const openingHeld = (items: MarketItem[] | undefined, w: PublicKey | null) => (market: string): Own => {

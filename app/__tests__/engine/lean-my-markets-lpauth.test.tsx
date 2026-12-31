@@ -16,7 +16,7 @@ vi.mock("@percolator/lean", async (orig) => {
   return { ...o, parseMarket: (b: Buffer) => { const o = objOf(b); if (o instanceof Error) throw o; return o; }, parsePortfolio: (b: Buffer) => objOf(b) };
 });
 import { companions } from "@percolator/lean";
-import { readMarketItems, closedMarketsOf } from "@/lib/engine/addons/views/read";
+import { readMarketItems, closedMarketsOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { discoverRiskCfg } from "@/lib/engine/addons/views/rc";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 
@@ -85,6 +85,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanAccount: () => ({ actions: { busy: null }, wallet: page.me, quoteDecimals: 6, vault: null }),
 }));
 import LeanMyMarkets from "@/components/lean/app/pages/LeanMyMarkets";
+import { holdsOpening } from "@/components/lean/app/shared";
 afterEach(cleanup);
 const rowsShown = () => document.querySelectorAll('[data-testid^="lpw-row-"]').length;
 const show = async (who: PublicKey) => { page.me = who; page.items = await readMarketItems(ctx(), null); render(<LeanMyMarkets />); await new Promise((r) => setTimeout(r, 50)); };
@@ -108,5 +109,15 @@ describe("the wallet that can withdraw sees its markets whatever the launcher's 
   it("closed market, record.verified 0: still a card", async () => {
     const gone = k(); addCfg(P.creator, 2n, { market: gone }); addRecord(P.creator, { market: gone, verified: 0 }); rows = rows.filter((r) => !r.key.equals(W.market)); await show(P.creator);
     expect(closedMarketsOf(page.items as never).length).toBeGreaterThan(0); expect(rowsShown()).toBe(1);
+  });
+});
+describe("whose starting stake is held, from the accounts as they are read", () => {
+  const items = async (slot = 1040) => { const c = ctx(); (c.lean as unknown as { getMarkets: () => Promise<unknown[]> }).getMarkets = async () => [{ address: W.market, symbol: "SOL-PERP" }]; (c.conn as unknown as { getSlot: () => Promise<number> }).getSlot = async () => slot; return (await readMarketItems(c, P.creator)) as MarketItem[]; };
+  it("the creator's still, when the node's list of launch records left this one out", async () => {
+    addCfg(P.creator, 1n); const [it] = await items(); expect(holdsOpening(it, P.creator)).toBe("runs"); expect(holdsOpening(it, P.mallory)).toBe(false);
+  });
+  it("free after a day without a price with no position open, also on a market that has no token feed", async () => {
+    addCfg(P.creator, 1n); addRecord(P.creator); const [fresh] = await items(); expect(holdsOpening(fresh, P.creator)).toBe("runs");
+    invalidateReads(); const [old] = await items(5_000_000); expect(old!.oracle).toBeUndefined(); expect(holdsOpening(old, P.creator)).toBe(false);
   });
 });

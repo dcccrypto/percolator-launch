@@ -91,6 +91,10 @@ export interface MarketItem {
   opening?: true;
   /** the price age of a market without a relay view, from the Core market itself (market-stale.ts) */
   oracle?: { dtSlots: bigint; maxStalenessSlots: bigint };
+  /** how long ago the Core market was last priced, on every market whose account was read, with or without a relay view (`oracle` is only on token markets) */
+  priceAge?: bigint;
+  /** no launch record came with this market, but the settings at the address of this market and this wallet did: that wallet made it */
+  settingsOf?: PublicKey;
 }
 export const USER_PRICE_SOURCE = "this token's own PushFeed feed (at least 2 of 3 price servers, each reading the token's pools itself)";
 
@@ -270,6 +274,8 @@ export async function readMarketItems(ctx0: AddonsContext, owner: PublicKey | nu
       ...(priced ? { tokenPrice: priced, ...(priced.check ? { priceCheck: priced.check } : {}) } : {}),
       asset, unitExp, ...(source || sym ? {} : { unitGuess: true as const }), readAt, smoothed: !!u || BigInt(relayBy.get(k)?.cfg.ewmaAlphaBps ?? 0n) > 0n,
       ...(token ? { displaySymbol: token.displaySymbol, mint: token.mint, tier: token.tier, flags: token.flags, ...(token.held ? { held: true as const } : {}), ...(token.oneOwner ? { oneOwner: true as const } : {}) } : {}),
+      ...(owner && !r && ctx.dep.risk && rcs.some((x) => x.address.equals(RC.deriveRiskCfg(ctx.dep.risk!.program, address, owner)[0])) ? { settingsOf: owner } : {}),
+      ...(coreState ? { priceAge: f.nowSlot > f.market.lastOracleSlot ? f.nowSlot - f.market.lastOracleSlot : 0n } : {}),
       ...(user ? {
         priceSource: USER_PRICE_SOURCE,
         oracle: coreState ? { dtSlots: f.nowSlot > f.market.lastOracleSlot ? f.nowSlot - f.market.lastOracleSlot : 0n, maxStalenessSlots: f.market.maxStaleness } : undefined,
