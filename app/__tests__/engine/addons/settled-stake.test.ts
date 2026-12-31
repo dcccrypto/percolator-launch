@@ -1,11 +1,12 @@
 // @vitest-environment node
 /**
  * A request to leave a fund names the most it pays. In a settled market the program does not keep to that: everybody gets the shares' part (InsuranceModule; companions/docs/buffer-end.md).
- * The real SDK reads real account layouts here; only the node is made up: the press goes through the SDK's own checks.
+ * The real SDK reads real account layouts here, and in the last rows accounts as devnet has them; only the node is made up: the press goes through the SDK's own checks.
  */
 import { describe, expect, it } from "vitest";
 import { Keypair, PublicKey, SystemProgram, SYSVAR_CLOCK_PUBKEY, type AccountInfo } from "@solana/web3.js";
 import { DEX_SIZE, DexOff, INS_POOL_SIZE, MAGIC, MARKET_SIZE, MODULE_INS_RECEIPT_SIZE, MktOff, STATUS, deriveInsPool } from "@percolator/lean";
+import devnet from "../fixtures/settled-stake.devnet.json";
 import { askedFor, bufferState, planBufferTake, planLockedTake, readBuffers, stakeNow } from "@/lib/engine/addons/buffer";
 
 const U = 1_000_000n, key = () => Keypair.generate().publicKey;
@@ -57,5 +58,32 @@ describe("a request to leave a fund, and fees that came in after it", () => {
     const w = world(status), [s] = await readBuffers(w.ctx, w.owner);
     expect(bufferState(s!)).toEqual({ at: "ready", pays: 100n * U, gainLeft: 50n * U });
     expect(least(await planBufferTake(w.ctx, { ...w.at, shown: 100n * U }))).toBe(99n * U);
+  });
+});
+
+/** the accounts of a stake on devnet. Set on them: all of it asked for at what it is worth, the waiting time over, 2 % of fees since, and the market's status */
+function onDevnet(status: number) {
+  const data = devnet.accounts.map((a) => Buffer.from(a.data, "base64")), [r, p, m, d] = data as [Buffer, Buffer, Buffer, Buffer];
+  const shares = r.readBigUInt64LE(8), total = p.readBigUInt64LE(16), fund = m.readBigUInt64LE(MktOff.buffer), asked = (shares * fund) / total, now = fund + fund / 50n, clock = Buffer.alloc(40);
+  u64(r, 88, shares); u64(r, 96, 1n); u64(r, 112, asked); u64(m, MktOff.buffer, now); m[MktOff.status] = status; u64(clock, 0, 600_000_000n);
+  const all = new Map<string, AccountInfo<Buffer>>([...devnet.accounts.map((a, i) => [a.at, { owner: new PublicKey(a.owner), data: data[i]!, lamports: 1_000_000, executable: false, rentEpoch: 0 }] as const),
+    [SYSVAR_CLOCK_PUBKEY.toBase58(), { owner: SystemProgram.programId, data: clock, lamports: 1, executable: false, rentEpoch: 0 }] as const]);
+  const [receipt, pool, market] = devnet.accounts.map((a) => all.get(a.at)!) as [AccountInfo<Buffer>, AccountInfo<Buffer>, AccountInfo<Buffer>], at = new PublicKey(devnet.accounts[0]!.at), owner = new PublicKey(devnet.owner);
+  const get = async (keys: PublicKey[]) => keys.map((k) => all.get(k.toBase58()) ?? null), mint = new PublicKey(d.subarray(DexOff.quoteMint, DexOff.quoteMint + 32)), vault = new PublicKey(d.subarray(DexOff.vaultPda, DexOff.vaultPda + 32));
+  const conn = { rpcEndpoint: key().toBase58(), getMultipleAccountsInfo: get, getAccountInfo: async (k: PublicKey) => (await get([k]))[0], getProgramAccounts: async () => [{ pubkey: at, account: receipt }] };
+  const ctx = { conn, dep: {}, lean: { deployment: { programs: { percolator: market.owner, insuranceModule: pool.owner }, dex: new PublicKey(devnet.accounts[3]!.at), quoteMint: mint }, client: { vaultAccounts: async () => ({ mint, vault }) } } };
+  return { ctx: ctx as never, at: { receipt: at, owner }, owner, asked, pays: (shares * now) / total };
+}
+
+describe("the same press on accounts as devnet has them", () => {
+  it("settled: the button says what the shares are worth and the press goes out", async () => {
+    const w = onDevnet(STATUS.RESOLVED), [s] = await readBuffers(w.ctx, w.owner);
+    expect(bufferState(s!)).toEqual({ at: "ready", pays: w.pays });
+    expect(least(await planBufferTake(w.ctx, { ...w.at, shown: w.pays }))).toBe(w.asked);
+  });
+  it("running: the limit of the request holds", async () => {
+    const w = onDevnet(STATUS.ACTIVE), [s] = await readBuffers(w.ctx, w.owner);
+    expect(bufferState(s!)).toEqual({ at: "ready", pays: w.asked, gainLeft: w.pays - w.asked });
+    expect(least(await planBufferTake(w.ctx, { ...w.at, shown: w.asked }))).toBe(w.asked - w.asked / 100n);
   });
 });
