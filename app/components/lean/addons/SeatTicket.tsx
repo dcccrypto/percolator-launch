@@ -31,7 +31,8 @@ import { LeverSlider } from "./LeverSlider";
 import { noLeverage } from "./lever-words";
 import { SplitLine, signedUsd } from "@/components/lean/app/SplitLine";
 import type { PositionRow } from "@/components/lean/app/shared";
-import { pnlText, pnlTone } from "@/components/lean/app/PositionCells";
+import { NoLiqHelp, pnlText, pnlTone } from "@/components/lean/app/PositionCells";
+import { noLiq, noLiqWhy } from "@/lib/engine/leg-health-copy";
 import { tokenLimitText, tokenPxText, tokenQty, tokenQtyText, type Per, tokenBoxText } from "@/lib/engine/per-token";
 import { explorerTx, shortKey, usd } from "@/components/lean/app/ui";
 import { busyWord, buttonWord } from "@/lib/engine/wallet-words";
@@ -118,7 +119,7 @@ export const SeatTicket: FC<{ it: MarketItem; row?: ShownRow; d: SeatDesk; buys:
         {inAll && held !== 0n ? <Fact label="In all" testid="seat-size-all" sub={leverText(tenths(inAll.levX100))}>{usd(inAll.value)}</Fact> : null}
         <Fact label={closing ? "You get out at" : "You get in at"} testid="seat-expected" sub={cost ? <span data-testid="seat-off" title={`${offText(cost, buys)}. The price can move until it fills`} className={cost.offBps !== 0n && !closing ? "text-warn" : undefined}>{cost.offBps === 0n ? "" : cost.offBps > 0n === buys ? "+" : "−"}{pct(cost.offBps < 0n ? -cost.offBps : cost.offBps)}</span> : undefined}>{cost ? <>{from}{px(cost.px)}</> : "–"}</Fact>
         <Fact label={closing ? "Cost to close" : flip ? "Cost of this order" : "Cost to open"} testid="seat-cost">{cost ? <><span className="text-soft">{from}{pct(cost.totalBps)}</span>{q ? <><span className="text-soft"> · </span>{usd(cost.usd)}</> : null}</> : "–"}</Fact>
-        {lost && <Fact label={liq === "none" ? "Liquidation price" : "Liquidation at"} testid="seat-liq">{adds && held !== 0n && liq !== null && pos?.health ? `${pos.health.liqPrice === null ? "none" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "none" : px(liq)}</Fact>}
+        {lost && <Fact label={liq === "none" ? "Liquidation price" : "Liquidation at"} testid="seat-liq" sub={liq === "none" ? <NoLiqHelp why={noLiqWhy(buys ? "long" : "short")} testid="seat-liq-why" /> : undefined}>{adds && held !== 0n && liq !== null && pos?.health && !(liq === "none" && noLiq(pos.health)) ? `${noLiq(pos.health) ? "None" : pos.health.liqPrice === null ? "–" : px(pos.health.liqPrice)} → ` : ""}{liq === null ? "–" : liq === "none" ? "None" : px(liq)}</Fact>}
         {/* what the wallet will show, to the cent: the fees are inside the amount, the SOL is on top of it and comes back */}
         {adds ? <Fact label="Leaves your wallet" testid="seat-pays" sub={leaves > 0n && !short && q ? "fees included" : undefined}>{uses > 0n && !short && q ? usd(leaves) : "–"}</Fact> : null}
         {closing && gets !== null ? <Fact label="You get about" testid="seat-gets" sub="in your wallet">{usd(gets.out)}</Fact> : null}

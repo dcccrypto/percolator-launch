@@ -3,7 +3,7 @@
 /** The open positions under the chart: every one of the wallet, the one of this market among them, each with what its profit is made of and a Close of its own. */
 import { useState, type FC, type ReactNode } from "react";
 import { useSeat, type SeatDesk } from "@/hooks/lean/addons/useSeat";
-import { POSITION_HEALTH_HINT, healthFigures, liqPriceCell, statusLabel } from "@/lib/engine/leg-health-copy";
+import { POSITION_HEALTH_HINT, healthFigures, liqPriceCell, noLiq, statusLabel } from "@/lib/engine/leg-health-copy";
 import type { LegHealth } from "@/lib/engine/leg-health-types";
 import { livePxText, tokenPxText, tokenQtyText, type Per } from "@/lib/engine/per-token";
 import { stillClosing } from "@/lib/engine/addons/seat/way-out";
@@ -11,7 +11,7 @@ import { liqAway } from "@/hooks/lean/addons/useLivePrice";
 import { Button, DataTable, Dialog, Figure, Help, MarketImg, MarketName, Notice, Rows, Side, StatusWord, TwoLines, moneyText, leverText, ring, type Column, type Tone } from "../../kit";
 import { SeatClose, SeatMoney } from "../../addons/SeatTicket";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
-import { cents, pnlText, pnlTone, usedPct } from "../PositionCells";
+import { NoLiqHelp, cents, pnlText, pnlTone, usedPct } from "../PositionCells";
 import { SplitLine, signedUsd } from "../SplitLine";
 import { perOfRow, walletUnread, type PositionRow, type usePositions } from "../shared";
 import { openHere } from "./open-market";
@@ -29,7 +29,7 @@ export const HealthWord: FC<{ h: LegHealth | null; testid?: string }> = ({ h, te
 export function liqOf(r: PositionRow, per: Per = perOfRow(r)): { main: string; sub: string | null; none: boolean } | null {
   const h = r.health; if (!h) return null;
   const px = r.live?.state === "live" ? r.live.px : null, c = liqPriceCell(h, per ?? 1n, px === null ? undefined : { px, away: h.liqPrice === null ? null : liqAway(h.side, h.liqPrice, px) });
-  return { main: h.liqPrice === null && !h.liquidatable ? "None" : per === null ? "–" : c.main, sub: c.sub ? c.sub.replace(" from the price", " away") : null, none: h.liqPrice === null && !h.liquidatable };
+  return { main: noLiq(h) ? "None" : per === null ? "–" : c.main, sub: c.sub ? c.sub.replace(" from the price", " away") : null, none: noLiq(h) };
 }
 const Part: FC<{ name: string; v: bigint | null; testid: string; strong?: boolean }> = ({ name, v, testid, strong }) => <span className={`flex justify-between gap-3 ${strong ? "mt-1 border-t border-line pt-1 font-semibold" : ""}`}><span>{name}</span><span data-testid={testid} className="fig" style={{ color: v === null ? undefined : pnlTone(v) }}>{v === null ? "not known" : signedUsd(v)}</span></span>;
 /** what the profit of an open position is made of, behind a "?" */
@@ -74,7 +74,7 @@ export const positionCols = ({ here, closeOf, nameOf = (r) => r.name, perOf = (r
   ...more,
   { id: "entry", label: "Entry → now", from: "lg", cell: (r) => <EntryNow r={r} per={perOf(r)} stack /> },
   { id: "profit", label: "Profit", sort: (r) => r.since?.pnl ?? null, cell: (r) => <div data-testid="lean-position-pnl"><Profit r={r} funding={funding} /></div> },
-  { id: "liq", label: "Liquidation", cell: (r) => { const c = liqOf(r, perOf(r)); return <div data-testid="lean-position-liq">{!c ? "–" : c.none ? <span className="inline-flex items-center gap-1.5">None{c.sub ? <Help label="why there is no liquidation price" testid="lean-liq-why" align="right">{c.sub[0]!.toUpperCase() + c.sub.slice(1)}. This can change: funding you pay lowers the money behind it.</Help> : null}</span> : <TwoLines top={<span className="fig text-cell">{c.main}</span>} under={c.sub ? <span className="tabular-nums">{c.sub}</span> : null} />}{/* where the column beside it has no room; a phone's card shows that column */ r.health && r.health.status !== "ok" && r.health.status !== "unknown" ? <span className="text-label max-md:hidden xl:hidden"><StatusWord tone={TONE[r.health.status]}>{statusLabel(r.health)}</StatusWord></span> : null}</div>; } },
+  { id: "liq", label: "Liquidation", cell: (r) => { const c = liqOf(r, perOf(r)); return <div data-testid="lean-position-liq">{!c ? "–" : c.none ? <span className="inline-flex items-center gap-1.5">None{c.sub ? <NoLiqHelp why={c.sub} testid="lean-liq-why" /> : null}</span> : <TwoLines top={<span className="fig text-cell">{c.main}</span>} under={c.sub ? <span className="tabular-nums">{c.sub}</span> : null} />}{/* where the column beside it has no room; a phone's card shows that column */ r.health && r.health.status !== "ok" && r.health.status !== "unknown" ? <span className="text-label max-md:hidden xl:hidden"><StatusWord tone={TONE[r.health.status]}>{statusLabel(r.health)}</StatusWord></span> : null}</div>; } },
   { id: "health", label: "Health", align: "left", from: "xl", cell: (r) => <div data-testid="lean-position-health">{r.health ? <HealthWord h={r.health} /> : r.mm === null ? "–" : <span className="text-label text-soft">needs {moneyText(r.mm)}</span>}</div> },
   { id: "close", label: <span className="sr-only">Close</span>, phone: "end", stick: true, cell: closeOf },
 ];

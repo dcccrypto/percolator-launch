@@ -20,6 +20,10 @@ describe("liquidation price and health", () => {
     cell("liq", row(h())); expect(text("lean-position-liq")).toMatch(/^None/); expect(screen.getByTestId("lean-liq-why")).toBeTruthy();
     expect(liqOf(row(h()))).toMatchObject({ main: "None", none: true }); expect(liqOf(row(h()))!.sub).toContain("our money covers all of it, down to a price of zero");
   });
+  it("a long's price that is a crumb of rounding is none, the same words; a short's far price is a price", () => {
+    cell("liq", row(h({ liqPrice: 12n, liqDistanceBps: 9_999n }))); expect(text("lean-position-liq")).toMatch(/^None/); expect(liqOf(row(h({ liqPrice: 12n, liqDistanceBps: 9_999n })))!.sub).toBe("your money covers all of it, down to a price of zero"); cleanup();
+    expect(liqOf(row(h({ liqPrice: 1_000_000n, liqDistanceBps: 9_900n })))).toMatchObject({ none: false }); expect(liqOf(row(h({ side: "short", liqPrice: 386n * U, liqDistanceBps: 15_190n })))).toMatchObject({ none: false });
+  });
   it("a price stays in the open with its distance; in a unit that is not known it is a dash", () => {
     const at = row(h({ liqPrice: 95n * U, liqDistanceBps: 769n }));
     cell("liq", at); expect(text("lean-position-liq")).toContain("$95.00"); expect(text("lean-position-liq")).toContain("7.7% away"); cleanup();
@@ -30,6 +34,7 @@ describe("liquidation price and health", () => {
     expect([usedPct(h({ liquidatable: true })), usedPct(h({ equity: 0n })), usedPct(h({ equity: 1n }))]).toEqual([100, 100, 99]);
   });
   it("not known is a dash, with no word and no price", () => {
+    cell("liq", row(h({ status: "unknown" }))); expect(text("lean-position-liq")).toBe("–"); expect(screen.queryByTestId("lean-liq-why")).toBeNull(); cleanup();
     cell("health", row(null)); expect(text("lean-position-health")).toBe("–"); cleanup(); cell("liq", row(null)); expect(text("lean-position-liq")).toBe("–");
   });
   it("the parts of the profit always name funding, and go to a second line rather than push the columns beside them out", () => {
