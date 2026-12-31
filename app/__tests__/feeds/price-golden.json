@@ -1,5 +1,5 @@
 {
- "rule": "cap a side, USD = min(20000, 0.0011 * min(1, feeBp / 25) * depthUsd + 0.0005 * dexVol24hUsd); the depth of a pool = 2 * min(base side, quote side) within a quarter of the price; depthUsd = that of the pools that have to be moved to move the price: of one the one, of two both, of three the two with the least; dexVol24hUsd = the 24 h volume of the listed pools * depthUsd / the depth of all of them; feeBp = the lowest fee of them; Meteora DLMM pools are not listed",
+ "rule": "cap a side, USD = min(20000, own + min(own, 0.0005 * fee * dexVol24hUsd)), own = 0.0011 * fee * depthUsd, fee = min(1, feeBp / 25); the depth of a pool = 2 * min(base side, quote side) within a quarter of the price; depthUsd = that of the pools that have to be moved to move the price: of one the one, of two both, of three the two with the least; dexVol24hUsd = the 24 h volume of the listed pools * depthUsd / the depth of all of them; feeBp = the lowest fee of them, of a DAMM v2 pool the least that it will ever take (fees); Meteora DLMM pools are not listed",
  "caps": [
   {
    "depthUsd": 0,
@@ -35,7 +35,7 @@
    "depthUsd": 1000000,
    "feeBp": 4,
    "dexVol24hUsd": 50000000,
-   "capUsd": 20000
+   "capUsd": 352.00000000000006
   },
   {
    "depthUsd": 50000000,
@@ -47,7 +47,77 @@
    "depthUsd": 7618,
    "feeBp": 25,
    "dexVol24hUsd": 120000,
-   "capUsd": 68.3798
+   "capUsd": 16.759600000000002
+  },
+  {
+   "depthUsd": 100,
+   "feeBp": 25,
+   "dexVol24hUsd": 40000000,
+   "capUsd": 0.22
+  },
+  {
+   "depthUsd": 50000,
+   "feeBp": 1,
+   "dexVol24hUsd": 500000,
+   "capUsd": 4.4
+  }
+ ],
+ "fees": [
+  {
+   "first": 2500000,
+   "kind": 0,
+   "steps": 0,
+   "cut": 0,
+   "feeBp": 25
+  },
+  {
+   "first": 990000000,
+   "kind": 0,
+   "steps": 180,
+   "cut": 5444444,
+   "feeBp": 100.00079999999959
+  },
+  {
+   "first": 500000000,
+   "kind": 1,
+   "steps": 144,
+   "cut": 200,
+   "feeBp": 272.5994053049398
+  },
+  {
+   "first": 500000000,
+   "kind": 0,
+   "steps": 100,
+   "cut": 9000000,
+   "feeBp": 0
+  },
+  {
+   "first": 10000000,
+   "kind": 2,
+   "steps": 5,
+   "cut": 1000,
+   "feeBp": 100
+  },
+  {
+   "first": 100000000,
+   "kind": 3,
+   "steps": 90,
+   "cut": 1000000,
+   "feeBp": 100
+  },
+  {
+   "first": 100000000,
+   "kind": 4,
+   "steps": 50,
+   "cut": 500,
+   "feeBp": 76.94497527671315
+  },
+  {
+   "first": 10000000,
+   "kind": 5,
+   "steps": 0,
+   "cut": 0,
+   "feeBp": 0
   }
  ],
  "pools": [
