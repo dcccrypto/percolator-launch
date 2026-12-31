@@ -71,7 +71,7 @@ What you put into the insurance fund at launch is a stake and can be lost like a
 
 Each market has an insurance fund. The vault is the other side of every trade and earns or loses with it; the insurance fund only pays when a trader cannot. The fund pays first when a trader owes more than they have, and it earns a part of the market's trading fees. Anyone can stake test USDC in it, from $1, on the **Stake** page in the menu, or on the market's page under **Insurance fund**: behind **Info** (the list button beside the price), on a phone in the **Vault** tab.
 
-**What it earns:** 16 % of the market's trading fees on a market launched with the split of four parts, 12 % on one launched before, shared by everyone in the fund. The **Stake** page shows each market's share. A yearly figure there is the past 7 days, not a promise. A market keeps the split it was made with. Nothing is promised: with no trading there are no fees. A fund of a market that has ended, or one with almost nothing in it, gets no share.
+**What it earns:** 16 % of the market's trading fees on a market launched with the split of four parts, 12 % on one launched before, shared by everyone in the fund. The **Stake** page shows each market's share. A yearly figure there is the past 7 days, not a promise. A market keeps the split it was made with. Nothing is promised: with no trading there are no fees. A fund with almost nothing in it gets no share.
 
 **What it can lose:** all of it. A crash can take the whole fund. How much survives depends on a service that closes broke accounts within seconds. We run one; nothing on chain makes sure of it. If losses use up the fund, the market closes.
 
@@ -81,7 +81,7 @@ Each market has an insurance fund. The vault is the other side of every trade an
 
 - Until you take it out, it still pays losses.
 - **If you launched the market,** what you first put in stays in while the market runs, and after it ends until it is settled or no position is open. After a day without a price, with no position open, you can ask for it. What your stake is worth above it you can ask for as anyone does. This is a rule of this site for now; the program does not hold it.
-- What it gains after you ask is not paid with it. To keep the gain, press **Keep staking** and ask again later.
+- While the market runs, what it gains after you ask is not paid with it. To keep the gain, press **Keep staking** and ask again later.
 - A request does not run out. Someone who has waited can leave at any moment, also just before a loss they see coming. That loss then falls on those who stayed.
 
 **A late staker can take a part of fees that wait.** Fees collect in the market until someone sends them on, and anyone can do that. Whoever is in the fund at that moment gets a part. So someone can stake while fees wait, send them on, ask back at once, and leave after the waiting time with a part of fees that built up before they came. A loss during that wait would hit them too. While somebody waits to withdraw, their amount is fixed: fees that arrive meanwhile stay for those who leave later.
