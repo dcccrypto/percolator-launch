@@ -51,6 +51,10 @@ describe("one press", () => {
     show(desk({ mayTrade: false, knows: false })); type("seat-money", "50"); expect(screen.queryByTestId("seat-consent")).toBeNull(); expect(btn("seat-submit").textContent).toMatch(/^Buy \$\d+\.\d\d NEET/); expect(btn("seat-submit").disabled).toBe(true); fireEvent.click(btn("seat-submit")); expect(sent).toEqual([]);
     cleanup(); __forgetTypedForTest(); show(desk({ mayTrade: false })); expect(screen.getByTestId("seat-consent")).toBeTruthy(); type("seat-money", "50"); expect(btn("seat-submit").textContent).toMatch(/^Buy \$\d+\.\d\d NEET/); fireEvent.click(btn("seat-submit")); expect(sent[0]!.first).toEqual({ amount: 0n, of: 500n * U /* all that waits here, which the page counted */ });
   });
+  it("beside a pay-out after a close: an order may be pressed only while the desk says that the pay-out gives way", () => {
+    show(desk({ busy: "withdraw", outWaits: true, status: { tone: "busy", text: "Closed. The network is still confirming what went to your wallet before…" } })); type("seat-money", "100"); expect(btn("seat-submit").disabled).toBe(true); fireEvent.click(btn("seat-submit")); expect(sent).toHaveLength(0); cleanup(); __forgetTypedForTest();
+    show(desk({ busy: "withdraw", yields: true })); type("seat-money", "100"); expect(btn("seat-submit").disabled).toBe(false); fireEvent.click(btn("seat-submit")); expect(sent).toHaveLength(1);
+  });
 });
 
 describe("the amount and size boxes keep what was typed", () => {

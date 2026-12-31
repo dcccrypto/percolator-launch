@@ -30,7 +30,7 @@ import { ORDER_WAIT_MS, dropDeposit, keepDeposit, ordered } from "@/lib/engine/a
 import { closeFrom, laneFor, middle, type Fill, type LaneState } from "@/lib/engine/addons/seat/servers";
 import { chainMayClose, closeShare, exitWorst, onceMore, quickly, seatOrder, type Stage, type Wish } from "@/lib/engine/addons/seat/flow";
 import { OrderClock } from "@/lib/engine/addons/seat/timing";
-import { ALONE, EARLIER_WAITS, earlierLost, earlierStays, STAYS_BEHIND, MONEY_WAITS, PART_WAITS, NO_ROOM, TOO_FAR, STAYS, TOO_MUCH_NOW, AGAIN, ASKED, askSaid, CLOSE_GONE, SENT_FILLED, PART_CLOSED, SPOILT, awayText, closeSaid, droppedText, filledText, leftText, CLOSE_UNSEEN, LESS_BEHIND, orderNot, partStays, STAYS_HERE, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
+import { ALONE, CLOSED_STAYS, EARLIER_WAITS, earlierLost, earlierStays, STAYS_BEHIND, MONEY_BEHIND, MONEY_GOING, MONEY_WAITS, PART_WAITS, NO_ROOM, TOO_FAR, STAYS, TOO_MUCH_NOW, AGAIN, ASKED, askSaid, CLOSE_GONE, SENT_FILLED, PART_CLOSED, SPOILT, awayText, closeSaid, droppedText, filledText, leftText, CLOSE_UNSEEN, LESS_BEHIND, orderNot, partStays, STAYS_HERE, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { tokensPer } from "@/lib/engine/per-token";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { costBlock } from "@/lib/engine/addons/launcher/token-costs";
@@ -59,6 +59,7 @@ export interface SeatDesk {
   /** the chain has one of these transactions, confirmed and without an error */ confirmed: (signatures: string[]) => Promise<boolean>;
   myKey: PublicKey | null;
   busy: string | null;
+  /** the pay-out after a close is being made ready and the wallet is not asked yet: a new order may be pressed, and goes before it */ yields?: boolean;
   /** the wallet is asked for the money of a part that is closed: what is still open can be closed meanwhile, without an answer to that */ outWaits?: boolean;
   status: SeatStatus | null;
   /** `done` everywhere: told once what became of the amount that was typed (useTypedAmount) */
@@ -91,8 +92,10 @@ function signatureIn(r: unknown): string | null {
 }
 const slotOfSent = (c: AddonsContext, sig: string): Promise<number | undefined> => landedSlot(sig) !== undefined ? Promise.resolve(landedSlot(sig)) : within(c.conn.getSignatureStatus(sig), READ_MS).then((r) => r.value?.slot, () => undefined);
 /** the press that a wallet has going in a market. `landed`: its order is filled on chain and only the reads after it are missing: the next press waits for those instead of being lost */
-interface Gate { inflight: boolean; landed: boolean; run: Promise<unknown>; /** presses so far: what follows one of them (a pay-out after its close) stops when another has been made since */ n: number; /** the pay-out of a part, while the wallet's window stands open for it: a close of the rest does not wait for that, and takes its place */ waits?: Out; /** the money of parts whose pay-out lost its place that way and was not sent: said with what became of the close that took it */ left?: bigint; /** those of them that were signed and whose answer got lost, with the account as they were made from */ lost?: { amount: bigint; book: PaidFrom }[]; /** what the orders of this page have closed here so far */ filled?: Filled; /** the pay-out of a part that the wallet has signed, until its fate is known: a close waits for none of it, but the next pay-out is reckoned after it */ sent?: Promise<unknown>; /** of the last press: the seat's number after its fill, and its transaction */ seq?: bigint; sig?: string }
+interface Gate { /** the press that is out is a close whose pay-out comes right after it */ goes?: boolean; /** the pay-outs of parts whose wallet was asked, until it is known what became of them: a close can take the place of one, and a wallet that sends by itself sends it all the same */ asked?: Set<Press>; /** the pay-out after a close, until its wallet is asked: a new order goes before it, and the money stays */ yields?: Press; /** what the page reads after a close, still on its way while its money goes out */ reads?: Promise<unknown>; inflight: boolean; landed: boolean; run: Promise<unknown>; /** presses so far: what follows one of them (a pay-out after its close) stops when another has been made since */ n: number; /** the pay-out of a part, while the wallet's window stands open for it: a close of the rest does not wait for that, and takes its place */ waits?: Out; /** the money of parts whose pay-out lost its place that way and was not sent: said with what became of the close that took it */ left?: bigint; /** those of them that were signed and whose answer got lost, with the account as they were made from */ lost?: { amount: bigint; book: PaidFrom }[]; /** what the orders of this page have closed here so far */ filled?: Filled; /** the pay-out of a part that the wallet has signed, until its fate is known: a close waits for none of it, but the next pay-out is reckoned after it */ sent?: Promise<unknown>; /** of the last press: the seat's number after its fill, and its transaction */ seq?: bigint; sig?: string }
 
+/** how long a pay-out waits for a node that does not show the close yet. It starts at the fill, so the seconds that the page once read before it count here */
+const UNSEEN_MS = 16_000;
 interface Out { p: Press; amount: bigint }
 /** the presses that take a position off, or a part of it */
 const CLOSES = new Set(["close", "ask", "settle", "clear", "end"]);
@@ -168,6 +171,9 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const outs = useRef(new WeakMap<Press, bigint>());
   const waitFor = (p: Press, on: boolean) => { const g = gate(), amount = outs.current.get(p); if (on ? amount === undefined || passed.current.has(p) : g.waits?.p !== p) return; g.waits = on ? { p, amount: amount! } : undefined; markWaits(on); };
   const markWaits = (on: boolean) => setWaitsAt((was) => { if (!mine || was.has(mine) === on) return was; const now = new Set(was); if (on) now.add(mine); else now.delete(mine); return now; });
+  const [yieldsAt, setYieldsAt] = useState<ReadonlySet<string>>(new Set());
+  /** never one that a close has taken the place of, nor while money of an earlier pay-out may still be leaving: an order would go beside that close, or count that money */
+  const yieldFor = (p: Press, on: boolean) => { const g = gate(); if (on ? passed.current.has(p) || !!g.asked?.size || !!g.lost : g.yields !== p) return; g.yields = on ? p : undefined; setYieldsAt((was) => { if (!mine || was.has(mine) === on) return was; const now = new Set(was); if (on) now.add(mine); else now.delete(mine); return now; }); };
   /** what an earlier part left behind, once */
   /** the account as a read shows it */
   const paidFrom = (v: SeatView): PaidFrom => ({ equity: v.account.equity, held: heldOf(v), mark: v.core?.market.markPrice ?? 0n, filled: gate().filled });
@@ -180,34 +186,39 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   /** the last word of a press, on the page it was made on or to whoever still shows it. true = its page is gone and it was told there */
   const last = (s: SeatStatus): boolean => { if (here()) { setStatus(s); return false; } return !!of && endAway(of, s); };
 
-  const act = useCallback(async (name: string, f: (p: Press) => Promise<SeatStatus>, done?: Settle, /** it only makes a position smaller */ follows?: boolean): Promise<boolean> => {
+  const act = useCallback(async (name: string, f: (p: Press) => Promise<SeatStatus>, done?: Settle, /** it only makes a position smaller */ follows?: boolean, /** its pay-out comes right after it (thenOut) and reads the chain itself: the page's own reads run beside that and hold it up no longer */ goesOn?: boolean): Promise<boolean> => {
     const p = press(shown(), follows); // at the click, before anything is awaited
     refusal.current = {}; paid.current = false; setMoneyPress(name === "deposit" || name === "withdraw" || name === "remove");
     const isOrder = name === "buy" || name === "sell"; if (isOrder) countStep("order_pressed"); // an order that opens: a close is "close"
     if (!me || (!wallet.signTransaction && !wallet.signAndSendTransaction)) { setStatus({ tone: "bad", text: "Connect a wallet first." }); done?.("failed"); return false; }
     if (!ctx || !at || !cfg) { setStatus({ tone: "bad", text: "This market is still loading. Press again in a moment." }); done?.("failed"); return false; }
     const g = gate();
-    while (g.inflight) { if (g.waits && CLOSES.has(name)) { passed.current.add(g.waits.p); g.left = (g.left ?? 0n) + g.waits.amount; g.waits = undefined; markWaits(false); break; } if (!g.landed) { done?.("failed"); return false; } setBusy(name); await g.run; }
+    /** the order took the place of a pay-out: when it does not fill, that money is still here */ let before = false;
+    while (g.inflight) { if (g.yields && isOrder) { before = true; passed.current.add(g.yields); if (g.waits?.p === g.yields) { g.waits = undefined; markWaits(false); } yieldFor(g.yields, false); break; } if (g.waits && CLOSES.has(name)) { passed.current.add(g.waits.p); yieldFor(g.waits.p, false); g.left = (g.left ?? 0n) + g.waits.amount; g.waits = undefined; markWaits(false); break; } if (!g.landed) { done?.("failed"); return false; } setBusy(name); before = isOrder && !!g.goes; await g.run; }
+    // a pay-out that is signed takes its money whenever it lands: an order that opens counts that money until then, so it does not go
+    if (isOrder && g.sent) { setBusy(null); setStatus({ tone: "bad", text: MONEY_GOING, moved: false }); done?.("failed"); return false; }
+    /** what a refused order says when a pay-out stood back for it */
+    const stays = (text: string): string => { const v = before && !text.includes(MONEY_WAITS) && !text.includes(MONEY_BEHIND) ? liveSeat(place) ?? view : null; return v && v.account.equity > 0n ? `${text} ${CLOSED_STAYS}` : text; };
     if (mine) dropDeposit(mine); // what an earlier load of the page left undone is not said over a new press
     let over = () => {}; const calm = hurry(), run = g.run = new Promise<void>((r) => { over = () => { calm(); r(); }; }); // somebody waits: its reads do not stand in the queue for company
     g.inflight = true; g.landed = false; const turn = ++g.n; g.seq = g.sig = undefined; if (!CLOSES.has(name)) g.left = undefined; /* and any other order or money makes the account from before no measure. A pay-out keeps it for its own step */ if (!CLOSES.has(name) && name !== "withdraw") g.lost = undefined; setBusy(name); say(null);
     try {
       if (!pools.current.has(cfg58!)) { const { pool: p } = await readPool(ctx, cfg); pools.current.set(cfg58!, p); }
-      p.check(); // an earlier press may have been waited for
-      const r = await f(p), s = r.tone === "bad" && CLOSES.has(name) ? { ...r, text: earlier(r.text) } : r; if (!passed.current.has(p)) last(s); else if (!g.inflight && here()) setStatus((was) => (was?.tone === "bad" ? was : s)); /* a close that failed after it keeps the last word */ done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed");
+      g.goes = !!goesOn; p.check(); // an earlier press may have been waited for
+      const r = await f(p), s = r.tone !== "bad" ? r : CLOSES.has(name) ? { ...r, text: earlier(r.text) } : r.unsure ? r : { ...r, text: stays(r.text) }; if (!passed.current.has(p)) last(s); else if (!g.inflight && here()) setStatus((was) => (was?.tone === "bad" ? was : s)); /* a close that failed after it keeps the last word */ done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed");
       if (s.tone !== "good") notePress({ action: `seat:${name}`, msg: s.text, ...refusal.current, level: s.unsure ? "error" : "warn" });
       if (isOrder && s.tone === "good") countStep("order_filled");
       return s.tone === "good"; }
     // what stopped a press is said even on the page that was gone to
-    catch (e) { if (passed.current.has(p)) { done?.(outcomeOf(e)); return false; } const s: SeatStatus = { tone: "bad", text: paid.current && !(e instanceof PressChanged) ? orderNot(whyNot(e), !!shown()) : CLOSES.has(name) ? earlier(whyNot(e)) : whyNot(e), ...(out.current.has(p) ? {} : { moved: false as const }) }; const told = last(s); if (e instanceof PressChanged && !here()) setStatus(told ? { ...s, told: true } : s, presser.current); done?.(outcomeOf(e)); const x = txFailure(e); if (x) notePress({ ...x, action: `seat:${name}`, msg: s.text }); return false; }
-    finally { waitFor(p, false); outs.current.delete(p); if (g.sent === run) g.sent = undefined; if (g.n === turn) { g.inflight = false; if (!g.landed) setBusy(null); } over(); invalidateReads(); await Promise.all([read.mutate(), after()]).catch(() => {}); }
+    catch (e) { if (passed.current.has(p)) { done?.(outcomeOf(e)); return false; } const s: SeatStatus = { tone: "bad", text: paid.current && !(e instanceof PressChanged) ? orderNot(whyNot(e), !!shown()) : CLOSES.has(name) ? earlier(whyNot(e)) : outcomeOf(e) === "unknown" ? whyNot(e) : stays(whyNot(e)), ...(out.current.has(p) ? {} : { moved: false as const }) }; const told = last(s); if (e instanceof PressChanged && !here()) setStatus(told ? { ...s, told: true } : s, presser.current); done?.(outcomeOf(e)); const x = txFailure(e); if (x) notePress({ ...x, action: `seat:${name}`, msg: s.text }); return false; }
+    finally { waitFor(p, false); yieldFor(p, false); outs.current.delete(p); g.asked?.delete(p); if (g.sent === run) g.sent = undefined; if (g.n === turn) { g.inflight = false; if (!g.landed) setBusy(null); } over(); invalidateReads(); const reads = Promise.all([read.mutate(), after()]).catch(() => {}); if (goesOn) g.reads = reads; else await reads; }
   }, [ctx, cfg58, me58, at58, wallet, read, after, view]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** who is told what the wallet gave back for a press: the note of "Deposit and long" keeps the deposit's own signature */
   const signed = useRef(new WeakMap<Press, (r: unknown) => void>());
   /** the wallet, which notes that this press has asked it */
   const watched = (p: Press): typeof wallet => { const halt = () => { if (passed.current.has(p)) throw markNotBroadcast(new PressChanged("You closed more of your position.")); };
-    const note = <A extends unknown[], R>(f: ((...a: A) => Promise<R>) | undefined, /** what comes back is not sent yet */ ours = false) => f && (async (...a: A): Promise<R> => { const sent = (to: "asks" | "has it") => { const g = gate(); if (outs.current.has(p) && !passed.current.has(p)) g.sent = to === "asks" ? undefined : g.run; }; halt(); out.current.add(p); sent("asks"); const r = await f(...a); if (ours) halt(); signed.current.get(p)?.(r); sent("has it"); return r; }); return { ...wallet, signTransaction: note(wallet.signTransaction, true), signAndSendTransaction: note(wallet.signAndSendTransaction) }; };
+    const note = <A extends unknown[], R>(f: ((...a: A) => Promise<R>) | undefined, /** what comes back is not sent yet */ ours = false) => f && (async (...a: A): Promise<R> => { const sent = (to: "asks" | "has it") => { const g = gate(); if (outs.current.has(p) && !passed.current.has(p)) g.sent = to === "asks" ? undefined : g.run; }; halt(); yieldFor(p, false); out.current.add(p); if (outs.current.has(p)) (gate().asked ??= new Set()).add(p); sent("asks"); const r = await f(...a); if (ours) halt(); signed.current.get(p)?.(r); sent("has it"); return r; }); return { ...wallet, signTransaction: note(wallet.signTransaction, true), signAndSendTransaction: note(wallet.signAndSendTransaction) }; };
   const sendTx = async <P extends EnginePlan>(p: Press, label: string, plan: () => Promise<P>) => { const r = await runPlan({ ctx: ctx!, ...p.deps(watched(p), me!), onStatus: (text) => { if (!passed.current.has(p)) say({ tone: "busy", text, ...(asksWallet(text) ? { wallet: true as const } : {}) }); } }, label, plan); if (!passed.current.has(p)) gate().sig = r.signature; return { plan: r.plan as P, signature: r.signature }; };
   const send = async <P extends EnginePlan>(p: Press, label: string, plan: () => Promise<P>) => (await sendTx(p, label, plan)).plan;
   const base = () => ({ ctx: ctx!, pool: pools.current.get(cfg58!)!, wallet: me! });
@@ -324,21 +335,23 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
    * After a close: its money goes on to the wallet, with one approval of the wallet and the exact amount in it. A step of its own, since a close waits for nobody's wallet: it is filled whatever
    * becomes of this one, and what is not signed stays in the account and on the page ("waiting for you"). `held`: the contracts from before the close
    */
-  const thenOut = async (close: () => Promise<boolean>): Promise<boolean> => {
+  const thenOut = async (close: () => Promise<boolean>): Promise<boolean> => { const g = gate(); try { return await outAfter(close); } finally { await g.reads; } }; // done when the page has read again too, as every press is
+  const outAfter = async (close: () => Promise<boolean>): Promise<boolean> => {
     const nth = gate().n + 1, ok = await close(), g = gate(), { seq, sig } = g;
     const was = view ? heldOf(view) : 0n, size = was < 0n ? -was : was; if (ok && !here()) g.left = undefined; if (!ok || !size || !here()) return ok; // gone from the page: no wallet's window out of nowhere, the money is in the portfolio
-    if (g.n !== nth) return ok; // the next press was made while the page still read: that money may stand behind a new position by now
+    if (g.n !== nth) return ok; // the next press was made in between: that money may stand behind a new position by now
     const left = g.left;
     await act("withdraw", async (p) => {
       g.left = left; say({ tone: "busy", text: "Closed. Working out what goes to your wallet…" });
       // what is still open can be closed from here on (`waits`): until the chain is read, with the part's money as the page has worked it out from the fill
       const soon = liveSeat(place), part = !!soon && !sameSize(heldOf(soon), was); if (!part || heldOf(soon!) !== 0n) { outs.current.set(p, (part ? payOut(size, soon!, latest.current?.limitsInput, left) : null) ?? 0n); waitFor(p, true); }
       if (g.sent) { say({ tone: "busy", text: "Closed. The network is still confirming what went to your wallet before…" }); await g.sent; }
+      yieldFor(p, true); // only now: until then a new order would count the money that is still leaving
       let v: SeatView | null = null, none = 0, rules = latest.current?.limitsInput; // the fill moves the pool's rules too: those of the same answer count
       const hear = (r: PoolRead) => { hearPool(r); rules = limitsOfSeat(ctx!, r) ?? rules; };
       // the chain's own state after the fill, never the one that the page worked out by itself. A close that the wallet sent leaves the seat's number as it was: there the slot of its transaction says it
       const slot = seq === undefined && sig ? await slotOfSent(ctx!, sig) : undefined;
-      for (let i = 0; i < 15 && !v; i++) {
+      for (let i = 0, from = Date.now(); (i < 15 || Date.now() - from < UNSEEN_MS) && !v && !passed.current.has(p); i++) {
         if (i) await new Promise((r) => setTimeout(r, 400));
         const x = await readSeatView(ctx!, base().pool, me!, slot ? BigInt(slot) : undefined, hear).catch(() => undefined);
         if (x === null && ++none === 3) { if (here()) await nowIs(null); return { tone: "good", text: "Closed. Nothing is left in this market: what was here is in your wallet." }; }
@@ -364,7 +377,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   };
 
   return {
-    of, view, comes: (qty, px) => { if (!ctx || !view) return null; const was = heldOf(view), size = was < 0n ? -was : was, next = size > 0n ? afterFill(ctx, view, was < 0n, { px, qty: qty < size ? qty : size }) : null; const owed = next ? owedAfter(next) : 0n, out = next && !(owed > 0n && !next.core?.lp) /* only the vault's account says whether a gain is paid */ ? payOut(size, next, it?.limitsInput, closedBefore()) : null; return out === null ? null : { out, owed: qty < size ? 0n : owed }; }, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, knows: key !== undefined, confirmed: async (s) => { if (!ctx) throw new Error("not connected"); return (await ctx.conn.getSignatureStatuses(s, { searchTransactionHistory: true })).value.some((x) => !!x && !x.err && x.confirmationStatus !== "processed"); }, myKey: key?.publicKey ?? null, busy, outWaits: mine !== null && waitsAt.has(mine), status: noted && !status?.more ? null : status, moneyPress,
+    of, view, comes: (qty, px) => { if (!ctx || !view) return null; const was = heldOf(view), size = was < 0n ? -was : was, next = size > 0n ? afterFill(ctx, view, was < 0n, { px, qty: qty < size ? qty : size }) : null; const owed = next ? owedAfter(next) : 0n, out = next && !(owed > 0n && !next.core?.lp) /* only the vault's account says whether a gain is paid */ ? payOut(size, next, it?.limitsInput, closedBefore()) : null; return out === null ? null : { out, owed: qty < size ? 0n : owed }; }, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, knows: key !== undefined, confirmed: async (s) => { if (!ctx) throw new Error("not connected"); return (await ctx.conn.getSignatureStatuses(s, { searchTransactionHistory: true })).value.some((x) => !!x && !x.err && x.confirmationStatus !== "processed"); }, myKey: key?.publicKey ?? null, busy, outWaits: mine !== null && waitsAt.has(mine), yields: mine !== null && yieldsAt.has(mine), status: noted && !status?.more ? null : status, moneyPress,
     enter: (amount, allow, done) => { let why: unknown; const isIn: SeatStatus = { tone: "good", text: amount > 0n ? "Your money is behind your position." : "This browser may trade now." };
       // once the chain has it, it is in, also when no read after it answers
       return act("deposit", async (p) => { let landed = false; const v = await pay(p, amount, allow, () => { landed = true; }).catch((e: unknown) => { why = e; if (!landed || e instanceof PressChanged) throw e; return null; }); return v && amount > 0n && heldOf(v) === 0n ? { tone: "good", text: MONEY_WAITS } : isIn; }, (o) => { done?.(o); if (o === "unknown") lateIn(why, amount, () => { done?.("landed"); return isIn; }); }); },
@@ -396,7 +409,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       const holds = heldOf(v) !== 0n, lacks = (x: SeatView) => lack(x, first.of, first.amount), why = lacks(v); if (why) { if (mine) dropDeposit(mine); return { tone: "bad", text: why }; }
       note(Date.now() + ORDER_WAIT_MS);
       return fill(p, v, w, clock.again(), done, undefined, lacks).then((s) => (paid.current && s.tone === "bad" && !s.unsure ? { ...s, text: orderNot(s.text, holds) } : s), (e) => { if (paid.current && e instanceof PressChanged) throw new PressChanged(orderNot(`No order was sent. ${e.message.replace(" Nothing more was sent.", "")}`, holds)); throw e; }).finally(() => { if (mine) dropDeposit(mine); });
-    }, done, !!w.reduceOnly && !first).finally(() => cash("failed")); return w.reduceOnly ? thenOut(go) : go(); },
+    }, done, !!w.reduceOnly && !first, w.reduceOnly).finally(() => cash("failed")); return w.reduceOnly ? thenOut(go) : go(); },
     far, dropFar: () => setFar(null), byWallet, stuck, under: under.data ?? null,
     close: async (mark, share = 100, sure) => {
       const from = closeFrom(lane && cfg ? lane.state(cfg).prices : [], mark, view?.account.positions[0]?.side === "short", sure);
@@ -409,16 +422,16 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       const before = await freshSeat(); p.holds(heldOf(before));
       const w = wish(before); if (!w) return { tone: "bad", text: "You have no position here." };
       return fill(p, await pay(p, 0n, true), w, clock.again());
-      }, undefined, /* without a key of this browser the wallet is asked for one first: that is not only a close, so it does not follow to another page */ mayTrade));
+      }, undefined, /* without a key of this browser the wallet is asked for one first: that is not only a close, so it does not follow to another page */ mayTrade, true));
     },
     leave: (amount, done) => act("withdraw", async (p) => { gate().lost = undefined; const { plan, signature } = await sendLeave({ ...base(), amount, held: p.held }, (plan, alone) => sendTx(p, alone ? ALONE : "Waiting for your wallet…", plan)).catch((e: unknown) => { if (e instanceof Error && (tooMuchOut(e) || (p.held && e.message === TOO_MUCH_NOW))) e.message = STAYS; throw e; }); if (plan.closes) await keysOf().drop(at58!); await seenOut(signature); return { tone: "good", text: leftText(plan) }; }, done),
     removeKey: (k) => act("remove", async (p) => { const wish = !!view && ownWish(view.seat), { signature } = await sendTx(p, "Waiting for your wallet…", () => planRemoveKey({ ...base(), key: k })); if (key?.publicKey.equals(k)) { await keysOf().drop(at58!); if (here()) setKey(null); } const now = wish ? await seatAfter(ctx!, base().pool, me!, signature).catch(() => null) : null; return { tone: "good", text: `Removed. That device can no longer trade.${now && now.held !== 0n && !now.asked ? ` ${CLOSE_GONE}` : ""}` }; }),
     // it closes all of it, so only of the position that was on the screen: read again for every plan, a repeated one too
     askClose: (worst) => act("ask", async (p) => { let was = 0n; await send(p, "Waiting for your wallet…", async () => { p.holds(was = heldOf(await freshSeat())); return planAskClose({ ...base(), worst }); }); const g = gate(), sent = !!g.sent, { stays, unknown } = parts(g), more = sent ? "" : `${unknown > 0n ? ` ${earlierLost(unknown)}` : ""}${stays > 0n ? ` ${EARLIER_WAITS}` : ""}`; return { tone: "good", text: ASKED + more, was, ...(more ? { more: true as const } : {}) }; }, undefined, true),
-    settleClose: () => thenOut(() => act("settle", async (p) => { const pools = !!view && view.seat.forced && !ownWish(view.seat), both = !!view && view.seat.forced && ownWish(view.seat), { signature } = await sendTx(p, "Waiting for your wallet…", () => planSettleClose(base())).catch((e: unknown) => { const t = whyNotFilled(e, !!view && waitsNear(view.seat, slotHere(view, lane?.slot() ?? null)), pools); throw t === NO_ROOM || t === TOO_FAR ? new Error(t, { cause: e }) : e; }); const x = closeSaid(p.held, await seatAfter(ctx!, base().pool, me!, signature).catch(() => null), pools, both); return { tone: x.bad ? "bad" : "good", text: x.text }; })),
+    settleClose: () => thenOut(() => act("settle", async (p) => { const pools = !!view && view.seat.forced && !ownWish(view.seat), both = !!view && view.seat.forced && ownWish(view.seat), { signature } = await sendTx(p, "Waiting for your wallet…", () => planSettleClose(base())).catch((e: unknown) => { const t = whyNotFilled(e, !!view && waitsNear(view.seat, slotHere(view, lane?.slot() ?? null)), pools); throw t === NO_ROOM || t === TOO_FAR ? new Error(t, { cause: e }) : e; }); const x = closeSaid(p.held, await seatAfter(ctx!, base().pool, me!, signature).catch(() => null), pools, both); return { tone: x.bad ? "bad" : "good", text: x.text }; }, undefined, undefined, true)),
     dropClose: () => act("drop", async (p) => { const { signature } = await sendTx(p, "Waiting for your wallet…", () => planDropClose(base())); return { tone: "good", text: droppedText(await seatAfter(ctx!, base().pool, me!, signature).catch(() => null)) }; }),
-    clear: () => thenOut(() => act("clear", async (p) => { await send(p, "Waiting for your wallet…", () => planOf.clear(base())); return { tone: "good", text: "Cleared away." }; })),
-    end: () => thenOut(() => act("end", async (p) => { await send(p, "Waiting for your wallet…", () => planOf.end(base())); return { tone: "good", text: p.held === 0n ? "The market has ended." : "The market has ended and your position is out." }; })),
+    clear: () => thenOut(() => act("clear", async (p) => { await send(p, "Waiting for your wallet…", () => planOf.clear(base())); return { tone: "good", text: "Cleared away." }; }, undefined, undefined, true)),
+    end: () => thenOut(() => act("end", async (p) => { await send(p, "Waiting for your wallet…", () => planOf.end(base())); return { tone: "good", text: p.held === 0n ? "The market has ended." : "The market has ended and your position is out." }; }, undefined, undefined, true)),
   };
 }
 /** the program lets less go than was asked for: the position needs more behind it by now */
