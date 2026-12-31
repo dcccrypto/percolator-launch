@@ -65,7 +65,7 @@ export function liveTarget(i: LimitsInput) {
   const bookTier = tierOf(bookDepth, c.thr);
   const fresh = reportFresh(c, i.nowSlot);
   const attTier = tierOf(c.repDepth, c.thr);
-  const venueTier = c.venueMode === 0 ? 3 : fresh ? Math.min(attTier, c.attMaxTier) : 0;
+  const venueTier = c.venueMode === 0 ? 3 : fresh ? Math.min(attTier, c.attMaxTier & 3) : 0;
   const tier = Math.min(venueTier, bookTier);
   const signal = tableAt(tier, c.lLaunch, c.lev);
   const stress = stressLevel(c, i.market, i.nowSlot);
@@ -179,7 +179,7 @@ export function limitsView(i: LimitsInput): LimitsView {
     roomBuy: least(min(n > u.usersLong ? n - u.usersLong : 0n, wRoomBuy), capLeft(i, true)), roomSell: least(min(n > u.usersShort ? n - u.usersShort : 0n, wRoomSell), capLeft(i, false)),
     utilBuyBps: uf(u.usersLong), utilSellBps: uf(u.usersShort),
     opensAtSlot: opensAt, ageGateSlotsLeft: opensAt > now ? opensAt - now : 0n,
-    reportFresh: reportFresh(c, now), venueMode: c.venueMode, attestedMaxTier: c.attMaxTier, spreadBps: c.spreadBps,
+    reportFresh: reportFresh(c, now), venueMode: c.venueMode, attestedMaxTier: c.attMaxTier & 3, /* bit 0x80 of that byte is the lock's (lock.ts) */ spreadBps: c.spreadBps,
     wUnits: w, alwaysExitUnits: cover, handoffUnits: babs(tb) - cover, lpLock: i.lpLock ? i.lpLock.ok : null,
   };
 }

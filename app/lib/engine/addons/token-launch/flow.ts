@@ -8,6 +8,8 @@
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
+import { stillUnlocked } from "../views/programs-now";
+import { PlanRefusal } from "../views/lp-withdraw";
 import type { FeedOffer, FeedRead, FeedReply } from "@/lib/feeds/client";
 import { BusyError, feedIsLive, feedProblem, readFeedAccount, startsTooLow } from "@/lib/feeds/client";
 import { EngineRefusal, lookTwice, readAgain, runPlan, type AddonFlowDeps } from "../context";
@@ -36,7 +38,7 @@ export interface TokenLaunchDeps extends OpenDeps {
   onFeed?: (r: FeedRead | null) => void;
   now?: () => number;
 }
-export interface TokenLaunchArgs { mint: string; symbol: string; choices: TokenChoices; /** finish this one instead of making a new market */ resume?: PublicKey; /** the creator was told of the one that is not open yet and wants another market all the same */ another?: boolean }
+export interface TokenLaunchArgs { mint: string; symbol: string; choices: TokenChoices; /** finish this one instead of making a new market */ resume?: PublicKey; /** the creator was told of the one that is not open yet and wants another market all the same */ another?: boolean; /** the page showed the words of a vault without the lock */ saidUnlocked?: boolean }
 export interface TokenLaunchResult { market: string; record: string; state: TradingState; signatures: string[] }
 
 /** how long the page waits for the server, and for a first price, before it stops with a launch that can be finished later */
@@ -356,6 +358,8 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const { ctx } = d, creator = d.wallet.publicKey, on = d.onStage ?? (() => {}), signatures: string[] = [];
   on("check");
   prewarmTxLanding(ctx.conn);
+  const changed = a.saidUnlocked ? await stillUnlocked(ctx) : null; // before the price feed is paid for; planOpen asks again
+  if (changed) throw new PlanRefusal(changed);
   // the server's answer and the wallet's money are read beside the launcher's own settings; what each says is looked at in the same order as before
   const money = () => Promise.all([readWalletQuote(ctx, creator), ctx.conn.getBalance(creator, "confirmed")]);
   const early = a.resume ? null : { quote: d.feed(a.mint, true), money: money() };
@@ -391,7 +395,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   const margins = { imBps: TOKEN_TERMS.imBps, mmBps: TOKEN_TERMS.mmBps, tradeFeeBps: TOKEN_TERMS.tradeFeeBps, maxMoveBps: TOKEN_TERMS.maxMoveBps };
   const chosen = { spreadBps: a.choices.spreadBps, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: a.choices.maxLevX100 }) };
   // the vault is filled only while the token has a price, and the market takes that price in the same transaction. One without the other moves nothing, as long as the market is active: on an ended one the price step does nothing (#4255). The same for a new launch and a finished one
-  const openPlan = (market: PublicKey, rec: PublicKey, relayAt: PublicKey, feed: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, chosen), lpAmount: a.choices.lpAmount, before: [priceNow(env, relayAt, market, feed)] });
+  const openPlan = (market: PublicKey, rec: PublicKey, relayAt: PublicKey, feed: PublicKey) => planOpen(ctx, { creator, market, record: rec, dials: defaultDials(margins, creator, chosen), lpAmount: a.choices.lpAmount, saidUnlocked: a.saidUnlocked, before: [priceNow(env, relayAt, market, feed)] });
   let feedAt = st.feed;
   if (first || st.stage === "made") {
     await noneStopped(d, a, false, !first); // also before a yes to a second market is asked for. A Finish that was given that yes is stopped by it all the same: another tab may have put the money in since
@@ -450,7 +454,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     await goingOn(st, false, async () => { await readyFeed(d, env, a.mint, o, signatures, true); await waitForPrice(d, st.feed!, env.pushFeed); });
   }
   on("open");
-  const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, ...chosen }, { before: [priceNow(env, st.relay!, market, feedAt!)] }).catch(async (e) => {
+  const opened = await openTradingFlow(d, { market, record, creator, lpAmount: a.choices.lpAmount, saidUnlocked: a.saidUnlocked, ...chosen }, { before: [priceNow(env, st.relay!, market, feedAt!)] }).catch(async (e) => {
     // another tab opened it while this one was at it: the chain opens a market once, so nothing was paid here
     const now = await readEnableChain(ctx, market, creator).catch(() => null);
     if (now?.stage === "ready") return { signatures: [], state: now };

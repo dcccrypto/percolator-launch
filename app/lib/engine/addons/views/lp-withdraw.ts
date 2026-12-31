@@ -6,10 +6,12 @@
  * pays or why the program refuses it in plain words, and only then send that same transaction. There is no search for a maximum, no re-test and no state carried between
  * two presses: the amount is whatever the person typed (the "Full balance" button only types the balance in).
  *
+ * The creator's lock (lock.ts): on a locked pool nothing is offered and nothing sent before its end (1056).
+ *
  * Locks: refused 1036 while any holder record is open and the market is ACTIVE, with no time limit; otherwise Core's margin rule (107) and the stress lock (1029) keep part in while the
  * liquidity holds a position. Who holds it back, and what frees it, is worked out in one place for every withdrawal: held.ts.
  */
-import { ComputeBudgetProgram, PublicKey, SystemProgram, Transaction, VersionedTransaction, TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, SYSVAR_CLOCK_PUBKEY, SystemProgram, Transaction, VersionedTransaction, TransactionInstruction } from "@solana/web3.js";
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { STATUS, parseMarket, parsePortfolio, refreshPortfolio, companions, type Market } from "@percolator/lean";
 import type { AddonsContext, AddonFlowDeps } from "../context";
@@ -27,7 +29,8 @@ import { parseOwnedRiskCfg } from "./rc";
 import { ALONE, freeing, readCrowd, wayOf, type By } from "../held";
 import { poolOf } from "../seat/read";
 import { endSlots } from "../seat/way-out";
-import { START_BACK, START_STAYS, START_UNREAD, freeOf, startStays } from "./start-money";
+import { LOCK_START, START_BACK, START_STAYS, START_UNREAD, freeOf, startStays, NO_CLOSE_BUTTON } from "./start-money";
+import { clockSecs, lockDate, lockOf, noticeIx } from "./lock";
 
 const { riskController: RC } = companions;
 type RiskCfg = companions.riskController.RiskCfg;
@@ -52,6 +55,8 @@ export interface LiquidityState {
   recordsOpen: bigint;
   /** held back by open positions right now */
   locked: boolean;
+  /** the program's lock, on a pool that has one (lock.ts). `end`: null = no notice yet. `ended`: by the chain's clock `now`; a clock that was not read (null) has ended nothing */
+  lock?: { end: bigint | null; ended: boolean; now: bigint | null };
   /** what frees it (held.ts): `settles` positions that others left open are settled with it, `left` more stay for the next press; null = nothing holds it back */ by: By | null; settles: number; left: number;
   /** the market has no price any more, and that keeps money in: it may be ended (seat/plans.ts planEndMarket), at once (0) or in so many slots */ end?: bigint;
   /** open, and no price for a day: the starting money is free too (start-money.ts), whether or not somebody has a position */ unpriced?: boolean;
@@ -70,11 +75,12 @@ async function endOf(ctx: AddonsContext, m: Market): Promise<bigint | undefined>
 
 /** Read the cfg, the market, the liquidity, the wallet's USDC account and the wallet's own (SOL) account in ONE batch. Call `invalidateReads()` first when the answer must be newer than the page's shared reads. */
 export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<LiquidityState> {
-  const cfg = parseOwnedRiskCfg(ctx, await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), "risk cfg");
+  const cfgInfo = await ctx.conn.getAccountInfo(a.cfgAddress, "confirmed"), cfg = parseOwnedRiskCfg(ctx, cfgInfo, "risk cfg"), locks = lockOf(cfgInfo!.data);
   const p = ctx.lean.deployment.programs.percolator;
   RC.assertCfgBound(cfg, { percolator: p, dex: ctx.lean.deployment.dex, market: cfg.market, marketId: cfg.marketId });
   const dest = getAssociatedTokenAddressSync(ctx.lean.deployment.quoteMint, a.wallet);
-  const [mktInfo, lpInfo, destInfo] = await ctx.conn.getMultipleAccountsInfo([cfg.market, cfg.lpPortfolio, dest], "confirmed");
+  const [mktInfo, lpInfo, destInfo, clock] = await ctx.conn.getMultipleAccountsInfo([cfg.market, cfg.lpPortfolio, dest, ...(locks ? [SYSVAR_CLOCK_PUBKEY] : [])], "confirmed"); // the chain's clock, only where a lock asks for it
+  const at = locks ? clockSecs(clock?.data) : null, lock = locks ? { end: locks.end, now: at, ended: locks.end !== null && at !== null && at >= locks.end } : undefined;
   let market: Market | null = null;
   if (mktInfo && mktInfo.owner.equals(p)) { try { market = parseMarket(Buffer.from(mktInfo.data)); } catch { market = null; } if (market && market.marketId !== cfg.marketId) market = null; } // only lamports at the address, or closed in place (magic gone), or another market opened there later: not this pool's market
   const pf = lpInfo ? parsePortfolio(Buffer.from(lpInfo.data)) : null, asks = !!market && !!pf && pf.legs.every((l) => l.market.equals(cfg.market) && l.marketId === cfg.marketId) && (pf.legs.length > 0 || lpLockedByRecords(cfg, market.status) || (market.status === STATUS.WINDDOWN && market.activeLegs > 0n));
@@ -84,7 +90,7 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
   const now = way?.book ?? pf, status = market ? market.status : null, old = market?.status === STATUS.ACTIVE ? await endOf(ctx, market).catch(() => undefined) : undefined, end = by === "end" ? old : undefined;
   return {
     market: cfg.market, cfgAddress: a.cfgAddress, lpAuth: cfg.lpAuth, status, statusName: market ? market.statusName : "not found",
-    recordsOpen: cfg.rcLong + cfg.rcShort, locked: way ? way.locked : lpLockedByRecords(cfg, market?.status ?? null), by, settles: way?.who.length ?? 0, left: way?.left ?? 0, ...(end !== undefined ? { end } : {}), ...(old === 0n ? { unpriced: true } : {}), ...(way?.cut ? { cut: way.cut } : {}), steps: way?.steps ?? [],
+    recordsOpen: cfg.rcLong + cfg.rcShort, locked: way ? way.locked : lpLockedByRecords(cfg, market?.status ?? null), by, ...(lock ? { lock } : {}), settles: way?.who.length ?? 0, left: way?.left ?? 0, ...(end !== undefined ? { end } : {}), ...(old === 0n ? { unpriced: true } : {}), ...(way?.cut ? { cut: way.cut } : {}), steps: way?.steps ?? [],
     book: pf && now ? {
       address: cfg.lpPortfolio, capital: now.capital + (way?.pays ?? 0n), lockedMm: now.totalLockedMm, positions: now.legs.filter((l) => l.sideName !== "flat").length,
       pendingPnl: way?.claims ? 0n : now.legs.reduce((s, l) => s + l.posPnl, 0n), markets: pf.legs.map((l) => l.market),
@@ -94,7 +100,7 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
 }
 /** what the page offers for it, the next one first: `settle` as often as somebody is left, `end` once a day has gone by without a price */
 export type LpStep = "end" | "settle" | "withdraw";
-export const lpWays = (st: Pick<LiquidityState, "locked" | "left" | "end" | "book" | "by">): LpStep[] => [...(st.end === 0n ? ["end" as const] : []), ...(st.left > 0 ? ["settle" as const] : !st.locked && !!st.book && st.book.capital > 0n ? ["withdraw" as const] : [])];
+export const lpWays = (st: Pick<LiquidityState, "locked" | "left" | "end" | "book" | "by" | "lock">): LpStep[] => (st.lock && !st.lock.ended ? [] : [...(st.end === 0n ? ["end" as const] : []), ...(st.left > 0 ? ["settle" as const] : !st.locked && !!st.book && st.book.capital > 0n ? ["withdraw" as const] : [])]);
 
 /**
  * The ONE instruction list of a withdrawal: the wallet's USDC account created if missing (idempotent), the liquidity's own positions brought up to date (Core wants that in the
@@ -135,6 +141,7 @@ export async function planSettleOthers(ctx: AddonsContext, a: { cfgAddress: Publ
 /** program code -> what to tell the person. Nothing was withdrawn when one of these shows. */
 export const REFUSALS: Record<number, string> = {
   1036: "This vault is held back while anyone has an open position on this market, however small. There is no time limit: it frees when they have closed.",
+  1056: "This vault is locked until 7 days after its creator's public notice.",
   1029: "The market has to keep part of its vault as cover for the positions it has open, so that much cannot leave. Try a smaller amount, or wait until positions close.",
   1028: "Only the wallet that owns this market's vault can withdraw from it. Connect that wallet.",
   106: "The market's price is too old right now. Try again after the next price update.",
@@ -308,6 +315,7 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   if (a.amount <= 0n) return { kind: "refused", code: null, text: "Choose an amount above zero." };
   if (a.amount >= 2n ** 64n) return { kind: "refused", code: null, text: "That amount is too large." };
   if (!st.lpAuth.equals(owner)) return { kind: "refused", code: 1028, text: refusalText(1028) };
+  if (st.lock && !st.lock.ended) return { kind: "refused", code: 1056, text: refusalText(1056) };
   if (a.startOf && st.book && startStays(st)) {
     const start = await a.startOf(st.book.address.toBase58(), owner.toBase58()), free = freeOf(st, start);
     if (a.amount > free) return { kind: "refused", code: null, text: start === null ? START_UNREAD : `${START_STAYS} ${free > 0n ? `${usdc(free)} is above it.` : "Nothing is above it now."} Nothing was sent.` };
@@ -333,16 +341,28 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
 
 // ------------------------------------------------------------------ what the page says about the lock
 /** one plain line on whether the liquidity is held back right now, and when that ends */
-export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & Partial<Pick<LiquidityState, "by" | "left" | "settles">>): string {
+export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & Partial<Pick<LiquidityState, "by" | "left" | "settles" | "lock">>): string {
+  if (st.lock && !st.lock.ended) return st.lock.end === null ? "Locked: you can take nothing out until 7 days after you give public notice." : `Notice given. You can take nothing out before ${lockDate(st.lock.end)}.`;
   const n = (st.left ?? 0) + (st.settles ?? 0), many = `Settle them first, up to ${ALONE} at a time. Then all of it is free.`;
   if (st.status === null) return "This market is closed. A press tests the withdrawal first and says what the network answers.";
   if (st.by === "unread") return "Not everybody's position here could be read, so it is not known yet what is free. This page looks again in a minute.";
   if (st.left) return st.status === STATUS.ACTIVE ? `Nobody has a position here any more, but ${n} finished ones are still on the books. ${many}` : `This market is ending, and your vault is cover for ${n} positions that others left open. ${many}`;
   if (st.locked && st.by === "keeper") return "Held back by a position whose owner owes more than they have. It frees within minutes, once that position is closed.";
+  if (st.locked && st.lock) return `Held back while anyone has an open position here. Trading has ended, so no new ones open. It frees when these are closed: ${NO_CLOSE_BUTTON}.`;
   if (st.locked) return "Held back while anyone has an open position here, however small. There is no time limit: it frees within minutes of the last one closing.";
   if (st.settles && st.status !== STATUS.ACTIVE) return "This market is ending. What others left open is settled with your withdrawal.";
   if (st.status !== STATUS.ACTIVE) return st.by === null ? "This market is ending. All of the vault is free." : "This market is ending. Part of the vault can stay as cover until its positions are settled.";
+  if (st.lock) return "Trading has ended here and nobody has a position. All of the vault is free.";
   return "Nobody has a position here now. As soon as someone opens one, all of the vault is held back until they close.";
 }
+/** the notice (lock.ts, op 24), signed by the creator. The program refuses a second one and a pool without a lock (1058): the test run says it before anything is sent */
+export async function planNotice(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan> {
+  const prog = ctx.dep.risk?.program;
+  if (!prog) throw new PlanRefusal("This deployment has no risk controller program.");
+  return { label: "give notice", signers: [], instructions: [noticeIx(prog, { cfg: a.cfgAddress, creator: a.wallet })] };
+}
+
+/** the same for a pool with the program's lock (LOCK_START) */
+export const lockedDepositLine = `${LOCK_START} That covers gains and money added later too. After that date you can take your vault's money out whenever nobody has an open position on the market.`;
 /** what the opening form tells the creator BEFORE any deposit */
 export const beforeDepositLine = `${START_STAYS} ${START_BACK} Above that, you can take your vault's money out whenever nobody has an open position on the market. While someone does, all of it stays in, with no time limit. Records left behind by finished positions can hold it a few minutes longer.`;

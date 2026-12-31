@@ -3,9 +3,10 @@
  * Display only. A figure that is not known says nothing here: no notice is made from a guess.
  */
 
+import { lockDate } from "./lock";
 export interface OwnerFacts {
   positions: readonly { market: string; name: string; side: "long" | "short"; health: "ok" | "near" | "liquidatable" | "unknown" | null }[];
-  markets: readonly { market: string; name: string; ended: boolean; /** the wallet's money is the pool */ pool: boolean; /** money of theirs in it with no position, atoms */ idle: bigint; hasPosition: boolean }[];
+  markets: readonly { market: string; name: string; ended: boolean; /** the wallet's money is the pool */ pool: boolean; /** that pool has the program's lock (lock.ts) */ lock?: { end: bigint | null }; /** money of theirs in it with no position, atoms */ idle: bigint; hasPosition: boolean }[];
   fees: readonly { market: string; name: string; claimable: bigint }[];
   buffers: readonly { market: string; name: string; ready: boolean }[];
   /** closed by somebody else, in the words of the order box (hooks/lean/addons/useClosedUnder.ts) */ closed?: readonly { market: string; name: string; text: string }[];
@@ -23,7 +24,7 @@ export function ownerNotices(f: OwnerFacts): OwnerNotice[] {
     out.push({ id: `liq-${p.market}`, tone: "warn", href: `/trade/${p.market}`, text: p.health === "near" ? `${p.name} ${p.side} is close to liquidation` : `${p.name} ${p.side} can be liquidated now` });
   for (const c of f.closed ?? []) out.push({ id: `closed-${c.market}`, tone: "warn", href: `/trade/${c.market}`, text: `${c.name}: ${c.text}` });
   for (const m of f.markets) if (m.ended && (m.hasPosition || m.pool || m.idle >= NOTICE_FLOOR))
-    out.push({ id: `end-${m.market}`, tone: "warn", href: m.pool ? `/my-markets/${m.market}` : `/trade/${m.market}`, text: `${m.name} has ended: take your money out` });
+    out.push({ id: `end-${m.market}`, tone: "warn", href: m.pool ? `/my-markets/${m.market}` : `/trade/${m.market}`, text: m.pool && m.lock && !m.hasPosition && m.idle < NOTICE_FLOOR ? `${m.name} has ended: ${m.lock.end === null ? "give notice to take your vault out 7 days later" : `your vault can be taken out from ${lockDate(m.lock.end)}`}` : `${m.name} has ended: take your money out` });
   for (const x of f.fees) if (x.claimable >= NOTICE_FLOOR) out.push({ id: `fee-${x.market}`, tone: "act", href: `/my-markets/${x.market}`, text: `${usd(x.claimable)} of fees to claim in ${x.name}` });
   for (const b of f.buffers) if (b.ready) out.push({ id: `buf-${b.market}`, tone: "act", href: "/stake", text: `Your stake in ${b.name}'s insurance fund can be withdrawn` });
   for (const m of f.markets) if (!m.ended && !m.hasPosition && m.idle >= NOTICE_FLOOR) out.push({ id: `idle-${m.market}`, tone: "act", href: "/portfolio#positions", text: `${usd(m.idle)} waits in ${m.name}` });

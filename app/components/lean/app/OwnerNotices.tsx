@@ -26,7 +26,7 @@ const Bell: FC = () => {
   const named = useNamed(ctx, items, [...(buffers.data?.rows ?? []).map((x) => x.pool.market.toBase58()), ...earned.map((e) => e.market.toBase58()), ...closed.map((c) => c.it.address.toBase58())]);
   const list = ownerNotices({
     positions: (p.rows ?? []).map((r) => ({ market: r.key, name: r.item ? named(r.key).name : r.name, side: r.side, health: r.health?.status ?? null })),
-    markets: (items ?? []).map((it) => { const k = it.address.toBase58(); return { market: k, name: named(k).name, ended: it.status !== undefined && it.status !== STATUS.ACTIVE, pool: isLpAuth(it, wallet) && holdsLiquidity(it), idle: it.seat ? seatWorth(it.seat.account) : 0n, hasPosition: !!it.position || !!p.rows?.some((r) => r.key === k) }; }),
+    markets: (items ?? []).map((it) => { const k = it.address.toBase58(); return { market: k, name: named(k).name, ended: it.status !== undefined && it.status !== STATUS.ACTIVE, pool: isLpAuth(it, wallet) && holdsLiquidity(it), lock: it.lock, idle: it.seat ? seatWorth(it.seat.account) : 0n, hasPosition: !!it.position || !!p.rows?.some((r) => r.key === k) }; }),
     fees: earned.map((e) => ({ market: e.market.toBase58(), name: named(e.market.toBase58()).name, claimable: e.claimable })),
     buffers: (buffers.data?.rows ?? []).map((s) => ({ market: s.pool.market.toBase58(), name: named(s.pool.market.toBase58()).name, ready: offered.has(s.address.toBase58()) })),
     closed: closed.map(({ it, under }) => { const k = it.address.toBase58(), n = named(k); return { market: k, name: n.name, text: underLine(it, under, n.per) }; }),

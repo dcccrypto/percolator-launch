@@ -21,7 +21,7 @@ import { planCrankRc } from "@/lib/engine/addons/views/rc";
 import { readLimitsInput } from "@/lib/engine/addons/views/rc";
 import { depositUnclear, openTradingFlow, REFILL_BUSY, type EnableArgs } from "@/lib/engine/addons/views/enable";
 import { moneyToast } from "@/components/lean/addons/money-toast";
-import { planSettleOthers, withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
+import { planNotice, planSettleOthers, withdrawPress, type PressOutcome } from "@/lib/engine/addons/views/lp-withdraw";
 import { planEndMarket } from "@/lib/engine/addons/seat/plans";
 import { readStart } from "@/lib/engine/addons/views/start-money";
 import { outcomeOf, type Settle } from "@/hooks/lean/useTypedAmount";
@@ -54,6 +54,8 @@ export interface MarketLimitsData {
   lpWithdraw: (a: { cfgAddress: PublicKey; amount: bigint }, settle?: Settle) => Promise<void>;
   /** "End the market": it has had no price for a day, and that keeps the liquidity in (one wallet prompt; it ends for everybody) */
   endMarket?: (cfgAddress: PublicKey) => Promise<void>;
+  /** the public notice on a locked pool (views/lock.ts): in 7 days trading ends and the creator can withdraw. Cannot be taken back */
+  giveNotice?: (cfgAddress: PublicKey) => Promise<void>;
   /** positions that others left behind and that keep the liquidity in: as many as one transaction takes */
   settleOthers?: (cfgAddress: PublicKey) => Promise<void>;
   lpResults: readonly LpResult[];
@@ -149,6 +151,7 @@ export function useMarketLimits(ctx: AddonsContext | null, owner: PublicKey | nu
     updateFunding: (cfg) => run("update funding", cfg, (d) => crankRelayFlow(d, cfg), undefined, (r) => ((r as { landed?: boolean }).landed ? "Funding updated" : "No update was due yet. It goes through when the price or the funding is due.")),
     enableTrading: (a, settle) => run("enable trading", a.market, (d) => told(a.refill ? "Add to your vault" : "Finish opening", openedText(a.refill), d, async (s) => { const r = await openTradingFlow(s, a); return { signature: r?.signatures?.[0], ...r }; }, (e) => depositUnclear(a.market) && !(e instanceof Error && e.message === REFILL_BUSY)), settle, "Trading is open").finally(() => { invalidateReads(); setPressCount((n) => n + 1); }),
     endMarket: (cfgAddress) => run("end the market", cfgAddress, (d) => told("End the market", "The market has ended. Now withdraw.", d, (s) => runPlan(s, "Approve it in your wallet: the market ends for everybody.", () => planEndMarket(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "The market has ended. Now withdraw.").finally(() => setPressCount((n) => n + 1)),
+    giveNotice: (cfgAddress) => run("give notice", cfgAddress, (d) => told("Give notice", "Notice given. The 7 days have started.", d, (s) => runPlan(s, "Approve it in your wallet: the 7 days start, and this cannot be taken back.", () => planNotice(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "Notice given. The 7 days have started.").finally(() => { invalidateReads(); setPressCount((n) => n + 1); }),
     settleOthers: (cfgAddress) => run("settle open positions", cfgAddress, (d) => told("Settle open positions", "Settled. The page shows what is left.", d, (s) => runPlan(s, "Settling what others left open…", () => planSettleOthers(s.ctx, { cfgAddress, wallet: s.wallet.publicKey }))), undefined, "Settled. The page shows what is left.").finally(() => setPressCount((n) => n + 1)),
     lpResults, pressCount, dismissLpResult: (id) => setLpResults((r) => r.filter((x) => x.id !== id)),
     lpWithdraw: async (a, settle) => {
