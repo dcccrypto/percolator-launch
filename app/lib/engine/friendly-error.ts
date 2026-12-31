@@ -27,11 +27,15 @@ const sol = (s: string, up = false): string => { const n = Number(s) * 1e4; retu
 /** the node's own words for a transaction it did not take, with no number of ours in them: raw JSON and a program's address */
 const RAW_FAILURE = /InstructionError|Error processing Instruction \d/;
 /** what wallets say when the person closes or refuses their window */
-const DECLINED = /^\s*(?:user rejected the request|user denied|user exited the modal before submitting|transaction (?:cancell?ed|was rejected)|rejected by user)/i;
+const DECLINED = /^\s*(?:(?:the )?user rejected the request|user denied|user exited the modal before submitting|transaction (?:cancell?ed|was rejected)|rejected by user)/i;
+/** The whole of what Solflare, and wallets like it, say for a request that was refused, and for one it never showed because another window of it is still open (lib/v22/sign-guard.ts) */
+const CANCELLED = /^\s*cancell?ed\.?\s*$/i;
+export const CANCELLED_TEXT = "Cancelled in your wallet. If it showed you nothing, another window of it may still be open.";
 
 export function friendlyRpcError(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
   if (DECLINED.test(m)) return "You declined in your wallet.";
+  if (CANCELLED.test(m)) return CANCELLED_TEXT;
   if (NO_CLUSTER_ANSWER.test(m)) return "The network is busy.";
   const s = SHORT_SOL.exec(m);
   if (s) return `Not enough SOL for the network fee: you have ${sol(s[1])}, this needs about ${sol(s[2], true)}.${isDevnetCluster() ? " Get free test SOL on the Faucet page." : ""}`;
