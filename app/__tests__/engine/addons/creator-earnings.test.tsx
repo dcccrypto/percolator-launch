@@ -161,4 +161,23 @@ describe("creator fees on My markets", () => {
     await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toContain("You declined in your wallet."));
     expect(screen.getByTestId("earnings-said-all").textContent).toBe("$1.00 arrived in a second test USDC account of your wallet. The balance this site shows does not count it. You declined in your wallet.");
   });
+  it("one market that cannot be read, and the read after it leaves it out: it is not said to be paid", async () => {
+    const list = [of(1_000_000n, 0n)];
+    unreadable.add(rec(list[0]!));
+    reads.push(at(list), new Map());
+    run.mockImplementation(builds);
+    render(<Page list={list} />); fireEvent.click(screen.getByTestId(`earnings-claim-${id(list[0]!)}`));
+    await waitFor(() => expect(screen.getByTestId(`earnings-said-${id(list[0]!)}`).textContent).toContain("Not sent: 1 market."));
+    expect(screen.getByTestId(`earnings-said-${id(list[0]!)}`).textContent).not.toContain("paid to you already");
+  });
+  it("one after the other: a read that works between two that do not starts the count again, and the first reason is the one said", async () => {
+    const list = [of(1_000_000n, 0n), of(1_000_000n, 0n), of(1_000_000n, 0n), of(1_000_000n, 0n)];
+    unreadable.add(rec(list[0]!)); unreadable.add(rec(list[2]!));
+    reads.push(at(list), at(list, (e) => (rec(e) === rec(list[1]!) || rec(e) === rec(list[3]!) ? paid(e) : {})));
+    run.mockImplementation(builds);
+    render(<Page list={list} />); fireEvent.click(screen.getByTestId("earnings-claim-all"));
+    await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toContain("Not sent: 2 other markets."));
+    expect(built).toEqual([rec(list[1]!), rec(list[3]!)]);
+    expect(screen.getByTestId("earnings-said-all").textContent).not.toContain("a plan could not be made");
+  });
 });

@@ -111,7 +111,7 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
           }
         } // the same here, one approval each
       }
-      if (error) { const now = await paidBy().catch(() => null); if (now && due.every((e) => !now.get(e.market.toBase58())?.claimable)) error = null; }
+      if (error) { const now = await paidBy().catch(() => null); if (now && due.every((e) => now.get(e.market.toBase58())?.claimable === 0n)) error = null; /* a market the read left out is not known, not paid */ }
     } catch (e) { error = e; t.step(CHECKING); }
     let paid = 0n, fresh: Map<string, Earnings> | undefined;
     for (let tries = 0; before && tries < 3; tries++) {

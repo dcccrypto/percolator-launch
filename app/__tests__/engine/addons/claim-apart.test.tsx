@@ -77,4 +77,29 @@ describe("Claim all", () => {
     await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toContain("Not sent: 4 markets."));
     expect(together).not.toHaveBeenCalled(); expect(step).not.toHaveBeenCalled(); expect(asked).toHaveLength(2);
   });
+  it("together: a market that cannot be read, and the read after it leaves it out: it is said not sent, not passed over", async () => {
+    const list = [of(), of(), of()]; distinct(list);
+    unreadable.add(list[1]!.record.toBase58());
+    const after = paidOn(list, [list[0]!, list[2]!]); after.delete(list[1]!.market.toBase58());
+    reads.push(all(list), after);
+    render(<Page list={list} />); fireEvent.click(screen.getByTestId("earnings-claim-all"));
+    await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toContain("$4.00 arrived."));
+    expect(screen.getByTestId("earnings-said-all").textContent).toContain("Not sent: 1 other market.");
+  });
+  it("together: a read that works between two that do not starts the count again", async () => {
+    const list = [of(), of(), of(), of()], accounts = distinct(list);
+    unreadable.add(list[0]!.record.toBase58()); unreadable.add(list[2]!.record.toBase58());
+    reads.push(all(list), paidOn(list, [list[1]!, list[3]!]));
+    render(<Page list={list} />); fireEvent.click(screen.getByTestId("earnings-claim-all"));
+    await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toContain("Not sent: 2 other markets."));
+    expect(signedTogether()).toEqual([accounts[1], accounts[3]]);
+  });
+  it("plans that make the same account, and a market that cannot be read: that one is not asked again", async () => {
+    const list = [of(), of(), of()], account = k(); for (const e of list) once.set(e.record.toBase58(), account);
+    unreadable.add(list[2]!.record.toBase58());
+    reads.push(all(list), paidOn(list, [list[0]!, list[1]!]));
+    render(<Page list={list} />); fireEvent.click(screen.getByTestId("earnings-claim-all"));
+    await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toContain("Not sent: 1 other market."), { timeout: 8_000 });
+    expect(run).toHaveBeenCalledTimes(2); expect(together).not.toHaveBeenCalled();
+  }, 12_000);
 });
