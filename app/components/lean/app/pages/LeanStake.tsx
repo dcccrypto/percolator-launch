@@ -46,6 +46,7 @@ function useFundHistory(funds: readonly Fund[] | undefined) {
   return { data: r.data, unknown: !base || (!r.data && !!r.error) };
 }
 
+const CENT = 10_000n;
 type Item = Parameters<typeof StatusBadge>[0]["it"];
 interface Row { v: Fund; id: string; name: string; mint: string | null; asset?: string | null; ended: boolean; item: Item; /** undefined = on its way */ mine: bigint | null | undefined; week: Week | undefined; yearly: number | null }
 interface VaultRow { id: string; name: string; mint: string | null; asset?: string | null; size: bigint | null; ended: boolean; who: "you" | "creator" | "other"; owner: string; item: Item }
@@ -82,6 +83,8 @@ export default function LeanStake() {
     { id: "go", label: "", phone: "end", cell: (r) => <Button size="s" kind={r.v.shut ? "quiet" : "plain"} data-testid="fund-open" onClick={() => setOpen(r.id)}>{r.v.shut ? "Open" : "Stake"}</Button> },
   ];
   const chosen = rows?.find((r) => r.id === open);
+  // a fund with less than a cent in it, and nothing of this wallet's, waits behind a press under the list. Where all of them are like that there is nothing to put aside
+  const [small, setSmall] = useState(false), full = rows?.filter((r) => r.v.money >= CENT || (r.mine ?? 0n) > 0n), away = rows && full!.length ? rows.length - full!.length : 0;
 
   // the vaults of the same list: what each holds and whose it is. Largest first, an ended market's last
   const vaults: VaultRow[] | undefined = items?.flatMap((it): VaultRow[] => {
@@ -105,7 +108,8 @@ export default function LeanStake() {
           : <BufferStakes ctx={ctx} wallet={wallet} balance={account.tokenBalance} named={named} heading="Your stakes" empty={<Card title="Your stakes" testid="stake-mine-none" pad><p className="text-soft">You have no stake in an insurance fund yet.</p></Card>} />}
         <Card title={<>Insurance funds <Help label="how a fund works" testid="stake-fine">{FUND_FINE}</Help></>} testid="stake-funds">
           {(read.error && !read.data) || (m.error && !items) ? <p data-testid="stake-error" className="px-3 pb-3 text-warn">The insurance funds could not be read. Trying again.</p>
-            : <DataTable label="Insurance funds" rows={rows} columns={cols} rowKey={(r) => r.id} rowTestid="fund-row" rowProps={(r) => ({ "data-market": r.id })} onRow={(r) => setOpen(r.id)} loading={3}
+            : <DataTable label="Insurance funds" rows={away && !small ? full : rows} columns={cols} rowKey={(r) => r.id} rowTestid="fund-row" rowProps={(r) => ({ "data-market": r.id })} onRow={(r) => setOpen(r.id)} loading={3}
+                foot={away ? <Button size="s" kind="quiet" className="-ml-2.5" data-testid="fund-small" aria-expanded={small} onClick={() => setSmall((v) => !v)}>{small ? "Hide" : "Show"} {away} {away === 1 ? "fund" : "funds"} with less than $0.01</Button> : undefined}
                 empty={<Empty testid="stake-none" title="No market has an insurance fund yet." action={<ButtonLink href="/create" size="s">Launch a market</ButtonLink>} />} />}
           {read.data?.unread ? <p data-testid="stake-unread" className="px-3 pb-3 text-label text-warn">Some insurance funds could not be read. Trying again.</p> : null}
           {rows?.length ? <p data-testid="stake-past" className="border-t border-line px-3 py-2 text-label text-soft">Yearly is the past 7 days, not a promise.<span className="ml-1 inline-flex align-middle"><Help label="how the yearly figure is made">{PAST_SAYS} A market younger than 7 days has none.</Help></span></p> : null}

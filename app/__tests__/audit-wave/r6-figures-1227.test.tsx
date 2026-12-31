@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 /** Figures on the pages against what the programs do (review of 27 Dec, round 6). The same against the real programs: r6-figures-1227.it.test.ts. Numbers are written out on purpose */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SWRConfig } from "swr";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { SIDE, STATUS, claimable, type Market, type Portfolio } from "@percolator/lean";
@@ -108,6 +108,14 @@ describe("9, 10, 13: the Stake page", () => {
     // half of it is asked for: only that half is capped. And after a loss the cap is above the worth
     await show({ request: { shares: 250n * U, most: 250n * U, unlockSlot: 1_100n } }); expect(text("fund-mine")).toBe("$505.00"); cleanup();
     await show({ request: { shares: 500n * U, most: 600n * U, unlockSlot: 1_100n } }); expect(text("fund-mine")).toBe("$510.00");
+  });
+  it("a fund with less than a cent stands behind a press, unless this wallet has something in it; where every fund is like that they all stand in the list", async () => {
+    const [big, used, own] = [market, key(), key()], fund = (m: PublicKey, money: bigint) => ({ market: m, money, shareBps: 1_600n, payer: null, withdrawDelaySlots: 1_000n, cooldownSlots: 0n, shut: null }), listed = () => screen.queryAllByTestId("fund-row").map((r) => r.dataset.market);
+    h.items = [big, used, own].map((address) => ({ ...token(), address })); h.funds = [fund(big, 200n * U), fund(used, 9_999n), fund(own, 9_998n)];
+    h.stakes = [{ ...stake(null), pool: { ...pool(9_998n), market: own }, worth: 5_000n }];
+    fresh(<LeanStake />); await waitFor(() => expect(listed()).toEqual([big, own].map(String))); expect(text("fund-small")).toBe("Show 1 fund with less than $0.01");
+    fireEvent.click(screen.getByTestId("fund-small")); expect(listed()).toEqual([big, used, own].map(String)); expect(text("fund-small")).toBe("Hide 1 fund with less than $0.01"); fireEvent.click(screen.getByTestId("fund-small")); expect(listed()).toHaveLength(2); cleanup();
+    h.funds = [fund(used, 9_999n)]; h.stakes = []; fresh(<LeanStake />); await waitFor(() => expect(listed()).toEqual([String(used)])); expect(screen.queryByTestId("fund-small")).toBeNull();
   });
   it("\"Withdraw takes\" is the longer of the two times", async () => {
     await show({}); const cool = text("fund-wait"); cleanup(); await show({ delay: 6_000n, cool: 0n }); expect(text("fund-wait")).toBe(cool); cleanup(); await show({ delay: 1_000n, cool: 0n }); expect(text("fund-wait")).not.toBe(cool);
