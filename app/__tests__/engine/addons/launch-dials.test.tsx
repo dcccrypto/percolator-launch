@@ -149,3 +149,37 @@ describe("how much traders can hold, in words", () => {
     expect(text("launch-ladder-why")).not.toContain("15 minutes");
   });
 });
+
+/** asked for by David: the dial takes its middle once, at the press, so a page that moves under a still hand changes no value */
+describe("the page moves under a hand that holds the dial", () => {
+  /** the dial stands 30 px higher while the warning is there */
+  const shifting = (el: HTMLElement) => { el.getBoundingClientRect = () => { const top = screen.queryByTestId("launch-thin") ? -30 : 0; return { left: 0, top, width: 176, height: 176, right: 176, bottom: 176 + top, x: 0, y: top, toJSON: () => ({}) }; }; return el; };
+  const n = LIQUIDITY_STOPS.length - 1, over = at(11 / n);
+  it("mouse: a drag over the limit keeps its value while the hand is still, and goes on from there", () => {
+    const now = open({ depth: 200_000 }), k = shifting(knob("dial-liquidity"));
+    fireEvent.pointerDown(k, { ...mouse, ...at(0.1) }); fireEvent.pointerMove(k, { ...mouse, ...at(0.4) }); fireEvent.pointerMove(k, { ...mouse, ...over }); expect(screen.getByTestId("launch-thin")).toBeTruthy();
+    const taken = now().lpAmount; expect(taken).toBe(BigInt(LIQUIDITY_STOPS[11]!) * U);
+    for (let i = 0; i < 4; i++) { fireEvent.pointerMove(k, { ...mouse, ...over }); expect(now().lpAmount).toBe(taken); }
+    fireEvent.pointerMove(k, { ...mouse, ...at(9 / n) }); expect(now().lpAmount).toBe(BigInt(LIQUIDITY_STOPS[9]!) * U);
+    fireEvent.pointerUp(k, mouse);
+  });
+  it("the next press takes the dial where it then is", () => {
+    const now = open({ depth: 200_000 }), k = sized(knob("dial-liquidity"));
+    fireEvent.pointerDown(k, { ...mouse, ...at(9 / n) }); fireEvent.pointerUp(k, mouse);
+    k.getBoundingClientRect = () => ({ left: 0, top: -30, width: 176, height: 176, right: 176, bottom: 146, x: 0, y: -30, toJSON: () => ({}) });
+    const p = at(9 / n); fireEvent.pointerDown(k, { ...mouse, clientX: p.clientX, clientY: p.clientY - 30 }); expect(now().lpAmount).toBe(BigInt(LIQUIDITY_STOPS[9]!) * U);
+  });
+  it("a finger and the keys read no place on the screen", () => {
+    const now = open({ depth: 200_000 }), k = shifting(knob("dial-liquidity"));
+    fireEvent.pointerDown(k, { ...touch, clientX: 20, clientY: 90 }); fireEvent.pointerMove(k, { ...touch, clientX: 130, clientY: 90 }); const taken = now().lpAmount;
+    expect(screen.getByTestId("launch-thin")).toBeTruthy(); fireEvent.pointerMove(k, { ...touch, clientX: 130, clientY: 60 }); expect(now().lpAmount).toBe(taken); fireEvent.pointerUp(k, touch);
+    fireEvent.keyDown(k, { key: "End" }); const most = now().lpAmount; fireEvent.keyDown(k, { key: "End" }); expect(now().lpAmount).toBe(most);
+  });
+  it("the warning's place is kept free while there is nothing to warn of", () => {
+    open({ depth: 200_000 }); const room = screen.getByText(/^Too much for this token/);
+    expect(room.className).toContain("invisible"); expect(room.getAttribute("aria-hidden")).toBe("true"); expect(screen.queryByTestId("launch-thin")).toBeNull();
+    fireEvent.keyDown(knob("dial-liquidity"), { key: "End" });
+    expect(screen.getByTestId("launch-thin")).toBe(room); expect(room.className).not.toContain("invisible"); expect(room.getAttribute("aria-hidden")).toBeNull();
+  });
+  it("and there is none where nothing can be warned of", () => { open({ depth: null }); expect(screen.queryByText(/^Too much for this token/)).toBeNull(); });
+});

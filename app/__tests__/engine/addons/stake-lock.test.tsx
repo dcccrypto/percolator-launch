@@ -39,7 +39,17 @@ describe("a stake in a lock, in the panel", () => {
   it("says who holds it and until when, offers no withdrawal, and asks no history", async () => {
     for (const c of [ctx, ours]) { h.stakes = [stake(200n, LOCKED)]; show(c); expect(await said()).toBe("Held by the program until the market has ended and is settled, or until 7 days after a public notice and nobody has a position."); expect(screen.getByTestId("buffer-worth").textContent).toContain("$200.00"); await settled(); for (const b of ["ask", "take", "keep", "deposit"]) expect(screen.queryByTestId(`buffer-${b}`)).toBeNull(); expect(h.asked).toBe(0); expect(document.body.textContent).not.toMatch(/rule of this site/i); cleanup(); }
   });
-  it("in a market that never opened no notice is spoken of: there is no pool to give it for", async () => { h.stakes = [stake(200n, { ...LOCKED, noPool: true })]; show(); expect(await said()).toBe("Held by the program until the market has ended and is settled."); expect(document.body.textContent).not.toMatch(/notice/); });
+  it("in a market that never opened no notice is spoken of: there is no pool to give it for", async () => { h.stakes = [stake(200n, { ...LOCKED, noPool: true })]; show(); expect(await said()).toBe("Held by the program until the market has ended and is settled."); });
+  it("... and the way out that does not wait for the market's end is named: finish the launch", async () => {
+    h.stakes = [stake(200n, { ...LOCKED, noPool: true })]; show(); const way = await screen.findByTestId("buffer-finish");
+    expect(way.textContent).toContain("Finish the launch: once the market is open you can give a notice that frees this stake 7 days later, when nobody has a position."); expect(way.querySelector("a")!.getAttribute("href")).toBe("/create"); cleanup();
+    for (const lock of [LOCKED, { ...LOCKED, noPool: true, ends: "end" }, { ...FREE }] as const) { h.stakes = [stake(200n, lock)]; show(); await screen.findByTestId("buffer-row"); expect(screen.queryByTestId("buffer-finish")).toBeNull(); cleanup(); }
+  });
+  it("what an ask leaves behind is said before the press, and what came in since while it waits", async () => {
+    h.stakes = [stake(200n, FREE)]; show(); expect((await screen.findByTestId("buffer-lock-ask")).textContent).toBe("Withdraw asks for all of it at once, and that cannot be taken back. What comes in after you ask stays behind, unless the market is settled by then."); expect(screen.queryByTestId("buffer-gain")).toBeNull(); cleanup();
+    const asked = stake(200n, FREE, 200n * U); h.stakes = [{ ...asked, worth: 205n * U, pool: { ...asked.pool, money: 205n * U, cash: 205n * U } }]; show();
+    expect((await screen.findByTestId("buffer-gain")).textContent).toBe("$5.00 came in after you asked and is not paid with it."); expect(screen.queryByTestId("buffer-lock-ask")).toBeNull(); expect(screen.queryByTestId("buffer-keep")).toBeNull();
+  });
   it("with a notice it says its date, and after the date that somebody still has a position", async () => {
     h.stakes = [stake(200n, { ...LOCKED, end: 1_800_000_000n })]; show(); expect(await said()).toMatch(/^Held by the program until 15 January 2027.* and nobody has a position\.$/); cleanup();
     h.stakes = [stake(200n, { ...LOCKED, at: "positions", end: 1_700_000_000n })]; show(); expect(await said()).toBe("Held by the program until nobody has a position in this market."); expect(screen.queryByTestId("buffer-ask")).toBeNull();
@@ -55,8 +65,20 @@ describe("a stake in a lock, in the panel", () => {
     h.stakes = [stake(200n, FREE)]; show(ours); fireEvent.click(await screen.findByTestId("buffer-ask")); await waitFor(() => expect(h.pressed).toEqual(["planLockedAsk"])); expect(screen.queryByTestId("buffer-locked")).toBeNull(); cleanup();
     h.stakes = [stake(200n, FREE, 200n * U)]; show(ours); fireEvent.click(await screen.findByTestId("buffer-take")); await waitFor(() => expect(h.pressed).toEqual(["planLockedAsk", "planLockedTake"])); expect(screen.queryByTestId("buffer-keep")).toBeNull();
   });
+  it("the question about the end belongs to the wallet that asked it, and two presses on Yes are one", async () => {
+    h.stakes = [stake(200n, { ...LOCKED, ends: "end" })]; const of = (w: typeof wallet) => <SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}><BufferPanel ctx={ctx} wallet={w} market={market} /></SWRConfig>, cache = new Map(), v = render(of(wallet));
+    fireEvent.click(await screen.findByTestId("buffer-end")); expect(screen.getByTestId("buffer-end-ask")).toBeTruthy();
+    v.rerender(of(key())); await screen.findByTestId("buffer-end"); expect(screen.queryByTestId("buffer-end-ask")).toBeNull();
+    fireEvent.click(screen.getByTestId("buffer-end")); const yes = screen.getByTestId("buffer-end-yes"); fireEvent.click(yes); fireEvent.click(yes); await settled(); expect(h.pressed).toEqual(["planStakeEnd"]);
+  });
   it("where the market got no price for a day its creator can end it, and settle one that winds down empty: the stake stays in until then", async () => {
-    for (const [ends, text] of [["end", "End the market"], ["settle", "Settle the market"]] as const) { h.pressed = []; h.stakes = [stake(200n, { ...LOCKED, ends })]; show(); const b = await screen.findByTestId("buffer-end"); expect(b.textContent).toBe(text); expect(screen.getByTestId("buffer-locked")).toBeTruthy(); expect(screen.queryByTestId("buffer-ask")).toBeNull(); fireEvent.click(b); await waitFor(() => expect(h.pressed).toEqual(["planStakeEnd"])); cleanup(); }
+    for (const [ends, text] of [["end", "End the market"], ["settle", "Settle the market"]] as const) { h.pressed = []; h.stakes = [stake(200n, { ...LOCKED, ends })]; show(); const b = await screen.findByTestId("buffer-end"); expect(b.textContent).toBe(text); expect(screen.getByTestId("buffer-locked")).toBeTruthy(); expect(screen.queryByTestId("buffer-ask")).toBeNull(); if (ends === "end") {
+        // the first press asks no wallet: it opens the box; Cancel closes it; Yes is the one that asks
+        fireEvent.click(b); expect(h.pressed).toEqual([]); expect(screen.getByTestId("buffer-end-ask").textContent).toContain("This ends the market for everybody and cannot be taken back."); expect(screen.getByTestId("buffer-end-yes").textContent).toBe("Yes, end the market");
+        fireEvent.click(screen.getByTestId("buffer-end-no")); expect(screen.queryByTestId("buffer-end-ask")).toBeNull(); await settled(); expect(h.pressed).toEqual([]);
+        fireEvent.click(b); fireEvent.click(screen.getByTestId("buffer-end-yes")); await waitFor(() => expect(h.pressed).toEqual(["planStakeEnd"])); await settled(); expect(h.pressed).toEqual(["planStakeEnd"]); expect(screen.queryByTestId("buffer-end-ask")).toBeNull();
+      } else { fireEvent.click(b); await waitFor(() => expect(h.pressed).toEqual(["planStakeEnd"])); }
+      cleanup(); }
   });
   it("used up by losses: no button, and no promise of rent that the lock does not give back", async () => {
     h.stakes = [{ ...stake(200n, LOCKED), worth: 0n }]; show(); expect((await screen.findByTestId("buffer-row")).textContent).not.toMatch(/SOL/); expect(screen.queryByTestId("buffer-close")).toBeNull(); cleanup();

@@ -164,6 +164,8 @@ const freeLess = (now: bigint, asked: bigint): string => `Only ${usdText(now)} o
 /** 1 %: how much less than on the button a withdrawal may pay when a loss has come in between */
 const lessOne = (v: bigint): bigint => { const m = v - v / 100n; return m > 0n ? m : 1n; };
 export const paysLess = (now: bigint, shown: bigint): string => `A trader's loss was paid from the insurance fund meanwhile: your stake pays ${usdText(now)} now, not ${usdText(shown)}. Nothing was sent. Look at the new amount and press again.`;
+/** clearly less than the button said. Where the shares are still worth it nothing was lost, only less is paid for them now: then no loss is named */
+const paidLess = (q: { payout: bigint; worth: bigint }, shown: bigint): Error => new Error(q.worth >= lessOne(shown) ? `Your stake pays ${usdText(q.payout)} now, not ${usdText(shown)}. Nothing was sent. Look at the new amount and press again.` : paysLess(q.payout, shown));
 const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /**
  * All that was asked for, and the empty receipt's rent when nothing stays. What it pays is read again at the press: the program fixes the most it pays when the money is asked for, so after a
@@ -172,8 +174,8 @@ const usdText = (v: bigint) => `$${(Number(v) / 1e6).toLocaleString("en-US", { m
 export async function planBufferTake(ctx: AddonsContext, a: At & { shown?: bigint }, alone = false): Promise<OutPlan> {
   const k = keys(ctx), { mint, vault } = await ctx.lean.client.vaultAccounts(), dest = getAssociatedTokenAddressSync(mint, a.owner), got = await readStake(ctx.conn, k, a.receipt), { stake } = got;
   return behindPayout(ctx, a.owner, got, alone, async (now) => {
-    const { payout, shares } = quotePayout(now), min = lessOne(payout);
-    if (a.shown !== undefined && payout < lessOne(a.shown)) throw new Error(paysLess(payout, a.shown));
+    const q = quotePayout(now), { payout, shares } = q, min = lessOne(payout);
+    if (a.shown !== undefined && payout < lessOne(a.shown)) throw paidLess(q, a.shown);
     // the SDK quotes the stake as it lies, with the request's limit: where that is under the least to take, the instruction is made here
     let asRead = 0n; try { asRead = quotePayout(stake).payout; } catch { /* the buffer is empty before the payout in front */ }
     const take = asRead >= min ? await poolWithdrawIxs(ctx.conn, k, { receipt: a.receipt, owner: a.owner, destToken: dest, minPayout: min })
@@ -196,8 +198,8 @@ export async function planLockedAsk(ctx: AddonsContext, a: At, alone = false): P
 export async function planLockedTake(ctx: AddonsContext, a: At & { shown?: bigint }, alone = false): Promise<OutPlan> {
   const { lock, got, mint, on } = await lockAt(ctx, a), dest = getAssociatedTokenAddressSync(mint, a.owner);
   return behindPayout(ctx, a.owner, got, alone, async (now) => {
-    const { payout, shares } = quotePayout(now);
-    if (a.shown !== undefined && payout < lessOne(a.shown)) throw new Error(paysLess(payout, a.shown));
+    const q = quotePayout(now), { payout, shares } = q;
+    if (a.shown !== undefined && payout < lessOne(a.shown)) throw paidLess(q, a.shown);
     return { label: "withdraw your opening stake", signers: [], instructions: [createAssociatedTokenAccountIdempotentInstruction(a.owner, dest, a.owner, mint), takeLocked(lock, { ...on, dest, shares, minPayout: lessOne(payout) })] };
   });
 }

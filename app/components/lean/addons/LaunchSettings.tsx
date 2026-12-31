@@ -113,7 +113,8 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
         </Dial>
         </div>
       </div>
-      {thin && !busy && <p data-testid="launch-thin" role="note" className="mt-3 text-warn">Too much for this token: above {dollars(pays)} a stranger can push its price and take from your vault (the coin's creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}).</p>}
+      {/* its place is kept also while there is nothing to warn of: nothing moves when it comes under a hand that turns the dial */}
+      {pays !== undefined && !busy && <p data-testid={thin ? "launch-thin" : undefined} role={thin ? "note" : undefined} aria-hidden={thin ? undefined : true} className={`mt-3 text-warn ${thin ? "" : "invisible"}`}>Too much for this token: above {dollars(pays)} a stranger can push its price and take from your vault (the coin's creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}).</p>}
     </>
   );
   const settings = (

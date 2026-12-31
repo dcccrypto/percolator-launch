@@ -5,6 +5,7 @@
 import { U64_MAX, type StakeView } from "@percolator/lean";
 import type { AddonsContext } from "./context";
 import { waitingIn, type Waiting } from "./launcher/earnings";
+import { ANSWER_MS, within } from "../within";
 
 /** `waiting`: kept for a stake that is worth nothing as read: what waits in its market */
 export type Stake = StakeView & { waiting?: Waiting };
@@ -20,17 +21,17 @@ export function asPaid<S extends StakeView>(s: S, x: { resolved: boolean; toBuff
   };
 }
 
-/** the stakes of the page: a resolved market's in full, and one with an empty buffer as it stands once the fees that wait are paid out. When the markets cannot be read, the stakes stay as they were read, and that is counted */
+/** the stakes of the page: a resolved market's in full, and one with an empty buffer as it stands once the fees that wait are paid out. When the markets cannot be read, or a node does not answer for them in ANSWER_MS, the stakes stay as they were read, and that is counted */
 export async function asTheyPayNow<S extends StakeView>(ctx: AddonsContext, stakes: S[], unread: () => void): Promise<(S & Stake)[]> {
   if (!stakes.length) return stakes;
   let markets: Awaited<ReturnType<AddonsContext["conn"]["getMultipleAccountsInfo"]>>;
   try {
     markets = [];
-    for (let i = 0; i < stakes.length; i += 100) markets.push(...(await ctx.conn.getMultipleAccountsInfo(stakes.slice(i, i + 100).map((s) => s.pool.market), "confirmed")));
+    for (let i = 0; i < stakes.length; i += 100) markets.push(...(await within(ctx.conn.getMultipleAccountsInfo(stakes.slice(i, i + 100).map((s) => s.pool.market), "confirmed"), ANSWER_MS)));
   } catch { unread(); return stakes; }
   return Promise.all(stakes.map(async (s, i): Promise<S & Stake> => {
     try {
-      const w = await waitingIn(ctx, s.pool.market, s.pool.marketId, markets[i], s.worth === 0n);
+      const w = await within(waitingIn(ctx, s.pool.market, s.pool.marketId, markets[i], s.worth === 0n), ANSWER_MS);
       if (!w) return s;
       return s.worth > 0n ? asPaid(s, { resolved: w.resolved }) : { ...asPaid(s, { resolved: w.resolved, toBuffer: w.toBuffer ?? 0n }), waiting: w };
     } catch { unread(); return s; }
