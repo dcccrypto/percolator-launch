@@ -84,10 +84,12 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
       await new Promise((r) => setTimeout(r, 1_200)); // the app's RPC repeats an answer for a second
     }
     const rest = due.length - tried;
+    // paid and confirmed, and only the records do not show it (yet): never "no money moved"
+    const unseen = done > 0 && paid === 0n, went = paid > 0n || done > 0;
     const answer = error
-      ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : "", /* the refused one moved none, the others did */ paid > 0n ? friendlyRpcError(error).replace(` ${NO_MONEY}`, "") : friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
+      ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : unseen ? `Claimed from ${done} market${done === 1 ? "" : "s"}. The amount shows in a moment.` : "", /* the refused one moved none, the others did */ went ? friendlyRpcError(error).replace(` ${NO_MONEY}`, "") : friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
       : { of, bad: false, text: paid > 0n ? `${money(paid)} is in your wallet.` : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." };
-    if (answer.bad) t.fail(answer.text, paid > 0n ? true : outcomeOf(error) === "unknown" ? null : false); else t.done(answer.text);
+    if (answer.bad) t.fail(answer.text, went ? true : outcomeOf(error) === "unknown" ? null : false); else t.done(answer.text);
     setSaid(answer);
     // the screen takes the very read the message is about: a claim is never said to have arrived over totals that still show it waiting
     pressed.free(); setBusy(null); invalidateReads(); await after(fresh).catch(() => {});
