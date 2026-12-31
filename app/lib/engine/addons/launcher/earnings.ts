@@ -5,7 +5,7 @@
  */
 import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { STATUS, parseInsPool, parseMarket, companions } from "@percolator/lean";
+import { parseInsPool, parseMarket, companions } from "@percolator/lean";
 import type { EnginePlan } from "../../types";
 import type { AddonsContext } from "../context";
 import { creatorFeeAccount, nothingThere } from "./fee-account";
@@ -23,10 +23,10 @@ function poolOf(ctx: AddonsContext, rec: Record_, a: Account): companions.riskCo
   if (!risk || !a || !a.owner.equals(risk)) return null;
   try { const c = RC.parseRiskCfg(Buffer.from(a.data)); return c.marketId === rec.marketId && c.percolator.equals(p.programs.percolator) && c.dex.equals(p.dex) ? c : null; } catch { return null; }
 }
-/** can the market's loss buffer be paid (Launcher.lean bufHeld)? Only this market's own, with enough shares in it, and not once the market is settled */
-function takes(ctx: AddonsContext, m: { key: PublicKey; data: Uint8Array; status: number }, a: Account, min: bigint): boolean {
+/** can the market's loss buffer be paid (Launcher.lean bufHeld)? Only this market's own, with enough shares in it; a settled market's buffer is paid too */
+function takes(ctx: AddonsContext, m: { key: PublicKey; data: Uint8Array }, a: Account, min: bigint): boolean {
   const { programs: p, dex, quoteMint } = ctx.lean.deployment;
-  return (m.status === STATUS.ACTIVE || m.status === STATUS.WINDDOWN) && isOurBufferPool({ insuranceModule: p.insuranceModule, percolator: p.percolator, dex, quoteMint }, m, a) && parseInsPool(Buffer.from(a!.data)).totalShares >= min;
+  return isOurBufferPool({ insuranceModule: p.insuranceModule, percolator: p.percolator, dex, quoteMint }, m, a) && parseInsPool(Buffer.from(a!.data)).totalShares >= min;
 }
 const poolKey = (ctx: AddonsContext, rec: Record_): PublicKey | null => (ctx.dep.risk ? RC.deriveRiskCfg(ctx.dep.risk.program, rec.market, rec.creator)[0] : null);
 
@@ -67,7 +67,7 @@ export async function readEarnings(ctx: AddonsContext, records: readonly PublicK
     const a = markets[i], m = seen[i];
     if (!a || !m || m.marketId !== r.marketId) return; // no market, or another one was made at the address since
     try {
-      const part = feeParts(r, m.rewardAccrued, { buffer: takes(ctx, { key: r.market, data: a.data, status: m.status }, buffers[i], minPoolShares(newShares)), pool: !!poolOf(ctx, r, pools[i]) });
+      const part = feeParts(r, m.rewardAccrued, { buffer: takes(ctx, { key: r.market, data: a.data }, buffers[i], minPoolShares(newShares)), pool: !!poolOf(ctx, r, pools[i]) });
       out.set(r.market.toBase58(), { market: r.market, record, creator: r.creator, claimable: part.creator, claimed: r.cumCreator, shareBps: creatorBps(r), liquidityBps: r.liquidityBps, intoLiquidity: r.cumLiquidity, liquidityWaits: part.liquidity, bufferBps: r.bufferBps });
     } catch { /* not a market */ }
   });
@@ -117,7 +117,7 @@ export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; paye
   if (!creator) throw new Error(NO_ACCOUNT_FOR_CREATOR);
   const make = (i: number) => (nothingThere(there[i]) ? [createAssociatedTokenAccountIdempotentInstruction(a.payer, [protocolTok!, bufTok!][i]!, owners[i]!, mint)] : []);
   return {
-    label: "claim your fees", signers: [], ...(creator.once ? { once: creator.once } : {}),
+    label: "claim your fees", signers: [], ...(creator.once ? { once: creator.once } : {}), ...(creator.account.equals(getAssociatedTokenAddressSync(mint, rec.creator, true)) ? {} : { aside: true }),
     instructions: [
       ...make(0), ...creator.setup, ...make(1),
       distributeIx(l.program, { cfg: rec.cfg, record: a.record, percolator: cfg.percolator, dex: cfg.dex, market: rec.market, splitPda, mint, dexVault: vault.vault, protocolTok: protocolTok!, creatorTok: creator.account, tokenProgram: TOKEN_PROGRAM_ID, bufTok: bufTok!, bufPool, ...(at ? { liquidity: { cfg: at, portfolio: poolOf(ctx, rec, pi)?.lpPortfolio } } : {}) }),

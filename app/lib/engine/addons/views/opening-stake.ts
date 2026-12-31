@@ -6,11 +6,12 @@
  * settings at (market, this wallet), made, which only that wallet can have done, and the market itself. How much it holds is an amount of money, the wallet's first deposit into the fund in the recorded
  * history (the indexer), as for the money a vault is started with (start-money.ts). What cannot be read is not guessed: then nothing of the stake is offered, and the page says so.
  */
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { STATUS, companions, parseMarket } from "@percolator/lean";
 import { indexerUrl } from "../../indexer-url";
 import type { AddonsContext } from "../context";
 import { endSlots } from "../seat/way-out";
+import { clockSecs, lockEnded } from "./lock";
 
 /** does the rule hold in this market for this wallet: no | the market runs | it has ended and positions are open */
 export type Hold = false | "runs" | "ending";
@@ -20,12 +21,12 @@ export type Own = Hold | "unread";
 type Core = Pick<ReturnType<typeof parseMarket>, "status" | "oiLong" | "oiShort" | "rawBasisLong" | "rawBasisShort" | "activeLegs" | "lastOracleSlot">;
 /**
  * `made`: the wallet's settings are at the address of (market, wallet). `m`: the market, null = gone. Free: not the wallet's or never opened (no settings), gone, settled; and, with no position
- * open, ended or without a price for a day.
+ * open, ended or without a price for a day. `lockOver`: the end of the vault's lock has come (lock.ts): nobody opens there again, so the market has ended for this rule.
  */
-export function holdOf(made: boolean, m: Core | null, slot: bigint): Hold {
+export function holdOf(made: boolean, m: Core | null, slot: bigint, lockOver = false): Hold {
   if (!made || !m || m.status >= STATUS.RESOLVED) return false;
   const none = !(m.oiLong > 0n || m.oiShort > 0n || m.rawBasisLong > 0n || m.rawBasisShort > 0n || m.activeLegs > 0n);
-  if (m.status !== STATUS.ACTIVE) return none ? false : "ending";
+  if (m.status !== STATUS.ACTIVE || lockOver) return none ? false : "ending";
   return none && slot - m.lastOracleSlot > endSlots() ? false : "runs";
 }
 /** what starting a market puts under the rule, said before money goes in while no rule holds yet and one still can: what is read there does not say whether the wallet is the one it will hold for */
@@ -37,12 +38,14 @@ const MADE = Buffer.from("PLRC");
 export async function readStand(ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<{ hold: Hold; later: boolean }> {
   const risk = ctx.dep.risk?.program; if (!risk) return { hold: false, later: false }; // no program that could hold a market's settings: no market of anybody's here
   const [settings] = companions.riskController.deriveRiskCfg(risk, market, wallet);
-  const [[made, account], slot] = await Promise.all([ctx.conn.getMultipleAccountsInfo([settings, market], "confirmed"), ctx.conn.getSlot("confirmed")]);
+  const [[made, account, clock], slot] = await Promise.all([ctx.conn.getMultipleAccountsInfo([settings, market, SYSVAR_CLOCK_PUBKEY], "confirmed"), ctx.conn.getSlot("confirmed")]);
   let m: Core | null = null;
   // as the market list takes it (rc.ts MarketGone): no account of the program, or one that is no longer a market, is a closed market
   if (account?.owner.equals(ctx.lean.deployment.programs.percolator)) { try { m = parseMarket(Buffer.from(account.data)); } catch { m = null; } }
-  const mine = !!made?.owner.equals(risk) && made.data.subarray(0, MADE.length).equals(MADE), hold = holdOf(mine, m, BigInt(slot));
-  return { hold, later: !hold && m?.status === STATUS.ACTIVE };
+  const mine = !!made?.owner.equals(risk) && made.data.subarray(0, MADE.length).equals(MADE);
+  // (the chain's clock, not this computer's; not read = the end has not come)
+  const now = clockSecs(clock?.data), over = mine && now !== null && lockEnded(made!.data, now), hold = holdOf(mine, m, BigInt(slot), over);
+  return { hold, later: !hold && !over && m?.status === STATUS.ACTIVE };
 }
 export const readHold = async (ctx: AddonsContext, market: PublicKey, wallet: PublicKey): Promise<Hold> => (await readStand(ctx, market, wallet)).hold;
 

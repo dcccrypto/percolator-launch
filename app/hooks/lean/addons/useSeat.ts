@@ -6,6 +6,7 @@ import { outcomeOf, type Settle } from "@/hooks/lean/useTypedAmount";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, useId } from "react";
 import type { PublicKey } from "@solana/web3.js";
 import useSWR from "swr";
+import { rentPerByte } from "@/lib/engine/addons/token-launch/cost";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { errorCodeOf } from "@/lib/engine/send";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
@@ -52,6 +53,7 @@ export type SeatStatus = { tone: "busy" | "good" | "bad"; text: string; stage?: 
 export interface SeatDesk {
   /** the wallet and market this desk is about, and which desk it is: a row and the order box can both have one for the same market */ of?: string | null;
   /** undefined = loading; null = no seat yet */ view: SeatView | null | undefined;
+  /** the node's rent for one byte, asked where there is no seat yet: what the first order's accounts cost */ rentPerByte?: number;
   readError: string | null;
   lane: LaneState;
   /** this browser may trade for the seat now */ mayTrade: boolean;
@@ -120,6 +122,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   const place = cfg && me ? seatKey(cfg, me) : null, now = liveSeat(place); useSyncExternalStore(onLive, liveSeats, liveSeats);
   const view = !at ? undefined : now && (!read.data || newer(now, read.data)) ? now : read.data;
   useEffect(() => { if (place && read.data !== undefined) tellSeat(place, read.data); }, [place, read.data]);
+  const rent = useSWR(ctx && view === null ? "launch-rent" : null, () => rentPerByte(ctx!.conn), { revalidateOnFocus: false }).data;
 
   // an empty seat that has traded, or a position that got smaller with no order of its own: did somebody else close it? Asked once for each state of the seat
   const under = useSWR(pool.data && view && ordered(view.seat.seq) && !view.ahead && (!view.account.positions.length || wasCut(view)) ? ["seat-under", at58, `${view.seat.seq}`, `${heldOf(view)}`] : null, () => closedUnder(ctx!.conn, ctx!.dep.risk!.program, view!, view!.account.positions.length ? undefined : pool.data!.percolator), { revalidateOnFocus: false, revalidateIfStale: false, revalidateOnReconnect: false });
@@ -377,7 +380,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
   };
 
   return {
-    of, view, comes: (qty, px) => { if (!ctx || !view) return null; const was = heldOf(view), size = was < 0n ? -was : was, next = size > 0n ? afterFill(ctx, view, was < 0n, { px, qty: qty < size ? qty : size }) : null; const owed = next ? owedAfter(next) : 0n, out = next && !(owed > 0n && !next.core?.lp) /* only the vault's account says whether a gain is paid */ ? payOut(size, next, it?.limitsInput, closedBefore()) : null; return out === null ? null : { out, owed: qty < size ? 0n : owed }; }, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, knows: key !== undefined, confirmed: async (s) => { if (!ctx) throw new Error("not connected"); return (await ctx.conn.getSignatureStatuses(s, { searchTransactionHistory: true })).value.some((x) => !!x && !x.err && x.confirmationStatus !== "processed"); }, myKey: key?.publicKey ?? null, busy, outWaits: mine !== null && waitsAt.has(mine), yields: mine !== null && yieldsAt.has(mine), status: noted && !status?.more ? null : status, moneyPress,
+    of, view, rentPerByte: rent, comes: (qty, px) => { if (!ctx || !view) return null; const was = heldOf(view), size = was < 0n ? -was : was, next = size > 0n ? afterFill(ctx, view, was < 0n, { px, qty: qty < size ? qty : size }) : null; const owed = next ? owedAfter(next) : 0n, out = next && !(owed > 0n && !next.core?.lp) /* only the vault's account says whether a gain is paid */ ? payOut(size, next, it?.limitsInput, closedBefore()) : null; return out === null ? null : { out, owed: qty < size ? 0n : owed }; }, readError: read.error || pool.error ? friendlyRpcError(read.error ?? pool.error) : null, lane: state, mayTrade, knows: key !== undefined, confirmed: async (s) => { if (!ctx) throw new Error("not connected"); return (await ctx.conn.getSignatureStatuses(s, { searchTransactionHistory: true })).value.some((x) => !!x && !x.err && x.confirmationStatus !== "processed"); }, myKey: key?.publicKey ?? null, busy, outWaits: mine !== null && waitsAt.has(mine), yields: mine !== null && yieldsAt.has(mine), status: noted && !status?.more ? null : status, moneyPress,
     enter: (amount, allow, done) => { let why: unknown; const isIn: SeatStatus = { tone: "good", text: amount > 0n ? "Your money is behind your position." : "This browser may trade now." };
       // once the chain has it, it is in, also when no read after it answers
       return act("deposit", async (p) => { let landed = false; const v = await pay(p, amount, allow, () => { landed = true; }).catch((e: unknown) => { why = e; if (!landed || e instanceof PressChanged) throw e; return null; }); return v && amount > 0n && heldOf(v) === 0n ? { tone: "good", text: MONEY_WAITS } : isIn; }, (o) => { done?.(o); if (o === "unknown") lateIn(why, amount, () => { done?.("landed"); return isIn; }); }); },

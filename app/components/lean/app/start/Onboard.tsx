@@ -17,6 +17,8 @@ export const LOOK_AGAIN_MS = 2_500;
 const HALF_GRANT = 1_250_000_000n;
 
 export type OnboardStep = "money" | "fees" | "fees-elsewhere" | null;
+/** an answer of the faucet's that stays the same when it is asked again today (core.ts) */
+export const faucetIsDone = (msg: string | null | undefined): boolean => /^(Already claimed|This network address)/.test(msg ?? "");
 export const onboardStep = (p: { wallet: boolean; usdc: bigint | null | undefined; lamports: number | null | undefined; faucet: boolean }): OnboardStep => {
   if (!p.wallet || p.usdc === null || p.usdc === undefined) return null;
   if (p.usdc === 0n && p.faucet) return "money";
@@ -34,7 +36,7 @@ export const Onboard: FC = () => {
   useEffect(() => { if (!low || !w) { setSure(null); return; } let on = true; const t = setTimeout(() => void sol.mutate().then((v) => { if (on && v !== undefined && v < LOW_SOL) setSure(w); }, () => {}), LOOK_AGAIN_MS); return () => { on = false; clearTimeout(t); }; }, [low, w]); // eslint-disable-line react-hooks/exhaustive-deps
   const [claimed, setClaimed] = useState(false);
   // before the faucet has said whether it is on, no step is named: it would change under the finger
-  const step = !faucet.checked ? null : onboardStep({ wallet: !!w, usdc: a.tokenBalance, lamports: low && sure !== w ? undefined : sol.data, faucet: faucet.enabled });
+  const step = !faucet.checked ? null : onboardStep({ wallet: !!w, usdc: a.tokenBalance, lamports: low && sure !== w ? undefined : sol.data, faucet: faucet.enabled && !(!!a.tokenBalance && faucetIsDone(faucet.msg)) });
   const claim = () => void faucet.claim().then(() => { setClaimed(true); void a.refresh(); void sol.mutate(); });
   if (!step) return claimed && faucet.msg ? <NextStep testid="lean-onboard-done" action={<ButtonLink href="/trade" kind="act" size="s">Trade</ButtonLink>}><span role="status">{faucet.msg}</span></NextStep> : null;
   return (

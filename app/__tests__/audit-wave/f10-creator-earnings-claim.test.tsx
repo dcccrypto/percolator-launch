@@ -61,6 +61,17 @@ describe("F10: CreatorEarnings useClaim batch abort, wrong unsent count, and NOT
     expect(earnMocks.sendStep).toHaveBeenCalledTimes(3);
   });
 
+  it("a payout into another account of the creator's is not called money in the wallet's balance", async () => {
+    const w = k();
+    earnMocks.wallet = { publicKey: w };
+    earnMocks.planClaim.mockImplementation(async () => ({ label: "claim", signers: [], instructions: [], aside: true }));
+    const list = [of(1_000_000n, 0n, w)];
+    earnMocks.reads.push(at(list), at(list, (e) => ({ claimable: 0n, claimed: e.claimable })));
+    render(<ClaimPage list={list} wallet={w} />);
+    fireEvent.click(screen.getByTestId(`earnings-claim-${list[0]!.market.toBase58()}`));
+    await waitFor(() => expect(screen.getByTestId(`earnings-said-${list[0]!.market.toBase58()}`).textContent).toBe("$1.00 arrived in a second test USDC account of your wallet. The balance this site shows does not count it."));
+  });
+
   it("repro-a: batch Claim all aborts Market #3 when keeper already claimed Market #2", async () => {
     const w = k();
     earnMocks.wallet = { publicKey: w, signAllTransactions: vi.fn() };
