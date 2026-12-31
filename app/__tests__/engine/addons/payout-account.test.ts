@@ -5,12 +5,12 @@
  * payout-account.it.test.ts runs it on the compiled ones.
  */
 import { describe, expect, it, vi } from "vitest";
-import { Keypair, PublicKey, SystemInstruction, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SystemInstruction, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { MAGIC, MARKET_SIZE, MktOff, companions } from "@percolator/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { NO_ACCOUNT_FOR_CREATOR, planClaim, planPayoutFirst } from "@/lib/engine/addons/launcher/earnings";
-import { OTHER_FEE_ACCOUNTS } from "@/lib/engine/addons/launcher/fee-account";
+import { OTHER_FEE_ACCOUNTS, creatorFeeAccount } from "@/lib/engine/addons/launcher/fee-account";
 
 const { launcher: L } = companions;
 function buildLauncherCfg(a: {
@@ -155,12 +155,21 @@ describe("the creator's part of a payout", () => {
     (w.ctx.conn as unknown as Record<string, unknown>).getMinimumBalanceForRentExemption = async () => 5_000_000_000;
     await expect(w.claim()).rejects.toThrow(/ask another node/);
   });
-  it("a node that names a balance below nothing moves no more than the rent, in the claim and in front of a stake", async () => {
+  it("a node that names a balance below nothing moves nothing: the claim and the stake's payout are refused", async () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40))); w.set(await further(0), sol(-5_000_000_000));
-    for (const plan of [await planClaim(w.ctx, { record: w.record, payer }), (await planPayoutFirst(w.ctx, { market: w.market, payer }))!]) {
-      const sent = plan.instructions.filter((i) => i.programId.equals(SystemProgram.programId) && SystemInstruction.decodeInstructionType(i) === "Transfer").map((i) => SystemInstruction.decodeTransfer(i).lamports);
-      expect(sent).toEqual([BigInt(RENT)]);
-    }
+    await expect(planClaim(w.ctx, { record: w.record, payer })).rejects.toThrow(/ask another node/);
+    await expect(planPayoutFirst(w.ctx, { market: w.market, payer })).rejects.toThrow(/ask another node/);
+  });
+  it("through a real Connection: a balance below nothing is refused, not added to the transfer", async () => {
+    const w = world(), first = await further(0), at = new Map([[w.ata(creator).toBase58(), w.token(key(40))], [first.toBase58(), sol(-5_000_000_000)]]);
+    const value = (a?: A) => (a ? { lamports: a.lamports, owner: a.owner.toBase58(), data: [a.data.toString("base64"), "base64"], executable: false, rentEpoch: 0 } : null);
+    const fetch = async (_: unknown, init?: { body?: unknown }) => {
+      const { id, method, params } = JSON.parse(String(init!.body)) as { id: string; method: string; params: [string[]] };
+      const result = method === "getMinimumBalanceForRentExemption" ? RENT : { context: { slot: 1 }, value: method === "getMultipleAccounts" ? params[0].map((k) => value(at.get(k))) : [] };
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), { status: 200, headers: { "content-type": "application/json" } });
+    };
+    const conn = new Connection("http://node.invalid", { fetch: fetch as never });
+    await expect(creatorFeeAccount(conn, { payer, creator, mint })).rejects.toThrow(/ask another node/);
   });
   it("a list of accounts that never comes holds up nothing", async () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));
