@@ -30,7 +30,7 @@ export interface TokenLaunch {
   /** what stopped the last press; `paused` = nothing is lost and the same button goes on */ error: string | null; paused: boolean;
   /** the market that the last press opened */ opened: string | null; reset: () => void;
   unfinished: Unfinished[];
-  launch: (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string; another?: boolean }) => Promise<void>;
+  launch: (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string; another?: boolean; saidUnlocked?: boolean }) => Promise<void>;
   /** a launch whose fate is not known is not waited for any longer */ forget: (record: string) => void;
 }
 
@@ -76,7 +76,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
   const forget = useCallback((record: string) => { if (!ctx || !me || inflight.out()) return; forgetLaunch({ ctx, store, creator: new PublicKey(me) }, record); void look(); }, [ctx, me, store, look, inflight]);
 
   const { mutate } = useSWRConfig();
-  const launch = useCallback(async (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string; another?: boolean }) => {
+  const launch = useCallback(async (choices: TokenChoices, of: { mint: string; symbol: string; resume?: string; another?: boolean; saidUnlocked?: boolean }) => {
     if (!ctx || !me || !wallet.publicKey || !inflight.take()) return;
     const bound = press();
     let now: NonNullable<typeof run> = { busy: true, stage: null, feed: null, status: null, error: null, paused: false, opened: null };
@@ -87,7 +87,7 @@ export function useTokenLaunch(ctx: AddonsContext | null, token: TokenResult | n
       const r = await launchTokenFlow({
         ctx, ...bound.deps(wallet, wallet.publicKey), store, feed: (mint, quote) => requestFeed(mint, fetch, quote),
         onStatus: (status) => put({ status }), onStage: (stage) => put({ stage, status: null }), onFeed: (feed) => put({ feed }),
-      }, { mint: of.mint, symbol: of.symbol, choices, ...(of.resume ? { resume: new PublicKey(of.resume) } : {}), ...(of.another ? { another: true } : {}) });
+      }, { mint: of.mint, symbol: of.symbol, choices, ...(of.resume ? { resume: new PublicKey(of.resume) } : {}), ...(of.another ? { another: true } : {}), ...(of.saidUnlocked ? { saidUnlocked: true } : {}) });
       noteLaunched({ market: new PublicKey(r.market), record: new PublicKey(r.record), creator: new PublicKey(me), label: of.symbol, asset: null, price: 0n, margins: TOKEN_TERMS, feed: feedGiven(of.mint) });
       put({ busy: false, stage: null, opened: r.market }); onOpened?.();
       countStep("market_made");

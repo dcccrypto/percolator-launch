@@ -11,7 +11,7 @@ import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { readLiquidity, lockLine, lpWays, exactUsdc, type LiquidityState } from "@/lib/engine/addons/views/lp-withdraw";
-import { START_BACK, START_UNREAD, freeOf, readStart, startStays } from "@/lib/engine/addons/views/start-money";
+import { START_BACK, START_UNREAD, freeOf, readStart, startStays, NO_CLOSE_BUTTON } from "@/lib/engine/addons/views/start-money";
 import { NOTICE_SECS, lockDate, timeLeft } from "@/lib/engine/addons/views/lock";
 import { STATUS } from "@percolator/lean";
 import type { LpResult } from "@/hooks/lean/addons/useMarketLimits";
@@ -90,12 +90,12 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                 <div data-testid={`lpw-notice-${id}`} data-notice={lock.end === null ? "none" : "given"} className="flex flex-col items-start gap-2">
                   <p className="text-warn">{lockLine(st)}</p>
                   {lock.end !== null ? (
-                    <p className="text-soft">{lock.now === null ? "The time left could not be read. This page asks again on its own." : `Time left: ${timeLeft(lock.end - lock.now)}.`} Trading ends then, and anybody may close positions.</p>
+                    <p className="text-soft">{lock.now === null ? "The time left could not be read. This page asks again on its own." : `Time left: ${timeLeft(lock.end - lock.now)}.`} Trading ends then: no new positions open after that.</p>
                   ) : !onNotice ? null : !asking ? (
                     <Button kind="act" data-testid={`lpw-give-notice-${id}`} disabled={busy} onClick={() => setAsking(true)}>Give notice</Button>
                   ) : (
                     <div data-testid={`lpw-notice-ask-${id}`} className="flex flex-col items-start gap-2 rounded-btn border border-line p-3">
-                      <p>This cannot be taken back. {lock.now === null ? "7 days after you confirm" : `On ${lockDate(lock.now + NOTICE_SECS)}`} trading on this market ends and anybody may close positions. From then on you can withdraw.</p>
+                      <p>This cannot be taken back. {lock.now === null ? "7 days after you confirm" : `On ${lockDate(lock.now + NOTICE_SECS)}`} trading on this market ends. You can withdraw once nobody has a position: from that date {NO_CLOSE_BUTTON}, so it can take longer.</p>
                       <div className="flex gap-2">
                         <Button kind="danger" data-testid={`lpw-notice-yes-${id}`} disabled={busy} onClick={() => { setAsking(false); void onNotice(cfgAddress); }}>Yes, give notice</Button>
                         <Button kind="quiet" data-testid={`lpw-notice-no-${id}`} onClick={() => setAsking(false)}>Cancel</Button>

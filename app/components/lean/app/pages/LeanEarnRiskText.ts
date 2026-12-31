@@ -1,5 +1,4 @@
 /** The risk page of the Lean build, for the rewritten Core and its add-ons (24 Dec 2026). Engine facts: percolator-lean, Percolator/Core/Audit/Headline.lean ("what Core promises"). */
-import { UPDATE_1_LIVE } from "@/lib/engine/addons/views/lock";
 export const READ_FIRST = "This site runs on Solana devnet with test money only: nothing you put in here is real money, and you can lose all of it. It is beta software. Nobody outside the project has audited it, and the security review of the newest add-on programs is not finished.";
 export const RISK_SECTIONS: { title: string; items: string[] }[] = [
   { title: "Trading", items: [
@@ -22,8 +21,8 @@ export const RISK_SECTIONS: { title: string; items: string[] }[] = [
     "Anyone can create a market. A market is only as good as the money behind it, and a bad one can take all the free money of the people who trade in it.",
     "The creator's vault is on the other side of every trade. It earns the spread and loses when traders win.",
     "The creator cannot take money out of the vault while anyone has an open position there. There is no time limit.",
-    ...(UPDATE_1_LIVE ? ["On newer markets made by users, the program keeps all of the creator's vault in until 7 days after a public notice. From then on nobody can open, and anybody may close positions."] : []),
-    `${UPDATE_1_LIVE ? "On older markets this" : "This"} site also keeps the money a creator starts a market with in the vault for as long as the market is open and has a price. That is a rule of this site, not of the programs.`,
+    "The program can lock the vault of a newer market made by a user; the market's page says whether yours is locked. A locked vault keeps all of its money until 7 days after its creator's public notice. From then on nobody can open, and the program lets anybody close positions, though this site has no button for that yet.",
+    "On a market without that lock, this site also keeps the money a creator starts it with in the vault for as long as the market is open and has a price. That is a rule of this site, not of the programs.",
     "A market's margins, trading fee and spread are set at launch and this site offers no way to change them. Its leverage limit and size move by themselves with its vault. On chain its creator can still change the leverage limit, the size and the size cost, within program limits.",
     "Size cost: when a side is more full after your order, the whole order costs more. An order that turns your position round pays it only for the part that opens. The first trader of a market can pay it too, with a big order. The order box shows it before you press.",
   ] },

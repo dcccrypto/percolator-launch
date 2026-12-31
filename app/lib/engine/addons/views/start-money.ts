@@ -61,5 +61,7 @@ export const START_BACK = `${START_RULE} ${NO_END}`;
 export const START_REFILL = "What you add first fills up what you started with, and stays in too.";
 /** a pool with the program's lock (lock.ts): said before anybody signs, and beside a box that adds to such a pool */
 export const LOCK_START = "The money you start with stays in until 7 days after a public notice.";
-export const LOCK_RULE = "Only you can give the notice, on your market's page, and it cannot be taken back. From the date it sets nobody can open, anybody may close positions, and you can take your money out. The market ending does not free it sooner.";
+/** the program lets anybody close positions from the end on; the site cannot do it for somebody else's yet, so no sentence here may sound as if it were about to happen */
+export const NO_CLOSE_BUTTON = "the program lets anybody close them, but this site has no button for that yet";
+export const LOCK_RULE = `Only you can give the notice, on your market's page, and it cannot be taken back. From the date it sets nobody can open. You can take your money out once nobody has a position: ${NO_CLOSE_BUTTON}, so that can be later than the date. The market ending does not free it sooner.`;
 export const LOCK_REFILL = "What you add is locked too.";

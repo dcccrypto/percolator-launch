@@ -8,7 +8,9 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { EXIT_WINDOW_TEXT } from "@/lib/engine/addons/views/limits";
 import { parseUnits, formatUnits } from "@/lib/engine/units";
 import { beforeDepositLine, lockedDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
-import { UPDATE_1_LIVE } from "@/lib/engine/addons/views/lock";
+import { useProgramRules } from "@/hooks/lean/addons/useProgramRules";
+import type { AddonsContext } from "@/lib/engine/addons/context";
+import { companions } from "@percolator/lean";
 import { LOCK_REFILL, LOCK_START, START_REFILL, START_STAYS } from "@/lib/engine/addons/views/start-money";
 import { asksWallet, busyWord } from "@/lib/engine/wallet-words";
 import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
@@ -17,7 +19,8 @@ import { Button, ButtonLink, Field, TextField, moneyText } from "@/components/le
 
 
 /** Opens a launched market whose opening did not finish, or puts liquidity back into an empty one: one approval, resumable from where the chain is. */
-export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs, settle: Settle) => void; /** the wallet's USDC; null or absent: not read */ walletBalance?: bigint | null; /** what its press says now */ status?: string | null }> = ({ item, id, busy, connected, wallet, onEnable, walletBalance, status }) => {
+export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean; connected: boolean; wallet: PublicKey | null | undefined; onEnable?: (a: EnableArgs, settle: Settle) => void; /** the wallet's USDC; null or absent: not read */ walletBalance?: bigint | null; /** what its press says now */ status?: string | null; /** to ask the chain which rule a new vault gets; without it the form says it is locked */ ctx?: AddonsContext | null }> = ({ item, id, busy, connected, wallet, onEnable, walletBalance, status, ctx }) => {
+  const rules = useProgramRules(ctx);
   const t = item.trading!, m = item.margins;
   const isCreator = !!wallet && !!item.creator && wallet.equals(item.creator);
   // an unclear answer keeps the amount where the program takes the opening once per market; more liquidity is a plain deposit, so there the box is emptied
@@ -26,8 +29,9 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
   const more = t.stage === "no-liquidity", lp = lpBox.text ?? (more ? "" : formatUnits(DEFAULT_LP_DEPOSIT, 6, 6));
   const spread = spreadBox.text ?? (m ? formatUnits(defaultDials(m, item.creator ?? wallet!).spreadBps, 2, 2) : "0.2");
   const lev = levBox.text ?? (m ? String(Number(lTierOf(m.imBps) < 1000n ? lTierOf(m.imBps) : 1000n) / 100) : "10");
-  // a pool that is there says itself whether it is locked; one that is still to be made is, on the programs of the update
-  const locked = !!item.lock || (!item.riskCfg && UPDATE_1_LIVE);
+  // a pool that is there says itself whether it is locked. One still to be made is, where the program on the chain locks and the market is a user's (not a public feed's); a step that is not known is taken for one
+  const usersMarket = m?.maxMoveBps === undefined || companions.riskController.isUserMarket({ maxMoveBps: m.maxMoveBps });
+  const locked = !!item.lock || (!item.riskCfg && usersMarket && rules.lock);
   if (t.stage === "ready") return <p data-testid={`enable-state-${id}`}>{stageLine(t)}</p>;
   // a token's market is opened where its rules are (1% to 3% spread, liquidity by the depth of its pools): this form knows neither, and a spread cannot be changed later
   if (item.mint && t.stage === "no-risk") return (
@@ -55,7 +59,7 @@ export const EnableTradingBox: FC<{ item: MarketItem; id: string; busy: boolean;
         <div data-testid={`enable-form-${id}`} className="mt-2 flex flex-col gap-2">
           <Field label="Vault" unit="USDC" testid={`enable-lp-${id}`} value={lp} readOnly={lpBox.locked} onChange={lpBox.type} note={typeof walletBalance === "bigint" ? `${moneyText(walletBalance)} in wallet` : undefined} />
           <Button kind="act" full data-testid={`enable-submit-${id}`} disabled={!canSend} busy={busy && lpBox.locked} busyText={busyWord(!!status && asksWallet(status), t.stage === "no-liquidity" ? "Adding" : "Opening")} title={t.stage === "no-liquidity" ? "Adds USDC to your vault." : "Fills your vault and opens the market."}
-            onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100!, refill: t.stage === "no-liquidity" }, lpBox.sending(lp))}>{t.stage === "no-liquidity" ? "Add to your vault" : "Finish opening"}</Button>
+            onClick={() => canSend && onEnable!({ market: item.address, creator: item.creator!, record: item.record ?? null, lpAmount: lpAmount!, spreadBps: spreadBps!, maxLevX100: levX100!, refill: t.stage === "no-liquidity", ...(!item.riskCfg && usersMarket && !rules.lock ? { saidUnlocked: true } : {}) }, lpBox.sending(lp))}>{t.stage === "no-liquidity" ? "Add to your vault" : "Finish opening"}</Button>
           <BoxNote boxes={[lpBox]} busy={busy} testid={`enable-wait-${id}`} />
           <p data-testid={`enable-lock-${id}`} className="text-label text-soft">{locked ? `${LOCK_START}${t.stage === "no-liquidity" ? ` ${LOCK_REFILL}` : ""}` : <>{START_STAYS}{t.stage === "no-liquidity" ? ` ${START_REFILL}` : ""} And you cannot take money out of your vault while anyone has an open position here. There is no time limit.</>}</p>
           <details className="text-label text-soft">

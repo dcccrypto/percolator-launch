@@ -29,7 +29,7 @@ import { parseOwnedRiskCfg } from "./rc";
 import { ALONE, freeing, readCrowd, wayOf, type By } from "../held";
 import { poolOf } from "../seat/read";
 import { endSlots } from "../seat/way-out";
-import { LOCK_START, START_BACK, START_STAYS, START_UNREAD, freeOf, startStays } from "./start-money";
+import { LOCK_START, START_BACK, START_STAYS, START_UNREAD, freeOf, startStays, NO_CLOSE_BUTTON } from "./start-money";
 import { clockSecs, lockDate, lockOf, noticeIx } from "./lock";
 
 const { riskController: RC } = companions;
@@ -348,7 +348,7 @@ export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & Partial
   if (st.by === "unread") return "Not everybody's position here could be read, so it is not known yet what is free. This page looks again in a minute.";
   if (st.left) return st.status === STATUS.ACTIVE ? `Nobody has a position here any more, but ${n} finished ones are still on the books. ${many}` : `This market is ending, and your vault is cover for ${n} positions that others left open. ${many}`;
   if (st.locked && st.by === "keeper") return "Held back by a position whose owner owes more than they have. It frees within minutes, once that position is closed.";
-  if (st.locked && st.lock) return "Held back while anyone has an open position here. Trading has ended, so anybody may close them.";
+  if (st.locked && st.lock) return `Held back while anyone has an open position here. Trading has ended, so no new ones open. It frees when these are closed: ${NO_CLOSE_BUTTON}.`;
   if (st.locked) return "Held back while anyone has an open position here, however small. There is no time limit: it frees within minutes of the last one closing.";
   if (st.settles && st.status !== STATUS.ACTIVE) return "This market is ending. What others left open is settled with your withdrawal.";
   if (st.status !== STATUS.ACTIVE) return st.by === null ? "This market is ending. All of the vault is free." : "This market is ending. Part of the vault can stay as cover until its positions are settled.";

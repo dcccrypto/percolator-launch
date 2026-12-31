@@ -116,7 +116,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
   return (
     <div className="flex min-h-[calc(100dvh-48px)] flex-col gap-1 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:content-start lg:items-start">
       <div className={col}>
-        {it.trading && it.trading.stage !== "ready" ? <div data-testid="creator-stage" className="max-lg:order-1">{needsEnable && lm.enableTrading ? <EnableTradingBox item={it} id={id} busy={busy} connected wallet={wallet!} onEnable={(...a) => void lm.enableTrading!(...a)} walletBalance={account.tokenBalance} status={lm.status} /> : <Notice tone="warn">{stageLine(it.trading)}</Notice>}</div> : null}
+        {it.trading && it.trading.stage !== "ready" ? <div data-testid="creator-stage" className="max-lg:order-1">{needsEnable && lm.enableTrading ? <EnableTradingBox ctx={ctx} item={it} id={id} busy={busy} connected wallet={wallet!} onEnable={(...a) => void lm.enableTrading!(...a)} walletBalance={account.tokenBalance} status={lm.status} /> : <Notice tone="warn">{stageLine(it.trading)}</Notice>}</div> : null}
         <Card testid="creator-pool" pad className="max-lg:order-1">
           <PoolMeter size="l" title="Vault" pool={pool} longUsed={held ? worthOf(held.long, mark) : null} longRoom={room(view?.roomBuy)} shortUsed={held ? worthOf(held.short, mark) : null} shortRoom={room(view?.roomSell)}>
             <PoolFacts spread={view ? percentText(Number(view.spreadBps) / 100) : null} sizeCost={crowd ? percentText(Number(crowd.bps) / 100) : null} sizeSide={crowd && crowd.bps > 0n ? crowd.side : null} sizeHelp={sizeCostHelp({ terms: input?.cfg })} costs={!!crowd && crowd.bps > 0n} buffer={buffer.data ? buffer.data.money : null} />
@@ -142,7 +142,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
             {!ended ? <Segmented label="Take out or add" value={move} onChange={setMove} options={[{ id: "out", label: "Take out", testid: "creator-move-out" }, { id: "add", label: "Add", testid: "creator-move-add" }]} /> : <h2 className="text-lead font-semibold">Take out</h2>}
             {move === "out" || ended
               ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={cfg} wallet={wallet!} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} onEnd={lm.endMarket} onSettle={lm.settleOthers} onNotice={lm.giveNotice} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} />
-              : <div className="mt-3"><AddLiquidity key={wallet!.toBase58()} locked={!!it.lock && !liq.data?.lock?.ended} ctx={ctx} wallet={wallet!} market={it.address} disabled={busy} onSent={noteSent} after={() => { void liq.mutate(); void lm.refresh(); }} /></div>}
+              : <div className="mt-3"><AddLiquidity key={wallet!.toBase58()} locked={!!it.lock && !liq.data?.lock?.ended} ended={!!liq.data?.lock?.ended} ctx={ctx} wallet={wallet!} market={it.address} disabled={busy} onSent={noteSent} after={() => { void liq.mutate(); void lm.refresh(); }} /></div>}
           </Card>
         ) : <div className="max-lg:order-2">{wallet ? <Card pad testid="creator-readonly"><p className="text-soft">Only the wallet that owns this market&apos;s vault can move it.</p></Card> : <ConnectPrompt what="see this market's result and move your money" testid="creator-connect" />}</div>}
         {creator && earned ? (

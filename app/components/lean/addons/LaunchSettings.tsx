@@ -10,7 +10,6 @@ import { useLayoutEffect, useRef, useState, type FC, type ReactNode } from "reac
 import { poolRoom } from "@/lib/engine/addons/views/limits";
 import { POOL_LOOK_LINE } from "@/lib/engine/addons/views/user-price";
 import { beforeDepositLine, lockedDepositLine } from "@/lib/engine/addons/views/lp-withdraw";
-import { UPDATE_1_LIVE } from "@/lib/engine/addons/views/lock";
 import { CAP_SHARE_BPS, CREATOR_PUSH_SHARE, MIN_BUFFER, MIN_LAUNCH_LIQUIDITY, PUSH_PAYS_SHARE, SPREAD, TOKEN_TERMS } from "@/lib/engine/addons/token-launch";
 import { launchDials, leverageFor, leverageSteps, LEVERAGE_CHOICES, openMoney, stepsUp } from "@/lib/engine/addons/token-launch/explain";
 import type { FeeSplit } from "@/lib/engine/addons/launcher/earnings";
@@ -70,7 +69,7 @@ export interface LaunchSettingsProps {
   spreadBps: number; setSpread: (v: number) => void;
   /** undefined = automatic */ maxLevX100: bigint | undefined; setMaxLev: (v: bigint | undefined) => void;
   /** from the launcher's config on chain; null while it is not read */ split: FeeSplit | null;
-  busy: boolean; /** LaunchRisk */ named?: boolean;
+  busy: boolean; /** LaunchRisk */ named?: boolean; /** LaunchRisk */ locks?: boolean;
   /** the press and what it costs: between the vault and "Details" */ children?: ReactNode;
   /** more for "Details": the steps, the wallet approvals, the token's facts */ more?: ReactNode;
 }
@@ -94,7 +93,7 @@ const Tile: FC<{ label: string; help?: ReactNode; helpAlign?: "left" | "right"; 
 );
 const big = "fig mt-1 text-price font-semibold text-ink";
 
-export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, named, children, more }) => {
+export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, named, children, more, locks }) => {
   const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), next = steps.find((s) => s.from > lpAtoms), trades = stepsUp(lpAtoms, dials);
   const most = terms ? (terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000 : null, side = most === null ? null : Math.min(most, Number(poolRoom(lpAtoms)) / 1e6);
   const money = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split) : null;
@@ -175,19 +174,19 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
   );
   return (
     <div data-testid="launch-settings" className="flex flex-col gap-1">
-      <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} busy={busy} above={above} named={named} more={settings}>{children}</LaunchRisk>
+      <LaunchRisk wild={!!terms && terms.spreadBps >= WILD_SPREAD_BPS} busy={busy} above={above} named={named} locks={locks} more={settings}>{children}</LaunchRisk>
     </div>
   );
 };
 
 /** what can be lost, in short and always on the page, with the input it belongs to (`above`); after the press (`children`), everything else behind one "Details" */
-export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean; busy?: boolean; /** its pools are let in by name (lib/feeds/by-name.ts): nobody looks at their owners, so nothing is said about such a look */ named?: boolean; above?: ReactNode; children?: ReactNode; more?: ReactNode }> = ({ wild = false, busy = false, named = false, above, children, more }) => (
+export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of which that is not known: the server suggests the wider spread for it (lib/feeds/rules.ts proposedSpreadBps) */ wild?: boolean; busy?: boolean; /** a new pool gets the program's lock (useProgramRules) */ locks?: boolean; /** its pools are let in by name (lib/feeds/by-name.ts): nobody looks at their owners, so nothing is said about such a look */ named?: boolean; above?: ReactNode; children?: ReactNode; more?: ReactNode }> = ({ wild = false, busy = false, named = false, locks = true, above, children, more }) => (
   <>
     <div className={busy ? "hidden" : "rounded-panel bg-panel px-3 py-3 sm:px-5"}>
       {above}
       {!busy && (
         <Notice tone="warn" className="mt-3">
-          <p data-testid="launch-risk" className="text-warn">Traders can win all of your vault. {UPDATE_1_LIVE ? "You can take nothing out until 7 days after a public notice." : "One open position, however small, keeps it locked in."}</p>
+          <p data-testid="launch-risk" className="text-warn">Traders can win all of your vault. {locks ? "You can take nothing out until 7 days after a public notice." : "One open position, however small, keeps it locked in."}</p>
           {/* 34 of 75 market runs at 1 % and 29 of 75 at 2 % on young or wild tokens: lanes/economics-1225/RESULT-c30.md section 3; the same 34 and 29 on the launch controller feda1b01 */}
           <p data-testid="launch-loss-tests" className="mt-1">Worst test, price not pushed: lost $276 of $1,000. If somebody pushes the price, you can lose all of it.</p>
           {wild && <p data-testid="launch-wild" className="mt-1 text-warn">In 2 of 5 tests the creator lost money.</p>}
@@ -199,7 +198,7 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
       <summary className="flex min-h-11 cursor-pointer select-none items-center justify-center text-ink underline decoration-line-strong underline-offset-4">Details</summary>
       {more}
       <ul className="max-w-[70ch] list-disc space-y-1.5 py-3 pl-4">
-        <li>Your vault earns the spread, and loses when traders win. {UPDATE_1_LIVE ? lockedDepositLine : `${beforeDepositLine} A trader with a few dollars can keep all of it in for as long as they like, and you cannot end that alone today.`}</li>
+        <li>Your vault earns the spread, and loses when traders win. {locks ? lockedDepositLine : `${beforeDepositLine} A trader with a few dollars can keep all of it in for as long as they like, and you cannot end that alone today.`}</li>
         <li data-testid="launch-worst">In our tests at 1%, with nobody pushing the token&apos;s price, 2 of 90 runs on ordinary tokens, up to a week long, ended in a loss for the creator, the worst $53 down on a vault of $1,000. On wild or young ones about 2 in 5 did, the worst $276 down, and 2% does not change that. How much people will trade is not known, so nor is what you earn.</li>
         <li>Small tokens are risky for a vault. Somebody can push a thin token&apos;s price on its DEX, and win a part of your vault with it, again and again: all of it can be lost, and a larger vault makes a push pay more. Put in only what you can lose.</li>
         <li>To limit that, traders can hold only so much on each side. How much depends on your vault and on the token&apos;s own pools, and is less after a loss. When a fifth of the vault is lost in a short time, winning positions may be closed at the next price.</li>

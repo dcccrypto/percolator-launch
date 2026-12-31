@@ -13,7 +13,8 @@ import { CreateStart, type LatestLaunch } from "./CreateStart";
 import { ConnectButton } from "@/components/wallet/ConnectButton";
 import { Button, Card, Fact, Facts, Help, Notice } from "@/components/lean/kit";
 import { LOCK_RULE, LOCK_START, NO_END, START_RULE, START_STAYS } from "@/lib/engine/addons/views/start-money";
-import { UPDATE_1_LIVE } from "@/lib/engine/addons/views/lock";
+import { useProgramRules } from "@/hooks/lean/addons/useProgramRules";
+import { RULE_CHANGED } from "@/lib/engine/addons/views/programs-now";
 import { STAKE_RULE } from "@/lib/engine/addons/views/opening-stake";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { useOfWallet } from "@/hooks/lean/useOfWallet";
@@ -98,7 +99,9 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     setToken(t); setLeft(null);
     if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("mint") !== t.mint) { window.history.pushState(null, "", `?mint=${t.mint}`); pushed.current = true; }
   };
-  const T = useTokenLaunch(ctx, token, onOpened), terms = T.offer?.terms ?? null;
+  const T = useTokenLaunch(ctx, token, onOpened), terms = T.offer?.terms ?? null, rules = useProgramRules(ctx);
+  // a press that was refused for words that are old: the words are read again at once
+  useEffect(() => { if (T.error?.includes(RULE_CHANGED)) rules.again(); }, [T.error]); // eslint-disable-line react-hooks/exhaustive-deps
   running.current = T.busy; const gone = useRef<TokenResult | null>(null); // the token that Back left: Forward goes to it again
   const reset = T.reset;
   // what was launched belongs to the wallet that pressed, like its run in useTokenLaunch: another wallet on this page must not give its market another token's name
@@ -139,7 +142,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
     setSent({ mint: of.mint, symbol: of.symbol, token: picked, choices: c, exact, oiCapUsd: picked ? terms?.oiCapUsd ?? null : null, testOnly: !!picked && !!terms?.testOnly });
     setFinishing(!!of.resume); setLast(of.resume ?? of.mint);
     // "another": the page says beside the button that there is one that is not open, and what a second one costs
-    void T.launch(c, { ...of, another: of.resume ? last === of.resume && !!T.error && FINISH_AGAIN().some((x) => T.error!.startsWith(x)) : openAlready || told });
+    void T.launch(c, { ...of, another: of.resume ? last === of.resume && !!T.error && FINISH_AGAIN().some((x) => T.error!.startsWith(x)) : openAlready || told, saidUnlocked: !rules.lock });
   };
   const symbol = token?.symbol || "this token", there = token && marketsOn ? marketsOn(token.mint) : [];
   // the ones this browser started, then those the chain shows; the same market once
@@ -194,7 +197,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       {!T.busy && half.map((u) => (
         <Notice key={u.record} tone="warn" testid={`launch-unfinished-${u.record}`} className="flex-wrap">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether the first step arrived. There is no market yet. Wait 5 minutes, or forget it: only rent is lost, no USDC. " : ""}{`Finish: ${usdc(toFinish(u).lpAmount)} USDC vault${u.buffered ? "" : `, ${usdc(toFinish(u).bufAmount)} USDC insurance`}, spread ${Number(toFinish(u).spreadBps) / 100}%, ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " Cautious settings: yours are not in this browser." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)}, your wallet has less.` : ""}${"leaving" in u && u.leaving ? " Your insurance withdrawal stands: once taken out, it covers nothing." : ""}`}</span> <span data-testid="launch-finish-costs">{`+ up to ${sol(launchSol(perByte, u.buffered ? "market" : "made").needs)} setup, not returned, and more if its price feed has stopped. Traders can win all of your vault. One open position, however small, keeps it locked in. ${START_STAYS}`}</span></p>
+            <p className="min-w-0 flex-1 basis-64 text-ink">Your {u.symbol} market is not open yet. <span className="text-soft">{u.unsure ? "It is not known yet whether the first step arrived. There is no market yet. Wait 5 minutes, or forget it: only rent is lost, no USDC. " : ""}{`Finish: ${usdc(toFinish(u).lpAmount)} USDC vault${u.buffered ? "" : `, ${usdc(toFinish(u).bufAmount)} USDC insurance`}, spread ${Number(toFinish(u).spreadBps) / 100}%, ${leverageWords(toFinish(u).maxLevX100)}.${!u.chose ? " Cautious settings: yours are not in this browser." : toFinish(u).lpAmount < u.chose.lpAmount ? ` You chose ${usdc(u.chose.lpAmount)}, your wallet has less.` : ""}${"leaving" in u && u.leaving ? " Your insurance withdrawal stands: once taken out, it covers nothing." : ""}`}</span> <span data-testid="launch-finish-costs">{`+ up to ${sol(launchSol(perByte, u.buffered ? "market" : "made").needs)} setup, not returned, and more if its price feed has stopped. Traders can win all of your vault. ${rules.lock ? `${LOCK_START} ${LOCK_RULE}` : `One open position, however small, keeps it locked in. ${START_STAYS}`}`}</span></p>
             <div className="flex gap-2">
               <Button data-testid="launch-finish" disabled={!wallet.publicKey} onClick={() => press(toFinish(u), { mint: u.mint, symbol: u.symbol, resume: u.record }, !!u.chose)}>Finish launch</Button>
               {u.unsure && <Button kind="quiet" data-testid="launch-forget" onClick={() => T.forget(u.record)}>Forget it</Button>}
@@ -236,7 +239,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       {!token && !T.busy && <CreateStart onPick={pick} hasMarket={(x) => !!marketsOn?.(x).length} latest={latest} />}
 
       {token && !other && T.offer?.phase !== "refused" && (
-        <LaunchSettings named={Object.hasOwn(namedPools(), token.mint)} terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
+        <LaunchSettings locks={rules.lock} named={Object.hasOwn(namedPools(), token.mint)} terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
           more={<div className="flex flex-col gap-3 border-t border-line pt-3">
             {!T.busy && <Steps steps={steps} at={null} note={null} />}
             {!T.busy && <div data-testid="launch-prompts"><p data-testid="launch-approvals" className="mb-1 text-ink">{approvals} wallet approval{approvals === 1 ? "" : "s"}</p><Approvals newFeed={newFeed} together={together} rent={terms?.status === "unfunded" ? sol(terms.lamports) : ""} symbol={token.symbol} /></div>}
@@ -253,7 +256,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
                   {T.busy && <Fact label="Vault">{usdc(choices.lpAmount)} USDC</Fact>}
                   <Fact label="Incl. insurance" sub="can be lost, like the vault; stays in while the market runs, a rule of this site for now">{usdc(choices.bufAmount)} USDC</Fact>
                 </Facts>
-                {!T.busy && <p data-testid="launch-start-stays" className="mt-2 text-label text-soft">{UPDATE_1_LIVE ? LOCK_START : START_STAYS} {NO_END} <Help label="when it comes back">{UPDATE_1_LIVE ? LOCK_RULE : `${START_RULE} What is above it you can take out while nobody has a position.`} {STAKE_RULE}</Help></p>}
+                {!T.busy && <p data-testid="launch-start-stays" className="mt-2 text-label text-soft">{rules.lock ? LOCK_START : `${START_STAYS} ${NO_END}`} <Help label="when it comes back">{rules.lock ? LOCK_RULE : `${START_RULE} What is above it you can take out while nobody has a position.`} {STAKE_RULE}</Help></p>}
               </div>}
               {T.busy ? <p data-testid="launch-elapsed" className="tabular-nums text-soft">Working: {elapsed} s. {!finishing && (T.stage === "check" || T.stage === "feed") ? "If closed, press Launch again." : "If closed, press Finish launch. Do not start a second one."}</p> : null}
               {!T.busy && T.offer?.phase === "ready" && reasons.length > 0 && <ul data-testid="launch-problems" className="space-y-1 text-warn">{reasons.map((p) => <li key={p}>{p}</li>)}</ul>}

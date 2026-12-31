@@ -5,7 +5,6 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
-import { UPDATE_1_LIVE } from "../views/lock";
 
 const { launcher: L } = companions;
 const pk = (b: Buffer, at: number) => new PublicKey(b.subarray(at, at + 32)), BPS = 10_000n;
@@ -21,7 +20,7 @@ export type LauncherCfg = ReturnType<typeof parseCfg>;
 export const creatorBps = (s: Split): bigint => BPS - s.protocolBps - s.bufferBps - s.liquidityBps;
 
 /** the shares a loss buffer needs before the program pays it a part of the fees: 2,000 with the launcher of the update, 20,000 before it */
-export const MIN_POOL_SHARES = UPDATE_1_LIVE ? 2_000n : 20_000n;
+export const minPoolShares = (newShares: boolean): bigint => (newShares ? 2_000n : 20_000n);
 /** who gets what of `fees`. `buffer`: the loss buffer can be paid; `pool`: the creator's liquidity is there. A part that cannot be paid goes to the liquidity, without a pool to the creator (in a record without a part for the liquidity: to the protocol) */
 export function feeParts(rec: Split, fees: bigint, x: { buffer: boolean; pool: boolean }): { protocol: bigint; buffer: bigint; liquidity: bigint; creator: bigint } {
   const part = (bps: bigint) => (fees * bps) / BPS, lb = rec.liquidityBps, buffer = x.buffer ? part(rec.bufferBps) : 0n;

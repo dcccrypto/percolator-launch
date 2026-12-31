@@ -65,7 +65,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
       {it.trading && it.trading.stage !== "ready" && !needsEnable ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-2 text-warn">{stageLine(it.trading)}</p> : null}
       <div className={tiles}>
         {fees}
-        <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (it.lock ? (it.lock.end === null ? "Locked until 7 days after your notice" : `Notice given: locked until ${lockDate(it.lock.end)}`) : held ? "Held while positions are open" : stays ? "What you started with stays in" : null) : null} />
+        <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (it.lock ? (it.lock.end === null ? "Locked until 7 days after your notice" : `Notice given: the lock's end is ${lockDate(it.lock.end)}`) : held ? "Held while positions are open" : stays ? "What you started with stays in" : null) : null} />
         {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} balance={balance} name={name} disabled={w.busy} /> : null}
         <StatTile label="Open interest" testid={`lean-my-market-oi-${id}`} value={oi == null ? null : usd(oi)} sub={<>Price <span data-testid={`lean-my-market-mark-${id}`} className="fig text-ink">{tokenPxText(it.markPrice, tokensPer(it))}</span></>} />
       </div>
@@ -75,7 +75,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
           <WithdrawPanel w={w} cfg={it.riskCfg} wallet={wallet} />
         </details>
       ) : null}
-      {needsEnable ? <EnableTradingBox item={it} id={id} busy={busy} connected wallet={wallet} onEnable={onEnable} walletBalance={balance} status={w.lm.status} /> : null}
+      {needsEnable ? <EnableTradingBox ctx={w.ctx} item={it} id={id} busy={busy} connected wallet={wallet} onEnable={onEnable} walletBalance={balance} status={w.lm.status} /> : null}
     </div>
   );
 }

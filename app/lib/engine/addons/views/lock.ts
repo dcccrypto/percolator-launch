@@ -5,13 +5,6 @@
  */
 import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 
-/**
- * THE SWITCH for what is said BEFORE a pool exists (the launch and opening forms, the risk page) and for the new launcher's line for the insurance fund (launcher/split.ts).
- * true: this build goes live with step 5 of the program update, not before. A site that has to ship earlier with this file sets it to false.
- * A pool that exists says for itself whether it has a lock (`lockOf`), whatever stands here.
- */
-export const UPDATE_1_LIVE: boolean = true;
-
 const CFG_SIZE = 472, LOCK_BIT = 0x80, MARK_A = 0x31765f4b434f4c50n, MARK_B = 0xd3a97c1e5b60f284n, NEVER = 0xffffffffffffffffn;
 export const NOTICE_SECS = 604_800n;
 /** null: a pool without a lock. `end`: chain time in seconds; null: no notice given yet. A DataView: a browser's Buffer has no BigInt reads */
