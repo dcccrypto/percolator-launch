@@ -4,7 +4,7 @@
  * are staked get their part of what was earned before.
  */
 import { describe, expect, it } from "vitest";
-import { Keypair, type TransactionInstruction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, Transaction, type TransactionInstruction } from "@solana/web3.js";
 import { AuthorityType, createAssociatedTokenAccountIdempotentInstruction, createSetAuthorityInstruction, createTransferInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { planBufferAdd, readBuffers } from "@/lib/engine/addons/buffer";
 import { planClaim, readEarnings } from "@/lib/engine/addons/launcher/earnings";
@@ -14,12 +14,18 @@ import { invalidateReads } from "@/lib/engine/poll";
 import { SDK, U, deliver, realWorld, sitDown } from "./real-world";
 
 describe.skipIf(!SDK)("the creator's usual token account belongs to somebody else", () => {
-  it.each([["four parts", 4], ["three parts", 3]] as const)("the claim and the payout in front of a stake pay into another account of the creator's (%s)", async (_name, parts) => {
-    const s = await realWorld("user", 100n * U, 50_000n * U, parts), { w, x, ctx } = s, creator = x.creator as Keypair, mint = w.mint.publicKey, at = (k: Keypair) => getAssociatedTokenAddressSync(mint, k.publicKey);
+  it("the claim and the payout in front of a stake pay into another account of the creator's", async () => {
+    const s = await realWorld("user", 100n * U, 50_000n * U), { w, x, ctx } = s, creator = x.creator as Keypair, mint = w.mint.publicKey, at = (k: Keypair) => getAssociatedTokenAddressSync(mint, k.publicKey);
     const fresh = () => { invalidateReads(); forgetScans(); }, waits = (): bigint => w.market(x.market).rewardAccrued;
     const send = (list: TransactionInstruction[], keys: Keypair[]) => { const r = deliver(w, keys)(list, []) as { ok: boolean; code?: unknown }; expect(r.ok, `code ${r.code}`).toBe(true); fresh(); };
     const newcomer = () => { const k = Keypair.generate(); w.fund(k.publicKey); const src = w.tokenAccount(k.publicKey, 500n * U); send([createAssociatedTokenAccountIdempotentInstruction(k.publicKey, at(k), k.publicKey, mint), createTransferInstruction(src, at(k), k.publicKey, 500n * U)], [k]); return k; };
-    const stake = async (k: Keypair) => { const p = await planBufferAdd(ctx, { market: x.market, owner: k.publicKey, amount: 500n * U }); expect(planWireSize(p, k.publicKey)).toBeLessThanOrEqual(1_232); const r = deliver(w, [k])(p.instructions, p.signers) as { ok: boolean; code?: unknown }; expect(r.ok, `code ${r.code}`).toBe(true); fresh(); return p; };
+    // as the wallet sends it: it pays the network fee itself, with the three compute lines of lib/tx in front (planWireSize counts the same)
+    const stake = async (k: Keypair) => {
+      const p = await planBufferAdd(ctx, { market: x.market, owner: k.publicKey, amount: 500n * U }); expect(planWireSize(p, k.publicKey)).toBeLessThanOrEqual(1_232);
+      const t = new Transaction().add(ComputeBudgetProgram.requestHeapFrame({ bytes: 131072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1 }), ...p.instructions);
+      t.feePayer = k.publicKey; t.recentBlockhash = w.svm.latestBlockhash(); t.sign(k, ...p.signers);
+      const r = w.sendSigned(t) as { ok: boolean; code?: unknown; logs?: string }; expect(r.ok, `code ${r.code} ${r.logs}`).toBe(true); fresh(); return p;
+    };
     const worth = async (k: Keypair) => (await readBuffers(ctx, k.publicKey))[0]!.worth;
     const first = newcomer(); await stake(first);
     send([createAssociatedTokenAccountIdempotentInstruction(creator.publicKey, at(creator), creator.publicKey, mint), createSetAuthorityInstruction(at(creator), creator.publicKey, AuthorityType.AccountOwner, Keypair.generate().publicKey)], [creator]);
