@@ -150,14 +150,14 @@ describe("how much traders can hold, in words", () => {
   });
 });
 
-/** reported by David: the vault dial ran between 3,000 and 100 under a hand that was still. The warning under it moved the page, and the dial asked where it was at every move */
+/** asked for by David: the dial takes its middle once, at the press, so a page that moves under a still hand changes no value */
 describe("the page moves under a hand that holds the dial", () => {
   /** the dial stands 30 px higher while the warning is there */
   const shifting = (el: HTMLElement) => { el.getBoundingClientRect = () => { const top = screen.queryByTestId("launch-thin") ? -30 : 0; return { left: 0, top, width: 176, height: 176, right: 176, bottom: 176 + top, x: 0, y: top, toJSON: () => ({}) }; }; return el; };
   const n = LIQUIDITY_STOPS.length - 1, over = at(11 / n);
   it("mouse: a drag over the limit keeps its value while the hand is still, and goes on from there", () => {
     const now = open({ depth: 200_000 }), k = shifting(knob("dial-liquidity"));
-    fireEvent.pointerDown(k, { ...mouse, ...at(0.1) }); fireEvent.pointerMove(k, { ...mouse, ...over }); expect(screen.getByTestId("launch-thin")).toBeTruthy();
+    fireEvent.pointerDown(k, { ...mouse, ...at(0.1) }); fireEvent.pointerMove(k, { ...mouse, ...at(0.4) }); fireEvent.pointerMove(k, { ...mouse, ...over }); expect(screen.getByTestId("launch-thin")).toBeTruthy();
     const taken = now().lpAmount; expect(taken).toBe(BigInt(LIQUIDITY_STOPS[11]!) * U);
     for (let i = 0; i < 4; i++) { fireEvent.pointerMove(k, { ...mouse, ...over }); expect(now().lpAmount).toBe(taken); }
     fireEvent.pointerMove(k, { ...mouse, ...at(9 / n) }); expect(now().lpAmount).toBe(BigInt(LIQUIDITY_STOPS[9]!) * U);
