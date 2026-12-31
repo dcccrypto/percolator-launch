@@ -102,13 +102,15 @@ describe("market figures", () => {
   it("on a laptop's width the token's volume elsewhere gives way, not the range or the vault", () => {
     render(<MarketBar it={item({ mint: "Mint", unitExp: -9, asset: "1000X" } as never)} list={[]} nameOf={() => "X"} />);
     const cls = (id: string) => (screen.getByTestId(id).closest("[title]") as HTMLElement).className;
-    expect(cls("lean-token-volume")).toContain("max-[1700px]:hidden"); for (const id of ["lean-day-range", "lean-pool", "lean-funding", "lean-oi"]) expect(cls(id)).not.toMatch(/hidden/);
+    expect(cls("lean-token-volume")).toContain("max-[1800px]:hidden"); for (const id of ["lean-day-range", "lean-pool", "lean-funding", "lean-oi"]) expect(cls(id)).not.toMatch(/hidden/);
   });
   it("a token's header range is the high and low of its bars, per token", () => {
     const now = Date.now(), b = (h: number, close: number, high = close, low = close) => ({ timestamp: now - h * 3_600_000, open: close, high, low, close, volume: 1 });
     bars.rows = [b(25, 0.002), b(20, 0.004, 0.005, 0.0015), b(2, 0.003)];
     render(<MarketBar it={item({ mint: "Mint", unitExp: -9, asset: "1000X" } as never)} list={[]} nameOf={() => "X"} />);
     expect(text("lean-day-range")).toBe("$0.005 / $0.0015");
+    const shown = text("lean-day-range"); cleanup(); render(<MarketFigures it={item({ mint: "Mint", unitExp: -9, asset: "1000X" } as never)} />);
+    expect(`${text("lean-high")} / ${text("lean-low")}`).toBe(shown); // the same figures as behind Info
     bars.rows = [];
   });
 });
