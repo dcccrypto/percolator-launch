@@ -128,3 +128,20 @@ describe("useOrderToast", () => {
     } finally { vi.useRealTimers(); }
   });
 });
+
+describe("a line about a press that was not made", () => {
+  const line = () => toasts().map((x) => x.textContent ?? "").filter((x) => x.includes("No order was sent."));
+  const after = () => {
+    const r = render(<Page d={desk(null)} />); r.rerender(<Page d={desk("close")} />); r.rerender(<Page d={desk(null, { tone: "good", text: "Closed." })} />);
+    r.rerender(<Page d={desk(null, { tone: "bad", text: "No order was sent.", moved: false, aside: "buy" })} />);
+    return r;
+  };
+  it("stands beside the finished toast, which stays as it was, and goes with the next press", () => {
+    const r = after(), all = toasts().map((x) => x.textContent ?? ""); expect(all).toHaveLength(2); expect(all[0]).toContain("Closed."); expect(line()).toEqual([expect.stringContaining("Long RAY · $139")]); expect(line()[0]).not.toMatch(/money moved/i);
+    r.rerender(<Page d={desk("buy")} />); expect(line()).toEqual([]);
+  });
+  it("goes when another market comes to the screen", () => {
+    const r = after(); expect(line()).toHaveLength(1);
+    r.rerender(<Page d={{ ...desk(null), of: "wallet/another/1" }} />); expect(line()).toEqual([]);
+  });
+});
