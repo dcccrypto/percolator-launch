@@ -1,43 +1,65 @@
 // @vitest-environment node
-/** A request to leave a fund names the most it pays. In a settled market the program does not keep to that: everybody gets the shares' part (InsuranceModule; companions/docs/buffer-end.md). */
-import { describe, expect, it, vi } from "vitest";
-import { Keypair, PublicKey } from "@solana/web3.js";
-import { STATUS } from "@percolator/lean";
-
-const h = vi.hoisted(() => ({ stake: null as unknown, status: 0, pool: null as unknown, least: [] as bigint[] }));
-vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), parseMarket: () => ({ status: h.status }), parseInsPool: () => h.pool, discoverReceipts: async () => [{ address: (h.stake as { address: PublicKey }).address, data: { pool: PublicKey.default, shares: 1n } }],
-  readStake: async () => ({ stake: h.stake }), poolWithdrawIxs: async (_c: unknown, _k: unknown, a: { minPayout: bigint }) => { h.least.push(a.minPayout); return []; } }));
-vi.mock("@/lib/engine/addons/launcher/lock", async (orig) => ({ ...(await orig<object>()), locksOf: async () => [], lockerOf: () => ({}), takeLocked: (_l: unknown, a: { minPayout: bigint }) => { h.least.push(a.minPayout); return {}; } }));
+/**
+ * A request to leave a fund names the most it pays. In a settled market the program does not keep to that: everybody gets the shares' part (InsuranceModule; companions/docs/buffer-end.md).
+ * The real SDK reads real account layouts here; only the node is made up: the press goes through the SDK's own checks.
+ */
+import { describe, expect, it } from "vitest";
+import { Keypair, PublicKey, SystemProgram, SYSVAR_CLOCK_PUBKEY, type AccountInfo } from "@solana/web3.js";
+import { DEX_SIZE, DexOff, INS_POOL_SIZE, MAGIC, MARKET_SIZE, MODULE_INS_RECEIPT_SIZE, MktOff, STATUS, deriveInsPool } from "@percolator/lean";
 import { askedFor, bufferState, planBufferTake, planLockedTake, readBuffers, stakeNow } from "@/lib/engine/addons/buffer";
 
 const U = 1_000_000n, key = () => Keypair.generate().publicKey;
-const core = key(), dex = key(), ins = key(), owner = key(), market = key();
-/** 100 of 1,000 shares, asked for when they were worth $100; fees have come in since: they are worth $150 */
-const stake = () => ({ address: key(), receipt: { shares: 100n * U, owner }, pool: { market, money: 1_500n * U, cash: 1_500n * U, slot: 1_000n, withdrawDelaySlots: 150n, cooldownSlots: 0n, pool: { totalShares: 1_000n * U } },
-  worth: 150n * U, cooldownUntil: 0n, request: { shares: 100n * U, most: 100n * U, unlockSlot: 500n } });
-const world = (status: number) => {
-  h.status = status; h.stake = stake(); h.pool = { poolKind: 1, percolator: core, dex }; h.least = [];
-  const account = async () => ({ owner: core, data: Buffer.alloc(8), lamports: 1 });
-  return { conn: { getAccountInfo: account, getMultipleAccountsInfo: async (k: PublicKey[]) => k.map(() => ({ owner: ins, data: Buffer.alloc(8), lamports: 1 })) }, lean: { deployment: { programs: { percolator: core, insuranceModule: ins }, dex }, client: { vaultAccounts: async () => ({ mint: key(), vault: key() }) } }, dep: {} } as never;
-};
+const u64 = (b: Buffer, at: number, v: bigint) => b.writeBigUInt64LE(v, at), pk = (b: Buffer, at: number, k: PublicKey) => k.toBuffer().copy(b, at);
+
+/** 100 of 1,000 shares, asked for when they were worth $100. `fund`: what is in the fund now, $1,500 = fees came in and the shares are worth $150 */
+function world(status: number, fund = 1_500n * U) {
+  const core = key(), dex = key(), ins = key(), owner = key(), market = key(), mint = key(), vault = key(), receipt = key(), [pool, bump] = deriveInsPool(ins, market, 0n, 150n, 1);
+  const d = Buffer.alloc(DEX_SIZE), m = Buffer.alloc(MARKET_SIZE), p = Buffer.alloc(INS_POOL_SIZE), r = Buffer.alloc(MODULE_INS_RECEIPT_SIZE), clock = Buffer.alloc(40);
+  for (const [b, v] of [[d, MAGIC.DEX], [m, MAGIC.MARKET], [p, MAGIC.INS_POOL], [r, MAGIC.INS_RECEIPT]] as const) b.writeUInt32LE(Number(v), 0);
+  u64(clock, 0, 1_000n); pk(d, DexOff.quoteMint, mint); pk(d, DexOff.vaultPda, vault);
+  m[MktOff.status] = status; u64(m, MktOff.marketId, 7n); pk(m, MktOff.dex, dex); pk(m, MktOff.bufferAuth, pool); u64(m, MktOff.buffer, fund);
+  p[4] = bump; p[5] = 1; u64(p, 16, 1_000n * U); pk(p, 24, core); pk(p, 56, dex); pk(p, 88, market); pk(p, 120, mint); u64(p, 152, 150n); u64(p, 160, 7n);
+  // the receipt: shares, pool, owner, then the request: asked (1), shares, the slot it opens, the pool's number, the most it pays
+  u64(r, 8, 100n * U); pk(r, 16, pool); pk(r, 48, owner); u64(r, 80, 1n); u64(r, 88, 100n * U); u64(r, 96, 500n); u64(r, 104, 1n); u64(r, 112, 100n * U);
+  const all = new Map<string, AccountInfo<Buffer>>(([[dex, core, d], [market, core, m], [pool, ins, p], [receipt, ins, r], [SYSVAR_CLOCK_PUBKEY, SystemProgram.programId, clock]] as const)
+    .map(([at, from, data]) => [at.toBase58(), { owner: from, data, lamports: 1_000_000, executable: false, rentEpoch: 0 }]));
+  const get = async (keys: PublicKey[]) => keys.map((k) => all.get(k.toBase58()) ?? null);
+  const conn = { rpcEndpoint: key().toBase58(), getMultipleAccountsInfo: get, getAccountInfo: async (k: PublicKey) => (await get([k]))[0],
+    getProgramAccounts: async () => [{ pubkey: receipt, account: all.get(receipt.toBase58())! }] };
+  const ctx = { conn, dep: {}, lean: { deployment: { programs: { percolator: core, insuranceModule: ins }, dex, quoteMint: mint }, client: { vaultAccounts: async () => ({ mint, vault }) } } };
+  return { ctx: ctx as never, conn, at: { receipt, owner }, owner };
+}
+/** the least the press asks for: the last number of the InsuranceModule's withdraw */
+const least = (p: { instructions: { data: Uint8Array }[] }) => Buffer.from(p.instructions[1]!.data).readBigUInt64LE(9);
 
 describe("a request to leave a fund, and fees that came in after it", () => {
-  it("in a settled market they are paid with it, on the page and at the press", async () => {
-    const ctx = world(STATUS.RESOLVED), [s] = await readBuffers(ctx, owner);
+  it("in a settled market they are paid with it: shown so, and the press goes out", async () => {
+    const w = world(STATUS.RESOLVED), [s] = await readBuffers(w.ctx, w.owner);
     expect(bufferState(s!)).toEqual({ at: "ready", pays: 150n * U });
     expect(askedFor(s!)!.pays).toBe(150n * U); expect(stakeNow(s!)).toBe(150n * U);
-    await planBufferTake(ctx, { receipt: s!.address, owner, shown: 150n * U });
-    expect(h.least).toEqual([148_500_000n]); // 1 % under what it pays
+    // the SDK takes no minimum above what was asked for: the program pays the $150 all the same
+    expect(least(await planBufferTake(w.ctx, { ...w.at, shown: 150n * U }))).toBe(100n * U);
   });
-  it("an opening stake in its lock is taken with them too", async () => {
-    const ctx = world(STATUS.RESOLVED);
-    await planLockedTake(ctx, { receipt: (h.stake as { address: PublicKey }).address, owner, shown: 150n * U });
-    expect(h.least).toEqual([148_500_000n]);
+  it.each([["a half percent", 1_005n * U, 99_495_000n], ["two percent", 1_020n * U, 100n * U], ["nothing", 1_000n * U, 99n * U]] as const)("with %s gained the press goes out", async (_, fund, min) => {
+    const w = world(STATUS.RESOLVED, fund);
+    expect(least(await planBufferTake(w.ctx, { ...w.at, shown: fund / 10n }))).toBe(min);
+  });
+  it("also when the market was settled after the page was drawn", async () => {
+    const w = world(STATUS.RESOLVED);
+    expect(least(await planBufferTake(w.ctx, { ...w.at, shown: 100n * U }))).toBe(100n * U);
+  });
+  it("an opening stake in its lock is taken with them too, at 1 % under what it pays", async () => {
+    const w = world(STATUS.RESOLVED); (w.ctx as { dep: object }).dep = { openingStake: { program: key() }, risk: { program: key() } };
+    const p = await planLockedTake(w.ctx, { ...w.at, shown: 150n * U });
+    expect(Buffer.from(p.instructions[1]!.data).readBigUInt64LE(9)).toBe(148_500_000n);
   });
   it.each([["runs", STATUS.ACTIVE], ["winds down", STATUS.WINDDOWN]] as const)("while the market %s the request's own limit holds", async (_, status) => {
-    const ctx = world(status), [s] = await readBuffers(ctx, owner);
+    const w = world(status), [s] = await readBuffers(w.ctx, w.owner);
     expect(bufferState(s!)).toEqual({ at: "ready", pays: 100n * U, gainLeft: 50n * U });
-    await planBufferTake(ctx, { receipt: s!.address, owner, shown: 100n * U });
-    expect(h.least).toEqual([99n * U]);
+    expect(least(await planBufferTake(w.ctx, { ...w.at, shown: 100n * U }))).toBe(99n * U);
+  });
+  it("a market that cannot be read at the press is said as that, not as a loss", async () => {
+    const w = world(STATUS.RESOLVED); w.conn.getAccountInfo = async () => { throw new Error("429 Too Many Requests"); };
+    await expect(planBufferTake(w.ctx, { ...w.at, shown: 150n * U })).rejects.toThrow("429");
   });
 });
