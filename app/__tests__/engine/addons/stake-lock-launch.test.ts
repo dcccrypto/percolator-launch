@@ -83,6 +83,12 @@ describe("a launch and the lock", () => {
       expect(await b.press({ resume: true, ...("fails" in o ? { fails: o.fails } : {}), ...("said" in o ? { said: false } : {}) })).toEqual({ said: "ready", plain }); expect(h.sent).toEqual(sent);
     }
   });
+  it("... also when no lock was made for it, and when only an earlier press was made under those words", async () => {
+    for (const later of [{}, { said: false }]) {
+      Object.assign(h, { gate: false, chain: { stage: "none" }, sent: [] }); const b = browser(); expect((await b.press({ fails: once("price", new Error("User rejected the request.")) })).said).toMatch(/rejected/); expect(h.chain.lockReady).toBe(false); expect(await b.press({ resume: true, ...later })).toEqual({ said: "ready", plain: true });
+    }
+    Object.assign(h, { gate: false, chain: { stage: "none" }, sent: [] }); const b = browser(); await b.press({ said: false, fails: once("price", new Error("User rejected the request.")) }); expect(await b.press({ resume: true, said: false })).toEqual({ said: "ready", plain: false });
+  });
   it("a launch whose stake went in without its lock says so also when a later press opens it", async () => {
     const b = browser(), no = once("market lock", refused(1400)), stop = once("price", new Error("User rejected the request.")); expect((await b.press({ fails: (l) => { no(l); stop(l); } })).said).toMatch(/rejected/); expect(await b.press({ resume: true })).toEqual({ said: "ready", plain: true });
   });

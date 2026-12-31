@@ -203,7 +203,7 @@ const lockRefused = (e: unknown): boolean => e instanceof EngineRefusal && e.cod
 async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLaunchArgs, feed: PublicKey, maxOi: bigint, openPlan: (market: PublicKey, record: PublicKey, relay: PublicKey, feed: PublicKey) => Promise<EnginePlan>, from: Keypair | null, { apart = false, again = false }: { apart?: boolean; again?: boolean } = {}): Promise<Made> {
   const { conn } = d.ctx, creator = d.wallet.publicKey, relay = from ?? Keypair.generate(), keys: LaunchKeys = launchKeys(relay), record = keys.record.publicKey, market = keys.market.publicKey;
   const note: PendingLaunch = { record: record.toBase58(), market: market.toBase58(), mint: a.mint, symbol: a.symbol, relay: relaySeedOf(relay), at: (d.now ?? Date.now)(), until: null,
-    chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}`, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: `${a.choices.maxLevX100}` }) } };
+    chose: { spreadBps: `${a.choices.spreadBps}`, lpAmount: `${a.choices.lpAmount}`, bufAmount: `${a.choices.bufAmount}`, ...(a.choices.maxLevX100 === undefined ? {} : { maxLevX100: `${a.choices.maxLevX100}` }) }, ...(a.stakeLocked ? { saidLocked: true as const } : {}) };
   const together = canSignTogether(d.wallet), what = { creator, keys, relay: relay.publicKey, maxOi }, marketPlan = () => planMarket(d.ctx, env, { ...what, bufAmount: a.choices.bufAmount, apart });
   /** what comes before the market's transaction: its empty accounts, or in a launch that has them, its lock where that is not ready */ const lock = env.lock, ahead = (): Promise<EnginePlan | null> => (!from ? planAccounts(d.ctx, env, { creator, keys, bufAmount: a.choices.bufAmount }) : lock ? planLockAgain(d.ctx, { ...env, lock }, { creator, market, amount: a.choices.bufAmount }) : Promise.resolve(null));
   const [all, test] = await readAgain(d, () => Promise.all([
@@ -416,8 +416,9 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
   // a market that is there keeps the config it was made with, and its loss buffer that config's times; one whose accounts are still empty gets the config of now
   // the lock takes the stake with the market, or after it (`late`) where it was made before it. What the page said can be old: the chain is asked again, and any answer but yes makes a plain deposit
   const late = st.stage === "market" && !st.buffered, toLock = !!a.stakeLocked && (st.stage === "none" || st.stage === "made" || (late && !!st.lockReady)), /** a launch of an earlier version, whose market was made without its fund */ oldKind = !!note && !keysOf(note);
-  // an earlier press of this launch made its lock, and the stake is not in it
-  let plainStake: true | undefined = st.buffered && !st.locked && st.lockReady ? true : undefined;
+  // what the page said at this press or an earlier one of this launch, which its note keeps: a stake that is in without the lock is then said to be, whichever press opens the market
+  const saidLocked = !!a.stakeLocked || !!note?.saidLocked; if (note && a.stakeLocked && !note.saidLocked) keepPending(d.store, bookOf(d), creator, { ...note, saidLocked: true });
+  let plainStake: true | undefined = st.buffered && !st.locked && (st.lockReady || !!note?.saidLocked) ? true : undefined;
   const env = await readAgain(d, async () => tokenLaunchEnv(ctx, st.cfg, toLock && (await stakeLockThere(ctx))));
   const forget = () => dropPending(d.store, bookOf(d), creator, record!.toBase58());
   const finish = (state: TradingState): TokenLaunchResult => { forget(); on("ready"); return { market: st.market!.toBase58(), record: record!.toBase58(), state, signatures: signatures.filter(Boolean), ...(plainStake ? { plainStake } : {}) }; };
@@ -470,7 +471,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     if (batch && made.sure) st = { stage: "market", market: made.market, relay: relay.publicKey, buffered: true, ...(made.locked ? { locked: true } : {}) };
     else for (let i = 0; (st = await readAgain(d, () => readTokenLaunch(ctx, creator, record!, receipt))).stage === "none" || st.stage === "made" || /* its stake is in, by a later transaction than the market */ (made.sure && !st.buffered && st.stage !== "closed"); i++) { if (i > 20) throw new LaunchPaused(UNKNOWN_MARKET); await sleepOf(d)(500); }
     if (st.stage === "closed") { forget(); throw new Error(st.buffered ? stakeIn(st, ENDED_BUFFERED) : endedLine()); }
-    if (toLock && !st.locked) plainStake = true;
+    if (saidLocked && !st.locked) plainStake = true;
     if (!st.buffered) batch = undefined; // it was signed for a market that has its stake
   }
 
@@ -496,7 +497,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
       return whyNoPrice(d, feedAt!, env.pushFeed, e, buffered, st);
     }));
     // it went in with the price, without the lock, unless one that was on its way was faster (planPrice)
-    if (!buffered && a.stakeLocked && !(await readTokenLaunch(ctx, creator, record!, launchKeys(relay!).receipt.publicKey).catch(() => null))?.locked) plainStake = true;
+    if (!buffered && saidLocked && !(await readTokenLaunch(ctx, creator, record!, launchKeys(relay!).receipt.publicKey).catch(() => null))?.locked) plainStake = true;
     if (batch) {
       on("open");
       try { signatures.push(await sendStep(d, batch, openAt, "Opening the market…")); } catch (e) {
