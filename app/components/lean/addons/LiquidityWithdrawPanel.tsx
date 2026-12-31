@@ -11,7 +11,7 @@ import useSWR from "swr";
 import type { PublicKey } from "@solana/web3.js";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { readLiquidity, lockLine, lpWays, exactUsdc, type LiquidityState } from "@/lib/engine/addons/views/lp-withdraw";
-import { START_BACK, START_UNREAD, freeOf, readStart, startStays, NO_CLOSE_BUTTON } from "@/lib/engine/addons/views/start-money";
+import { START_BACK, START_UNREAD, freeOf, readStart, startStays, WHO_CLOSES } from "@/lib/engine/addons/views/start-money";
 import { NOTICE_SECS, lockDate, timeLeft } from "@/lib/engine/addons/views/lock";
 import { STATUS } from "@percolator/lean";
 import type { LpResult } from "@/hooks/lean/addons/useMarketLimits";
@@ -22,6 +22,7 @@ import { POOL_ENDS, POOL_OWED_ENDS, cutText, poolEndsIn } from "@/lib/engine/add
 import { BoxNote } from "@/components/lean/BoxNote";
 import { Button, Field, Help, moneyText } from "@/components/lean/kit";
 import { explorerTx } from "@/components/lean/app/ui";
+import { Holders } from "./ClosingParts";
 import { friendlyRpcError } from "@/lib/engine/friendly-error";
 import { useTypedAmount, type Settle } from "@/hooks/lean/useTypedAmount";
 
@@ -40,6 +41,8 @@ export interface LiquidityPanelProps {
   onSettle: ((cfgAddress: PublicKey) => Promise<void>) | undefined;
   /** a locked pool: the public notice, the creator's one way to the money. Never optional, like `onEnd` */
   onNotice: ((cfgAddress: PublicKey) => Promise<void>) | undefined;
+  /** after the closing date: positions that others still have here are closed, as many as the program takes. Never optional */
+  onCloseLeft: ((cfgAddress: PublicKey) => Promise<void>) | undefined;
   /** finished presses so far: a new one makes the panel read its balances again */
   pressCount: number;
   results: readonly LpResult[];
@@ -60,7 +63,7 @@ export const LpResultLine: FC<{ r: LpResult; onDismiss: (id: number) => void; la
   );
 };
 
-export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddress, wallet, busy, status, onWithdraw, onEnd, onSettle, onNotice, pressCount, results, onDismiss }) => {
+export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddress, wallet, busy, status, onWithdraw, onEnd, onSettle, onNotice, onCloseLeft, pressCount, results, onDismiss }) => {
   const id = cfgAddress.toBase58().slice(0, 6);
   const amountBox = useTypedAmount(`lpw:${cfgAddress.toBase58()}`), text = amountBox.text ?? "";
   const amount = parseUnits(text, 6);
@@ -95,16 +98,19 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                     <Button kind="act" data-testid={`lpw-give-notice-${id}`} disabled={busy} onClick={() => setAsking(true)}>Give notice</Button>
                   ) : (
                     <div data-testid={`lpw-notice-ask-${id}`} className="flex flex-col items-start gap-2 rounded-btn border border-line p-3">
-                      <p>This cannot be taken back. {lock.now === null ? "7 days after you confirm" : `On ${lockDate(lock.now + NOTICE_SECS)}`} trading on this market ends. You can withdraw once nobody has a position: from that date {NO_CLOSE_BUTTON}, so it can take longer.</p>
+                      <p>This cannot be taken back. {lock.now === null ? "7 days after you confirm" : `On ${lockDate(lock.now + NOTICE_SECS)}`} trading on this market ends. You can withdraw once nobody has a position, which can take longer. {WHO_CLOSES}</p>
                       <div className="flex gap-2">
                         <Button kind="danger" data-testid={`lpw-notice-yes-${id}`} disabled={busy} onClick={() => { setAsking(false); void onNotice(cfgAddress); }}>Yes, give notice</Button>
                         <Button kind="quiet" data-testid={`lpw-notice-no-${id}`} onClick={() => setAsking(false)}>Cancel</Button>
                       </div>
                     </div>
                   )}
+                  {lock.end !== null ? <Holders ctx={ctx} cfgAddress={cfgAddress} ended={false} busy={busy} pressCount={pressCount} onClose={onCloseLeft} /> : null}
+                  {ways.includes("end") && onEnd ? <><p className="text-warn">This market has had no price for a day. Ending it lets its traders out; your vault stays locked until its own date.</p><Button kind="danger" data-testid={`lpw-end-${id}`} disabled={busy} onClick={() => void onEnd(cfgAddress)}>End the market</Button></> : null}
                 </div>
               ) : <>
               <div data-testid={`lpw-lock-${id}`} data-locked={st.locked ? "1" : "0"} className={`flex items-center gap-1 ${st.locked ? "text-warn" : "text-soft"}`}>{said}{more ? <> <Help label="when it can be taken out">{more}</Help></> : null}</div>
+              {lock && st.locked ? <Holders ctx={ctx} cfgAddress={cfgAddress} ended busy={busy} pressCount={pressCount} onClose={onCloseLeft} /> : null}
               {st.cut ? <p data-testid={`lpw-cut-${id}`} className="text-soft">The gain of this vault is in the balance.{cutText(st.cut)}</p> : null}
               {st.end !== undefined ? (
                 <div data-testid={`lpw-no-price-${id}`} className="flex flex-col items-start gap-2 text-warn">

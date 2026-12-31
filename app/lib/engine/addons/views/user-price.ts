@@ -5,6 +5,7 @@
 import type { PublicKey } from "@solana/web3.js";
 import { companions } from "@percolator/lean";
 import { readFeedAccount } from "@/lib/feeds/client";
+import { closingLine, closingOf } from "./lock";
 import { slotsToSecs } from "../../slot-time";
 
 const { riskController: RC } = companions;
@@ -67,8 +68,10 @@ const SHORT: Record<PriceCheck, string> = { far: "price is catching up", old: "n
 
 /** The price on chain is old. The price servers may still have one, and then a close fills at once (an ask lapses after PUSH_LIFE, or ASK_LIFE on a Pyth market); with the token's pools drained nobody has, and nothing fills. The SDK's "You can close, not open" is not true then */
 export const OLD_PRICE_LINE = "No fresh price on chain right now, so nothing can be opened. You can ask to close. If no price comes soon, ask again.";
+/** its closing date has come (lock.ts): that is for good, so it is said before any reason that passes */
+const closedFor = (it: Parameters<typeof closingOf>[0]): string | null => { const c = closingOf(it); return c?.ended ? closingLine(c) : null; };
 /** why a position cannot be opened on this market now, or null */
-export const openBlockLine = (it: { priceCheck?: PriceCheck; unlisted?: boolean; dear?: boolean; held?: boolean }): string | null =>
-  it.priceCheck === "old" ? OLD_PRICE_LINE : it.priceCheck ? RC.REFUSAL_TEXT[it.priceCheck] : it.unlisted ? (it.dear ? DEAR_BLOCK_LINE : UNLISTED_BLOCK_LINE) : it.held ? HELD_BLOCK_LINE : null;
+export const openBlockLine = (it: { priceCheck?: PriceCheck; unlisted?: boolean; dear?: boolean; held?: boolean; lock?: Parameters<typeof closingOf>[0]["lock"] }): string | null =>
+  closedFor(it) ?? (it.priceCheck === "old" ? OLD_PRICE_LINE : it.priceCheck ? RC.REFUSAL_TEXT[it.priceCheck] : it.unlisted ? (it.dear ? DEAR_BLOCK_LINE : UNLISTED_BLOCK_LINE) : it.held ? HELD_BLOCK_LINE : null);
 /** the short words a list puts beside a market's name */
 export const marketWarnings = (it: { priceCheck?: PriceCheck; unlisted?: boolean; held?: boolean }): string[] => [...(it.priceCheck ? [SHORT[it.priceCheck]] : []), ...(it.unlisted ? ["not listed"] : []), ...(it.held ? ["few owners may hold its pool"] : [])];

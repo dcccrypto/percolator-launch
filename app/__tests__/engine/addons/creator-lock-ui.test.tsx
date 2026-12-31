@@ -28,7 +28,7 @@ const id = CFG.toBase58().slice(0, 6), q = (t: string) => screen.queryByTestId(`
 const notice = vi.fn(async () => {}), withdraw = vi.fn(async () => {});
 const open = async (lock?: Parameters<typeof state>[0]) => {
   s.liq = state(lock);
-  render(<SWRConfig value={{ provider: () => new Map() }}><LiquidityWithdrawPanel ctx={{} as never} cfgAddress={CFG} wallet={me} busy={false} status={null} pressCount={0} results={[]} onDismiss={() => {}} onWithdraw={withdraw} onEnd={undefined} onSettle={undefined} onNotice={notice} /></SWRConfig>);
+  render(<SWRConfig value={{ provider: () => new Map() }}><LiquidityWithdrawPanel ctx={{} as never} cfgAddress={CFG} wallet={me} busy={false} status={null} pressCount={0} results={[]} onDismiss={() => {}} onWithdraw={withdraw} onEnd={undefined} onSettle={undefined} onNotice={notice} onCloseLeft={undefined} /></SWRConfig>);
   await screen.findByTestId(`lpw-row-${id}`);
 };
 afterEach(() => { cleanup(); notice.mockClear(); s.live = false; });
@@ -42,7 +42,7 @@ describe("the panel", () => {
     await open({ end: null, ended: false, now: NOW });
     expect(q("lpw-submit")).toBeNull(); expect(q("lpw-amount")).toBeNull(); expect(q("lpw-start")).toBeNull();
     fireEvent.click(q("lpw-give-notice")!); expect(notice).not.toHaveBeenCalled();
-    expect(q("lpw-notice-ask")!.textContent).toMatch(/cannot be taken back\. On .*January 2027.* trading on this market ends\. You can withdraw once nobody has a position: from that date the program lets anybody close them, but this site has no button for that yet, so it can take longer\./);
+    expect(q("lpw-notice-ask")!.textContent).toMatch(/cannot be taken back\. On .*January 2027.* trading on this market ends\. You can withdraw once nobody has a position, which can take longer\. From that date anybody may close them: our keeper tries to, and there is a button for it on your market's page\./);
     fireEvent.click(q("lpw-notice-no")!); expect(q("lpw-notice-ask")).toBeNull(); expect(notice).not.toHaveBeenCalled();
     fireEvent.click(q("lpw-give-notice")!); fireEvent.click(q("lpw-notice-yes")!); expect(notice).toHaveBeenCalledWith(CFG);
   });

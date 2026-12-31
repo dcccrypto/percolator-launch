@@ -23,6 +23,16 @@ export const noticeIx = (program: PublicKey, a: { cfg: PublicKey; creator: Publi
   new TransactionInstruction({ programId: program, data: Buffer.from([24]), keys: [{ pubkey: a.cfg, isSigner: false, isWritable: true }, { pubkey: a.creator, isSigner: true, isWritable: false }] });
 
 export const lockDate = (secs: bigint): string => new Date(Number(secs) * 1000).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+/** "8 January": where the year and the hour have no room */
+export const lockDay = (secs: bigint): string => new Date(Number(secs) * 1000).toLocaleString("en-GB", { day: "numeric", month: "long" });
+/** the closing date of a market, once its creator gave notice; `ended`: by the chain's clock of that read. null: no lock, or no notice yet */
+export function closingOf(it: { lock?: { end: bigint | null; now?: bigint | null } }): { end: bigint; ended: boolean } | null {
+  const l = it.lock; return !l || l.end === null ? null : { end: l.end, ended: l.now != null && l.now >= l.end };
+}
+/** what a trader reads from the day of the notice on: before the date, and after it */
+export const closingLine = (c: { end: bigint; ended: boolean }): string => (c.ended
+  ? `This market closed on ${lockDate(c.end)}. Nobody can open here any more, and anybody may close the positions that are left. You can close yours, and send your money to your wallet.`
+  : `This market closes on ${lockDate(c.end)}. From then on nobody can open here, and anybody may close the positions that are left. Close yours before that to choose the moment yourself.`);
 export function timeLeft(secs: bigint): string {
   const n = (v: bigint, unit: string) => `${v} ${unit}${v === 1n ? "" : "s"}`, d = secs / 86_400n, h = (secs % 86_400n) / 3_600n, m = (secs % 3_600n) / 60n;
   return d > 0n ? `${n(d, "day")} ${n(h, "hour")}` : h > 0n ? `${n(h, "hour")} ${n(m, "minute")}` : m > 0n ? n(m, "minute") : "less than a minute";

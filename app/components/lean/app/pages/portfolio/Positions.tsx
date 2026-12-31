@@ -10,6 +10,7 @@ import { underLine, useClosedUnder } from "@/hooks/lean/addons/useClosedUnder";
 import { useSeat } from "@/hooks/lean/addons/useSeat";
 import type { Portfolio } from "@/hooks/lean/addons/usePortfolio";
 import { seatWorth } from "@/hooks/lean/addons/useLivePrice";
+import { closingOf, lockDate, lockDay } from "@/lib/engine/addons/views/lock";
 import { marketWarnings } from "@/lib/engine/addons/views/user-price";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { tokenPxText, type Per } from "@/lib/engine/per-token";
@@ -49,6 +50,9 @@ const Desk: FC<{ it: MarketItem; p: Portfolio; live: PositionRow["live"]; /** op
 /** the market with the unit of its row, when the list could not say it or only guessed: for the figures of the close box, which are per token */
 const inUnit = (it: MarketItem, per: Per): MarketItem => ((it.unitExp != null && !it.unitGuess) || per === null ? it : { ...it, unitExp: per === 1n ? -6 : per === 1_000n ? -9 : -12 });
 
+/** from the day of the notice on: when this market closes */
+const closes = (it: MarketItem) => { const c = closingOf(it); return c ? <span data-testid="lean-position-closes" className="text-warn" title={lockDate(c.end)}>{c.ended ? "Closed on" : "Closes on"} {lockDay(c.end)}</span> : null; };
+
 export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
   const { rows, markets, account } = p.positions, [open, setOpen] = useState<string | null>(null), [sending, setSending] = useState(false), w58 = account.wallet?.toBase58();
   useEffect(() => setOpen(null), [w58]);
@@ -76,7 +80,7 @@ export const Positions: FC<{ p: Portfolio; named: Named }> = ({ p, named }) => {
     return <span className="text-label text-soft">no close here</span>;
   };
   const cols = positionCols({ closeOf, nameOf, perOf, funding: true,
-    said: (r) => { const it = r.item, name = nameOf(r); return it && (it.flags?.length || marketWarnings(it).length || name === UNNAMED || name === NAMELESS) ? <span className="flex flex-wrap items-center gap-x-1.5 pl-7 text-label text-soft">{it.flags?.length ? <span data-testid="lean-position-flags">{flagWords(it.flags).join(", ")}</span> : null}<MarketWarnings it={it} />{name === UNNAMED || name === NAMELESS ? <AddressLine bare address={r.key} label="address" /> : null}</span> : null; },
+    said: (r) => { const it = r.item, name = nameOf(r); return it && (it.flags?.length || marketWarnings(it).length || closingOf(it) || name === UNNAMED || name === NAMELESS) ? <span className="flex flex-wrap items-center gap-x-1.5 pl-7 text-label text-soft">{closes(it)}{it.flags?.length ? <span data-testid="lean-position-flags">{flagWords(it.flags).join(", ")}</span> : null}<MarketWarnings it={it} />{name === UNNAMED || name === NAMELESS ? <AddressLine bare address={r.key} label="address" /> : null}</span> : null; },
     more: [{ id: "money", label: "Your money", from: "lg", cell: (r) => <span data-testid="lean-position-money" className="fig text-cell">{r.item?.seat ? usd(seatWorth(r.item.seat.account, r.live)) : "–"}</span> }] });
   // the one box over the page: the same one while its position closes and its money leaves
   const at = open === null ? null : here ?? kept.current?.it ?? null, atRow = rows?.find((r) => r.key === open), atName = open === null ? "" : (here ? named(open) : kept.current?.as ?? named(open)).name;

@@ -3,6 +3,8 @@ import { programCodeOf, programSentence } from "../../program-errors";
 import { tokenFillText, tokenPxText, type Per } from "../../per-token";
 import { slotsToText } from "../../slot-time";
 import { PUSH_LIFE } from "./orders";
+import { lockDate } from "../views/lock";
+type Closing = { end: bigint; ended: boolean };
 /** What a trader is told when an order against a pool does not fill: the program's codes 1040 to 1054 and the price servers' own (pool-order IFACE v1). */
 export const WRONG = "Something is wrong with this order. Nothing happened. Reload the page and try again.";
 const BY_CODE: Record<number, string> = {
@@ -181,10 +183,13 @@ export const ASKED = "Your close is asked. It fills at the next price that is ag
 export const OTHERS_CLOSE = "A position under 10% margin at the market's own price is closed even if the token's price has already come back. In three more cases a position can be closed without its owner, or made smaller. First, when the market's vault lost too much or is small for what is open (at the token's price or the market's, whichever is worse for the position, at most 10% past the market's). Second, when one side grows to more than half of that vault (against the other side, within 1%). In both there is no fee, and what is left is the owner's. Third, when a position on the other side ends owing more than it had, yours can be made smaller.";
 export const CLOSING = "A close costs no spread and no fee. When the price is old or has just jumped, or the vault is thin, it can take a few minutes or go only in part. Closing all of it works sooner than a part.";
 /** the seat fell under its margin and somebody had it closed (op 22), one side was too large and two seats were closed against each other (op 23), or the pool lost too much and closed it (op 21). `line`: bps */
-export const underText = (u: { broke: boolean; two?: boolean; forced?: boolean; px: bigint; qty?: bigint }, line: bigint | null, per: Per = 1n, asset = ""): string =>
+/** closed after the market's closing date (views/lock.ts): then anybody may close any seat, so nothing is said of a margin. A close whose time is not known counts as one of these once the date has come */
+const afterEnd = (u: { broke: boolean; time?: bigint }, c: Closing | null | undefined): boolean => !!c && !u.broke && (u.time === undefined ? c.ended : u.time >= c.end);
+/** `closing`: the market's closing date, if it has one */
+export const underText = (u: { broke: boolean; two?: boolean; forced?: boolean; px: bigint; qty?: bigint; time?: bigint }, line: bigint | null, per: Per = 1n, asset = "", closing?: Closing | null): string =>
   u.forced ? `This market lost too much, so ${tokenFillText(u.qty ?? 0n, per)}${asset ? ` ${asset}` : ""} of your position was closed at ${tokenPxText(u.px, per)}, without a fee. What is left is yours.`
   : u.two ? `One side of this market grew to more than half of its vault. So ${tokenFillText(u.qty ?? 0n, per)}${asset ? ` ${asset}` : ""} of your position was closed against a trader of the other side, at ${tokenPxText(u.px, per)} and without a fee.`
-  : u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${tokenPxText(u.px, per)}. What is left is yours.`;
+  : u.broke ? "Your position lost more than the money you had here, so it was closed. You owe nothing." : afterEnd(u, closing) ? `This market closed on ${lockDate(closing!.end)}, and your position was closed after that at ${tokenPxText(u.px, per)}. What is left is yours.` : `Your margin fell below ${line === null ? "what this market needs" : `${Number(line) / 100}%`}, so your position was closed at ${tokenPxText(u.px, per)}. What is left is yours.`;
 export const codeText = (code: number): string => BY_CODE[code] ?? programSentence(code);
 /** a refusal of the pool's own program in plain words: "finish the close: risk.notYet (1052)" */
 export const whyNot = (e: unknown): string => {

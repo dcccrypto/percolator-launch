@@ -6,7 +6,7 @@ import type { PublicKey } from "@solana/web3.js";
 import { useWalletCompat } from "@/hooks/useWalletCompat";
 import { stageLine } from "@/lib/engine/addons/views/enable";
 import { startStays } from "@/lib/engine/addons/views/start-money";
-import { lockDate } from "@/lib/engine/addons/views/lock";
+import { closingOf, lockDate } from "@/lib/engine/addons/views/lock";
 import { lpLockedByRecords } from "@/lib/engine/addons/views/lp-withdraw";
 import { endSlots } from "@/lib/engine/addons/seat/way-out";
 import { NAMELESS } from "@/lib/engine/addons/views/market-names";
@@ -31,7 +31,7 @@ type Wallet = NonNullable<ReturnType<typeof useWalletCompat>["publicKey"]>;
 /** what the withdraw panel needs from the page (null ctx = nothing to withdraw with yet) */
 type Withdraw = { ctx: AddonsContext | null; lm: MarketLimitsData; busy: boolean };
 const WithdrawPanel = ({ w, cfg, wallet }: { w: Withdraw; cfg: ClosedMarket["riskCfg"]; wallet: Wallet }) =>
-  w.ctx && cfg ? <LiquidityWithdrawPanel ctx={w.ctx} cfgAddress={cfg} wallet={wallet} busy={w.busy} status={w.lm.status} onWithdraw={w.lm.lpWithdraw} onEnd={w.lm.endMarket} onSettle={w.lm.settleOthers} onNotice={w.lm.giveNotice} pressCount={w.lm.pressCount} results={w.lm.lpResults} onDismiss={w.lm.dismissLpResult} /> : null;
+  w.ctx && cfg ? <LiquidityWithdrawPanel ctx={w.ctx} cfgAddress={cfg} wallet={wallet} busy={w.busy} status={w.lm.status} onWithdraw={w.lm.lpWithdraw} onEnd={w.lm.endMarket} onSettle={w.lm.settleOthers} onNotice={w.lm.giveNotice} onCloseLeft={w.lm.closeLeft} pressCount={w.lm.pressCount} results={w.lm.lpResults} onDismiss={w.lm.dismissLpResult} /> : null;
 
 const block = "border-t border-line p-3", tiles = "mt-3 grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4";
 
@@ -50,7 +50,7 @@ function ClosedMarketCard({ c, wallet, w, named }: { c: ClosedMarket; wallet: Wa
 
 function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance }: { balance?: bigint | null; /** the creator's fees of this market */ fees?: ReactNode; it: MarketItem; name: string; mint: string | null; busy: boolean; wallet: Wallet; onEnable?: Parameters<typeof EnableTradingBox>[0]["onEnable"]; w: Withdraw }) {
   const id = it.address.toBase58(), group = marketGroup(it), oi = openInterestNotional(it), lp = isLpAuth(it, wallet);
-  const needsEnable = !!it.trading && it.trading.stage !== "ready" && group !== "ended" && isCreator(it, wallet); // only the creator can enable (enable.ts); a market listed only because this wallet can withdraw from it gets the withdraw panel alone
+  const needsEnable = !!it.trading && it.trading.stage !== "ready" && group !== "ended" && !closingOf(it)?.ended && isCreator(it, wallet); // only the creator can enable (enable.ts); a market listed only because this wallet can withdraw from it gets the withdraw panel alone
   const held = !!it.limitsInput && lpLockedByRecords(it.limitsInput.cfg, it.status ?? null), out = holdsLiquidity(it) && lp, /** the start itself is not read on this page, so no amount is said to be free; after a day without a price nothing stays (start-money.ts) */ stays = !!it.limitsInput && !held && startStays({ status: it.status ?? null, unpriced: !!it.oracle && it.oracle.dtSlots > endSlots(), lock: it.lock });
   return (
     <div data-testid={`lean-my-market-${id}`} className={block}>
@@ -62,10 +62,10 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
           <ButtonLink href={`/analytics/${id}`} size="s"><span data-testid={`lean-my-market-analytics-${id}`}>Statistics</span></ButtonLink>
         </div>
       </div>
-      {it.trading && it.trading.stage !== "ready" && !needsEnable ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-2 text-warn">{stageLine(it.trading)}</p> : null}
+      {it.trading && it.trading.stage !== "ready" && !needsEnable ? <p data-testid={`lean-my-market-stage-${id}`} className="mt-2 text-warn">{stageLine(it.trading, !!closingOf(it)?.ended)}</p> : null}
       <div className={tiles}>
         {fees}
-        <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (it.lock ? (it.lock.end === null ? "Locked until 7 days after your notice" : `Notice given: the lock's end is ${lockDate(it.lock.end)}`) : held ? "Held while positions are open" : stays ? "What you started with stays in" : null) : null} />
+        <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (it.lock ? (it.lock.end === null ? "Locked until 7 days after your notice" : closingOf(it)?.ended ? (held ? "Closed. Held while positions are open" : "Closed. All of it is free") : `Closes on ${lockDate(it.lock.end)}`) : held ? "Held while positions are open" : stays ? "What you started with stays in" : null) : null} />
         {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} balance={balance} name={name} disabled={w.busy} /> : null}
         <StatTile label="Open interest" testid={`lean-my-market-oi-${id}`} value={oi == null ? null : usd(oi)} sub={<>Price <span data-testid={`lean-my-market-mark-${id}`} className="fig text-ink">{tokenPxText(it.markPrice, tokensPer(it))}</span></>} />
       </div>
