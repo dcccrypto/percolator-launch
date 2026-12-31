@@ -220,6 +220,11 @@ describe("the rule is judged again at the press, not only when the page was draw
   it("what may be taken is still taken", async () => {
     h.stakes = [stake(300n, 300n, 100n * U)]; h.events = started; panel(); fireEvent.click(await screen.findByTestId("buffer-take")); await waitFor(() => expect(h.taken).toBe(1)); await later();
   });
+  it("two receipts and the other one holds the start: the press on this one sends", async () => {
+    const [a, b] = [key(), key()], two = [stake(200n, 200n, undefined, undefined, a), stake(50n, 50n, undefined, undefined, b)];
+    h.stakes = two; h.events = started; panel(); await waitFor(() => expect(screen.getAllByTestId("buffer-ask")).toHaveLength(2)); await askMax(1); h.now = two[1]; fireEvent.click(go());
+    await waitFor(() => expect(h.asked).toEqual([50n * U - 1_000n])); await later();
+  });
   it("what stays cannot be read at the press: nothing is sent", async () => {
     h.stakes = [stake(300n)]; h.events = started; panel(); await staysSays("$199.99 stays in"); await askMax(); h.events = null; fireEvent.click(go());
     await said("What stays in could not be read just now, so nothing was sent."); expect(h.asked).toEqual([]); await later();
