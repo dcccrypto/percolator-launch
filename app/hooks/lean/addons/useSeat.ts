@@ -35,6 +35,7 @@ import { ALONE, CLOSED_STAYS, EARLIER_WAITS, earlierLost, earlierStays, STAYS_BE
 import { tokensPer } from "@/lib/engine/per-token";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { closingOf } from "@/lib/engine/addons/views/lock";
+import { END_UNREAD, POOL_CLOSED, poolEnded } from "@/lib/engine/addons/views/pool-end";
 import { costBlock } from "@/lib/engine/addons/launcher/token-costs";
 import { usePress } from "@/hooks/lean/usePress";
 import { endAway } from "@/lib/engine/press-end";
@@ -401,7 +402,10 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
         const less = "Less of your money here counts for an order than when you pressed, so no order was sent."; return has >= 10_000n ? orderNot(less) : less;
       };
       if (!first) return quickFill(p, () => w, clock, done, (v) => lack(v, w.of, 0n), !w.reduceOnly);
-      const before = view ? await freshSeat() : await readSeatView(ctx!, pools.current.get(cfg58!)!, me!, undefined, hearPool);
+      // from a pool's date on the money would go in and the order after it be refused: the chain is asked now, beside the read of the seat
+      const dated = !w.reduceOnly && !!it?.lock && it.lock.end !== null;
+      const [over, before] = await Promise.all([dated ? poolEnded(ctx!, cfg!).catch(() => null) : false, view ? freshSeat() : readSeatView(ctx!, pools.current.get(cfg58!)!, me!, undefined, hearPool)]);
+      if (over !== false) return { tone: "bad", text: over ? POOL_CLOSED : END_UNREAD };
       if (before) p.holds(heldOf(before));
       const baseCap = before?.account.capital ?? view?.account.capital ?? 0n, baseSeq = before?.seat.seq ?? view?.seat.seq ?? null;
       let took: 1 | undefined; const sigs: string[] = [];
