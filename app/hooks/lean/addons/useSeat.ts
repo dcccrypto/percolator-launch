@@ -16,7 +16,7 @@ import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { browserKeys, type KeyStore, type TradeKey } from "@/lib/engine/addons/seat/keys";
 import { ALL, deriveSeat, type Pool } from "@/lib/engine/addons/seat/orders";
 import { within } from "@/lib/engine/within";
-import { keyWorks, slotOf, poolOf, readPool, readSeatView as readSeat, seatAfter, type PoolRead, type SeatView } from "@/lib/engine/addons/seat/read";
+import { keyWorks, madePortfolio, slotOf, poolOf, readPool, readSeatView as readSeat, seatAfter, type PoolRead, type SeatView } from "@/lib/engine/addons/seat/read";
 import { afterFill, missing, owedAfter } from "@/lib/engine/addons/seat/after-fill";
 import { countedOf } from "@/lib/engine/addons/seat/free";
 import { LEAST_OUT, payOut, wentOut, type Filled, type PaidFrom } from "@/lib/engine/addons/seat/payout";
@@ -37,7 +37,8 @@ import { costBlock } from "@/lib/engine/addons/launcher/token-costs";
 import { usePress } from "@/hooks/lean/usePress";
 import { endAway } from "@/lib/engine/press-end";
 import { PressChanged, positionChanged, sameSize, type Press } from "@/lib/engine/press";
-import { markNotBroadcast } from "@/lib/tx";
+import { landedSlot, markNotBroadcast } from "@/lib/tx";
+import { hurry } from "@/lib/batchRpc";
 import { asksWallet } from "@/lib/engine/wallet-words";
 import { notePress } from "@/lib/obs/report/client";
 import { txFailure } from "@/lib/obs/report/press";
@@ -88,7 +89,7 @@ const READ_MS = 6_000, readSeatView = (...a: Parameters<typeof readSeat>): Retur
 function signatureIn(r: unknown): string | null {
   try { const t = r as { version?: unknown; signature?: Uint8Array | null; signatures?: Uint8Array[] }, b = r instanceof Uint8Array ? r : "version" in t ? t.signatures?.[0] : t.signature; return b && b.some((x) => x !== 0) ? bs58.encode(b) : null; } catch { return null; }
 }
-const slotOfSent = (c: AddonsContext, sig: string): Promise<number | undefined> => within(c.conn.getSignatureStatus(sig), READ_MS).then((r) => r.value?.slot, () => undefined);
+const slotOfSent = (c: AddonsContext, sig: string): Promise<number | undefined> => landedSlot(sig) !== undefined ? Promise.resolve(landedSlot(sig)) : within(c.conn.getSignatureStatus(sig), READ_MS).then((r) => r.value?.slot, () => undefined);
 /** the press that a wallet has going in a market. `landed`: its order is filled on chain and only the reads after it are missing: the next press waits for those instead of being lost */
 interface Gate { inflight: boolean; landed: boolean; run: Promise<unknown>; /** presses so far: what follows one of them (a pay-out after its close) stops when another has been made since */ n: number; /** the pay-out of a part, while the wallet's window stands open for it: a close of the rest does not wait for that, and takes its place */ waits?: Out; /** the money of parts whose pay-out lost its place that way and was not sent: said with what became of the close that took it */ left?: bigint; /** those of them that were signed and whose answer got lost, with the account as they were made from */ lost?: { amount: bigint; book: PaidFrom }[]; /** what the orders of this page have closed here so far */ filled?: Filled; /** the pay-out of a part that the wallet has signed, until its fate is known: a close waits for none of it, but the next pay-out is reckoned after it */ sent?: Promise<unknown>; /** of the last press: the seat's number after its fill, and its transaction */ seq?: bigint; sig?: string }
 
@@ -188,7 +189,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     const g = gate();
     while (g.inflight) { if (g.waits && CLOSES.has(name)) { passed.current.add(g.waits.p); g.left = (g.left ?? 0n) + g.waits.amount; g.waits = undefined; markWaits(false); break; } if (!g.landed) { done?.("failed"); return false; } setBusy(name); await g.run; }
     if (mine) dropDeposit(mine); // what an earlier load of the page left undone is not said over a new press
-    let over = () => {}; const run = g.run = new Promise<void>((r) => { over = r; });
+    let over = () => {}; const calm = hurry(), run = g.run = new Promise<void>((r) => { over = () => { calm(); r(); }; }); // somebody waits: its reads do not stand in the queue for company
     g.inflight = true; g.landed = false; const turn = ++g.n; g.seq = g.sig = undefined; if (!CLOSES.has(name)) g.left = undefined; /* and any other order or money makes the account from before no measure. A pay-out keeps it for its own step */ if (!CLOSES.has(name) && name !== "withdraw") g.lost = undefined; setBusy(name); say(null);
     try {
       if (!pools.current.has(cfg58!)) { const { pool: p } = await readPool(ctx, cfg); pools.current.set(cfg58!, p); }
@@ -216,8 +217,8 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     if (allow && !k) { k = await keysOf().make(); await keysOf().put(at58!, k); }
     // another tab of this browser may have allowed it since this page looked: then there is nothing to sign
     else if (k && amount === 0n) { const v = await freshSeat(); if (keyWorks(v.seat, k.publicKey, slotOf(v, lane?.slot()))) { if (here()) setKey(k); return v; } }
-    const { signature } = await sendTx(p, "Waiting for your wallet…", () => planEnter({ ...base(), amount, ...(k ? { key: k.publicKey } : {}) }).then((plan) => { planned?.(plan); return plan; }));
-    out.current.add(p); landed?.(); if (k && here()) setKey(k);
+    const { signature, plan } = await sendTx(p, "Waiting for your wallet…", () => planEnter({ ...base(), amount, ...(k ? { key: k.publicKey } : {}) }).then((plan) => { planned?.(plan); return plan; }));
+    out.current.add(p); landed?.(); if (k && here()) setKey(k); if (plan.portfolio) madePortfolio(at!, plan.portfolio);
     // a node that does not name the slot yet can show the seat from before the money: that is not money that has left
     let v: SeatView;
     for (let i = 0; ; i++) {

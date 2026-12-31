@@ -722,6 +722,15 @@ export const POST_DEADLINE_READ_MS = 4_000;
  *   devnet airdrop) passes one: sendTx and broadcastSignedTx never do, since their tx is already
  *   broadcast and a cancelled poll cannot stop it.
  */
+/** the slots of the last transactions that a status read here called confirmed: who needs the slot next does not ask the same node the same thing again */
+const landedSlots = new Map<string, number>();
+const noteLandedSlot = (signature: string, slot: unknown): void => {
+  if (typeof slot !== "number" || !Number.isSafeInteger(slot) || slot <= 0) return;
+  landedSlots.set(signature, slot);
+  if (landedSlots.size > 20) landedSlots.delete(landedSlots.keys().next().value as string);
+};
+export const landedSlot = (signature: string): number | undefined => landedSlots.get(signature);
+
 export async function pollConfirmation(
   connection: Connection,
   signature: string,
@@ -793,6 +802,7 @@ export async function pollConfirmation(
           status.confirmationStatus === "confirmed" ||
           status.confirmationStatus === "finalized"
         ) {
+          noteLandedSlot(signature, status.slot);
           return; // Success!
         }
       }
@@ -1097,6 +1107,8 @@ async function sendTxRun({
 
       // SH-1: the CU-sizing simulation IS the pre-sign verdict when it runs — a refusal
       // here never opens the wallet, and a green one is not simulated a second time.
+      // The fee is asked for beside the simulation, not after it: neither needs the other, and the wallet opens a read earlier. It never rejects (getPriorityFee falls back)
+      const feeAhead = attempt === 0 && computeUnitsFromSim ? getPriorityFee(connection) : null;
       let gateGreen = false;
       if (computeUnitsFromSim) {
         const g = await simulateForGate(connection, feePayer, healedInstructions);
@@ -1117,7 +1129,7 @@ async function sendTxRun({
       }
 
       // Get dynamic priority fee on first attempt (cached 45s)
-      const priorityFee = attempt === 0 ? await getPriorityFee(connection) : priorityFeeFallback();
+      const priorityFee = attempt === 0 ? await (feeAhead ?? getPriorityFee(connection)) : priorityFeeFallback();
 
       // Pre-flight fee estimation and balance check (first attempt only).
       // Started here, awaited just before signing — it runs CONCURRENTLY with
