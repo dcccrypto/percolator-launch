@@ -491,7 +491,8 @@ function isApart(e: FeedEvent, f: TokenFacts, cfg: RuleConfig, now: number): boo
 }
 /** the pools the feed keeps for good, as far as they can be listed: what its cap is counted over */
 const listedOf = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] => pools.filter((p) => p.dex !== "md" && e.p.some(([, at]) => p.pool === at));
-/** more than the feed can do without of its pools can be emptied by one owner or by three: one of one, one of two, two of three. null = no, or nobody has looked */
+/** more than the feed can do without of its pools can be emptied by one owner or by three: one of one, one of two, two of three. null = no, or nobody has looked.
+ * A Meteora DLMM pool of the feed is left out of this: its owners are never looked at (nothing reads DLMM positions and bins), so it can be emptied and nothing here says so. It counts nothing toward the dollar floor */
 export function emptiable(e: FeedEvent, pools: readonly PoolFact[], stays: (pool: string) => Stays | undefined): string | null {
   const own = e.p.filter(([dex]) => dex !== "md"), bad = own.flatMap(([, at]) => { const p = { ...(pools.find((x) => x.pool === at) ?? ({ pool: at } as PoolFact)), stays: stays(at), ...(byName(e.m, at) ? { byName: true as const } : {}) }; return canBeEmptied(p, KEPT_STAYS) ? [p] : []; });
   return bad.length && own.length - bad.length < Math.floor(own.length / 2) + 1 ? `${emptiedBy(bad[0]!, KEPT_STAYS)} A price feed keeps its pools for good, so this token cannot get a new market for now.` : null;
