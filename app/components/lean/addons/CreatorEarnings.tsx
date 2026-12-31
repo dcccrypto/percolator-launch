@@ -30,6 +30,8 @@ import { pct } from "./fee-words";
 export const money = (v: bigint): string => (v > 0n && v < 10_000n ? "under $0.01" : usd(v));
 /** a market with less than this to claim is left out of "Claim all": the network fee would be worth more on a real network */
 export const CLAIM_ALL_FLOOR = 10_000n;
+/** what is said after the amount when the money went into a second test USDC account of the wallet (the balance this site shows does not count it) */
+const ASIDE_WORDS = "arrived in a second test USDC account of your wallet. The balance this site shows does not count it.";
 
 /** SWR's own comparison sees no difference between any two Maps, so an answer after the first would never reach the screen */
 const same = (a: unknown, b: unknown): boolean => { const text = (m: unknown) => JSON.stringify(m instanceof Map ? [...m] : m ?? null, (_, v) => (typeof v === "bigint" ? `${v}n` : v)); return a === b || text(a) === text(b); };
@@ -42,6 +44,11 @@ export function useEarnings(ctx: AddonsContext | null, records: readonly PublicK
 export const CHECKING = "Checking what was paid…";
 /** the program said no: that is about this one market */
 const refused = (e: unknown): boolean => (e instanceof EngineRefusal && e.code !== null) || errorCodeOf(e) !== null;
+/** a market's plan could not be made (its read failed): that market is not sent and the others are; `first` is the error the read gave */
+class PlanUnread extends Error {
+  readonly first: unknown;
+  constructor(first: unknown) { super("a plan could not be made"); this.first = first; }
+}
 /** claims one market or several with one approval; `said` is the answer of the last press */
 export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, after: (fresh?: ReadonlyMap<string, Earnings>) => Promise<unknown>) {
   const w = useWalletCompat(), me = wallet?.toBase58(), [busy, setBusy] = useOfWallet<string | null>(me, null), [said, setSaid] = useOfWallet<{ of: string; bad: boolean; text: string } | null>(me, null), pressed = useOnePress(me);
@@ -62,9 +69,17 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
       let together = due.length > 1 && canSignTogether(deps.wallet);
       const plans: EnginePlan[] = [], planned: Earnings[] = [];
       let apart = false; // they could have been signed together, but make the same account
+      let asked = due; // the markets that are asked one by one
       if (together) {
-        for (const e of due) { try { plans.push(seen(await planClaim(ctx, { record: e.record, payer: wallet }))); planned.push(e); } catch (x) { if (!empty(x)) throw x; } }
-        due = planned;
+        // a market whose plan cannot be made is not sent, the others are; two in a row that cannot be read: the node is away, the rest are not asked
+        const unread: Earnings[] = []; let misses = 0;
+        for (const e of due) {
+          if (misses >= 2) { unread.push(e); continue; }
+          try { plans.push(seen(await planClaim(ctx, { record: e.record, payer: wallet }))); planned.push(e); misses = 0; }
+          catch (x) { if (empty(x)) { misses = 0; continue; } error ??= x; unread.push(e); misses++; }
+        }
+        due = [...planned, ...unread]; // they stay due: the ones not sent after the planned ones
+        asked = planned;
         // two plans that make the same account: signed together, the second would fail after the first. One by one the second finds it there
         const once = plans.flatMap((p) => (p.once ? [p.once.toBase58()] : []));
         apart = new Set(once).size !== once.length;
@@ -80,7 +95,21 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
           }
         }
       } else {
-        for (const e of due) { if (apart && tried) await new Promise((r) => setTimeout(r, 1_200)); /* (the app's RPC repeats an answer for a second: the account that the claim before made would look missing) */ tried++; try { await runPlan(deps, "Waiting for your wallet…", async () => seen(await planClaim(ctx, { record: e.record, payer: wallet }))); done++; } catch (x) { if (empty(x)) continue; if (!refused(x)) throw x; error = x; } } // the same here, one approval each
+        let misses = 0; // in a row, the markets that cannot be read: the node is away, the rest are not asked
+        for (const e of asked) {
+          if (misses >= 2) break;
+          if (apart && tried) await new Promise((r) => setTimeout(r, 1_200)); /* (the app's RPC repeats an answer for a second: the account that the claim before made would look missing) */
+          try {
+            await runPlan(deps, "Waiting for your wallet…", async () => { try { return seen(await planClaim(ctx, { record: e.record, payer: wallet })); } catch (x) { throw empty(x) ? x : new PlanUnread(x); } });
+            done++; tried++; misses = 0;
+          } catch (x) {
+            if (x instanceof PlanUnread) { error ??= x.first; misses++; continue; } // not sent, and not counted as tried
+            tried++;
+            if (empty(x)) { misses = 0; continue; }
+            if (!refused(x)) throw x;
+            error = x; misses = 0;
+          }
+        } // the same here, one approval each
       }
       if (error) { const now = await paidBy().catch(() => null); if (now && due.every((e) => !now.get(e.market.toBase58())?.claimable)) error = null; }
     } catch (e) { error = e; t.step(CHECKING); }
@@ -94,8 +123,8 @@ export function useClaim(ctx: AddonsContext | null, wallet: PublicKey | null, af
     }
     const rest = due.length - tried, moved = paid > 0n || done > 0; // a claim that was confirmed moved money, also when the reads do not show it yet
     const answer = error
-      ? { of, bad: true, text: [paid > 0n ? `${money(paid)} arrived.` : done ? `${done} claim${done === 1 ? "" : "s"} went through; the amount shows in a moment.` : "", /* the refused one moved none, the others did */ moved ? friendlyRpcError(error).replace(` ${NO_MONEY}`, "") : friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
-      : { of, bad: false, text: paid > 0n ? (aside ? `${money(paid)} arrived in a second test USDC account of your wallet. The balance this site shows does not count it.` : `${money(paid)} is in your wallet.`) : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." };
+      ? { of, bad: true, text: [paid > 0n ? `${money(paid)} ${aside ? ASIDE_WORDS : "arrived."}` : done ? `${done} claim${done === 1 ? "" : "s"} went through; the amount shows in a moment.` : "", /* the refused one moved none, the others did */ moved ? friendlyRpcError(error).replace(` ${NO_MONEY}`, "") : friendlyRpcError(error), rest > 0 ? `Not sent: ${rest}${tried ? " other" : ""} market${rest === 1 ? "" : "s"}.` : ""].filter(Boolean).join(" ") }
+      : { of, bad: false, text: paid > 0n ? `${money(paid)} ${aside ? ASIDE_WORDS : "is in your wallet."}` : done ? "Claimed. The amount shows in a moment." : "Nothing was waiting any more: it had been paid to you already." };
     if (answer.bad) t.fail(answer.text, moved ? true : outcomeOf(error) === "unknown" ? null : false); else t.done(answer.text);
     setSaid(answer);
     // the screen takes the very read the message is about: a claim is never said to have arrived over totals that still show it waiting

@@ -8,7 +8,9 @@ const run = vi.fn(async () => ({ signature: "s" })), together = vi.fn(async () =
 const reads: Map<string, Earnings>[] = [], k = () => Keypair.generate().publicKey;
 /** what `once` the plan of a record names */
 const once = new Map<string, ReturnType<typeof k>>();
-vi.mock("@/lib/engine/addons/launcher/earnings", async (o) => ({ ...(await o<object>()), readEarnings: async () => (reads.length > 1 ? reads.shift()! : reads[0] ?? new Map()), planClaim: async (_: unknown, a: { record: { toBase58(): string } }) => ({ label: "claim your fees", instructions: [], signers: [], once: once.get(a.record.toBase58()) }) }));
+/** the markets whose plan cannot be made (their read fails), and every market planClaim is asked for */
+const unreadable = new Set<string>(), asked: string[] = [];
+vi.mock("@/lib/engine/addons/launcher/earnings", async (o) => ({ ...(await o<object>()), readEarnings: async () => (reads.length > 1 ? reads.shift()! : reads[0] ?? new Map()), planClaim: async (_: unknown, a: { record: { toBase58(): string } }) => { const id = a.record.toBase58(); asked.push(id); if (unreadable.has(id)) throw new Error("account read failed"); return { label: "claim your fees", instructions: [], signers: [], once: once.get(id) }; } }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null }) }));
 vi.mock("@/lib/engine/addons/context", () => ({ runPlan: (...a: unknown[]) => run(...(a as [])) }));
 vi.mock("@/lib/engine/addons/launcher/open", () => ({ canSignTogether: () => true, sendStep: (...a: unknown[]) => step(...(a as [])), signTogether: (...a: unknown[]) => together(...(a as [])) }));
@@ -22,7 +24,14 @@ function Page({ list }: { list: Earnings[] }) {
   return <EarningsTotal list={list} c={c} />;
 }
 const press = () => { const list = [of(), of()]; reads.push(new Map(list.map((e) => [e.market.toBase58(), e]))); return list; };
-beforeEach(() => { cleanup(); run.mockReset(); run.mockImplementation(async () => ({ signature: "s" })); together.mockClear(); step.mockClear(); reads.length = 0; once.clear(); });
+beforeEach(() => { cleanup(); run.mockReset(); run.mockImplementation(async () => ({ signature: "s" })); together.mockClear(); step.mockClear(); reads.length = 0; once.clear(); unreadable.clear(); asked.length = 0; });
+/** the accounts the plans signed together make, in order */
+const signedTogether = () => (together.mock.calls[0] as unknown as [unknown, { once?: unknown }[]])[1]!.map((p) => p.once);
+/** a record for each market, each one making an account of its own */
+const distinct = (list: Earnings[]) => list.map((e) => { const a = k(); once.set(e.record.toBase58(), a); return a; });
+/** the same markets, where `paid` are paid out */
+const paidOn = (list: Earnings[], paid: Earnings[]) => new Map(list.map((e) => [e.market.toBase58(), paid.includes(e) ? { ...e, claimable: 0n, claimed: e.claimable } : e] as const));
+const all = (list: Earnings[]) => new Map(list.map((e) => [e.market.toBase58(), e] as const));
 
 describe("Claim all", () => {
   it("two plans that make the same account are not signed together: each is planned again after the one before", async () => {
@@ -42,5 +51,30 @@ describe("Claim all", () => {
     const list = press(); once.set(list[0]!.record.toBase58(), k()); once.set(list[1]!.record.toBase58(), k());
     render(<Page list={list} />); fireEvent.click(screen.getByTestId("earnings-claim-all"));
     await waitFor(() => expect(step).toHaveBeenCalledTimes(2)); expect(together).toHaveBeenCalledTimes(1); expect(run).not.toHaveBeenCalled();
+  });
+  it("together: a market that cannot be read is not sent; the others are, and the page says how many were not sent", async () => {
+    const list = [of(), of(), of()], accounts = distinct(list);
+    unreadable.add(list[1]!.record.toBase58());
+    reads.push(all(list), paidOn(list, [list[0]!, list[2]!]));
+    render(<Page list={list} />); fireEvent.click(screen.getByTestId("earnings-claim-all"));
+    await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toContain("Not sent: 1 other market."));
+    expect(together).toHaveBeenCalledTimes(1); expect(signedTogether()).toEqual([accounts[0], accounts[2]]); expect(step).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("earnings-said-all").textContent).toContain("$4.00 arrived.");
+  });
+  it("together: when the first of two cannot be read, the second is sent", async () => {
+    const list = [of(), of()], accounts = distinct(list);
+    unreadable.add(list[0]!.record.toBase58());
+    reads.push(all(list), paidOn(list, [list[1]!]));
+    render(<Page list={list} />); fireEvent.click(screen.getByTestId("earnings-claim-all"));
+    await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toContain("$2.00 arrived."));
+    expect(signedTogether()).toEqual([accounts[1]]); expect(step).toHaveBeenCalledTimes(1);
+  });
+  it("together: when all cannot be read, nothing is signed, at most two markets are asked, and all are said not sent", async () => {
+    const list = [of(), of(), of(), of()];
+    for (const e of list) unreadable.add(e.record.toBase58());
+    reads.push(all(list));
+    render(<Page list={list} />); fireEvent.click(screen.getByTestId("earnings-claim-all"));
+    await waitFor(() => expect(screen.getByTestId("earnings-said-all").textContent).toContain("Not sent: 4 markets."));
+    expect(together).not.toHaveBeenCalled(); expect(step).not.toHaveBeenCalled(); expect(asked).toHaveLength(2);
   });
 });
