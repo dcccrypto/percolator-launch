@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { mayStillLand } from "@/lib/engine/addons/launcher/flows";
-import { friendlyRpcError, RATE_LIMITED_TEXT, UNCONFIRMED_TEXT } from "@/lib/engine/friendly-error";
+import { CANCELLED_TEXT, friendlyRpcError, RATE_LIMITED_TEXT, UNCONFIRMED_TEXT } from "@/lib/engine/friendly-error";
 describe("friendlyRpcError", () => {
   it("turns every rate-limit text the public RPC / proxy produces into one plain sentence", () => {
     for (const m of [
@@ -35,5 +35,12 @@ describe("friendlyRpcError", () => {
     expect(t).toBe(UNCONFIRMED_TEXT);
     expect(t).not.toMatch(/5abc|explorer/);
     expect(mayStillLand(t)).toBe(true);
+  });
+  it("a wallet's bare \"Cancelled\" (three times in one visit on /stake, 30 Dec) and Privy's \"The user rejected\": in our words; a longer text with that word keeps its own", () => {
+    for (const m of ["Cancelled", "canceled", " Cancelled. "]) expect(friendlyRpcError(new Error(m))).toBe(CANCELLED_TEXT);
+    expect(friendlyRpcError("Cancelled")).toBe(CANCELLED_TEXT);
+    expect(friendlyRpcError(new Error("The user rejected the request"))).toBe("You declined in your wallet.");
+    expect(friendlyRpcError(new Error("User rejected the request."))).toBe("You declined in your wallet.");
+    for (const m of ["Cancelled orders are listed below", "The withdrawal was cancelled in another window.", "request cancelled, this transaction may still land"]) expect(friendlyRpcError(new Error(m))).toBe(m);
   });
 });

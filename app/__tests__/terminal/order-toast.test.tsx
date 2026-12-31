@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { moneyMoved, useOrderToast } from "@/components/lean/app/terminal/order-toast";
 import { Toaster, __clearToastsForTest, orderToast } from "@/components/lean/kit/toast";
-import { ASKED } from "@/lib/engine/addons/seat/words";
+import { ASKED, whyNot } from "@/lib/engine/addons/seat/words";
 import type { SeatDesk, SeatStatus } from "@/hooks/lean/addons/useSeat";
 
 afterEach(() => { cleanup(); act(() => __clearToastsForTest()); });
@@ -13,6 +13,13 @@ describe("moneyMoved", () => {
   const of = (text: string, unsure?: true) => moneyMoved({ text, unsure });
   it("no, where the desk says nothing happened", () => {
     for (const t of ["Nothing was sent. Try again.", "Your position is unchanged.", "You rejected the request.", "The order was refused.", "Not enough SOL for the network fee: you have 0.0000, this needs about 0.0128. Get free test SOL on the Faucet page.", "Not enough USDC for this amount."]) expect(of(t)).toBe(false);
+  });
+  it("no, whatever word the wallet has for a cancelled press, through the desk's own words, also with what the desk adds", () => {
+    for (const m of ["Cancelled", "Canceled.", "Transaction cancelled", "User rejected the request.", "The user rejected the request", "User denied account access"]) {
+      const text = whyNot(new Error(m)); expect(of(text), `${m}: ${text}`).toBe(false); expect(text).toMatch(/in your wallet/);
+      expect(of(`${text} The money waits for you here: press Send to wallet.`), m).toBe(false);
+    }
+    expect(of(`Your deposit is in. ${whyNot(new Error("Cancelled"))}`)).toBe(true); // the order after a deposit
   });
   it("yes, where the desk says money is in or a part is closed", () => {
     expect(of("Your deposit is in, the order was refused.")).toBe(true);
