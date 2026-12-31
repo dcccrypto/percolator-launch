@@ -11,7 +11,6 @@ import { MAGIC, MARKET_SIZE, MktOff, companions } from "@percolator/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { NO_ACCOUNT_FOR_CREATOR, planClaim, planPayoutFirst } from "@/lib/engine/addons/launcher/earnings";
 import { OTHER_FEE_ACCOUNTS } from "@/lib/engine/addons/launcher/fee-account";
-import { resetRentCache } from "@/lib/engine/rent";
 
 const { launcher: L } = companions;
 function buildLauncherCfg(a: {
@@ -151,13 +150,10 @@ describe("the creator's part of a payout", () => {
     const t = w.token(creator); t.data.writeUInt32LE(1, 129); key(40).toBuffer().copy(t.data, 133); w.set(key(60), t);
     const x = await w.claim(); expect(x.no).toBeNull(); expect(x.into!.toBase58()).toBe(FIRST);
   });
-  it("a node that names far more than the known rent moves no more than that", async () => {
-    resetRentCache();
-    try {
-      const w = world(); w.set(w.ata(creator), w.token(key(40)));
-      (w.ctx.conn as unknown as Record<string, unknown>).getMinimumBalanceForRentExemption = async () => 5_000_000_000;
-      const a = await w.claim(); expect(a.no).toBeNull(); expect(w.of(a.into!)!.lamports).toBe(RENT);
-    } finally { resetRentCache(); }
+  it("a node that names far more than the known rent moves nothing: the claim is refused", async () => {
+    const w = world(); w.set(w.ata(creator), w.token(key(40)));
+    (w.ctx.conn as unknown as Record<string, unknown>).getMinimumBalanceForRentExemption = async () => 5_000_000_000;
+    await expect(w.claim()).rejects.toThrow(/ask another node/);
   });
   it("a list of accounts that never comes holds up nothing", async () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));

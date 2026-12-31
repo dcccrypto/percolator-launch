@@ -10,15 +10,14 @@
  */
 import { PublicKey, SystemProgram, type Connection, type TransactionInstruction } from "@solana/web3.js";
 import { TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, createInitializeAccount3Instruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { rentFor } from "../../rent";
+import { rentAt } from "@percolator/lean";
+import { rentFloor } from "../../rent";
 
 const TOKEN_ACCOUNT_SIZE = 165;
 /** how many further accounts one payer tries for one creator */
 export const OTHER_FEE_ACCOUNTS = 4;
 /** so long the list of the creator's accounts is waited for */
 const LIST_MS = 5_000;
-/** the known price of a token account's rent, at mainnet's rate. No more than this is sent, whatever a node names: it goes into an account that the creator can close */
-const MOST_RENT = (128 + TOKEN_ACCOUNT_SIZE) * 6_960;
 type Info = { owner: PublicKey; data: Uint8Array; lamports: number } | null | undefined;
 
 /** can the program pay into this account? */
@@ -62,7 +61,8 @@ export async function creatorFeeAccount(conn: Connection, a: { payer: PublicKey;
   if (ready) return { account: ready.address, setup: [] };
   const i = there.findIndex(nothingThere);
   if (i < 0) return null;
-  const { seed, address } = others[i]!, short = Math.min(await rentFor(conn, TOKEN_ACCOUNT_SIZE), MOST_RENT) - (there[i]?.lamports ?? 0);
+  const { seed, address } = others[i]!, // (`rentAt` refuses a node that names more than twice the known price: what is sent here goes into an account that the creator can close. 0: the node did not say)
+  const short = ((await rentAt(conn, TOKEN_ACCOUNT_SIZE)) || rentFloor(TOKEN_ACCOUNT_SIZE)) - (there[i]?.lamports ?? 0);
   return {
     account: address, once: address,
     setup: [
