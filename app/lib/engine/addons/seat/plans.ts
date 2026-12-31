@@ -157,11 +157,19 @@ async function limitNow(a: Base, account: PublicKey): Promise<bigint> {
   if (worst === null) throw new Error("This market's price could not be read. Nothing was sent. Try again in a moment.");
   return worst;
 }
+/** The market's other accounts, for whoever fills this close: with them in the same transaction nobody has to look for them in a list (the poster of wishes in percolator-oracle-keeper). The program reads three accounts and leaves the rest alone, so without them the close is the same, and it never waits longer than this for them */
+const NAMED_MS = 1_000;
+async function alsoNamed(a: Base, account: PublicKey): Promise<{ pubkey: PublicKey; isSigner: false; isWritable: false }[]> {
+  const late = new Promise<undefined>((done) => { setTimeout(() => done(undefined), NAMED_MS); });
+  const proof = await Promise.race([feedProofOf(a.ctx, a.pool.market, a.pool).catch(() => undefined), late]);
+  return proof?.relayCfg && proof.feed ? [a.pool.market, a.pool.lpPortfolio, account, proof.relayCfg, proof.feed].map((pubkey) => ({ pubkey, isSigner: false as const, isWritable: false as const })) : [];
+}
 /** The wish to close, on the chain. `worst`: the limit the page has shown. One that ran out is taken back in the same transaction. While the pool closes the position: the same wish beside that, for all of it. */
 export async function planAskClose(a: Base & { worst?: bigint }): Promise<EnginePlan> {
   const { address, seat } = await mustSeat(a), now = seat.asked ? BigInt(await a.ctx.conn.getSlot("confirmed")) : 0n, over = seat.asked && askOver(seat, now), all = !over && mayAll(seat, now);
   if (seat.asked && !over && !all) throw new Error(ownWish(seat) ? "You asked for a close already." : FORCED);
-  return { label: "ask for a close", signers: [], instructions: [...(over ? [await dropWhenDue(a, address, seat)] : []), O.askClose(a.pool, { seat: address, signer: a.wallet, qty: O.ALL, worst: a.worst && a.worst > 0n ? a.worst : await limitNow(a, seat.portfolio) })] };
+  const first = over ? await dropWhenDue(a, address, seat) : null, [worst, named] = await Promise.all([a.worst && a.worst > 0n ? a.worst : limitNow(a, seat.portfolio), alsoNamed(a, seat.portfolio)]), ask = O.askClose(a.pool, { seat: address, signer: a.wallet, qty: O.ALL, worst });
+  ask.keys.push(...named); return { label: "ask for a close", signers: [], instructions: [...(first ? [first] : []), ask] };
 }
 export async function planDropClose(a: Base): Promise<EnginePlan> {
   const { address, seat } = await mustSeat(a);
