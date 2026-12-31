@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 /** The Lean trade page's chart is TradingView's when the build has the library, with the library's own tools; else a plain one. Its lines are per token. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
 import { resetTradingViewLoaderForTests } from "@/lib/tv/loadLibrary";
 import { ListReadAt } from "@/components/lean/app/displayMarks";
 import { VISITOR_FILE_AGE_MS } from "@/lib/engine/snapshot";
+import { SIZES } from "@/components/lean/app/trade/chart/sizes";
+import { PHONE } from "@/components/lean/app/terminal/kept";
 
 vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ addons: { ctx: { dep: {} } } }),
@@ -20,6 +22,9 @@ let version = "v32.2.0", wallet: object | null = someWallet();
 
 const shapes: { price: number; text: string }[] = [];
 const built: Record<string, unknown>[] = [];
+/** the library tells of a size chosen in its header; the sizes it was asked for */
+let picked: ((res: string) => void) | null = null;
+const sizes: string[] = [];
 /** the drawings the chart still has */
 const alive = new Set<string>();
 class FakeWidget {
@@ -32,14 +37,14 @@ class FakeWidget {
   save = () => Promise.resolve({});
   remove = () => {};
   activeChart = () => ({
-    onIntervalChanged: () => ({ subscribe: () => {}, unsubscribe: () => {} }),
+    onIntervalChanged: () => ({ subscribe: (_: unknown, f: (res: string) => void) => { picked = f; }, unsubscribe: () => {} }),
     resolution: () => "15",
     symbol: () => "S",
     createShape: (point: { price: number }, o: { text: string }) => { shapes.push({ price: point.price, text: o.text }); const id = `id${shapes.length}-${alive.size}`; alive.add(id); return Promise.resolve(id); },
     getShapeById: (id: string) => { if (!alive.has(id)) throw new Error("no such drawing"); return { setPoints: () => {}, setProperties: () => {} }; },
     removeEntity: () => {},
     resetData: () => {},
-    setResolution: () => Promise.resolve(),
+    setResolution: (res: string) => { sizes.push(res); return Promise.resolve(); },
   });
 }
 
@@ -51,7 +56,7 @@ const market = (more: Partial<MarketItem> = {}): MarketItem => ({
 const { LeanChart } = await import("@/components/lean/app/trade/LeanChart");
 
 beforeEach(() => {
-  version = "v32.2.0"; wallet = someWallet(); shapes.length = 0; alive.clear(); built.length = 0; localStorage.clear(); resetTradingViewLoaderForTests();
+  version = "v32.2.0"; wallet = someWallet(); shapes.length = 0; alive.clear(); built.length = 0; picked = null; localStorage.clear(); resetTradingViewLoaderForTests();
   window.TradingView = { widget: FakeWidget as never };
 });
 afterEach(() => { cleanup(); delete window.TradingView; vi.restoreAllMocks(); });
@@ -59,27 +64,44 @@ afterEach(() => { cleanup(); delete window.TradingView; vi.restoreAllMocks(); })
 const wait = { timeout: 4_000 };
 
 describe("LeanChart", () => {
-  it("builds a TradingView widget with the library's own tools and saved layouts", async () => {
+  it("builds a TradingView widget with the library's own header, tools and saved layouts: no row of ours over it", async () => {
     render(<LeanChart it={market()} />);
     await waitFor(() => expect(built).toHaveLength(1), wait);
     const o = built[0]!;
     expect(o.library_path).toBe("/charting_library/");
-    // on the page the drawing tools open from the edge, and bar sizes, indicators and full screen are the page's own row over the chart
-    expect(o.disabled_features).not.toContain("left_toolbar");
-    for (const own of ["chart-size-1m", "chart-size-15m", "chart-size-1D", "chart-indicators", "chart-expand"]) expect(screen.getByTestId(own)).toBeDefined();
+    for (const its of ["left_toolbar", "header_widget", "header_resolutions", "header_indicators", "header_fullscreen_button", "header_saveload"]) expect(o.disabled_features).not.toContain(its);
+    // the sizes themselves stand in the header, the same six as in the menu on a phone
+    expect(o.enabled_features).toContain("items_favoriting"); expect((o.favorites as { intervals: string[] }).intervals).toEqual(SIZES.map((x) => x.res));
+    for (const ours of ["chart-size-15m", "chart-indicators", "chart-expand"]) expect(screen.queryByTestId(ours)).toBeNull();
     expect(o.save_load_adapter).toBeDefined();
     // symbol changes would leave the order ticket behind
     expect(o.disabled_features).toContain("header_symbol_search");
     expect(screen.queryByTestId("plain-chart")).toBeNull();
+    // what the header has no word for stands under the chart
+    expect(screen.getByTestId("chart-foot").contains(screen.getByTestId("chart-key"))).toBe(true);
     expect(screen.getByTestId("chart-key").textContent).toContain("DEX price");
     expect(screen.getByTestId("chart-key").textContent).toContain("Mark");
-    // the full screen has every tool of the library
+    // its full screen keeps the header and the drawing tools
+    expect(o.enabled_features).toEqual(expect.arrayContaining(["header_in_fullscreen_mode", "side_toolbar_in_fullscreen_mode"]));
+  });
+  it("on a phone the chart is alone, and the full screen has every tool of the library", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === PHONE, media: q, addEventListener: () => {}, removeEventListener: () => {}, addListener: () => {}, removeListener: () => {} }));
+    render(<LeanChart it={market()} />);
+    await waitFor(() => expect(built).toHaveLength(1), wait);
+    expect(built[0]!.disabled_features).toContain("header_widget"); expect(screen.queryByTestId("chart-foot")).toBeNull();
     fireEvent.click(screen.getByTestId("chart-expand"));
     await waitFor(() => expect(built).toHaveLength(2), wait);
     const full = built[1]!;
     for (const own of ["left_toolbar", "header_widget", "header_indicators", "header_resolutions", "header_saveload"]) expect(full.disabled_features).not.toContain(own);
     expect(full.save_load_adapter).toBeDefined();
     expect(full.disabled_features).toContain("header_symbol_search");
+    vi.unstubAllGlobals();
+  });
+  it("a size chosen in the library's header stays, also one that is not among our six", async () => {
+    render(<LeanChart it={market()} />);
+    await waitFor(() => expect(picked).toBeTruthy(), wait); await waitFor(() => expect(screen.getByTestId("tv-chart").hasAttribute("data-ready")).toBe(true), wait);
+    sizes.length = 0; act(() => picked!("30"));
+    expect(localStorage.getItem("perc:tv:interval")).toBe("30"); await waitFor(() => expect(sizes).toEqual(["30"]), wait);
   });
   it("draws the mark and the entry per token on a market that counts in 1,000", async () => {
     const it_ = market({ bySeat: true, seat: { account: { positions: [{ side: "long", size: 1_000_000n, health: { liqPrice: 20_000_000n } }] } } } as never);

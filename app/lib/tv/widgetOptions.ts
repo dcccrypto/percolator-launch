@@ -11,7 +11,7 @@ import type { TvDatafeed, TvResolution, TvSaveLoadAdapter, TvSettingsAdapter, Tv
 
 /**
  * - desktop:    the full TradingView UI (header, drawing toolbar, bottom bar).
- * - terminal:   the Lean trade page: bar sizes, indicators and full screen are a row of the page itself. The library's drawing toolbar stands at the left:
+ * - terminal:   the Lean trade page: the library's own header (bar sizes, indicators, layouts, full screen) and its drawing toolbar at the left:
  *               it takes width and no height, and its own arrow puts it away for good.
  * - compact:    phones. The library's minimum comfortable size is 500x500, so the
  *               toolbars are hidden; resolution comes from our own pill row and
@@ -63,7 +63,8 @@ export function featuresets(mode: TvLayoutMode): { enabled: string[]; disabled: 
     case "desktop":
       return { enabled: [...BASE_ENABLED], disabled: [...BASE_DISABLED] };
     case "terminal":
-      return { enabled: [...BASE_ENABLED], disabled: [...BASE_DISABLED, "header_widget", "timeframes_toolbar", "border_around_the_chart", "display_market_status"] };
+      // the switch for the settings (BASE_DISABLED) takes this one with it: without it the header has one button for the bar size instead of the sizes themselves
+      return { enabled: [...BASE_ENABLED, "items_favoriting", /* or its full screen is a bare chart */ "header_in_fullscreen_mode", "side_toolbar_in_fullscreen_mode"], disabled: [...BASE_DISABLED, "timeframes_toolbar", "border_around_the_chart", "display_market_status", "header_quick_search"] };
     case "compact":
       return { enabled: [...BASE_ENABLED, "adaptive_logo"], disabled: [...BASE_DISABLED, ...COMPACT_DISABLED, "display_market_status"] };
     case "fullscreen":

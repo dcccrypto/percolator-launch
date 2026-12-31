@@ -1,8 +1,7 @@
 "use client";
 
 /**
- * The chart panel with TradingView. The page's own row stands over it (bar sizes, indicators, what the prices are) and the library's drawing tools at its left; one press opens the full screen
- * with every tool of the library: layouts, the long list of bar sizes. On a phone the row is in the tabs above and the chart is alone.
+ * The chart panel with TradingView. On a desktop the header over it and the tools at its left are the library's own; what the prices are stands under it. On a phone the bar sizes are in the tabs above, and one press opens the full screen with every tool.
  */
 import { useEffect, useRef, useState, type FC, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -14,7 +13,6 @@ import type { DesiredLines } from "@/lib/tv/positionLines";
 import type { TvMark } from "@/lib/tv/types";
 import { Button, IconButton } from "../../../kit";
 import { PHONE, useMedia } from "../../terminal/kept";
-import { ChartBar } from "./ChartBar";
 import { ChartPicture } from "./ChartPicture";
 import { LeanTvChart, type LeanTvHandle } from "./LeanTvChart";
 import { useSize } from "./sizes";
@@ -42,7 +40,7 @@ const Sheet: FC<Props & { onClose(): void }> = ({ slab, provider, lines, marks, 
 };
 
 export const LeanTvPanel: FC<Props> = (p) => {
-  const mode = useMedia(PHONE) ? "compact" : "terminal", { size } = useSize();
+  const mode = useMedia(PHONE) ? "compact" : "terminal", { kept } = useSize();
   const [ready, setReady] = useState(false), [full, setFull] = useState(false);
   /** a new number mounts a new chart: after the sheet (it reads the layout the sheet saved) and after a failed history read */
   const [round, setRound] = useState(0);
@@ -50,19 +48,19 @@ export const LeanTvPanel: FC<Props> = (p) => {
   const [failed, setFailed] = useState(false);
   const handle = useRef<LeanTvHandle | null>(null);
   useEffect(() => setReady(false), [mode, round, p.atMark]);
-  // the size is chosen in the row over the chart, or on a phone beside the tabs: either way the chart follows
-  useEffect(() => { if (ready) handle.current?.setResolution(size); }, [ready, size]);
+  // on a phone the size is chosen beside the tabs: the chart follows. In the library's header it is the chart that says it, any size it offers
+  useEffect(() => { if (ready) handle.current?.setResolution(kept); }, [ready, kept]);
   const close = () => { setFull(false); setRound((r) => r + 1); }, edge = <LiqEdgeChip edge={off.edge} price={off.price} />;
   return (
     <div data-testid="lean-chart" data-engine="tv" className="relative flex h-full min-h-0 flex-col overflow-hidden bg-panel md:rounded-panel">
-      <ChartBar head={p.head} edge={edge} ready={ready} onIndicators={() => handle.current?.indicators()} onFull={() => setFull(true)} />
       {mode === "compact" ? <div className="flex h-7 shrink-0 items-center justify-between gap-2 px-3">{p.head}<span className="flex items-center gap-2">{edge}<IconButton icon="out" size="s" label="Full-screen chart with drawing tools and indicators" data-testid="chart-expand" onClick={() => setFull(true)} /></span></div> : null}
       <div className="relative min-h-0 flex-1 overflow-hidden [contain:paint]">
         {full ? null : (
           <LeanTvChart key={`${mode}:${round}:${p.atMark}`} slab={p.slab} provider={p.provider} lines={p.lines} marks={p.marks} mode={mode} handleRef={handle} onFailure={p.onFailure}
             onReady={() => setReady(true)} onLiqEdge={(edge, price) => setOff({ edge, price })} onDataError={(e) => setFailed(e !== null)} className="h-full w-full" />
         )}
-        {!ready && !full && <ChartPicture mint={p.mint} />}
+        {/* the library's header is 38 px: its place is kept free while the bars are awaited */}
+        {!ready && !full && <div className={mode === "terminal" ? "absolute inset-x-0 bottom-0 top-[38px] border-t border-line" : "contents"}><ChartPicture mint={p.mint} /></div>}
         {failed && (
           <div role="alert" data-testid="chart-data-error" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-panel/85 text-soft">
             <span>Price history could not be loaded</span>
@@ -70,7 +68,8 @@ export const LeanTvPanel: FC<Props> = (p) => {
           </div>
         )}
       </div>
-      {p.foot}
+      {/* what the library's header has no word for: which prices these are, and a liquidation price that is off the screen */}
+      {mode === "terminal" ? <div data-testid="chart-foot" className="flex min-h-6 shrink-0 flex-wrap items-center gap-x-3 border-t border-line px-3 [&_[data-testid=chart-key]]:min-h-[22px] [&_[data-testid=chart-key-about]]:right-auto [&_[data-testid=chart-key-about]]:-translate-y-[calc(50%+22px)]">{p.head}{edge}<span className="ml-auto whitespace-nowrap">{p.foot}</span></div> : p.foot}
       {full && <Sheet {...p} onClose={close} />}
     </div>
   );
