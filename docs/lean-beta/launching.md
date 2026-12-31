@@ -63,7 +63,7 @@ The next two paragraphs are about markets **without** the lock.
 
 You can take money out only while nobody has an open position on the market. An old price does not stop it. While anyone does, all of it stays in, **with no time limit**. One tiny position is enough, and you cannot close it for them. Records left by finished positions can hold it a few minutes longer; if the page offers **Settle open positions**, press it.
 
-You cannot end a market that has a price. After more than a day without one you can end it there, and everyone leaves at its last price. A locked vault stays locked through that, and its page has no button to end the market. On the network anyone can do that sooner, see [risks and limits](risks.md#a-close-can-wait).
+With or without a lock, you cannot end a market that has a price. After more than a day without one you can end it there, and everyone leaves at its last price. A locked vault stays locked through that, and its page has no button to end the market. On the network anyone can do that sooner, see [risks and limits](risks.md#a-close-can-wait).
 
 What you put into the insurance fund at launch is a stake and can be lost like anyone's. It does not leave like anyone's: see **If you launched the market** below.
 
