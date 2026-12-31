@@ -59,8 +59,9 @@ describe("one press", () => {
 
 describe("Close while an order waits for the answer about its market", () => {
   it("is grey, and why is written under it", () => {
-    show(desk({ busy: "buy" })); expect(screen.queryByTestId("seat-dating")).toBeNull(); cleanup(); __forgetTypedForTest();
-    show(desk({ busy: "buy", dating: true })); expect(screen.getByTestId("seat-dating").textContent).toBe("Checking that this market is still open before your order goes. Close can be pressed after it.");
+    const view = seat({ side: "long", size: 10n * U });
+    show(desk({ view, busy: "buy" })); expect(screen.queryByTestId("seat-dating")).toBeNull(); cleanup(); __forgetTypedForTest();
+    show(desk({ view, busy: "buy", dating: true })); expect(screen.getByTestId("seat-dating").textContent).toBe("Checking that this market is still open before your order goes. Close can be pressed after it.");
   });
 });
 

@@ -44,7 +44,10 @@ const press = async (lock: { end: bigint | null; now?: bigint | null } | undefin
   const ctx = { conn, dep: { risk: { program }, orderServers: ["ws://pool-end"] } } as never, item = { riskCfg: cfg, bySeat: true, seat: view(), official: true, asset: "NEET", markPrice: P, limitsInput: fixtureLimits, ...(lock ? { lock } : {}) } as never;
   const r = renderHook(() => useSeat(ctx, item, async () => {}), { wrapper: wrap }); await waitFor(() => expect(r.result.current.view).toBeTruthy()); await waitFor(() => expect(r.result.current.knows).toBe(true));
   const slow = node.silent || node.late > 0; if (slow) vi.useFakeTimers(); // from the press on: the page is up by now
-  await act(async () => { const sent = r.result.current.trade({ buys: true, qty: 10n * U, worst: P, reduceOnly: false } as never, { amount: 50n * U }); if (meanwhile) await meanwhile(() => r.result.current); if (slow) await vi.advanceTimersByTimeAsync(31_000); await sent; });
+  let sent!: Promise<boolean>; // two steps: what the desk says in between is shown only once a step is over
+  await act(async () => { sent = r.result.current.trade({ buys: true, qty: 10n * U, worst: P, reduceOnly: false } as never, { amount: 50n * U }); });
+  await meanwhile?.(() => r.result.current);
+  await act(async () => { if (slow) await vi.advanceTimersByTimeAsync(31_000); await sent; });
   vi.useRealTimers();
   return r.result.current.status!;
 };
