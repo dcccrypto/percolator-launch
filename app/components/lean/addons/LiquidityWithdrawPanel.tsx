@@ -106,7 +106,7 @@ export const LiquidityWithdrawPanel: FC<LiquidityPanelProps> = ({ ctx, cfgAddres
                     </div>
                   )}
                   {lock.end !== null ? <Holders ctx={ctx} cfgAddress={cfgAddress} ended={false} busy={busy} pressCount={pressCount} onClose={onCloseLeft} /> : null}
-                  {ways.includes("end") && onEnd ? <><p className="text-warn">This market has had no price for a day. Ending it lets its traders out; your vault stays locked until its own date.</p><Button kind="danger" data-testid={`lpw-end-${id}`} disabled={busy} onClick={() => void onEnd(cfgAddress)}>End the market</Button></> : null}
+                  {ways.includes("end") && onEnd ? <><p className="text-warn">This market has had no price for a day. Ending it lets its traders out; {lock.end === null ? "your vault stays locked until 7 days after your notice" : `your vault stays locked until ${lockDate(lock.end)}`}.</p><Button kind="danger" data-testid={`lpw-end-${id}`} disabled={busy} onClick={() => void onEnd(cfgAddress)}>End the market</Button></> : null}
                 </div>
               ) : <>
               <div data-testid={`lpw-lock-${id}`} data-locked={st.locked ? "1" : "0"} className={`flex items-center gap-1 ${st.locked ? "text-warn" : "text-soft"}`}>{said}{more ? <> <Help label="when it can be taken out">{more}</Help></> : null}</div>

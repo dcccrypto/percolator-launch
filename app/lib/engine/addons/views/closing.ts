@@ -45,7 +45,7 @@ export const HOLDERS_UNREAD = "The positions here could not all be read. Try aga
 export const NOT_ALL_TRIED = "The program closes none of the positions that were tried right now, and there are more here than one press can try. Press again to try others. Nothing was sent.";
 export const ONLY_DUST = "What is left here is too small to be closed as a position. Our keeper clears it. Nothing was sent.";
 /** once the day after the date is over the distance is no reason any more */
-export const NONE_TAKEN_LATE = "The program closes none of them right now, most likely because the price on chain is too old. Try again in a minute. Nothing was sent.";
+export const NONE_TAKEN_LATE = "The program closes none of them right now, because the price on chain is too old, or because what is left is more than the vault can take over at once; our keeper makes it smaller. Try again in a minute. Nothing was sent.";
 export const NONE_TAKEN = "The program closes none of them right now: the price on chain is too old, or not close enough to the token's yet. Try again in a minute. From a day after the closing date the distance no longer matters. Nothing was sent.";
 
 const openIn = (cfg: Uint8Array): bigint => { const c = companions.riskController.parseRiskCfg(Buffer.from(cfg)); return c.rcLong + c.rcShort; };
@@ -55,6 +55,12 @@ const MOST = 7, MOST_PRICED = 4;
 const TRIES = 12, LAST_CALL = 86_400n;
 /** from another place in the list each time, so that one more press tries others */
 const turned = <T,>(l: T[]): T[] => { const k = Math.floor(Math.random() * l.length); return [...l.slice(k), ...l.slice(0, k)]; };
+/** by turns from both sides, so that what a group holds of the one is near what it holds of the other: they close at one mark, and what that mark is behind the token's price is then paid mostly by one side to the other, not by the vault */
+function paired(l: readonly Holder[]): Holder[] {
+  const rest = { long: l.filter((h) => h.side === "long"), short: l.filter((h) => h.side === "short") }, out: Holder[] = []; let more = 0n; // longs less shorts, at the mark
+  while (rest.long.length || rest.short.length) { const h = (more > 0n ? rest.short.shift() ?? rest.long.shift() : more < 0n ? rest.long.shift() ?? rest.short.shift() : (rest.long[0]?.notional ?? -1n) >= (rest.short[0]?.notional ?? -1n) ? rest.long.shift() : rest.short.shift())!; out.push(h); more += h.side === "long" ? h.notional : -h.notional; }
+  return out;
+}
 /** the contracts that the pool's records would hold after it; null = the chain refuses it, or it does not fit in a transaction. Not the market's count of positions: a position that is closed can leave one with the pool */
 async function openAfter(ctx: AddonsContext, cfg: PublicKey, payer: PublicKey, instructions: TransactionInstruction[]): Promise<bigint | null> {
   const tx = new Transaction().add(ComputeBudgetProgram.requestHeapFrame({ bytes: 131_072 }), ComputeBudgetProgram.setComputeUnitLimit({ units: ENGINE_TX_COMPUTE_UNITS }), ...instructions); tx.feePayer = payer; tx.recentBlockhash = PublicKey.default.toBase58();
@@ -66,7 +72,7 @@ async function openAfter(ctx: AddonsContext, cfg: PublicKey, payer: PublicKey, i
   const after = value.accounts?.[0]?.data?.[0]; return value.err || !after ? null : openIn(Buffer.from(after, "base64"));
 }
 /**
- * Anybody, after the end: closes positions, up to seven in one transaction, the largest first and the next ones when it takes none of those; the next press goes on. The program leaves out a position it does not close now
+ * Anybody, after the end: closes positions, up to seven in one transaction, the largest first (from a day after the end on, when the mark can be far behind, both sides together: `paired`) and the next ones when it takes none of those; the next press goes on. The program leaves out a position it does not close now
  * without an error, so a transaction that would close nobody is found by its test run and never sent. Somebody who was quicker makes it close fewer, or nobody: that is no error either.
  */
 export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: PublicKey; wallet: PublicKey }): Promise<EnginePlan & { closes: number }> {
@@ -75,7 +81,7 @@ export async function planCloseHolders(ctx: AddonsContext, a: { cfgAddress: Publ
   const [{ list: all, whole }, proof] = await Promise.all([holdersOf(ctx, pool), feedProofOf(ctx, pool.market, pool)]);
   if (!all.length) throw new Error(whole ? NOBODY_LEFT : HOLDERS_UNREAD);
   // whoever presses keeps the choice when to close their own, unless nobody else is left
-  const real = all.filter((h) => !h.dust), others = real.filter((h) => !h.wallet.equals(a.wallet)), list = others.length ? others : real;
+  const real = all.filter((h) => !h.dust), others = real.filter((h) => !h.wallet.equals(a.wallet)), some = others.length ? others : real, list = now >= end + LAST_CALL ? paired(some) : some;
   if (!list.length) throw new Error(whole ? ONLY_DUST : HOLDERS_UNREAD);
   if (!proof) throw new Error(HOLDERS_UNREAD);
   const before = openIn(data), close = (l: readonly Holder[]) => PO.closeUnder(pool, { relayCfg: proof.relayCfg, source: proof.feed, seats: l.map((h) => ({ seat: h.seat, portfolio: h.portfolio })) });
