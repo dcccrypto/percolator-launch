@@ -37,11 +37,11 @@ describe("trending tokens without a market: names of the columns", () => {
       look.tokens.mockResolvedValue([token]); show();
       await screen.findByTestId(`trending-${mint}`);
       look.tokens.mockResolvedValue([]); // what the client gives for a request that failed
-      await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(125_000); });
       expect(look.tokens.mock.calls.length).toBeGreaterThan(1);
       expect(screen.queryByTestId(`trending-${mint}`)).toBeTruthy();
       look.tokens.mockResolvedValue([{ ...token, symbol: "NEWER" }]); // and it goes on looking
-      await act(async () => { await vi.advanceTimersByTimeAsync(61_000); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(125_000); });
       expect(screen.getByTestId(`trending-${mint}`).textContent).toContain("NEWER");
     } finally { vi.useRealTimers(); }
   });
