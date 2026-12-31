@@ -77,7 +77,7 @@ describe("a launch and the lock", () => {
   });
   it("a launch that goes on from a market without its stake: that goes into its lock first; refused, or without the word for it, it goes in with the price, and the creator is told what the page had said otherwise", async () => {
     const STAKED = "stake lock";
-    for (const [o, sent, plain] of [[{}, [STAKED, "price", "open"], false], [{ fails: once(STAKED, refused(1405)) }, ["price with stake", "open"], true], [{ gate: false }, ["price with stake", "open"], true], [{ lockReady: false }, ["price with stake", "open"], true], [{ said: false }, ["price with stake", "open"], false]] as const) {
+    for (const [o, sent, plain] of [[{}, [STAKED, "price", "open"], false], [{ fails: once(STAKED, refused(1405)) }, ["price with stake", "open"], true], [{ gate: false }, ["price with stake", "open"], true], [{ lockReady: false }, ["price with stake", "open"], true], [{ said: false }, ["price with stake", "open"], /* the first press was made under those words */ true]] as const) {
       Object.assign(h, { gate: true, chain: { stage: "none" }, sent: [], signed: [] }); const b = browser(), one = once("market lock", new Error("Transaction too large: 1250 > 1232")), two = once("stake lock", new Error("User rejected the request."));
       expect((await b.press({ fails: (l) => { one(l); two(l); } })).said).toMatch(/rejected/); h.sent = []; if ("gate" in o) h.gate = false; if ("lockReady" in o) h.chain = { ...h.chain, lockReady: false };
       expect(await b.press({ resume: true, ...("fails" in o ? { fails: o.fails } : {}), ...("said" in o ? { said: false } : {}) })).toEqual({ said: "ready", plain }); expect(h.sent).toEqual(sent);
