@@ -485,7 +485,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
       if (late && env.lock) { on("market"); st = await stakeLate(d, { ...env, lock: env.lock }, a, st, { record: record!, relay: relay! }, signatures); buffered = !!st.buffered; }
       on("price");
       const sender: AddonFlowDeps["sender"] = canSignTogether(d.wallet) ? async (x) => signAndSendFirst(d, [await readAgain(d, () => openPlan(market, record!, relay!.publicKey, feed))], (b) => { batch = b; })(x) : d.sender;
-      step = runPlan({ ...d, sender }, label(), () => readAgain(d, () => planPrice(ctx, env, { creator, relay: relay!, market, feed, ...(buffered ? {} : { bufAmount: a.choices.bufAmount }) })));
+      step = runPlan({ ...d, sender }, label(), () => readAgain(d, () => planPrice(ctx, env, { creator, relay: relay!, market, feed, ...(buffered ? {} : { stake: { amount: a.choices.bufAmount, receipt: launchKeys(relay!).receipt } }) })));
     }
     signatures.push(await step.then((x) => x.signature, async (e) => {
       // another tab may have done this very step: the chain says so

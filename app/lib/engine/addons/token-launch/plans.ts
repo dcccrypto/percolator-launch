@@ -23,7 +23,7 @@ import { rentFor, lamportsSaid } from "../../rent";
 import { launchCfg } from "../launcher/earnings";
 import { LOCK_SIZE, approveLock, isEmptyLock, lockStake, lockerOf, openLock, stakeLockOf, type Locker } from "../launcher/lock";
 import { isOurBufferPool, type LauncherCfg } from "../launcher/split";
-import { launchKeys, type LaunchKeys } from "./state";
+import type { LaunchKeys } from "./state";
 import { TOKEN_RELAY, TOKEN_TERMS } from "./terms";
 
 const { launcher: L, feedRelay: F } = companions;
@@ -152,9 +152,9 @@ export const priceNow = (env: Pick<TokenLaunchEnv, "feedRelay" | "percolator" | 
   F.crank(env.feedRelay, { cfg: relay, market, source: feed, relayPda: F.deriveRelayPda(env.feedRelay, relay)[0], percolator: env.percolator, root: env.relayRoot });
 
 export const MARKET_BEHIND = "The network does not show this launch's market yet. Nothing was sent. Press Finish launch in a minute.";
-export interface PricePlanArgs { creator: PublicKey; relay: Keypair; market: PublicKey; feed: PublicKey; /** a market whose loss buffer is not in (an earlier version of this app, or a stake that was to follow the market and did not get in): it goes in with the price */ bufAmount?: bigint }
+export interface PricePlanArgs { creator: PublicKey; relay: Keypair; market: PublicKey; feed: PublicKey; /** a market whose loss buffer is not in (an earlier version of this app, or a stake that was to follow the market and did not get in): it goes in with the price. `receipt`: the one that was made ahead for it */ stake?: { amount: bigint; receipt: Keypair } }
 export async function planPrice(ctx: AddonsContext, env: TokenLaunchEnv, a: PricePlanArgs): Promise<EnginePlan> {
-  const relay = a.relay.publicKey, [, pdaBump] = F.deriveRelayPda(env.feedRelay, relay), own = a.bufAmount === undefined ? null : launchKeys(a.relay).receipt;
+  const relay = a.relay.publicKey, [, pdaBump] = F.deriveRelayPda(env.feedRelay, relay), own = a.stake?.receipt ?? null;
   const [need, had, made, recRent, [mine, market]] = await Promise.all([rentFor(ctx.conn, F.RELAY_CFG_SIZE), ctx.conn.getAccountInfo(relay, "confirmed"), ...(own ? [readBuffer(ctx, env, a.market), rentFor(ctx.conn, MODULE_INS_RECEIPT_SIZE), ctx.conn.getMultipleAccountsInfo([own.publicKey, a.market], "confirmed")] as const : [null, 0, [null, null]] as const)]);
   // the receipt is made before the market: a node that does not know the market yet says nothing about the receipt
   if (own && !market?.data.some((b) => b !== 0)) throw new Error(MARKET_BEHIND);
@@ -168,7 +168,7 @@ export async function planPrice(ctx: AddonsContext, env: TokenLaunchEnv, a: Pric
       F.initRelay(env.feedRelay, { cfg: relay, percolator: env.percolator, source: a.feed, guardian: env.registrar, feedOrMarket: a.market, root: env.relayRoot, params: { ...TOKEN_RELAY, feedId: env.pushSet.toBuffer(), pdaBump } }),
       ...(receipt ? [
         ...(made ? [] : [initPoolIx(env, a.creator, a.market)]), ...(empty ? [] : [create(a.creator, receipt.publicKey, MODULE_INS_RECEIPT_SIZE, recRent, env.insuranceModule)]),
-        depositIx(env, { creator: a.creator, market: a.market, receipt: receipt.publicKey, amount: a.bufAmount!, minShares: leastShares(made, a.bufAmount!) }),
+        depositIx(env, { creator: a.creator, market: a.market, receipt: receipt.publicKey, amount: a.stake!.amount, minShares: leastShares(made, a.stake!.amount) }),
       ] : []),
       priceNow(env, relay, a.market, a.feed),
     ],
