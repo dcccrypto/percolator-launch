@@ -1,5 +1,5 @@
 "use client";
-/** After a reload in the middle of a first order: its money is in the market and the order was never sent. Said once, in a notice that stays until it is read (seat/deposit-note.ts). */
+/** After a reload in the middle of a first order: its money is in the market and the order was never sent. Said once, in a notice that stays until it is dismissed or the next press on the seat (seat/deposit-note.ts). */
 import { useEffect, useRef, useState } from "react";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { depositLeft, depositSaid, dropDeposit, toldDeposit } from "@/lib/engine/addons/seat/deposit-note";
@@ -21,7 +21,7 @@ export function useLostOrder(d: Pick<SeatDesk, "of" | "view" | "mayTrade" | "kno
     if (asked.current.at !== n.at) asked.current = { at: n.at, times: 0, empty: 0 };
     let gone = false, t: ReturnType<typeof setTimeout> | undefined, late: ReturnType<typeof setTimeout> | undefined;
     const look = (ms: number) => { t = setTimeout(() => setTick((x) => x + 1), ms); };
-    /* true: the chain has it; false: it answered, and has not; null: it could not be asked */
+    /* true: the chain has it; false: no confirmed, error-free transaction, or no signature to ask about; null: it could not be asked */
     const question = n.sigs?.length ? Promise.race([d.confirmed(n.sigs).catch(() => null), new Promise<null>((r) => { late = setTimeout(() => r(null), ANSWER_MS); })]) : Promise.resolve(false); // a node can take a question and never answer it
     void question.then((own) => {
       clearTimeout(late);

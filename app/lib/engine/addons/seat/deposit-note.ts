@@ -20,14 +20,14 @@ export function depositLeft(of: string, by = page): DepositNote | null {
 }
 /** Did an order of this seat ever go through? A new seat counts from its opening slot times 2^16 (program op 0), never from 0 */
 export const ordered = (seq: bigint | undefined): boolean => seq !== undefined && seq % 65_536n !== 0n;
-/** "in": the deposit landed and no order followed; "over": there is nothing to say; null: not known yet, the transaction may still land.
- * `own`: the deposit's own transaction is confirmed. Without that, money and a number on the seat can be another device's: nothing is called "in" and no number is excused. */
+/** "in": the deposit landed and no order followed; "over": there is nothing to say; null: nothing to say yet.
+ * `own`: the deposit's own transaction is confirmed. Without that, money and a number on the seat can be another device's: nothing is called "in". The one number the deposit itself takes (`took`) is excused either way. */
 export function depositSaid(n: DepositNote, seat: { capital: bigint; seq: bigint } | null | undefined, mayTrade: boolean, now = Date.now(), own = false): "in" | "over" | null {
   const moved = !!seat && (n.seq === "" ? ordered(seat.seq) : seat.seq !== BigInt(n.seq));
-  // an order did go out: the number is past the one before the press, and past what the deposit itself may have taken
+  // something else took a number, usually an order: it is past the one before the press, and past what the deposit itself may have taken
   if (moved && !(n.took === 1 && seat.seq === BigInt(n.seq) + 1n)) return "over";
   if (n.wait !== undefined && now < n.wait) return null; // order went out and may still land
   const amount = BigInt(n.amount), came = seat ? (amount > 0n ? (seat.capital - BigInt(n.capital)) * 2n >= amount : mayTrade) : false;
-  // once the chain has it, age alone says nothing: the seat that was read can be older than the deposit, and the next read shows the money
+  // while the chain says yes, age alone does not drop it: the seat that was read can be older than the deposit, and a later read may show the money
   return came && own ? "in" : !own && seat !== undefined && now - n.at > OPEN_MS ? "over" : null;
 }
