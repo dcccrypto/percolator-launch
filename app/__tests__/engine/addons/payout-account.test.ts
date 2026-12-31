@@ -4,13 +4,14 @@
  * front of a stake, which is the same plan) takes another account of the creator's. Here the plan's instructions run on a small model of the rules of the three programs that judge them;
  * payout-account.it.test.ts runs it on the compiled ones.
  */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Connection, Keypair, PublicKey, SystemInstruction, SystemProgram, type TransactionInstruction } from "@solana/web3.js";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { MAGIC, MARKET_SIZE, MktOff, companions } from "@percolator/lean";
 import type { AddonsContext } from "@/lib/engine/addons/context";
 import { NO_ACCOUNT_FOR_CREATOR, planClaim, planPayoutFirst } from "@/lib/engine/addons/launcher/earnings";
 import { OTHER_FEE_ACCOUNTS, creatorFeeAccount } from "@/lib/engine/addons/launcher/fee-account";
+import { rentFloor, resetRentCache } from "@/lib/engine/rent";
 
 const { launcher: L } = companions;
 function buildLauncherCfg(a: {
@@ -75,7 +76,8 @@ function buildMarketBytes(a: {
 }
 
 const key = (n: number) => new PublicKey(Uint8Array.from({ length: 32 }, () => n));
-const RENT = 2_039_280;
+/** what the fake node asks for a token account: the app's own upper figure */
+const RENT = rentFloor(165);
 type A = { owner: PublicKey; data: Buffer; lamports: number };
 /** `payer` 1, `creator` 2, quote mint 3 and the first further account of the two: the package @percolator/lean holds the same address */
 const payer = key(1), creator = key(2), mint = key(3), FIRST = "AZTB3TkcS757WN7yefE5oA9dBp2TonmP6FJnK2P2VZMk";
@@ -124,6 +126,7 @@ const further = (i: number, who = payer) => PublicKey.createWithSeed(who, `fees$
 const sol = (lamports: number): A => ({ owner: SystemProgram.programId, data: Buffer.alloc(0), lamports });
 
 describe("the creator's part of a payout", () => {
+  beforeEach(() => resetRentCache());
   it("goes to the usual account, which is made when it is not there", async () => {
     const w = world(), a = await w.claim();
     expect(a.no).toBeNull(); expect(a.into).toEqual(w.ata(creator)); expect(a.plan.once).toBeUndefined(); expect(a.plan.instructions).toHaveLength(4);
@@ -150,10 +153,18 @@ describe("the creator's part of a payout", () => {
     const t = w.token(creator); t.data.writeUInt32LE(1, 129); key(40).toBuffer().copy(t.data, 133); w.set(key(60), t);
     const x = await w.claim(); expect(x.no).toBeNull(); expect(x.into!.toBase58()).toBe(FIRST);
   });
-  it("a node that names far more than the known rent moves nothing: the claim is refused", async () => {
+  it.each([["names far more than the known rent", async () => 5_000_000_000], ["says 0", async () => 0], ["does not answer", () => new Promise<number>(() => {})]] as const)("a node that %s: the stake's payout is built at the app's figure and lands", async (_, rent) => {
     const w = world(); w.set(w.ata(creator), w.token(key(40)));
-    (w.ctx.conn as unknown as Record<string, unknown>).getMinimumBalanceForRentExemption = async () => 5_000_000_000;
-    await expect(w.claim()).rejects.toThrow(/ask another node/);
+    (w.ctx.conn as unknown as Record<string, unknown>).getMinimumBalanceForRentExemption = rent;
+    vi.useFakeTimers();
+    try {
+      const asked = planPayoutFirst(w.ctx, { market: w.market, payer });
+      asked.catch(() => {});
+      await vi.advanceTimersByTimeAsync(25_000);
+      const plan = (await asked)!;
+      expect(SystemInstruction.decodeTransfer(plan.instructions.find((ix) => ix.programId.equals(SystemProgram.programId))!).lamports).toBe(BigInt(RENT));
+      expect(w.send(plan.instructions)).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
   it("a node that names a balance below nothing moves nothing: the claim and the stake's payout are refused", async () => {
     const w = world(); w.set(w.ata(creator), w.token(key(40))); w.set(await further(0), sol(-5_000_000_000));
