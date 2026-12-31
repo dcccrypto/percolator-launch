@@ -93,6 +93,11 @@ describe("8: the button does not move at the first trade", () => {
     expect([screen.getByTestId("seat-rent").textContent, screen.getByTestId("seat-pays").textContent]).toEqual(before);
     expect(screen.queryByTestId("seat-consent")).toBeNull();
   });
+  it("the SOL line says what the three accounts cost at the node's rate, and the app's own figure until the node has said it", () => {
+    const line = (o: object) => { cleanup(); render(ticket(desk({ view: null, mayTrade: false, ...o }))); type("seat-money", "50"); return screen.getByTestId("seat-rent").textContent; };
+    expect(line({ rentPerByte: 2_575 })).toContain("and about 0.005 SOL"); // (320 + 904 + 80 bytes, and 128 for each account) x 2,575 = 0.0043 SOL, said upwards
+    expect(line({})).toContain("and about 0.009 SOL");
+  });
   it("a ticket that never had the SOL line gets none while its order is out", () => {
     const r = render(ticket(desk())); type("seat-money", "50"); expect(screen.queryByTestId("seat-rent")).toBeNull();
     fireEvent.click(screen.getByTestId("seat-submit")); r.rerender(ticket(desk({ busy: "buy" }))); expect(screen.queryByTestId("seat-rent")).toBeNull();
