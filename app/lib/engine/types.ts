@@ -112,6 +112,8 @@ export interface EnginePlan {
   created?: PublicKey;
   /** an account that the plan makes and that can be made only once: two plans that name the same one are not signed together */
   once?: PublicKey;
+  /** a payout that goes to another account of the creator's than their usual one: the balance the app shows does not count it */
+  aside?: boolean;
   /** the press that may end this one market for everybody (send.ts refuseEnd) */
   ends?: EndPress;
 }
