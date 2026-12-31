@@ -61,7 +61,8 @@ export async function creatorFeeAccount(conn: Connection, a: { payer: PublicKey;
   if (ready) return { account: ready.address, setup: [] };
   const i = there.findIndex(nothingThere);
   if (i < 0) return null;
-  const { seed, address } = others[i]!, // (`rentAt` refuses a node that names more than twice the known price: what is sent here goes into an account that the creator can close. 0: the node did not say)
+  const { seed, address } = others[i]!;
+  // (`rentAt` refuses a node that names more than twice the known price: what is sent here goes into an account that the creator can close. 0: the node did not say)
   const short = ((await rentAt(conn, TOKEN_ACCOUNT_SIZE)) || rentFloor(TOKEN_ACCOUNT_SIZE)) - (there[i]?.lamports ?? 0);
   return {
     account: address, once: address,
