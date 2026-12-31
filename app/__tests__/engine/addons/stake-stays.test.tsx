@@ -129,6 +129,15 @@ describe("what a creator sees of their own stake", () => {
     h.stakes = [stake(300n)]; h.events = null; panel(); await staysSays("could not be read, so none of this stake is offered now"); await noAsk();
     const said = await inBox(); expect(said).toContain("What can be asked back is not read yet, and nothing is offered until it is."); expect(said).not.toContain("You can ask to withdraw");
   });
+  it("while the history is being read the row says so and nothing is offered", async () => {
+    h.stakes = [stake(300n)]; const f = globalThis.fetch; vi.stubGlobal("fetch", async (u: string) => (String(u).includes("buffer_deposit") ? new Promise<Response>(() => {}) : f(u))); panel();
+    await staysSays("Reading what you started with. Nothing is offered until then."); await noAsk();
+  });
+  it("a history that could not be read is asked for again with no press, and then the part above the start is offered", async () => {
+    h.stakes = [stake(300n)]; h.events = null;
+    render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0, errorRetryInterval: 20 }}><BufferPanel ctx={ctx} wallet={me} market={market} /></SWRConfig>);
+    await staysSays("This page asks again on its own."); h.events = started; await waitFor(() => expect(screen.getByTestId("buffer-ask")).toBeTruthy(), { timeout: 4_000 });
+  });
   it("a history with no deposit for a wallet that has a stake is behind, not empty: nothing is offered", async () => {
     h.stakes = [stake(300n)]; h.events = []; panel(); await staysSays("could not be read"); await noAsk();
   });
