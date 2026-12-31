@@ -188,7 +188,7 @@ import {
   slabSizeFor,
 } from "@/lib/create-market-args";
 import { parsePortfolio, parseMarketOI, isWrapperAccount, createPortfolioAccountIx, portfolioAccountLen, portfolioGpaFilters } from "@/lib/v22/layout";
-import { rentFor } from "@/lib/engine/rent";
+import { rentFor } from "@/lib/rent-read";
 const ALL_ZEROS_FEED = "0".repeat(64);
 
 /**

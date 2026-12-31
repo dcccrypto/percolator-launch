@@ -32,7 +32,7 @@ import { humanizeError, UserFacingError, userFacingMessage } from "@/lib/errorMe
 import { fetchPortfolioIdentity } from "@/lib/v18-wire";
 import { assertDepositWithinBalance, readTokenBalance } from "@/lib/deposit-guard";
 import { isWrapperAccount, createPortfolioAccountIx, portfolioAccountLen } from "@/lib/v22/layout";
-import { rentFor } from "@/lib/engine/rent";
+import { rentFor } from "@/lib/rent-read";
 
 // Portfolio length comes from lib/v22/layout (portfolioAccountLen): exact for the active layout.
 

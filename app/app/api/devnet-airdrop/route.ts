@@ -57,7 +57,7 @@ import { getDevnetMintSigner } from "@/lib/devnet-signer";
 import type { getServiceClient as _GetServiceClient } from "@/lib/supabase";
 import * as Sentry from "@sentry/nextjs";
 import { dexFetch } from "@/lib/feeds/dex-quota";
-import { rentFor } from "@/lib/engine/rent";
+import { rentFor } from "@/lib/rent-read";
 
 type SupabaseClient = ReturnType<typeof _GetServiceClient>;
 

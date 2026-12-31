@@ -67,7 +67,7 @@ import { canonicalVaultLpMatcher } from "@/lib/limits/p3-wizard";
 import { getClientIp } from "@/lib/get-client-ip";
 import { WELL_KNOWN } from "@percolatorct/sdk";
 import type { Connection } from "@solana/web3.js";
-import { rentFor } from "@/lib/engine/rent";
+import { rentFor } from "@/lib/rent-read";
 
 /**
  * Asset 0's co-sign inputs on a market whose only prior tx is the launch's M1

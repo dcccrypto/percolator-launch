@@ -16,7 +16,7 @@ import { allocateOnce, isAllocated, seedAddress, TICKET_SIZE } from "@/lib/feeds
 import { LEAN_GENESIS, isDevnetCluster, leanCluster, normalizeLeanCluster } from "@/lib/engine/cluster";
 import { leanDeploymentInline } from "@/lib/engine/config";
 import { normalizeAddress } from "@/lib/chart/ws-guards";
-import { balanceAt, rentFor } from "@/lib/engine/rent";
+import { balanceAt, rentFor } from "@/lib/rent-read";
 
 export const FAUCET_ENV = "LEAN_FAUCET_KEYPAIR_FILE";
 export const FAUCET_DEFAULT_UNITS = 1_000n;

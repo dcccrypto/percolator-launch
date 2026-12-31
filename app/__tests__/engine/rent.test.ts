@@ -67,7 +67,7 @@ describe("every place asks for rent through rentFor", () => {
   // app/api/mobile: the mobile app is dropped, its route is as it was
   it("no file asks a node for rent directly (web3.js answers 0 on an RPC error)", () => {
     const root = join(__dirname, "../.."), files = ["app", "components", "hooks", "lib"].flatMap((d) => walk(join(root, d)));
-    const bad = files.filter((f) => !f.endsWith("lib/engine/rent.ts") && !f.includes("/api/mobile/") && readFileSync(f, "utf8").split("\n").some((l) => !/^\s*(\*|\/\/)/.test(l) && /getMinimumBalanceForRentExempt(ion|Mint)?\(/.test(l)));
+    const bad = files.filter((f) => !f.endsWith("lib/rent-read.ts") && !f.includes("/api/mobile/") && readFileSync(f, "utf8").split("\n").some((l) => !/^\s*(\*|\/\/)/.test(l) && /getMinimumBalanceForRentExempt(ion|Mint)?\(/.test(l)));
     expect(bad.map((f) => f.slice(root.length + 1))).toEqual([]);
   });
 });

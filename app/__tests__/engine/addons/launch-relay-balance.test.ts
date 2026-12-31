@@ -1,3 +1,4 @@
+// @vitest-environment node
 /** The price step of a launch sends the relay what its rent still needs: reckoned from the balance that a node states, so one below nothing is refused. */
 import { Keypair } from "@solana/web3.js";
 import { beforeEach, describe, expect, it } from "vitest";

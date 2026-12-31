@@ -63,7 +63,7 @@ import { pythCrankAccount } from "@/lib/limits/oracle-tail";
 import { crankOracleTail } from "@/lib/limits/vault-lp-repair";
 import { UserFacingError } from "@/lib/errorMessages";
 import { CLOSE_PRICE_UNREADABLE } from "@/lib/close-limit";
-import { rentFor } from "@/lib/engine/rent";
+import { rentFor } from "@/lib/rent-read";
 
 /** CU cap for [deposit, trade]: the trade's cap + the deposit. */
 const FUND_AND_TRADE_CU_CAP = tradeCuCap(1) + 60_000;

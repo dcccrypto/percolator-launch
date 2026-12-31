@@ -31,7 +31,7 @@ import { fetchPortfolioIdentity } from "@/lib/v18-wire";
 import { assertDepositWithinBalance, DepositExceedsBalanceError } from "@/lib/deposit-guard";
 import { readU64LE } from "@/lib/u64le";
 import { isWrapperAccount, createPortfolioAccountIx, portfolioAccountLen } from "@/lib/v22/layout";
-import { rentFor } from "@/lib/engine/rent";
+import { rentFor } from "@/lib/rent-read";
 
 /** Shared discovery (lib/owner-portfolio.ts): `null` only when the scan found
  *  none; an RPC failure throws PortfolioLookupError instead of reading as "no
