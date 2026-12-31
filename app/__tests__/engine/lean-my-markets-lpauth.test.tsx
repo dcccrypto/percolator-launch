@@ -100,7 +100,7 @@ describe("the wallet that can withdraw sees its markets whatever the launcher's 
   });
   it("a vault whose closing date has come: free by the chain's clock of the read, and an emptied one is not said to open again", async () => {
     for (const [capital, says] of [[5000n * U, /Closed\. All of it is free/], [0n, /This market has closed, and its vault is empty/]] as const) {
-      W = world(); (store.objs.get("mkt0") as { marketId: bigint }).marketId = 0n; /* the pool names its market by it, and without it its money is not read */ invalidateReads(); addRecord(P.creator); const cfg = addCfg(P.creator, 1n, { pf: { capital, totalLockedMm: 0n, legs: [] } }), b = rows.find((r) => r.key.equals(cfg))!.data;
+      W = world(); (store.objs.get("mkt0") as { marketId: bigint }).marketId = 1n; /* the number in the pool's bytes (addCfg): with another one its money is not read */ invalidateReads(); addRecord(P.creator); const cfg = addCfg(P.creator, 1n, { pf: { capital, totalLockedMm: 0n, legs: [] } }), b = rows.find((r) => r.key.equals(cfg))!.data;
       b[6] |= 0x80; b.writeBigUInt64LE(1_799_000_000n, 200); b.writeBigUInt64LE(0x31765f4b434f4c50n, 216); b.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224);
       const c = ctx(), idx = byKey(); (c.conn as unknown as Record<string, unknown>).getMultipleAccountsInfo = async (ks: PublicKey[]) => ks.map(withClock((x) => info(idx.get(x.toBase58())), 1040));
       page.me = P.creator; page.items = await readMarketItems(c, null); render(<LeanMyMarkets />); await new Promise((r) => setTimeout(r, 50)); expect(document.body.textContent).toMatch(says); cleanup();
