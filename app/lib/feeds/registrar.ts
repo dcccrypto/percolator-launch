@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { Keypair, PublicKey, type Connection, type Signer, type Transaction } from "@solana/web3.js";
 import { collectFacts, daySwing, feedSymbol, UpstreamError, type Fetch } from "./collect";
 import { apart, capFor, judge, LEAST_MARKET_CAP_USD, ownPrice, proposedSpreadBps, RULES, SERVERS_SIDE_USD, TOO_LITTLE, usd, type RuleConfig, type TokenFacts, type Verdict } from "./rules";
+import { RENT_NOTE } from "./refusal";
 import { displaySymbol, type Flag, type FeedEvent, type Tier } from "./user-policy";
 import { rentFor } from "@/lib/engine/rent";
 import { createFeedTx, deriveCallerMark, deriveHourMark, deriveTicket, deriveWakeMark, FEED_SIZE, isAllocated, parseFeed, TICKET_SIZE, wakeFeedTx, warmFeedTx, type FeedRecord, type Ticket } from "./pushfeed";
@@ -49,7 +50,7 @@ const HOUR = 3_600_000;
 /** with the rent paid, the depth a new feed needs is this part of what a quote needs */
 export const PAID_SLACK = 0.9;
 /** the feed's address is the same at every try (deriveFeedKey), so what is there counts the next time */
-const paidLine = (lamports: number): string => `The price feed's rent (${(lamports / 1e9).toFixed(4)} SOL) is paid and stays at its address: it is used when the token passes and you press again.`;
+const paidLine = (lamports: number): string => `${RENT_NOTE} (${(lamports / 1e9).toFixed(4)} SOL) is paid and stays at its address: it is used when the token passes and you press again.`;
 const NOT_WORKING = "Starting price feeds is not working right now. Try again in 10 minutes.";
 const BUSY = "Many price feeds are being started right now. Try again in half a minute.";
 const MANY = "Many price feeds are being created right now, and this hour's are used up.";
@@ -442,12 +443,12 @@ async function spreadFor(d: Deps, mint: string, v: Pick<Verdict, "ageHours" | "p
   return proposedSpreadBps(age, swing, newAge);
 }
 
-const DRY = `This token's price feed reads pools of which too many hold less than ${usd(SERVERS_SIDE_USD)} on a side now, and a feed keeps its pools for good. So thin a pool is pushed for next to nothing, so this token cannot get a new market for now.`;
+const DRY = `Too many of the pools this token's price is read from hold less than ${usd(SERVERS_SIDE_USD)} on a side now, so one person could move the price.`;
 /** The pools that decide the feed's price are too thin: one of one, one of two (they have to agree), two of three (the middle one counts). A pool with too little on a side is pushed for next to nothing. One that is not among the token's 30 deepest has next to nothing */
 const isDry = (e: FeedEvent, pools: TokenFacts["pools"]): boolean => kept(e, pools).length < Math.floor(e.p.length / 2) + 1;
 /** a pool with nothing in it at all: the price servers say nothing for the whole token then, also when the others are good. A feed that is pushed now shows that it is not so */
 const isEmpty = (e: FeedEvent, pools: TokenFacts["pools"]): boolean => e.p.some(([, at]) => !pools.some((p) => p.pool === at && Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) > 0));
-const EMPTY = "One of the pools that this token's price feed reads is empty now, and a feed keeps its pools for good. Its price servers say nothing then, so this token cannot get a new market for now.";
+const EMPTY = "One of the pools this token's price is read from is empty now.";
 /** the feed's pools that hold enough on both sides */
 const kept = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] =>
   pools.filter((p) => e.p.some(([, at]) => p.pool === at) && Math.min(p.quoteSideUsd, p.tokenSideUsd ?? Infinity) >= SERVERS_SIDE_USD);
@@ -460,7 +461,7 @@ function isApart(e: FeedEvent, f: TokenFacts, cfg: RuleConfig, now: number): boo
 }
 /** the pools the feed keeps for good, as far as they can be listed: what its cap is counted over */
 const listedOf = (e: FeedEvent, pools: TokenFacts["pools"]): TokenFacts["pools"] => pools.filter((p) => p.dex !== "md" && e.p.some(([, at]) => p.pool === at));
-const APART = "The pools that this token's price feed reads are more than 2% from the token's price in its other pools, or from each other, right now, so a market would start at the wrong one. Try again later.";
+const APART = "The pools this token's price is read from do not agree with its other pools, or with each other, right now. Try again later.";
 /** a running feed's price that is this far from the token's own pools is not one to start a market at. More than the 2% between pools: what the pools say here can be a minute old, and a token moves */
 export const FEED_OFF = 0.05;
 /**

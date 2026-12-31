@@ -1,5 +1,5 @@
 "use client";
-/** What everybody has to read now, over the header, one line each: an incident, opens that are paused, a network that does not answer, numbers that are old. Nothing else is ever put here. */
+/** What everybody has to read now, over the header, one line each: an incident, opens that are paused, a network that does not answer, a wallet that is or may be on another network, numbers that are old. Nothing else is ever put here. */
 import { useContext, type FC } from "react";
 import { ConnectionBar } from "@/components/layout/ConnectionBar";
 import { useMaintenance } from "@/components/layout/MaintenanceBanner";

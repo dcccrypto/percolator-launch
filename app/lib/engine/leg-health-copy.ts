@@ -9,7 +9,7 @@ import { tokenPxText, type Per } from "./per-token";
 const usd = (v: bigint, dec = 6): string => `$${Number(formatUnits(v < 0n ? -v : v, dec, 2)).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export const pctOfBps = (bps: bigint): string => `${(Number(bps) / 100).toFixed(bps < 100n ? 2 : 1)}%`;
 
-export const POSITION_HEALTH_HINT = "A position can be liquidated when your account falls below its total margin, or when this position falls below three fifths of its own.";
+export const POSITION_HEALTH_HINT = "Only your money in this market counts. What you have in other markets does not protect this position.";
 
 export function statusLabel(h: LegHealth): string {
   switch (h.status) {

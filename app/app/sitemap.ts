@@ -1,8 +1,9 @@
 import type { MetadataRoute } from "next";
+import { SITE_URL } from "@/lib/seo";
 import { isLeanEngine } from "@/lib/engine/config";
 import { leanMarketsResponse } from "@/lib/engine/lean-markets-api";
 
-const BASE_URL = "https://percolator.trade";
+const BASE_URL = SITE_URL;
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticRoutes: MetadataRoute.Sitemap = [

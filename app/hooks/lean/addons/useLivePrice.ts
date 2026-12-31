@@ -2,7 +2,7 @@
 
 /**
  * The live price of a market, for the eye: what the price servers say now, the price an order fills from. It moves every second; the market's own price on chain (`markPrice`) moves
- * only when somebody pays for a transaction, and liquidations are decided on that one. Nothing here may become the input of an order: tickets read `lane.prices` and the mark themselves.
+ * only when somebody pays for a transaction, and liquidations are checked at that one. Nothing here may become the input of an order: tickets read `lane.prices` and the mark themselves.
  */
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
 import type { MarketItem } from "@/lib/engine/addons/views/read";

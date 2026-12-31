@@ -333,10 +333,10 @@ describe("a market that cannot be found (closed): the liquidity is still read, t
 describe("what the page says about the lock, beside the button", () => {
   const L = (o: Partial<Parameters<typeof lockLine>[0]>) => lockLine({ locked: false, status: STATUS.ACTIVE, ...o });
   it("active, records open: held back, no time limit, frees when they close; never promises the wind-down frees it", () => { const t = L({ locked: true }); expect(t).toMatch(/Held back.*however small.*no time limit.*within minutes of the last one closing/); expect(t).not.toMatch(/winds down|wind-down/i); });
-  it("active, none open: not held back now, and says what changes that", () => expect(L({})).toMatch(/Free to withdraw now\. As soon as someone opens a position here, it is held back/));
+  it("active, none open: not held back now, and says what changes that", () => expect(L({})).toMatch(/Nobody has a position here now\. As soon as someone opens one, all of the vault is held back/));
   it.each([STATUS.WINDDOWN, STATUS.RESOLVED])("status %s: positions do not freeze it, the market's own limit can still keep part", (status) => {
     const t = L({ status });
-    expect(t).toMatch(/This market is ending/); expect(t).toMatch(/can stay as cover/); expect(t).not.toMatch(/Free to withdraw|Held back/);
+    expect(t).toMatch(/This market is ending/); expect(t).toMatch(/can stay as cover/); expect(t).not.toMatch(/Nobody has a position|Held back/);
   });
   it("the lock predicate: records and ACTIVE only", () => {
     expect(lpLockedByRecords({ rcLong: 1n, rcShort: 0n }, STATUS.ACTIVE)).toBe(true);
@@ -349,7 +349,7 @@ describe("what the page says about the lock, beside the button", () => {
 
 describe("the lock rule is shown before the deposit", () => {
   it("any open position holds all of it, with no time limit", () => {
-    expect(beforeDepositLine).toMatch(/whenever nobody has an open position on the market and the price is current\. While someone does, all of it stays in, with no time limit/);
+    expect(beforeDepositLine).toMatch(/whenever nobody has an open position on the market\. While someone does, all of it stays in, with no time limit/);
   });
   it("says that records left behind by finished positions hold it too (the lock counts records, not positions)", () => {
     expect(beforeDepositLine).toMatch(/records? left behind/i);

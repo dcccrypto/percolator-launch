@@ -77,6 +77,8 @@ export interface MarketItem {
   displaySymbol?: string; mint?: string; tier?: Tier; flags?: Flag[]; priceSource?: string;
   /** how many tokens one unit of the market counts (per-token.ts), whether the market is listed or not: -6 = one; null = it could not be read, and no price, size or entry is shown */
   unitExp: number | null;
+  /** made on this page a moment ago, or only its address is known so far: nothing of it was read yet, so nothing is said about what it is or lacks (launcher/just-launched.ts) */
+  opening?: true;
   /** the price age of a market without a relay view, from the Core market itself (market-stale.ts) */
   oracle?: { dtSlots: bigint; maxStalenessSlots: bigint };
 }

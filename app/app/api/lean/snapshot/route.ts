@@ -9,7 +9,7 @@ import { NextRequest, NextResponse, after } from "next/server";
 import { isLeanEngine, leanDeploymentInline, leanDeploymentUrl } from "@/lib/engine/config";
 import { buildSnapshot } from "@/lib/engine/snapshot-build";
 import { MAX_TOTAL_AGE_MS, snapshotPage, type EarlyRow, type HeadFile, type Snapshot } from "@/lib/engine/snapshot";
-import { KEPT_MS, keptStore, readKept, writeKept } from "@/lib/engine/kept-server";
+import { KEPT_MS, keptKey, keptStore, readKept, writeKept } from "@/lib/engine/kept-server";
 import { worthKeeping } from "@/lib/engine/kept";
 import { getServerConnection } from "@/lib/server-rpc";
 import { clusterAllowsFaucet } from "@/app/api/lean/faucet/core";
@@ -127,8 +127,6 @@ async function handleGet(req: NextRequest): Promise<NextResponse> {
   }
 }
 
-/** one kept copy per page and per deployment of the programs: a list of another deployment is never served */
-const keptKey = (page: string): string => `v1|${leanDeploymentInline() ?? leanDeploymentUrl() ?? ""}|${process.env.LEAN_PUSHFEED_SET ?? ""}|${page}`;
 /** after the answer has gone out, where the platform allows it; else beside it */
 const later = (work: () => Promise<void>): void => { try { after(work); } catch { void work(); } };
 

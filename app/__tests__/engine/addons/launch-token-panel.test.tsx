@@ -16,12 +16,13 @@ import { OFFER_AGAIN_MS } from "@/hooks/lean/addons/useTokenLaunch";
 import { LaunchPaused, offeredLiquidity, OPEN_UNTOLD, U } from "@/lib/engine/addons/token-launch";
 import { OPEN_ELSEWHERE, SECOND_BY_FINISH, UNTOLD_BY_FINISH, byFinish } from "@/lib/engine/addons/token-launch/flow";
 import { resetFeedCache } from "@/lib/feeds/client";
+import { NOT_CHECKED } from "@/lib/feeds/rules";
 
 const key = () => Keypair.generate().publicKey, me = key(), good = key().toBase58(), other = key().toBase58(), bad = key().toBase58(), feed = key().toBase58(), ctx = { conn: {}, dep: { launcher: {}, pushFeed: {} } } as never;
 let flags: string[] = [], funded = true;
 const token = (mint: string, symbol: string, status: "ok" | "refused", reasons: string[] = []) =>
   ({ mint, symbol, name: `${symbol} coin`, icon: null, decimals: 5, priceUsd: 0.000023, liquidityUsd: 80_000, holders: 1_234, topHoldersPct: 31.4, pools: ["Raydium SOL"], ageHours: 100, check: { status, tier: "thin", flags, reasons } });
-const NO = "This token's pools hold $8,200. A market needs at least $50,000.";
+const NO = "This token's pools hold $8,200. A market needs at least $50,000.", REFUSED = `A market can't be created for this token right now.Reason: ${NO}`;
 /** what the next searches / offers answer, instead of the usual */
 const searches: (() => Promise<Response>)[] = [], offers: (() => Promise<Response>)[] = [];
 const json = (x: object, status = 200) => new Response(JSON.stringify(x), { status });
@@ -42,7 +43,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 describe("choosing a token", () => {
   it("each result shows its pool, age and holders; a refused one says why in one sentence and cannot be picked", async () => {
     await open(); await search("bonk"); expect(text(`token-facts-${good}`)).toBe("Pool $80,000Age 4 daysHolders 1,234");
-    expect(text(`token-reasons-${bad}`)).toBe(NO); expect((screen.getByTestId(`token-pick-${bad}`) as HTMLButtonElement).disabled).toBe(true); expect(screen.queryByTestId(`token-reasons-${good}`)).toBeNull();
+    expect(text(`token-reasons-${bad}`)).toBe(REFUSED); expect((screen.getByTestId(`token-pick-${bad}`) as HTMLButtonElement).disabled).toBe(true); expect(screen.queryByTestId(`token-reasons-${good}`)).toBeNull();
   });
   it("a whole address picks itself; a name, a part of an address or an unsafe token does not", async () => {
     await open(); await search(good); await tick(10); expect(screen.getByTestId("launch-token").textContent).toContain("BONK"); cleanup();
@@ -80,7 +81,7 @@ describe("what the server offers for it", () => {
     h.wallet = { publicKey: me, signTransaction: async (t: unknown) => t }; await picked(); expect(text("launch-approvals")).toBe("5 wallet approvals");
   });
   it("asked with a quote only: looking at a token starts no feed", async () => { await picked(); const posts = api.mock.calls.filter(([, i]) => i?.method === "POST").map(([, i]) => JSON.parse(i!.body as string)); expect(posts).toEqual([{ mint: good, quote: true }]); });
-  it("refused: the reasons, and no form", async () => { offers.push(async () => json({ status: "refused", reasons: [NO] }, 422)); await picked(); expect(text("launch-refused")).toBe(NO); expect(screen.queryByTestId("launch-submit")).toBeNull(); });
+  it("refused: the reasons, and no form", async () => { offers.push(async () => json({ status: "refused", reasons: [NO] }, 422)); await picked(); expect(text("launch-refused")).toBe(REFUSED); expect(screen.queryByTestId("launch-submit")).toBeNull(); });
   it("busy: asked again by itself; after the last try its words and a retry; another answer: its words at once", async () => {
     const busy = async () => json({ error: "This token cannot be checked right now. Try again shortly." }, 503), asked = () => api.mock.calls.filter(([, i]) => i?.method === "POST").length;
     offers.push(busy); await picked(); expect(screen.queryByTestId("launch-offer-failed")).toBeNull(); expect(submit().disabled).toBe(true); await tick(OFFER_AGAIN_MS[0]! + 100); expect(asked()).toBe(2); expect(submit().disabled).toBe(false); cleanup(); api.mockClear();
@@ -141,6 +142,7 @@ describe("before paying, in view without opening anything (create-text-1227)", (
   const inView = (id: string) => { const el = screen.getByTestId(id); expect(el.closest("details:not([open])")).toBeNull(); expect(el.closest(".hidden")).toBeNull(); return el.textContent!; };
   it("what it costs in all, that the setup SOL does not come back, what goes into the vault, what can be lost", async () => {
     funded = false; await picked();
+    expect(text("launch-start-stays")).toMatch(/^The money you start with stays in while the market is open\. You cannot end a market that has a price\. .*Keeping your starting money in is a rule of this site, not of the program\. Your starting money comes back when the market has ended, or after a day without a price\. What is above it/); expect(text("launch-start-stays")!.match(/You cannot end a market/g)).toHaveLength(1); expect(screen.getByTestId("launch-start-stays").closest("details")).toBeNull();
     expect(inView("launch-pay")).toMatch(/You pay880 USDC\+ up to [\d.]+ SOL setup, not returned/); expect(inView("launch-pay")).toContain("Incl. insurance200 USDCcan be lost, like the vault");
     expect(inView("dial-liquidity")).toContain("Vault"); expect((screen.getByTestId("launch-lp") as HTMLInputElement).value).toBe("680");
     expect(inView("launch-risk")).toMatch(/keeps it locked in/); expect(inView("launch-loss-tests")).toContain("$276");
@@ -238,7 +240,7 @@ describe("the press", () => {
   });
   it("a stopped launch is offered once, whether this browser or the chain knows it, and finishing goes to that market", async () => {
     const record = key().toBase58(), market = key().toBase58(); h.unfinished = [{ launch: { record, market, mint: good, symbol: "BONK" }, state: {}, unsure: false }]; h.flow.mockReturnValue(new Promise(() => {}));
-    await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); expect(screen.getAllByTestId("launch-finish")).toHaveLength(1); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect((h.flow.mock.calls[0]![1] as { resume: { toBase58(): string } }).resume.toBase58()).toBe(record);
+    await open({ unopened: [{ record, market, mint: good, symbol: "BONK" }] }); await tick(20); expect(screen.getAllByTestId("launch-finish")).toHaveLength(1); expect(screen.getByTestId("launch-finish-costs").textContent).toContain("The money you start with stays in while the market is open."); fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect((h.flow.mock.calls[0]![1] as { resume: { toBase58(): string } }).resume.toBase58()).toBe(record);
   });
   it("the split of new markets is said of a new launch only: a finished one may stand under the config of before (aw13, note 4)", async () => {
     h.split = { protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n, bufDelay: 1n, bufCooldown: 1n }; const done = { market: key().toBase58(), record: key().toBase58(), state: {}, signatures: [] };
@@ -271,7 +273,7 @@ describe("the press", () => {
   });
   it("a token that is refused is picked, and an earlier launch is finished: how far it is and what stops it are said all the same", async () => {
     h.unfinished = [{ launch: { record: key().toBase58(), market: key().toBase58(), mint: key().toBase58(), symbol: "WIF", chose: { spreadBps: "100", lpAmount: "70000000", bufAmount: "50000000" } }, state: { buffered: false }, unsure: false }];
-    offers.push(async () => json({ status: "refused", reasons: [NO] }, 422)); let stop = (_: Error) => {}; h.flow.mockReturnValue(new Promise((_, no) => { stop = no; })); await picked(); expect(text("launch-refused")).toBe(NO);
+    offers.push(async () => json({ status: "refused", reasons: [NO] }, 422)); let stop = (_: Error) => {}; h.flow.mockReturnValue(new Promise((_, no) => { stop = no; })); await picked(); expect(text("launch-refused")).toBe(REFUSED);
     fireEvent.click(screen.getByTestId("launch-finish")); await tick(20); expect(text("launch-finishing")).toBe("Finishing WIF."); await act(async () => { stop(new LaunchPaused(SECOND_BY_FINISH)); }); await tick(20); expect(text("launch-error")).toBe(SECOND_BY_FINISH);
   });
   it("a token not judged yet is not called impossible: it is asked about again, and can be picked meanwhile (the quote looks at it)", async () => {
@@ -332,5 +334,30 @@ describe("the browser's Back button during a launch", () => {
     put("688"); expect(screen.queryByTestId("launch-thin")).toBeNull();
     put("689"); expect(text("launch-thin")).toBe("Too much for this token: above $688 a stranger can push its price and take from your vault (the coin's creator from $168).");
     expect(text("launch-worst")).toContain("with nobody pushing the token"); expect(text("launch-know")).not.toMatch(/under an hour|earned|income/); // no figure that the reference page does not have
+  });
+});
+
+describe("first update, 30 Dec", () => {
+  const pick = async (q: string, m: string) => { await search(q); fireEvent.click(screen.getByTestId(`token-pick-${m}`)); await tick(50); };
+  it("another token starts with its own amounts: what was typed for the last one is gone", async () => {
+    await picked(); const pays = text("launch-pay"), box = screen.getAllByRole("textbox")[0] as HTMLInputElement, was = box.value; fireEvent.change(box, { target: { value: "3000" } }); await tick(1); expect(text("launch-pay")).not.toBe(pays);
+    fireEvent.click(screen.getByTestId("launch-change")); await tick(50); await pick("bonk", other); expect((screen.getAllByRole("textbox")[0] as HTMLInputElement).value).toBe(was); expect(text("launch-pay")).toBe(pays);
+  });
+  it("the insurance fund too, whose dial is put away", async () => {
+    await picked(); const all = screen.getAllByRole("textbox", { hidden: true }) as HTMLInputElement[], i = all.findIndex((x) => x.value === "200"), was = text("launch-pay"); expect(i).toBeGreaterThanOrEqual(0);
+    fireEvent.change(all[i]!, { target: { value: "2000" } }); await tick(1); expect(text("launch-pay")).toContain("2,000 USDC"); fireEvent.click(screen.getByTestId("launch-change")); await tick(50); await pick("bonk", other); expect(text("launch-pay")).toBe(was);
+  });
+  it("a check that did not finish can be asked again beside the result", async () => {
+    const t = { ...token(good, "BONK", "refused", [NOT_CHECKED]) }; searches.push(async () => json({ results: [t] }), async () => json({ results: [token(good, "BONK", "ok")] }));
+    await open(); await search("bonk"); expect(text(`token-reasons-${good}`)).toContain("We could not check this token"); fireEvent.click(screen.getByTestId("launch-check-again")); await tick(400); expect((screen.getByTestId(`token-pick-${good}`) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it("a token that is refused for good has no such button", async () => { await open(); await search("bonk"); expect(text(`token-reasons-${bad}`)).toBe(REFUSED); expect(screen.queryByTestId("launch-check-again")).toBeNull(); });
+  it.each([[["mintable"], "Whoever controls this token can mint more of it."], [["mintable", "freezable"], "Whoever controls this token can mint more of it and can freeze it."], [["mintable", "copycat"], "Whoever controls this token can mint more of it."], [[], null], [["new"], null]])("what the search says of a token's maker is still said after the pick: %j", async (f, says) => {
+    flags = f; await picked(); expect(text("launch-powers")).toBe(says);
+  });
+  it("Back to the search and Forward again: the token is there again", async () => {
+    window.history.replaceState(null, "", "/create"); await picked(); expect(window.location.search).toBe(`?mint=${good}`);
+    const go = async (url: string) => { window.history.replaceState(null, "", url); await act(async () => { window.dispatchEvent(new PopStateEvent("popstate")); }); await tick(50); };
+    await go("/create"); expect(screen.getByTestId("token-picker")).toBeTruthy(); await go(`/create?mint=${good}`); expect(screen.queryByTestId("token-picker")).toBeNull(); expect(text("launch-token")).toContain("BONK"); window.history.replaceState(null, "", "/");
   });
 });

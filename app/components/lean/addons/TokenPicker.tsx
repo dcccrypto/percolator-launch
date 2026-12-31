@@ -8,6 +8,7 @@ import { FC, useEffect, useState } from "react";
 import { TokenImg } from "@/components/lean/app/TokenImg";
 import { Button, Icon, IconButton, SearchField, reach, ring } from "@/components/lean/kit";
 import { listFeeds, searchTokens, BusyError, flagWords, shortMint, mintExplorerUrl, type TokenResult } from "@/lib/feeds/client";
+import { Refusal } from "./Refusal";
 
 const DEBOUNCE_MS = 350;
 /** a search the server could not answer (the price service allows about one question a second for everybody) is asked again by itself after these waits; then there is a button */
@@ -77,7 +78,7 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
   if (off) return <p data-testid="token-search-off" className="text-soft">Launching a market is not open on this network yet.</p>;
   return (
     <div data-testid="token-picker">
-      <SearchField testid="token-search" label="Token name, symbol or mint address" placeholder="Token name or address" value={q} onChange={setQ} className="!h-11" />
+      <SearchField testid="token-search" label="Token name, symbol or mint address" placeholder="Mainnet token name or address" value={q} onChange={setQ} className="!h-11" />
       {res && !res.results && !res.error && <p data-testid="token-searching" role="status" className="mt-2 text-soft">Searching…</p>}
       {res?.error && res.again && <p data-testid="token-search-busy" role="status" className="mt-2 text-soft">Token search is busy. Still searching…</p>}
       {res?.error && !res.again && <p data-testid="token-search-error" role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-warn">{res.error} <Button onClick={() => setTries((n) => n + 1)}>Retry</Button></p>}
@@ -93,7 +94,7 @@ export const TokenPicker: FC<{ onPick: (t: TokenResult) => void; /** searched fo
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="max-w-full truncate text-lead font-semibold text-ink" title={t.symbol}>{t.symbol || "No name"}</span><span className="truncate text-soft">{t.name}</span><MintChip mint={t.mint} /></div>
                   <TokenFactsLine token={t} short className="mt-1" />
                   {/* one sentence: the reason that matters most comes first (rules.ts) */}
-                  {!ok && <p data-testid={`token-reasons-${t.mint}`} className={`mt-1 ${later ? "text-soft" : "text-warn"}`} title={t.check.reasons.join(" ")}>{t.check.reasons[0]}</p>}
+                  {ok ? null : later ? <p data-testid={`token-reasons-${t.mint}`} className="mt-1 text-soft">{t.check.reasons[0]}</p> : <Refusal testid={`token-reasons-${t.mint}`} className="mt-1" first reasons={t.check.reasons} again={() => setTries((n) => n + 1)} />}
                 </div>
                 <Button kind={ok ? "act" : "plain"} data-testid={`token-pick-${t.mint}`} className={ok || later ? "max-sm:w-full" : "!hidden" /* the reason says it */} disabled={!ok && !later} onClick={() => pick(t)}>{ok || later ? "Pick" : "Not possible"}</Button>
               </li>

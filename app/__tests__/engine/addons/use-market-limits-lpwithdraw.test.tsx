@@ -13,6 +13,7 @@ vi.mock("@/lib/engine/addons/views/lp-withdraw", async (orig) => ({ ...(await or
 const opening = vi.fn();
 vi.mock("@/lib/engine/addons/views/enable", async (orig) => ({ ...(await orig<typeof import("@/lib/engine/addons/views/enable")>()), openTradingFlow: (...a: unknown[]) => opening(...a) }));
 import { useMarketLimits } from "@/hooks/lean/addons/useMarketLimits";
+import { readStart } from "@/lib/engine/addons/views/start-money";
 
 const ctx = {} as never;
 beforeEach(() => press.mockReset());
@@ -30,6 +31,10 @@ describe("lpWithdraw results", () => {
     const id = result.current.lpResults[1].id;
     act(() => result.current.dismissLpResult(id));
     expect(result.current.lpResults.map((r) => r.outcome.kind)).toEqual(["sent"]); // only the dismissed one is gone
+  });
+  it("every press carries the rule on the starting money, whatever the page looked like", async () => {
+    press.mockResolvedValue({ kind: "refused", code: null, text: "x" }); const { result } = renderHook(() => useMarketLimits(ctx, me)); await act(async () => { await result.current.lpWithdraw({ cfgAddress: cfgA, amount: 5n }); });
+    expect(press.mock.calls[0]![1]).toEqual({ cfgAddress: cfgA, amount: 5n, startOf: readStart });
   });
   it("a press that throws is still an answer on the page ('may still have gone through'), never silence", async () => {
     press.mockRejectedValueOnce(new Error("boom"));

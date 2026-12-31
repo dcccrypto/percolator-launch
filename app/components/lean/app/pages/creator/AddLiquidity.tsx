@@ -37,7 +37,7 @@ export const AddLiquidity: FC<{ ctx: AddonsContext; wallet: PublicKey; market: P
     <div data-testid="add-liquidity" className="flex flex-col gap-2">
       <Field label="Add" unit="USDC" testid="add-liquidity-amount" value={text} readOnly={box.locked} onChange={box.type}
         note={`${moneyText(balance)} in wallet`} onMax={balance > 0n ? () => box.type(formatUnits(balance, 6, 6)) : undefined} />
-      <p className="flex items-center gap-1 text-label text-soft">One approval; it counts in the vault in seconds. <Help label="what adding does">The vault takes the other side of traders&apos; orders, so more of it means larger positions can open, up to what the token&apos;s own pools allow. {beforeDepositLine}</Help></p>
+      <p className="flex items-center gap-1 text-label text-soft">One approval; it counts in the vault in seconds. <Help label="what adding does">The vault takes the other side of traders&apos; orders, so more of it means larger positions can open, up to what the token&apos;s own pools allow. {beforeDepositLine} If the vault is below what you started with, what you add fills that up first and stays in too.</Help></p>
       <Button kind="act" full data-testid="add-liquidity-submit" busy={busy} busyText="Adding" disabled={disabled || box.locked || box.resting || problem !== null} onClick={() => void add()}>Add to your vault</Button>
       {problem && (text || st.data.closed || st.data.stays) ? <p data-testid="add-liquidity-problem" className="text-label text-warn">{problem}</p> : null}
       {said ? <p data-testid="add-liquidity-said" className="text-label text-short">{said}</p> : null}

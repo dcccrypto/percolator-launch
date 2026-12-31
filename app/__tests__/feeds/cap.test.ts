@@ -57,7 +57,7 @@ describe("cap a side", () => {
     expect(maxOiFor(BigInt(LEAST_MARKET_CAP_USD - 1) * U, U)).toBeLessThan(BigInt(SMALLEST_ORDER_USD) * U);
     const at = (liquidityUsd: number) => run([pool({ liquidityUsd, feeBp: 1 })]); // 1 bp: $4.40 for $100,000 of depth
     expect(at(140_000)).toMatchObject({ status: "ok", oiCapUsd: 6 }); expect(at(140_000).testOnly).toBeUndefined();
-    expect(at(130_000)).toMatchObject({ status: "refused", oiCapUsd: 5, reasons: ["This token's pools hold and trade too little for a market here: traders could not even place the smallest order of $5."] });
+    expect(at(130_000)).toMatchObject({ status: "refused", oiCapUsd: 5, reasons: ["Too little of this token is held and traded in its pools: even the smallest order, $5, would be too much."] });
   });
   it("a pool whose fee cannot be read is not listed; with no other the token gets no feed", () => {
     const a = pool({ liquidityUsd: 90_000, feeBp: null }), b = pool({ liquidityUsd: 40_000, dex: "m2" });

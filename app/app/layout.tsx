@@ -23,6 +23,7 @@ import {
 import dynamic from "next/dynamic";
 import { ChromeGate } from "@/components/layout/ChromeGate";
 import { JsonLd } from "@/components/seo/JsonLd";
+import { SHARE_IMAGES, SITE_URL, TEST_MONEY } from "@/lib/seo";
 import { organizationSchema, websiteSchema } from "@/lib/structured-data";
 import { isDevnetV22Enabled } from "@/lib/v22/flag";
 import { VercelAnalytics } from "@/components/analytics/VercelAnalytics";
@@ -44,16 +45,16 @@ const outfit = localFont({ src: "./fonts/Outfit-VF.woff2", variable: "--font-out
 
 // what a shared link says; the Lean build says what its own start page and sharing picture say
 const lean = isLeanEngine();
-const LEAN_LINE = "Trade Solana tokens with leverage, or launch a market for one. Devnet, test money.";
+const LEAN_LINE = `Trade Solana tokens with leverage, or launch a market for one.${TEST_MONEY}`;
 const shareTitle = lean ? "Percolator: trade Solana tokens with leverage" : "Percolator - Permissionless Perps on Solana";
 const shareLine = lean ? LEAN_LINE : "Launch and trade perpetual futures for any Solana token.";
 
 export const metadata: Metadata = {
-  // Canonical host is percolator.trade — percolatorlaunch.com 301s to it.
+  // SITE_URL: percolator.trade (percolatorlaunch.com 301s to it), on the Lean build the address of its own.
   // metadataBase MUST be the live host so og:image / twitter:image resolve to a
   // direct 200 (X's card renderer won't follow a 301 on the image URL, which
   // left the card image blank).
-  metadataBase: new URL("https://percolator.trade"),
+  metadataBase: new URL(SITE_URL),
   // `default` is the home-page title; `template` appends " | Percolator" to any
   // bare title set by a child route segment (see lib/seo.ts → pageMetadata).
   title: {
@@ -69,18 +70,20 @@ export const metadata: Metadata = {
     apple: '/icon.png',
   },
   openGraph: {
-    url: "https://percolator.trade",
+    url: SITE_URL,
     siteName: "Percolator",
     title: shareTitle,
     description: shareLine,
     type: "website",
     locale: "en_US",
+    images: SHARE_IMAGES,
   },
   twitter: {
     card: "summary_large_image",
     site: "@PercolatorTrade",
     title: shareTitle,
     description: shareLine,
+    images: SHARE_IMAGES,
   },
   robots: {
     index: true,

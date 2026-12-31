@@ -25,6 +25,7 @@ import { parseOwnedRiskCfg } from "./rc";
 import { ALONE, freeing, readCrowd, wayOf, type By } from "../held";
 import { poolOf } from "../seat/read";
 import { endSlots } from "../seat/way-out";
+import { START_BACK, START_STAYS, START_UNREAD, freeOf, startStays } from "./start-money";
 
 const { riskController: RC } = companions;
 type RiskCfg = companions.riskController.RiskCfg;
@@ -51,6 +52,7 @@ export interface LiquidityState {
   locked: boolean;
   /** what frees it (held.ts): `settles` positions that others left open are settled with it, `left` more stay for the next press; null = nothing holds it back */ by: By | null; settles: number; left: number;
   /** the market has no price any more, and that keeps money in: it may be ended (seat/plans.ts planEndMarket), at once (0) or in so many slots */ end?: bigint;
+  /** open, and no price for a day: the starting money is free too (start-money.ts), whether or not somebody has a position */ unpriced?: boolean;
   /** the liquidity itself; null when its account was not found */
   book: LiquidityBook | null;
   destToken: PublicKey; destExists: boolean; destBalance: bigint;
@@ -77,10 +79,10 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
   // who cannot be read holds nothing up: what is free goes out without them, and the page says that it does not know
   const way = asks ? await freeing(ctx, poolOf(ctx, a.cfgAddress, cfg, cfg.marketId), { address: cfg.lpPortfolio, book: pf! }, { market: market!, slot: market!.lastOracleSlot, cfg }) : null, by = way?.by ?? null;
   // the balance is what the withdrawal finds: its own steps bring the account up to date, so a loss that is not settled yet is off it already, and a gain that is claimed on the way is in it
-  const now = way?.book ?? pf, status = market ? market.status : null, end = market && by === "end" ? await endOf(ctx, market).catch(() => undefined) : undefined;
+  const now = way?.book ?? pf, status = market ? market.status : null, old = market?.status === STATUS.ACTIVE ? await endOf(ctx, market).catch(() => undefined) : undefined, end = by === "end" ? old : undefined;
   return {
     market: cfg.market, cfgAddress: a.cfgAddress, lpAuth: cfg.lpAuth, status, statusName: market ? market.statusName : "not found",
-    recordsOpen: cfg.rcLong + cfg.rcShort, locked: way ? way.locked : lpLockedByRecords(cfg, market?.status ?? null), by, settles: way?.who.length ?? 0, left: way?.left ?? 0, ...(end !== undefined ? { end } : {}), ...(way?.cut ? { cut: way.cut } : {}), steps: way?.steps ?? [],
+    recordsOpen: cfg.rcLong + cfg.rcShort, locked: way ? way.locked : lpLockedByRecords(cfg, market?.status ?? null), by, settles: way?.who.length ?? 0, left: way?.left ?? 0, ...(end !== undefined ? { end } : {}), ...(old === 0n ? { unpriced: true } : {}), ...(way?.cut ? { cut: way.cut } : {}), steps: way?.steps ?? [],
     book: pf && now ? {
       address: cfg.lpPortfolio, capital: now.capital + (way?.pays ?? 0n), lockedMm: now.totalLockedMm, positions: now.legs.filter((l) => l.sideName !== "flat").length,
       pendingPnl: way?.claims ? 0n : now.legs.reduce((s, l) => s + l.posPnl, 0n), markets: pf.legs.map((l) => l.market),
@@ -291,7 +293,7 @@ export type PressOutcome =
  * The simulated post-state of the wallet's USDC account must be at least what it was in step 2 plus the amount asked (an outsider's deposit in between can only make it more);
  * if not, nothing is sent.
  */
-export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey; amount: bigint }): Promise<PressOutcome> {
+export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey; amount: bigint; /** the app's own rule on the starting money (start-money.ts), asked with the state this press has just read. The app's button always gives it */ startOf?: (account: string, owner: string) => Promise<bigint | null> }): Promise<PressOutcome> {
   const ctx = d.ctx, owner = d.wallet.publicKey;
   invalidateReads();
   let st: LiquidityState;
@@ -299,6 +301,10 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
   if (a.amount <= 0n) return { kind: "refused", code: null, text: "Choose an amount above zero." };
   if (a.amount >= 2n ** 64n) return { kind: "refused", code: null, text: "That amount is too large." };
   if (!st.lpAuth.equals(owner)) return { kind: "refused", code: 1028, text: refusalText(1028) };
+  if (a.startOf && st.book && startStays(st)) {
+    const start = await a.startOf(st.book.address.toBase58(), owner.toBase58()), free = freeOf(st, start);
+    if (a.amount > free) return { kind: "refused", code: null, text: start === null ? START_UNREAD : `${START_STAYS} ${free > 0n ? `${usdc(free)} is above it.` : "Nothing is above it now."} Nothing was sent.` };
+  }
   let plan: EnginePlan;
   try { plan = await planLpWithdraw(ctx, { owner, st, amount: a.amount }); } catch (e) { return e instanceof PlanRefusal ? { kind: "refused", code: null, text: `${e.message} Nothing was sent.` } : explainFailure({ at: "plan", err: e }, ctx); }
   d.onStatus?.("Checking the withdrawal with the network…");
@@ -330,7 +336,7 @@ export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & Partial
   if (st.locked) return "Held back while anyone has an open position here, however small. There is no time limit: it frees within minutes of the last one closing.";
   if (st.settles && st.status !== STATUS.ACTIVE) return "This market is ending. What others left open is settled with your withdrawal.";
   if (st.status !== STATUS.ACTIVE) return st.by === null ? "This market is ending. All of the vault is free." : "This market is ending. Part of the vault can stay as cover until its positions are settled.";
-  return "Free to withdraw now. As soon as someone opens a position here, it is held back until they close.";
+  return "Nobody has a position here now. As soon as someone opens one, all of the vault is held back until they close.";
 }
 /** what the opening form tells the creator BEFORE any deposit */
-export const beforeDepositLine = "You can take your vault's money out whenever nobody has an open position on the market and the price is current. While someone does, all of it stays in, with no time limit. Records left behind by finished positions can hold it a few minutes longer.";
+export const beforeDepositLine = `${START_STAYS} ${START_BACK} Above that, you can take your vault's money out whenever nobody has an open position on the market. While someone does, all of it stays in, with no time limit. Records left behind by finished positions can hold it a few minutes longer.`;

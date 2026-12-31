@@ -19,7 +19,7 @@ export const LiveMarkText: FC<{ it: MarketItem }> = memo(function LiveMarkText({
   const mark = useDisplayMark(it), per = tokensPer(it), m = useLiveMark(it, markUsd({ markPrice: mark }));
   const text = m.status === "live" && per !== null ? formatLive(m.shown / Number(per)) : tokenPxText(mark, per);
   return (
-    <span data-testid="lean-mark" data-live={m.status} title={m.status === "live" ? "Live price from the exchange. Profit is shown at it; liquidations are decided at the mark (see Mark)" : m.status === "stale" ? "The live price is paused; this is the mark: what liquidations are decided at" : "Mark price: what liquidations are decided at"}
+    <span data-testid="lean-mark" data-live={m.status} title={m.status === "live" ? "Live price from the exchange. Profit is shown at it; liquidations are checked at the mark (see Mark)" : m.status === "stale" ? "The live price is paused; this is the mark: what liquidations are checked at" : "Mark price: what liquidations are checked at"}
       className={`inline-flex items-center gap-1.5 ${m.status === "stale" ? "text-[var(--text-dim)]" : "text-[var(--text)]"}`}>
       {/* a fixed-size dot: green while live, grey when paused; nothing to show with no stream */}
       <span aria-hidden="true" data-testid="lean-live-dot" className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${m.status === "live" ? "bg-[var(--long)]" : m.status === "stale" ? "bg-[var(--text-dim)]" : "bg-transparent"}`} />

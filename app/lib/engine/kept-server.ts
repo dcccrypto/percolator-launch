@@ -11,6 +11,7 @@ import { mkdir, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { leanDeploymentInline, leanDeploymentUrl } from "./config";
 import { parseSnapshot, type Snapshot } from "./snapshot";
 
 /** a list older than this is not served any more */
@@ -26,6 +27,9 @@ const runtimeCache = (): RuntimeCache | null => {
   return ctx?.cache ?? null;
 };
 export const keptStore = (): "runtime-cache" | "file" => (runtimeCache() ? "runtime-cache" : "file");
+
+/** one kept copy per page and per deployment of the programs: a list of another deployment is never served */
+export const keptKey = (page: string): string => `v1|${leanDeploymentInline() ?? leanDeploymentUrl() ?? ""}|${process.env.LEAN_PUSHFEED_SET ?? ""}|${page}`;
 
 const dir = (): string => process.env.LEAN_KEPT_DIR || join(tmpdir(), "percolator-lean-kept");
 const idOf = (key: string): string => createHash("sha256").update(key).digest("hex").slice(0, 32);

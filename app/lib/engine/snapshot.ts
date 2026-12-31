@@ -51,7 +51,7 @@ export interface Snapshot {
   more?: Record<string, MarketHead>;
   /** the first rows of the market list, for the frame the server draws (components/lean/app/markets/EarlyRows). To look at only */
   rows?: EarlyRow[];
-  /** the same for the start page, which shows every market rather than one for each token */
+  /** the same for the start page */
   home?: EarlyRow[];
 }
 /** k = address, n = name, p = one token's price as the list writes it, c = our own 24 h change ("" = not known) */

@@ -79,7 +79,7 @@ describe("5: room to buy knows Core's own count of contracts", () => {
 
 describe("7: what the page says about losses", () => {
   it("the two loss results of the tests stand on the page, not behind Risks", () => {
-    render(<LaunchRisk />); const p = screen.getByTestId("launch-loss-tests"); expect(p.closest("details")).toBeNull(); expect(p.textContent).toContain("$276"); expect(p.textContent).toContain("even $1,000 is not safe");
+    render(<LaunchRisk />); const p = screen.getByTestId("launch-loss-tests"); expect(p.closest("details")).toBeNull(); expect(p.textContent).toContain("$276"); expect(p.textContent).toContain("If somebody pushes the price, you can lose all of it.");
   });
 });
 

@@ -102,11 +102,11 @@ export const LeanAppProvider: FC<{ children: ReactNode }> = ({ children }) => {
     return read && add.length ? sameRead(read, [...add, ...read]) : read;
   }, [m.items, mine, wallet]);
   // the creator of a new market waits on this page: the list is read every 30 s and its scan every 60 s, so until the market is there and can be traded it is asked for again every 5 s
-  const soon = !!m.items && notReady(m.items, mine, wallet), again = useRef(m.refresh); again.current = m.refresh;
-  useEffect(() => { if (!soon) return; const t = setInterval(() => { if (!document.hidden) void again.current(); }, 5_000); return () => clearInterval(t); }, [soon]);
-  // the user's own transaction is in: every figure of their money on this page is read again (poll.ts noteSent)
+  const soon = !!m.items && notReady(m.items, mine, wallet), again = useRef(m.refresh), soonRead = useRef(m.look ?? m.refresh); again.current = m.refresh; soonRead.current = m.look ?? m.refresh;
+  useEffect(() => { if (!soon) return; const t = setInterval(() => { if (!document.hidden) void soonRead.current(); }, 5_000); return () => clearInterval(t); }, [soon]);
+  // the user's own transaction is in: every figure of their money on this page is read again (poll.ts noteSent). The first time a list asked for before it is dropped; the second lets the first one end
   const { mutate: readAgain } = useSWRConfig(), all = useRef(data.refresh); all.current = data.refresh;
-  useEffect(() => onSent(() => { void readAgain((k) => Array.isArray(k) && MONEY_READS.has(k[0] as string)); void again.current(); void all.current(); }), [readAgain]);
+  useEffect(() => onSent((nth) => { void readAgain((k) => Array.isArray(k) && MONEY_READS.has(k[0] as string)); void (nth ? soonRead : again).current(); void all.current(); }), [readAgain]);
   const live = useSyncExternalStore(onLive, liveSeats, liveSeats), items = useMemo(() => withLiveSeats(listed, wallet, live), [listed, wallet, live]);
   useSeatEntries(addons.ctx?.conn, addons.ctx?.dep.risk?.program, items);
   useSlotSeconds(addons.ctx?.conn);

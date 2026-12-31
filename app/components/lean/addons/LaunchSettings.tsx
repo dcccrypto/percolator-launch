@@ -119,7 +119,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
     <div className="[&_button[aria-controls]]:!min-h-0 max-sm:[&_[role=note]]:w-56">
       <div className="grid grid-cols-2 gap-x-3 gap-y-6 py-4 md:grid-cols-3">
         <Dial testid="dial-buffer" helpAlign="right" label="Insurance fund" unit="USDC" stops={BUFFER_STOPS} value={dialValue(buf)} disabled={busy} onChange={(v) => setBuf(String(v))} say={(v) => `${v.toLocaleString("en-US")} USDC`}
-          help={<span data-testid="launch-buffer-effect">Pays first when a trader owes more than they have. If it runs out, the market closes and everyone is settled. {split ? `It gets ${pct(split.bufferBps)} of the fees, and you can take your part out ${slotsToText(split.bufDelay > split.bufCooldown ? split.bufDelay : split.bufCooldown)} after you ask.` : "It gets a part of the fees."}</span>}>
+          help={<span data-testid="launch-buffer-effect">Pays first when a trader owes more than they have. If losses use it up, the market closes and everyone is settled. {split ? `It gets ${pct(split.bufferBps)} of the fees, and you can take your part out ${slotsToText(split.bufDelay > split.bufCooldown ? split.bufDelay : split.bufCooldown)} after you ask.` : "It gets a part of the fees."}</span>}>
           <Grouped text={buf}><input data-testid="launch-buffer" aria-label="Insurance fund in USDC" inputMode="decimal" autoComplete="off" className={amountField(buf)} disabled={busy} value={buf} onChange={(e) => setBuf(ungrouped(e.target.value))} /></Grouped>
         </Dial>
         <Dial testid="dial-spread" label="Spread" stops={SPREAD_STOPS} value={spreadBps} disabled={busy} onChange={setSpread} say={(v) => `${v / 100} percent`}
@@ -133,7 +133,7 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
       </div>
 
       <dl data-testid="launch-what" className="grid grid-cols-2 border-t border-line sm:grid-cols-3">
-        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green). It is a fifth of the vault you put in, and less after a loss. It follows what the token's own pools hold and trade. The room starts small and grows by a tenth of its target each hour. On devnet up to $200 is open at once, for test only.">
+        <Tile label="Traders can hold" testid="launch-cap" help="Most positions on each side, short (red) and long (green). It depends on your vault, and is less after a loss. It also depends on how much the token's own pools hold and trade, up to a limit that is set at launch in tokens and does not follow the price. On devnet the pools' part has a floor, for test only.">
           <dd className={big}>{side === null ? "…" : side > 0 && side < 1 ? "under $1" : dollars(side)} <span className="text-body font-normal text-soft">a side</span></dd>
           {terms?.testOnly && side === most ? <dd data-testid="launch-test-only" className="text-label text-soft">test only</dd> : null}
           <dd aria-hidden="true" className="mt-3 grid grid-cols-2 gap-0.5">
@@ -186,7 +186,7 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
         <Notice tone="warn" className="mt-3">
           <p data-testid="launch-risk" className="text-warn">Traders can win all of your vault. One open position, however small, keeps it locked in.</p>
           {/* 34 of 75 market runs at 1 % and 29 of 75 at 2 % on young or wild tokens: lanes/economics-1225/RESULT-c30.md section 3; the same 34 and 29 on the launch controller feda1b01 */}
-          <p data-testid="launch-loss-tests" className="mt-1">Worst test, price not pushed: lost $276 of $1,000. Price pushed: even $1,000 is not safe.</p>
+          <p data-testid="launch-loss-tests" className="mt-1">Worst test, price not pushed: lost $276 of $1,000. If somebody pushes the price, you can lose all of it.</p>
           {wild && <p data-testid="launch-wild" className="mt-1 text-warn">In 2 of 5 tests the creator lost money.</p>}
         </Notice>
       )}
@@ -198,10 +198,10 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
       <ul className="max-w-[70ch] list-disc space-y-1.5 py-3 pl-4">
         <li>Your vault earns the spread, and loses when traders win. {beforeDepositLine} A trader with a few dollars can keep all of it in for as long as they like, and you cannot end that alone today.</li>
         <li data-testid="launch-worst">In our tests at 1%, with nobody pushing the token&apos;s price, 2 of 90 runs on ordinary tokens, up to a week long, ended in a loss for the creator, the worst $53 down on a vault of $1,000. On wild or young ones about 2 in 5 did, the worst $276 down, and 2% does not change that. How much people will trade is not known, so nor is what you earn.</li>
-        <li>Small tokens are risky for a vault. Somebody can push a thin token&apos;s price on its DEX, and win a part of your vault with it, again and again: then even $1,000 is not safe, and all of it can be lost. Put in only what you can lose.</li>
-        <li>To limit that, each side can hold positions worth a fifth of your vault, and less after a loss. When a fifth of it is lost in a short time, winning positions may be closed at the next price.</li>
-        <li>The insurance fund pays when a trader owes more than they have. If it runs out, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
-        <li>The price moves at most 10% every {slotsToText(150n)}. When the token moves faster, new positions wait until it has caught up. After a very large move a big position may have to be closed in parts.</li>
+        <li>Small tokens are risky for a vault. Somebody can push a thin token&apos;s price on its DEX, and win a part of your vault with it, again and again: all of it can be lost, and a larger vault makes a push pay more. Put in only what you can lose.</li>
+        <li>To limit that, traders can hold only so much on each side. How much depends on your vault and on the token&apos;s own pools, and is less after a loss. When a fifth of the vault is lost in a short time, winning positions may be closed at the next price.</li>
+        <li>The insurance fund pays when a trader owes more than they have. If losses use it up, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
+        <li>While positions are open, the price moved by up to 13.4% in {slotsToText(150n)} in our tests; the rule allows 14.3%. When the token moves faster, new positions wait until it has caught up. After a very large move a big position may have to be closed in parts.</li>
       </ul>
     </details>
   </>

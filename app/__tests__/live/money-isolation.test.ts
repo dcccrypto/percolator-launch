@@ -30,7 +30,7 @@ describe("money never reads the live price", () => {
     }
   });
   it("the order page still takes its price from the market's own mark", () => {
-    const src = readFileSync(join(ROOT, "components/lean/app/pages/LeanTrade.tsx"), "utf8");
-    expect(src).toContain("it.markPrice"); expect(src).not.toMatch(/useLiveMark|LivePx|LiveMarkText|lib\/live/);
+    const [order, page] = ["components/lean/addons/seat-ticket/order.ts", "components/lean/app/pages/LeanTrade.tsx"].map((f) => readFileSync(join(ROOT, f), "utf8"));
+    expect(order).toContain("it.markPrice"); for (const src of [order, page]) expect(src).not.toMatch(/useLiveMark|LivePx|LiveMarkText|lib\/live/);
   });
 });

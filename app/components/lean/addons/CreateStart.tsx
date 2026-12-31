@@ -24,6 +24,7 @@ export const CreateStart: FC<CreateStartProps> = ({ onPick, hasMarket, latest })
   const rules = RULES.devnet;
   return (
     <div data-testid="create-start" className="flex flex-col gap-1">
+      <p data-testid="start-which" className="px-3 pb-1 text-soft">For tokens on Solana Mainnet that have traded for {rules.minAgeHours} hours or more, with at least {dollars(rules.minLiquidityUsd)} in their pools. A token made on devnet does not work: the price comes from Mainnet pools. Your market itself runs on devnet, with test money.</p>
       <TrendingTokens compact most={4} hasMarket={hasMarket} action={(t) => (
         /* the whole row presses it: no `relative` here (IconButton has it), or the press would be the arrow alone */
         <button type="button" data-k="icon" data-testid={`start-token-${t.mint}`} onClick={() => onPick(t)} title={t.mint} aria-label={`Pick ${t.symbol}`} className={`inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-btn text-soft after:absolute after:inset-0 ${ring}`}><Icon name="right" /></button>
