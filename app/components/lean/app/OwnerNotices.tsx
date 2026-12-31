@@ -13,7 +13,7 @@ import { closedMarketsOf, holdsLiquidity } from "@/lib/engine/addons/views/read"
 import { ownerNotices } from "@/lib/engine/addons/views/owner-notices";
 import { Menu, menuItemCls, ring } from "../kit";
 import { useLeanAccount, useLeanApp } from "./LeanAppProvider";
-import { isCreator, isLpAuth, usePositions } from "./shared";
+import { isCreator, isLpAuth, openingHeld, usePositions } from "./shared";
 import { useNamed } from "./pages/portfolio/names";
 
 const Bell: FC = () => {
@@ -27,7 +27,7 @@ const Bell: FC = () => {
     positions: (p.rows ?? []).map((r) => ({ market: r.key, name: r.item ? named(r.key).name : r.name, side: r.side, health: r.health?.status ?? null })),
     markets: (items ?? []).map((it) => { const k = it.address.toBase58(); return { market: k, name: named(k).name, ended: it.status !== undefined && it.status !== STATUS.ACTIVE, pool: isLpAuth(it, wallet) && holdsLiquidity(it), idle: it.seat ? seatWorth(it.seat.account) : 0n, hasPosition: !!it.position || !!p.rows?.some((r) => r.key === k) }; }),
     fees: earned.map((e) => ({ market: e.market.toBase58(), name: named(e.market.toBase58()).name, claimable: e.claimable })),
-    buffers: (buffers.data?.rows ?? []).map((s) => ({ market: s.pool.market.toBase58(), name: named(s.pool.market.toBase58()).name, ready: bufferState(s).at === "ready" })),
+    buffers: (buffers.data?.rows ?? []).map((s) => ({ market: s.pool.market.toBase58(), name: named(s.pool.market.toBase58()).name, ready: bufferState(s).at === "ready" && !(s.request?.shares === s.receipt.shares && openingHeld(items, wallet)(s.pool.market.toBase58()) !== false) })),
     closed: closed.map(({ it, under }) => { const k = it.address.toBase58(), n = named(k); return { market: k, name: n.name, text: underLine(it, under, n.per) }; }),
   });
   if (!list.length) return null;

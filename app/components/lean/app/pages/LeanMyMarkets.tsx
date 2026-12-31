@@ -25,6 +25,7 @@ import { StatusBadge, holdsOpening, isCreator, isLpAuth, openInterestNotional, o
 import { ActionStatus, DeploymentGate, Notice, Retrying, usd } from "../ui";
 import { tokenPxText, tokensPer } from "@/lib/engine/per-token";
 import type { Named } from "./portfolio/names";
+import type { Own } from "@/lib/engine/addons/views/opening-stake";
 
 type Wallet = NonNullable<ReturnType<typeof useWalletCompat>["publicKey"]>;
 /** what the withdraw panel needs from the page (null ctx = nothing to withdraw with yet) */
@@ -41,13 +42,13 @@ function ClosedMarketCard({ c, wallet, w, named }: { c: ClosedMarket; wallet: Wa
     <div data-testid={`lean-my-closed-${id}`} className={block}>
       <MarketLabel it={{ mint: n.mint ?? undefined, asset: n.name }} name={n.name} sub={<>Closed · <AddressLine bare address={id} label="address" /></>} />
       <p className="mt-2">It was not found on the network any more. Money left in its vault may still be paid: press Withdraw to find out.</p>
-      <div className={tiles}>{w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={c.market} disabled={w.busy} /> : null}
+      <div className={tiles}>{w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={c.market} disabled={w.busy} own={false} /> : null}
         {c.lpAuth && c.lpAuth.equals(wallet) ? <div className="col-span-2 [&>div]:mt-0"><WithdrawPanel w={w} cfg={c.riskCfg} wallet={wallet} /></div> : null}</div>
     </div>
   );
 }
 
-function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance }: { balance?: bigint | null; /** the creator's fees of this market */ fees?: ReactNode; it: MarketItem; name: string; mint: string | null; busy: boolean; wallet: Wallet; onEnable?: Parameters<typeof EnableTradingBox>[0]["onEnable"]; w: Withdraw }) {
+function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance, own }: { own: Own; balance?: bigint | null; /** the creator's fees of this market */ fees?: ReactNode; it: MarketItem; name: string; mint: string | null; busy: boolean; wallet: Wallet; onEnable?: Parameters<typeof EnableTradingBox>[0]["onEnable"]; w: Withdraw }) {
   const id = it.address.toBase58(), group = marketGroup(it), oi = openInterestNotional(it), lp = isLpAuth(it, wallet);
   const needsEnable = !!it.trading && it.trading.stage !== "ready" && group !== "ended" && isCreator(it, wallet); // only the creator can enable (enable.ts); a market listed only because this wallet can withdraw from it gets the withdraw panel alone
   const held = !!it.limitsInput && lpLockedByRecords(it.limitsInput.cfg, it.status ?? null), out = holdsLiquidity(it) && lp, /** the start itself is not read on this page, so no amount is said to be free; after a day without a price nothing stays (start-money.ts) */ stays = !!it.limitsInput && !held && startStays({ status: it.status ?? null, unpriced: !!it.oracle && it.oracle.dtSlots > endSlots() });
@@ -65,7 +66,7 @@ function MyMarketCard({ it, name, mint, busy, wallet, onEnable, w, fees, balance
       <div className={tiles}>
         {fees}
         <StatTile label={lp ? "Your vault" : "Vault"} testid={`lean-my-market-liquidity-${id}`} value={it.trading ? usd(it.trading.lpEquity) : null} sub={out ? (held ? "Held while positions are open" : stays ? "What you started with stays in" : null) : null} />
-        {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} balance={balance} name={name} disabled={w.busy} own={holdsOpening(it, wallet)} /> : null}
+        {w.ctx ? <BufferPanel ctx={w.ctx} wallet={wallet} market={it.address} balance={balance} name={name} disabled={w.busy} own={own} /> : null}
         <StatTile label="Open interest" testid={`lean-my-market-oi-${id}`} value={oi == null ? null : usd(oi)} sub={<>Price <span data-testid={`lean-my-market-mark-${id}`} className="fig text-ink">{tokenPxText(it.markPrice, tokensPer(it))}</span></>} />
       </div>
       {out ? (
@@ -111,7 +112,7 @@ export default function LeanMyMarkets({ named }: { /** what the page calls a mar
   const resultName = (cfg: string): string => { const it = (m.items ?? []).find((x) => x.riskCfg?.toBase58() === cfg); const gone = closedMine.find((c) => c.riskCfg?.toBase58() === cfg)?.market ?? it?.address; return gone ? called(gone.toBase58()).name : NAMELESS; };
   const onEnable = lm.enableTrading ? (...a: Parameters<NonNullable<typeof lm.enableTrading>>) => void lm.enableTrading!(...a) : undefined;
   const launch = (first?: boolean) => <ButtonLink href="/create" kind={first ? "act" : undefined} size={first ? undefined : "s"} data-testid="lean-my-markets-launch">Launch a market</ButtonLink>;
-  const card = (it: MarketItem, enable = false) => <MyMarketCard balance={account.tokenBalance} key={it.address.toBase58()} it={it} name={called(it.address.toBase58()).name} mint={called(it.address.toBase58()).mint} busy={busy} wallet={wallet!} onEnable={enable ? onEnable : undefined} w={wd} fees={feesOf(it.address, isCreator(it, wallet) && !!it.record)} />;
+  const card = (it: MarketItem, enable = false) => <MyMarketCard own={holdsOpening(it, wallet, listIncomplete(m.items))} balance={account.tokenBalance} key={it.address.toBase58()} it={it} name={called(it.address.toBase58()).name} mint={called(it.address.toBase58()).mint} busy={busy} wallet={wallet!} onEnable={enable ? onEnable : undefined} w={wd} fees={feesOf(it.address, isCreator(it, wallet) && !!it.record)} />;
   const none = mine.length === 0 && closedMine.length === 0, folded = ended.length + closedEmpty.length;
   if (!wallet) return null;
 

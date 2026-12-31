@@ -14,7 +14,7 @@ import { useIndexerEvents } from "@/hooks/lean/useLeanIndexer";
 import { limitsView, withCap } from "@/lib/engine/addons/views/limits";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { readLiquidity } from "@/lib/engine/addons/views/lp-withdraw";
-import { closedMarketsOf, type MarketItem } from "@/lib/engine/addons/views/read";
+import { closedMarketsOf, listIncomplete, type MarketItem } from "@/lib/engine/addons/views/read";
 import { readBuffer } from "@/lib/engine/addons/buffer";
 import { TWO_POTS } from "@/lib/engine/addons/views/stake";
 import { sizeCostHelp } from "@/lib/engine/addons/seat/size-cost";
@@ -33,6 +33,7 @@ import { useLeanAccount, useLeanApp, useLeanMarkets } from "../LeanAppProvider";
 import { StatusBadge, holdsOpening, isCreator, isLpAuth, useOrderedMarkets } from "../shared";
 import { ConnectPrompt, DeploymentGate } from "../ui";
 import { useNamed } from "./portfolio/names";
+import type { Own } from "@/lib/engine/addons/views/opening-stake";
 import { AddLiquidity } from "./creator/AddLiquidity";
 import { PriceRisk } from "./creator/PoolResult";
 
@@ -85,7 +86,7 @@ export const Result: FC<{ /** deposits and withdrawals sent from here */ sent: r
 };
 
 /** the market as it runs: everything on the page that needs its live figures */
-const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = ({ it, name, wallet }) => {
+const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null; own: Own }> = ({ it, name, wallet, own }) => {
   const app = useLeanApp(), lm = useLeanMarkets(), account = useLeanAccount(), ctx = app.addons.ctx;
   const id = it.address.toBase58(), per = tokensPer(it), mark = it.markPrice, lp = !!wallet && isLpAuth(it, wallet), busy = lm.busy !== null;
   const input = it.limitsInput ? withCap(it.limitsInput, it.tokenPrice) : null, raw = input ? limitsView(input) : it.limits, view = raw && withinCore(raw, it);
@@ -158,7 +159,7 @@ const Running: FC<{ it: MarketItem; name: string; wallet: PublicKey | null }> = 
             </Facts>
           </Card>
         ) : null}
-        {ctx ? <Card title="Insurance fund" testid="creator-buffer" pad className="max-lg:order-6"><BufferBlock ctx={ctx} wallet={creator ? wallet : null} market={it.address} balance={account.tokenBalance} name={name} own={holdsOpening(it, wallet)} />{lp ? <p data-testid="creator-two-pots" className="mt-3 text-label text-soft">{TWO_POTS}</p> : null}{!creator && wallet ? <BufferPanel ctx={ctx} wallet={wallet} market={it.address} balance={account.tokenBalance} name={name} disabled={busy} own={holdsOpening(it, wallet)} title="Your stake" /> : null}</Card> : null}
+        {ctx ? <Card title="Insurance fund" testid="creator-buffer" pad className="max-lg:order-6"><BufferBlock ctx={ctx} wallet={creator ? wallet : null} market={it.address} balance={account.tokenBalance} name={name} own={own} />{lp ? <p data-testid="creator-two-pots" className="mt-3 text-label text-soft">{TWO_POTS}</p> : null}{!creator && wallet ? <BufferPanel ctx={ctx} wallet={wallet} market={it.address} balance={account.tokenBalance} name={name} disabled={busy} own={own} title="Your stake" /> : null}</Card> : null}
         <Card title="When it ends" testid="creator-ends" pad className="max-lg:order-7">
           {ended ? <p className="text-soft">It has ended or is ending: positions settle at its last price, and the vault's owner can take out what is left in it.</p>
             : <p className="flex items-center gap-1 text-soft">You can end it only after a day without a price. <Help label="when a market ends" align="right">It ends when a trader owes more than the insurance fund can pay, or, after a day without a price, when somebody ends it. Then everybody leaves at its last price.</Help></p>}
@@ -178,11 +179,11 @@ export default function LeanCreatorMarket() {
     <Page testid="creator-page" title={it || gone ? <MarketLabel it={{ ...it, mint: n.mint ?? it?.mint }} name={n.name} size={32} text="l" side={it ? <StatusBadge it={it} /> : null} sub={it ? <span className="fig">{tokenPxText(it.markPrice, tokensPer(it))}</span> : "Closed"} /> : "Your market"}
       actions={it ? <><ButtonLink href={`/trade/${id}`}>Trade</ButtonLink><ButtonLink href={`/analytics/${id}`} kind="quiet">Statistics</ButtonLink></> : undefined}>
       <DeploymentGate error={app.error} ready={!!app.adapter}>
-        {it ? <Running key={`${id}:${wallet?.toBase58() ?? ""}`} it={it} name={n.name} wallet={wallet} />
+        {it ? <Running key={`${id}:${wallet?.toBase58() ?? ""}`} it={it} name={n.name} wallet={wallet} own={holdsOpening(it, wallet, listIncomplete(m.items))} />
           : gone && wallet && ctx ? (
             <Card pad testid="creator-closed">
               <p className="text-soft">This market is closed. Money left in its vault may still be paid: press Withdraw to find out.</p>
-              <BufferPanel ctx={ctx} wallet={wallet} market={gone.market} disabled={busy} title="Insurance fund" />
+              <BufferPanel ctx={ctx} wallet={wallet} market={gone.market} disabled={busy} own={false} title="Insurance fund" />
               {gone.riskCfg && gone.lpAuth?.equals(wallet) ? <LiquidityWithdrawPanel ctx={ctx} cfgAddress={gone.riskCfg} wallet={wallet} busy={busy} status={lm.status} onWithdraw={lm.lpWithdraw} onEnd={lm.endMarket} onSettle={lm.settleOthers} pressCount={lm.pressCount} results={lm.lpResults} onDismiss={lm.dismissLpResult} /> : null}
             </Card>
           ) : !m.items ? (m.error || m.addonsError ? <Notice tone="warn" testid="creator-error">The market could not be read. Trying again.</Notice> : <Card testid="creator-loading"><Rows n={3} /></Card>)

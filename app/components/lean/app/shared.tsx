@@ -10,7 +10,9 @@ import type { PublicKey } from "@solana/web3.js";
 import { STATUS } from "@percolator/lean";
 import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
 import { drawn } from "@/lib/engine/addons/views/known-names";
-import { feedUnchecked, listIncomplete, type MarketItem, sameRead, asideOf } from "@/lib/engine/addons/views/read";
+import { closedMarketsOf, feedUnchecked, listIncomplete, type MarketItem, sameRead, asideOf } from "@/lib/engine/addons/views/read";
+import { endSlots } from "@/lib/engine/addons/seat/way-out";
+import type { Own } from "@/lib/engine/addons/views/opening-stake";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
 import { pctOfE6 } from "@/lib/engine/addons/views/funding";
 import { stageLine } from "@/lib/engine/addons/views/enable";
@@ -161,9 +163,30 @@ export function useLiquidations(f: { market?: string | null; portfolio?: string 
 }
 
 export const isCreator = (it: MarketItem, w: PublicKey | null): boolean => !!w && !!it.creator && it.creator.equals(w);
-/** the wallet launched this market, on the list or off it, and it is not resolved: what it put into the insurance fund at the launch stays in. While a market winds down its fund still pays for losses. Not so for a launch that never opened */
-export const holdsOpening = (it: MarketItem | undefined, w: PublicKey | null): boolean => { const by = it?.launchedBy ?? it?.creator; return !!it && !!w && !!by && by.equals(w) && (it.status ?? STATUS.ACTIVE) < STATUS.RESOLVED && it.trading?.stage !== "no-risk"; };
-/** the same for the address of any market; "unknown" = the markets are not read yet */
-export const openingHeld = (items: MarketItem[] | undefined, w: PublicKey | null) => (market: string): boolean | "unknown" => !items ? "unknown" : holdsOpening(items.find((x) => x.address.toBase58() === market) ?? asideOf(items, market), w);
+/**
+ * The wallet launched this market, on the list or off it: what it started it with stays in its insurance fund (views/opening-stake.ts). It is free again when the fund has nothing left to pay for:
+ * the market is settled or gone, or it never opened, or it has ended or had no price for a day and no position is open. While an ended market has positions open its fund still pays for their losses.
+ * `incomplete`: the read came back short, so "not this wallet's" cannot be told from a record that is missing.
+ */
+export const holdsOpening = (it: MarketItem | undefined, w: PublicKey | null, incomplete = false): Own => {
+  if (!it || !w) return false;
+  const by = it.launchedBy ?? it.creator;
+  if (by && !by.equals(w)) return false;
+  if (it.opening) return "unread"; // made a moment ago on this page: nothing about it is read yet
+  if (!by) return incomplete ? "unread" : false;
+  const status = it.status ?? STATUS.ACTIVE, m = it.coreState;
+  if (status >= STATUS.RESOLVED || it.trading?.stage === "no-risk") return false;
+  const none = !!m && !(m.oiLong > 0n || m.oiShort > 0n || m.rawBasisLong > 0n || m.rawBasisShort > 0n || m.activeLegs > 0n);
+  if (status !== STATUS.ACTIVE) return none ? false : "ending";
+  return none && !!it.oracle && it.oracle.dtSlots > endSlots() ? false : "runs";
+};
+/** the same for the address of any market */
+export const openingHeld = (items: MarketItem[] | undefined, w: PublicKey | null) => (market: string): Own => {
+  if (!items) return "unread";
+  const it = items.find((x) => x.address.toBase58() === market) ?? asideOf(items, market);
+  if (it) return holdsOpening(it, w, listIncomplete(items));
+  if (closedMarketsOf(items).some((c) => c.market.toBase58() === market)) return false;
+  return w && listIncomplete(items) ? "unread" : false;
+};
 /** the wallet can withdraw from this market's liquidity accounts (it is the selected cfg's liquidity authority) */
 export const isLpAuth = (it: MarketItem, w: PublicKey | null): boolean => { const a = it.lpAuth ?? it.trading?.lpAuth ?? null; return !!w && !!a && a.equals(w); };

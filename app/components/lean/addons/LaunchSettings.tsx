@@ -202,7 +202,7 @@ export const LaunchRisk: FC<{ /** a young token, one with a wild day, or one of 
         <li>Small tokens are risky for a vault. Somebody can push a thin token&apos;s price on its DEX, and win a part of your vault with it, again and again: all of it can be lost, and a larger vault makes a push pay more. Put in only what you can lose.</li>
         <li>To limit that, traders can hold only so much on each side. How much depends on your vault and on the token&apos;s own pools, and is less after a loss. When a fifth of the vault is lost in a short time, winning positions may be closed at the next price.</li>
         {!named && <li data-testid="launch-pool-look">{POOL_LOOK_LINE}</li>}
-        <li>The insurance fund pays when a trader owes more than they have. If losses use it up, the market closes and everyone is settled. You can ask for it back; that takes a waiting time.</li>
+        <li>The insurance fund pays when a trader owes more than they have. If losses use it up, the market closes and everyone is settled. What you start with stays in while the market runs, a rule of this site for now; after that you can ask for it back, and that takes a waiting time.</li>
         <li>While positions are open, the price moved by up to 13.4% in {slotsToText(150n)} in our tests; the rule allows 14.3%. When the token moves faster, new positions wait until it has caught up. After a very large move a big position may have to be closed in parts.</li>
       </ul>
     </details>

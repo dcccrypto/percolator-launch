@@ -37,10 +37,13 @@ export function sharesFor(s: StakeView, amount: bigint): bigint {
   if (amount + CENT > s.worth || total === 0n || money === 0n) return all;
   const n = (amount * total + money - 1n) / money; return n < all ? n : all;
 }
+/** what of a stake is not held back, in money; `keeps`: the shares that stay in (views/opening-stake.ts) */
+export const freeWorth = (s: StakeView, keeps: bigint, had: bigint = s.receipt.shares): bigint => (keeps > 0n ? (had > keeps ? (s.worth * (had - keeps)) / s.receipt.shares : 0n) : s.worth);
 /** why a withdrawal of this much cannot be asked for, or null */
-export function askProblem(s: StakeView, amount: bigint | null): string | null {
+export function askProblem(s: StakeView, amount: bigint | null, keeps = 0n): string | null {
   if (amount === null || amount <= 0n) return "Enter an amount.";
   if (amount > s.worth) return `You have ${usdText(s.worth)} here.`;
+  if (amount > freeWorth(s, keeps)) return `You can withdraw up to ${usdText(freeWorth(s, keeps))}. The rest stays in.`;
   return amount < CENT && amount < s.worth ? "Withdraw at least $0.01." : null;
 }
 /** what a withdrawal that is asked for will pay, as far as it is known now, and what of the stake stays in */
@@ -83,15 +86,17 @@ export async function sendBufferAdd(d: AddonFlowDeps, label: string, a: Paramete
 type At = { receipt: PublicKey; owner: PublicKey };
 /**
  * Ask for all of a stake, or for `amount` of it. The stake is read again at the press: what was all of it on the page (`shown`) is all of it now, also after a gain, and for a stake that a loss
- * has made smaller than the amount nothing is sent. Only the number of shares in the instruction differs.
+ * has made smaller than the amount nothing is sent. Only the number of shares in the instruction differs. `keep`: shares that are never asked for, whatever the loss in between.
  */
-export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigint; shown?: bigint; /** the shares behind `shown` */ had?: bigint; /** only these */ shares?: bigint }): Promise<EnginePlan> {
-  const k = keys(ctx), at = { receipt: a.receipt, owner: a.owner }; let shares = a.shares;
+export async function planBufferAsk(ctx: AddonsContext, a: At & { amount?: bigint; shown?: bigint; /** the shares behind `shown` */ had?: bigint; keep?: bigint }): Promise<EnginePlan> {
+  const k = keys(ctx), at = { receipt: a.receipt, owner: a.owner }; let shares: bigint | undefined;
   if (a.amount !== undefined) {
     const { stake: s } = await readStake(ctx.conn, k, a.receipt), all = a.shown !== undefined && a.amount + CENT > a.shown;
-    if (s.worth < lessOne(a.amount)) throw new Error(paysLess(s.worth, a.shown ?? a.amount));
+    const keep = a.keep ?? 0n, had = a.had !== undefined && a.had < s.receipt.shares ? a.had : s.receipt.shares, most = freeWorth(s, keep, had);
+    if (most < lessOne(a.amount)) throw new Error(paysLess(most, keep > 0n || a.shown === undefined ? a.amount : a.shown));
     // "all" is all of what the page showed: what was put in since, on another page, was not asked for
-    shares = !all ? sharesFor(s, a.amount) : a.had !== undefined && a.had < s.receipt.shares ? a.had : s.receipt.shares;
+    shares = !all ? sharesFor(s, a.amount) : had;
+    if (keep > 0n && shares > had - keep) shares = had - keep;
   }
   return { label: "ask to withdraw from the insurance fund", signers: [], instructions: await poolRequestIxs(ctx.conn, k, { ...at, ...(shares === undefined ? {} : { shares }) }) };
 }
