@@ -34,6 +34,7 @@ import { OrderClock } from "@/lib/engine/addons/seat/timing";
 import { ALONE, CLOSED_STAYS, EARLIER_WAITS, earlierLost, earlierStays, STAYS_BEHIND, MONEY_BEHIND, MONEY_ASKED, MONEY_GOING, MONEY_WAITS, PART_WAITS, NO_ROOM, TOO_FAR, STAYS, TOO_MUCH_NOW, AGAIN, ASKED, askSaid, CLOSE_GONE, SENT_FILLED, PART_CLOSED, SPOILT, awayText, closeSaid, droppedText, filledText, leftText, CLOSE_UNSEEN, LESS_BEHIND, orderNot, partStays, STAYS_HERE, whyNot, whyNotFilled } from "@/lib/engine/addons/seat/words";
 import { tokensPer } from "@/lib/engine/per-token";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
+import { END_UNREAD, POOL_CLOSED, poolEnded } from "@/lib/engine/addons/views/pool-end";
 import { costBlock } from "@/lib/engine/addons/launcher/token-costs";
 import { usePress } from "@/hooks/lean/usePress";
 import { endAway } from "@/lib/engine/press-end";
@@ -102,7 +103,7 @@ interface Out { p: Press; amount: bigint }
 /** the presses that take a position off, or a part of it */
 const CLOSES = new Set(["close", "ask", "settle", "clear", "end"]);
 
-export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & Partial<Pick<MarketItem, "limitsInput" | "coreState" | "mint" | "unlisted" | "dear" | "held" | "official">> & { asset?: string | null; unitExp?: number | null } | null, after: () => Promise<unknown>): SeatDesk {
+export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg" | "bySeat" | "seat"> & Partial<Pick<MarketItem, "limitsInput" | "coreState" | "mint" | "unlisted" | "dear" | "held" | "official" | "lock">> & { asset?: string | null; unitExp?: number | null } | null, after: () => Promise<unknown>): SeatDesk {
   const wallet = useWalletCompat(), me = wallet.publicKey ?? null, cfg = it?.bySeat ? it.riskCfg : null, urls = ctx?.dep.orderServers;
   const at = useMemo(() => (ctx && cfg && me ? deriveSeat(ctx.dep.risk!.program, cfg, me)[0] : null), [ctx, cfg?.toBase58(), me?.toBase58()]); // eslint-disable-line react-hooks/exhaustive-deps
   const at58 = at?.toBase58() ?? null;
@@ -399,7 +400,10 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
         const less = "Less of your money here counts for an order than when you pressed, so no order was sent."; return has >= 10_000n ? orderNot(less) : less;
       };
       if (!first) return quickFill(p, () => w, clock, done, (v) => lack(v, w.of, 0n), !w.reduceOnly);
-      const before = view ? await freshSeat() : await readSeatView(ctx!, pools.current.get(cfg58!)!, me!, undefined, hearPool);
+      // from a pool's date on the money would go in and the order after it be refused: the chain is asked now, beside the read of the seat
+      const dated = !w.reduceOnly && !!it?.lock && it.lock.end !== null;
+      const [over, before] = await Promise.all([dated ? poolEnded(ctx!, cfg!).catch(() => null) : false, view ? freshSeat() : readSeatView(ctx!, pools.current.get(cfg58!)!, me!, undefined, hearPool)]);
+      if (over !== false) return { tone: "bad", text: over ? POOL_CLOSED : END_UNREAD };
       if (before) p.holds(heldOf(before));
       const baseCap = before?.account.capital ?? view?.account.capital ?? 0n, baseSeq = before?.seat.seq ?? view?.seat.seq ?? null;
       let took: 1 | undefined; const sigs: string[] = [];

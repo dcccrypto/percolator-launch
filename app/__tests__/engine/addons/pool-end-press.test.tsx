@@ -24,7 +24,7 @@ const bytes = (end: bigint) => { const b = Buffer.alloc(472); b[6] = 0x81; b.wri
 const clock = (secs: bigint) => { const b = Buffer.alloc(40); b.writeBigInt64LE(secs, 32); return b; };
 
 /** what the node answers about the pool's date; `silent`: nothing comes back */
-const node = { end: END, now: END, space: 193_461, silent: false, asked: 0 };
+const node = { end: END, now: END as bigint | null, space: 193_461, silent: false, asked: 0 };
 /** `lock`: what the page's list read a while ago said */
 const press = async (lock: { end: bigint | null; now?: bigint | null } | undefined) => {
   const program = k(), me = k(), cfg = k(), pool = { program, cfg, percolator: k(), dex: k(), market: k(), lpPortfolio: k(), rcPda: k() }, portfolio = k();
@@ -38,7 +38,7 @@ const press = async (lock: { end: bigint | null; now?: bigint | null } | undefin
   m.runPlan.mockImplementation(async (_: unknown, __: string, plan: () => Promise<unknown>) => { const p = await plan(); chain = { ...chain, equity: chain.equity + 50n * U }; return { signature: "in", plan: p }; });
   const conn = {
     getSignatureStatus: async () => ({ value: { slot: 101 } }),
-    getMultipleAccountsInfo: async (keys: PublicKey[]) => { node.asked++; if (node.silent) return new Promise<never>(() => {}); return keys.map((key) => key.equals(SYSVAR_CLOCK_PUBKEY) ? { data: clock(node.now) } : { data: bytes(node.end) }); },
+    getMultipleAccountsInfo: async (keys: PublicKey[]) => { node.asked++; if (node.silent) return new Promise<never>(() => {}); return keys.map((key) => key.equals(SYSVAR_CLOCK_PUBKEY) ? (node.now === null ? null : { data: clock(node.now) }) : { data: bytes(node.end) }); },
     _rpcRequest: async () => ({ result: { value: { owner: "BPFLoaderUpgradeab1e11111111111111111111111", space: node.space } } }),
   };
   const ctx = { conn, dep: { risk: { program }, orderServers: ["ws://pool-end"] } } as never, item = { riskCfg: cfg, bySeat: true, seat: view(), official: true, asset: "NEET", markPrice: P, limitsInput: fixtureLimits, ...(lock ? { lock } : {}) } as never;
@@ -53,6 +53,9 @@ const nothingMoved = () => { expect(m.planEnter).not.toHaveBeenCalled(); expect(
 describe("a deposit with an order, on a pool with a date", () => {
   it.each([["the list read it before the date", END - 10n], ["the list could not read the time", null]])("nothing goes in once the date has come (%s)", async (_, now) => {
     const s = await press({ end: END, now }); nothingMoved(); expect(s).toMatchObject({ tone: "bad", text: "This market has closed, so nothing was sent." });
+  });
+  it("an answer without the time of the chain: nothing is sent, and that is said", async () => {
+    node.now = null; const s = await press({ end: END, now: END - 10n }); nothingMoved(); expect(s.text).toMatch(/could not be read, so nothing was sent/);
   });
   it("before the date it goes", async () => { node.now = END - 1n; await press({ end: END, now: END - 10n }); expect(m.planEnter).toHaveBeenCalledTimes(1); expect(m.seatOrder).toHaveBeenCalledTimes(1); });
   it("beside a build from before the lock it goes", async () => { node.space = 188_197; await press({ end: END, now: null }); expect(m.planEnter).toHaveBeenCalledTimes(1); });
