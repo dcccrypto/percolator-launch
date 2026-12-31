@@ -83,11 +83,14 @@ describe("the page is loaded again between the deposit and its order", () => {
     await waitFor(() => expect(mockState.runPlan).toHaveBeenCalled()); first.unmount();
     for (let i = 0; i < sessionStorage.length; i++) { const k = sessionStorage.key(i)!, n = JSON.parse(sessionStorage.getItem(k)!); sessionStorage.setItem(k, JSON.stringify({ ...n, by: "the load before" })); }
     if (wait) later(wait);
-    const was = seats; mockState.readSeatView.mockImplementation(async (...a: unknown[]) => { if (now.none) return null; const v = await (was as (...a: unknown[]) => Promise<{ seat: object; account: object }>)(...a); return { ...v, seat: { ...v.seat, seq: now.seq ?? 1n }, account: { ...v.account, capital: now.capital * U } }; });
+    let cap = now.capital; const was = seats; mockState.readSeatView.mockImplementation(async (...a: unknown[]) => { if (now.none) return null; const v = await (was as (...a: unknown[]) => Promise<{ seat: object; account: object }>)(...a); return { ...v, seat: { ...v.seat, seq: now.seq ?? 1n }, account: { ...v.account, capital: cap * U } }; });
     const Desk = () => { const d = useSeat(t.ctx, { ...t.itemA, seat: undefined }, async () => {}); desk = d; (lost as { useLostOrder?: (d: unknown) => void }).useLostOrder?.(d); return <><p>{d.view === undefined ? "reading" : "read"}</p><Toaster /></>; };
-    render(<Desk />, { wrapper: wrap }); await screen.findByText("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); }); return document.body.textContent!;
+    const load = async () => { render(<Desk />, { wrapper: wrap }); await screen.findByText("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); }); return document.body.textContent!; };
+    reload = async (c) => { cleanup(); cap = c; return load(); }; return load();
   };
   let desk: ReturnType<typeof useSeat>;
+  /** the same tab loaded once more, with `capital` in the seat by now */
+  let reload: (capital: bigint) => Promise<string>;
   it("the deposit is in: said, with what to do", async () => {
     const text = await again({ capital: 600n }); expect(text).toContain("The order was not sent.The page was loaded again before the order went out, so nothing was opened."); expect(text).toContain("Your $100.00 is in this market and waits for you: the next order uses it first, or send it to your wallet."); expect(text).not.toMatch(/deposit|withdraw/i); expect(sessionStorage.length).toBe(0);
   });
@@ -98,7 +101,26 @@ describe("the page is loaded again between the deposit and its order", () => {
   it("... and an order after that key is one: nothing is said", async () => { expect(await again({ capital: 590n, seq: 3n, key: true })).toBe("read"); expect(sessionStorage.length).toBe(0); });
   it("the order did go out: nothing is said", async () => { expect(await again({ capital: 590n, seq: 2n })).toBe("read"); expect(sessionStorage.length).toBe(0); });
   it("the deposit is not there yet: nothing is said, and the note waits", async () => { expect(await again({ capital: 500n })).toBe("read"); expect(sessionStorage.length).toBe(1); });
-  it("it never came: the note goes without a word", async () => { expect(await again({ capital: 500n }, 100_000)).toBe("read"); expect(sessionStorage.length).toBe(0); });
+  it("it never came, and the chain has no such transaction: the note goes without a word, asked twice", async () => { expect(await again({ capital: 500n, tx: null }, 100_000)).toBe("read"); await waitFor(() => expect(sessionStorage.length).toBe(0), { timeout: 4_000 }); expect(document.body.textContent).toBe("read"); });
+  // rw-notes4273-1231-r1, W2: the page's read of the seat can be older than the deposit the chain has just confirmed
+  it("the chain has it, long after, and the page's read is still from before: the note stays, and the next load that shows the money says it", async () => {
+    expect(await again({ capital: 500n }, 100_000)).toBe("read"); await act(async () => { await new Promise((r) => setTimeout(r, 30)); }); expect(sessionStorage.length).toBe(1);
+    expect(await reload(600n)).toContain("The order was not sent."); expect(sessionStorage.length).toBe(0);
+  });
+  // W1: the notice sends the reader to press again, and what it says is over with that press
+  for (const [what, amount] of [['"Deposit and long"', { amount: 50n * U }], ["an order from what is there", undefined]] as const) it(`the next press (${what}) takes the notice down`, async () => {
+    expect(await again({ capital: 600n })).toContain("The order was not sent.");
+    mockState.runPlan.mockImplementation(() => new Promise(() => {})); mockState.lane = { ...mockState.lane, send: vi.fn(() => new Promise(() => {})) }; act(() => { void desk.trade({ buys: true, qty: 1n, worst: 1n, reduceOnly: false } as never, amount); });
+    await waitFor(() => expect(document.body.textContent).not.toContain("The order was not sent."));
+  });
+  // W5: "twice in a row", a note with no signature, and a page with no connection
+  it("nothing there, then a question that fails, then nothing there: that is not twice in a row, and the note stays", async () => {
+    let n = 0; const say = [() => Promise.resolve(null), () => Promise.reject(new Error("429")), () => Promise.resolve(null)];
+    expect(await again({ capital: 600n, asked: () => (say[n++] ?? (() => Promise.resolve(undefined)))() }, 100_000)).toBe("read");
+    await waitFor(() => expect(document.body.textContent).toContain("The order was not sent."), { timeout: 12_000 }); expect(n).toBeGreaterThan(3);
+  }, 20_000);
+  it("no signature (the page went before the wallet answered): there is nothing to ask about, and the note goes once it is old", async () => { expect(await again({ capital: 500n, unsigned: true }, 100_000)).toBe("read"); expect(sessionStorage.length).toBe(0); });
+  it("with no connection the chain is not asked: that is a failure, not a no", async () => { const item = setup().itemA, { result } = renderHook(() => useSeat(null, item, async () => {}), { wrapper: wrap }); await expect(result.current.confirmed(["x"])).rejects.toThrow(); });
   // rw-release4268-1231-r2, S2: one number on the chain says nothing about whose it was. Only the deposit's own transaction does
   for (const [what, how] of [["the wallet's window was left open", { unsigned: true as const }], ["it was signed and the chain has no such transaction", { tx: null }], ["it is only processed yet", { tx: { confirmationStatus: "processed", err: null } }], ["it failed on the chain", { tx: { confirmationStatus: "confirmed", err: { InstructionError: [0, "x"] } } }]] as const) {
     it(`${what}, and another device's order took one number: nothing says this order was not sent`, async () => { expect(await again({ capital: 600n, seq: 2n, key: true, ...how })).toBe("read"); expect(sessionStorage.length).toBe(1); });

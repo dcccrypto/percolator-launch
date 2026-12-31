@@ -2,10 +2,10 @@
 /** After a reload in the middle of a first order: its money is in the market and the order was never sent. Said once, in a notice that stays until it is read (seat/deposit-note.ts). */
 import { useEffect, useRef, useState } from "react";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
-import { depositLeft, depositSaid, dropDeposit } from "@/lib/engine/addons/seat/deposit-note";
+import { depositLeft, depositSaid, dropDeposit, toldDeposit } from "@/lib/engine/addons/seat/deposit-note";
 import { MONEY_BEHIND, MONEY_WAITS } from "@/lib/engine/addons/seat/words";
 import { moneyText } from "../../kit/figures";
-import { say } from "../../kit/toast";
+import { dismissToast, say } from "../../kit/toast";
 import { knownNow } from "./LeftPress";
 
 export const lostOrderText = (amount: bigint, buys: boolean, /** beside a position */ holds = false, /** the order went out before reload and did not land */ sent = false): [string, string] => [
@@ -36,7 +36,7 @@ export function useLostOrder(d: Pick<SeatDesk, "of" | "view" | "mayTrade" | "kno
         else if (n.sigs?.length && own !== true) look(++a.times < 10 ? 2_000 : 15_000); // the chain may name it a little later, also when nothing on the page changes
         return;
       }
-      dropDeposit(of); if (s === "in") { knownNow(of); const [title, text] = lostOrderText(BigInt(n.amount), n.buys, !!v?.account.positions.length, n.wait !== undefined); say(title, "failed", text); }
+      dropDeposit(of); if (s === "in") { knownNow(of); const [title, text] = lostOrderText(BigInt(n.amount), n.buys, !!v?.account.positions.length, n.wait !== undefined); const id = say(title, "failed", text); toldDeposit(of, () => dismissToast(id)); } // over with the next press on this seat
     });
     return () => { gone = true; clearTimeout(t); clearTimeout(late); };
   }, [of, d.knows, d.mayTrade, v === undefined, capital, seq, tick]); // eslint-disable-line react-hooks/exhaustive-deps
