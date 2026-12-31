@@ -34,7 +34,7 @@ export const FAUCET_KEY_ENV = "LEAN_FAUCET_KEYPAIR";
 export const SOL_TARGET_ENV = "LEAN_FAUCET_SOL_TARGET_LAMPORTS";
 export const DEFAULT_SOL_TARGET_LAMPORTS = 250_000_000n;
 export const MAX_SOL_TARGET_LAMPORTS = 1_000_000_000n;
-/** the faucet key keeps at least this much SOL after sending SOL; below it that part is skipped. The USDC is still granted: its fee, a new token account and the two tickets go under the floor */
+/** the faucet key keeps at least this much SOL after sending SOL; below it that part is skipped. The USDC is still granted: its fee, a new token account and the three tickets go under the floor */
 export const FAUCET_SOL_FLOOR_LAMPORTS = 50_000_000n;
 /** margin for the signature fee and a new recipient token account (rent-exempt 165 bytes), both paid by the faucet key */
 const TX_COST_MARGIN_LAMPORTS = 5_000n + 2_039_280n;
@@ -160,7 +160,7 @@ export function globalCapOk(now = Date.now(), max = maxPerHour()): boolean {
  *  - every grant carries a Memo naming the caller by a salted hash (never the address itself); getSignaturesForAddress returns that memo with each signature,
  *    so one read gives the last hour's grants (global cap) and the last 24 h of grants per caller (per-address cap);
  *  - a wallet that already holds half a grant or more of the token is not granted again (its own balance, read from chain).
- * Reads that fail let the claim through (the in-memory limits still apply): a flaky RPC must not lock every user out.
+ * A history that cannot be read lets the claim through: the tickets below still count it. Tickets that cannot be read refuse it: nothing else is shared by all servers.
  */
 export const MEMO_PROGRAM_ID = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 const MEMO_SKEW_MINUTES = 10;
@@ -245,7 +245,7 @@ export function durableVerdict(sigs: SigInfo[], tag: string | null, nowMs: numbe
 
 /**
  * Tickets. The history above shows only grants that have landed; two servers with grants on their way would each count without the other's. So every grant also allocates one byte
- * at two addresses made from the faucet key: one for the hour and a number below its limit, one for the caller, the day and a number below theirs. The System program allocates
+ * at up to three addresses made from the faucet key: one for the wallet and the day, one for the hour and a number below its limit, one for the caller, the day and a number below theirs. The System program allocates
  * an address once, so the chain itself refuses the grant over the limit, whichever server sent it. (Clock hours and days: the history holds the sliding ones.)
  */
 const TICKET_TRIES = 6, MAX_LOOK = 90;
@@ -255,22 +255,24 @@ interface Slot { seeds: string[]; rentLamports: number }
 /** async, so that a chain that cannot be asked is an answer of its own and leaves no other question without a hearer */
 const ticketRent = async (conn: Connection): Promise<number> => conn.getMinimumBalanceForRentExemption(TICKET_SIZE);
 const allocated = async (conn: Connection, key: Keypair, seeds: string[]): Promise<boolean[]> => (await conn.getMultipleAccountsInfo(seeds.map((s) => seedAddress(key.publicKey, s)), "confirmed")).map(isAllocated);
-/** the tickets for one grant, held from here on; "hour" or "caller" = none left; null = they could not be read (the other limits still hold, as above) */
-async function takeSlot(conn: Connection, key: Keypair, tag: string | null, now: number): Promise<Slot | "hour" | "caller" | null> {
+/** the tickets for one grant, held from here on; "wallet" = it was served today; "hour" or "caller" = none left; null = they could not be read */
+async function takeSlot(conn: Connection, key: Keypair, wallet: string, tag: string | null, now: number): Promise<Slot | "wallet" | "hour" | "caller" | null> {
   const max = maxPerHour(), from = max > MAX_LOOK ? randomInt(max) : 0; // a very high limit: a part of its tickets is enough to find a free one
   const hour = Array.from({ length: Math.min(max, MAX_LOOK) }, (_, i) => `fh:${Math.floor(now / HOUR_MS)}:${(from + i) % max}`);
+  const served = `fw:${callerTag(`wallet:${wallet}`, key)}:${Math.floor(now / FAUCET_WINDOW_MS)}`; // one for each wallet and day: its balance does not show a grant that is on its way
   const mine = tag ? Array.from({ length: Math.min(maxPerIpDay(), 100) }, (_, i) => `fc:${tag}:${Math.floor(now / IP_WINDOW_MS)}:${i}`) : [];
   try {
-    const [a, b, rentLamports] = await Promise.all([allocated(conn, key, hour), mine.length ? allocated(conn, key, mine) : [], ticketRent(conn)]);
+    const [[given, ...a], b, rentLamports] = await Promise.all([allocated(conn, key, [served, ...hour]), mine.length ? allocated(conn, key, mine) : [], ticketRent(conn)]);
     // from here to the end in one step: no other claim can pick the same
     for (const [s, until] of using) if (until <= now) using.delete(s);
+    if (given || using.has(served)) return "wallet";
     const freeHour = hour.filter((s, i) => !a[i] && !using.has(s)), own = mine.find((s, i) => !b[i] && !using.has(s));
     if (mine.length && !own) return "caller";
     if (!freeHour.length) return "hour";
-    const seeds = [freeHour[randomInt(freeHour.length)]!, ...(own ? [own] : [])];
+    const seeds = [served, freeHour[randomInt(freeHour.length)]!, ...(own ? [own] : [])];
     for (const s of seeds) using.set(s, now + UNCONFIRMED_HOLD_MS);
     return { seeds, rentLamports };
-  } catch { console.error("[lean-faucet] the tickets could not be read; the other limits applied"); return null; }
+  } catch { console.error("[lean-faucet] the tickets could not be read; nothing is given out"); return null; }
 }
 
 /** per instance, per caller (the history above only sees grants that already landed, so a burst from one address would all pass it) */
@@ -298,6 +300,7 @@ function reserveSol(lamports: bigint): () => void {
 }
 /** a claim that was counted for its address and then not made */
 function ipCapBack(tag: string, at: number): void { const l = ipHits.get(tag), i = l?.lastIndexOf(at) ?? -1; if (i >= 0) l!.splice(i, 1); }
+const ALREADY = "Already claimed in the last 24 hours";
 const IP_REFUSED = "This network address has already received test funds several times in the last 24 hours. Try again tomorrow, or use the funds you already have.";
 
 /** a wallet that already holds this much of the token (half a grant) is not granted again: it has not used what it got */
@@ -345,9 +348,9 @@ export async function claim(
   }
   const minting = !!m.mintAuthority && m.mintAuthority.equals(key.publicKey);
   const w = wallet.toBase58();
-  if (!reserve(w, now)) return { ok: false, status: 429, error: "Already claimed in the last 24 hours" };
+  if (!reserve(w, now)) return { ok: false, status: 429, error: ALREADY };
   const amount = faucetUnits() * 10n ** BigInt(m.decimals);
-  let crowded = false, built = false, giveBack = () => {}, freeSol = () => {}, signature = "", solLamports = 0n; let solNote: string | undefined;
+  let built = false, giveBack = () => {}, freeSol = () => {}, signature = "", solLamports = 0n; let solNote: string | undefined;
   try {
     const faucetAta = await getAssociatedTokenAddress(mint, key.publicKey);
     if (!minting) {
@@ -363,24 +366,23 @@ export async function claim(
         return { ok: false, status: 429, error: `This wallet already holds ${(held / 10n ** BigInt(m.decimals)).toLocaleString("en-US")} test USDC. Spend some of it, then claim again when it is below ${(amount / 2n / 10n ** BigInt(m.decimals)).toLocaleString("en-US")}.` };
       }
       const sigs = await readHistory(conn, key, now);
-      crowded = sigs === "flooded";
       if (sigs === "flooded") console.error("[lean-faucet] others' transactions fill the history; the tickets decide alone");
       else if (sigs) {
         const v = durableVerdict(sigs, tag, now, { perHour: maxPerHour(), perCallerDay: maxPerIpDay() }, key);
         if (!v.ok) { release(w); return { ok: false, status: v.status!, error: v.error! }; }
-      } else console.error("[lean-faucet] the claim history could not be read; only the in-memory limits applied");
+      } else console.error("[lean-faucet] the claim history could not be read; the tickets decide alone");
     }
     // the caller's own limit first: one address that is over it must not use up everybody's hour
     if (tag && !ipCapOk(tag, now)) { release(w); return { ok: false, status: 429, error: IP_REFUSED }; }
     if (!globalCapOk(now, maxPerHour())) { if (tag) ipCapBack(tag, now); release(w); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
     giveBack = () => { globalCapBack(now); if (tag) ipCapBack(tag, now); };
     for (let tries = 1; ; tries++) {
-      const slot = opts.durable ? await takeSlot(conn, key, tag, now) : null;
-      // somebody fills the history: without the tickets nothing that all servers share would count this grant
-      if (crowded && !slot) { release(w); giveBack(); return { ok: false, status: 503, error: NO_ANSWER }; }
-      if (slot === "hour" || slot === "caller") {
+      const slot = opts.durable ? await takeSlot(conn, key, w, tag, now) : null;
+      // without the tickets nothing that all servers share would count this grant
+      if (opts.durable && !slot) { release(w); giveBack(); return { ok: false, status: 503, error: NO_ANSWER }; }
+      if (slot === "wallet" || slot === "hour" || slot === "caller") {
         release(w); giveBack();
-        return { ok: false, status: 429, error: slot === "caller" ? IP_REFUSED : "the faucet is busy; try again later" };
+        return { ok: false, status: 429, error: slot === "wallet" ? ALREADY : slot === "caller" ? IP_REFUSED : "the faucet is busy; try again later" };
       }
       const tx = new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(key.publicKey, ata, wallet, mint));
       if (opts.durable) tx.add(memoIx(memoFor(tag, w, now, key)));

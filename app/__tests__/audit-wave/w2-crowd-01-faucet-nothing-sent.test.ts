@@ -70,6 +70,8 @@ describe("aw2-crowd-01: Faucet RPC outage permanently burns 1h global cap, 24h I
           return ok({ context: { slot: 100 }, value: null });
         }
         if (body.method === "getSignaturesForAddress") return ok([]);
+        if (body.method === "getMultipleAccounts") return ok({ context: { slot: 100 }, value: (body.params?.[0] as string[]).map(() => null) });
+        if (body.method === "getMinimumBalanceForRentExemption") return ok(890_880);
         if (body.method === "getBalance") {
           const pk = String(body.params?.[0] ?? "");
           const bal = pk === faucetKey.publicKey.toBase58() ? Number(FAUCET_SOL_FLOOR_LAMPORTS) + 10_000_000_000 : 0;
