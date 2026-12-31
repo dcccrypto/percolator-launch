@@ -4,10 +4,12 @@
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 const acc = vi.hoisted(() => ({ wallet: null as unknown, tokenBalance: 5_000_000_000n as bigint | null }));
+const up = vi.hoisted(() => ({ live: true }));
+vi.mock("@/lib/engine/addons/views/lock", async (o) => ({ ...(await o<object>()), get UPDATE_1_LIVE() { return up.live; } }));
 vi.mock("next/navigation", () => ({ useParams: () => ({}), useRouter: () => ({ push: () => {} }), usePathname: () => "/trade/abc" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({ publicKey: null, connected: false }), useConnectionCompat: () => ({ connection: null }) }));
 vi.mock("@/components/lean/app/LeanAppProvider", async (orig) => ({
@@ -142,7 +144,11 @@ describe("what a creator reads", () => {
     render(<LaunchRisk />); expect(text("launch-know")).toContain("If losses use it up, the market closes"); cleanup();
     render(<MarketInfo it={item({ coreState: { ...fixtureLimits.market, maxOi: 1_000_000n * U, oiLong: 0n, oiShort: 0n, liqFeeBps: 50n } })} m={{ busy: null } as never} />); expect(text("info-protection")).toContain("If losses use it up, the market closes"); expect(page()).not.toMatch(/runs out, the market closes/);
   });
-  it("the starting money is held by this site and not by the program, and an old price holds nothing back", () => {
+  it("with the update's lock: the program holds the vault, and nothing says that a rule of this site does", () => {
+    render(<LaunchRisk />); expect(text("launch-know")).toContain("The money you start with stays in until 7 days after a public notice. That covers gains and money added later too."); expect(text("launch-know")).not.toMatch(/rule of this site|with a few dollars/);
+  });
+  it("before the update: the starting money is held by this site and not by the program, and an old price holds nothing back", () => {
+    up.live = false; onTestFinished(() => { up.live = true; }); // a site that ships before the program update
     // whose rule it is, is said of the starting money by name. "You cannot end a market that has a price" is the program's own rule (error 105): nothing about this site may follow it
     const own = "Keeping your starting money in is a rule of this site, not of the program. Your starting money comes back when the market has ended, or after a day without a price. You cannot end a market that has a price.";
     expect(START_BACK).toBe(own); expect(beforeDepositLine).toContain(`The money you start with stays in while the market is open. ${own}`); expect(beforeDepositLine.match(/rule of this site/g)).toHaveLength(1);

@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 /** /trade x "Enable trading": state line, no order box, with the reason, until trading is on, the creator's form, named refusals before a prompt. */
-import { afterEach, describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi, onTestFinished } from "vitest";
 import { __forgetTypedForTest } from "@/hooks/lean/useTypedAmount";
 import { render, screen, cleanup, fireEvent } from "@testing-library/react";
 import { Keypair, PublicKey } from "@solana/web3.js";
 
+const up = vi.hoisted(() => ({ live: true }));
+vi.mock("@/lib/engine/addons/views/lock", async (o) => ({ ...(await o<object>()), get UPDATE_1_LIVE() { return up.live; } }));
 vi.mock("@/components/lean/app/LeanAppProvider", async () => (await import("../helpers/trade-page")).provider());
 vi.mock("@/hooks/useWalletCompat", async () => (await import("../helpers/trade-page")).walletCompat());
 vi.mock("@/components/lean/app/trade/LeanChart", async () => (await import("../helpers/trade-page")).chart());
@@ -85,7 +87,8 @@ describe("Enable trading on /trade", () => {
     expect(byId(`enable-creator-only-${id}`).textContent).toMatch(/its creator can open it/i);
     expect(screen.queryByTestId(`enable-submit-${id}`)).toBeNull();
   });
-  it("the creator's form: defaults from the market, authorities and exit-window text said, one click sends the choices", async () => {
+  it("before the update, the creator's form: defaults from the market, authorities and exit-window text said, one click sends the choices", async () => {
+    up.live = false; onTestFinished(() => { up.live = true; }); // a site that ships before the program update
     const enableTrading = vi.fn(async () => {});
     const record = PublicKey.unique(); // the market's Launcher MarketRecord: RC v8c InitRisk needs it
     await show(item("no-risk", { record }), creator, { enableTrading });

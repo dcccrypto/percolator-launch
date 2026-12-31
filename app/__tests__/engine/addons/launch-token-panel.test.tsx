@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 /** Launching a market on any token: the search, what the server offers for a token, and the page before and during the one press. The flow itself runs on real programs in token-launch-*.it.test.ts. */
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ wallet: {} as object, flow: vi.fn(), unfinished: [] as unknown[], chain: null as object | null, split: null as object | null }));
+const up = vi.hoisted(() => ({ live: true }));
+vi.mock("@/lib/engine/addons/views/lock", async (o) => ({ ...(await o<object>()), get UPDATE_1_LIVE() { return up.live; } }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => h.wallet }));
 vi.mock("@/lib/engine/addons/views/enable", async (o) => ({ ...(await o<object>()), readEnableChain: async () => { if (!h.chain) throw new Error("not read"); return h.chain; } }));
 vi.mock("@/components/wallet/ConnectButton", () => ({ ConnectButton: () => <button>Connect</button> }));
@@ -131,7 +133,13 @@ describe("before the press", () => {
     flags = ["copycat"]; await picked(); expect(submit().disabled).toBe(true); expect(screen.getByTestId("launch-mint-tick").parentElement!.textContent).toContain(good); fireEvent.click(screen.getByTestId("launch-mint-tick")); expect(submit().disabled).toBe(false);
     fireEvent.click(screen.getByTestId("launch-change")); await search("bonk"); fireEvent.click(screen.getByTestId(`token-pick-${other}`)); await tick(50); expect((screen.getByTestId("launch-mint-tick") as HTMLInputElement).checked).toBe(false); expect(submit().disabled).toBe(true);
   });
-  it("it says what the money does, that it can be lost, when it can come back; it never says that closing always works", async () => {
+  it("with the update's lock it says 7 days after a notice, in both places, and that the money can be lost", async () => {
+    await picked(); expect(text("launch-risk")).toBe("Traders can win all of your vault. You can take nothing out until 7 days after a public notice.");
+    expect(text("launch-start-stays")).toMatch(/^The money you start with stays in until 7 days after a public notice\. You cannot end a market that has a price\./); expect(text("launch-start-stays")).not.toMatch(/Keeping your starting money in is a rule of this site/);
+    const t = text("launch-know")!; expect(t).toMatch(/Put in only what you can lose/); expect(t).toMatch(/take your vault's money out whenever nobody has an open position/); expect(t).not.toMatch(/always/i);
+  });
+  it("before the update it says what the money does, that it can be lost, when it can come back; it never says that closing always works", async () => {
+    up.live = false; onTestFinished(() => { up.live = true; }); // a site that ships before the program update
     await picked(); expect(text("launch-risk")).toBe("Traders can win all of your vault. One open position, however small, keeps it locked in."); expect(text("launch-earn")).toMatch(/per \$1,000 traders open, before price moves/); const t = text("launch-know")!; expect(t).toMatch(/loses when traders win/); expect(t).toMatch(/Put in only what you can lose/); expect(t).toMatch(/take your vault's money out whenever nobody has an open position/); expect(t).not.toMatch(/always/i);
   });
   it("the losses in the tests stand beside a token for which the server suggests the wider spread, whatever spread is chosen, and not beside an ordinary one", async () => {
@@ -148,7 +156,8 @@ describe("before the press", () => {
 
 describe("before paying, in view without opening anything (create-text-1227)", () => {
   const inView = (id: string) => { const el = screen.getByTestId(id); expect(el.closest("details:not([open])")).toBeNull(); expect(el.closest(".hidden")).toBeNull(); return el.textContent!; };
-  it("what it costs in all, that the setup SOL does not come back, what goes into the vault, what can be lost", async () => {
+  it("before the update: what it costs in all, that the setup SOL does not come back, what goes into the vault, what can be lost", async () => {
+    up.live = false; onTestFinished(() => { up.live = true; }); // a site that ships before the program update
     funded = false; await picked();
     expect(text("launch-start-stays")).toMatch(/^The money you start with stays in while the market is open\. You cannot end a market that has a price\. .*Keeping your starting money in is a rule of this site, not of the program\. Your starting money comes back when the market has ended, or after a day without a price\. What is above it/); expect(text("launch-start-stays")!.match(/You cannot end a market/g)).toHaveLength(1); expect(screen.getByTestId("launch-start-stays").closest("details")).toBeNull();
     expect(inView("launch-pay")).toMatch(/You pay880 USDC\+ up to [\d.]+ SOL setup, not returned/); expect(inView("launch-pay")).toContain("Incl. insurance200 USDCcan be lost, like the vault; stays in while the market runs, a rule of this site for now"); for (const t of [screen.getByTestId("launch-know").textContent!, text("launch-start-stays")!]) expect(t).toContain("What you start with in the insurance fund stays in while the market runs, and after it ends until it is settled or no position is open.");
