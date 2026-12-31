@@ -43,7 +43,7 @@ export const MarketInfo: FC<{ it: MarketItem; m: ReturnType<typeof useOrderedMar
   const fee = it.margins?.tradeFeeBps, spread = limits?.spreadBps, forced = it.bySeat ? it.coreState?.liqFeeBps : undefined; // only the pool's program closes at a price of its own (op 22); Core takes over at the mark
   return (
     <div data-testid="lean-market-info" className="p-4 text-body max-md:py-2.5">
-      {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox walletBalance={acct.tokenBalance} item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} status={m.status} /></div>}
+      {it.trading && it.trading.stage !== "ready" && <div className="mb-4"><EnableTradingBox ctx={ctx} walletBalance={acct.tokenBalance} item={it} id={it.address.toBase58().slice(0, 6)} busy={busy} connected={!!w.publicKey} wallet={w.publicKey} onEnable={(...x) => void m.enableTrading(...x)} status={m.status} /></div>}
       <MarketAnswers it={it} a={answers} />
       <details data-testid="info-advanced" className="group mt-1 border-t border-line pt-1">
         <summary data-testid="info-details" className={`flex min-h-8 cursor-pointer select-none list-none items-center gap-1 rounded-[3px] font-medium text-act pointer-coarse:min-h-10 [&::-webkit-details-marker]:hidden ${ring}`}><Icon name="right" size={14} className="transition-transform duration-[120ms] group-open:rotate-90" />Details</summary>

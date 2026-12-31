@@ -14,6 +14,8 @@ import type { AddonsContext, AddonFlowDeps } from "../context";
 import { readAgain, runPlan, EngineRefusal } from "../context";
 import { plainRcSetupRefusal } from "./rc";
 import type { EnginePlan } from "../../types";
+import { stillUnlocked } from "./programs-now";
+import { PlanRefusal } from "./lp-withdraw";
 import { discoverRiskCfg, RC_CFG_SIZE, vaultNow } from "./rc";
 import { rentFor } from "../../rent";
 import { priceNow, relayRootOf } from "../token-launch/plans";
@@ -128,7 +130,10 @@ const depositIxs = (ctx: AddonsContext, creator: PublicKey, portfolio: PublicKey
  * Open the market: the controller and the first liquidity, all or nothing. It can land once per market (InitRisk refuses a second time and takes the whole transaction with it).
  * `record`: the market's launch record, which proves the creator (1039 without it on a launched market). Signers: the creator and the fresh LP account.
  */
-export async function planOpen(ctx: AddonsContext, a: { creator: PublicKey; market: PublicKey; dials: Dials; lpAmount: bigint; record?: PublicKey | null; /** goes in front, in the same transaction: when it is refused no money moves */ before?: TransactionInstruction[] }): Promise<EnginePlan> {
+export async function planOpen(ctx: AddonsContext, a: { creator: PublicKey; market: PublicKey; dials: Dials; lpAmount: bigint; record?: PublicKey | null; /** goes in front, in the same transaction: when it is refused no money moves */ before?: TransactionInstruction[]; /** the creator was shown the words of a vault without the lock (programs-now.ts) */ saidUnlocked?: boolean }): Promise<EnginePlan> {
+  // asked once more where the vault is made, before anything of it is signed
+  const changed = a.saidUnlocked ? await stillUnlocked(ctx) : null;
+  if (changed) throw new PlanRefusal(changed);
   const prog = rcProgram(ctx), p = ctx.lean.deployment.programs.percolator, dex = ctx.lean.deployment.dex, lp = Keypair.generate();
   const [cfg] = RC.deriveRiskCfg(prog, a.market, a.creator), [rcPda, bump] = RC.deriveRcPda(prog, cfg);
   const [cfgRent, lpRent, deposit] = await Promise.all([rentFor(ctx.conn, RC_CFG_SIZE), rentFor(ctx.conn, PORTFOLIO_SIZE), depositIxs(ctx, a.creator, lp.publicKey, a.lpAmount)]);
@@ -195,6 +200,8 @@ export async function readEnableChain(ctx: AddonsContext, market: PublicKey, wal
 export interface EnableArgs extends EnableChoices { market: PublicKey; creator: PublicKey; lpAmount: bigint; record?: PublicKey | null;
   /** the user pressed "Add liquidity" on a market shown as emptied: only then may a plain deposit be sent */
   refill?: boolean;
+  /** the form showed the words of a vault without the lock (planOpen) */
+  saidUnlocked?: boolean;
 }
 export interface EnableResult { signatures: string[]; state: TradingState }
 /** a refusal of a set-up step keeps its code and gets the plain wording (1023 here is InitRisk's badParams, not the trade's "does not reduce") */
@@ -314,7 +321,7 @@ export async function openTradingFlow(d: AddonFlowDeps, a: EnableArgs, deps: { r
   const dials = defaultDials(st.market, a.creator, a), bad = validateEnable({ market: st.market, dials, lpAmount: a.lpAmount, walletBalance: st.walletBalance });
   const relevant = st.stage === "no-risk" ? bad : bad.filter((r) => r.name === "walletBalanceLow" || r.name === "lpAmountZero" || r.name === "lpAmountLow");
   if (relevant.length) throw refusalError(relevant);
-  const plan = () => readAgain(d, () => st.cfg ? planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record, before }));
+  const plan = () => readAgain(d, () => st.cfg ? planProvide(d.ctx, { creator: a.creator, lpPortfolio: st.cfg!.lpPortfolio, lpAmount: a.lpAmount }) : planOpen(d.ctx, { creator: a.creator, market: a.market, dials, lpAmount: a.lpAmount, record: a.record, before, saidUnlocked: a.saidUnlocked }));
   if (!st.cfg) {
     const { signature } = await runPlan(d, "Opening the market…", plan).catch(plainSetupRefusal("init-risk"));
     return { signatures: [signature], state: await waitOpen(d, a.market, read) };
