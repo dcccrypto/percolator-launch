@@ -243,7 +243,7 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
     const stays = (text: string): string => { const v = before && !text.includes(MONEY_WAITS) && !text.includes(MONEY_BEHIND) ? liveSeat(place) ?? view : null; return v && v.account.equity > 0n ? `${text} ${CLOSED_STAYS}` : text; };
     if (mine) dropDeposit(mine); // what an earlier load of the page left undone is not said over a new press
     let over = () => {}; const calm = hurry(), run = g.run = new Promise<void>((r) => { over = () => { calm(); r(); }; }); // somebody waits: its reads do not stand in the queue for company
-    g.inflight = true; g.landed = false; const turn = ++g.n; g.seq = g.sig = undefined; if (!CLOSES.has(name)) g.left = undefined; /* and any other order or money makes the account from before no measure. A pay-out keeps it for its own step */ if (!CLOSES.has(name) && name !== "withdraw") g.lost = undefined; setBusy(name); say(null); if (isOrder && mine) opened.set(mine, (opened.get(mine) ?? 0) + 1);
+    g.inflight = true; g.landed = false; const turn = ++g.n; g.seq = g.sig = undefined; setBusy(name); say(null); if (isOrder && mine) opened.set(mine, (opened.get(mine) ?? 0) + 1);
     const money: Payment | undefined = name === "withdraw" && mine ? { until: Infinity, here: () => p.changed() === null && !passed.current.has(p) } : undefined; let unsure = false;
     if (money) { payment.current.set(p, money); payments.set(mine!, (payments.get(mine!) ?? new Map<Press, Payment>()).set(p, money)); }
     try {
@@ -251,6 +251,8 @@ export function useSeat(ctx: AddonsContext | null, it: Pick<MarketItem, "riskCfg
       g.goes = !!goesOn; p.check(); // an earlier press may have been waited for
       const decided = (sig: string) => within(ctx.conn.getSignatureStatus(sig), READ_MS).then((x) => (x.value && x.value.confirmationStatus !== "processed" ? x.value : null), () => null);
       const held = isOrder && mine && payments.get(mine)?.size ? await inTheWay(mine, decided, seenOut) : null;
+      /* any order or money that goes makes the account from before no measure; a pay-out keeps it for its own step. An order that is refused here leaves it as it was */
+      if (!held && !CLOSES.has(name)) { g.left = undefined; if (name !== "withdraw") g.lost = undefined; }
       const r: SeatStatus = held ? { tone: "bad", text: held, moved: false } : await f(p), s = r.tone !== "bad" ? r : CLOSES.has(name) ? { ...r, text: earlier(r.text) } : r.unsure ? r : { ...r, text: stays(r.text) }; if (!passed.current.has(p)) last(s); else if (!g.inflight && here()) setStatus((was) => (was?.tone === "bad" ? was : s)); /* a close that failed after it keeps the last word */ unsure = !!s.unsure; done?.(s.tone === "good" ? "landed" : s.unsure ? "unknown" : "failed");
       if (s.tone !== "good") notePress({ action: `seat:${name}`, msg: s.text, ...refusal.current, level: s.unsure ? "error" : "warn" });
       if (isOrder && s.tone === "good") countStep("order_filled");
