@@ -219,6 +219,7 @@ describe("the creator's part of a payout", () => {
 describe("the creator's shown part of the fees that wait", () => {
   it.each([["a market that runs", STATUS.ACTIVE], ["a settled market", STATUS.RESOLVED]] as const)("in %s with a funded buffer: the buffer's part is not shown as the creator's", async (_, status) => {
     const w = world(), buffer = key(50), ins = key(15), perc = key(10), dex = key(13), market = w.market;
+    w.of(w.record)!.data.writeBigUInt64LE(1_000n, 208); // the part for a vault
     const m = w.of(market)!.data; m[MktOff.status] = status; buffer.toBuffer().copy(m, MktOff.bufferAuth);
     const pool = Buffer.alloc(168); pool.writeUInt32LE(0x50534e49, 0); pool[5] = 1;
     perc.toBuffer().copy(pool, 24); dex.toBuffer().copy(pool, 56); market.toBuffer().copy(pool, 88); mint.toBuffer().copy(pool, 120); pool.writeBigUInt64LE(1n, 160); pool.writeBigUInt64LE(1_000_000_000n, 16);
