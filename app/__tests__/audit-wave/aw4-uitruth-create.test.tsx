@@ -4,7 +4,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 const up = vi.hoisted(() => ({ live: true }));
-vi.mock("@/lib/engine/addons/views/lock", async (o) => ({ ...(await o<object>()), get UPDATE_1_LIVE() { return up.live; } }));
+vi.mock("@/hooks/lean/addons/useProgramRules", () => ({ useProgramRules: () => ({ lock: up.live, newShares: up.live, again: () => {} }) }));
 import { Dial, stepFrom } from "@/components/lean/addons/Dial";
 import { LaunchRisk, LaunchSettings, LEVERAGE_STOPS, LIQUIDITY_STOPS, SPREAD_STOPS } from "@/components/lean/addons/LaunchSettings";
 
