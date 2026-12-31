@@ -10,20 +10,24 @@ const store = (): Storage | null => { try { return typeof window === "undefined"
 export function keepDeposit(of: string, n: { buys: boolean; amount: bigint; capital: bigint; /** null: there is no seat yet */ seq: bigint | null; took?: 1; sigs?: string[]; wait?: number }, now = Date.now()): void {
   try { store()?.setItem(KEY + of, JSON.stringify({ by: page, buys: n.buys, amount: `${n.amount}`, capital: `${n.capital}`, seq: `${n.seq ?? ""}`, at: now, ...(n.took ? { took: n.took } : {}), ...(n.sigs?.length ? { sigs: n.sigs } : {}), ...(n.wait !== undefined ? { wait: n.wait } : {}) } satisfies DepositNote)); } catch { /* no store: nothing is said after a reload */ }
 }
-export const dropDeposit = (of: string): void => { try { store()?.removeItem(KEY + of); } catch { /* the same */ } };
+/** takes the notice of this market's note off the page: set by whoever showed it */
+const told = new Map<string, () => void>();
+export const toldDeposit = (of: string, unsay: () => void): void => { told.set(of, unsay); };
+export const dropDeposit = (of: string): void => { told.get(of)?.(); told.delete(of); try { store()?.removeItem(KEY + of); } catch { /* the same */ } };
 /** the note of an earlier load of this page; one of this load belongs to a press that is still told on the page */
 export function depositLeft(of: string, by = page): DepositNote | null {
   try { const n = JSON.parse(store()?.getItem(KEY + of) ?? "null") as DepositNote | null; return n && n.by !== by && typeof n.at === "number" && (n.wait === undefined || typeof n.wait === "number") && /^\d+$/.test(n.amount) && /^-?\d+$/.test(n.capital) && /^\d*$/.test(n.seq) && (n.sigs === undefined || (Array.isArray(n.sigs) && n.sigs.every((x) => typeof x === "string"))) ? n : null; } catch { return null; }
 }
 /** Did an order of this seat ever go through? A new seat counts from its opening slot times 2^16 (program op 0), never from 0 */
 export const ordered = (seq: bigint | undefined): boolean => seq !== undefined && seq % 65_536n !== 0n;
-/** "in": the deposit landed and no order followed; "over": there is nothing to say; null: not known yet, the transaction may still land.
- * `own`: the deposit's own transaction is confirmed. Without that, money and a number on the seat can be another device's: nothing is called "in" and no number is excused. */
+/** "in": the deposit landed and no order followed; "over": there is nothing to say; null: nothing to say yet.
+ * `own`: the deposit's own transaction is confirmed. Without that, money and a number on the seat can be another device's: nothing is called "in". The one number the deposit itself takes (`took`) is excused either way. */
 export function depositSaid(n: DepositNote, seat: { capital: bigint; seq: bigint } | null | undefined, mayTrade: boolean, now = Date.now(), own = false): "in" | "over" | null {
   const moved = !!seat && (n.seq === "" ? ordered(seat.seq) : seat.seq !== BigInt(n.seq));
-  // an order did go out: the number is past the one before the press, and past what the deposit itself may have taken
+  // something else took a number, usually an order: it is past the one before the press, and past what the deposit itself may have taken
   if (moved && !(n.took === 1 && seat.seq === BigInt(n.seq) + 1n)) return "over";
   if (n.wait !== undefined && now < n.wait) return null; // order went out and may still land
   const amount = BigInt(n.amount), came = seat ? (amount > 0n ? (seat.capital - BigInt(n.capital)) * 2n >= amount : mayTrade) : false;
-  return came && own ? "in" : seat !== undefined && now - n.at > OPEN_MS ? "over" : null;
+  // while the chain says yes, age alone does not drop it: the seat that was read can be older than the deposit, and a later read may show the money
+  return came && own ? "in" : !own && seat !== undefined && now - n.at > OPEN_MS ? "over" : null;
 }

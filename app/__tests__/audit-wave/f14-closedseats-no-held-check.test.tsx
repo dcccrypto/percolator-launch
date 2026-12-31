@@ -40,6 +40,7 @@ vi.mock("@/lib/engine/addons/context", async (o) => ({
 }));
 
 import { ClosedSeats } from "@/components/lean/addons/ClosedSeats";
+import { keepDeposit, toldDeposit } from "@/lib/engine/addons/seat/deposit-note";
 
 const k = () => Keypair.generate().publicKey;
 const U = 1_000_000n;
@@ -140,5 +141,17 @@ describe("F14: ClosedSeats omits press.held on close/end and leaks Wallet A's sa
 
     // Expected: Wallet B must NOT see Wallet A's "$5.00 went to your wallet." banner (nor an empty ClosedSeats panel kept alive by !said)!
     expect(screen.queryByTestId("closed-seats-said")).toBeNull();
+  });
+
+  // rw-notes4273-1231-r2, X3: a press that sends for a seat ends what an earlier load left to say of it, wherever it is made
+  it("Send to wallet on a market that is not listed: the old deposit's note and its notice are over", async () => {
+    const wA = k(), seatAddr = k(); sessionStorage.clear();
+    mocks.wallet = { publicKey: wA, signTransaction: vi.fn(async (t: any) => t) };
+    mocks.leftByWallet.set(wA.toBase58(), [{ address: seatAddr, pool: { program: k(), cfg: k(), percolator: k(), dex: k(), market: k(), lpPortfolio: k(), rcPda: k() }, worth: 500n * U, position: null, steps: ["take"], wait: null }]);
+    const of = `${wA.toBase58()}/${seatAddr.toBase58()}`, unsay = vi.fn(); keepDeposit(of, { buys: true, amount: 100n * U, capital: 0n, seq: 1n }); toldDeposit(of, unsay);
+    render(<SWRConfig value={{ provider: () => new Map() }}><ClosedSeats ctx={{ dep: { risk: { program: k() } }, conn: {}, lean: {} } as any} wallet={wA} items={[]} /></SWRConfig>);
+    await waitFor(() => expect(screen.getByTestId("closed-seat-take")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("closed-seat-take"));
+    await waitFor(() => expect(unsay).toHaveBeenCalled()); expect(sessionStorage.length).toBe(0);
   });
 });
