@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import golden from "./price-golden.json";
 import { capFor, capOf, type PoolFact } from "@/lib/feeds/rules";
-import { evenLiquidity, type Curve, type Tick } from "@/lib/feeds/depth";
+import { evenLiquidity, poolFee, type Curve, type Tick } from "@/lib/feeds/depth";
 
 /** what of our own numbers is not the file's. The pools have 6 and 6 decimals: what counts of one on each side, in whole tokens and dollars */
 function differs(g: typeof golden): string[] {
@@ -17,6 +17,13 @@ function differs(g: typeof golden): string[] {
 
 describe("the price servers' golden numbers", () => {
   it("our caps and our pools' two sides are theirs", () => { expect(golden.caps.length).toBe(10); expect(golden.pools.length).toBe(6); expect(differs(golden)).toEqual([]); });
+  it("the 8 DAMM v2 fee rows: a pool account with their bytes is read as each row's fee, to 1e-6", () => {
+    expect(golden.fees.length).toBe(8);
+    for (const f of golden.fees) {
+      const d = Buffer.alloc(1112); d.writeBigUInt64LE(BigInt(f.first), 8); d.writeUInt8(f.kind, 16); d.writeUInt16LE(f.steps, 22); d.writeBigUInt64LE(BigInt(f.cut), 32);
+      expect(Math.abs((poolFee("m2", d) as number) - f.feeBp)).toBeLessThan(1e-6);
+    }
+  });
   it("$100 of depth with $40,000,000 of day volume: under a dollar, so whole dollars give 0", () => {
     const p = { dex: "wp", pool: "x", quote: "s", liquidityUsd: 100, quoteSideUsd: 50, tokenSideUsd: 50, priceUsd: 1, createdAtMs: 0, feeBp: 25, vol24hUsd: 40_000_000 } as unknown as PoolFact;
     expect(capOf(100, 25, 40_000_000)).toBeLessThan(1); expect(capFor([p], { leastCapUsd: 0 }).oiCapUsd).toBe(0);

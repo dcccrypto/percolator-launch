@@ -95,6 +95,12 @@ export function depthLiquidity(dex: "wp" | "rl" | "m2", a: Pool, root: bigint, l
   return BigInt(Math.floor(evenLiquidity(curve, ticks.map(([t, net]): Step => [t, Number(net)]))));
 }
 
+/** DAMM v2: the least fee the pool can ever take, in basis points, as the price servers count it (pools.ts leastFee, in hundredths of a bp). Kinds 0 and 3 fall by a cut each step, 1 and 4 by a part, 2 never; any other kind counts as none. */
+export function leastFee(d: Buffer): number {
+  const first = Number(readU64LE(d, 8)) / 1e5, kind = d[16]!, steps = d.readUInt16LE(22), cut = Number(readU64LE(d, 32));
+  return kind === 2 ? first : kind === 0 || kind === 3 ? Math.max(0, first - (steps * cut) / 1e5) : kind === 1 || kind === 4 ? first * Math.max(0, 1 - cut / 1e4) ** steps : 0;
+}
+
 /** a pool's fee in basis points, or the settings account that states it. null = it cannot be read */
 export type Fee = number | null | { config: string; read: (d: Buffer) => number | null };
 export function poolFee(dex: DexCode, d: Buffer): Fee {
@@ -105,7 +111,6 @@ export function poolFee(dex: DexCode, d: Buffer): Fee {
   if (dex === "rl") return named(9, 47, 4);
   if (dex === "wp") return d.readUInt16LE(45) / 100;
   if (dex === "ps") return 25;
-  // a fee that falls with time (bytes 16 to 40) counts as none
-  if (dex === "m2") return d.subarray(16, 40).every((x) => x === 0) ? Number(readU64LE(d, 8)) / 100_000 : 0;
+  if (dex === "m2") return leastFee(d);
   return null;
 }
