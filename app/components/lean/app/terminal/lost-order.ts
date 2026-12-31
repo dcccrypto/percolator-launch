@@ -1,6 +1,6 @@
 "use client";
 /** After a reload in the middle of a first order: its money is in the market and the order was never sent. Said once, in a notice that stays until it is read (seat/deposit-note.ts). */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SeatDesk } from "@/hooks/lean/addons/useSeat";
 import { depositLeft, depositSaid, dropDeposit } from "@/lib/engine/addons/seat/deposit-note";
 import { MONEY_BEHIND, MONEY_WAITS } from "@/lib/engine/addons/seat/words";
@@ -13,17 +13,23 @@ export const lostOrderText = (amount: bigint, buys: boolean, /** beside a positi
   `${sent ? "The page was loaded again before the order finished, and nothing was opened." : "The page was loaded again before the order went out, so nothing was opened."} ${amount > 0n ? (holds ? MONEY_BEHIND : MONEY_WAITS).replace("Your money", `Your ${moneyText(amount)}`) : `Press ${buys ? "Long" : "Short"} to send it.`}`];
 
 export function useLostOrder(d: Pick<SeatDesk, "of" | "view" | "mayTrade" | "knows" | "confirmed">): void {
-  const of = d.of?.split("/").slice(0, 2).join("/") ?? null, v = d.view, capital = v?.account.capital, seq = v?.seat.seq, [tick, setTick] = useState(0);
+  const of = d.of?.split("/").slice(0, 2).join("/") ?? null, v = d.view, capital = v?.account.capital, seq = v?.seat.seq, [tick, setTick] = useState(0), asked = useRef({ at: 0, times: 0, /** when the chain first had nothing */ empty: 0 });
   useEffect(() => {
     const n = of && d.knows ? depositLeft(of) : null; if (!of || !n) return;
+    if (asked.current.at !== n.at) asked.current = { at: n.at, times: 0, empty: 0 };
     let gone = false, t: ReturnType<typeof setTimeout> | undefined;
     const look = (ms: number) => { t = setTimeout(() => setTick((x) => x + 1), ms); };
-    void (n.sigs?.length ? d.confirmed(n.sigs).catch(() => false) : Promise.resolve(false)).then((own) => {
-      if (gone) return;
-      const s = depositSaid(n, v ? { capital: v.account.capital, seq: v.seat.seq } : v, d.mayTrade, Date.now(), own);
+    /* true: the chain has it; false: it answered, and has not; null: it could not be asked */
+    void (n.sigs?.length ? d.confirmed(n.sigs).catch(() => null) : Promise.resolve(false)).then((own) => {
+      // a press made while this was asked has dropped the note, or put its own there: nothing is said of the old one, and the new one stays
+      if (gone || depositLeft(of)?.at !== n.at) return;
+      const a = asked.current; if (own === false) a.empty ||= performance.now(); else a.empty = 0;
+      // "could not be asked" is not "not there", and one empty answer is not the last word: until then the note does not get old
+      const sure = own === true || !n.sigs?.length || (own === false && performance.now() - a.empty >= 1_500);
+      const s = depositSaid(n, v ? { capital: v.account.capital, seq: v.seat.seq } : v, d.mayTrade, sure ? Date.now() : Math.min(Date.now(), n.at), own === true);
       if (!s) {
         if (n.wait !== undefined && Date.now() < n.wait) look(n.wait - Date.now() + 50);
-        else if (n.sigs?.length && !own) look(2_000); // the chain may name it a little later, also when nothing on the page changes
+        else if (n.sigs?.length && own !== true) look(++a.times < 10 ? 2_000 : 15_000); // the chain may name it a little later, also when nothing on the page changes
         return;
       }
       dropDeposit(of); if (s === "in") { knownNow(of); const [title, text] = lostOrderText(BigInt(n.amount), n.buys, !!v?.account.positions.length, n.wait !== undefined); say(title, "failed", text); }
