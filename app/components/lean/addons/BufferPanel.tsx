@@ -102,9 +102,8 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
   const [told, setTold] = useOfWallet<{ press: string; upTo: bigint; at: number } | null>(me, null);
   const bind = usePress(w.publicKey?.toBase58() ?? null, id), [open, setOpen] = useOfWallet<{ k: string; what: "in" | "out" | "end" } | null>(me, null), [adding, setAdding] = useState(false);
   const rule = useStakeRule(ctx, wallet, market, mine.length > 0, mine.length > 0, heldInLock(all)), { own } = rule, { mutate } = useSWRConfig();
-  // "End the market" is offered by the age of its price; whether a price can still come is asked as the press asks it. Not read: offered, and the press asks.
-  // Asking is the whole plan with a trial run on the chain, about a price that has been gone for a day: once in ten minutes, and again after a press
-  const priced = useSWR(locked.some((s) => s.lock!.ends === "end") ? ["stake-end", id, me] : null, () => stakeEndStillPriced(ctx, { market, wallet }), { refreshInterval: 10 * LEAN_SLOW_POLL_MS, revalidateOnFocus: false }).data === true;
+  // "End the market" is offered by the age of its price; whether a price can still come is asked as the press asks it. Not read: offered, and the press asks
+  const priced = useSWR(locked.some((s) => s.lock!.ends === "end") ? ["stake-end", id, me] : null, () => stakeEndStillPriced(ctx, { market, wallet }), { refreshInterval: LEAN_SLOW_POLL_MS, revalidateOnFocus: false }).data === true;
   const kept = own === false ? mine.map(() => 0n) : keptOf(mine.map((s) => ({ worth: s.worth, asked: askedWorth(s) })), typeof rule.opening === "bigint" ? rule.opening : null);
   // with more receipts than one, what each has to leave is not what stays: that is said of the two together
   const worth = mine.reduce((a, s) => a + s.worth, 0n), total = mine.length > 1 && typeof rule.opening === "bigint" ? (rule.opening < worth ? rule.opening : worth) : 0n;
@@ -115,7 +114,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
     const t = moneyToast(title);
     try { const r = await sendBufferOut({ ctx, ...bind().deps(w, wallet), onStatus: t.step }, "Waiting for your wallet…", plan, agreed); settle?.("landed"); const said = r?.feesStay ? `${done} ${FEES_STAY}` : done; t.done(said, r?.signature); setSaid({ bad: false, text: said }); if (settle) setOpen(null); }
     catch (e) { settle?.(outcomeOf(e)); if (e instanceof FeesStayFirst) setTold({ press: pressKey, upTo: e.upTo, at: Date.now() }); setSaid({ bad: true, text: t.error(e) }); }
-    finally { pressed.free(); setBusy(null); invalidateReads(); await Promise.all([r.mutate(), mutate(["stake-hold", id, me]), mutate(["stake-end", id, me])]).catch(() => {}); setTimeout(() => { invalidateReads(); void r.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
+    finally { pressed.free(); setBusy(null); invalidateReads(); await Promise.all([r.mutate(), mutate(["stake-hold", id, me])]).catch(() => {}); setTimeout(() => { invalidateReads(); void r.mutate(); }, 1_500); } // the app's RPC repeats an answer for a second
   };
   const mineLabel = typeof title === "string" ? "Worth now" : "Your stake";
   return (
