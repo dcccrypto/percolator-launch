@@ -111,8 +111,9 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   useEffect(() => { if (T.error?.includes(RULE_CHANGED) || T.error?.includes(RULE_UNREAD)) rules.again(); }, [T.error]); // eslint-disable-line react-hooks/exhaustive-deps
   running.current = T.busy; const gone = useRef<TokenResult | null>(null); // the token that Back left: Forward goes to it again
   const reset = T.reset;
-  // a pool sum that was not read is asked for again while its token is on the page: the vault that is offered goes by it. What was typed stays
-  const unread = token && token.liquidityUsd === null && !T.opened ? token.mint : null;
+  // a pool sum that was not read is asked for again while its token is on the page. It moves no amount that a press sends: a larger vault that it allows is offered with a button of its own
+  const [late, setLate] = useState<{ mint: string; usd: number } | null>(null), depth = token ? token.liquidityUsd ?? (late?.mint === token.mint ? late.usd : null) : null;
+  const unread = token && depth === null && !T.opened ? token.mint : null;
   useEffect(() => {
     if (!unread) return;
     let alive = true, timer: ReturnType<typeof setTimeout> | undefined;
@@ -120,7 +121,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       // not asked while nobody looks, nor while a launch runs
       const found = document.hidden || running.current ? [] : await searchTokens(unread).catch(() => []), sum = found.find((x) => x.mint === unread)?.liquidityUsd ?? null;
       if (!alive) return;
-      if (sum === null) again(n + 1); else setToken((t) => (t?.mint === unread ? { ...t, liquidityUsd: sum } : t));
+      if (sum === null) again(n + 1); else setLate({ mint: unread, usd: sum });
     }, SUM_AGAIN_MS[Math.min(n, SUM_AGAIN_MS.length - 1)]); };
     again(0);
     return () => { alive = false; clearTimeout(timer); };
@@ -151,6 +152,8 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
   // another token is another launch: nothing that was typed for the last one goes into it
   useEffect(() => { setSpread(null); setMaxLev(undefined); setTicked(false); setLp(null); setBuf(amount(DEFAULT_BUFFER)); }, [token?.mint]);
   const spreadBps = spread ?? terms?.spreadBps ?? Number(SPREAD.min);
+  /** the vault that a pool sum read late allows, where it is more than the one on the page and nothing was typed */
+  const allows = token && token.liquidityUsd === null && depth !== null && lpTyped === null ? offeredLiquidity(depth) : 0n, bigger = allows > MIN_LAUNCH_LIQUIDITY ? amount(allows) : undefined;
   const choices: TokenChoices = { spreadBps: BigInt(spreadBps), lpAmount: parseUnits(lp, 6) ?? 0n, bufAmount: parseUnits(buf, 6) ?? 0n, ...(maxLev === undefined ? {} : { maxLevX100: maxLev }) };
   const problems = choiceProblems(choices, wallet.publicKey ? usdcBalance : undefined), short = wallet.publicKey && usdcBalance !== undefined && usdcBalance !== null && usdcBalance < choices.lpAmount + choices.bufAmount;
   const flags = terms?.flags ?? token?.check.flags ?? [];
@@ -267,11 +270,11 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
       {!token && !T.busy && <CreateStart onPick={pick} hasMarket={marketsOn && ((x) => !!marketsOn(x).length)} latest={latest} />}
 
       {token && !other && T.offer?.phase !== "refused" && (
-        <LaunchSettings lockHelp={<Help label="when it comes back">{LOCK_RULE} {lock ? HELD_RULE : STAKE_RULE}</Help>} locks={rules.lock} stakeLocked={lock} named={Object.hasOwn(namedPools(), token.mint)} terms={terms} depthUsd={token.liquidityUsd} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
+        <LaunchSettings lockHelp={<Help label="when it comes back">{LOCK_RULE} {lock ? HELD_RULE : STAKE_RULE}</Help>} locks={rules.lock} stakeLocked={lock} named={Object.hasOwn(namedPools(), token.mint)} terms={terms} depthUsd={depth} bigger={bigger} lp={lp} setLp={setLp} buf={buf} setBuf={setBuf} spreadBps={spreadBps} setSpread={setSpread} maxLevX100={maxLev} setMaxLev={setMaxLev} split={split} busy={T.busy}
           more={<div className="flex flex-col gap-3 border-t border-line pt-3">
             {!T.busy && <Steps steps={steps} at={null} note={null} />}
             {!T.busy && <div data-testid="launch-prompts"><p data-testid="launch-approvals" className="mb-1 text-ink">{approvals} wallet approval{approvals === 1 ? "" : "s"}</p><Approvals lock={lock} newFeed={newFeed} together={together} rent={terms?.status === "unfunded" ? sol(terms.lamports) : ""} symbol={token.symbol} /></div>}
-            <TokenFactsLine token={token} />
+            <TokenFactsLine token={{ ...token, liquidityUsd: depth }} />
           </div>}>
           <Card pad>
             <div className="flex flex-col gap-3">

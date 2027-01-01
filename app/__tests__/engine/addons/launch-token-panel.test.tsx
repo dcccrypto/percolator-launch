@@ -116,17 +116,31 @@ describe("a pool sum the search could not read", () => {
     expect(text("launch-depth-unread")).toBe(words); expect(submit().disabled).toBe(false);
     put("2000"); expect(text("launch-depth-unread")).toBe(words); expect(submit().disabled).toBe(false); // typing more stays the creator's choice
   });
-  it("it is read again while the token stays on the page, and the offer follows it", async () => {
+  it("it is read again while the token stays on the page; the vault stays, and the larger one is offered with a button", async () => {
     const t = token(good, "BONK", "ok"), none = async () => json({ results: [{ ...t, liquidityUsd: null }] }), asked = () => api.mock.calls.filter(([u]) => u.startsWith("/api/lean/tokens")).length;
     await unread(); const first = asked(); searches.push(none, async () => json({ error: "busy" }, 503));
-    await tick(SUM_AGAIN_MS[0]!); expect(asked()).toBe(first + 1); expect(lp()).toBe("100");
-    await tick(SUM_AGAIN_MS[1]!); expect(asked()).toBe(first + 2); expect(lp()).toBe("100");
-    await tick(SUM_AGAIN_MS[2]!); expect(asked()).toBe(first + 3); expect(lp()).toBe("680"); expect(text("launch-depth-unread")).toBeNull();
+    await tick(SUM_AGAIN_MS[0]!); expect(asked()).toBe(first + 1); expect(text("launch-depth-read")).toBeNull();
+    await tick(SUM_AGAIN_MS[1]!); expect(asked()).toBe(first + 2); expect(text("launch-depth-read")).toBeNull();
+    await tick(SUM_AGAIN_MS[2]!); expect(asked()).toBe(first + 3); expect(lp()).toBe("100"); expect(text("launch-depth-unread")).toBeNull();
+    expect(text("launch-depth-read")).toBe("This token's pools have now been read. For them 680 USDC is offered.Use 680 USDC");
     await tick(10 * 60_000); expect(asked()).toBe(first + 3); // read: no more is asked
+    fireEvent.click(screen.getByTestId("launch-depth-read").querySelector("button")!); await tick(1); expect(lp()).toBe("680"); expect(text("launch-depth-read")).toBeNull();
   });
-  it("what was typed stays, and a token that left the page is not asked about", async () => {
+  const sent = () => (h.flow.mock.calls.at(-1)![1] as { choices: { lpAmount: bigint } }).choices.lpAmount;
+  it("a press after the sum arrived sends the vault that the page showed before it", async () => {
+    h.flow.mockReturnValue(new Promise(() => {})); await unread(); const shown = text("launch-pay")!.match(/You pay[\d,]+ USDC/)![0];
+    await tick(SUM_AGAIN_MS[0]!); expect(screen.getByTestId("launch-depth-read")).toBeTruthy(); expect(text("launch-pay")).toContain(shown);
+    fireEvent.click(submit()); await tick(20); expect(sent()).toBe(100n * U);
+  });
+  it("a press while the sum is being asked for: the answer moves no amount of that launch", async () => {
+    h.flow.mockReturnValue(new Promise(() => {})); await unread(); const t = token(good, "BONK", "ok"); let answer!: (r: Response) => void;
+    searches.push(() => new Promise((ok) => { answer = ok; })); await tick(SUM_AGAIN_MS[0]!);
+    fireEvent.click(submit()); await tick(20); answer(json({ results: [t] })); await tick(20);
+    expect(sent()).toBe(100n * U); expect(text("launch-pay")).toContain("Vault100 USDC"); expect(text("launch-depth-read")).toBeNull();
+  });
+  it("what was typed stays and no other vault is offered; a token that left the page is not asked about", async () => {
     const asked = () => api.mock.calls.filter(([u]) => u.startsWith("/api/lean/tokens")).length;
-    await unread(); put("2000"); await tick(SUM_AGAIN_MS[0]!); expect(lp()).toBe("2000"); cleanup();
+    await unread(); put("2000"); await tick(SUM_AGAIN_MS[0]!); expect(lp()).toBe("2000"); expect(text("launch-depth-read")).toBeNull(); cleanup();
     const t = token(good, "BONK", "ok"); await unread(); searches.push(async () => json({ results: [{ ...t, liquidityUsd: null }] }));
     fireEvent.click(screen.getByTestId("launch-change")); await tick(50); const left = asked(); await tick(10 * 60_000); expect(asked()).toBe(left);
   });

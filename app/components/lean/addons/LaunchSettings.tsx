@@ -20,7 +20,7 @@ import { slotsToText } from "@/lib/engine/slot-time";
 import { formatUnits, parseUnits } from "@/lib/engine/units";
 import type { FeedOffer } from "@/lib/feeds/client";
 import { WILD_DAY_SWING, WILD_SPREAD_BPS } from "@/lib/feeds/rules";
-import { Help, Notice, labelCls } from "@/components/lean/kit";
+import { Button, Help, Notice, labelCls } from "@/components/lean/kit";
 import { Dial, nearestStop } from "./Dial";
 
 const field = "block min-h-10 w-full fig rounded-btn bg-transparent text-center text-xl font-semibold focus:outline-none focus-visible:outline-2 focus-visible:outline-act disabled:opacity-60";
@@ -65,6 +65,7 @@ function useSnapped(value: number, sign: string, stops: readonly number[], put: 
 export interface LaunchSettingsProps {
   terms: FeedOffer | null;
   /** dollars in the token's own pools */ depthUsd: number | null;
+  /** a larger vault that a pool sum read late allows: set only by a press on its button */ bigger?: string;
   lp: string; setLp: (v: string) => void;
   buf: string; setBuf: (v: string) => void;
   spreadBps: number; setSpread: (v: number) => void;
@@ -95,7 +96,7 @@ const Tile: FC<{ label: string; help?: ReactNode; helpAlign?: "left" | "right"; 
 );
 const big = "fig mt-1 text-price font-semibold text-ink";
 
-export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, named, children, more, locks, stakeLocked = false, lockHelp }) => {
+export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, bigger, lp, setLp, buf, setBuf, spreadBps, setSpread, maxLevX100, setMaxLev, split, busy, named, children, more, locks, stakeLocked = false, lockHelp }) => {
   const lpAtoms = parseUnits(lp, 6) ?? 0n, dials = launchDials(maxLevX100), steps = leverageSteps(dials), reach = leverageFor(lpAtoms, dials), next = steps.find((s) => s.from > lpAtoms), trades = stepsUp(lpAtoms, dials);
   const most = terms ? (terms.oiCapUsd * Number(CAP_SHARE_BPS)) / 10_000 : null, side = most === null ? null : Math.min(most, Number(poolRoom(lpAtoms)) / 1e6);
   const money = split ? openMoney(EXAMPLE_OPEN, BigInt(spreadBps), split) : null;
@@ -117,6 +118,12 @@ export const LaunchSettings: FC<LaunchSettingsProps> = ({ terms, depthUsd, lp, s
       </div>
       {/* its place is kept also while there is nothing to warn of: nothing moves when it comes under a hand that turns the dial */}
       {depthUsd === null && !busy && <p data-testid="launch-depth-unread" role="note" className="mt-3 text-warn">What this token&apos;s pools hold could not be read, so {Number(MIN_LAUNCH_LIQUIDITY / U)} USDC is offered. With more than they can carry, a stranger can push the price and take from your vault.</p>}
+      {bigger && !busy && (
+        <div data-testid="launch-depth-read" role="status" className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-ink">This token&apos;s pools have now been read. For them {grouped(bigger)} USDC is offered.</p>
+          <Button onClick={() => setLp(bigger)}>Use {grouped(bigger)} USDC</Button>
+        </div>
+      )}
       {pays !== undefined && !busy && <p data-testid={thin ? "launch-thin" : undefined} role={thin ? "note" : undefined} aria-hidden={thin ? undefined : true} className={`mt-3 text-warn ${thin ? "" : "invisible"}`}>Too much for this token: above {dollars(pays)} a stranger can push its price and take from your vault (the coin's creator from {dollars(depthUsd! * CREATOR_PUSH_SHARE)}).</p>}
     </>
   );
