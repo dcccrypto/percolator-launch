@@ -94,12 +94,12 @@ export default function LeanStake() {
   // /stake?market=<address> opens that fund: the link after a launch and "Stake" on the market page
   const [linked, setLinked] = useState<string | null>(null);
   useEffect(() => { const m = new URLSearchParams(window.location.search).get("market"); if (m) { setLinked(m); setOpen(m); } }, []);
-  const close = () => { setOpen(null); if (linked) { setLinked(null); window.history.replaceState(null, "", window.location.pathname); } };
+  const close = () => { setOpen(null); if (linked) { setLinked(null); const u = new URL(window.location.href); u.searchParams.delete("market"); window.history.replaceState(null, "", u.pathname + u.search); } };
   const missing = !!linked && !!rows && !rows.some((r) => r.id === linked);
   const [q, setQ] = useState(""), sought = q.trim().toLowerCase();
   const found = sought ? rows?.filter((r) => [r.name, r.id, r.mint ?? ""].some((x) => x.toLowerCase().includes(sought))) : undefined;
-  // what a stake is paid from: the fund's share of the fee, which is taken on opening alone
-  const feeBps = chosen?.it.margins?.tradeFeeBps, shareBps = chosen?.v.shareBps, perThousand = feeBps && shareBps && !chosen?.ended ? (((1_000_000_000n * feeBps) / 10_000n) * shareBps) / 10_000n : null;
+  // what a stake is paid from: the fund's share of the fees of an opening. Nothing on a close; on an opening the fee is taken twice, from the trader and from the vault on the other side (explain.ts openMoney)
+  const feeBps = chosen?.it.margins?.tradeFeeBps, shareBps = chosen?.v.shareBps, perThousand = feeBps && shareBps && !chosen?.ended ? ((2n * ((1_000_000_000n * feeBps) / 10_000n)) * shareBps) / 10_000n : null;
   const others = (k: string) => { const it = items?.find((x) => x.address.toBase58() === k); return !!it && othersMarket(wallet, it.creator, it.lpAuth ?? it.trading?.lpAuth); };
   // a fund with less than a cent in it, and nothing of this wallet's, waits behind a press under the list. Where all of them are like that there is nothing to put aside
   const [small, setSmall] = useState(false), full = rows?.filter((r) => r.v.money >= CENT || (r.mine ?? 0n) > 0n), away = rows && full!.length ? rows.length - full!.length : 0;

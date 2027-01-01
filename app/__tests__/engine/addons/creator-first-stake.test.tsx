@@ -7,6 +7,7 @@ import { Keypair, PublicKey } from "@solana/web3.js";
 import { MODULE_INS_RECEIPT_SIZE, PORTFOLIO_SIZE } from "@percolator/lean";
 import { tradingStateOf } from "@/lib/engine/addons/views/enable";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
+import { openMoney } from "@/lib/engine/addons/token-launch/explain";
 import { fixtureLimits } from "./limits-fixture";
 
 const h = vi.hoisted(() => ({ items: [] as unknown[], funds: [] as unknown[], stakes: [] as unknown[], unread: 0 }));
@@ -60,18 +61,18 @@ describe("/stake", () => {
     fireEvent.change(box, { target: { value: "" } }); expect(rows()).toEqual([one.toBase58()]);
   });
   it("opens the fund that its address names, and closing takes it out of the address", async () => {
-    window.history.replaceState(null, "", `/stake?market=${two.toBase58()}`); wrap(<LeanStake />);
+    window.history.replaceState(null, "", `/stake?x=1&market=${two.toBase58()}`); wrap(<LeanStake />);
     await waitFor(() => expect(text("fund-box")).toContain("NEET insurance fund"));
-    fireEvent.keyDown(screen.getByTestId("fund-box"), { key: "Escape" }); await waitFor(() => expect(screen.queryByTestId("fund-box")).toBeNull()); expect(window.location.search).toBe("");
+    fireEvent.keyDown(screen.getByTestId("fund-box"), { key: "Escape" }); await waitFor(() => expect(screen.queryByTestId("fund-box")).toBeNull()); expect(window.location.search).toBe("?x=1");
   });
   it("an address with no fund says so; one that could not be read says that", async () => {
     window.history.replaceState(null, "", `/stake?market=${key().toBase58()}`); wrap(<LeanStake />);
     await waitFor(() => expect(text("stake-no-fund")).toBe("No insurance fund is found at the address in this link.")); expect(screen.queryByTestId("fund-box")).toBeNull(); cleanup();
     h.unread = 1; wrap(<LeanStake />); await waitFor(() => expect(text("stake-no-fund")).toBe("The fund in this link could not be read. Trying again."));
   });
-  it("the box says what a holder gets: the share of the fee on what traders open", async () => {
+  it("the box says what a holder gets: the share of both fees of what traders open, the trader's and the vault's", async () => {
     window.history.replaceState(null, "", `/stake?market=${one.toBase58()}`); wrap(<LeanStake />);
-    await waitFor(() => expect(text("fund-gets")).toBe("16% of trading fees: about $0.16 for each $1,000 traders open, shared by all stakers."));
+    await waitFor(() => expect(text("fund-gets")).toBe("16% of trading fees: about $0.32 for each $1,000 traders open, shared by all stakers."));
   });
 });
 
@@ -107,5 +108,11 @@ describe("the ways in", () => {
   it("names the SOL before a first order: what the wallet must hold, then what comes back", () => {
     ticket(item(one)); fireEvent.change(screen.getByTestId("seat-money"), { target: { value: "50" } });
     expect(text("seat-rent")).toBe(`Your wallet needs ${needs(PORTFOLIO_SIZE)} SOL. About 0.009 SOL of it is used, most of it comes back`);
+  });
+});
+
+describe("the figure for stakers", () => {
+  it("is the fund's part in what Details count for one opening", () => {
+    expect(openMoney(1_000n * U, 0n, { protocolBps: 2_000n, bufferBps: 1_600n, liquidityBps: 4_800n }).buffer).toBe(320_000n); // the same $0.32 as the stake box says
   });
 });
