@@ -21,7 +21,7 @@ vi.mock("@/hooks/lean/addons/useMarketNames", async (o) => ({ ...(await o<object
 vi.mock("@/components/lean/app/LeanAppProvider", async (o) => ({
   ...(await o<object>()),
   useLeanApp: () => ({ adapter: {}, info: { quoteDecimals: 6 }, error: null, connection: {}, addons: { loaded: true, caps: {}, ctx: null, error: null } }),
-  useLeanMarkets: () => ({ items: h.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null, lpResults: [], pressCount: 0 }),
+  useLeanMarkets: () => ({ items: h.items, busy: null, status: null, actionError: null, loaded: true, addonsError: null, error: null, lpResults: [], pressCount: 0, enableTrading: () => {} }),
   useLeanAccount: () => ({ actions: { busy: null }, wallet: h.wallet, quoteDecimals: 6, vault: null, account: null }),
 }));
 import LeanCreatorMarket, { Result } from "@/components/lean/app/pages/LeanCreatorMarket";
@@ -30,11 +30,11 @@ import { fixtureLimits } from "../engine/addons/limits-fixture";
 let n = 0;
 const row = (trader: string, side: string, price: number, hours: number) => ({ slab_address: h.id, trader, side, size: "10000000", price, fee: 0, tx_signature: `s${++n}`, leg_index: 0, is_liquidation: false, created_at: new Date(Date.now() - hours * HOUR).toISOString(), kind: "trade" });
 /** `open`: units long that the chain says traders hold; the vault holds $10,000, its owner put $9,000 in */
-const show = async (status: number, open: bigint, trades: () => object[]) => {
+const show = async (status: number, open: bigint, trades: () => object[], /** more of the market */ more: (me: unknown) => object = () => ({})) => {
   const at = Keypair.generate().publicKey, me = Keypair.generate().publicKey, lp = Keypair.generate().publicKey; h.id = at.toBase58(); h.wallet = me; h.trades = trades();
   h.events = [{ kind: "collateral_deposit", subject: lp.toBase58(), amount: `${9_000n * U}`, signature: "d", slab_address: null, actor: me.toBase58(), detail: {} }];
   const limitsInput = { ...fixtureLimits, cfg: { ...fixtureLimits.cfg, lpAuth: me, lpPortfolio: lp, rcLong: open }, lpSigned: -open, market: { ...fixtureLimits.market, status, oiLong: open, oiShort: open } };
-  h.items = [{ address: at, label: "AAA", asset: "AAA", markPrice: 100n * U, unitExp: 0, funding: { kind: "none" }, relayCfg: null, limits: null, limitsInput, riskCfg: Keypair.generate().publicKey, lpAuth: me, position: null, nowSlot: 1n, status, baseListed: true, halted: false }];
+  h.items = [{ address: at, label: "AAA", asset: "AAA", markPrice: 100n * U, unitExp: 0, funding: { kind: "none" }, relayCfg: null, limits: null, limitsInput, riskCfg: Keypair.generate().publicKey, lpAuth: me, position: null, nowSlot: 1n, status, baseListed: true, halted: false, ...more(me) }];
   render(<SWRConfig value={{ provider: () => new Map() }}><LeanCreatorMarket /></SWRConfig>); await screen.findByTestId("creator-result"); await act(async () => { await new Promise((r) => setTimeout(r, 120)); });
 };
 const text = (id: string) => screen.getByTestId(id).textContent;
@@ -56,6 +56,12 @@ it("the other figures are as before: the vault, what was put in and taken out, i
   await show(0, 10n * U, () => [row("A", "long", 100, 5)]);
   expect([text("creator-result-worth"), text("creator-result-put"), text("creator-result-taken")].join()).toMatch(/^\$10,000\.00,.*\$9,000\.00,.*\$0\.00$/);
   expect([text("creator-long"), text("creator-short")].join()).toMatch(/\$1,000\.00,.*\$0\.00$/); expect([text("pool-risk-up"), text("pool-risk-down")]).toEqual(["$100.00", "$100.00"]); expect(text("creator-pool")).toMatch(/^Vault\$10,000\.00/);
+});
+it("an emptied vault: the box that opens the market again, and once its closing date has come only that it has closed", async () => {
+  for (const [now, box] of [[4n, true], [5n, false]] as const) {
+    await show(0, 0n, () => [], (me) => ({ creator: me, trading: { stage: "no-liquidity", lpEquity: 0n, lpAuth: me }, lock: { end: 5n, now } })); const said = text("creator-stage")!;
+    expect([/open the market again/.test(said), said.includes("This market has closed, and its vault is empty")]).toEqual([box, !box]); cleanup();
+  }
 });
 it("nobody holds a position: that is said from the chain, not from the trades", async () => { await show(0, 0n, () => [row("A", "long", 100, 5)]); expect(text("creator-against")).toMatch(/Nobody holds a position now\./); });
 

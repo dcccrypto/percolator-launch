@@ -105,6 +105,11 @@ describe("the Market limits read takes the one controller of the market's creato
     expect(it0.limits).not.toBeNull();
     expect(it0.trading?.stage).toBe("ready");
   });
+  it("a pool with a closing date carries the chain's clock of this read; one without a notice does not ask for it", async () => {
+    addRecord(P.creator); const cfg = addCfg(P.creator), row = rows.find((r) => r.key.equals(cfg))!, end = (v: bigint) => { row.data[6] |= 0x80; row.data.writeBigUInt64LE(v, 200); row.data.writeBigUInt64LE(0x31765f4b434f4c50n, 216); row.data.writeBigUInt64LE(0xd3a97c1e5b60f284n, 224); };
+    end(1_799_000_000n); expect((await itemOf()).lock).toEqual({ end: 1_799_000_000n, now: 1_800_000_000n });
+    invalidateReads(); end(0xffffffffffffffffn); expect((await itemOf()).lock).toEqual({ end: null });
+  });
   it("a cfg that names the market from another address is not looked at, whether it is listed before or after the creator's", async () => {
     for (const first of [true, false]) {
       W = world(); invalidateReads(); addRecord(P.creator);

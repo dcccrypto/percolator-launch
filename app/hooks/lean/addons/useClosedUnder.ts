@@ -11,6 +11,7 @@ import { closeLineOf, type MarketItem } from "@/lib/engine/addons/views/read";
 import { closedUnder, heldOf, wasCut, type Closed } from "@/lib/engine/addons/seat/entry";
 import { ordered } from "@/lib/engine/addons/seat/deposit-note";
 import { underText } from "@/lib/engine/addons/seat/words";
+import { closingOf } from "@/lib/engine/addons/views/lock";
 import type { Per } from "@/lib/engine/per-token";
 
 export interface ClosedHere { it: MarketItem; under: Closed }
@@ -42,4 +43,4 @@ export function useReadCloses(): [(sig: string) => boolean, (sig: string) => voi
 }
 
 /** the order box's sentence for it */
-export const underLine = (it: MarketItem, u: Closed, per: Per): string => underText(u, closeLineOf({ ...it, bySeat: true }), per, it.asset ?? "units");
+export const underLine = (it: MarketItem, u: Closed, per: Per): string => underText(u, closeLineOf({ ...it, bySeat: true }), per, it.asset ?? "units", closingOf(it));

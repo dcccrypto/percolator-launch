@@ -62,6 +62,9 @@ describe("a deposit with an order, on a pool with a date", () => {
   it("an answer without the time of the chain: nothing is sent, and that is said", async () => {
     node.now = null; const s = await press({ end: END, now: END - 10n }); nothingMoved(); expect(s.text).toMatch(/could not be read, so nothing was sent/);
   });
+  it("the list says already that the date has come: nothing goes in, and the chain is not asked again", async () => {
+    const s = await press({ end: END, now: END }); nothingMoved(); expect(s.tone).toBe("bad"); expect(s.text).toMatch(/^This market closed on /); expect(node.asked).toBe(0);
+  });
   it("before the date it goes", async () => { node.now = END - 1n; await press({ end: END, now: END - 10n }); expect(m.planEnter).toHaveBeenCalledTimes(1); expect(m.seatOrder).toHaveBeenCalledTimes(1); });
   it("beside a build from before the lock it goes", async () => { node.space = 188_197; await press({ end: END, now: null }); expect(m.planEnter).toHaveBeenCalledTimes(1); });
   it.each([["no notice", { end: null }], ["no lock", undefined]])("with %s the date is not asked for, and it goes", async (_, lock) => {

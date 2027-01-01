@@ -7,7 +7,7 @@
 import { perEightHours } from "@/lib/engine/slot-time";
 import { useMemo, type FC } from "react";
 import type { PublicKey } from "@solana/web3.js";
-import { marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
+import { isOver, marketGroup, type MarketGroup } from "@/lib/engine/addons/views/market-order";
 import { drawn } from "@/lib/engine/addons/views/known-names";
 import { feedUnchecked, listIncomplete, type MarketItem, sameRead, asideOf } from "@/lib/engine/addons/views/read";
 import { openBlockLine } from "@/lib/engine/addons/views/user-price";
@@ -43,7 +43,7 @@ export const StatusBadge: FC<{ it: MarketItem }> = ({ it }) => {
   const s = statusOf(it);
   const color = s.group === "live" ? (it.halted || openBlockLine(it) ? "var(--warning)" : "var(--long)") : s.group === "pending" ? "var(--text-secondary)" : "var(--text-dim)";
   return (
-    <span data-testid="market-status" data-group={s.group} className="inline-flex items-center gap-1.5 text-label" style={{ color }} title={it.trading ? stageLine(it.trading) : undefined}>
+    <span data-testid="market-status" data-group={s.group} className="inline-flex items-center gap-1.5 text-label" style={{ color }} title={it.trading ? stageLine(it.trading, isOver(it)) : undefined}>
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: color }} />{s.text}
     </span>
   );

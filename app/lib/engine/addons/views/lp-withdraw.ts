@@ -29,7 +29,7 @@ import { parseOwnedRiskCfg } from "./rc";
 import { ALONE, freeing, readCrowd, wayOf, type By } from "../held";
 import { poolOf } from "../seat/read";
 import { endSlots } from "../seat/way-out";
-import { LOCK_START, START_BACK, START_STAYS, START_UNREAD, freeOf, startStays, NO_CLOSE_BUTTON } from "./start-money";
+import { LOCK_START, START_BACK, START_STAYS, START_UNREAD, freeOf, startStays } from "./start-money";
 import { clockSecs, lockDate, lockOf, noticeIx } from "./lock";
 import { lockThere } from "./programs-now";
 
@@ -101,9 +101,11 @@ export async function readLiquidity(ctx: AddonsContext, a: { cfgAddress: PublicK
     destToken: dest, destExists: !!destInfo && destInfo.data.length >= 72 && !destInfo.owner.equals(SystemProgram.programId), destBalance: tokenBalanceOf(destInfo ?? null), cfg,
   };
 }
+/** what others left open in a market that has ended, and no vault money to take out with it: settled on its own, so that who else has money there gets it */
+const alone = (st: Partial<Pick<LiquidityState, "settles" | "status" | "book">>): boolean => st.status === STATUS.WINDDOWN && (st.settles ?? 0) > 0 && !!st.book && st.book.capital === 0n;
 /** what the page offers for it, the next one first: `settle` as often as somebody is left, `end` once a day has gone by without a price */
 export type LpStep = "end" | "settle" | "withdraw";
-export const lpWays = (st: Pick<LiquidityState, "locked" | "left" | "end" | "book" | "by" | "lock">): LpStep[] => (st.lock && !st.lock.ended ? [] : [...(st.end === 0n ? ["end" as const] : []), ...(st.left > 0 ? ["settle" as const] : !st.locked && !!st.book && st.book.capital > 0n ? ["withdraw" as const] : [])]);
+export const lpWays = (st: Pick<LiquidityState, "locked" | "left" | "end" | "book" | "by" | "lock"> & Partial<Pick<LiquidityState, "settles" | "status">>): LpStep[] => (st.lock && !st.lock.ended ? (st.end === 0n ? ["end"] : []) : [...(st.end === 0n ? ["end" as const] : []), ...(st.left > 0 || alone(st) ? ["settle" as const] : !st.locked && !!st.book && st.book.capital > 0n ? ["withdraw" as const] : [])]);
 
 /**
  * The ONE instruction list of a withdrawal: the wallet's USDC account created if missing (idempotent), the liquidity's own positions brought up to date (Core wants that in the
@@ -344,15 +346,16 @@ export async function withdrawPress(d: AddonFlowDeps, a: { cfgAddress: PublicKey
 
 // ------------------------------------------------------------------ what the page says about the lock
 /** one plain line on whether the liquidity is held back right now, and when that ends */
-export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & Partial<Pick<LiquidityState, "by" | "left" | "settles" | "lock">>): string {
+export function lockLine(st: Pick<LiquidityState, "locked" | "status"> & Partial<Pick<LiquidityState, "by" | "left" | "settles" | "lock" | "book">>): string {
   if (st.lock && !st.lock.ended) return st.lock.end === null ? "Locked: you can take nothing out until 7 days after you give public notice." : `Notice given. You can take nothing out before ${lockDate(st.lock.end)}.`;
   const n = (st.left ?? 0) + (st.settles ?? 0), many = `Settle them first, up to ${ALONE} at a time. Then all of it is free.`;
   if (st.status === null) return "This market is closed. A press tests the withdrawal first and says what the network answers.";
   if (st.by === "unread") return "Not everybody's position here could be read, so it is not known yet what is free. This page looks again in a minute.";
   if (st.left) return st.status === STATUS.ACTIVE ? `Nobody has a position here any more, but ${n} finished ones are still on the books. ${many}` : `This market is ending, and your vault is cover for ${n} positions that others left open. ${many}`;
   if (st.locked && st.by === "keeper") return "Held back by a position whose owner owes more than they have. It frees within minutes, once that position is closed.";
-  if (st.locked && st.lock) return `Held back while anyone has an open position here. Trading has ended, so no new ones open. It frees when these are closed: ${NO_CLOSE_BUTTON}.`;
+  if (st.locked && st.lock) return `Held back while anyone has an open position here. Trading has ended, so no new ones open. It frees when these are closed. Anybody may close them now. The button for it is here while there is one that it can close.`;
   if (st.locked) return "Held back while anyone has an open position here, however small. There is no time limit: it frees within minutes of the last one closing.";
+  if (alone(st)) return `This market is ending and this vault is empty. ${st.settles === 1 ? "One position that somebody left open is" : `${st.settles} positions that others left open are`} still to be settled. Anybody may do it.`;
   if (st.settles && st.status !== STATUS.ACTIVE) return "This market is ending. What others left open is settled with your withdrawal.";
   if (st.status !== STATUS.ACTIVE) return st.by === null ? "This market is ending. All of the vault is free." : "This market is ending. Part of the vault can stay as cover until its positions are settled.";
   if (st.lock) return "Trading has ended here and nobody has a position. All of the vault is free.";

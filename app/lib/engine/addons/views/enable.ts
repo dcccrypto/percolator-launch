@@ -114,11 +114,11 @@ export const tradingStateOf = (a: { cfg: Pick<RiskCfg, "lpAuth"> | null; lpEquit
   !a.cfg ? { stage: "no-risk", lpEquity: 0n, lpAuth: null } : { stage: a.lpEquity >= MIN_LIQUIDITY ? "ready" : "no-liquidity", lpEquity: a.lpEquity, ...(a.lpGain ? { lpGain: true } : {}), lpAuth: a.cfg.lpAuth };
 /** why Buy / Sell are off (null = on). `undefined` = a market that has no setup of ours to wait for (base deployment markets). */
 export const tradeBlockReason = (t: TradingState | null | undefined): string | null => (!t || t.stage === "ready" ? null : t.stage === "no-risk" ? "This market is not open for trading yet." : "This market's vault is empty right now.");
-export const stageLine = (t: TradingState): string => {
+export const stageLine = (t: TradingState, /** nobody opens there again, also with money in the vault (market-order.ts isOver) */ closed = false): string => {
   switch (t.stage) {
-    case "no-risk": return "Not open yet";
-    case "no-liquidity": return "Empty vault: add to it to open the market again";
-    case "ready": return `Open. Vault ${usdc(t.lpEquity)}`;
+    case "no-risk": return closed ? "This market has closed" : "Not open yet";
+    case "no-liquidity": return closed ? "This market has closed, and its vault is empty" : "Empty vault: add to it to open the market again";
+    case "ready": return `${closed ? "This market has closed" : "Open"}. Vault ${usdc(t.lpEquity)}`;
   }
 };
 
