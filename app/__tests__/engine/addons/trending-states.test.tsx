@@ -27,6 +27,17 @@ describe("the trending card has words for every state", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({ results: [] }))); show({ compact: true });
     expect((await screen.findByTestId("trending-empty")).textContent).toContain("You can still search for one above."); expect(launch()).toBeNull();
   });
+  it("when not every token could be checked it does not say that none is open", async () => {
+    const words = "Not all trending tokens could be checked just now, so there is none to show yet.";
+    for (const [results, has] of [[[], false], [[token], true]] as const) {
+      vi.stubGlobal("fetch", vi.fn(async () => json({ results, unchecked: true }))); show({ has });
+      expect((await screen.findByTestId("trending-empty")).textContent).toBe(words); expect(launch()).toBe("/create"); cleanup();
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => json({ results: [], unchecked: true }))); show({ compact: true });
+    expect((await screen.findByTestId("trending-empty")).textContent).toBe(`${words} You can still search for one above.`); cleanup();
+    vi.stubGlobal("fetch", vi.fn(async () => json({ results: [token], unchecked: true }))); show();
+    expect(await screen.findByTestId(`trending-${mint}`)).toBeTruthy(); expect(screen.queryByTestId("trending-empty")).toBeNull();
+  });
   it("when it could not be loaded, and Try again asks again", async () => {
     for (const bad of [() => json({ error: "Not available right now." }, 503), () => { throw new TypeError("network"); }, () => json({ nonsense: true })]) {
       const f = vi.fn(async () => bad() as Response); vi.stubGlobal("fetch", f); show();

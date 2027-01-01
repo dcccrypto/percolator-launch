@@ -82,4 +82,18 @@ describe("trending tokens further down the list", () => {
     const r = await qualifyingTokens(RULES.devnet, w.fetch, NOW, async () => { asked++; throw new Error("no node"); }, new Set());
     expect(r).toEqual([]); expect(r.partial).toBe(true); expect(asked).toBeLessThanOrEqual(32); expect(askedOf().size).toBe(16); expect(r.unchecked!.length).toBe(40);
   });
+  it("says so when it goes past the first part, and only then", async () => {
+    for (let i = 0; i < 40; i++) good(`G${i}`);
+    const far = vi.fn(), look = qualifyingTokens as unknown as (...a: unknown[]) => Promise<unknown>;
+    await look(RULES.devnet, w.fetch, NOW, undefined, new Set(), far); expect(far).not.toHaveBeenCalled();
+    resetCollectCache(); w = new World(); const withFeed = Array.from({ length: 16 }, (_, i) => good(`F${i}`)); good("N");
+    await look(RULES.devnet, w.fetch, NOW, undefined, new Set(withFeed), far); expect(far).toHaveBeenCalled();
+  });
+  it("asks no further when not one token of a part could be checked", async () => {
+    for (let i = 0; i < 40; i++) good(`G${i}`);
+    const pools = new Set<string>();
+    const f = (async (url: string, init?: RequestInit) => { if (!String(url).includes("dexscreener")) return w.fetch(url as never, init as never); pools.add(String(url).split("/").pop()!); return new Response("no", { status: 502 }); }) as typeof w.fetch;
+    const r = await qualifyingTokens(RULES.devnet, f, NOW, undefined, new Set());
+    expect(r).toEqual([]); expect(r.unchecked!.length).toBe(40); expect(pools.size).toBe(16);
+  });
 });
