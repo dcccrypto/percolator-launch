@@ -35,7 +35,7 @@ import { MarketInfo } from "../trade/MarketInfo";
 import { OpeningLine, OpeningTicket, openingLine } from "../trade/OpeningTicket";
 import { useTradePage } from "../trade/page";
 import { TERMINAL, TradeFrame } from "../trade/TradeFrame";
-import { DeploymentGate, Retrying } from "../ui";
+import { DeploymentGate, LookNote, Retrying } from "../ui";
 import { setShellStatus } from "../../shell/status";
 import { Onboard } from "../start/Onboard";
 import { countStep } from "@/lib/obs/steps";
@@ -51,8 +51,9 @@ const Pad: FC<{ children: ReactNode }> = ({ children }) => <div className="mx-au
 const noted = (x: MarketItem): MarketItem => (x.bySeat && x.priceCheck === "far" ? { ...x, priceCheck: undefined } : x);
 
 /** what has to be read before money is lost, over the chart. Nothing to say: nothing stands there */
-const Notices: FC<{ it: MarketItem; away: boolean; /** on a wide screen they stand in the bar, beside the name */ flags: boolean; /** the closing date, and the close of what is left after it */ closing: ReactNode }> = ({ it, away, flags, closing }) => (
+const Notices: FC<{ /** the market is being read anew: how old what stands here is */ old: ReactNode; it: MarketItem; away: boolean; /** on a wide screen they stand in the bar, beside the name */ flags: boolean; /** the closing date, and the close of what is left after it */ closing: ReactNode }> = ({ old, it, away, flags, closing }) => (
   <div className="flex max-h-[30%] shrink-0 flex-col gap-1 overflow-y-auto empty:hidden max-md:bg-panel max-md:px-2">
+    {old}
     {closing}
     {isMarketStale(it)
       ? <Notice tone="warn" testid="lean-paused">{staleLine(it)}</Notice>
@@ -102,7 +103,7 @@ const Terminal: FC<{ page: Page; it: MarketItem; /** nothing of this market was 
   useEffect(() => { if (good) setClosing(false); }, [good]);
   // one position has one number on this page: the list, the table and the order box show the row's
   const mineHere = held.rows?.find((r) => r.key === key), worthKey = held.rows?.map((r) => `${r.key}:${r.notional}`).join() ?? "", worth = useMemo(() => new Map((held.rows ?? []).map((r) => [r.key, r.notional])), [worthKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices it={it} away={seat.lane.away} flags={phone} closing={<ClosingNotice it={it} wallet={!!wallet} busy={!!m.busy} onClose={m.closeLeft} />} />;
+  const shown = { it: drawn(it), all: m.ordered.map(drawn), live: live.map(drawn) }, bar = { it: shown.it, list: shown.live, all: shown.all, wallet: w.publicKey ?? null, nameOf, worth }, notices = <Notices old={page.hold ? <LookNote m={{ ...m, failing: true }} /> : null} it={it} away={seat.lane.away} flags={phone} closing={<ClosingNotice it={it} wallet={!!wallet} busy={!!m.busy} onClose={m.closeLeft} />} />;
   const other = it.bySeat ? roomElsewhere(it, m.ordered, seat.lane, buys) : null;
   const ticket = wait ? <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1"><OpeningTicket it={it} buys={buys} line={wait} /></div> : (
     <div id="order" data-testid="lean-trade-side" className="flex min-w-0 flex-col gap-1">
@@ -134,7 +135,7 @@ const Terminal: FC<{ page: Page; it: MarketItem; /** nothing of this market was 
 };
 
 export default function LeanTrade({ market: marketProp }: { market?: string }) {
-  const page = useTradePage(marketProp), { app, m, valid, want, unanswered, it, opening, own, late, there, lookOnly, name } = page;
+  const page = useTradePage(marketProp), { app, m, valid, want, unanswered, it, opening, own, late, there, lookOnly, hold, name } = page;
   const shows = !!it;
   useEffect(() => { if (shows) countStep("market_opened"); }, [shows]);
 
@@ -142,8 +143,9 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
     <div data-testid="lean-trade-page" data-engine="lean" className={TERMINAL}>
       {/* the market's name and price sit in the bar; the page still needs one heading for screen readers */}
       <h1 className="sr-only">{`${name} perpetual`}</h1>
-      <DeploymentGate error={lookOnly && it ? null : app.error} ready={!!app.adapter || (lookOnly && !!it)} loading={unanswered ? <><Over><Retrying error="" testid="lean-trade-retrying" /></Over><TradeFrame /></> : <TradeFrame />}>
+      <DeploymentGate error={hold || (lookOnly && it) ? null : app.error} ready={!!app.adapter || !!hold || (lookOnly && !!it)} loading={unanswered ? <><Over><Retrying error="" testid="lean-trade-retrying" /></Over><TradeFrame /></> : <TradeFrame />}>
         {valid === undefined ? <Pad><Empty testid="lean-trade-bad-address" title="That is not a market address." action={<ButtonLink kind="act" href="/markets">Browse markets</ButtonLink>} /></Pad>
+          : hold ? <Terminal page={page} it={hold} />
           : lookOnly && it ? <Pad><LookMarket it={page.drawn(it)} name={name} m={m} /></Pad>
           : it === undefined ? <>{m.error ? <Over><Retrying error={m.error} testid="lean-trade-retrying" /></Over> : null}<TradeFrame /></>
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want) || there === "unread") ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>

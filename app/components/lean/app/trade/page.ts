@@ -17,6 +17,7 @@ import { isMarketStale } from "@/lib/engine/addons/views/market-stale";
 import { MAX_TOTAL_AGE_MS } from "@/lib/engine/snapshot";
 import { opensOn, tradesNow } from "@/lib/engine/market-heads";
 import { saidEarly } from "@/lib/engine/early-paint";
+import { lookOnly as toLookAt } from "@/lib/engine/first-look";
 import { useSide } from "./side";
 import { useTypedOwner } from "@/hooks/lean/useTypedAmount";
 import { useLeanAccount, useLeanApp } from "../LeanAppProvider";
@@ -63,6 +64,9 @@ function useAt(ctx: AddonsContext | null, address: string | null): There | "unre
   return r.data ?? (!ctx ? null : r.error ? "unread" : undefined);
 }
 
+/** a page that stands stays this long while its market is read anew (a wallet has just connected, or the first list has got too old before the live one is here): an open order sheet and what was typed stay. After that the market is shown to look at only */
+export const HOLD_MS = 20_000;
+
 /** an adapter that is not there this long after the page started is not coming soon */
 const UNANSWERED_MS = 2_000;
 const useAfter = (on: boolean, ms: number): boolean => {
@@ -98,10 +102,14 @@ export function useTradePage(marketProp?: string) {
   // a saved copy in place of the live market, because a read was refused or not answered or the list is old: the market is shown, with no ticket (nothing is sized or signed from
   // it). A market the live list has keeps its ticket whatever else was refused. "not answered": the RPC client tries a refused read again for half a minute before there is an error
   const lookOnly = !!m.isEarly && !(!!it && m.fromLive(it)) && (!!app.error || !!m.failing || unanswered || (m.earlyAt !== undefined && Date.now() - m.earlyAt >= MAX_TOTAL_AGE_MS));
+  // the market this page stands with, in place of none at all or of one to look at only. It says nothing about the wallet, and the desk below gets no market meanwhile: nothing can be ordered from it
+  const stood = useRef<MarketItem | null>(null), gap = it === undefined || (lookOnly && !!it); if (!gap) stood.current = it ?? null;
+  const same = gap && !!stood.current && (want ?? stood.current.address.toBase58()) === stood.current.address.toBase58(), tooLong = useAfter(same, HOLD_MS);
+  const hold = useMemo(() => (same && !tooLong ? toLookAt([it ?? stood.current!])[0]! : null), [same, tooLong, it]);
   const seen = it ? it.address.toBase58() : null, settled = !!it && tradesNow(it);
   useEffect(() => { if (!valid && !opened && seen && (settled || typedFor === seen)) setOpened(seen); }, [valid, opened, seen, settled, typedFor]);
   const [side, setSide] = useSide(seen, valid || !typedFor ? path : null), buys = side === "long", setBuys = (b: boolean) => { setSide(b ? "long" : "short"); if (!valid && seen) setOpened(seen); }; // a side is chosen for the market on screen
-  const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, lookOnly ? null : it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
+  const acct = useLeanAccount(), seat = useSeat(app.addons.ctx, lookOnly || hold ? null : it ?? null, () => Promise.all([m.refresh(), acct.refresh()]));
   const row = usePositions().rows?.find((r) => r.key === it?.address.toBase58()), entry = row?.entry ?? null;
   // a market made a moment ago is in the list before its pool is (just-launched.ts): it is looked for until the pool is there too
   const looking = useLookFor(want && (it === null || it?.trading?.stage === "no-risk") ? want : null, m.look ?? m.refresh);
@@ -115,8 +123,8 @@ export function useTradePage(marketProp?: string) {
   const own = !!it?.opening, unlisted = it === null && !!want && (there === "new" || (there === null && looking)), known = unlisted ? named(want!) : null, token = known?.name === NAMELESS || known?.name === UNNAMED ? null : known;
   const opening = useMemo(() => (own ? it! : unlisted ? openingItem(new PublicKey(want!), { label: token?.name ?? shortKey(want!), asset: token?.name ?? null, ...(token?.mint ? { mint: token.mint, unitExp: token.per === 1n ? -6 : token.per === 1_000n ? -9 : token.per === 1_000_000n ? -12 : null } : {}) }) : null), [own, it, unlisted, want, token?.name, token?.mint, token?.per]); // eslint-disable-line react-hooks/exhaustive-deps
   const late = useAfter(!!opening, OPENING_LATE_MS);
-  const name = it ? nameOf(it) : opening ? opening.label : want ? shortKey(want) : "Trade";
+  const name = it ? nameOf(it) : hold ? nameOf(hold) : opening ? opening.label : want ? shortKey(want) : "Trade";
   const liveOf = useLivePrices(it ? [it] : []), now = it ? liveOf(it) : undefined, title = it && now ? `${name} ${tokenPxText(now.px, tokensPer(it))} | Percolator` : null;
   useEffect(() => { if (title) document.title = title; }, [title]);
-  return { app, m, w, valid, want, unanswered, it, opening, own, late, there, lookOnly, buys, setBuys, seat, row, entry, looking, live, name, nameOf, drawn, now };
+  return { app, m, w, valid, want, unanswered, it, opening, own, late, there, lookOnly, hold, buys, setBuys, seat, row, entry, looking, live, name, nameOf, drawn, now };
 }
