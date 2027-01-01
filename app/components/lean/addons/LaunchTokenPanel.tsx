@@ -274,7 +274,7 @@ export const LaunchTokenPanel: FC<LaunchTokenPanelProps> = ({ ctx, usdcBalance, 
               {!wallet.publicKey ? (
                 <div className="flex flex-col [&_button]:min-h-11 [&_button]:w-full"><ConnectButton /></div>
               ) : <Button data-testid="launch-submit" kind="act" size="l" full disabled={!canLaunch} why={why} busy={T.busy} busyText="Launching" onClick={() => token && press(choices, { mint: token.mint, symbol: token.symbol })}>Launch {token.symbol}</Button>}
-              {!T.busy && lowSol && <p data-testid="launch-low-sol" className="text-warn">Not enough devnet SOL for setup: you have {(Math.floor(lamports! / 1e6) / 1e3).toFixed(3)}, your wallet needs {(Math.ceil(holds / 1e6) / 1e3).toFixed(3)}.</p>}
+              {!T.busy && lowSol && <p data-testid="launch-low-sol" className="text-warn">Not enough devnet SOL for setup: you have {(Math.floor(lamports! / 1e6) / 1e3).toFixed(3)}, your wallet needs {terms ? "" : "at least "}{(Math.ceil(holds / 1e6) / 1e3).toFixed(3)}.</p>}
               {!T.busy && (short || lowSol) ? faucet : null}
               {T.error && <p data-testid="launch-error" data-paused={T.paused} role="alert" className={`break-words ${T.paused ? "text-warn" : "text-short"}`}>{T.error}</p>}
             </div>

@@ -438,6 +438,11 @@ describe("what a creator reads before paying (creator-first-0101)", () => {
     await picked({ ctx: low }); const need = /\+ up to ([\d.]+) SOL setup/.exec(text("launch-pay")!)![1]!;
     expect(text("launch-low-sol")).toBe(`Not enough devnet SOL for setup: you have 0.004, your wallet needs ${need}.`);
   });
+  it("too little SOL while the token is still being checked: the check may add to the setup, so the figure is 'at least'", async () => {
+    offers.push(() => new Promise<Response>(() => {}));
+    await picked({ ctx: { conn: { getBalance: async () => 4_000_000 }, dep: { launcher: {}, pushFeed: {} } } as never });
+    await vi.waitFor(() => expect(text("launch-low-sol")).toMatch(/^Not enough devnet SOL for setup: you have 0\.004, your wallet needs at least [\d.]+\.$/));
+  });
   it("a search with nothing to pick says that this site makes no token", async () => {
     const NONE = "No token yet? This site does not make one: a market needs a token that already trades on Solana Mainnet.";
     await open(); await search("bonk"); expect(text("token-none-yet")).toBeNull();
