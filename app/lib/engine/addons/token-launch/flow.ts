@@ -171,7 +171,7 @@ async function noneStoppedThere(d: TokenLaunchDeps, a: TokenLaunchArgs, feed: Pu
       const known = noted.has(st.record.toBase58());
       if (!st.feed) { if (!known && (!finish || (await hasBuffer(ctx, creator, st.market!)))) { untold = true; inLocks &&= !!st.locked; } }
       else if (st.feed.equals(feed)) {
-        if ((await readEnableChain(d.ctx, st.market!, creator)).stage !== "no-risk") open.add(st.market!.toBase58()); else if (!known && await hasBuffer(ctx, creator, st.market!)) throw new LaunchPaused(say(stakeIn(st, OPEN_ELSEWHERE)) + rent);
+        if ((await readEnableChain(d.ctx, st.market!, creator)).stage !== "no-risk") open.add(st.market!.toBase58()); else if (!known && await hasBuffer(d.ctx, creator, st.market!)) throw new LaunchPaused(say(stakeIn(st, OPEN_ELSEWHERE)) + rent);
       }
     }
     if (finish && !before && open.size) throw new LaunchPaused(SECOND_BY_FINISH);
@@ -475,7 +475,7 @@ export async function launchTokenFlow(d: TokenLaunchDeps, a: TokenLaunchArgs): P
     let made: Made;
     try {
       const unchecked = (e: unknown): never => { throw e instanceof LaunchPaused ? e : new LaunchPaused((first ? UNCHECKED : byFinish(UNCHECKED)) + (paid ? RENT_IN : ""), { cause: e }); };
-      const looks = async (): Promise<void> => { await noneStopped({ ...d, ctx: listedSince(d, read.slot) }, a, paid, !first).catch(unchecked); await noneStoppedThere(d, a, new PublicKey(o.feed), async () => read.slot, paid, !first, mine); on("market"); };
+      const looks = async (): Promise<void> => { await noneStopped(d, a, paid, !first).catch(unchecked); await noneStoppedThere(d, a, new PublicKey(o.feed), async () => read.slot, paid, !first, mine); on("market"); };
       made = await createMarket(d, env, a, new PublicKey(o.feed), maxOiFor(cap < read.capUsd ? cap : read.capUsd, read.limPrice), openPlan, first ? null : relay, { looks, still: free.still })
         .catch((e: unknown) => { throw paid && e instanceof LaunchPaused && e.message === UNKNOWN_FIRST ? new LaunchPaused(UNKNOWN_FIRST + RENT_IN, { cause: e }) : e; });
     } finally { free(); }
