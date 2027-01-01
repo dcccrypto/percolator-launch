@@ -230,7 +230,7 @@ export async function readHistory(conn: Connection, key: Keypair, nowMs: number)
 }
 /** pure: the verdict from the faucet's recent signatures (newest first) */
 export function durableVerdict(sigs: SigInfo[], tag: string | null, nowMs: number, caps: { perHour: number; perCallerDay: number }, key: Keypair): DurableVerdict {
-  let hour = 0, mine = 0; const seen = new Set<string>();
+  let hour = 0; const mine: number[] = [], seen = new Set<string>();
   // oldest first: a memo copied onto a later transaction is ignored and the grant keeps the age of the transaction it really belongs to
   for (const s of [...sigs].sort((a, b) => (a.blockTime ?? Infinity) - (b.blockTime ?? Infinity))) {
     if (s.err) continue; // a failed transaction granted nothing
@@ -241,10 +241,10 @@ export function durableVerdict(sigs: SigInfo[], tag: string | null, nowMs: numbe
     seen.add(g.text);
     const age = nowMs - s.blockTime * 1000;
     if (age < HOUR_MS) hour++;
-    if (tag && age < IP_WINDOW_MS && g.tag === tag) mine++;
+    if (tag && age < IP_WINDOW_MS && g.tag === tag) mine.push(s.blockTime * 1000);
   }
   if (hour >= caps.perHour) return { ok: false, status: 429, error: "the faucet is busy; try again later" };
-  if (tag && mine >= caps.perCallerDay) return { ok: false, status: 429, error: IP_REFUSED };
+  if (tag && mine.length >= caps.perCallerDay) return { ok: false, status: 429, error: ipRefused(mine[mine.length - caps.perCallerDay]! + IP_WINDOW_MS, nowMs) };
   return { ok: true };
 }
 
@@ -288,6 +288,8 @@ export function ipCapOk(tag: string, now = Date.now(), max = maxPerIpDay()): boo
   if (ipHits.size > 5000) for (const [k, v] of ipHits) if (!v.some((t) => now - t < IP_WINDOW_MS)) ipHits.delete(k);
   return true;
 }
+/** when an address that `ipCapOk` refused has room again */
+const ipOpensAt = (tag: string, now: number, max = maxPerIpDay()): number => { const l = ipHits.get(tag) ?? []; return (l[l.length - max] ?? now) + IP_WINDOW_MS; };
 /** a claim that was counted in the hour and then not made */
 function globalCapBack(at: number): void { const i = recent.lastIndexOf(at); if (i >= 0) recent.splice(i, 1); }
 
@@ -306,7 +308,7 @@ function ipCapBack(tag: string, at: number): void { const l = ipHits.get(tag), i
 const ALREADY = "Already claimed today. You can claim again after 00:00 UTC.";
 /** refused while nobody knows whether this day's claim was given: one is being made, or its send is unsure */
 const NOT_SETTLED = "An earlier claim of this wallet is not settled yet. Look at your balance in a minute. If nothing has come after 10 minutes, try again.";
-const IP_REFUSED = "This network address has already received test funds several times in the last 24 hours. Try again tomorrow, or use the funds you already have.";
+const ipRefused = (opensAt: number, now: number): string => { const h = Math.ceil((opensAt - now) / HOUR_MS); return `This network address has already received test funds several times in the last 24 hours. You can claim again ${h <= 1 ? "within an hour" : `in about ${h} h`}, or use the funds you already have.`; };
 
 /** a wallet that already holds this much of the token (half a grant) is not granted again: it has not used what it got */
 export function alreadyHolds(balance: bigint, grant: bigint): boolean { return balance * 2n >= grant; }
@@ -379,7 +381,7 @@ export async function claim(
       } else console.error("[lean-faucet] the claim history could not be read; the tickets decide alone");
     }
     // the caller's own limit first: one address that is over it must not use up everybody's hour
-    if (tag && !ipCapOk(tag, now)) { release(w); return { ok: false, status: 429, error: IP_REFUSED }; }
+    if (tag && !ipCapOk(tag, now)) { release(w); return { ok: false, status: 429, error: ipRefused(ipOpensAt(tag, now), now) }; }
     if (!globalCapOk(now, maxPerHour())) { if (tag) ipCapBack(tag, now); release(w); return { ok: false, status: 429, error: "the faucet is busy; try again later" }; }
     giveBack = () => { globalCapBack(now); if (tag) ipCapBack(tag, now); };
     for (let tries = 1; ; tries++) {
@@ -388,7 +390,7 @@ export async function claim(
       if (opts.durable && !slot) { release(w); giveBack(); return { ok: false, status: 503, error: NO_ANSWER }; }
       if (slot === "wallet" || slot === "hour" || slot === "caller") {
         release(w); giveBack();
-        return { ok: false, status: 429, error: slot === "wallet" ? ALREADY : slot === "caller" ? IP_REFUSED : "the faucet is busy; try again later" };
+        return { ok: false, status: 429, error: slot === "wallet" ? ALREADY : slot === "caller" ? ipRefused((dayOf(now) + 1) * FAUCET_WINDOW_MS, now) : "the faucet is busy; try again later" };
       }
       const tx = new Transaction().add(createAssociatedTokenAccountIdempotentInstruction(key.publicKey, ata, wallet, mint));
       if (opts.durable) tx.add(memoIx(memoFor(tag, w, now, key)));

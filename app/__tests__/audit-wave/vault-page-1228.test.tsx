@@ -50,7 +50,7 @@ it.each([["a market that runs, with an open position", 0, 10n * U, () => [row("A
   await show(status, open, trades as () => object[]); const all = screen.getByTestId("creator-page").textContent!;
   expect(all).not.toMatch(/against traders|who holds|their profit|not known|not complete/i); for (const id of ["pool-chart", "pool-holder", "pool-line-unknown", "pool-holders-unknown"]) expect(screen.queryByTestId(id)).toBeNull();
   expect(h.asked.filter((x) => /trades|candles/.test(x))).toEqual([]); // nothing on this page reads the trades
-  const last = screen.getByTestId("creator-result").lastElementChild!.lastElementChild!; expect(last.textContent).toMatch(/Fees to you/); // the card ends with its figures
+  const last = screen.getByTestId("creator-result").lastElementChild!.lastElementChild!; expect(last.textContent).toMatch(/Taken out/); // the card ends with its figures
 });
 it("the other figures are as before: the vault, what was put in and taken out, its result, both sides, a price move", async () => {
   await show(0, 10n * U, () => [row("A", "long", 100, 5)]);
@@ -69,7 +69,7 @@ it("nobody holds a position: that is said from the chain, not from the trades", 
 it("Vault result, Net and Fees to you are the sums of their parts; one that is not known is a dash, one that is read a \"…\", never $0.00", () => {
   const lp = Keypair.generate().publicKey.toBase58(), move = (kind: string, usd: bigint) => ({ kind, subject: lp, amount: `${usd * U}`, signature: kind, detail: {} }); h.events = [move("collateral_withdraw", 500n), move("collateral_deposit", 9_000n)];
   const says = (worth: bigint | null | undefined, fees: bigint | null | undefined) => { render(<Result sent={[]} pool={10_000n * U} worth={worth} lpPortfolio={lp} launcher={null} fees={fees} waits={3n * U} />); const t = ["creator-result-pool", "creator-result-fees", "creator-result-net"].map((id) => text(id)!.match(/([+−-]?\$[\d,.]+|–|…)$/)![1]); cleanup(); return t; };
-  expect(says(10_000n * U, 12n * U)).toEqual(["+$1,500.00", "$12.00", "+$1,515.00"]); expect(says(8_000n * U, 12n * U)[0]).toMatch(/^[−-]\$500\.00$/); expect(says(null, null)).toEqual(["–", "–", "–"]); expect(says(undefined, undefined)).toEqual(["…", "…", "…"]);
+  expect(says(10_000n * U, 12n * U)).toEqual(["+$1,500.00", "$12.00", "$1,515.00"]); expect(says(8_000n * U, 12n * U)[0]).toMatch(/^[−-]\$500\.00$/); expect(says(null, null)).toEqual(["–", "–", "–"]); expect(says(undefined, undefined)).toEqual(["…", "…", "…"]);
 });
 it("Spread and size cost: what the fills say, and a dash when one of them cannot be told", async () => {
   // 10 bought at $100.20 with this market's spread of 0.2 %: $2 of it is the vault's (pool-book.test.ts has the rule itself)
