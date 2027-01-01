@@ -194,6 +194,32 @@ describe.skipIf(!SDK || !ELF)("the opening stake in its lock", () => {
     const s = await creatorOf(); s.hooks.before = (l) => { if (l !== MARKET) return; s.hooks.before = undefined; expect(s.put([createApproveInstruction(s.ata, Keypair.generate().publicKey, s.me, 5n)], [s.creator])).toBe("ok"); };
     const r = await s.press(); expect(r).toMatchObject({ said: "ready", plain: false }); expect(s.sent).toEqual([ACCOUNTS, AGAIN, MARKET, PRICE, OPEN]); expect((await s.stakes(r.market!)).map((b) => b.lock)).toEqual([HELD]); expect(s.usdc()).toBe(paid);
   }, 60_000);
+  /** the fund of `market` holds `pct` percent of what it holds now, the money in the dex's vault with it */
+  const fund = (s: S, market: PublicKey, pct: bigint) => {
+    const d = s.w.data(market) as Buffer, v = s.w.data(s.w.vault) as Buffer, was = d.readBigUInt64LE(MktOff.buffer), to = (was * pct) / 100n;
+    v.writeBigUInt64LE(v.readBigUInt64LE(64) + to - was, 64); d.writeBigUInt64LE(to, MktOff.buffer); s.w.setData(market, s.w.programs.percolator, d); s.w.setData(s.w.vault, TOKEN_PROGRAM_ID, v); invalidateReads();
+  };
+  it.each([["up by half", 150n], ["up by 2 percent", 102n], ["down by 40 percent", 60n]] as const)("resolved and asked, then the fund goes %s: the take pays what the button shows", async (_, pct) => {
+    const s = await creatorOf(), market = (await s.press()).market!, [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
+    s.end(market); s.settle(market); const asked = (await s.stakes(market))[0]!.worth; expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok"); fund(s, market, pct);
+    s.w.warp(stake!.pool.withdrawDelaySlots + stake!.pool.cooldownSlots + 1n); invalidateReads();
+    const st = bufferState((await s.stakes(market)).find((b) => b.lock)!), pays = st.at === "ready" ? st.pays : 0n, had = s.usdc();
+    expect(st.at).toBe("ready"); expect(pays > asked).toBe(pct > 100n); expect(pays < asked).toBe(pct < 100n);
+    expect(await s.sendPlan(planLockedTake(s.c, { ...at, shown: pays }))).toBe("ok"); expect(s.usdc() - had).toBe(pays);
+  }, 60_000);
+  it.each([["still runs", false], ["is settled", true]] as const)("asked after the creator's notice while the market runs, then the fund grows: the take pays what the button shows while the market %s", async (_, settled) => {
+    const s = await creatorOf(), market = (await s.press()).market!, risk = s.w.addons.riskController as PublicKey, cfg = (await readMarketItems(s.c, s.me)).find((m) => m.address.equals(market))!.riskCfg!, [stake] = await s.stakes(market), at = { receipt: stake!.address, owner: s.me };
+    expect(s.put([noticeIx(risk, { cfg, creator: s.me })], [s.creator])).toBe("ok"); const end = (await s.stakes(market))[0]!.lock!.end!;
+    // the world's clock follows its slots, so the notice's date is set again after each step
+    const over = () => { const c = s.w.svm.getClock(); c.unixTimestamp = end; s.w.svm.setClock(c); invalidateReads(); }; over();
+    const asked = (await s.stakes(market))[0]!.worth; expect(await s.sendPlan(planLockedAsk(s.c, at))).toBe("ok"); fund(s, market, 150n);
+    s.w.warp(stake!.pool.withdrawDelaySlots + stake!.pool.cooldownSlots + 1n); over();
+    if (settled) { s.end(market); s.settle(market); over(); }
+    const st = bufferState((await s.stakes(market)).find((b) => b.lock)!), pays = st.at === "ready" ? st.pays : 0n, had = s.usdc();
+    // while it runs the request's own limit holds and the page says what stays; settled, the shares' part is paid
+    expect(st.at).toBe("ready"); expect(pays > asked).toBe(settled); expect(st.at === "ready" && (st.gainLeft ?? 0n) > 0n).toBe(!settled);
+    expect(await s.sendPlan(planLockedTake(s.c, { ...at, shown: pays }))).toBe("ok"); expect(s.usdc() - had).toBe(pays);
+  }, 60_000);
   it("the creator's notice: the page has its date, everybody reads the same, and from it on the stake can leave while the market still runs", async () => {
     const s = await creatorOf(), market = (await s.press()).market!, risk = s.w.addons.riskController as PublicKey, items = await readMarketItems(s.c, s.me), cfg = items.find((m) => m.address.equals(market))!.riskCfg!, of = async () => (await s.stakes(market))[0]!.lock!, at = { receipt: (await s.stakes(market))[0]!.address, owner: s.me };
     expect(await publicHeld(s.c, market)).toMatchObject({ at: "locked", end: null }); expect((await publicHeld(s.c, market))!.amount).toBeGreaterThanOrEqual(DEFAULT_BUFFER - DEAD); expect(await publicHeld(s.plain, market)).toBeNull();
