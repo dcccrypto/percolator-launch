@@ -106,3 +106,9 @@ it("a payout of a running market, or of an ended one that does not keep, asks fo
     expect([...p.instructions.find((x) => x.programId.equals(program))!.data]).toEqual([2]);
   }
 });
+it("an ended market that names the Clock is never taken for one that keeps nothing: a list without its record, or a config not read, builds nothing", async () => {
+  set(true, 40n * U); market(2, 10n * U); h.rows = [];
+  await expect(waitingIn(ctx(), marketKey, 1n, account, false)).rejects.toThrow("launch record could not be read");
+  set(true, 40n * U); market(2, 0n); delete accounts[cfgKey.toBase58()]; invalidateReads();
+  await expect(waitingIn(ctx(), marketKey, 1n, account, false)).rejects.toThrow("launch record could not be read");
+});

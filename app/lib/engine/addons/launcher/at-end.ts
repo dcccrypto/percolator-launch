@@ -1,8 +1,8 @@
 /**
  * A market that has ended under a launcher config that keeps the stakers' part of the fees (percolator-lean companions/docs/market-end.md).
  * That part is not in the loss buffer: the Launcher holds it, and a staker takes their share of it with Launcher op 10 `Leave`, in the same call
- * as their shares of the buffer. Anybody may close an ended market that holds no money and no fees, also while something is held: Leave still
- * pays then. The vendored SDK does not know it yet.
+ * as their shares of the buffer. The market of such a config is never closed: the launcher names the Clock sysvar as its `rentTo`.
+ * The vendored SDK does not know Leave yet.
  */
 import { PublicKey, TransactionInstruction } from "@solana/web3.js";
 
