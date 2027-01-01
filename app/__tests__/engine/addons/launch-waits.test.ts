@@ -115,7 +115,6 @@ describe("from the price to the wallet's window", () => {
   });
 });
 
-/** a list is not empty for a wallet that has launched before, and then the proxy keeps it */
 describe("the lists of a press's looks", () => {
   const notes = (w: ReturnType<typeof world>) => [...w.store.keys()].filter((x) => x.startsWith("percolator:token-launch"));
   const scans = (w: ReturnType<typeof world>) => w.calls.filter((c) => c === "scan").length;
