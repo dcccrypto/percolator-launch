@@ -7,13 +7,15 @@ import { tvAheadFiles } from "@/lib/tv/files";
 
 const A = "/charting_library/bundles/library.0a1b.js", B = "/charting_library/bundles/chartapi-local-transport-direct.2c3d.js";
 const asked: string[] = [];
+/** jsdom says it is made by Apple */
+const maker = (name: string) => Object.defineProperty(window.navigator, "vendor", { value: name, configurable: true });
 let answer: () => Promise<Response>;
 const arrive = async (at: string) => { window.history.replaceState(null, "", at); const m = await import("@/lib/tv/ahead"); m.libraryForThisVisit(); await new Promise((r) => setTimeout(r, 0)); return m; };
 
 beforeEach(() => {
   vi.resetModules(); asked.length = 0; answer = async () => new Response("x");
   vi.stubEnv("NEXT_PUBLIC_TV_LIBRARY_VERSION", "v1.0.0"); vi.stubEnv("NEXT_PUBLIC_TV_AHEAD", `${A} ${B}`);
-  vi.stubGlobal("fetch", vi.fn((u: string) => { asked.push(u); return answer(); }));
+  vi.stubGlobal("fetch", vi.fn((u: string) => { asked.push(u); return answer(); })); maker("Google Inc.");
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 
@@ -53,6 +55,38 @@ describe("the chart library's files", () => {
     vi.stubEnv("NEXT_PUBLIC_TV_LIBRARY_VERSION", version); vi.stubEnv("NEXT_PUBLIC_CHART_ENGINE", engine);
     (await arrive(at)).fetchLibraryAhead();
     expect(asked).toEqual([]);
+  });
+  describe("in Apple's browsers, which do not join a request to one on its way", () => {
+    const soon = async (p: Promise<void>) => { let done = false; void p.then(() => { done = true; }); await new Promise((r) => setTimeout(r, 20)); return done; };
+    beforeEach(() => maker("Apple Computer, Inc."));
+    it("the first alone is asked for, and the chart may begin when it is here", async () => {
+      let come = (_: Response) => {}; answer = () => new Promise((r) => { come = r; });
+      const m = await arrive("/trade/abc"), here = m.libraryHere(5_000);
+      expect(await soon(here)).toBe(false);
+      come(new Response("x"));
+      expect(await soon(here)).toBe(true);
+      expect(asked).toEqual([A]);
+    });
+    it("the chart does not wait for one that failed, was stopped, was never asked for, or is late", async () => {
+      answer = async () => { throw new TypeError("offline"); };
+      expect(await soon((await arrive("/trade/abc")).libraryHere(5_000))).toBe(true);
+      vi.resetModules();
+      vi.stubGlobal("fetch", vi.fn((_u: string, o: RequestInit) => new Promise((_r, no) => o.signal!.addEventListener("abort", () => no(new DOMException("", "AbortError"))))));
+      const m = await arrive("/trade/abc"), here = m.libraryHere(5_000);
+      expect(await soon(here)).toBe(false);
+      (await import("@/lib/chart-first")).pressed("/stake");
+      expect(await soon(here)).toBe(true);
+      vi.resetModules();
+      expect(await soon((await arrive("/markets")).libraryHere(5_000))).toBe(true);
+      vi.resetModules(); vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+      expect(await soon((await arrive("/trade/abc")).libraryHere(5))).toBe(true);
+    });
+  });
+  it("in the others the chart begins at once, for its own request joins ours", async () => {
+    answer = () => new Promise(() => {});
+    const m = await arrive("/trade/abc"); let done = false; void m.libraryHere(5_000).then(() => { done = true; });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(done).toBe(true);
   });
   it("are found by name at build time; a library without them gives none", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "tv-"));

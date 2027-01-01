@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** The Lean trade page's chart is TradingView's when the build has the library, with the library's own tools; else a plain one. Its lines are per token. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useEffect } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Keypair } from "@solana/web3.js";
 import type { MarketItem } from "@/lib/engine/addons/views/read";
@@ -12,10 +13,16 @@ vi.mock("@/components/lean/app/LeanAppProvider", () => ({
   useLeanApp: () => ({ addons: { ctx: { dep: {} } } }),
   useLeanAccount: () => ({ wallet, account: { positions: [] } }),
 }));
-vi.mock("@/components/lean/app/trade/chart/LeanPlainChart", () => ({ LeanPlainChart: () => <div data-testid="plain-chart" /> }));
+vi.mock("@/components/lean/app/trade/chart/LeanPlainChart", () => ({ LeanPlainChart: ({ onStands }: { onStands?(): void }) => { useEffect(() => { plainBuilt++; onStands?.(); }, []); return <div data-testid="plain-chart" />; } })); // eslint-disable-line react-hooks/exhaustive-deps
 vi.mock("@/hooks/useIsLargeScreen", () => ({ useIsLargeScreen: () => true }));
 vi.mock("@/lib/tv/config", async (orig) => ({ ...(await orig<typeof import("@/lib/tv/config")>()), tvLibraryVersion: () => version }));
 const someWallet = () => ({ toBase58: () => "So11111111111111111111111111111111111111112" });
+/** the early library file, as lib/tv/ahead.ts tells of it */
+let here: (ms: number) => Promise<void> = () => Promise.resolve(), plainBuilt = 0;
+vi.mock("@/lib/tv/ahead", () => ({ fetchLibraryAhead: () => {}, libraryForThisVisit: () => {}, libraryHere: (ms: number) => here(ms) }));
+/** a part of TradingView's panel throws */
+let panelBroken = false;
+vi.mock("@/components/lean/app/trade/chart/ChartBar", async (orig) => { const real = await orig<typeof import("@/components/lean/app/trade/chart/ChartBar")>(), Bar = real.ChartBar; return { ...real, ChartBar: (p: React.ComponentProps<typeof Bar>) => { if (panelBroken) throw new Error("broken"); return <Bar {...p} />; } }; });
 let version = "v32.2.0", wallet: object | null = someWallet();
 
 const shapes: { price: number; text: string }[] = [];
@@ -53,7 +60,7 @@ const market = (more: Partial<MarketItem> = {}): MarketItem => ({
 const { LeanChart } = await import("@/components/lean/app/trade/LeanChart");
 
 beforeEach(() => {
-  whenReady = Promise.resolve(); version = "v32.2.0"; wallet = someWallet(); shapes.length = 0; alive.clear(); built.length = 0; localStorage.clear(); resetTradingViewLoaderForTests();
+  here = () => Promise.resolve(); plainBuilt = 0; panelBroken = false; whenReady = Promise.resolve(); version = "v32.2.0"; wallet = someWallet(); shapes.length = 0; alive.clear(); built.length = 0; localStorage.clear(); resetTradingViewLoaderForTests();
   window.TradingView = { widget: FakeWidget as never };
 });
 afterEach(() => { cleanup(); delete window.TradingView; vi.restoreAllMocks(); });
@@ -78,6 +85,31 @@ describe("LeanChart", () => {
     expect(screen.queryByTestId("chart-skeleton")).toBeNull();
     act(() => shut());
     expect([built.length, removed.mock.calls.length]).toEqual([2, 1]);
+  });
+
+  it("the chart begins when the early library file is here; the wait and the chart share one limit", async () => {
+    let come = () => {}, asked = 0; here = (ms) => { asked = ms; return new Promise((r) => { come = r; }); };
+    const limits = vi.spyOn(globalThis, "setTimeout");
+    render(<LeanChart it={market()} />);
+    await waitFor(() => expect(asked).toBe(15_000), wait);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(built).toHaveLength(0);
+    whenReady = new Promise(() => {}); come();
+    await waitFor(() => expect(built).toHaveLength(1), wait);
+    const left = limits.mock.calls.map((c) => c[1] ?? 0).filter((ms) => ms > 14_000);
+    expect(left).toHaveLength(1);
+    expect(left[0]).toBeLessThanOrEqual(14_705);
+  });
+
+  it("TradingView's panel broke and the plain chart stands in for it: an order sheet leaves it alone", async () => {
+    const { orderSheet } = await import("@/lib/chart-first"); vi.spyOn(console, "error").mockImplementation(() => {});
+    panelBroken = true;
+    render(<LeanChart it={market()} />);
+    await screen.findByTestId("plain-chart", {}, wait);
+    let shut = () => {}; act(() => { shut = orderSheet(); });
+    expect(screen.queryByTestId("plain-chart")).not.toBeNull();
+    act(() => shut());
+    expect(plainBuilt).toBe(1);
   });
 
   it("builds a TradingView widget with the library's own tools and saved layouts", async () => {

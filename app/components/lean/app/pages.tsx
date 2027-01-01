@@ -29,7 +29,7 @@ function fetchNextPages() {
   asked = true;
   const load = (withinMs?: number) => prefetchOnIdle([async () => { for (const next of nextPages) await next().catch(() => {}); }], withinMs);
   // what has waited for the chart goes on soon: a chart that settles leaves the browser no idle moment for seconds
-  setTimeout(() => { if (mayFetchAhead()) load(); else whenChartStands(() => load(300)); }, 3_000); // a failed one is asked again by the page itself
+  setTimeout(() => { if (mayFetchAhead()) load(); else whenChartStands(() => load(300)); }, 3_000); // one that fails is said by the page when it is opened (shell/Fault.tsx)
 }
 /** the same page, which says when it is on the screen (its own effects, the ones that ask for data, run before this one) */
 const first = <P extends object>(load: Load<P>, at = ""): Load<P> => () => load().then(({ default: Page }) => ({
@@ -41,7 +41,7 @@ const first = <P extends object>(load: Load<P>, at = ""): Load<P> => () => load(
 
 /** `at` = the route's path. The page the visitor is on is fetched as soon as this file runs, not after the whole app has started (about half a second sooner). */
 const page = <P extends object>(at: string, load: Load<P>, loading: () => React.ReactElement = skeleton) => {
-  if (isLeanEngine() && typeof window !== "undefined" && `${window.location.pathname}/`.startsWith(`/${at}/`)) load().catch(() => {}); // a failed early fetch is asked again by the page itself
+  if (isLeanEngine() && typeof window !== "undefined" && `${window.location.pathname}/`.startsWith(`/${at}/`)) load().catch(() => {}); // a failed one is said by the page (shell/Fault.tsx)
   codeOf(at, load);
   return dynamic(first(load, at), { ssr: false, loading });
 };
