@@ -67,17 +67,17 @@ export const MarketBar: FC<BarProps & { /** the list stands beside the chart */ 
       <div role="group" aria-label="Market figures" className="flex h-9 min-w-0 flex-1 flex-wrap items-center gap-x-[22px] gap-y-3 overflow-hidden">
         {/* so that the first figure, too, goes to the next line when there is no room for it */}
         <span aria-hidden="true" className="-mr-[22px] h-9 w-0" />
-        {/* under 1800 px the volume elsewhere gives its place to the high and low and the vault: it stands behind Info */}
         <S label="24h" title={note ?? "The market's own price over the last 24 h"}><Figure kind="change" v={change} /></S>
-        {dex !== undefined ? <S label="Volume, all DEXs" className="max-[1800px]:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
+        {dex !== undefined ? <S label="Volume, all DEXs" className="max-xl:hidden" testid="lean-token-volume" title="Traded in the token's own pools in the last 24 hours, not on this market">{volumeText(dex)}</S> : null}
         <S label="Open interest" testid="lean-oi" title="What traders hold, long / short. The vault takes the other side of the difference"><OpenInterest it={it} /></S>
         <S label="Funding 1h" testid="lean-funding" title="Paid all the time between longs and shorts, by how much each holds"><Funding it={it} /></S>
-        <S label="24h high / low" testid="lean-day-range" title="The highest and lowest price of the last 24 h">{s?.high24h && s?.low24h ? <>{usdPxText(s.high24h)} / {usdPxText(s.low24h)}</> : "–"}</S>
         <S label="Vault" testid="lean-pool" title="The money that takes the other side of your trades">{moneyText(it.limitsInput?.lpEquity ?? null, { whole: true })}</S>
         {live.state === "none" ? null : <S label="Mark" testid="lean-chain-mark" title="The price on chain: liquidations are checked at it, profit is shown at the live price. It follows the live price in steps">{tokenPxText(it.opening ? null : it.markPrice, tokensPer(it))}</S>}
         {/* a token's live price comes from these same pools: the figure would stand here twice */}
         {it.opening || (it.mint && on) ? null : <S label="Index" testid="lean-index" title={it.mint ? "Price in the token's own pools" : "The price on public exchanges"}>{index ? usdPxText(index) : "–"}</S>}
         {it.opening || (it.mint && own === null) ? null : <S label="Volume here" testid="lean-volume" title="Traded on this market in the last 24 hours">{volumeText(own)}</S>}
+        {/* last: what stands here is the first to go when the line is short, and it moves nothing before it */}
+        <S label="24h high / low" testid="lean-day-range" title="The highest and lowest price of the last 24 h">{s?.high24h && s?.low24h ? <>{usdPxText(s.high24h)} / {usdPxText(s.low24h)}</> : "–"}</S>
       </div>
       {onInfo ? <IconButton icon="list" label="Info: rules, limits and addresses of this market" data-testid="lean-market-more" onClick={onInfo} /> : null}
     </div>
