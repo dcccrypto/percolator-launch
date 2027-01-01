@@ -1,7 +1,8 @@
 // @vitest-environment node
 /** A launch and the lock of the opening stake: the lock is used only where the page said so and the chain confirms it at the press, and where it cannot be, the creator is asked. On the real programs: stake-lock.it.test.ts */
 import { readFileSync } from "node:fs";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { __slotSecondsForTest } from "@/lib/engine/slot-time";
 import { Keypair, PublicKey, type Transaction } from "@solana/web3.js";
 const h = vi.hoisted(() => ({ usdc: 10_000_000_000n, gate: true, asked: 0, chain: { stage: "none" } as Record<string, unknown>, env: null as unknown, sent: [] as string[], price: [] as unknown[], signed: [] as string[][], again: null as unknown, batchFails: null as null | ((label: string) => void),
   /** what the market reads as before the opening, and after it */ enable: { stage: "no-risk" } as Record<string, unknown>, opened: { stage: "ready" } as Record<string, unknown>,
@@ -23,7 +24,7 @@ vi.mock("@/lib/engine/addons/launcher/open", async (o) => { const real = await o
   sendStep: async (_d: unknown, b: { plans: { label: string }[] }, i: number) => { const { label } = b.plans[i]!; h.batchFails?.(label); lands(label); h.sent.push(label); return "s"; } }; });
 vi.mock("@/lib/feeds/client", async (o) => ({ ...(await o<object>()), readFeedAccount: () => ({ capUsd: 1_000_000_000n, limPrice: 1_000_000n }), feedIsLive: () => true, startsTooLow: () => false }));
 vi.mock("@/lib/tx", async (o) => ({ ...(await o<object>()), prewarmTxLanding: () => {} }));
-import { ENDED_BUFFERED, LOCK_UNSEEN, SECOND_BY_FINISH, STAKE_SHORT, UNTOLD_BY_FINISH, UNKNOWN_MARKET, WALLET_TOO_LONG, askNoLock, inLock, launchTokenFlow, type LockAsk, type PlainOk } from "@/lib/engine/addons/token-launch/flow";
+import { ENDED_BUFFERED, LOCK_UNSEEN, SECOND_BY_FINISH, UNTOLD_BY_FINISH, stakeShort, UNKNOWN_MARKET, WALLET_TOO_LONG, askNoLock, inLock, launchTokenFlow, type LockAsk, type PlainOk } from "@/lib/engine/addons/token-launch/flow";
 import { ENDED_FILLED, MARKET_CLOSED, MARKET_ENDED_SIGNED } from "@/lib/engine/addons/views/enable";
 import { EngineRefusal } from "@/lib/engine/addons/context";
 import { TOO_LONG } from "@/lib/engine/addons/launcher/open";
@@ -170,6 +171,9 @@ describe("a launch and the lock", () => {
     Object.assign(h, { chain: { stage: "none" }, sent: [] }); expect((await browser().press({ fails: once("market lock", refused(1400)) })).said).not.toContain(ENDS);
     Object.assign(h, { chain: { stage: "none" }, sent: [], gate: false }); expect((await browser().press()).said).not.toContain(ENDS);
   });
+  it("the end of a market without a price is said in the time the chain has now", async () => {
+    onTestFinished(() => __slotSecondsForTest()); __slotSecondsForTest(0.2); expect(askNoLock(true, true)).toContain("can be closed after about 30 min"); expect(stakeShort()).toContain("can be closed after about 30 min");
+  });
   it("the question carries what the chain or the wallet said, for the log of the press", async () => {
     const no = refused(1400), asked = await browser().press({ fails: once("market lock", no) }); expect(asked.ask?.cause).toBe(no);
   });
@@ -186,8 +190,8 @@ describe("a launch and the lock", () => {
     for (const together of [false, true]) {
       // the stake after the market, in the press that makes it; then the stake that a Finish puts in before the price (signed by itself: here the stand-in sender)
       Object.assign(h, { usdc: 10_000_000_000n, chain: { stage: "none" }, sent: [], signed: [] }); const b = browser(), one = once("market lock", long), gone = (l: string) => { one(l); if (l === "stake lock") { h.usdc = 0n; throw refused(1); } };
-      const r = await b.press({ together, fails: gone }); expect(r.said).toBe(STAKE_SHORT); expect(r.ask).toBeUndefined(); expect(h.sent).toEqual(["accounts lock", "market apart"]);
-      h.usdc = 10_000_000_000n; const again = await b.press({ resume: true, fails: (l) => { if (l === "stake lock") { h.usdc = 0n; throw refused(1); } } }); expect(again.said).toBe(STAKE_SHORT); expect(again.ask).toBeUndefined(); expect(h.sent).toEqual(["accounts lock", "market apart"]);
+      const r = await b.press({ together, fails: gone }); expect(r.said).toBe(stakeShort()); expect(r.ask).toBeUndefined(); expect(h.sent).toEqual(["accounts lock", "market apart"]);
+      h.usdc = 10_000_000_000n; const again = await b.press({ resume: true, fails: (l) => { if (l === "stake lock") { h.usdc = 0n; throw refused(1); } } }); expect(again.said).toBe(stakeShort()); expect(again.ask).toBeUndefined(); expect(h.sent).toEqual(["accounts lock", "market apart"]);
     }
   });
   it("the yes of a new launch, stopped by another of this wallet's markets, is sent to the button that finishes it", async () => {

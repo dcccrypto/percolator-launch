@@ -55,15 +55,15 @@ export class LaunchPaused extends Error { override name = "LaunchPaused"; }
 /** this token cannot have a market (any more): the reasons are sentences for the user */
 export class TokenRefused extends Error { override name = "TokenRefused"; constructor(readonly reasons: string[]) { super(reasons.join(" ")); } }
 /** what a creator reads of a market that is made and has no price, where they are offered to go on later */
-const UNPRICED_END = `A market without a price can be closed after about ${slotsToText(TOKEN_TERMS.maxStaleness)}, and then it cannot be finished.`;
+const unpricedEnd = (): string => `A market without a price can be closed after about ${slotsToText(TOKEN_TERMS.maxStaleness)}, and then it cannot be finished.`; // asked each time: the chain's slot time is measured
 /** `unpriced`: this launch has its market, and that has no price yet */
-export const askNoLock = (made: boolean, unpriced = false): string => `Your insurance stake cannot go into the program's lock this time. This press sent no USDC. Without the lock the program does not hold your stake; only this site's rule keeps it in.${unpriced ? ` ${UNPRICED_END}` : ""} Stake without the lock, or stop here and ${made ? "finish" : "launch"} later?`;
+export const askNoLock = (made: boolean, unpriced = false): string => `Your insurance stake cannot go into the program's lock this time. This press sent no USDC. Without the lock the program does not hold your stake; only this site's rule keeps it in.${unpriced ? ` ${unpricedEnd()}` : ""} Stake without the lock, or stop here and ${made ? "finish" : "launch"} later?`;
 /** the page had said the lock and the stake cannot go into it: no plain deposit of it is signed for before the creator has answered */
 export class LockAsk extends LaunchPaused { override name = "LockAsk"; answer: PlainOk = { finish: false }; constructor(/** the launch to go on with; null = no market was made */ readonly record: string | null, unpriced = false, options?: ErrorOptions) { super(askNoLock(record !== null, unpriced), options); } }
 /** an earlier press of this launch was made under the words of the lock, this one was not, and the lock is there */
 export const LOCK_UNSEEN = "This page had not read that your insurance stake can go into the lock, so nothing was sent. Press Finish launch again in a moment.";
 /** the stake's own step was refused and the wallet does not hold the stake: nothing that is asked about the lock helps there */
-export const STAKE_SHORT = `This wallet no longer holds the USDC of your insurance stake, so it did not go in. Your market is there: add the USDC, then press Finish launch. ${UNPRICED_END}`;
+export const stakeShort = (): string => `This wallet no longer holds the USDC of your insurance stake, so it did not go in. Your market is there: add the USDC, then press Finish launch. ${unpricedEnd()}`;
 export const WALLET_TOO_LONG = "Your wallet makes this transaction too large to send, so it was not sent.";
 
 export const UNKNOWN_FIRST = "Your last launch may still arrive. Wait a minute, then press again.";
@@ -309,7 +309,7 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
   if (apart) try { signatures.push(batch ? await sendStep(d, batch, at + 1, STAKING) : (await runPlan(d, STAKING, async () => plans[at + 1]!)).signature); } catch (e) {
     batch = undefined; // what was signed for after the stake is not sent without it
     const now = await readTokenLaunch(d.ctx, creator, record, keys.receipt.publicKey).catch(() => null);
-    if (!now?.buffered && e instanceof EngineRefusal && (await noStake(d, a.choices.bufAmount))) throw new LaunchPaused(STAKE_SHORT, { cause: e });
+    if (!now?.buffered && e instanceof EngineRefusal && (await noStake(d, a.choices.bufAmount))) throw new LaunchPaused(stakeShort(), { cause: e });
     if (now?.buffered || e instanceof EngineRefusal || tooLong(e)) return done(false); // in already, refused or too long: the chain then shows a market without its stake, and the creator is asked before that goes in with the price
     if (mayStillLand(e)) throw new LaunchPaused(UNKNOWN_MARKET, { cause: e });
     throw e;
@@ -331,7 +331,7 @@ async function stakeLate(d: TokenLaunchDeps, env: TokenLaunchEnv & { lock: NonNu
     const now = await readTokenLaunch(d.ctx, creator, of.record, keys.receipt.publicKey).catch(() => null);
     if (now?.buffered) return now;
     if (mayStillLand(e)) throw new LaunchPaused(UNKNOWN_MARKET, { cause: e });
-    if (e instanceof EngineRefusal && (await noStake(d, bufAmount))) throw new LaunchPaused(STAKE_SHORT, { cause: e });
+    if (e instanceof EngineRefusal && (await noStake(d, bufAmount))) throw new LaunchPaused(stakeShort(), { cause: e });
     if (e instanceof EngineRefusal || tooLong(e)) return st;
     throw e;
   }
