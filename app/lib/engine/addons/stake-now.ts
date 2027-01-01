@@ -7,8 +7,14 @@ import type { AddonsContext } from "./context";
 import { waitingIn, type Waiting } from "./launcher/earnings";
 import { ANSWER_MS, within } from "../within";
 
-/** `waiting`: kept for a stake that is worth nothing as read: what waits in its market */
-export type Stake = StakeView & { waiting?: Waiting };
+/** `waiting`: kept for a stake that is worth nothing as read: what waits in its market. `unsure`: given back as it was read, because its market or what waits in it could not be read in time */
+export type Stake = StakeView & { waiting?: Waiting; unsure?: true };
+
+/** the wait for what waits in a market: 8 s, not 5. A wait of 4 s can lie inside it, for the length of the launcher's program */
+const WAITING_MS = 8_000;
+
+/** a stake as it was read, said to be unsure */
+const unsure = <S extends StakeView>(s: S): S & Stake => ({ ...s, unsure: true });
 
 /** `toBuffer`: what a payout in front puts into the buffer. `resolved`: the request's limit does not count */
 export function asPaid<S extends StakeView>(s: S, x: { resolved: boolean; toBuffer?: bigint }): S {
@@ -28,12 +34,12 @@ export async function asTheyPayNow<S extends StakeView>(ctx: AddonsContext, stak
   try {
     markets = [];
     for (let i = 0; i < stakes.length; i += 100) markets.push(...(await within(ctx.conn.getMultipleAccountsInfo(stakes.slice(i, i + 100).map((s) => s.pool.market), "confirmed"), ANSWER_MS)));
-  } catch { unread(); return stakes; }
+  } catch { unread(); return stakes.map(unsure); }
   return Promise.all(stakes.map(async (s, i): Promise<S & Stake> => {
     try {
-      const w = await within(waitingIn(ctx, s.pool.market, s.pool.marketId, markets[i], s.worth === 0n), ANSWER_MS);
+      const w = await within(waitingIn(ctx, s.pool.market, s.pool.marketId, markets[i], s.worth === 0n), WAITING_MS);
       if (!w) return s;
       return s.worth > 0n ? asPaid(s, { resolved: w.resolved }) : { ...asPaid(s, { resolved: w.resolved, toBuffer: w.toBuffer ?? 0n }), waiting: w };
-    } catch { unread(); return s; }
+    } catch { unread(); return unsure(s); }
   }));
 }

@@ -128,3 +128,10 @@ it("past its closing date a market takes no new stake, first or more, and what i
   const s = stake(); h.stakes = [s]; h.pool = s.pool; at(true); expect(await screen.findByTestId("buffer-ask")).toBeTruthy(); expect(screen.queryByTestId("buffer-deposit")).toBeNull(); cleanup();
   render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}><BufferStakes ctx={ctx} wallet={wallet} over={(k) => k === market.toBase58()} /></SWRConfig>); expect(await screen.findByTestId("buffer-ask")).toBeTruthy(); expect(screen.queryByTestId("buffer-deposit")).toBeNull();
 });
+it("an own stake that could not be read in full: worth nothing is not said to be used up and has no SOL back; worth something says so, and the withdrawal stays", async () => {
+  h.stakes = [{ ...stake({ worth: 0n }), unsure: true }]; show(); const row = await screen.findByTestId("buffer-row");
+  expect(row.getAttribute("data-state")).toBe("empty"); expect(row.textContent).toContain("—"); expect(row.textContent).toContain("What this stake is worth could not be read. Trying again."); expect(row.textContent).not.toContain("used up"); expect(row.textContent).not.toContain("$0.00"); expect(row.textContent).not.toContain("Get the SOL back"); expect(screen.queryByTestId("buffer-close")).toBeNull(); cleanup();
+  h.stakes = [{ ...stake(), unsure: true }]; show(); expect((await screen.findByTestId("buffer-unsure")).textContent).toBe("This could not be read in full just now. Trying again."); expect(screen.getByTestId("buffer-worth").textContent).toContain("$100.00"); expect(screen.getByTestId("buffer-ask").textContent).toBe("Withdraw"); cleanup();
+  h.stakes = [stake({ worth: 0n })]; show(); expect((await screen.findByTestId("buffer-row")).textContent).toContain("used up"); expect(screen.getByTestId("buffer-close").textContent).toBe("Get the SOL back"); expect(screen.queryByTestId("buffer-unsure")).toBeNull(); cleanup();
+  h.stakes = [stake()]; show(); await screen.findByTestId("buffer-row"); expect(screen.queryByTestId("buffer-unsure")).toBeNull();
+});

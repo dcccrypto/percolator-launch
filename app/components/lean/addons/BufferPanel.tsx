@@ -42,6 +42,9 @@ export function useBuffers(ctx: AddonsContext | null, wallet: PublicKey | null) 
 type Back = "any" | "may" | "unread" | "first" | { above: bigint };
 const backOf = (r: { own: Own; later: boolean; opening: bigint | "none" | null }): Back => (r.own === false ? (r.later ? "may" : "any") : r.opening === null ? "unread" : r.opening === "none" ? "first" : { above: r.opening });
 
+/** a stake of nothing that could not be read: it may be worth something, so it is not said to be used up */
+const UNSURE_ZERO = "What this stake is worth could not be read. Trying again.";
+
 /** how much of a stake to ask for, what is there and when it comes */
 const WithdrawBox: FC<{ s: StakeView; /** money that stays in */ keeps: bigint; disabled: boolean; busy: boolean; onAsk: (amount: bigint, settle: Settle) => void; onClose: () => void }> = ({ s, keeps, disabled, busy, onAsk, onClose }) => {
   const box = useTypedAmount("loss-buffer-out", s.address.toBase58()), text = box.text ?? "", amount = parseUnits(text, 6), problem = askProblem(s, amount, keeps), most = freeWorth(s, keeps), stays = amount !== null && !problem ? s.worth - amount : 0n;
@@ -118,7 +121,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
             const at = { receipt: s.address, owner: wallet }, st = bufferState(s), off = disabled || adding || busy !== null, k = s.address.toBase58(), free = s.lock!.at === "free", ends = s.lock!.ends, asking = open?.k === k && open.what === "end";
             const button = (name: string, text: string, plan: (alone: boolean) => Promise<OutPlan>, done: string, barred?: boolean) => <Button kind={name === "take" ? "act" : "plain"} data-testid={`buffer-${name}`} disabled={off || barred} busy={busy === `${name}${k}`} onClick={() => void press(name, `Insurance fund: ${text.charAt(0).toLowerCase()}${text.slice(1)}`, s, plan, done)}>{text}</Button>;
             const wrap = `flex ${title ? "flex-row flex-wrap items-center gap-x-6" : "flex-col items-start"} gap-y-2`, label = mine.length ? "Your opening stake" : mineLabel;
-            if (s.worth === 0n) return <div key={k} data-testid="buffer-row" data-state="empty" className={wrap}><StatTile label={label} size={title ? "sm" : "md"} value={usd(0n)} sub="The fund paid traders' losses and this stake is used up." /></div>;
+            if (s.worth === 0n) return <div key={k} data-testid="buffer-row" data-state="empty" className={wrap}><StatTile label={label} size={title ? "sm" : "md"} value={s.unsure ? "—" : usd(0n)} sub={s.unsure ? UNSURE_ZERO : "The fund paid traders' losses and this stake is used up."} /></div>;
             return (
               <div key={k} data-testid="buffer-row" data-state={st.at} data-held={free ? undefined : ""} className={wrap}>
                 <div className={row ? "sm:min-w-52" : "contents"}><StatTile label={label} size={title ? "sm" : "md"} testid="buffer-worth" value={usd(stakeNow(s))}
@@ -134,13 +137,14 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
                   <p id={`end-ask-${k}`}>This ends the market for everybody and cannot be taken back.</p>
                   <div className="flex gap-2">
                     <Button kind="danger" data-testid="buffer-end-yes" aria-describedby={`end-ask-${k}`} disabled={off} busy={busy === `end${k}`} onClick={() => void press("end", "Insurance fund: end the market", s, () => planStakeEnd(ctx, { market, wallet }), "The market has ended.", () => undefined)}>Yes, end the market</Button>
-                    <Button kind="quiet" data-testid="buffer-end-no" disabled={busy !== null} onClick={() => setOpen(null)}>Cancel</Button>
+                    <Button kind="quiet" data-testid="buffer-end-no" disabled={busy !== null} onClick={(e) => { setOpen(null); /* the question goes; the keyboard goes back to the button that asked it, in the same row */ e.currentTarget.closest<HTMLElement>('[data-testid="buffer-row"]')?.querySelector<HTMLButtonElement>('[data-testid="buffer-end"]')?.focus(); }}>Cancel</Button>
                   </div>
                 </div>}
                 {ends === "end" && <p data-testid="buffer-ends" className="w-full text-label text-soft">This market got no price for a day. You can end it for everybody; once it is settled your stake can be withdrawn.</p>}
                 {!free && s.lock!.noPool && !ends && <div data-testid="buffer-finish" className="flex w-full flex-col items-start gap-1.5 text-label text-soft"><p>This market was never opened. Finish the launch: once the market is open you can give a notice that frees this stake 7 days later, when nobody has a position.</p><ButtonLink href="/create">Finish launch</ButtonLink></div>}
                 {free && st.at === "in" && <p data-testid="buffer-lock-ask" className="w-full text-label text-soft">Withdraw asks for all of it at once, and that cannot be taken back. What comes in after you ask stays behind, unless the market is settled by then.</p>}
                 {free && st.at !== "in" && (st.gainLeft ?? 0n) >= 10_000n && <p data-testid="buffer-gain" className="w-full text-label text-soft">{usd(st.gainLeft!)} came in after you asked and is not paid with it.</p>}
+                {s.unsure && <p data-testid="buffer-unsure" className="w-full text-label text-warn">This could not be read in full just now. Trying again.</p>}
               </div>
             );
           })}
@@ -153,8 +157,8 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
             const heldByFees = s.waiting?.toBuffer === null && (s.receipt.shares * s.waiting.fees) / (s.pool.pool?.totalShares || 1n) > 0n;
             if (s.worth === 0n) return (
               <div key={k} data-testid="buffer-row" data-state="empty" className={wrap}>
-                <StatTile label={mineLabel} size={title ? "sm" : "md"} value={usd(0n)} sub={heldByFees ? "The fund paid traders' losses. Fees still wait in this market: the SOL of your receipt can come back once they are paid out." : "The fund paid traders' losses and this stake is used up. The SOL of your receipt can still come back."} />
-                {!heldByFees && button("close", "Get the SOL back", (alone) => planBufferClose(ctx, at, alone), "Closed. Its SOL is in your wallet.")}
+                <StatTile label={mineLabel} size={title ? "sm" : "md"} value={s.unsure ? "—" : usd(0n)} sub={s.unsure ? UNSURE_ZERO : heldByFees ? "The fund paid traders' losses. Fees still wait in this market: the SOL of your receipt can come back once they are paid out." : "The fund paid traders' losses and this stake is used up. The SOL of your receipt can still come back."} />
+                {!heldByFees && !s.unsure && button("close", "Get the SOL back", (alone) => planBufferClose(ctx, at, alone), "Closed. Its SOL is in your wallet.")}
               </div>
             );
             return (
@@ -171,6 +175,7 @@ export const BufferPanel: FC<{ ctx: AddonsContext; wallet: PublicKey; market: Pu
                 {st.at === "in" && what === "out" && !shut && <WithdrawBox s={s} keeps={stays} disabled={!!off} busy={busy === `ask${k}`} onClose={() => setOpen(null)} onAsk={(amount, settle) => void press("ask", `Insurance fund: ask for ${usd(amount)}`, s, async (alone) => planBufferAsk(ctx, { ...at, amount, shown: s.worth, had: s.receipt.shares, keep: (await keptAtPress(ctx, wallet, s)).keep }, alone), "Withdrawal asked. Come back when the waiting time is over.", settle)} />}
                 {st.at === "in" && what === "in" && !s.pool.closed && !over && <div data-testid="buffer-in-box" className="flex w-full max-w-[420px] basis-full flex-col gap-2 rounded-btn border border-line p-3"><StakeForm ctx={ctx} wallet={wallet} market={market} pool={s.pool} into={s} back={backOf(rule)} balance={balance} name={name} disabled={disabled || busy !== null} onBusy={(v) => { setAdding(v); onBusy?.(v); }} onDone={() => setOpen(null)} onClose={() => setOpen(null)} /></div>}
                 {st.at !== "in" && !shut && (st.gainLeft ?? 0n) >= 10_000n && <p data-testid="buffer-gain" className="w-full text-label text-soft">{usd(st.gainLeft!)} came in after you asked and is not paid with it: withdrawing{st.at === "ready" ? " now" : ""} leaves that behind. To get it too, keep staking and ask again.</p>}
+                {s.unsure && <p data-testid="buffer-unsure" className="w-full text-label text-warn">This could not be read in full just now. Trying again.</p>}
               </div>
             );
           })}

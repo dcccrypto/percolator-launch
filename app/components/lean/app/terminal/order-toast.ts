@@ -10,7 +10,7 @@ import { ASKED } from "@/lib/engine/addons/seat/words";
 import { takeBack, waitForEnd } from "@/lib/engine/press-end";
 import { dropPress, keepPress } from "@/lib/engine/press-left";
 import { PREPARING } from "@/lib/engine/wallet-words";
-import { orderToast, type OrderToast } from "../../kit/toast";
+import { dismissToast, orderToast, say, type OrderToast } from "../../kit/toast";
 
 /** whether money moved, by what the desk itself says; null = it does not say, and then the toast tells the person to look first. "No money moved" is only ever said where the desk said as much */
 export function moneyMoved(s: Pick<SeatStatus, "text" | "unsure" | "moved">): boolean | null {
@@ -35,8 +35,11 @@ function finish(t: OrderToast, s: SeatStatus): void { if (s.tone === "bad") t.fa
 export function useOrderToast(d: SeatDesk, name: string, order: () => string, market = name): void {
   const open = useRef<Open | null>(null), before = useRef<{ busy: string | null; status: SeatStatus | null }>({ busy: null, status: null }), /** what was pressed last: a close asked with the wallet can be on the chain before the page has said that it was asked, and its end belongs to that press */ pressed = useRef<string | null>(null);
   const { busy, status } = d;
+  /** the line about a press that was not made, until the next press or another market */
+  const aside = useRef<{ id: string; of: SeatStatus } | null>(null), dropAside = () => { if (aside.current) dismissToast(aside.current.id); aside.current = null; };
   // another market, another wallet, or the page goes away: a close that is only asked for is told by its own page, and a press that is still out ends in its own toast (lib/engine/press-end)
   useEffect(() => () => {
+    dropAside();
     const o = open.current; open.current = null; pressed.current = null; before.current = { busy: null, status: null }; if (!o) return;
     if (o.waits) { clearTimeout(o.waits); o.t.dismiss(); }
     else if (!o.over) { if (o.of) waitForEnd<SeatStatus>(o.of, o, (s) => { dropPress(o.of!); finish(o.t, s); }); else o.t.dismiss(); }
@@ -45,6 +48,9 @@ export function useOrderToast(d: SeatDesk, name: string, order: () => string, ma
     if (status?.told) { before.current = { busy, status }; return; }
     const was = before.current; before.current = { busy, status };
     const title = (b: string | null) => (b === "buy" || b === "sell" ? order() || `${b === "buy" ? "Long" : "Short"} ${name}` : b ? `${WHAT[b] ?? "Working"} · ${name}` : `Your order · ${name}`);
+    // a press that was not made: the toast that stands, and the note kept for a reload, belong to another one
+    if (status?.aside) { before.current = was; if (status !== aside.current?.of) { dropAside(); aside.current = { id: say(title(status.aside), "failed", status.text), of: status }; } return; }
+    if (busy && busy !== was.busy) dropAside();
     if (busy) pressed.current = busy;
     if (busy && busy !== was.busy) { const back = d.of ? takeBack<Open>(d.of) : undefined; open.current = back ?? { t: orderToast(title(busy)), busy, of: d.of }; if (!back) { if (d.of) keepPress(d.of, title(busy)); open.current.t.sign(PREPARING); /* "sent" only once the desk says so */ } }
     // the desk may say its last word twice, once when the button is free and once when the press is over

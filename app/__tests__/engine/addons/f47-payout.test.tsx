@@ -139,7 +139,7 @@ describe("a new order, and more than one close or pay-out at a time", () => {
   it("the same, and the close of the rest is refused: the order still does not go, and it is said why", async () => {
     const land = door(), { r, one } = await signedPart([{ land: land.p }]); m.seatOrder.mockResolvedValue({ kind: "refused", why: "price", text: "The price moved." }); await act(async () => { await press(r, false, 50n * U, true); });
     fills({ size: 90n * U }); const said: string[] = []; await act(async () => { await press(r, true, 40n * U, false, undefined, undefined, (o) => said.push(o)); });
-    expect(orders()).toEqual(["close", "close"]); expect(said).toEqual(["failed"]); expect(r.result.current.busy).toBeNull(); expect(r.result.current.status).toMatchObject({ tone: "bad", text: MONEY_GOING });
+    expect(orders()).toEqual(["close", "close"]); expect(said).toEqual(["failed"]); expect(r.result.current.busy).toBeNull(); expect(r.result.current.status).toMatchObject({ tone: "bad", text: MONEY_GOING, aside: "buy" });
     await act(async () => { land.open(); await one; }); await act(async () => { await press(r, true, 40n * U, false); }); expect(orders()).toEqual(["close", "close", "buy"]); // once it has landed the next press goes
   }, 20_000);
   it("the same, pressed in the moment the rest is filled: the order does not go, and the rest is paid out", async () => {
@@ -177,7 +177,7 @@ describe("a new order, and more than one close or pay-out at a time", () => {
     fills({ size: 50n * U }); let one!: Promise<unknown>; await act(async () => { one = press(r, false, 50n * U, true); await waitFor(() => expect(asks).toBe(1)); await tick(); });
     m.seatOrder.mockResolvedValue({ kind: "refused", why: "price", text: "The price moved." }); await act(async () => { await press(r, false, 50n * U, true); });
     fills({ size: 90n * U }); const said: string[] = []; await act(async () => { await press(r, true, 40n * U, false, undefined, undefined, (o) => said.push(o)); });
-    expect(orders()).toEqual(["close", "close"]); expect(said).toEqual(["failed"]); expect(r.result.current.busy).toBeNull(); expect(r.result.current.status).toMatchObject({ tone: "bad", text: MONEY_ASKED });
+    expect(orders()).toEqual(["close", "close"]); expect(said).toEqual(["failed"]); expect(r.result.current.busy).toBeNull(); expect(r.result.current.status).toMatchObject({ tone: "bad", text: MONEY_ASKED, aside: "buy" });
     await act(async () => { sign.open(); await one; }); await act(async () => { await press(r, true, 40n * U, false); }); expect(orders()).toEqual(["close", "close", "buy"]); // once the wallet has answered the next press goes
   }, 20_000);
   it("the answer to the part's pay-out got lost: no order goes before the next pay-out has looked at what left", async () => {

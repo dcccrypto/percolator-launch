@@ -19,7 +19,7 @@ vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o<object>()), r
 vi.mock("@/lib/engine/addons/seat/read", async (o) => ({ ...(await o<object>()), readPool: (...a: unknown[]) => mockState.readPool(...a), readSeatView: (...a: unknown[]) => mockState.readSeatView(...a) }));
 vi.mock("@/lib/engine/addons/seat/servers", async (o) => ({ ...(await o<Record<string, unknown>>()), laneFor: () => mockState.lane }));
 
-import { useSeat } from "@/hooks/lean/addons/useSeat";
+import { CLOSE_HELD, useSeat } from "@/hooks/lean/addons/useSeat";
 import { deriveSeat } from "@/lib/engine/addons/seat/orders";
 import { moneyMoved, useOrderToast } from "@/components/lean/app/terminal/order-toast";
 import { Toaster, __clearToastsForTest } from "@/components/lean/kit/toast";
@@ -99,4 +99,32 @@ describe("a press whose market has left the screen ends in its own toast", () =>
   });
   it("and back again before the wallet answers: the same toast", async () => { const p = await go(); await p.show("B"); await p.show("A"); expect(toasts()).toHaveLength(1); await p.finish(new Error("User rejected the request.")); expect(toasts()).toEqual([["failed", expect.stringMatching(/^Add money · AAA.*declined/)]]); });
   it("the whole page gone: the same", async () => { const p = await go(); await p.show(null); expect(toasts()).toHaveLength(1); await p.finish(new Error("User rejected the request.")); expect(toasts()).toEqual([["failed", expect.stringMatching(/^Add money · AAA.*declined.*No money moved/)]]); });
+});
+
+/** one press, one toast: a press that was not made has a line of its own */
+describe("a press that is not made says so beside the press that is out, not in its place", () => {
+  beforeEach(() => vi.clearAllMocks()); afterEach(() => { cleanup(); act(() => __clearToastsForTest()); sessionStorage.clear(); });
+  const toasts = () => screen.queryAllByTestId("order-toast").map((x) => [x.getAttribute("data-stage"), x.textContent ?? ""] as const), kept = () => Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)!).filter((x) => x.startsWith("pco-press:"));
+  const go = async () => {
+    const t = setup(); let desk!: ReturnType<typeof useSeat>, finish!: (ok: boolean) => void, says!: (s: string) => void;
+    const Page = () => { desk = useSeat(t.ctx, t.itemA, async () => {}); useOrderToast(desk, "AAA", () => "Long AAA · $30.00"); return null; };
+    render(<SWRConfig value={{ provider: () => new Map() }}><Page /><Toaster /></SWRConfig>); await waitFor(() => expect(desk.view).toBeTruthy());
+    mockState.runPlan.mockImplementationOnce(({ onStatus }: { onStatus(s: string): void }) => new Promise((res, rej) => { says = onStatus; onStatus("Waiting for your wallet…"); finish = (ok) => (ok ? res({ signature: "sigA", plan: { label: "deposit", closes: false } }) : rej(new Error("User rejected the request."))); }));
+    let one!: Promise<boolean>; act(() => { one = desk.enter(U1, false); }); await waitFor(() => expect(toasts()).toHaveLength(1));
+    const close = async () => { await act(async () => { expect(await desk.close(100n * U)).toBe(false); }); };
+    const end = async (ok: boolean) => { await act(async () => { finish(ok); await one; await new Promise((y) => setTimeout(y, 20)); }); };
+    return { close, end, says: async (s: string) => { await act(async () => { says(s); }); } };
+  };
+  it("the money's toast and its note stay; the close has one line of its own, without a word about money", async () => {
+    const p = await go(); await p.close();
+    expect(toasts().map((x) => x[0])).toEqual(["sign", "failed"]);
+    expect(toasts()[0]![1]).toContain("Add money · AAA"); expect(toasts()[0]![1]).toContain("Waiting for your wallet");
+    expect(toasts()[1]![1]).toContain("Close · AAA"); expect(toasts()[1]![1]).toContain(CLOSE_HELD); expect(toasts()[1]![1]).not.toMatch(/No money moved|Money moved/);
+    expect(kept()).toHaveLength(1);
+  });
+  it("pressed twice it stands once, the press that is out goes on in its own toast and ends there", async () => {
+    const p = await go(); await p.close(); await p.close(); expect(toasts()).toHaveLength(2);
+    await p.says("Confirming…"); expect(toasts()[0]![1]).toContain("Confirming…"); expect(toasts()).toHaveLength(2);
+    await p.end(false); expect(toasts()[0]![0]).toBe("failed"); expect(toasts()[0]![1]).toMatch(/^Add money · AAA.*declined.*No money moved\./); expect(kept()).toHaveLength(0);
+  });
 });
