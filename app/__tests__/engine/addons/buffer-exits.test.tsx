@@ -82,10 +82,12 @@ it.each([["ask", () => planBufferAsk(ctx, at), undefined], ["take", () => planBu
   h.stakes = [stake({ cash: 0n, ...(unlock ? { unlock } : {}) })]; h.payout = new Error(FEE_ACCOUNT_SILENT); h.waiting = { resolved: false, fees: 50n * U, toBuffer: 8n * U };
   await expect(plan()).rejects.toThrow("What your stake here is worth is in the fees that wait in this market");
 });
+/** as much as the sentence about these $5.00 names */
+const AGREED = 5_500_000n;
 const desk = () => ({ ctx, wallet: { publicKey: wallet, signTransaction: async (x: unknown) => x } }) as never;
 const take = (alone: Alone) => planBufferTake(ctx, at, alone);
 const running = (o: { cash?: bigint } = {}) => { h.stakes = [stake({ unlock: 900n, ...o })]; h.payout = front(); h.waiting = { resolved: false, fees: 5n * U, toBuffer: 8n * U }; h.refuse = 1; };
-const TOLD = "$5.00 of fees wait in this market and could not be paid out ahead of this. Press again to go on without them: what would have been yours of them stays in the market. Nothing was sent.";
+const TOLD = "$5.00 of fees wait in this market and could not be paid out ahead of this. Press again within 2 minutes to go on without them, if no more than $5.50 waits then: what would have been yours of them stays in the market. Nothing was sent.";
 const saidNow = () => screen.getByTestId("buffer-said").textContent;
 const press = async (id: string) => { const b = await screen.findByTestId(id); await waitFor(() => expect((b as HTMLButtonElement).disabled).toBe(false)); fireEvent.click(b); };
 it("the chain refuses the payout before the wallet is asked: the page says that the fees would stay, and the second press goes without them", async () => {
@@ -145,14 +147,14 @@ it("told, and the payout can be read at the second press: it goes in front and n
 it("what waits is under a cent: no sum is named", () => { expect(feesStayFirst(9_999n)).toMatch(/^Fees wait in this market/); expect(feesStayFirst(10_000n)).toMatch(/^\$0\.01 of fees wait/); });
 it("a payout too long to go with the step, and refused: the step goes alone", async () => {
   running(); h.payout = front(34); h.no = "custom program error: 0x38e";
-  await expect(sendBufferOut(desk(), "x", take)).rejects.toThrow("Press again to go on without them"); expect(h.sent.length).toBe(1);
+  await expect(sendBufferOut(desk(), "x", take)).rejects.toThrow("to go on without them"); expect(h.sent.length).toBe(1);
   h.sent = []; h.refuse = 1;
-  expect(await sendBufferOut(desk(), "x", take, true)).toMatchObject({ feesStay: true });
+  expect(await sendBufferOut(desk(), "x", take, AGREED)).toMatchObject({ feesStay: true });
   expect(h.sent.length).toBe(2); expect(h.sent[1]).toEqual(["step", "step"]);
 });
 it("a wallet with too little SOL for the accounts that the payout opens: the step goes alone", async () => {
   running(); h.no = "Transaction simulation failed: insufficient funds for rent";
-  expect(await sendBufferOut(desk(), "x", take, true)).toMatchObject({ feesStay: true }); expect(h.sent[1]).toEqual(["step", "step"]);
+  expect(await sendBufferOut(desk(), "x", take, AGREED)).toMatchObject({ feesStay: true }); expect(h.sent[1]).toEqual(["step", "step"]);
 });
 it("somebody else was first: nothing is said about fees that stay", async () => {
   running(); expect((await sendBufferOut(desk(), "x", take)).feesStay).toBeUndefined(); expect(h.sent.length).toBe(2);

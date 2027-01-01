@@ -97,8 +97,12 @@ export const FEES_STAY = "The fees waiting in this market could not be paid out 
 export const HELD_BY_FEES = "Fees still wait in this market and could not be paid out just now: the SOL of your receipt can come back once they are. Nothing was sent.";
 export const NEEDS_PAYOUT = "What your stake here is worth is in the fees that wait in this market, and they could not be paid out just now. Nothing was sent.";
 /** read before the wallet opens on a way out without the payout: the person then presses again, or not */
-export const feesStayFirst = (waiting: bigint): string => `${waiting < CENT ? "Fees" : `${usdText(waiting)} of fees`} wait in this market and could not be paid out ahead of this. Press again to go on without them: what would have been yours of them stays in the market. Nothing was sent.`;
-export class FeesStayFirst extends Error {}
+export const feesStayFirst = (waiting: bigint): string => `${waiting < CENT ? "Fees" : `${usdText(waiting)} of fees`} wait in this market and could not be paid out ahead of this. Press again within 2 minutes to go on without them, if no more than ${usdText(mostLeft(waiting))} waits then: what would have been yours of them stays in the market. Nothing was sent.`;
+/** how long the second press goes on for what the first one was told */
+export const AGREED_MS = 120_000;
+/** up to how much that waits the second press goes on: fees come in with every trade, so a tenth more than what was told, and 10 cents at least, in whole cents */
+export const mostLeft = (waiting: bigint): bigint => { const more = waiting / 10n; return ((waiting + (more > 10n * CENT ? more : 10n * CENT) + CENT - 1n) / CENT) * CENT; };
+export class FeesStayFirst extends Error { readonly upTo: bigint; constructor(waiting: bigint) { super(feesStayFirst(waiting)); this.upTo = mostLeft(waiting); } }
 /** Stakes. Two who stake within seconds both put the pay-out of the waiting fees in front: the second one's finds nothing left and is refused, before the wallet is asked. Then the stake goes in alone. A wallet that was asked is not asked again on 909. (Its window left open until the block hash is too old is another matter: sendTx opens it again) */
 export async function sendBufferAdd(d: AddonFlowDeps, label: string, a: Parameters<typeof planBufferAdd>[1]): ReturnType<typeof runPlan> {
   const { wallet, asked } = knowsAsked(d.wallet);
@@ -143,11 +147,12 @@ async function behindPayout(ctx: AddonsContext, owner: PublicKey, { stake: s, re
 const refusedByChain = (e: unknown): boolean => errorCodeOf(e) !== null || /insufficient/i.test(e instanceof Error ? e.message : String(e));
 /**
  * Stakes. As `sendBufferAdd`: the payout in front finds nothing left when somebody else was first, and the step goes alone. So it does when the payout is refused before the wallet is asked.
- * A way out that leaves waiting fees behind is built for the wallet only with `agreed`: the person has read that and pressed again. Without it: `FeesStayFirst`
+ * A way out that leaves waiting fees behind is built for the wallet only with `agreed`: the most that may wait and be left, which the person has read and pressed again for.
+ * Without it, or with more waiting: `FeesStayFirst`
  */
-export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alone: Alone) => Promise<OutPlan>, agreed = false): Promise<Awaited<ReturnType<typeof runPlan>> & { feesStay?: true }> {
+export async function sendBufferOut(d: AddonFlowDeps, label: string, make: (alone: Alone) => Promise<OutPlan>, agreed?: bigint): Promise<Awaited<ReturnType<typeof runPlan>> & { feesStay?: true }> {
   const { wallet, asked } = knowsAsked(d.wallet), built: { plan?: OutPlan } = {};
-  const ready = async (alone: Alone): Promise<OutPlan> => { const p = await make(alone); if (p.feesStay && !agreed) throw new FeesStayFirst(feesStayFirst(p.waiting ?? 0n)); return p; };
+  const ready = async (alone: Alone): Promise<OutPlan> => { const p = await make(alone); if (p.feesStay && (agreed === undefined || (p.waiting ?? 0n) > agreed)) throw new FeesStayFirst(p.waiting ?? 0n); return p; };
   let again: Alone = true, stays = false;
   try {
     const sent = await runPlan({ ...d, wallet }, label, async () => { const p = (built.plan = await ready(false)); return p.first ?? p; });
