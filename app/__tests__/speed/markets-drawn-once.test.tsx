@@ -15,6 +15,7 @@ vi.mock("@/components/lean/app/LeanAppProvider", async (o) => ({ ...(await o<obj
   useLeanAccount: () => ({ wallet: null, quoteDecimals: 6 }) }));
 import LeanMarkets from "@/components/lean/app/pages/LeanMarkets";
 import { useIndexStats } from "@/hooks/lean/useIndexStats";
+import { bootScript } from "@/lib/engine/snapshot";
 
 const key = (n: number) => new PublicKey(new Uint8Array(32).fill(n)), A = key(7), B = key(8);
 const market = (address: PublicKey, asset: string) => ({ address, label: asset, asset, displaySymbol: asset, markPrice: 1_000_000n, funding: { kind: "none", rule: "" }, relayCfg: null, limits: null, limitsInput: null, riskCfg: null, position: null, nowSlot: 0n, trading: { stage: "ready", lpEquity: 0n, lpAuth: null }, oracle: { dtSlots: 1n, maxStalenessSlots: 1000n } });
@@ -43,4 +44,11 @@ it("where no first rows with prices stand (the page was come to from another one
 it("our own day's figures alone do not answer what was traded", async () => {
   const r = renderHook(() => useIndexStats(), { wrapper: Fresh }); await act(async () => { await vi.advanceTimersByTimeAsync(10); });
   expect([r.result.current.pending, r.result.current.volumePending]).toEqual([false, true]); await act(async () => { answer({}); await vi.advanceTimersByTimeAsync(10); }); expect(r.result.current.volumePending).toBe(false);
+});
+it("what was traded is asked for by the <head> script, once, and the list takes that answer; an answer that failed is asked for again", async () => {
+  const stats = () => (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter((c) => String(c[0]).includes("index-stats")).length, boot = (path: string) => { window.history.replaceState(null, "", path); new Function(bootScript(undefined))(); };
+  boot("/"); expect(stats()).toBe(0); boot("/markets"); expect(stats()).toBe(1); answer({ volume: { [B.toBase58()]: 900 } }); await vi.advanceTimersByTimeAsync(50);
+  picture(true); await open(); expect(stats()).toBe(1); expect(rows()[0]).toContain("BBB"); cleanup();
+  const ok = fetch; vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("down"); })); boot("/markets"); await vi.advanceTimersByTimeAsync(50); vi.stubGlobal("fetch", ok); await open(); expect(stats()).toBe(2); expect(rows()[0]).toContain("BBB");
+  window.history.replaceState(null, "", "/"); delete (window as unknown as Record<string, unknown>).__LEAN_BOOT__;
 });

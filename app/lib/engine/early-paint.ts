@@ -34,3 +34,9 @@ export function earlyBars(market?: string | null): { pic: Picture; words: string
   const at = market ?? /^\/trade\/([^/]+)\/?$/.exec(window.location.pathname)?.[1] ?? b!.said;
   return f.k === at && Date.now() - (f.seenAt ?? f.at ?? 0) < BARS_MS ? { pic: f.pic, words: b!.asof } : null;
 }
+/** the market list's figures the <head> script asked for, once, while they are as fresh as an answer of now; null inside = it did not come: asked for as usual */
+export function takeEarlyStats(): Promise<unknown> | undefined {
+  const b = typeof window === "undefined" ? undefined : (window as unknown as { __LEAN_BOOT__?: { t0?: number; stats?: Promise<unknown> | 0 } }).__LEAN_BOOT__, p = b?.stats;
+  if (!p) return undefined;
+  b!.stats = 0; return Date.now() - (b!.t0 ?? 0) < 30_000 ? p : undefined;
+}

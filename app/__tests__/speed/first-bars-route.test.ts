@@ -1,5 +1,8 @@
 // @vitest-environment node
 /** GET /api/lean/snapshot?bars=<market>, from the list's file and the chart's own history; and the age that history says of itself */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { Keypair } from "@solana/web3.js";
@@ -12,9 +15,9 @@ const HIST = "/api/chart/MINT?timeframe=minute&aggregate=15&limit=1000", candle 
 const file = () => ({ v: 1, at: Date.now(), entries: {}, heads: { m1: { n: "WIF", p: "2.00" } }, first: "m1", hist: { m1: [HIST, 2], m2: ["/api/lean/candles/BTC?timeframe=minute&aggregate=15", 50_000] } });
 const instance = async () => { vi.resetModules(); return (await import("@/app/api/lean/snapshot/route")).GET; };
 const ask = async (GET: Awaited<ReturnType<typeof instance>>, q: string, host = "devnet.percolator.trade") => { const r = await GET(new NextRequest(`https://${host}/api/lean/snapshot${q}`)); return { status: r.status, cache: r.headers.get("cache-control"), body: (await r.json()) as Record<string, unknown> }; };
-let chart: ReturnType<typeof vi.fn>;
-beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); s.builds = 0; s.build = async () => file(); chart = vi.fn(async () => ({ ok: true, json: async () => ({ at: Date.now() - 40_000, candles: [candle] }) })); vi.stubGlobal("fetch", chart); });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+let chart: ReturnType<typeof vi.fn>, dir = ""; // the list another instance kept lies in a folder: one for each row
+beforeEach(() => { process.env.LEAN_KEPT_DIR = dir = mkdtempSync(join(tmpdir(), "first-bars-")); vi.useFakeTimers({ toFake: ["Date"] }); s.builds = 0; s.build = async () => file(); chart = vi.fn(async () => ({ ok: true, json: async () => ({ at: Date.now() - 40_000, candles: [candle] }) })); vi.stubGlobal("fetch", chart); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); delete process.env.LEAN_KEPT_DIR; rmSync(dir, { recursive: true, force: true }); });
 
 it("the bars of a market, read from this site's own chart history, with that history's age; one market list serves many", async () => {
   const GET = await instance(), r = await ask(GET, "?bars=m1");
