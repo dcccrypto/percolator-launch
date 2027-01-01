@@ -26,7 +26,15 @@ for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAG
   d.on("Network.requestWillBeSent", (e) => { js.set(e.requestId, { u: e.request.url, at: e.timestamp }); asked.push(e.request.url); });
   d.on("Network.loadingFinished", (e) => { const x = js.get(e.requestId); if (x) { x.bytes = e.encodedDataLength; x.end = e.timestamp; } });
   await p.addInitScript(() => {
-    window.__m = {}; window.__cls = 0; window.__moved = [];
+    window.__m = {}; window.__cls = 0; window.__moved = []; window.__trace = [];
+    // where the parts of /create stand, each time that changes
+    let was = "";
+    setInterval(() => {
+      if (location.pathname !== "/create" || window.__trace.length > 40) return;
+      const at = (s) => [...document.querySelectorAll(s)].filter((x) => x.getClientRects().length).map((x) => { const r = x.getBoundingClientRect(); return `${Math.round(r.y)}+${Math.round(r.height)}`; }).join(",");
+      const now = ["header", "h1", "[data-testid=start-which]", "[data-testid=start-qualifying]", "[data-testid=create-early]", "[data-testid=launch-panel]", "[data-testid=lean-page-loading]"].map(at).join(" | ") + " font " + document.fonts.status + " css " + document.styleSheets.length;
+      if (now !== was) { was = now; window.__trace.push([Math.round(performance.now()), now]); }
+    }, 50);
     new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) { window.__cls += e.value; if (e.value > 0.01) window.__moved.push([Math.round(e.startTime), +e.value.toFixed(3), (e.sources || []).slice(0, 3).map((x) => { const n = x.node && (x.node.nodeType === 1 ? x.node : x.node.parentElement); return `${n ? n.tagName + ":" + (n.getAttribute("data-testid") || String(n.className).slice(0, 40)) : "?"} y${Math.round(x.previousRect.y)}h${Math.round(x.previousRect.height)}>y${Math.round(x.currentRect.y)}h${Math.round(x.currentRect.height)}`; })]); } }).observe({ type: "layout-shift", buffered: true });
     const seen = (el) => !!el && el.getClientRects().length > 0;
     const look = () => {
@@ -56,7 +64,7 @@ for (let run = 0; run < 3; run++) for (const [path, marks] of Object.entries(PAG
     await p.waitForFunction((k) => k.filter((x) => !["frame", "listIn", "painted"].includes(x)).every((x) => window.__m[x] !== undefined), marks, { timeout: 60_000, polling: 100 });
   } catch { /* what was not reached stays empty */ }
   await p.waitForTimeout(2000);
-  try { m = await p.evaluate(() => ({ ...window.__m, cls: Math.round(window.__cls * 1000) / 1000, moved: window.__moved, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime) })); } catch {}
+  try { m = await p.evaluate(() => ({ ...window.__m, cls: Math.round(window.__cls * 1000) / 1000, moved: window.__moved, trace: run === 0 && location.pathname === "/create" ? window.__trace : undefined, fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime) })); } catch {}
   await p.waitForTimeout(path === "/markets" ? 8000 : 500);
   const done = [...js.values()].filter((x) => x.bytes !== undefined), t0 = Math.min(...[...js.values()].map((x) => x.at));
   const script = done.filter((x) => /\.js(\?|$)/.test(x.u) && (x.end - t0) * 1000 <= (m.app ?? 60_000));
