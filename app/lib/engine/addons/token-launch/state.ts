@@ -39,7 +39,7 @@ export async function readTokenLaunch(ctx: AddonsContext, creator: PublicKey, re
 }
 export const LIST_MS = 15_000;
 /**
- * The same chain, whose lists are asked for as of `slot` or later: the app's RPC proxy keeps some lists for 15 s (lean-gpa-programs.ts), and a question that names a slot has an answer of its own.
+ * The same chain, whose lists are asked for as of `slot` or later.
  * A node that has not reached the slot says so and is asked again (the SDK's listAccounts: 40 times, 250 ms apart), a busy one as for every read of a press (readAgain). A list is waited
  * for LIST_MS with all of that in it. Then the read fails, and no list of this look is asked any more
  */
@@ -91,7 +91,7 @@ export async function hasBuffer(ctx: AddonsContext, owner: PublicKey, market: Pu
  * The keys of the three accounts that are made first come from it (launchKeys): each signs once for its empty account and once for what is written into it, and opens nothing after that.
  * It holds no money and no right before it either: the program accepts only the fixed terms of a user market (982, 983). It is forgotten as soon as the market has its price. */
 export interface PendingLaunch { record: string; market: string; mint: string; symbol: string; relay: number[]; at: number; /** the last block that can still include the first transaction, moved on while its approval is open (flow.ts whileOpen); null = not known yet */ until: number | null; /** what the creator chose, atoms as text: finishing it later must not use other numbers */ chose?: { spreadBps: string; lpAmount: string; bufAmount: string; maxLevX100?: string; feesTo?: string }; /** a press of this launch was made under the words that the program holds its insurance stake */ saidLocked?: true }
-export interface PendingStore { get(k: string): string | null; set(k: string, v: string): void; remove(k: string): void }
+export interface PendingStore { get(k: string): string | null; set(k: string, v: string): void; remove(k: string): void; /** launcher/store.ts LaunchStore; absent = get */ seen?(k: string): string | null }
 const keyOf = (cfg: PublicKey, wallet: PublicKey) => `percolator:token-launch:v1:${cfg.toBase58()}:${wallet.toBase58()}`;
 const isPending = (x: unknown): x is PendingLaunch => { const p = x as PendingLaunch; return !!p && [p.record, p.market, p.mint].every((k) => { try { return new PublicKey(k).toBase58() === k; } catch { return false; } }) && typeof p.at === "number" && Array.isArray(p.relay) && p.relay.length === 32; };
 /** the creator's own choices of a launch that stopped; null for one that was written down without them */
@@ -135,12 +135,13 @@ export const CLAIM_MS = 45_000, CLAIM_SETTLE_MS = 150;
 /** is a note of `at` younger than `ms`? One from the future is old: the computer's clock was set back since, and waiting for it could take hours */
 export const isFresh = (at: number, now: number, ms: number): boolean => now - at < ms && at - now < 1_000;
 type Locks = { request: (name: string, o: { ifAvailable: true }, f: (lock: unknown) => Promise<void>) => Promise<unknown> };
-/** call it to let go. `still`: is the launch still this tab's? Asked right before a market goes to the wallet, and asking renews the claim */
+/** call it to let go. `still`: asked right before a market goes to the wallet; it renews the claim */
 export type Claim = (() => void) & { still: () => boolean };
 /** null = another tab is at it */
 export async function claimLaunch(store: PendingStore, wallet: PublicKey, mint: string, now: () => number, sleep: (ms: number) => Promise<void>, locks: Locks | null = (typeof navigator === "undefined" ? undefined : (navigator as unknown as { locks?: Locks }).locks) ?? null): Promise<Claim | null> {
   const k = `percolator:launching:v1:${wallet.toBase58()}:${mint}`, me = `${Math.random().toString(36).slice(2)}`;
-  const theirs = (): boolean => { const [who, at] = (store.get(k) ?? "").split(":"); return !lock && !!who && who !== me && isFresh(Number(at), now(), CLAIM_MS); };
+  const read = (): string | null => (store.seen ? store.seen(k) : store.get(k));
+  const theirs = (): boolean => { const [who, at] = (read() ?? "").split(":"); return !lock && !!who && who !== me && isFresh(Number(at), now(), CLAIM_MS); };
   let free = () => {}, lock = false;
   if (locks) {
     // locks that do not work here, also those that throw at once, decide nothing: this is called with the price feed's rent paid
@@ -149,10 +150,9 @@ export async function claimLaunch(store: PendingStore, wallet: PublicKey, mint: 
   }
   if (theirs()) { free(); return null; }
   store.set(k, `${me}:${now()}`);
-  const kept = store.get(k) !== null, mine = (): boolean => !!store.get(k)?.startsWith(`${me}:`); // a store that keeps nothing says nothing of another tab
+  const kept = read() !== null, mine = (): boolean => !!read()?.startsWith(`${me}:`); // a store that keeps nothing says nothing
   if (!lock) await sleep(CLAIM_SETTLE_MS); // two that wrote at once: the later word stands. With the browser's lock held there is no second one
   if (theirs()) { free(); return null; }
-  // by its note alone a claim gets old after CLAIM_MS, and what comes before the wallet can take longer: another tab may then have taken it, and may have let it go again
   const still = (): boolean => { if (lock) return true; if (kept && !mine()) return false; store.set(k, `${me}:${now()}`); return true; };
   return Object.assign(() => { if (mine()) store.remove(k); free(); }, { still });
 }

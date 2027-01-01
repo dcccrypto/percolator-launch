@@ -220,7 +220,7 @@ async function createMarket(d: TokenLaunchDeps, env: TokenLaunchEnv, a: TokenLau
   if (still && !still()) throw new LaunchPaused(OTHER_TAB); // nothing is awaited from here to the note of the launch
   let batch: SignedBatch | undefined; const signatures: string[] = [], done = (sure: boolean): Made => ({ record, market, relay, signatures, batch, sure, locked: !!lock });
   /** once more from the accounts that are there: without the lock, with the stake after the market, or with the lock made ready again */
-  const once_ = async (e: TokenLaunchEnv, how: { apart?: boolean; again?: boolean }): Promise<Made> => { const m = await createMarket(d, e, a, feed, maxOi, openPlan, relay, { ...how, still }); return { ...m, signatures: [...signatures, ...m.signatures] }; }, unlocked: TokenLaunchEnv = { ...env, lock: undefined };
+  const once_ = async (e: TokenLaunchEnv, how: { apart?: boolean; again?: boolean }): Promise<Made> => { const m = await createMarket(d, e, a, feed, maxOi, openPlan, relay, how); return { ...m, signatures: [...signatures, ...m.signatures] }; }, unlocked: TokenLaunchEnv = { ...env, lock: undefined };
   /** sends plan `i`; a wallet that can sign several together signs all that come after it as well */
   const from_ = (i: number): AddonFlowDeps["sender"] => (together ? signAndSendFirst(d, plans.slice(i + 1), (b) => { batch = b; }, i === 0 ? test : undefined) : d.sender);
   if (!from) {

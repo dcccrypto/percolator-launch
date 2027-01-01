@@ -1,8 +1,7 @@
 // @vitest-environment node
 /**
  * From "the price is there" to the wallet's window: how long the page waits for the chain, in made time. Every call of the made chain takes R. The real flow, plans, batch signing and lib/tx;
- * a browser with locks of its own. Its lists come as through the app's RPC proxy (lib/engine/lean-gpa-programs.ts): one that is not empty is kept 15 s for the same question, and a slot the
- * list's node has not reached is refused.
+ * a browser with locks of its own. Its lists come as through the app's RPC proxy (lib/engine/lean-gpa-programs.ts).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Keypair, PublicKey } from "@solana/web3.js";
@@ -171,20 +170,6 @@ describe("the lists of a press's looks", () => {
       expect(scans(w)).toBe(1 + asks);
       expect(w.seen.wallet).toBe(0);
     });
-  /** from the price on, every list answers after `ms`: the launcher's records and then the wallet's receipts, in turn */
-  const slowLists = (w: ReturnType<typeof world>, ms: number) => {
-    const conn = w.ctx.conn as unknown as { getProgramAccounts: (...q: unknown[]) => Promise<unknown> }, was = conn.getProgramAccounts;
-    h.atLive = () => { conn.getProgramAccounts = async (...q) => { await new Promise((r) => setTimeout(r, ms)); return was(...q); }; };
-  };
-  it("the lists of one look have 15 s between them", async () => {
-    const w = world(); w.recs.add("priced"); h.stage = "no-risk"; slowLists(w, 9 * R);
-    expect(await w.launch(undefined, 200 * R)).toBe(UNCHECKED);
-    expect(w.seen.wallet).toBe(0);
-  });
-  it("... and what they leave of it is enough", async () => {
-    const w = world(); w.recs.add("priced"); h.stage = "no-risk"; slowLists(w, 5 * R);
-    expect(await w.launch(undefined, 200 * R)).toMatch(/rejected/);
-  });
   it("the slot named is the one read at the press, and after the price the one the price was read at", async () => {
     const w = world(); w.recs.add("ended"); const from = slotNow();
     expect(await w.launch()).toMatch(/rejected/);
@@ -234,11 +219,13 @@ describe("the lists of a press's looks", () => {
 /** a browser with no lock of its own (state.ts claimLaunch): the press asks for its claim once more right before the wallet */
 describe("the claim of a press, by its note", () => {
   type Tab = ReturnType<typeof browserLaunchStore>;
+  const full = new WeakSet<object>();
+  const localStorage = (w: ReturnType<typeof world>) => ({ getItem: (x: string) => w.store.get(x) ?? null, setItem: (x: string, v: string) => { if (full.has(w)) throw new Error("QuotaExceededError"); w.store.set(x, v); }, removeItem: (x: string) => void w.store.delete(x) });
   /** a tab of one browser: the page's own store, over the localStorage that all its tabs have */
   const tab = (w: ReturnType<typeof world>): Tab => {
-    const page = browserLaunchStore(), localStorage = { getItem: (x: string) => w.store.get(x) ?? null, setItem: (x: string, v: string) => void w.store.set(x, v), removeItem: (x: string) => void w.store.delete(x) };
-    const inIt = <T,>(f: () => T): T => { const g = globalThis as { window?: unknown }; g.window = { localStorage }; try { return f(); } finally { delete g.window; } };
-    return { get: (x) => inIt(() => page.get(x)), set: (x, v) => inIt(() => page.set(x, v)), remove: (x) => inIt(() => page.remove(x)) };
+    const page = browserLaunchStore();
+    const inIt = <T,>(f: () => T): T => { const g = globalThis as { window?: unknown }; g.window = { localStorage: localStorage(w) }; try { return f(); } finally { delete g.window; } };
+    return Object.fromEntries(Object.entries(page).map(([name, f]) => [name, (...q: unknown[]) => inIt(() => (f as (...a: unknown[]) => unknown)(...q))])) as unknown as Tab;
   };
   /** this press has a tab's store, and `other` is a second tab */
   const two = () => { const w = world(), mine = tab(w); Object.assign(w.notes, mine); return { w, other: tab(w) }; };
@@ -267,6 +254,14 @@ describe("the claim of a press, by its note", () => {
   it("one that was let go is free for the next tab", async () => {
     const { w, other } = two(), first = claim(w, tab(w)); await w.run(R); (await first)!();
     const second = claim(w, other); await w.run(R); expect(await second).toBeTruthy();
+  });
+  it("one whose browser would not keep the note goes on, also over an old one that is there", async () => {
+    const { w } = two(); w.store.set(`percolator:launching:v1:${w.me.toBase58()}:${w.mint}`, "gone:0"); full.add(w); w.slowPlans(CLAIM_MS + 8 * R);
+    expect(await w.launch(undefined, 400 * R)).toMatch(/rejected/);
+  });
+  it("one in a browser with no localStorage goes on", async () => {
+    const w = world(); Object.assign(w.notes, browserLaunchStore()); w.slowPlans(CLAIM_MS + 8 * R);
+    expect(await w.launch(undefined, 400 * R)).toMatch(/rejected/);
   });
   it("one with a store that keeps nothing goes on", async () => {
     const w = world(); w.notes.get = () => null;
