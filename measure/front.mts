@@ -7,10 +7,11 @@ import { gzipSync } from "node:zlib";
 const [, , PORT, APP, HEAD] = process.argv;
 const LIVE = "https://devnet.percolator.trade";
 const { earlyTokens } = await import(`${HEAD}/lib/feeds/early.ts`);
+const { mintsOfFeedList } = await import(`${HEAD}/lib/feeds/market-mints.ts`);
 const held = new Map<string, { at: number; status: number; type: string; cache: string; body: Buffer }>();
 const server = http2.createSecureServer({ allowHTTP1: true, key: readFileSync("/tmp/front.key"), cert: readFileSync("/tmp/front.crt") }, async (req, res) => {
   const path = req.url!, headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !k.startsWith(":") && !["host", "connection", "transfer-encoding"].includes(k))) as Record<string, string>;
-  const chunks: Buffer[] = []; for await (const c of req) chunks.push(c as Buffer);
+  const chunks: Buffer[] = []; try { for await (const c of req) chunks.push(c as Buffer); } catch { return; }
   const body = Buffer.concat(chunks);
   try {
     if (!path.startsWith("/api/")) {
@@ -29,7 +30,10 @@ const server = http2.createSecureServer({ allowHTTP1: true, key: readFileSync("/
     if (!a || Date.now() - a.at > 20_000) {
       const r = await fetch(LIVE + path, { method: req.method, body: req.method === "POST" ? body : undefined, headers: { "content-type": headers["content-type"] ?? "application/json", origin: LIVE, referer: `${LIVE}/` }, signal: AbortSignal.timeout(25_000) });
       let got = Buffer.from(await r.arrayBuffer());
-      if (r.ok && path === "/api/lean/qualifying") { const j = JSON.parse(got.toString()); got = Buffer.from(JSON.stringify({ ...j, early: earlyTokens(j.results) })); }
+      if (r.ok && path === "/api/lean/qualifying") { const j = JSON.parse(got.toString());
+        // as the route does it: only tokens without a price feed
+        const fed = new Set(mintsOfFeedList(await (await fetch(`${LIVE}/api/lean/feeds`, { headers: { origin: LIVE }, signal: AbortSignal.timeout(25_000) })).json()) ?? []);
+        got = Buffer.from(JSON.stringify({ ...j, early: fed.size ? earlyTokens(j.results.filter((t: { mint: string }) => !fed.has(t.mint))) : [] })); }
       a = { at: Date.now(), status: r.status, type: r.headers.get("content-type") ?? "application/json", cache: r.headers.get("cache-control") ?? "no-store", body: got };
       if (r.ok) held.set(key, a);
     }
