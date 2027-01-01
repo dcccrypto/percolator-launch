@@ -9,7 +9,7 @@ vi.mock("@percolator/lean", async (orig) => ({ ...(await orig<object>()), parseM
   readStake: async () => ({ stake: h.stake }), poolRequestIxs: async (_c: unknown, _k: unknown, a: { shares?: bigint }) => { h.asked.push(a.shares!); return []; } }));
 vi.mock("@/lib/engine/indexer-url", () => ({ indexerUrl: () => "https://history.test" }));
 import { askProblem, freeWorth, planBufferAsk } from "@/lib/engine/addons/buffer";
-import { holdOf, keptOf, openingAmount, readHold, readOpening, readStand } from "@/lib/engine/addons/views/opening-stake";
+import { holdOf, staysHelp, keptOf, openingAmount, readHold, readOpening, readStand } from "@/lib/engine/addons/views/opening-stake";
 
 const key = () => Keypair.generate().publicKey, wallet = key(), market = key(), U = 1_000_000n, M = market.toBase58(), W = wallet.toBase58();
 const paid = (amount: bigint, slot: number, o: object = {}) => ({ amount: `${amount}`, slot, actor: W, slab_address: M, ...o });
@@ -52,12 +52,17 @@ describe("when the rule holds", () => {
     };
     try {
       h.core = none;
-      expect(await at(END - 1n)).toEqual({ hold: "runs", later: false });
-      expect(await at(END)).toEqual({ hold: false, later: false });
-      expect(await at(END, 0xffffffffffffffffn)).toEqual({ hold: "runs", later: false }); // no notice given
+      expect(await at(END - 1n)).toEqual({ hold: "runs", later: false, notice: true });
+      expect(await at(END)).toEqual({ hold: false, later: false, notice: true });
+      expect(await at(END, 0xffffffffffffffffn)).toEqual({ hold: "runs", later: false, notice: true }); // no notice given
       h.core = {};
-      expect(await at(END)).toEqual({ hold: "ending", later: false }); // somebody still holds a position
+      expect(await at(END)).toEqual({ hold: "ending", later: false, notice: true }); // somebody still holds a position
     } finally { h.core = {}; }
+  });
+  it("the public notice is named only where the pool has the program's lock", async () => {
+    expect(await readStand(ctx(RISK), market, wallet)).toMatchObject({ notice: false }); // settings of a pool made before the lock
+    expect(staysHelp(false)).not.toContain("notice"); expect(staysHelp(false)).toContain("After a day without a price it can be asked back too");
+    expect(staysHelp(true)).toContain("After a day without a price, or 7 days after your public notice, it can be asked back too");
   });
   it("a read that fails is a failure, not a no", async () => {
     const c = ctx(RISK) as unknown as { conn: { getSlot: () => Promise<number> } }; c.conn.getSlot = async () => { throw new Error("429"); };

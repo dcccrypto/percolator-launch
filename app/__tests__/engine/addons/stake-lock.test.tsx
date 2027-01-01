@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { SWRConfig } from "swr";
 import { Keypair } from "@solana/web3.js";
 
-const h = vi.hoisted(() => ({ stakes: [] as unknown[], pressed: [] as string[], asked: 0, held: null as unknown, hold: "runs" as unknown }));
+const h = vi.hoisted(() => ({ stakes: [] as unknown[], pressed: [] as string[], asked: 0, held: null as unknown, hold: "runs" as unknown, priced: false }));
 vi.mock("@/lib/engine/addons/my-money", () => ({ readBuffers: async () => h.stakes }));
 vi.mock("@/lib/engine/addons/launcher/lock", async (o) => ({ ...(await o<object>()), publicHeld: async () => h.held }));
 vi.mock("@/lib/engine/addons/views/opening-stake", async (o) => ({ ...(await o<object>()), readHold: async () => h.hold, readStand: async () => ({ hold: h.hold, later: false }) }));
@@ -13,7 +13,7 @@ vi.mock("@/lib/engine/addons/buffer", async (o) => ({ ...(await o<object>()), re
 vi.mock("@/lib/engine/indexer-url", () => ({ indexerUrl: () => "https://history.test" }));
 vi.mock("@/hooks/useWalletCompat", () => ({ useWalletCompat: () => ({}) }));
 vi.mock("@/lib/engine/addons/context", async (o) => ({ ...(await o<object>()), runPlan: async (_d: unknown, _l: string, plan: () => Promise<unknown>) => { await plan(); return { signature: "s" }; } }));
-vi.mock("@/lib/engine/addons/seat/plans", () => ({ planStakeEnd: async () => { h.pressed.push("planStakeEnd"); return {}; } }));
+vi.mock("@/lib/engine/addons/seat/plans", () => ({ stakeEndStillPriced: async () => h.priced, planStakeEnd: async () => { h.pressed.push("planStakeEnd"); return {}; } }));
 import { BufferBlock, BufferPanel } from "@/components/lean/addons/BufferPanel";
 import { useStakeOffered } from "@/components/lean/addons/useStakeRule";
 import type { HeldStake } from "@/lib/engine/addons/buffer";
@@ -31,7 +31,7 @@ const stake = (dollars: bigint, lock?: HeldStake["lock"], asked?: bigint) => { c
 /** a deployment with markets of anybody's: there the site's own rule applies */
 const ours = { ...(ctx as object), dep: { risk: { program: key() } } } as never;
 const show = (c: never = ctx, block = false) => render(<SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{block ? <BufferBlock ctx={c} wallet={wallet} market={market} balance={500n * U} /> : <BufferPanel ctx={c} wallet={wallet} market={market} />}</SWRConfig>);
-beforeEach(() => { h.stakes = []; h.pressed = []; h.asked = 0; h.held = null; h.hold = "runs"; vi.stubGlobal("fetch", async () => { h.asked++; return new Response("", { status: 500 }); }); });
+beforeEach(() => { h.stakes = []; h.pressed = []; h.asked = 0; h.held = null; h.hold = "runs"; h.priced = false; vi.stubGlobal("fetch", async () => { h.asked++; return new Response("", { status: 500 }); }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const settled = () => new Promise((r) => setTimeout(r, 40)), said = async () => (await screen.findByTestId("buffer-locked")).textContent;
 
@@ -42,7 +42,7 @@ describe("a stake in a lock, in the panel", () => {
   it("in a market that never opened no notice is spoken of: there is no pool to give it for", async () => { h.stakes = [stake(200n, { ...LOCKED, noPool: true })]; show(); expect(await said()).toBe("Held by the program until the market has ended and is settled."); });
   it("... and the way out that does not wait for the market's end is named: finish the launch", async () => {
     h.stakes = [stake(200n, { ...LOCKED, noPool: true })]; show(); const way = await screen.findByTestId("buffer-finish");
-    expect(way.textContent).toContain("Finish the launch: once the market is open you can give a notice that frees this stake 7 days later, when nobody has a position."); expect(way.querySelector("a")!.getAttribute("href")).toBe("/create"); cleanup();
+    expect(way.textContent).toContain("Finish the launch in the browser that began it: once the market is open you can give a notice that frees this stake 7 days later, when nobody has a position."); expect(way.querySelector("a")!.getAttribute("href")).toBe("/create"); cleanup();
     for (const lock of [LOCKED, { ...LOCKED, noPool: true, ends: "end" }, { ...FREE }] as const) { h.stakes = [stake(200n, lock)]; show(); await screen.findByTestId("buffer-row"); expect(screen.queryByTestId("buffer-finish")).toBeNull(); cleanup(); }
   });
   it("what an ask leaves behind is said before the press, and what came in since while it waits", async () => {
@@ -95,6 +95,15 @@ describe("a stake in a lock, in the panel", () => {
   it("Cancel of the question about the end gives the focus back to End the market", async () => {
     h.stakes = [stake(200n, { ...LOCKED, ends: "end" })]; show(); const b = await screen.findByTestId("buffer-end"); b.focus(); fireEvent.click(b);
     const no = screen.getByTestId("buffer-end-no"); no.focus(); fireEvent.click(no); expect(screen.queryByTestId("buffer-end-ask")).toBeNull(); expect(document.activeElement).toBe(b); expect(h.pressed).toEqual([]); cleanup();
+  });
+  it("where a price can still come, the end is not offered: the press would be refused", async () => {
+    h.priced = true; h.stakes = [stake(200n, { ...LOCKED, ends: "end" })]; show();
+    await waitFor(() => expect(screen.getByTestId("buffer-ends").textContent).toBe("This market got no price for a day, but one can still come, so it cannot be ended now."));
+    expect(screen.queryByTestId("buffer-end")).toBeNull();
+  });
+  it("the header names a ready withdrawal of a free stake, not one beside it whose request still waits", async () => {
+    const free = stake(200n, FREE, 200n * U), waits = { ...stake(200n, FREE, 200n * U), request: { shares: 200n * U, most: 200n * U, unlockSlot: 9_000n } }; let got: ReadonlySet<string> = new Set(); const Probe = () => { got = useStakeOffered(ours, wallet, [waits, free] as never); return null; };
+    render(<SWRConfig value={{ provider: () => new Map() }}><Probe /></SWRConfig>); await waitFor(() => expect([...got]).toEqual([free.address.toBase58()]));
   });
   it("the header names a ready withdrawal of a free stake, and none of one that is held", async () => {
     const free = stake(200n, FREE, 200n * U), held = stake(200n, LOCKED, 200n * U); let got: ReadonlySet<string> = new Set(); const Probe = () => { got = useStakeOffered(ours, wallet, [free, held] as never); return null; };

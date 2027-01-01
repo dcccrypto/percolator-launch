@@ -266,6 +266,10 @@ export async function planStakeEnd(ctx: AddonsContext, a: { market: PublicKey; w
   const p = await ending(ctx, { market }, wallet, async () => null, { empty, back: STILL_PRICED }); return empty ? { ...p, instructions: [...p.instructions, settle] } : p;
 }
 const STILL_PRICED = "This market can still get a price, so it was not ended and nothing was sent.";
+/** would `planStakeEnd` be refused now because a price can still come? The page asks it before it offers the press */
+export async function stakeEndStillPriced(ctx: AddonsContext, a: { market: PublicKey; wallet: PublicKey }): Promise<boolean> {
+  try { await planStakeEnd(ctx, a); return false; } catch (e) { if (e instanceof Error && e.message === STILL_PRICED) return true; throw e; }
+}
 /** `leaves`: the steps that end the market and take a position out with it; null = it only ends. `slots`: the age of its price. `empty`: nobody is in it, so whether a price could still come changes nothing for anybody; `back`: what is said when one can */
 async function ending(ctx: AddonsContext, pool: O.Pool | { market: PublicKey }, wallet: PublicKey, leaves: (slots: bigint) => Promise<EnginePlan | null>, o: { empty?: boolean; back?: string } = {}): Promise<EnginePlan> {
   const { market } = pool, old = await oldPrice(ctx, market); if (!old || (!o.empty && await priceComes(ctx, market, wallet, "cfg" in pool ? pool : undefined))) throw new Error(o.back ?? PRICE_IS_BACK);

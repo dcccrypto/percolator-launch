@@ -48,11 +48,13 @@ function useElapsed(on: boolean): number {
 }
 
 /** every wallet prompt of a launch, in order, and why it is there */
+/** a token account keeps one permission to spend, and the lock's takes its place (token-launch/plans.ts lockIxs) */
+const ENDS_OTHERS = " (any permission another app has to spend your test USDC ends with it)";
 const Approvals: FC<{ newFeed: boolean; together: boolean; rent: string; symbol: string; /** the insurance stake goes into a lock */ lock: boolean }> = ({ newFeed, together, rent, symbol, lock }) => (
   <ol data-testid="launch-why" className="list-decimal space-y-1 pl-4 text-soft">
     {newFeed ? <li><span className="text-ink">Pay for {symbol}&apos;s price feed</span> ({rent}, once per token). The rest needs that price.</li> : null}
-    {together ? <li><span className="text-ink">Open the market</span>: one approval signs four transactions (make its accounts{lock ? " and the lock for your insurance stake" : ""}; create it with your insurance fund in it; set its price; fill your vault).</li>
-      : <><li>Make the market&apos;s accounts{lock ? " and the lock for your insurance stake" : ""}.</li><li>Create the market, with your insurance fund in it.</li><li>Set its price.</li><li>Fill your vault and open. Your wallet signs one at a time, so it asks for each.</li></>}
+    {together ? <li><span className="text-ink">Open the market</span>: one approval signs four transactions (make its accounts{lock ? ` and the lock for your insurance stake${ENDS_OTHERS}` : ""}; create it with your insurance fund in it; set its price; fill your vault).</li>
+      : <><li>Make the market&apos;s accounts{lock ? ` and the lock for your insurance stake${ENDS_OTHERS}` : ""}.</li><li>Create the market, with your insurance fund in it.</li><li>Set its price.</li><li>Fill your vault and open. Your wallet signs one at a time, so it asks for each.</li></>}
   </ol>
 );
 

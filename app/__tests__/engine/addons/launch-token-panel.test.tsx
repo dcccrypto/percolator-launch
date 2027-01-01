@@ -389,6 +389,11 @@ describe("first update, 30 Dec", () => {
 
 describe("the lock of the insurance stake", () => {
   afterEach(() => { up.stake = false; });
+  it("the approvals say that the lock ends another app's permission on the test USDC; without a lock they say nothing of it", async () => {
+    const ENDS = "any permission another app has to spend your test USDC ends with it";
+    up.stake = true; await picked(); expect(text("launch-why")).toContain(ENDS); cleanup();
+    up.stake = false; await picked(); expect(text("launch-why")).not.toContain(ENDS);
+  });
   it("there: the page says who holds the stake and until when, asks for no approval more, and the press carries what was said", async () => {
     up.stake = true; await picked(); const page = document.body.textContent!;
     expect(text("launch-pay")).toContain("the program holds it until the market has ended, or 7 days after a public notice"); expect(text("launch-buffer-effect")).toContain("The program holds what you start with in the insurance fund until the market has ended and is settled, or until 7 days after a public notice and nobody has a position."); expect(page).not.toMatch(/insurance fund stays in while the market runs|What you put in at launch stays in/);

@@ -87,6 +87,9 @@ export function distributeIx(program: PublicKey, a: { cfg: PublicKey; record: Pu
 export const NOT_THIS_MARKET = "This market was closed, and another one was made at its address. There is nothing to claim on the old one.";
 export const NOTHING_TO_CLAIM = "There is nothing to claim on this market yet.";
 export const NO_ACCOUNT_FOR_CREATOR = "The fees of this market wait: none of the creator's token accounts can take them.";
+const NOT_READ = "This market's launch record could not be read.", NOT_LAUNCHED_HERE = "This market was not launched here.", NO_MARKET = "This market could not be read.";
+/** the node answered, and what it said keeps this one market's claim from being made: nothing about the next one */
+export const ofThisMarket = (e: unknown): boolean => e instanceof Error && [NOT_THIS_MARKET, NO_ACCOUNT_FOR_CREATOR, NOT_READ, NOT_LAUNCHED_HERE, NO_MARKET].includes(e.message);
 
 /**
  * One claim. `payer` signs and pays the network fee; the money goes to the accounts of the recorded creator, the protocol and the market's loss buffer, whoever presses.
@@ -95,15 +98,15 @@ export const NO_ACCOUNT_FOR_CREATOR = "The fees of this market wait: none of the
 export async function planClaim(ctx: AddonsContext, a: { record: PublicKey; payer: PublicKey }): Promise<EnginePlan> {
   const l = ctx.dep.launcher;
   if (!l) throw new Error("Claiming is not available here.");
-  const NOT_READ = "This market's launch record could not be read.", ri = await ctx.conn.getAccountInfo(a.record, "confirmed");
+  const ri = await ctx.conn.getAccountInfo(a.record, "confirmed");
   if (!ri || !ri.owner.equals(l.program)) throw new Error(NOT_READ);
   const rec = parseRecord(Buffer.from(ri.data)), ci = await ctx.conn.getAccountInfo(rec.cfg, "confirmed");
   if (!ci || !ci.owner.equals(l.program)) throw new Error(NOT_READ);
   const cfg = parseCfg(Buffer.from(ci.data));
-  if (!cfg.percolator.equals(ctx.lean.deployment.programs.percolator) || !cfg.dex.equals(ctx.lean.deployment.dex)) throw new Error("This market was not launched here.");
+  if (!cfg.percolator.equals(ctx.lean.deployment.programs.percolator) || !cfg.dex.equals(ctx.lean.deployment.dex)) throw new Error(NOT_LAUNCHED_HERE);
   const at = rec.liquidityBps > 0n ? RC.deriveRiskCfg(cfg.riskController, rec.market, rec.creator)[0] : null;
   const [mi, pi] = await ctx.conn.getMultipleAccountsInfo([rec.market, ...(at ? [at] : [])], "confirmed");
-  if (!mi) throw new Error("This market could not be read.");
+  if (!mi) throw new Error(NO_MARKET);
   const m = parseMarket(Buffer.from(mi.data));
   // another market was made at this address since: the program pays nothing on the old one's record (910)
   if (m.marketId !== rec.marketId) throw new Error(NOT_THIS_MARKET);
@@ -134,14 +137,20 @@ async function recordAt(ctx: AddonsContext, market: PublicKey, marketId: bigint)
 
 /**
  * The same payout in front of a deposit into the market's loss buffer, or of a way out of it: whoever comes in while fees wait would have a share of what was earned before them, and whoever leaves
- * would go without theirs. null: nothing waits, the market is not one of our launcher's, or none of the creator's accounts can take their part (a stake does not wait for the creator)
+ * would go without theirs. null: nothing waits, the market is not one of our launcher's, or none of the creator's accounts can take their part (a stake does not wait for the creator).
+ * `stays`: called for the last two, and for a node that answers nothing for the market, where fees may wait and this press cannot pay them out
  */
-export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey; payer: PublicKey }): Promise<EnginePlan | null> {
+export async function planPayoutFirst(ctx: AddonsContext, a: { market: PublicKey; payer: PublicKey }, stays?: () => void): Promise<EnginePlan | null> {
   if (!ctx.dep.launcher) return null;
   const mi = await ctx.conn.getAccountInfo(a.market, "confirmed");
-  if (!mi) return null;
+  if (!mi) { stays?.(); return null; } // the press read it a moment ago: a node behind, and not a market with nothing waiting
   const row = await recordAt(ctx, a.market, parseMarket(Buffer.from(mi.data)).marketId);
-  return row ? planClaim(ctx, { record: row.record, payer: a.payer }).catch((e: unknown) => { if (e instanceof Error && (e.message === NOTHING_TO_CLAIM || e.message === NO_ACCOUNT_FOR_CREATOR)) return null; throw e; }) : null;
+  if (!row) { stays?.(); return null; }
+  return planClaim(ctx, { record: row.record, payer: a.payer }).catch((e: unknown) => {
+    if (e instanceof Error && e.message === NO_ACCOUNT_FOR_CREATOR) { stays?.(); return null; }
+    if (e instanceof Error && e.message === NOTHING_TO_CLAIM) return null;
+    throw e;
+  });
 }
 
 /** `fees`: what waits in the market. `toBuffer`: what of it a payout now puts into the loss buffer; null: this site has no payout for this market (not our launcher's) */
