@@ -36,7 +36,7 @@ const build = (() => {
   if (!b) throw new Error(`RiskController ${sha} is not in BUILDS: say there by which rule it closes`);
   return b;
 })();
-const say = (...a: unknown[]) => console.log("ROW", build?.name, ...a);
+const say = (...a: unknown[]) => process.stdout.write(`ROW ${build?.name} ${a.map((v) => (typeof v === "string" ? v : JSON.stringify(v, (_k, q) => (typeof q === "bigint" ? `${q}` : q)))).join(" ")}\n`);
 
 interface Seat { k: Keypair; long: boolean; usd: number; at: PublicKey }
 const L = (usd: number) => ({ long: true, usd }), S = (usd: number) => ({ long: false, usd });
@@ -47,7 +47,7 @@ async function world(specs: { long: boolean; usd: number }[]) {
   const s = await realWorld("user", PRICE, 10_000n * U), { w, x, ctx, desk } = s, creator = x.creator as Keypair, seats: Seat[] = [];
   for (const q of specs) { const k = Keypair.generate(); w.fund(k.publicKey); w.tick(x, PRICE, 3n); seats.push({ k, ...q, at: await sitDown({ ...s, wallet: k }, BigInt(q.usd * 2) * U, (BigInt(q.usd) * U) / 100n, q.long) }); }
   /** what was won or lost up to now is in the books */
-  const book = () => { for (let i = 0; i < 2; i++) for (const p of [x.keys.lpPortfolio, ...seats.map((q) => q.at)]) w.send([po.fresh(x.keys, p)]).must(); };
+  const book = () => { for (let i = 0; i < 2; i++) for (const p of [x.keys.lpPortfolio, ...seats.map((q) => q.at)]) if (w.portfolio(p).legs.length) w.send([po.fresh(x.keys, p)]).must(); };
   const worth = (p: PublicKey): bigint => { const b = w.portfolio(p); return b.capital + b.totalLockedMm + b.legs.reduce((n: bigint, l: Any) => n + l.posPnl, 0n); };
   const isOpen = (q: Seat) => w.portfolio(q.at).legs.some((l: Any) => l.market.equals(x.market) && l.rawBasis > 0n && l.sideName !== "flat");
   const left = () => seats.filter(isOpen).map((q) => `${q.long ? "L" : "S"}${q.usd}`);
@@ -84,7 +84,7 @@ const T = 240_000;
 
 describe.skipIf(!SDK)("close what is left, on the real programs", () => {
   it("before", async () => {
-    const t = await world([L(600), S(200)]), by = t.wallet, end = t.notice(); t.at(end - 1n); t.tick(PRICE, 1, 0n); const a = t.state(); expect(t.w.time).toBe(end - 1n);
+    const t = await world([L(600), S(200)]), by = t.wallet, end = t.notice(); t.tick(PRICE, 2); t.at(end - 1n); const a = t.state(); expect(t.w.time).toBe(end - 1n);
     say("before", await t.press(by)); const h = await readHolders(t.ctx, t.x.keys.cfg); say("holders", h.whole, h.list.map((q) => `${q.side} ${q.notional}`));
     const bare = companions.poolOrders.closeUnder(t.x.keys, { relayCfg: t.x.relayCfg, source: t.x.source, seats: h.list.map((q) => ({ seat: q.seat, portfolio: q.portfolio })) } as Any); try { t.sendAs(by)([bare]); say("bare ok"); } catch (e) { say("bare", (e as Error).message.slice(0, 200)); }
     show("before", a, t.state(), t.seats); say("creator", await t.creatorOut());
