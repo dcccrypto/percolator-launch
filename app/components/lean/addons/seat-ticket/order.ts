@@ -25,7 +25,7 @@ import { countedOf, freeOf, owedOf } from "@/lib/engine/addons/seat/free";
 import { exitWorst } from "@/lib/engine/addons/seat/flow";
 import { askOver, slotHere } from "@/lib/engine/addons/seat/way-out";
 import { PART, expectedFill, openQty, partTooSmall, pricedInput } from "@/lib/engine/addons/seat/cost";
-import { APART, MARK_OLD_SLOTS, markOld, markStopped, NO_CAP, awayText } from "@/lib/engine/addons/seat/words";
+import { APART, MARK_OLD_SLOTS, markOld, markStopped, NO_CAP, awayText, ASKING } from "@/lib/engine/addons/seat/words";
 import { largestPart, moneyToFill, opening, partOpening, qtyForPart, roomLeft, tenths, whyNoMore, type Lever } from "@/lib/engine/addons/seat/leverage";
 import { afterOrder } from "@/lib/engine/after-order";
 import { tokenPxText, tokenQty, tokenQtyText, tokensPer, toUnits, NO_UNIT, tokenBoxText } from "@/lib/engine/per-token";
@@ -120,7 +120,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const tooMuch = fits !== null && fits < chosen! ? `There is room for less than that here. Put in ${usd(fits)} or less.` : null;
   const ended = marketGroup(it) === "ended" ? "This market has ended: you cannot open here." : null;
   // both are answers the program or the servers would give anyway: said before the press, for openings only
-  const waits = !opens ? null : capUsd === 0n ? NO_CAP : it.limits && tooFarApart(lane.prices, it.markPrice, it.limits.spreadBps) ? (it.funding.kind === "relay" && it.funding.dtSlots > MARK_OLD_SLOTS ? markOld(slotsAge(it.funding.dtSlots)) : APART) : null;
+  const waits = !opens ? null : lane.quiet ? ASKING : capUsd === 0n ? NO_CAP : it.limits && tooFarApart(lane.prices, it.markPrice, it.limits.spreadBps) ? (it.funding.kind === "relay" && it.funding.dtSlots > MARK_OLD_SLOTS ? markOld(slotsAge(it.funding.dtSlots)) : APART) : null;
   // with a position the line beside Close says it
   const away = d.lane.away, down = away && held === 0n ? awayText(d.lane.unknown, false) : null;
   const nothing = makesNone && !!leastUsd && chosen! < leastUsd ? `The smallest order here is ${usd(leastUsd)}. Put in a little more.` : (makesNone || (added > 0n && opens)) && !!lever && max === 0n ? whyNoMore(lever, 0n, stepQ) : null;
@@ -165,7 +165,7 @@ export function useSeatOrder({ it: itNow, d, buys }: SeatOrderInput) {
   const go = press;
   // why it cannot be pressed, short enough to stand in it; the whole sentence (`stop`) stands under it
   // the program opens nothing on a seat with a close on it, also when that one ran out (1042): the way on stands beside the position, as "Cancel the close"
-  const why = sending_(d) || !connected ? null : asked ? (pos && askOver(view!.seat, slotHere(view!, lane.slot)) ? "Cancel the close first" : "A close is still asked") : !q && !(makesNone && stop) ? (typedFault(size) || badMoney ? "Not a number" : short ? "Not enough in your wallet" : makesNone ? "More money needed" : "Enter an amount") : badMoney ? "Not a number" : short ? "Not enough in your wallet" : unread ? "Reading your wallet" : !stop ? null : stop === ended ? "This market has ended" : stop === down ? "Fast trading is down" : stop === small ? (opens ? `Smallest order ${usd(lane.minUsd!)}` : "That part is too small")
+  const why = sending_(d) || !connected ? null : asked ? (pos && askOver(view!.seat, slotHere(view!, lane.slot)) ? "Cancel the close first" : "A close is still asked") : !q && !(makesNone && stop) ? (typedFault(size) || badMoney ? "Not a number" : short ? "Not enough in your wallet" : makesNone ? "More money needed" : "Enter an amount") : badMoney ? "Not a number" : short ? "Not enough in your wallet" : unread ? "Reading your wallet" : !stop ? null : stop === ended ? "This market has ended" : stop === down ? (lane.unknown ? "Starting…" : "Fast trading is down") : stop === small ? (opens ? `Smallest order ${usd(lane.minUsd!)}` : "That part is too small")
     : stop === tooMuch ? "More than there is room for" : stop === tooFar ? "Too large right now" : stop === tooBig ? chosen ? "Too large for this money" : "More than your money can carry" : stop === nothing ? (SMALLEST.test(stop) ? `Smallest order ${usd(lane.minUsd!)}` : POOR.test(stop) ? "More money needed" : "No room right now") : stop === noFee ? "Loading the fee" : stop === empty ? (walletMoney === 0n ? "No test USDC in your wallet" : "Enter an amount") : stop === waits ? "Waiting for the price" : TOO_LARGE.test(stop) ? "Too large right now" : "Not possible right now";
   const said = useRef(go); if (!sending) said.current = go;
   const closing = !!cost && !cost.opens, lost = !!lever && (adds || added > 0n);

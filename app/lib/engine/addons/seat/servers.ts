@@ -13,7 +13,7 @@ export interface Desk { pool: PublicKey; seat: PublicKey; portfolio: PublicKey |
 export interface Fill { sig: string; slot: bigint; px: bigint; qty: bigint; exit: boolean }
 export type Outcome = { kind: "filled"; fill: Fill } | { kind: "refused"; why: string; text: string } | { kind: "late"; /** what two servers said while it could still fill */ why?: string } | { kind: "away" };
 /** what the servers say now about one pool; null = fewer than two of them have said it */
-export interface LaneState { alive: number; /** nothing can be filled now */ away: boolean; /** and that is because they do not know the pool (yet): a market made a moment ago */ unknown?: boolean; slot: bigint | null; prices: bigint[]; capUsd: bigint | null; minUsd: bigint | null }
+export interface LaneState { alive: number; /** nothing can be filled now */ away: boolean; /** and that is because they do not know the pool (yet): a market made a moment ago */ unknown?: boolean; /** fewer than two have said anything about this pool yet: nothing can be filled, and whether they serve it is not known */ quiet?: boolean; slot: bigint | null; prices: bigint[]; capUsd: bigint | null; minUsd: bigint | null }
 
 export const AWAY_MS = 3_000, HELLO_MS = 1_000, PRICE_LIVES_MS = 10_000, NEED = 2;
 /** a server that did not know a pool is asked again every HELLO_MS; its last answer counts this long */
@@ -167,7 +167,7 @@ export class Lane {
     const low = (f: (s: Said) => bigint) => (said.length >= NEED ? sorted(said.map(f))[said.length - NEED] : null);
     const down = this.lines.filter((l) => !l.up && this.now() - l.downAt >= AWAY_MS).length;
     // two of three gone for 3 s: with only one left nothing can be filled
-    return { alive, away: unknown || this.lines.length - down < NEED, ...(unknown ? { unknown } : {}), slot: this.slot(), prices: this.pricesNow(pool), capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
+    return { alive, away: unknown || this.lines.length - down < NEED, ...(unknown ? { unknown } : said.length < NEED ? { quiet: true } : {}), slot: this.slot(), prices: this.pricesNow(pool), capUsd: low((s) => s.capUsd), minUsd: low((s) => s.minUsd) };
   }
 
   /** Signs and sends one order; ends when it filled, when two of the three servers say that they never signed it and never will, or when it can no longer land. */

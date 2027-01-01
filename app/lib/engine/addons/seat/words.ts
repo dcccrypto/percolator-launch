@@ -218,6 +218,8 @@ export const markOld = (age: string): string => `This market's own price was las
 /** from this age on (slots, about 5 minutes) the price on chain counts as old, on the chart too */
 export const MARK_OLD_SLOTS = 750n;
 export const NO_CAP = "The limit of this market is still being measured from the token's pools. Openings start in a moment. You can still close.";
+/** the page has only just asked: no order can be filled before two have answered */
+export const ASKING = "Asking the price servers about this market. Openings start when they answer.";
 export const SERVERS_AWAY = "Fast trading is down. You can close with your wallet.";
 /** nothing can be filled now: why, and what is left to do */
 export const awayText = (unknown: boolean | undefined, holds: boolean): string =>
