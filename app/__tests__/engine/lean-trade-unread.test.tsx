@@ -75,5 +75,6 @@ describe("what stands at an address that no list has (first update, 30 Dec)", ()
   it("a market that no list ever carries is not 'on its way' for ever", async () => {
     on(async () => ({ owner: own, data: new Uint8Array(8) })); await at(100); expect(screen.getByTestId("lean-trade-looking").textContent).toMatch(/within a few seconds/);
     await at(31_000); expect(screen.getByTestId("lean-trade-looking").textContent).toMatch(/may never have been opened/); expect(screen.getByTestId("lean-trade-looking").textContent).not.toMatch(/on their way/);
+    expect(screen.getByTestId("lean-trade-looking").textContent).toMatch(/If you launched it, finish it or find your stake on your portfolio\./); expect([...screen.getByTestId("lean-trade-looking").querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["/create", "/portfolio#markets"]);
   });
 });

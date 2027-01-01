@@ -25,6 +25,8 @@ import { useOrderToast } from "../terminal/order-toast";
 import { useLostOrder } from "../terminal/lost-order";
 import { openMarket } from "../terminal/open-market";
 import { Phone } from "../terminal/Phone";
+import Link from "next/link";
+import { MY_MARKETS } from "./LeanToMyMarkets";
 import { Rail } from "../terminal/Rail";
 import { LeanChart } from "../trade/LeanChart";
 import { LookMarket } from "../trade/LookMarket";
@@ -146,7 +148,7 @@ export default function LeanTrade({ market: marketProp }: { market?: string }) {
           : it === undefined ? <>{m.error ? <Over><Retrying error={m.error} testid="lean-trade-retrying" /></Over> : null}<TradeFrame /></>
           : it === null && want && (listIncomplete(m.items) || feedUnchecked(m.items, want) || there === "unread") ? <Pad><Empty testid="lean-trade-unread" title="This market could not be loaded right now. Retrying." /></Pad>
           : it === null && want && there === undefined ? <TradeFrame />
-          : opening ? <Terminal page={page} it={opening} wait={<OpeningLine testid={own ? "lean-trade-opening" : "lean-trade-looking"}>{openingLine(own, late)}</OpeningLine>} />
+          : opening ? <Terminal page={page} it={opening} wait={<OpeningLine testid={own ? "lean-trade-opening" : "lean-trade-looking"}>{openingLine(own, late)}{!own && late ? <> If you launched it, <Link className="text-act underline" href="/create">finish it</Link> or <Link className="text-act underline" href={MY_MARKETS}>find your stake on your portfolio</Link>.</> : null}</OpeningLine>} />
           : it === null ? <Pad><Empty mascot testid="lean-trade-not-found" title={want ? "There is no market at this address." : listPartial(m.items) ? "Markets could not be loaded right now. Retrying." : "No markets yet."} action={<ButtonLink kind="act" href={want ? "/markets" : "/create"}>{want ? "Browse markets" : "Launch the first one"}</ButtonLink>} /></Pad>
           : <Terminal page={page} it={it} />}
       </DeploymentGate>
