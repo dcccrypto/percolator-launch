@@ -492,7 +492,7 @@ export async function middleware(request: NextRequest, event?: { waitUntil(p: Pr
     }
   }
 
-  // ── The one app answers only the /api addresses it calls (lib/served-routes.ts); before the lock and the limiter, which have nothing to guard there ──
+  // ── Under /api only the addresses listed in lib/served-routes.ts are answered; before the lock and the limiter, which have nothing to guard on the others ──
   if (isLeanEngine() && notServed(request.nextUrl.pathname, request.method)) {
     const res = new NextResponse(JSON.stringify({ error: "not a route of this app" }), { status: 410, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
     addSecurityHeaders(res);

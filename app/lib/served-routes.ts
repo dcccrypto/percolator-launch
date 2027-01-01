@@ -1,5 +1,5 @@
 /**
- * The addresses under /api that the one app on the new programs answers; middleware gives 410 for every other one. For the rest of app/app/api no caller was found on this build.
+ * The addresses under /api that the one app on the new programs answers; middleware gives 410 for every other one. Nothing in our code or services was found calling the rest of app/app/api on this build.
  * A route added here later is 410 on this build until it is named, and __tests__/middleware-served-routes.test.ts fails until it is named in one of its two lists.
  * GET /api/markets stays for callers outside the app (lib/engine/lean-markets-api.ts).
  * LEAN_OLD_ROUTES=on stops the 410s (read by the deployment: a running one is not changed). The seven that pay or sign keep their own 404 line, lib/old-routes.ts.
