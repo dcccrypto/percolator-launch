@@ -207,11 +207,12 @@ describe("a balance that never answers", () => {
 });
 
 describe("a press that ends while a read is still open", () => {
+  let hours = 0;
   /** rejections that nobody was listening for, while `run` ran */
   async function unheard(run: () => Promise<unknown>) {
     const seen: unknown[] = [], on = (e: unknown) => { seen.push(e); };
-    // past the life of a kept blockhash, so that this press reads its own
-    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + 3_600_000);
+    // past the life of a blockhash that an earlier test or try has left behind, so that this press reads its own
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(Date.now() + ++hours * 3_600_000);
     process.on("unhandledRejection", on);
     try { await run(); await new Promise((r) => setTimeout(r, 80)); } finally { process.off("unhandledRejection", on); }
     return seen;
