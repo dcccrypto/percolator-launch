@@ -1,8 +1,8 @@
 "use client";
-/** Tokens traded a lot today that can have a market and have none (F34). The create page picks one, the start page launches one. Only what is known of a token is shown. */
+/** Tokens traded a lot today that can have a market and have none (F34). The create page picks one, the start page launches one. Only what is known of a token is shown. The card stays: while the list is on its way, with nothing in it and when it could not be loaded it says so, and what can be done then. */
 import { type FC, type ReactNode, useRef } from "react";
 import useSWR from "swr";
-import { Card, Figure, Rows } from "../kit";
+import { Button, ButtonLink, Card, Figure, Rows } from "../kit";
 import { TokenIcon } from "./TokenPicker";
 import { flagWords, qualifyingTokens, type TokenResult } from "@/lib/feeds/client";
 
@@ -30,14 +30,23 @@ const ShortHeads: FC<{ compact: boolean }> = ({ compact }) => (
 
 export const TrendingTokens: FC<{ hasMarket: (mint: string) => boolean; /** the button of a row */ action: (t: TokenResult) => ReactNode; most?: number; /** fewer words: the create page */ compact?: boolean }> = ({ hasMarket, action, most = 6, compact = false }) => {
   const found = useSWR("qualifying-tokens", () => qualifyingTokens(), { revalidateOnFocus: false, dedupingInterval: 60_000, refreshInterval: 60_000 });
-  // a later look that fails or says nothing is not taken over a list that is on the page (the client gives an empty one for both)
+  // a later look that says nothing is not taken over a list that is on the page (a failed one leaves the data as it was)
   const kept = useRef<TokenResult[]>([]); if (found.data?.length) kept.current = found.data;
   const tokens = (found.data?.length ? found.data : kept.current).filter((t) => t.check.status === "ok" && !hasMarket(t.mint)).slice(0, most);
-  if (!found.isLoading && !tokens.length) return null;
+  // an answer wins over a failure that came after it; a failure with no answer ever is said as one, also while it is asked again
+  const state = tokens.length ? "list" : found.data ? "none" : found.error ? "failed" : "loading";
   return (
-    <Card testid="start-qualifying" title={compact ? "Trending" : "Trending tokens without a market"}>
-      {compact ? null : <Heads />}<ShortHeads compact={compact} />
-      {found.isLoading ? <Rows n={3} h={56} /> : (
+    <Card testid="start-qualifying" title={compact ? "Trending" : "Trending tokens without a market"}
+      right={compact || state === "list" ? undefined : <ButtonLink href="/create" size="s" kind={state === "none" ? "act" : undefined} data-testid="trending-launch">Launch a market</ButtonLink>}>
+      {state === "list" || state === "loading" ? <>{compact ? null : <Heads />}<ShortHeads compact={compact} /></> : null}
+      {state === "loading" ? <Rows n={3} h={56} words="Looking for tokens…" /> : state === "none" ? (
+        <p data-testid="trending-empty" className="border-t border-line px-3 py-4 text-soft">No trending token is open for a new market right now.{compact ? " You can still search for one above." : ""}</p>
+      ) : state === "failed" ? (
+        <div data-testid="trending-failed" className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-3 py-3">
+          <p className="text-soft">The list of trending tokens could not be loaded.</p>
+          <Button size="s" busy={found.isValidating} busyText="Trying…" onClick={() => void found.mutate()}>Try again</Button>
+        </div>
+      ) : (
         <ul>
           {tokens.map((t) => (
             <li key={t.mint} data-testid={`trending-${t.mint}`} className="relative flex min-h-14 items-center gap-3 border-t border-line px-3 py-1 hover:bg-raised">
